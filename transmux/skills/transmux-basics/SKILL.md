@@ -263,12 +263,24 @@ second file walk.
 <!-- Snippet map: the `transmux::cenc_encrypt` module doctest. -->
 
 ```rust
-use transmux::{CencEncryptStage, CencScheme, EncryptConfig, SubsamplePolicy};
+use transmux::{CencEncryptStage, CencScheme, EncryptConfig, IvGen, SubsamplePolicy};
 
-let cfg = EncryptConfig::new(CencScheme::Cenc, [0x11; 16], SubsamplePolicy::Video);
-// One stage per content key: its IV counter continues across every feed.
-let stage = CencEncryptStage::new([0x22; 16], cfg)?;
+// The caller supplies `base` from its CSPRNG or a partitioned counter.
+fn pack(base: u64) -> Result<(), transmux::Error> {
+    let cfg = EncryptConfig::new(
+        CencScheme::Cenc,
+        [0x11; 16],
+        SubsamplePolicy::Video,
+        IvGen::Counter { base },
+    );
+    let stage = CencEncryptStage::new([0x22; 16], cfg)?;
+    let _ = stage;
+    Ok(())
+}
 ```
+
+Two stages under one key must use disjoint IV spaces: distinct bases from the
+caller's CSPRNG, or a persisted `next_counter` placed in `IvGen::Counter`'s `base`.
 
 `cenc` (AES-CTR) and `cbcs` (AES-CBC pattern) are supported; `cens`/`cbc1` are
 not (`Error::UnsupportedCencScheme`). `CencDecryptStage::new(KeyMap, max_pending_bytes)` is the
