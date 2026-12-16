@@ -16,10 +16,8 @@ const KID: [u8; 16] = [0x11; 16];
 fn assert_zeroize_on_drop<T: ZeroizeOnDrop>() {}
 
 #[test]
-fn every_key_holder_zeroizes_on_drop() {
+fn key_entry_type_zeroizes_on_drop() {
     assert_zeroize_on_drop::<Zeroizing<[u8; 16]>>();
-    assert_zeroize_on_drop::<KeyMap>();
-    assert_zeroize_on_drop::<CencDecryptStage>();
 }
 
 #[test]

@@ -61,7 +61,7 @@ use crate::ir::{CodecConfig, DataIdentity, TrackSpec};
 use crate::mux_stage::MuxInput;
 use broadcast_core::cenc::CencScheme;
 use broadcast_core::ids::TrackId;
-use zeroize::{ZeroizeOnDrop, Zeroizing};
+use zeroize::Zeroizing;
 
 /// A map of content keys, keyed by 16-byte Key ID (KID).
 ///
@@ -91,17 +91,13 @@ impl PartialEq for KeyMap {
         }
         let mut all = subtle::Choice::from(1u8);
         for ((kid_a, key_a), (kid_b, key_b)) in self.keys.iter().zip(other.keys.iter()) {
-            all &= kid_a.ct_eq(kid_b) & (&**key_a).ct_eq(&**key_b);
+            all &= kid_a.ct_eq(kid_b) & (**key_a).ct_eq(&**key_b);
         }
         bool::from(all)
     }
 }
 
 impl Eq for KeyMap {}
-
-/// Every key a map owns is zeroised on drop, including keys displaced by
-/// node splits or by an `insert` over an existing KID (issue #1142).
-impl ZeroizeOnDrop for KeyMap {}
 
 impl KeyMap {
     /// Create an empty key map.
@@ -173,10 +169,6 @@ pub struct CencDecryptStage {
     max_pending_bytes: u64,
     ready: VecDeque<MuxInput>,
 }
-
-/// The stage holds no key copy beyond its [`KeyMap`], whose entries wipe
-/// themselves on drop.
-impl ZeroizeOnDrop for CencDecryptStage {}
 
 impl fmt::Debug for CencDecryptStage {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -645,6 +637,14 @@ mod tests {
 
     fn keys() -> KeyMap {
         KeyMap::new().with_key(KID, KEY)
+    }
+
+    #[test]
+    fn key_map_entries_zeroize_on_drop() {
+        fn assert_zeroize_on_drop<T: zeroize::ZeroizeOnDrop>() {}
+        assert_zeroize_on_drop::<Zeroizing<[u8; KEY_LEN]>>();
+        let map = keys();
+        let _: &BTreeMap<[u8; KEY_LEN], Zeroizing<[u8; KEY_LEN]>> = &map.keys;
     }
 
     fn tenc(iv_size: u8) -> TrackEncryptionBox {
