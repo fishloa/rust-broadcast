@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 
 use broadcast_core::stage::{Instant, Stage};
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::DemuxEvent;
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
 const EXTENSIONS: &[&str] = &["mp4", "m4s", "mov"];
 const CHUNKS: &[usize] = &[1000, 64 * 1024];
@@ -91,7 +91,8 @@ fn chunked_sequential_mp4_matches_whole_buffer_on_every_fixture() {
                 continue;
             };
             assert_eq!(
-                chunked, whole,
+                chunked,
+                whole,
                 "{} chunk {chunk}: {chunked:?} != {whole:?}",
                 path.display()
             );

@@ -74,6 +74,13 @@ const BOX_SIZE_FIELD_SIZE: usize = 4;
 /// finished segment grew must not become the next segment's floor.
 const SEGMENT_END_RETAINED_CAPACITY: usize = 0;
 
+/// Minimum share of a batch allocation a sample must occupy to be handed out
+/// as a view: a small sample would pin the whole batch for as long as a
+/// consumer keeps it.
+const SAMPLE_VIEW_MIN_SHARE_PERCENT: usize = 25;
+/// Scale for the share comparison, the number of percentage points in whole.
+const PERCENT_POINTS: usize = 100;
+
 /// Which way the stage reaches its input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SourceMode {
@@ -368,6 +375,7 @@ impl Mp4Demux {
     /// damaged segment cannot affect the next one.
     fn segment_end(&mut self) -> Result<()> {
         let unit_end = self.buf_end();
+        let drained = self.pump();
         if let Some(OwnedStep::Damage(damage)) = self.staged.take() {
             self.push_damage(damage);
         }
@@ -375,12 +383,13 @@ impl Mp4Demux {
         self.structure = None;
         self.batch_range = None;
         self.clear_batch();
-        let result = self.reader.end_of_unit(unit_end).map_err(Error::from);
-        let pumped = result.and_then(|()| self.pump());
+        let result = drained
+            .and_then(|()| self.reader.end_of_unit(unit_end).map_err(Error::from))
+            .and_then(|()| self.pump());
         self.buf = BytesMut::with_capacity(SEGMENT_END_RETAINED_CAPACITY);
         self.buf_start = unit_end;
         self.done = false;
-        pumped
+        result
     }
 
     fn pump(&mut self) -> Result<()> {
@@ -891,8 +900,15 @@ impl Mp4Demux {
         let old_start = self.buf_start;
         let end = end_of(range)?;
         let rel_end = usize::try_from(end.saturating_sub(old_start)).unwrap_or(usize::MAX);
+        let keep = usize::try_from(isobmff::box_types::MAX_BOX_HEADER_SIZE)
+            .unwrap_or(0)
+            .min(rel_end);
         let consumed = self.buf.split_to(rel_end);
-        self.buf_start = end;
+        let mut next = BytesMut::with_capacity(self.buf.len().saturating_add(keep));
+        next.extend_from_slice(&consumed[rel_end - keep..rel_end]);
+        next.extend_from_slice(&self.buf);
+        self.buf = next;
+        self.buf_start = end.saturating_sub(u64::try_from(keep).unwrap_or(0));
         let chunk = consumed.freeze();
         let samples = self.take_batch();
         for sref in samples {
@@ -903,7 +919,13 @@ impl Mp4Demux {
                 self.push_truncated(sref.offset);
                 break;
             }
-            let data = chunk.slice(start..end_rel);
+            let data = if size.saturating_mul(PERCENT_POINTS)
+                >= chunk.len().saturating_mul(SAMPLE_VIEW_MIN_SHARE_PERCENT)
+            {
+                chunk.slice(start..end_rel)
+            } else {
+                Bytes::copy_from_slice(&chunk[start..end_rel])
+            };
             self.emit_sample(sref, data)?;
         }
         self.batch_range = None;
