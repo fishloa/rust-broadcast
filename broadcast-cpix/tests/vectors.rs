@@ -989,7 +989,7 @@ fn explicit_iv_legacy_flag_is_part_of_content_key_equality() {
 }
 
 #[test]
-fn unsigned_document_requires_explicit_trusted_transport() {
+fn an_attested_unsigned_document_decrypts() {
     let d = doc("ClearContentKeysOnly.xml");
     assert!(d.signatures().is_empty(), "fixture must be unsigned");
     let keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
