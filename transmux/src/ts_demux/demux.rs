@@ -109,6 +109,9 @@ use super::*;
 ///   that carries the indicator.
 pub struct StreamingTsDemux {
     pub(super) resync: TsResync,
+    /// One reusable packet vector for [`TsResync::feed_into`], so a steady
+    /// stream pays for the vector's capacity once, not once per `feed` call.
+    resync_packets: Vec<[u8; TS_PACKET_SIZE]>,
     pub(super) packet_index: u64,
     /// Cap on queued [`DemuxEvent::InputDegraded`] events, the caller's
     /// [`TsDemuxLimits::max_degraded_events`].
@@ -276,6 +279,7 @@ impl StreamingTsDemux {
     pub fn new(limits: TsDemuxLimits) -> Self {
         Self {
             resync: TsResync::new(RESYNC),
+            resync_packets: Vec::new(),
             packet_index: 0,
             degraded_cap: limits.max_degraded_events,
             degraded_dropped: 0,
@@ -418,15 +422,28 @@ impl StreamingTsDemux {
     /// is bounded by [`TsDemuxLimits::max_degraded_events`].
     pub fn feed(&mut self, data: &[u8]) -> Result<()> {
         let from = self.events.len();
-        let packets = self.resync.feed(data);
-        self.process_resynced(&packets)?;
+        self.resync_packets.clear();
+        for piece in data.chunks(TS_PACKET_SIZE) {
+            self.resync_packets.clear();
+            self.resync.feed_into(piece, &mut self.resync_packets);
+            self.process_resynced()?;
+        }
+        self.resync_packets.shrink_to_fit();
         self.enforce_degraded_cap();
         demux_damage::admit_new(&self.events, &self.damage_policy, from)
     }
 
-    /// Process `packets` the resynchroniser just emitted, interleaving the
-    /// losses it recorded with them.
-    pub(super) fn process_resynced(&mut self, packets: &[[u8; TS_PACKET_SIZE]]) -> Result<()> {
+    /// Process the packets the resynchroniser just emitted, interleaving the
+    /// losses it recorded with them. The reusable packet vector is taken out
+    /// for the duration so the demuxer can be borrowed mutably.
+    pub(super) fn process_resynced(&mut self) -> Result<()> {
+        let packets = core::mem::take(&mut self.resync_packets);
+        let result = self.process_taken_packets(&packets);
+        self.resync_packets = packets;
+        result
+    }
+
+    fn process_taken_packets(&mut self, packets: &[[u8; TS_PACKET_SIZE]]) -> Result<()> {
         let mut losses = self.resync.take_losses().into_iter().peekable();
         for raw in packets {
             // A loss sits *between* two packets: report it before the first
@@ -2352,8 +2369,11 @@ impl StreamingTsDemux {
     /// Complete every PID's buffered PES payload at end of a timeline.
     pub(super) fn flush_pes_tails(&mut self) -> Result<()> {
         self.resync.finish();
-        let tail = self.resync.take_tail_packets();
-        self.process_resynced(&tail)?;
+        self.resync_packets.clear();
+        self.resync_packets.extend(self.resync.take_tail_packets());
+        let result = self.process_resynced();
+        self.resync_packets.shrink_to_fit();
+        result?;
         for (&pid, stream) in self.streams.iter_mut() {
             let epoch = self.program_epochs.entry(stream.epoch_key).or_default();
             flush_stream_pes_tail(

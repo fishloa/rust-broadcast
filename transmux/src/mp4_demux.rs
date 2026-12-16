@@ -144,10 +144,15 @@ impl Mp4DemuxConfig {
     }
 
     /// Set the largest byte range one sample request may cover. `None` (the
-    /// default) requests exactly one sample at a time; the library never picks
-    /// a window itself. A sequential stage emits a batch of samples once it
-    /// spans this window (or the reader's `max_need_bytes` when `None`), and
-    /// as soon as the batch is buffered and the next sample is not.
+    /// default) requests one sample at a time from a seekable source and from
+    /// a forward-only progressive file, whether or not the caller declared a
+    /// total length; the library never picks a window itself. A forward-only
+    /// fragmented file without a window emits one fragment's samples at a
+    /// time, as far as the reader's `max_need_bytes`. A sequential stage with
+    /// a set window emits a batch once it spans that window, and as soon as
+    /// the batch is buffered and the next sample is not. A forward-only read
+    /// keeps the bytes of a progressive track whose later chunks reach back to
+    /// earlier ones until the last sample that needs them is out.
     #[must_use]
     pub fn with_read_window(mut self, read_window: Option<NonZeroUsize>) -> Self {
         self.read_window = read_window;
@@ -259,6 +264,9 @@ pub struct Mp4Demux {
     /// The byte span of `batch`, kept as samples join it.
     batch_span: Option<(u64, u64)>,
     batch_range: Option<ByteRange>,
+    /// Per track of a progressive sequential read: how far back its later
+    /// samples reach, so the buffer is never discarded past them.
+    floors: Vec<TrackFloor>,
     buf: BytesMut,
     buf_start: u64,
     eof: bool,
@@ -307,6 +315,7 @@ impl Mp4Demux {
             batch: Vec::new(),
             batch_span: None,
             batch_range: None,
+            floors: Vec::new(),
             buf: BytesMut::new(),
             buf_start: 0,
             eof: false,
@@ -367,6 +376,7 @@ impl Mp4Demux {
     /// damaged segment cannot affect the next one.
     fn segment_end(&mut self) -> Result<()> {
         let unit_end = self.buf_end();
+        let drained = self.pump();
         if let Some(OwnedStep::Damage(damage)) = self.staged.take() {
             self.push_damage(damage);
         }
@@ -374,12 +384,13 @@ impl Mp4Demux {
         self.structure = None;
         self.batch_range = None;
         self.clear_batch();
-        let result = self.reader.end_of_unit(unit_end).map_err(Error::from);
-        let pumped = result.and_then(|()| self.pump());
+        let result = drained
+            .and_then(|()| self.reader.end_of_unit(unit_end).map_err(Error::from))
+            .and_then(|()| self.pump());
         self.buf = BytesMut::with_capacity(SEGMENT_END_RETAINED_CAPACITY);
         self.buf_start = unit_end;
         self.done = false;
-        pumped
+        result
     }
 
     fn pump(&mut self) -> Result<()> {
@@ -465,6 +476,12 @@ impl Mp4Demux {
                         continue;
                     }
                     if !self.on_sample(sref)? {
+                        if let Some(range) = self.batch_range {
+                            if self.emit_batch_from_buffer(range)? {
+                                continue;
+                            }
+                            self.batch_range = Some(range);
+                        }
                         return Ok(());
                     }
                 }
@@ -509,6 +526,7 @@ impl Mp4Demux {
         }
         self.saw_tracks = true;
         self.tracks.clear();
+        self.build_floors();
         let shifts = self.edit_shifts(&infos);
         for (info, edit_shift) in infos.into_iter().zip(shifts) {
             match track_spec_from_track_info(&info) {
@@ -777,6 +795,12 @@ impl Mp4Demux {
             SourceMode::Sequential => {
                 if self.batch.is_empty() {
                     self.push_batch(sref);
+                    if self.config.read_window.is_none()
+                        && self.reader.is_fragmented() == Some(false)
+                    {
+                        self.seal_batch();
+                        return Ok(false);
+                    }
                     return Ok(true);
                 }
                 let (start, end) = self
@@ -840,6 +864,15 @@ impl Mp4Demux {
         core::mem::take(&mut self.batch)
     }
 
+    /// Hand a drained batch's allocation back, so a run of one-sample batches
+    /// does not allocate a vector per sample.
+    fn reuse_batch(&mut self, mut samples: Vec<SampleRef>) {
+        samples.clear();
+        if self.batch.is_empty() {
+            self.batch = samples;
+        }
+    }
+
     fn seal_batch(&mut self) {
         let Some((start, end)) = self.batch_bounds() else {
             return;
@@ -877,8 +910,9 @@ impl Mp4Demux {
             self.truncate_batch();
             return Ok(true);
         }
-        let samples = self.take_batch();
-        for sref in samples {
+        let mut samples = self.take_batch();
+        let mut last_offset = range.offset();
+        for sref in samples.drain(..) {
             let start = usize::try_from(sref.offset.saturating_sub(self.buf_start)).unwrap_or(0);
             let size = usize::try_from(sref.size).unwrap_or(0);
             let end = start.saturating_add(size);
@@ -886,11 +920,13 @@ impl Mp4Demux {
                 self.push_truncated(sref.offset);
                 break;
             }
+            last_offset = last_offset.max(sref.offset);
             let data = Bytes::copy_from_slice(&self.buf[start..end]);
             self.emit_sample(sref, data)?;
         }
+        self.reuse_batch(samples);
         self.batch_range = None;
-        self.discard_to(end_of(range)?);
+        self.discard_to(last_offset);
         Ok(true)
     }
 
@@ -928,6 +964,7 @@ impl Mp4Demux {
     }
 
     fn emit_sample(&mut self, sref: SampleRef, data: Bytes) -> Result<()> {
+        self.consume_floor(&sref);
         let Some(index) = self.track_position(sref.track) else {
             return Ok(());
         };
@@ -1055,13 +1092,166 @@ fn sample_end(sref: &SampleRef) -> u64 {
     sref.offset.saturating_add(u64::from(sref.size))
 }
 
+/// One progressive track's sample offsets in sample order, read from its
+/// tables without touching media bytes.
+fn track_offsets<'a>(
+    plan: &isobmff::plan::SamplePlan<'a>,
+    track: broadcast_core::ids::TrackId,
+    limits: &Limits,
+) -> Option<impl Iterator<Item = u64> + 'a> {
+    let cursor = plan.cursor(track, limits).ok()?;
+    Some(
+        cursor
+            .map_while(core::result::Result::ok)
+            .map(|sref| sref.offset),
+    )
+}
+
+/// A run of one track's samples, by index, whose later samples of the same
+/// track start below their own offset: `floor` is the lowest offset any
+/// sample from `first` on still needs.
+#[derive(Debug, Clone, Copy)]
+struct FloorRun {
+    first: u32,
+    last: u32,
+    floor: u64,
+}
+
+/// One track's runs and the index of its first sample not yet handed out.
+#[derive(Debug)]
+struct TrackFloor {
+    track: broadcast_core::ids::TrackId,
+    runs: Vec<FloorRun>,
+    next_run: usize,
+    next_index: u32,
+}
+
+impl TrackFloor {
+    fn floor(&self) -> Option<u64> {
+        let run = self.runs.get(self.next_run)?;
+        (run.first <= self.next_index).then_some(run.floor)
+    }
+
+    fn consume(&mut self, index: u32) {
+        let next = index.saturating_add(1);
+        if next <= self.next_index {
+            return;
+        }
+        self.next_index = next;
+        while self
+            .runs
+            .get(self.next_run)
+            .is_some_and(|run| run.last < self.next_index)
+        {
+            self.next_run += 1;
+        }
+    }
+}
+
+/// The runs of a track whose sample offsets go backwards, from its offsets in
+/// sample order. A sample whose suffix minimum lies below its own offset needs
+/// that minimum kept, and so does the sample after it, which can start behind
+/// it; every other sample starts at or after the one handed out before it.
+fn floor_runs(offsets: &[u64]) -> Vec<FloorRun> {
+    let mut lowest = alloc::vec![0; offsets.len()];
+    let mut running: Option<u64> = None;
+    for (index, &offset) in offsets.iter().enumerate().rev() {
+        let low = running.map_or(offset, |low| low.min(offset));
+        running = Some(low);
+        lowest[index] = low;
+    }
+    let mut runs: Vec<FloorRun> = Vec::new();
+    let mut after_backward = false;
+    for (index, (&offset, &floor)) in offsets.iter().zip(&lowest).enumerate() {
+        let backward = floor < offset;
+        let covered = backward || after_backward;
+        after_backward = backward;
+        let Ok(index) = u32::try_from(index) else {
+            break;
+        };
+        if !covered {
+            continue;
+        }
+        match runs.last_mut() {
+            Some(run) if run.floor == floor && run.last.saturating_add(1) == index => {
+                run.last = index;
+            }
+            _ => runs.push(FloorRun {
+                first: index,
+                last: index,
+                floor,
+            }),
+        }
+    }
+    runs
+}
+
 impl Mp4Demux {
     fn buf_end(&self) -> u64 {
         self.buf_start
             .saturating_add(u64::try_from(self.buf.len()).unwrap_or(u64::MAX))
     }
 
+    /// The lowest offset a sample not yet handed out still needs, beyond the
+    /// next sample in file order.
+    fn retain_floor(&self) -> Option<u64> {
+        self.floors.iter().filter_map(TrackFloor::floor).min()
+    }
+
+    /// Record, for a progressive sequential read, each track's samples whose
+    /// later samples reach back below them. The common case, every track's
+    /// offsets non-decreasing, records nothing and allocates nothing.
+    fn build_floors(&mut self) {
+        self.floors.clear();
+        if self.source != SourceMode::Sequential || self.reader.is_fragmented() != Some(false) {
+            return;
+        }
+        let Some(plan) = self.reader.plan() else {
+            return;
+        };
+        let limits = self.config.limits;
+        let mut floors = Vec::new();
+        for info in plan.tracks() {
+            let Some(mut walk) = track_offsets(&plan, info.track_id, &limits) else {
+                continue;
+            };
+            let mut previous = 0;
+            let backwards = walk.any(|offset| {
+                let behind = offset < previous;
+                previous = offset;
+                behind
+            });
+            if !backwards {
+                continue;
+            }
+            let Some(walk) = track_offsets(&plan, info.track_id, &limits) else {
+                continue;
+            };
+            let all: Vec<u64> = walk.collect();
+            floors.push(TrackFloor {
+                track: info.track_id,
+                runs: floor_runs(&all),
+                next_run: 0,
+                next_index: 0,
+            });
+        }
+        self.floors = floors;
+    }
+
+    fn consume_floor(&mut self, sref: &SampleRef) {
+        if let Some(floor) = self
+            .floors
+            .iter_mut()
+            .find(|floor| floor.track == sref.track)
+        {
+            floor.consume(sref.index);
+        }
+    }
+
     fn discard_to(&mut self, absolute: u64) {
+        let absolute = self
+            .retain_floor()
+            .map_or(absolute, |floor| floor.min(absolute));
         let keep = u64::try_from(isobmff::box_types::MAX_BOX_HEADER_SIZE).unwrap_or(0);
         let target = absolute.saturating_sub(keep);
         if target <= self.buf_start {
@@ -1500,18 +1690,37 @@ impl Stage for Mp4Demux {
         }
         self.finished = true;
         self.eof = true;
-        if let Err(err) = self.pump() {
-            if !is_truncation_error_crate(&err) {
-                return Err(err);
+        loop {
+            let before = (
+                self.batch.len(),
+                self.batch_range.is_some(),
+                self.structure.is_some(),
+                self.staged.is_some(),
+                self.events.len(),
+            );
+            if let Err(err) = self.pump() {
+                if !is_truncation_error_crate(&err) {
+                    return Err(err);
+                }
+                let position = self
+                    .structure
+                    .or(self.batch_range)
+                    .map_or(self.buf_start, |range| range.offset());
+                self.structure = None;
+                self.batch_range = None;
+                self.push_truncated(position);
+                self.done = true;
             }
-            let position = self
-                .structure
-                .or(self.batch_range)
-                .map_or(self.buf_start, |range| range.offset());
-            self.structure = None;
-            self.batch_range = None;
-            self.push_truncated(position);
-            self.done = true;
+            let after = (
+                self.batch.len(),
+                self.batch_range.is_some(),
+                self.structure.is_some(),
+                self.staged.is_some(),
+                self.events.len(),
+            );
+            if self.done || after == before {
+                break;
+            }
         }
         self.finish_flush();
         Ok(())

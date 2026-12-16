@@ -9,6 +9,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ### Changed
 
+- H.264 access-unit classification skips the full slice-header walk when the SPS has `frame_mbs_only_flag = 1`: `field_pic_flag` is absent then, so a progressive picture is always a frame. A malformed slice under such an SPS now classifies as `Frame` rather than `Unknown`, because no header is walked; field/MBAFF classification and every fixture test are unchanged. The TS read path retires 12.3% fewer instructions on the progressive capture (#4950).
+
 - VP9 frame parsing now requires a caller-held `Vp9StreamState` and `Vp9Limits`; every frame applies `refresh_frame_flags`, an inter frame with an unknown reference is a typed error, inferred colour leaves `color_range` unknown, segmentation probabilities and feature data are retained (#4543).
 
 - RBSP emulation-prevention unescape and escape copy clean spans between byte-pattern matches instead of pushing one byte at a time (64 KiB NAL: unescape 423 µs → 15.5 µs, −96%; escape 176 µs → 39.7 µs, −69%; byte-identical output).
@@ -16,6 +18,8 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - Annex B NAL iteration is lazy and length-prefixed conversion can visit each NAL in the same scan, replacing a second position list and scan on the TS → CMAF video path (`h264-aac-40s.ts` conversion 144.9 → 78.7 µs, 45.7% faster; smaller fixtures within noise); trailing zero-byte stripping and every existing signature are unchanged.
 
 ### Added
+
+- `nal::sei_messages_in` walks SEI payloads into caller-owned unescape storage, yielding borrowed payloads; `nal::sei_messages` keeps its owned shape and is now a thin wrapper. With transmux's reused display-tracker scratch, `read_ts` fell from 4.99 to 3.90 and `read_ps` from 13.50 to 7.46 allocations per sample (#4951).
 
 - VP9 frame and superframe facts (`vp9`, default-on, #4543): de facto (VP9
   spec v0.6, pinned by libvpx test vectors) `uncompressed_header()` with

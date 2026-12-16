@@ -882,6 +882,8 @@ impl AvcFieldInfo {
 pub struct AvcParamSets {
     sps: IdTable<AvcSliceSps>,
     pps: IdTable<AvcSlicePps>,
+    #[cfg(test)]
+    header_parses: usize,
 }
 
 impl AvcParamSets {
@@ -981,7 +983,7 @@ impl AvcParamSets {
         avc_slice_header_len(nal, sps, pps, max_header_bytes, scratch)
     }
 
-    fn classify_slice(&self, nal: &[u8]) -> AvcPicture {
+    fn classify_slice(&mut self, nal: &[u8]) -> AvcPicture {
         // pic_parameter_set_id is the third ue(v); peek it to select the PPS.
         let Some(pps_id) = peek_pps_id(nal, SLICE_PREFIX_BYTES) else {
             return AvcPicture::Unknown;
@@ -992,6 +994,13 @@ impl AvcParamSets {
         let Some(sps) = self.sps.get(&pps.sps_id) else {
             return AvcPicture::Unknown;
         };
+        if sps.frame_mbs_only() {
+            return AvcPicture::Frame;
+        }
+        #[cfg(test)]
+        {
+            self.header_parses += 1;
+        }
         match parse_avc_slice_header(nal, sps, pps) {
             Ok(h) if h.field_pic_flag => AvcPicture::Field(AvcFieldInfo::new(
                 h.bottom_field_flag,
@@ -1307,6 +1316,21 @@ mod tests {
         // An AU carrying both parities (two pictures in one PES) is a Frame.
         let b = slice(1, false, 2, Some(true), 5, &|_| {});
         assert_eq!(ps.classify_au(&annexb(&[f, b])), AvcPicture::Frame);
+    }
+
+    #[test]
+    fn classifying_a_frame_only_au_skips_the_slice_header_walk() {
+        let sps = sps_nal(1, true);
+        let pps = pps_nal(0, false, false, 0);
+        let mut w = BitWriter::new();
+        w.ue(0).ue(0).ue(0).u(4, 3).se(7).ue(1);
+        let frame = nal(1, 1, w.trailing());
+        let mut sets = AvcParamSets::new();
+        let au = annexb(&[sps, pps, frame]);
+        assert_eq!(sets.classify_au(&au), AvcPicture::Frame);
+        sets.header_parses = 0;
+        assert_eq!(sets.classify_au(&au), AvcPicture::Frame);
+        assert_eq!(sets.header_parses, 0);
     }
 
     #[test]
