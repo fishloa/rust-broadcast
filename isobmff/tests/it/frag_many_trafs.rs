@@ -7,8 +7,10 @@ use isobmff::{BoxIter, Reader, ReaderConfig, SampleOrder, Step};
 
 const FIXTURE: &str = "mp4/frag/h264-high.frag.mp4";
 const TRAFS: usize = 40_000;
-const UNDECLARED_TRAFS: usize = 20_000;
+const UNDECLARED_TRAFS: usize = 160_000;
+const DISTINCT_TRAFS: usize = 320_000;
 const WALL_BOUND: Duration = Duration::from_secs(5);
+const UNDECLARED_WALL_BOUND: Duration = Duration::from_secs(10);
 const TFHD_DEFAULT_BASE_IS_MOOF: u32 = 0x02_0000;
 const UNDECLARED_TRACK: u32 = 0xDEAD;
 
@@ -57,7 +59,7 @@ fn with_many_trafs(original: &[u8]) -> Vec<u8> {
     out
 }
 
-fn with_undeclared_trafs(original: &[u8]) -> Vec<u8> {
+fn with_undeclared_trafs(original: &[u8], count: usize, distinct: bool) -> Vec<u8> {
     let mut out = Vec::new();
     let mut replaced = false;
     for item in BoxIter::new(original).filter_map(Result::ok) {
@@ -68,9 +70,6 @@ fn with_undeclared_trafs(original: &[u8]) -> Vec<u8> {
             continue;
         }
         replaced = true;
-        let mut tfhd = TFHD_DEFAULT_BASE_IS_MOOF.to_be_bytes().to_vec();
-        tfhd.extend_from_slice(&UNDECLARED_TRACK.to_be_bytes());
-        let traf = boxed(b"traf", &boxed(b"tfhd", &tfhd));
         let mfhd = BoxIter::new(item.body)
             .filter_map(Result::ok)
             .find(|child| child.four_cc() == *b"mfhd")
@@ -78,8 +77,17 @@ fn with_undeclared_trafs(original: &[u8]) -> Vec<u8> {
             .bytes
             .to_vec();
         let mut body = mfhd;
-        for _ in 0..UNDECLARED_TRAFS {
-            body.extend_from_slice(&traf);
+        for index in 0..count {
+            let mut tfhd = TFHD_DEFAULT_BASE_IS_MOOF.to_be_bytes().to_vec();
+            let track = if distinct {
+                u32::try_from(index)
+                    .expect("track id")
+                    .saturating_add(0xDEAD_0000)
+            } else {
+                UNDECLARED_TRACK
+            };
+            tfhd.extend_from_slice(&track.to_be_bytes());
+            body.extend_from_slice(&boxed(b"traf", &boxed(b"tfhd", &tfhd)));
         }
         out.extend_from_slice(&boxed(b"moof", &body));
     }
@@ -112,10 +120,10 @@ fn drive(bytes: &[u8]) -> (Vec<broadcast_core::damage::Damage>, Duration) {
 
 #[test]
 fn repeated_undeclared_track_fragments_report_once() {
-    let bytes = with_undeclared_trafs(&test_fixtures::read(FIXTURE));
+    let bytes = with_undeclared_trafs(&test_fixtures::read(FIXTURE), UNDECLARED_TRAFS, false);
     let (damage, took) = drive(&bytes);
     assert!(
-        took < WALL_BOUND,
+        took < UNDECLARED_WALL_BOUND,
         "{UNDECLARED_TRAFS} undeclared trafs took {took:?}"
     );
     let undeclared = damage
@@ -126,6 +134,21 @@ fn repeated_undeclared_track_fragments_report_once() {
         undeclared, 1,
         "one report for the track, not {undeclared} reports"
     );
+}
+
+#[test]
+fn many_distinct_undeclared_tracks_do_not_make_warning_drain_quadratic() {
+    let bytes = with_undeclared_trafs(&test_fixtures::read(FIXTURE), DISTINCT_TRAFS, true);
+    let (damage, took) = drive(&bytes);
+    assert!(
+        took < UNDECLARED_WALL_BOUND,
+        "{DISTINCT_TRAFS} distinct undeclared trafs took {took:?}"
+    );
+    let undeclared = damage
+        .iter()
+        .filter(|report| report.what() == "undeclared-track")
+        .count();
+    assert_eq!(undeclared, DISTINCT_TRAFS, "one report per track id");
 }
 
 #[test]
