@@ -36,9 +36,7 @@ fn run(alternate: bool, secs: i64, missing: bool) -> (usize, usize, usize, usize
             if *kind != Kind::Segment {
                 return None;
             }
-            let Some((rep, number)) = parse_segment_url(&req.url) else {
-                return None;
-            };
+            let (rep, number) = parse_segment_url(&req.url)?;
             (matches!(rep.as_str(), "V" | "W") && number.is_multiple_of(7))
                 .then(|| Outcome::Resp(HttpResp::status(404)))
         }));
