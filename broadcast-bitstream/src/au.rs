@@ -346,14 +346,14 @@ impl AccessUnitSplitter {
                     while first > 0 && self.buf[first - 1] == 0 {
                         first -= 1;
                     }
-                    let mut skipped = self.leading_dropped - self.dropped_zeros + first;
+                    if first > 0 {
+                        self.buf.drain(..first);
+                    }
+                    let mut skipped = self.leading_dropped + first;
                     if self.dropped_zeros > 0 && first == 0 && self.buf.first() == Some(&0) {
                         self.buf
                             .splice(0..0, core::iter::repeat_n(0u8, self.dropped_zeros));
                         skipped = self.leading_dropped - self.dropped_zeros;
-                    }
-                    if first > 0 {
-                        self.buf.drain(..first);
                     }
                     if skipped > 0 {
                         self.findings.push(ParseFinding::access_unit(skipped));
@@ -378,6 +378,9 @@ impl AccessUnitSplitter {
                     };
                     self.leading_dropped += keep;
                     self.buf.drain(..keep);
+                    if self.buf.first() != Some(&0) {
+                        self.dropped_zeros = 0;
+                    }
                     self.scanned = self.scanned.saturating_sub(keep);
                     let fed = self.leading_dropped + self.buf.len();
                     if fed > self.max_open_nal_bytes {
@@ -1232,4 +1235,46 @@ mod tests {
         assert_eq!(invalid.field, "Annex B NAL");
         assert_eq!(invalid.value, fed as u64);
     }
+    /// Review round 2 (#4933): dropped zeros are restored only when they are
+    /// contiguous with the retained tail's zero run. Offsets must match the
+    /// one-shot splitter, including when nonzero junk follows dropped zeros.
+    #[test]
+    fn dropped_zero_offsets_match_the_one_shot_splitter() {
+        type Case<'a> = (&'a [&'a [u8]], &'a [u8], usize);
+        const CASES: &[Case<'_>] = &[
+            (&[&[0, 0, 0, 0, 0xAB, 0xCD]], &[0, 0, 1, 9, 0xF0], 6),
+            (&[&[0, 0, 0]], &[0xAB, 0, 0, 1, 9, 0xF0], 4),
+            (&[&[0xAB, 0, 0]], &[0, 1, 9, 0xF0], 1),
+            (&[&[0xAB, 0xCD, 0]], &[0, 1, 9, 0xF0], 2),
+        ];
+        for (leading, rest, expected) in CASES {
+            let mut stream = Vec::new();
+            let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
+            for chunk in *leading {
+                stream.extend_from_slice(chunk);
+                s.push(chunk).unwrap();
+            }
+            stream.extend_from_slice(rest);
+            s.push(rest).unwrap();
+            assert_eq!(
+                s.first_start_offset(),
+                Some(*expected),
+                "split start offset for {stream:?}"
+            );
+            let findings = s.take_findings().into_vec();
+            if *expected == 0 {
+                assert!(findings.is_empty(), "clean start for {stream:?}");
+            } else {
+                assert_eq!(findings, vec![ParseFinding::access_unit(*expected)]);
+            }
+            let whole = split_access_units(NalCodec::Avc, &stream, &mut Findings::new());
+            s.finish();
+            let mut chunked = Vec::new();
+            while let Some(au) = s.pop() {
+                chunked.push(au);
+            }
+            assert_eq!(chunked, whole, "byte-exactness for {stream:?}");
+        }
+    }
+
 }
