@@ -33,7 +33,7 @@ use isobmff::movie_fragment::MovieFragmentBox;
 use isobmff::writer::fragmented::{FragmentProtection, protect_media_segment};
 use test_harness::collect::Collected as Media;
 use transmux::cenc_segment::protect_init_segment;
-use transmux::{CencEncryptStage, CodecConfig, EncryptConfig, SubsamplePolicy};
+use transmux::{CencEncryptStage, CodecConfig, EncryptConfig, IvGen, SubsamplePolicy};
 
 const KID: [u8; 16] = [
     0xa7, 0xe6, 0x1c, 0x37, 0x3e, 0x21, 0x90, 0x33, 0xc2, 0x10, 0x91, 0xfa, 0x60, 0x7b, 0xf3, 0xb8,
@@ -157,7 +157,7 @@ fn parse_senc(senc_bytes: &[u8], per_sample_iv_size: u8) -> SampleEncryptionBox 
 }
 
 fn cenc_cfg(subsample: SubsamplePolicy) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID, subsample)
+    EncryptConfig::new(CencScheme::Cenc, KID, subsample, IvGen::Counter { base: 0 })
 }
 
 /// The per-sample `senc` entries a track's samples carry, in decode order.

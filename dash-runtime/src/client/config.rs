@@ -69,6 +69,9 @@ pub struct DashConfig {
     /// Requests made for one alternative MPD (5.16) before its event is
     /// given up for this execution; must be non-zero.
     pub alternative_mpd_attempts: u32,
+    /// Most Alternative MPD events the client remembers at once (5.16),
+    /// including events awaiting execution; must be non-zero.
+    pub max_alternative_events: usize,
     /// Error bar reported with a clock taken from the host. `ZERO` claims an
     /// exact host clock.
     pub host_clock_uncertainty: Duration,
@@ -323,6 +326,13 @@ const DASH_BOUNDS_MAX_IMPORTED_MPDS_EMBEDDED: usize = 1;
 const DASH_BOUNDS_MAX_IMPORTED_MPDS_DEVICE: usize = 2;
 const DASH_BOUNDS_MAX_IMPORTED_MPDS_SERVER: usize = 8;
 const DASH_BOUNDS_MAX_IMPORTED_MPDS_HEADEND: usize = 16;
+
+/// Embedded: eight remembered Alternative MPD events. Device: sixteen.
+/// Server: sixty-four. Headend: two hundred and fifty-six.
+const DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_EMBEDDED: usize = 8;
+const DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_DEVICE: usize = 16;
+const DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_SERVER: usize = 64;
+const DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_HEADEND: usize = 256;
 
 /// Embedded: one request per alternative MPD. Device: two. Server and
 /// Headend: three.
@@ -609,6 +619,8 @@ pub struct DashBounds {
     pub max_imported_mpds: usize,
     /// See [`DashConfig::alternative_mpd_attempts`].
     pub alternative_mpd_attempts: u32,
+    /// See [`DashConfig::max_alternative_events`].
+    pub max_alternative_events: usize,
 }
 
 impl DashBounds {
@@ -643,6 +655,12 @@ impl DashBounds {
                 DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_SERVER,
                 DASH_BOUNDS_ALTERNATIVE_MPD_ATTEMPTS_HEADEND,
             ),
+            max_alternative_events: profile.select(
+                DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_EMBEDDED,
+                DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_DEVICE,
+                DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_SERVER,
+                DASH_BOUNDS_MAX_ALTERNATIVE_EVENTS_HEADEND,
+            ),
         }
     }
 
@@ -650,6 +668,13 @@ impl DashBounds {
     #[must_use]
     pub const fn with_alternative_mpd_attempts(mut self, attempts: u32) -> Self {
         self.alternative_mpd_attempts = attempts;
+        self
+    }
+
+    /// Replace [`Self::max_alternative_events`].
+    #[must_use]
+    pub const fn with_max_alternative_events(mut self, events: usize) -> Self {
+        self.max_alternative_events = events;
         self
     }
 
@@ -704,6 +729,7 @@ impl DashConfig {
             host_clock_uncertainty: timings.host_clock_uncertainty,
             max_imported_mpds: bounds.max_imported_mpds,
             alternative_mpd_attempts: bounds.alternative_mpd_attempts,
+            max_alternative_events: bounds.max_alternative_events,
             live_delay: None,
             availability_margin: timings.availability_margin,
             early_retry: timings.early_retry,
@@ -749,6 +775,9 @@ impl DashConfig {
         }
         if self.alternative_mpd_attempts == 0 {
             return invalid("alternative_mpd_attempts");
+        }
+        if self.max_alternative_events == 0 {
+            return invalid("max_alternative_events");
         }
         if self.rotate_after_failures == 0 {
             return invalid("rotate_after_failures");

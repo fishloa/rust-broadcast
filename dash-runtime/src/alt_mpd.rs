@@ -313,6 +313,10 @@ pub(crate) struct AltScheduler {
     pending_no_jump: VecDeque<u64>,
     /// Where the seek that skipped `pending_no_jump` landed.
     seek_target: Duration,
+    /// The playhead of the last queue rebuild. New events at that same
+    /// playhead are inserted in order instead of rebuilding the queue for
+    /// every event of one MPD (5.16.2.2.3).
+    last_queue_php: Option<Duration>,
 }
 
 fn apda(event: &AltEvent, apd: Option<Duration>, prta: Duration) -> Option<Duration> {
@@ -375,16 +379,54 @@ impl AltScheduler {
             .collect();
         ids.sort_unstable();
         self.queue = ids.into_iter().map(|(_, id)| id).collect();
+        self.last_queue_php = Some(php);
+    }
+
+    fn queueable(&self, id: u64, php: Duration) -> bool {
+        self.table.get(&id).is_some_and(|e| {
+            e.event.before_end(php)
+                && (!e.event.execute_once || e.count == 0)
+                && !self.entered.contains(&id)
+        })
+    }
+
+    fn insert_queued(&mut self, id: u64, php: Duration) {
+        if !self.queueable(id, php) {
+            return;
+        }
+        let prt = self.table.get(&id).map(|e| e.event.prt).unwrap_or_default();
+        let at = self.queue.partition_point(|q| {
+            self.table
+                .get(q)
+                .is_some_and(|e| (e.event.prt, *q) < (prt, id))
+        });
+        self.queue.insert(at, id);
+    }
+
+    /// Drop events no longer named by the MPD, except one still playing.
+    pub(crate) fn prune(&mut self, keep: &BTreeSet<u64>, playing: Option<u64>) {
+        self.table
+            .retain(|id, _| keep.contains(id) || playing == Some(*id));
+        self.entered.retain(|id| self.table.contains_key(id));
+        self.queue.retain(|id| self.table.contains_key(id));
+        self.pending_no_jump
+            .retain(|id| self.table.contains_key(id));
+    }
+
+    #[must_use]
+    pub(crate) fn table_len(&self) -> usize {
+        self.table.len()
     }
 
     /// 5.16.2.2.4: an event arrived in an MPD (or an update of it) at
     /// playhead `php`. A known event changes only when `status` is
     /// `update`; the playing presentation takes the new APDA and RT only.
     pub fn on_receive(&mut self, event: AltEvent, status: Option<EventStatus>, php: Duration) {
-        match self.table.get_mut(&event.id) {
+        let id = event.id;
+        let inserted = match self.table.get_mut(&id) {
             None => {
                 self.table.insert(
-                    event.id,
+                    id,
                     Entry {
                         event,
                         count: 0,
@@ -393,6 +435,7 @@ impl AltScheduler {
                         prta: None,
                     },
                 );
+                true
             }
             Some(old) if status == Some(EventStatus::Update) && old.event != event => {
                 if old.event.uri != event.uri {
@@ -400,16 +443,21 @@ impl AltScheduler {
                     old.apd = None;
                 }
                 old.event = event.clone();
-                if let Some(p) = self.playing.as_mut().filter(|p| p.event.id == event.id) {
+                if let Some(p) = self.playing.as_mut().filter(|p| p.event.id == id) {
                     let keep = (p.event.uri.clone(), p.event.prt);
                     p.event = event;
                     (p.event.uri, p.event.prt) = keep;
                     p.apda = apda(&p.event, p.apd, p.prta);
                 }
+                false
             }
             Some(_) => return,
+        };
+        if inserted && self.last_queue_php == Some(php) {
+            self.insert_queued(id, php);
+        } else {
+            self.reset_queue(php);
         }
-        self.reset_queue(php);
     }
 
     /// The events whose alternative MPD should be fetched now: queued,

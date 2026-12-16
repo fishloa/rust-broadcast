@@ -119,6 +119,8 @@ struct RepState {
     set_pos: usize,
     rep_key: String,
     joined: bool,
+    /// Whether a superseded representation was drained and its plan freed.
+    released: bool,
     /// Whether a seek target has been applied to `next_issue`.
     positioned: bool,
     last_time: Option<u64>,
@@ -250,6 +252,8 @@ pub struct StateSize {
     pub outputs: usize,
     /// Live-only bookkeeping entries (early waits, missing-segment flags).
     pub live: usize,
+    /// Alternative MPD events held in the scheduler tables.
+    pub alt_events: usize,
     /// Track identities holding an allocated `TrackId` range (current and previous Period only).
     pub track_identities: usize,
 }
@@ -273,6 +277,10 @@ pub struct DashClient {
     dash: DashConfig,
     mpd_url: Url,
     doc_url: Option<Url>,
+    /// The origin and scheme pin of the presentation being played. An
+    /// alternative presentation keeps the main MPD's pin while resolving
+    /// its own URLs against its document.
+    policy_doc: Option<Url>,
     mpd_query: Option<String>,
     phase: Phase,
     want_mpd: bool,
@@ -535,6 +543,7 @@ impl DashClient {
             dash,
             mpd_url,
             doc_url,
+            policy_doc: None,
             mpd_query,
             phase: Phase::NeedMpd,
             want_mpd: true,
@@ -655,8 +664,15 @@ impl DashClient {
         let mut out = Vec::new();
         let mut notices = Vec::new();
         let mut received = Vec::new();
+        let mut alt_periods = BTreeSet::new();
+        let mut alt_events = BTreeSet::new();
+        let mut selection_keys = BTreeSet::new();
+        let mut preselection_keys = BTreeSet::new();
         let mut unhandled = mpd.features.inband_event_stream;
         for (index, period) in mpd.periods.iter().enumerate() {
+            if let Some(key) = alt::period_key(mpd, index) {
+                alt_periods.insert(key);
+            }
             let length = timings
                 .get(index)
                 .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
@@ -677,7 +693,10 @@ impl DashClient {
                             notices.push(Notice::AlternativeMpdUrlAttribute);
                         }
                         match alt {
-                            Ok(alt) => received.push((index, alt, event.status)),
+                            Ok(alt) => {
+                                alt_events.insert(alt.id);
+                                received.push((index, alt, event.status));
+                            }
                             Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
                         }
                     } else if let Some(sel) =
@@ -687,6 +706,7 @@ impl DashClient {
                         match sel {
                             Ok(sel) => {
                                 let key = (period.id.clone(), sel.id, sel.start);
+                                selection_keys.insert(key.clone());
                                 if self.selections_seen.insert(key) {
                                     out.push(Output::NonLinearSelection {
                                         period: index,
@@ -704,6 +724,7 @@ impl DashClient {
             for pre in &period.preselections {
                 if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
                     let key = (period.id.clone(), pre.id.clone());
+                    preselection_keys.insert(key.clone());
                     if self.supplementary_seen.insert(key) {
                         out.push(Output::SupplementaryVideo {
                             period: index,
@@ -716,9 +737,14 @@ impl DashClient {
         for n in notices {
             self.notice_once(n);
         }
+        self.prune_alt_events(&alt_periods, &alt_events);
         for (period, event, status) in received {
             self.receive_alt_event(period, event, status);
         }
+        self.selections_seen
+            .retain(|key| selection_keys.contains(key));
+        self.supplementary_seen
+            .retain(|key| preselection_keys.contains(key));
         self.alt_apply_update(self.last_now);
         for o in out {
             self.outputs.push_back(o);
@@ -778,6 +804,7 @@ impl DashClient {
             queued: self.queue.len(),
             outputs: self.outputs.len(),
             live: self.live.as_ref().map_or(0, live::Live::bookkeeping),
+            alt_events: self.alt_event_count(),
             track_identities: self.track_ids.len(),
         }
     }
@@ -1045,6 +1072,7 @@ impl DashClient {
         let timings = period_timings(mpd);
         let mut pending = Vec::new();
         let mut coerced = false;
+        let mut refused = Vec::new();
         for (index, period) in mpd.periods.iter().enumerate() {
             let Some(import) = &period.imported_mpd else {
                 continue;
@@ -1055,6 +1083,10 @@ impl DashClient {
             let url = document
                 .join(&import.url)
                 .map_err(|_| "bad_imported_mpd_url")?;
+            if self.policy_url(url.clone()).is_err() {
+                refused.push(index);
+                continue;
+            }
             let start = timings.get(index).and_then(|t| t.start).unwrap_or_default();
             let resolution = crate::mpd::list::earliest_resolution(period, start);
             coerced |= resolution.coerced;
@@ -1071,6 +1103,9 @@ impl DashClient {
             });
         }
         self.pending_imports = pending;
+        for index in refused.into_iter().rev() {
+            self.fallback_period(index);
+        }
         if coerced {
             self.notice_once(Notice::ResolutionOffsetCoerced);
         }
@@ -1170,17 +1205,28 @@ impl DashClient {
             self.import_inflight = None;
         }
         let pending = self.pending_imports.remove(at);
-        let url = final_url
-            .and_then(|f| Url::parse(f).ok())
-            .unwrap_or(pending.url);
-        let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
-            Ok(imported) if crate::mpd::list::importable(&imported) => match self.mpd.as_mut() {
-                Some(target) => crate::mpd::list::merge(target, pending.period, &imported, &url),
-                None => false,
-            },
-            _ => false,
+        let url = match final_url {
+            Some(text) => Url::parse(text)
+                .ok()
+                .and_then(|url| self.policy_url(url).ok()),
+            None => self.policy_url(pending.url.clone()).ok(),
         };
-        if !merged {
+        if let Some(url) = url {
+            let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
+                Ok(imported) if crate::mpd::list::importable(&imported) => {
+                    match self.mpd.as_mut() {
+                        Some(target) => {
+                            crate::mpd::list::merge(target, pending.period, &imported, &url)
+                        }
+                        None => false,
+                    }
+                }
+                _ => false,
+            };
+            if !merged {
+                self.fallback_period(pending.period);
+            }
+        } else {
             self.fallback_period(pending.period);
         }
         self.start_list_periods();
@@ -1726,6 +1772,66 @@ impl DashClient {
         });
     }
 
+    /// A superseded representation keeps its plan while a queued slot or a
+    /// request still refers to it; once drained, the plan, candidates and
+    /// index are freed and its id is removed from the address table.
+    fn prune_superseded(&mut self, pi: usize, li: usize) {
+        let last = self.periods[pi].lanes[li].reps.len().checked_sub(1);
+        let Some(last) = last else {
+            return;
+        };
+        for ri in 0..last {
+            if self.periods[pi].lanes[li].reps[ri].released {
+                continue;
+            }
+            let rep_id = self.periods[pi].lanes[li].reps[ri].id;
+            let queued = self.periods[pi].lanes[li]
+                .queue
+                .iter()
+                .any(|slot| slot.rep == ri);
+            let in_use = |id: &ResourceId| id.rep() == rep_id;
+            if queued
+                || self.reqs.keys().any(in_use)
+                || self.inflight.iter().any(in_use)
+                || self.parked.iter().any(in_use)
+            {
+                continue;
+            }
+            self.failures.retain(|id| !in_use(id));
+            self.rep_loc.remove(&rep_id);
+            if let Some(live) = &mut self.live {
+                live.missing_seen.remove(&rep_id);
+            }
+            let rep = &mut self.periods[pi].lanes[li].reps[ri];
+            rep.released = true;
+            rep.dead = true;
+            rep.plan = None;
+            rep.candidates.clear();
+            rep.index = None;
+            rep.demux = None;
+        }
+        while self.periods[pi].lanes[li]
+            .reps
+            .first()
+            .is_some_and(|r| r.released)
+        {
+            self.periods[pi].lanes[li].reps.remove(0);
+            for slot in &mut self.periods[pi].lanes[li].queue {
+                if slot.rep > 0 {
+                    slot.rep -= 1;
+                }
+            }
+            for loc in self.rep_loc.values_mut() {
+                if loc.0 == pi && loc.1 == li && loc.2 > 0 {
+                    loc.2 -= 1;
+                }
+            }
+            self.periods[pi].lanes[li].announced_rep = self.periods[pi].lanes[li]
+                .announced_rep
+                .and_then(|announced| announced.checked_sub(1));
+        }
+    }
+
     fn resolve(
         &self,
         rep: &RepState,
@@ -1766,6 +1872,12 @@ impl DashClient {
             let text = append_query(url.as_str(), q);
             url = Url::parse(&text).map_err(|_| DropCause::UnusableUrl)?;
         }
+        self.policy_url(url)
+    }
+
+    /// The one policy applied to every MPD-derived URL: alternative MPDs,
+    /// imported MPDs, BaseURLs, templates and `Location` share it.
+    fn policy_url(&self, url: Url) -> std::result::Result<Url, DropCause> {
         if url.scheme() == "data" {
             return Err(DropCause::Unsupported(Unsupported::DataUrl));
         }
@@ -1776,7 +1888,7 @@ impl DashClient {
             return Err(DropCause::SchemeDowngrade);
         }
         if !self.dash.cross_origin_urls
-            && let Some(doc) = &self.doc_url
+            && let Some(doc) = self.policy_doc.as_ref().or(self.doc_url.as_ref())
             && !url_ref::same_origin(doc, &url)
         {
             return Err(DropCause::CrossOrigin);
@@ -1794,7 +1906,11 @@ impl DashClient {
     pub(super) fn downgrades(&self, url: &Url) -> bool {
         !self.dash.allow_scheme_downgrade
             && url.scheme() == "http"
-            && self.doc_url.as_ref().is_some_and(|d| d.scheme() == "https")
+            && self
+                .policy_doc
+                .as_ref()
+                .or(self.doc_url.as_ref())
+                .is_some_and(|d| d.scheme() == "https")
     }
 
     /// `url` with the Annex I parameters of request type `kind` that
@@ -2155,6 +2271,7 @@ impl DashClient {
             set_pos: at.set,
             rep_key: rep.id.clone(),
             joined: mpd.kind != PresentationType::Dynamic,
+            released: false,
             positioned: false,
             last_time: None,
             demux: None,
@@ -2909,6 +3026,7 @@ impl DashClient {
                     SlotState::Issued | SlotState::Held(_) => {}
                 }
             }
+            self.prune_superseded(pi, li);
         }
     }
 
@@ -3280,10 +3398,12 @@ impl DashClient {
                 state: SlotState::Marker,
             });
         }
+        self.prune_superseded(pi, li);
         let ri = self.periods[pi].lanes[li].reps.len();
         self.periods[pi].lanes[li].reps.push(rep);
         self.periods[pi].issue_done = false;
         self.register_rep(pi, li, ri);
+        self.prune_superseded(pi, li);
         Ok(())
     }
 }

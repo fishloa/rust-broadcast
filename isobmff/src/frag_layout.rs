@@ -27,6 +27,7 @@ use crate::movie_fragment::{
     TRUN_SAMPLE_COMPOSITION_TIME_OFFSET_PRESENT, TRUN_SAMPLE_DURATION_PRESENT,
     TRUN_SAMPLE_FLAGS_PRESENT, TRUN_SAMPLE_SIZE_PRESENT, TrackFragmentHeaderBox, TrafChild,
 };
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
@@ -342,6 +343,12 @@ impl FragmentLayout {
     /// order still lists every run.
     #[must_use]
     pub fn truncated_to(mut self, delivered: &[(TrackId, usize)]) -> Self {
+        self.truncate_to(delivered);
+        self
+    }
+
+    /// Apply [`Self::truncated_to`] in place to a layout the caller owns.
+    pub(crate) fn truncate_to(&mut self, delivered: &[(TrackId, usize)]) {
         let mut left: Vec<(TrackId, usize)> = delivered.to_vec();
         for track in &mut self.tracks {
             let remaining = left
@@ -362,7 +369,11 @@ impl FragmentLayout {
                 *remaining -= take;
             }
         }
-        self
+    }
+
+    /// Cut a shared layout in place, copying only when another handle exists.
+    pub(crate) fn truncate_shared(layout: &mut Arc<Self>, delivered: &[(TrackId, usize)]) {
+        Arc::make_mut(layout).truncate_to(delivered);
     }
 
     /// The layout a parsed `moof` states, recorded at the absolute offset it
@@ -752,5 +763,38 @@ mod tests {
         assert_eq!(counts, vec![vec![4, 1], vec![0]]);
         assert_eq!(cut.tracks[0].runs[1].sample_flags.len(), 1);
         assert_eq!(cut.tracks[0].children.len(), 2, "every run stays listed");
+    }
+
+    #[test]
+    fn a_shared_layout_is_cut_without_dropping_the_truncation() {
+        let run = RunLayout {
+            version: 0,
+            fields: RunFields::default(),
+            data_offset: true,
+            first_sample_flags: None,
+            sample_flags: vec![1; 4],
+            sample_count: 4,
+            trailing: Vec::new(),
+        };
+        let track = TrackFragmentLayout {
+            track_id: TrackId::new(1),
+            tfhd: TrackFragmentHeaderLayout::default(),
+            tfdt_version: 1,
+            base_decode_time: None,
+            children: vec![TrafChild::Trun(0)],
+            runs: vec![run],
+        };
+        let mut layout = Arc::new(FragmentLayout {
+            sequence_number: 1,
+            tracks: vec![track],
+            children: vec![MoofChild::Traf(0)],
+            media: MediaPlacement::AfterMoof,
+            before: Vec::new(),
+            between: Vec::new(),
+        });
+        let alias = Arc::clone(&layout);
+        FragmentLayout::truncate_shared(&mut layout, &[(TrackId::new(1), 2)]);
+        assert_eq!(layout.tracks[0].runs[0].sample_count, 2);
+        assert_eq!(alias.tracks[0].runs[0].sample_count, 4);
     }
 }

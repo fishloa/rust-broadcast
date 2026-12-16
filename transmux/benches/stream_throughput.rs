@@ -18,7 +18,7 @@ use test_alloc::ProcessProfile;
 use test_harness::big_media::{BigFmp4Options, write_big_fmp4};
 use test_harness::collect::{Collected, drive, isobmff_limits, media_from_ts};
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
-use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
+use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
 use transmux::matroska_demux::{MatroskaDemux, MatroskaDemuxConfig, MatroskaInput};
 use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::mux_stage::{
@@ -1003,7 +1003,12 @@ where
 }
 
 fn encrypt_config(scheme: CencScheme) -> EncryptConfig {
-    let cfg = EncryptConfig::new(scheme, KID, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        scheme,
+        KID,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     if scheme == CencScheme::Cbcs {
         cfg.with_pattern(CBCS_PATTERN)
     } else {

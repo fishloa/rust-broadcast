@@ -1615,11 +1615,13 @@ impl DashClient {
                         }
                     }
                 }
+                self.prune_superseded(pi, li);
                 let ri = self.periods[pi].lanes[li].reps.len();
                 push_marker(&mut self.periods[pi].lanes[li]);
                 self.periods[pi].lanes[li].reps.push(rep);
                 self.periods[pi].issue_done = false;
                 self.register_rep(pi, li, ri);
+                self.prune_superseded(pi, li);
             }
             Err(cause) => {
                 self.outputs.push_back(Output::TrackDropped {

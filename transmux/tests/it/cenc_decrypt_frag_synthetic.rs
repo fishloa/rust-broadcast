@@ -16,7 +16,7 @@ use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::cenc_decrypt::CencDecryptStage;
 use transmux::cenc_encrypt::CencEncryptStage;
 use transmux::cenc_segment::protect_init_segment;
-use transmux::{CodecConfig, EncryptConfig, KeyMap, Sample, SubsamplePolicy, TrackSpec};
+use transmux::{CodecConfig, EncryptConfig, IvGen, KeyMap, Sample, SubsamplePolicy, TrackSpec};
 
 const KID: [u8; 16] = [
     0xa7, 0xe6, 0x1c, 0x37, 0x3e, 0x21, 0x90, 0x33, 0xc2, 0x10, 0x91, 0xfa, 0x60, 0x7b, 0xf3, 0xb8,
@@ -35,11 +35,11 @@ fn clear_video_media() -> Media {
 }
 
 fn cenc_cfg(subsample: SubsamplePolicy) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID, subsample)
+    EncryptConfig::new(CencScheme::Cenc, KID, subsample, IvGen::Counter { base: 0 })
 }
 
 fn cbcs_cfg(subsample: SubsamplePolicy) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cbcs, KID, subsample)
+    EncryptConfig::new(CencScheme::Cbcs, KID, subsample, IvGen::Counter { base: 0 })
 }
 
 fn keys() -> KeyMap {
