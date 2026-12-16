@@ -3430,8 +3430,7 @@ impl Default for Config {
             routes: Vec::new(),
             request_timeout: crate::origin::DEFAULT_REQUEST_TIMEOUT,
             max_concurrent_requests: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS,
-            max_concurrent_requests_per_ip:
-                crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
+            max_concurrent_requests_per_ip: crate::origin::DEFAULT_MAX_CONCURRENT_REQUESTS_PER_IP,
             max_blocking_reloads_per_route: default_max_blocking_reloads_per_route(),
             max_concurrent_warms_per_route: default_max_concurrent_warms_per_route(),
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),

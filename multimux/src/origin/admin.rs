@@ -2706,5 +2706,4 @@ mod tests {
         assert_eq!(ctx.budget.idle_write_timeout(), Duration::from_millis(123));
         assert_eq!(ctx.budget.max_per_peer(), 7);
     }
-
 }

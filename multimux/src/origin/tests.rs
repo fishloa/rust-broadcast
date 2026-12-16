@@ -3255,6 +3255,7 @@ mod origin_tests {
         // Releasing the permit alone is not enough: the stalled h2 streams
         // must actually end, or their pinned bodies stay in memory.
         let mut ended = false;
+        let mut tail = Vec::new();
         let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
         while !ended && tokio::time::Instant::now() < deadline {
             let read = tokio::time::timeout(Duration::from_millis(300), socket.read(&mut buf))
@@ -3265,8 +3266,15 @@ mod origin_tests {
                 ended = true;
                 break;
             }
-            for chunk in buf[..read].chunks(9) {
-                if chunk.len() == 9 && chunk[3] == 3 {
+            tail.extend_from_slice(&buf[..read]);
+            while tail.len() >= 9 {
+                let len =
+                    usize::from(tail[0]) << 16 | usize::from(tail[1]) << 8 | usize::from(tail[2]);
+                if tail.len() < 9 + len {
+                    break;
+                }
+                let frame: Vec<u8> = tail.drain(..9 + len).collect();
+                if frame[3] == 3 || frame[3] == 7 {
                     ended = true;
                 }
             }
@@ -3418,11 +3426,13 @@ mod origin_tests {
         assert!(
             status.starts_with(b"HTTP/1.1 200"),
             "the next connection was refused: {}",
-            String::from_utf8_lossy(&status).lines().next().unwrap_or("")
+            String::from_utf8_lossy(&status)
+                .lines()
+                .next()
+                .unwrap_or("")
         );
 
         token.cancel();
         let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
     }
-
 }

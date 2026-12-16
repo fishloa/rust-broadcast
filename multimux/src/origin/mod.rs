@@ -561,6 +561,10 @@ impl LocalAddr {
 
 /// The exact 24-byte HTTP/2 connection preface. The origin's protocol sniff
 /// reads at most this much before handing the stream to hyper-util.
+/// Carriage return and line feed bytes of the HTTP/2 connection preface.
+const CR: u8 = 13;
+const LF: u8 = 10;
+
 const fn h2_preface() -> [u8; 24] {
     let mut out = [0u8; 24];
     let head = b"PRI * HTTP/2.0";
@@ -569,16 +573,25 @@ const fn h2_preface() -> [u8; 24] {
         out[index] = head[index];
         index += 1;
     }
-    out[14] = 13;
-    out[15] = 10;
-    out[16] = 13;
-    out[17] = 10;
-    out[18] = b'S';
-    out[19] = b'M';
-    out[20] = 13;
-    out[21] = 10;
-    out[22] = 13;
-    out[23] = 10;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    index += 1;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    index += 1;
+    out[index] = b'S';
+    index += 1;
+    out[index] = b'M';
+    index += 1;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
+    index += 1;
+    out[index] = CR;
+    index += 1;
+    out[index] = LF;
     out
 }
 

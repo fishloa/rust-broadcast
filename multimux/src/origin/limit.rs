@@ -359,7 +359,10 @@ impl Parking {
         in_blocking_pool: bool,
     ) -> Self {
         Self {
-            held: Arc::new(parking_lot::Mutex::new(Some(Permits { pooled, _peer: peer }))),
+            held: Arc::new(parking_lot::Mutex::new(Some(Permits {
+                pooled,
+                _peer: peer,
+            }))),
             blocking_pool,
             in_blocking_pool: Arc::new(std::sync::atomic::AtomicBool::new(in_blocking_pool)),
         }
@@ -446,7 +449,6 @@ impl Progress {
         self.advanced();
     }
 }
-
 
 /// The receiver is subscribed BEFORE spawning: a body that finishes before
 /// the task first runs must not leave a watchdog sleeping for the full idle.
@@ -653,9 +655,11 @@ where
         let peer_pool = {
             let mut peers = self.peers.lock();
             peers.retain(|_, sem| sem.available_permits() < self.max_per_peer);
-            Arc::clone(peers.entry(peer_ip).or_insert_with(|| {
-                Arc::new(Semaphore::new(self.max_per_peer))
-            }))
+            Arc::clone(
+                peers
+                    .entry(peer_ip)
+                    .or_insert_with(|| Arc::new(Semaphore::new(self.max_per_peer))),
+            )
         };
         let shutdown = req.extensions().get::<ConnectionShutdown>().cloned();
         let watchdog_counter = req
@@ -1177,10 +1181,11 @@ mod tests {
                 .uri("/cam1/media.m3u8")
                 .body(Body::empty())
                 .unwrap();
-            req.extensions_mut().insert(ConnectInfo(std::net::SocketAddr::new(
-                std::net::IpAddr::V4(std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3])),
-                1234,
-            )));
+            req.extensions_mut()
+                .insert(ConnectInfo(std::net::SocketAddr::new(
+                    std::net::IpAddr::V4(std::net::Ipv4Addr::new(ip[0], ip[1], ip[2], ip[3])),
+                    1234,
+                )));
             req
         };
 
@@ -1236,4 +1241,37 @@ mod tests {
         );
     }
 
+    /// #4953: the idle deadline must end the whole connection, not merely
+    /// free the permits: a body hyper never polls would otherwise keep its
+    /// pinned bytes alive in the transport buffer.
+    #[tokio::test]
+    async fn a_stalled_response_cancels_its_connection() {
+        struct PendingBody;
+        impl http_body::Body for PendingBody {
+            type Data = Bytes;
+            type Error = Infallible;
+            fn poll_frame(
+                self: Pin<&mut Self>,
+                _cx: &mut Context<'_>,
+            ) -> Poll<Option<Result<Frame<Bytes>, Infallible>>> {
+                Poll::Pending
+            }
+        }
+        let inner = tower::service_fn(|_req: Request<Body>| {
+            std::future::ready(Ok::<_, Infallible>(Response::new(Body::new(PendingBody))))
+        });
+        let layer = BudgetLimitLayer::new(4, 1, Duration::from_millis(20))
+            .with_idle_write_timeout(Duration::from_millis(20));
+        let mut svc = tower::Layer::layer(&layer, inner);
+        let shutdown = ConnectionShutdown::new();
+        let mut req = Request::builder()
+            .uri("/cam1/media.m3u8")
+            .body(Body::empty())
+            .unwrap();
+        req.extensions_mut().insert(shutdown.clone());
+        let _held = svc.call(req).await.expect("infallible");
+        tokio::time::timeout(Duration::from_millis(300), shutdown.cancelled())
+            .await
+            .expect("a stalled response must end its connection");
+    }
 }
