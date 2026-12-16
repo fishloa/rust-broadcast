@@ -48,7 +48,8 @@ use test_alloc::ThreadCounting;
 use test_harness::collect::Collected as Media;
 use test_harness::collect::CollectedSelectExt;
 use transmux::{
-    CencEncryptStage, CodecConfig, EncryptConfig, RtpPacketiserStage, Sample, SubsamplePolicy,
+    CencEncryptStage, CodecConfig, EncryptConfig, IvGen, RtpPacketiserStage, Sample,
+    SubsamplePolicy,
 };
 
 // Counts every allocation/deallocation made **by the calling thread**; thread-local
@@ -198,7 +199,12 @@ fn cenc_encrypt_allocation_count_over_real_fixture() {
     // rewrite overhead (subsample-map Vecs, IV buffers) does not.
     let total_payload: usize = media.tracks[0].samples.iter().map(|s| s.data.len()).sum();
 
-    let cfg = EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cenc,
+        KID,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
 
     reset_counters();
     encrypt_through_stage(media, cfg);
@@ -283,7 +289,12 @@ fn with_slices_repeated(media: &Media, slices_per_picture: usize) -> Media {
 }
 
 fn encrypt_allocations(media: Media) -> (usize, usize) {
-    let cfg = EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cenc,
+        KID,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     reset_counters();
     encrypt_through_stage(media, cfg);
     let (allocs, _, _) = snapshot_counters();
@@ -349,8 +360,13 @@ fn cbcs_encrypt_allocation_count_over_real_fixture() {
     let sample_count = media.tracks[0].samples.len();
     let total_payload: usize = media.tracks[0].samples.iter().map(|s| s.data.len()).sum();
 
-    let cfg =
-        EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::Video).with_pattern((1, 9));
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    )
+    .with_pattern((1, 9));
 
     reset_counters();
     encrypt_through_stage(media, cfg);

@@ -82,7 +82,7 @@ use bytes::{Bytes, BytesMut};
 
 use crate::error::{Error, Result};
 use broadcast_core::cenc::CencScheme;
-use isobmff::cenc::{KEY_LEN, SubSampleEntry, TrackEncryptionBox};
+use isobmff::cenc::{KEY_LEN, KeyedSubSample, SubSampleEntry, TrackEncryptionBox};
 
 /// Rewrite one sample's [`Bytes`] in place (media plane step 2b, G12 —
 /// `docs/superpowers/specs/2026-07-26-media-plane-architecture.md` §4).
@@ -190,6 +190,41 @@ fn validate_subsample_map(subsamples: &[SubSampleEntry], data_len: usize) -> Res
 /// happen. Shared by the encrypt and decrypt paths so both enforce the same
 /// bound; the decrypt path applies this to untrusted wire input.
 const VALID_IV_LENS: [usize; 2] = [8, 16];
+
+/// Validate a multi-key `senc` subsample map against the sample's own length
+/// before per-key shares are built. Each keyed run declares up to `u32::MAX`
+/// protected bytes while occupying only one entry, so a map that overruns the
+/// sample must be refused here, before a share can expand it into filler runs.
+pub(crate) fn validate_keyed_subsample_map(
+    subsamples: &[KeyedSubSample],
+    data_len: usize,
+) -> Result<()> {
+    let mut offset = 0u64;
+    for sub in subsamples {
+        offset = offset
+            .checked_add(u64::from(sub.bytes_of_clear_data))
+            .and_then(|value| value.checked_add(u64::from(sub.bytes_of_protected_data)))
+            .ok_or(Error::InvalidInput("CENC keyed subsample length overflow"))?;
+    }
+    let len = u64::try_from(data_len).map_err(|_| {
+        Error::InvalidInput("CENC keyed subsample sample length does not fit in u64")
+    })?;
+    if offset > len {
+        let need = usize::try_from(offset)
+            .map_err(|_| Error::InvalidInput("CENC keyed subsample range exceeds address space"))?;
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            need,
+            data_len,
+            "CENC keyed subsample range exceeds sample",
+        )));
+    }
+    if offset < len {
+        return Err(Error::InvalidInput(
+            "CENC keyed subsample map does not cover the whole sample: the uncovered bytes would be passed through unprotected",
+        ));
+    }
+    Ok(())
+}
 
 /// Reject an IV length that is not exactly 8 or 16 bytes.
 fn check_iv_len(len: usize) -> Result<()> {
@@ -463,8 +498,30 @@ fn resolve_cbcs_iv(iv: &[u8], tenc: &TrackEncryptionBox) -> Result<[u8; KEY_LEN]
 /// When both `crypt_byte_block` and `skip_byte_block` are `0` (no pattern
 /// configured — full-sample protection, e.g. some `cbcs` audio tracks) the
 /// entire range is treated as one `1`:`0` run (Common Encryption (de facto) note).
+#[cfg(test)]
 pub(crate) fn cbcs_pattern(
     key: &[u8; KEY_LEN],
+    chain_iv: &mut [u8; KEY_LEN],
+    crypt_byte_block: u8,
+    skip_byte_block: u8,
+    range: &mut [u8],
+    op: CbcsOp,
+) {
+    cbcs_pattern_with_cipher(
+        &aes::Aes128::new(key.into()),
+        chain_iv,
+        crypt_byte_block,
+        skip_byte_block,
+        range,
+        op,
+    );
+}
+
+/// One expanded key shared by every pattern run of a sample. Each CBC mode
+/// still needs its own IV state, so its clone of the key expansion is
+/// short-lived; the `aes` `zeroize` feature wipes those states on drop.
+fn cbcs_pattern_with_cipher(
+    cipher: &aes::Aes128,
     chain_iv: &mut [u8; KEY_LEN],
     crypt_byte_block: u8,
     skip_byte_block: u8,
@@ -477,10 +534,6 @@ pub(crate) fn cbcs_pattern(
         (crypt_byte_block as usize, skip_byte_block as usize)
     };
 
-    // One key expansion per call, reused by every pattern run. Each run gets
-    // fresh CBC state seeded from its own chain IV; the expanded round keys
-    // are cloned, not re-derived.
-    let cipher = aes::Aes128::new(key.into());
     let mut offset = 0usize;
     while offset < range.len() {
         let remaining = range.len() - offset;
@@ -612,9 +665,10 @@ fn cbc_ranges(
     op: CbcsOp,
     scope: ChainScope,
 ) {
+    let cipher = aes::Aes128::new(key.into());
     let mut chain_iv = seed_iv;
     if subsamples.is_empty() {
-        cbcs_pattern(key, &mut chain_iv, pattern.0, pattern.1, data, op);
+        cbcs_pattern_with_cipher(&cipher, &mut chain_iv, pattern.0, pattern.1, data, op);
         return;
     }
     let mut offset = 0usize;
@@ -624,8 +678,8 @@ fn cbc_ranges(
         if scope == ChainScope::Subsample {
             chain_iv = seed_iv;
         }
-        cbcs_pattern(
-            key,
+        cbcs_pattern_with_cipher(
+            &cipher,
             &mut chain_iv,
             pattern.0,
             pattern.1,
@@ -1317,5 +1371,22 @@ mod tests {
             assert_eq!(encrypted, clear, "decrypt pattern {crypt}:{skip}");
             assert_eq!(chain, C4, "decrypt chain pattern {crypt}:{skip}");
         }
+    }
+
+    #[test]
+    fn keyed_subsample_underrun_has_its_own_error() {
+        let error = validate_keyed_subsample_map(
+            &[KeyedSubSample {
+                key_index: 1,
+                bytes_of_clear_data: 2,
+                bytes_of_protected_data: 0,
+            }],
+            8,
+        )
+        .expect_err("the map covers only two of eight bytes");
+        assert!(
+            matches!(&error, Error::InvalidInput(message) if message.contains("does not cover the whole sample")),
+            "got {error:?}"
+        );
     }
 }

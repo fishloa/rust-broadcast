@@ -135,6 +135,15 @@ pub enum Error {
         #[source]
         source: alloc::boxed::Box<Error>,
     },
+    /// The caller's entropy seed is too short to derive stream keys from.
+    #[error("caller entropy seed is {len} bytes, fewer than the required {min}")]
+    #[non_exhaustive]
+    SeedTooShort {
+        /// The seed length the caller supplied.
+        len: usize,
+        /// The fewest bytes that may be used.
+        min: usize,
+    },
     /// A caller-supplied configuration value cannot work: refused when the
     /// configuration is built or first used, never repaired.
     #[error("invalid configuration {field}: {rule}")]

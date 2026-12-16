@@ -613,11 +613,14 @@ impl CliStream {
                                 ),
                                 discontinuous: segment.discontinuous,
                                 parts: core::mem::take(&mut stream.open_parts),
-                                map: Some(broadcast_hls::MapTag {
-                                    uri: String::from(HLS_INIT_FILE),
-                                    byte_range: None,
-                                    extra_attrs: Vec::new(),
-                                }),
+                                map: Some(
+                                    broadcast_hls::MapTag {
+                                        uri: String::from(HLS_INIT_FILE),
+                                        byte_range: None,
+                                        extra_attrs: Vec::new(),
+                                    }
+                                    .into(),
+                                ),
                                 ..Default::default()
                             });
                         }

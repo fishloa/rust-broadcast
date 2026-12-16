@@ -956,3 +956,15 @@ name = "transmux_cpix"
 path = "fuzz_targets/transmux_cpix.rs"
 test = false
 doc = false
+
+[[bin]]
+name = "sec_rtmp_server_post_hs"
+path = "fuzz_targets/sec_rtmp_server_post_hs.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "sec_srt_link"
+path = "fuzz_targets/sec_srt_link.rs"
+test = false
+doc  = false

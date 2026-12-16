@@ -27,6 +27,7 @@ serde      = { version = "1", optional = true, default-features = false, feature
 jiff       = { version = "1", default-features = false, features = ["alloc"] }
 
 [dev-dependencies]
+test-alloc    = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }
 serde_json    = { workspace = true }
 

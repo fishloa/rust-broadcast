@@ -24,6 +24,8 @@ mod libsrt_loss;
 mod libsrt_media;
 mod libsrt_rendezvous;
 mod libsrt_spawn_retry;
+#[cfg(feature = "link")]
+mod link_fuzz_entry;
 mod livecc_pacing;
 mod no_panic;
 mod numbers;
@@ -34,6 +36,8 @@ mod rendezvous_round_trip;
 mod retransmit_timestamp;
 mod rfc_vectors;
 mod send_sync;
+#[cfg(feature = "link")]
+mod srt_fuzz_seed;
 mod tokio_crypto_interop;
 mod trait_round_trip;
 mod tsbpd_delivery;

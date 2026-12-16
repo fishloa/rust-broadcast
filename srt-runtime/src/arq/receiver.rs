@@ -268,6 +268,17 @@ impl Receiver {
                 first_lost = self.next_expected;
             }
             if first_lost != seq_number && seq::seq_lt(first_lost, seq_number) {
+                // Every number in this gap would be held in `loss_list`, whose
+                // bound is the caller's window. At the half-range tie the
+                // order rule in `Modulus::gt` sees neither side as ahead, so
+                // the earlier window check does not bound this gap (#4959).
+                let span = seq::seq_forward(first_lost, seq_number);
+                if span > self.window() {
+                    return FeedOutcome {
+                        out_of_window: true,
+                        ..FeedOutcome::default()
+                    };
+                }
                 // `+ (2^31 - 1)` is `- 1` in the 31-bit sequence space.
                 let last_lost = seq::seq_add(seq_number, crate::packet::SEQ_NUMBER_MASK);
                 // Only this newly opened gap is filtered against the pending

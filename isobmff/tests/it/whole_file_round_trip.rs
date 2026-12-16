@@ -389,7 +389,7 @@ fn drive(bytes: &[u8]) -> Run {
             Step::Tracks(step_tracks) => tracks = step_tracks.to_vec(),
             Step::Fragment(info) => fragments.push(FragmentSamples {
                 sequence_number: info.sequence_number,
-                layout: info.layout.clone(),
+                layout: (*info.layout).clone(),
                 samples: Vec::new(),
             }),
             Step::Sample(sample) => {

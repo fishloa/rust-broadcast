@@ -1080,11 +1080,14 @@ fn render_cmaf_hls_playlist(segments: &[MeasuredSegment]) -> CliResult<String> {
                     )
                 })?,
                 discontinuous: segment.discontinuous,
-                map: Some(broadcast_hls::MapTag {
-                    uri: String::from(HLS_INIT_FILE),
-                    byte_range: None,
-                    extra_attrs: Vec::new(),
-                }),
+                map: Some(
+                    broadcast_hls::MapTag {
+                        uri: String::from(HLS_INIT_FILE),
+                        byte_range: None,
+                        extra_attrs: Vec::new(),
+                    }
+                    .into(),
+                ),
                 ..Default::default()
             })
         })

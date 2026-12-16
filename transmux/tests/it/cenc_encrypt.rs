@@ -173,8 +173,12 @@ fn snapshot(media: &Media) -> Vec<Bytes> {
         .collect()
 }
 
+fn cenc_cfg_with(iv: IvGen) -> EncryptConfig {
+    EncryptConfig::new(CencScheme::Cenc, KID_A, SubsamplePolicy::Video, iv)
+}
+
 fn cenc_cfg() -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID_A, SubsamplePolicy::Video)
+    cenc_cfg_with(IvGen::Counter { base: 0 })
 }
 
 /// `cenc` IR round trip: two encrypt passes with the identical deterministic
@@ -221,8 +225,13 @@ fn cbcs_encrypt_changes_bytes_and_records_well_formed_metadata() {
     let mut media_a = clear_video_media();
     let original = snapshot(&media_a);
 
-    let cfg_a =
-        EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video).with_pattern((1, 9));
+    let cfg_a = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    )
+    .with_pattern((1, 9));
     encrypt_into(KEY_A, &mut media_a, &cfg_a).expect("encrypt (key A)");
     let encrypted_a = snapshot(&media_a);
     assert_ne!(encrypted_a, original, "cbcs encrypt must change bytes");
@@ -287,7 +296,7 @@ fn explicit_iv_count_mismatch_errors() {
     let mut media = clear_video_media();
     let n = media.tracks[0].samples.len();
     assert!(n > 1, "fixture must have more than one sample to bite");
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(vec![vec![0u8; 8]; n - 1]));
+    let cfg = cenc_cfg_with(IvGen::Explicit(vec![vec![0u8; 8]; n - 1]));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -300,7 +309,7 @@ fn explicit_iv_count_mismatch_errors() {
 fn explicit_iv_too_long_errors() {
     let mut media = clear_video_media();
     let n = media.tracks[0].samples.len();
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(vec![vec![0u8; 17]; n]));
+    let cfg = cenc_cfg_with(IvGen::Explicit(vec![vec![0u8; 17]; n]));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -316,7 +325,7 @@ fn explicit_iv_too_long_errors() {
 fn explicit_iv_empty_errors() {
     let mut media = clear_video_media();
     let n = media.tracks[0].samples.len();
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(vec![vec![]; n]));
+    let cfg = cenc_cfg_with(IvGen::Explicit(vec![vec![]; n]));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -330,7 +339,7 @@ fn explicit_iv_empty_errors() {
 fn explicit_iv_wrong_uniform_length_errors() {
     let mut media = clear_video_media();
     let n = media.tracks[0].samples.len();
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(vec![vec![0u8; 12]; n]));
+    let cfg = cenc_cfg_with(IvGen::Explicit(vec![vec![0u8; 12]; n]));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -364,7 +373,7 @@ fn explicit_iv_valid_lengths_are_ok() {
     for len in [8usize, 16] {
         let mut media = clear_video_media();
         let n = media.tracks[0].samples.len();
-        let cfg = cenc_cfg().with_iv(IvGen::Explicit(distinct_ivs(n, len)));
+        let cfg = cenc_cfg_with(IvGen::Explicit(distinct_ivs(n, len)));
         encrypt_into(KEY_A, &mut media, &cfg)
             .unwrap_or_else(|e| panic!("{len}-byte explicit IV must be accepted: {e:?}"));
     }
@@ -382,7 +391,7 @@ fn explicit_duplicate_ivs_error() {
     assert!(n > 1, "fixture must have more than one sample to bite");
     let mut ivs = distinct_ivs(n, 8);
     ivs[n - 1] = ivs[0].clone(); // one repeat, everything else distinct
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(ivs));
+    let cfg = cenc_cfg_with(IvGen::Explicit(ivs));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -406,7 +415,7 @@ fn explicit_iv_count_is_per_media_not_per_track() {
     );
 
     // Old (per-track) meaning: rejected.
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(distinct_ivs(first_track_n, 8)));
+    let cfg = cenc_cfg_with(IvGen::Explicit(distinct_ivs(first_track_n, 8)));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::CencIvList { .. }),
@@ -416,7 +425,7 @@ fn explicit_iv_count_is_per_media_not_per_track() {
     // New (per-Media) meaning: accepted, and every recorded IV is the one
     // supplied for that (track, sample) position, in order.
     let ivs = distinct_ivs(total, 8);
-    let cfg = cenc_cfg().with_iv(IvGen::Explicit(ivs.clone()));
+    let cfg = cenc_cfg_with(IvGen::Explicit(ivs.clone()));
     encrypt_into(KEY_A, &mut media, &cfg).expect("a Media-wide IV list must be accepted");
     assert_eq!(
         all_recorded_ivs(&media),
@@ -433,7 +442,7 @@ fn explicit_iv_count_is_per_media_not_per_track() {
 #[test]
 fn constant_iv_under_cenc_errors() {
     let mut media = clear_video_media();
-    let cfg = cenc_cfg().with_iv(IvGen::Constant([0x5Au8; 16]));
+    let cfg = cenc_cfg_with(IvGen::Constant([0x5Au8; 16]));
     let err = encrypt_into(KEY_A, &mut media, &cfg).unwrap_err();
     assert!(
         matches!(err, transmux::Error::InvalidInput(_)),
@@ -463,9 +472,8 @@ fn constant_iv_under_cbcs_still_works() {
         0xff,
     ];
     let original = snapshot(&media);
-    let cfg = cenc_cfg()
+    let cfg = cenc_cfg_with(IvGen::Constant(CONSTANT_IV))
         .with_scheme(CencScheme::Cbcs)
-        .with_iv(IvGen::Constant(CONSTANT_IV))
         .with_pattern((1, 9));
     encrypt_into(KEY_A, &mut media, &cfg)
         .expect("cbcs + constant IV is the standard convention and must be accepted");
@@ -644,7 +652,9 @@ fn rejected_encrypt_leaves_media_and_counter_untouched() {
     while stage.poll().is_some() {}
     let good_used = crate::cenc_support::run(&mut stage, &avc_media(4, false))
         .expect("valid media must encrypt after a rejected call");
-    let mut resumed = CencEncryptStage::resume(KEY_A, cenc_cfg(), consumed).expect("config");
+    let mut resumed =
+        CencEncryptStage::new(KEY_A, cenc_cfg_with(IvGen::Counter { base: consumed }))
+            .expect("config");
     let good_resumed = crate::cenc_support::run(&mut resumed, &avc_media(4, false))
         .expect("valid media must encrypt");
 
@@ -712,9 +722,13 @@ fn cbcs_encrypt(data: Vec<u8>, pattern: (u8, u8)) -> Result<Vec<u8>, transmux::E
     const IV: [u8; 16] = [0x11; 16];
     const KID: [u8; 16] = [0x22; 16];
     let mut media = whole_sample_media(data);
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Constant(IV))
-        .with_pattern(pattern);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID,
+        SubsamplePolicy::WholeSample,
+        IvGen::Constant(IV),
+    )
+    .with_pattern(pattern);
     encrypt_into(KEY, &mut media, &cfg)?;
     Ok(media.tracks[0].samples[0].data.to_vec())
 }
@@ -768,12 +782,9 @@ fn cbcs_zero_crypt_with_nonzero_skip_is_rejected() {
 fn counter_iv_at_u64_max_is_rejected_and_leaves_state_untouched() {
     let media = whole_sample_media((0..16u8).collect());
     let before = snapshot(&media);
-    let mut enc = CencEncryptStage::resume(
-        KEY_A,
-        cenc_cfg().with_subsample(SubsamplePolicy::WholeSample),
-        u64::MAX,
-    )
-    .expect("config");
+    let cfg = cenc_cfg_with(IvGen::Counter { base: u64::MAX })
+        .with_subsample(SubsamplePolicy::WholeSample);
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
 
     let err = crate::cenc_support::run(&mut enc, &media)
         .expect_err("an IV of exactly u64::MAX cannot be advanced past");
@@ -801,10 +812,11 @@ fn counter_iv_at_u64_max_is_rejected_and_leaves_state_untouched() {
 /// `u64::MAX`; the next one-sample call then has no room and is rejected.
 #[test]
 fn counter_iv_u64_max_minus_one_is_usable_once_then_rejects() {
-    let cfg = cenc_cfg().with_subsample(SubsamplePolicy::WholeSample);
+    let cfg = cenc_cfg_with(IvGen::Counter { base: u64::MAX - 1 })
+        .with_subsample(SubsamplePolicy::WholeSample);
 
     let media = whole_sample_media((0..16u8).collect());
-    let mut enc = CencEncryptStage::resume(KEY_A, cfg.clone(), u64::MAX - 1).expect("config");
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
     let media = crate::cenc_support::run(&mut enc, &media)
         .expect("u64::MAX - 1 is a valid IV and leaves the counter at u64::MAX");
     assert_eq!(enc.next_counter(), u64::MAX);
@@ -844,12 +856,9 @@ fn counter_iv_u64_max_minus_one_is_usable_once_then_rejects() {
 fn counter_iv_using_the_last_iv_in_a_multi_sample_call_is_rejected() {
     let media = counter_media(2);
     let before = snapshot(&media);
-    let mut enc = CencEncryptStage::resume(
-        KEY_A,
-        cenc_cfg().with_subsample(SubsamplePolicy::WholeSample),
-        u64::MAX - 1,
-    )
-    .expect("config");
+    let cfg = cenc_cfg_with(IvGen::Counter { base: u64::MAX - 1 })
+        .with_subsample(SubsamplePolicy::WholeSample);
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
 
     let err = crate::cenc_support::run(&mut enc, &media)
         .expect_err("next_counter + 2 overflows, so the call must be rejected");
@@ -878,9 +887,10 @@ fn counter_iv_using_the_last_iv_in_a_multi_sample_call_is_rejected() {
 /// makes `resume()` reuse IVs after a restart (AES-CTR keystream reuse).
 #[test]
 fn next_counter_reports_samples_consumed_and_resume_continues_from_it() {
-    let cfg = cenc_cfg().with_subsample(SubsamplePolicy::WholeSample);
+    let cfg =
+        cenc_cfg_with(IvGen::Counter { base: 7 }).with_subsample(SubsamplePolicy::WholeSample);
 
-    let mut enc = CencEncryptStage::resume(KEY_A, cfg.clone(), 7).expect("config");
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
     assert_eq!(enc.next_counter(), 7, "resume takes the given counter");
     let media = crate::cenc_support::run(&mut enc, &counter_media(3)).expect("encrypt 3 samples");
     assert_eq!(enc.next_counter(), 10, "3 samples consumed counters 7,8,9");
@@ -909,9 +919,13 @@ fn next_counter_reports_samples_consumed_and_resume_continues_from_it() {
 // ---------------------------------------------------------------------------
 
 fn cbcs_pattern_config(pattern: (u8, u8)) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Constant([0x11u8; 16]))
-        .with_pattern(pattern)
+    EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::WholeSample,
+        IvGen::Constant([0x11u8; 16]),
+    )
+    .with_pattern(pattern)
 }
 
 /// 15 is the largest value a `cbcs` pattern component may take (ISO/IEC
@@ -984,8 +998,12 @@ fn ctr_iv(value: u64) -> Vec<u8> {
 }
 
 fn cenc_explicit_config(ivs: Vec<Vec<u8>>) -> EncryptConfig {
-    EncryptConfig::new(CencScheme::Cenc, KID_A, SubsamplePolicy::WholeSample)
-        .with_iv(IvGen::Explicit(ivs))
+    EncryptConfig::new(
+        CencScheme::Cenc,
+        KID_A,
+        SubsamplePolicy::WholeSample,
+        IvGen::Explicit(ivs),
+    )
 }
 
 /// One length-prefixed AVC NAL unit: 4-byte length prefix, 1-byte header,
@@ -1234,7 +1252,12 @@ const HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES: [(u16, u32); 15] = [
 fn the_hevc_cbcs_subsample_map_is_the_one_both_tools_write() {
     let original = hevc_media();
     let mut media = hevc_media();
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt HEVC");
     let protections = sample_protections(&media.tracks[0]);
     assert_eq!(protections.len(), HEVC_MAIN_TS_CBCS_TOOL_SUBSAMPLES.len());
@@ -1273,7 +1296,12 @@ fn the_hevc_cbcs_subsample_map_is_the_one_both_tools_write() {
 fn nal_aware_subsampling_clears_the_two_byte_vvc_header() {
     let original = vvc_media();
     let mut media = vvc_media();
-    let cfg = EncryptConfig::new(CencScheme::Cbcs, KID_A, SubsamplePolicy::Video);
+    let cfg = EncryptConfig::new(
+        CencScheme::Cbcs,
+        KID_A,
+        SubsamplePolicy::Video,
+        IvGen::Counter { base: 0 },
+    );
     encrypt_into(KEY_A, &mut media, &cfg).expect("encrypt VVC");
     assert_nal_subsample_map(&original, &media, &|_| 2, false);
 }

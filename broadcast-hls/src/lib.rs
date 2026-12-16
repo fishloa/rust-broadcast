@@ -170,6 +170,7 @@ use alloc::collections::BTreeMap;
 use alloc::collections::BTreeSet;
 use alloc::format;
 use alloc::string::{String, ToString};
+use alloc::sync::Arc;
 use alloc::vec::Vec;
 
 use core::time::Duration;
@@ -322,6 +323,106 @@ pub struct MapTag {
     /// Unmodeled attributes, retained so `REQ-` prefixed names can fire
     /// RFC 8216bis §8 row 12. Sorted by name on parse (deterministic).
     pub extra_attrs: Vec<(String, AttrValue)>,
+}
+
+/// A Media Initialization Section shared by every segment it applies to.
+///
+/// `EXT-X-MAP` carries forward until the next map (RFC 8216bis §4.4.4.5), so
+/// storing one copy per segment makes the playlist's heap size proportional
+/// to the product of the map's size and the segment count (issue #4938).
+/// Cloning this handle shares the map without copying its URI or attributes.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct SharedMap(Arc<MapTag>);
+
+impl SharedMap {
+    /// Share one `EXT-X-MAP` value.
+    #[must_use]
+    pub fn new(map: MapTag) -> Self {
+        Self(Arc::new(map))
+    }
+
+    /// Whether both handles name the same shared value, without comparing
+    /// the (possibly very large) URI and attributes (#4938).
+    #[must_use]
+    pub fn same_source(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// A process-local identity for this shared value, unique only while the
+    /// handle is alive. Interning callers must drop stored ids with their
+    /// handles to avoid comparing an id that has been reused (#4938).
+    #[must_use]
+    pub fn source_id(&self) -> usize {
+        Arc::as_ptr(&self.0) as usize
+    }
+}
+
+impl core::ops::Deref for SharedMap {
+    type Target = MapTag;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<MapTag> for SharedMap {
+    fn as_ref(&self) -> &MapTag {
+        &self.0
+    }
+}
+
+impl From<MapTag> for SharedMap {
+    fn from(map: MapTag) -> Self {
+        Self::new(map)
+    }
+}
+
+impl PartialEq<MapTag> for SharedMap {
+    fn eq(&self, other: &MapTag) -> bool {
+        **self == *other
+    }
+}
+
+impl PartialEq<SharedMap> for MapTag {
+    fn eq(&self, other: &SharedMap) -> bool {
+        *self == **other
+    }
+}
+
+/// A Media Encryption Key shared by every segment it applies to.
+///
+/// `EXT-X-KEY` carries forward until the next key (RFC 8216bis §4.4.4.4), so
+/// one copy per segment makes resolving a playlist's keys cost the product of
+/// the key's size and the segment count (issue #4938).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedKey(Arc<MediaKey>);
+
+impl SharedKey {
+    /// Share one `EXT-X-KEY` value.
+    #[must_use]
+    pub fn new(key: MediaKey) -> Self {
+        Self(Arc::new(key))
+    }
+}
+
+impl core::ops::Deref for SharedKey {
+    type Target = MediaKey;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<MediaKey> for SharedKey {
+    fn as_ref(&self) -> &MediaKey {
+        &self.0
+    }
+}
+
+impl From<MediaKey> for SharedKey {
+    fn from(key: MediaKey) -> Self {
+        Self::new(key)
+    }
 }
 
 /// `TYPE` attribute of `#EXT-X-PRELOAD-HINT` (RFC 8216bis §4.4.5.3).
@@ -503,7 +604,7 @@ pub struct OpenSegment {
     /// last `#EXT-X-MAP` seen, whether or not any segment has *closed* yet.
     /// `None` if no `#EXT-X-MAP` has appeared at all (rare in practice — a
     /// live LL-HLS playlist's very first segment normally needs one).
-    pub map: Option<MapTag>,
+    pub map: Option<SharedMap>,
     /// Verbatim segment-scoped tag lines (the [`MediaSegment::pre_tags`]
     /// counterpart for the open segment): segment-defining tags that appear
     /// after the last closed segment but before the pending one — e.g. a
@@ -545,8 +646,8 @@ impl OpenSegment {
     }
 
     /// Attach the Media Initialization Section in effect for this segment.
-    pub fn with_map(mut self, map: MapTag) -> Self {
-        self.map = Some(map);
+    pub fn with_map(mut self, map: impl Into<SharedMap>) -> Self {
+        self.map = Some(map.into());
         self
     }
 }
@@ -1021,7 +1122,7 @@ pub struct MediaSegment {
     /// the value forward onto every segment it applies to — so this field
     /// is `Some` on every segment covered by a given `#EXT-X-MAP`, not just
     /// the one it was written before.
-    pub map: Option<MapTag>,
+    pub map: Option<SharedMap>,
     /// `#EXT-X-GAP` (RFC 8216bis §4.4.4.7) — `true` if this segment's URI
     /// does not contain media data and should not be loaded by clients.
     /// Applies to exactly the one segment it is rendered against (no

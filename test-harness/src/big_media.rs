@@ -1237,7 +1237,7 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
     use broadcast_core::cenc::CencScheme;
     use broadcast_core::ids::TrackId;
     use broadcast_core::stage::{Instant, Stage};
-    use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, SubsamplePolicy};
+    use transmux::cenc_encrypt::{CencEncryptStage, EncryptConfig, IvGen, SubsamplePolicy};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{CmafMuxStage, FragmentCut};
 
@@ -1278,6 +1278,7 @@ fn write_big_fmp4_cenc(path: &Path, opts: &BigFmp4Options) -> BigFmp4 {
                 CencScheme::Cenc,
                 BIG_FMP4_CENC_KEY_ID,
                 SubsamplePolicy::Video,
+                IvGen::Counter { base: 0 },
             ),
         ),
     );

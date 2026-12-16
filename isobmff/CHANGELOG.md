@@ -9,10 +9,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The reader remembers at most the caller's `max_remembered_indexes` distinct `sidx` offsets and presentation times, with map lookup instead of a linear scan, so a file of many small index boxes no longer costs quadratic CPU or an unbounded seen-set. An sidx offset below the remembered high-water mark is treated as unknown rather than new, so seeking back does not spend the carried-index budget or report false damage; presentation times still dedup by exact match, so muxed tracks keep indexes in their own timescales (#4932).
+- The reader drains warnings from a queue in constant time, and a `moof` with many track fragments for a track the `moov` does not declare now reports one `undeclared-track` finding per track per fragment instead of one per `traf`, so a hostile fragment no longer spends quadratic time moving the warning queue (#4931).
+- `ItemReader` shares an associated property between all the items that name it instead of deep-copying it per association, keeps one association per item/property index (merging a later essential bit), and treats index 0 as "no property" as before (#4930). A hostile still image with one large opaque property and thousands of repeated associations no longer amplifies its heap by the association count.
 - `Vp9ConfigurationBox::rfc6381` and `rfc6381_for` write the optional codecs-string fields (`.CC.cp.tc.mc.FF`) when one of them states something other than its default, so a 4:4:4 or full-range stream is no longer named by the short form that stands for 4:2:0 legal range (VP Codec ISO Media File Format Binding, "Codecs Parameter String"; #4880).
+
+### Breaking
+
+- `FragmentInfo::layout` is now an `Arc<FragmentLayout>` rather than an owned `FragmentLayout`; the reader's pending fragment layout is shared too, and a resolved fragment's info is moved to the caller instead of copied, so reading a fragmented file no longer deep-copies each fragment's recorded wire layout twice. No layout bytes or field values change (#4946).
 
 ### Changed
 
+- `fragmented_segment` writes `moof`, the `mdat` header and the samples straight into one output buffer, choosing the 64-bit `mdat` header when the payload needs it, so an unprotected fragment's media is copied once instead of four times. `moof_offset` and the derived `trun` offsets use the real header width on both the moof-first and media-first paths. Bytes for unprotected fragments are unchanged (#4947).
 - `ItemWriter::add_item_from_range` takes its already-bounded in-memory file image as `file_bytes`; the error text now names the image instead of a source (#4560).
 
 ### Added

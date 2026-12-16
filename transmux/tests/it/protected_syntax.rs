@@ -30,7 +30,7 @@ use test_harness::collect::{
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::cenc_segment::{carry_unrecognised_protection, protect_init_segment};
 use transmux::{
-    CencEncryptStage, CodecConfig, EncryptConfig, Error, Sample, SubsamplePolicy,
+    CencEncryptStage, CodecConfig, EncryptConfig, Error, IvGen, Sample, SubsamplePolicy,
     video_picture_facts,
 };
 
@@ -84,8 +84,11 @@ fn without_pps(media: &Media) -> Media {
 }
 
 fn encrypt(media: &Media, scheme: CencScheme, policy: SubsamplePolicy) -> Media {
-    let mut stage =
-        CencEncryptStage::new(KEY, EncryptConfig::new(scheme, KID, policy)).expect("encryptor");
+    let mut stage = CencEncryptStage::new(
+        KEY,
+        EncryptConfig::new(scheme, KID, policy, IvGen::Counter { base: 0 }),
+    )
+    .expect("encryptor");
     crate::cenc_support::run(&mut stage, media).expect("encrypt")
 }
 
@@ -478,7 +481,12 @@ fn assert_unrecognised_passes_through(bytes: &[u8], scheme_type: [u8; 4]) {
     assert_eq!(refusal(decrypt(&media, keys())), wanted);
     let mut encryptor = CencEncryptStage::new(
         KEY,
-        EncryptConfig::new(CencScheme::Cenc, KID, SubsamplePolicy::Video),
+        EncryptConfig::new(
+            CencScheme::Cenc,
+            KID,
+            SubsamplePolicy::Video,
+            IvGen::Counter { base: 0 },
+        ),
     )
     .expect("encryptor");
     assert_eq!(
