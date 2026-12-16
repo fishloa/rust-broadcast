@@ -17,7 +17,7 @@ srt-runtime = "0.14"
 
 **Does:** parse and serialize every SRT packet type byte-exactly; run the HSv5 Caller/Listener and Rendezvous handshakes as state machines; run the ARQ reliability engine (loss detection, NAK, ACK/ACKACK, RTT), the TSBPD delivery scheduler (timestamp-based ordered release and too-late drop, with `SocketStats::too_late_dropped` counting the sequence numbers it gave up on), LiveCC pacing and FileCC window congestion control; and, behind features, do the AES-CTR payload crypto with key wrap and KM refresh, and drive all of it over real UDP sockets. The core is `no_std` + `alloc` and reads no clock: you call `tick()` and pass time in.
 
-**Does not:** wrap an MPEG-TS stream or choose a payload for you, implement the legacy Version-4 Rendezvous path (permanently out of scope), or implement CUBIC/BBR file-transfer congestion control. The sans-IO congestion controllers are not wired into `arq::Sender` (it has no CC hook), and the tokio adapter now encrypts and decrypts in its data path (AES-CTR per draft section 6, with KM refresh), accepting a `HandshakeConfig` with `crypto` set for AES-128/192/256 on the Caller, Listener and Rendezvous paths. Listener, rendezvous and tokio connections derive their Salt/SEK from a caller-supplied seed via `HandshakeConfig::with_crypto_seed` (or a fresh OS seed in the tokio adapter), never from caller-chosen raw key bytes, so one reused config cannot repeat a keystream (#4973). Encryption is negotiated end-to-end and verified against a real libsrt peer, including in Rendezvous mode.
+**Does not:** wrap an MPEG-TS stream or choose a payload for you, implement the legacy Version-4 Rendezvous path (permanently out of scope), or implement CUBIC/BBR file-transfer congestion control. The sans-IO congestion controllers are not wired into `arq::Sender` (it has no CC hook), and the tokio adapter now encrypts and decrypts in its data path (AES-CTR per draft section 6, with KM refresh), accepting a `HandshakeConfig` with `crypto` set for AES-128/192/256 on the Caller, Listener and Rendezvous paths. Encryption is negotiated end-to-end and verified against a real libsrt peer, including in Rendezvous mode.
 
 Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT input and push on this crate), test peers, and tooling that needs to inspect SRT packets.
 
@@ -36,7 +36,7 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 |---|---|---|
 | `std` | yes | Links the standard library. Without it the crate is `#![no_std]` and needs only `alloc`; the packet codecs and sans-IO engines are fully `no_std`. Also adds `url::SrtUrl`, the typed `srt://` URL (host/port, `streamid`, `latency`, `mode`, `passphrase`), which parses with the `url` crate. |
 | `serde` | no | `Serialize` on the public wire types. |
-| `crypto` | no | `crypto` (AES-CTR, RFC 3394 key wrap, PBKDF2/HMAC-SHA1), `handshake_sm::CryptoConfig` key exchange in the handshake, `km_refresh::KmRefreshDriver` (§6.1.6). Std-only dependencies; secrets are wiped on drop and compared in constant time. |
+| `crypto` | no | `crypto` (AES-CTR, RFC 3394 key wrap, PBKDF2/HMAC-SHA1), `handshake_sm::CryptoConfig` key exchange in the handshake (a passphrase and a `key_schedule::KeySeed`: every connection's Salt and SEK are derived from the seed and a per-connection `ConnectionNonce`, never supplied raw), `km_refresh::KmRefreshDriver` (§6.1.6). Std-only dependencies; secrets are wiped on drop and compared in constant time. |
 | `tokio` | no | `io::SrtSocket` and `io::SrtListener` over UDP (implies `std` and `link`): each connection sleeps until its own next deadline, datagrams are `bytes::Bytes`, `io::IoConfig` sets timeouts and `max_datagram`, rendezvous via `SrtSocket::rendezvous`, socket options (`SO_RCVBUF`, reuse) from the config's `UdpOptions` and the granted receive buffer from `recv_buffer_size`. Randomised ISN and socket id. |
 | `link` | no | The sans-IO one-connection engine: `Link`, `CallerLink`, `LinkSetup`, `Delivered`, `LinkCounts`, `LinkEnd` and `cookie`. Implies `crypto`; `tokio` implies `link`. |
 
@@ -69,7 +69,7 @@ use core::time::Duration;
 
 use srt_runtime::HandshakeConfig;
 use srt_runtime::caller::{CallerHandshake, CallerHandshakeState};
-use srt_runtime::handshake_sm::HandshakeOutput;
+use srt_runtime::handshake_sm::{ConnectionNonce, HandshakeOutput};
 use srt_runtime::listener::{ListenerHandshake, ListenerHandshakeState};
 use srt_runtime::packet::ControlPacket;
 
@@ -85,6 +85,8 @@ let mut caller = CallerHandshake::new(
     HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(Duration::from_millis(120)).with_mtu(1500).with_max_flow_window_size(8192).with_retransmit_after(Duration::from_millis(250)).with_max_retries(12)
         .with_latency(Duration::from_millis(180))
         .with_stream_id(Some("live/camera-1".into())),
+    // Fresh for every connection: an encrypting caller derives its Salt and SEK from it.
+    ConnectionNonce::new([0x4E; 16]),
 );
 // A real listener derives the SYN cookie from the peer address and a secret.
 let mut listener = ListenerHandshake::new(

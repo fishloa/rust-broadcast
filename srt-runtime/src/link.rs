@@ -36,7 +36,6 @@ use crate::packet::{
     SrtPacket, SrtTimestamp,
 };
 use crate::tsbpd::{TickOutcome, TsbpdScheduler};
-use sha2::{Digest, Sha256};
 
 use crate::km_refresh::{KeyParity, KmRefreshDriver, KmRefreshEvent, KmRefreshThresholds};
 use crate::packet::handshake::{EXT_TYPE_KMREQ, EXT_TYPE_KMRSP};
@@ -156,9 +155,8 @@ pub struct CallerParams {
     pub refuse_cleartext: bool,
 }
 
-/// Key Material and the advertised cipher must agree, and the passphrase that wraps the
-/// per-attempt SEK must be non-empty: wrapping it under a publicly known passphrase leaves the
-/// stream readable to every observer. Refused before any handshake packet is built.
+/// Key Material and the advertised cipher must agree (a [`crate::handshake_sm::CryptoConfig`]
+/// never holds an empty passphrase). Refused before any handshake packet is built.
 fn check_crypto_config(config: &HandshakeConfig) -> crate::Result<()> {
     let no_cipher = matches!(
         config.encryption_field,
@@ -170,20 +168,11 @@ fn check_crypto_config(config: &HandshakeConfig) -> crate::Result<()> {
             rule: "key material requires an advertised AES cipher",
         });
     }
-    match (&config.crypto, no_cipher) {
-        (None, false) => {
-            return Err(crate::Error::InvalidConfig {
-                field: "handshake.crypto.passphrase",
-                rule: "an advertised cipher requires a non-empty passphrase",
-            });
-        }
-        (Some(crypto), _) if crypto.passphrase.is_empty() => {
-            return Err(crate::Error::InvalidConfig {
-                field: "handshake.crypto.passphrase",
-                rule: "a passphrase must not be empty",
-            });
-        }
-        _ => {}
+    if config.crypto.is_none() && !no_cipher {
+        return Err(crate::Error::InvalidConfig {
+            field: "handshake.crypto.passphrase",
+            rule: "an advertised cipher requires a non-empty passphrase",
+        });
     }
     Ok(())
 }
@@ -259,36 +248,6 @@ impl CallerParams {
     pub fn with_read_idle(mut self, read_idle: Duration) -> Self {
         self.timers.read_idle = read_idle;
         self
-    }
-
-    /// Set the §6 passphrase a peer's Key Material is recovered with. The caller names the
-    /// key length explicitly: the draft names no default. The configured cipher is advertised
-    /// (or replaced by `encryption_field`) so the seed derives a real Salt and SEK (§6.1.5)
-    /// and a short seed is refused by [`CallerLink::new`]. The crypto config's own salt and
-    /// stream key are overwritten per attempt.
-    ///
-    /// [`EncryptionField::NoEncryption`] and [`EncryptionField::Reserved`] are invalid here;
-    /// [`CallerLink::new`] and [`CallerLink::connect`] refuse them with
-    /// [`crate::Error::InvalidConfig`] rather than send key material with no cipher.
-    ///
-    /// # Errors
-    /// [`crate::Error::InvalidConfig`] when `passphrase` is empty.
-    pub fn with_passphrase(
-        mut self,
-        passphrase: Vec<u8>,
-        encryption_field: EncryptionField,
-    ) -> crate::Result<Self> {
-        if passphrase.is_empty() {
-            return Err(crate::Error::InvalidConfig {
-                field: "handshake.crypto.passphrase",
-                rule: "a passphrase must not be empty",
-            });
-        }
-        self.handshake = self
-            .handshake
-            .with_encryption_field(encryption_field)
-            .with_crypto_seed(passphrase, self.key_refresh_seed.to_vec(), 0)?;
-        Ok(self)
     }
 
     /// Refuse cleartext DATA on a connection that negotiated encryption (see
@@ -886,7 +845,7 @@ impl Link {
                     .handshake
                     .crypto
                     .as_ref()
-                    .map(|c| c.passphrase.as_slice().to_vec())
+                    .map(|c| c.passphrase().to_vec())
                     .unwrap_or_default(),
             ),
             tx_keys: KeySet::initial(setup.params.sek.as_deref(), setup.params.salt),
@@ -1802,17 +1761,20 @@ impl Link {
         } else {
             self.crypto_key_len
         };
-        if self.key_refresh_seed.len() < MIN_KEY_REFRESH_SEED_LEN || key_len > KEY_LEN {
+        if self.key_refresh_seed.len() < MIN_SEED_LEN || key_len > KEY_LEN {
             self.key_refresh_failed(parity);
             return;
         }
         let draw = self.key_refresh_counter;
         self.key_refresh_counter = draw.saturating_add(1);
-        let mut salt = [0u8; crate::crypto::SALT_LEN];
-        salt.copy_from_slice(
-            &derive(&self.key_refresh_seed, LABEL_REFRESH_SALT, draw)[..crate::crypto::SALT_LEN],
+        let keys = crate::key_schedule::stream_keys(
+            &self.key_refresh_seed,
+            crate::key_schedule::KeyPurpose::Refresh,
+            &draw.to_be_bytes(),
+            key_len,
         );
-        let sek = derive(&self.key_refresh_seed, LABEL_REFRESH_SEK, draw)[..key_len].to_vec();
+        let salt = keys.salt;
+        let sek = keys.sek.to_vec();
         let Ok(kek) = crate::crypto::derive_kek(&self.crypto_passphrase, &salt, key_len) else {
             self.key_refresh_failed(parity);
             return;
@@ -1933,12 +1895,11 @@ impl Link {
 // CallerLink — the caller role: handshake, then a Link
 // ===========================================================================
 
-/// Width of a derived value: a SHA-256 digest, and the seed the tokio adapter gives it.
-pub const KEY_LEN: usize = 32;
+/// Width of a derived value ([`crate::key_schedule::DERIVED_LEN`]), and the seed the tokio
+/// adapter gives a link.
+pub const KEY_LEN: usize = crate::key_schedule::DERIVED_LEN;
 
-/// Fewest bytes of entropy a link's key-refresh seed may hold: a shorter seed would let the
-/// publicly derived refresh keys be enumerated.
-pub const MIN_KEY_REFRESH_SEED_LEN: usize = 16;
+use crate::key_schedule::MIN_SEED_LEN;
 
 const KEYSTREAM_PACKETS: u64 = crate::km_refresh::KEYSTREAM_PACKETS;
 /// Largest Socket ID either side may draw: the 30-bit field's range (§3).
@@ -1948,17 +1909,11 @@ const SEQ_NUMBER_MASK: u32 = 0x7FFF_FFFF;
 const LABEL_SOCKET_ID: &[u8] = b"srt-socket-id";
 const LABEL_ISN: &[u8] = b"srt-isn";
 const LABEL_REFRESH_SEED: &[u8] = b"srt-refresh-seed";
-const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
-const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
+const LABEL_CONNECTION_NONCE: &[u8] = b"srt-connection-nonce";
 
-/// One value `seed` derives for `attempt` under `label`: the digest of the seed, the label and the
-/// attempt number. Nothing it returns is itself a secret: the seed is.
+/// The value `seed` derives for `attempt` under `label`, through the crate's one derivation.
 fn derive(seed: &[u8], label: &[u8], attempt: u64) -> [u8; KEY_LEN] {
-    let mut h = Sha256::new();
-    h.update(seed);
-    h.update(label);
-    h.update(attempt.to_be_bytes());
-    h.finalize().into()
+    crate::key_schedule::derive(seed, label, &attempt.to_be_bytes())
 }
 
 fn first_u32(bytes: &[u8; KEY_LEN]) -> u32 {
@@ -2005,35 +1960,25 @@ impl core::fmt::Debug for CallerLink {
 
 impl CallerLink {
     /// A link that has not opened yet. `seed` is the secret entropy every attempt derives its
-    /// Socket ID, ISN, initial stream key and refresh seed from, and `attempt` names this opening
-    /// (a reconnect is the next attempt, and derives fresh values).
+    /// Socket ID, ISN, refresh seed and [`crate::handshake_sm::ConnectionNonce`] from, and
+    /// `attempt` names this opening (a reconnect is the next attempt, and derives fresh values).
+    /// The initial Salt and SEK are derived from the configured
+    /// [`crate::handshake_sm::CryptoConfig`]'s seed and that nonce, so one `(seed, attempt)`
+    /// pair must never open two connections.
     ///
     /// # Errors
     /// [`crate::Error::InvalidConfig`] when Key Material is configured without an advertised
-    /// cipher.
+    /// cipher, or a cipher without Key Material.
     /// [`crate::Error::SeedTooShort`] when encryption is configured and `seed` holds fewer than
-    /// [`MIN_KEY_REFRESH_SEED_LEN`] bytes, empty included.
+    /// [`crate::key_schedule::MIN_SEED_LEN`] bytes, empty included.
     pub fn new(params: &CallerParams, seed: Vec<u8>, attempt: u64) -> crate::Result<Self> {
         let mut params = params.clone();
-        if params.handshake.encryption_field != EncryptionField::NoEncryption {
-            let Some(seed) = params.handshake.crypto_seed.clone() else {
-                return Err(crate::Error::InvalidConfig {
-                    field: "handshake.crypto.passphrase",
-                    rule: "an advertised cipher requires a non-empty passphrase",
-                });
-            };
-            let passphrase = seed.passphrase.clone();
-            params.handshake =
-                params
-                    .handshake
-                    .with_crypto_seed(passphrase, seed.seed.clone(), attempt)?;
-        }
         check_crypto_config(&params.handshake)?;
-        if seed.len() < MIN_KEY_REFRESH_SEED_LEN {
+        if seed.len() < MIN_SEED_LEN {
             if params.handshake.encryption_field != EncryptionField::NoEncryption {
                 return Err(crate::Error::SeedTooShort {
                     len: seed.len(),
-                    min: MIN_KEY_REFRESH_SEED_LEN,
+                    min: MIN_SEED_LEN,
                 });
             }
             params.key_refresh_seed = Zeroizing::new(Vec::new());
@@ -2090,12 +2035,18 @@ impl CallerLink {
         if self.handshake.is_some() || self.link.is_some() {
             return Ok(());
         }
-        let config = self.attempt_config()?;
+        check_crypto_config(&self.params.handshake)?;
+        let config = self
+            .params
+            .handshake
+            .clone()
+            .with_initial_seq_number(self.initial_seq_number());
         self.started_us = now_us;
         self.last_tick_us = now_us;
         self.next_tick_us =
             Some(now_us.saturating_add(micros(self.params.timers.cadence.handshake_retransmit)));
-        let mut handshake = CallerHandshake::new(self.own_socket_id(), config);
+        let mut handshake =
+            CallerHandshake::new(self.own_socket_id(), config, self.connection_nonce());
         handshake.set_elapsed(Duration::ZERO);
         match handshake.start() {
             Ok(induction) => {
@@ -2110,31 +2061,13 @@ impl CallerLink {
         }
     }
 
-    /// The handshake this attempt advertises: the caller's own, with this attempt's ISN and its
-    /// own derived stream key.
-    fn attempt_config(&self) -> crate::Result<HandshakeConfig> {
-        check_crypto_config(&self.params.handshake)?;
-        let config = self
-            .params
-            .handshake
-            .clone()
-            .with_initial_seq_number(self.initial_seq_number());
-        if config.encryption_field == EncryptionField::NoEncryption {
-            return Ok(config);
-        }
-        let Some(seed) = self.params.handshake.crypto_seed.as_ref() else {
-            return Err(crate::Error::InvalidConfig {
-                field: "handshake.crypto.passphrase",
-                rule: "an advertised cipher requires a non-empty passphrase",
-            });
-        };
-        let crypto = crate::handshake_sm::derive_connection_keys(
-            seed.passphrase.clone(),
-            config.encryption_field,
-            &seed.seed,
-            self.attempt,
-        )?;
-        Ok(config.with_crypto(Some(crypto)))
+    /// This attempt's [`crate::handshake_sm::ConnectionNonce`]: the per-connection input of the
+    /// initial Salt and SEK, derived from the seed so every attempt has its own.
+    fn connection_nonce(&self) -> crate::handshake_sm::ConnectionNonce {
+        let mut nonce = [0u8; crate::handshake_sm::CONNECTION_NONCE_LEN];
+        let derived = derive(&self.seed, LABEL_CONNECTION_NONCE, self.attempt);
+        nonce.copy_from_slice(&derived[..crate::handshake_sm::CONNECTION_NONCE_LEN]);
+        crate::handshake_sm::ConnectionNonce::new(nonce)
     }
 
     /// This attempt's initial sequence number.
@@ -2449,7 +2382,8 @@ mod caller_link_tests {
     fn encrypted_params() -> CallerParams {
         CallerParams::new(
             HandshakeConfig::for_profile(broadcast_core::Profile::Server)
-                .with_encryption_field(EncryptionField::Aes128),
+                .with_encryption_field(EncryptionField::Aes128)
+                .with_crypto(Some(crate::test_support::test_crypto(b"passphrase"))),
             0,
             0,
             TEST_TIMERS,
@@ -2457,21 +2391,19 @@ mod caller_link_tests {
             alloc::vec![7; KEY_LEN],
             TEST_DRIFT_WINDOW,
         )
-        .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128)
-        .expect("non-empty passphrase")
     }
 
     /// A short seed must be refused before it is hashed into full-width key material.
     #[test]
     fn a_short_seed_is_refused_with_a_typed_error() {
         let params = encrypted_params();
-        let seed = alloc::vec![7; MIN_KEY_REFRESH_SEED_LEN - 1];
+        let seed = alloc::vec![7; MIN_SEED_LEN - 1];
         let error = CallerLink::new(&params, seed, 0).expect_err("short seed refused");
         assert_eq!(
             error,
             crate::Error::SeedTooShort {
-                len: MIN_KEY_REFRESH_SEED_LEN - 1,
-                min: MIN_KEY_REFRESH_SEED_LEN,
+                len: MIN_SEED_LEN - 1,
+                min: MIN_SEED_LEN,
             }
         );
     }
@@ -2485,7 +2417,7 @@ mod caller_link_tests {
             error,
             crate::Error::SeedTooShort {
                 len: 0,
-                min: MIN_KEY_REFRESH_SEED_LEN,
+                min: MIN_SEED_LEN,
             }
         );
     }
@@ -2682,16 +2614,15 @@ mod caller_link_tests {
     fn a_rejection_ends_the_attempt_with_its_reason() {
         let params = CallerParams::new(
             HandshakeConfig::for_profile(broadcast_core::Profile::Server)
-                .with_encryption_field(EncryptionField::Aes128),
+                .with_encryption_field(EncryptionField::Aes128)
+                .with_crypto(Some(crate::test_support::test_crypto(b"passphrase"))),
             0,
             0,
             TEST_TIMERS,
             crate::test_support::ARQ_BOUNDS,
             alloc::vec![7; KEY_LEN],
             TEST_DRIFT_WINDOW,
-        )
-        .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128)
-        .expect("non-empty passphrase");
+        );
         let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0).expect("caller link");
         caller.connect(Instant::ZERO).expect("connect");
         let _ = caller.take_sent();

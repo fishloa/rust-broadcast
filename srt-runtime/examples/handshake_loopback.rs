@@ -48,7 +48,7 @@ fn main() {
         CALLER_SOCKET_ID,
         example_config()
             .with_latency(Duration::from_millis(180))
-            .with_stream_id(Some("live/camera-1".to_string())),
+            .with_stream_id(Some("live/camera-1".to_string())), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
     );
     let mut listener = ListenerHandshake::new(
         LISTENER_SOCKET_ID,

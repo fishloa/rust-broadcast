@@ -289,7 +289,7 @@ async fn raw_caller_up_to_conclusion(
     caller_id: u32,
 ) -> (UdpSocket, CallerHandshake, Vec<u8>) {
     let raw = UdpSocket::bind("127.0.0.1:0").await.unwrap();
-    let mut hs = CallerHandshake::new(caller_id, config);
+    let mut hs = CallerHandshake::new(caller_id, config, srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     let induction = hs.start().unwrap();
     raw.send_to(&induction, listener_addr).await.unwrap();
     let (response, _) = recv_from(&raw).await;

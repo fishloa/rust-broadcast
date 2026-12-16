@@ -297,7 +297,7 @@ pub(super) fn listener_conclusion(
 ) -> Vec<u8> {
     let mut caller = CallerHandshake::new(
         caller_socket_id,
-        HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
     );
     let induction = caller.start().expect("caller induction");
     core.handle_datagram(src, &induction)

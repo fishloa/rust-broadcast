@@ -419,7 +419,7 @@ async fn a_handshake_begun_before_a_rotation_still_completes() {
     let src = peer_addr();
     let mut caller = CallerHandshake::new(
         0x0000_0777,
-        HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+        HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
     );
     let induction = caller.start().expect("start");
     listener

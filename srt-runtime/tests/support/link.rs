@@ -23,7 +23,7 @@ pub fn config() -> HandshakeConfig {
 }
 
 pub fn connect() -> srt_runtime::handshake_sm::NegotiatedParams {
-    let mut caller = CallerHandshake::new(0x1111_1111, config());
+    let mut caller = CallerHandshake::new(0x1111_1111, config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     let mut listener = ListenerHandshake::new(PEER_ID, 0xC0FF_EE42, config());
     let mut next = caller.start().expect("caller induction");
     for _ in 0..10 {

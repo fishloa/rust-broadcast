@@ -20,7 +20,7 @@ use broadcast_net::net::UdpOptions;
 use broadcast_net::timeouts::Timeouts;
 use srt_runtime::HandshakeConfig;
 use srt_runtime::arq::{ArqBounds, ReceiverBounds, SenderBounds};
-use srt_runtime::handshake_sm::CryptoConfig;
+use srt_runtime::handshake_sm::{CryptoConfig, KeySeed};
 use srt_runtime::io::{
     ChannelCapacities, IoConfig, ListenerLimits, SrtListener, SrtSocket, SrtSocketConfig,
 };
@@ -85,8 +85,9 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
     Ok(config)
 }
 
-fn handshake(sek: Vec<u8>) -> HandshakeConfig {
-    HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+/// One configuration for every connection: each derives its own Salt and SEK from `seed`.
+fn handshake(seed: &KeySeed) -> Result<HandshakeConfig, srt_runtime::Error> {
+    Ok(HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
         .with_latency(Duration::from_millis(120))
         .with_mtu(MTU)
         .with_max_flow_window_size(8192)
@@ -95,16 +96,17 @@ fn handshake(sek: Vec<u8>) -> HandshakeConfig {
         .with_encryption_field(EncryptionField::Aes128)
         .with_crypto(Some(CryptoConfig::new(
             PASSPHRASE.as_bytes().to_vec(),
-            [0x5A; 16],
-            sek,
-        )))
+            seed.clone(),
+        )?)))
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // A real host draws its seed from a CSPRNG or keeps it secret like a key.
+    let seed = KeySeed::new(vec![0x5A; 32])?;
     let mut listener = SrtListener::bind(
         "127.0.0.1:0".parse::<std::net::SocketAddr>()?,
-        SrtSocketConfig::new(handshake(Vec::new()), io_config()?, UdpOptions::new()),
+        SrtSocketConfig::new(handshake(&seed)?, io_config()?, UdpOptions::new()),
     )
     .await?;
     let addr = listener.local_addr()?;
@@ -113,7 +115,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let mut caller = SrtSocket::connect(
         addr,
-        SrtSocketConfig::new(handshake(vec![0x22; 16]), io_config()?, UdpOptions::new()),
+        SrtSocketConfig::new(handshake(&seed)?, io_config()?, UdpOptions::new()),
     )
     .await?;
     let mut receiver = accept.await??;

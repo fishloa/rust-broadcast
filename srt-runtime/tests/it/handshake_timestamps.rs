@@ -27,7 +27,7 @@ fn sent(outputs: Vec<HandshakeOutput>) -> Vec<u8> {
 
 #[test]
 fn caller_and_listener_stamp_the_elapsed_time_on_every_packet() {
-    let mut caller = CallerHandshake::new(0x1111_1111, crate::handshake_config());
+    let mut caller = CallerHandshake::new(0x1111_1111, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     let mut listener = ListenerHandshake::new(0x2222_2222, 0xC0FF_EE42, crate::handshake_config());
 
     caller.set_elapsed(Duration::from_millis(5));
@@ -52,7 +52,7 @@ fn caller_and_listener_stamp_the_elapsed_time_on_every_packet() {
 
 #[test]
 fn rendezvous_stamps_the_elapsed_time() {
-    let mut r = RendezvousHandshake::new(0x3333_3333, 0xABCD_0001, crate::handshake_config());
+    let mut r = RendezvousHandshake::new(0x3333_3333, 0xABCD_0001, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     r.set_elapsed(Duration::from_millis(40));
     let first = r.start().unwrap();
     assert_eq!(timestamp(&first), 40_000);

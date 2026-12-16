@@ -44,7 +44,7 @@
 //!
 //! use srt_runtime::HandshakeConfig;
 //! use srt_runtime::caller::{CallerHandshake, CallerHandshakeState};
-//! use srt_runtime::handshake_sm::HandshakeOutput;
+//! use srt_runtime::handshake_sm::{ConnectionNonce, HandshakeOutput};
 //! use srt_runtime::listener::{ListenerHandshake, ListenerHandshakeState};
 //! use srt_runtime::packet::ControlPacket;
 //!
@@ -60,6 +60,8 @@
 //!     HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_latency(Duration::from_millis(120)).with_mtu(1500).with_max_flow_window_size(8192).with_retransmit_after(Duration::from_millis(250)).with_max_retries(12)
 //!         .with_latency(Duration::from_millis(180))
 //!         .with_stream_id(Some("live/camera-1".into())),
+//!     // Fresh for every connection: an encrypting caller derives its Salt and SEK from it.
+//!     ConnectionNonce::new([0x4E; 16]),
 //! );
 //! // A real listener derives the SYN cookie from the peer address and a secret.
 //! let mut listener = ListenerHandshake::new(
@@ -97,9 +99,10 @@
 //!   `examples/parse_url.rs`.
 //! - Connect over UDP with tokio: [`io::SrtListener`], [`io::SrtSocket`],
 //!   [`io::SrtSocketConfig`], `examples/udp_loopback.rs`.
-//! - Encrypt the payload with a passphrase: [`handshake_sm::CryptoConfig`],
-//!   [`HandshakeConfig::with_crypto`] (the caller path), [`HandshakeConfig::with_crypto_seed`]
-//!   (listener, rendezvous and tokio), `examples/udp_loopback.rs`.
+//! - Encrypt the payload with a passphrase: [`handshake_sm::CryptoConfig`] (a passphrase and a
+//!   [`key_schedule::KeySeed`]; every connection's Salt and SEK are derived from the seed and a
+//!   [`handshake_sm::ConnectionNonce`]), [`HandshakeConfig::with_crypto`],
+//!   `examples/udp_loopback.rs`.
 //! - Size the socket receive buffer: `broadcast_net::net::UdpOptions`,
 //!   [`io::SrtSocket::recv_buffer_size`]; no example yet (the README section
 //!   "Sizing the receive buffer" gives the rule).
@@ -124,8 +127,9 @@
 //! RTT), [`tsbpd`] (delivery scheduler), [`livecc`] and [`filecc`]
 //! (congestion control), [`damage`] (drops as damage reports).
 //!
-//! Encryption (feature `crypto`): [`crypto`] (AES-CTR, key wrap, key
-//! derivation), [`km_refresh`] (SEK rotation).
+//! Encryption (feature `crypto`): [`crypto`] (AES-CTR, key wrap, KEK
+//! derivation), [`key_schedule`] (the one derivation of every Salt and SEK),
+//! [`km_refresh`] (SEK rotation).
 //!
 //! Connections: [`link`] (feature `link`, one connection as a sans-IO engine),
 //! [`io`] (feature `tokio`, the UDP adapter).
@@ -176,6 +180,9 @@ pub mod damage;
 pub mod error;
 pub mod filecc;
 pub mod handshake_sm;
+#[cfg(feature = "crypto")]
+#[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
+pub mod key_schedule;
 #[cfg(feature = "crypto")]
 #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
 pub mod km_refresh;

@@ -241,11 +241,7 @@ async fn local_crypto_enabled_reflects_the_configuration() {
     assert!(!core.local_crypto_enabled());
     #[cfg(feature = "crypto")]
     {
-        core.config.crypto = Some(crate::handshake_sm::CryptoConfig::new(
-            b"pw".to_vec(),
-            [0u8; 16],
-            vec![0u8; 16],
-        ));
+        core.config.crypto = Some(crate::test_support::test_crypto(b"pw"));
         assert!(core.local_crypto_enabled());
     }
 }

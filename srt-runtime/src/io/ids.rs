@@ -41,6 +41,15 @@ pub(super) fn random_seed() -> Result<Vec<u8>> {
     Ok(seed)
 }
 
+/// A fresh OS-random nonce for one connection's key derivation: the per-connection input that
+/// keeps one reusable configuration from ever repeating a Salt/SEK pair (see
+/// [`crate::key_schedule`]).
+pub(super) fn random_connection_nonce() -> Result<crate::handshake_sm::ConnectionNonce> {
+    let mut nonce = [0u8; crate::handshake_sm::CONNECTION_NONCE_LEN];
+    fill_random(&mut nonce)?;
+    Ok(crate::handshake_sm::ConnectionNonce::new(nonce))
+}
+
 /// A random `u128` (two OS draws).
 pub(super) fn random_u128() -> Result<u128> {
     Ok((u128::from(random_u64()?) << U128_HIGH_SHIFT) | u128::from(random_u64()?))

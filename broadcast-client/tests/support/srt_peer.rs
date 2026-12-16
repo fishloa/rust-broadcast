@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use srt_runtime::crypto::aes_ctr_apply;
-use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, HandshakeOutput};
+use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, HandshakeOutput, KeySeed};
 use srt_runtime::listener::ListenerHandshake;
 use srt_runtime::packet::misc::{AckAckPacket, ShutdownPacket};
 
@@ -68,11 +68,13 @@ impl SrtPeer {
                 Cipher::Aes256 => EncryptionField::Aes256,
             });
         if let Some(p) = passphrase {
-            config.crypto = Some(CryptoConfig::new(
-                p.as_bytes().to_vec(),
-                [0; 16],
-                Vec::new(),
-            ));
+            config.crypto = Some(
+                CryptoConfig::new(
+                    p.as_bytes().to_vec(),
+                    KeySeed::new(vec![0x7E; 32]).expect("seed"),
+                )
+                .expect("passphrase"),
+            );
         }
         Self {
             hs: ListenerHandshake::new(PEER_SOCKET_ID, PEER_COOKIE, config),

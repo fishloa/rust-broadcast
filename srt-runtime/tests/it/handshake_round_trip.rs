@@ -81,7 +81,7 @@ fn caller_and_listener_converge_on_connected_with_matching_params() {
         .with_group(Some(group));
     let listener_config = crate::handshake_config().with_latency(Duration::from_millis(250));
 
-    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, caller_config);
+    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, caller_config, srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     let mut listener = ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, listener_config);
 
     run_handshake(&mut caller, &mut listener);
@@ -121,7 +121,7 @@ fn caller_and_listener_converge_on_connected_with_matching_params() {
 
 #[test]
 fn caller_and_listener_converge_without_optional_extensions() {
-    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, crate::handshake_config());
+    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     let mut listener =
         ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, crate::handshake_config());
 
@@ -231,7 +231,7 @@ fn caller_handshake_emits_the_configured_isn_exactly() {
     const CONFIGURED_ISN: u32 = 0x1234_5678;
 
     let config = crate::handshake_config().with_initial_seq_number(CONFIGURED_ISN);
-    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, config);
+    let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, config, srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
     let induction = caller.start().expect("caller start");
 
     let parsed = ControlPacket::parse(&induction).expect("parse induction bytes");
@@ -251,7 +251,7 @@ fn listener_rejects_a_caller_advertising_zero_mtu_or_flow_window() {
         crate::handshake_config().with_mtu(0),
         crate::handshake_config().with_max_flow_window_size(0),
     ] {
-        let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, bad);
+        let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, bad, srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
         let mut listener =
             ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, crate::handshake_config());
         run_handshake(&mut caller, &mut listener);
@@ -266,7 +266,7 @@ fn caller_rejects_a_listener_advertising_zero_mtu_or_flow_window() {
         crate::handshake_config().with_mtu(0),
         crate::handshake_config().with_max_flow_window_size(0),
     ] {
-        let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, crate::handshake_config());
+        let mut caller = CallerHandshake::new(CALLER_SOCKET_ID, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
         let mut listener = ListenerHandshake::new(LISTENER_SOCKET_ID, SYN_COOKIE, bad);
         run_handshake(&mut caller, &mut listener);
         assert_eq!(caller.state(), CallerHandshakeState::Rejected);

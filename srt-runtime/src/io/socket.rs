@@ -118,7 +118,7 @@ impl SrtSocket {
         let own_socket_id = random_socket_id()?;
         let mut config = config;
         config.initial_seq_number = random_isn()?;
-        let mut hs = CallerHandshake::new(own_socket_id, super::per_connection_handshake(&config)?);
+        let mut hs = CallerHandshake::new(own_socket_id, config.clone(), random_connection_nonce()?);
 
         let epoch = Instant::now();
         hs.set_elapsed(epoch.elapsed());
@@ -366,7 +366,8 @@ impl SrtSocket {
         let mut hs = crate::rendezvous::RendezvousHandshake::new(
             own_socket_id,
             own_cookie,
-            super::per_connection_handshake(&config)?,
+            config.clone(),
+            random_connection_nonce()?,
         );
         let epoch = Instant::now();
         hs.set_elapsed(epoch.elapsed());
