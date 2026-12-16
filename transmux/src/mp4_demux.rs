@@ -144,10 +144,11 @@ impl Mp4DemuxConfig {
     }
 
     /// Set the largest byte range one sample request may cover. `None` (the
-    /// default) requests exactly one sample at a time; the library never picks
-    /// a window itself. A sequential stage emits a batch of samples once it
-    /// spans this window (or the reader's `max_need_bytes` when `None`), and
-    /// as soon as the batch is buffered and the next sample is not.
+    /// default) requests and emits exactly one sample at a time, whether or
+    /// not the caller declared a total length; the library never picks a
+    /// window itself. A sequential stage with a set window emits a batch once
+    /// it spans that window (or the reader's `max_need_bytes` for structure
+    /// reads), and as soon as the batch is buffered and the next sample is not.
     #[must_use]
     pub fn with_read_window(mut self, read_window: Option<NonZeroUsize>) -> Self {
         self.read_window = read_window;
@@ -465,6 +466,12 @@ impl Mp4Demux {
                         continue;
                     }
                     if !self.on_sample(sref)? {
+                        if let Some(range) = self.batch_range {
+                            if self.emit_batch_from_buffer(range)? {
+                                continue;
+                            }
+                            self.batch_range = Some(range);
+                        }
                         return Ok(());
                     }
                 }
@@ -777,7 +784,7 @@ impl Mp4Demux {
             SourceMode::Sequential => {
                 if self.batch.is_empty() {
                     self.push_batch(sref);
-                    if self.config.read_window.is_none() && self.config.total_len.is_some() {
+                    if self.config.read_window.is_none() {
                         self.seal_batch();
                         return Ok(false);
                     }
@@ -1510,18 +1517,37 @@ impl Stage for Mp4Demux {
         }
         self.finished = true;
         self.eof = true;
-        if let Err(err) = self.pump() {
-            if !is_truncation_error_crate(&err) {
-                return Err(err);
+        loop {
+            let before = (
+                self.batch.len(),
+                self.batch_range.is_some(),
+                self.structure.is_some(),
+                self.staged.is_some(),
+                self.events.len(),
+            );
+            if let Err(err) = self.pump() {
+                if !is_truncation_error_crate(&err) {
+                    return Err(err);
+                }
+                let position = self
+                    .structure
+                    .or(self.batch_range)
+                    .map_or(self.buf_start, |range| range.offset());
+                self.structure = None;
+                self.batch_range = None;
+                self.push_truncated(position);
+                self.done = true;
             }
-            let position = self
-                .structure
-                .or(self.batch_range)
-                .map_or(self.buf_start, |range| range.offset());
-            self.structure = None;
-            self.batch_range = None;
-            self.push_truncated(position);
-            self.done = true;
+            let after = (
+                self.batch.len(),
+                self.batch_range.is_some(),
+                self.structure.is_some(),
+                self.staged.is_some(),
+                self.events.len(),
+            );
+            if self.done || after == before {
+                break;
+            }
         }
         self.finish_flush();
         Ok(())
