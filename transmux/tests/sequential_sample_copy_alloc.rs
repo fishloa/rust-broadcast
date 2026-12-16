@@ -1,8 +1,8 @@
-//! Allocation evidence for #4945: a sequential MP4 demuxer hands out large
-//! samples as views and copies small ones so a held sample cannot pin a whole
-//! read window. The allocation byte budget therefore includes the copies and
-//! the per-batch keep-back buffer; the retention bound is pinned by
-//! `mp4_sample_retention`.
+//! Allocation bound for the sequential MP4 demuxer (#4945, still open): each
+//! sample is copied once out of the forward-only buffer, whose own
+//! allocations stay small. A batch-end split that re-copies the remaining
+//! buffer, or a chunk view whose small samples are copied again, spends about
+//! three times the input and fails here.
 
 use broadcast_core::stage::{Demand, Instant, Stage};
 use core::num::NonZeroUsize;
@@ -14,9 +14,11 @@ use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 static GLOBAL: ThreadCounting = ThreadCounting::new();
 
 const CHUNK: usize = 64 * 1024;
+/// One copy of every sample (100) plus the buffer's own growth.
+const ONE_COPY_X100: usize = 115;
 
 fn allocated_x100(name: &str) -> usize {
-    let bytes = test_fixtures::require_bytes(name, "sequential_sample_views_alloc")
+    let bytes = test_fixtures::require_bytes(name, "sequential_sample_copy_alloc")
         .expect("fixture must be present");
     let total_len = u64::try_from(bytes.len()).expect("length fits");
     let (delivered, snapshot) = ThreadCounting::measure(|| {
@@ -62,7 +64,7 @@ fn allocated_x100(name: &str) -> usize {
 }
 
 #[test]
-fn sequential_mp4_demux_does_not_copy_sample_bytes() {
+fn sequential_mp4_demux_copies_each_sample_once() {
     let x100 = allocated_x100("video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4");
-    assert!(x100 <= 300, "{x100}/100 x input");
+    assert!(x100 <= ONE_COPY_X100, "{x100}/100 x input");
 }

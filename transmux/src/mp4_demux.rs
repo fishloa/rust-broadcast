@@ -144,11 +144,15 @@ impl Mp4DemuxConfig {
     }
 
     /// Set the largest byte range one sample request may cover. `None` (the
-    /// default) requests and emits exactly one sample at a time, whether or
-    /// not the caller declared a total length; the library never picks a
-    /// window itself. A sequential stage with a set window emits a batch once
-    /// it spans that window (or the reader's `max_need_bytes` for structure
-    /// reads), and as soon as the batch is buffered and the next sample is not.
+    /// default) requests one sample at a time from a seekable source and from
+    /// a forward-only progressive file, whether or not the caller declared a
+    /// total length; the library never picks a window itself. A forward-only
+    /// fragmented file without a window emits one fragment's samples at a
+    /// time, as far as the reader's `max_need_bytes`. A sequential stage with
+    /// a set window emits a batch once it spans that window, and as soon as
+    /// the batch is buffered and the next sample is not. A forward-only read
+    /// keeps the bytes of a progressive track whose later chunks reach back to
+    /// earlier ones until the last sample that needs them is out.
     #[must_use]
     pub fn with_read_window(mut self, read_window: Option<NonZeroUsize>) -> Self {
         self.read_window = read_window;
@@ -860,6 +864,15 @@ impl Mp4Demux {
         core::mem::take(&mut self.batch)
     }
 
+    /// Hand a drained batch's allocation back, so a run of one-sample batches
+    /// does not allocate a vector per sample.
+    fn reuse_batch(&mut self, mut samples: Vec<SampleRef>) {
+        samples.clear();
+        if self.batch.is_empty() {
+            self.batch = samples;
+        }
+    }
+
     fn seal_batch(&mut self) {
         let Some((start, end)) = self.batch_bounds() else {
             return;
@@ -897,9 +910,9 @@ impl Mp4Demux {
             self.truncate_batch();
             return Ok(true);
         }
-        let samples = self.take_batch();
+        let mut samples = self.take_batch();
         let mut last_offset = range.offset();
-        for sref in samples {
+        for sref in samples.drain(..) {
             let start = usize::try_from(sref.offset.saturating_sub(self.buf_start)).unwrap_or(0);
             let size = usize::try_from(sref.size).unwrap_or(0);
             let end = start.saturating_add(size);
@@ -911,6 +924,7 @@ impl Mp4Demux {
             let data = Bytes::copy_from_slice(&self.buf[start..end]);
             self.emit_sample(sref, data)?;
         }
+        self.reuse_batch(samples);
         self.batch_range = None;
         self.discard_to(last_offset);
         Ok(true)
