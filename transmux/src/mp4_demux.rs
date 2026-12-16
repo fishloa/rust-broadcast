@@ -777,6 +777,10 @@ impl Mp4Demux {
             SourceMode::Sequential => {
                 if self.batch.is_empty() {
                     self.push_batch(sref);
+                    if self.config.read_window.is_none() && self.config.total_len.is_some() {
+                        self.seal_batch();
+                        return Ok(false);
+                    }
                     return Ok(true);
                 }
                 let (start, end) = self

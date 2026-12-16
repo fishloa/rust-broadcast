@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Sequential `Mp4Demux` without a caller read window now requests one sample at a time, so a progressive file's whole `mdat` is never held: a 30 MiB capture peaks at 1.2 MiB instead of 37.7 MiB (#4924).
 - Sequential `Mp4Demux` hands out sample payloads as `Bytes` views of the batch it already buffered instead of copying each sample; allocation bytes fall from 1.08 to 0.08 per input byte on the windowed progressive capture (#4945).
 - `StreamingTsDemux` reuses one resynchroniser packet vector across `feed` calls instead of allocating a chunk-sized vector per call (#4948).
 - Display tracking no longer allocates in the steady state: slice/PPS ids, resolved SPS ids and SEI unescape storage are reused, and the candidate `DisplayInfo` is compared before it is wrapped in `Arc` (#4951).

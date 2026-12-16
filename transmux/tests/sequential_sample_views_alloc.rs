@@ -2,11 +2,11 @@
 //! as views of the bytes it already holds instead of copying every sample
 //! payload once more into a fresh buffer.
 
-use core::num::NonZeroUsize;
 use broadcast_core::stage::{Demand, Instant, Stage};
+use core::num::NonZeroUsize;
 use test_alloc::ThreadCounting;
-use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 use transmux::DemuxEvent;
+use transmux::mp4_demux::{Mp4Demux, Mp4DemuxConfig, Mp4Input};
 
 #[global_allocator]
 static GLOBAL: ThreadCounting = ThreadCounting::new();

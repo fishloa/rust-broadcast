@@ -12,9 +12,8 @@ const FEED_PIECE: usize = 64 * 1024;
 fn allocs_per_sample(name: &str) -> f64 {
     let bytes = test_fixtures::read(name);
     let (samples, snapshot) = ThreadCounting::measure(|| {
-        let mut demux = StreamingTsDemux::new(TsDemuxLimits::for_profile(
-            broadcast_core::Profile::Headend,
-        ));
+        let mut demux =
+            StreamingTsDemux::new(TsDemuxLimits::for_profile(broadcast_core::Profile::Headend));
         let mut samples = 0usize;
         let mut drain = |demux: &mut StreamingTsDemux| {
             while let Some(event) = demux.poll_event() {
@@ -32,7 +31,10 @@ fn allocs_per_sample(name: &str) -> f64 {
         samples
     });
     let ratio = snapshot.allocs as f64 / samples as f64;
-    eprintln!("{name}: {} allocs / {samples} samples = {ratio:.2}", snapshot.allocs);
+    eprintln!(
+        "{name}: {} allocs / {samples} samples = {ratio:.2}",
+        snapshot.allocs
+    );
     ratio
 }
 

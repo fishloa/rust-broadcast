@@ -408,22 +408,19 @@ impl SpsTracker {
             NalCodec::Hevc => &nal[2..],
             _ => return,
         };
-        let msgs = broadcast_bitstream::nal::sei_messages_in(
-            body,
-            &mut self.sei_rbsp,
-            &mut self.findings,
-        );
+        let msgs =
+            broadcast_bitstream::nal::sei_messages_in(body, &mut self.sei_rbsp, &mut self.findings);
         for (payload_type, payload) in msgs {
             if payload_type != user_data::SEI_PAYLOAD_TYPE_USER_DATA_REGISTERED_ITU_T_T35 {
                 continue;
             }
             if activation.afd.is_none()
-                && let Some(signal) = user_data::afd_from_t35_payload(&payload)
+                && let Some(signal) = user_data::afd_from_t35_payload(payload)
             {
                 activation.afd = Some(signal);
             }
             if activation.bar_data.is_none()
-                && let Some(bd) = user_data::bar_data_from_t35_payload(&payload)
+                && let Some(bd) = user_data::bar_data_from_t35_payload(payload)
             {
                 activation.bar_data = Some(bd);
             }

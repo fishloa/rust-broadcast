@@ -1219,7 +1219,7 @@ impl<'a, 'f> Iterator for SeiMessages<'a, 'f> {
 
     fn next(&mut self) -> Option<Self::Item> {
         let rbsp = self.rbsp;
-        while self.pos < rbsp.len()
+        if self.pos < rbsp.len()
             && !(self.pos + 1 == rbsp.len() && rbsp[self.pos] == SEI_RBSP_TRAILING_BYTE)
         {
             let Some(payload_type) = sei_varint(rbsp, &mut self.pos) else {
@@ -1232,16 +1232,21 @@ impl<'a, 'f> Iterator for SeiMessages<'a, 'f> {
                     .push(crate::findings::ParseFinding::malformed_sei(self.pos));
                 return None;
             };
-            let Some(end) = self.pos.checked_add(size as usize).filter(|&e| e <= rbsp.len()) else {
+            let Some(end) = self
+                .pos
+                .checked_add(size as usize)
+                .filter(|&e| e <= rbsp.len())
+            else {
                 self.findings
                     .push(crate::findings::ParseFinding::malformed_sei(self.pos));
                 return None;
             };
             let payload = &rbsp[self.pos..end];
             self.pos = end;
-            return Some((payload_type, payload));
+            Some((payload_type, payload))
+        } else {
+            None
         }
-        None
     }
 }
 
