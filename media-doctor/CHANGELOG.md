@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- HLS multivariant-playlist validation groups renditions by canonical member set and attributes and indexes declared groups once, so checking thousands of equivalent `#EXT-X-MEDIA` groups is linear rather than quadratic (#4940). The reported findings are unchanged.
+
 ### Added
 
 - `HlsReloadState` applies the cross-reload Media Playlist rules of RFC 8216bis §6.2.1/§6.2.2 to successive reloads of one playlist: media/discontinuity sequence monotonicity, segment identity, target-duration stability, start-only removal, ENDLIST stability and EVENT/VOD append-only. `watch --hls-reload <FILE>` observes a local playlist on the caller-supplied reload interval, prints each finding on stderr, records findings in the watch report and publishes per-rule Prometheus counters (#4878).

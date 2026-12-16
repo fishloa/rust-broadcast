@@ -1019,47 +1019,38 @@ fn check_groups(views: &[RenditionView<'_>], report: &mut Report) {
 
     // Same TYPE, different GROUP-ID, different member sets (§4.4.6.1.1).
     // Keying on (TYPE,GROUP-ID) means a SUBTITLES "g" is never compared with
-    // an AUDIO "g".
-    let mut by_type: BTreeMap<String, Vec<(&GroupKey, &BTreeSet<String>)>> = BTreeMap::new();
-    for (key, set) in &members {
-        by_type.entry(key.0.clone()).or_default().push((key, set));
-    }
-    for groups in by_type.values() {
-        for (key, set) in groups {
-            let attrs = member_attrs.get(*key);
-            let differs = groups.iter().any(|(other, others)| {
-                if *other == *key {
-                    return false;
-                }
-                if *others != *set {
-                    return true;
-                }
-                // Same member set: every corresponding member must have
-                // identical attributes except the six per-encoding ones.
-                match attrs {
-                    Some(ours) => member_attrs
-                        .get(*other)
-                        .is_some_and(|theirs| *ours != *theirs),
-                    None => false,
-                }
-            });
-            if differs {
-                let line = views
-                    .iter()
-                    .find(|v| group_key(v).as_ref() == Some(*key))
-                    .map_or(1, |v| v.source_line);
-                push_rule(
-                    RULE_MEDIA_GROUP_MEMBERS_DIFFER,
-                    line,
-                    alloc::format!(
-                        "Groups of {} TYPE have different members or non-exempt member attributes ({:?})",
-                        key.0,
-                        key.1
-                    ),
-                    report,
-                );
-            }
+    // an AUDIO "g". Groups with one canonical shape cannot differ from any
+    // other group of that TYPE; a shape repeated or split across GROUP-IDs
+    // needs no pairwise comparison either (issue #4940).
+    type GroupShape = (BTreeSet<String>, BTreeMap<String, Vec<(String, String)>>);
+    let mut first_line: BTreeMap<GroupKey, usize> = BTreeMap::new();
+    for v in views {
+        if let Some(key) = group_key(v) {
+            first_line.entry(key).or_insert(v.source_line);
         }
+    }
+    let mut shapes: BTreeMap<String, BTreeSet<GroupShape>> = BTreeMap::new();
+    for (key, set) in &members {
+        let attrs = member_attrs.get(key).cloned().unwrap_or_default();
+        shapes
+            .entry(key.0.clone())
+            .or_default()
+            .insert((set.clone(), attrs));
+    }
+    for key in members.keys() {
+        if shapes.get(&key.0).is_none_or(|types| types.len() <= 1) {
+            continue;
+        }
+        push_rule(
+            RULE_MEDIA_GROUP_MEMBERS_DIFFER,
+            first_line.get(key).copied().unwrap_or(1),
+            alloc::format!(
+                "Groups of {} TYPE have different members or non-exempt member attributes ({:?})",
+                key.0,
+                key.1
+            ),
+            report,
+        );
     }
 }
 
@@ -1076,13 +1067,23 @@ fn group_ref(attrs: &[(String, AttrValue)], name: &str) -> Option<String> {
     })
 }
 
-fn group_exists(views: &[RenditionView<'_>], t: MediaType, gid: &str) -> bool {
+fn group_index(views: &[RenditionView<'_>]) -> BTreeSet<(String, String)> {
     views
         .iter()
-        .any(|v| v.media_type == Some(t) && v.group_id == Some(gid))
+        .filter_map(|v| {
+            v.media_type
+                .zip(v.group_id)
+                .map(|(t, gid)| (type_key(t), String::from(gid)))
+        })
+        .collect()
+}
+
+fn group_exists(groups: &BTreeSet<(String, String)>, t: MediaType, gid: &str) -> bool {
+    groups.contains(&(type_key(t), String::from(gid)))
 }
 
 fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], report: &mut Report) {
+    let groups = group_index(views);
     let mut none_lines = Vec::new();
     for (v, source) in pl
         .variants
@@ -1105,7 +1106,7 @@ fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], repo
         ];
         for (t, gid) in refs {
             if let Some(gid) = gid {
-                if !group_exists(views, t, &gid) {
+                if !group_exists(&groups, t, &gid) {
                     push_rule(
                         RULE_MEDIA_DANGLING_GROUP,
                         line,
@@ -1150,7 +1151,7 @@ fn check_variants(pl: &TolerantMasterPlaylist, views: &[RenditionView<'_>], repo
     for source in (0..pl.iframe_variants.len()).filter_map(|index| pl.iframe_variant_source(index))
     {
         if let Some(gid) = group_ref(source.attrs(), "VIDEO")
-            && !group_exists(views, MediaType::Video, &gid)
+            && !group_exists(&groups, MediaType::Video, &gid)
         {
             push_rule(
                 RULE_MEDIA_DANGLING_GROUP,
