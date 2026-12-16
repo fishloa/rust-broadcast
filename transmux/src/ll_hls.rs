@@ -1123,11 +1123,7 @@ impl LlHlsSegmenter {
             .iter()
             .find(|t| t.part_start < t.pending.len())?;
         let scale = lead.spec.timescale;
-        let target = u64::try_from(
-            self.part_target().as_nanos() * u128::from(scale.get()) / u128::from(NANOS_PER_SEC),
-        )
-        .unwrap_or(u64::MAX)
-        .max(1);
+        let target = self.part_target_in(scale);
         let rest = {
             let clock = &mut MediaClock::resumed_at(lead.part_clock.last_dts());
             lead.span(clock, lead.part_start..lead.pending.len())
@@ -1138,6 +1134,12 @@ impl LlHlsSegmenter {
         let end = take_span(lead, target);
         let dts = lead.pending.get(end)?.timing.and_then(|t| t.dts())?;
         Some((dts, scale))
+    }
+
+    /// The advertised part target in whole ticks of `timescale`, floored so a
+    /// part of that many ticks stays within it, and at least one tick.
+    fn part_target_in(&self, timescale: Timescale) -> u64 {
+        (u64::from(self.part_target_ms) * u64::from(timescale.get()) / MILLIS_PER_SEC).max(1)
     }
 
     /// Close the open incremental segment: emit its remaining parts (bounded
@@ -2074,12 +2076,7 @@ impl LlHlsSegmenter {
         };
         let (leader, _) = self.stating_span(|_, t| unparted(t));
         let leader_scale = self.tracks[leader].spec.timescale;
-        let target_ticks = u64::try_from(
-            self.part_target().as_nanos() * u128::from(leader_scale.get())
-                / u128::from(NANOS_PER_SEC),
-        )
-        .unwrap_or(u64::MAX)
-        .max(1);
+        let target_ticks = self.part_target_in(leader_scale);
         while unparted(&self.tracks[leader]) > target_ticks {
             let t = &self.tracks[leader];
             let span_to = |end: usize| {
