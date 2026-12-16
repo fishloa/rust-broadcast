@@ -230,11 +230,19 @@ impl CallerParams {
         self
     }
 
-    /// Set the §6 passphrase a peer's Key Material is recovered with. The encryption
-    /// field this side advertises still comes from `handshake` (its `CryptoConfig`
-    /// salt and stream key are overwritten per attempt).
+    /// Set the §6 passphrase a peer's Key Material is recovered with. A passphrase
+    /// promises encryption: when the handshake advertises none, this sets
+    /// [`EncryptionField::Aes128`] so the caller's seed derives a real Salt and SEK
+    /// (§6.1.5) and a short seed is refused by [`CallerLink::new`]. An explicitly
+    /// configured cipher is kept. The crypto config's own salt and stream key are
+    /// overwritten per attempt.
     #[must_use]
     pub fn with_passphrase(mut self, passphrase: Vec<u8>) -> Self {
+        if self.handshake.encryption_field == EncryptionField::NoEncryption {
+            self.handshake = self
+                .handshake
+                .with_encryption_field(EncryptionField::Aes128);
+        }
         self.handshake = self.handshake.with_crypto(Some(CryptoConfig {
             passphrase,
             salt: [0; crate::crypto::SALT_LEN],

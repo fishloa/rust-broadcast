@@ -31,6 +31,8 @@ mod no_panic;
 mod numbers;
 mod pacing_throughput;
 mod packet_edges;
+#[cfg(all(feature = "crypto", feature = "link"))]
+mod passphrase_implies_encryption;
 mod rendezvous_negative;
 mod rendezvous_round_trip;
 mod retransmit_timestamp;
