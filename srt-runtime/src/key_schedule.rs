@@ -195,10 +195,18 @@ mod tests {
     #[test]
     fn every_nonce_derives_its_own_salt_and_sek() {
         let seed = KeySeed::new(alloc::vec![9; DERIVED_LEN]).unwrap();
-        let a = connection_keys(&seed, EncryptionField::Aes256, &ConnectionNonce::new([1; 16]))
-            .unwrap();
-        let b = connection_keys(&seed, EncryptionField::Aes256, &ConnectionNonce::new([2; 16]))
-            .unwrap();
+        let a = connection_keys(
+            &seed,
+            EncryptionField::Aes256,
+            &ConnectionNonce::new([1; 16]),
+        )
+        .unwrap();
+        let b = connection_keys(
+            &seed,
+            EncryptionField::Aes256,
+            &ConnectionNonce::new([2; 16]),
+        )
+        .unwrap();
         assert_ne!(a.salt, b.salt);
         assert_ne!(a.sek.as_slice(), b.sek.as_slice());
         assert_eq!(a.sek.len(), AES_256_SEK_LEN);

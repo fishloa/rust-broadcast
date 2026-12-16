@@ -252,6 +252,7 @@ broadcast_core::impl_spec_display!(RejectionReason, Reserved);
 #[cfg(feature = "crypto")]
 #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
 #[derive(Clone)]
+#[non_exhaustive]
 pub struct CryptoConfig {
     passphrase: Zeroizing<Vec<u8>>,
     seed: KeySeed,
@@ -958,7 +959,10 @@ pub(crate) fn parse_peer_extensions<'a>(
 /// for the handshake-negotiated initial SEK; §6.1.6's odd/even alternation
 /// only matters from the first KM Refresh onward (see [`crate::km_refresh`]).
 #[cfg(feature = "crypto")]
-pub(crate) fn build_key_material_extension(passphrase: &[u8], keys: &StreamKeys) -> Result<Vec<u8>> {
+pub(crate) fn build_key_material_extension(
+    passphrase: &[u8],
+    keys: &StreamKeys,
+) -> Result<Vec<u8>> {
     let kek = crate::crypto::derive_kek(passphrase, &keys.salt, keys.sek.len())?;
     let (icv, wrapped) = crate::crypto::wrap_sek(&kek, &keys.sek)?;
     let km = KeyMaterial {
@@ -1086,7 +1090,11 @@ pub(crate) fn recover_both_seks(
 /// always wraps to the same bytes, §6.2.1) rather than requiring the Caller
 /// to keep the original wrap bytes around.
 #[cfg(feature = "crypto")]
-pub(crate) fn verify_km_echo(passphrase: &[u8], keys: &StreamKeys, echoed: &KeyMaterial<'_>) -> bool {
+pub(crate) fn verify_km_echo(
+    passphrase: &[u8],
+    keys: &StreamKeys,
+    echoed: &KeyMaterial<'_>,
+) -> bool {
     let kek = match crate::crypto::derive_kek(passphrase, &keys.salt, keys.sek.len()) {
         Ok(k) => k,
         Err(_) => return false,
@@ -1246,7 +1254,11 @@ mod tests {
 
     #[cfg(feature = "crypto")]
     fn secret_config() -> CryptoConfig {
-        CryptoConfig::new(distinctive(1, 15), KeySeed::new(distinctive(2, 32)).unwrap()).unwrap()
+        CryptoConfig::new(
+            distinctive(1, 15),
+            KeySeed::new(distinctive(2, 32)).unwrap(),
+        )
+        .unwrap()
     }
 
     /// `{:?}` and `{:#?}` of a config (alone or inside a `HandshakeConfig`)

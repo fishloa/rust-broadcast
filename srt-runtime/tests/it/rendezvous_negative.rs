@@ -35,15 +35,30 @@ struct Flow {
 /// A is the Responder and B the Initiator (the cookie contest is signed). Both waved, each
 /// answered the other's wave: A and B are in Attention; nothing else has been delivered.
 fn waved() -> Flow {
-    let mut a = RendezvousHandshake::new(A_ID, A_COOKIE, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
-    let mut b = RendezvousHandshake::new(B_ID, B_COOKIE, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+    let mut a = RendezvousHandshake::new(
+        A_ID,
+        A_COOKIE,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
+    let mut b = RendezvousHandshake::new(
+        B_ID,
+        B_COOKIE,
+        crate::handshake_config(),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let wave_a = a.start().unwrap();
     let wave_b = b.start().unwrap();
     let b_conclusion_hsreq = sent(b.feed_bytes(&wave_a).unwrap()).remove(0);
     let a_empty_conclusion = sent(a.feed_bytes(&wave_b).unwrap()).remove(0);
     assert_eq!((a.state(), b.state()), (State::Attention, State::Attention));
     let a_conclusion_hsrsp = {
-        let mut probe = RendezvousHandshake::new(A_ID, A_COOKIE, crate::handshake_config(), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+        let mut probe = RendezvousHandshake::new(
+            A_ID,
+            A_COOKIE,
+            crate::handshake_config(),
+            srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         probe.start().unwrap();
         probe.feed_bytes(&wave_b).unwrap();
         sent(probe.feed_bytes(&b_conclusion_hsreq).unwrap()).remove(0)

@@ -989,7 +989,8 @@ mod tests {
         let mut r = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(r.start().is_ok());
         assert!(matches!(
@@ -1003,7 +1004,8 @@ mod tests {
         let mut r = RendezvousHandshake::new(
             0xAAAA_BBBB,
             0xC0FF_EE00,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         let bytes = r.start().unwrap();
         let pkt = ControlPacket::parse(&bytes).unwrap();
@@ -1043,12 +1045,14 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         b.start().unwrap();
@@ -1154,7 +1158,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             0x00C0_FFEE,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         let outputs = a.feed(&wavehand(2, 0x00C0_FFEE)).unwrap();
@@ -1170,7 +1175,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         let outputs = a.feed(&wavehand(2, 100)).unwrap();
@@ -1200,7 +1206,8 @@ mod tests {
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         let outputs = b.feed(&wavehand(1, 500)).unwrap();
@@ -1225,7 +1232,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
@@ -1263,7 +1271,8 @@ mod tests {
         let mut r = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(matches!(
             r.feed(&wavehand(2, 100)),
@@ -1277,7 +1286,8 @@ mod tests {
         let mut r = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         r.start().unwrap();
         let ka = ControlPacket::KeepAlive(KeepAlivePacket {
@@ -1315,7 +1325,8 @@ mod tests {
         let mut r = RendezvousHandshake::new(
             1,
             5,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         assert!(matches!(
             r.on_attention(&hp),
@@ -1405,7 +1416,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         let outputs = a
@@ -1428,7 +1440,8 @@ mod tests {
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         let first = b.feed(&wavehand(1, 500)).unwrap();
@@ -1445,7 +1458,8 @@ mod tests {
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1468,7 +1482,8 @@ mod tests {
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1493,7 +1508,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&conclusion_with_hs_ext(ExtensionType::HsRsp, 2, 100))
@@ -1515,7 +1531,12 @@ mod tests {
     #[test]
     fn tick_retransmits_and_then_times_out() {
         let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server);
-        let mut r = RendezvousHandshake::new(1, 500, config.clone(), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config.clone(),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         let sent = r.start().unwrap();
         let outputs = r.tick(config.retransmit_after);
         assert_eq!(sent_bytes(&outputs), sent, "the WAVEAHAND is re-sent");
@@ -1533,7 +1554,8 @@ mod tests {
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1551,7 +1573,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
@@ -1574,7 +1597,8 @@ mod tests {
         let mut b = RendezvousHandshake::new(
             2,
             100,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         b.start().unwrap();
         b.feed(&wavehand(1, 500)).unwrap();
@@ -1591,7 +1615,8 @@ mod tests {
         let mut a = RendezvousHandshake::new(
             1,
             500,
-            HandshakeConfig::for_profile(broadcast_core::Profile::Server), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
         );
         a.start().unwrap();
         a.feed(&wavehand(2, 100)).unwrap();
@@ -1640,7 +1665,12 @@ mod tests {
             flags: local,
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut r = RendezvousHandshake::new(1, 500, config, crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         r.start().unwrap();
         r.role = Some(RendezvousRole::Initiator);
         r.peer_hs_msg = Some(HsExtMessage {
@@ -1713,8 +1743,18 @@ mod crypto_echo_tests {
 
         // Untampered run must complete.
         {
-            let mut a = RendezvousHandshake::new(PEER_A_SOCKET_ID, PEER_A_COOKIE, config_a.clone(), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
-            let mut b = RendezvousHandshake::new(PEER_B_SOCKET_ID, PEER_B_COOKIE, config_b.clone(), crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+            let mut a = RendezvousHandshake::new(
+                PEER_A_SOCKET_ID,
+                PEER_A_COOKIE,
+                config_a.clone(),
+                crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
+            let mut b = RendezvousHandshake::new(
+                PEER_B_SOCKET_ID,
+                PEER_B_COOKIE,
+                config_b.clone(),
+                crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+            );
             let mut to_a = vec![b.start().expect("b start")];
             let mut to_b = vec![a.start().expect("a start")];
             for _ in 0..20 {
@@ -1755,8 +1795,18 @@ mod crypto_echo_tests {
         }
 
         // Tampered run: flip a byte in the Responder's key-material echo.
-        let mut a = RendezvousHandshake::new(PEER_A_SOCKET_ID, PEER_A_COOKIE, config_a, crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
-        let mut b = RendezvousHandshake::new(PEER_B_SOCKET_ID, PEER_B_COOKIE, config_b, crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+        let mut a = RendezvousHandshake::new(
+            PEER_A_SOCKET_ID,
+            PEER_A_COOKIE,
+            config_a,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
+        let mut b = RendezvousHandshake::new(
+            PEER_B_SOCKET_ID,
+            PEER_B_COOKIE,
+            config_b,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         let mut to_a = vec![b.start().expect("b start")];
         let mut to_b = vec![a.start().expect("a start")];
         let mut tampered = false;
@@ -1884,7 +1934,12 @@ mod crypto_echo_tests {
             crypto,
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut r = RendezvousHandshake::new(1, 500, config, crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         r.start().unwrap();
         r
     }
@@ -1967,7 +2022,12 @@ mod crypto_echo_tests {
             crypto: Some(crypto.clone()),
             ..HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         };
-        let mut r = RendezvousHandshake::new(1, 500, config, crate::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+        let mut r = RendezvousHandshake::new(
+            1,
+            500,
+            config,
+            crate::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+        );
         r.start().unwrap();
         r.role = Some(RendezvousRole::Initiator);
         r.peer_hs_msg = Some(test_hs_msg());

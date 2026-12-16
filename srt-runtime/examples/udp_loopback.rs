@@ -87,17 +87,19 @@ fn io_config() -> Result<IoConfig, srt_runtime::Error> {
 
 /// One configuration for every connection: each derives its own Salt and SEK from `seed`.
 fn handshake(seed: &KeySeed) -> Result<HandshakeConfig, srt_runtime::Error> {
-    Ok(HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
-        .with_latency(Duration::from_millis(120))
-        .with_mtu(MTU)
-        .with_max_flow_window_size(8192)
-        .with_retransmit_after(Duration::from_millis(250))
-        .with_max_retries(12)
-        .with_encryption_field(EncryptionField::Aes128)
-        .with_crypto(Some(CryptoConfig::new(
-            PASSPHRASE.as_bytes().to_vec(),
-            seed.clone(),
-        )?)))
+    Ok(
+        HandshakeConfig::for_profile(broadcast_core::Profile::Headend)
+            .with_latency(Duration::from_millis(120))
+            .with_mtu(MTU)
+            .with_max_flow_window_size(8192)
+            .with_retransmit_after(Duration::from_millis(250))
+            .with_max_retries(12)
+            .with_encryption_field(EncryptionField::Aes128)
+            .with_crypto(Some(CryptoConfig::new(
+                PASSPHRASE.as_bytes().to_vec(),
+                seed.clone(),
+            )?)),
+    )
 }
 
 #[tokio::main(flavor = "current_thread")]

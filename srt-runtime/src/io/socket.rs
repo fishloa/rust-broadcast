@@ -118,7 +118,8 @@ impl SrtSocket {
         let own_socket_id = random_socket_id()?;
         let mut config = config;
         config.initial_seq_number = random_isn()?;
-        let mut hs = CallerHandshake::new(own_socket_id, config.clone(), random_connection_nonce()?);
+        let mut hs =
+            CallerHandshake::new(own_socket_id, config.clone(), random_connection_nonce()?);
 
         let epoch = Instant::now();
         hs.set_elapsed(epoch.elapsed());

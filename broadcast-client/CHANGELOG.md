@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+- The `srt://` source builds its encryption from srt-runtime's new `CryptoConfig::new(passphrase, KeySeed)`: the configured `entropy_seed` is the key seed, and each attempt's Salt and SEK are derived from it and a per-attempt nonce. A seed shorter than `srt_runtime::key_schedule::MIN_SEED_LEN` now fails the connection with `SeedTooShort` (the seed type already guarantees the length, so no valid configuration changes behaviour) (#4973).
+
 ### Changed
 
 - The `srt://` source passes its configured key length explicitly to the runtime's passphrase builder and propagates a rejected empty passphrase or caller-link connect failure through the session's close path (#4956).

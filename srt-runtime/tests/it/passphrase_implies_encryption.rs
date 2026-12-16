@@ -71,12 +71,8 @@ fn key_material(datagram: &[u8]) -> KeyMaterial<'_> {
 fn configured_key_material_without_a_cipher_is_refused() {
     let config =
         HandshakeConfig::for_profile(broadcast_core::Profile::Server).with_crypto(Some(crypto()));
-    let error = CallerLink::new(
-        &params_with_config(config),
-        vec![0xA5; MIN_SEED_LEN - 1],
-        0,
-    )
-    .expect_err("key material without a cipher refused");
+    let error = CallerLink::new(&params_with_config(config), vec![0xA5; MIN_SEED_LEN - 1], 0)
+        .expect_err("key material without a cipher refused");
     assert!(matches!(
         error,
         srt_runtime::Error::InvalidConfig { field, .. }
@@ -103,12 +99,8 @@ fn cleared_cipher_after_a_passphrase_is_refused() {
 fn advertised_cipher_without_a_passphrase_is_refused() {
     let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
         .with_encryption_field(EncryptionField::Aes128);
-    let error = CallerLink::new(
-        &params_with_config(config),
-        vec![0xA5; MIN_SEED_LEN - 1],
-        0,
-    )
-    .expect_err("a cipher without a passphrase refused");
+    let error = CallerLink::new(&params_with_config(config), vec![0xA5; MIN_SEED_LEN - 1], 0)
+        .expect_err("a cipher without a passphrase refused");
     assert!(matches!(
         error,
         srt_runtime::Error::InvalidConfig { field, .. }

@@ -127,7 +127,11 @@ fn same_passphrase_negotiates_identical_sek_verified_by_matching_ciphertext() {
     let caller_cfg = config_with_crypto(crypto(passphrase, 0x11));
     let listener_cfg = config_with_crypto(crypto(passphrase, 0x99));
 
-    let mut caller = CallerHandshake::new(0x1111_1111, caller_cfg, srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+    let mut caller = CallerHandshake::new(
+        0x1111_1111,
+        caller_cfg,
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let mut listener = ListenerHandshake::new(0x2222_2222, 0xC0FF_EE00, listener_cfg);
 
     run_exchange(&mut caller, &mut listener);
@@ -202,7 +206,11 @@ fn different_passphrases_are_rejected_and_never_share_a_sek() {
     let caller_cfg = config_with_crypto(crypto(b"passphrase A", 0x22));
     let listener_cfg = config_with_crypto(crypto(b"passphrase B (different)", 0x22));
 
-    let mut caller = CallerHandshake::new(0x3333_3333, caller_cfg, srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+    let mut caller = CallerHandshake::new(
+        0x3333_3333,
+        caller_cfg,
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let mut listener = ListenerHandshake::new(0x4444_4444, 0xDEAD_BEEF, listener_cfg);
 
     let result = run_exchange(&mut caller, &mut listener);

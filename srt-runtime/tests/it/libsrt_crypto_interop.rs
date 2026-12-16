@@ -147,7 +147,11 @@ fn libsrt_listener_accepts_our_key_material_and_decrypts_our_data() {
     let peer: SocketAddr = format!("127.0.0.1:{listen_port}").parse().unwrap();
     let config = crypto_config(PASSPHRASE);
     let isn = 0x0123_4567 & 0x7FFF_FFFF;
-    let mut hs = CallerHandshake::new(0x0BAD_CAFE, config.with_initial_seq_number(isn), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+    let mut hs = CallerHandshake::new(
+        0x0BAD_CAFE,
+        config.with_initial_seq_number(isn),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     let negotiated = match drive_caller(&mut hs, &sock, peer) {
         CallerResult::Connected(p) => p,
         CallerResult::Rejected(r) => panic!(
@@ -205,7 +209,11 @@ fn libsrt_listener_rejects_a_wrong_passphrase_with_badsecret() {
 
     let sock = UdpSocket::bind("127.0.0.1:0").expect("bind caller socket");
     let peer: SocketAddr = format!("127.0.0.1:{listen_port}").parse().unwrap();
-    let mut hs = CallerHandshake::new(0x0BAD_CAFE, crypto_config("a-different-passphrase"), srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]));
+    let mut hs = CallerHandshake::new(
+        0x0BAD_CAFE,
+        crypto_config("a-different-passphrase"),
+        srt_runtime::handshake_sm::ConnectionNonce::new([0x4E; 16]),
+    );
     match drive_caller(&mut hs, &sock, peer) {
         CallerResult::Rejected(reason) => assert_eq!(reason, RejectionReason::BadSecret),
         CallerResult::Connected(_) => panic!("libsrt accepted a Key Material of the wrong secret"),
