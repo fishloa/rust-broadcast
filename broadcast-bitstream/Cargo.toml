@@ -140,6 +140,21 @@ path = "tests/au_copy_linear.rs"
 required-features = ["h264"]
 
 [[test]]
+name = "au_alloc_reuse"
+path = "tests/au_alloc_reuse.rs"
+required-features = ["h264"]
+
+[[test]]
+name = "slice_peek_alloc"
+path = "tests/slice_peek_alloc.rs"
+required-features = ["h264"]
+
+[[test]]
+name = "long_pps_peek"
+path = "tests/long_pps_peek.rs"
+required-features = ["h264", "hevc"]
+
+[[test]]
 name = "annexb_fixture"
 required-features = ["h264"]
 

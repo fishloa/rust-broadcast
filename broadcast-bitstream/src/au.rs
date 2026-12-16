@@ -210,14 +210,24 @@ pub struct AccessUnitSplitter {
     primed: bool,
     /// Stream offset of the first start code, once located.
     first_start: Option<usize>,
+    /// Leading junk bytes already dropped before the first start code; the
+    /// finding and the reported offset include them.
+    leading_dropped: usize,
+    /// Dropped zero bytes immediately before the retained tail. They are
+    /// restored when those zeros turn out to be a start code's `zero_byte`s.
+    dropped_zeros: usize,
     /// Start-code scan cursor into `buf` (r04-W3): positions below it have
     /// already been proven not to begin a start code, so a push only walks the
     /// new bytes (plus the last 2, where a split start code can complete).
     scanned: usize,
     /// Bytes of the access unit currently being assembled (Annex B, verbatim).
+    /// Its capacity is reused after an AU is emitted.
     au: Vec<u8>,
     /// Whether `au` already contains a VCL NAL.
     au_has_vcl: bool,
+    /// Start-code offsets and AU boundaries reused across scans.
+    starts: Vec<usize>,
+    boundaries: Vec<usize>,
     /// Completed access units awaiting [`pop`](Self::pop).
     ready: VecDeque<Vec<u8>>,
     /// Structures this splitter could not delimit (leading junk, a NAL too
@@ -247,9 +257,13 @@ impl AccessUnitSplitter {
             buf: Vec::new(),
             primed: false,
             first_start: None,
+            leading_dropped: 0,
+            dropped_zeros: 0,
             scanned: 0,
             au: Vec::new(),
             au_has_vcl: false,
+            starts: Vec::new(),
+            boundaries: Vec::new(),
             ready: VecDeque::new(),
             findings: Findings::new(),
             #[cfg(test)]
@@ -262,6 +276,15 @@ impl AccessUnitSplitter {
     pub fn push(&mut self, bytes: &[u8]) -> AuResult<()> {
         self.buf.extend_from_slice(bytes);
         self.drain_complete_nals()
+    }
+
+    /// Emit the assembled AU at its final size, keeping the working buffer and
+    /// its capacity for the next one.
+    fn queue_au(&mut self) {
+        let finished = self.au.as_slice().to_vec();
+        self.au.clear();
+        self.ready.push_back(finished);
+        self.au_has_vcl = false;
     }
 
     /// The offset, from the first byte pushed, of the first start code (with
@@ -295,8 +318,7 @@ impl AccessUnitSplitter {
             self.process_nal(&range);
         }
         if !self.au.is_empty() {
-            self.ready.push_back(core::mem::take(&mut self.au));
-            self.au_has_vcl = false;
+            self.queue_au();
         }
     }
 
@@ -310,22 +332,65 @@ impl AccessUnitSplitter {
     /// the open tail is compacted in place.
     fn drain_complete_nals(&mut self) -> AuResult<()> {
         if !self.primed {
-            // Drop everything up to the first start code: leading junk, and the
-            // `zero_byte`s of a 4-byte `00 00 00 01` code (they belong to that
-            // NAL, so the retained offset is pulled back over them).
-            match first_nal_start(&self.buf) {
-                Some(first) => {
+            let from = self.scanned.saturating_sub(START_CODE_PREFIX_LEN - 1);
+            #[cfg(test)]
+            {
+                self.scanned_bytes += self.buf.len().saturating_sub(from);
+            }
+            // Search only the retained tail plus the new bytes; bytes already
+            // proven not to begin a start code are never walked again, and
+            // junk that cannot begin one is dropped instead of buffered.
+            match find_start_code_prefix(&self.buf, from) {
+                Some(prefix) => {
+                    let mut first = prefix;
+                    while first > 0 && self.buf[first - 1] == 0 {
+                        first -= 1;
+                    }
                     if first > 0 {
                         self.buf.drain(..first);
-                        self.findings.push(ParseFinding::access_unit(first));
+                    }
+                    let mut skipped = self.leading_dropped + first;
+                    if self.dropped_zeros > 0 && first == 0 && self.buf.first() == Some(&0) {
+                        self.buf
+                            .splice(0..0, core::iter::repeat_n(0u8, self.dropped_zeros));
+                        skipped = self.leading_dropped - self.dropped_zeros;
+                    }
+                    if skipped > 0 {
+                        self.findings.push(ParseFinding::access_unit(skipped));
                     }
                     self.primed = true;
-                    self.first_start = Some(first);
+                    self.first_start = Some(skipped);
+                    self.dropped_zeros = 0;
                     self.scanned = 0;
                 }
                 None => {
-                    // No start code anywhere yet: bound the junk we hold.
-                    return self.check_open_nal_cap();
+                    // Keep only the bytes that could still begin a start code
+                    // in the next push; the rest cannot affect any boundary.
+                    let keep = self.buf.len().saturating_sub(START_CODE_PREFIX_LEN - 1);
+                    let mut zeros = 0;
+                    while zeros < keep && self.buf[keep - 1 - zeros] == 0 {
+                        zeros += 1;
+                    }
+                    self.dropped_zeros = if zeros == keep {
+                        self.dropped_zeros + keep
+                    } else {
+                        zeros
+                    };
+                    self.leading_dropped += keep;
+                    self.buf.drain(..keep);
+                    if self.buf.first() != Some(&0) {
+                        self.dropped_zeros = 0;
+                    }
+                    self.scanned = self.scanned.saturating_sub(keep);
+                    let fed = self.leading_dropped + self.buf.len();
+                    if fed > self.max_open_nal_bytes {
+                        return Err(Error::InvalidValue(InvalidValue::new(
+                            "Annex B NAL",
+                            fed as u64,
+                            "exceeds the maximum buffered Annex B NAL/access unit size",
+                        )));
+                    }
+                    return Ok(());
                 }
             }
         }
@@ -376,7 +441,8 @@ impl AccessUnitSplitter {
     fn scan(&mut self, buf: &[u8]) -> usize {
         // Every start code ends the NAL before it; the last one opens a NAL that
         // is still incomplete.
-        let mut starts: Vec<usize> = Vec::new();
+        let mut starts = core::mem::take(&mut self.starts);
+        starts.clear();
         let n = buf.len();
         let mut p = self.scanned.min(n.saturating_sub(START_CODE_PREFIX_LEN));
         #[cfg(test)]
@@ -399,6 +465,7 @@ impl AccessUnitSplitter {
             .scanned
             .max(p.min(n.saturating_sub(START_CODE_PREFIX_LEN - 1)));
         if starts.is_empty() {
+            self.starts = starts;
             // A single start code with nothing after it: that NAL is the whole
             // buffer, still open.
             return 0;
@@ -407,7 +474,8 @@ impl AccessUnitSplitter {
         // Boundary 0 is the first NAL, which always begins at the buffer start
         // once primed — the scan cursor may have skipped past it, so it can
         // never be derived from `starts`.
-        let mut boundaries: Vec<usize> = Vec::with_capacity(starts.len() + 1);
+        let mut boundaries = core::mem::take(&mut self.boundaries);
+        boundaries.clear();
         boundaries.push(0);
         for &cp in &starts {
             // A start code at offset 0 is the first NAL's own code; its boundary
@@ -425,7 +493,10 @@ impl AccessUnitSplitter {
         for i in 0..boundaries.len() - 1 {
             self.process_nal(&buf[boundaries[i]..boundaries[i + 1]]);
         }
-        boundaries[boundaries.len() - 1]
+        let keep_from = boundaries[boundaries.len() - 1];
+        self.starts = starts;
+        self.boundaries = boundaries;
+        keep_from
     }
 
     /// Classify one complete Annex B NAL (start code included) and either append
@@ -454,8 +525,7 @@ impl AccessUnitSplitter {
         };
 
         if starts_new_au && !self.au.is_empty() {
-            self.ready.push_back(core::mem::take(&mut self.au));
-            self.au_has_vcl = false;
+            self.queue_au();
         }
         self.au.extend_from_slice(nal_with_code);
         if vcl {
@@ -1065,5 +1135,145 @@ mod tests {
         assert!(
             split_access_units(NalCodec::Avc, &[1, 2, 3, 4, 5], &mut Findings::new()).is_empty()
         );
+    }
+
+    /// Audit 2026-12-15 (#4933): junk before the first start code must not be
+    /// rescanned from zero on every push or retained until a code arrives.
+    /// 188-byte pieces are the classic TS payload size.
+    #[test]
+    fn unprimed_junk_is_scanned_once_and_not_retained() {
+        const TOTAL: usize = 1 << 20;
+        const PIECE: usize = 188;
+        let chunk = vec![0xABu8; PIECE];
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
+        for _ in 0..TOTAL / PIECE {
+            s.push(&chunk).unwrap();
+        }
+        assert!(
+            s.scanned_bytes <= 2 * TOTAL,
+            "scanned {} bytes for {TOTAL} bytes of unprimed junk; must stay O(n)",
+            s.scanned_bytes
+        );
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
+        for _ in 0..TOTAL / PIECE {
+            s.push(&chunk).unwrap();
+            assert!(
+                s.buf.len() < START_CODE_PREFIX_LEN,
+                "unprimed buffer retained {} bytes",
+                s.buf.len()
+            );
+        }
+        let fed = TOTAL / PIECE * PIECE;
+        s.push(&avc_sps()).unwrap();
+        assert_eq!(s.first_start_offset(), Some(fed));
+        assert_eq!(
+            s.take_findings().into_vec(),
+            vec![ParseFinding::access_unit(fed)]
+        );
+        s.finish();
+        assert_eq!(s.pop(), Some(avc_sps()));
+    }
+
+    /// Review round 1 (#4933): a stream that opens with a start code has no
+    /// leading bytes to report.
+    #[test]
+    fn clean_leading_start_code_has_no_finding() {
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
+        s.push(&[0x00, 0x00, 0x00, 0x01, 0x26, 0x01, 0x80]).unwrap();
+        assert_eq!(s.first_start_offset(), Some(0));
+        assert!(s.take_findings().is_empty());
+    }
+
+    /// Review round 1 (#4933): a long run of zeros before the first start code
+    /// must not be buffered or rescanned per push. The zeros still belong to
+    /// the first NAL's start code, so the emitted AU keeps them byte-exactly.
+    #[test]
+    fn zero_run_before_the_first_start_code_is_scanned_linearly() {
+        const TOTAL: usize = 4 << 20;
+        const PIECE: usize = 188;
+        let zeros = vec![0u8; PIECE];
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
+        for _ in 0..TOTAL / PIECE {
+            s.push(&zeros).unwrap();
+            assert!(s.buf.len() < START_CODE_PREFIX_LEN);
+        }
+        assert!(
+            s.scanned_bytes <= 2 * TOTAL,
+            "scanned {} bytes for {TOTAL} zeros; must stay O(n)",
+            s.scanned_bytes
+        );
+        let fed = TOTAL / PIECE * PIECE;
+        s.push(&avc_sps()).unwrap();
+        assert_eq!(s.first_start_offset(), Some(0));
+        assert!(s.take_findings().is_empty());
+        s.finish();
+        let mut expected = vec![0u8; fed + 3];
+        expected.extend_from_slice(&avc_sps()[3..]);
+        let emitted = s.pop().expect("an access unit");
+        assert_eq!(emitted.len(), expected.len(), "leading zeros must be kept");
+        assert_eq!(emitted, expected);
+    }
+
+    /// Review round 1 (#4933): leading junk counts toward the caller's cap,
+    /// exactly as it did before the streaming scan was introduced.
+    #[test]
+    fn junk_before_the_first_start_code_counts_toward_the_cap() {
+        const CAP: usize = 4096;
+        const PIECE: usize = 188;
+        let chunk = vec![0xABu8; PIECE];
+        let mut s = AccessUnitSplitter::new(NalCodec::Avc, CAP);
+        let mut fed = 0;
+        let mut error = None;
+        for _ in 0..64 {
+            fed += PIECE;
+            if let Err(Error::InvalidValue(invalid)) = s.push(&chunk) {
+                error = Some(invalid);
+                break;
+            }
+        }
+        let invalid = error.expect("leading junk must count toward the cap");
+        assert_eq!(invalid.field, "Annex B NAL");
+        assert_eq!(invalid.value, fed as u64);
+    }
+    /// Review round 2 (#4933): dropped zeros are restored only when they are
+    /// contiguous with the retained tail's zero run. Offsets must match the
+    /// one-shot splitter, including when nonzero junk follows dropped zeros.
+    #[test]
+    fn dropped_zero_offsets_match_the_one_shot_splitter() {
+        type Case<'a> = (&'a [&'a [u8]], &'a [u8], usize);
+        const CASES: &[Case<'_>] = &[
+            (&[&[0, 0, 0, 0, 0xAB, 0xCD]], &[0, 0, 1, 9, 0xF0], 6),
+            (&[&[0, 0, 0]], &[0xAB, 0, 0, 1, 9, 0xF0], 4),
+            (&[&[0xAB, 0, 0]], &[0, 1, 9, 0xF0], 1),
+            (&[&[0xAB, 0xCD, 0]], &[0, 1, 9, 0xF0], 2),
+        ];
+        for (leading, rest, expected) in CASES {
+            let mut stream = Vec::new();
+            let mut s = AccessUnitSplitter::new(NalCodec::Avc, usize::MAX);
+            for chunk in *leading {
+                stream.extend_from_slice(chunk);
+                s.push(chunk).unwrap();
+            }
+            stream.extend_from_slice(rest);
+            s.push(rest).unwrap();
+            assert_eq!(
+                s.first_start_offset(),
+                Some(*expected),
+                "split start offset for {stream:?}"
+            );
+            let findings = s.take_findings().into_vec();
+            if *expected == 0 {
+                assert!(findings.is_empty(), "clean start for {stream:?}");
+            } else {
+                assert_eq!(findings, vec![ParseFinding::access_unit(*expected)]);
+            }
+            let whole = split_access_units(NalCodec::Avc, &stream, &mut Findings::new());
+            s.finish();
+            let mut chunked = Vec::new();
+            while let Some(au) = s.pop() {
+                chunked.push(au);
+            }
+            assert_eq!(chunked, whole, "byte-exactness for {stream:?}");
+        }
     }
 }
