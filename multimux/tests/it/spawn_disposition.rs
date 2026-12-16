@@ -69,13 +69,13 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
     ),
     (
         "source/client_host.rs",
-        "perform_actions",
+        "perform",
         1,
         "one HTTP request task per Action::HttpRequest of the session; owned by SessionStep, which aborts it on Action::Close and aborts every outstanding one on drop",
     ),
     (
         "source/client_host.rs",
-        "perform_actions",
+        "perform",
         2,
         "one TCP read task per Action::TcpConnect of the session; owned by SessionStep, which aborts it on Action::Close and aborts every outstanding one on drop",
     ),
