@@ -395,13 +395,7 @@ pub fn parse_avc_slice_header(
     sps: &AvcSliceSps,
     pps: &AvcSlicePps,
 ) -> Result<AvcSliceHeader> {
-    if nal.is_empty() {
-        return Err(Error::BufferTooShort(BufferTooShort::new(
-            1,
-            0,
-            "H.264 slice NAL header",
-        )));
-    }
+    slice_nal_header(nal, false)?;
     let end = nal.len().min(1usize.saturating_add(SLICE_PREFIX_BYTES));
     let mut reader = BitReader::with_unescape_prefix(&nal[1..end], "H.264 slice header")?;
     walk_slice_header(nal, sps, pps, end, false, &mut reader).map(|(header, _)| header)
@@ -451,13 +445,7 @@ pub fn avc_slice_header_len(
     max_header_bytes: usize,
     scratch: &mut Vec<u8>,
 ) -> Result<AvcSliceHeaderLen> {
-    if nal.is_empty() {
-        return Err(Error::BufferTooShort(BufferTooShort::new(
-            1,
-            0,
-            "H.264 slice NAL header",
-        )));
-    }
+    slice_nal_header(nal, true)?;
     let end = nal.len().min(1usize.saturating_add(max_header_bytes));
     let mut reader = BitReader::with_unescape_in(scratch, &nal[1..end], "H.264 slice header")?;
     let result = walk_slice_header(nal, sps, pps, end, true, &mut reader);
@@ -465,14 +453,7 @@ pub fn avc_slice_header_len(
     result.and_then(|(_, len)| len.ok_or(Error::InvalidInput("slice header length not computed")))
 }
 
-fn walk_slice_header(
-    nal: &[u8],
-    sps: &AvcSliceSps,
-    pps: &AvcSlicePps,
-    end: usize,
-    full: bool,
-    r: &mut BitReader,
-) -> Result<(AvcSliceHeader, Option<AvcSliceHeaderLen>)> {
+fn slice_nal_header(nal: &[u8], full: bool) -> Result<u8> {
     let header = *nal
         .first()
         .ok_or(Error::BufferTooShort(BufferTooShort::new(
@@ -496,6 +477,19 @@ fn walk_slice_header(
             "not a non-partitioned coded slice (1 or 5)",
         )));
     }
+    Ok(header)
+}
+
+fn walk_slice_header(
+    nal: &[u8],
+    sps: &AvcSliceSps,
+    pps: &AvcSlicePps,
+    end: usize,
+    full: bool,
+    r: &mut BitReader,
+) -> Result<(AvcSliceHeader, Option<AvcSliceHeaderLen>)> {
+    let header = slice_nal_header(nal, full)?;
+    let nal_type = header & NAL_TYPE_MASK;
     let idr = nal_type == AVC_NAL_IDR;
     let nal_ref_idc = (header & NAL_REF_IDC_MASK) >> NAL_REF_IDC_SHIFT;
     read_slice_header(r, nal, end, (nal_ref_idc, idr), sps, pps, full)
@@ -1178,6 +1172,26 @@ mod tests {
             sets.slice_header_len(&slice, slice.len(), &mut Vec::new())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn a_one_byte_non_slice_nal_is_classified_before_unescaping() {
+        let sps = decode_avc_slice_sps(&sps_nal(0, false)).unwrap();
+        let pps = decode_avc_slice_pps(&pps_nal(0, true, true, 0)).unwrap();
+        let sps_header = [0x67];
+        assert!(matches!(
+            parse_avc_slice_header(&sps_header, &sps, &pps),
+            Err(Error::InvalidValue(_))
+        ));
+        assert!(matches!(
+            avc_slice_header_len(&sps_header, &sps, &pps, sps_header.len(), &mut Vec::new()),
+            Err(Error::InvalidValue(_))
+        ));
+        let extension = [0x74];
+        assert!(matches!(
+            avc_slice_header_len(&extension, &sps, &pps, extension.len(), &mut Vec::new()),
+            Err(Error::Unsupported(_))
+        ));
     }
 
     #[test]
