@@ -123,16 +123,56 @@ impl DashClient {
             return;
         };
         let php = self.alt_playhead(period).unwrap_or_default();
+        let id = event.id;
+        let known = self
+            .alt
+            .schedulers
+            .get(&key)
+            .is_some_and(|s| s.uri_of(id).is_some());
+        if !known && self.alt_event_count() >= self.dash.max_alternative_events {
+            self.notice_once(Notice::AlternativeMpdFailed);
+            return;
+        }
         let sched = self.alt.schedulers.entry(key).or_default();
         let new_uri = status == Some(broadcast_dash::EventStatus::Update)
-            && sched.uri_of(event.id).is_some_and(|u| u != event.uri);
-        let id = event.id;
+            && sched.uri_of(id).is_some_and(|u| u != event.uri);
         sched.on_receive(event, status, php);
         if new_uri {
             self.alt.resolved.remove(&id);
             self.alt.failed.remove(&id);
             self.alt.attempts.remove(&id);
         }
+    }
+
+    #[must_use]
+    pub(super) fn alt_event_count(&self) -> usize {
+        self.alt
+            .schedulers
+            .values()
+            .map(AltScheduler::table_len)
+            .sum()
+    }
+
+    /// Drop the state of Periods and events the new MPD no longer names. An
+    /// event still playing keeps its state until the alternative ends.
+    pub(super) fn prune_alt_events(
+        &mut self,
+        periods: &BTreeSet<PeriodKey>,
+        events: &BTreeSet<u64>,
+    ) {
+        let playing = self.alt.playing.as_ref().map(|p| p.id);
+        self.alt.schedulers.retain(|key, _| periods.contains(key));
+        for sched in self.alt.schedulers.values_mut() {
+            sched.prune(events, playing);
+        }
+        self.alt
+            .resolved
+            .retain(|id, _| events.contains(id) || playing == Some(*id));
+        self.alt.failed.retain(|id| events.contains(id));
+        self.alt.attempts.retain(|id, _| events.contains(id));
+        self.alt
+            .fetching
+            .retain(|id, (key, _)| periods.contains(key) && events.contains(id));
     }
 
     /// The main playhead in Period `period`: the start of the next Media
@@ -234,6 +274,10 @@ impl DashClient {
                     }
                     None => (base, Vec::new()),
                 };
+                if self.policy_url(url.clone()).is_err() {
+                    unusable.push((key.clone(), id));
+                    continue;
+                }
                 found = Some((key.clone(), id, url, headers));
                 break 'periods;
             }
@@ -448,6 +492,7 @@ impl DashClient {
             DashClientConfig::new(url, self.dash, self.cfg.clone())
                 .with_damage_policy(self.damage_policy.clone()),
         );
+        child.policy_doc = self.policy_doc.clone().or_else(|| self.doc_url.clone());
         child.id_base = ALT_ID_BASE;
         child.next_rep = ALT_ID_BASE;
         child.next_utc_id = ALT_ID_BASE;
