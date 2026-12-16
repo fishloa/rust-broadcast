@@ -29,7 +29,7 @@ fn uris(p: &MediaPlaylist) -> Vec<Option<String>> {
     p.segment_keys()
         .unwrap()
         .into_iter()
-        .map(|k| k.and_then(|k| k.uri))
+        .map(|k| k.and_then(|k| k.uri.clone()))
         .collect()
 }
 
@@ -160,7 +160,7 @@ fn method_none_after_fairplay_leaves_following_segments_clear() {
 
 #[test]
 fn segment_key_resolution_cases() {
-    type Check = fn(Result<Vec<Option<broadcast_hls::MediaKey>>, Error>) -> Result<(), String>;
+    type Check = fn(Result<Vec<Option<broadcast_hls::SharedKey>>, Error>) -> Result<(), String>;
     let cases: Vec<(&str, String, Check)> = vec![
         (
             "only a non-identity KEYFORMAT is an unsupported error",

@@ -7,9 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
+### Breaking
 
-- `MediaSegment::map` and `OpenSegment::map` now hold `SharedMap`, a cheap shareable handle to one `EXT-X-MAP`: parsing a playlist with a large map no longer allocates a copy of it for every segment (#4938). `OpenSegment::with_map` accepts either a `MapTag` or a `SharedMap`.
+- Technically breaking: `MediaSegment::map` and `OpenSegment::map` now hold `SharedMap`, a cheap shareable handle to one `EXT-X-MAP`: parsing a playlist with a large map no longer allocates a copy of it for every segment (#4938). `OpenSegment::with_map` accepts either a `MapTag` or a `SharedMap`; `SharedMap::same_source` compares handles without reading their contents.
+- Technically breaking: `MediaPlaylist::segment_keys`, `segment_key_results` and `open_segment_key` now yield `SharedKey` handles instead of `MediaKey` values, and `Error::UnsupportedKeyFormat::keyformat` is an `Arc<str>` instead of a `String`, so resolving keys is linear in the input rather than the product of key size and segment count (#4938).
 
 ### Added
 

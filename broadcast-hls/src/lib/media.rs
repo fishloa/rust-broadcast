@@ -13,7 +13,7 @@ impl MediaPlaylist {
     /// [`Error::UnsupportedKeyFormat`] for a segment to which only
     /// non-identity key formats apply; [`Error::HlsParse`] for a malformed
     /// `#EXT-X-KEY`.
-    pub fn segment_keys(&self) -> Result<Vec<Option<MediaKey>>> {
+    pub fn segment_keys(&self) -> Result<Vec<Option<SharedKey>>> {
         self.segment_key_results()?.into_iter().collect()
     }
 
@@ -40,7 +40,7 @@ impl MediaPlaylist {
                 if state.apply_tags(&[line.to_string()]).is_ok()
                     && let Ok(key) = state.effective()
                 {
-                    current = key;
+                    current = key.map(|shared| (*shared).clone());
                 }
             } else if let Some(rest) = raw_line.strip_prefix(EXT_X_MAP_PREFIX)
                 && let Ok(map) = parse_map_tag(rest.trim_end(), idx + 1, line)
@@ -59,7 +59,7 @@ impl MediaPlaylist {
     /// # Errors
     /// [`Error::KeyWithoutUri`] or [`Error::HlsParse`] for a malformed
     /// `#EXT-X-KEY`, which no segment can be resolved around.
-    pub fn segment_key_results(&self) -> Result<Vec<Result<Option<MediaKey>>>> {
+    pub fn segment_key_results(&self) -> Result<Vec<Result<Option<SharedKey>>>> {
         let mut state = KeyState::default();
         let mut keys = Vec::with_capacity(self.segments.len());
         for seg in &self.segments {
@@ -95,7 +95,7 @@ impl MediaPlaylist {
     ///
     /// # Errors
     /// As [`Self::segment_keys`].
-    pub fn open_segment_key(&self) -> Result<Option<MediaKey>> {
+    pub fn open_segment_key(&self) -> Result<Option<SharedKey>> {
         let mut state = KeyState::default();
         for seg in &self.segments {
             state.apply_tags(&seg.pre_tags)?;

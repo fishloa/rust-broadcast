@@ -522,7 +522,7 @@ fn skip_reason(failure: Failure) -> SkipReason {
 /// free fetch slot, and what resuming them needs.
 struct DeferredSegments {
     next: usize,
-    keys: Vec<broadcast_hls::Result<Option<broadcast_hls::MediaKey>>>,
+    keys: Vec<broadcast_hls::Result<Option<broadcast_hls::SharedKey>>>,
     lag_floor: Option<broadcast_hls::MediaSequence>,
 }
 
@@ -2951,7 +2951,7 @@ impl HlsClient {
         &mut self,
         msn: broadcast_hls::MediaSequence,
         seg: &MediaSegment,
-        key: Option<&MediaKey>,
+        key: Option<&broadcast_hls::SharedKey>,
         iframes_only: bool,
     ) -> Result<()> {
         if seg.discontinuous {
@@ -3210,7 +3210,7 @@ impl HlsClient {
     fn process_segments(
         &mut self,
         playlist: &MediaPlaylist,
-        segment_keys: &[broadcast_hls::Result<Option<MediaKey>>],
+        segment_keys: &[broadcast_hls::Result<Option<broadcast_hls::SharedKey>>],
         lag_floor: Option<broadcast_hls::MediaSequence>,
         from: usize,
         first_error: &mut Option<Error>,

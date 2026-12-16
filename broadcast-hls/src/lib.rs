@@ -340,6 +340,13 @@ impl SharedMap {
     pub fn new(map: MapTag) -> Self {
         Self(Arc::new(map))
     }
+
+    /// Whether both handles name the same shared value, without comparing
+    /// the (possibly very large) URI and attributes (#4938).
+    #[must_use]
+    pub fn same_source(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 impl core::ops::Deref for SharedMap {
@@ -371,6 +378,42 @@ impl PartialEq<MapTag> for SharedMap {
 impl PartialEq<SharedMap> for MapTag {
     fn eq(&self, other: &SharedMap) -> bool {
         *self == **other
+    }
+}
+
+/// A Media Encryption Key shared by every segment it applies to.
+///
+/// `EXT-X-KEY` carries forward until the next key (RFC 8216bis §4.4.4.4), so
+/// one copy per segment makes resolving a playlist's keys cost the product of
+/// the key's size and the segment count (issue #4938).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SharedKey(Arc<MediaKey>);
+
+impl SharedKey {
+    /// Share one `EXT-X-KEY` value.
+    #[must_use]
+    pub fn new(key: MediaKey) -> Self {
+        Self(Arc::new(key))
+    }
+}
+
+impl core::ops::Deref for SharedKey {
+    type Target = MediaKey;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<MediaKey> for SharedKey {
+    fn as_ref(&self) -> &MediaKey {
+        &self.0
+    }
+}
+
+impl From<MediaKey> for SharedKey {
+    fn from(key: MediaKey) -> Self {
+        Self::new(key)
     }
 }
 

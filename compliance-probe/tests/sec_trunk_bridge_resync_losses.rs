@@ -44,6 +44,10 @@ fn trunk_bridge_does_not_retain_resync_losses() {
     let cycles = 20_000;
     let clean = growth(cycles, false);
     let lossy = growth(cycles, true);
+    assert_eq!(
+        clean, 0,
+        "clean input retained {clean} bytes over {cycles} chunks"
+    );
     assert!(
         lossy < 1 << 16,
         "clean growth {clean} bytes, lossy growth {lossy} bytes over {cycles} chunks"
