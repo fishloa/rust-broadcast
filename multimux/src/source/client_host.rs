@@ -1714,6 +1714,10 @@ mod tests {
         })
         .await
         .expect("the receive task reports the refused read");
+        assert!(
+            matches!(&message, Message::Refused { conn: read, .. } if *read == conn),
+            "the receive task reports the refusal and keeps the connection open"
+        );
         (conn, message, peer)
     }
 
@@ -1751,6 +1755,10 @@ mod tests {
         step.perform(Action::Close { conn })
             .await
             .expect("the close is performed");
+        assert!(
+            !step.sockets.contains_key(&conn) && !step.requests.contains_key(&conn),
+            "the session's close deregisters the connection before its refused read is applied"
+        );
         step.apply(message);
         let verdict = verdict_after_reconnect(&mut step).await;
         assert!(
