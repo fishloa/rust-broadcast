@@ -653,7 +653,7 @@ fn rejected_encrypt_leaves_media_and_counter_untouched() {
     let good_used = crate::cenc_support::run(&mut stage, &avc_media(4, false))
         .expect("valid media must encrypt after a rejected call");
     let mut resumed =
-        CencEncryptStage::resume(KEY_A, cenc_cfg_with(IvGen::Counter { base: consumed }))
+        CencEncryptStage::new(KEY_A, cenc_cfg_with(IvGen::Counter { base: consumed }))
             .expect("config");
     let good_resumed = crate::cenc_support::run(&mut resumed, &avc_media(4, false))
         .expect("valid media must encrypt");
@@ -784,7 +784,7 @@ fn counter_iv_at_u64_max_is_rejected_and_leaves_state_untouched() {
     let before = snapshot(&media);
     let cfg = cenc_cfg_with(IvGen::Counter { base: u64::MAX })
         .with_subsample(SubsamplePolicy::WholeSample);
-    let mut enc = CencEncryptStage::resume(KEY_A, cfg).expect("config");
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
 
     let err = crate::cenc_support::run(&mut enc, &media)
         .expect_err("an IV of exactly u64::MAX cannot be advanced past");
@@ -816,7 +816,7 @@ fn counter_iv_u64_max_minus_one_is_usable_once_then_rejects() {
         .with_subsample(SubsamplePolicy::WholeSample);
 
     let media = whole_sample_media((0..16u8).collect());
-    let mut enc = CencEncryptStage::resume(KEY_A, cfg).expect("config");
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
     let media = crate::cenc_support::run(&mut enc, &media)
         .expect("u64::MAX - 1 is a valid IV and leaves the counter at u64::MAX");
     assert_eq!(enc.next_counter(), u64::MAX);
@@ -858,7 +858,7 @@ fn counter_iv_using_the_last_iv_in_a_multi_sample_call_is_rejected() {
     let before = snapshot(&media);
     let cfg = cenc_cfg_with(IvGen::Counter { base: u64::MAX - 1 })
         .with_subsample(SubsamplePolicy::WholeSample);
-    let mut enc = CencEncryptStage::resume(KEY_A, cfg).expect("config");
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
 
     let err = crate::cenc_support::run(&mut enc, &media)
         .expect_err("next_counter + 2 overflows, so the call must be rejected");
@@ -890,7 +890,7 @@ fn next_counter_reports_samples_consumed_and_resume_continues_from_it() {
     let cfg =
         cenc_cfg_with(IvGen::Counter { base: 7 }).with_subsample(SubsamplePolicy::WholeSample);
 
-    let mut enc = CencEncryptStage::resume(KEY_A, cfg).expect("config");
+    let mut enc = CencEncryptStage::new(KEY_A, cfg).expect("config");
     assert_eq!(enc.next_counter(), 7, "resume takes the given counter");
     let media = crate::cenc_support::run(&mut enc, &counter_media(3)).expect("encrypt 3 samples");
     assert_eq!(enc.next_counter(), 10, "3 samples consumed counters 7,8,9");

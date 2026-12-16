@@ -280,7 +280,7 @@ fn pack(base: u64) -> Result<(), transmux::Error> {
 ```
 
 Two stages under one key must use disjoint IV spaces: distinct bases from the
-caller's CSPRNG, or disjoint persisted ranges through `CencEncryptStage::resume`.
+caller's CSPRNG, or a persisted `next_counter` placed in `IvGen::Counter`'s `base`.
 
 `cenc` (AES-CTR) and `cbcs` (AES-CBC pattern) are supported; `cens`/`cbc1` are
 not (`Error::UnsupportedCencScheme`). `CencDecryptStage::new(KeyMap, max_pending_bytes)` is the

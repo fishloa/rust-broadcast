@@ -104,7 +104,7 @@ fn resume_continues_the_persisted_counter() {
     let first = ivs_from(&mut stage, 8);
     let persisted = stage.next_counter();
     assert_eq!(persisted, BASE_B + 8);
-    let mut resumed = CencEncryptStage::resume(KEY, cfg(persisted)).expect("resume");
+    let mut resumed = CencEncryptStage::new(KEY, cfg(persisted)).expect("resume");
     let continued = ivs_from(&mut resumed, 8);
     let whole = ivs(BASE_B, 16);
     assert_eq!([first, continued].concat(), whole);
