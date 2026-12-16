@@ -920,7 +920,8 @@ pub enum Warning {
         offset: u64,
     },
     /// A `moof` carried a `traf` for a track the `moov` never declared; its
-    /// samples were left out. One warning per such `traf`, at the fragment.
+    /// samples were left out. One warning per undeclared track per `moof`, at
+    /// the fragment.
     UndeclaredTrack {
         /// The `tfhd` track identifier that no `trak` declares.
         track_id: TrackId,

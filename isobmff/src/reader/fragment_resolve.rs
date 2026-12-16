@@ -37,7 +37,7 @@ impl Reader {
                 let declared_past_input =
                     BoxHeader::parse(bytes).is_ok_and(|header| header.size > range.len());
                 let clamped = declared_past_input
-                    || self.warnings[before_repair..].iter().any(|warning| {
+                    || self.warnings.iter().skip(before_repair).any(|warning| {
                         matches!(
                             warning,
                             Warning::ClampedBox { box_type, offset }
@@ -326,9 +326,12 @@ impl Reader {
             }
             resolved.info.layout = resolved.info.layout.clone().truncated_to(&delivered);
         }
+        let mut undeclared = alloc::collections::BTreeSet::new();
         for traf in &moof.traf {
             let track_id = traf.tfhd.track_id;
-            if !self.tracks.iter().any(|info| info.track_id == track_id) {
+            if !self.tracks.iter().any(|info| info.track_id == track_id)
+                && undeclared.insert(track_id)
+            {
                 self.warn(Warning::UndeclaredTrack {
                     track_id,
                     offset: state.offset,

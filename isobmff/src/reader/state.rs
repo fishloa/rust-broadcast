@@ -303,7 +303,7 @@ pub struct Reader {
     pub(super) pending_prelude: Vec<FragmentPrelude>,
     pub(super) identified_media: Vec<IdentifiedMediaData>,
     pub(super) sample_references: Vec<Vec<DataReferenceBase>>,
-    pub(super) warnings: Vec<Warning>,
+    pub(super) warnings: VecDeque<Warning>,
     pub(super) reports: VecDeque<broadcast_core::damage::Damage>,
     pub(super) deferred_warning: Option<Warning>,
     pub(super) scan: Option<Scan>,

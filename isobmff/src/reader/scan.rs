@@ -22,7 +22,7 @@ impl Reader {
             pending_prelude: Vec::new(),
             identified_media: Vec::new(),
             sample_references: Vec::new(),
-            warnings: Vec::new(),
+            warnings: VecDeque::new(),
             reports: VecDeque::new(),
             deferred_warning: None,
             scan: None,
@@ -499,7 +499,7 @@ impl Reader {
 
 impl Reader {
     pub(super) fn warn(&mut self, warning: Warning) {
-        self.warnings.push(warning);
+        self.warnings.push_back(warning);
     }
 
     /// The next report to publish, refused by the caller's
@@ -698,10 +698,7 @@ impl Reader {
     }
 
     pub(super) fn take_warning(&mut self) -> Option<Warning> {
-        if self.warnings.is_empty() {
-            return None;
-        }
-        Some(self.warnings.remove(0))
+        self.warnings.pop_front()
     }
 
     pub(super) fn next_warning(&mut self) -> Option<Warning> {
