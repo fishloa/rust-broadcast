@@ -2,8 +2,10 @@
 
 use crate::common;
 
+use broadcast_core::stage::Instant;
 use common::loopback::{Drive, Origin, drive, mpd_text};
-use dash_runtime::client::{Notice, Output};
+use dash_runtime::client::{Action, DashClient, DashClientConfig, Notice, Output};
+use url::Url;
 
 const MAIN: &str = "https://dash.test/main.mpd";
 const LIST: &str = "https://dash.test/list.mpd";
@@ -91,4 +93,77 @@ fn imported_mpd_url_obeys_scheme_and_origin_policy() {
         );
         assert_eq!(run.requested(uri), 0, "{uri}: {:?}", run.requests);
     }
+}
+
+#[test]
+fn a_refused_first_import_does_not_shift_the_second_linked_period() {
+    let list = format!(
+        "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"list\" minBufferTime=\"PT1.5S\" profiles=\"urn:mpeg:dash:profile:list:2024\"><Period id=\"hostile\" start=\"PT0S\" duration=\"PT3S\"><ImportedMPD>{MALICIOUS}</ImportedMPD></Period><Period id=\"good\" start=\"PT3S\" duration=\"PT3S\"><ImportedMPD>https://dash.test/good.mpd</ImportedMPD></Period></MPD>"
+    );
+    let mut origin = Origin::new().doc(LIST, list.into_bytes()).doc(
+        "https://dash.test/good.mpd",
+        mpd_text("manifest.mpd").into_bytes(),
+    );
+    let mut opts = Drive {
+        dash: pinned(),
+        ..Drive::default()
+    };
+    let run = drive(
+        LIST,
+        test_harness::dash::pull_limits(),
+        &mut origin,
+        &mut opts,
+    );
+    assert_eq!(run.requested(MALICIOUS), 0, "{:?}", run.requests);
+    assert_eq!(
+        run.requested("https://dash.test/good.mpd"),
+        1,
+        "{:?}",
+        run.requests
+    );
+    assert!(
+        run.requested("chunk-stream0-00001") > 0 && run.requested("chunk-stream1-00001") > 0,
+        "the second Period's imported media played: {:?}",
+        run.requests
+    );
+}
+
+#[test]
+fn a_downgraded_import_final_url_is_not_used_as_the_base() {
+    let list = "<?xml version=\"1.0\"?><MPD xmlns=\"urn:mpeg:dash:schema:mpd:2011\" type=\"list\" minBufferTime=\"PT1.5S\" profiles=\"urn:mpeg:dash:profile:list:2024\"><Period id=\"p\" start=\"PT0S\" duration=\"PT3S\"><ImportedMPD>good.mpd</ImportedMPD></Period></MPD>";
+    let now = Instant::ZERO;
+    let mut dash = test_harness::dash::dash_config();
+    dash.cross_origin_urls = true;
+    let mut client = DashClient::new(DashClientConfig::new(
+        Url::parse(LIST).unwrap(),
+        dash,
+        test_harness::dash::pull_limits(),
+    ));
+    assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
+    client.on_mpd(list.as_bytes(), now).unwrap();
+    let Some(Action::FetchImportedMpd { id, .. }) = client.poll(now) else {
+        panic!("the import was requested");
+    };
+    let body = mpd_text("manifest.mpd").into_bytes();
+    client
+        .on_imported_mpd_with(id, &body, Some("http://dash.test/good.mpd"), now)
+        .unwrap();
+    let mut fetched = Vec::new();
+    let mut fatal = None;
+    while let Some(action) = client.poll(now) {
+        let url = action.url().clone();
+        assert_ne!(
+            url.scheme(),
+            "http",
+            "downgraded import anchored media: {url}"
+        );
+        fetched.push(url.to_string());
+    }
+    while let Some(output) = client.next_output() {
+        if let Output::Fatal(kind) = output {
+            fatal = Some(kind);
+        }
+    }
+    assert!(fetched.is_empty(), "{fetched:?}");
+    assert!(fatal.is_none(), "downgraded import produced {fatal:?}");
 }

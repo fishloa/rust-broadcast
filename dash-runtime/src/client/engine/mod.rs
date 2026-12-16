@@ -1102,10 +1102,10 @@ impl DashClient {
                 ready_us,
             });
         }
+        self.pending_imports = pending;
         for index in refused.into_iter().rev() {
             self.fallback_period(index);
         }
-        self.pending_imports = pending;
         if coerced {
             self.notice_once(Notice::ResolutionOffsetCoerced);
         }
@@ -1205,17 +1205,24 @@ impl DashClient {
             self.import_inflight = None;
         }
         let pending = self.pending_imports.remove(at);
-        let url = final_url
-            .and_then(|f| Url::parse(f).ok())
-            .unwrap_or(pending.url);
-        let merged = match Mpd::parse_with(bytes, &self.cfg.limits) {
-            Ok(imported) if crate::mpd::list::importable(&imported) => match self.mpd.as_mut() {
-                Some(target) => crate::mpd::list::merge(target, pending.period, &imported, &url),
-                None => false,
-            },
-            _ => false,
+        let url = match final_url {
+            Some(text) => Url::parse(text)
+                .ok()
+                .and_then(|url| self.policy_url(url).ok()),
+            None => self.policy_url(pending.url.clone()).ok(),
         };
-        if !merged {
+        if let Some(url) = url {
+            match Mpd::parse_with(bytes, &self.cfg.limits) {
+                Ok(imported) if crate::mpd::list::importable(&imported) => {
+                    if let Some(target) = self.mpd.as_mut() {
+                        crate::mpd::list::merge(target, pending.period, &imported, &url);
+                    } else {
+                        self.fallback_period(pending.period);
+                    }
+                }
+                _ => self.fallback_period(pending.period),
+            }
+        } else {
             self.fallback_period(pending.period);
         }
         self.start_list_periods();
