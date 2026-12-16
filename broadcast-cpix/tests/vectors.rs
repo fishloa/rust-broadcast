@@ -12,10 +12,10 @@ use std::time::Duration;
 use test_fixtures::process::{self, output_bounded, scratch_file, tool};
 
 use broadcast_core::error::LimitExceeded;
-use broadcast_cpix::DeliveryKeys;
 use broadcast_cpix::crypto::decrypt_content_key;
 use broadcast_cpix::model::{CpixDocument, DecryptedKey, KeyId, MacMethod, SecretValue};
 use broadcast_cpix::parse::NS_DS;
+use broadcast_cpix::{DeliveryKeys, TrustedTransport};
 use broadcast_cpix::{Error, Limits, Profile, parse};
 
 fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
@@ -191,7 +191,7 @@ fn multiple_mac_methods_and_mac_key_reference_are_typed() {
             .all(|d| matches!(d.mac_method, Some(MacMethod::EncryptedKey { .. })))
     );
 
-    let reference = r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><DeliveryDataList><DeliveryData><DocumentKey Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"><Data><pskc:Secret><pskc:EncryptedValue><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/><enc:CipherData><enc:CipherValue>AA==</enc:CipherValue></enc:CipherData></pskc:EncryptedValue></pskc:Secret></Data></DocumentKey></DeliveryData></DeliveryDataList></CPIX>"#;
+    let reference = r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><DeliveryDataList><DeliveryData><DocumentKey Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"><Data><pskc:Secret><pskc:EncryptedValue><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><enc:CipherData><enc:CipherValue>AA==</enc:CipherValue></enc:CipherData></pskc:EncryptedValue></pskc:Secret></Data></DocumentKey></DeliveryData></DeliveryDataList></CPIX>"#;
     let xml = reference.replace(
         "<DocumentKey Algorithm=",
         r#"<MACMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#hmac-sha512"><pskc:MACKeyReference>key-ref-1</pskc:MACKeyReference></MACMethod><DocumentKey Algorithm="#,
@@ -220,7 +220,8 @@ fn offset_datetime_lexical_form_is_preserved() {
 #[test]
 fn clear_keys_are_returned_through_the_decrypt_api() {
     let d = doc("ClearContentKeysOnly.xml");
-    let keys = decrypt_content_key(&d, 0, None).expect("plain keys need no delivery data");
+    let keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
+        .expect("plain keys need no delivery data");
     assert_eq!(keys.len(), d.content_keys().len());
     for (expected, got) in plain_b64(&d).into_iter().zip(keys.iter()) {
         assert_eq!(got.kid().to_string(), expected.0);
@@ -241,7 +242,8 @@ fn invalid_wrong_mac_loads_but_decryption_reports_the_key_id() {
     let d = doc("Invalid_WrongMac.xml");
     assert_eq!(d.content_keys().len(), 1);
     let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
-    let err = decrypt_content_key(&d, 0, Some(&keys)).expect_err("published MAC must fail");
+    let err = decrypt_content_key(&d, 0, Some(&keys), TrustedTransport::attested())
+        .expect_err("published MAC must fail");
     match err {
         Error::MacMismatch { kid: k, .. } => {
             assert_eq!(
@@ -445,8 +447,13 @@ fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
     };
     let mac_key = rsa_unwrap(&pem_path, mac_cipher_value, "MAC key");
     let delivery_keys = DeliveryKeys::new(document_key, mac_key);
-    let keys = decrypt_content_key(&d, recipient_index, Some(&delivery_keys))
-        .expect("decrypt with oracle key");
+    let keys = decrypt_content_key(
+        &d,
+        recipient_index,
+        Some(&delivery_keys),
+        TrustedTransport::attested(),
+    )
+    .expect("decrypt with oracle key");
     assert_eq!(keys.len(), d.content_keys().len());
     for (expected, got) in PUBLISHED_KEYS.iter().zip(keys.iter()) {
         if vector == "EncryptedContentKeys.xml" {
@@ -798,14 +805,16 @@ fn bad_mac_key_is_isolated_from_good_keys_with_real_cert1_keys() {
     };
     let mut extended = d.clone();
     extended.push_content_key(good);
-    let err = decrypt_content_key(&extended, 0, Some(&keys)).expect_err("published MAC must fail");
+    let err = decrypt_content_key(&extended, 0, Some(&keys), TrustedTransport::attested())
+        .expect_err("published MAC must fail");
     match err {
         Error::MacMismatch { kid: k, .. } => assert_eq!(k, bad_kid),
         other => panic!("expected MacMismatch, got {other:?}"),
     }
     // Removing the bad key leaves the corrected clone to decrypt normally.
     extended.content_keys_mut().remove(0);
-    let recovered = decrypt_content_key(&extended, 0, Some(&keys)).expect("good key must decrypt");
+    let recovered = decrypt_content_key(&extended, 0, Some(&keys), TrustedTransport::attested())
+        .expect("good key must decrypt");
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].kid(), other_kid);
     assert_eq!(recovered[0].key().as_bytes().len(), 16);
@@ -845,8 +854,8 @@ fn key_rotation_vectors_keep_every_clear_key_available() {
                 .all(|k| k.explicit_iv_is_legacy_text && k.data.secret.is_some()),
             "{name} must retain the UUID-text explicitIV warning and clear keys"
         );
-        let recovered =
-            decrypt_content_key(&d, 0, None).unwrap_or_else(|e| panic!("{name} clear keys: {e}"));
+        let recovered = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
+            .unwrap_or_else(|e| panic!("{name} clear keys: {e}"));
         assert_eq!(recovered.len(), expected, "{name} KeyMap count");
         assert_eq!(
             recovered
@@ -910,6 +919,65 @@ fn legacy_explicit_iv_text_is_written_back_as_uuid_text() {
 }
 
 #[test]
+fn plain_value_with_delivery_data_is_refused() {
+    let xml = r#"<CPIX xmlns="urn:dashif:org:cpix" xmlns:pskc="urn:ietf:params:xml:ns:keyprov:pskc" xmlns:enc="http://www.w3.org/2001/04/xmlenc#"><DeliveryDataList><DeliveryData><MACMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#hmac-sha512"><pskc:MACKeyReference>key-ref</pskc:MACKeyReference></MACMethod><DocumentKey><Data><pskc:Secret><pskc:EncryptedValue><enc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><enc:CipherData><enc:CipherValue>AA==</enc:CipherValue></enc:CipherData></pskc:EncryptedValue></pskc:Secret></Data></DocumentKey></DeliveryData></DeliveryDataList><ContentKeyList><ContentKey kid="bd5adf51-cf04-410f-aac3-ec63a69e929e"><Data><pskc:Secret><pskc:PlainValue>3rWoHYasQubO6HbJGrGtLw==</pskc:PlainValue></pskc:Secret></Data></ContentKey></ContentKeyList></CPIX>"#;
+    let d = parse(xml.as_bytes(), &limits()).expect("parse mixed document");
+    assert_eq!(d.delivery_data().len(), 1);
+    assert!(matches!(
+        d.content_keys()[0].data.secret,
+        Some(SecretValue::Plain { .. })
+    ));
+    let err = decrypt_content_key(
+        &d,
+        0,
+        Some(&DeliveryKeys::new([0; 32], vec![0; 64])),
+        TrustedTransport::attested(),
+    )
+    .expect_err("clear key with delivery data must fail");
+    assert!(
+        matches!(err, Error::PlainValueWithDeliveryData { .. }),
+        "expected PlainValueWithDeliveryData, got {err:?}"
+    );
+}
+
+#[test]
+fn decrypt_requires_a_mandatory_transport_attestation() {
+    type DecryptFn = fn(
+        &broadcast_cpix::CpixDocument,
+        usize,
+        Option<&DeliveryKeys>,
+        TrustedTransport,
+    ) -> Result<Vec<DecryptedKey>, Error>;
+    let signature: DecryptFn = decrypt_content_key;
+    let d = doc("ClearContentKeysOnly.xml");
+    let keys = signature(&d, 0, None, TrustedTransport::attested())
+        .expect("attested transport admits clear keys");
+    assert_eq!(keys.len(), d.content_keys().len());
+}
+
+#[test]
+fn bogus_signature_does_not_replace_transport_attestation() {
+    let text = std::fs::read_to_string(fixture_path("ClearContentKeysOnly.xml"))
+        .expect("read clear fixture")
+        .replace(
+            "</CPIX>",
+            r#"<ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"/></CPIX>"#,
+        );
+    let d = parse(text.as_bytes(), &limits()).expect("parse document with bogus signature");
+    assert_eq!(d.signatures().len(), 1);
+    let signed_keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
+        .expect("attested transport admits the signed document");
+    let unsigned = doc("ClearContentKeysOnly.xml");
+    assert!(unsigned.signatures().is_empty());
+    let unsigned_keys = decrypt_content_key(&unsigned, 0, None, TrustedTransport::attested())
+        .expect("attested transport admits the unsigned document");
+    assert_eq!(
+        signed_keys, unsigned_keys,
+        "a recorded signature changes nothing"
+    );
+}
+
+#[test]
 fn explicit_iv_legacy_flag_is_part_of_content_key_equality() {
     let k = kid("bd5adf51-cf04-410f-aac3-ec63a69e929e");
     let mut plain = broadcast_cpix::model::ContentKey::new(k);
@@ -918,4 +986,13 @@ fn explicit_iv_legacy_flag_is_part_of_content_key_equality() {
     assert_ne!(plain, legacy, "the parse warning must be part of identity");
     plain.explicit_iv_is_legacy_text = true;
     assert_eq!(plain, legacy);
+}
+
+#[test]
+fn an_attested_unsigned_document_decrypts() {
+    let d = doc("ClearContentKeysOnly.xml");
+    assert!(d.signatures().is_empty(), "fixture must be unsigned");
+    let keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
+        .expect("explicit trusted transport admits the document");
+    assert_eq!(keys.len(), d.content_keys().len());
 }

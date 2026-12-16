@@ -280,6 +280,10 @@ pub(crate) struct SessionStep {
     stalled_seen: bool,
     finite: bool,
     transport_error: Option<String>,
+    /// A refused datagram send reports an earlier datagram's ICMP error, so it counts against
+    /// the attempt only while the session keeps the connection: the session's own close of it
+    /// already says how the connection ended (#4964).
+    send_errors: BTreeMap<ConnId, String>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
     injected_events: std::collections::VecDeque<Event>,
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -350,6 +354,7 @@ impl SessionStep {
             stalled_seen: false,
             finite: false,
             transport_error: None,
+            send_errors: BTreeMap::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             injected_events: std::collections::VecDeque::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -418,106 +423,112 @@ impl SessionStep {
     async fn perform_actions(&mut self) -> Result<(), MultimuxError> {
         let now = self.now();
         while let Some(action) = self.session.poll(now) {
-            match action {
-                Action::HttpRequest {
-                    conn,
-                    method,
-                    url,
-                    headers,
-                    byte_range,
-                    ..
-                } => {
-                    let request = http_request(&self.client, &method, &url, &headers, byte_range)
-                        .map_err(|reason| MultimuxError::Connect {
+            self.perform(action).await?;
+        }
+        Ok(())
+    }
+
+    async fn perform(&mut self, action: Action) -> Result<(), MultimuxError> {
+        match action {
+            Action::HttpRequest {
+                conn,
+                method,
+                url,
+                headers,
+                byte_range,
+                ..
+            } => {
+                let request = http_request(&self.client, &method, &url, &headers, byte_range)
+                    .map_err(|reason| MultimuxError::Connect {
                         reason: format!("{}: {reason}", self.labels.what),
                     })?;
-                    let tx = self.tx.clone();
-                    let task = tokio::spawn(fetch(request, conn, tx));
-                    self.requests.insert(conn, task.abort_handle());
-                }
-                Action::UdpBind {
-                    conn,
-                    addr,
-                    options,
-                } => {
-                    let merged = self.udp.merged(options);
-                    let socket = self.udp.bind(addr, merged).await?;
-                    self.register_socket(conn, socket);
-                    self.session.on_connected(conn);
-                }
-                Action::UdpConnect {
-                    conn,
-                    host,
-                    port,
-                    options,
-                } => {
-                    let outcome = self
-                        .udp
-                        .connect(&host.to_string(), port, self.udp.merged(options))
-                        .await;
-                    match outcome {
-                        Ok(socket) => {
-                            self.register_socket(conn, socket);
-                            self.session.on_connected(conn);
-                        }
-                        Err(e) => {
-                            self.transport_error = Some(e.to_string());
-                            self.session.on_closed(
-                                conn,
-                                Some(TransportError::other(e.to_string())),
-                                self.now(),
-                            );
-                        }
-                    }
-                }
-                Action::TcpConnect {
-                    conn,
-                    host,
-                    port,
-                    tls,
-                    ..
-                } => match self
-                    .tls
-                    .connect(&host, port, tls, self.labels.connect)
-                    .await
-                {
-                    Ok((reader, writer)) => {
-                        let task = tokio::spawn(read_stream(reader, conn, self.tx.clone()));
-                        self.requests.insert(conn, task.abort_handle());
-                        self.writers.insert(conn, writer);
+                let tx = self.tx.clone();
+                let task = tokio::spawn(fetch(request, conn, tx));
+                self.requests.insert(conn, task.abort_handle());
+            }
+            Action::UdpBind {
+                conn,
+                addr,
+                options,
+            } => {
+                let merged = self.udp.merged(options);
+                let socket = self.udp.bind(addr, merged).await?;
+                self.register_socket(conn, socket);
+                self.session.on_connected(conn);
+            }
+            Action::UdpConnect {
+                conn,
+                host,
+                port,
+                options,
+            } => {
+                let outcome = self
+                    .udp
+                    .connect(&host.to_string(), port, self.udp.merged(options))
+                    .await;
+                match outcome {
+                    Ok(socket) => {
+                        self.register_socket(conn, socket);
                         self.session.on_connected(conn);
                     }
-                    Err(e) => self.fail_connection(conn, e),
-                },
-                Action::Send { conn, bytes } => {
-                    if let Some(writer) = self.writers.get_mut(&conn) {
-                        if let Err(e) = write_bounded(writer, &bytes).await {
-                            self.fail_connection(conn, e);
-                        }
-                    } else if let Some(socket) = self.sockets.get(&conn)
-                        && let Err(e) = socket.send(&bytes).await
-                    {
+                    Err(e) => {
                         self.transport_error = Some(e.to_string());
+                        self.session.on_closed(
+                            conn,
+                            Some(TransportError::other(e.to_string())),
+                            self.now(),
+                        );
                     }
                 }
-                Action::Close { conn } => {
-                    self.writers.remove(&conn);
-                    self.sockets.remove(&conn);
-                    if let Some(task) = self.requests.remove(&conn) {
-                        task.abort();
+            }
+            Action::TcpConnect {
+                conn,
+                host,
+                port,
+                tls,
+                ..
+            } => match self
+                .tls
+                .connect(&host, port, tls, self.labels.connect)
+                .await
+            {
+                Ok((reader, writer)) => {
+                    let task = tokio::spawn(read_stream(reader, conn, self.tx.clone()));
+                    self.requests.insert(conn, task.abort_handle());
+                    self.writers.insert(conn, writer);
+                    self.session.on_connected(conn);
+                }
+                Err(e) => self.fail_connection(conn, e),
+            },
+            Action::Send { conn, bytes } => {
+                if let Some(writer) = self.writers.get_mut(&conn) {
+                    if let Err(e) = write_bounded(writer, &bytes).await {
+                        self.fail_connection(conn, e);
                     }
+                } else if let Some(socket) = self.sockets.get(&conn)
+                    && let Err(e) = socket.send(&bytes).await
+                {
+                    self.send_errors.insert(conn, e.to_string());
                 }
-                Action::WakeAt(at) => {
-                    self.wakes.insert(at.as_micros());
+            }
+            Action::Close { conn } => {
+                self.send_errors.remove(&conn);
+                self.writers.remove(&conn);
+                self.sockets.remove(&conn);
+                if let Some(task) = self.requests.remove(&conn) {
+                    task.abort();
                 }
-                other => {
-                    return Err(MultimuxError::Connect {
-                        reason: format!(
-                            "{}: session asked for an action this host does not perform: {other:?}",
-                            self.labels.what
-                        ),
-                    });
-                }
+            }
+            Action::WakeAt(at) => {
+                self.wakes.insert(at.as_micros());
+            }
+            other => {
+                return Err(MultimuxError::Connect {
+                    reason: format!(
+                        "{}: session asked for an action this host does not perform: {other:?}",
+                        self.labels.what
+                    ),
+                });
             }
         }
         Ok(())
@@ -564,8 +575,9 @@ impl SessionStep {
                 self.requests.remove(&conn);
                 self.sockets.remove(&conn);
                 self.writers.remove(&conn);
-                if error.is_some() {
-                    self.transport_error.clone_from(&error);
+                let refused_send = self.send_errors.remove(&conn);
+                if let Some(error) = error.as_ref().or(refused_send.as_ref()) {
+                    self.transport_error = Some(error.clone());
                 }
                 self.session
                     .on_closed(conn, error.map(TransportError::from), now);
@@ -680,7 +692,8 @@ impl SessionStep {
     fn reconnect_verdict(&self) -> Verdict {
         let failed = |reason: String| Verdict::Failed(MultimuxError::Connect { reason });
         let what = self.labels.what;
-        if let Some(error) = &self.transport_error {
+        let refused_send = self.send_errors.values().next();
+        if let Some(error) = self.transport_error.as_ref().or(refused_send) {
             failed(format!("{what} stream read: {error}"))
         } else if !self.media_seen {
             failed(format!(
@@ -1588,6 +1601,117 @@ mod tests {
         assert!(
             connect_reason(&verdict).is_some_and(|r| r.contains("boom")),
             "the recorded transport error is the reconnect's reason"
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    /// A connected datagram socket whose peer port is closed, and the connection it is
+    /// registered as on `step`.
+    async fn refused_socket(step: &mut SessionStep) -> (ConnId, std::sync::Arc<UdpSocket>) {
+        let gone = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        let peer = gone.local_addr().expect("addr");
+        drop(gone);
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        socket.connect(peer).await.expect("connect");
+        let conn = ConnId::new(7);
+        let socket = std::sync::Arc::new(socket);
+        step.sockets.insert(conn, std::sync::Arc::clone(&socket));
+        (conn, socket)
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    /// Sends datagrams on `conn` through the host until the closed port's ICMP report makes one
+    /// fail, as a caller's keep-alive or ACK does after the peer has left.
+    async fn send_until_refused(step: &mut SessionStep, conn: ConnId) {
+        for _ in 0..100 {
+            step.perform(Action::Send {
+                conn,
+                bytes: vec![0; 16],
+            })
+            .await
+            .expect("a send is performed");
+            if step.send_errors.contains_key(&conn) {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        panic!("a datagram send to a closed port was never refused");
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_send_on_a_connection_the_session_then_closes_cleanly_is_a_clean_end() {
+        let mut step = open_step(false);
+        let (conn, _socket) = refused_socket(&mut step).await;
+        send_until_refused(&mut step, conn).await;
+        step.perform(Action::Close { conn })
+            .await
+            .expect("the close is performed");
+        step.inject_events([
+            Event::Tracks(vec![spec(1, false)]),
+            Event::Status(Status::Reconnecting { attempt: 0 }),
+        ]);
+        let verdict = step.drain_events(&mut test_driver()).await;
+        assert!(
+            matches!(verdict, Verdict::Ended),
+            "the peer's clean shutdown ends the attempt cleanly, got {:?}",
+            connect_reason(&verdict)
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_send_on_a_live_connection_fails_the_reconnect() {
+        let mut step = open_step(false);
+        let (conn, _socket) = refused_socket(&mut step).await;
+        send_until_refused(&mut step, conn).await;
+        step.inject_events([
+            Event::Tracks(vec![spec(1, false)]),
+            Event::Status(Status::Reconnecting { attempt: 0 }),
+        ]);
+        let verdict = step.drain_events(&mut test_driver()).await;
+        assert!(
+            connect_reason(&verdict).is_some_and(|r| r.contains("refused")),
+            "a refused send the session did not close past is the reconnect's reason, got {:?}",
+            connect_reason(&verdict)
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn a_refused_read_without_a_clean_end_fails_the_reconnect() {
+        let mut step = open_step(false);
+        let (conn, socket) = refused_socket(&mut step).await;
+        step.sockets.remove(&conn);
+        step.register_socket(conn, std::sync::Arc::into_inner(socket).expect("one owner"));
+        let message = tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(socket) = step.sockets.get(&conn) {
+                    let _ = socket.send(&[0; 16]).await;
+                }
+                if let Ok(Some(message)) =
+                    tokio::time::timeout(Duration::from_millis(5), step.rx.recv()).await
+                {
+                    return message;
+                }
+            }
+        })
+        .await
+        .expect("the receive task reports the refused read");
+        assert!(
+            matches!(&message, Message::Closed { error: Some(e), .. } if e.contains("refused")),
+            "the receive task ends on the refused read"
+        );
+        step.apply(message);
+        step.inject_events([
+            Event::Tracks(vec![spec(1, false)]),
+            Event::Status(Status::Reconnecting { attempt: 0 }),
+        ]);
+        let verdict = step.drain_events(&mut test_driver()).await;
+        assert!(
+            connect_reason(&verdict).is_some_and(|r| r.contains("refused")),
+            "a refused read is a failed attempt the supervisor reconnects, got {:?}",
+            connect_reason(&verdict)
         );
     }
 

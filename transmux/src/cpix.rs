@@ -24,10 +24,10 @@ use core::fmt;
 use broadcast_common::xml::{Elem, Namespace, read_tree};
 use broadcast_common::xml_chars::XmlLimits;
 use broadcast_core::cenc::CencScheme;
-use broadcast_cpix::DeliveryKeys;
 use broadcast_cpix::model::{
     AudioFilter, BitrateFilter, CpixDocument, DecryptedKey, UsageRule, VideoFilter,
 };
+use broadcast_cpix::{DeliveryKeys, TrustedTransport};
 use isobmff::cenc::ProtectionSystemSpecificHeaderBox;
 
 use crate::cenc_decrypt::KeyMap;
@@ -302,7 +302,8 @@ pub fn plan_from_keys(
 /// keys already unwrapped by the caller from the recipient's RSA-OAEP
 /// `DocumentKey` and `MACMethod/Key`. No dummy or placeholder key is ever used:
 /// a document whose encrypted keys fail MAC or AES checks returns a typed
-/// decryption error.
+/// decryption error. `transport` attests an authenticated channel for an
+/// required for every document; a recorded signature is not verified here.
 ///
 /// # Errors
 /// [`Error::CpixDecryptionFailed`] or errors from [`plan_from_keys`].
@@ -310,13 +311,15 @@ pub fn plan(
     doc: &CpixDocument,
     recipient_index: usize,
     keys: Option<&DeliveryKeys>,
+    transport: TrustedTransport,
     facts: &[TrackFacts],
     xml_limits: &XmlLimits,
 ) -> Result<CpixCencPlan, Error> {
-    let decrypted = broadcast_cpix::crypto::decrypt_content_key(doc, recipient_index, keys)
-        .map_err(|err| Error::CpixDecryptionFailed {
-            source: crate::error::CpixCryptoSource::new(err),
-        })?;
+    let decrypted =
+        broadcast_cpix::crypto::decrypt_content_key(doc, recipient_index, keys, transport)
+            .map_err(|err| Error::CpixDecryptionFailed {
+                source: crate::error::CpixCryptoSource::new(err),
+            })?;
     plan_from_keys(doc, &decrypted, facts, xml_limits)
 }
 
