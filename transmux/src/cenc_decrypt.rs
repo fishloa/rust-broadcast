@@ -127,6 +127,11 @@ impl KeyMap {
         self.keys.insert(kid, key);
     }
 
+    /// Whether a KID has a content key, without copying the key out of the map.
+    pub(crate) fn contains(&self, kid: &[u8; KEY_LEN]) -> bool {
+        self.keys.contains_key(kid)
+    }
+
     /// Look up the content key for a KID.
     pub fn get(&self, kid: &[u8; KEY_LEN]) -> Option<&[u8; KEY_LEN]> {
         self.keys.get(kid)
@@ -139,13 +144,14 @@ enum TrackCrypto {
     /// they carry their own auxiliary information, which is held until a
     /// `Track` update announces the `tenc`.
     Cleartext,
-    /// A protected track's scheme, `tenc` defaults, and the content key of the
-    /// default KID (`None` when the track protects nothing by default and
-    /// every protected sample names its key through a `seig` group).
+    /// A protected track's scheme and `tenc` defaults, plus the KID whose key
+    /// is looked up in `self.keys` on each sample (no second copy of the key).
+    /// `None` names a track that protects nothing by default and every
+    /// protected sample names its key through a `seig` group.
     Protected {
         scheme: CencScheme,
         tenc: TrackEncryptionBox,
-        key: Option<[u8; KEY_LEN]>,
+        kid: Option<[u8; KEY_LEN]>,
         length_size: Option<usize>,
     },
 }
@@ -209,16 +215,14 @@ impl CencDecryptStage {
         match spec.protection.take() {
             Some(protection) => {
                 let scheme = protection.scheme;
-                let key = if protection.tenc.default_is_protected == 0 {
+                let kid = if protection.tenc.default_is_protected == 0 {
                     None
                 } else {
                     let kid = protection.tenc.default_kid;
-                    Some(
-                        *self
-                            .keys
-                            .get(&kid)
-                            .ok_or(Error::CencKeyNotFound { track: id, kid })?,
-                    )
+                    if !self.keys.contains(&kid) {
+                        return Err(Error::CencKeyNotFound { track: id, kid });
+                    }
+                    Some(kid)
                 };
                 restore_sample_entry(&mut spec.config);
                 let length_size = crate::media::nal_length_size(&spec.config);
@@ -228,7 +232,7 @@ impl CencDecryptStage {
                     TrackCrypto::Protected {
                         scheme,
                         tenc: protection.tenc,
-                        key,
+                        kid,
                         length_size,
                     },
                 );
@@ -293,13 +297,21 @@ impl CencDecryptStage {
         let Some(TrackCrypto::Protected {
             scheme,
             tenc,
-            key,
+            kid,
             length_size,
         }) = self.tracks.get(&track)
         else {
             return Err(Error::UnannouncedTrack { track });
         };
-        decrypt_sample(&self.keys, track, *scheme, tenc, key.as_ref(), &mut sample)?;
+        let default_key = match kid {
+            Some(kid) => Some(
+                self.keys
+                    .get(kid)
+                    .ok_or(Error::CencKeyNotFound { track, kid: *kid })?,
+            ),
+            None => None,
+        };
+        decrypt_sample(&self.keys, track, *scheme, tenc, default_key, &mut sample)?;
         if let Some(length_size) = *length_size {
             crate::media::normalise_nal_lengths(length_size, &mut sample)?;
         }
@@ -363,7 +375,7 @@ fn decrypt_sample(
                 track,
                 kid: *single.kid(),
             })?;
-            (group_tenc(tenc, group, single), *key)
+            (group_tenc(tenc, group, single), key)
         }
         None => {
             if tenc.default_is_protected != 1 {
@@ -371,7 +383,7 @@ fn decrypt_sample(
                 return Ok(());
             }
             let key = default_key.ok_or(Error::CencMissingSampleProtection { track })?;
-            (tenc.clone(), *key)
+            (tenc.clone(), key)
         }
     };
     let (iv, subsamples) = if effective.default_per_sample_iv_size == 0 {
@@ -401,10 +413,10 @@ fn decrypt_sample(
     };
     cenc_crypto::validate_sample_decrypt(scheme, &effective, &iv, &subsamples, sample.data.len())?;
     cenc_crypto::rewrite_in_place(&mut sample.data, |buf| match scheme {
-        CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, &key, &subsamples, buf),
+        CencScheme::Cenc => cenc_crypto::apply_ctr(&iv, key, &subsamples, buf),
         CencScheme::Cens => cenc_crypto::apply_ctr_pattern(
             &iv,
-            &key,
+            key,
             (
                 effective.default_crypt_byte_block,
                 effective.default_skip_byte_block,
@@ -413,9 +425,9 @@ fn decrypt_sample(
             buf,
         ),
         CencScheme::Cbcs => {
-            cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, &key, buf, CbcsOp::Decrypt)
+            cenc_crypto::cbcs_sample(&effective, &iv, &subsamples, key, buf, CbcsOp::Decrypt)
         }
-        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, &key, buf, CbcsOp::Decrypt),
+        CencScheme::Cbc1 => cenc_crypto::cbc1_sample(&iv, &subsamples, key, buf, CbcsOp::Decrypt),
         other => Err(Error::UnsupportedCencScheme { scheme: other }),
     })?;
     sample.protection = None;
@@ -425,9 +437,9 @@ fn decrypt_sample(
 /// One key's share of a multi-key sample: the `tenc` parameters and key it
 /// decrypts with, and the subsample map that leaves every other key's bytes
 /// clear (they are decrypted by their own share).
-struct KeyShare {
+struct KeyShare<'a> {
     tenc: TrackEncryptionBox,
-    key: [u8; KEY_LEN],
+    key: &'a [u8; KEY_LEN],
     iv: Vec<u8>,
     subsamples: Vec<SubSampleEntry>,
 }
@@ -538,7 +550,7 @@ fn decrypt_multi_key(
         };
         shares.push(KeyShare {
             tenc: group_tenc(tenc, group, key),
-            key: *content,
+            key: content,
             iv,
             subsamples,
         });
@@ -556,13 +568,13 @@ fn decrypt_multi_key(
         for share in &shares {
             match scheme {
                 CencScheme::Cenc => {
-                    cenc_crypto::apply_ctr(&share.iv, &share.key, &share.subsamples, buf)?;
+                    cenc_crypto::apply_ctr(&share.iv, share.key, &share.subsamples, buf)?;
                 }
                 CencScheme::Cbcs => cenc_crypto::cbcs_sample(
                     &share.tenc,
                     &share.iv,
                     &share.subsamples,
-                    &share.key,
+                    share.key,
                     buf,
                     CbcsOp::Decrypt,
                 )?,

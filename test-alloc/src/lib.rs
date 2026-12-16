@@ -36,7 +36,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU8, AtomicUsize, Ordering};
 
 /// Process-global counter (optionally gated, see [`set_armed`](Self::set_armed)): number of `alloc`/`realloc` calls and the largest
 /// single requested size (the new size is what is recorded for `realloc`).
@@ -115,6 +115,120 @@ unsafe impl GlobalAlloc for ProcessCounting {
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
         self.record(n);
+        // SAFETY: `p`/`l` came from this allocator (i.e. `System`); `n` is the caller's.
+        unsafe { System.realloc(p, l, n) }
+    }
+}
+
+/// Process-global scanner for one 16-byte secret in freed heap blocks.
+///
+/// Install as the test binary's global allocator, call [`watch`](Self::watch)
+/// with the secret, drop the value under test, then call [`stop`](Self::stop).
+/// The scan happens before the block is returned to the system allocator and
+/// only covers blocks allocated since [`watch`](Self::watch), so freed memory
+/// from an earlier window cannot be mistaken for a live key copy. Only use
+/// this in a test binary with one `#[test]`, since the pattern is process-wide.
+#[derive(Debug)]
+pub struct KeyScan {
+    armed: AtomicBool,
+    hits: AtomicUsize,
+    pattern: [AtomicU8; Self::KEY_LEN],
+    tracked: [AtomicPtr<u8>; Self::MAX_TRACKED],
+    tracked_count: AtomicUsize,
+}
+
+impl KeyScan {
+    /// Length of the secrets this scanner recognises.
+    pub const KEY_LEN: usize = 16;
+    const MAX_TRACKED: usize = 64;
+
+    /// A disarmed, zeroed scanner, usable in a `static`.
+    pub const fn new() -> Self {
+        Self {
+            armed: AtomicBool::new(false),
+            hits: AtomicUsize::new(0),
+            pattern: [const { AtomicU8::new(0) }; Self::KEY_LEN],
+            tracked: [const { AtomicPtr::new(null_mut()) }; Self::MAX_TRACKED],
+            tracked_count: AtomicUsize::new(0),
+        }
+    }
+
+    /// Reset the count and start looking for `key` in every freed block.
+    pub fn watch(&self, key: &[u8; Self::KEY_LEN]) {
+        for (slot, byte) in self.pattern.iter().zip(key.iter().copied()) {
+            slot.store(byte, Ordering::SeqCst);
+        }
+        for slot in &self.tracked {
+            slot.store(null_mut(), Ordering::SeqCst);
+        }
+        self.tracked_count.store(0, Ordering::SeqCst);
+        self.hits.store(0, Ordering::SeqCst);
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    /// Stop scanning and return the number of freed blocks that held the key.
+    pub fn stop(&self) -> usize {
+        self.armed.store(false, Ordering::SeqCst);
+        self.hits.load(Ordering::SeqCst)
+    }
+
+    fn track(&self, ptr: *mut u8) {
+        if !self.armed.load(Ordering::Relaxed) {
+            return;
+        }
+        let slot = self.tracked_count.fetch_add(1, Ordering::Relaxed);
+        if slot < Self::MAX_TRACKED {
+            self.tracked[slot].store(ptr, Ordering::Relaxed);
+        }
+    }
+
+    fn is_tracked(&self, ptr: *mut u8) -> bool {
+        self.tracked
+            .iter()
+            .any(|slot| slot.load(Ordering::Relaxed) == ptr)
+    }
+
+    fn scan(&self, block: &[u8]) {
+        if !self.armed.load(Ordering::Relaxed) || block.len() < Self::KEY_LEN {
+            return;
+        }
+        let mut pattern = [0u8; Self::KEY_LEN];
+        for (byte, slot) in pattern.iter_mut().zip(self.pattern.iter()) {
+            *byte = slot.load(Ordering::Relaxed);
+        }
+        if block.windows(Self::KEY_LEN).any(|window| window == pattern) {
+            self.hits.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+}
+
+impl Default for KeyScan {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+// SAFETY: every method forwards its arguments unchanged to `System`, which
+// upholds the `GlobalAlloc` contract; the scan only reads a block the
+// allocator still owns.
+unsafe impl GlobalAlloc for KeyScan {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        // SAFETY: same `Layout` the caller gave us.
+        let ptr = unsafe { System.alloc(l) };
+        self.track(ptr);
+        ptr
+    }
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if self.armed.load(Ordering::Relaxed) && l.size() >= Self::KEY_LEN && self.is_tracked(p) {
+            // SAFETY: `p`/`l` came from a prior allocation on this allocator;
+            // the block is ours until the `System.dealloc` below.
+            let block = unsafe { std::slice::from_raw_parts(p, l.size()) };
+            self.scan(block);
+        }
+        // SAFETY: `p`/`l` came from this allocator (i.e. `System`).
+        unsafe { System.dealloc(p, l) }
+    }
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
         // SAFETY: `p`/`l` came from this allocator (i.e. `System`); `n` is the caller's.
         unsafe { System.realloc(p, l, n) }
     }
