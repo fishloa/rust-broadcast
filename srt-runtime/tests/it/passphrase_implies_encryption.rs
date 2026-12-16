@@ -41,6 +41,7 @@ fn passphrase_params() -> CallerParams {
         b"correct horse battery staple".to_vec(),
         EncryptionField::Aes128,
     )
+    .expect("non-empty passphrase")
 }
 
 fn params_with_config(config: HandshakeConfig) -> CallerParams {
@@ -103,6 +104,37 @@ fn cleared_cipher_after_with_passphrase_is_refused() {
         error,
         srt_runtime::Error::InvalidConfig { field, .. }
             if field == "handshake.encryption_field"
+    ));
+}
+
+#[test]
+fn advertised_cipher_without_a_passphrase_is_refused() {
+    let config = HandshakeConfig::for_profile(broadcast_core::Profile::Server)
+        .with_encryption_field(EncryptionField::Aes128);
+    let error = CallerLink::new(
+        &params_with_config(config),
+        vec![0xA5; MIN_KEY_REFRESH_SEED_LEN - 1],
+        0,
+    )
+    .expect_err("a cipher without a passphrase refused");
+    assert!(matches!(
+        error,
+        srt_runtime::Error::InvalidConfig { field, .. }
+            if field == "handshake.crypto.passphrase"
+    ));
+}
+
+#[test]
+fn empty_passphrase_is_refused() {
+    let error = params_with_config(HandshakeConfig::for_profile(
+        broadcast_core::Profile::Server,
+    ))
+    .with_passphrase(Vec::new(), EncryptionField::Aes128)
+    .expect_err("an empty passphrase refused");
+    assert!(matches!(
+        error,
+        srt_runtime::Error::InvalidConfig { field, .. }
+            if field == "handshake.crypto.passphrase"
     ));
 }
 

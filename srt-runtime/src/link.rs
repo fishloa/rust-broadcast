@@ -157,20 +157,34 @@ pub struct CallerParams {
     pub refuse_cleartext: bool,
 }
 
-/// The crypto config and the advertised cipher must agree: sending Key Material while
-/// advertising no cipher would let a fixed Salt/SEK reach the wire and be reused on every
-/// reconnect. Refused before any handshake packet is built.
+/// Key Material and the advertised cipher must agree, and the passphrase that wraps the
+/// per-attempt SEK must be non-empty: wrapping it under a publicly known passphrase leaves the
+/// stream readable to every observer. Refused before any handshake packet is built.
 fn check_crypto_config(config: &HandshakeConfig) -> crate::Result<()> {
-    if config.crypto.is_some()
-        && matches!(
-            config.encryption_field,
-            EncryptionField::NoEncryption | EncryptionField::Reserved(_)
-        )
-    {
+    let no_cipher = matches!(
+        config.encryption_field,
+        EncryptionField::NoEncryption | EncryptionField::Reserved(_)
+    );
+    if config.crypto.is_some() && no_cipher {
         return Err(crate::Error::InvalidConfig {
             field: "handshake.encryption_field",
             rule: "key material requires an advertised AES cipher",
         });
+    }
+    match (&config.crypto, no_cipher) {
+        (None, false) => {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "an advertised cipher requires a non-empty passphrase",
+            });
+        }
+        (Some(crypto), _) if crypto.passphrase.is_empty() => {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "a passphrase must not be empty",
+            });
+        }
+        _ => {}
     }
     Ok(())
 }
@@ -257,12 +271,20 @@ impl CallerParams {
     /// [`EncryptionField::NoEncryption`] and [`EncryptionField::Reserved`] are invalid here;
     /// [`CallerLink::new`] and [`CallerLink::connect`] refuse them with
     /// [`crate::Error::InvalidConfig`] rather than send key material with no cipher.
-    #[must_use]
+    ///
+    /// # Errors
+    /// [`crate::Error::InvalidConfig`] when `passphrase` is empty.
     pub fn with_passphrase(
         mut self,
         passphrase: Vec<u8>,
         encryption_field: EncryptionField,
-    ) -> Self {
+    ) -> crate::Result<Self> {
+        if passphrase.is_empty() {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "a passphrase must not be empty",
+            });
+        }
         self.handshake = self
             .handshake
             .with_encryption_field(encryption_field)
@@ -271,7 +293,7 @@ impl CallerParams {
                 salt: [0; crate::crypto::SALT_LEN],
                 sek: Vec::new(),
             }));
-        self
+        Ok(self)
     }
 
     /// Refuse cleartext DATA on a connection that negotiated encryption (see
@@ -2105,18 +2127,14 @@ impl CallerLink {
         let derived = derive(&self.seed, LABEL_SALT, self.attempt);
         salt.copy_from_slice(&derived[..crate::crypto::SALT_LEN]);
         let sek = derive(&self.seed, LABEL_SEK, self.attempt)[..key_len].to_vec();
-        let crypto = match config.crypto.clone() {
-            Some(mut crypto) => {
-                crypto.salt = salt;
-                crypto.sek = sek;
-                crypto
-            }
-            None => CryptoConfig {
-                passphrase: Vec::new(),
-                salt,
-                sek,
-            },
+        let Some(mut crypto) = config.crypto.clone() else {
+            return Err(crate::Error::InvalidConfig {
+                field: "handshake.crypto.passphrase",
+                rule: "an advertised cipher requires a non-empty passphrase",
+            });
         };
+        crypto.salt = salt;
+        crypto.sek = sek;
         Ok(config.with_crypto(Some(crypto)))
     }
 
@@ -2441,6 +2459,7 @@ mod caller_link_tests {
             TEST_DRIFT_WINDOW,
         )
         .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128)
+        .expect("non-empty passphrase")
     }
 
     /// A short seed must be refused before it is hashed into full-width key material.
@@ -2672,7 +2691,8 @@ mod caller_link_tests {
             alloc::vec![7; KEY_LEN],
             TEST_DRIFT_WINDOW,
         )
-        .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128);
+        .with_passphrase(b"passphrase".to_vec(), EncryptionField::Aes128)
+        .expect("non-empty passphrase");
         let mut caller = CallerLink::new(&params, alloc::vec![2; KEY_LEN], 0).expect("caller link");
         caller.connect(Instant::ZERO).expect("connect");
         let _ = caller.take_sent();

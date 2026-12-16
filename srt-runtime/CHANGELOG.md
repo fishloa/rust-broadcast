@@ -8,7 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
-- `CallerParams::with_passphrase` now takes the caller's `EncryptionField` as a second argument: the draft defines no default key length, so choosing one is no longer a library policy. The named cipher is advertised on the handshake; `NoEncryption` and `Reserved` are refused. `CallerLink::connect` now returns `Result<()>`; a crypto config without an advertised cipher is refused by both `CallerLink::new` and `connect` with `Error::InvalidConfig`, never sent as Key Material with no cipher (#4956).
+- `CallerParams::with_passphrase` now takes the caller's `EncryptionField` as a second argument and returns `Result<Self, Error>`: the draft defines no default key length, so choosing one is no longer a library policy, and an empty passphrase is refused instead of being used to wrap the SEK. The named cipher is advertised on the handshake; `NoEncryption` and `Reserved` are refused. An advertised cipher without a non-empty passphrase is refused by both `CallerLink::new` and `connect` with `Error::InvalidConfig`, never sent as Key Material with an empty passphrase. `CallerLink::connect` now returns `Result<()>` so a misconfigured attempt is refused before any datagram is built (#4956).
 - `CallerLink::new` now returns `Result<Self, Error>` and refuses a seed shorter than `link::MIN_KEY_REFRESH_SEED_LEN` when encryption is configured (`Error::SeedTooShort`). Callers must handle the error; the session seed must come from a cryptographically secure generator and be full length before any key is derived. `CallerParams::key_refresh_seed` is the seed for directly built `Link`s only; `CallerLink` replaces it with its per-attempt derivation (#4935).
 
 ### Fixed
