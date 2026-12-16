@@ -2907,12 +2907,12 @@ fn every_ll_hls_output_carries_every_sample_of_every_track() {
 }
 
 /// Fuzz regression (`transmux_ll_hls_segmenter`, corpus
-/// `regress-4970-zero-span-tail`): a decode time that steps back leaves the
-/// segment's trailing samples with no span at all. The final part still
-/// carries them, stating zero time, so no sample is left out of every part
-/// and the segment stays the concatenation of its parts (#4970).
+/// `regress-4970-zero-span-tail`): a decode time that steps back gives the
+/// segment's trailing sample no span at all. It joins the part held before
+/// it instead of being left out of every part, so the segment stays the
+/// concatenation of its parts (#4970).
 #[test]
-fn trailing_samples_with_no_span_are_still_a_final_part() {
+fn trailing_samples_with_no_span_stay_in_a_part() {
     let mut track = video_track();
     track.timescale = timescale(1);
     let mut seg = LlHlsSegmenter::with_part_target(
@@ -2962,4 +2962,50 @@ fn trailing_samples_with_no_span_are_still_a_final_part() {
         })
         .sum();
     assert_eq!(in_parts, dts_and_sync.len(), "every sample is in a part");
+}
+
+/// Fuzz regression (`transmux_ll_hls_segmenter`, corpus
+/// `regress-4970-anchor-states-final-part`): the anchor has time in the
+/// segment, but its last sample adds none while another track's trailing
+/// sample spans a long stretch. The final part states the anchor's span, as
+/// the segment does, so the parts still add up to the segment (#4970).
+#[test]
+fn a_final_part_states_the_anchor_span_when_the_segment_has_one() {
+    let mut video = video_track();
+    video.timescale = timescale(1);
+    let mut audio = audio_track();
+    audio.timescale = timescale(1);
+    let mut seg = LlHlsSegmenter::with_part_target(
+        vec![video, audio],
+        timescale(1000),
+        Duration::from_millis(500),
+        Duration::from_millis(1),
+        test_harness::pending_limits(),
+    )
+    .unwrap();
+    let at = |dts: i64, duration: Option<u32>, sync: bool| {
+        Sample::new(vec![0; 8], Some(dts), Some(dts), duration, sync).expect("valid timing")
+    };
+    seg.push(TrackId::new(2), at(0, None, true)).unwrap();
+    for k in 1..30 {
+        seg.push(TrackId::new(1), at(2 * k, None, true)).unwrap();
+    }
+    seg.push(TrackId::new(1), at(60, Some(2), false)).unwrap();
+    seg.push(TrackId::new(1), at(60, None, false)).unwrap();
+    seg.push(TrackId::new(2), at(1_000_000, None, true))
+        .unwrap();
+    seg.flush().unwrap();
+    let parts = seg.take_ready_parts();
+    for segment in seg.take_ready_segments() {
+        let sum: Duration = parts
+            .iter()
+            .filter(|part| part.segment_seq == segment.segment_seq)
+            .map(|part| part.duration)
+            .sum();
+        assert_eq!(
+            sum, segment.duration,
+            "segment {} states {:?}, its parts add up to {sum:?}",
+            segment.segment_seq, segment.duration
+        );
+    }
 }

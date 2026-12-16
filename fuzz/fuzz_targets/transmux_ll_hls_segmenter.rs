@@ -137,6 +137,7 @@ fuzz_target!(|data: &[u8]| {
     let mut segment_dts: Vec<Option<i64>> = vec![None; script.specs.len()];
     let mut expected_segment = 1u32;
     let mut parts: Vec<(Vec<u32>, Duration, bool, bool)> = Vec::new();
+    let mut segment_anchor_ticks = 0u64;
     let mut seen: BTreeSet<u32> = BTreeSet::new();
     let mut last_per_track: Vec<Option<u32>> = vec![None; script.specs.len()];
     for item in &out {
@@ -158,7 +159,14 @@ fuzz_target!(|data: &[u8]| {
                     .filter(|s| s.track == anchor)
                     .collect();
                 let spans = track_spans(&script, &ids, &part_dts, &opens_timeline);
-                let stated = stating(&script, anchor, &spans);
+                // A segment in which the anchor has time states the anchor's
+                // span, and so does every part of it (#4970).
+                segment_anchor_ticks = segment_anchor_ticks.saturating_add(spans[anchor]);
+                let stated = if segment_anchor_ticks > 0 {
+                    Some(anchor)
+                } else {
+                    stating(&script, anchor, &spans)
+                };
                 if !tainted {
                     let (ticks, scale) = stated.map_or((0, anchor_scale), |t| {
                         (spans[t], script.specs[t].timescale.get())
@@ -257,6 +265,7 @@ fuzz_target!(|data: &[u8]| {
                     last_per_track[track] = Some(*id);
                 }
                 parts.clear();
+                segment_anchor_ticks = 0;
                 expected_segment += 1;
             }
             _ => {}

@@ -754,9 +754,15 @@ impl LlHlsSegmenter {
             ));
         }
 
+        // A held part goes out once an anchor sample that adds time arrives,
+        // so the anchor samples left after it always have some. One that adds
+        // none joins the held part instead.
         if idx == self.anchor && self.part_deferred {
-            self.part_deferred = false;
-            self.emit_part(false, false)?;
+            let mut peek = self.anchor_clock;
+            if peek.tick(&sample) > 0 {
+                self.part_deferred = false;
+                self.emit_part(false, false)?;
+            }
         }
 
         if idx == self.anchor {
@@ -1645,11 +1651,20 @@ impl LlHlsSegmenter {
         self.part_drains_anchor(false)
     }
 
-    /// Whether the next regular part would take every buffered anchor sample.
+    /// Whether the next regular part would leave no anchor time behind it:
+    /// it takes every buffered anchor sample, or the ones it leaves add none.
     fn part_drains_anchor(&self, sealed: bool) -> bool {
         let t = &self.tracks[self.anchor];
         let limit = take_span(t, self.anchor_part_dur.min(self.part_target_ticks));
-        matches!(self.part_end(limit, sealed), PartEnd::At(end) if end >= t.pending.len())
+        let PartEnd::At(end) = self.part_end(limit, sealed) else {
+            return false;
+        };
+        if end >= t.pending.len() {
+            return true;
+        }
+        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+        let _ = t.span(&mut clock, t.part_start..end);
+        t.span(&mut clock, end..t.pending.len()) == 0
     }
 
     /// Where the part that starts at the anchor's `part_start` ends: the
@@ -1865,17 +1880,27 @@ impl LlHlsSegmenter {
         if !final_part && anchor_span_ticks == 0 && !anchorless_segment {
             return Ok(());
         }
-        let (stating, stated_ticks) = self.stating_span(|i, t| {
-            let end = take_ends[i];
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
-            t.span(clock, t.part_start..end)
-        });
-        // The final part carries every leftover sample even when they add no
-        // time (a decode time that steps back, or zero-span samples): its
-        // duration is then zero, which is within the Part Target Duration and
-        // exempt from its 85% floor (RFC 8216bis section 4.4.4.9), and the
-        // samples are never left out of every part (section 3.2).
-        if stated_ticks == 0 && !final_part {
+        // A segment in which the anchor has time states the anchor's span, so
+        // its final part does too, even when the anchor adds nothing to it:
+        // another track's leftover time would otherwise break the parts' sum
+        // to the segment's duration.
+        let (stating, stated_ticks) = if final_part && self.anchor_seg_dur > 0 {
+            (anchor, anchor_span_ticks)
+        } else {
+            self.stating_span(|i, t| {
+                let end = take_ends[i];
+                let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+                t.span(clock, t.part_start..end)
+            })
+        };
+        // A segment with no time lists no part: its samples go in the segment
+        // built directly (a part must state a positive duration for Apple's
+        // validator). Once the segment has parts, its final part carries every
+        // leftover sample even if they add no time (a decode time that steps
+        // back), so no sample is left out of every part (RFC 8216bis section
+        // 3.2). Holding a part until an anchor sample with time follows it
+        // (`part_deferred`, `part_drains_anchor`) keeps that to hostile input.
+        if stated_ticks == 0 && (!final_part || self.segment_part_bytes.is_empty()) {
             return Ok(());
         }
         let stated = &self.tracks[stating];
