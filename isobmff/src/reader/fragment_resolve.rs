@@ -244,6 +244,7 @@ impl Reader {
             let total = self.behind_claimed.saturating_add(claimed);
             if total <= allowance {
                 self.behind_claimed = total;
+                drop(first);
                 let mut state = state;
                 state.layout = None;
                 return self.accept_resolved(&state, resolved);
@@ -330,14 +331,9 @@ impl Reader {
                     None => delivered.push((sample.track, 1)),
                 }
             }
-            resolved.info.layout = alloc::sync::Arc::new(
-                resolved
-                    .info
-                    .layout
-                    .as_ref()
-                    .clone()
-                    .truncated_to(&delivered),
-            );
+            if let Some(layout) = alloc::sync::Arc::get_mut(&mut resolved.info.layout) {
+                layout.truncate_to(&delivered);
+            }
         }
         let mut undeclared = alloc::collections::BTreeSet::new();
         for traf in &moof.traf {

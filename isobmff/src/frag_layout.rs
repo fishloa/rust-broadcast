@@ -342,6 +342,12 @@ impl FragmentLayout {
     /// order still lists every run.
     #[must_use]
     pub fn truncated_to(mut self, delivered: &[(TrackId, usize)]) -> Self {
+        self.truncate_to(delivered);
+        self
+    }
+
+    /// Apply [`Self::truncated_to`] in place to a layout the caller owns.
+    pub fn truncate_to(&mut self, delivered: &[(TrackId, usize)]) {
         let mut left: Vec<(TrackId, usize)> = delivered.to_vec();
         for track in &mut self.tracks {
             let remaining = left
@@ -362,7 +368,6 @@ impl FragmentLayout {
                 *remaining -= take;
             }
         }
-        self
     }
 
     /// The layout a parsed `moof` states, recorded at the absolute offset it
