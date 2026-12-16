@@ -136,6 +136,7 @@ impl SrtCaller {
                 SrtKeyLength::Aes256 => EncryptionField::Aes256,
             });
         }
+        let encryption_field = config.encryption_field;
         let params = CallerParams::new(
             config,
             0,
@@ -153,7 +154,7 @@ impl SrtCaller {
         match &self.config.encryption {
             Some(enc) => params
                 .with_cleartext_refused()
-                .with_passphrase(enc.passphrase().to_vec()),
+                .with_passphrase(enc.passphrase().to_vec(), encryption_field),
             None => params,
         }
     }
@@ -165,7 +166,7 @@ impl SrtCaller {
         }
         let mut link = Box::new(CallerLink::new(&self.params(), self.seed(), self.attempt)?);
         let now = Instant::from_micros(now_us);
-        link.connect(now);
+        link.connect(now)?;
         link.flush(now, &mut self.out.sends);
         self.link = Some(link);
         Ok(())

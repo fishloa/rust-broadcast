@@ -8,9 +8,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Breaking
 
+- `CallerParams::with_passphrase` now takes the caller's `EncryptionField` as a second argument: the draft defines no default key length, so choosing one is no longer a library policy. The named cipher is advertised on the handshake; `NoEncryption` and `Reserved` are refused. `CallerLink::connect` now returns `Result<()>`; a crypto config without an advertised cipher is refused by both `CallerLink::new` and `connect` with `Error::InvalidConfig`, never sent as Key Material with no cipher (#4956).
 - `CallerLink::new` now returns `Result<Self, Error>` and refuses a seed shorter than `link::MIN_KEY_REFRESH_SEED_LEN` when encryption is configured (`Error::SeedTooShort`). Callers must handle the error; the session seed must come from a cryptographically secure generator and be full length before any key is derived. `CallerParams::key_refresh_seed` is the seed for directly built `Link`s only; `CallerLink` replaces it with its per-attempt derivation (#4935).
+
 ### Fixed
-- A passphrase now implies encryption: `CallerParams::with_passphrase` advertises AES-128 when the handshake names no cipher, so the caller's seed derives a real Salt and SEK and a short seed is refused instead of sending empty key material (#4956).
 - Reconnects of one caller session no longer reuse AES-CTR keystreams after a key refresh: `CallerLink` derives its refresh seed from the session seed and the attempt number, so each attempt's refreshed SEK and salt are unique (#4935).
 - An out-of-memory path in the ARQ receiver: a sequence at the half-range tie could open a gap spanning almost the whole 31-bit space and enumerate it into the loss list; every gap is now bounded by the caller's flow window before enumeration (#4959).
 ### Added

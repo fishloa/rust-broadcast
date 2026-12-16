@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The `srt://` source passes its configured key length explicitly to the runtime's passphrase builder and propagates a caller-link connect failure through the session's close path (#4956).
 - The `srt://` source reports a rejected caller link (a too-short entropy seed) through the session's close path with the typed reason instead of silently skipping the connection (#4935).
 - HLS errors report an unsupported `KEYFORMAT` through `broadcast_hls::Error::UnsupportedKeyFormat`, whose `keyformat` is now an `Arc<str>` shared across affected segments (#4938).
 
