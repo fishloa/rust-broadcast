@@ -15,6 +15,16 @@
 //! recorded in [`model::SignatureInfo`] but never verified, and the writer
 //! never emits `ds:Signature`: a round-trip drops every signature.
 //!
+//! # Key-to-KID binding
+//!
+//! A `pskc:ValueMAC` covers `CipherValue` only, not the KID it is filed under,
+//! so two keys can be swapped between KIDs without invalidating either MAC.
+//! This crate does not verify XML signatures (#4972), so a key's binding to
+//! its KID is only as trustworthy as the transport or storage the caller
+//! attests to, for every document. [`crypto::decrypt_content_key`] requires a
+//! [`TrustedTransport`] value unconditionally and refuses a clear
+//! `pskc:PlainValue` key in a document that also carries `DeliveryData`.
+//!
 //! # Example
 //!
 //! ```
@@ -52,7 +62,7 @@ pub mod parse;
 mod write;
 
 pub use broadcast_core::Profile;
-pub use crypto::DeliveryKeys;
+pub use crypto::{DeliveryKeys, TrustedTransport};
 pub use error::Error;
 pub use limits::Limits;
 pub use model::{

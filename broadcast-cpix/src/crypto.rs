@@ -7,8 +7,17 @@
 //! already-unwrapped secrets, redacts them in `Debug` and zeroes them on drop
 //! (best effort: borrowed bytes can outlive the wrapper).
 //! HMAC-SHA512 over each encrypted content key's `CipherValue` is verified
-//! before AES-256-CBC decryption. Documents with no delivery data and only
-//! `PlainValue` keys are returned unchanged.
+//! before AES-256-CBC decryption.
+//!
+//! # Key-to-KID binding
+//!
+//! `ValueMAC` covers `CipherValue` only, never the KID. An attacker can swap
+//! two encrypted values between KIDs without invalidating either MAC. This
+//! crate never verifies XML signatures (#4972), so the binding is only as
+//! trustworthy as the transport or storage the caller attests to, for every
+//! document. [`decrypt_content_key`] therefore requires the attestation
+//! unconditionally. A clear `PlainValue` key has no MAC at all and is only
+//! available from a document with no `DeliveryData`.
 
 use aes::cipher::block_padding::Pkcs7;
 use aes::cipher::{BlockDecryptMut, KeyIvInit};
@@ -77,6 +86,26 @@ impl std::fmt::Debug for DeliveryKeys {
     }
 }
 
+/// The caller's attestation that the document reached it over an authenticated
+/// channel, for example TLS with a pinned issuer or a signed licence response.
+///
+/// No key-to-KID binding is verifiable here: the caller must construct this
+/// value to accept any document. There is no default, and a signature this
+/// crate only records is never treated as verification (#4972).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct TrustedTransport {
+    private: (),
+}
+
+impl TrustedTransport {
+    /// Assert that the transport authenticated the document's origin.
+    #[must_use]
+    pub const fn attested() -> Self {
+        Self { private: () }
+    }
+}
+
 fn reject(field: &'static str, algorithm: &str, expected: &str) -> Result<(), Error> {
     if algorithm == expected {
         Ok(())
@@ -107,20 +136,36 @@ fn decrypt_iv_prefixed(key: &[u8; DOCUMENT_KEY_LEN], blob: &[u8]) -> Option<Zero
 ///
 /// `keys` is `None` only for a clear `PlainValue`-only document with no
 /// delivery data; otherwise it must carry both caller-unwrapped keys.
+/// `transport` is the caller's explicit attestation of the transport or
+/// storage that delivered the document. It is required for every document and
+/// never inferred from the input or a recorded signature.
 /// `MACMethod@Algorithm` must name HMAC-SHA512, and `DocumentKey@Algorithm`,
 /// when present, must name RSA-OAEP-MGF1P or be absent (the spec default;
 /// see `private/specs-verified/dash/cpix/cpix-2.3-dashif.md` §9.4).
-/// Clear `PlainValue` keys are returned unchanged.
 ///
 /// # Errors
-/// [`Error::MissingRecipient`], [`Error::MissingField`], [`Error::MacMismatch`]
-/// naming the key whose MAC failed, [`Error::Decryption`], or a typed field
-/// error for malformed key material or an unsupported algorithm.
+/// [`Error::PlainValueWithDeliveryData`] for a clear key in a
+/// document that declares encrypted delivery, [`Error::MissingRecipient`],
+/// [`Error::MissingField`], [`Error::MacMismatch`] naming the key whose MAC
+/// failed, [`Error::Decryption`], or a typed field error for malformed key
+/// material or an unsupported algorithm.
 pub fn decrypt_content_key(
     doc: &CpixDocument,
     recipient_index: usize,
     keys: Option<&DeliveryKeys>,
+    transport: TrustedTransport,
 ) -> Result<Vec<DecryptedKey>, Error> {
+    let _ = transport;
+    if !doc.delivery_data().is_empty()
+        && let Some(key) = doc.content_keys().iter().find(|key| {
+            matches!(
+                key.data.secret,
+                Some(crate::model::SecretValue::Plain { .. })
+            )
+        })
+    {
+        return Err(Error::PlainValueWithDeliveryData { kid: key.kid });
+    }
     let Some(keys) = keys else {
         if doc.delivery_data().is_empty()
             && doc
