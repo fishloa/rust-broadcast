@@ -209,7 +209,7 @@ pub(crate) fn validate_keyed_subsample_map(
     let len = u64::try_from(data_len).map_err(|_| {
         Error::InvalidInput("CENC keyed subsample sample length does not fit in u64")
     })?;
-    if offset != len {
+    if offset > len {
         let need = usize::try_from(offset)
             .map_err(|_| Error::InvalidInput("CENC keyed subsample range exceeds address space"))?;
         return Err(Error::BufferTooShort(BufferTooShort::new(
@@ -217,6 +217,11 @@ pub(crate) fn validate_keyed_subsample_map(
             data_len,
             "CENC keyed subsample range exceeds sample",
         )));
+    }
+    if offset < len {
+        return Err(Error::InvalidInput(
+            "CENC keyed subsample map does not cover the whole sample: the uncovered bytes would be passed through unprotected",
+        ));
     }
     Ok(())
 }
@@ -1366,5 +1371,22 @@ mod tests {
             assert_eq!(encrypted, clear, "decrypt pattern {crypt}:{skip}");
             assert_eq!(chain, C4, "decrypt chain pattern {crypt}:{skip}");
         }
+    }
+
+    #[test]
+    fn keyed_subsample_underrun_has_its_own_error() {
+        let error = validate_keyed_subsample_map(
+            &[KeyedSubSample {
+                key_index: 1,
+                bytes_of_clear_data: 2,
+                bytes_of_protected_data: 0,
+            }],
+            8,
+        )
+        .expect_err("the map covers only two of eight bytes");
+        assert!(
+            matches!(&error, Error::InvalidInput(message) if message.contains("does not cover the whole sample")),
+            "got {error:?}"
+        );
     }
 }

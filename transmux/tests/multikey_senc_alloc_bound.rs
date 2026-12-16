@@ -16,6 +16,7 @@ use isobmff::cenc::{
     TrackEncryptionBox,
 };
 use test_alloc::ThreadCounting;
+use transmux::Error;
 use transmux::cenc_decrypt::{CencDecryptStage, KeyMap};
 use transmux::ir::{
     CodecConfig, ConstantIvSenc, DataIdentity, Sample, SampleProtection, TrackProtection, TrackSpec,
@@ -122,7 +123,11 @@ fn multikey_senc_map_overrun_is_rejected_before_subsample_shares_are_built() {
             Instant::ZERO,
         )
     });
-    assert!(result.is_err(), "the keyed map overruns an 8-byte sample");
+    let err = result.expect_err("the keyed map overruns an 8-byte sample");
+    assert!(
+        matches!(&err, Error::BufferTooShort(cause) if cause.what == "CENC keyed subsample range exceeds sample"),
+        "got {err:?}"
+    );
     std::println!(
         "pairs={PAIRS} allocs={} bytes={}",
         snapshot.allocs,
