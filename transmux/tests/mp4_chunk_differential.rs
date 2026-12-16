@@ -208,7 +208,7 @@ fn find_box(bytes: &[u8], start: usize, end: usize, path: &[&[u8; 4]]) -> Vec<(u
 }
 
 /// `h264-aac-prog.mp4` with its video track's `stco` rewritten: chunk 1 and
-/// the last chunk both start at chunk 0's offset. ISO/IEC 14496-12 places no
+/// the last chunk both start at chunk 0's offset. ISO/IEC 14496-12:2026 places no
 /// order or uniqueness on chunk offsets, so every sample still lies in the
 /// file, some of them read twice and some far behind the read position.
 fn overlapping_chunks() -> Vec<u8> {
