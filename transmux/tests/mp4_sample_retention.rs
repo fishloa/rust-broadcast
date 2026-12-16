@@ -31,7 +31,7 @@ fn held_profile(
             while let Some(event) = demux.poll() {
                 if let DemuxEvent::Sample { sample, .. } = event {
                     count += 1;
-                    if count % HOLD_EVERY == 0 {
+                    if count.is_multiple_of(HOLD_EVERY) {
                         held.push(sample.data);
                     }
                 }

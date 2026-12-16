@@ -900,9 +900,7 @@ impl Mp4Demux {
         let old_start = self.buf_start;
         let end = end_of(range)?;
         let rel_end = usize::try_from(end.saturating_sub(old_start)).unwrap_or(usize::MAX);
-        let keep = usize::try_from(isobmff::box_types::MAX_BOX_HEADER_SIZE)
-            .unwrap_or(0)
-            .min(rel_end);
+        let keep = isobmff::box_types::MAX_BOX_HEADER_SIZE.min(rel_end);
         let consumed = self.buf.split_to(rel_end);
         let mut next = BytesMut::with_capacity(self.buf.len().saturating_add(keep));
         next.extend_from_slice(&consumed[rel_end - keep..rel_end]);
