@@ -132,9 +132,10 @@ pub struct CallerParams {
     /// Secret entropy a directly built [`Link`] derives every refreshed stream key from; it draws
     /// none itself. [`CallerLink::new`] overwrites this with its own per-attempt derivation from
     /// the caller's session seed and attempt number, so a value placed here by the caller has no
-    /// effect on a caller connection. The value is still used by [`Link::new`] (listener and
-    /// rendezvous paths); too short or empty is counted in [`LinkCounts::key_refresh_failed`] and
-    /// reported as damage, never used to derive a key.
+    /// effect on a caller connection. Every path that builds its link with [`Link::new`] uses it
+    /// (the listener, rendezvous and tokio caller sockets, each seeded per connection by the
+    /// host); too short or empty is counted in [`LinkCounts::key_refresh_failed`] and reported as
+    /// damage, never used to derive a key.
     pub key_refresh_seed: Zeroizing<Vec<u8>>,
     /// A synchronous check on each delivered payload: one it refuses is counted and reported, and
     /// never delivered. The host names the payload format it expects; the link imposes none, so a
