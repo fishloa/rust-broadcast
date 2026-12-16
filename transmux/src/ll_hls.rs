@@ -14,13 +14,15 @@
 //!
 //! A part is the same fragment structure the batch builder
 //! [`crate::build_media_segment`] emits, scoped to the samples of one sub-duration:
-//! a bare `moof` (§8.8.4) + `mdat` (§8.1.1). Each part's `moof` carries its own
+//! a bare `moof` (§8.8.4) + `mdat` (§8.1.1), with the segment's one `styp`
+//! on its first non-empty part so the concatenation is a complete segment.
+//! Each part's `moof` carries its own
 //! `mfhd.sequence_number` (§8.8.5) — contiguous and increasing across all parts —
 //! and each track fragment's `tfdt.baseMediaDecodeTime` (§8.8.12) is the decode
-//! time of that part's first sample. **Concatenating a segment's parts reproduces
-//! exactly the coded samples, decode order, and per-track decode timeline of the
-//! whole-segment [`crate::build_media_segment`] output** — parts split, they never
-//! lose, duplicate, or reorder a sample. A part is marked
+//! time of that part's first sample. **The full segment is the exact byte
+//! concatenation of its parts** (owner decision 2026-12-16): the segmenter
+//! neither rebuilds nor reorders the samples, so a part and its segment can
+//! never disagree. A part is marked
 //! [`PartInfo::independent`] when it contains a sync sample
 //! (`INDEPENDENT=YES` in the playlist, RFC 8216bis §4.4.4.9).
 //!
@@ -137,8 +139,8 @@ impl PartInfo {
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub struct SegmentInfo {
-    /// The whole-segment bytes (`styp`+`moof`+`mdat`), byte-identical to
-    /// [`crate::build_media_segment`] for the segment's samples.
+    /// Bytes of the full segment: the exact concatenation of its parts' bytes.
+    /// A segment that listed no part is built directly instead.
     pub bytes: Vec<u8>,
     /// Segment duration.
     pub duration: Duration,
@@ -470,15 +472,22 @@ pub struct LlHlsSegmenter {
     current_plan: Option<CutPlan>,
     /// Follower mode: the open segment is fed part by part via `follow_part`.
     incremental: bool,
-    /// A part boundary was reached while the segment is waiting for its next
-    /// keyframe and the part would have drained every anchor sample: the part is
-    /// held until the next anchor sample shows whether that is the keyframe that
-    /// closes the segment, which then merges it into the final part.
+    /// A part boundary was reached and the part would have drained every
+    /// buffered anchor sample while another track can still deliver samples
+    /// for it (or the segment is waiting for its next keyframe): the part is
+    /// held until the next anchor sample. If that sample closes the segment,
+    /// or the segment is flushed or broken first, the held part becomes the
+    /// final part and takes every trailing sample with it.
     part_deferred: bool,
     /// Index into the open incremental segment's parts of the next one to emit.
     inc_next_part: usize,
     /// Parts actually emitted for the open incremental segment.
     inc_part_count: u32,
+    /// Parts emitted for the segment currently being built, concatenated.
+    /// The full segment is these exact bytes (owner decision 2026-12-16,
+    /// #4970), so a part and its segment can never disagree and no second mux
+    /// pass is needed.
+    segment_part_bytes: Vec<u8>,
     /// A discontinuity closed the open segment; the next one it emits is
     /// marked [`SegmentInfo::discontinuous`].
     pending_discontinuity: bool,
@@ -598,6 +607,7 @@ impl LlHlsSegmenter {
             inc_next_part: 0,
             inc_part_count: 0,
             part_deferred: false,
+            segment_part_bytes: Vec::new(),
             pending_discontinuity: false,
         })
     }
@@ -744,9 +754,15 @@ impl LlHlsSegmenter {
             ));
         }
 
+        // A held part goes out once an anchor sample that adds time arrives,
+        // so the anchor samples left after it always have some. One that adds
+        // none joins the held part instead.
         if idx == self.anchor && self.part_deferred {
-            self.part_deferred = false;
-            self.emit_part(false, false)?;
+            let mut peek = self.anchor_clock;
+            if peek.tick(&sample) > 0 {
+                self.part_deferred = false;
+                self.emit_part(false, false)?;
+            }
         }
 
         if idx == self.anchor {
@@ -1027,11 +1043,17 @@ impl LlHlsSegmenter {
                 samples: &t.pending[t.part_start..e],
             })
             .collect();
-        let bytes = build_chunk(self.next_seq, &frags, false, &[])?;
+        let bytes = build_chunk(
+            self.next_seq,
+            &frags,
+            self.segment_part_bytes.is_empty(),
+            &[],
+        )?;
         self.next_seq += 1;
         let independent = frags
             .first()
             .is_some_and(|f| f.samples.iter().any(|s| s.flags.is_sync));
+        self.record_part_bytes(&bytes);
         let first_ti = active.iter().position(|&a| a).ok_or(Error::NoTracks)?;
         let duration = span_duration(
             &self.tracks[first_ti],
@@ -1200,7 +1222,12 @@ impl LlHlsSegmenter {
             let Some(first) = frags.first() else {
                 continue;
             };
-            let bytes = build_chunk(self.next_seq, &frags, false, &[])?;
+            let bytes = build_chunk(
+                self.next_seq,
+                &frags,
+                self.segment_part_bytes.is_empty(),
+                &[],
+            )?;
             self.next_seq += 1;
             let first_ti = self
                 .tracks
@@ -1215,6 +1242,7 @@ impl LlHlsSegmenter {
                 bounds[first_ti][k],
                 bounds[first_ti][k + 1],
             );
+            self.record_part_bytes(&bytes);
             emitted_parts += 1;
             self.ready.push_back(LlHlsStageOutput::Part(PartInfo {
                 bytes,
@@ -1272,19 +1300,22 @@ impl LlHlsSegmenter {
         let Some(first_ti) = splits.iter().position(|&b| b > 0) else {
             return Ok(());
         };
-        let seg_frags: Vec<FragmentTrackData<'_>> = self
-            .tracks
-            .iter()
-            .zip(splits)
-            .filter(|&(_, &b)| b > 0)
-            .map(|(t, &b)| FragmentTrackData {
-                track_id: t.spec.track_id,
-                base_media_decode_time: t.seg_base_decode,
-                samples: &t.pending[..b],
-            })
-            .collect();
-        let bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
-        self.next_seq += 1;
+        let mut bytes = self.take_segment_bytes();
+        if bytes.is_empty() {
+            let seg_frags: Vec<FragmentTrackData<'_>> = self
+                .tracks
+                .iter()
+                .zip(splits)
+                .filter(|&(_, &b)| b > 0)
+                .map(|(t, &b)| FragmentTrackData {
+                    track_id: t.spec.track_id,
+                    base_media_decode_time: t.seg_base_decode,
+                    samples: &t.pending[..b],
+                })
+                .collect();
+            bytes = crate::pipeline::build_media_segment(self.next_seq, &seg_frags)?;
+            self.next_seq += 1;
+        }
         let duration = span_duration(&self.tracks[first_ti], 0, splits[first_ti]);
         self.ready.push_back(LlHlsStageOutput::Segment(SegmentInfo {
             bytes,
@@ -1309,6 +1340,17 @@ impl LlHlsSegmenter {
             t.part_clock = clock;
         }
         Ok(())
+    }
+
+    /// Record an emitted part's bytes for the segment that will close over it.
+    fn record_part_bytes(&mut self, bytes: &[u8]) {
+        self.segment_part_bytes.extend_from_slice(bytes);
+    }
+
+    /// The bytes of the segment being closed: the parts' concatenation, or an
+    /// empty vector when the segment listed no part at all.
+    fn take_segment_bytes(&mut self) -> Vec<u8> {
+        core::mem::take(&mut self.segment_part_bytes)
     }
 
     /// Start recording the boundaries of every segment this segmenter cuts, so
@@ -1445,8 +1487,10 @@ impl LlHlsSegmenter {
                 .unwrap_or_else(|| ticks_to_i64(t.seg_base_decode))
         };
         // Any samples buffered since the last part become the segment's final
-        // part (also carries trailing non-anchor samples).
-        while self.anchor_part_dur > self.part_target_ticks {
+        // part (also carries trailing non-anchor samples). A part that would
+        // take the last anchor samples is that final part, so the trailing
+        // samples ride with anchor time instead of forming a part of their own.
+        while self.anchor_part_dur > self.part_target_ticks && !self.part_drains_anchor(true) {
             let before = self.next_part_index;
             self.emit_part(false, true)?;
             if self.next_part_index == before {
@@ -1457,21 +1501,29 @@ impl LlHlsSegmenter {
             self.emit_part(true, true)?;
         }
 
-        let seg_seq = self.next_seq;
-        let seg_bytes = {
-            let frags: Vec<FragmentTrackData<'_>> = self
-                .tracks
-                .iter()
-                .filter(|t| !t.pending.is_empty())
-                .map(|t| FragmentTrackData {
-                    track_id: t.spec.track_id,
-                    base_media_decode_time: t.seg_base_decode,
-                    samples: &t.pending,
-                })
-                .collect();
-            crate::pipeline::build_media_segment(seg_seq, &frags)?
-        };
-        self.next_seq += 1;
+        debug_assert!(
+            self.segment_part_bytes.is_empty()
+                || self.tracks.iter().all(|t| t.part_start == t.pending.len()),
+            "every buffered sample must be in a part before the segment is built"
+        );
+        let mut seg_bytes = self.take_segment_bytes();
+        if seg_bytes.is_empty() {
+            seg_bytes = {
+                let frags: Vec<FragmentTrackData<'_>> = self
+                    .tracks
+                    .iter()
+                    .filter(|t| !t.pending.is_empty())
+                    .map(|t| FragmentTrackData {
+                        track_id: t.spec.track_id,
+                        base_media_decode_time: t.seg_base_decode,
+                        samples: &t.pending,
+                    })
+                    .collect();
+                let bytes = crate::pipeline::build_media_segment(self.next_seq, &frags)?;
+                self.next_seq += 1;
+                bytes
+            };
+        }
 
         // See `part_target_secs` above for why `.max(1)` guards this division.
         let (stating, stated_ticks) = self.stating_span(|i, t| {
@@ -1578,20 +1630,41 @@ impl LlHlsSegmenter {
         self.part_trigger_ticks = frames * lo;
     }
 
-    /// Whether emitting a part now would drain every anchor sample of a segment
-    /// that is already long enough to close at its next keyframe. If that
-    /// keyframe is the very next anchor sample, the segment's final part would
-    /// then carry no anchor time at all (only the audio or teletext that lags
-    /// the video), so the part is held back instead (see `part_deferred`). A
-    /// part the anchor does not drain completely leaves a remainder for the
-    /// final part, so it goes out at once.
+    /// Whether emitting a part now could leave the segment's final part with
+    /// no anchor time. A part that drains every buffered anchor sample does
+    /// so when the segment closes before the next anchor sample: at its next
+    /// keyframe once the segment is long enough, or at any flush or break when
+    /// another track can still deliver samples that start before the part's
+    /// end (the audio or teletext that lags the video). Those trailing samples
+    /// then form a part that adds no time to the anchor's timeline, so its
+    /// duration could not be stated within the Part Target Duration while the
+    /// parts still add up to the segment (RFC 8216bis section 4.4.4.9;
+    /// section 3.2: a Parent Segment and its parts carry the same samples;
+    /// `private/specs-verified/hls/ietf/rfc8216bis-low-latency.md`,
+    /// `private/specs-verified/hls/ietf/rfc8216bis-media-segment-formats.md`
+    /// section 8). Such a part is held back instead (see `part_deferred`); a
+    /// part that leaves an anchor remainder goes out at once.
     fn would_end_with_empty_anchor_tail(&self) -> bool {
-        if self.anchor_seg_dur < self.target_ticks {
+        if self.tracks.len() == 1 && self.anchor_seg_dur < self.target_ticks {
             return false;
         }
+        self.part_drains_anchor(false)
+    }
+
+    /// Whether the next regular part would leave no anchor time behind it:
+    /// it takes every buffered anchor sample, or the ones it leaves add none.
+    fn part_drains_anchor(&self, sealed: bool) -> bool {
         let t = &self.tracks[self.anchor];
-        let span = self.anchor_part_dur.min(self.part_target_ticks);
-        take_span(t, span) >= t.pending.len()
+        let limit = take_span(t, self.anchor_part_dur.min(self.part_target_ticks));
+        let PartEnd::At(end) = self.part_end(limit, sealed) else {
+            return false;
+        };
+        if end >= t.pending.len() {
+            return true;
+        }
+        let mut clock = MediaClock::resumed_at(t.part_clock.last_dts());
+        let _ = t.span(&mut clock, t.part_start..end);
+        t.span(&mut clock, end..t.pending.len()) == 0
     }
 
     /// Where the part that starts at the anchor's `part_start` ends: the
@@ -1796,26 +1869,38 @@ impl LlHlsSegmenter {
             t.span(clock, t.part_start..take_ends[anchor])
         };
         // RFC 8216bis section 4.4.4.9: `EXT-X-PART` `DURATION` is the duration
-        // of the Partial Segment, and the parts of a Parent Segment must add up
-        // to its duration, which is the anchor's span. A part in which the
-        // anchor contributes no time (only audio or teletext samples are left
-        // at the cut, or the anchor's samples all have a zero span) is not a
-        // Partial Segment of its own: it is not emitted, and its samples stay in
-        // the segment, which is built from every buffered sample. A segment
-        // whose anchor has no time at all is stated from the most preferred
-        // media type that has some (`stating_track`), so its one part is that
-        // span and the segment is never left listing no part.
+        // of the Partial Segment. A non-final part in which the anchor
+        // contributes no time is not emitted. The final part carries every
+        // leftover sample; a part that would drain the anchor is held
+        // (`part_deferred`), so the final part has anchor time unless the
+        // whole segment has none, and then its duration comes from the track
+        // that does (`stating_track`).
         let anchorless_segment =
             final_part && self.next_part_index == 0 && self.anchor_seg_dur == 0;
-        if anchor_span_ticks == 0 && !anchorless_segment {
+        if !final_part && anchor_span_ticks == 0 && !anchorless_segment {
             return Ok(());
         }
-        let (stating, stated_ticks) = self.stating_span(|i, t| {
-            let end = take_ends[i];
-            let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
-            t.span(clock, t.part_start..end)
-        });
-        if stated_ticks == 0 {
+        // A segment in which the anchor has time states the anchor's span, so
+        // its final part does too, even when the anchor adds nothing to it:
+        // another track's leftover time would otherwise break the parts' sum
+        // to the segment's duration.
+        let (stating, stated_ticks) = if final_part && self.anchor_seg_dur > 0 {
+            (anchor, anchor_span_ticks)
+        } else {
+            self.stating_span(|i, t| {
+                let end = take_ends[i];
+                let clock = &mut MediaClock::resumed_at(t.part_clock.last_dts());
+                t.span(clock, t.part_start..end)
+            })
+        };
+        // A segment with no time lists no part: its samples go in the segment
+        // built directly (a part must state a positive duration for Apple's
+        // validator). Once the segment has parts, its final part carries every
+        // leftover sample even if they add no time (a decode time that steps
+        // back), so no sample is left out of every part (RFC 8216bis section
+        // 3.2). Holding a part until an anchor sample with time follows it
+        // (`part_deferred`, `part_drains_anchor`) keeps that to hostile input.
+        if stated_ticks == 0 && (!final_part || self.segment_part_bytes.is_empty()) {
             return Ok(());
         }
         let stated = &self.tracks[stating];
@@ -1844,10 +1929,11 @@ impl LlHlsSegmenter {
                     samples: &t.pending[t.part_start..end],
                 })
                 .collect();
-            // A part is a bare moof+mdat (no styp): with_styp = false.
-            build_chunk(seq, &frags, false, &[])?
+            // A part carries its segment's one `styp` only when it is first.
+            build_chunk(seq, &frags, self.segment_part_bytes.is_empty(), &[])?
         };
         self.next_seq += 1;
+        self.record_part_bytes(&part_bytes);
 
         // Advance per-track part cursors and part-base decode times. The
         // `[part_start..end)` ranges are contiguous and in decode order across

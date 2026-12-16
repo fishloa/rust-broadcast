@@ -8,6 +8,7 @@
 
 ### Changed
 
+- LL-HLS origin goldens re-pinned for segments served as the exact concatenation of their parts: measured average bitrate and digest change, part and segment counts do not (#4970).
 - HLS pull and Interface-2 outputs use `broadcast_hls::SharedMap` for `EXT-X-MAP`, so a large init-section reference is not copied into every segment (#4938).
 
 ### Added

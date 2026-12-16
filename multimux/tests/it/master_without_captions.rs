@@ -28,8 +28,10 @@ const PUMP_EVERY: usize = 64;
 const DECLARED_BPS: u64 = 16_000_000;
 const STREAM: &str = "cam";
 
-/// Captured from origin/main before caption detection landed.
-const EXPECTED_MASTER: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=16000000,AVERAGE-BANDWIDTH=164357,CODECS=\"avc1.4D400D,mp4a.40.2\",RESOLUTION=320x240,FRAME-RATE=25.000\nmedia.m3u8\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=39288,AVERAGE-BANDWIDTH=37933,CODECS=\"avc1.4D400D\",RESOLUTION=320x240,URI=\"iframe.m3u8\"\n";
+/// Re-pinned for #4970: each LL-HLS segment is its parts' concatenation, so the
+/// measured media bitrate now reflects one `moof` per part rather than one more
+/// whole-segment `moof`.
+const EXPECTED_MASTER: &str = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=16000000,AVERAGE-BANDWIDTH=170757,CODECS=\"avc1.4D400D,mp4a.40.2\",RESOLUTION=320x240,FRAME-RATE=25.000\nmedia.m3u8\n#EXT-X-I-FRAME-STREAM-INF:BANDWIDTH=33560,AVERAGE-BANDWIDTH=31949,CODECS=\"avc1.4D400D\",RESOLUTION=320x240,URI=\"iframe.m3u8\"\n";
 
 #[tokio::test]
 async fn master_without_captions_is_unchanged() {

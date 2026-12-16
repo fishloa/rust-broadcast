@@ -131,7 +131,6 @@ impl SmoothStream {
 /// rendered once the input has ended.
 pub(crate) struct LlHlsStream {
     segmenter: LlHlsSegmenter,
-    part_target: Duration,
     open_parts: Vec<broadcast_hls::PartSpec>,
     segments: Vec<broadcast_hls::MediaSegment>,
 }
@@ -323,7 +322,6 @@ impl CliStream {
                 emit_hls_init(emit, segmenter.init_segment()?, &specs)?;
                 Kind::LlHls(Box::new(LlHlsStream {
                     segmenter,
-                    part_target,
                     open_parts: Vec::new(),
                     segments: Vec::new(),
                 }))
@@ -743,7 +741,11 @@ impl CliStream {
                 emit.text(&text)?;
             }
             Kind::LlHls(stream) => {
-                let text = render_ll_hls_playlist(&stream.segments, stream.part_target)?;
+                // The segmenter's own part target: it raises the configured one
+                // to a whole number of the anchor's frames, and every part it
+                // cuts is measured against that (RFC 8216bis section 4.4.4.9).
+                let text =
+                    render_ll_hls_playlist(&stream.segments, stream.segmenter.part_target())?;
                 emit.text(&text)?;
             }
             Kind::Dash(stage) => {

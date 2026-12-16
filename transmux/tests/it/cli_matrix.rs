@@ -436,6 +436,18 @@ fn mp4_of(init: &[u8], pieces: &[&[u8]]) -> Result<Collected, String> {
 }
 
 fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
+    read_back_bounded(kind, output, None)
+}
+
+/// [`read_back`] for an input whose damage leaves its anchor with no
+/// presentation-ordered boundary inside the part target: the segmenter then
+/// cuts at the next one and reports the part as `PART_TARGET_UNFIT`, so a
+/// part may last up to `longest_part` (seconds), never more.
+fn read_back_bounded(
+    kind: OutputKind,
+    output: &Output,
+    longest_part: Option<f64>,
+) -> Result<Back, String> {
     match (kind.format, output) {
         (OutputFormat::Cmaf, Output::Bytes(bytes)) => {
             collect::media_from_mp4(bytes, CollectMode::Seekable)
@@ -482,7 +494,7 @@ fn read_back(kind: OutputKind, output: &Output) -> Result<Back, String> {
             Ok(Back::plain(media))
         }
         (OutputFormat::LlHls, Output::Manifest { text, segments }) => {
-            read_back_ll_hls(text, segments)
+            read_back_ll_hls(text, segments, longest_part)
         }
         (OutputFormat::Dash, Output::Manifest { text, segments }) => {
             let mpd =
@@ -830,7 +842,11 @@ fn check_playlist_span(
 /// add up to it within that rounding.
 const PART_TILING_TOLERANCE_SECS: f64 = 0.0015;
 
-fn read_back_ll_hls(text: &str, segments: &Files) -> Result<Back, String> {
+fn read_back_ll_hls(
+    text: &str,
+    segments: &Files,
+    longest_part: Option<f64>,
+) -> Result<Back, String> {
     let playlist = parse_playlist(text)?;
     if playlist.low_latency.is_none() {
         return Err("the playlist carries no EXT-X-PART-INF / SERVER-CONTROL".into());
@@ -850,10 +866,38 @@ fn read_back_ll_hls(text: &str, segments: &Files) -> Result<Back, String> {
                 segment.duration.get()
             ));
         }
-        whole.push(file(segments, &segment.uri)?);
-        for part in &segment.parts {
-            parts.push(file(segments, &part.uri)?);
+        let part_target = playlist
+            .low_latency
+            .as_ref()
+            .and_then(|ll| ll.part_target)
+            .ok_or("the playlist states no PART-TARGET")?
+            .get();
+        let ceiling = longest_part.map_or(part_target, |longest| longest.max(part_target));
+        if let Some(long) = segment
+            .parts
+            .iter()
+            .find(|part| part.duration.get() > ceiling)
+        {
+            return Err(format!(
+                "{} lasts {} s, over {ceiling} s (PART-TARGET {part_target} s)",
+                long.uri,
+                long.duration.get()
+            ));
         }
+        let whole_bytes = file(segments, &segment.uri)?;
+        let mut concat = Vec::new();
+        for part in &segment.parts {
+            let bytes = file(segments, &part.uri)?;
+            concat.extend_from_slice(bytes);
+            parts.push(bytes);
+        }
+        if concat != whole_bytes {
+            return Err(format!(
+                "{} is not the concatenation of its parts",
+                segment.uri
+            ));
+        }
+        whole.push(whole_bytes);
     }
     let from_segments = mp4_of(init, &whole)?;
     let from_parts = mp4_of(init, &parts)?;
@@ -2161,7 +2205,14 @@ type MatrixCase<'a> = (
     Vec<u8>,
     UnitLossPolicy,
     &'a [(&'a str, Cell)],
+    Option<f64>,
 );
+
+/// `ts/m6-discontinuity.ts` delivered with its damaged units: a damaged
+/// E-AC-3 unit presents out of order, so no presentation-ordered boundary
+/// lies inside the 0.5 s part target and the longest part runs to the next
+/// one, 576 ms after its start.
+const LOSSY_LONGEST_PART_SECS: f64 = 0.576;
 
 /// Inputs the plain table cannot hold: two audio tracks, timeline breaks, three
 /// audio tracks, and a lossy capture with its damaged units delivered. Every
@@ -2180,6 +2231,7 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
             multi_audio_input(),
             UnitLossPolicy::Drop,
             &[],
+            None,
         ),
         (
             "a timeline break",
@@ -2187,6 +2239,7 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
             broken_capture(),
             UnitLossPolicy::Drop,
             &[],
+            None,
         ),
         (
             "three audio tracks",
@@ -2194,6 +2247,7 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
             read("ts/lossless-synthetic.ts"),
             UnitLossPolicy::Drop,
             &ac3_refusals,
+            None,
         ),
         (
             "a lossy capture with flagged units",
@@ -2201,6 +2255,7 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
             read("ts/m6-discontinuity.ts"),
             UnitLossPolicy::DeliverFlagged,
             &lossy_refusals,
+            Some(LOSSY_LONGEST_PART_SECS),
         ),
         (
             "a doubled lossless capture",
@@ -2208,10 +2263,11 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
             [one.as_slice(), one.as_slice()].concat(),
             UnitLossPolicy::Drop,
             &ac3_refusals,
+            None,
         ),
     ];
     let mut failures = Vec::new();
-    for (name, container, input, policy, refused) in &cases {
+    for (name, container, input, policy, refused, longest_part) in &cases {
         let source = match (*container, *policy) {
             (Container::MpegTs, UnitLossPolicy::DeliverFlagged) => {
                 collect::media_from_ts_delivering(input).expect("demux TS")
@@ -2242,8 +2298,8 @@ fn cli_matrix_multi_audio_and_discontinuity_every_output() {
                         continue;
                     }
                 };
-                let outcome =
-                    read_back(kind, &output).and_then(|back| same_shape(&source, &back.media));
+                let outcome = read_back_bounded(kind, &output, *longest_part)
+                    .and_then(|back| same_shape(&source, &back.media));
                 if let Err(why) = outcome {
                     failures.push(format!("{what}: {why}"));
                 }

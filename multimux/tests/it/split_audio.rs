@@ -1166,10 +1166,6 @@ const TOLERATED: &[(&str, &str)] = &[
         "Playlist vs partial segment duration mismatch",
         "#1602: validator measures part duration from presentation times of a B-frame stream",
     ),
-    (
-        "Framerate change without discontinuity tag detected",
-        "#1602: the fixture ends mid-GOP, so the last segment's presentation span is not its decode span",
-    ),
 ];
 
 #[tokio::test]
@@ -1863,7 +1859,9 @@ const NON_SPLIT_SEGMENTS: usize = 3;
 // Re-pinned for #4651: `h264-aac.ts` carries B-frames, so its parts are now cut on
 // reorder-closed boundaries, a segment's tail is now cut into closed parts rather
 // than one remainder, and the part count is 18 (the segment count is unchanged).
-const NON_SPLIT_DIGEST: u32 = 3_437_491_634;
+// Re-pinned for #4970: segments are the parts' concatenation, changing the
+// served init+parts+segment digest without changing the part/segment counts.
+const NON_SPLIT_DIGEST: u32 = 2_230_683_580;
 
 #[tokio::test]
 async fn non_split_route_output_is_unchanged() {
