@@ -412,6 +412,16 @@ fn fixture() -> (Vec<transmux::TrackSpec>, Vec<(TrackId, Sample)>) {
 fn assert_timestamps_follow_the_schedule(wire: &Wire, initial_offset: u32) {
     let times = wire.anchor_times();
     assert!(wire.anchors.len() > 1, "the stream must carry PCRs");
+    for (index, pair) in wire.packets.windows(2).enumerate() {
+        assert!(
+            RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp))
+                >= 0,
+            "RTP packets must not step backwards at packet {}: {} -> {}",
+            index + 1,
+            pair[0].timestamp,
+            pair[1].timestamp
+        );
+    }
     for (index, packet) in wire.packets.iter().enumerate() {
         let expected = wire.expected_timestamp(&times, packet.start, initial_offset);
         assert_eq!(
@@ -419,21 +429,7 @@ fn assert_timestamps_follow_the_schedule(wire: &Wire, initial_offset: u32) {
             "RTP packet {index} (first TS byte at {})",
             packet.start
         );
-        if index > 0 {
-            let previous = wire.packets[index - 1].timestamp;
-            assert!(
-                RTP_TIMESTAMP_SPACE.signed(u64::from(previous), u64::from(packet.timestamp)) >= 0,
-                "RTP packets must not step backwards at packet {index}: {previous} -> {}",
-                packet.timestamp
-            );
-        }
     }
-    assert!(
-        RTP_TIMESTAMP_SPACE.signed(
-            u64::from(wire.packets[0].timestamp),
-            u64::from(wire.packets[1].timestamp)
-        ) >= 0
-    );
 }
 
 /// #5020: every pushed RTP packet carries the transmission time of its first
