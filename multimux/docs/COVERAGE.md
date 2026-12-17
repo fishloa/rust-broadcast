@@ -241,7 +241,7 @@ unaffected):
 | `"catchup"` | Catch-up / time-shift / VOD-from-live over the route's DVR archive (requires `dvr.enabled: true` — see [Catch-up / VOD-from-live](#catch-up--vod-from-live)) | `catchup.m3u8` + `vod/p{N}.m3u8` |
 | `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime` | `url` required |
 | `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime` | `url` required |
-| `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; one frame's RTP packets are spread over its frame interval by `buffering-runtime`'s `RtpSendPacer` (the whole interval, 100 ms hold, 1 024 packet burst bound, 40 ms initial interval, 5 ms late threshold; `RtspPushPacing::off()` disables it) | `url` required |
+| `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime` | `url` required |
 | `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`) | see [WHIP / WHEP](#whip--whep-session-resources) |
 
 `"llhls"`/`"dash"`/`"ll_dash"`/`"smooth"` all read the exact same segmented CMAF —

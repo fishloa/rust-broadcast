@@ -81,7 +81,7 @@ use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP};
 
 pub use rtmp::{DroppedTrack, RtmpPushError, RtmpTransport, RtmpTransportConfig};
-pub use rtsp::{RtspPushError, RtspPushPacing, RtspTransport, RtspTransportConfig};
+pub use rtsp::{RtspPushError, RtspTransport, RtspTransportConfig};
 pub(crate) use srt::validate_srt_url;
 pub use srt::{SrtTransport, SrtTransportConfig};
 

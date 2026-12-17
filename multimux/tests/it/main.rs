@@ -39,7 +39,6 @@ mod push_rtmp_bounds;
 mod push_rtmp_ertmp;
 mod push_rtsp;
 mod push_rtsp_bounds;
-mod push_rtsp_pacing;
 #[cfg(test)]
 mod push_ts_stream;
 mod push_wire_goldens;

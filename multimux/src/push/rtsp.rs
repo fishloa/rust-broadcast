@@ -70,96 +70,6 @@ const SESSION_NAME: &str = "multimux push";
 /// Bound on the best-effort `TEARDOWN` sent from [`RtspTransport::close`].
 const TEARDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// How the RTSP push spreads one frame's RTP packets over its frame interval
-/// (issue #5019). The push sends each `send` row's packets through the shared
-/// media-clock pacer in `buffering_runtime::pacer`, driven by `rtsp-runtime`'s
-/// tokio adapter.
-///
-/// `RtspTransportConfig::default()` uses [`RtspPushPacing::for_profile`] with
-/// [`broadcast_core::Profile::Server`], whose numbers are the documented
-/// constants in `crate::defaults` (the whole frame interval, 100 ms hold, 1 024
-/// packet burst bound, 40 ms initial interval, 5 ms late threshold).
-/// [`RtspPushPacing::off`] disables pacing: every packet is written as soon as
-/// the frame is handed to [`RtspTransport::send`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum RtspPushPacing {
-    /// Pacer disabled: the frame goes out as fast as the socket takes it.
-    Off,
-    /// Each frame's packets are spread over the learned frame interval.
-    Paced {
-        /// The shared core's policy (anchor cap, drift correction, re-anchor
-        /// bounds).
-        core: buffering_runtime::pacer::PacerConfig,
-        /// The RTP pacer's spreading, hold, burst and lateness bounds.
-        spread: buffering_runtime::pacer::RtpSpreadConfig,
-    },
-}
-
-impl RtspPushPacing {
-    /// The documented pacing preset: the whole frame interval, 100 ms hold,
-    /// 1 024 packet burst bound, 40 ms initial interval and 5 ms late
-    /// threshold, on the shared core's default policy.
-    #[must_use]
-    pub fn for_profile(_profile: broadcast_core::Profile) -> Self {
-        use crate::defaults;
-        use buffering_runtime::pacer::{PacerConfig, RtpSpreadConfig};
-
-        let core = PacerConfig::for_profile(broadcast_core::Profile::Server);
-        let spread = RtpSpreadConfig::for_profile(broadcast_core::Profile::Server);
-        let spread = [
-            spread.with_spread(
-                defaults::RTSP_PUSH_PACING_SPREAD.0,
-                defaults::RTSP_PUSH_PACING_SPREAD.1,
-            ),
-            spread.with_max_hold(defaults::RTSP_PUSH_PACING_MAX_HOLD),
-            spread.with_max_burst_packets(defaults::RTSP_PUSH_PACING_MAX_BURST),
-            spread.with_late_threshold(defaults::RTSP_PUSH_PACING_LATE_THRESHOLD),
-            spread.with_initial_interval(defaults::RTSP_PUSH_PACING_INITIAL_INTERVAL),
-        ]
-        .into_iter()
-        .fold(spread, |acc, next| next.unwrap_or(acc));
-        Self::Paced { core, spread }
-    }
-
-    /// Pacing disabled: packets are written as soon as a frame is sent.
-    #[must_use]
-    pub const fn off() -> Self {
-        Self::Off
-    }
-
-    /// Replace the shared core's policy on a paced configuration; an `Off`
-    /// configuration stays off.
-    #[must_use]
-    pub const fn with_core(self, core: buffering_runtime::pacer::PacerConfig) -> Self {
-        match self {
-            Self::Paced { spread, .. } => Self::Paced { core, spread },
-            _ => self,
-        }
-    }
-
-    /// Replace the RTP pacer's spreading policy on a paced configuration; an
-    /// `Off` configuration stays off.
-    #[must_use]
-    pub const fn with_spread(self, spread: buffering_runtime::pacer::RtpSpreadConfig) -> Self {
-        match self {
-            Self::Paced { core, .. } => Self::Paced { core, spread },
-            _ => self,
-        }
-    }
-
-    /// The pacer for this configuration, or `None` when pacing is off.
-    fn pacer(self) -> Option<RtpPacer> {
-        match self {
-            Self::Off => None,
-            Self::Paced { core, spread } => RtpPacer::new(core, spread).ok(),
-        }
-    }
-}
-
-/// The RTP send pacer at MP2T's fixed 90 kHz clock (RFC 2250 §2).
-type RtpPacer = buffering_runtime::pacer::RtpSendPacer<Vec<u8>, 90_000>;
-
 /// Per-connection configuration for the RTSP push transport.
 #[derive(Clone)]
 #[non_exhaustive]
@@ -170,11 +80,6 @@ pub struct RtspTransportConfig {
     /// Bounds on every awaited IO the push performs (SP6.1, defect 4): the
     /// OPTIONS/ANNOUNCE/SETUP/RECORD exchanges and each interleaved write.
     pub timeouts: broadcast_net::timeouts::Timeouts,
-    /// How each frame's RTP packets are spread over its frame interval
-    /// (issue #5019). `Default` is [`RtspPushPacing::for_profile`] for
-    /// [`broadcast_core::Profile::Server`]; [`RtspPushPacing::off`] disables
-    /// pacing.
-    pub pacing: RtspPushPacing,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -197,7 +102,6 @@ impl Default for RtspTransportConfig {
         Self {
             credentials: None,
             timeouts: crate::source::default_timeouts(),
-            pacing: RtspPushPacing::for_profile(broadcast_core::Profile::Server),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             test_wire: None,
         }
@@ -213,7 +117,6 @@ impl std::fmt::Debug for RtspTransportConfig {
                 &self.credentials.as_ref().map(|_| "<redacted>"),
             )
             .field("timeouts", &self.timeouts)
-            .field("pacing", &self.pacing)
             .finish()
     }
 }
@@ -225,14 +128,6 @@ impl RtspTransportConfig {
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
-        self
-    }
-
-    /// Set the interleaved RTP send pacing ([`RtspPushPacing::for_profile`]
-    /// is the default; [`RtspPushPacing::off`] disables it).
-    #[must_use]
-    pub fn with_pacing(mut self, pacing: RtspPushPacing) -> Self {
-        self.pacing = pacing;
         self
     }
 
@@ -299,11 +194,6 @@ pub struct RtspTransport {
     timestamp: u32,
     /// Cumulative RTP counts and the last sender-report time (RFC 3550 §6.4.1).
     rtcp: RtcpSenderState,
-    /// The RTP send pacer (issue #5019), `None` when pacing is off.
-    pacer: Option<RtpPacer>,
-    /// The monotonic instant the pacing send clock counts from (90 kHz since
-    /// [`rtsp_runtime::pacing_now`] at connect).
-    pacing_origin: broadcast_core::stage::Instant,
     /// The connection's long-lived TS muxer (issue #1024).
     ts_mux: crate::push::TsPushMux,
     /// The bounded best-effort `TEARDOWN` task spawned by [`Self::close`],
@@ -401,8 +291,6 @@ impl PushTransport for RtspTransport {
             wire,
             timestamp: 0,
             rtcp: RtcpSenderState::new(),
-            pacer: config.pacing.pacer(),
-            pacing_origin: rtsp_runtime::pacing_now(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         })
@@ -438,57 +326,16 @@ impl PushTransport for RtspTransport {
             return Err(RtspPushError::Protocol(RtspProtocolError::NotTsAligned));
         }
         let packets = self.packetise(data)?;
-        let sent = packets.len();
-        let pacing_clock = self.pacing_send_ts();
         {
             let client = self
                 .client
                 .as_mut()
                 .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
-            match self.pacer.as_mut() {
-                Some(pacer) => {
-                    let now = rtsp_runtime::pacing_now();
-                    let events = client
-                        .send_interleaved_paced(channel, pacer, packets, pacing_clock, now)
-                        .await
-                        .map_err(map_rtsp_error)?;
-                    for event in events {
-                        match event {
-                            buffering_runtime::pacer::RtpPacingEvent::Core(
-                                buffering_runtime::pacer::PacerEvent::Reanchored(cause),
-                            ) => {
-                                tracing::debug!(
-                                    cause = cause.name(),
-                                    "RTSP push RTP clock re-anchored"
-                                );
-                            }
-                            buffering_runtime::pacer::RtpPacingEvent::Overflow {
-                                packets,
-                                limit,
-                            } => {
-                                tracing::warn!(
-                                    packets,
-                                    limit,
-                                    "RTSP push RTP frame exceeded the pacing burst bound"
-                                );
-                            }
-                            buffering_runtime::pacer::RtpPacingEvent::Late { by } => {
-                                tracing::warn!(?by, "RTSP push RTP frame arrived late");
-                            }
-                            _ => {}
-                        }
-                    }
-                }
-                None => {
-                    for packet in &packets {
-                        client
-                            .send_interleaved(channel, packet)
-                            .await
-                            .map_err(map_rtsp_error)?;
-                    }
-                }
-            }
-            for _ in 0..sent {
+            for packet in &packets {
+                client
+                    .send_interleaved(channel, packet)
+                    .await
+                    .map_err(map_rtsp_error)?;
                 self.rtcp.count_packet();
             }
         }
@@ -612,19 +459,6 @@ impl RtspTransport {
     /// carries the value it returned ([`transmux::rtp::RtpClockOrigin`]).
     fn rtp_timestamp(&self) -> u32 {
         self.wire.timestamp()
-    }
-
-    /// The pacing send clock in 90 kHz ticks since the connection's pacing
-    /// origin: monotone across `send` calls regardless of the RTP timestamp
-    /// stamped on the packets (issue #5019; the timestamp itself can stay
-    /// identical across rows, #5020, without affecting pacing).
-    fn pacing_send_ts(&self) -> u32 {
-        let elapsed = rtsp_runtime::pacing_now().saturating_duration_since(self.pacing_origin);
-        let ticks = elapsed
-            .as_micros()
-            .saturating_mul(u128::from(rtp_packet::payload::mp2t::CLOCK_RATE))
-            / u128::from(broadcast_core::units::MICROS_PER_SEC);
-        u32::try_from(ticks % (u128::from(u32::MAX) + 1)).unwrap_or(0)
     }
 }
 
@@ -785,8 +619,6 @@ mod tests {
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
-            pacer: None,
-            pacing_origin: broadcast_core::stage::Instant::ZERO,
         }
     }
 
@@ -862,8 +694,6 @@ mod tests {
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
-            pacer: None,
-            pacing_origin: broadcast_core::stage::Instant::ZERO,
         };
         let shown = format!("{transport:?}");
         assert!(
@@ -937,8 +767,6 @@ mod tests {
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
-            pacer: None,
-            pacing_origin: broadcast_core::stage::Instant::ZERO,
         };
         let mut payload = vec![0u8; MP2T_MAX_PAYLOAD + mpeg_ts::ts::TS_PACKET_SIZE];
         for (i, ts_packet) in payload.chunks_mut(mpeg_ts::ts::TS_PACKET_SIZE).enumerate() {
@@ -977,8 +805,6 @@ mod tests {
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
-            pacer: None,
-            pacing_origin: broadcast_core::stage::Instant::ZERO,
         };
         assert!(transport.packetise(&[0u8; 100]).is_err());
     }
@@ -1004,8 +830,6 @@ mod tests {
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
-            pacer: None,
-            pacing_origin: broadcast_core::stage::Instant::ZERO,
         };
         let debug = format!("{transport:?}");
         assert!(
@@ -1059,8 +883,6 @@ mod tests {
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
-            pacer: None,
-            pacing_origin: broadcast_core::stage::Instant::ZERO,
         };
         // No runtime is active here; close() must not panic. (A `None` client
         // still exercises the `Handle::try_current()` path when the guard is
