@@ -59,7 +59,8 @@ use crate::error::{ConfigField, Error};
 /// before a caller's [`RtpSpreadConfig::with_spread`] replaces it: the whole
 /// interval.
 pub const SPREAD_FRACTION: (u32, u32) = (1, 1);
-/// Longest a packet may be held past its frame's due time (100 ms).
+/// Latest a packet may be due after its frame's start (100 ms): no packet of
+/// a frame is due after the frame's start + `max_hold`.
 pub const MAX_HOLD: Duration = Duration::from_millis(100);
 /// Largest frame spread as a frame rather than reported as an overflow
 /// (1 024 packets, about 1.4 MB of MP2T at seven TS packets per RTP packet).
@@ -165,7 +166,9 @@ pub struct RtpSpreadConfig {
     /// Fraction of the learned frame interval over which a frame's packets
     /// are spread: numerator over denominator, at most one.
     pub spread: (u32, u32),
-    /// Longest a packet may be held past its frame's due time.
+    /// Latest a packet may be due after its frame's start: no packet of a
+    /// frame is due after the frame's start + `max_hold`, a re-spread
+    /// included.
     pub max_hold: Duration,
     /// Largest frame spread as a frame; a bigger one is spread the same way
     /// and reported as [`RtpPacingEvent::Overflow`].
@@ -533,6 +536,15 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         }
         self.releases += 1;
         Some(packet)
+    }
+
+    /// The instant by which every packet of the frame at the head of the
+    /// queue is due: its start + `max_hold`, or `None` when nothing is
+    /// queued.
+    #[must_use]
+    pub fn hold_until(&self) -> Option<Instant> {
+        let frame = self.pending.front()?;
+        frame.start.checked_add(self.spread.max_hold)
     }
 
     /// The earliest instant at which [`poll`](Self::poll) can release a

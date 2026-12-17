@@ -1722,3 +1722,15 @@ fn the_ipbb_soak_holds_its_bounds_on_the_shipped_rtp_preset() {
     );
     assert!(report.packets >= 25 * 60 * 10);
 }
+
+#[test]
+fn hold_until_is_the_head_frames_start_plus_max_hold() {
+    let mut pacer = rtp_pacer();
+    assert_eq!(pacer.hold_until(), None);
+    let start = instant(10_000 * NS_PER_MS);
+    pacer.push_frame(frame(3, 0), 0, start).unwrap();
+    assert_eq!(
+        pacer.hold_until(),
+        Some(plus(start, ns_of(spread().max_hold)))
+    );
+}

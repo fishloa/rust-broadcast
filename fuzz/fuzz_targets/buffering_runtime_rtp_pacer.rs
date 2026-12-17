@@ -60,12 +60,10 @@ fuzz_target!(|data: &[u8]| {
     let Ok(mut pacer) = RtpSendPacer::<u64, 90_000>::new(core, spread) else {
         return;
     };
-    let max_hold = spread.max_hold;
     let mut now = Instant::from_nanos(1_000);
     let mut send_ts = 0u32;
     let mut accepted: Option<u32> = None;
     let mut frames = 0u32;
-    let mut frame_due: Vec<Option<Instant>> = Vec::new();
     let mut last_packet: Vec<Option<u64>> = Vec::new();
     for op in ops.chunks_exact(OP_LEN) {
         if frames as usize >= MAX_FRAMES {
@@ -116,47 +114,40 @@ fuzz_target!(|data: &[u8]| {
             Err(other) => panic!("unexpected refusal {other:?}"),
         }
         frames += 1;
-        frame_due.push(None);
         last_packet.push(None);
 
         // Release a fuzz-chosen number of packets, so frames are left partly
         // drained when the next one arrives.
         let drain = usize::from(op[6]);
-        now = release(&mut pacer, now, drain, max_hold, &mut frame_due, &mut last_packet);
+        now = release(&mut pacer, now, drain, &mut last_packet);
         let _ = pacer.take_events();
     }
-    release(&mut pacer, now, usize::MAX, max_hold, &mut frame_due, &mut last_packet);
+    release(&mut pacer, now, usize::MAX, &mut last_packet);
     assert_eq!(pacer.queued(), 0, "every packet leaves");
 });
 
 /// Release up to `limit` packets at their deadlines: each leaves at its
 /// deadline, a frame's packets leave in ordinal order, and no packet is due
-/// later than its frame's first deadline plus `max_hold`.
+/// after its frame's start + `max_hold` (`hold_until`).
 fn release(
     pacer: &mut RtpSendPacer<u64, 90_000>,
     mut now: Instant,
     limit: usize,
-    max_hold: Duration,
-    frame_due: &mut [Option<Instant>],
     last_packet: &mut [Option<u64>],
 ) -> Instant {
     let mut released = 0usize;
     while released < limit
         && let Some(deadline) = pacer.next_deadline()
     {
+        let hold_until = pacer.hold_until().expect("a queued frame has a hold bound");
+        assert!(
+            deadline <= hold_until,
+            "packet due {deadline:?} after its frame's start + max_hold {hold_until:?}"
+        );
         let at = deadline.max(now);
         let packet = pacer.poll(at).expect("a packet is due at its deadline");
         let frame = (packet / 1_000) as usize;
         let ordinal = packet % 1_000;
-        let due = *frame_due
-            .get_mut(frame)
-            .expect("a known frame")
-            .get_or_insert(deadline);
-        let limit_at = due.checked_add(max_hold).unwrap_or(Instant::from_nanos(u64::MAX));
-        assert!(
-            deadline <= limit_at,
-            "packet {packet} due {deadline:?} held past its frame start {due:?} + {max_hold:?}"
-        );
         if let Some(last) = last_packet[frame] {
             assert_eq!(ordinal, last % 1_000 + 1, "packets of a frame keep their order");
         } else {
