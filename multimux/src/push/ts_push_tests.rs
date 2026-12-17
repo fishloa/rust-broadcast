@@ -19,13 +19,61 @@ const ADAPTATION_ONLY_BITS: u8 = 2;
 const AFC_SHIFT: u8 = 4;
 /// Width of the `adaptation_field_control` field.
 const AFC_WIDTH: u8 = 3;
-/// Fills the push path emits for each replayed capture on `main` (the push
-/// muxer without an interleave), flushing each sample in the demuxer's
+/// The captures replayed through the push path in `StreamingTsDemux`'s
 /// emission order.
-const MAIN_FILLS: [(&str, usize); 3] = [
-    ("ts/h264-aac.ts", 0),
-    ("ts/france2.ts", 0),
-    ("ts/h264-aac-40s.ts", 45),
+const REPLAYED: [&str; 3] = ["ts/h264-aac.ts", "ts/france2.ts", "ts/h264-aac-40s.ts"];
+/// The PMT PID `TsMuxStage` gives the one programme it carries.
+const PMT_PID: u16 = 0x1000;
+
+/// What `main` (79b020235, the push muxer without an interleave) wrote for one
+/// replayed capture through the same egress sequence, ended with its muxer
+/// flush, and what the branch writes beyond it.
+struct MainReplay {
+    rel: &'static str,
+    /// Total bytes `main` wrote.
+    bytes: usize,
+    /// PCR-only fill packets `main` wrote, none of them after the last
+    /// sample's PCR.
+    fills: usize,
+    /// PAT and PMT packets `main` wrote.
+    psi: usize,
+    /// PCR-only fills the branch writes after the last PCR-carrying sample:
+    /// the audio that outlasts the last video frame is owed a PCR every
+    /// maximum PCR interval (ISO/IEC 13818-1 §2.7.2), which `main` never
+    /// emitted because it filled only between two PCR-carrying samples.
+    tail_fills: usize,
+    /// PAT and PMT packets the branch writes: the decode-ordered input keeps
+    /// the 100 ms PSI repetition over the whole stream, audio tail included
+    /// (`main`'s audio fed ahead of video skipped repetitions, leaving a
+    /// 480 ms PAT gap in france2.ts, and its tail had none).
+    psi_branch: usize,
+}
+
+const MAIN_REPLAYS: [MainReplay; 3] = [
+    MainReplay {
+        rel: "ts/h264-aac.ts",
+        bytes: 90_992,
+        fills: 0,
+        psi: 52,
+        tail_fills: 2,
+        psi_branch: 56,
+    },
+    MainReplay {
+        rel: "ts/france2.ts",
+        bytes: 2_994_464,
+        fills: 0,
+        psi: 40,
+        tail_fills: 23,
+        psi_branch: 72,
+    },
+    MainReplay {
+        rel: "ts/h264-aac-40s.ts",
+        bytes: 1_401_352,
+        fills: 45,
+        psi: 812,
+        tail_fills: 2,
+        psi_branch: 882,
+    },
 ];
 /// 90 kHz ticks in one 40 ms video frame.
 const FRAME_TICKS: u32 = 3_600;
@@ -82,68 +130,6 @@ fn pcr_order(stream: &[u8]) -> (usize, usize) {
         .count();
     let fills = stream.chunks_exact(PKT).filter(|p| is_fill(p)).count();
     (backward, fills)
-}
-
-/// Replay one fixture through `StreamingTsDemux` in its emission order into a
-/// fresh `TsPushMux`, flushing after every sample. Returns the TS bytes and the
-/// number of PCR-only fill packets.
-fn replay(rel: &str) -> (Vec<u8>, usize) {
-    let data = test_fixtures::read(rel);
-    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
-    let mut mux = TsPushMux::new();
-    let mut specs: Vec<TrackSpec> = Vec::new();
-    let mut out = Vec::new();
-    let run = |demux: &mut StreamingTsDemux,
-               mux: &mut TsPushMux,
-               specs: &mut Vec<TrackSpec>,
-               out: &mut Vec<u8>| {
-        while let Some(event) = demux.poll_event() {
-            match event {
-                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                    match specs.iter_mut().find(|s| s.track_id == spec.track_id) {
-                        Some(existing) => *existing = spec,
-                        None => specs.push(spec),
-                    }
-                    mux.set_tracks(specs).expect("announce tracks");
-                }
-                DemuxEvent::Sample {
-                    track_id, sample, ..
-                } => {
-                    for chunk in mux.encode_sample(track_id, &sample).expect("encode") {
-                        out.extend_from_slice(&chunk);
-                    }
-                    for chunk in mux.drain_ready().expect("drain") {
-                        out.extend_from_slice(&chunk);
-                    }
-                }
-                _ => {}
-            }
-        }
-    };
-    for chunk in data.chunks(PKT * 7) {
-        demux.feed(chunk).expect("feed");
-        run(&mut demux, &mut mux, &mut specs, &mut out);
-    }
-    demux.finish().expect("finish");
-    run(&mut demux, &mut mux, &mut specs, &mut out);
-    let fills = out.chunks_exact(PKT).filter(|p| is_fill(p)).count();
-    (out, fills)
-}
-
-/// Replaying `StreamingTsDemux`'s emission order of these captures through the
-/// push path (flushing each sample) never steps the PCR backwards, and emits
-/// no more fill packets than the same replay on `main`.
-#[test]
-fn demux_emission_order_through_the_ts_push_mux_never_steps_the_pcr_back() {
-    for (rel, main_fills) in MAIN_FILLS {
-        let (stream, fills) = replay(rel);
-        let (backward, _) = pcr_order(&stream);
-        assert_eq!(backward, 0, "{rel}: PCR steps backwards on the push path");
-        assert!(
-            fills <= main_fills,
-            "{rel}: {fills} fill packets, main emitted {main_fills}"
-        );
-    }
 }
 
 /// The video and audio track specs of the committed `h264-aac.ts` capture.
@@ -395,6 +381,8 @@ async fn replay_through_the_egress(rel: &str) -> EgressReplay {
             .map_or(0, |mux| mux.interleave.held_samples());
         max_held = max_held.max(held);
     }
+    egress.finish().expect("finish");
+    egress.flush_transmit().await.expect("flush the finished tail");
     let stream = core::mem::take(&mut egress.transport_mut().written);
     EgressReplay { stream, max_held }
 }
@@ -404,7 +392,7 @@ async fn replay_through_the_egress(rel: &str) -> EgressReplay {
 /// steps backwards and no PCR is flagged discontinuous.
 #[tokio::test]
 async fn the_drive_push_sequence_keeps_the_interleave_and_the_pcr_order() {
-    for (rel, _) in MAIN_FILLS {
+    for rel in REPLAYED {
         let replay = replay_through_the_egress(rel).await;
         let (backward, _) = pcr_order(&replay.stream);
         assert_eq!(backward, 0, "{rel}: PCR steps backwards");
@@ -414,6 +402,61 @@ async fn the_drive_push_sequence_keeps_the_interleave_and_the_pcr_order() {
             "{rel}: discontinuity flags"
         );
         assert!(replay.max_held > 0, "{rel}: the interleave never held a sample");
+    }
+}
+
+/// `(fill packets after the last PCR-carrying sample packet, PAT and PMT
+/// packets)` in `stream`.
+fn tail_fills_and_psi(stream: &[u8]) -> (usize, usize) {
+    let mut tail_fills = 0;
+    let mut psi = 0;
+    for raw in stream.chunks_exact(PKT) {
+        let Ok(packet) = TsPacket::parse(raw) else {
+            continue;
+        };
+        let pid = packet.header.pid.value();
+        if pid == 0 || pid == PMT_PID {
+            psi += 1;
+        }
+        if is_fill(raw) {
+            tail_fills += 1;
+        } else if let Some(Ok(field)) = packet.adaptation_field()
+            && field.pcr.is_some()
+        {
+            tail_fills = 0;
+        }
+    }
+    (tail_fills, psi)
+}
+
+/// The replay ended with the interleave finished writes every media packet
+/// `main` wrote; the only additions are the audio-tail fills and the PSI
+/// repetitions `main` skipped, each an exact count.
+#[tokio::test]
+async fn the_finished_replay_matches_main_but_for_the_audio_tail_and_psi() {
+    for main in MAIN_REPLAYS {
+        let replay = replay_through_the_egress(main.rel).await;
+        let rel = main.rel;
+        let (_, fills) = pcr_order(&replay.stream);
+        let (tail_fills, psi) = tail_fills_and_psi(&replay.stream);
+        assert_eq!(
+            tail_fills, main.tail_fills,
+            "{rel}: fills owed to the audio after the last video PCR (§2.7.2)"
+        );
+        assert_eq!(
+            fills - tail_fills,
+            main.fills,
+            "{rel}: fills before the last sample PCR differ from main"
+        );
+        assert_eq!(
+            psi, main.psi_branch,
+            "{rel}: PSI repetitions over the decode-ordered stream and its tail"
+        );
+        assert_eq!(
+            replay.stream.len(),
+            main.bytes + PKT * (main.tail_fills + main.psi_branch - main.psi),
+            "{rel}: bytes beyond main's other than the tail fills and PSI repetitions"
+        );
     }
 }
 
