@@ -685,6 +685,15 @@ pub struct NegotiatedParams {
     #[cfg(feature = "crypto")]
     #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
     pub salt: Option<[u8; crate::crypto::SALT_LEN]>,
+    /// The passphrase the Key Encrypting Key of [`Self::sek`] is derived from (§6.1.4), set
+    /// whenever [`Self::sek`] is: a link (`link::Link`) wraps every refreshed SEK it announces,
+    /// and recovers every refreshed SEK the peer announces, under a KEK derived from it.
+    ///
+    /// A [`SecretBytes`], like [`Self::sek`].
+    #[cfg(feature = "crypto")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "crypto")))]
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub passphrase: Option<SecretBytes>,
 }
 
 /// An event produced by [`crate::caller::CallerHandshake::feed`] /
@@ -1312,6 +1321,7 @@ mod tests {
             group: None,
             sek: Some(SecretBytes::new(sek_bytes.clone())),
             salt: Some([0x11; crate::crypto::SALT_LEN]),
+            passphrase: None,
         };
         for dump in [
             alloc::format!("{params:?}"),

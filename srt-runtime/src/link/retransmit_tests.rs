@@ -26,6 +26,8 @@ fn link(own: u32, peer: u32) -> Link {
         sek: None,
         #[cfg(feature = "crypto")]
         salt: None,
+        #[cfg(feature = "crypto")]
+        passphrase: None,
     };
     let caller = CallerParams::new(
         HandshakeConfig::for_profile(broadcast_core::Profile::Server),
