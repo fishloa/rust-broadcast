@@ -1061,7 +1061,6 @@ impl Link {
         self.crypto_passphrase = Some(crate::handshake_sm::SecretBytes::new(passphrase));
     }
 
-
     #[cfg(test)]
     /// Whether both direction keys are installed (a `KK = Both` exchange).
     #[must_use]
@@ -1876,16 +1875,14 @@ impl Link {
             return;
         };
         let installed = match km.kk {
-            KmKeyFlag::Both => crate::handshake_sm::recover_both_seks(
-                passphrase,
-                km,
-                &mut self.kek_cache,
-            )
-            .map(|(even, odd, salt)| {
-                self.rx_keys.install(KeyParity::Even, even.to_vec(), salt);
-                self.rx_keys.install(KeyParity::Odd, odd.to_vec(), salt);
-            })
-            .is_ok(),
+            KmKeyFlag::Both => {
+                crate::handshake_sm::recover_both_seks(passphrase, km, &mut self.kek_cache)
+                    .map(|(even, odd, salt)| {
+                        self.rx_keys.install(KeyParity::Even, even.to_vec(), salt);
+                        self.rx_keys.install(KeyParity::Odd, odd.to_vec(), salt);
+                    })
+                    .is_ok()
+            }
             kk => {
                 let parity = if kk == KmKeyFlag::Odd {
                     KeyParity::Odd
@@ -3096,7 +3093,10 @@ mod link_key_tests {
     fn a_refused_refresh_keeps_encrypting_under_the_current_key() {
         let mut link = link_of_passphrase(alloc::vec![7; KEY_LEN], [5; 16], None);
         let flags = sent_key_flags(&mut link, REFRESH_PERIOD * 3);
-        assert_eq!(flags.len(), usize::try_from(REFRESH_PERIOD * 3).expect("count"));
+        assert_eq!(
+            flags.len(),
+            usize::try_from(REFRESH_PERIOD * 3).expect("count")
+        );
         assert!(
             flags.iter().all(|flag| *flag == EncryptionKeyField::Even),
             "{flags:?}"
@@ -3107,7 +3107,9 @@ mod link_key_tests {
         let flags = sent_key_flags(&mut control, REFRESH_PERIOD * 3);
         assert!(flags.contains(&EncryptionKeyField::Even));
         assert!(
-            flags.iter().all(|flag| *flag != EncryptionKeyField::NotEncrypted),
+            flags
+                .iter()
+                .all(|flag| *flag != EncryptionKeyField::NotEncrypted),
             "{flags:?}"
         );
     }

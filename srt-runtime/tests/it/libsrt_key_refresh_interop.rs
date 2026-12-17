@@ -313,10 +313,13 @@ async fn feed_and_receive(source_port: u16, receiver: &mut SrtSocket) -> Vec<u8>
 }
 
 async fn connect_through(relay: &Relay, key_len: usize) -> SrtSocket {
-    tokio::time::timeout(CONNECT_TIMEOUT, SrtSocket::connect(relay.addr, socket_config(key_len)))
-        .await
-        .expect("caller connect deadline")
-        .expect("caller connect")
+    tokio::time::timeout(
+        CONNECT_TIMEOUT,
+        SrtSocket::connect(relay.addr, socket_config(key_len)),
+    )
+    .await
+    .expect("caller connect deadline")
+    .expect("caller connect")
 }
 
 /// Our caller sends to a libsrt listener, which writes to a UDP sink.
@@ -347,17 +350,15 @@ async fn our_caller_sends(key_len: usize) {
 async fn our_caller_receives(key_len: usize) {
     skip_unless_tools!("srt-live-transmit" => "-version");
     let source_port = free_udp_port();
-    let (child, listen_port) = spawn_libsrt_ready(
-        &[LIBSRT_UDP_SOURCE_BOUND_LINE, LIBSRT_BOUND_LINE],
-        |port| {
+    let (child, listen_port) =
+        spawn_libsrt_ready(&[LIBSRT_UDP_SOURCE_BOUND_LINE, LIBSRT_BOUND_LINE], |port| {
             vec![
                 "-lfa:all".to_string(),
                 format!("-chunk:{PAYLOAD_LEN}"),
                 format!("udp://127.0.0.1:{source_port}"),
                 format!("srt://:{port}?{}", libsrt_crypto(key_len)),
             ]
-        },
-    );
+        });
     let _libsrt = KillOnDrop(child);
     let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
     let mut caller = connect_through(&relay, key_len).await;
