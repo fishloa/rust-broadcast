@@ -610,3 +610,129 @@ async fn rtsp_push_keeps_flowing_and_advancing_through_a_video_stall() {
         );
     }
 }
+
+/// Push `audio_first` with only `audio` announced, then announce every track
+/// of `specs` and push `then`, straight through the transport's own muxer,
+/// to a loopback record peer. Returns every interleaved frame captured.
+async fn push_audio_then_all(
+    specs: &[transmux::TrackSpec],
+    audio: &transmux::TrackSpec,
+    audio_first: &[(TrackId, Sample)],
+    then: &[(TrackId, Sample)],
+) -> Vec<Frame> {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    let (frame_tx, mut frame_rx) = mpsc::channel(64);
+    tokio::spawn(scripted_record_peer(listener, frame_tx));
+    let collect = tokio::spawn(async move {
+        let mut frames = Vec::new();
+        while let Some(frame) = frame_rx.recv().await {
+            frames.push(frame);
+        }
+        frames
+    });
+    let url = format!("rtsp://{addr}/live/key");
+    let mut transport = tokio::time::timeout(
+        GUARD,
+        RtspTransport::connect(&url, &RtspTransportConfig::default()),
+    )
+    .await
+    .expect("connect must not hang")
+    .expect("connect");
+    tokio::time::timeout(GUARD, transport.setup(&[]))
+        .await
+        .expect("setup must not hang")
+        .expect("setup");
+    for (tracks, samples) in [(std::slice::from_ref(audio), audio_first), (specs, then)] {
+        transport
+            .media_muxer()
+            .expect("a TS push carries its own mux")
+            .set_tracks(tracks)
+            .expect("announce tracks");
+        for (track, sample) in samples {
+            let messages = transport
+                .media_muxer()
+                .expect("a TS push carries its own mux")
+                .encode_sample(*track, sample)
+                .expect("encode sample");
+            for message in messages {
+                transport.send(&message).await.expect("send");
+            }
+        }
+    }
+    let held = transport
+        .media_muxer()
+        .expect("a TS push carries its own mux")
+        .flush()
+        .expect("flush muxer");
+    for message in held {
+        transport.send(&message).await.expect("send");
+    }
+    transport.close();
+    tokio::time::timeout(GUARD, collect)
+        .await
+        .expect("the frame collector must finish")
+        .expect("frame collector task")
+}
+
+/// #5020: when video joins an audio-only push, the muxer moves the PCR to the
+/// video PID; the RTP clock follows it, staying monotone and on the new
+/// PID's PCR schedule instead of freezing or running on at the audio rate.
+#[tokio::test]
+async fn rtsp_push_clock_follows_the_pcr_pid_when_video_joins_audio() {
+    let (specs, samples) = fixture();
+    let audio = specs
+        .iter()
+        .find(|spec| !spec.config.is_video())
+        .expect("the fixture carries an audio track")
+        .clone();
+    let split = samples.len() / 3;
+    let audio_first: Vec<(TrackId, Sample)> = samples[..split]
+        .iter()
+        .filter(|(track, _)| *track == audio.track_id)
+        .cloned()
+        .collect();
+    let frames = push_audio_then_all(&specs, &audio, &audio_first, &samples[split..]).await;
+    let wire = Wire::parse(&frames);
+    let audio_pid = wire.anchors.first().expect("a first PCR").pid;
+    let video_pid = wire.anchors.last().expect("a last PCR").pid;
+    assert_ne!(audio_pid, video_pid, "the PCR moves to the video PID");
+    let video_anchors: Vec<&WireAnchor> = wire
+        .anchors
+        .iter()
+        .filter(|anchor| anchor.pid == video_pid)
+        .collect();
+    assert!(video_anchors.len() > 2, "video carries PCRs once it joins");
+
+    for (index, pair) in wire.packets.windows(2).enumerate() {
+        assert!(
+            RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp))
+                >= 0,
+            "RTP packets must not step backwards at packet {}: {} -> {}",
+            index + 1,
+            pair[0].timestamp,
+            pair[1].timestamp
+        );
+    }
+    let first = video_anchors.first().expect("a first video PCR");
+    let last = video_anchors.last().expect("a last video PCR");
+    let row_after = |pos: u64| {
+        wire.packets
+            .iter()
+            .find(|packet| packet.start as u64 > pos)
+            .expect("a row after the PCR")
+            .timestamp
+    };
+    let rtp_span = RTP_TIMESTAMP_SPACE.forward(
+        u64::from(row_after(first.pos)),
+        u64::from(row_after(last.pos)),
+    );
+    let pcr_span =
+        pcr_forward_distance(first.pcr_27mhz, last.pcr_27mhz) / TICKS_27MHZ_PER_90KHZ as u64;
+    let tolerance = PCR_MAX_STEP.as_millis() as u64 * 90;
+    assert!(
+        rtp_span.abs_diff(pcr_span) <= tolerance,
+        "neither frozen nor detached, the RTP clock follows the video PCRs: \
+         RTP span {rtp_span} vs PCR span {pcr_span}"
+    );
+}

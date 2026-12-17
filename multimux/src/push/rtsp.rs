@@ -495,6 +495,7 @@ impl RtspTransport {
     /// return its RTP rows, every one stamped at once; not-whole-TS-packets
     /// are refused. Before the muxer knows its PCR PID (no track announced)
     /// there is no PCR timeline: rows take the connection's initial timestamp.
+    /// When the muxer moves its PCR to another PID, the clock follows it.
     fn rows_from_payload(
         &mut self,
         data: &[u8],
@@ -502,14 +503,17 @@ impl RtspTransport {
         if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
             return Err(RtspPushError::Protocol(RtspProtocolError::NotTsAligned));
         }
-        if self.clock.is_none()
-            && let Some(pcr_pid) = self.ts_mux.pcr_pid()
-        {
-            self.clock = Some(transmux::rtp::Mp2tTransmissionClock::new(
-                self.initial_offset,
-                pcr_pid,
-                crate::defaults::PCR_MAX_STEP,
-            ));
+        if let Some(pcr_pid) = self.ts_mux.pcr_pid() {
+            match &mut self.clock {
+                Some(clock) => clock.set_pcr_pid(pcr_pid),
+                None => {
+                    self.clock = Some(transmux::rtp::Mp2tTransmissionClock::new(
+                        self.initial_offset,
+                        pcr_pid,
+                        crate::defaults::PCR_MAX_STEP,
+                    ));
+                }
+            }
         }
         Ok(match &mut self.clock {
             Some(clock) => clock.push(data, |event| {

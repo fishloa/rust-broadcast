@@ -1201,6 +1201,19 @@ impl Mp2tTransmissionClock {
         self.initial_offset
     }
 
+    /// The PID the clock reads PCRs from.
+    #[must_use]
+    pub fn pcr_pid(&self) -> mpeg_ts::pid::Pid {
+        self.timeline.pcr_pid()
+    }
+
+    /// Follow the programme's PCR to `pcr_pid` (ISO/IEC 13818-1 §2.4.4.9):
+    /// the first PCR on it re-anchors the timeline so the stamps continue
+    /// from the last one ([`mpeg_ts::pcr::PcrTimeline::set_pid`]).
+    pub fn set_pcr_pid(&mut self, pcr_pid: mpeg_ts::pid::Pid) {
+        self.timeline.set_pid(pcr_pid);
+    }
+
     /// Ingest one payload's TS bytes (a whole number of 188-byte TS packets)
     /// and return its RTP rows, in order, at most
     /// [`rtp_packet::payload::mp2t::MAX_PAYLOAD`] bytes each, every one

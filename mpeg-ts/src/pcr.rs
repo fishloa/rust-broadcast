@@ -120,6 +120,12 @@ pub enum PcrEvent {
         /// Stream byte index of the packet's first byte.
         packet: u64,
     },
+    /// The first PCR on the PID named by [`PcrTimeline::set_pid`] started a
+    /// new time base.
+    PidChange {
+        /// Stream byte index of the packet's first byte.
+        packet: u64,
+    },
     /// A packet on the PCR PID whose PCR extension is outside 0..=299
     /// (ISO/IEC 13818-1 §2.4.3.5); the PCR is ignored.
     InvalidPcr {
@@ -141,6 +147,7 @@ impl PcrEvent {
         match self {
             Self::Discontinuity { .. } => "discontinuity",
             Self::Jump { .. } => "jump",
+            Self::PidChange { .. } => "pid_change",
             Self::InvalidPcr { .. } => "invalid_pcr",
             Self::MalformedAdaptationField { .. } => "malformed_adaptation_field",
         }
@@ -152,6 +159,7 @@ impl PcrEvent {
         match *self {
             Self::Discontinuity { packet }
             | Self::Jump { packet }
+            | Self::PidChange { packet }
             | Self::InvalidPcr { packet }
             | Self::MalformedAdaptationField { packet } => packet,
         }
@@ -219,8 +227,8 @@ enum Slope {
 ///
 /// Both the PCR value (a 42-bit clock) and the rate across the wrap go through
 /// [`broadcast_common::clock33`], so a PCR wrap is an ordinary forward step.
-/// Only PCRs on the PID named at construction are read; any other PID's PCRs
-/// are ignored.
+/// Only PCRs on the PID named at construction (or by
+/// [`set_pid`](Self::set_pid)) are read; any other PID's PCRs are ignored.
 #[derive(Debug, Clone)]
 pub struct PcrTimeline {
     pcr_pid: Pid,
@@ -234,6 +242,8 @@ pub struct PcrTimeline {
     anchors: Vec<Anchor>,
     /// How the timeline advances past the last anchor.
     slope: Slope,
+    /// The PCR PID changed since the last anchor: the next PCR re-anchors.
+    pid_changed: bool,
 }
 
 impl PcrTimeline {
@@ -249,6 +259,18 @@ impl PcrTimeline {
             ingested: 0,
             anchors: Vec::new(),
             slope: Slope::Flat,
+            pid_changed: false,
+        }
+    }
+
+    /// Read PCRs from `pcr_pid` from now on: the programme's `PCR_PID`
+    /// changed (ISO/IEC 13818-1 §2.4.4.9). The first PCR on the new PID
+    /// re-anchors the timeline so it continues from where it stood, reported
+    /// as [`PcrEvent::PidChange`]; naming the current PID changes nothing.
+    pub fn set_pid(&mut self, pcr_pid: Pid) {
+        if pcr_pid != self.pcr_pid {
+            self.pcr_pid = pcr_pid;
+            self.pid_changed = !self.anchors.is_empty();
         }
     }
 
@@ -359,7 +381,9 @@ impl PcrTimeline {
                 pcr,
             };
         };
-        let reanchor = if discontinuity {
+        let reanchor = if core::mem::take(&mut self.pid_changed) {
+            Some(PcrEvent::PidChange { packet })
+        } else if discontinuity {
             Some(PcrEvent::Discontinuity { packet })
         } else if pcr_step_exceeds(prev.pcr, pcr, self.max_step) {
             Some(PcrEvent::Jump { packet })
@@ -660,6 +684,45 @@ mod tests {
             (rate - TRUE_TICKS_PER_BYTE).abs() / TRUE_TICKS_PER_BYTE < 0.01,
             "{rate} ticks per byte vs {TRUE_TICKS_PER_BYTE}"
         );
+    }
+
+    #[test]
+    fn set_pid_reanchors_on_the_new_pid_continuing_from_the_last_time() {
+        let mut data = stream(16, &[(1, 1_000 * 300, false), (5, 1_040 * 300, false)]);
+        data[9 * TS_PACKET_SIZE..10 * TS_PACKET_SIZE].copy_from_slice(&pcr_packet(
+            OTHER,
+            10 * ONE_HOUR,
+            false,
+        ));
+        data[13 * TS_PACKET_SIZE..14 * TS_PACKET_SIZE].copy_from_slice(&pcr_packet(
+            OTHER,
+            10 * ONE_HOUR + 40 * 300,
+            false,
+        ));
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        let mut events = Vec::new();
+        timeline.push(&data[..8 * TS_PACKET_SIZE], |event| events.push(event));
+        timeline.set_pid(OTHER);
+        assert_eq!(timeline.pcr_pid(), OTHER);
+        timeline.push(&data[8 * TS_PACKET_SIZE..], |event| events.push(event));
+        assert_eq!(
+            events,
+            [PcrEvent::PidChange {
+                packet: 9 * TS_PACKET_SIZE as u64
+            }]
+        );
+        let at = |index| timeline.time_at(anchor_pos(index)).expect("time");
+        assert_eq!(at(9) - at(5), 12_000, "the old rate carries to the new PID");
+        assert_eq!(at(13) - at(9), 12_000, "then the new PID's own deltas");
+        timeline.set_pid(OTHER);
+        let mut later = Vec::new();
+        timeline.push(
+            &pcr_packet(OTHER, 10 * ONE_HOUR + 80 * 300, false),
+            |event| {
+                later.push(event);
+            },
+        );
+        assert_eq!(later, [], "setting the same PID again changes nothing");
     }
 
     #[test]
