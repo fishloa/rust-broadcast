@@ -224,6 +224,7 @@ async fn rtp_push_is_gapless_payload_type_33_and_paced_by_pcr() {
     let mut reassembled = Vec::new();
     let mut expected_seq: Option<u16> = None;
     let mut arrivals = Vec::new();
+    let mut packets = Vec::new();
     for (datagram, at) in &datagrams {
         let packet = RtpPacket::parse(datagram).expect("RTP packet");
         assert_eq!(packet.payload_type, PAYLOAD_TYPE, "payload type 33");
@@ -234,12 +235,45 @@ async fn rtp_push_is_gapless_payload_type_33_and_paced_by_pcr() {
         expected_seq = Some(seq);
         reassembled.extend_from_slice(packet.payload);
         arrivals.push(*at);
+        packets.push(packet);
     }
     assert!(
         reassembled == muxed,
         "byte-identical TS, in order (first difference at {:?})",
         reassembled.iter().zip(&muxed).position(|(a, b)| a != b)
     );
+    // Each datagram's RTP timestamp is the PCR transmission time of its first
+    // TS byte (RFC 2250 §2): recompute the clock over the muxed bytes from the
+    // connection's first timestamp and compare every row.
+    let pcr_pid = muxed
+        .chunks_exact(TS_PACKET_SIZE)
+        .find_map(|p| {
+            let parsed = mpeg_ts::TsPacket::parse(p).ok()?;
+            let af = parsed.adaptation_field()?.ok()?;
+            af.pcr.map(|_| parsed.header.pid)
+        })
+        .expect("a PCR in the fixture");
+    let initial = packets[0].timestamp;
+    let mut clock =
+        transmux::rtp::Mp2tTransmissionClock::new(initial, pcr_pid, Duration::from_millis(100));
+    let mut rows = Vec::new();
+    for chunk in &chunks {
+        rows.extend(clock.push(chunk, |_| {}));
+    }
+    assert_eq!(
+        rows.len(),
+        packets.len(),
+        "one transmission-time row per datagram"
+    );
+    for (index, (row, packet)) in rows.iter().zip(&packets).enumerate() {
+        let packet_bytes: &[u8] = &packet.payload;
+        let row_bytes: &[u8] = &row.payload;
+        assert_eq!(packet_bytes, row_bytes, "datagram {index} payload");
+        assert_eq!(
+            packet.timestamp, row.timestamp,
+            "datagram {index} RTP timestamp is the transmission time of its first TS byte"
+        );
+    }
 
     let span = pcr_span(&reassembled);
     let spread = arrivals
@@ -472,4 +506,227 @@ async fn ffprobe_reads_the_pushed_udp_and_rtp_streams() {
             "ffprobe {url} saw {codecs:?}"
         );
     }
+}
+
+/// The push transport's own TS mux output for any committed TS fixture.
+fn muxed_from(fixture: &str) -> (Vec<transmux::ir::TrackSpec>, Vec<bytes::Bytes>) {
+    let ts = test_fixtures::read(fixture);
+    let media = test_harness::collect::media_from_ts(&ts).expect("demux fixture");
+    let specs: Vec<transmux::ir::TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut stage = TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        64 << 20,
+        Duration::from_secs(10),
+    );
+    let out =
+        test_harness::collect::drive(&mut stage, &media, broadcast_core::stage::Instant::ZERO)
+            .expect("mux fixture");
+    let mut chunks = Vec::new();
+    for item in out {
+        if let MuxOutput::Bytes(bytes) = item {
+            chunks.push(bytes);
+        }
+    }
+    (specs, chunks)
+}
+
+/// A 40 s real capture is paced over its WHOLE PCR span, within one PCR
+/// interval, under paused tokio time. On HEAD every `observe` ran at "now = 0"
+/// so the waits summed the per-chunk target instead of the span.
+#[tokio::test(start_paused = true)]
+async fn udp_push_paces_a_40s_capture_over_its_whole_pcr_span() {
+    use mpeg_ts::TsPacket;
+    let (specs, chunks) = muxed_from("ts/h264-aac-40s.ts");
+    let muxed: Vec<u8> = chunks.iter().flat_map(|c| c.iter().copied()).collect();
+    let span = pcr_span(&muxed);
+    assert!(
+        span > Duration::from_secs(30),
+        "the 40 s fixture spans at least 30 s of PCR ({span:?})"
+    );
+    let pcr_pid = muxed
+        .chunks_exact(TS_PACKET_SIZE)
+        .find_map(|p| {
+            let parsed = TsPacket::parse(p).ok()?;
+            let af = parsed.adaptation_field()?.ok()?;
+            af.pcr.map(|_| parsed.header.pid)
+        })
+        .expect("a PCR in the fixture");
+    let mut first_pcr: Option<u64> = None;
+    let mut last_pcr: Option<u64> = None;
+    let mut max_interval = Duration::ZERO;
+    for p in muxed.chunks_exact(TS_PACKET_SIZE) {
+        if let Ok(parsed) = TsPacket::parse(p)
+            && parsed.header.pid == pcr_pid
+            && let Some(Ok(af)) = parsed.adaptation_field()
+            && let Some(pcr) = af.pcr.and_then(|pcr| pcr.to_clock27().ok())
+        {
+            if let Some(prev) = last_pcr {
+                let forward = broadcast_common::clock33::pcr_forward_distance(prev, pcr.ticks());
+                let interval = Duration::from_nanos(forward * 1_000_000_000 / 27_000_000);
+                max_interval = max_interval.max(interval);
+            }
+            first_pcr.get_or_insert(pcr.ticks());
+            last_pcr = Some(pcr.ticks());
+        }
+    }
+    let pcr_span = Duration::from_nanos(
+        broadcast_common::clock33::pcr_forward_distance(
+            first_pcr.expect("first PCR"),
+            last_pcr.expect("last PCR"),
+        ) * 1_000_000_000
+            / 27_000_000,
+    );
+    assert!(
+        max_interval > Duration::ZERO && max_interval < Duration::from_secs(1),
+        "{max_interval:?}"
+    );
+
+    let port = test_fixtures::process::free_udp_port();
+    let (addr, mut rx) = receiver(port, Carriage::RawTs).await;
+    let url = format!("udp://{addr}");
+    let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
+        .await
+        .expect("connect udp");
+    let egress = PushTransportEgress::new(transport);
+    let started = tokio::time::Instant::now();
+    tokio::select! {
+        () = push_all(egress, &specs, &chunks) => {}
+        () = tokio::time::sleep(Duration::from_secs(300)) => panic!("the 40 s push must finish"),
+    }
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= pcr_span.saturating_sub(max_interval) && elapsed <= pcr_span + max_interval,
+        "the push must take the PCR span {pcr_span:?} (stream span {span:?}) within one PCR interval {max_interval:?}, took {elapsed:?}"
+    );
+    let datagrams = collect_n(&mut rx, muxed.len()).await;
+    let reassembled: Vec<u8> = datagrams
+        .iter()
+        .flat_map(|(d, _)| d.iter().copied())
+        .collect();
+    assert_eq!(reassembled, muxed, "byte-identical TS, in order");
+}
+
+/// A 1 s source stall followed by an already-due chunk causes no extra hold:
+/// the chunk after the stall leaves at once, not one PCR interval later, and
+/// the total push time is the PCR span (all of which was paced) plus the
+/// stall — the stall itself adds no wait.
+#[tokio::test(start_paused = true)]
+async fn a_source_stall_causes_no_extra_hold() {
+    let (specs, chunks) = muxed_fixture();
+    let muxed: Vec<u8> = chunks.iter().flat_map(|c| c.iter().copied()).collect();
+    let span = pcr_span(&muxed);
+    let port = test_fixtures::process::free_udp_port();
+    let (addr, _rx) = receiver(port, Carriage::RawTs).await;
+    let url = format!("udp://{addr}");
+    let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
+        .await
+        .expect("connect udp");
+    let mut egress = PushTransportEgress::new(transport);
+    assert!(matches!(
+        egress.negotiate(&specs),
+        NegotiationOutcome::Accepted(_)
+    ));
+    let selected = egress.selected_tracks().to_vec();
+    egress
+        .transport_mut()
+        .setup(&selected)
+        .await
+        .expect("setup");
+    let started = tokio::time::Instant::now();
+    let half = chunks.len() / 2;
+    for chunk in &chunks[..half] {
+        egress
+            .transport_mut()
+            .write_message(chunk)
+            .await
+            .expect("write chunk");
+    }
+    // The source stalls for 1 s between two chunks: the next chunk's PCR time
+    // is already past, so it must leave without another wait.
+    let stall = Duration::from_secs(1);
+    tokio::time::sleep(stall).await;
+    let resumed = tokio::time::Instant::now();
+    egress
+        .transport_mut()
+        .write_message(&chunks[half])
+        .await
+        .expect("write chunk");
+    let held = resumed.elapsed();
+    assert!(
+        held <= duration_of_bytes(&chunks[half], &muxed, &chunks),
+        "the chunk after the 1 s stall is already due and must not wait (held {held:?})"
+    );
+    for chunk in &chunks[half + 1..] {
+        egress
+            .transport_mut()
+            .write_message(chunk)
+            .await
+            .expect("write chunk");
+    }
+    let elapsed = started.elapsed();
+    let one_pcr_interval = Duration::from_millis(40);
+    assert!(
+        elapsed <= span + one_pcr_interval,
+        "the stall must not add to the PCR span {span:?}, took {elapsed:?}"
+    );
+    assert!(
+        elapsed >= span.saturating_sub(stall).saturating_sub(one_pcr_interval),
+        "the push is still paced over the remaining PCR span after the {stall:?} stall (span {span:?}, took {elapsed:?})"
+    );
+}
+
+/// The pacing time a chunk takes: the PCR span of the packets it covers (a
+/// chunk straddling a PCR boundary waits until the next PCR is due).
+fn duration_of_bytes(chunk: &bytes::Bytes, muxed: &[u8], all: &[bytes::Bytes]) -> Duration {
+    let mut offset = 0usize;
+    for c in all {
+        if std::ptr::eq(c.as_ptr(), chunk.as_ptr()) {
+            break;
+        }
+        offset += c.len();
+    }
+    let end = offset + chunk.len();
+    let span = |from: usize, to: usize| pcr_time_span(&muxed[from..to]);
+    span(offset, end)
+}
+
+/// The PCR span of a slice of TS bytes (the first and last PCR in it, or the
+/// nearest PCR bounds when it holds none).
+fn pcr_time_span(ts: &[u8]) -> Duration {
+    let mut first: Option<u64> = None;
+    let mut last: Option<u64> = None;
+    for p in ts.chunks_exact(TS_PACKET_SIZE) {
+        if let Ok(parsed) = mpeg_ts::TsPacket::parse(p)
+            && let Some(Ok(af)) = parsed.adaptation_field()
+            && let Some(pcr) = af.pcr.and_then(|pcr| pcr.to_clock27().ok())
+        {
+            first.get_or_insert(pcr.ticks());
+            last = Some(pcr.ticks());
+        }
+    }
+    match (first, last) {
+        (Some(f), Some(l)) if l != f => {
+            let ticks = broadcast_common::clock33::pcr_forward_distance(f, l);
+            Duration::from_nanos(ticks * 1_000_000_000 / 27_000_000)
+        }
+        _ => Duration::ZERO,
+    }
+}
+
+/// An invalid pacer configuration is a typed connection error, not a silent
+/// fallback to the live-edge preset.
+#[tokio::test(start_paused = true)]
+async fn an_invalid_pacer_config_is_a_typed_error() {
+    let port = test_fixtures::process::free_udp_port();
+    let url = format!("udp://127.0.0.1:{port}");
+    let config = UdpTransportConfig::default()
+        .with_pacer(multimux::push::PacerSpec::live_edge().with_behind_threshold(Duration::ZERO));
+    let error = match UdpTransport::connect(&url, &config).await {
+        Ok(_) => panic!("an invalid pacer config must be refused"),
+        Err(error) => error,
+    };
+    assert!(
+        matches!(error, multimux::push::UdpPushError::Pacer(_)),
+        "expected a typed pacer error, got {error:?}"
+    );
 }

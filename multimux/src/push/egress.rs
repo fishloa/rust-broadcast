@@ -190,11 +190,13 @@ impl<T: PushTransport> PushTransportEgress<T> {
         // that point, so whatever it still holds goes out now rather than
         // waiting for the next sample of another track.
         self.flush_mux().await?;
-        while let Some(message) = self.outbound.pop_front() {
+        while let Some(message) = self.outbound.front() {
+            let message = message.clone();
             self.transport
                 .write_message(&message)
                 .await
                 .map_err(|e| SendMediaError::Transport(Box::new(e)))?;
+            self.outbound.pop_front();
             self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
         }
         Ok(())
