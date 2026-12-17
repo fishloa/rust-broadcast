@@ -11,11 +11,11 @@
 //! the gap is flagged discontinuous and reported.
 #![cfg(feature = "std")]
 
-
 use core::time::Duration;
 
 use broadcast_common::clock33::pcr_signed_distance;
 use broadcast_core::damage::DamageKind;
+use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use mpeg_ts::TsPacket;
 use transmux::mux_stage::{MuxInput, MuxOutput};
@@ -25,12 +25,22 @@ use crate::hub_fixtures;
 
 /// One 188-byte TS packet.
 const PKT: usize = 188;
+/// 90 kHz ticks in one 40 ms PCR interval.
+const INTERVAL: u64 = 3_600;
 /// The same interval as a sample duration.
 const FRAME_TICKS: u32 = 3_600;
 /// 90 kHz ticks per millisecond.
 const TICKS_PER_MS_90K: i64 = 90;
 /// 48 kHz ticks per millisecond (the dummy audio track's timescale).
 const TICKS_PER_MS_48K: i64 = 48;
+/// 27 MHz ticks per 90 kHz tick (ISO/IEC 13818-1 §2.4.3.5).
+const TICKS_27MHZ_PER_90KHZ: u64 = 300;
+/// `max_pcr_fill` used by the cap test.
+const CAP: Duration = Duration::from_secs(1);
+/// 90 kHz ticks in [`CAP`].
+const CAP_TICKS: u64 = 90_000;
+/// Forward jump of the idle PCR track's companion, in milliseconds.
+const IDLE_JUMP_MS: i64 = 60_000;
 /// Video frame period in milliseconds.
 const FRAME_MS: i64 = 40;
 /// Audio sample period in milliseconds.
@@ -214,3 +224,88 @@ fn a_backward_pcr_from_audio_ahead_is_flagged_and_reported() {
 
 /// The Damage `what` of a PCR that went backwards.
 const BACKWARD_PCR_DAMAGE: &str = "PCR below the last PCR emitted; marked discontinuous";
+
+/// The `max_pcr_fill` cap bounds the fills the stream-time fill path emits
+/// while the PCR track is idle: a companion track jumping [`IDLE_JUMP_MS`]
+/// ahead gets fills only up to the cap, and the PCR sample after the gap is
+/// flagged discontinuous and reported.
+#[test]
+fn pcr_fills_stop_at_the_max_fill_cap_then_the_gap_is_flagged() {
+    let (mut stage, video, audio) = stage_with(CAP);
+    let mut out = Vec::new();
+    feed_and_drain(
+        &mut stage,
+        MuxInput::Sample {
+            track: video.track_id,
+            sample: video_sample(0),
+        },
+        &mut out,
+    );
+    let before_jump = out.len();
+    feed_and_drain(
+        &mut stage,
+        MuxInput::Sample {
+            track: audio.track_id,
+            sample: audio_sample(TICKS_PER_MS_48K),
+        },
+        &mut out,
+    );
+    feed_and_drain(
+        &mut stage,
+        MuxInput::Sample {
+            track: audio.track_id,
+            sample: audio_sample(IDLE_JUMP_MS * TICKS_PER_MS_48K),
+        },
+        &mut out,
+    );
+    let after_jump = out.len();
+    feed_and_drain(
+        &mut stage,
+        MuxInput::Sample {
+            track: video.track_id,
+            sample: video_sample(IDLE_JUMP_MS * TICKS_PER_MS_90K),
+        },
+        &mut out,
+    );
+    Stage::finish(&mut stage).expect("finish");
+    drain(&mut stage, &mut out);
+
+    let (pcr_pid, _) = pcr_anchors(&out);
+    let fills_during_jump: Vec<u64> = anchors(&out[before_jump..after_jump])
+        .into_iter()
+        .filter(|a| a.pid == pcr_pid)
+        .map(|a| a.ticks / TICKS_27MHZ_PER_90KHZ)
+        .collect();
+    let expected_fills = CAP_TICKS / INTERVAL - 1;
+    assert_eq!(
+        fills_during_jump,
+        (1..=expected_fills)
+            .map(|n| n * INTERVAL)
+            .collect::<Vec<_>>(),
+        "fills stop at the cap: one per interval up to just under max_pcr_fill"
+    );
+    let jump = anchors(&out[after_jump..])
+        .into_iter()
+        .find(|a| a.pid == pcr_pid)
+        .expect("the PCR sample after the gap");
+    assert_eq!(
+        jump.ticks / TICKS_27MHZ_PER_90KHZ,
+        u64::try_from(IDLE_JUMP_MS * TICKS_PER_MS_90K).expect("fits"),
+        "the next PCR is the sample after the gap"
+    );
+    assert!(
+        jump.discontinuity,
+        "the PCR sample after the capped gap carries discontinuity_indicator"
+    );
+    let damages: Vec<(DamageKind, Option<TrackId>)> = {
+        let mut v = Vec::new();
+        while let Some(d) = stage.take_damage() {
+            v.push((d.kind(), d.location().track()));
+        }
+        v
+    };
+    assert!(
+        damages.contains(&(DamageKind::LimitReached, Some(video.track_id))),
+        "the unfilled gap is reported as Damage: {damages:?}"
+    );
+}
