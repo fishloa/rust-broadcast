@@ -77,6 +77,8 @@ use broadcast_core::error::InvalidValue;
 use broadcast_common::sdp::{SdpMedia, SdpMediaType};
 #[cfg(feature = "rtp")]
 use broadcast_core::stage::{self, Stage};
+#[cfg(all(feature = "std", feature = "rtp"))]
+use broadcast_core::timescale::rescale;
 use broadcast_core::timescale::{Rounding, Timescale, rescale_u64};
 #[cfg(feature = "rtp")]
 use broadcast_core::{Parse, Serialize};
@@ -144,6 +146,11 @@ pub const DEFAULT_KLV_PT: u8 = 98;
 #[cfg(feature = "rtp")]
 const DEFAULT_SSRC: u32 = 0x1234_5678;
 const PAIR_WINDOW_LEN: usize = 2;
+
+/// Byte length of the `packet_start_code_prefix` (`0x000001`) that opens every
+/// PES packet (ISO/IEC 13818-1 §2.4.3.7).
+#[cfg(all(feature = "std", feature = "rtp"))]
+const PES_START_CODE_LEN: usize = 3;
 
 // ---------------------------------------------------------------------------
 // RtpMediaKind — which payload format a stream carries
@@ -1098,39 +1105,135 @@ pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<rtp_packet::payload::Reass
 pub(crate) const RTP_TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
     broadcast_common::modular::Modulus::new::<32>();
 
-/// A per-connection RTP clock origin: the SSRC a sender stamps on every
-/// packet, and the instant its 90 kHz timestamp (RFC 2250 §2) counts from.
+/// A per-connection RTP sender clock: the SSRC every packet carries, the
+/// random initial timestamp offset (RFC 3550 §5.1), and the 90 kHz media
+/// timeline the offset counts from.
+///
+/// The initial offset is drawn once per connection. Each frame's timestamp is
+/// [`Self::timestamp`] of its presentation time: the sample's `pts`
+/// rescaled from its track's media timescale to the 90 kHz payload clock
+/// (RFC 2250 §2), shifted by the first presented sample's `pts` (the stream's
+/// origin), added to the initial offset and wrapped to 32 bits. Advancing
+/// media time therefore advances the timestamp by the rescaled `pts` delta.
 #[cfg(all(feature = "std", feature = "rtp"))]
-#[derive(Debug, Clone, Copy)]
-pub struct RtpClockOrigin {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RtpSenderClock {
     /// The fixed RTP SSRC (RFC 3550 §5.1).
-    pub ssrc: u32,
-    /// The RTP timestamp origin (RFC 2250 §2's 90 kHz clock).
-    pub started: std::time::Instant,
+    ssrc: u32,
+    /// The connection's initial timestamp offset (RFC 3550 §5.1).
+    initial_offset: u32,
+    /// The media origin the timeline counts from: the first presented
+    /// sample's `pts` and its media timescale.
+    origin: Option<(i64, Timescale)>,
 }
 
 #[cfg(all(feature = "std", feature = "rtp"))]
-impl RtpClockOrigin {
-    /// A clock origin under `ssrc`, counting from `started`.
+impl RtpSenderClock {
+    /// A clock for one connection: `ssrc`, the random `initial_offset`, and no
+    /// media origin yet.
     #[must_use]
-    pub fn new(ssrc: u32, started: std::time::Instant) -> Self {
-        Self { ssrc, started }
+    pub const fn new(ssrc: u32, initial_offset: u32) -> Self {
+        Self {
+            ssrc,
+            initial_offset,
+            origin: None,
+        }
     }
 
-    /// The 90 kHz timestamp `elapsed` after the origin, wrapping at 32 bits
-    /// (RFC 3550 §5.1).
+    /// The connection's RTP SSRC.
     #[must_use]
-    pub fn timestamp_after(&self, elapsed: std::time::Duration) -> u32 {
-        let ticks = elapsed.as_micros() * u128::from(rtp_packet::payload::mp2t::CLOCK_RATE)
-            / u128::from(broadcast_core::units::MICROS_PER_SEC);
-        (ticks & u128::from(RTP_TIMESTAMP_SPACE.mask())) as u32
+    pub const fn ssrc(&self) -> u32 {
+        self.ssrc
     }
 
-    /// The 90 kHz timestamp for packets sent now.
+    /// The connection's initial timestamp offset.
     #[must_use]
-    pub fn timestamp(&self) -> u32 {
-        self.timestamp_after(self.started.elapsed())
+    pub const fn initial_offset(&self) -> u32 {
+        self.initial_offset
     }
+
+    /// The media origin the clock counts from: `(pts, timescale)` of the first
+    /// presented sample, or `None` before one.
+    #[must_use]
+    pub const fn origin(&self) -> Option<(i64, Timescale)> {
+        self.origin
+    }
+
+    /// The RTP timestamp of a frame presented at `pts` in `timescale`, fixing
+    /// the stream origin to the first call's `(pts, timescale)`.
+    pub fn timestamp(&mut self, pts: i64, timescale: Timescale) -> u32 {
+        let origin = *self.origin.get_or_insert((pts, timescale));
+        self.timestamp_at(origin, pts, timescale)
+    }
+
+    /// The RTP timestamp of a frame presented at `pts` in `timescale` on a
+    /// stream whose origin is `origin` (another sample's `pts` and timescale).
+    ///
+    /// Both presentation times are rescaled to the 90 kHz payload clock and
+    /// the origin's is subtracted; the result is added to the initial offset
+    /// modulo 2^32, so a frame preceding the origin lands below it.
+    #[must_use]
+    pub fn timestamp_at(&self, origin: (i64, Timescale), pts: i64, timescale: Timescale) -> u32 {
+        let at = rescale(
+            i128::from(pts),
+            timescale,
+            VIDEO_CLOCK_TIMESCALE,
+            Rounding::Nearest,
+        );
+        let from = rescale(
+            i128::from(origin.0),
+            origin.1,
+            VIDEO_CLOCK_TIMESCALE,
+            Rounding::Nearest,
+        );
+        let delta = i64::try_from(at.saturating_sub(from)).unwrap_or(0);
+        RTP_TIMESTAMP_SPACE.add_signed(u64::from(self.initial_offset), delta) as u32
+    }
+}
+
+/// One PES packet's start in an MPEG-2 TS byte buffer: the byte offset of
+/// the TS packet that carries its PES header and that packet's PID.
+#[cfg(all(feature = "std", feature = "rtp"))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mp2tPesStart {
+    /// Byte offset of the TS packet carrying the PES header, a multiple of
+    /// [`mpeg_ts::TS_PACKET_SIZE`].
+    pub offset: usize,
+    /// The packet's PID.
+    pub pid: mpeg_ts::pid::Pid,
+}
+
+/// Every PES packet start in `data`, in order.
+///
+/// A TS packet starts a PES packet when its `payload_unit_start_indicator`
+/// is set and its payload opens with the PES start code prefix `0x000001`
+/// (ISO/IEC 13818-1 §2.4.3.7; `private/specs-verified/mpeg/transmux/rtp/rtp-payload-formats.md`).
+/// A buffer that is not a whole number of TS packets, or whose sync byte is
+/// missing, yields the starts found up to the break.
+#[cfg(all(feature = "std", feature = "rtp"))]
+#[must_use]
+pub fn mp2t_pes_starts(data: &[u8]) -> Vec<Mp2tPesStart> {
+    const PES_START_CODE: [u8; PES_START_CODE_LEN] = [0, 0, 1];
+    let mut starts = Vec::new();
+    for (offset, raw) in data.chunks_exact(mpeg_ts::TS_PACKET_SIZE).enumerate() {
+        let offset = offset * mpeg_ts::TS_PACKET_SIZE;
+        let Ok(packet) = mpeg_ts::TsPacket::parse(raw) else {
+            break;
+        };
+        if !packet.header.pusi {
+            continue;
+        }
+        let Some(payload) = packet.payload else {
+            continue;
+        };
+        if payload.starts_with(&PES_START_CODE) {
+            starts.push(Mp2tPesStart {
+                offset,
+                pid: packet.header.pid,
+            });
+        }
+    }
+    starts
 }
 
 // ---------------------------------------------------------------------------
@@ -1336,42 +1439,54 @@ mod tests {
         assert_eq!(allocator.allocate(), None);
     }
 
-    const WRAPPED_AFTER_SECS: u64 = 47_723;
-    const WRAPPED_AFTER_TICKS: u32 = 102_704;
-    const JUST_PAST_WRAP_MICROS: u64 = 47_721_858_845;
+    const OFFSET: u32 = 0xF000_0000;
+    const T90: Timescale = broadcast_core::timescale!(90_000);
+    const T48: Timescale = broadcast_core::timescale!(48_000);
 
     #[test]
-    fn a_clock_origin_counts_ninety_kilohertz_and_wraps_at_32_bits() {
-        let started = std::time::Instant::now();
-        let origin = RtpClockOrigin::new(0xDEAD_BEEF, started);
-        assert_eq!(origin.ssrc, 0xDEAD_BEEF);
+    fn a_sender_clock_stamps_pts_relative_to_the_stream_origin() {
+        let mut clock = RtpSenderClock::new(0xDEAD_BEEF, OFFSET);
+        assert_eq!(clock.ssrc(), 0xDEAD_BEEF);
+        assert_eq!(clock.initial_offset(), OFFSET);
+        assert_eq!(clock.origin(), None);
         assert_eq!(
-            origin.timestamp_after(std::time::Duration::from_secs(1)),
-            rtp_packet::payload::mp2t::CLOCK_RATE
+            clock.timestamp(9_000, T90),
+            OFFSET,
+            "first frame is the offset"
+        );
+        assert_eq!(clock.origin(), Some((9_000, T90)));
+        assert_eq!(
+            clock.timestamp(12_000, T90),
+            OFFSET + 3_000,
+            "the delta rescales to 90 kHz ticks"
         );
         assert_eq!(
-            origin.timestamp_after(std::time::Duration::from_micros(11_111)),
-            999,
-            "sub-tick time truncates"
-        );
-        let late = std::time::Duration::from_secs(
-            u64::from(u32::MAX) / u64::from(rtp_packet::payload::mp2t::CLOCK_RATE),
-        );
-        assert!(origin.timestamp_after(late) < u32::MAX);
-        assert_eq!(
-            origin.timestamp_after(std::time::Duration::from_secs(WRAPPED_AFTER_SECS)),
-            WRAPPED_AFTER_TICKS,
-            "past 2^32 ticks the timestamp wraps instead of freezing"
+            clock.timestamp_at((9_000, T90), 12_000, T90),
+            OFFSET + 3_000,
+            "the sender report uses the same mapping"
         );
         assert_eq!(
-            origin.timestamp_after(std::time::Duration::from_micros(JUST_PAST_WRAP_MICROS)),
+            clock.timestamp_at((9_000, T90), 8_000, T90),
+            OFFSET.wrapping_sub(1_000),
+            "a pts before the origin wraps below the offset"
+        );
+    }
+
+    #[test]
+    fn a_sender_clock_rescales_an_audio_timescale_and_wraps_at_32_bits() {
+        let origin = (1_024, T48);
+        let wrap_before = u32::MAX - 7_679;
+        let mut clock = RtpSenderClock::new(1, wrap_before);
+        assert_eq!(clock.timestamp(1_024, T48), wrap_before);
+        assert_eq!(
+            clock.timestamp_at(origin, 5_120, T48),
             0,
+            "7 680 ticks past 2^32 - 7 680 wraps to 0"
         );
-        assert!(
-            origin
-                .timestamp()
-                .wrapping_sub(origin.timestamp_after(std::time::Duration::ZERO))
-                < rtp_packet::payload::mp2t::CLOCK_RATE
+        assert_eq!(
+            clock.timestamp_at(origin, 1_024 + 1_600 * 3, T48),
+            wrap_before.wrapping_add(9_000),
+            "one 20 ms AAC frame at a 48 kHz timescale is 1 800 ticks at 90 kHz"
         );
     }
 

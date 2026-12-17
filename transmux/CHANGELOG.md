@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `rtp::RtpSenderClock` replaces `rtp::RtpClockOrigin`: a per-connection RTP sender clock holding the SSRC, a random initial timestamp offset and the stream's presentation origin, mapping each frame's presentation time to its RTP timestamp through `broadcast_core::timescale::rescale` on the 90 kHz payload clock and wrapping modulo 2^32 through `broadcast_common::modular` (#5020).
+- `rtp::mp2t_pes_starts` and `rtp::Mp2tPesStart` list the PES packet starts of an MPEG-2 TS byte buffer (payload unit start with the PES start code prefix) with their byte offsets and PIDs, so a sender can attribute each packet to the frame it starts (#5020).
+- `TsMuxStage::track_pid` reports the elementary PID a track's stream is written on (#5020).
 
 ## [0.35.1] - 2026-12-17
 ### Changed

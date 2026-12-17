@@ -31,8 +31,9 @@
 //! `rtp-packet`), the control URL from [`rtsp_runtime::sdp::control_url`],
 //! and `ANNOUNCE`/`SETUP`/`RECORD` from
 //! [`rtsp_runtime::AsyncRtspClient::start_record`]. This transport supplies
-//! the SDP's media section and the 90 kHz timestamp — the one place the wall
-//! clock is read — and nothing else.
+//! the SDP's media section and each frame's 90 kHz RTP timestamp (the sample's
+//! presentation time rescaled to the MP2T clock, plus a random per-connection
+//! offset; RFC 3550 §5.1) and nothing else.
 
 use crate::push::PushTransport;
 use broadcast_auth::Credentials;
@@ -86,16 +87,17 @@ pub struct RtspTransportConfig {
     pub test_wire: Option<RtpWireState>,
 }
 
-/// A fresh per-connection SSRC and clock origin: the SSRC from the OS random
-/// source, as a push never negotiates one over RTCP.
+/// A fresh per-connection SSRC and initial RTP timestamp offset, both from
+/// the OS random source (RFC 3550 §5.1: a push never negotiates either over
+/// RTCP).
 fn per_connection_wire() -> RtpWireState {
-    RtpWireState::new(crate::secure_random::ssrc(), Instant::now())
+    RtpWireState::new(crate::secure_random::ssrc(), crate::secure_random::ssrc())
 }
 
-/// The per-connection SSRC and RTP clock origin (RFC 3550 §5.1, RFC 2250
-/// §2's 90 kHz clock). Production draws both per connection; a recorded wire
-/// golden pins both.
-pub type RtpWireState = transmux::rtp::RtpClockOrigin;
+/// The per-connection SSRC and RTP timestamp mapping (RFC 3550 §5.1: the
+/// initial timestamp is random). Production draws both per connection; a
+/// recorded wire golden pins both.
+pub type RtpWireState = transmux::rtp::RtpSenderClock;
 
 impl Default for RtspTransportConfig {
     fn default() -> Self {
@@ -188,9 +190,11 @@ pub struct RtspTransport {
     /// The outgoing MP2T stream's SSRC and sequence number (RFC 2250 §2,
     /// RFC 3550 §5.1).
     stream: rtp_packet::payload::mp2t::Packetiser,
-    /// The connection's SSRC and RTP clock origin (RFC 3550 §5.1).
+    /// The connection's SSRC, initial timestamp offset and stream origin
+    /// (RFC 3550 §5.1).
     wire: RtpWireState,
-    /// The 90 kHz timestamp stamped on the next `send` row's packets.
+    /// The 90 kHz timestamp stamped on the most recently sent packets: the
+    /// RTCP sender report's RTP timestamp.
     timestamp: u32,
     /// Cumulative RTP counts and the last sender-report time (RFC 3550 §6.4.1).
     rtcp: RtcpSenderState,
@@ -287,9 +291,9 @@ impl PushTransport for RtspTransport {
             channel: 0,
             url: clean_url,
             publish_url: parsed,
-            stream: rtp_packet::payload::mp2t::Packetiser::new(wire.ssrc, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(wire.ssrc(), INITIAL_SEQ),
             wire,
-            timestamp: 0,
+            timestamp: wire.initial_offset(),
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
@@ -310,7 +314,6 @@ impl PushTransport for RtspTransport {
             }
         };
         if started {
-            self.timestamp = self.rtp_timestamp();
             self.send_sender_report().await?;
         }
         Ok(())
@@ -321,33 +324,15 @@ impl PushTransport for RtspTransport {
     }
 
     async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
-        let channel = self.channel;
-        if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
-            return Err(RtspPushError::Protocol(RtspProtocolError::NotTsAligned));
-        }
-        let packets = self.packetise(data)?;
-        {
-            let client = self
-                .client
-                .as_mut()
-                .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
-            for packet in &packets {
-                client
-                    .send_interleaved(channel, packet)
-                    .await
-                    .map_err(map_rtsp_error)?;
-                self.rtcp.count_packet();
-            }
-        }
-        self.rtcp.count_octets(data.len());
-        let due = self
-            .rtcp
-            .last_report
-            .is_none_or(|at| at.elapsed() >= RTCP_SENDER_REPORT_INTERVAL);
-        if due {
-            self.send_sender_report().await?;
-        }
-        Ok(())
+        self.send_stamped(data, None).await
+    }
+
+    async fn write_message_timed(
+        &mut self,
+        message: &[u8],
+        presented: Option<crate::push::PresentedAt>,
+    ) -> Result<(), Self::Error> {
+        self.send_stamped(message, presented).await
     }
 
     /// Drop the connection, first sending a bounded, best-effort `TEARDOWN`
@@ -418,10 +403,10 @@ impl RtspTransport {
         let ntp_lsw = ((wall.subsec_nanos() as u64) << NTP_FRACTION_BITS)
             / broadcast_core::units::NANOS_PER_SEC;
         let report = SenderReport::new(
-            Ssrc::new(self.wire.ssrc),
+            Ssrc::new(self.wire.ssrc()),
             ntp_msw,
             ntp_lsw as u32,
-            self.rtp_timestamp(),
+            self.timestamp,
             self.rtcp.packet_count,
             self.rtcp.octet_count,
             Vec::new(),
@@ -444,21 +429,63 @@ impl RtspTransport {
         Ok(())
     }
 
-    /// The RTP packets one `send` payload becomes: its TS packets in RFC 2250
-    /// §2 rows of at most seven ([`rtp_packet::payload::mp2t::Packetiser::rows`]).
-    fn packetise(&mut self, data: &[u8]) -> Result<Vec<Vec<u8>>, RtspPushError> {
-        let (row_ts, wire) = (self.timestamp, self.wire);
+    /// Send one payload's RTP packets and, when due, an RTCP sender report.
+    async fn send_stamped(
+        &mut self,
+        data: &[u8],
+        presented: Option<crate::push::PresentedAt>,
+    ) -> Result<(), RtspPushError> {
+        let channel = self.channel;
+        if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
+            return Err(RtspPushError::Protocol(RtspProtocolError::NotTsAligned));
+        }
+        let timestamp = self.rtp_timestamp(presented);
+        let packets = self.packetise(data, timestamp)?;
+        {
+            let client = self
+                .client
+                .as_mut()
+                .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
+            for packet in &packets {
+                client
+                    .send_interleaved(channel, packet)
+                    .await
+                    .map_err(map_rtsp_error)?;
+                self.rtcp.count_packet();
+            }
+        }
+        self.rtcp.count_octets(data.len());
+        let due = self
+            .rtcp
+            .last_report
+            .is_none_or(|at| at.elapsed() >= RTCP_SENDER_REPORT_INTERVAL);
+        if due {
+            self.send_sender_report().await?;
+        }
+        Ok(())
+    }
+
+    /// The RTP packets one payload becomes: its TS packets in RFC 2250 §2 rows
+    /// of at most seven ([`rtp_packet::payload::mp2t::Packetiser::rows`]), each
+    /// row stamped with `timestamp`.
+    fn packetise(&mut self, data: &[u8], timestamp: u32) -> Result<Vec<Vec<u8>>, RtspPushError> {
         self.stream
-            .rows(data, row_ts, || wire.timestamp())
+            .rows(data, timestamp, || timestamp)
             .map_err(|e| RtspPushError::Protocol(e.into()))
     }
 
-    /// The RTP timestamp for the packets sent from now on: RFC 2250 §2's
-    /// 90 kHz clock, counted from the connection's start. This is the push
-    /// path's one wall-clock read, and every RTP packet of one `send` row
-    /// carries the value it returned ([`transmux::rtp::RtpClockOrigin`]).
-    fn rtp_timestamp(&self) -> u32 {
-        self.wire.timestamp()
+    /// The RTP timestamp for the packets of a message carrying `presented`:
+    /// the initial offset plus the sample's presentation time rescaled to the
+    /// 90 kHz payload clock (RFC 2250 §2), wrapped to 32 bits. A message with
+    /// no sample presentation time keeps the current timestamp.
+    fn rtp_timestamp(&mut self, presented: Option<crate::push::PresentedAt>) -> u32 {
+        match presented {
+            Some(presented) => {
+                self.timestamp = self.wire.timestamp(presented.pts, presented.timescale);
+                self.timestamp
+            }
+            None => self.timestamp,
+        }
     }
 }
 
@@ -598,23 +625,20 @@ mod tests {
         assert_eq!(state.octet_count, 1);
     }
 
-    /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
-    /// bytes (the timestamp itself is the one field a wall clock sets).
+    /// A fixed SSRC and initial timestamp offset, so a test can assert the
+    /// exact bytes.
     fn test_wire() -> RtpWireState {
-        RtpWireState {
-            ssrc: 1,
-            started: Instant::now(),
-        }
+        RtpWireState::new(1, 0)
     }
 
-    fn transport_with_started(started: Instant) -> RtspTransport {
+    fn test_transport() -> RtspTransport {
         RtspTransport {
             client: None,
             channel: 0,
             url: "rtsp://h/push".to_string(),
             publish_url: url::Url::parse("rtsp://h/push").expect("test URL"),
             stream: rtp_packet::payload::mp2t::Packetiser::new(1, INITIAL_SEQ),
-            wire: RtpWireState { ssrc: 1, started },
+            wire: test_wire(),
             timestamp: 0,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
@@ -622,42 +646,62 @@ mod tests {
         }
     }
 
-    /// RFC 2250 §2's 90 kHz RTP clock: the timestamp is elapsed microseconds
-    /// times 90 000 over 1 000 000, so a one-second connection is 90 000
-    /// ticks and a two-second one 180 000 — any constant or swapped
-    /// operator is far outside the tolerance.
+    const T90: broadcast_core::timescale::Timescale = broadcast_core::timescale!(90_000);
+
+    fn presented(pts: i64) -> Option<crate::push::PresentedAt> {
+        Some(crate::push::PresentedAt::new(pts, T90))
+    }
+
+    /// Each frame's RTP timestamp is the connection's initial offset plus its
+    /// presentation time rescaled to the 90 kHz payload clock (RFC 2250 §2)
+    /// relative to the first presented frame; a message without a presentation
+    /// time keeps the last stamped value.
     #[test]
-    fn rtp_timestamp_counts_ninety_kilohertz_from_the_connection_start() {
-        let at = |ago: std::time::Duration| {
-            let started = Instant::now()
-                .checked_sub(ago)
-                .expect("a start in the past");
-            transport_with_started(started).rtp_timestamp()
-        };
-        assert!(at(std::time::Duration::ZERO) < 90_000, "under one second");
-        assert!(
-            (89_100..=90_900).contains(&at(std::time::Duration::from_secs(1))),
-            "one second is 90 000 ticks"
+    fn rtp_timestamp_advances_with_the_presentation_time() {
+        let mut transport = test_transport();
+        transport.wire = RtpWireState::new(1, 0x1000_0000);
+        transport.timestamp = 0x1000_0000;
+        assert_eq!(
+            transport.rtp_timestamp(presented(9_000)),
+            0x1000_0000,
+            "the first frame carries the initial offset"
         );
-        assert!(
-            (179_100..=180_900).contains(&at(std::time::Duration::from_secs(2))),
-            "two seconds is 180 000 ticks"
+        assert_eq!(
+            transport.rtp_timestamp(presented(12_000)),
+            0x1000_0000 + 3_000,
+            "the delta is the 90 kHz rescale of the pts delta"
+        );
+        assert_eq!(
+            transport.rtp_timestamp(None),
+            0x1000_0000 + 3_000,
+            "an unstamped message keeps the last timestamp"
+        );
+    }
+
+    /// Wrap at 2^32 ticks: one second before the wrap plus four seconds of
+    /// media lands four seconds past it.
+    #[test]
+    fn rtp_timestamp_wraps_at_32_bits() {
+        let mut transport = test_transport();
+        transport.wire = RtpWireState::new(1, u32::MAX - 90_000);
+        transport.timestamp = u32::MAX - 90_000;
+        assert_eq!(transport.rtp_timestamp(presented(0)), u32::MAX - 90_000);
+        assert_eq!(
+            transport.rtp_timestamp(presented(4 * 90_000)),
+            (u32::MAX - 90_000u32).wrapping_add(4 * 90_000),
+            "past 2^32 ticks the timestamp wraps"
         );
     }
 
     /// The `test-hooks` builder actually pins the wire state a recording
     /// relies on.
-    #[cfg(all(test, feature = "whip", feature = "whep"))]
     #[test]
-    fn with_test_wire_sets_the_ssrc_and_clock_origin() {
-        let started = Instant::now();
-        let cfg = RtspTransportConfig::default().with_test_wire(RtpWireState {
-            ssrc: 0x1234_5678,
-            started,
-        });
+    fn with_test_wire_sets_the_ssrc_and_initial_offset() {
+        let cfg = RtspTransportConfig::default()
+            .with_test_wire(RtpWireState::new(0x1234_5678, 0x0102_0304));
         let wire = cfg.test_wire.expect("the test wire is set");
-        assert_eq!(wire.ssrc, 0x1234_5678);
-        assert_eq!(wire.started, started);
+        assert_eq!(wire.ssrc(), 0x1234_5678);
+        assert_eq!(wire.initial_offset(), 0x0102_0304);
     }
 
     /// Byte-for-byte golden (SP4.1): the ANNOUNCE SDP body the transport
@@ -774,7 +818,9 @@ mod tests {
             ts_packet[1] = u8::try_from(i).unwrap_or(0);
         }
 
-        let packets = transport.packetise(&payload).expect("packetise");
+        let packets = transport
+            .packetise(&payload, transport.timestamp)
+            .expect("packetise");
         assert_eq!(packets.len(), 2, "a full row, then the one leftover packet");
         let first =
             <rtp_packet::RtpPacket as broadcast_core::Parse>::parse(&packets[0]).expect("parse");
@@ -806,7 +852,7 @@ mod tests {
             ts_mux: crate::push::TsPushMux::new(),
             teardown: None,
         };
-        assert!(transport.packetise(&[0u8; 100]).is_err());
+        assert!(transport.packetise(&[0u8; 100], 0).is_err());
     }
 
     // Regression: this transport's errors can end up in route logs, so the

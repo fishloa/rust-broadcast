@@ -19,16 +19,16 @@
 //! recorded as they are. Both the requests and the payloads in the golden are
 //! therefore the bytes that crossed the socket, produced by the real client.
 //!
-//! The SSRC and the 90 kHz clock origin are injected
+//! The SSRC and the initial timestamp offset are injected
 //! (`RtspTransportConfig::test_wire`), so the RTP timestamps are
-//! deterministic: both batches are pushed inside the instant the connection
-//! is made and share timestamp zero, and the second batch exercises the
-//! sequence-number increment.
+//! deterministic: both batches are pushed through `send` with no sample
+//! presentation time, so every packet carries the initial offset and the
+//! second batch exercises the sequence-number increment.
 //!
 //! `GOLDEN_BLESS=<dir>` writes the recording instead of comparing it.
 
 use crate::seam_tests::support::mux_ts;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use crate::push::rtsp::RtpWireState;
 use crate::push::{PushTransport, RtspTransport, RtspTransportConfig};
@@ -47,8 +47,8 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     use rtp_packet::rtcp::SenderReport;
 
     const MARGIN: Duration = Duration::from_millis(300);
-    const RTP_CLOCK_HZ: i128 = 90_000;
-    const NTP_RTP_TOLERANCE_TICKS: i128 = RTP_CLOCK_HZ / 10;
+    let timescale = broadcast_core::timescale!(90_000);
+    let presented = |pts| Some(crate::push::PresentedAt::new(pts, timescale));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -57,10 +57,8 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         serve(sock).await
     });
     let url = format!("rtsp://{addr}/live/key");
-    let cfg = RtspTransportConfig::default().with_test_wire(RtpWireState {
-        ssrc: GOLDEN_SSRC,
-        started: Instant::now(),
-    });
+    let cfg = RtspTransportConfig::default()
+        .with_test_wire(RtpWireState::new(GOLDEN_SSRC, GOLDEN_OFFSET));
     let mut transport = tokio::time::timeout(GUARD, RtspTransport::connect(&url, &cfg))
         .await
         .expect("connect")
@@ -71,15 +69,20 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         .expect("setup");
 
     let batch = ts_batch();
+    let first_media_at = presented(0);
     for message in &batch {
-        tokio::time::timeout(GUARD, transport.send(message))
-            .await
-            .expect("send")
-            .expect("send");
+        tokio::time::timeout(
+            GUARD,
+            transport.write_message_timed(message, first_media_at),
+        )
+        .await
+        .expect("send")
+        .expect("send");
     }
     tokio::time::sleep(RTCP_SENDER_REPORT_INTERVAL + MARGIN).await;
+    let last_media_at = presented(9_000);
     for message in batch.iter().take(1) {
-        tokio::time::timeout(GUARD, transport.send(message))
+        tokio::time::timeout(GUARD, transport.write_message_timed(message, last_media_at))
             .await
             .expect("send after the report interval")
             .expect("send after the report interval");
@@ -133,16 +136,23 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     }
     assert!(reports.len() >= 2, "want an initial and a periodic report");
 
+    let last_rtp = GOLDEN_OFFSET + 9_000;
     let first = &reports[0];
+    assert_eq!(
+        first.rtp_timestamp, GOLDEN_OFFSET,
+        "the report sent at setup carries the initial offset"
+    );
+    assert_eq!(
+        reports.last().expect("at least one report").rtp_timestamp,
+        last_rtp,
+        "a later report carries the mapped timestamp of the last stamped frame"
+    );
     let last = reports.last().expect("at least one report");
     let ntp_fixed =
         |report: &SenderReport| (i128::from(report.ntp_msw) << 32) | i128::from(report.ntp_lsw);
-    let ntp_delta = ntp_fixed(last) - ntp_fixed(first);
-    let rtp_delta = i128::from(last.rtp_timestamp) - i128::from(first.rtp_timestamp);
-    let ntp_ticks = (ntp_delta * RTP_CLOCK_HZ) >> 32;
     assert!(
-        (ntp_ticks - rtp_delta).abs() <= NTP_RTP_TOLERANCE_TICKS,
-        "NTP/RTP pair drifted: {ntp_ticks} vs {rtp_delta}"
+        ntp_fixed(last) > ntp_fixed(first),
+        "the NTP clock still advances between reports"
     );
 }
 
@@ -172,8 +182,9 @@ const RTCP_RTP_AT: std::ops::Range<usize> = 16..20;
 const RTP_HEADER_BEFORE_TIMESTAMP: usize = 4;
 const RTP_FIELD_LEN: usize = 4;
 
-/// The pinned SSRC and clock origin (see the module doc).
+/// The pinned SSRC and initial timestamp offset (see the module doc).
 const GOLDEN_SSRC: u32 = 0x5EED_2368;
+const GOLDEN_OFFSET: u32 = 0;
 
 /// Bound on the whole loopback exchange, so a wiring bug fails rather than
 /// hangs.
@@ -367,10 +378,8 @@ async fn push_wire_matches_the_recorded_golden() {
     });
 
     let url = format!("rtsp://{addr}/live/key");
-    let cfg = RtspTransportConfig::default().with_test_wire(RtpWireState {
-        ssrc: GOLDEN_SSRC,
-        started: Instant::now(),
-    });
+    let cfg = RtspTransportConfig::default()
+        .with_test_wire(RtpWireState::new(GOLDEN_SSRC, GOLDEN_OFFSET));
     let mut transport = tokio::time::timeout(GUARD, RtspTransport::connect(&url, &cfg))
         .await
         .expect("connect must not hang")

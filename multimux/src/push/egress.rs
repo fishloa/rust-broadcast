@@ -82,7 +82,15 @@ use media_plane::egress::{NegotiationOutcome, PushEgress, TrackSelection};
 use media_plane::trunk::SampleCursorItem;
 use transmux::ir::TrackSpec;
 
-use crate::push::{MuxError, PushTransport, SendMediaError};
+use crate::push::{MuxError, PresentedAt, PushTransport, SendMediaError};
+
+/// One queued wire message: its bytes and the presentation time of the sample
+/// that produced it.
+#[derive(Debug, Clone)]
+pub(crate) struct TransmitMessage {
+    pub bytes: Bytes,
+    pub presented: Option<PresentedAt>,
+}
 
 /// [`PushEgress`] over an owned `T: PushTransport` — see the module doc.
 pub struct PushTransportEgress<T: PushTransport> {
@@ -100,8 +108,8 @@ pub struct PushTransportEgress<T: PushTransport> {
     committed: bool,
     /// Encoded wire messages [`PushEgress::send`] has queued but
     /// [`PushEgress::poll_transmit`] has not yet handed to
-    /// [`Self::flush_transmit`].
-    outbound: VecDeque<Bytes>,
+    /// [`Self::flush_transmit`], each with its sample's presentation time.
+    outbound: VecDeque<TransmitMessage>,
     /// `true` from the first accepted `negotiate` until the first video sync
     /// sample is seen (audit r07-W17): a (re)connect lands mid-GOP, and a
     /// receiver handed non-IDR slices first shows garbage / fails to start.
@@ -188,12 +196,12 @@ impl<T: PushTransport> PushTransportEgress<T> {
         // that point, so whatever it still holds goes out now rather than
         // waiting for the next sample of another track.
         self.flush_mux().await?;
-        while let Some(message) = PushEgress::poll_transmit(self) {
+        while let Some(TransmitMessage { bytes, presented }) = self.outbound.pop_front() {
             self.transport
-                .write_message(&message)
+                .write_message_timed(&bytes, presented)
                 .await
                 .map_err(|e| SendMediaError::Transport(Box::new(e)))?;
-            self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
+            self.bytes_sent = self.bytes_sent.saturating_add(bytes.len() as u64);
         }
         Ok(())
     }
@@ -202,8 +210,12 @@ impl<T: PushTransport> PushTransportEgress<T> {
     /// period, queuing it for [`Self::flush_transmit`].
     pub async fn flush_mux(&mut self) -> Result<(), SendMediaError> {
         if let Some(muxer) = self.transport.media_muxer() {
-            let messages = muxer.flush()?;
-            self.outbound.extend(messages);
+            let messages = muxer.flush_timed()?;
+            self.outbound.extend(
+                messages
+                    .into_iter()
+                    .map(|(bytes, presented)| TransmitMessage { bytes, presented }),
+            );
         }
         Ok(())
     }
@@ -325,7 +337,16 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
                 let Some(muxer) = self.transport.media_muxer() else {
                     return Err(SendMediaError::Mux(MuxError::NoMuxer));
                 };
-                self.outbound.extend(muxer.discontinuity()?);
+                self.outbound
+                    .extend(
+                        muxer
+                            .discontinuity()?
+                            .into_iter()
+                            .map(|bytes| TransmitMessage {
+                                bytes,
+                                presented: None,
+                            }),
+                    );
                 return Ok(());
             }
             // `#[non_exhaustive]`: a future cursor item this adapter has no
@@ -354,13 +375,17 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
         let Some(muxer) = self.transport.media_muxer() else {
             return Err(SendMediaError::Mux(MuxError::NoMuxer));
         };
-        self.outbound
-            .extend(muxer.encode_sample(track_id, &sample)?);
+        self.outbound.extend(
+            muxer
+                .encode_sample_timed(track_id, &sample)?
+                .into_iter()
+                .map(|(bytes, presented)| TransmitMessage { bytes, presented }),
+        );
         Ok(())
     }
 
     fn poll_transmit(&mut self) -> Option<Bytes> {
-        self.outbound.pop_front()
+        self.outbound.pop_front().map(|message| message.bytes)
     }
 }
 
