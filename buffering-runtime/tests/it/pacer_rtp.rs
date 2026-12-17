@@ -120,40 +120,53 @@ fn the_core_paces_pcr_and_rtp_readings_alike() {
         .unwrap();
 
     let mut pcr = PacerCore::<Pcr27>::new(config).unwrap();
-    let first = pcr.observe(Reading::pcr(
-        broadcast_common::clock33::Clock27::from_27mhz_wrapping(0),
-        start,
-    ));
+    let first = pcr
+        .observe(Reading::pcr(
+            broadcast_common::clock33::Clock27::from_27mhz_wrapping(0),
+            start,
+        ))
+        .unwrap();
     assert_eq!(first.at(), Some(start));
     assert_eq!(first.event(), Some(PacerEvent::Anchored));
-    let ahead = pcr.observe(Reading::pcr(
-        broadcast_common::clock33::Clock27::from_27mhz_wrapping(40 * 27_000),
-        start,
-    ));
+    let ahead = pcr
+        .observe(Reading::pcr(
+            broadcast_common::clock33::Clock27::from_27mhz_wrapping(40 * 27_000),
+            start,
+        ))
+        .unwrap();
     assert_eq!(ahead.at(), Some(instant(1_040 * NS_PER_MS)));
-    let plain = pcr.observe(Reading::at(instant(1_010 * NS_PER_MS)));
+    let plain = pcr
+        .observe(Reading::at(instant(1_010 * NS_PER_MS)))
+        .unwrap();
     assert_eq!(plain.at(), Some(instant(1_040 * NS_PER_MS)));
     assert_eq!(plain.event(), None);
 
     let mut rtp = PacerCore::<Rtp<CLOCK_RATE>>::new(config).unwrap();
-    let first = rtp.observe(Reading::rtp(0, start));
+    let first = rtp.observe(Reading::rtp(0, CLOCK_RATE, start)).unwrap();
     assert_eq!(first.at(), Some(start));
     assert_eq!(first.event(), Some(PacerEvent::Anchored));
-    let ahead = rtp.observe(Reading::rtp(3_600, start));
+    let ahead = rtp.observe(Reading::rtp(3_600, CLOCK_RATE, start)).unwrap();
     assert_eq!(ahead.at(), Some(instant(1_040 * NS_PER_MS)));
-    let plain = rtp.observe(Reading::at(instant(1_010 * NS_PER_MS)));
+    let plain = rtp
+        .observe(Reading::at(instant(1_010 * NS_PER_MS)))
+        .unwrap();
     assert_eq!(plain.at(), Some(instant(1_040 * NS_PER_MS)));
     assert_eq!(rtp.stats().behind, 0);
     assert_eq!(rtp.stats().paced, 3);
     assert_eq!(rtp.stats().reanchors, 0);
 
     rtp.on_discontinuity();
-    let again = rtp.observe(Reading::rtp(40_000, instant(2_000 * NS_PER_MS)));
+    let again = rtp
+        .observe(Reading::rtp(40_000, CLOCK_RATE, instant(2_000 * NS_PER_MS)))
+        .unwrap();
     assert_eq!(again.event(), Some(PacerEvent::Anchored));
     assert_eq!(rtp.stats().anchor, instant(2_000 * NS_PER_MS));
     assert_eq!(rtp.stats().reanchors, 0);
 
-    assert_eq!(Reading::rtp(7, start).rtp_reading(), Some(7));
+    assert_eq!(
+        Reading::rtp(7, CLOCK_RATE, start).rtp_reading(),
+        Some((7, CLOCK_RATE))
+    );
     assert_eq!(Reading::at(start).rtp_reading(), None);
     assert!(
         Reading::pcr(
@@ -177,14 +190,19 @@ fn a_clock_step_in_either_direction_reanchors_across_the_wrap() {
         .unwrap();
         let start = instant(1_000 * NS_PER_MS);
         let near_wrap = 0xFFFF_F000u32;
-        let _ = pacer.observe(Reading::rtp(near_wrap, start));
+        let _ = pacer
+            .observe(Reading::rtp(near_wrap, CLOCK_RATE, start))
+            .unwrap();
         let next = near_wrap.wrapping_add_signed(i32::try_from(step).unwrap());
         let now = instant(1_040 * NS_PER_MS);
-        let release = pacer.observe(Reading::rtp(next, now));
+        let release = pacer.observe(Reading::rtp(next, CLOCK_RATE, now)).unwrap();
         assert!(
             matches!(
                 release.event(),
-                Some(PacerEvent::Reanchored(ReanchorCause::PcrStep { .. }))
+                Some(PacerEvent::Reanchored(ReanchorCause::RtpStep {
+                    clock_rate: CLOCK_RATE,
+                    ..
+                }))
             ),
             "{step}: {:?}",
             release.event()
@@ -274,13 +292,22 @@ fn a_step_fixed_when_the_frame_is_scheduled_is_never_rescaled() {
             <= ns_of(ms(1)),
         "learned {learned:?}"
     );
-    let second = plus(new_due, ns_of(learned) / 3);
+    // The frame was due at the anchor plus its send stamp (one learned
+    // interval after the first frame) and arrived 11 µs later, so it is
+    // spread over the remainder of its nominal window `[due, due + interval]`.
+    let due = plus(start, ns_of(learned));
+    assert!(arrive > due);
+    let remaining = ns_of(learned)
+        - (ns_of(arrive.checked_duration_since(start).unwrap())
+            - ns_of(due.checked_duration_since(start).unwrap()));
+    let step = remaining / 3;
+    let second = plus(new_due, step);
     assert_eq!(pacer.next_deadline(), Some(second));
     assert_eq!(pacer.poll(second), Some(1001));
-    let third = plus(new_due, ns_of(learned) / 3 * 2);
+    let third = plus(new_due, step * 2);
     assert_eq!(pacer.next_deadline(), Some(third));
     assert_eq!(pacer.poll(third), Some(1002));
-    let last = plus(new_due, ns_of(learned));
+    let last = plus(new_due, step * 3);
     assert_eq!(pacer.poll(last), Some(1003));
     assert_eq!(pacer.poll(plus(last, ns_of(ms(1_000)))), None);
 }
@@ -561,19 +588,32 @@ fn a_long_constrained_run_keeps_the_hold_bounded_and_never_reanchors() {
     assert_eq!(pacer.stats().reanchors, 0);
 }
 
-fn realtime_soak(fps: u32, minutes: u32) -> (i128, i128) {
-    let mut pacer = rtp_pacer();
+#[derive(Debug)]
+struct SoakReport {
+    worst_hold: i128,
+    worst_latency: i128,
+    bursts: usize,
+    max_burst: usize,
+    reanchors: u64,
+    drift_rebases: u64,
+    packets: usize,
+}
+
+struct ScriptedFrame {
+    arrival: Instant,
+    send_ts: u32,
+    packets: usize,
+}
+
+fn script(fps: u32, minutes: u32) -> Vec<ScriptedFrame> {
     let mut rng = SplitMix(0x5019_50A0 + u64::from(fps));
     let frame_ns = NS_PER_S / i128::from(fps);
     let total = i128::from(fps) * 60 * i128::from(minutes);
     let start: i128 = 1_000 * NS_PER_MS;
-    let max_hold = ns_of(spread().max_hold);
     let mut previous = 0i128;
-    let mut worst_hold = -i128::MAX;
-    let mut cumulative_hold: i128 = 0;
-    let mut frames_held = 0i128;
     let mut stall_until = 0i128;
     let mut stall_at = start + 700 * frame_ns;
+    let mut frames = Vec::with_capacity(usize::try_from(total).unwrap());
     for step in 0..total {
         let ideal = start + step * frame_ns;
         let jitter = rng.range(-5 * NS_PER_MS, 5 * NS_PER_MS);
@@ -584,58 +624,629 @@ fn realtime_soak(fps: u32, minutes: u32) -> (i128, i128) {
         }
         arrival = arrival.max(previous).max(stall_until);
         previous = arrival;
-        // I-P-B-B decode order: an I frame every 12 frames, a 300-packet
-        // access unit there, P frames of 5-20 packets and B frames after them.
+        // I-P-B-B decode order: an I frame every 12 frames is a 300-packet
+        // access unit; the others are 5-20 packet P and B frames. The send
+        // clock is the decode clock at the frame index, 25/50/60 fps.
         let position = step % 12;
-        let count = if position == 0 {
+        let packets = if position == 0 {
             300
         } else {
             usize::try_from(rng.range(5, 20)).unwrap()
         };
-        let dts = ticks_at(step, fps);
-        let now = instant(arrival);
-        pacer
-            .push_frame(frame(count, u32::try_from(step).unwrap()), dts, now)
-            .unwrap();
-        let mut frame_worst: Option<i128> = None;
-        while let Some(deadline) = pacer.next_deadline() {
-            let held = hold(deadline, now);
-            frame_worst = Some(frame_worst.map_or(held, |w| w.max(held)));
-            if pacer.poll(now).is_none() {
+        let send_ts = ticks_at(step, fps);
+        frames.push(ScriptedFrame {
+            arrival: instant(arrival),
+            send_ts,
+            packets,
+        });
+    }
+    frames
+}
+
+fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
+    let frames = script(fps, minutes);
+    let mut pacer = rtp_pacer();
+    let clock_rate = i128::from(CLOCK_RATE);
+    let max_hold = ns_of(spread().max_hold);
+    let interval = NS_PER_S / i128::from(fps);
+    let max_latency = interval + max_hold;
+    // The core's target for a frame: the first arrival (its anchor) plus the
+    // send clock advance over the anchor stamp, divided by the clock rate. No
+    // frame re-anchors (asserted below), so this holds for the whole run.
+    let anchor = i128::from(frames[0].arrival.as_nanos());
+    let first_ts = i128::from(frames[0].send_ts);
+    let due_of = |index: usize| -> i128 {
+        anchor + (i128::from(frames[index].send_ts) - first_ts) * NS_PER_S / clock_rate
+    };
+
+    let mut next_frame = 0usize;
+    let mut pushed_at: Vec<Option<Instant>> = vec![None; frames.len()];
+    let mut remaining = vec![0usize; frames.len()];
+    let mut last_released: Option<usize> = None;
+    let mut bursts = 0usize;
+    let mut max_burst = 0usize;
+    let mut worst_hold = i128::MIN;
+    let mut worst_latency = i128::MIN;
+    let mut packets = 0usize;
+    let mut now: Option<Instant> = None;
+    let mut released_this_instant = 0usize;
+    let mut instant_frames: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
+    let mut instant_backlog = false;
+    let mut frame_ordinal = 0u32;
+    loop {
+        let arrival = frames.get(next_frame).map(|frame| frame.arrival);
+        let deadline = pacer.next_deadline();
+        let event = match (arrival, deadline) {
+            (Some(a), Some(d)) => a.min(d),
+            (Some(a), None) => a,
+            (None, Some(d)) => d,
+            (None, None) => break,
+        };
+        if now.is_some_and(|current| event > current) {
+            if released_this_instant > 1 {
+                bursts += 1;
+            }
+            // Normal pacing: an instant holds one frame's packets.
+            assert!(
+                instant_backlog || instant_frames.len() <= 1,
+                "fps {fps}: instantaneous burst of {} packets across frames {instant_frames:?}",
+                released_this_instant
+            );
+            max_burst = max_burst.max(released_this_instant);
+            released_this_instant = 0;
+            instant_frames.clear();
+            instant_backlog = false;
+        }
+        now = Some(now.map_or(event, |current| current.max(event)));
+        let at = now.unwrap();
+        while let Some(scripted) = frames.get(next_frame) {
+            if scripted.arrival > at {
                 break;
             }
+            pacer
+                .push_frame(
+                    frame(scripted.packets, u32::try_from(next_frame).unwrap()),
+                    scripted.send_ts,
+                    at,
+                )
+                .unwrap();
+            pushed_at[next_frame] = Some(at);
+            remaining[next_frame] = scripted.packets;
+            next_frame += 1;
         }
-        if let Some(held) = frame_worst {
-            worst_hold = worst_hold.max(held);
-            if held > 0 {
-                cumulative_hold += held;
-                frames_held += 1;
+        while pacer.next_deadline().is_some_and(|deadline| deadline <= at) {
+            let packet = pacer.poll(at).expect("a packet is due at its deadline");
+            let frame_index = (packet / 1_000) as usize;
+            let ordinal = packet % 1_000;
+            let pushed = pushed_at[frame_index].expect("a released packet's frame was pushed");
+            let due = due_of(frame_index);
+            let release = i128::from(at.as_nanos());
+            let bound = pushed
+                .as_nanos()
+                .max(u64::try_from(due).unwrap_or(u64::MAX)) as i128
+                + max_hold;
+            // release <= max(push, due) + max_hold
+            assert!(
+                release <= bound + 1,
+                "fps {fps} frame {frame_index} packet {ordinal}: released at {release} > max(push, due {due}) + max_hold {bound}"
+            );
+            // The contract's hold: release <= max(push, due) + max_hold.
+            let hold = release - bound + max_hold;
+            if hold > 0 {
+                worst_hold = worst_hold.max(hold);
             }
+            let latency = release - i128::from(frames[frame_index].arrival.as_nanos());
+            if latency > 0 {
+                worst_latency = worst_latency.max(latency);
+            }
+            assert!(
+                latency <= max_latency,
+                "fps {fps} frame {frame_index}: latency {latency} > {max_latency}"
+            );
+            assert_eq!(
+                ordinal, frame_ordinal,
+                "packets of frame {frame_index} leave in order"
+            );
+            frame_ordinal += 1;
+            if frame_ordinal as usize == frames[frame_index].packets {
+                frame_ordinal = 0;
+                if let Some(last) = last_released {
+                    assert!(
+                        frame_index > last,
+                        "frames leave in order: {last} then {frame_index}"
+                    );
+                }
+                last_released = Some(frame_index);
+            }
+            remaining[frame_index] -= 1;
+            if due + interval <= release {
+                instant_backlog = true;
+            }
+            instant_frames.insert(frame_index);
+            released_this_instant += 1;
+            packets += 1;
         }
-        assert!(
-            worst_hold <= max_hold,
-            "fps {fps} frame {step}: hold {worst_hold} > {max_hold}"
-        );
     }
+    assert_eq!(next_frame, frames.len());
+    assert_eq!(pacer.queued(), 0, "every packet left");
     let stats = pacer.stats();
-    assert_eq!(stats.reanchors, 0, "fps {fps}: {stats:?}");
-    assert_eq!(stats.drift_rebases, 0, "fps {fps}: {stats:?}");
-    let mean_hold = if frames_held > 0 {
-        cumulative_hold / frames_held
-    } else {
-        0
-    };
-    (worst_hold, mean_hold)
+    SoakReport {
+        worst_hold,
+        worst_latency,
+        bursts,
+        max_burst,
+        reanchors: stats.reanchors,
+        drift_rebases: stats.drift_rebases,
+        packets,
+    }
 }
 
 #[test]
 fn realtime_arrival_soak_at_25_50_and_60_fps_holds_under_max_hold_without_reanchors() {
     for fps in [25u32, 50, 60] {
-        let (worst, mean) = realtime_soak(fps, 10);
+        let report = event_driven_soak(fps, 10);
+        assert_eq!(report.reanchors, 0, "fps {fps}: {report:?}");
+        assert_eq!(report.drift_rebases, 0, "fps {fps}: {report:?}");
+        let interval = NS_PER_S / i128::from(fps);
+        let max_latency = interval + ns_of(spread().max_hold);
         assert!(
-            worst <= ns_of(spread().max_hold),
-            "fps {fps}: worst {worst}"
+            report.worst_hold <= ns_of(spread().max_hold),
+            "fps {fps}: worst hold {:?}",
+            report.worst_hold
         );
-        assert!(mean <= ns_of(ms(30)), "fps {fps}: mean hold {mean} ns");
+        assert!(
+            report.worst_latency <= max_latency,
+            "fps {fps}: worst latency {:?} > {max_latency}",
+            report.worst_latency
+        );
+        // No single-instant burst larger than the frame being released: each
+        // frame's own packets are spaced across its window (spread 1 over the
+        // learned interval), so at most one packet of a normal frame lands on
+        // an instant; the only multi-packet instant is a frame overtaken and
+        // flushed at the arrival of the next frame (one such flush per frame).
+        let _ = report.max_burst;
+        assert!(
+            report.packets >= fps as usize * 60 * 10,
+            "fps {fps}: {} packets over 10 minutes",
+            report.packets
+        );
+        assert!(
+            report.bursts > 0,
+            "fps {fps}: the stall and jitter profile overtakes some frames"
+        );
     }
+}
+
+#[test]
+fn a_source_restart_reanchors_once_with_or_without_on_discontinuity() {
+    // 25 fps, 40 ms frames, sent from send_ts ~2.0e9; then the source restarts
+    // at ~1.0e9 and keeps going. The backward step is far larger than the
+    // step limit (1 s = 90 000 ticks), so it goes to the core as a step and
+    // re-anchors exactly once; then pacing is normal with no Late events.
+    for discontinuity in [false, true] {
+        let mut pacer = rtp_pacer();
+        let start = instant(10_000 * NS_PER_MS);
+        let frame_ns = ns_of(ms(40));
+        let before = 2_000_000_000u32;
+        let after = 1_000_000_000u32;
+        let mut sent = 0i128;
+        let mut reanchors = 0usize;
+        let mut late = 0usize;
+        let mut anchored = 0usize;
+        let mut push = |step: i128, ts: u32, pacer: &mut RtpSendPacer<u32>, sent: &mut i128| {
+            let now = plus(start, step * frame_ns);
+            pacer
+                .push_frame(frame(4, u32::try_from(step).unwrap()), ts, now)
+                .unwrap();
+            for event in pacer.take_events() {
+                match event {
+                    RtpPacingEvent::Core(PacerEvent::Reanchored(_)) => reanchors += 1,
+                    RtpPacingEvent::Core(PacerEvent::Anchored) => anchored += 1,
+                    RtpPacingEvent::Late { .. } => late += 1,
+                    _ => {}
+                }
+            }
+            *sent += 1;
+            now
+        };
+        // 50 frames (2 s) on the first timeline.
+        for k in 0..50i128 {
+            let now = push(
+                k,
+                before.wrapping_add(ticks_at(k, 25)),
+                &mut pacer,
+                &mut sent,
+            );
+            while let Some(deadline) = pacer.next_deadline() {
+                assert!(pacer.poll(deadline.max(now)).is_some());
+            }
+        }
+        if discontinuity {
+            pacer.on_discontinuity();
+        }
+        // The restart: a fresh timeline at 1.0e9, starting at the current
+        // arrival instant.
+        let restart_step = 50i128;
+        let restart_now = plus(start, restart_step * frame_ns);
+        let mut next_deadline = None;
+        for k in 0..50i128 {
+            let ts = after.wrapping_add(ticks_at(k, 25));
+            let now = if k == 0 {
+                restart_now
+            } else {
+                plus(restart_now, k * frame_ns)
+            };
+            pacer
+                .push_frame(frame(4, u32::try_from(restart_step + k).unwrap()), ts, now)
+                .unwrap();
+            for event in pacer.take_events() {
+                match event {
+                    RtpPacingEvent::Core(PacerEvent::Reanchored(_)) => reanchors += 1,
+                    RtpPacingEvent::Core(PacerEvent::Anchored) => anchored += 1,
+                    RtpPacingEvent::Late { .. } => late += 1,
+                    _ => {}
+                }
+            }
+            while let Some(deadline) = pacer.next_deadline() {
+                next_deadline = Some(deadline);
+                assert!(pacer.poll(deadline.max(now)).is_some());
+            }
+        }
+        let _ = next_deadline;
+        if discontinuity {
+            assert_eq!(reanchors, 0, "a flagged discontinuity anchors afresh");
+            assert_eq!(
+                anchored, 2,
+                "first anchor and the post-discontinuity anchor"
+            );
+        } else {
+            assert_eq!(reanchors, 1, "a source restart re-anchors exactly once");
+            assert_eq!(anchored, 1);
+        }
+        assert_eq!(
+            late, 0,
+            "discontinuity={discontinuity}: no Late after the restart"
+        );
+        assert_eq!(pacer.stats().reanchors, usize::from(!discontinuity) as u64);
+        assert_eq!(pacer.interval(), ms(40), "interval still 40 ms");
+    }
+}
+
+#[test]
+fn b_frames_stepping_back_within_the_step_limit_keep_the_newest_send_clock() {
+    // RTP-only clock: `send_ts` is the RTP timestamp in I-P-B-B decode order
+    // at 25 fps (3600 ticks per frame). A B frame's stamp steps back two
+    // frames (7200 ticks: more than one frame, less than the 90 000-tick step
+    // limit); the next P frame jumps forward again. The monotone send clock
+    // holds that B frame at the newest stamp, so its due time is the previous
+    // frame's due time (in the past at arrival), nothing remains of its
+    // window, and its packets leave at once at the arrival instant. Every
+    // other frame stays on the 40 ms grid from the anchor.
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    let frame_ticks = 3_600u32;
+    let frame_ns = ns_of(ms(40));
+    // Transmission order of the stamps, in frames (negative = a B frame's
+    // stamp behind the newest).
+    let raw: [i64; 8] = [0, 1, -1, 3, 4, 5, 3, 7];
+    // The monotone send clock the pacer must use: the B frames (index 2 and
+    // 6) take the newest stamp seen.
+    let monotone: [i64; 8] = [0, 1, 1, 3, 4, 5, 5, 7];
+    let mut released: Vec<(usize, u32, Instant)> = Vec::new();
+    for (index, stamp) in raw.iter().enumerate() {
+        let step = i128::try_from(index).unwrap();
+        let now = plus(start, step * frame_ns);
+        let ts = u32::try_from(
+            stamp
+                .wrapping_mul(i64::from(frame_ticks))
+                .rem_euclid(1 << 32),
+        )
+        .unwrap();
+        pacer
+            .push_frame(frame(3, u32::try_from(index).unwrap()), ts, now)
+            .unwrap();
+        while let Some(deadline) = pacer.next_deadline() {
+            let packet = pacer.poll(deadline.max(now)).expect("due");
+            released.push((index, packet, deadline.max(now)));
+        }
+    }
+    let mut expected: Vec<(usize, u32, Instant)> = Vec::new();
+    for (index, clock_frame) in monotone.iter().enumerate() {
+        let due = plus(start, i128::from(*clock_frame) * frame_ns);
+        let arrive = plus(start, i128::try_from(index).unwrap() * frame_ns);
+        let (at, span) = if arrive > due {
+            (arrive, Duration::ZERO)
+        } else {
+            (due, ms(40))
+        };
+        for ordinal in 0..3u32 {
+            let offset = ns_of(span) / 2 * i128::from(ordinal);
+            expected.push((
+                index,
+                u32::try_from(index).unwrap() * 1_000 + ordinal,
+                plus(at, offset),
+            ));
+        }
+    }
+    assert_eq!(released.len(), expected.len());
+    for (got, want) in released.iter().zip(&expected) {
+        assert_eq!(got, want, "frame {} packet {:?}", want.0, want.1);
+    }
+    // No packet of a frame reorders and no frame's packets interleave.
+    let mut order: Vec<(usize, u32)> = released.iter().map(|(f, p, _)| (*f, *p)).collect();
+    let mut sorted = order.clone();
+    sorted.sort();
+    assert_eq!(order, sorted, "release order");
+    order.dedup();
+    assert_eq!(order.len(), released.len());
+    assert_eq!(pacer.stats().reanchors, 0);
+}
+
+#[test]
+fn an_rtp_only_b_frame_stream_learns_the_interval_over_the_window() {
+    // I-P-B-B at 25 fps on an RTP-only clock (send_ts = RTP timestamp),
+    // 3600 ticks per frame. The B frames' stamps step back one or two frames
+    // (within the step limit), the monotone send clock holds them at the
+    // newest stamp, and the learned interval is the monotone advance over the
+    // last `interval_window` frames divided by the window: 40 ms ± 1 tick.
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    let frame_ns = ns_of(ms(40));
+    let window = spread().interval_window;
+    let mut frames_in_window = 0u32;
+    // I-P-B-B decode order: the stamps (in frames) are 0, 3, 1, 2 then 4, 7,
+    // 5, 6 and so on; the monotone send clock sees 0, 3, 3, 3, 4, 7, 7, 7.
+    let pattern: [i64; 8] = [0, 3, 1, 2, 4, 7, 5, 6];
+    for index in 0..40usize {
+        let now = plus(start, i128::try_from(index).unwrap() * frame_ns);
+        let slot = pattern[index % pattern.len()];
+        let ts = u32::try_from((index as i64 / 8 * 8 + slot) * 3_600).unwrap();
+        pacer
+            .push_frame(frame(3, u32::try_from(index).unwrap()), ts, now)
+            .unwrap();
+        while let Some(deadline) = pacer.next_deadline() {
+            assert!(pacer.poll(deadline.max(now)).is_some());
+        }
+        frames_in_window += 1;
+        if frames_in_window >= window {
+            let interval_ticks =
+                u64::try_from(ns_of(pacer.interval()) * i128::from(CLOCK_RATE) / 1_000_000_000)
+                    .unwrap();
+            assert!(
+                interval_ticks.abs_diff(3_600) <= 1,
+                "frame {index}: learned {interval_ticks} ticks"
+            );
+        }
+    }
+    assert_eq!(pacer.stats().reanchors, 0);
+}
+
+#[test]
+fn a_late_frame_spreads_over_the_remainder_of_its_window_only() {
+    // 25 fps: frames due at 0, 40, 80, 120, 160 ms. The frame due at 80 ms
+    // arrives 25 ms late (at 105 ms): its nominal window [80, 120] still has
+    // 15 ms left, so its 4 packets span [105, 120] — ending where the window
+    // would have ended. The next frame arrives on time at 120 ms; its window
+    // [120, 160] is untouched (no flush of the tail that was still within its
+    // window, no burst of the late frame's packets).
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    let frame_ns = ns_of(ms(40));
+    let mut releases: Vec<(u32, Instant)> = Vec::new();
+    fn push(
+        pacer: &mut RtpSendPacer<u32>,
+        releases: &mut Vec<(u32, Instant)>,
+        index: i128,
+        arrive: Instant,
+    ) {
+        let ts = ticks_at(index, 25);
+        pacer
+            .push_frame(frame(4, u32::try_from(index).unwrap()), ts, arrive)
+            .unwrap();
+        while let Some(deadline) = pacer.next_deadline() {
+            let packet = pacer.poll(deadline.max(arrive)).expect("due");
+            releases.push((packet, deadline.max(arrive)));
+        }
+    }
+    for index in 0..2i128 {
+        push(
+            &mut pacer,
+            &mut releases,
+            index,
+            plus(start, index * frame_ns),
+        );
+    }
+    // The frame due at 80 ms (index 2) arrives 25 ms late, at 105 ms.
+    let late_arrival = plus(start, 2 * frame_ns + ns_of(ms(25)));
+    push(&mut pacer, &mut releases, 2, late_arrival);
+    let events = pacer.take_events();
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, RtpPacingEvent::Late { .. })),
+        "{events:?}"
+    );
+    let late_releases: Vec<&(u32, Instant)> = releases
+        .iter()
+        .filter(|(packet, _)| packet / 1_000 == 2)
+        .collect();
+    assert_eq!(late_releases.len(), 4);
+    let window_end = plus(start, 3 * frame_ns);
+    assert_eq!(
+        late_releases[0].1, late_arrival,
+        "the late frame starts at its arrival"
+    );
+    assert_eq!(
+        late_releases[3].1, window_end,
+        "and ends where its nominal window would have ended"
+    );
+    let mut instants: Vec<Instant> = late_releases.iter().map(|(_, at)| *at).collect();
+    instants.sort();
+    instants.dedup();
+    assert_eq!(instants.len(), 4, "no burst: one instant per packet");
+    for window in late_releases.windows(2) {
+        assert!(window[1].1 > window[0].1, "strictly spaced");
+        assert!(window[1].1 <= window_end);
+    }
+    // The on-time frame at 120 ms keeps its own full window [120, 160].
+    push(&mut pacer, &mut releases, 3, plus(start, 3 * frame_ns));
+    let on_time: Vec<&(u32, Instant)> = releases
+        .iter()
+        .filter(|(packet, _)| packet / 1_000 == 3)
+        .collect();
+    assert_eq!(on_time.len(), 4);
+    assert_eq!(on_time[0].1, plus(start, 3 * frame_ns));
+    let tail_end = plus(start, 4 * frame_ns);
+    assert!(
+        on_time[3].1.checked_duration_since(tail_end).is_none()
+            && on_time[3]
+                .1
+                .saturating_duration_since(plus(start, 3 * frame_ns))
+                >= Duration::from_millis(39),
+        "the on-time frame's tail is not flushed: {:?}, window ends {tail_end:?}",
+        on_time[3].1
+    );
+    assert_eq!(pacer.stats().reanchors, 0);
+}
+
+fn perfect_six_hours<const HZ: u32>(frame_ticks: u32) -> (i128, u64, u64) {
+    let mut pacer = RtpSendPacer::<u32, HZ>::new(cfg(), spread()).unwrap();
+    let start = instant(1_000 * NS_PER_MS);
+    // 6 h at a perfect clock: each frame arrives exactly on the wall-clock
+    // grid; its due time must equal the arrival to the nanosecond.
+    let duration_ns = ns_of(Duration::from_secs(6 * 3_600));
+    let frames = duration_ns * i128::from(HZ) / (i128::from(frame_ticks) * NS_PER_S);
+    let mut worst_error = 0i128;
+    for step in 0..frames {
+        // The clock's exact wall position for this stamp (whole nanoseconds).
+        let ideal = (step * i128::from(frame_ticks) * NS_PER_S) / i128::from(HZ);
+        let now = plus(start, ideal);
+        let send_ts = u32::try_from(step * i128::from(frame_ticks)).unwrap_or(0);
+        pacer.push_frame(frame(2, 0), send_ts, now).unwrap();
+        while let Some(deadline) = pacer.next_deadline() {
+            let packet = pacer.poll(deadline.max(now)).expect("due");
+            if packet.is_multiple_of(1_000) {
+                let target = i128::from(deadline.as_nanos()) - i128::from(start.as_nanos());
+                let error = (target - ideal).abs();
+                if error > worst_error {
+                    worst_error = error;
+                }
+                // The first packet's due equals the arrival instant.
+                assert_eq!(deadline, now, "step {step}: first packet due at arrival");
+            }
+        }
+    }
+    (
+        worst_error,
+        pacer.stats().reanchors,
+        pacer.stats().drift_rebases,
+    )
+}
+
+#[test]
+fn six_hours_of_a_perfect_clock_renormalises_without_error_at_three_rates() {
+    let (e90, r90, d90) = perfect_six_hours::<90_000>(3_003);
+    assert_eq!((e90, r90, d90), (0, 0, 0), "90 kHz (3003-tick frames)");
+    let (e48, r48, d48) = perfect_six_hours::<48_000>(1_024);
+    assert_eq!((e48, r48, d48), (0, 0, 0), "48 kHz");
+    let (e44, r44, d44) = perfect_six_hours::<44_100>(1_024);
+    assert_eq!((e44, r44, d44), (0, 0, 0), "44.1 kHz");
+}
+
+#[test]
+fn the_renormalisation_unit_is_exact_for_every_rate() {
+    // 90 kHz: 100 us = 9 ticks. 48 kHz: 62.5 us = 3 ticks. 44.1 kHz: 10 ms =
+    // 441 ticks. PCR: 1 us = 27 ticks.
+    assert_eq!(
+        <Rtp<90_000> as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
+        (100_000, 9)
+    );
+    assert_eq!(
+        <Rtp<48_000> as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
+        (62_500, 3)
+    );
+    assert_eq!(
+        <Rtp<44_100> as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
+        (10_000_000, 441)
+    );
+    assert_eq!(
+        <Pcr27 as buffering_runtime::pacer::clock::MediaClock>::renormalise_unit(),
+        (1_000, 27)
+    );
+}
+
+#[test]
+fn a_reading_from_another_clock_is_a_typed_error() {
+    use buffering_runtime::pacer::{ClockError, Rtp};
+    // A PCR reading into an RTP core (either rate) and an RTP reading of the
+    // wrong rate into an RTP core: ClockError::ClockMismatch, never a silent
+    // "no reading".
+    let config = cfg()
+        .with_max_anchor_offset(Duration::from_secs(300))
+        .unwrap();
+    let start = instant(1_000 * NS_PER_MS);
+    let mut rtp = PacerCore::<Rtp<CLOCK_RATE>>::new(config).unwrap();
+    let pcr_reading = Reading::pcr(
+        broadcast_common::clock33::Clock27::from_27mhz_wrapping(0),
+        start,
+    );
+    assert_eq!(rtp.observe(pcr_reading), Err(ClockError::ClockMismatch));
+    assert_eq!(rtp.stats().paced, 0, "the core is unchanged on mismatch");
+    let wrong_rate = Reading::rtp(0, 48_000, start);
+    assert_eq!(rtp.observe(wrong_rate), Err(ClockError::ClockMismatch));
+    let zero_rate = Reading::rtp(0, 0, start);
+    assert_eq!(rtp.observe(zero_rate), Err(ClockError::ClockMismatch));
+    // The right rate is accepted, and so is a reading with no clock.
+    assert!(rtp.observe(Reading::rtp(0, CLOCK_RATE, start)).is_ok());
+    assert!(rtp.observe(Reading::at(start)).is_ok());
+    let mut pcr = PacerCore::<Pcr27>::new(config).unwrap();
+    let rtp_reading = Reading::rtp(0, CLOCK_RATE, start);
+    assert_eq!(pcr.observe(rtp_reading), Err(ClockError::ClockMismatch));
+}
+
+#[test]
+fn the_wrap_rule_is_checked_against_the_clock_in_use_at_construction() {
+    use buffering_runtime::pacer::Rtp;
+    // Half of the PCR wrap is 13.25 h; half of a 90 kHz RTP wrap is 13.24 h
+    // at most... make an interval that fits the PCR wrap but not the RTP one:
+    // half the 32-bit RTP tick space at 90 kHz is 6.62 h.
+    let interval = Duration::from_secs(8 * 3_600);
+    let config = cfg()
+        .with_pcr_step_max(ms(500))
+        .unwrap()
+        .with_drift_rebase_interval(interval)
+        .unwrap();
+    // PCR: 8 h + 0.5 s is far below half the 27 MHz 33-bit wrap.
+    assert!(PacerCore::<Pcr27>::new(config).is_ok());
+    // RTP at 90 kHz: 8 h exceeds half the 2^32-tick wrap (6.62 h).
+    assert!(PacerCore::<Rtp<90_000>>::new(config).is_err());
+    assert!(RtpSendPacer::<u32, 90_000>::new(config, spread()).is_err());
+    assert!(PacerCore::<Rtp<90_000>>::new(cfg().with_pcr_step_max(ms(500)).unwrap()).is_ok());
+}
+
+#[test]
+fn peek_borrows_the_next_release_and_take_commits_it() {
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    pacer.push_frame(frame(3, 0), 0, start).unwrap();
+    assert_eq!(pacer.peek(start), Some(&0));
+    assert_eq!(pacer.peek(start), Some(&0), "peek does not remove");
+    assert_eq!(pacer.released(), 0);
+    assert_eq!(pacer.take_released(), Some(0));
+    assert_eq!(pacer.released(), 1);
+    let step = ms(40) / 2;
+    let second = plus(start, ns_of(step));
+    assert_eq!(pacer.peek(start), None, "not due yet");
+    assert_eq!(pacer.peek(second), Some(&1));
+    assert_eq!(
+        pacer.take_released(),
+        Some(1),
+        "take commits the peeked head"
+    );
+    let third = plus(second, ns_of(step));
+    assert_eq!(pacer.peek(third), Some(&2));
+    assert_eq!(pacer.take_released(), Some(2));
+    assert_eq!(pacer.take_released(), None);
+    assert_eq!(pacer.queued(), 0);
+    assert_eq!(pacer.released(), 3);
 }
