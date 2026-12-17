@@ -1502,6 +1502,8 @@ mod tests {
     }
 
     const PROGRAMME: mpeg_ts::pid::Pid = mpeg_ts::pid::Pid::from_const(0x0100);
+    /// TR 101 290's 100 ms PCR step bound.
+    const MAX_STEP: core::time::Duration = core::time::Duration::from_millis(100);
 
     /// A TS packet on `pid` carrying `pcr` (27 MHz ticks), adaptation-field
     /// only, optionally with the `discontinuity_indicator`.
@@ -1559,43 +1561,42 @@ mod tests {
                 (9, 1080 * 300, false),
             ],
         );
-        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME);
-        let rows = clock.push(&stream);
+        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME, MAX_STEP);
+        let rows = clock.push(&stream, |_| {});
         // Rows of seven TS packets start at bytes 0, 1316 and 2632.
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0].payload.len(), MAX_PAYLOAD);
         assert_eq!(
-            rows[0].timestamp,
-            OFFSET + 1_000,
-            "a row before the first PCR takes its time (1000 ticks)"
+            rows[0].timestamp, OFFSET,
+            "a row before the first PCR takes the initial offset"
         );
         // Byte 1316 lies between (5*188+10 = 950, 1040 ticks) and
         // (9*188+10 = 1702, 1080 ticks): 1040 + 40 * (1316 - 950) / 752 =
         // 1059.47 ticks, floored.
-        assert_eq!(rows[1].timestamp, OFFSET + 1_059);
+        assert_eq!(rows[1].timestamp, OFFSET + 59);
         // Byte 2632 extrapolates past the last PCR at the measured rate:
         // 1080 + 40 * (2632 - 1702) / 752 = 1129.47 ticks.
-        assert_eq!(rows[2].timestamp, OFFSET + 1_129);
+        assert_eq!(rows[2].timestamp, OFFSET + 129);
     }
 
     #[test]
     fn a_row_after_the_last_pcr_is_stamped_at_once_at_the_last_rate() {
         const OFFSET: u32 = 7;
-        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME);
+        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME, MAX_STEP);
         let head = ts_stream(10, &[(1, 1000 * 300, false), (5, 1040 * 300, false)]);
-        let head_rows = clock.push(&head);
+        let head_rows = clock.push(&head, |_| {});
         // Starts 0 and 1316: 1000 ticks, then 1040 + 40 * (1316 - 950) / 752.
         assert_eq!(
             head_rows
                 .iter()
                 .map(|row| row.timestamp)
                 .collect::<alloc::vec::Vec<_>>(),
-            alloc::vec![OFFSET + 1_000, OFFSET + 1_059]
+            alloc::vec![OFFSET, OFFSET + 59]
         );
         // PCR-less packets keep arriving: every row is stamped at once, past
         // the last PCR, at the last measured rate (40 ticks per 752 bytes).
         let tail = ts_stream(20, &[]);
-        let tail_rows = clock.push(&tail);
+        let tail_rows = clock.push(&tail, |_| {});
         assert_eq!(tail_rows.len(), 3);
         // Starts 1880, 3196 and 4512.
         assert_eq!(
@@ -1603,14 +1604,14 @@ mod tests {
                 .iter()
                 .map(|row| row.timestamp)
                 .collect::<alloc::vec::Vec<_>>(),
-            alloc::vec![OFFSET + 1_089, OFFSET + 1_159, OFFSET + 1_229]
+            alloc::vec![OFFSET + 89, OFFSET + 159, OFFSET + 229]
         );
     }
 
     #[test]
     fn the_clock_stays_monotonic_and_continuous_across_a_discontinuity() {
         const OFFSET: u32 = 7;
-        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME);
+        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME, MAX_STEP);
         let part = ts_stream(
             16,
             &[
@@ -1620,23 +1621,23 @@ mod tests {
                 (13, 40 * 300, false),
             ],
         );
-        let rows = clock.push(&part);
+        let rows = clock.push(&part, |_| {});
         let stamps: alloc::vec::Vec<u32> = rows.iter().map(|r| r.timestamp).collect();
         assert!(stamps.windows(2).all(|w| w[0] <= w[1]), "{stamps:?}");
         // Byte 1316 interpolates toward the discontinuity anchor at
         // 9*188+10 = 1702, which continues the previous interval's rate
         // (40 ticks per 752 bytes): 1040 + 40 * (1316 - 950) / 752 = 1059.47.
-        assert_eq!(stamps[1], OFFSET + 1_059);
+        assert_eq!(stamps[1], OFFSET + 59);
         // Byte 2632 lies between the discontinuity anchor (1702, continuing at
         // 1080 ticks) and the next PCR (13*188+10 = 2454, 40 ticks on):
         // 1080 + 40 * (2632 - 1702) / 752 = 1129.47.
-        assert_eq!(stamps[2], OFFSET + 1_129);
+        assert_eq!(stamps[2], OFFSET + 129);
     }
 
     #[test]
     fn a_flagged_forward_jump_does_not_jump_the_rtp_clock() {
         const ONE_HOUR_90K: u64 = 3_600 * 90_000;
-        let mut clock = Mp2tTransmissionClock::new(0, PROGRAMME);
+        let mut clock = Mp2tTransmissionClock::new(0, PROGRAMME, MAX_STEP);
         // Anchors at packets 1, 5, 9 (flagged, one hour ahead) and 13 (40
         // ticks on from the new base).
         let stream = ts_stream(
@@ -1648,7 +1649,7 @@ mod tests {
                 (13, (1040 + ONE_HOUR_90K + 40) * 300, false),
             ],
         );
-        let rows = clock.push(&stream);
+        let rows = clock.push(&stream, |_| {});
         let stamps: alloc::vec::Vec<u32> = rows.iter().map(|r| r.timestamp).collect();
         // The flagged jump re-anchors on the old rate: the clock stays at
         // ~1000..1160 ticks, never at 1000 + 3 600 * 90 000.
@@ -1662,10 +1663,10 @@ mod tests {
     #[test]
     fn the_clock_wraps_at_32_bits() {
         let offset = u32::MAX - 1_000;
-        let mut clock = Mp2tTransmissionClock::new(offset, PROGRAMME);
+        let mut clock = Mp2tTransmissionClock::new(offset, PROGRAMME, MAX_STEP);
         // Two PCRs 24 packets apart, 0 and 2000 90 kHz ticks.
         let stream = ts_stream(30, &[(1, 0, false), (25, 2000 * 300, false)]);
-        let rows = clock.push(&stream);
+        let rows = clock.push(&stream, |_| {});
         assert_eq!(rows[0].timestamp, offset, "first PCR's time");
         // The last row starts at 5264, past the PCR at 25*188+10 = 4710,
         // extrapolated at 600000 ticks per (4710 - 198) bytes: 2245.56 ticks.
