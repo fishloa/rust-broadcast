@@ -3,17 +3,27 @@
 //! The target of a packet is `anchor_wall + (last_pcr - anchor_pcr) / 27 MHz`,
 //! with the 33-bit wrap taken by [`broadcast_common::clock33`]. The anchor is
 //! the wall instant of the first PCR, of a flagged discontinuity or of a
-//! re-anchor; non-PCR packets take the newest PCR's target. Over each
-//! `drift_rebase_interval` the pacer tracks the smallest and largest signed
-//! offset of the PCR packets and, at the first PCR packet after it, moves the
-//! anchor by the offset every one of them shared when that exceeds the
-//! `drift_rebase_tolerance` deadband, so one outlier never moves it and a
-//! drained backlog is not baked in. A lag or lead held past
-//! `behind_threshold` for `offset_settle`, without shrinking by more than the
-//! deadband, re-anchors, so an unflagged PCR step below `pcr_step_max` does
-//! not persist. On PCR packets the anchor is
-//! advanced by whole microseconds of PCR time, keeping each target exact and
-//! the PCR distance from the anchor far below half the wrap. All numbers come
+//! re-anchor; non-PCR packets take the newest PCR's target.
+//!
+//! Drift is corrected with a minimum-delay estimate. Over each
+//! `drift_rebase_interval` the pacer records, on PCR packets only, the largest
+//! offset `target - now`, which belongs to the least-delayed arrival. At the
+//! first PCR packet after the interval, when the window held at least two PCR
+//! samples and that offset lies outside the `drift_rebase_tolerance`
+//! deadband, the anchor moves by it (clamped at `Instant` zero), so the
+//! least-delayed PCR of the window would have been released at its arrival.
+//! Late arrivals, such as a stall burst, never raise that offset; an early
+//! outlier moves the anchor at most once and the next window moves it back.
+//!
+//! A lag or lead past `behind_threshold` that every PCR packet keeps for
+//! `offset_settle` re-anchors, so an unflagged PCR step below `pcr_step_max`
+//! does not persist. The streak restarts when the size of the offset falls
+//! more than the deadband below its peak in the streak, so a lag that grows
+//! and then drains does not re-anchor.
+//!
+//! On PCR packets the anchor is advanced by whole microseconds of PCR time,
+//! keeping each target exact and the PCR distance from the anchor far below
+//! half the wrap. All numbers come
 //! from [`PacerConfig::for_profile`] and its `with_*` setters; the caller owns
 //! the clock and never lets the pacer read one.
 
@@ -62,9 +72,9 @@ pub struct PacerConfig {
     /// correction, and the PCR span after which the anchor is advanced
     /// without moving any target.
     pub drift_rebase_interval: Duration,
-    /// Deadband: a drift correction happens only when every PCR packet of an
-    /// interval was held, or late, by more than this; an offset-settle streak
-    /// restarts when the offset shrinks by more than this.
+    /// Deadband: a drift correction happens only when the largest PCR
+    /// offset of a window lies further than this from zero; an offset-settle
+    /// streak restarts when the offset falls more than this below its peak.
     pub drift_rebase_tolerance: Duration,
     /// Maximum signed PCR step accepted without re-anchoring.
     pub pcr_step_max: Duration,
@@ -250,8 +260,8 @@ pub enum PacerEvent {
     Anchored,
     /// The anchor moved because the PCR or the offset broke its limits.
     Reanchored(ReanchorCause),
-    /// Every PCR packet of the last interval was held, or late, by more than
-    /// the deadband, and the anchor moved by that shared offset.
+    /// The largest PCR offset of the last interval lay outside the deadband,
+    /// and the anchor moved by it.
     DriftRebased,
     /// `now` was past the target by more than the configured threshold.
     Behind {
