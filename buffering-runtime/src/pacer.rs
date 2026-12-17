@@ -236,7 +236,7 @@ impl Release {
 pub struct PacerStats {
     /// Current anchor wall instant.
     pub anchor: Instant,
-    /// Packets released without a re-anchor or a behind report.
+    /// Packets given a release instant and not reported behind.
     pub paced: u64,
     /// Releases with a target ahead of `now`.
     pub ahead: u64,
@@ -322,13 +322,10 @@ impl PcrPacer {
             }
         }
 
-        let target = match self.anchor_pcr {
-            None => return Release { at: None, event },
-            Some(anchor_pcr) => {
-                let last = self.last_pcr.expect("an anchor has a last PCR");
-                shift(self.anchor_wall, elapsed_nanos(anchor_pcr, last))
-            }
+        let (Some(anchor_pcr), Some(last)) = (self.anchor_pcr, self.last_pcr) else {
+            return Release { at: None, event };
         };
+        let target = shift(self.anchor_wall, elapsed_nanos(anchor_pcr, last));
 
         let ahead = target.checked_duration_since(now).unwrap_or(Duration::ZERO);
         let behind = now.checked_duration_since(target).unwrap_or(Duration::ZERO);
