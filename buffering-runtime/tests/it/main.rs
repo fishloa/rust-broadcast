@@ -10,6 +10,7 @@ mod no_float_guard;
 mod oracles;
 mod pacer;
 mod pacer_fixture;
+mod pacer_rtp;
 mod properties;
 mod real_traces;
 mod registered_track_gate;

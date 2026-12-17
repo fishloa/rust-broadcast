@@ -54,6 +54,13 @@ pub enum ConfigField {
     PacerOffsetSettle,
     /// Two pacer values contradict each other.
     PacerOrdering,
+    /// RTP send pacer spread is zero over zero, above one, or a hold is zero.
+    RtpSpread,
+    /// RTP send pacer initial interval, late threshold or hold is zero, or
+    /// the burst bound is zero.
+    RtpBounds,
+    /// An RTP clock rate is zero.
+    RtpClockRate,
 }
 
 impl ConfigField {
@@ -85,6 +92,9 @@ impl ConfigField {
             Self::PacerBehind => "behind_threshold",
             Self::PacerOffsetSettle => "offset_settle",
             Self::PacerOrdering => "pacer_ordering",
+            Self::RtpSpread => "rtp_spread",
+            Self::RtpBounds => "rtp_bounds",
+            Self::RtpClockRate => "rtp_clock_rate",
         }
     }
 }
