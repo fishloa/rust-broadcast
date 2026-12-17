@@ -1,6 +1,14 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `udp_push` output (issue #5018): pushes the route's MPEG-2 TS to a `udp://host:port` (raw TS, 1 to 7 whole TS packets per datagram, default 7) or `rtp://host:port` (RFC 2250 §2 through `rtp_packet::payload::mp2t::Packetiser`, payload type 33, 90 kHz, timestamps from the transmission-time PCR clock) destination. Config keys over `socket` (receive buffer, reuse flags, `send_ttl` = the IPv4 multicast TTL / IPv6 hop limit, `send_interface`), `datagram_packets` and `pacer` overrides (live-edge preset from `multimux::push::pacer_defaults`); the socket is opened through `broadcast_net::udp_bind::bind_udp` with the route's `UdpOptions`. The CLI gains `--udp-push <URL>`. `OutputKind::RtspPush` gains `pacer`.
+
+### Changed
+
+- Every multimux TS push target (RTSP, UDP and RTP) is paced by `buffering_runtime::pacer::PcrPacer` on the live-edge preset: each muxed chunk waits until the PCR of its last TS packet is due, then leaves, so datagrams spread over the stream's PCR span instead of one burst. Nothing is re-timed and no PCR is rewritten. `UdpSocketSpec` gains `send_ttl` and `send_interface` (refused on inputs and SRT sockets).
+
 ### Fixed
 
 - RTSP push stamps each RTP packet with the target transmission time of its first TS byte on the 90 kHz clock, offset by a random per-connection initial timestamp (RFC 3550 §5.1), instead of one timestamp set at RECORD: the programme's PCR timeline (`mpeg_ts::pcr::PcrTimeline` on the muxer's PCR PID; RFC 2250 §2; ETSI TS 102 034 Annex A) interpolated by byte position between successive PCRs, so timestamps are monotonic across B-frames and the audio/video interleave, stay continuous across a source discontinuity, and keep advancing at the last measured rate while the PCR track is silent. An unflagged PCR step beyond 100 ms either way (outside the 0..=100 ms ETSI TR 101 290 indicator 2.3b allows, and the ISO/IEC 13818-1 §2.7.2 PCR interval bound) re-anchors the clock instead of jumping it, and when the muxer moves its PCR to another PID (video joining an audio-only push) the clock follows it. Through a video stall that resumes, the stamps stay monotone and no step exceeds the stall plus one PCR interval; the muxer's fill PCRs over such a stall arrive bunched, which is #5022. No row waits for a future PCR. The RTCP sender report owed at RECORD follows the first RTP packet and pairs its NTP timestamp with that packet's RTP timestamp (RFC 3550 §6.4.1); each later report's RTP timestamp is the last packet's timestamp plus the wall time elapsed since it was sent, so its NTP and RTP fields describe the same instant. `fixtures/golden/rtsp/push-wire.golden` is re-blessed for the moved sender report (#5020).

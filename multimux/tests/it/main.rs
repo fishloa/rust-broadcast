@@ -43,6 +43,7 @@ mod push_rtsp_timestamps;
 mod push_rtsp_wire_order;
 #[cfg(test)]
 mod push_ts_stream;
+mod push_udp_rtp;
 mod push_wire_goldens;
 mod reconnect_in_progress;
 mod reconnect_policy;

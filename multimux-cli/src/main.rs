@@ -103,6 +103,11 @@ struct Cli {
     /// Push to a remote RTSP server (ANNOUNCE/RECORD). Repeatable.
     #[arg(long, value_name = "URL")]
     rtsp_push: Vec<String>,
+
+    /// Push MPEG-2 TS to a UDP destination (raw TS in `udp://host:port`, RFC
+    /// 2250 RTP in `rtp://host:port`). Repeatable.
+    #[arg(long, value_name = "URL")]
+    udp_push: Vec<String>,
 }
 
 /// Parse `--outputs`'s comma-separated tokens into [`OutputKind`]s (or
@@ -146,6 +151,17 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
             url: url.clone(),
             format: None,
             reconnect: None,
+            pacer: None,
+        });
+    }
+    for url in &cli.udp_push {
+        out.push(OutputKind::UdpPush {
+            socket: multimux::config::UdpSocketSpec::default(),
+            url: url.clone(),
+            format: None,
+            reconnect: None,
+            datagram_packets: None,
+            pacer: None,
         });
     }
     Ok(out)
@@ -373,6 +389,32 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["llhls", "srt_push"]
         );
+    }
+
+    #[test]
+    fn udp_push_flag_adds_a_udp_push_output() {
+        let cli = Cli::parse_from([
+            "multimux",
+            "--rtsp",
+            "rtsp://cam.local/stream",
+            "--name",
+            "cam1",
+            "--udp-push",
+            "rtp://239.0.0.1:5004",
+        ]);
+        let cfg = build_config(cli).unwrap();
+        assert_eq!(
+            cfg.routes[0]
+                .outputs
+                .iter()
+                .map(OutputKind::name)
+                .collect::<Vec<_>>(),
+            vec!["llhls", "udp_push"]
+        );
+        assert!(matches!(
+            &cfg.routes[0].outputs[1],
+            OutputKind::UdpPush { url, .. } if url == "rtp://239.0.0.1:5004"
+        ));
     }
 
     #[test]

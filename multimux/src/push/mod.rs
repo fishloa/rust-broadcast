@@ -44,9 +44,14 @@
 pub(crate) mod cmaf;
 pub(crate) mod dashif;
 pub(crate) mod egress;
+pub(crate) mod pacer;
 pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
+pub mod udp;
+
+pub use pacer::{PacerSpec, pacer_defaults};
+pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
 
 /// What a push session's TS muxer holds back while the PCR track is silent:
 /// 64 MiB, multimux's own default.

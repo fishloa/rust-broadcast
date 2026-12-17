@@ -70,8 +70,8 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     // Push one second of media paced in real time (what a live push does), so
     // each packet's transmission-time timestamp tracks the wall clock.
     let (specs, samples) = paced_second();
-    let mut last_send_window = (tokio::time::Instant::now(), tokio::time::Instant::now());
-    let start = tokio::time::Instant::now();
+    let push_start = tokio::time::Instant::now();
+    let start = push_start;
     transport
         .media_muxer()
         .expect("a TS push carries its own mux")
@@ -85,14 +85,10 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
             .encode_sample(*track_id, sample)
             .expect("encode sample");
         for message in messages {
-            let before = tokio::time::Instant::now();
             tokio::time::timeout(GUARD, transport.send(&message))
                 .await
                 .expect("send")
                 .expect("send");
-            if !message.is_empty() {
-                last_send_window = (before, tokio::time::Instant::now());
-            }
         }
     }
     let held = transport
@@ -101,15 +97,12 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         .flush()
         .expect("flush muxer");
     for message in held {
-        let before = tokio::time::Instant::now();
         tokio::time::timeout(GUARD, transport.send(&message))
             .await
             .expect("send")
             .expect("send");
-        if !message.is_empty() {
-            last_send_window = (before, tokio::time::Instant::now());
-        }
     }
+    let last_send_window = (push_start, tokio::time::Instant::now());
     tokio::time::sleep(RTCP_SENDER_REPORT_INTERVAL + MARGIN).await;
     // An empty send triggers the periodic report without adding media.
     tokio::time::timeout(GUARD, transport.send(&[]))
@@ -188,8 +181,9 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         _ => 0,
     };
     // The sender's instant of the last packet is only known to the test to
-    // within the duration of the call that wrote it, so that window is added
-    // to the tolerance.
+    // within the real-time schedule that paced and wrote it (the push's own
+    // span: the first and last packet leave one PCR span apart, each write
+    // taking a little time), so that window is added to the tolerance.
     let send_window = i128::try_from(
         last_send_window
             .1

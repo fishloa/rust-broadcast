@@ -1996,7 +1996,48 @@ fn spawn_push_outputs(
                 url,
                 format,
                 reconnect,
+                pacer,
             } => {
+                let url = url.clone();
+                let format = format.unwrap_or(crate::config::PushFormat::Ts);
+                let reconnect = reconnect
+                    .clone()
+                    .unwrap_or_else(crate::config::default_push_reconnect);
+                let pacer = match pacer {
+                    Some(spec) => spec.resolve()?,
+                    None => crate::push::PacerSpec::live_edge(),
+                };
+                handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
+                    let (url, reconnect, pacer) = (url.clone(), reconnect.clone(), pacer.clone());
+                    async move {
+                        tracing::info!(url = %crate::redact::redact_destination(&url), "RTSP push output starting");
+                        let config = crate::push::RtspTransportConfig::default().with_pacer(pacer);
+                        crate::push::drive_push::<crate::push::RtspTransport>(
+                            trunk, url, config, format, reconnect, cancel,
+                        )
+                        .await;
+                    }
+                }));
+            }
+            crate::output::OutputKind::UdpPush {
+                url,
+                format,
+                reconnect,
+                socket,
+                datagram_packets,
+                pacer,
+            } => {
+                let datagram_packets =
+                    datagram_packets.unwrap_or(crate::defaults::PUSH_DATAGRAM_PACKETS);
+                let udp = crate::config::push_udp_options(
+                    socket,
+                    socket.send_ttl.or(Some(crate::defaults::PUSH_SEND_TTL)),
+                    socket.send_interface.as_deref(),
+                )?;
+                let pacer = match pacer {
+                    Some(spec) => spec.resolve()?,
+                    None => crate::push::PacerSpec::live_edge(),
+                };
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
@@ -2004,10 +2045,14 @@ fn spawn_push_outputs(
                     .unwrap_or_else(crate::config::default_push_reconnect);
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect) = (url.clone(), reconnect.clone());
+                    let (udp, pacer) = (udp.clone(), pacer.clone());
                     async move {
-                        tracing::info!(url = %crate::redact::redact_destination(&url), "RTSP push output starting");
-                        let config = crate::push::RtspTransportConfig::default();
-                        crate::push::drive_push::<crate::push::RtspTransport>(
+                        tracing::info!(url = %crate::redact::redact_destination(&url), "UDP/RTP push output starting");
+                        let config = crate::push::UdpTransportConfig::default()
+                            .with_udp(udp)
+                            .with_datagram_packets(datagram_packets)
+                            .with_pacer(pacer);
+                        crate::push::drive_push::<crate::push::UdpTransport>(
                             trunk, url, config, format, reconnect, cancel,
                         )
                         .await;

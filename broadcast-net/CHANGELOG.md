@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `net::UdpOptions::send_ttl` (`with_send_ttl`) and `UdpOptions::send_interface` (`with_send_interface`), applied by `udp_bind::bind_udp` as the IPv4 multicast TTL / IPv6 hop limit and the outgoing multicast interface (`IP_MULTICAST_IF` / `IPV6_MULTICAST_IF`) (issue #5018).
 
 ## [0.2.0] - 2026-12-08
 ### Changed

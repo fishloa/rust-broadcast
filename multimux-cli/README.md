@@ -20,7 +20,7 @@ This pulls the RTSP camera and serves it as LL-HLS at `http://localhost:8080/cam
 
 - Serve one RTSP camera as LL-HLS: `--rtsp <URL> --name <NAME>` (example 1 below).
 - Serve DASH from the same ingest as well: `--dash`, or `--outputs llhls,dash`; the MPD is `/<name>/manifest.mpd`.
-- Relay the stream to other servers while serving it: `--srt-push <URL>`, `--rtmp-push <URL>`, `--rtsp-push <URL>`, each repeatable.
+- Relay the stream to other servers while serving it: `--srt-push <URL>`, `--rtmp-push <URL>`, `--rtsp-push <URL>`, `--udp-push <URL>` (MPEG-2 TS to `udp://host:port` or RFC 2250 RTP to `rtp://host:port`), each repeatable.
 - Trade latency against reloads and memory: `--target-duration <SECS>`, `--part-ms <MS>`, `--window <N>`; the [latency notes](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/broadcast-origin.md) explain the choices.
 - Listen on another address or port: `--bind <ADDR>`.
 - Serve many routes, or inputs other than RTSP: `--config <FILE>` (example 2 below, and [`multi-output.json`](https://github.com/fishloa/rust-broadcast/blob/main/multimux/examples/multi-output.json)).
@@ -48,6 +48,7 @@ There are no subcommands: `multimux` takes either the quick-start flags or `--co
 | `--srt-push <URL>` | none | Push to a remote SRT listener (caller mode). Repeatable. |
 | `--rtmp-push <URL>` | none | Push to a remote RTMP server (client publish). Repeatable. |
 | `--rtsp-push <URL>` | none | Push to a remote RTSP server (`ANNOUNCE`/`RECORD`). Repeatable. |
+| `--udp-push <URL>` | none | Push MPEG-2 TS to `udp://host:port` (raw TS) or `rtp://host:port` (RFC 2250 RTP). Repeatable. |
 | `-h`, `--help` | | Print help; `--help` prints the long form. |
 | `-V`, `--version` | | Print the version. |
 

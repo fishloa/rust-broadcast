@@ -51,3 +51,15 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// does not exist yet (RFC 8216bis §6.2.5.2 speaks of three target durations;
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Whole 188-byte TS packets one `udp_push` datagram carries by default:
+/// seven, the RFC 2250 §2 maximum.
+pub(crate) const PUSH_DATAGRAM_PACKETS: u8 = 7;
+
+/// The range of `datagram_packets` a `udp_push` output accepts: one whole
+/// packet up to the RFC 2250 §2 maximum of seven.
+pub(crate) const PUSH_DATAGRAM_PACKETS_RANGE: (u8, u8) = (1, PUSH_DATAGRAM_PACKETS);
+
+/// Default `send_ttl` of a `udp_push`/`rtp_push` socket: one hop, the RFC 1112
+/// default an operator raises to cross routers.
+pub(crate) const PUSH_SEND_TTL: u32 = 1;

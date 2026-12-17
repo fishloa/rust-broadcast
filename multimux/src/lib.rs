@@ -36,7 +36,7 @@
 //!   `examples/multi-output.json` (loaded by `examples/load_config.rs`).
 //! - **Add an input, output or auth scheme from another crate?**
 //!   [`SchemeRegistry`] and [`InputFactory`], `examples/custom_scheme.rs`.
-//! - **Push a trunk to a remote RTMP/RTSP/SRT server?** [`push::PushTransport`],
+//! - **Push a trunk to a remote RTMP/RTSP/SRT server, or MPEG-2 TS over UDP/RTP (`udp_push`, PCR-paced)?** [`push::PushTransport`],
 //!   `examples/broadcast-origin.json`.
 //! - **Expose health and Prometheus metrics?** [`prometheus`] and
 //!   [`origin::router`], `examples/broadcast-origin.md`.

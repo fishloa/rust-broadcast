@@ -980,6 +980,7 @@ mod config_tests {
                     url: url.to_string(),
                     format: None,
                     reconnect: None,
+                    pacer: None,
                 }],
                 dvr: DvrConfig::default(),
                 ts_hls_cut: Default::default(),
@@ -1080,6 +1081,7 @@ mod config_tests {
                 url: "rtsp://h/live".into(),
                 format: None,
                 reconnect: Some(rp(&[0, 1_000], 30_000)),
+                pacer: None,
             },
         ] {
             let cfg = Config {
@@ -4230,6 +4232,179 @@ mod pinned_limits {
         assert_eq!(
             rendered,
             r#"SignedUrlKeySpec { kid: "kid-7", secret: "***" }"#
+        );
+    }
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod udp_push_config_tests {
+    use super::super::*;
+
+    fn route_with(output: OutputKind) -> Config {
+        Config {
+            routes: vec![Route {
+                damage_policy: Default::default(),
+                name: "x".into(),
+                input: InputSpec::Rtsp {
+                    url: "rtsp://a".into(),
+                    auth: None,
+                },
+                outputs: vec![output],
+                dvr: DvrConfig::default(),
+                ts_hls_cut: Default::default(),
+                ts_hls_idr_fallback: Default::default(),
+                declared_bandwidth_bps: None,
+                audio_renditions: Vec::new(),
+                audio_rendition_sources: Vec::new(),
+                closed_caption_overrides: Vec::new(),
+                audio_profiles: Vec::new(),
+                subtitles: true,
+            }],
+            ..Config::default()
+        }
+    }
+
+    fn field(err: MultimuxError) -> ConfigField {
+        match err {
+            MultimuxError::ConfigInvalid { field, .. } => field,
+            other => panic!("expected ConfigInvalid, got {other:?}"),
+        }
+    }
+
+    fn udp(output: &str, packets: Option<u8>, socket: UdpSocketSpec) -> OutputKind {
+        OutputKind::UdpPush {
+            url: output.into(),
+            format: None,
+            reconnect: None,
+            socket,
+            datagram_packets: packets,
+            pacer: None,
+        }
+    }
+
+    /// `udp_push` accepts `udp://` and `rtp://` host:port destinations and
+    /// refuses another scheme, a missing port or a non-IP host at config time.
+    #[test]
+    fn udp_push_validates_its_url_and_datagram_range() {
+        for good in [
+            "udp://239.0.0.1:5000",
+            "rtp://127.0.0.1:5004",
+            "udp://[ff02::1]:5000",
+        ] {
+            route_with(udp(good, None, UdpSocketSpec::default()))
+                .validate()
+                .unwrap_or_else(|e| panic!("{good}: {e}"));
+        }
+        assert_eq!(
+            field(
+                route_with(udp("tcp://127.0.0.1:5000", None, UdpSocketSpec::default()))
+                    .validate()
+                    .unwrap_err(),
+            ),
+            ConfigField::RoutesOutputsUrl
+        );
+        assert_eq!(
+            field(
+                route_with(udp("udp://127.0.0.1", None, UdpSocketSpec::default()))
+                    .validate()
+                    .unwrap_err(),
+            ),
+            ConfigField::RoutesOutputsUrl
+        );
+        assert_eq!(
+            field(
+                route_with(udp(
+                    "udp://relay.example:5000",
+                    None,
+                    UdpSocketSpec::default()
+                ))
+                .validate()
+                .unwrap_err(),
+            ),
+            ConfigField::RoutesOutputsUrl
+        );
+        for bad in [0u8, 8] {
+            assert_eq!(
+                field(
+                    route_with(udp(
+                        "udp://239.0.0.1:5000",
+                        Some(bad),
+                        UdpSocketSpec::default(),
+                    ))
+                    .validate()
+                    .unwrap_err(),
+                ),
+                ConfigField::RoutesOutputsDatagramPackets
+            );
+        }
+        for good in [1u8, 7] {
+            route_with(udp(
+                "udp://239.0.0.1:5000",
+                Some(good),
+                UdpSocketSpec::default(),
+            ))
+            .validate()
+            .unwrap();
+        }
+    }
+
+    /// A zero `send_ttl` is refused, and the send keys belong to `udp_push`
+    /// only (an SRT push or an input refuses them).
+    #[test]
+    fn send_ttl_and_interface_are_validated() {
+        let zero = UdpSocketSpec::default().with_send_ttl(0);
+        assert_eq!(
+            field(
+                route_with(udp("udp://239.0.0.1:5000", None, zero))
+                    .validate()
+                    .unwrap_err(),
+            ),
+            ConfigField::RoutesOutputsSendTtl
+        );
+        let ttl = UdpSocketSpec::default()
+            .with_send_ttl(4)
+            .with_send_interface("127.0.0.1".into());
+        let options = push_udp_options(&ttl, ttl.send_ttl, ttl.send_interface.as_deref()).unwrap();
+        assert_eq!(options.send_ttl, std::num::NonZeroU32::new(4));
+        assert!(options.send_interface.is_some());
+        route_with(OutputKind::SrtPush {
+            socket: UdpSocketSpec::default().with_send_ttl(4),
+            url: "srt://h:9000".into(),
+            format: None,
+            reconnect: None,
+        })
+        .validate()
+        .unwrap_err();
+    }
+
+    /// The `pacer` keys resolve over the live-edge preset; a key the pacer
+    /// refuses is a config error naming the `pacer` field.
+    #[test]
+    fn pacer_keys_resolve_over_the_live_edge_preset() {
+        let spec = PacerSpec {
+            latency_budget_secs: Some(0.05),
+            ..PacerSpec::default()
+        };
+        assert_eq!(
+            spec.resolve().unwrap().latency_budget,
+            Some(std::time::Duration::from_millis(50))
+        );
+        let bad = PacerSpec {
+            behind_threshold_secs: Some(0.0),
+            ..PacerSpec::default()
+        };
+        assert_eq!(
+            field(
+                route_with(OutputKind::RtspPush {
+                    url: "rtsp://h/live".into(),
+                    format: None,
+                    reconnect: None,
+                    pacer: Some(bad),
+                })
+                .validate()
+                .unwrap_err(),
+            ),
+            ConfigField::RoutesOutputsPacer
         );
     }
 }

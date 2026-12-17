@@ -232,8 +232,7 @@ mod tests {
     #[test]
     fn a_send_ttl_above_255_is_refused_for_an_ipv4_socket() {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-        let options = UdpOptions::new()
-            .with_send_ttl(NonZeroU32::new(256).expect("non-zero"));
+        let options = UdpOptions::new().with_send_ttl(NonZeroU32::new(256).expect("non-zero"));
         let error = bind_udp(addr, &options).expect_err("TTL above 255 is refused");
         assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
     }
@@ -247,7 +246,10 @@ mod tests {
         let socket = bind_udp(addr, &options).expect("bind");
         let sock = socket2::SockRef::from(&socket);
         assert_eq!(sock.multicast_ttl_v4().expect("TTL"), 4);
-        assert_eq!(sock.multicast_if_v4().expect("interface"), Ipv4Addr::LOCALHOST);
+        assert_eq!(
+            sock.multicast_if_v4().expect("interface"),
+            Ipv4Addr::LOCALHOST
+        );
     }
 
     #[test]

@@ -134,7 +134,6 @@ async fn an_rtmp_push_output_publishes_with_the_urls_app_and_key() {
     assert_http_outputs_still_served(bind_addr).await;
     server.abort();
 }
-
 /// A configured RTMP push URL reaches the publish command with the stream
 /// key `RtmpTarget::parse` derives: the query is kept and the path decoded
 /// (#4783).
@@ -191,7 +190,6 @@ async fn assert_publish_key(url_path: &str, expected_app: &str, expected_key: &s
     );
     server.abort();
 }
-
 #[tokio::test]
 async fn an_rtmp_push_keeps_the_query_in_the_stream_key() {
     assert_publish_key("app/key?token=abc", "app", "key?token=abc").await;
@@ -235,7 +233,6 @@ async fn an_unparseable_rtmp_push_url_dials_nothing() {
     );
     server.abort();
 }
-
 /// A route with `rtsp_push` dials the configured host and opens with an
 /// `OPTIONS` for the URL's own path, while `llhls` is still served.
 #[tokio::test]
@@ -264,6 +261,7 @@ async fn an_rtsp_push_output_dials_its_destination() {
                     url: format!("rtsp://{rtsp_addr}/ingest/key"),
                     format: None,
                     reconnect: None,
+                    pacer: None,
                 },
             ],
         ),
@@ -280,5 +278,50 @@ async fn an_rtsp_push_output_dials_its_destination() {
         format!("OPTIONS rtsp://{rtsp_addr}/ingest/key RTSP/1.0")
     );
     assert_http_outputs_still_served(bind_addr).await;
+    server.abort();
+}
+
+/// A route with a `udp_push` output serves the URL's datagrams: the route's
+/// TS muxer packets arrive at the loopback receiver in order, while `llhls`
+/// is still served over HTTP. Uses the test-only free-port helper.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_udp_push_output_sends_ts_to_its_destination() {
+    let port = test_fixtures::process::free_udp_port();
+    let addr: SocketAddr = ([127, 0, 0, 1], port).into();
+    let receiver = tokio::net::UdpSocket::bind(addr)
+        .await
+        .expect("bind receiver");
+    let (bind_addr, bind_listener) = bind_tcp();
+    let server = serve(
+        config(
+            bind_addr,
+            vec![
+                OutputKind::LlHls,
+                OutputKind::UdpPush {
+                    url: format!("udp://{addr}"),
+                    format: None,
+                    reconnect: None,
+                    socket: crate::config::UdpSocketSpec::default(),
+                    datagram_packets: Some(1),
+                    pacer: None,
+                },
+            ],
+        ),
+        bind_listener,
+    );
+    tokio::time::timeout(GUARD, assert_http_outputs_still_served(bind_addr))
+        .await
+        .expect("the origin never served the playlist");
+    let mut buf = vec![0u8; 65_536];
+    let mut datagrams = 0usize;
+    while datagrams < 3 {
+        let n = tokio::time::timeout(GUARD, receiver.recv(&mut buf))
+            .await
+            .expect("no UDP datagram reached the receiver")
+            .expect("recv");
+        assert_eq!(n, mpeg_ts::ts::TS_PACKET_SIZE, "one TS packet per datagram");
+        assert_eq!(buf[0], 0x47, "TS sync byte");
+        datagrams += 1;
+    }
     server.abort();
 }

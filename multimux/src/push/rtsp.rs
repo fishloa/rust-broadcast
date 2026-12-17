@@ -37,6 +37,7 @@
 //! [`transmux::rtp::Mp2tTransmissionClock`] — and nothing else.
 
 use crate::push::PushTransport;
+use crate::push::pacer::TsPacer;
 use broadcast_auth::Credentials;
 use broadcast_common::sdp::{SdpMedia, SdpMediaType};
 use broadcast_core::Serialize as _;
@@ -90,6 +91,9 @@ pub struct RtspTransportConfig {
     /// Bounds on every awaited IO the push performs (SP6.1, defect 4): the
     /// OPTIONS/ANNOUNCE/SETUP/RECORD exchanges and each interleaved write.
     pub timeouts: broadcast_net::timeouts::Timeouts,
+    /// Limits of the PCR pacer that schedule the release of each TS packet
+    /// (live-edge preset unless overridden; the route's `pacer` keys win).
+    pub pacer: crate::push::pacer::PacerSpec,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -118,6 +122,7 @@ impl Default for RtspTransportConfig {
         Self {
             credentials: None,
             timeouts: crate::source::default_timeouts(),
+            pacer: crate::push::pacer::PacerSpec::live_edge(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             test_wire: None,
         }
@@ -133,6 +138,7 @@ impl std::fmt::Debug for RtspTransportConfig {
                 &self.credentials.as_ref().map(|_| "<redacted>"),
             )
             .field("timeouts", &self.timeouts)
+            .field("pacer", &self.pacer)
             .finish()
     }
 }
@@ -144,6 +150,13 @@ impl RtspTransportConfig {
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
+        self
+    }
+
+    /// Set the PCR pacer limits.
+    #[must_use]
+    pub fn with_pacer(mut self, pacer: crate::push::pacer::PacerSpec) -> Self {
+        self.pacer = pacer;
         self
     }
 
@@ -227,6 +240,9 @@ pub struct RtspTransport {
     rtcp: RtcpSenderState,
     /// The connection's long-lived TS muxer (issue #1024).
     ts_mux: crate::push::TsPushMux,
+    /// Release schedule of the outgoing TS packets: each packet is held until
+    /// the moment its PCR assigns it (ISO/IEC 13818-1 §2.4.2.3).
+    pacer: TsPacer,
     /// The bounded best-effort `TEARDOWN` task spawned by [`Self::close`],
     /// kept so the task is owned (its `JoinHandle` is not dropped
     /// fire-and-forget) and so a later `close` can abort a superseded one. It
@@ -327,6 +343,7 @@ impl PushTransport for RtspTransport {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::new(config.pacer.clone()).unwrap_or_else(|_| TsPacer::live_edge()),
             teardown: None,
         })
     }
@@ -503,6 +520,10 @@ impl RtspTransport {
         if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
             return Err(RtspPushError::Protocol(RtspProtocolError::NotTsAligned));
         }
+        let now = broadcast_core::stage::Instant::from_instant(Instant::now(), Instant::now());
+        tracing::trace!(?now, "rtsp pacer observe");
+        self.pacer
+            .observe(data, self.ts_mux.pcr_pid().map(|pid| pid.value()), now);
         if let Some(pcr_pid) = self.ts_mux.pcr_pid() {
             match &mut self.clock {
                 Some(clock) => clock.set_pcr_pid(pcr_pid),
@@ -546,6 +567,7 @@ impl RtspTransport {
         if packets.is_empty() {
             return Ok(());
         }
+        self.pacer.wait().await;
         for (index, (packet, timestamp, octets)) in packets.iter().enumerate() {
             let client = self
                 .client
@@ -557,7 +579,6 @@ impl RtspTransport {
                 .map_err(map_rtsp_error)?;
             self.rtcp.count_packet();
             self.rtcp.count_octets(*octets);
-            self.last_packet = Some((*timestamp, Instant::now()));
             if self.first_row.is_none() {
                 self.first_row = Some(*timestamp);
             }
@@ -568,6 +589,7 @@ impl RtspTransport {
                 self.record_report_owed = false;
                 self.write_sender_report(first).await?;
             }
+            self.last_packet = Some((*timestamp, Instant::now()));
         }
         Ok(())
     }
@@ -733,6 +755,7 @@ mod tests {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge(),
             teardown: None,
         }
     }
@@ -789,6 +812,7 @@ mod tests {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge(),
             teardown: None,
         };
         let shown = format!("{transport:?}");
@@ -898,6 +922,7 @@ mod tests {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge(),
             teardown: None,
         };
         assert!(matches!(
@@ -930,6 +955,7 @@ mod tests {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge(),
             teardown: None,
         };
         let debug = format!("{transport:?}");
@@ -987,6 +1013,7 @@ mod tests {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge(),
             teardown: None,
         };
         // No runtime is active here; close() must not panic. (A `None` client
