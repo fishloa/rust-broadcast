@@ -735,3 +735,107 @@ fn a_restart_at_any_chunk_position_settles_within_the_slew_bound() {
         }
     }
 }
+
+struct Drifting {
+    late: usize,
+    whole_frame_bursts: usize,
+    early: usize,
+}
+
+/// A clean 25 fps stream whose frames arrive `ppm` parts per million slower
+/// than their DTS advances (a negative `ppm` arrives faster), five packets
+/// a frame, paced on the shipped RTP preset with every packet released at
+/// its deadline. Counts Late frames after the first drift window, frames
+/// whose packets all left at one instant, and packets released before
+/// their frame arrived.
+fn drifting_stream(ppm: i64, minutes: u64) -> Drifting {
+    const FRAME_PACKETS: u32 = 5;
+    const PPM: i128 = 1_000_000;
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let mut pacer: RtpSendPacer<u32> =
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+    let frames = minutes * 60 * 1_000 / FRAME_MS;
+    let arrival = |k: u64| -> u64 {
+        let ideal = i128::from(k * FRAME_MS * NS_PER_MS);
+        u64::try_from(i128::from(START_MS * NS_PER_MS) + ideal * (PPM + i128::from(ppm)) / PPM)
+            .unwrap()
+    };
+    let warm = arrival(0) + u64::try_from(config.drift_rebase_interval.as_nanos()).unwrap();
+    let mut releases: Vec<Vec<u64>> = vec![Vec::new(); usize::try_from(frames).unwrap()];
+    let mut run = Drifting {
+        late: 0,
+        whole_frame_bursts: 0,
+        early: 0,
+    };
+    let mut next = 0u64;
+    let mut now = 0u64;
+    loop {
+        let due = (next < frames).then(|| arrival(next));
+        let deadline = pacer.next_deadline().map(|d| d.as_nanos());
+        let event = match (due, deadline) {
+            (Some(a), Some(d)) => a.min(d),
+            (Some(a), None) => a,
+            (None, Some(d)) => d,
+            (None, None) => break,
+        };
+        now = now.max(event);
+        while next < frames && arrival(next) <= now {
+            let tag = u32::try_from(next).unwrap();
+            let packets = (0..FRAME_PACKETS).map(|i| tag * 1_000 + i).collect();
+            let ts = u32::try_from((next * FRAME_MS * 90) % (1 << 32)).unwrap();
+            pacer
+                .push_frame(packets, ts, Instant::from_nanos(now))
+                .unwrap();
+            if now >= warm
+                && pacer
+                    .take_events()
+                    .iter()
+                    .any(|event| matches!(event, RtpPacingEvent::Late { .. }))
+            {
+                run.late += 1;
+            }
+            next += 1;
+        }
+        while let Some(packet) = pacer.poll(Instant::from_nanos(now)) {
+            releases[usize::try_from(packet / 1_000).unwrap()].push(now);
+        }
+    }
+    for (k, at) in releases.iter().enumerate() {
+        if at.first() == at.last() {
+            run.whole_frame_bursts += 1;
+        }
+        let arrived = arrival(u64::try_from(k).unwrap());
+        run.early += at.iter().filter(|release| **release < arrived).count();
+    }
+    run
+}
+
+#[test]
+fn a_sender_clock_off_by_up_to_100_ppm_is_never_late_bursty_or_early() {
+    for ppm in [50i64, 100, -100] {
+        let run = drifting_stream(ppm, 30);
+        assert_eq!(run.late, 0, "{ppm} ppm: Late frames");
+        assert_eq!(run.whole_frame_bursts, 0, "{ppm} ppm: whole-frame bursts");
+        assert_eq!(
+            run.early, 0,
+            "{ppm} ppm: packets released before they arrived"
+        );
+    }
+}
+
+#[test]
+fn a_late_threshold_within_the_drift_deadband_is_refused() {
+    let core = PacerConfig::for_rtp_profile(Profile::Server);
+    let spread = RtpSpreadConfig::for_profile(Profile::Server);
+    assert!(spread.late_threshold > core.drift_rebase_tolerance);
+    assert_eq!(spread.late_threshold, Duration::from_millis(25));
+    let within = spread
+        .with_late_threshold(core.drift_rebase_tolerance)
+        .unwrap();
+    assert_eq!(
+        RtpSendPacer::<u32>::new(core, within).err(),
+        Some(buffering_runtime::Error::InvalidConfig(
+            buffering_runtime::ConfigField::RtpLateThreshold
+        ))
+    );
+}

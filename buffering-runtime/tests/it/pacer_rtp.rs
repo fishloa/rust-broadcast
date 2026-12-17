@@ -411,7 +411,7 @@ fn a_late_frame_drains_at_once_and_counts_only_past_the_threshold() {
         "{events:?}"
     );
 
-    let late = plus(start, ns_of(ms(100)));
+    let late = plus(start, ns_of(ms(110)));
     let due = plus(start, ns_of(ms(80)));
     pacer.push_frame(frame(2, 2), 7_200, late).unwrap();
     let events = pacer.take_events();
@@ -992,8 +992,8 @@ fn a_source_restart_reanchors_once_with_or_without_on_discontinuity() {
 #[test]
 fn a_late_frame_spreads_over_the_remainder_of_its_window_only() {
     // 25 fps: frames due at 0, 40, 80, 120, 160 ms. The frame due at 80 ms
-    // arrives 25 ms late (at 105 ms): its nominal window [80, 120] still has
-    // 15 ms left, so its 4 packets span [105, 120] — ending where the window
+    // arrives 31 ms late (at 111 ms): its nominal window [80, 120] still has
+    // 9 ms left, so its 4 packets span [111, 120] — ending where the window
     // would have ended. The next frame arrives on time at 120 ms; its window
     // [120, 160] is untouched (no flush of the tail that was still within its
     // window, no burst of the late frame's packets).
@@ -1024,8 +1024,9 @@ fn a_late_frame_spreads_over_the_remainder_of_its_window_only() {
             plus(start, index * frame_ns),
         );
     }
-    // The frame due at 80 ms (index 2) arrives 25 ms late, at 105 ms.
-    let late_arrival = plus(start, 2 * frame_ns + ns_of(ms(25)));
+    // The frame due at 80 ms (index 2) arrives 31 ms late, at 111 ms, past
+    // the 25 ms late threshold.
+    let late_arrival = plus(start, 2 * frame_ns + ns_of(ms(31)));
     push(&mut pacer, &mut releases, 2, late_arrival);
     let events = pacer.take_events();
     assert!(

@@ -218,20 +218,25 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
 fn a_late_capture_releases_each_frame_at_once_within_max_hold() {
     let media = demux();
     let frames = packetise(&media);
-    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let config = PacerConfig::for_rtp_profile(Profile::Server)
+        .with_latency_budget(Duration::ZERO)
+        .expect("a zero budget is valid");
     let spread = RtpSpreadConfig::for_profile(Profile::Server);
     let mut pacer: RtpSendPacer<RtpPacket, 90_000> =
         RtpSendPacer::new(config, spread).expect("valid pacing config");
 
-    // A frame of the capture every 40 ms on the RTP clock, each arriving 20 ms
-    // after its own due time: every packet leaves immediately (never held past
-    // its due time) and the pacer never re-anchors.
+    // A frame of the capture every 40 ms on the RTP clock at the live edge
+    // (no latency budget); every odd frame arrives 30 ms after its own due
+    // time, past the 25 ms late threshold, while the even ones keep the clock
+    // on time so no drift correction absorbs the lag. A late frame starts at
+    // once, nothing is held past now + max_hold, and the pacer never
+    // re-anchors.
     let interval = 40 * NANOS_PER_MS;
     let start_ns = 10_000 * NANOS_PER_MS;
     let mut released = 0usize;
     for (index, frame) in frames.iter().take(200).enumerate() {
         let index_ns = u128::try_from(index).unwrap() * interval;
-        let lateness = if index == 0 { 0 } else { 20 * NANOS_PER_MS };
+        let lateness = if index % 2 == 1 { 30 * NANOS_PER_MS } else { 0 };
         let now = instant_from_ns(start_ns + index_ns + lateness);
         let send_ts = u32::try_from(index).unwrap() * 3_600;
         pacer
@@ -260,5 +265,5 @@ fn a_late_capture_releases_each_frame_at_once_within_max_hold() {
         .iter()
         .filter(|event| matches!(event, RtpPacingEvent::Late { .. }))
         .count();
-    assert!(late > 100, "the late frames are reported late: {late}");
+    assert_eq!(late, 100, "every late frame is reported late");
 }

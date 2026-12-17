@@ -65,8 +65,12 @@ pub const MAX_HOLD: Duration = Duration::from_millis(100);
 /// Largest frame spread as a frame rather than reported as an overflow
 /// (1 024 packets, about 1.4 MB of MP2T at seven TS packets per RTP packet).
 pub const MAX_BURST_PACKETS: usize = 1_024;
-/// Lag past the frame's due time before a frame is reported late (5 ms).
-pub const LATE_THRESHOLD: Duration = Duration::from_millis(5);
+/// Lag past the frame's due time before a frame is reported late (25 ms).
+/// The clock drift is corrected only beyond the core's 20 ms deadband
+/// ([`DRIFT_REBASE_TOLERANCE`](super::DRIFT_REBASE_TOLERANCE)), so a lag
+/// within it is normal; late means late beyond what the correction
+/// tolerates.
+pub const LATE_THRESHOLD: Duration = Duration::from_millis(25);
 /// Frame interval of the first frame, before a second send clock reading
 /// gives a delta (40 ms, one 25 fps frame).
 pub const INITIAL_INTERVAL: Duration = Duration::from_millis(40);
@@ -336,9 +340,15 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     ///
     /// # Errors
     /// [`Error::InvalidConfig`] naming [`ConfigField::RtpClockRate`] when the
-    /// rate is zero or too large, or the failing field of either policy.
+    /// rate is zero or too large, [`ConfigField::RtpLateThreshold`] when the
+    /// late threshold is not above the core's drift deadband (a lag the
+    /// drift correction tolerates is not late), or the failing field of
+    /// either policy.
     pub fn new(core: PacerConfig, spread: RtpSpreadConfig) -> Result<Self, Error> {
         spread.validate()?;
+        if spread.late_threshold <= core.drift_rebase_tolerance {
+            return Err(Error::InvalidConfig(ConfigField::RtpLateThreshold));
+        }
         let core = PacerCore::<Rtp<HZ>>::new(core)?;
         Ok(Self {
             core,
