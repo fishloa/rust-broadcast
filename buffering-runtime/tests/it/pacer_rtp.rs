@@ -1549,3 +1549,32 @@ fn the_first_frame_above_25_fps_is_respread_when_the_second_arrives() {
         driven.releases[0]
     );
 }
+
+#[test]
+fn a_frame_longer_than_max_hold_is_compressed_into_it_not_burst_at_it() {
+    let start: i128 = 10_000 * NS_PER_MS;
+    let frames: Vec<Push> = (0..50i128)
+        .map(|index| Push {
+            arrival: start + index * 200 * NS_PER_MS,
+            send_ts: u32::try_from(index * 18_000).unwrap(),
+            packets: 100,
+        })
+        .collect();
+    let mut pacer = rtp_pacer();
+    let driven = drive(&mut pacer, &frames);
+    let hold = ns_of(spread().max_hold);
+    let step = hold / 99;
+    let mut per_instant = std::collections::BTreeMap::<i128, usize>::new();
+    for (index, releases) in driven.releases.iter().enumerate().skip(1) {
+        for (ordinal, at) in releases.iter().enumerate() {
+            assert_eq!(
+                *at,
+                frames[index].arrival + step * i128::try_from(ordinal).unwrap(),
+                "frame {index} packet {ordinal}"
+            );
+            *per_instant.entry(*at).or_default() += 1;
+        }
+    }
+    let largest = per_instant.values().max().copied().unwrap_or(0);
+    assert!(largest <= 2, "{largest} packets left at one instant");
+}
