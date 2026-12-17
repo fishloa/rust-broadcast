@@ -37,7 +37,7 @@ use crate::packet::{
 };
 use crate::tsbpd::{TickOutcome, TsbpdScheduler};
 
-use crate::km_refresh::{KeyParity, KmRefreshDriver, KmRefreshEvent, KmRefreshThresholds};
+use crate::km_refresh::{KeyParity, KmRefreshThresholds};
 use crate::packet::handshake::{EXT_TYPE_KMREQ, EXT_TYPE_KMRSP};
 use crate::packet::{KeyMaterial, KmKeyFlag};
 use zeroize::Zeroizing;
@@ -725,6 +725,20 @@ fn parity_of_kk(kk: KmKeyFlag) -> Option<KeyParity> {
     }
 }
 
+/// What the send direction holds under the parity it is not sending with (§6.1.6). A refresh
+/// installs its key only there, so the key the link sends with is never replaced (#5008).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NextKey {
+    /// No key a packet was sent with: a refresh may install one.
+    Free,
+    /// A refreshed key, announced and not sent with yet. Only such a key becomes the send key: a
+    /// refresh that failed must not revive a key an earlier epoch left there (#5000).
+    Announced,
+    /// The previous send key. The peer keeps it for late and retransmitted packets until
+    /// `pre_announcement_period` packets after the switch, so no refresh replaces it before then.
+    Retiring,
+}
+
 /// A KMREQ announcing a refreshed SEK the peer has not confirmed with a KMRSP yet, re-sent every
 /// [`KM_RESEND_INTERVAL`] until it is.
 struct PendingKm {
@@ -775,15 +789,10 @@ pub struct Link {
     rx_keys: KeySet,
     tx_parity: KeyParity,
     km_pending: Option<PendingKm>,
-    retire_deferred: Option<KeyParity>,
-    /// The parity whose key the last successful KM Refresh announcement installed, until the link
-    /// switches to it. Only such a key may become the send key: a key left under that parity by
-    /// an earlier epoch has already encrypted packets, and a refresh that failed must not revive
-    /// it (#5000).
-    tx_announced: Option<KeyParity>,
+    /// The key under `tx_parity.other()`, the only parity a refresh installs into.
+    next_key: NextKey,
     crypto_key_len: usize,
-    km_refresh: KmRefreshDriver,
-    #[cfg(test)]
+    /// The §6.1.6 schedule, counted in packets sent under the current send key (`tx_key_sent`).
     km_refresh_thresholds: KmRefreshThresholds,
     kek_cache: crate::crypto::KekCache,
     last_peer_kmreq_us: Option<u64>,
@@ -791,7 +800,7 @@ pub struct Link {
     key_refresh_seed: Zeroizing<Vec<u8>>,
     key_refresh_link: crate::key_schedule::LinkRefreshId,
     key_refresh_counter: u64,
-    key_refresh_retry: Option<KeyParity>,
+    key_refresh_retry: bool,
     tx_key_sent: u64,
     tx_key_limit: u64,
     key_exhausted: bool,
@@ -854,8 +863,7 @@ impl Link {
             rx_keys: KeySet::initial(setup.params.sek.as_deref(), setup.params.salt),
             tx_parity: KeyParity::Even,
             km_pending: None,
-            retire_deferred: None,
-            tx_announced: None,
+            next_key: NextKey::Free,
             crypto_key_len: setup
                 .params
                 .sek
@@ -863,8 +871,6 @@ impl Link {
                 .map(|sek| sek.len())
                 .or_else(|| setup.params.salt.map(|_| DEFAULT_SEK_LEN))
                 .unwrap_or(0),
-            km_refresh: KmRefreshDriver::new(params.km_refresh_thresholds, KeyParity::Even),
-            #[cfg(test)]
             km_refresh_thresholds: params.km_refresh_thresholds,
             kek_cache: crate::crypto::KekCache::default(),
             last_peer_kmreq_us: None,
@@ -875,7 +881,7 @@ impl Link {
                 setup.params.sek.as_deref(),
             ),
             key_refresh_counter: 0,
-            key_refresh_retry: None,
+            key_refresh_retry: false,
             tx_key_sent: 0,
             tx_key_limit: KEYSTREAM_PACKETS,
             key_exhausted: false,
@@ -1111,13 +1117,16 @@ impl Link {
             [0; crate::crypto::SALT_LEN],
         );
         self.tx_parity = parity;
-        self.km_refresh = KmRefreshDriver::new(self.km_refresh_thresholds, parity);
+        self.next_key = NextKey::Free;
+        self.tx_key_sent = 0;
     }
 
     #[cfg(test)]
-    /// Mark `parity` for retirement at the next key refresh.
-    pub fn defer_retire(&mut self, parity: KeyParity) {
-        self.retire_deferred = Some(parity);
+    /// Hold the key under the parity not sent with as the previous send key, `sent` packets after
+    /// the switch away from it.
+    pub fn retire_next_key(&mut self, sent: u64) {
+        self.next_key = NextKey::Retiring;
+        self.tx_key_sent = sent;
     }
 
     #[cfg(test)]
@@ -1141,9 +1150,10 @@ impl Link {
     }
 
     #[cfg(test)]
-    /// Announce a refreshed key for `parity` at `now`.
-    pub fn announce_key_for_test(&mut self, parity: KeyParity) {
-        self.announce_key(parity, 0);
+    /// Announce a refreshed key at time zero, returning the parity it is for.
+    pub fn announce_key_for_test(&mut self) -> KeyParity {
+        self.announce_key(0);
+        self.tx_parity.other()
     }
 
     #[cfg(test)]
@@ -1172,7 +1182,6 @@ impl Link {
         for keys in [&mut self.tx_keys, &mut self.rx_keys] {
             keys.install(KeyParity::Even, sek.to_vec(), salt);
         }
-        self.km_refresh = KmRefreshDriver::new(thresholds, KeyParity::Even);
         self.km_refresh_thresholds = thresholds;
     }
 
@@ -1718,72 +1727,61 @@ impl Link {
         }
     }
 
+    /// One §6.1.6 KM Refresh step before the next packet, scheduled on the packets sent under the
+    /// current send key: retire the previous key `pre_announcement_period` packets after the
+    /// switch, announce the next `pre_announcement_period` packets before the refresh point, and
+    /// switch at that point once the peer has confirmed it.
     fn advance_key_refresh_step(&mut self, now_us: u64) {
-        if let Some(parity) = self.key_refresh_retry.take() {
-            self.announce_key(parity, now_us);
-        }
-        if self.tx_keys.is_empty() {
+        let retry = core::mem::take(&mut self.key_refresh_retry);
+        if self.tx_keys.is_empty() && !retry {
             return;
         }
-        for ev in self.km_refresh.on_packet_sent(1) {
-            match ev {
-                KmRefreshEvent::PreAnnounce { next_parity } => {
-                    self.announce_key(next_parity, now_us);
-                }
-                KmRefreshEvent::Switchover { .. } => {
-                    if self.km_pending.is_some() {
-                        self.counts.key_refresh_unconfirmed =
-                            self.counts.key_refresh_unconfirmed.saturating_add(1);
-                    }
-                }
-                KmRefreshEvent::Decommission { retired } => self.retire_deferred = Some(retired),
-            }
+        let refresh = self.km_refresh_thresholds.refresh_period();
+        let pre_announce = self.km_refresh_thresholds.pre_announcement_period();
+        let sent = self.tx_key_sent;
+        if self.next_key == NextKey::Retiring && sent >= pre_announce {
+            self.tx_keys.clear(self.tx_parity.other());
+            self.next_key = NextKey::Free;
         }
-        if self.km_pending.is_none() {
-            let active = self.km_refresh.active_parity();
-            // A refresh that could not be announced installed no fresh key under `active`: the
-            // link keeps the current key, never falling back to cleartext and never reviving a
-            // key an earlier epoch left under `active` (#5000).
-            if active != self.tx_parity
-                && self.tx_announced == Some(active)
-                && self.tx_keys.get(active).is_some()
-            {
-                self.tx_parity = active;
-                self.tx_announced = None;
-                self.tx_key_sent = 0;
-            }
+        if self.next_key == NextKey::Free && (retry || sent >= refresh - pre_announce) {
+            self.announce_key(now_us);
         }
-        if let Some(retired) = self.retire_deferred
-            && retired != self.tx_parity
-        {
-            self.tx_keys.clear(retired);
-            if self.tx_announced == Some(retired) {
-                self.tx_announced = None;
-            }
-            self.retire_deferred = None;
+        if sent == refresh && self.km_pending.is_some() {
+            self.counts.key_refresh_unconfirmed =
+                self.counts.key_refresh_unconfirmed.saturating_add(1);
+        }
+        // A refresh that was not announced or not confirmed leaves the link on its current key,
+        // never falling back to cleartext (#4998).
+        if self.next_key == NextKey::Announced && self.km_pending.is_none() && sent >= refresh {
+            self.tx_parity = self.tx_parity.other();
+            self.next_key = NextKey::Retiring;
+            self.tx_key_sent = 0;
         }
     }
 
-    fn key_refresh_failed(&mut self, parity: KeyParity) {
+    fn key_refresh_failed(&mut self) {
         self.counts.key_refresh_failed = self.counts.key_refresh_failed.saturating_add(1);
-        self.key_refresh_retry = Some(parity);
+        self.key_refresh_retry = true;
     }
 
-    fn announce_key(&mut self, parity: KeyParity, now_us: u64) {
-        if self.km_pending.is_some() {
+    /// Generate, install and announce the next key, under the parity the link is not sending
+    /// with: the parity is never the caller's, so the send key cannot be replaced (#5008).
+    fn announce_key(&mut self, now_us: u64) {
+        if self.km_pending.is_some() || self.next_key == NextKey::Retiring {
             return;
         }
+        let parity = self.tx_parity.other();
         let key_len = if self.crypto_key_len == 0 {
             DEFAULT_SEK_LEN
         } else {
             self.crypto_key_len
         };
         if self.key_refresh_seed.len() < MIN_SEED_LEN || key_len > KEY_LEN {
-            self.key_refresh_failed(parity);
+            self.key_refresh_failed();
             return;
         }
         let Some(passphrase) = kek_passphrase(self.crypto_passphrase.as_ref()) else {
-            self.key_refresh_failed(parity);
+            self.key_refresh_failed();
             return;
         };
         let draw = self.key_refresh_counter;
@@ -1797,11 +1795,11 @@ impl Link {
         let salt = keys.salt;
         let sek = keys.sek.to_vec();
         let Ok(kek) = crate::crypto::derive_kek(passphrase, &salt, key_len) else {
-            self.key_refresh_failed(parity);
+            self.key_refresh_failed();
             return;
         };
         let Ok((icv, wrapped)) = crate::crypto::wrap_sek(&kek, &sek) else {
-            self.key_refresh_failed(parity);
+            self.key_refresh_failed();
             return;
         };
         let km = KeyMaterial {
@@ -1819,11 +1817,11 @@ impl Link {
             o_sek: None,
         };
         let Some(datagram) = self.key_material_datagram(EXT_TYPE_KMREQ, &km, now_us) else {
-            self.key_refresh_failed(parity);
+            self.key_refresh_failed();
             return;
         };
         self.tx_keys.install(parity, sek, salt);
-        self.tx_announced = Some(parity);
+        self.next_key = NextKey::Announced;
         self.outbound_control.push(datagram.clone());
         self.km_pending = Some(PendingKm {
             parity,
@@ -2387,10 +2385,10 @@ mod caller_link_tests {
             let material = {
                 let link = caller.link_mut().expect("connected");
                 link.set_passphrase(b"correct horse battery".to_vec());
-                link.announce_key_for_test(KeyParity::Odd);
+                let parity = link.announce_key_for_test();
                 assert_eq!(link.counts().key_refresh_failed, 0);
                 let sent = link.take_sent();
-                let (sek, salt) = link.tx_keys.get(KeyParity::Odd).expect("installed");
+                let (sek, salt) = link.tx_keys.get(parity).expect("installed");
                 (sek.to_vec(), salt, sent)
             };
             announced.push(material);
@@ -2808,11 +2806,16 @@ mod link_key_tests {
     }
 
     #[test]
-    fn key_refresh_does_not_clear_the_active_parity() {
+    fn key_refresh_keeps_the_previous_key_until_its_retirement() {
         let mut link = test_link();
         link.install_active_parity(KeyParity::Even);
-        link.defer_retire(KeyParity::Even);
+        link.install_key(KeyParity::Odd, alloc::vec![2u8; DEFAULT_SEK_LEN]);
+        link.retire_next_key(link.km_refresh_thresholds.pre_announcement_period() - 1);
         link.advance_key_refresh(0);
+        assert!(
+            link.tx_key_installed(KeyParity::Odd),
+            "the previous key is kept for late and retransmitted packets"
+        );
         assert!(
             link.tx_key_installed(KeyParity::Even),
             "the active parity must never be retired"
@@ -2824,7 +2827,7 @@ mod link_key_tests {
         let mut link = test_link();
         link.install_active_parity(KeyParity::Even);
         link.install_key(KeyParity::Odd, alloc::vec![2u8; DEFAULT_SEK_LEN]);
-        link.defer_retire(KeyParity::Odd);
+        link.retire_next_key(link.km_refresh_thresholds.pre_announcement_period());
         link.advance_key_refresh(0);
         assert!(
             !link.tx_key_installed(KeyParity::Odd),
@@ -2892,10 +2895,10 @@ mod link_key_tests {
         )
     }
 
-    /// The refreshed (Salt, SEK) `link` draws next for `parity`.
-    fn refresh(link: &mut Link, parity: KeyParity) -> ([u8; crate::crypto::SALT_LEN], Vec<u8>) {
+    /// The refreshed (Salt, SEK) `link` draws next.
+    fn refresh(link: &mut Link) -> ([u8; crate::crypto::SALT_LEN], Vec<u8>) {
         link.km_pending = None;
-        link.announce_key_for_test(parity);
+        let parity = link.announce_key_for_test();
         assert_eq!(link.counts().key_refresh_failed, 0);
         let (sek, salt) = link.tx_keys.get(parity).expect("refreshed key installed");
         (salt, sek.to_vec())
@@ -2908,9 +2911,9 @@ mod link_key_tests {
         let seed = alloc::vec![7; KEY_LEN];
         let mut first = link_of_nonce(seed.clone(), [1; 16]);
         let mut second = link_of_nonce(seed, [2; 16]);
-        for parity in [KeyParity::Odd, KeyParity::Even, KeyParity::Odd] {
-            let (first_salt, first_sek) = refresh(&mut first, parity);
-            let (second_salt, second_sek) = refresh(&mut second, parity);
+        for _ in 0..3 {
+            let (first_salt, first_sek) = refresh(&mut first);
+            let (second_salt, second_sek) = refresh(&mut second);
             assert_ne!(first_salt, second_salt, "two links reused a refreshed Salt");
             assert_ne!(first_sek, second_sek, "two links reused a refreshed SEK");
         }
@@ -2922,12 +2925,7 @@ mod link_key_tests {
         let mut link = link_of_nonce(alloc::vec![7; KEY_LEN], [3; 16]);
         let mut drawn: Vec<([u8; crate::crypto::SALT_LEN], Vec<u8>)> = Vec::new();
         for draw in 0..8 {
-            let parity = if draw % 2 == 0 {
-                KeyParity::Odd
-            } else {
-                KeyParity::Even
-            };
-            let (salt, sek) = refresh(&mut link, parity);
+            let (salt, sek) = refresh(&mut link);
             assert!(
                 drawn.iter().all(|(s, k)| *s != salt && *k != sek),
                 "draw {draw} repeated an earlier refreshed key"
@@ -2940,8 +2938,8 @@ mod link_key_tests {
     fn announce_key_uses_the_default_sek_length_when_unset() {
         let mut link = test_link();
         link.set_passphrase(b"pw".to_vec());
-        link.announce_key_for_test(KeyParity::Even);
-        assert_eq!(link.tx_key_len(KeyParity::Even), Some(DEFAULT_SEK_LEN));
+        let parity = link.announce_key_for_test();
+        assert_eq!(link.tx_key_len(parity), Some(DEFAULT_SEK_LEN));
         assert_eq!(DEFAULT_SEK_LEN, 16);
     }
 
@@ -2990,9 +2988,9 @@ mod link_key_tests {
     fn a_key_refresh_without_entropy_is_counted_reported_and_retried() {
         let mut link = test_link_with(TEST_TIMERS, Vec::new());
         link.set_passphrase(b"pw".to_vec());
-        link.announce_key_for_test(KeyParity::Even);
+        let parity = link.announce_key_for_test();
         assert_eq!(link.counts().key_refresh_failed, 1);
-        assert!(!link.tx_key_installed(KeyParity::Even));
+        assert!(!link.tx_key_installed(parity));
         let delivered = link.poll(at(1));
         assert!(
             delivered
@@ -3011,7 +3009,7 @@ mod link_key_tests {
         let announce = |seed: u8| {
             let mut link = test_link_with(TEST_TIMERS, alloc::vec![seed; KEY_LEN]);
             link.set_passphrase(b"pw".to_vec());
-            link.announce_key_for_test(KeyParity::Even);
+            link.announce_key_for_test();
             assert_eq!(link.counts().key_refresh_failed, 0);
             link.take_sent()
         };
@@ -3039,7 +3037,7 @@ mod link_key_tests {
         timers.cadence.km_resend = Duration::from_millis(30);
         let mut link = test_link_with(timers, alloc::vec![7; KEY_LEN]);
         link.set_passphrase(b"pw".to_vec());
-        link.announce_key_for_test(KeyParity::Even);
+        link.announce_key_for_test();
         let _ = link.take_sent();
         link.resend_pending_km(0);
         let _ = link.take_sent();
@@ -3072,9 +3070,9 @@ mod link_key_tests {
     fn a_negotiated_key_without_a_passphrase_is_never_refreshed() {
         for passphrase in [None, Some(&b""[..])] {
             let mut link = link_of_passphrase(alloc::vec![7; KEY_LEN], [3; 16], passphrase);
-            link.announce_key_for_test(KeyParity::Odd);
+            let parity = link.announce_key_for_test();
             assert_eq!(link.counts().key_refresh_failed, 1, "{passphrase:?}");
-            assert!(!link.tx_key_installed(KeyParity::Odd), "{passphrase:?}");
+            assert!(!link.tx_key_installed(parity), "{passphrase:?}");
             assert!(link.take_sent().is_empty(), "{passphrase:?}");
             assert!(
                 link.poll(at(1))
@@ -3085,7 +3083,7 @@ mod link_key_tests {
             );
         }
         let mut control = link_of_passphrase(alloc::vec![7; KEY_LEN], [3; 16], Some(PASSPHRASE));
-        control.announce_key_for_test(KeyParity::Odd);
+        control.announce_key_for_test();
         assert_eq!(control.counts().key_refresh_failed, 0);
         assert_eq!(control.take_sent().len(), 1);
     }

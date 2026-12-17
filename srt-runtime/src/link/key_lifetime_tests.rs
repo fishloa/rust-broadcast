@@ -108,12 +108,12 @@ fn a_confirmed_refresh_gives_the_next_key_its_own_budget() {
 fn a_key_refresh_seed_below_the_minimum_entropy_is_refused() {
     let mut link = link(KEY_LIMIT);
     link.key_refresh_seed = Zeroizing::new(alloc::vec![7; MIN_SEED_LEN - 1]);
-    link.announce_key_for_test(KeyParity::Odd);
+    let parity = link.announce_key_for_test();
     assert_eq!(link.counts().key_refresh_failed, 1);
-    assert!(!link.tx_key_installed(KeyParity::Odd));
+    assert!(!link.tx_key_installed(parity));
     link.key_refresh_seed = Zeroizing::new(alloc::vec![7; MIN_SEED_LEN]);
-    link.announce_key_for_test(KeyParity::Odd);
-    assert!(link.tx_key_installed(KeyParity::Odd));
+    link.announce_key_for_test();
+    assert!(link.tx_key_installed(parity));
 }
 
 /// A refresh for the parity whose previous key is still installed fails: the link keeps its
@@ -121,13 +121,12 @@ fn a_key_refresh_seed_below_the_minimum_entropy_is_refused() {
 /// packets in an earlier epoch (#5000).
 #[test]
 fn a_failed_refresh_never_revives_the_stale_key_of_its_parity() {
-    const SENT: u64 = 7;
+    const SENT: u64 = REFRESH;
     let mut link = link(KEY_LIMIT);
     link.install_key(KeyParity::Odd, alloc::vec![2u8; DEFAULT_SEK_LEN]);
-    link.km_refresh = KmRefreshDriver::new(link.km_refresh_thresholds, KeyParity::Odd);
     link.tx_key_sent = SENT;
     link.crypto_passphrase = None;
-    link.announce_key_for_test(KeyParity::Odd);
+    link.announce_key_for_test();
     assert_eq!(link.counts().key_refresh_failed, 1);
     link.advance_key_refresh(0);
     assert_eq!(link.counts().key_refresh_failed, 2, "the retry failed too");
@@ -149,4 +148,40 @@ fn a_failed_refresh_never_revives_the_stale_key_of_its_parity() {
         "the fresh, confirmed key is used"
     );
     assert_eq!(link.tx_key_sent, 0);
+}
+
+/// A refresh the peer confirms only after the next refresh falls due never replaces the key the
+/// link is sending with: the peer would decrypt the packets that follow with the key it holds
+/// under that parity, and one parity would carry two keys over overlapping packets (#5008).
+#[test]
+fn a_late_confirmation_never_replaces_the_send_key() {
+    const CONFIRMED_FROM: u64 = 2 * REFRESH - PRE_ANNOUNCE;
+    const PACKETS: u64 = 8 * REFRESH;
+    let mut link = link(KEYSTREAM_PACKETS);
+    let mut switches = 0;
+    for i in 0..PACKETS {
+        let parity = link.tx_parity;
+        let key = link
+            .tx_keys
+            .get(parity)
+            .map(|(sek, salt)| (sek.to_vec(), salt));
+        link.send(b"payload", at(i));
+        let _ = link.poll(at(i));
+        if i >= CONFIRMED_FROM {
+            link.km_pending = None;
+        }
+        if link.tx_parity == parity {
+            let now = link
+                .tx_keys
+                .get(parity)
+                .map(|(sek, salt)| (sek.to_vec(), salt));
+            assert_eq!(
+                now, key,
+                "packet {i} replaced the {parity} send key in place"
+            );
+        } else {
+            switches += 1;
+        }
+    }
+    assert!(switches >= 2, "only {switches} switches");
 }
