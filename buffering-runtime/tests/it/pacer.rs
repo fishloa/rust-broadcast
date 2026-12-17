@@ -104,35 +104,23 @@ fn stall_backlog_drains_onto_the_original_anchor() {
 
 #[test]
 fn drift_rebase_does_not_bake_in_stall_lag() {
-    let config = cfg()
-        .with_drift_rebase_interval(Duration::from_millis(500))
-        .unwrap()
-        .with_drift_rebase_tolerance(Duration::from_millis(20))
-        .unwrap();
+    let config = cfg().with_drift_rebase_interval(ms(500)).unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     let anchor = Instant::from_millis(4_000);
     let _ = pacer.observe(Some(pcr(0)), anchor);
-    let lag = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(900)))),
-        at(anchor, Duration::from_millis(1_000)),
-    );
-    assert_eq!(lag.at(), Some(at(anchor, Duration::from_millis(1_000))));
+    let lag = pacer.observe(Some(pcr(ticks(ms(900)))), at(anchor, ms(1_000)));
+    assert_eq!(lag.at(), Some(at(anchor, ms(1_000))));
+    let drained = pacer.observe(Some(pcr(ticks(ms(1_010)))), at(anchor, ms(1_010)));
+    assert_eq!(drained.at(), Some(at(anchor, ms(1_010))));
+    for wall in [1_500, 2_000, 2_500] {
+        let aligned = pacer.observe(Some(pcr(ticks(ms(wall)))), at(anchor, ms(wall)));
+        assert_eq!(aligned.at(), Some(at(anchor, ms(wall))));
+        assert_eq!(aligned.event(), None);
+    }
+    let early = pacer.observe(Some(pcr(ticks(ms(2_540)))), at(anchor, ms(2_530)));
+    assert_eq!(early.at(), Some(at(anchor, ms(2_540))));
     assert_eq!(pacer.stats().drift_rebases, 0);
-    let aligned = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(1_500)))),
-        at(anchor, Duration::from_millis(1_500)),
-    );
-    assert_eq!(aligned.at(), Some(at(anchor, Duration::from_millis(1_500))));
-    assert_eq!(aligned.event(), Some(PacerEvent::DriftRebased));
-    assert_eq!(
-        pacer.stats().anchor,
-        at(anchor, Duration::from_millis(1_500))
-    );
-    let after = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(1_540)))),
-        at(anchor, Duration::from_millis(1_540)),
-    );
-    assert_eq!(after.at(), Some(at(anchor, Duration::from_millis(1_540))));
+    assert_eq!(pacer.stats().anchor, anchor);
 }
 
 #[test]
@@ -243,65 +231,37 @@ fn never_paces_behind_real_time_and_reports_behind() {
 
 #[test]
 fn each_counter_increments() {
-    let config = cfg()
-        .with_drift_rebase_interval(Duration::from_millis(500))
-        .unwrap()
-        .with_drift_rebase_tolerance(Duration::from_millis(20))
-        .unwrap();
+    let config = cfg().with_drift_rebase_interval(ms(1_000)).unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     assert_eq!(pacer.observe(None, Instant::from_millis(100)).at(), None);
     let anchor = Instant::from_millis(200);
-    let _ = pacer.observe(Some(pcr(0)), anchor);
-    assert_eq!(
-        pacer
-            .observe(
-                Some(pcr(ticks(Duration::from_millis(100)))),
-                at(anchor, Duration::from_millis(5))
-            )
-            .at(),
-        Some(at(anchor, Duration::from_millis(100)))
-    );
-    let _ = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(200)))),
-        at(anchor, Duration::from_millis(20)),
-    );
-    let ahead = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(900)))),
-        at(anchor, Duration::from_millis(1_000)),
-    );
-    assert_eq!(ahead.at(), Some(at(anchor, Duration::from_millis(1_000))));
-    assert_eq!(ahead.event(), None);
-    let _ = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(1_200)))),
-        at(anchor, Duration::from_millis(1_500)),
-    );
-    let behind = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(1_800)))),
-        at(anchor, Duration::from_millis(2_100)),
-    );
-    assert_eq!(
-        behind.event(),
-        Some(PacerEvent::Behind {
-            lag: Duration::from_millis(300)
-        })
-    );
-    let rebased = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(2_510)))),
-        at(anchor, Duration::from_millis(2_510)),
-    );
+    let mut step = |pcr_ms: u64, wall_ms: u64| {
+        let now = at(anchor, ms(wall_ms));
+        let release = pacer.observe(Some(pcr(ticks(ms(pcr_ms)))), now);
+        (release, now)
+    };
+    assert_eq!(step(0, 0).0.event(), Some(PacerEvent::Anchored));
+    let (ahead, now) = step(100, 5);
+    assert_eq!(ahead.at(), Some(at(now, ms(95))));
+    assert_eq!(step(200, 200).0.event(), None);
+    let (lagging, now) = step(900, 1_000);
+    assert_eq!((lagging.at(), lagging.event()), (Some(now), None));
+    assert_eq!(step(1_300, 1_400).0.event(), None);
+    let (rebased, now) = step(2_000, 2_000);
     assert_eq!(rebased.event(), Some(PacerEvent::DriftRebased));
-    let reanchored = pacer.observe(
-        Some(pcr(ticks(Duration::from_millis(3_810)))),
-        at(anchor, Duration::from_millis(2_520)),
-    );
+    assert_eq!(rebased.at(), Some(at(now, ms(100))));
+    let (behind, _) = step(2_100, 2_500);
+    assert_eq!(behind.event(), Some(PacerEvent::Behind { lag: ms(300) }));
+    let (reanchored, now) = step(3_600, 2_510);
     assert!(matches!(
         reanchored.event(),
         Some(PacerEvent::Reanchored(ReanchorCause::PcrStep { .. }))
     ));
+    assert_eq!(reanchored.at(), Some(now));
     let stats: PacerStats = pacer.stats();
-    assert_eq!(stats.paced, 6);
+    assert_eq!(stats.paced, 7);
     assert_eq!(stats.ahead, 2);
-    assert_eq!(stats.behind, 2);
+    assert_eq!(stats.behind, 1);
     assert_eq!(stats.reanchors, 1);
     assert_eq!(stats.drift_rebases, 1);
 }
@@ -339,7 +299,7 @@ fn config_rejects_zero_and_inconsistent_values() {
     let wide = cfg()
         .with_max_anchor_offset(half_wrap * 2)
         .unwrap()
-        .with_pcr_step_max(half_wrap - Duration::from_secs(2))
+        .with_pcr_step_max(half_wrap - Duration::from_secs(120))
         .unwrap();
     assert!(wide.with_pcr_step_max(half_wrap).is_err());
     assert!(wide.with_pcr_step_max(half_wrap * 2).is_err());
@@ -347,7 +307,7 @@ fn config_rejects_zero_and_inconsistent_values() {
 }
 
 #[test]
-fn on_time_stream_gains_no_latency_across_many_drift_rebases() {
+fn on_time_stream_gains_no_latency_and_needs_no_drift_correction() {
     let config = cfg().with_drift_rebase_interval(ms(510)).unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     let start = Instant::from_millis(10_000);
@@ -361,7 +321,7 @@ fn on_time_stream_gains_no_latency_across_many_drift_rebases() {
             }
         }
     }
-    assert!(pacer.stats().drift_rebases >= 50, "{:?}", pacer.stats());
+    assert_eq!(pacer.stats().drift_rebases, 0, "{:?}", pacer.stats());
     assert_eq!(pacer.stats().reanchors, 0);
 }
 
@@ -445,7 +405,7 @@ fn unflagged_steps_under_the_limit_reanchor_after_offset_settle() {
 }
 
 #[test]
-fn fourteen_hours_of_constant_small_lag_never_reanchor() {
+fn fourteen_hours_of_constant_small_lag_is_corrected_once_and_never_reanchors() {
     let mut pacer = PcrPacer::new(cfg()).unwrap();
     let start = Instant::from_millis(1_000);
     let gap = ms(900);
@@ -456,11 +416,14 @@ fn fourteen_hours_of_constant_small_lag_never_reanchor() {
         let carried = Clock27::from_27mhz_wrapping(u64::from(k) * ticks(gap));
         let now = at(start, gap * k + ms(50));
         let release = pacer.observe(Some(carried), now);
-        assert_eq!(release.event(), None, "step {k}");
+        if release.event() != Some(PacerEvent::DriftRebased) {
+            assert_eq!(release.event(), None, "step {k}");
+        }
         assert_eq!(release.at(), Some(now), "step {k}");
     }
     assert_eq!(pacer.stats().reanchors, 0);
     assert_eq!(pacer.stats().behind, 0);
+    assert_eq!(pacer.stats().drift_rebases, 1);
 }
 
 #[test]
@@ -472,4 +435,209 @@ fn a_target_saturated_at_zero_still_reports_the_true_lag() {
     let release = pacer.observe(Some(pcr(first - ticks(ms(450)))), now);
     assert_eq!(release.event(), Some(PacerEvent::Behind { lag: ms(550) }));
     assert_eq!(release.at(), Some(now));
+}
+
+const GAP_MS: u64 = 40;
+const BASE_MS: u64 = 100_000;
+
+fn lagged(k: u64, lag_ms: i64) -> Clock27 {
+    let value = i64::try_from(ticks(ms(BASE_MS + k * GAP_MS))).unwrap()
+        - lag_ms * i64::try_from(ticks(ms(1))).unwrap();
+    pcr(u64::try_from(value).unwrap())
+}
+
+fn first_reanchor(
+    pacer: &mut PcrPacer,
+    start: Instant,
+    lag_ms: impl Fn(u64) -> i64,
+    last: u64,
+) -> Option<(u64, ReanchorCause)> {
+    let _ = pacer.observe(Some(lagged(0, 0)), start);
+    for k in 1..=last {
+        let release = pacer.observe(Some(lagged(k, lag_ms(k))), at(start, ms(k * GAP_MS)));
+        if let Some(PacerEvent::Reanchored(cause)) = release.event() {
+            return Some((k, cause));
+        }
+    }
+    None
+}
+
+#[test]
+fn stall_then_double_speed_catch_up_drains_onto_the_original_anchor() {
+    let mut pacer = PcrPacer::new(cfg()).unwrap();
+    let anchor = Instant::from_millis(30_000);
+    for k in 0..=25 {
+        let now = at(anchor, ms(k * GAP_MS));
+        assert_eq!(
+            pacer.observe(Some(pcr(ticks(ms(k * GAP_MS)))), now).at(),
+            Some(now)
+        );
+    }
+    let resumed = at(anchor, ms(26 * GAP_MS + 2_500));
+    for k in 26..=300 {
+        let now = if k <= 151 {
+            at(resumed, ms((k - 26) * GAP_MS / 2))
+        } else {
+            at(anchor, ms(k * GAP_MS))
+        };
+        let release = pacer.observe(Some(pcr(ticks(ms(k * GAP_MS)))), now);
+        assert_eq!(release.at(), Some(now), "PCR {k}");
+        if k >= 151 {
+            assert_eq!(now, at(anchor, ms(k * GAP_MS)), "PCR {k}");
+        }
+    }
+    assert_eq!(pacer.stats().reanchors, 0);
+    assert_eq!(pacer.stats().anchor, anchor);
+}
+
+#[test]
+fn an_early_outlier_at_a_rebase_boundary_never_moves_the_anchor() {
+    let config = cfg().with_drift_rebase_interval(ms(500)).unwrap();
+    let mut pacer = PcrPacer::new(config).unwrap();
+    let start = Instant::from_millis(10_000);
+    for k in (0..=40).filter(|k| *k != 10 && *k != 11) {
+        let expected = at(start, ms(k * 100));
+        let now = if k == 12 {
+            Instant::from_nanos(expected.as_nanos() - ms(120).as_nanos() as u64)
+        } else {
+            expected
+        };
+        let release = pacer.observe(Some(pcr(ticks(ms(k * 100)))), now);
+        assert_ne!(release.event(), Some(PacerEvent::DriftRebased), "PCR {k}");
+        if k == 12 {
+            assert_eq!(release.at(), Some(expected));
+        } else {
+            assert_eq!(release.at(), Some(now), "PCR {k}");
+        }
+    }
+    assert_eq!(pacer.stats().drift_rebases, 0);
+    assert_eq!(pacer.stats().anchor, start);
+}
+
+#[test]
+fn an_early_first_pcr_converges_within_one_interval() {
+    let config = cfg().with_drift_rebase_interval(ms(500)).unwrap();
+    let mut pacer = PcrPacer::new(config).unwrap();
+    let start = Instant::from_millis(10_000);
+    let _ = pacer.observe(Some(pcr(0)), start);
+    let mut rebased = None;
+    for k in 1..=20 {
+        let mut now = at(start, ms(120 + k * 100));
+        if k == 10 {
+            now = Instant::from_nanos(now.as_nanos() - ms(10).as_nanos() as u64);
+        }
+        let release = pacer.observe(Some(pcr(ticks(ms(k * 100)))), now);
+        if release.event() == Some(PacerEvent::DriftRebased) {
+            assert!(rebased.is_none());
+            rebased = Some(k);
+        }
+        if k == 10 {
+            assert_eq!(release.at(), Some(at(now, ms(10))));
+        } else {
+            assert_eq!(release.at(), Some(now), "PCR {k}");
+        }
+    }
+    assert_eq!(rebased, Some(4));
+}
+
+#[test]
+fn a_steady_lag_with_jitter_reanchors_after_offset_settle() {
+    let mut pacer = PcrPacer::new(cfg()).unwrap();
+    let start = Instant::from_millis(10_000);
+    let jitter = [-10, 0, 10];
+    let lag = |k: u64| 300 + jitter[usize::try_from(k % 3).unwrap()];
+    let fired = first_reanchor(&mut pacer, start, lag, 200);
+    let k = 1 + 2_000 / GAP_MS;
+    assert_eq!(
+        fired,
+        Some((
+            k,
+            ReanchorCause::PersistentOffset {
+                behind: ms(u64::try_from(lag(k)).unwrap()),
+                ahead: Duration::ZERO,
+            }
+        ))
+    );
+}
+
+#[test]
+fn a_dip_under_the_threshold_restarts_the_streak() {
+    let mut pacer = PcrPacer::new(cfg()).unwrap();
+    let lag = |k: u64| if k == 38 { 100 } else { 300 };
+    let fired = first_reanchor(&mut pacer, Instant::from_millis(10_000), lag, 200);
+    assert_eq!(fired.map(|(k, _)| k), Some(39 + 2_000 / GAP_MS));
+}
+
+#[test]
+fn a_side_flip_restarts_the_streak() {
+    let mut pacer = PcrPacer::new(cfg()).unwrap();
+    let lag = |k: u64| if k < 38 { 300 } else { -300 };
+    let fired = first_reanchor(&mut pacer, Instant::from_millis(10_000), lag, 200);
+    assert_eq!(
+        fired,
+        Some((
+            38 + 2_000 / GAP_MS,
+            ReanchorCause::PersistentOffset {
+                behind: Duration::ZERO,
+                ahead: ms(300),
+            }
+        ))
+    );
+}
+
+#[test]
+fn an_interval_plus_step_of_half_the_wrap_is_refused() {
+    let half_wrap = Duration::from_micros(PCR_WRAP_27MHZ / 2 / 27);
+    let config = cfg()
+        .with_max_anchor_offset(half_wrap)
+        .unwrap()
+        .with_pcr_step_max(ms(900))
+        .unwrap();
+    assert!(
+        config
+            .with_drift_rebase_interval(half_wrap - ms(10))
+            .is_err()
+    );
+    assert!(
+        config
+            .with_drift_rebase_interval(half_wrap - ms(1_000))
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_reanchored_packet_past_the_threshold_still_counts_as_behind() {
+    let mut pacer = PcrPacer::new(cfg()).unwrap();
+    let start = Instant::from_millis(10_000);
+    let _ = pacer.observe(Some(pcr(0)), start);
+    let release = pacer.observe(Some(pcr(ticks(ms(40)))), at(start, ms(4_040)));
+    assert!(matches!(
+        release.event(),
+        Some(PacerEvent::Reanchored(
+            ReanchorCause::OffsetBeyondCap { .. }
+        ))
+    ));
+    assert_eq!(pacer.stats().behind, 1);
+
+    let mut pacer = PcrPacer::new(cfg()).unwrap();
+    let fired = first_reanchor(&mut pacer, start, |_| 300, 200);
+    let (k, _) = fired.unwrap();
+    assert_eq!(pacer.stats().behind, k);
+}
+
+#[test]
+fn a_backward_step_after_renormalisation_reports_the_exact_lag() {
+    let config = cfg().with_drift_rebase_interval(ms(500)).unwrap();
+    let mut pacer = PcrPacer::new(config).unwrap();
+    let wall = Instant::from_millis(10_000);
+    let origin = ticks(Duration::from_secs(100));
+    let _ = pacer.observe(Some(pcr(origin)), wall);
+    let _ = pacer.observe(Some(pcr(origin + ticks(ms(600)) + 13)), at(wall, ms(600)));
+    let back = ticks(ms(500)) + 7;
+    let now = at(wall, ms(900));
+    let target = at(wall, Duration::from_nanos(back * 1_000 / 27));
+    let lag = now.checked_duration_since(target).unwrap();
+    assert_eq!(lag, Duration::from_nanos(399_999_741));
+    let release = pacer.observe(Some(pcr(origin + back)), now);
+    assert_eq!(release.event(), Some(PacerEvent::Behind { lag }));
 }
