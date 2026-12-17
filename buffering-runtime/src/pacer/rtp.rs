@@ -245,8 +245,11 @@ impl RtpSpreadConfig {
 #[derive(Debug, PartialEq, Eq)]
 struct Scheduled<P> {
     packets: VecDeque<P>,
+    count: usize,
     due: Instant,
     start: Instant,
+    from: Instant,
+    base: usize,
     step: Option<Duration>,
     released: usize,
 }
@@ -257,18 +260,27 @@ impl<P> Scheduled<P> {
             .step
             .unwrap_or_default()
             .as_nanos()
-            .checked_mul(u128::try_from(ordinal).ok()?)?;
-        let nanos = u128::from(self.start.as_nanos()).checked_add(offset)?;
+            .checked_mul(u128::try_from(ordinal.checked_sub(self.base)?).ok()?)?;
+        let nanos = u128::from(self.from.as_nanos()).checked_add(offset)?;
         u64::try_from(nanos).ok().map(Instant::from_nanos)
     }
 
-    fn ready_at(&self, ordinal: usize, max_hold: Duration) -> Option<Instant> {
-        let due = self.packet_due(ordinal)?;
-        Some(
-            self.start
-                .checked_add(max_hold)
-                .map_or(due, |hold| due.min(hold)),
-        )
+    /// Spread the unreleased packets evenly from the later of `floor` and
+    /// their place on the line `[start, end]` to `end`, over at most
+    /// `max_hold`, and return the last one's due time. Starting on or above
+    /// that line and ending on it, no packet leaves before its place.
+    fn spread_to(&mut self, end: Instant, floor: Instant, max_hold: Duration) -> Option<Instant> {
+        let remaining = self.count.checked_sub(self.released)?;
+        let whole = end.saturating_duration_since(self.start);
+        let place = self.start.checked_add(
+            step_for(whole, self.count).checked_mul(u32::try_from(self.released).ok()?)?,
+        )?;
+        let from = self.start.max(place).max(floor);
+        let span = end.saturating_duration_since(from).min(max_hold);
+        self.from = from;
+        self.base = self.released;
+        self.step = Some(step_for(span, remaining));
+        self.packet_due(self.count.checked_sub(1)?)
     }
 }
 
@@ -415,8 +427,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             });
         }
 
-        self.fix_newest();
-
         if let Some(event) = release.event() {
             self.events.push_back(RtpPacingEvent::Core(event));
         }
@@ -429,13 +439,17 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             .unwrap_or(now)
             .checked_sub(behind)
             .unwrap_or(Instant::ZERO);
+        self.spread_newest(now);
         let start = self
             .last_due
             .map_or(due.max(now), |last| due.max(now).max(last));
         self.pending.push_back(Scheduled {
+            count: packets.len(),
             packets: packets.into(),
             due,
             start,
+            from: start,
+            base: 0,
             step: None,
             released: 0,
         });
@@ -463,8 +477,14 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// Commit the release of the packet [`peek`](Self::peek) borrowed: the
     /// packet leaves the queue and [`released`](Self::released) advances.
     pub fn take_released(&mut self) -> Option<P> {
-        if self.pending.len() == 1 {
-            self.fix_newest();
+        if self.pending.len() == 1
+            && let Some(start) = self
+                .pending
+                .front()
+                .filter(|frame| frame.step.is_none())
+                .map(|frame| frame.start)
+        {
+            self.spread_newest(start);
         }
         let front = self.pending.front_mut()?;
         let packet = front.packets.pop_front()?;
@@ -481,26 +501,25 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
         let frame = self.pending.front()?;
-        frame.ready_at(frame.released, self.spread.max_hold)
+        frame.packet_due(frame.released)
     }
 
-    fn fix_newest(&mut self) {
+    /// Spread the newest frame's unreleased packets to the end of its window
+    /// on the current interval, no earlier than `floor`: when its successor
+    /// arrives (the interval is then its exact delta) or, failing that, when
+    /// its first packet leaves (the previous delta).
+    fn spread_newest(&mut self, floor: Instant) {
         let nominal = self.window_span(self.interval);
         let max_hold = self.spread.max_hold;
         let Some(frame) = self.pending.back_mut() else {
             return;
         };
-        if frame.step.is_some() {
+        let Some(end) = frame.due.checked_add(nominal) else {
             return;
+        };
+        if let Some(last) = frame.spread_to(end, floor, max_hold) {
+            self.last_due = Some(last);
         }
-        let span = frame
-            .due
-            .checked_add(nominal)
-            .and_then(|end| end.checked_duration_since(frame.start))
-            .unwrap_or(Duration::ZERO);
-        let count = frame.packets.len();
-        frame.step = Some(step_for(span, count));
-        self.last_due = frame.ready_at(count.saturating_sub(1), max_hold);
     }
 
     /// Drain the events the host logs or counts.

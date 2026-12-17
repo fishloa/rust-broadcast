@@ -299,11 +299,12 @@ fn the_interval_is_learned_from_consecutive_send_clock_deltas() {
 }
 
 #[test]
-fn a_step_fixed_when_the_frame_is_scheduled_is_never_rescaled() {
-    // The first frame is fixed when its first packet leaves, on the initial
-    // 40 ms interval. A second frame pushed mid-frame with a 50 ms delta
-    // neither flushes nor rescales the first frame's remaining packets; it
-    // starts at its own due time and spans its own interval.
+fn a_successor_respreads_only_the_unreleased_packets_and_never_early() {
+    // The first frame starts on the initial 40 ms interval. Its successor
+    // arrives mid-frame with a 50 ms delta: the four packets already sent
+    // stay where they left, and the other six are re-spread from their place
+    // on the exact 50 ms line to the successor's due time, so none leaves
+    // before that place.
     let mut pacer = rtp_pacer();
     let start = instant(10_000 * NS_PER_MS);
     pacer.push_frame(frame(10, 0), 0, start).unwrap();
@@ -317,20 +318,22 @@ fn a_step_fixed_when_the_frame_is_scheduled_is_never_rescaled() {
     let arrive = plus(start, step * 4);
     pacer.push_frame(frame(4, 1), 4_500, arrive).unwrap();
     assert_eq!(pacer.interval(), ms(50));
-    assert_eq!(pacer.poll(arrive), Some(4), "the fifth packet is due now");
-    for ordinal in 5..10 {
-        let due = plus(start, step * ordinal);
-        assert_eq!(
-            pacer.next_deadline(),
-            Some(due),
-            "packet {ordinal} keeps its due time"
-        );
+    let place = plus(start, ns_of(ms(50)) / 9 * 4);
+    let end = plus(start, ns_of(ms(50)));
+    let respread = (i128::from(end.as_nanos()) - i128::from(place.as_nanos())) / 5;
+    assert_eq!(
+        pacer.poll(arrive),
+        None,
+        "the fifth packet waits for its place"
+    );
+    for ordinal in 4..10 {
+        let due = plus(place, respread * (ordinal - 4));
+        assert_eq!(pacer.next_deadline(), Some(due), "packet {ordinal}");
         assert_eq!(pacer.poll(due), Some(u32::try_from(ordinal).unwrap()));
     }
-    let second = plus(start, ns_of(ms(50)));
     let second_step = ns_of(ms(50)) / 3;
     for ordinal in 0..4u32 {
-        let due = plus(second, second_step * i128::from(ordinal));
+        let due = plus(end, second_step * i128::from(ordinal));
         assert_eq!(
             pacer.next_deadline(),
             Some(due),
@@ -1369,7 +1372,11 @@ fn a_dropped_frame_disturbs_at_most_the_frame_after_it() {
     }
     let mut pacer = rtp_pacer();
     let driven = drive(&mut pacer, &frames);
-    assert!(driven.bursts(0).len() <= 1, "{:?}", driven.bursts(0));
+    assert_eq!(
+        driven.bursts(0),
+        Vec::<usize>::new(),
+        "no whole-frame burst"
+    );
     assert_eq!(driven.late(0), 0);
     for (position, interval) in driven.intervals.iter().enumerate() {
         let expected = if position == 20 { ms(80) } else { ms(40) };
@@ -1494,4 +1501,51 @@ fn an_ipbb_stream_is_paced_on_its_dts_and_its_rtp_timestamps_are_refused() {
             assert_eq!(*at, due + step * i128::try_from(ordinal).unwrap());
         }
     }
+}
+
+#[test]
+fn live_frame_deltas_alternating_60_and_20_ms_never_burst_a_whole_frame() {
+    let start: i128 = 10_000 * NS_PER_MS;
+    let mut frames = Vec::new();
+    let mut at = 0i128;
+    for index in 0..400i128 {
+        frames.push(Push {
+            arrival: start + at * NS_PER_MS,
+            send_ts: u32::try_from(at * 90).unwrap(),
+            packets: 30,
+        });
+        at += if index % 2 == 0 { 60 } else { 20 };
+    }
+    let mut pacer = rtp_pacer();
+    let driven = drive(&mut pacer, &frames);
+    assert_eq!(driven.bursts(0), Vec::<usize>::new());
+    assert_eq!(driven.late(0), 0);
+    for (index, releases) in driven.releases.iter().enumerate() {
+        let due = frames[index].arrival;
+        assert!(
+            releases.iter().all(|release| *release >= due),
+            "frame {index} early"
+        );
+    }
+}
+
+#[test]
+fn the_first_frame_above_25_fps_is_respread_when_the_second_arrives() {
+    let start: i128 = 10_000 * NS_PER_MS;
+    let frames: Vec<Push> = (0..120i128)
+        .map(|index| Push {
+            arrival: start + index * NS_PER_S / 60,
+            send_ts: u32::try_from(index * 1_500).unwrap(),
+            packets: 20,
+        })
+        .collect();
+    let mut pacer = rtp_pacer();
+    let driven = drive(&mut pacer, &frames);
+    assert_eq!(driven.bursts(0), Vec::<usize>::new());
+    let second = frames[1].arrival;
+    assert!(
+        driven.releases[0].iter().all(|release| *release <= second),
+        "the first frame ends by the second frame's due time: {:?}",
+        driven.releases[0]
+    );
 }
