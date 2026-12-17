@@ -35,6 +35,7 @@ fail-fast = false
 [test-groups]
 browser = { max-threads = 1 }
 libsrt = { max-threads = 1 }
+mediamtx = { max-threads = 1 }
 
 [[profile.default.overrides]]
 filter = 'test(/^real_browser_/)'
@@ -56,6 +57,17 @@ test-group = 'libsrt'
 [[profile.ci.overrides]]
 filter = 'package(srt-runtime) & (test(/libsrt/))'
 test-group = 'libsrt'
+
+# mediamtx-backed multimux tests start an outside server on ephemeral ports;
+# contended startups caused the RTSP push oracle to fail before it ever
+# reached the push path (#5005). One at a time, no retries.
+[[profile.default.overrides]]
+filter = 'package(multimux) & (test(/mediamtx/) | test(/push_rtsp/))'
+test-group = 'mediamtx'
+
+[[profile.ci.overrides]]
+filter = 'package(multimux) & (test(/mediamtx/) | test(/push_rtsp/))'
+test-group = 'mediamtx'
 
 # transmux::garbled_input::garbled_fixtures_never_yield_unserializable_configs
 # walks every garbled fixture through the full parse path: measured 49.9 s in
