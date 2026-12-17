@@ -95,12 +95,6 @@ impl PcrDiscDetector {
 /// flags byte and the 5 bytes of the `program_clock_reference_base` field.
 pub const PCR_BASE_LAST_BYTE: u64 = 10;
 
-/// The nominal transport rate the timeline uses when no interval between two
-/// PCRs of the current time base is known: one 27 MHz tick per byte, so the
-/// timeline keeps advancing instead of freezing (ISO/IEC 13818-1 §2.4.2.2,
-/// the 27 MHz system clock).
-const NOMINAL_TICKS_PER_BYTE: i128 = 1;
-
 /// What [`PcrTimeline::push`] reports while it ingests: each new time base it
 /// starts, and each PCR on its PID it could not read. `packet` is the stream
 /// byte index of the first byte of the packet concerned.
@@ -181,14 +175,11 @@ struct Anchor {
 /// How the timeline advances past its last PCR anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slope {
-    /// Only one PCR of the first time base has been seen: bytes after it take
-    /// that PCR's time (ISO/IEC 13818-1 §2.7.2: two PCRs are needed to
-    /// extrapolate byte delivery times).
+    /// No interval between two PCRs of one time base has been measured yet:
+    /// bytes after the last PCR take its time until the next PCR arrives
+    /// (ISO/IEC 13818-1 §2.7.2: two PCRs are needed to extrapolate byte
+    /// delivery times, and they are at most 100 ms apart).
     Flat,
-    /// No interval is known in the time base the timeline is in (a
-    /// discontinuity before two PCRs of that base): the nominal rate applies
-    /// until two post-discontinuity PCRs exist.
-    Nominal,
     /// The measured transport rate between two PCRs of the time base:
     /// `ticks` 27 MHz ticks per `bytes` bytes.
     Measured { ticks: i128, bytes: u64 },
@@ -221,8 +212,9 @@ enum Slope {
 /// (judged by [`pcr_step_exceeds`]), starts a new time base (§2.4.3.5): the
 /// timeline re-anchors so it
 /// continues from where it stood at that byte, using the rate measured
-/// between the last two PCRs of the old time base (§2.4.2.3), or the nominal
-/// rate when there was no such interval. Each re-anchor, and each PCR that
+/// between the last two PCRs of the old time base (§2.4.2.3); when no such
+/// interval was ever measured, the time holds at the anchor until the next
+/// PCR, then is interpolated as usual. Each re-anchor, and each PCR that
 /// cannot be read, is reported as a [`PcrEvent`].
 ///
 /// Both the PCR value (a 42-bit clock) and the rate across the wrap go through
@@ -367,7 +359,6 @@ impl PcrTimeline {
         let ahead = i128::from(pos.saturating_sub(from.pos));
         match self.slope {
             Slope::Flat => from.time,
-            Slope::Nominal => from.time + NOMINAL_TICKS_PER_BYTE * ahead,
             Slope::Measured { ticks, bytes } if bytes > 0 => {
                 from.time + ticks * ahead / i128::from(bytes)
             }
@@ -404,9 +395,6 @@ impl PcrTimeline {
         if let Some(event) = reanchor {
             on_event(event);
             let time = self.extrapolate(prev, pos);
-            if matches!(self.slope, Slope::Flat) {
-                self.slope = Slope::Nominal;
-            }
             return Anchor { pos, time, pcr };
         }
         let time = prev.time + i128::from(prev.pcr.signed_distance_to(pcr));
@@ -737,10 +725,9 @@ mod tests {
     }
 
     #[test]
-    fn a_discontinuity_at_the_second_pcr_keeps_the_timeline_advancing() {
-        // The second PCR is flagged: no interval of the old time base exists,
-        // so the nominal rate (one 27 MHz tick per byte) carries the timeline
-        // until two post-discontinuity PCRs exist.
+    fn a_discontinuity_at_the_second_pcr_holds_until_the_next_pcr() {
+        // The second PCR is flagged and no interval has been measured: the
+        // timeline holds at the anchor until the next PCR arrives.
         let data = stream(
             16,
             &[
@@ -760,10 +747,8 @@ mod tests {
             t_disc, t1,
             "a re-anchor continues from where the timeline stood"
         );
-        // Until a second PCR of the new base exists the time advances one
-        // 27 MHz tick per byte instead of freezing.
         let mid = timeline.time_at(anchor_pos(5) + 100).expect("time");
-        assert_eq!(mid - t_disc, 100);
+        assert_eq!(mid, t_disc, "no rate is invented before the next PCR");
         // The second PCR of the new base lands at its own PCR delta.
         timeline.push(&data[8 * TS_PACKET_SIZE..], ignore);
         let t9 = timeline.time_at(anchor_pos(9)).expect("time");

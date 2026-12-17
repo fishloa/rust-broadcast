@@ -162,6 +162,45 @@ fn the_first_pcr_row_and_the_rows_before_it_stamp_the_initial_offset() {
 }
 
 #[test]
+fn a_discontinuity_at_the_second_pcr_holds_until_the_third_then_is_exact() {
+    const OFFSET: u32 = 0x0F00_0000;
+    const TICKS_PER_20_PACKETS: u64 = 162_432;
+    const PCR_EVERY: usize = 20;
+    const NEW_BASE: u64 = 7 * ONE_HOUR;
+    let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
+    let mut clock = Mp2tTransmissionClock::new(OFFSET, pcr_pid, MAX_STEP);
+    let mut packets = vec![plain_packet(); 7 * 30];
+    packets[0] = pcr_packet(0);
+    for k in 1..packets.len().div_ceil(PCR_EVERY) {
+        let pcr = NEW_BASE + (k as u64 - 1) * TICKS_PER_20_PACKETS;
+        packets[k * PCR_EVERY] = pcr_packet_on(PROGRAMME, pcr, k == 1);
+    }
+    let stamps = stamps_by_row(&mut clock, &packets);
+    let anchor = |index: usize| (index * TS_PACKET_SIZE + 10) as u64;
+    for (row, &stamp) in stamps.iter().enumerate() {
+        let start = (row * 7 * TS_PACKET_SIZE) as u64;
+        let before_third_pcr = row * 7 + 7 <= 2 * PCR_EVERY;
+        let expected = if before_third_pcr {
+            OFFSET
+        } else {
+            let since = (start - anchor(PCR_EVERY)) * TICKS_PER_20_PACKETS
+                / (PCR_EVERY * TS_PACKET_SIZE) as u64;
+            OFFSET + u32::try_from(since / 300).expect("small")
+        };
+        assert_eq!(stamp, expected, "row {row}");
+    }
+    assert!(
+        stamps.windows(2).all(|pair| pair[1] >= pair[0]),
+        "{stamps:?}"
+    );
+    let largest = stamps.windows(2).map(|pair| pair[1] - pair[0]).max();
+    assert!(
+        largest <= Some(u32::try_from(TICKS_PER_20_PACKETS / 300).expect("small")),
+        "largest step {largest:?} within one PCR interval"
+    );
+}
+
+#[test]
 fn one_pcr_then_fifty_thousand_pcrless_packets_emit_every_row_at_once() {
     const OFFSET: u32 = 0x1234_5678;
     let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
