@@ -637,13 +637,33 @@ fn script(fps: u32, minutes: u32) -> Vec<ScriptedFrame> {
     frames
 }
 
+/// The soak at the live edge (budget 0): the anchor never moves, so every
+/// bound is exact against `anchor + DTS`.
 fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
+    event_driven_soak_with(fps, minutes, live_edge_cfg())
+}
+
+/// The soak under `config`. With a latency budget the drift correction holds
+/// up to the budget on the least-delayed frame and moves the anchor within
+/// the deadband, so each bound on a frame's due time widens by the budget
+/// plus the deadband (`slack`); at budget 0 the slack is zero.
+fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakReport {
     let frames = script(fps, minutes);
-    let mut pacer = rtp_pacer();
+    let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(config, spread()).unwrap();
+    let slack = if config.latency_budget.is_zero() {
+        0
+    } else {
+        ns_of(config.latency_budget) + ns_of(config.drift_rebase_tolerance)
+    };
+    let early_slack = if config.latency_budget.is_zero() {
+        0
+    } else {
+        ns_of(config.drift_rebase_tolerance)
+    };
     let clock_rate = i128::from(CLOCK_RATE);
     let max_hold = ns_of(spread().max_hold);
     let interval = NS_PER_S / i128::from(fps);
-    let max_latency = interval + max_hold;
+    let max_latency = interval + max_hold + slack;
     // The core's target for a frame: the first arrival (its anchor) plus the
     // send clock advance over the anchor stamp, divided by the clock rate. No
     // frame re-anchors (asserted below), so this holds for the whole run.
@@ -707,7 +727,8 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
             let release = i128::from(at.as_nanos());
             let bound = pushed
                 .as_nanos()
-                .max(u64::try_from(due).unwrap_or(u64::MAX)) as i128
+                .max(u64::try_from(due + slack).unwrap_or(u64::MAX))
+                as i128
                 + max_hold;
             // release <= max(push, due) + max_hold
             assert!(
@@ -743,7 +764,7 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
             };
             let nominal = due + nominal_step * i128::from(ordinal);
             assert!(
-                release + i128::try_from(count).unwrap() >= nominal,
+                release + i128::try_from(count).unwrap() + early_slack >= nominal,
                 "fps {fps} frame {frame_index} packet {ordinal}: released at {release}, {} ns before its place {nominal}",
                 nominal - release
             );
@@ -1672,4 +1693,20 @@ fn a_respread_never_schedules_a_packet_before_the_instant_it_respreads() {
         previous = deadline;
         assert_eq!(pacer.poll(deadline), Some(ordinal));
     }
+}
+
+#[test]
+fn the_ipbb_soak_holds_its_bounds_on_the_shipped_rtp_preset() {
+    let config = rtp_cfg();
+    assert_eq!(config.latency_budget, ms(500));
+    let report = event_driven_soak_with(25, 10, config);
+    assert_eq!(report.reanchors, 0, "{report:?}");
+    let max_latency = NS_PER_S / 25
+        + ns_of(spread().max_hold)
+        + ns_of(config.latency_budget)
+        + ns_of(config.drift_rebase_tolerance);
+    assert!(report.worst_latency <= max_latency, "{report:?}");
+    let stalled_frames = (200 * 25 / 1_000 + 2) as usize;
+    assert!(report.max_burst <= 300 * stalled_frames, "{report:?}");
+    assert!(report.packets >= 25 * 60 * 10);
 }

@@ -11,19 +11,24 @@
 //!
 //! The target of a clock reading is `anchor_wall + (last - anchor) / tick
 //! rate`. The anchor is the wall instant of the first reading, of a flagged
-//! discontinuity or of a re-anchor. Drift is corrected with a minimum-delay
-//! estimate. Over each `drift_rebase_interval` the core records, on readings
-//! only, the largest offset `target - now`, which belongs to the least-delayed
-//! arrival. At the first reading after the interval, when the window held at
-//! least two samples and that offset lies outside the `drift_rebase_tolerance`
-//! deadband, the anchor moves by it (clamped at `Instant` zero), so the
-//! least-delayed reading of the window would have been released at its
-//! arrival. Late arrivals, such as a stall burst, never raise that offset; an
-//! early outlier moves the anchor at most once and the next window moves it
-//! back.
+//! discontinuity or of a re-anchor, plus the latency held at that moment.
+//! Drift is corrected with a minimum-delay estimate. Over each
+//! `drift_rebase_interval` the core records, on readings only, the largest
+//! offset `target - now` (the least-delayed arrival) and the smallest. At the
+//! first reading after the interval, when the window held at least two
+//! samples, the held latency is updated from their spread (up to
+//! `latency_budget`; it rises at once and decays only after
+//! `latency_decay_windows` windows that needed less, by at most the
+//! deadband per window), and when the largest offset lies further than the
+//! `drift_rebase_tolerance` deadband from the held latency the anchor moves
+//! by the difference (clamped at `Instant` zero). The least-delayed reading
+//! of the window is then held at the budgeted latency: at a budget of zero it
+//! would have been released at its arrival (the live edge). Late arrivals,
+//! such as a stall burst, never raise the largest offset; an early outlier
+//! moves the anchor at most once and the next window moves it back.
 //!
-//! A lag or lead past `behind_threshold` that every reading keeps for
-//! `offset_settle` re-anchors, so an unflagged step below the step limit does
+//! A lag, or a lead beyond the held latency, past `behind_threshold` that
+//! every reading keeps for `offset_settle` re-anchors, so an unflagged step below the step limit does
 //! not persist. The streak restarts when the size of the offset falls more
 //! than the deadband below its peak in the streak, so a lag that grows and
 //! then drains does not re-anchor.

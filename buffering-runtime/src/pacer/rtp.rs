@@ -25,12 +25,17 @@
 //!   window `[due, due + spread x interval]` after its start, clamped at
 //!   zero: it ends where it would have ended, and a frame with nothing left
 //!   is released at once.
-//! - Each packet's **due time** is `start + step x ordinal`, `step = span /
-//!   (packets - 1)`, fixed when the frame's successor arrives or when its
-//!   first packet leaves, whichever comes first. A frame pushed ahead of
-//!   time therefore spans exactly its own delta; nothing changes a due time
-//!   once fixed.
-//! - No packet is held past its frame's start + `max_hold`.
+//! - A frame's unsent packets are **spread** evenly when its first packet
+//!   leaves (on the previous delta) and **re-spread** when its successor
+//!   arrives (on the exact delta): from the later of the arrival and their
+//!   place on the exact line `[start, due + spread x delta]` to the line's
+//!   end. Sent packets never move; the new line starts on or above the
+//!   exact one and ends on it, so no packet is released early.
+//!   [`RtpSendPacer::on_discontinuity`] locks the newest frame's span, which
+//!   no later frame re-spreads.
+//! - **`max_hold` is absolute**: no packet of a frame is due after the
+//!   frame's start + `max_hold`; a spread that would run past it is
+//!   compressed into it, never burst at it.
 //! - A frame over `max_burst_packets` is spread like any other frame and
 //!   reported as [`RtpPacingEvent::Overflow`].
 //!
