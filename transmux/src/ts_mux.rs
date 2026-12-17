@@ -771,7 +771,10 @@ pub struct TsMuxStage {
     discontinuity_marks: Vec<Pid>,
     pcr_gap_breaks: u64,
     pcr_backward_breaks: u64,
+    /// The coalesced PCR-gap and backward-PCR reports not yet taken, one slot
+    /// per kind.
     damage: Option<Damage>,
+    backward_damage: Option<Damage>,
     /// Tracks whose dropped `ES_info` tail is already reported (at most one
     /// entry per announced track), and the reports not yet taken.
     es_info_reported: Vec<TrackId>,
@@ -881,6 +884,7 @@ impl TsMuxStage {
             pcr_gap_breaks: 0,
             pcr_backward_breaks: 0,
             damage: None,
+            backward_damage: None,
             es_info_reported: Vec::new(),
             es_info_damage: VecDeque::new(),
             clamped_samples: 0,
@@ -891,19 +895,21 @@ impl TsMuxStage {
         }
     }
 
-    /// The report of PCR gaps left unfilled or PCRs that went backwards since
-    /// the last call, then (once none is waiting) one `MetadataSkipped` report
+    /// The report of PCR gaps left unfilled since the last call, then of PCRs
+    /// that went backwards, then (once none is waiting) one `MetadataSkipped` report
     /// per track whose PMT `ES_info` descriptor loop ended mid-descriptor and
     /// had its tail dropped, then of samples stamped at the stream origin
     /// because they decoded before it; `None` when there is nothing to report.
     ///
-    /// PCR-gap, backward-PCR and clamp reports coalesce: one report covers
-    /// every event since the previous call, names the track of the latest, and
+    /// PCR-gap, backward-PCR and clamp reports coalesce per kind, each in its
+    /// own slot so no kind overwrites another: one report covers every event
+    /// of its kind since the previous call, names the track of the latest, and
     /// its ordinal is the running count. A dropped-tail report is made once
     /// per track. A call returns one report; call again for the next.
     pub fn take_damage(&mut self) -> Option<Damage> {
         self.damage
             .take()
+            .or_else(|| self.backward_damage.take())
             .or_else(|| self.es_info_damage.pop_front())
             .or_else(|| self.clamp_damage.take())
     }
@@ -1192,7 +1198,7 @@ impl TsMuxStage {
         if self.pcr_pid == Some(pid) && self.last_pcr_emitted.is_some_and(|last| sort_key < last) {
             marked = true;
             self.pcr_backward_breaks = self.pcr_backward_breaks.saturating_add(1);
-            self.damage = Some(pcr_backward_damage(track_id, self.pcr_backward_breaks));
+            self.backward_damage = Some(pcr_backward_damage(track_id, self.pcr_backward_breaks));
         }
         let mut cc = self.continuity.next_for(pid);
         let mut tagged = core::mem::take(&mut self.scratch);

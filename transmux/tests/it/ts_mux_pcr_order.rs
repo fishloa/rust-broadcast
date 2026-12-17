@@ -309,3 +309,48 @@ fn pcr_fills_stop_at_the_max_fill_cap_then_the_gap_is_flagged() {
         "the unfilled gap is reported as Damage: {damages:?}"
     );
 }
+
+/// A backward PCR and a gap past `max_pcr_fill` in one report window are two
+/// reports: neither overwrites the other.
+#[test]
+fn a_backward_pcr_and_a_gap_are_both_reported() {
+    const AHEAD_MS: i64 = 300;
+    let (mut stage, video, audio) = stage_with(CAP);
+    let mut out = Vec::new();
+    let mut feed = |stage: &mut TsMuxStage, track: TrackId, sample: Sample| {
+        feed_and_drain(stage, MuxInput::Sample { track, sample }, &mut out);
+    };
+    feed(&mut stage, video.track_id, video_sample(0));
+    feed(
+        &mut stage,
+        audio.track_id,
+        audio_sample(AHEAD_MS * TICKS_PER_MS_48K),
+    );
+    feed(
+        &mut stage,
+        video.track_id,
+        video_sample(FRAME_MS * TICKS_PER_MS_90K),
+    );
+    feed(
+        &mut stage,
+        audio.track_id,
+        audio_sample(IDLE_JUMP_MS * TICKS_PER_MS_48K),
+    );
+    feed(
+        &mut stage,
+        video.track_id,
+        video_sample(IDLE_JUMP_MS * TICKS_PER_MS_90K),
+    );
+    let mut kinds = Vec::new();
+    while let Some(report) = stage.take_damage() {
+        kinds.push(report.kind());
+    }
+    assert!(
+        kinds.contains(&DamageKind::TimelineRepaired),
+        "the backward PCR is reported: {kinds:?}"
+    );
+    assert!(
+        kinds.contains(&DamageKind::LimitReached),
+        "the gap is reported: {kinds:?}"
+    );
+}
