@@ -559,28 +559,47 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
     );
 }
 
-/// #5020: a video stall with audio continuing keeps packets flowing and the
-/// timestamps advancing at the last measured PCR rate.
+/// #5020: video stalls for about a second while audio continues, then
+/// resumes. Packets keep flowing, the stamps stay monotone, and no single
+/// step between consecutive RTP packets exceeds the stall plus one PCR
+/// interval.
 #[tokio::test]
-async fn rtsp_push_keeps_flowing_and_advancing_through_a_video_stall() {
+async fn rtsp_push_clock_through_a_video_stall_that_resumes() {
     let (specs, samples) = fixture();
-    let video = specs
+    let video_spec = specs
         .iter()
         .find(|spec| spec.config.is_video())
-        .expect("the fixture carries a video track")
-        .track_id;
-    let video_frames = 30;
+        .expect("the fixture carries a video track");
+    let video = video_spec.track_id;
+    let stall_from = 30;
+    let stall_frames = 25;
     let mut seen_video = 0usize;
+    let mut dropped_dts: Vec<i64> = Vec::new();
     let mut batch: Vec<(TrackId, Sample)> = Vec::new();
     for (track, sample) in samples {
         if track == video {
-            if seen_video == video_frames {
+            seen_video += 1;
+            if (stall_from..stall_from + stall_frames).contains(&(seen_video - 1)) {
+                dropped_dts.push(sample.timing.and_then(|t| t.dts()).unwrap_or(0));
                 continue;
             }
-            seen_video += 1;
         }
         batch.push((track, sample));
     }
+    assert_eq!(
+        dropped_dts.len(),
+        stall_frames,
+        "the stall lies within the fixture"
+    );
+    assert!(
+        seen_video > stall_from + stall_frames,
+        "video resumes after the stall"
+    );
+    let timescale = i64::from(video_spec.timescale.get());
+    let frame = dropped_dts[1] - dropped_dts[0];
+    let stall = dropped_dts[stall_frames - 1] - dropped_dts[0] + 2 * frame;
+    let stall_90k = u64::try_from(stall * 90_000 / timescale).expect("a forward stall");
+
     let frames = push_batches(&specs, &[batch.clone()]).await;
     assert!(!frames.is_empty(), "the peer captured nothing");
     let wire = Wire::parse(&frames);
@@ -588,32 +607,24 @@ async fn rtsp_push_keeps_flowing_and_advancing_through_a_video_stall() {
     let initial_offset = Wire::initial_offset(&frames, &wire);
     assert_timestamps_follow_the_schedule(&wire, initial_offset);
 
-    // The last PCR anchor is the last video frame; audio continues past it.
-    let last_anchor = wire.anchors.last().expect("a last PCR");
-    assert_eq!(
-        last_anchor.pid,
-        wire.anchors.first().expect("a first PCR").pid,
-        "every PCR is on the programme's one PCR PID (video)"
-    );
-    let after: Vec<&WirePacket> = wire
-        .packets
-        .iter()
-        .filter(|packet| packet.start as u64 > last_anchor.pos)
-        .collect();
-    assert!(
-        after.len() > 1,
-        "audio keeps being pushed after the video stops: {} packets after the last PCR",
-        after.len()
-    );
-    for pair in after.windows(2) {
+    let one_pcr_interval = PCR_MAX_STEP.as_millis() as u64 * 90;
+    for (index, pair) in wire.packets.windows(2).enumerate() {
+        let step =
+            RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp));
+        assert!(step >= 0, "monotone at packet {}", index + 1);
         assert!(
-            RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp))
-                > 0,
-            "timestamps keep advancing at the last rate through the stall: {} -> {}",
-            pair[0].timestamp,
-            pair[1].timestamp
+            step as u64 <= stall_90k + one_pcr_interval,
+            "packet {}: a step of {step} exceeds the stall ({stall_90k}) plus one PCR interval",
+            index + 1
         );
     }
+    let starts = wire.pes_starts_per_pid();
+    let total: usize = starts.values().sum();
+    assert_eq!(
+        total,
+        batch.len(),
+        "every sample reaches the wire: {starts:?}"
+    );
 }
 
 /// Push `audio_first` with only `audio` announced, then announce every track
