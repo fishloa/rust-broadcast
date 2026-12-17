@@ -20,6 +20,7 @@ const START_MS: u64 = 10_000;
 const MINUTES: u64 = 10;
 const WARM_UP_MS: u64 = 3_000;
 const PACKETS: u32 = 20;
+const RESTART_JUMP_TICKS: u64 = 90_000 * 10;
 
 fn with_budget(config: PacerConfig, budget: Duration) -> PacerConfig {
     config.with_latency_budget(budget).unwrap()
@@ -35,12 +36,21 @@ fn chunk_arrival_ms(k: u64) -> u64 {
 
 struct RtpRun {
     first_release: Vec<u64>,
+    whole_frame_bursts: Vec<usize>,
+    reanchors: u64,
     whole_frame_bursts_after_warm_up: usize,
     late_after_warm_up: usize,
     worst_added_latency: u64,
 }
 
 fn chunked_rtp(config: PacerConfig) -> RtpRun {
+    chunked_rtp_restarting(config, None)
+}
+
+/// The chunked run; from decode position `restart` on (if any) the send clock
+/// jumps forward by more than the step limit, a source restart that
+/// re-anchors once.
+fn chunked_rtp_restarting(config: PacerConfig, restart: Option<u64>) -> RtpRun {
     let mut pacer: RtpSendPacer<u32> =
         RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
     let frames = MINUTES * 60 * 1_000 / FRAME_MS;
@@ -64,7 +74,12 @@ fn chunked_rtp(config: PacerConfig) -> RtpRun {
         while arrivals.get(next).is_some_and(|a| *a <= now) {
             let tag = u32::try_from(next).unwrap();
             let packets = (0..PACKETS).map(|i| tag * 1_000 + i).collect();
-            let send_ts = u32::try_from(next as u64 * FRAME_MS * 90).unwrap();
+            let jump = if restart.is_some_and(|at| next as u64 >= at) {
+                RESTART_JUMP_TICKS
+            } else {
+                0
+            };
+            let send_ts = u32::try_from(next as u64 * FRAME_MS * 90 + jump).unwrap();
             pacer
                 .push_frame(packets, send_ts, Instant::from_nanos(now))
                 .unwrap();
@@ -81,6 +96,8 @@ fn chunked_rtp(config: PacerConfig) -> RtpRun {
     let warm = (START_MS + WARM_UP_MS) * NS_PER_MS;
     let mut run = RtpRun {
         first_release: Vec::new(),
+        whole_frame_bursts: Vec::new(),
+        reanchors: pacer.stats().reanchors,
         whole_frame_bursts_after_warm_up: 0,
         late_after_warm_up: 0,
         worst_added_latency: 0,
@@ -88,6 +105,9 @@ fn chunked_rtp(config: PacerConfig) -> RtpRun {
     for (index, at) in releases.iter().enumerate() {
         assert_eq!(at.len(), PACKETS as usize, "frame {index}");
         run.first_release.push(at[0]);
+        if at.first() == at.last() {
+            run.whole_frame_bursts.push(index);
+        }
         if arrivals[index] < warm {
             continue;
         }
@@ -245,4 +265,19 @@ fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
     }
     assert!(held[held.len() - 1] < delayed, "it does decay: {held:?}");
     assert_eq!(core.stats().reanchors, 0);
+}
+
+#[test]
+fn a_reanchor_keeps_the_held_latency_so_a_chunked_stream_never_bursts_after_it() {
+    let restart = 12 * 400;
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let run = chunked_rtp_restarting(config, Some(restart));
+    assert_eq!(run.reanchors, 1, "the restart re-anchors once");
+    let after: Vec<usize> = run
+        .whole_frame_bursts
+        .iter()
+        .copied()
+        .filter(|index| *index as u64 >= restart)
+        .collect();
+    assert_eq!(after, Vec::<usize>::new(), "no burst after the re-anchor");
 }

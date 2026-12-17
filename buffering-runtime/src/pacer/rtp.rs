@@ -266,6 +266,7 @@ struct Scheduled<P> {
     base: usize,
     step: Option<Duration>,
     released: usize,
+    locked: bool,
 }
 
 impl<P> Scheduled<P> {
@@ -388,9 +389,10 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     }
 
     /// Report a source discontinuity: the next frame anchors a fresh timeline
-    /// at its arrival, and the send clock and the interval start over. A
-    /// queued frame not yet spread is spread first, on the interval it
-    /// arrived with.
+    /// at its arrival, and the send clock and the interval start over. The
+    /// newest queued frame keeps the span of the interval it arrived with: it
+    /// is spread on it now if it was not yet, and no later frame re-spreads
+    /// it.
     pub fn on_discontinuity(&mut self) {
         if let Some(start) = self
             .pending
@@ -399,6 +401,9 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             .map(|frame| frame.start)
         {
             self.spread_newest(start);
+        }
+        if let Some(frame) = self.pending.back_mut() {
+            frame.locked = true;
         }
         self.core.on_discontinuity();
         self.last_send = None;
@@ -478,6 +483,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             base: 0,
             step: None,
             released: 0,
+            locked: false,
         });
         Ok(())
     }
@@ -537,7 +543,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     fn spread_newest(&mut self, floor: Instant) {
         let nominal = self.window_span(self.interval);
         let max_hold = self.spread.max_hold;
-        let Some(frame) = self.pending.back_mut() else {
+        let Some(frame) = self.pending.back_mut().filter(|frame| !frame.locked) else {
             return;
         };
         let Some(end) = frame.due.checked_add(nominal) else {

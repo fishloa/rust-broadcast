@@ -1580,7 +1580,7 @@ fn a_frame_longer_than_max_hold_is_compressed_into_it_not_burst_at_it() {
 }
 
 #[test]
-fn a_discontinuity_spreads_the_newest_frame_on_the_interval_it_arrived_with() {
+fn a_discontinuity_locks_the_newest_frame_on_the_interval_it_arrived_with() {
     let mut pacer = rtp_pacer();
     let start = instant(10_000 * NS_PER_MS);
     pacer.push_frame(frame(1, 0), 0, start).unwrap();
@@ -1588,6 +1588,7 @@ fn a_discontinuity_spreads_the_newest_frame_on_the_interval_it_arrived_with() {
     assert_eq!(pacer.poll(start), Some(0));
     pacer.on_discontinuity();
     assert_eq!(pacer.interval(), ms(40), "the interval starts over");
+    pacer.push_frame(frame(2, 2), 5_000_000, start).unwrap();
     let second = plus(start, NS_PER_S / 60);
     let step = (NS_PER_S / 60) / 4;
     for ordinal in 0..5u32 {
@@ -1610,4 +1611,29 @@ fn a_duplicate_send_timestamp_is_refused_and_queues_nothing() {
     assert_eq!(pacer.queued(), 3);
     assert_eq!(pacer.next_deadline(), deadline);
     assert_eq!(pacer.interval(), ms(40));
+}
+
+#[test]
+fn max_hold_bounds_every_packet_from_its_frame_start_even_after_a_respread() {
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    pacer.push_frame(frame(10, 0), 0, start).unwrap();
+    let step = ns_of(ms(40)) / 9;
+    for ordinal in 0..=3 {
+        assert_eq!(
+            pacer.poll(plus(start, step * ordinal)),
+            Some(u32::try_from(ordinal).unwrap())
+        );
+    }
+    let arrive = plus(start, step * 4);
+    pacer.push_frame(frame(3, 1), 18_000, arrive).unwrap();
+    let hold_end = plus(start, ns_of(spread().max_hold));
+    for ordinal in 4..10u32 {
+        let deadline = pacer.next_deadline().unwrap();
+        assert!(
+            deadline <= hold_end,
+            "packet {ordinal} due {deadline:?}, past the frame start + max_hold {hold_end:?}"
+        );
+        assert_eq!(pacer.poll(deadline.max(arrive)), Some(ordinal));
+    }
 }
