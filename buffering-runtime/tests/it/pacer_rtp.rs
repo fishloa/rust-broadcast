@@ -113,7 +113,7 @@ fn the_rtp_core_preset_shortens_the_drift_window_and_adds_a_latency_budget() {
             buffering_runtime::pacer::RTP_LATENCY_BUDGET
         );
         assert_eq!(rtp.latency_budget, Duration::from_millis(500));
-        assert_eq!(rtp.latency_decay_windows, 5);
+        assert_eq!(rtp.latency_decay_windows, 15);
         assert_eq!(
             rtp.with_drift_rebase_interval(cfg().drift_rebase_interval)
                 .unwrap()
@@ -589,6 +589,7 @@ struct SoakReport {
     drift_rebases: u64,
     packets: usize,
     whole_frame_bursts_after_warm_up: Vec<usize>,
+    late_after_warm_up: Vec<usize>,
 }
 
 struct ScriptedFrame {
@@ -674,6 +675,7 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
         + ns_of(config.drift_rebase_interval)
         + interval;
     let mut first_release = vec![None::<i128>; frames.len()];
+    let mut late = vec![false; frames.len()];
     let mut last_release = vec![0i128; frames.len()];
 
     let mut next_frame = 0usize;
@@ -718,6 +720,10 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
                 )
                 .unwrap();
             pushed_at[next_frame] = Some(at);
+            late[next_frame] = pacer
+                .take_events()
+                .iter()
+                .any(|event| matches!(event, RtpPacingEvent::Late { .. }));
             remaining[next_frame] = scripted.packets;
             next_frame += 1;
         }
@@ -806,6 +812,10 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
             .filter(|index| {
                 frames[*index].packets > 1 && first_release[*index] == Some(last_release[*index])
             })
+            .collect(),
+        late_after_warm_up: (0..frames.len())
+            .filter(after_warm_up)
+            .filter(|index| late[*index])
             .collect(),
     }
 }
@@ -1719,6 +1729,11 @@ fn the_ipbb_soak_holds_its_bounds_on_the_shipped_rtp_preset() {
         report.whole_frame_bursts_after_warm_up,
         Vec::<usize>::new(),
         "no whole-frame burst after warm-up"
+    );
+    assert_eq!(
+        report.late_after_warm_up,
+        Vec::<usize>::new(),
+        "no Late after warm-up"
     );
     assert!(report.packets >= 25 * 60 * 10);
 }

@@ -83,9 +83,13 @@ pub const PCR_LATENCY_BUDGET: Duration = Duration::ZERO;
 /// (500 ms): a producer that delivers up to this much media at once is paced
 /// smoothly instead of at the live edge.
 pub const RTP_LATENCY_BUDGET: Duration = Duration::from_millis(500);
-/// Consecutive drift windows that must need less latency before the held
-/// latency starts to decay (5).
-pub const LATENCY_DECAY_WINDOWS: u32 = 5;
+/// Drift windows whose largest need the held latency decays toward (15,
+/// about 30 s at the RTP preset's 2 s window). Stall spans vary from one
+/// stall to the next; decaying on a shorter memory lets a run of smaller
+/// stalls lower the held latency, and the next larger stall then arrives
+/// late. The 25 fps I-P-B-B soak with jitter and stalls needs 10; 15 keeps a
+/// margin. Inert at a zero budget (the PCR preset).
+pub const LATENCY_DECAY_WINDOWS: u32 = 15;
 
 /// Samples a drift window needs before it may move the anchor: one
 /// sample cannot tell an outlier from the timeline.

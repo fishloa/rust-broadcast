@@ -21,6 +21,8 @@ const MINUTES: u64 = 10;
 const WARM_UP_MS: u64 = 3_000;
 const PACKETS: u32 = 20;
 const RESTART_JUMP_TICKS: u64 = 90_000 * 10;
+/// A short need memory, so the decay mechanics show within a short run.
+const SHORT_DECAY_WINDOWS: u32 = 5;
 
 fn with_budget(config: PacerConfig, budget: Duration) -> PacerConfig {
     config.with_latency_budget(budget).unwrap()
@@ -235,7 +237,9 @@ fn the_budget_must_sit_below_the_offset_cap_and_decay_needs_a_window() {
 #[test]
 fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
     use buffering_runtime::pacer::{PacerCore, Reading, Rtp};
-    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let config = PacerConfig::for_rtp_profile(Profile::Server)
+        .with_latency_decay_windows(SHORT_DECAY_WINDOWS)
+        .unwrap();
     let window_ms = u64::try_from(config.drift_rebase_interval.as_millis()).unwrap();
     let tolerance = config.drift_rebase_tolerance;
     let mut core = PacerCore::<Rtp<90_000>>::new(config).unwrap();
@@ -380,7 +384,9 @@ fn a_decay_of_the_held_latency_slews_over_the_next_window_without_a_burst() {
     // following window, `total * elapsed / window`.
     const DELAYED: core::ops::Range<u64> = 25..30;
     const PACKETS_PER_FRAME: u32 = 10;
-    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let config = PacerConfig::for_rtp_profile(Profile::Server)
+        .with_latency_decay_windows(SHORT_DECAY_WINDOWS)
+        .unwrap();
     let window = u64::try_from(config.drift_rebase_interval.as_nanos()).unwrap();
     let step = u64::try_from(config.drift_rebase_tolerance.as_nanos()).unwrap();
     let frames_per_window = window / (FRAME_MS * NS_PER_MS);
