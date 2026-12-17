@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- `rtp::Mp2tTransmissionClock` (with `rtp::Mp2tRtpRow`) is the transmission-time RTP clock of an MPEG-2 TS payload (RFC 2250 §2; ETSI TS 102 034 Annex A.1): it splits a pushed TS payload into RTP rows of at most seven TS packets and stamps each row `initial_offset + T / 300 mod 2^32`, where `T` is the 27 MHz transmission time of the row's first TS byte, interpolated linearly by byte position between the PCR anchors the TS mux wrote. A row is returned once the anchor after its first byte has been ingested (`finish` clamps the tail to the last anchor); a packet whose adaptation field sets `discontinuity_indicator`, or whose PCR steps back, continues the timeline at the previous interval's byte rate, so the clock stays monotonic and continuous across a discontinuity (#5020).
+- `rtp::Mp2tTransmissionClock` (with `rtp::Mp2tRtpRow`) is the transmission-time RTP clock of an MPEG-2 TS payload (RFC 2250 §2; ETSI TS 102 034 Annex A.1; `mpeg_ts::pcr::PcrTimeline`): built for the PCR PID named at construction, it splits a pushed TS payload into RTP rows of at most seven TS packets and stamps each row at once with `initial_offset + T / 300 mod 2^32`, where `T` is the arrival time of the row's first TS byte on the programme's PCR timeline. Nothing is queued: a row after the latest PCR is extrapolated at the last measured rate, and rows before the first PCR take its time (#5020).
+- `TsMuxStage::pcr_pid` reports the PID that carries the PCR of the current track set (#5020).
 
 ## [0.35.1] - 2026-12-17
 ### Changed

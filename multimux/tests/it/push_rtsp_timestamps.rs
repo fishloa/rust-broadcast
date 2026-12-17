@@ -24,13 +24,14 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use broadcast_common::clock33::{pcr_forward_distance, pcr_signed_distance};
+use broadcast_common::clock33::pcr_forward_distance;
 use broadcast_common::modular::Modulus;
 use broadcast_core::Parse as _;
 use broadcast_core::ids::TrackId;
 use media_plane::PushEgress;
 use media_plane::SampleCursorItem;
 use mpeg_ts::TsPacket;
+use mpeg_ts::pcr::PcrTimeline;
 use multimux::push::{PushTransport, PushTransportEgress, RtspTransport, RtspTransportConfig};
 use rtp_packet::RtpPacket;
 use rtp_packet::rtcp::SenderReport;
@@ -45,9 +46,10 @@ const GUARD: Duration = Duration::from_secs(20);
 /// The 32-bit RTP timestamp space (RFC 3550 §5.1).
 const RTP_TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
 
-/// The byte offset, within a 188-byte TS packet, of the last byte of the PCR
-/// field (ISO/IEC 13818-1 §2.4.3.4, §2.4.3.5).
-const PCR_LAST_BYTE: u64 = 11;
+/// The byte offset, within a 188-byte TS packet, of the byte holding the
+/// last bit of `program_clock_reference_base` (ISO/IEC 13818-1 §2.4.2.3,
+/// §2.4.3.5): `mpeg_ts::pcr::PCR_BASE_LAST_BYTE`.
+const PCR_BASE_LAST_BYTE: u64 = mpeg_ts::pcr::PCR_BASE_LAST_BYTE;
 
 /// 27 MHz ticks per 90 kHz tick (ISO/IEC 13818-1 §2.4.3.5).
 const TICKS_27MHZ_PER_90KHZ: i128 = 300;
@@ -131,19 +133,22 @@ async fn scripted_record_peer(listener: TcpListener, frames: mpsc::Sender<Frame>
     }
 }
 
-/// One RTP packet read back from the wire: the byte offset of its first TS
-/// byte in the concatenated TS stream and its RTP timestamp.
+/// One RTP packet read back from the wire: the byte range of its payload in
+/// the concatenated TS stream and its RTP timestamp.
 struct WirePacket {
     start: usize,
+    end: usize,
     timestamp: u32,
 }
 
 /// One PCR anchor read from the wire: the stream byte index of the byte
-/// holding the last bit of the PCR field, its 27 MHz value, and whether its
-/// packet sets `discontinuity_indicator`.
+/// whose last bit is the last bit of `program_clock_reference_base`, the PID
+/// that carried it, its 27 MHz value, and whether its packet sets
+/// `discontinuity_indicator`.
 #[derive(Clone, Copy)]
 struct WireAnchor {
     pos: u64,
+    pid: u16,
     pcr_27mhz: u64,
     discontinuity: bool,
 }
@@ -163,11 +168,13 @@ impl Wire {
         let mut packets = Vec::new();
         for frame in frames.iter().filter(|f| f.channel == 0) {
             let packet = RtpPacket::parse(&frame.payload).expect("an RTP packet");
+            let start = stream.len();
+            stream.extend_from_slice(packet.payload);
             packets.push(WirePacket {
-                start: stream.len(),
+                start,
+                end: stream.len(),
                 timestamp: packet.timestamp,
             });
-            stream.extend_from_slice(packet.payload);
         }
         let mut anchors = Vec::new();
         let mut discontinuity_packets = 0;
@@ -185,7 +192,8 @@ impl Wire {
                 && let Ok(clock) = pcr.to_clock27()
             {
                 anchors.push(WireAnchor {
-                    pos: (index as u64) * (mpeg_ts::TS_PACKET_SIZE as u64) + PCR_LAST_BYTE,
+                    pos: (index as u64) * (mpeg_ts::TS_PACKET_SIZE as u64) + PCR_BASE_LAST_BYTE,
+                    pid: packet.header.pid.value(),
                     pcr_27mhz: clock.ticks(),
                     discontinuity: field.discontinuity_indicator,
                 });
@@ -199,88 +207,55 @@ impl Wire {
         }
     }
 
-    /// The anchors' transmission times on the 27 MHz timeline: a normal PCR
-    /// advances by the PCR difference; a packet whose `discontinuity_indicator`
-    /// is set (or whose PCR steps back) continues at the previous interval's
-    /// byte rate, and following PCRs advance from there.
-    fn anchor_times(&self) -> Vec<i128> {
-        let mut times: Vec<i128> = Vec::with_capacity(self.anchors.len());
-        for (i, anchor) in self.anchors.iter().enumerate() {
-            let t = match i.checked_sub(1).map(|p| (p, times[p])) {
-                None => i128::from(anchor.pcr_27mhz),
-                Some((last, last_t)) => {
-                    let last_anchor = self.anchors[last];
-                    let stepped_back =
-                        pcr_signed_distance(last_anchor.pcr_27mhz, anchor.pcr_27mhz) < 0;
-                    if anchor.discontinuity || stepped_back {
-                        match last.checked_sub(1).map(|p| (p, times[p])) {
-                            Some((prev, prev_t)) if last_anchor.pos > self.anchors[prev].pos => {
-                                let span = i128::from(last_anchor.pos - self.anchors[prev].pos);
-                                let ahead = i128::from(anchor.pos - last_anchor.pos);
-                                last_t + (last_t - prev_t) * ahead / span
-                            }
-                            _ => last_t,
-                        }
-                    } else {
-                        last_t
-                            + i128::from(pcr_forward_distance(
-                                last_anchor.pcr_27mhz,
-                                anchor.pcr_27mhz,
-                            ))
-                    }
+    /// The PCR PID of the pushed programme: the PID that carried the first
+    /// PCR on the wire.
+    fn pcr_pid(&self) -> mpeg_ts::pid::Pid {
+        let pid = self.anchors.first().expect("a first PCR on the wire").pid;
+        mpeg_ts::pid::Pid::try_new(pid).expect("a valid PID")
+    }
+
+    /// Each RTP packet's expected timestamp: `initial_offset + T / 300 mod
+    /// 2^32`, where `T` is the arrival time of the packet's first TS byte on
+    /// the pushed programme's PCR timeline (ISO/IEC 13818-1 §2.4.2.3), fed
+    /// the wire one RTP packet at a time as the sender fed it one row at a
+    /// time.
+    fn expected_timestamps(&self, initial_offset: u32) -> Vec<u32> {
+        let mut timeline = PcrTimeline::new(self.pcr_pid());
+        let mut out = Vec::with_capacity(self.packets.len());
+        for packet in &self.packets {
+            timeline.push(&self.stream[packet.start..packet.end]);
+            let timestamp = match timeline.time(packet.start as u64) {
+                Some(ticks_27mhz) => {
+                    let ticks_90k =
+                        i64::try_from(ticks_27mhz.div_euclid(TICKS_27MHZ_PER_90KHZ)).unwrap_or(0);
+                    u32::try_from(
+                        RTP_TIMESTAMP_SPACE.add_signed(u64::from(initial_offset), ticks_90k),
+                    )
+                    .expect("reduced modulo 2^32")
                 }
+                None => initial_offset,
             };
-            times.push(t);
+            out.push(timestamp);
         }
-        times
+        out
     }
 
-    /// The transmission time `T` (27 MHz ticks) of stream byte `pos`: clamped
-    /// to the first anchor before it and the last anchor after it, linearly
-    /// interpolated by byte position between neighbouring anchors otherwise.
-    fn transmission_time(&self, times: &[i128], pos: u64) -> i128 {
-        let (Some(first), Some(last)) = (self.anchors.first(), self.anchors.last()) else {
-            return 0;
-        };
-        if pos <= first.pos {
-            return times[0];
-        }
-        if pos > last.pos {
-            return *times.last().expect("a last anchor time");
-        }
-        let upper = self
-            .anchors
-            .partition_point(|a| a.pos <= pos)
-            .min(self.anchors.len() - 1);
-        let lower = upper.saturating_sub(1);
-        let (lo, hi) = (self.anchors[lower], self.anchors[upper]);
-        if hi.pos <= lo.pos {
-            return times[lower];
-        }
-        let span = i128::from(hi.pos - lo.pos);
-        let ahead = i128::from(pos - lo.pos);
-        times[lower] + (times[upper] - times[lower]) * ahead / span
-    }
-
-    /// The RTP timestamp expected on a packet whose first TS byte is at
-    /// `start`: `initial_offset + T / 300`, wrapped to 32 bits.
-    fn expected_timestamp(&self, times: &[i128], start: usize, initial_offset: u32) -> u32 {
-        let ticks_27mhz = self.transmission_time(times, start as u64);
-        let ticks_90k = i64::try_from(ticks_27mhz.div_euclid(TICKS_27MHZ_PER_90KHZ)).unwrap_or(0);
-        u32::try_from(RTP_TIMESTAMP_SPACE.add_signed(u64::from(initial_offset), ticks_90k))
-            .expect("reduced modulo 2^32")
-    }
-
-    /// The initial timestamp offset: the first zero-length sender report's
-    /// RTP field (sent at RECORD, before any packet, RFC 3550 §6.4.1).
-    fn initial_offset(frames: &[Frame]) -> u32 {
+    /// The initial timestamp offset: the RTP field of the sender report sent
+    /// after the first RTP packet, paired with that first packet's own
+    /// timestamp (RFC 3550 §6.4.1).
+    fn initial_offset(frames: &[Frame], wire: &Wire) -> u32 {
         let first_report = frames
             .iter()
             .find(|f| f.channel == 1)
-            .expect("the sender report sent at RECORD");
-        SenderReport::parse(&first_report.payload)
+            .expect("the sender report paired with the first RTP packet");
+        let offset = SenderReport::parse(&first_report.payload)
             .expect("RTCP sender report")
-            .rtp_timestamp
+            .rtp_timestamp;
+        assert_eq!(
+            offset, wire.packets[0].timestamp,
+            "the RECORD report pairs NTP with the first RTP packet's timestamp"
+        );
+        offset
     }
 
     /// The number of PES packet starts per PID in the concatenated TS stream.
@@ -410,7 +385,6 @@ fn fixture() -> (Vec<transmux::TrackSpec>, Vec<(TrackId, Sample)>) {
 }
 
 fn assert_timestamps_follow_the_schedule(wire: &Wire, initial_offset: u32) {
-    let times = wire.anchor_times();
     assert!(wire.anchors.len() > 1, "the stream must carry PCRs");
     for (index, pair) in wire.packets.windows(2).enumerate() {
         assert!(
@@ -422,14 +396,45 @@ fn assert_timestamps_follow_the_schedule(wire: &Wire, initial_offset: u32) {
             pair[1].timestamp
         );
     }
+    let expected = wire.expected_timestamps(initial_offset);
     for (index, packet) in wire.packets.iter().enumerate() {
-        let expected = wire.expected_timestamp(&times, packet.start, initial_offset);
         assert_eq!(
-            packet.timestamp, expected,
+            packet.timestamp, expected[index],
             "RTP packet {index} (first TS byte at {})",
             packet.start
         );
     }
+}
+
+/// The sender report owed at RECORD follows the first RTP packet and pairs
+/// its NTP timestamp with that packet's RTP timestamp (RFC 3550 §6.4.1).
+fn assert_record_report_pairs_with_first_packet(frames: &[Frame]) {
+    let first_rtp = frames
+        .iter()
+        .position(|f| f.channel == 0)
+        .expect("an RTP packet on the wire");
+    let first_report = frames
+        .iter()
+        .position(|f| f.channel == 1)
+        .expect("a sender report on the wire");
+    assert!(
+        first_report > first_rtp,
+        "the RECORD sender report is sent after the first row"
+    );
+    let packet = RtpPacket::parse(&frames[first_rtp].payload).expect("RTP packet");
+    let report = SenderReport::parse(&frames[first_report].payload).expect("RTCP sender report");
+    assert_eq!(
+        report.rtp_timestamp, packet.timestamp,
+        "the RECORD report pairs NTP with the first row actually sent"
+    );
+    let rtp_before = frames[..first_report]
+        .iter()
+        .filter(|f| f.channel == 0)
+        .count();
+    assert_eq!(
+        report.packet_count as usize, rtp_before,
+        "the report counts every RTP packet sent before it"
+    );
 }
 
 /// #5020: every pushed RTP packet carries the transmission time of its first
@@ -442,27 +447,46 @@ async fn rtsp_push_timestamps_follow_the_pcr_schedule() {
     let wire = Wire::parse(&frames);
     assert!(wire.packets.len() > 1, "want many RTP packets");
 
-    let initial_offset = Wire::initial_offset(&frames);
+    assert_record_report_pairs_with_first_packet(&frames);
+    let initial_offset = Wire::initial_offset(&frames, &wire);
     assert_eq!(
         wire.packets[0].timestamp, initial_offset,
         "the first packet carries the connection's initial offset"
     );
     assert_timestamps_follow_the_schedule(&wire, initial_offset);
 
+    // The PCR timeline spans exactly the PCR span on the 90 kHz clock: from
+    // the first PCR's byte to the last PCR's byte its time advances by
+    // (last PCR - first PCR) / 300.
+    let mut timeline = PcrTimeline::new(wire.pcr_pid());
+    timeline.push(&wire.stream);
     let first_anchor = wire.anchors.first().expect("a first PCR");
     let last_anchor = wire.anchors.last().expect("a last PCR");
     let pcr_span_90k = i128::from(pcr_forward_distance(
         first_anchor.pcr_27mhz,
         last_anchor.pcr_27mhz,
     )) / TICKS_27MHZ_PER_90KHZ;
+    let at_first = timeline.time(first_anchor.pos).expect("time");
+    let at_last = timeline.time(last_anchor.pos).expect("time");
+    assert_eq!(at_last - at_first, pcr_span_90k * TICKS_27MHZ_PER_90KHZ);
+    // The RTP timestamps span the timeline from the first byte to the last
+    // packet's first byte: the PCR span plus the extrapolated tail past the
+    // last PCR (at the last measured rate), on the 90 kHz clock.
     let last = wire.packets.last().expect("a last packet");
+    let mut packet_timeline = PcrTimeline::new(wire.pcr_pid());
+    packet_timeline.push(&wire.stream);
+    let at_start = packet_timeline
+        .time(wire.packets[0].start as u64)
+        .expect("time");
+    let at_end = packet_timeline.time(last.start as u64).expect("time");
     let span = RTP_TIMESTAMP_SPACE.forward(
         u64::from(wire.packets[0].timestamp),
         u64::from(last.timestamp),
     );
-    assert_eq!(
-        span, pcr_span_90k as u64,
-        "the capture's timestamp span equals the PCR span / 300"
+    assert_eq!(span, ((at_end - at_start) / TICKS_27MHZ_PER_90KHZ) as u64);
+    assert!(
+        span > pcr_span_90k as u64,
+        "the extrapolated tail past the last PCR is part of the span"
     );
 }
 
@@ -477,7 +501,8 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
     let frames = push_batches(&specs, &[part.clone(), part.clone()]).await;
     assert!(!frames.is_empty(), "the peer captured nothing");
     let wire = Wire::parse(&frames);
-    let initial_offset = Wire::initial_offset(&frames);
+    assert_record_report_pairs_with_first_packet(&frames);
+    let initial_offset = Wire::initial_offset(&frames, &wire);
     assert!(wire.anchors.len() > 2, "both parts must carry PCRs");
     assert!(
         wire.anchors.iter().any(|a| a.discontinuity),
@@ -493,18 +518,21 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
     // and not frozen.
     assert_timestamps_follow_the_schedule(&wire, initial_offset);
 
-    let times = wire.anchor_times();
     let post = wire
-        .anchors
+        .packets
         .iter()
-        .zip(&times)
-        .find(|(anchor, _)| anchor.discontinuity)
-        .expect("a discontinuity anchor");
-    let last_time = *times.last().expect("a last anchor time");
+        .zip(wire.expected_timestamps(initial_offset))
+        .position(|(packet, _)| {
+            wire.anchors.iter().any(|anchor| {
+                anchor.discontinuity && (anchor.pos - PCR_BASE_LAST_BYTE) as usize >= packet.start
+            })
+        })
+        .expect("a packet after the discontinuity");
+    let after = wire.packets[post].timestamp;
+    let last = wire.packets.last().expect("a last packet").timestamp;
     assert!(
-        last_time > post.1 + TICKS_27MHZ_PER_90KHZ,
-        "the clock keeps advancing after the discontinuity: post {} last {last_time}",
-        post.1
+        RTP_TIMESTAMP_SPACE.signed(u64::from(after), u64::from(last)) > 0,
+        "the clock keeps advancing after the discontinuity: {after} -> {last}"
     );
 
     // Nothing is dropped silently: every sample of both parts is on the wire
@@ -516,4 +544,61 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
         part.len() * 2,
         "every sample of both parts reaches the wire: {starts:?}"
     );
+}
+
+/// #5020: a video stall with audio continuing keeps packets flowing and the
+/// timestamps advancing at the last measured PCR rate.
+#[tokio::test]
+async fn rtsp_push_keeps_flowing_and_advancing_through_a_video_stall() {
+    let (specs, samples) = fixture();
+    let video = specs
+        .iter()
+        .find(|spec| spec.config.is_video())
+        .expect("the fixture carries a video track")
+        .track_id;
+    let video_frames = 30;
+    let mut seen_video = 0usize;
+    let mut batch: Vec<(TrackId, Sample)> = Vec::new();
+    for (track, sample) in samples {
+        if track == video {
+            if seen_video == video_frames {
+                continue;
+            }
+            seen_video += 1;
+        }
+        batch.push((track, sample));
+    }
+    let frames = push_batches(&specs, &[batch.clone()]).await;
+    assert!(!frames.is_empty(), "the peer captured nothing");
+    let wire = Wire::parse(&frames);
+    assert_record_report_pairs_with_first_packet(&frames);
+    let initial_offset = Wire::initial_offset(&frames, &wire);
+    assert_timestamps_follow_the_schedule(&wire, initial_offset);
+
+    // The last PCR anchor is the last video frame; audio continues past it.
+    let last_anchor = wire.anchors.last().expect("a last PCR");
+    assert_eq!(
+        last_anchor.pid,
+        wire.anchors.first().expect("a first PCR").pid,
+        "every PCR is on the programme's one PCR PID (video)"
+    );
+    let after: Vec<&WirePacket> = wire
+        .packets
+        .iter()
+        .filter(|packet| packet.start as u64 > last_anchor.pos)
+        .collect();
+    assert!(
+        after.len() > 1,
+        "audio keeps being pushed after the video stops: {} packets after the last PCR",
+        after.len()
+    );
+    for pair in after.windows(2) {
+        assert!(
+            RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp))
+                > 0,
+            "timestamps keep advancing at the last rate through the stall: {} -> {}",
+            pair[0].timestamp,
+            pair[1].timestamp
+        );
+    }
 }

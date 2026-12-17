@@ -84,6 +84,8 @@ use broadcast_core::{Parse, Serialize};
 use bytes::Bytes;
 #[cfg(feature = "rtp")]
 use rtp_packet::RtpPacket as RtpPacketWire;
+#[cfg(all(feature = "std", feature = "rtp"))]
+use rtp_packet::payload::mp2t::MAX_PAYLOAD;
 #[cfg(feature = "rtp")]
 use rtp_packet::payload::{aac, h264, klv};
 
@@ -1145,74 +1147,40 @@ pub struct Mp2tRtpRow {
     pub timestamp: u32,
 }
 
-/// One PCR anchor of the TS stream: the byte index of the byte holding the
-/// last bit of the PCR field, its value on the transmission timeline (27 MHz
-/// ticks), and the PCR value the wire carried.
-#[cfg(all(feature = "std", feature = "rtp"))]
-#[derive(Debug, Clone, Copy)]
-struct PcrAnchor {
-    pos: u64,
-    ticks_27mhz: i128,
-    pcr: u64,
-}
-
-/// One RTP row awaiting the PCR anchor that follows its first byte.
-#[cfg(all(feature = "std", feature = "rtp"))]
-#[derive(Debug, Clone)]
-struct PendingRow {
-    start: u64,
-    payload: Bytes,
-}
-
 /// The transmission-time RTP clock of an MPEG-2 TS payload (RFC 2250 §2;
-/// ETSI TS 102 034 Annex A.1).
+/// ISO/IEC 13818-1 §2.4.2.3, §2.4.3.5).
 ///
 /// For MP2T the RTP timestamp is the target transmission time of the first
 /// byte of the packet's payload on the 90 kHz clock, not a presentation
 /// time: a receiver rebuilds the TS clock and measures jitter from it
-/// (ETSI TS 102 034 §A.1). Each RTP packet's timestamp is
-/// `initial_offset + T / 300 mod 2^32`, where `T` is the 27 MHz transmission
-/// time of that first byte on the sender's PCR schedule: the schedule is
-/// anchored at the PCR fields the TS mux wrote, the byte holding the last
-/// bit of a PCR field being at that PCR's value, and `T` is interpolated
-/// linearly by byte position between neighbouring anchors. Bytes before the
-/// first anchor take its time, and bytes after the last anchor take the last
-/// anchor's time until a later anchor arrives.
+/// (RFC 2250 §2; ETSI TS 102 034 Annex A.1). Each RTP row's timestamp is
+/// `initial_offset + T / 300 mod 2^32`, where `T` is the arrival time of the
+/// row's first byte on the sending programme's PCR timeline
+/// ([`mpeg_ts::pcr::PcrTimeline`]): the PCRs on `pcr_pid`, interpolated
+/// linearly by byte position between successive PCRs and extrapolated at the
+/// last measured rate after the latest one.
 ///
-/// A byte's time needs the anchor that follows it, so a row is returned from
-/// [`Self::push`] only once that anchor has been ingested; rows still waiting
-/// when the stream ends are returned by [`Self::finish`].
-///
-/// A packet whose adaptation field sets `discontinuity_indicator`
-/// (ISO/IEC 13818-1 §2.4.3.5), or whose PCR steps back, starts a new
-/// schedule: the transmission timeline continues at the previous interval's
-/// byte rate and follows the new PCRs from there, so the clock stays
-/// monotonic and continuous across a timeline reset.
+/// Every row is stamped the moment its payload is pushed: nothing waits for
+/// a PCR that has not arrived. Rows before the first PCR (in any payload)
+/// take that PCR's time; until a PCR has been seen at all, the row takes the
+/// initial offset.
 #[cfg(all(feature = "std", feature = "rtp"))]
 #[derive(Debug, Clone)]
 pub struct Mp2tTransmissionClock {
     initial_offset: u32,
-    /// Stream byte index of the next byte to ingest.
-    ingested: u64,
-    /// The anchor in effect and the one before it.
-    last: Option<PcrAnchor>,
-    prev: Option<PcrAnchor>,
-    /// Rows awaiting the anchor after their first byte, in stream order.
-    pending: alloc::collections::VecDeque<PendingRow>,
+    timeline: mpeg_ts::pcr::PcrTimeline,
 }
 
 #[cfg(all(feature = "std", feature = "rtp"))]
 impl Mp2tTransmissionClock {
     /// A clock whose RTP timestamps start at `initial_offset` (RFC 3550
-    /// §5.1's random origin).
+    /// §5.1's random origin) for the programme whose PCRs are carried on
+    /// `pcr_pid` (ISO/IEC 13818-1 §2.4.4.9).
     #[must_use]
-    pub fn new(initial_offset: u32) -> Self {
+    pub fn new(initial_offset: u32, pcr_pid: mpeg_ts::pid::Pid) -> Self {
         Self {
             initial_offset,
-            ingested: 0,
-            last: None,
-            prev: None,
-            pending: alloc::collections::VecDeque::new(),
+            timeline: mpeg_ts::pcr::PcrTimeline::new(pcr_pid),
         }
     }
 
@@ -1223,129 +1191,25 @@ impl Mp2tTransmissionClock {
     }
 
     /// Ingest one payload's TS bytes (a whole number of 188-byte TS packets)
-    /// and return, in stream order, every RTP row whose timestamp is now
-    /// known: the rows of earlier payloads that were waiting for an anchor,
-    /// then this payload's rows up to its last anchor.
+    /// and return its RTP rows, in order, at most
+    /// [`rtp_packet::payload::mp2t::MAX_PAYLOAD`] bytes each, every one
+    /// stamped immediately: one row at a time, its bytes first (its PCRs
+    /// update the timeline), then its first byte's arrival time.
     pub fn push(&mut self, data: &[u8]) -> Vec<Mp2tRtpRow> {
-        let base = self.ingested;
-        let mut out = Vec::new();
-        for (row_index, row) in data
-            .chunks(rtp_packet::payload::mp2t::MAX_PAYLOAD)
-            .enumerate()
-        {
-            let row_start = base + (row_index * rtp_packet::payload::mp2t::MAX_PAYLOAD) as u64;
-            self.pending.push_back(PendingRow {
-                start: row_start,
+        let mut out = Vec::with_capacity(data.len().div_ceil(MAX_PAYLOAD));
+        for row in data.chunks(MAX_PAYLOAD) {
+            let start = self.timeline.ingested();
+            self.timeline.push(row);
+            let timestamp = match self.timeline.time(start) {
+                Some(ticks) => self.timestamp_at(ticks),
+                None => self.initial_offset,
+            };
+            out.push(Mp2tRtpRow {
                 payload: Bytes::copy_from_slice(row),
+                timestamp,
             });
-            for (packet_index, raw) in row.chunks_exact(mpeg_ts::TS_PACKET_SIZE).enumerate() {
-                let packet_pos = row_start + (packet_index * mpeg_ts::TS_PACKET_SIZE) as u64;
-                if let Some((pcr, discontinuity)) = pcr_anchor(raw) {
-                    self.add_anchor(packet_pos + PCR_LAST_BYTE_OFFSET, pcr, discontinuity);
-                    self.resolve_ready(&mut out);
-                }
-            }
-        }
-        self.ingested = base + data.len() as u64;
-        if self.last.is_none() {
-            // No PCR has been seen: the stream has no transmission schedule
-            // yet, so its rows take the connection's initial timestamp rather
-            // than waiting for an anchor that may never come.
-            self.drain_at_offset(&mut out);
         }
         out
-    }
-
-    /// End the stream: every row still waiting for an anchor, stamped at the
-    /// last anchor's time (the clock's first timestamp when the stream
-    /// carried no PCR at all).
-    pub fn finish(&mut self) -> Vec<Mp2tRtpRow> {
-        let mut out = Vec::new();
-        match self.last {
-            Some(anchor) => {
-                let timestamp = self.timestamp_at(anchor.ticks_27mhz);
-                while let Some(row) = self.pending.pop_front() {
-                    out.push(Mp2tRtpRow {
-                        payload: row.payload,
-                        timestamp,
-                    });
-                }
-            }
-            None => self.drain_at_offset(&mut out),
-        }
-        out
-    }
-
-    /// Stamp every waiting row with the initial offset: the fallback for a
-    /// stream with no PCR anchor at all.
-    fn drain_at_offset(&mut self, out: &mut Vec<Mp2tRtpRow>) {
-        while let Some(row) = self.pending.pop_front() {
-            out.push(Mp2tRtpRow {
-                payload: row.payload,
-                timestamp: self.initial_offset,
-            });
-        }
-    }
-
-    /// Record a PCR anchor at stream byte index `pos`.
-    fn add_anchor(&mut self, pos: u64, pcr: u64, discontinuity: bool) {
-        let ticks_27mhz = match self.last {
-            None => i128::from(pcr),
-            Some(last) => {
-                let stepped_back =
-                    broadcast_common::clock33::pcr_signed_distance(last.pcr, pcr) < 0;
-                if discontinuity || stepped_back {
-                    let elapsed = match self.prev {
-                        Some(prev) if last.pos > prev.pos => {
-                            let span = i128::from(last.pos - prev.pos);
-                            let ahead = i128::from(pos.saturating_sub(last.pos));
-                            (last.ticks_27mhz - prev.ticks_27mhz) * ahead / span
-                        }
-                        _ => 0,
-                    };
-                    last.ticks_27mhz + elapsed
-                } else {
-                    last.ticks_27mhz
-                        + i128::from(broadcast_common::clock33::pcr_forward_distance(
-                            last.pcr, pcr,
-                        ))
-                }
-            }
-        };
-        self.prev = self.last;
-        self.last = Some(PcrAnchor {
-            pos,
-            ticks_27mhz,
-            pcr,
-        });
-    }
-
-    /// Stamp every waiting row that starts at or before the latest anchor.
-    fn resolve_ready(&mut self, out: &mut Vec<Mp2tRtpRow>) {
-        let Some(last) = self.last else {
-            return;
-        };
-        while self
-            .pending
-            .front()
-            .is_some_and(|row| row.start <= last.pos)
-        {
-            let Some(row) = self.pending.pop_front() else {
-                return;
-            };
-            let ticks = match self.prev {
-                Some(prev) if last.pos > prev.pos && row.start > prev.pos => {
-                    let span = i128::from(last.pos - prev.pos);
-                    let ahead = i128::from(row.start - prev.pos);
-                    prev.ticks_27mhz + (last.ticks_27mhz - prev.ticks_27mhz) * ahead / span
-                }
-                _ => last.ticks_27mhz,
-            };
-            out.push(Mp2tRtpRow {
-                payload: row.payload,
-                timestamp: self.timestamp_at(ticks),
-            });
-        }
     }
 
     /// The RTP timestamp for 27 MHz transmission time `ticks`:
@@ -1355,26 +1219,6 @@ impl Mp2tTransmissionClock {
         let add = i64::try_from(ticks_90k).unwrap_or(i64::MAX);
         RTP_TIMESTAMP_SPACE.add_signed(u64::from(self.initial_offset), add) as u32
     }
-}
-
-/// The byte offset, within its 188-byte TS packet, of the last byte of the
-/// PCR field when the packet carries one: the 4-byte TS header, the
-/// `adaptation_field_length` byte, the adaptation field's flags byte and the
-/// 6-byte PCR field (ISO/IEC 13818-1 §2.4.3.4, §2.4.3.5).
-#[cfg(all(feature = "std", feature = "rtp"))]
-const PCR_LAST_BYTE_OFFSET: u64 = 11;
-
-/// The PCR value, on the 27 MHz clock, and `discontinuity_indicator` of one
-/// 188-byte TS packet, or `None` when it carries no valid PCR.
-#[cfg(all(feature = "std", feature = "rtp"))]
-fn pcr_anchor(raw: &[u8]) -> Option<(u64, bool)> {
-    let packet = mpeg_ts::TsPacket::parse(raw).ok()?;
-    let field = packet.adaptation_field()?.ok()?;
-    let pcr = field.pcr?;
-    Some((
-        pcr.to_clock27().ok()?.ticks(),
-        field.discontinuity_indicator,
-    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -1619,13 +1463,19 @@ mod tests {
         );
     }
 
+    const PROGRAMME: mpeg_ts::pid::Pid = mpeg_ts::pid::Pid::from_const(0x0100);
+
     /// A TS packet on `pid` carrying `pcr` (27 MHz ticks), adaptation-field
     /// only, optionally with the `discontinuity_indicator`.
-    fn pcr_packet(pid: u16, pcr_27mhz: u64, discontinuity: bool) -> [u8; mpeg_ts::TS_PACKET_SIZE] {
+    fn pcr_packet(
+        pid: mpeg_ts::pid::Pid,
+        pcr_27mhz: u64,
+        discontinuity: bool,
+    ) -> [u8; mpeg_ts::TS_PACKET_SIZE] {
         let mut pkt = [0xFFu8; mpeg_ts::TS_PACKET_SIZE];
         pkt[0] = 0x47;
-        pkt[1] = 0x40 | u8::try_from(pid >> 8).unwrap_or(0);
-        pkt[2] = u8::try_from(pid & 0xFF).unwrap_or(0);
+        pkt[1] = 0x40 | u8::try_from(pid.value() >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid.value() & 0xFF).unwrap_or(0);
         pkt[3] = 0x20;
         pkt[4] = 183;
         pkt[5] = if discontinuity { 0x90 } else { 0x10 };
@@ -1635,103 +1485,156 @@ mod tests {
     }
 
     /// A payload TS packet with no PCR.
-    fn plain_packet(pid: u16) -> [u8; mpeg_ts::TS_PACKET_SIZE] {
+    fn plain_packet(pid: mpeg_ts::pid::Pid) -> [u8; mpeg_ts::TS_PACKET_SIZE] {
         let mut pkt = [0xFFu8; mpeg_ts::TS_PACKET_SIZE];
         pkt[0] = 0x47;
-        pkt[1] = u8::try_from(pid >> 8).unwrap_or(0);
-        pkt[2] = u8::try_from(pid & 0xFF).unwrap_or(0);
+        pkt[1] = u8::try_from(pid.value() >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid.value() & 0xFF).unwrap_or(0);
         pkt[3] = 0x10;
         pkt
     }
 
-    /// A stream of `count` TS packets on PID 256 with a PCR anchor at the
+    /// A stream of `count` TS packets on `PROGRAMME` with a PCR anchor at the
     /// given `(packet index, 27 MHz value, discontinuity)` positions.
     fn ts_stream(count: usize, anchors: &[(usize, u64, bool)]) -> alloc::vec::Vec<u8> {
         let mut out = alloc::vec::Vec::with_capacity(count * mpeg_ts::TS_PACKET_SIZE);
         for index in 0..count {
             match anchors.iter().find(|(at, _, _)| *at == index) {
-                Some((_, pcr, disc)) => out.extend_from_slice(&pcr_packet(256, *pcr, *disc)),
-                None => out.extend_from_slice(&plain_packet(256)),
+                Some((_, pcr, disc)) => out.extend_from_slice(&pcr_packet(PROGRAMME, *pcr, *disc)),
+                None => out.extend_from_slice(&plain_packet(PROGRAMME)),
             }
         }
         out
     }
 
     #[test]
-    fn transmission_time_interpolates_linear_by_byte_between_pcr_anchors() {
+    fn rows_are_stamped_from_the_pcr_timeline_of_the_named_pid() {
         const OFFSET: u32 = 0x1000_0000;
-        // Anchors at packets 1, 5 and 9 (byte index 188*i + 11): 90 kHz PCR
-        // values 1000, 1040 and 1080 — 40 ticks per 4 packets (752 bytes).
+        // Anchors at packets 1, 5 and 9 (the PCR base's last bit is byte
+        // 188*i + 10): 90 kHz PCR values 1000, 1040 and 1080 — 40 ticks per
+        // 4 packets (752 bytes).
         let stream = ts_stream(
-            10,
+            20,
             &[
                 (1, 1000 * 300, false),
                 (5, 1040 * 300, false),
                 (9, 1080 * 300, false),
             ],
         );
-        let mut clock = Mp2tTransmissionClock::new(OFFSET);
-        let mut rows = clock.push(&stream);
-        rows.extend(clock.finish());
-        // Rows of seven TS packets start at bytes 0 and 1316.
-        assert_eq!(rows.len(), 2);
-        assert_eq!(rows[0].payload.len(), 7 * mpeg_ts::TS_PACKET_SIZE);
+        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME);
+        let rows = clock.push(&stream);
+        // Rows of seven TS packets start at bytes 0, 1316 and 2632.
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].payload.len(), MAX_PAYLOAD);
         assert_eq!(
             rows[0].timestamp,
             OFFSET + 1_000,
-            "a row before the first anchor takes that anchor's time (1000 ticks)"
+            "a row before the first PCR takes its time (1000 ticks)"
         );
-        // Byte 1316 lies between (951, 1040 ticks) and (1703, 1080 ticks):
-        // 1040 + 40 * (1316 - 951) / 752 = 1059.41 ticks, floored.
-        let expected = OFFSET + 1_059;
-        assert_eq!(rows[1].timestamp, expected);
+        // Byte 1316 lies between (5*188+10 = 950, 1040 ticks) and
+        // (9*188+10 = 1702, 1080 ticks): 1040 + 40 * (1316 - 950) / 752 =
+        // 1059.47 ticks, floored.
+        assert_eq!(rows[1].timestamp, OFFSET + 1_059);
+        // Byte 2632 extrapolates past the last PCR at the measured rate:
+        // 1080 + 40 * (2632 - 1702) / 752 = 1129.47 ticks.
+        assert_eq!(rows[2].timestamp, OFFSET + 1_129);
     }
 
     #[test]
-    fn transmission_time_continues_across_a_discontinuity_and_stays_monotonic() {
+    fn a_row_after_the_last_pcr_is_stamped_at_once_at_the_last_rate() {
         const OFFSET: u32 = 7;
-        // Anchors at packets 1, 5, 9, 13 and 15: 1000, 1040, then the
-        // discontinuity indicator with the PCR reset to 0, then 40 and 80.
-        let stream = ts_stream(
+        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME);
+        let head = ts_stream(10, &[(1, 1000 * 300, false), (5, 1040 * 300, false)]);
+        let head_rows = clock.push(&head);
+        // Starts 0 and 1316: 1000 ticks, then 1040 + 40 * (1316 - 950) / 752.
+        assert_eq!(
+            head_rows
+                .iter()
+                .map(|row| row.timestamp)
+                .collect::<alloc::vec::Vec<_>>(),
+            alloc::vec![OFFSET + 1_000, OFFSET + 1_059]
+        );
+        // PCR-less packets keep arriving: every row is stamped at once, past
+        // the last PCR, at the last measured rate (40 ticks per 752 bytes).
+        let tail = ts_stream(20, &[]);
+        let tail_rows = clock.push(&tail);
+        assert_eq!(tail_rows.len(), 3);
+        // Starts 1880, 3196 and 4512.
+        assert_eq!(
+            tail_rows
+                .iter()
+                .map(|row| row.timestamp)
+                .collect::<alloc::vec::Vec<_>>(),
+            alloc::vec![OFFSET + 1_089, OFFSET + 1_159, OFFSET + 1_229]
+        );
+    }
+
+    #[test]
+    fn the_clock_stays_monotonic_and_continuous_across_a_discontinuity() {
+        const OFFSET: u32 = 7;
+        let mut clock = Mp2tTransmissionClock::new(OFFSET, PROGRAMME);
+        let part = ts_stream(
             16,
             &[
                 (1, 1000 * 300, false),
                 (5, 1040 * 300, false),
                 (9, 0, true),
                 (13, 40 * 300, false),
-                (15, 80 * 300, false),
             ],
         );
-        let mut clock = Mp2tTransmissionClock::new(OFFSET);
-        let mut rows = clock.push(&stream);
-        rows.extend(clock.finish());
+        let rows = clock.push(&part);
         let stamps: alloc::vec::Vec<u32> = rows.iter().map(|r| r.timestamp).collect();
-        assert_eq!(stamps.len(), 3);
         assert!(stamps.windows(2).all(|w| w[0] <= w[1]), "{stamps:?}");
-        // Rows start at bytes 0, 1316 and 2632. Byte 1316 interpolates towards
-        // the discontinuity anchor at 1703, which continues the previous
-        // interval's rate (40 ticks per 752 bytes): 1040 + 40 * 365 / 752 =
-        // 1059.41.
+        // Byte 1316 interpolates toward the discontinuity anchor at
+        // 9*188+10 = 1702, which continues the previous interval's rate
+        // (40 ticks per 752 bytes): 1040 + 40 * (1316 - 950) / 752 = 1059.47.
         assert_eq!(stamps[1], OFFSET + 1_059);
-        // Byte 2632 lies between the anchor at 2455 (1120 ticks) and the one
-        // at 2831 (1160 ticks): 1120 + 40 * 177 / 376 = 1138.83.
-        assert_eq!(stamps[2], OFFSET + 1_138);
+        // Byte 2632 lies between the discontinuity anchor (1702, continuing at
+        // 1080 ticks) and the next PCR (13*188+10 = 2454, 40 ticks on):
+        // 1080 + 40 * (2632 - 1702) / 752 = 1129.47.
+        assert_eq!(stamps[2], OFFSET + 1_129);
     }
 
     #[test]
-    fn transmission_clock_wraps_at_32_bits_and_clamps_the_tail() {
+    fn a_flagged_forward_jump_does_not_jump_the_rtp_clock() {
+        const ONE_HOUR_90K: u64 = 3_600 * 90_000;
+        let mut clock = Mp2tTransmissionClock::new(0, PROGRAMME);
+        // Anchors at packets 1, 5, 9 (flagged, one hour ahead) and 13 (40
+        // ticks on from the new base).
+        let stream = ts_stream(
+            16,
+            &[
+                (1, 1000 * 300, false),
+                (5, 1040 * 300, false),
+                (9, (1040 + ONE_HOUR_90K) * 300, true),
+                (13, (1040 + ONE_HOUR_90K + 40) * 300, false),
+            ],
+        );
+        let rows = clock.push(&stream);
+        let stamps: alloc::vec::Vec<u32> = rows.iter().map(|r| r.timestamp).collect();
+        // The flagged jump re-anchors on the old rate: the clock stays at
+        // ~1000..1160 ticks, never at 1000 + 3 600 * 90 000.
+        assert!(
+            stamps.iter().all(|&stamp| stamp < 2_000),
+            "no jump on a flagged forward PCR jump: {stamps:?}"
+        );
+        assert!(stamps.windows(2).all(|w| w[0] <= w[1]), "{stamps:?}");
+    }
+
+    #[test]
+    fn the_clock_wraps_at_32_bits() {
         let offset = u32::MAX - 1_000;
-        let mut clock = Mp2tTransmissionClock::new(offset);
-        // Two anchors 24 packets apart, PCR 0 and 2000 ticks (27 MHz).
+        let mut clock = Mp2tTransmissionClock::new(offset, PROGRAMME);
+        // Two PCRs 24 packets apart, 0 and 2000 90 kHz ticks.
         let stream = ts_stream(30, &[(1, 0, false), (25, 2000 * 300, false)]);
-        let mut rows = clock.push(&stream);
-        rows.extend(clock.finish());
-        assert_eq!(rows[0].timestamp, offset, "first anchor's time");
-        let last = rows.last().expect("rows");
+        let rows = clock.push(&stream);
+        assert_eq!(rows[0].timestamp, offset, "first PCR's time");
+        // The last row starts at 5264, past the PCR at 25*188+10 = 4710,
+        // extrapolated at 600000 ticks per (4710 - 198) bytes: 2245.56 ticks.
         assert_eq!(
-            last.timestamp,
-            offset.wrapping_add(2_000),
-            "the tail after the last anchor clamps to it and wraps"
+            rows.last().expect("rows").timestamp,
+            offset.wrapping_add(2_245),
+            "past 2^32 ticks the timestamp wraps"
         );
     }
 

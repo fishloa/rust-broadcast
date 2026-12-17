@@ -131,10 +131,11 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         .position(|(channel, _)| *channel == 1)
         .expect("a sender report on interleaved channel 1");
     assert!(
-        frames[..first_report_at]
-            .iter()
-            .all(|(channel, _)| *channel != 0),
-        "the sender report must precede the first RTP packet"
+        first_report_at > 0
+            && frames[..first_report_at]
+                .iter()
+                .all(|(channel, _)| *channel == 0),
+        "the RECORD sender report follows the first RTP rows"
     );
 
     let mut packet_count = 0u32;
@@ -153,12 +154,14 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
             1 => {
                 let report = SenderReport::parse(payload).expect("RTCP sender report");
                 assert_eq!(report.ssrc.get(), GOLDEN_SSRC, "sender report SSRC");
+                assert_eq!(report.packet_count, packet_count, "report packet count");
+                assert_eq!(report.octet_count, octet_count, "report octet count");
                 if reports.is_empty() {
-                    assert_eq!(report.packet_count, 0, "first report packet count");
-                    assert_eq!(report.octet_count, 0, "first report octet count");
-                } else {
-                    assert_eq!(report.packet_count, packet_count, "report packet count");
-                    assert_eq!(report.octet_count, octet_count, "report octet count");
+                    assert_eq!(
+                        report.rtp_timestamp,
+                        *rtp_timestamps.first().expect("the first RTP packet"),
+                        "the RECORD report pairs NTP with the first row actually sent"
+                    );
                 }
                 reports.push(report);
             }

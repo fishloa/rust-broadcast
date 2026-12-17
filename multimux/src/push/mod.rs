@@ -216,6 +216,12 @@ impl TsPushMux {
         }
         out
     }
+
+    /// The PID that carries the PCR of the announced track set (ISO/IEC
+    /// 13818-1 §2.4.4.9 `PCR_PID`), once a carriable track is announced.
+    pub(crate) fn pcr_pid(&self) -> Option<mpeg_ts::pid::Pid> {
+        self.stage.pcr_pid()
+    }
 }
 
 impl MediaMuxer for TsPushMux {
