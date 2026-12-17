@@ -50,6 +50,8 @@ pub enum ConfigField {
     PacerStep,
     /// Pacer behind threshold is zero.
     PacerBehind,
+    /// Pacer offset settle time is zero.
+    PacerOffsetSettle,
     /// Two pacer values contradict each other.
     PacerOrdering,
 }
@@ -81,6 +83,7 @@ impl ConfigField {
             Self::PacerDriftTolerance => "drift_rebase_tolerance",
             Self::PacerStep => "pcr_step_max",
             Self::PacerBehind => "behind_threshold",
+            Self::PacerOffsetSettle => "offset_settle",
             Self::PacerOrdering => "pacer_ordering",
         }
     }

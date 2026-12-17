@@ -18,10 +18,12 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
         .unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     let anchor = Instant::from_millis(42_000);
-    let mut pcrs = Vec::new();
+    let mut first = None;
+    let mut last = None;
+    let mut pcrs = 0;
     let mut events = Vec::new();
 
-    for packet in bytes.chunks_exact(188) {
+    for (index, packet) in bytes.chunks_exact(188).enumerate() {
         let packet = TsPacket::parse(packet).expect("valid TS packet");
         let pcr = packet
             .adaptation_field()
@@ -30,33 +32,29 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
             .and_then(|field| field.pcr)
             .map(|pcr| pcr.to_clock27().expect("on-clock PCR"));
         let release = pacer.observe(pcr, anchor);
-        assert!(release.at().is_none_or(|at| at >= anchor));
         if let Some(event) = release.event() {
             events.push(event);
         }
         if let Some(pcr) = pcr {
-            pcrs.push(pcr);
+            first.get_or_insert(pcr);
+            pcrs += 1;
+            last = Some(pcr);
         }
+        let expected = first.zip(last).map(|(first, last)| {
+            let elapsed = pcr_forward_distance(first.ticks(), last.ticks());
+            anchor
+                .checked_add(Duration::from_nanos(
+                    u64::try_from(u128::from(elapsed) * 1_000_000_000 / 27_000_000).unwrap(),
+                ))
+                .unwrap()
+        });
+        assert_eq!(release.at(), expected, "packet {index}");
     }
 
-    assert!(pcrs.len() >= 20, "only {} PCRs in the capture", pcrs.len());
+    assert!(pcrs >= 20, "only {pcrs} PCRs in the capture");
     assert_eq!(events, [PacerEvent::Anchored]);
-    let elapsed = pcr_forward_distance(pcrs[0].ticks(), pcrs[pcrs.len() - 1].ticks());
-    let span = Duration::from_nanos(
-        u64::try_from(u128::from(elapsed) * 1_000_000_000 / 27_000_000).unwrap(),
-    );
-    assert_eq!(span, Duration::from_millis(3_008));
-    let mut pacer = PcrPacer::new(config).unwrap();
-    let first = pacer.observe(Some(pcrs[0]), anchor);
-    assert_eq!(first.at(), Some(anchor));
-    let mut release = None;
-    for pcr in &pcrs[1..] {
-        release = Some(pacer.observe(Some(*pcr), anchor));
-    }
-    assert_eq!(
-        release.unwrap().at(),
-        Some(anchor.checked_add(span).unwrap())
-    );
+    let span = pcr_forward_distance(first.unwrap().ticks(), last.unwrap().ticks());
+    assert_eq!(span * 1_000 / 27_000_000, 3_008);
     assert_eq!(pacer.stats().anchor, anchor);
 }
 

@@ -2,14 +2,22 @@
 //!
 //! The target of a packet is `anchor_wall + (last_pcr - anchor_pcr) / 27 MHz`,
 //! with the 33-bit wrap taken by [`broadcast_common::clock33`]. The anchor is
-//! the wall instant of the first PCR, of a flagged discontinuity, or of a
-//! re-anchor; non-PCR packets take the newest PCR's target. All numbers come
+//! the wall instant of the first PCR, of a flagged discontinuity, of a
+//! re-anchor, or of a drift rebase on a PCR packet that is not late; non-PCR
+//! packets take the newest PCR's target. A lag or lead held past
+//! `behind_threshold` for `offset_settle` re-anchors, so an unflagged PCR
+//! step below `pcr_step_max` does not persist. On PCR packets the anchor is
+//! advanced by whole microseconds of PCR time, keeping each target exact and
+//! the PCR distance from the anchor far below half the wrap. All numbers come
 //! from [`PacerConfig::for_profile`] and its `with_*` setters; the caller owns
 //! the clock and never lets the pacer read one.
 
 use core::time::Duration;
 
-use broadcast_common::clock33::{Clock27, PCR_HZ, pcr_signed_distance, pcr_ticks_from_duration};
+use broadcast_common::clock33::{
+    Clock27, PCR_EXT_MODULUS, PCR_HZ, PCR_TICKS_PER_MICRO, WRAP_33BIT_HALF, pcr_signed_distance,
+    pcr_ticks_from_duration,
+};
 use broadcast_core::stage::Instant;
 use broadcast_core::units::NANOS_PER_SEC;
 
@@ -27,22 +35,32 @@ pub const DRIFT_REBASE_TOLERANCE: Duration = Duration::from_millis(20);
 pub const PCR_STEP_MAX: Duration = Duration::from_secs(1);
 /// Lag past the target before a packet is declared behind (200 ms).
 pub const BEHIND_THRESHOLD: Duration = Duration::from_millis(200);
+/// How long every PCR packet must sit past `behind_threshold` on the same
+/// side of its target before the pacer re-anchors (2 s).
+pub const OFFSET_SETTLE: Duration = Duration::from_secs(2);
 
 /// Caller-owned pacing policy. No `Default`: start from a profile preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[non_exhaustive]
 pub struct PacerConfig {
-    /// Maximum distance a target may sit from `now` before re-anchoring.
+    /// Maximum distance a target may sit from `now` before re-anchoring. A
+    /// source that delivers more than this span of PCR time at once (a whole
+    /// file read without pacing its arrival, say) re-anchors.
     pub max_anchor_offset: Duration,
-    /// Minimum wall time between drift rebases.
+    /// Minimum wall time between drift rebases, and the PCR span after
+    /// which the anchor is advanced without moving any target.
     pub drift_rebase_interval: Duration,
-    /// Maximum distance from the target at which a drift rebase may happen.
+    /// Maximum lag past the target at which a PCR packet may drift-rebase;
+    /// any lead up to the offset cap is allowed.
     pub drift_rebase_tolerance: Duration,
     /// Maximum signed PCR step accepted without re-anchoring.
     pub pcr_step_max: Duration,
     /// Lag past the target before a `Behind` event.
     pub behind_threshold: Duration,
+    /// Wall time every PCR packet must stay more than `behind_threshold`
+    /// behind, or ahead of, its target before a re-anchor.
+    pub offset_settle: Duration,
 }
 
 impl PacerConfig {
@@ -56,6 +74,7 @@ impl PacerConfig {
             drift_rebase_tolerance: DRIFT_REBASE_TOLERANCE,
             pcr_step_max: PCR_STEP_MAX,
             behind_threshold: BEHIND_THRESHOLD,
+            offset_settle: OFFSET_SETTLE,
         }
     }
 
@@ -82,7 +101,8 @@ impl PacerConfig {
     /// Replace [`Self::drift_rebase_tolerance`] and re-validate.
     ///
     /// # Errors
-    /// [`Error::InvalidConfig`] when zero, or not below the interval.
+    /// [`Error::InvalidConfig`] when zero, or not below both the interval and
+    /// the behind threshold.
     pub fn with_drift_rebase_tolerance(mut self, value: Duration) -> Result<Self, Error> {
         self.drift_rebase_tolerance = value;
         self.validate()?;
@@ -92,7 +112,8 @@ impl PacerConfig {
     /// Replace [`Self::pcr_step_max`] and re-validate.
     ///
     /// # Errors
-    /// [`Error::InvalidConfig`] when zero or above the offset cap.
+    /// [`Error::InvalidConfig`] when zero, above the offset cap, or at least
+    /// half the PCR wrap.
     pub fn with_pcr_step_max(mut self, value: Duration) -> Result<Self, Error> {
         self.pcr_step_max = value;
         self.validate()?;
@@ -102,9 +123,20 @@ impl PacerConfig {
     /// Replace [`Self::behind_threshold`] and re-validate.
     ///
     /// # Errors
-    /// [`Error::InvalidConfig`] when zero or above the offset cap.
+    /// [`Error::InvalidConfig`] when zero, not below the offset cap, or not
+    /// above the drift-rebase tolerance.
     pub fn with_behind_threshold(mut self, value: Duration) -> Result<Self, Error> {
         self.behind_threshold = value;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Replace [`Self::offset_settle`] and re-validate.
+    ///
+    /// # Errors
+    /// [`Error::InvalidConfig`] when zero.
+    pub fn with_offset_settle(mut self, value: Duration) -> Result<Self, Error> {
+        self.offset_settle = value;
         self.validate()?;
         Ok(self)
     }
@@ -131,7 +163,13 @@ impl PacerConfig {
         if self.behind_threshold.is_zero() {
             return invalid(ConfigField::PacerBehind);
         }
-        if self.drift_rebase_tolerance >= self.drift_rebase_interval {
+        if self.offset_settle.is_zero() {
+            return invalid(ConfigField::PacerOffsetSettle);
+        }
+        if self.drift_rebase_tolerance >= self.drift_rebase_interval
+            || self.drift_rebase_tolerance >= self.behind_threshold
+            || pcr_ticks_from_duration(self.pcr_step_max) >= WRAP_33BIT_HALF * PCR_EXT_MODULUS
+        {
             return invalid(ConfigField::PacerOrdering);
         }
         if self.pcr_step_max > self.max_anchor_offset
@@ -162,6 +200,14 @@ pub enum ReanchorCause {
         /// How far ahead of `now` the target was.
         ahead: Duration,
     },
+    /// Every PCR packet stayed past the behind threshold on one side of its
+    /// target for the configured settle time.
+    PersistentOffset {
+        /// How far behind `now` the target was.
+        behind: Duration,
+        /// How far ahead of `now` the target was.
+        ahead: Duration,
+    },
 }
 
 impl ReanchorCause {
@@ -171,6 +217,7 @@ impl ReanchorCause {
         match self {
             Self::PcrStep { .. } => "pcr step",
             Self::OffsetBeyondCap { .. } => "offset beyond cap",
+            Self::PersistentOffset { .. } => "persistent offset",
         }
     }
 }
@@ -185,7 +232,7 @@ pub enum PacerEvent {
     Anchored,
     /// The anchor moved because the PCR or the offset broke its limits.
     Reanchored(ReanchorCause),
-    /// The anchor moved forward on an aligned packet, without a backlog.
+    /// The anchor moved to a PCR packet that was not late.
     DriftRebased,
     /// `now` was past the target by more than the configured threshold.
     Behind {
@@ -234,18 +281,26 @@ impl Release {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct PacerStats {
-    /// Current anchor wall instant.
+    /// Wall instant of the last anchor, re-anchor or drift rebase. The
+    /// whole-microsecond advance that keeps the PCR distance short does not
+    /// move it.
     pub anchor: Instant,
     /// Packets given a release instant and not reported behind.
     pub paced: u64,
     /// Releases with a target ahead of `now`.
     pub ahead: u64,
-    /// Packets arriving past the target.
+    /// Packets arriving more than `behind_threshold` past the target.
     pub behind: u64,
-    /// Anchors moved by a step or an offset cap.
+    /// Anchors moved by a step, an offset cap or a persistent offset.
     pub reanchors: u64,
-    /// Anchors moved forward on an aligned packet.
+    /// Anchors moved to a PCR packet that was not late.
     pub drift_rebases: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Side {
+    Behind,
+    Ahead,
 }
 
 /// Sans-IO sender pacer driven by one packet at a time.
@@ -255,6 +310,8 @@ pub struct PcrPacer {
     anchor_wall: Instant,
     anchor_pcr: Option<Clock27>,
     last_pcr: Option<Clock27>,
+    rebase_wall: Instant,
+    streak: Option<(Side, Instant)>,
     stats: PacerStats,
 }
 
@@ -270,6 +327,8 @@ impl PcrPacer {
             anchor_wall: Instant::ZERO,
             anchor_pcr: None,
             last_pcr: None,
+            rebase_wall: Instant::ZERO,
+            streak: None,
             stats: PacerStats {
                 anchor: Instant::ZERO,
                 paced: 0,
@@ -286,6 +345,7 @@ impl PcrPacer {
     pub fn on_discontinuity(&mut self) {
         self.anchor_pcr = None;
         self.last_pcr = None;
+        self.streak = None;
     }
 
     /// Current counters and anchor.
@@ -298,11 +358,13 @@ impl PcrPacer {
     #[must_use]
     pub fn observe(&mut self, pcr: Option<Clock27>, now: Instant) -> Release {
         let mut event = None;
+        let mut anchored = false;
         if let Some(next) = pcr {
             match self.last_pcr {
                 None => {
                     self.anchor(next, now);
                     event = Some(PacerEvent::Anchored);
+                    anchored = true;
                 }
                 Some(last) => {
                     let step = pcr_signed_distance(last.ticks(), next.ticks());
@@ -315,6 +377,7 @@ impl PcrPacer {
                         }));
                         self.stats.reanchors += 1;
                         self.anchor(next, now);
+                        anchored = true;
                     } else {
                         self.last_pcr = Some(next);
                     }
@@ -325,24 +388,17 @@ impl PcrPacer {
         let (Some(anchor_pcr), Some(last)) = (self.anchor_pcr, self.last_pcr) else {
             return Release { at: None, event };
         };
-        let target = shift(self.anchor_wall, elapsed_nanos(anchor_pcr, last));
-
-        let ahead = target.checked_duration_since(now).unwrap_or(Duration::ZERO);
-        let behind = now.checked_duration_since(target).unwrap_or(Duration::ZERO);
+        let offset = i128::from(self.anchor_wall.as_nanos()) + elapsed_nanos(anchor_pcr, last)
+            - i128::from(now.as_nanos());
+        let ahead = span(offset);
+        let behind = span(-offset);
         if ahead > self.config.max_anchor_offset || behind > self.config.max_anchor_offset {
-            self.anchor_wall = now;
-            self.anchor_pcr = self.last_pcr;
-            self.stats.reanchors += 1;
-            event = Some(PacerEvent::Reanchored(ReanchorCause::OffsetBeyondCap {
-                behind,
-                ahead,
-            }));
-            self.stats.anchor = now;
-            self.stats.paced += 1;
-            return Release {
-                at: Some(now),
-                event,
-            };
+            return self.reanchor(now, ReanchorCause::OffsetBeyondCap { behind, ahead });
+        }
+
+        let carries_pcr = pcr.is_some() && !anchored;
+        if carries_pcr && let Some(cause) = self.track_offset(behind, ahead, now) {
+            return self.reanchor(now, cause);
         }
 
         let is_behind = behind > self.config.behind_threshold;
@@ -351,23 +407,30 @@ impl PcrPacer {
             self.stats.behind += 1;
         }
 
-        let interval_elapsed = now
-            .checked_duration_since(self.anchor_wall)
-            .is_some_and(|span| span >= self.config.drift_rebase_interval);
-        let near_target = ahead <= self.config.drift_rebase_tolerance
-            && behind <= self.config.drift_rebase_tolerance;
-        if interval_elapsed && near_target && !is_behind {
+        let mut at = if ahead.is_zero() {
+            now
+        } else {
+            later(now, ahead)
+        };
+        if carries_pcr
+            && behind <= self.config.drift_rebase_tolerance
+            && now.saturating_duration_since(self.rebase_wall) >= self.config.drift_rebase_interval
+        {
             self.anchor_wall = now;
             self.anchor_pcr = self.last_pcr;
+            self.rebase_wall = now;
             self.stats.drift_rebases += 1;
             self.stats.anchor = now;
             event = Some(PacerEvent::DriftRebased);
+            at = now;
+        }
+        if pcr.is_some() {
+            self.renormalise();
         }
 
-        let at = if target > now { target } else { now };
         if !is_behind {
             self.stats.paced += 1;
-            if target > now {
+            if at > now {
                 self.stats.ahead += 1;
             }
         }
@@ -377,10 +440,72 @@ impl PcrPacer {
         }
     }
 
+    fn track_offset(
+        &mut self,
+        behind: Duration,
+        ahead: Duration,
+        now: Instant,
+    ) -> Option<ReanchorCause> {
+        let side = if behind > self.config.behind_threshold {
+            Side::Behind
+        } else if ahead > self.config.behind_threshold {
+            Side::Ahead
+        } else {
+            self.streak = None;
+            return None;
+        };
+        let since = match self.streak {
+            Some((current, since)) if current == side => since,
+            _ => {
+                self.streak = Some((side, now));
+                now
+            }
+        };
+        (now.saturating_duration_since(since) >= self.config.offset_settle)
+            .then_some(ReanchorCause::PersistentOffset { behind, ahead })
+    }
+
+    fn reanchor(&mut self, now: Instant, cause: ReanchorCause) -> Release {
+        self.anchor_wall = now;
+        self.anchor_pcr = self.last_pcr;
+        self.rebase_wall = now;
+        self.streak = None;
+        self.stats.reanchors += 1;
+        self.stats.anchor = now;
+        self.stats.paced += 1;
+        Release {
+            at: Some(now),
+            event: Some(PacerEvent::Reanchored(cause)),
+        }
+    }
+
+    fn renormalise(&mut self) {
+        let (Some(anchor_pcr), Some(last)) = (self.anchor_pcr, self.last_pcr) else {
+            return;
+        };
+        let Ok(elapsed) = u64::try_from(pcr_signed_distance(anchor_pcr.ticks(), last.ticks()))
+        else {
+            return;
+        };
+        if elapsed < pcr_ticks_from_duration(self.config.drift_rebase_interval) {
+            return;
+        }
+        let micros = elapsed / PCR_TICKS_PER_MICRO;
+        let Some(wall) = self.anchor_wall.checked_add(Duration::from_micros(micros)) else {
+            return;
+        };
+        self.anchor_wall = wall;
+        self.anchor_pcr = Some(Clock27::from_27mhz_wrapping(
+            anchor_pcr.ticks() + micros * PCR_TICKS_PER_MICRO,
+        ));
+    }
+
     fn anchor(&mut self, pcr: Clock27, now: Instant) {
         self.anchor_wall = now;
         self.anchor_pcr = Some(pcr);
         self.last_pcr = Some(pcr);
+        self.rebase_wall = now;
+        self.streak = None;
         self.stats.anchor = now;
     }
 }
@@ -390,15 +515,13 @@ fn elapsed_nanos(from: Clock27, to: Clock27) -> i128 {
         / i128::from(PCR_HZ)
 }
 
-fn shift(base: Instant, nanos: i128) -> Instant {
-    if nanos >= 0 {
-        let span = Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX));
-        base.checked_add(span)
-            .unwrap_or(Instant::from_nanos(u64::MAX))
-    } else {
-        let span = Duration::from_nanos(u64::try_from(-nanos).unwrap_or(u64::MAX));
-        base.checked_sub(span).unwrap_or(Instant::ZERO)
-    }
+fn span(nanos: i128) -> Duration {
+    Duration::from_nanos(u64::try_from(nanos.max(0)).unwrap_or(u64::MAX))
+}
+
+fn later(base: Instant, span: Duration) -> Instant {
+    base.checked_add(span)
+        .unwrap_or(Instant::from_nanos(u64::MAX))
 }
 
 #[cfg(test)]
