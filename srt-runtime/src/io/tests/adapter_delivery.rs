@@ -142,10 +142,16 @@ async fn both_directions_refreshing_together_keep_decrypting() {
     let mut no_drop = 0;
     let mut from_a = Vec::new();
     let mut from_b = Vec::new();
+    let mut switches = [0u64; 2];
     for i in 0..REFRESH_TEST_PACKETS + DRAIN_STEPS {
         if i < REFRESH_TEST_PACKETS {
+            let before = [a.link.tx_parity_name(), b.link.tx_parity_name()];
             send_one(&mut a, &[i]);
             send_one(&mut b, &[i]);
+            let after = [a.link.tx_parity_name(), b.link.tx_parity_name()];
+            for side in 0..2 {
+                switches[side] += u64::from(before[side] != after[side]);
+            }
         }
         pump(&mut a, &mut b, &mut no_drop);
         pump(&mut b, &mut a, &mut no_drop);
@@ -158,8 +164,12 @@ async fn both_directions_refreshing_together_keep_decrypting() {
     let expected: Vec<u8> = (0..REFRESH_TEST_PACKETS).collect();
     assert_eq!(from_a, expected, "A to B survives both sides refreshing");
     assert_eq!(from_b, expected, "B to A survives both sides refreshing");
-    assert_eq!(a.link.tx_parity_name(), "odd");
-    assert_eq!(b.link.tx_parity_name(), "odd");
+    let keys = u64::from(REFRESH_TEST_PACKETS).div_ceil(refresh_test_thresholds().refresh_period());
+    assert_eq!(
+        switches,
+        [keys - 1; 2],
+        "every key encrypts one refresh period"
+    );
 }
 
 #[tokio::test(start_paused = true)]
