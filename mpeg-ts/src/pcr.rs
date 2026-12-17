@@ -244,6 +244,8 @@ pub struct PcrTimeline {
     slope: Slope,
     /// The PCR PID changed since the last anchor: the next PCR re-anchors.
     pid_changed: bool,
+    /// The time of the first PCR ingested.
+    first_time: Option<i128>,
 }
 
 impl PcrTimeline {
@@ -260,7 +262,15 @@ impl PcrTimeline {
             anchors: Vec::new(),
             slope: Slope::Flat,
             pid_changed: false,
+            first_time: None,
         }
+    }
+
+    /// The time of the first PCR ingested (its 27 MHz value), or `None`
+    /// before any PCR.
+    #[must_use]
+    pub fn first_time(&self) -> Option<i128> {
+        self.first_time
     }
 
     /// Read PCRs from `pcr_pid` from now on: the programme's `PCR_PID`
@@ -325,6 +335,7 @@ impl PcrTimeline {
             };
             let anchor =
                 self.next_anchor(start, clock, field.discontinuity_indicator, &mut on_event);
+            self.first_time.get_or_insert(anchor.time);
             self.anchors.push(anchor);
         }
         self.ingested += (packets * TS_PACKET_SIZE) as u64;
@@ -891,7 +902,9 @@ mod tests {
         let data = stream(4, &[(2, 1_000 * 300, false)]);
         timeline.push(&data[..2 * TS_PACKET_SIZE], ignore);
         assert_eq!(timeline.time_at(0), None, "no PCR ingested yet");
+        assert_eq!(timeline.first_time(), None);
         timeline.push(&data[2 * TS_PACKET_SIZE..], ignore);
+        assert_eq!(timeline.first_time(), Some(1_000 * 300));
         assert_eq!(timeline.time_at(0), None, "a byte before the first PCR");
         assert_eq!(timeline.time_at(anchor_pos(2) - 1), None);
         assert_eq!(timeline.time_at(anchor_pos(2)), Some(1_000 * 300));

@@ -1154,24 +1154,26 @@ pub struct Mp2tRtpRow {
 /// byte of the packet's payload on the 90 kHz clock, not a presentation
 /// time: a receiver rebuilds the TS clock and measures jitter from it
 /// (RFC 2250 §2; ETSI TS 102 034 Annex A.1). Each RTP row's timestamp is
-/// `initial_offset + T / 300 mod 2^32`, where `T` is the arrival time of the
-/// row's first byte on the sending programme's PCR timeline
-/// ([`mpeg_ts::pcr::PcrTimeline`]): the PCRs on `pcr_pid`, interpolated
+/// `initial_offset + (T - T0) / 300 mod 2^32`, where `T` is the arrival time
+/// of the row's first byte on the sending programme's PCR timeline
+/// ([`mpeg_ts::pcr::PcrTimeline`]: the PCRs on `pcr_pid`, interpolated
 /// linearly by byte position between successive PCRs and extrapolated at the
-/// last measured rate after the latest one.
+/// last measured rate after the latest one) and `T0` is the first PCR's.
 ///
 /// Every row is stamped the moment its payload is pushed: nothing waits for
-/// a PCR that has not arrived. The stamps never step back: when a PCR lands
-/// earlier than an extrapolation already stamped, later rows hold at the last
-/// stamp until the timeline catches up. Until a PCR has been seen at all, a
-/// row takes the initial offset.
+/// a PCR that has not arrived and nothing is queued. A row whose first byte
+/// comes before the first PCR (including the first PCR's own row) takes
+/// `initial_offset`, so the clock starts there and runs on continuously. The
+/// stamps never step back: when a PCR lands earlier than an extrapolation
+/// already stamped, later rows hold at the last stamp until the timeline
+/// catches up.
 #[cfg(all(feature = "std", feature = "rtp"))]
 #[derive(Debug, Clone)]
 pub struct Mp2tTransmissionClock {
     initial_offset: u32,
     timeline: mpeg_ts::pcr::PcrTimeline,
-    /// The last stamped time on the 27 MHz timeline: no later row goes
-    /// before it.
+    /// The last stamped time on the 27 MHz timeline, counted from the first
+    /// PCR: no later row goes before it.
     last: Option<i128>,
 }
 
@@ -1229,7 +1231,12 @@ impl Mp2tTransmissionClock {
         for row in data.chunks(MAX_PAYLOAD) {
             let start = self.timeline.ingested();
             self.timeline.push(row, &mut on_event);
-            let time = match (self.timeline.time_at(start), self.last) {
+            let since_first = self
+                .timeline
+                .time_at(start)
+                .zip(self.timeline.first_time())
+                .map(|(time, first)| time - first);
+            let time = match (since_first, self.last) {
                 (Some(time), Some(last)) => Some(time.max(last)),
                 (time, last) => time.or(last),
             };
@@ -1243,7 +1250,7 @@ impl Mp2tTransmissionClock {
         out
     }
 
-    /// The RTP timestamp for 27 MHz transmission time `ticks`:
+    /// The RTP timestamp `ticks` (27 MHz) after the first PCR:
     /// `initial_offset + ticks / 300`, wrapped to 32 bits.
     fn timestamp_at(&self, ticks: i128) -> u32 {
         let ticks_90k = ticks.div_euclid(i128::from(broadcast_common::clock33::PCR_EXT_MODULUS));

@@ -132,6 +132,36 @@ fn an_unflagged_one_hour_pcr_jump_gives_no_rtp_jump_and_no_long_hold() {
 }
 
 #[test]
+fn the_first_pcr_row_and_the_rows_before_it_stamp_the_initial_offset() {
+    const OFFSET: u32 = 0x1234_5678;
+    const TICKS_PER_PACKET: u64 = 100 * 300;
+    const ROW_90K: u32 = 7 * 100;
+    const TEN_HOURS: u64 = 10 * ONE_HOUR;
+    let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
+    let mut clock = Mp2tTransmissionClock::new(OFFSET, pcr_pid, MAX_STEP);
+    let mut packets = vec![plain_packet(); 7 * 12];
+    for index in (7..packets.len()).step_by(7) {
+        packets[index] = pcr_packet(TEN_HOURS + (index as u64 - 7) * TICKS_PER_PACKET);
+    }
+    let stamps = stamps_by_row(&mut clock, &packets);
+    assert_eq!(stamps[0], OFFSET, "the row before the first PCR");
+    assert_eq!(stamps[1], OFFSET, "the first PCR's row");
+    for (row, pair) in stamps[2..].windows(2).enumerate() {
+        assert_eq!(
+            pair[1].wrapping_sub(pair[0]),
+            ROW_90K,
+            "row {} advances by one row's time",
+            row + 3
+        );
+    }
+    assert!(
+        stamps[2].wrapping_sub(OFFSET) <= ROW_90K,
+        "the clock counts from the first PCR, not from PCR zero: {}",
+        stamps[2]
+    );
+}
+
+#[test]
 fn one_pcr_then_fifty_thousand_pcrless_packets_emit_every_row_at_once() {
     const OFFSET: u32 = 0x1234_5678;
     let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");

@@ -13,10 +13,10 @@
 //!   (RFC 3550 §5.1);
 //! - timestamps are monotonic across B-frames and the audio/video interleave
 //!   (modulo 2^32);
-//! - each packet's timestamp equals `initial_offset + T / 300`, where `T` is
-//!   the 27 MHz transmission time of the packet's first TS byte, interpolated
-//!   linearly by byte position between the neighbouring PCR anchors the TS
-//!   mux wrote;
+//! - each packet's timestamp equals `initial_offset + (T - T0) / 300`, where
+//!   `T0` is the first PCR's time and `T` is the 27 MHz transmission time of
+//!   the packet's first TS byte, interpolated linearly by byte position
+//!   between the neighbouring PCR anchors the TS mux wrote;
 //! - the span over the whole capture equals the PCR span divided by 300;
 //! - across a source discontinuity the clock stays monotonic and continuous,
 //!   and every frame still reaches the wire.
@@ -218,18 +218,23 @@ impl Wire {
         mpeg_ts::pid::Pid::try_new(pid).expect("a valid PID")
     }
 
-    /// Each RTP packet's expected timestamp: `initial_offset + T / 300 mod
-    /// 2^32`, where `T` is the arrival time of the packet's first TS byte on
-    /// the pushed programme's PCR timeline (ISO/IEC 13818-1 §2.4.2.3), fed
-    /// the wire one RTP packet at a time as the sender fed it one row at a
-    /// time.
+    /// Each RTP packet's expected timestamp: `initial_offset + (T - T0) / 300
+    /// mod 2^32`, where `T` is the arrival time of the packet's first TS byte
+    /// on the pushed programme's PCR timeline (ISO/IEC 13818-1 §2.4.2.3),
+    /// fed the wire one RTP packet at a time as the sender fed it one row at
+    /// a time, and `T0` the first PCR's; a packet before the first PCR takes
+    /// `initial_offset`, and no stamp goes before the previous one.
     fn expected_timestamps(&self, initial_offset: u32) -> Vec<u32> {
         let mut timeline = PcrTimeline::new(self.pcr_pid(), PCR_MAX_STEP);
         let mut out = Vec::with_capacity(self.packets.len());
         let mut last: Option<i128> = None;
+        let first_pcr = i128::from(self.anchors.first().expect("a first PCR").pcr_27mhz);
         for packet in &self.packets {
             timeline.push(&self.stream[packet.start..packet.end], |_| {});
-            let time = match (timeline.time_at(packet.start as u64), last) {
+            let since_first = timeline
+                .time_at(packet.start as u64)
+                .map(|time| time - first_pcr);
+            let time = match (since_first, last) {
                 (Some(time), Some(held)) => Some(time.max(held)),
                 (time, held) => time.or(held),
             };
@@ -448,7 +453,7 @@ fn assert_record_report_pairs_with_first_packet(frames: &[Frame]) {
 }
 
 /// #5020: every pushed RTP packet carries the transmission time of its first
-/// TS byte on the muxer's PCR schedule: `initial_offset + T / 300`.
+/// TS byte on the muxer's PCR schedule: `initial_offset + (T - T0) / 300`.
 #[tokio::test]
 async fn rtsp_push_timestamps_follow_the_pcr_schedule() {
     let (specs, samples) = fixture();
