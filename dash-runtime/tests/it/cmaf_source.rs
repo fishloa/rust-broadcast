@@ -925,3 +925,68 @@ fn a_held_fragment_never_merges_across_a_signalled_discontinuity() {
         "no sliver goes up on its own: {fragments:?}"
     );
 }
+
+/// #4989: a held segment that already took a sliver (the #4976 merge) does
+/// not also take the tail that ends the old timeline: a segment is one
+/// fragment and at most one sliver. A 0.92 s sliver goes up with the 2 s
+/// fragment after it; taking the 0.12 s tail of that timeline as well would
+/// make 3.04 s, past one and a half targets, so the tail goes up on its own.
+#[test]
+fn a_segment_never_takes_a_second_sliver() {
+    let ts = test_fixtures::read("ts/h264-aac.ts");
+    let collected = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let video = collected
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("video");
+    let scale = video.spec.timescale.get();
+    let id = video.spec.track_id;
+    let mut s = source_with(
+        std::slice::from_ref(&video.spec),
+        CmafNaming::Manifest,
+        Duration::ZERO,
+    );
+    let frames = synthetic(scale, 1, 0, 200);
+    let mut feed = |s: &mut CmafSource, range: std::ops::Range<usize>| {
+        for n in range {
+            s.on_sample(id, frames[n].clone(), at(n as u64 * 40));
+        }
+    };
+    feed(&mut s, 0..73);
+    s.on_lost(at(73 * 40));
+    feed(&mut s, 74..127);
+    let (mut sent, _) = drain(&mut s, at(127 * 40));
+    s.on_discontinuity(at(127 * 40));
+    let resumed = 127 * 40 + 200;
+    for (n, sample) in synthetic(scale, 1, 0, 100).into_iter().enumerate() {
+        let now = at(resumed + n as u64 * 40);
+        s.on_sample(id, sample, now);
+        sent.extend(drain(&mut s, now).0);
+    }
+    let end = resumed + 100 * 40;
+    s.finish(at(end));
+    sent.extend(drain(&mut s, at(end)).0);
+    let out = pushed(&sent, "video1");
+    let fragments: Vec<Vec<u64>> = out
+        .segments
+        .iter()
+        .map(|(_, b)| fragment_starts(b))
+        .collect();
+    let ticks = |ms: u64| WALL as u64 * u64::from(scale) + ms * u64::from(scale) / 1000;
+    assert!(
+        fragments.contains(&vec![ticks(2000), ticks(2960)]),
+        "the sliver went up with the fragment after it: {fragments:?}"
+    );
+    assert!(
+        fragments.contains(&vec![ticks(4960)]),
+        "the old timeline's tail went up on its own: {fragments:?}"
+    );
+    let limit = u64::from(scale) * (TARGET + TARGET / 2).as_millis() as u64 / 1000;
+    for pair in fragments.windows(2) {
+        assert!(
+            pair[1][0] - pair[0][0] <= limit,
+            "a segment passes 1.5 targets: {fragments:?}"
+        );
+    }
+}

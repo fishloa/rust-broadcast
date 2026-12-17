@@ -101,6 +101,8 @@ struct HeldSegment {
     number: u64,
     /// The decode time the fragment starts at.
     start: u64,
+    /// Two fragments already went together into this one.
+    merged: bool,
 }
 
 /// One track's muxer, the engine id its output goes to, and where its
@@ -371,8 +373,9 @@ fn send_held(
 /// by the nearest segment boundary gives the two the same number (#4976).
 /// Neither merge crosses a discontinuity the source signalled: the decode
 /// timeline may jump there, and one segment never holds the jump. A sliver
-/// that ends the old timeline goes up with the fragment before it instead
-/// (#4989).
+/// that ends the old timeline goes up with the fragment before it instead,
+/// unless that segment already took a sliver: a segment is one fragment
+/// and at most one sliver (#4989).
 fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant) -> usize {
     let mut outputs = Vec::new();
     while let Some(output) = state.mux.poll() {
@@ -409,6 +412,7 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
                     slate,
                     number,
                     start,
+                    merged: false,
                 };
                 if let Some(previous) = held.take() {
                     let apart = ticks_to_duration(
@@ -421,7 +425,7 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
                     let closes = state
                         .seam
                         .is_some_and(|seam| start < seam && start.saturating_add(length) >= seam);
-                    let tail = closes && duration < state.sliver;
+                    let tail = closes && duration < state.sliver && !previous.merged;
                     if !across && (previous.number == number || apart < state.sliver || tail) {
                         let mut bytes = previous.bytes.to_vec();
                         bytes.extend_from_slice(&current.bytes);
@@ -431,6 +435,7 @@ fn drain(state: &mut TrackMux, sender: &mut CmafSender, last: bool, now: Instant
                             slate: previous.slate || current.slate,
                             number: previous.number,
                             start: previous.start,
+                            merged: true,
                         });
                         continue;
                     }
