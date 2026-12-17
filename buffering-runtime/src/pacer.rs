@@ -45,6 +45,10 @@ pub const BEHIND_THRESHOLD: Duration = Duration::from_millis(200);
 /// side of its target before the pacer re-anchors (2 s).
 pub const OFFSET_SETTLE: Duration = Duration::from_secs(2);
 
+/// PCR samples a drift window needs before it may move the anchor: one
+/// sample cannot tell an outlier from the timeline.
+const MIN_DRIFT_SAMPLES: u32 = 2;
+
 /// Caller-owned pacing policy. No `Default`: start from a profile preset.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -333,7 +337,7 @@ pub struct PcrPacer {
     anchor_pcr: Option<Clock27>,
     last_pcr: Option<Clock27>,
     window_start: Instant,
-    window: Option<(i128, i128)>,
+    window: Option<(i128, u32)>,
     streak: Option<Streak>,
     stats: PacerStats,
 }
@@ -437,9 +441,9 @@ impl PcrPacer {
         }
 
         if carries_pcr {
-            if let Some(shift) = self.correct_drift(offset, now) {
-                offset -= shift;
-                self.anchor_wall = instant(i128::from(now.as_nanos()) + offset);
+            if let Some(shift) = self.correct_drift(now) {
+                self.anchor_wall = instant(i128::from(now.as_nanos()) + offset - shift);
+                offset = i128::from(self.anchor_wall.as_nanos()) - i128::from(now.as_nanos());
                 self.anchor_pcr = self.last_pcr;
                 self.stats.anchor = self.anchor_wall;
                 self.stats.drift_rebases += 1;
@@ -469,28 +473,20 @@ impl PcrPacer {
         }
     }
 
-    fn correct_drift(&mut self, offset: i128, now: Instant) -> Option<i128> {
+    fn correct_drift(&mut self, now: Instant) -> Option<i128> {
         if now.saturating_duration_since(self.window_start) < self.config.drift_rebase_interval {
             return None;
         }
         self.window_start = now;
-        let (lo, hi) = self.window.take()?;
+        let (hi, samples) = self.window.take()?;
         let deadband = i128::from(nanos(self.config.drift_rebase_tolerance));
-        let shift = if lo > deadband {
-            lo
-        } else if hi < -deadband {
-            hi
-        } else {
-            return None;
-        };
-        let wall = i128::from(now.as_nanos()) + offset - shift;
-        (wall >= 0).then_some(shift)
+        (samples >= MIN_DRIFT_SAMPLES && hi.abs() > deadband).then_some(hi)
     }
 
     fn track_window(&mut self, offset: i128) {
         self.window = Some(match self.window {
-            Some((lo, hi)) => (lo.min(offset), hi.max(offset)),
-            None => (offset, offset),
+            Some((hi, samples)) => (hi.max(offset), samples.saturating_add(1)),
+            None => (offset, 1),
         });
     }
 
@@ -519,7 +515,10 @@ impl PcrPacer {
                     && magnitude.saturating_add(self.config.drift_rebase_tolerance)
                         >= streak.reference =>
             {
-                streak
+                Streak {
+                    reference: streak.reference.max(magnitude),
+                    ..streak
+                }
             }
             _ => restart,
         };
