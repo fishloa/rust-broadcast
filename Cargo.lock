@@ -606,6 +606,7 @@ version = "0.7.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "mpeg-ts",
  "serde",
  "serde_json",
  "test-fixtures",
