@@ -128,7 +128,9 @@ pub struct CallerParams {
     /// The ARQ receiver's and sender's bounds.
     pub arq: crate::arq::ArqBounds,
     /// Secret entropy a directly built [`Link`] derives every refreshed stream key from; it draws
-    /// none itself. [`CallerLink::new`] overwrites this with its own per-attempt derivation from
+    /// none itself. Each link also mixes its own initial Salt and SEK into every refreshed key, so
+    /// links built from the same value never repeat a refreshed key (AES-CTR keystream), even
+    /// though each link's draw counter starts at zero. [`CallerLink::new`] overwrites this with its own per-attempt derivation from
     /// the caller's session seed and attempt number, so a value placed here by the caller has no
     /// effect on a caller connection. Every path that builds its link with [`Link::new`] uses it
     /// (the listener, rendezvous and tokio caller sockets, each seeded per connection by the
@@ -781,6 +783,7 @@ pub struct Link {
     last_peer_kmreq_us: Option<u64>,
     timers: LinkTimers,
     key_refresh_seed: Zeroizing<Vec<u8>>,
+    key_refresh_link: crate::key_schedule::LinkRefreshId,
     key_refresh_counter: u64,
     key_refresh_retry: Option<KeyParity>,
     tx_key_sent: u64,
@@ -867,6 +870,10 @@ impl Link {
             last_peer_kmreq_us: None,
             timers: params.timers,
             key_refresh_seed: params.key_refresh_seed.clone(),
+            key_refresh_link: crate::key_schedule::link_refresh_id(
+                setup.params.salt.as_ref(),
+                setup.params.sek.as_deref(),
+            ),
             key_refresh_counter: 0,
             key_refresh_retry: None,
             tx_key_sent: 0,
@@ -1767,10 +1774,10 @@ impl Link {
         }
         let draw = self.key_refresh_counter;
         self.key_refresh_counter = draw.saturating_add(1);
-        let keys = crate::key_schedule::stream_keys(
+        let keys = crate::key_schedule::refresh_keys(
             &self.key_refresh_seed,
-            crate::key_schedule::KeyPurpose::Refresh,
-            &draw.to_be_bytes(),
+            &self.key_refresh_link,
+            draw,
             key_len,
         );
         let salt = keys.salt;
@@ -2796,6 +2803,94 @@ mod link_key_tests {
             "a retired (non-active) parity is wiped"
         );
         assert!(link.tx_key_installed(KeyParity::Even));
+    }
+
+    /// A link of the shared refresh `seed` whose handshake settled the initial keys the
+    /// configuration's seed derives for `nonce`, as two real connections of one host would.
+    fn link_of_nonce(
+        seed: Vec<u8>,
+        nonce: [u8; crate::handshake_sm::CONNECTION_NONCE_LEN],
+    ) -> Link {
+        let config_seed =
+            crate::key_schedule::KeySeed::new(alloc::vec![0x5E; KEY_LEN]).expect("seed");
+        let initial = crate::key_schedule::connection_keys(
+            &config_seed,
+            EncryptionField::Aes128,
+            &crate::handshake_sm::ConnectionNonce::new(nonce),
+        )
+        .expect("cipher");
+        let params = NegotiatedParams {
+            version: 5,
+            flags: crate::packet::HandshakeExtensionMessageFlags::new(0),
+            latency: Duration::from_millis(LATENCY_MS),
+            own_socket_id: 2,
+            peer_socket_id: 1,
+            mtu: 1500,
+            max_flow_window_size: 8192,
+            stream_id: None,
+            group: None,
+            sek: Some(crate::handshake_sm::SecretBytes::from(initial.sek.to_vec())),
+            salt: Some(initial.salt),
+        };
+        let mut link = Link::new(
+            Instant::ZERO,
+            &LinkSetup::new(params, 0, 0),
+            &CallerParams::new(
+                HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                0,
+                0,
+                TEST_TIMERS,
+                crate::test_support::ARQ_BOUNDS,
+                seed,
+                TEST_DRIFT_WINDOW,
+            ),
+        );
+        link.set_passphrase(b"correct horse battery".to_vec());
+        link
+    }
+
+    /// The refreshed (Salt, SEK) `link` draws next for `parity`.
+    fn refresh(link: &mut Link, parity: KeyParity) -> ([u8; crate::crypto::SALT_LEN], Vec<u8>) {
+        link.km_pending = None;
+        link.announce_key_for_test(parity);
+        assert_eq!(link.counts().key_refresh_failed, 0);
+        let (sek, salt) = link.tx_keys.get(parity).expect("refreshed key installed");
+        (salt, sek.to_vec())
+    }
+
+    /// Two links built from the same `CallerParams` (one refresh seed, each draw counter at zero)
+    /// never draw the same refreshed key: each mixes in its own connection's initial keys (#4988).
+    #[test]
+    fn links_of_one_refresh_seed_never_share_a_refreshed_key() {
+        let seed = alloc::vec![7; KEY_LEN];
+        let mut first = link_of_nonce(seed.clone(), [1; 16]);
+        let mut second = link_of_nonce(seed, [2; 16]);
+        for parity in [KeyParity::Odd, KeyParity::Even, KeyParity::Odd] {
+            let (first_salt, first_sek) = refresh(&mut first, parity);
+            let (second_salt, second_sek) = refresh(&mut second, parity);
+            assert_ne!(first_salt, second_salt, "two links reused a refreshed Salt");
+            assert_ne!(first_sek, second_sek, "two links reused a refreshed SEK");
+        }
+    }
+
+    /// One link never draws the same refreshed key twice.
+    #[test]
+    fn one_link_never_repeats_a_refreshed_key() {
+        let mut link = link_of_nonce(alloc::vec![7; KEY_LEN], [3; 16]);
+        let mut drawn: Vec<([u8; crate::crypto::SALT_LEN], Vec<u8>)> = Vec::new();
+        for draw in 0..8 {
+            let parity = if draw % 2 == 0 {
+                KeyParity::Odd
+            } else {
+                KeyParity::Even
+            };
+            let (salt, sek) = refresh(&mut link, parity);
+            assert!(
+                drawn.iter().all(|(s, k)| *s != salt && *k != sek),
+                "draw {draw} repeated an earlier refreshed key"
+            );
+            drawn.push((salt, sek));
+        }
     }
 
     #[test]
