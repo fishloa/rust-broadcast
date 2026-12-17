@@ -388,7 +388,7 @@ pub struct ProgressiveWriter {
     extra_mdat_headers: Vec<PlannedMdat>,
     mdat_start: u64,
     source_mapped: bool,
-    written_offsets: BTreeSet<u64>,
+    written_offsets: BTreeMap<u64, u32>,
     extras: TopLevelExtras,
     payload_offset: u64,
     payload_len: u64,
@@ -589,7 +589,7 @@ impl ProgressiveWriter {
             extra_mdat_headers,
             mdat_start: payload_offset.saturating_sub(mdat_header_len),
             source_mapped,
-            written_offsets: BTreeSet::new(),
+            written_offsets: BTreeMap::new(),
             extras,
             payload_offset,
             payload_len,
@@ -787,11 +787,21 @@ impl ProgressiveWriter {
             self.placements[track_index].pushed.insert(index as usize);
             return Ok(Vec::new());
         }
-        let offset = self.sample_offset(track_index, index)?;
-        if !self.written_offsets.insert(offset) {
+        let start = self.sample_offset(track_index, index)?;
+        // Samples that alias one source range share their bytes, so only the
+        // part past what an earlier alias at this offset already wrote is new.
+        let written = self.written_offsets.get(&start).copied().unwrap_or(0);
+        if planned <= written {
             self.placements[track_index].pushed.insert(index as usize);
             return Ok(Vec::new());
         }
+        self.written_offsets.insert(start, planned);
+        let written = u64::from(written);
+        let skip = usize::try_from(written).map_err(|_| {
+            Error::InvalidInput("progressive: an aliased sample exceeds the address space")
+        })?;
+        let offset = start.saturating_add(written);
+        let data = &data[skip..];
         match self.sink {
             SinkState::Seekable => {
                 self.placements[track_index].pushed.insert(index as usize);
@@ -802,11 +812,11 @@ impl ProgressiveWriter {
             }
             SinkState::AppendOnly { reorder_bytes } => {
                 let position = self.file_position(track_index, index)?;
-                if position != self.next_file_pos {
-                    let len = got;
-                    if self.buffered_bytes.saturating_add(len) > reorder_bytes {
-                        return Err(Error::ReorderBufferFull { cap: reorder_bytes });
-                    }
+                let len = got.saturating_sub(written);
+                if position != self.next_file_pos
+                    && self.buffered_bytes.saturating_add(len) > reorder_bytes
+                {
+                    return Err(Error::ReorderBufferFull { cap: reorder_bytes });
                 }
                 let mut out = Vec::new();
                 self.placements[track_index].pushed.insert(index as usize);
@@ -825,7 +835,7 @@ impl ProgressiveWriter {
                             data: data.to_vec(),
                         },
                     );
-                    self.buffered_bytes = self.buffered_bytes.saturating_add(got);
+                    self.buffered_bytes = self.buffered_bytes.saturating_add(len);
                 }
                 Ok(out)
             }
