@@ -716,3 +716,22 @@ fn the_slew_rate_must_be_positive_and_the_presets_share_it() {
         config.max_slew_rate
     );
 }
+
+#[test]
+fn a_restart_at_any_chunk_position_settles_within_the_slew_bound() {
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    for base in [12 * 300, 12 * 400] {
+        for position in 1..=CHUNK_FRAMES {
+            let at = base + position;
+            for restart in [
+                Restart::Jump(at),
+                Restart::Discontinuity { at, base: Some(0) },
+                Restart::Discontinuity { at, base: Some(7) },
+                Restart::Discontinuity { at, base: None },
+            ] {
+                let run = chunked_rtp_with(config, Some(restart), None);
+                assert_reanchor_phases(&run, config, at, &format!("{restart:?}"));
+            }
+        }
+    }
+}

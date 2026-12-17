@@ -1040,9 +1040,9 @@ impl<C: MediaClock> PacerCore<C> {
     /// held latency moves the anchor later at once by exactly the rise; a
     /// decrease is slewed from the latency actually applied, never below the
     /// held one. A drift correction moves the anchor later at once; with a
-    /// latency budget it moves it earlier by a slew over the next window (at
-    /// budget zero, the live edge, at once). Only the drift correction has a
-    /// deadband.
+    /// latency budget it moves it earlier by a capped slew that runs on
+    /// across window closes until done (at budget zero, the live edge, at
+    /// once). Only the drift correction has a deadband.
     fn correct_drift(&mut self, now: Instant) -> Option<i128> {
         if now.saturating_duration_since(self.window_start) < self.config.drift_rebase_interval {
             return None;
@@ -1059,7 +1059,6 @@ impl<C: MediaClock> PacerCore<C> {
             shift -= i128::from(held - self.applied_latency);
             self.applied_latency = held;
             self.latency_slew = None;
-            self.drift_slew = None;
         } else {
             self.latency_slew = Some(self.slew(now, self.applied_latency - held));
         }
