@@ -170,42 +170,12 @@ pub trait MediaMuxer {
         sample: &Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 
-    /// [`Self::encode_sample`], each wire message paired with the
-    /// presentation time of the sample it carries.
-    ///
-    /// # Errors
-    /// The muxer's own error.
-    fn encode_sample_timed(
-        &mut self,
-        track: TrackId,
-        sample: &Sample,
-    ) -> Result<Vec<(bytes::Bytes, Option<PresentedAt>)>, SendMediaError> {
-        Ok(self
-            .encode_sample(track, sample)?
-            .into_iter()
-            .map(|bytes| (bytes, None))
-            .collect())
-    }
-
     /// Emit every message the muxer still holds because the stream went idle
     /// or ended (an interleave window, or one pending sample per track).
     ///
     /// # Errors
     /// The muxer's own error.
     fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
-
-    /// [`Self::flush`], each wire message paired with the presentation time of
-    /// the sample it carries.
-    ///
-    /// # Errors
-    /// The muxer's own error.
-    fn flush_timed(&mut self) -> Result<Vec<(bytes::Bytes, Option<PresentedAt>)>, SendMediaError> {
-        Ok(self
-            .flush()?
-            .into_iter()
-            .map(|bytes| (bytes, None))
-            .collect())
-    }
 
     /// The source timeline broke before the next sample: frame the transport's
     /// own in-stream marker (a TS `discontinuity_indicator`, an RTMP timestamp
@@ -216,50 +186,13 @@ pub trait MediaMuxer {
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 }
 
-/// The presentation time of one sample: its `pts` in the track's media
-/// timescale. A push wire message carries its sample's presentation time so a
-/// transport (the RTP sender) can stamp it from the sample's media time.
-#[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct PresentedAt {
-    /// Presentation timestamp, in the track's media timescale ticks.
-    pub pts: i64,
-    /// The track's media timescale.
-    pub timescale: broadcast_core::timescale::Timescale,
-}
-
-impl PresentedAt {
-    /// The presentation time `pts` ticks of `timescale` per second.
-    #[must_use]
-    pub const fn new(pts: i64, timescale: broadcast_core::timescale::Timescale) -> Self {
-        Self { pts, timescale }
-    }
-}
-
 /// The per-connection MPEG-2 TS muxer a TS push transport feeds one sample at
 /// a time (issue #1024, Phase 4): one [`TsMuxStage`] carrying continuity
 /// counters, the PCR and the PSI schedule across samples, and the track set it
 /// last announced.
-///
-/// Every wire message is tagged with the presentation time of the sample it
-/// carries, so an RTP sender stamps each frame with its own timestamp: a PES
-/// packet start in the emitted transport stream pops the oldest queued
-/// presentation time of that PID (samples of one track are emitted in feed
-/// order).
 pub(crate) struct TsPushMux {
     stage: TsMuxStage,
     announced: Vec<TrackSpec>,
-    /// Ready wire messages, each with its sample's presentation time.
-    ready: std::collections::VecDeque<(bytes::Bytes, Option<PresentedAt>)>,
-    /// The presentation time of each fed sample (with one or without), per
-    /// PES-carried elementary PID, awaiting the PES packet start that emits
-    /// it.
-    queued: std::collections::HashMap<
-        mpeg_ts::pid::Pid,
-        std::collections::VecDeque<Option<PresentedAt>>,
-    >,
-    /// The presentation time of the last sample whose PES was emitted.
-    last_presented: Option<PresentedAt>,
 }
 
 impl TsPushMux {
@@ -271,82 +204,17 @@ impl TsPushMux {
                 TS_MUX_MAX_PCR_FILL,
             ),
             announced: Vec::new(),
-            ready: std::collections::VecDeque::new(),
-            queued: std::collections::HashMap::new(),
-            last_presented: None,
         }
     }
 
-    /// Drain every message the stage has ready, splitting each at its PES
-    /// packet starts so every message starts a frame and carries that frame's
-    /// sample presentation time.
-    fn take_ready(&mut self) {
+    fn take_ready(&mut self) -> Vec<bytes::Bytes> {
+        let mut out = Vec::new();
         while let Some(item) = self.stage.poll() {
-            let MuxOutput::Bytes(chunk) = item else {
-                continue;
-            };
-            let starts = transmux::rtp::mp2t_pes_starts(&chunk);
-            if starts.is_empty() {
-                self.ready.push_back((chunk, self.last_presented));
-                continue;
-            }
-            for (index, start) in starts.iter().enumerate() {
-                let begin = if index == 0 { 0 } else { start.offset };
-                let end = starts
-                    .get(index + 1)
-                    .map_or(chunk.len(), |next| next.offset);
-                let presented = self
-                    .queued
-                    .get_mut(&start.pid)
-                    .and_then(|queue| queue.pop_front())
-                    .flatten();
-                if presented.is_some() {
-                    self.last_presented = presented;
-                }
-                self.ready.push_back((chunk.slice(begin..end), presented));
+            if let MuxOutput::Bytes(chunk) = item {
+                out.push(chunk);
             }
         }
-    }
-
-    fn feed_sample(
-        &mut self,
-        track: TrackId,
-        sample: &Sample,
-        presented: Option<PresentedAt>,
-    ) -> Result<(), SendMediaError> {
-        let pes_carried = self.announced.iter().any(|spec| {
-            spec.track_id == track
-                && !matches!(
-                    &spec.config,
-                    transmux::ir::CodecConfig::Data {
-                        identity: transmux::ir::DataIdentity::Ts {
-                            carriage: transmux::ir::DataCarriage::Sections,
-                            ..
-                        },
-                        ..
-                    }
-                )
-        });
-        let pid = self.stage.track_pid(track).filter(|_| pes_carried);
-        if let Some(pid) = pid {
-            self.queued.entry(pid).or_default().push_back(presented);
-        }
-        if let Err(error) = self.stage.feed(
-            MuxInput::Sample {
-                track,
-                sample: sample.clone(),
-            },
-            stage::Instant::ZERO,
-        ) {
-            if let Some(pid) = pid
-                && let Some(queue) = self.queued.get_mut(&pid)
-            {
-                queue.pop_back();
-            }
-            return Err(MuxError::Package(error).into());
-        }
-        self.take_ready();
-        Ok(())
+        out
     }
 }
 
@@ -373,45 +241,26 @@ impl MediaMuxer for TsPushMux {
         track: TrackId,
         sample: &Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        Ok(self
-            .encode_sample_timed(track, sample)?
-            .into_iter()
-            .map(|(bytes, _)| bytes)
-            .collect())
-    }
-
-    fn encode_sample_timed(
-        &mut self,
-        track: TrackId,
-        sample: &Sample,
-    ) -> Result<Vec<(bytes::Bytes, Option<PresentedAt>)>, SendMediaError> {
-        let presented = self
-            .announced
-            .iter()
-            .find(|spec| spec.track_id == track)
-            .zip(sample.timing.and_then(|timing| timing.pts()))
-            .map(|(spec, pts)| PresentedAt::new(pts, spec.timescale));
-        self.feed_sample(track, sample, presented)?;
-        Ok(self.ready.drain(..).collect())
+        self.stage
+            .feed(
+                MuxInput::Sample {
+                    track,
+                    sample: sample.clone(),
+                },
+                stage::Instant::ZERO,
+            )
+            .map_err(MuxError::Package)?;
+        Ok(self.take_ready())
     }
 
     /// Close the unit being built now: emit the packets the stage still holds
     /// (its interleave window waits for the next PCR-carrying sample, so an
     /// idle stream would otherwise leave the last few frames queued).
     fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        Ok(self
-            .flush_timed()?
-            .into_iter()
-            .map(|(bytes, _)| bytes)
-            .collect())
-    }
-
-    fn flush_timed(&mut self) -> Result<Vec<(bytes::Bytes, Option<PresentedAt>)>, SendMediaError> {
         self.stage
             .feed(MuxInput::Flush, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
-        self.take_ready();
-        Ok(self.ready.drain(..).collect())
+        Ok(self.take_ready())
     }
 
     /// Mark the next packet of every carried PID with the adaptation field's
@@ -423,8 +272,7 @@ impl MediaMuxer for TsPushMux {
                 stage::Instant::ZERO,
             )
             .map_err(MuxError::Package)?;
-        self.take_ready();
-        Ok(self.ready.drain(..).map(|(bytes, _)| bytes).collect())
+        Ok(self.take_ready())
     }
 }
 
@@ -473,17 +321,6 @@ pub trait PushTransport: Send + 'static {
     /// produced (RTMP overrides this instead).
     async fn write_message(&mut self, message: &[u8]) -> Result<(), Self::Error> {
         self.send(message).await
-    }
-
-    /// [`Self::write_message`] for a message whose sample's presentation time
-    /// is known: an RTP transport stamps the message's packets with that
-    /// sample's RTP timestamp.
-    async fn write_message_timed(
-        &mut self,
-        message: &[u8],
-        _presented: Option<PresentedAt>,
-    ) -> Result<(), Self::Error> {
-        self.write_message(message).await
     }
 
     /// Optional session setup before the first `send` — e.g.

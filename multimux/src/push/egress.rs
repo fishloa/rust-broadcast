@@ -23,11 +23,12 @@
 //! [`PushTransportEgress`] is the seam: it owns a `T: PushTransport` and
 //! implements `PushEgress` over it by routing every sample through the
 //! transport's per-connection muxer ([`PushTransport::media_muxer`]) and
-//! queuing the resulting wire messages for [`PushEgress::poll_transmit`]
-//! rather than writing them itself.
+//! queuing the resulting wire messages rather than writing them itself.
 //! [`PushTransportEgress::flush_transmit`] is the async half a driving loop
 //! (`crate::push::drive_push`) calls once per iteration to actually push
-//! those queued messages out over `T`.
+//! those queued messages out over `T`; it is the only way out, so every
+//! wire message reaches the transport's own write path (where an RTP
+//! transport stamps it) and [`PushEgress::poll_transmit`] stays `None`.
 //!
 //! # Encoded-frame ordering is load-bearing (I3)
 //!
@@ -37,7 +38,7 @@
 //! dropped, reordered or half-written frame leaves the peer's chunk-header
 //! state disagreeing with the sender's, i.e. a corrupt stream rather than a
 //! clean error. `outbound` is therefore a strict FIFO: [`PushEgress::send`]
-//! only appends, [`PushEgress::poll_transmit`] only pops the front, and
+//! only appends, [`Self::flush_transmit`] only pops the front, and
 //! [`Self::flush_transmit`] awaits [`PushTransport::write_message`] (which
 //! writes verbatim — see that method) for each popped message before popping
 //! the next. A write that fails mid-flush returns
@@ -82,15 +83,7 @@ use media_plane::egress::{NegotiationOutcome, PushEgress, TrackSelection};
 use media_plane::trunk::SampleCursorItem;
 use transmux::ir::TrackSpec;
 
-use crate::push::{MuxError, PresentedAt, PushTransport, SendMediaError};
-
-/// One queued wire message: its bytes and the presentation time of the sample
-/// that produced it.
-#[derive(Debug, Clone)]
-pub(crate) struct TransmitMessage {
-    pub bytes: Bytes,
-    pub presented: Option<PresentedAt>,
-}
+use crate::push::{MuxError, PushTransport, SendMediaError};
 
 /// [`PushEgress`] over an owned `T: PushTransport` — see the module doc.
 pub struct PushTransportEgress<T: PushTransport> {
@@ -106,10 +99,9 @@ pub struct PushTransportEgress<T: PushTransport> {
     /// `renegotiate` may still freely adopt a changed proposal (see the
     /// module doc's `Refused` bullet).
     committed: bool,
-    /// Encoded wire messages [`PushEgress::send`] has queued but
-    /// [`PushEgress::poll_transmit`] has not yet handed to
-    /// [`Self::flush_transmit`], each with its sample's presentation time.
-    outbound: VecDeque<TransmitMessage>,
+    /// Encoded wire messages [`PushEgress::send`] has queued, awaiting
+    /// [`Self::flush_transmit`].
+    outbound: VecDeque<Bytes>,
     /// `true` from the first accepted `negotiate` until the first video sync
     /// sample is seen (audit r07-W17): a (re)connect lands mid-GOP, and a
     /// receiver handed non-IDR slices first shows garbage / fails to start.
@@ -181,8 +173,8 @@ impl<T: PushTransport> PushTransportEgress<T> {
         &mut self.transport
     }
 
-    /// Drains every wire message [`PushEgress::send`] has queued via
-    /// [`PushEgress::poll_transmit`] and actually writes each one out over
+    /// Drains every wire message [`PushEgress::send`] has queued and
+    /// actually writes each one out over
     /// the real transport, via [`PushTransport::write_message`] (**not**
     /// [`PushTransport::send`] — `send`'s contract is "frame this payload",
     /// which would double-frame what the connection muxer already produced;
@@ -196,12 +188,12 @@ impl<T: PushTransport> PushTransportEgress<T> {
         // that point, so whatever it still holds goes out now rather than
         // waiting for the next sample of another track.
         self.flush_mux().await?;
-        while let Some(TransmitMessage { bytes, presented }) = self.outbound.pop_front() {
+        while let Some(message) = self.outbound.pop_front() {
             self.transport
-                .write_message_timed(&bytes, presented)
+                .write_message(&message)
                 .await
                 .map_err(|e| SendMediaError::Transport(Box::new(e)))?;
-            self.bytes_sent = self.bytes_sent.saturating_add(bytes.len() as u64);
+            self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
         }
         Ok(())
     }
@@ -210,12 +202,8 @@ impl<T: PushTransport> PushTransportEgress<T> {
     /// period, queuing it for [`Self::flush_transmit`].
     pub async fn flush_mux(&mut self) -> Result<(), SendMediaError> {
         if let Some(muxer) = self.transport.media_muxer() {
-            let messages = muxer.flush_timed()?;
-            self.outbound.extend(
-                messages
-                    .into_iter()
-                    .map(|(bytes, presented)| TransmitMessage { bytes, presented }),
-            );
+            let messages = muxer.flush()?;
+            self.outbound.extend(messages);
         }
         Ok(())
     }
@@ -337,16 +325,7 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
                 let Some(muxer) = self.transport.media_muxer() else {
                     return Err(SendMediaError::Mux(MuxError::NoMuxer));
                 };
-                self.outbound
-                    .extend(
-                        muxer
-                            .discontinuity()?
-                            .into_iter()
-                            .map(|bytes| TransmitMessage {
-                                bytes,
-                                presented: None,
-                            }),
-                    );
+                self.outbound.extend(muxer.discontinuity()?);
                 return Ok(());
             }
             // `#[non_exhaustive]`: a future cursor item this adapter has no
@@ -375,17 +354,9 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
         let Some(muxer) = self.transport.media_muxer() else {
             return Err(SendMediaError::Mux(MuxError::NoMuxer));
         };
-        self.outbound.extend(
-            muxer
-                .encode_sample_timed(track_id, &sample)?
-                .into_iter()
-                .map(|(bytes, presented)| TransmitMessage { bytes, presented }),
-        );
+        self.outbound
+            .extend(muxer.encode_sample(track_id, &sample)?);
         Ok(())
-    }
-
-    fn poll_transmit(&mut self) -> Option<Bytes> {
-        self.outbound.pop_front().map(|message| message.bytes)
     }
 }
 
@@ -554,14 +525,14 @@ mod tests {
         egress.send(&item(1, &non_sync)).unwrap();
         egress.send(&item(2, &sample())).unwrap();
         assert!(
-            PushEgress::poll_transmit(&mut egress).is_none(),
+            egress.outbound.pop_front().is_none(),
             "nothing may be sent before the first video sync sample"
         );
         egress.send(&item(1, &sample())).unwrap();
-        assert!(PushEgress::poll_transmit(&mut egress).is_some());
+        assert!(egress.outbound.pop_front().is_some());
         egress.send(&item(1, &non_sync)).unwrap();
         assert!(
-            PushEgress::poll_transmit(&mut egress).is_some(),
+            egress.outbound.pop_front().is_some(),
             "after the sync sample every sample flows"
         );
     }
@@ -652,7 +623,7 @@ mod tests {
             .send(&SampleCursorItem::Discontinuity)
             .expect("the muxer accepts a break");
         assert_eq!(
-            PushEgress::poll_transmit(&mut egress).as_deref(),
+            egress.outbound.pop_front().as_deref(),
             Some(&b"d"[..]),
             "the muxer's discontinuity marker must be sent to the peer"
         );
@@ -676,7 +647,7 @@ mod tests {
             })
             .expect("must not error");
         assert!(
-            PushEgress::poll_transmit(&mut egress).is_none(),
+            egress.outbound.pop_front().is_none(),
             "an unselected track's sample must never reach the transport"
         );
         assert_eq!(egress.unselected_samples(), 1, "the drop is counted");
@@ -807,7 +778,7 @@ mod tests {
     }
 
     /// The real bite: `send` for a selected track queues a real encoded
-    /// message, drained via `poll_transmit` and written by
+    /// message, drained and written by
     /// `flush_transmit` — proving the sans-IO `send`/async
     /// `flush_transmit` split (the module doc's whole point) actually
     /// carries a byte through both halves.

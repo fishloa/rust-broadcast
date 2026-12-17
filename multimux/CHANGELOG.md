@@ -3,7 +3,7 @@
 ## [Unreleased]
 ### Fixed
 
-- RTSP push stamps each frame's RTP packets with a timestamp derived from that sample's presentation time rescaled to the 90 kHz MP2T payload clock, offset by a random per-connection initial offset (RFC 3550 §5.1), instead of one timestamp set at RECORD. The RTP timestamp advances with media time, wraps modulo 2^32, and the RTCP sender report carries the same mapping. `RtspTransportConfig::with_test_wire` now pins that mapping (`transmux::rtp::RtpSenderClock`). The push egress handles and transports carry a `PresentedAt` alongside each wire message; a transport that ignores it behaves as before (#5020).
+- RTSP push stamps each RTP packet with the target transmission time of its first TS byte on the 90 kHz clock, offset by a random per-connection initial timestamp (RFC 3550 §5.1), instead of one timestamp set at RECORD: timestamps are monotonic across B-frames and the audio/video interleave, interpolated linearly by byte position between the PCRs the TS mux writes (RFC 2250 §2; ETSI TS 102 034 Annex A), and continue across a source discontinuity without a backward jump or a frozen clock. Each RTCP sender report's RTP timestamp is the last packet's timestamp plus the wall time elapsed since it was sent, so its NTP and RTP fields describe the same instant (RFC 3550 §6.4.1). Rows after the final PCR are held until the next PCR arrives or the connection closes, which writes them before the `TEARDOWN` (#5020).
 
 ## [0.23.1] - 2026-12-17
 ### Security
