@@ -281,3 +281,47 @@ fn a_reanchor_keeps_the_held_latency_so_a_chunked_stream_never_bursts_after_it()
         .collect();
     assert_eq!(after, Vec::<usize>::new(), "no burst after the re-anchor");
 }
+
+#[test]
+fn an_offset_cap_reanchor_lands_on_the_held_latency() {
+    use buffering_runtime::pacer::{PacerCore, PacerEvent, Reading, Rtp};
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let mut core = PacerCore::<Rtp<90_000>>::new(config).unwrap();
+    let mut last_ms = 0;
+    for k in 0..MINUTES * 60 * 1_000 / FRAME_MS / 10 {
+        last_ms = chunk_arrival_ms(k);
+        let ts = u32::try_from(k * FRAME_MS * 90).unwrap();
+        core.observe(Reading::rtp(
+            ts,
+            90_000,
+            Instant::from_nanos(last_ms * NS_PER_MS),
+        ))
+        .unwrap();
+    }
+    let held = core.stats().latency;
+    assert!(
+        held >= Duration::from_millis(CHUNK_MS - FRAME_MS),
+        "held {held:?}"
+    );
+    let stalled = Instant::from_nanos(last_ms * NS_PER_MS)
+        .checked_add(config.max_anchor_offset + Duration::from_secs(1))
+        .unwrap();
+    let next = MINUTES * 60 * 1_000 / FRAME_MS / 10;
+    let release = core
+        .observe(Reading::rtp(
+            u32::try_from(next * FRAME_MS * 90).unwrap(),
+            90_000,
+            stalled,
+        ))
+        .unwrap();
+    assert!(
+        matches!(release.event(), Some(PacerEvent::Reanchored(_))),
+        "{release:?}"
+    );
+    assert_eq!(
+        release.at(),
+        stalled.checked_add(held),
+        "re-anchored on the held latency"
+    );
+    assert_eq!(core.stats().latency, held, "the held latency persists");
+}

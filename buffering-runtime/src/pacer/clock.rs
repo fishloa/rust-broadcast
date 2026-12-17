@@ -1020,20 +1020,20 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     fn reanchor(&mut self, now: Instant, behind: Duration, cause: ReanchorCause) -> Release {
-        self.anchor_wall = now;
+        self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = self.last_clock;
         self.window_start = now;
         self.window = None;
         self.streak = None;
         self.stats.reanchors += 1;
-        self.stats.anchor = now;
+        self.stats.anchor = self.anchor_wall;
         if behind > self.config.behind_threshold {
             self.stats.behind += 1;
         } else {
             self.stats.paced += 1;
         }
         Release {
-            at: Some(now),
+            at: Some(self.anchor_wall),
             event: Some(PacerEvent::Reanchored(cause)),
         }
     }
@@ -1074,13 +1074,13 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     fn anchor(&mut self, clock: C, now: Instant) {
-        self.anchor_wall = now;
+        self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = Some(clock);
         self.last_clock = Some(clock);
         self.window_start = now;
         self.window = None;
         self.streak = None;
-        self.stats.anchor = now;
+        self.stats.anchor = self.anchor_wall;
     }
 }
 
