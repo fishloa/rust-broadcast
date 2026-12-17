@@ -818,8 +818,18 @@ pub const TABLE: &[Crate] = &[
                 ALGORITHMIC_BOUND,
             ),
             (
-                "src/pacer.rs",
+                "src/pacer/clock.rs",
                 ".unwrap_or(Instant::from_nanos(u64::MAX))",
+                SENTINEL,
+            ),
+            (
+                "src/pacer/rtp.rs",
+                ".unwrap_or(Instant::from_nanos(u64::MAX))",
+                SENTINEL,
+            ),
+            (
+                "src/pacer/rtp.rs",
+                ".unwrap_or(Instant::from_nanos(u64::MAX));",
                 SENTINEL,
             ),
         ],

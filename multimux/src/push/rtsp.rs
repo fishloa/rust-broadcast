@@ -619,7 +619,7 @@ impl RtspTransport {
         let elapsed = rtsp_runtime::pacing_now().saturating_duration_since(self.pacing_origin);
         let ticks = elapsed.as_micros().saturating_mul(u128::from(rtp_packet::payload::mp2t::CLOCK_RATE))
             / u128::from(broadcast_core::units::MICROS_PER_SEC);
-        u32::try_from(ticks % (1u128 << 32)).unwrap_or(0)
+        u32::try_from(ticks % (u128::from(u32::MAX) + 1)).unwrap_or(0)
     }
 }
 

@@ -103,7 +103,9 @@
 //! configuration and the documented policy values), [`events`] (states,
 //! hints, events, statistics and the C records), [`error`].
 //!
-//! Sender pacing: [`pacer`] (the sans-IO PCR pacer and its caller-owned policy).
+//! Sender pacing: [`pacer`] (the shared `pacer::clock` core, the sans-IO PCR
+//! pacer [`pacer::PcrPacer`] and the sans-IO RTP send pacer
+//! [`pacer::RtpSendPacer`], each with its caller-owned policy).
 //!
 //! Measurement: [`jitter`] (the delay-variation estimator, usable alone),
 //! [`window`] (sliding minimum), [`histogram`] (forgetting histogram of

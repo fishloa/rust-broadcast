@@ -131,7 +131,7 @@ Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan
 - `Transport`, `TransportSpec`, `LowerTransport`, `Delivery`, `TransportMode`: UDP unicast and multicast, TCP interleaved. `SessionHeader`: `Session` id and `timeout`. Both are parsed by this crate over one RFC 2326 §15.1 lexer, because `rtsp-types` 0.2 is still exact-case and drops case-variant parameters (a documented, owner-approved exception to the no-hand-roll rule; probe table in `private/specs-verified/rtp/rtsp-runtime/transport-header.md`).
 - `InterleavedFrame` and a streaming demultiplexer (complete frames plus a partial tail).
 - `Credentials` comes from `broadcast-auth`; `ClientSession::with_credentials` takes `broadcast_auth::Credentials`. The crate re-exports neither `Credentials` nor `Authenticator`.
-- `io` (feature `tokio`): `AsyncRtspClient`, `AsyncRtspServer`, `broadcast_net::timeouts::Timeouts`, `RTSP_DEFAULT_PORT` (554), `RTSPS_DEFAULT_PORT` (322).
+- `io` (feature `tokio`): `AsyncRtspClient`, `AsyncRtspServer`, `broadcast_net::timeouts::Timeouts`, `RTSP_DEFAULT_PORT` (554), `RTSPS_DEFAULT_PORT` (322). Interleaved RTP send pacing rides `buffering_runtime::pacer::RtpSendPacer`: `AsyncRtspClient::queue_interleaved_paced` queues one access unit without blocking, `pump_interleaved_paced` writes the packets due at `now` and returns the next deadline, and `send_interleaved_paced` queues and drives the pacer until empty, waiting with `sleep_until(tokio::time::Instant::now() + wait)` on the current monotonic base (never the process epoch plus a wait). `pacing_now()` is that clock as a `broadcast_core::stage::Instant`. An empty frame is refused with `Error::Pacing`.
 
 ## Damage reports
 

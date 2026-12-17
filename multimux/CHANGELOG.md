@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- RTSP push spreads each frame's interleaved RTP packets over its learned frame interval with `buffering_runtime::pacer::RtpSendPacer` driven by `rtsp-runtime`'s tokio adapter (issue #5019). The default, `RtspPushPacing::for_profile(Profile::Server)`, uses the documented constants in `defaults` (the whole frame interval, 100 ms hold, 1 024 packet burst bound, 40 ms initial interval, 5 ms late threshold). `RtspTransportConfig::with_pacing` overrides the pacing policy; `RtspPushPacing::off()` disables it and writes every packet of a frame at once. The pacing send clock is the push's own monotone 90 kHz clock since connect, independent of the RTP timestamp stamped on the packets. The loopback test asserts the spread by arrival ratio; nothing changes for a configuration that omits pacing.
 
 ## [0.23.1] - 2026-12-17
 ### Security

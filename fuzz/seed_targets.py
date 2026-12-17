@@ -162,6 +162,9 @@ NO_SEEDS: dict[str, str] = {
     "broadcast_net_text": "HTTP header text; no capture of this kind",
     "buffering_runtime": STATE,
     "buffering_runtime_pacer": {"recipes": TS_RECIPES, **SMALL_CAP},
+    # The RTP pacer consumes synthetic frame counts, timestamps and clock
+    # advances from the fuzz input itself; no fixture-derived seed applies.
+    "buffering_runtime_rtp_pacer": {"recipes": ()},
     "cenc_decrypt_stage": "key and scheme header bytes then synthetic sample bytes",
     "cenc_encrypt_stage": "key and scheme header bytes then synthetic sample bytes",
     "ci_apdu": "no EN 50221 capture exists",

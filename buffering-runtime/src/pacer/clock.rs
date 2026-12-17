@@ -69,6 +69,10 @@ const MIN_DRIFT_SAMPLES: u32 = 2;
 /// The 32-bit RTP timestamp space (RFC 3550 §5.1).
 const RTP_TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
 
+/// The RTP clock rate of MPEG-2 TS over RTP (RFC 2250 §2): the default
+/// `Rtp<HZ>` rate.
+pub const RTP_DEFAULT_CLOCK_RATE: u32 = 90_000;
+
 /// A media clock: a wrapping counter.
 pub trait MediaClock: Copy + Ord {
     /// Ticks per second of the counter's clock.
@@ -130,7 +134,7 @@ impl MediaClock for Pcr27 {
 /// `HZ` is the stream's clock rate, a number the caller states: `90 000`
 /// for MPEG-2 TS over RTP (RFC 2250 §2), `48 000` for Opus, and so on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Rtp<const HZ: u32 = 90_000>(u32);
+pub struct Rtp<const HZ: u32 = RTP_DEFAULT_CLOCK_RATE>(u32);
 
 impl<const HZ: u32> Rtp<HZ> {
     /// The timestamp `timestamp` on a clock of `HZ` Hz.

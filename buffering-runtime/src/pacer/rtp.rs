@@ -232,7 +232,7 @@ impl<P> Scheduled<P> {
 /// The RTP send pacer: frames in, packets out at their due instants, no clock
 /// read and no I/O.
 #[derive(Debug)]
-pub struct RtpSendPacer<P, const HZ: u32 = 90_000> {
+pub struct RtpSendPacer<P, const HZ: u32 = { super::clock::RTP_DEFAULT_CLOCK_RATE }> {
     core: PacerCore<Rtp<HZ>>,
     spread: RtpSpreadConfig,
     last_send: Option<u32>,
