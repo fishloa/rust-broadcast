@@ -1416,7 +1416,6 @@ pub const TABLE: &[Crate] = &[
             "AddSegmentError",
             "RtmpPushError",
             "RtspPushError",
-            "RtspPushPacing",
             "SendMediaError",
             "MuxError",
             "RtmpConnectError",
