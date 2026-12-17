@@ -37,6 +37,9 @@ broadcast-dash    = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-smooth  = { path = "../broadcast-smooth", version = "0.5.1" }
 smooth-runtime    = { path = "../smooth-runtime", version = "0.6.1", features = ["server"] }
 rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.16.0", features = ["tokio"] }
+# RTP send pacing for RTSP push (issue #5019): the sans-IO pacer beside the
+# PCR pacer in buffering-runtime.
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.0", default-features = false }
 # RTMP push ingest (`source::rtmp`, issue #738): the `tokio` feature pulls
 # `rtmp_runtime::io::AsyncRtmpServer`/`RtmpConnection`, the real-socket
 # adapter over the sans-IO `ServerSession`.

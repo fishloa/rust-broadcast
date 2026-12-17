@@ -377,13 +377,17 @@ fn spread_fraction_scales_the_span() {
 fn b_frames_never_reanchor_the_rtp_clock() {
     let mut pacer = rtp_pacer();
     let start = instant(10_000 * NS_PER_MS);
-    let order = [0u32, 1, 3, 2, 4, 5, 7, 6];
     let gap_ns = ns_ms(40);
     for index in 0..400i128 {
         let now = instant(10_000 * NS_PER_MS + index * gap_ns + 3 * NS_PER_MS);
-        let position = usize::try_from(index % 8).unwrap();
-        let slot = order[position];
-        let send_ts = ticks_at(index - i128::try_from(index % 4).unwrap() + i128::from(slot % 4), 25);
+        // Every eighth frame's stamp goes back two frames (a reorder behind
+        // the newest stamp seen): the monotone send clock must not move.
+        let slot = if index % 8 == 6 && index > 1 {
+            index - 2
+        } else {
+            index
+        };
+        let send_ts = ticks_at(slot, 25);
         pacer
             .push_frame(frame(3, u32::try_from(index).unwrap()), send_ts, now)
             .unwrap();
@@ -479,4 +483,80 @@ fn a_long_constrained_run_keeps_the_hold_bounded_and_never_reanchors() {
     }
     assert!(worst <= ns_ms(40));
     assert_eq!(pacer.stats().reanchors, 0);
+}
+
+fn realtime_soak(fps: u32, minutes: u32) -> (i128, i128, u64) {
+    let mut pacer = rtp_pacer();
+    let mut rng = SplitMix(0x5019_50A0 + u64::from(fps));
+    let frame_ns = 1_000_000_000 / i128::from(fps);
+    let total = i128::from(fps) * 60 * i128::from(minutes);
+    let start: i128 = 1_000 * NS_PER_MS;
+    let max_hold = ns_of(spread().max_hold);
+    let mut previous = 0i128;
+    let mut worst_hold = -i128::MAX;
+    let mut cumulative_hold: i128 = 0;
+    let mut frames_held = 0i128;
+    let mut stall_until = 0i128;
+    let mut stall_at = start + 700 * frame_ns;
+    let mut count_index = 0u32;
+    // I-P-B-B / I-B-B-P decode order: DTS order ascending, PTS reordered.
+    for step in 0..total {
+        let ideal = start + step * frame_ns;
+        let jitter = rng.range(-5 * NS_PER_MS, 5 * NS_PER_MS);
+        let mut arrival = (ideal + jitter).max(previous);
+        if arrival >= stall_at {
+            stall_until = stall_at + 200 * NS_PER_MS;
+            stall_at = stall_until + frame_ns * i128::from(rng.range(900, 1_500) / 40);
+        }
+        if arrival < stall_until {
+            arrival = stall_until;
+        }
+        arrival = arrival.max(previous);
+        previous = arrival;
+        let kind = step % 4;
+        let count = if kind == 0 {
+            300
+        } else if kind == 3 && count_index % 12 == 0 {
+            300
+        } else {
+            usize::try_from(rng.range(5, 20)).unwrap()
+        };
+        if kind == 0 || (kind == 3 && count_index % 12 == 0) {
+            count_index += 1;
+        }
+        let dts = ticks_at(step, fps);
+        let now = instant(arrival);
+        pacer.push_frame(frame(count, u32::try_from(step).unwrap()), dts, now).unwrap();
+        let mut frame_worst: Option<i128> = None;
+        while let Some(deadline) = pacer.next_deadline() {
+            let held = hold(deadline, now);
+            frame_worst = Some(frame_worst.map_or(held, |w| w.max(held)));
+            if pacer.poll(now).is_none() {
+                break;
+            }
+        }
+        if let Some(held) = frame_worst {
+            worst_hold = worst_hold.max(held);
+            if held > 0 {
+                cumulative_hold += held;
+                frames_held += 1;
+            }
+        }
+        assert!(worst_hold <= max_hold, "fps {fps} frame {step}: hold {worst_hold} > {max_hold}");
+    }
+    let stats = pacer.stats();
+    assert_eq!(stats.reanchors, 0, "fps {fps}: {stats:?}");
+    assert_eq!(stats.drift_rebases, 0, "fps {fps}: {stats:?}");
+    let mean_hold = if frames_held > 0 { cumulative_hold / frames_held } else { 0 };
+    (worst_hold, mean_hold, stats.behind)
+}
+
+#[test]
+fn realtime_arrival_soak_at_25_50_and_60_fps_holds_under_max_hold_without_reanchors() {
+    for fps in [25u32, 50, 60] {
+        let (worst, mean, behind) = realtime_soak(fps, 10);
+        assert!(worst <= ns_of(spread().max_hold), "fps {fps}: worst {worst}");
+        assert!(mean <= ns_of(ms(30)), "fps {fps}: mean hold {mean} ns");
+        let _ = behind;
+    }
 }

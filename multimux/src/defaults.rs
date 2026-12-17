@@ -43,3 +43,25 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// does not exist yet (RFC 8216bis §6.2.5.2 speaks of three target durations;
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Fraction of the RTP frame interval over which the RTSP push spreads one
+/// access unit's packets: the whole interval, so no frame leaves as a burst
+/// (issue #5019).
+pub(crate) const RTSP_PUSH_PACING_SPREAD: (u32, u32) = (1, 1);
+
+/// Longest an RTSP push RTP packet may be held past its frame's due time
+/// (100 ms, one 10 fps frame).
+pub(crate) const RTSP_PUSH_PACING_MAX_HOLD: Duration = Duration::from_millis(100);
+
+/// Largest frame the RTSP push spreads as a frame; a bigger one is spread the
+/// same way and reported as [`RtpPacingEvent::Overflow`](buffering_runtime::pacer::RtpPacingEvent::Overflow)
+/// (1 024 packets, about 1.4 MB of MP2T at seven TS packets per RTP packet).
+pub(crate) const RTSP_PUSH_PACING_MAX_BURST: usize = 1_024;
+
+/// Frame interval the RTSP push assumes until two frames establish the
+/// learned one (40 ms, one 25 fps frame).
+pub(crate) const RTSP_PUSH_PACING_INITIAL_INTERVAL: Duration = Duration::from_millis(40);
+
+/// Lag past the frame's due time before the RTSP push reports a frame late
+/// (5 ms).
+pub(crate) const RTSP_PUSH_PACING_LATE_THRESHOLD: Duration = Duration::from_millis(5);
