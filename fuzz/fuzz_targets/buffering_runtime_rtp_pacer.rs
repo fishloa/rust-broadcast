@@ -63,6 +63,7 @@ fuzz_target!(|data: &[u8]| {
     let max_hold = spread.max_hold;
     let mut now = Instant::from_nanos(1_000);
     let mut send_ts = 0u32;
+    let mut accepted: Option<u32> = None;
     let mut frames = 0u32;
     let mut frame_due: Vec<Option<Instant>> = Vec::new();
     let mut last_packet: Vec<Option<u64>> = Vec::new();
@@ -86,14 +87,28 @@ fuzz_target!(|data: &[u8]| {
             .collect();
         let queued = pacer.queued();
         match pacer.push_frame(packets, send_ts, now) {
-            Ok(()) => {}
+            Ok(()) => accepted = Some(send_ts),
             Err(RtpSendError::EmptyFrame) => {
                 assert_eq!(count, 0, "a non-empty frame is not refused as empty");
                 assert_eq!(pacer.queued(), queued);
                 continue;
             }
-            Err(RtpSendError::SendClockWentBack { send_ts: refused, .. }) => {
-                assert!(backwards, "only a backward step is refused");
+            Err(RtpSendError::SendClockWentBack {
+                previous,
+                send_ts: refused,
+                ..
+            }) => {
+                assert_eq!(Some(previous), accepted, "refused against the last accepted reading");
+                assert!(
+                    i32::from_ne_bytes(refused.wrapping_sub(previous).to_ne_bytes()) < 0,
+                    "only a backward step is refused"
+                );
+                assert_eq!(refused, send_ts);
+                assert_eq!(pacer.queued(), queued, "a refused frame queues nothing");
+                continue;
+            }
+            Err(RtpSendError::DuplicateSendTs { send_ts: refused, .. }) => {
+                assert_eq!(Some(refused), accepted, "only an unmoved send clock is a duplicate");
                 assert_eq!(refused, send_ts);
                 assert_eq!(pacer.queued(), queued, "a refused frame queues nothing");
                 continue;

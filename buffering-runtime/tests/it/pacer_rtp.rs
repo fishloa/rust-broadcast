@@ -1578,3 +1578,36 @@ fn a_frame_longer_than_max_hold_is_compressed_into_it_not_burst_at_it() {
     let largest = per_instant.values().max().copied().unwrap_or(0);
     assert!(largest <= 2, "{largest} packets left at one instant");
 }
+
+#[test]
+fn a_discontinuity_spreads_the_newest_frame_on_the_interval_it_arrived_with() {
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    pacer.push_frame(frame(1, 0), 0, start).unwrap();
+    pacer.push_frame(frame(5, 1), 1_500, start).unwrap();
+    assert_eq!(pacer.poll(start), Some(0));
+    pacer.on_discontinuity();
+    assert_eq!(pacer.interval(), ms(40), "the interval starts over");
+    let second = plus(start, NS_PER_S / 60);
+    let step = (NS_PER_S / 60) / 4;
+    for ordinal in 0..5u32 {
+        let due = plus(second, step * i128::from(ordinal));
+        assert_eq!(pacer.next_deadline(), Some(due), "packet {ordinal}");
+        assert_eq!(pacer.poll(due), Some(1_000 + ordinal));
+    }
+}
+
+#[test]
+fn a_duplicate_send_timestamp_is_refused_and_queues_nothing() {
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    pacer.push_frame(frame(3, 0), 3_600, start).unwrap();
+    let deadline = pacer.next_deadline();
+    assert_eq!(
+        pacer.push_frame(frame(3, 1), 3_600, plus(start, ns_of(ms(40)))),
+        Err(RtpSendError::duplicate_send_ts(3_600))
+    );
+    assert_eq!(pacer.queued(), 3);
+    assert_eq!(pacer.next_deadline(), deadline);
+    assert_eq!(pacer.interval(), ms(40));
+}

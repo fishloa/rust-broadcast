@@ -122,6 +122,14 @@ pub enum RtpSendError {
         /// The refused reading.
         send_ts: u32,
     },
+    /// The send clock did not advance: two frames share one decode
+    /// timestamp; nothing is queued.
+    #[error("send clock reading {send_ts} repeats the previous frame's")]
+    #[non_exhaustive]
+    DuplicateSendTs {
+        /// The repeated reading.
+        send_ts: u32,
+    },
     /// The pacing core refused the frame's clock reading; nothing is queued.
     #[error(transparent)]
     Clock(#[from] ClockError),
@@ -133,6 +141,12 @@ impl RtpSendError {
     #[must_use]
     pub const fn send_clock_went_back(previous: u32, send_ts: u32) -> Self {
         Self::SendClockWentBack { previous, send_ts }
+    }
+
+    /// [`Self::DuplicateSendTs`] for the repeated reading.
+    #[must_use]
+    pub const fn duplicate_send_ts(send_ts: u32) -> Self {
+        Self::DuplicateSendTs { send_ts }
     }
 }
 
@@ -374,8 +388,18 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     }
 
     /// Report a source discontinuity: the next frame anchors a fresh timeline
-    /// at its arrival, and the send clock and the interval start over.
+    /// at its arrival, and the send clock and the interval start over. A
+    /// queued frame not yet spread is spread first, on the interval it
+    /// arrived with.
     pub fn on_discontinuity(&mut self) {
+        if let Some(start) = self
+            .pending
+            .back()
+            .filter(|frame| frame.step.is_none())
+            .map(|frame| frame.start)
+        {
+            self.spread_newest(start);
+        }
         self.core.on_discontinuity();
         self.last_send = None;
         self.interval = self.spread.initial_interval;
@@ -390,7 +414,9 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// # Errors
     /// [`RtpSendError::EmptyFrame`] when `packets` is empty,
     /// [`RtpSendError::SendClockWentBack`] when `send_ts` is behind the
-    /// previous reading by no more than the step limit, and
+    /// previous reading by no more than the step limit,
+    /// [`RtpSendError::DuplicateSendTs`] when it equals the previous reading,
+    /// and
     /// [`RtpSendError::Clock`] when the core refuses the reading; the queue,
     /// the core and the interval are unchanged once this returns an error.
     pub fn push_frame(
@@ -541,6 +567,9 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         }
         if step < 0 {
             return Err(RtpSendError::send_clock_went_back(previous, send_ts));
+        }
+        if step == 0 {
+            return Err(RtpSendError::duplicate_send_ts(send_ts));
         }
         Ok(ticks_to_duration_unsigned(step.unsigned_abs(), HZ).filter(|span| !span.is_zero()))
     }
