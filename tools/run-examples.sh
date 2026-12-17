@@ -103,6 +103,8 @@ example_args() {
             echo "fixtures/ts/h264-aac.ts $WORKDIR/scrambled.ts 0102030405060708" ;;
         dvb-csa/descramble_file)
             echo "fixtures/ts/h264-aac.ts $WORKDIR/descrambled.ts 0102030405060708" ;;
+        buffering-runtime/pace_ts_file)
+            echo "fixtures/ts/aac-5-1-640k.ts" ;;
         dvr-runtime/record_ts_file)
             echo "fixtures/ts/h264-aac.ts" ;;
         isobmff/parse_boxes)  echo "fixtures/mp4/progressive/av-faststart.mp4" ;;
