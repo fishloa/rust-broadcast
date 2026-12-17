@@ -9,10 +9,11 @@
 //!   TS byte on the programme's PCR timeline, mapped by
 //!   [`transmux::rtp::Mp2tTransmissionClock`] — the clock the RTSP push uses.
 //!
-//! Both are paced by [`crate::push::pacer::TsPacer`]: every TS packet is
-//! observed with its PCR and the datagrams are sent at the payload's release
-//! instant. The socket is opened through
-//! [`broadcast_net::udp_bind::bind_udp`] with the route's [`UdpOptions`].
+//! Both are paced by the PCR pacer (`buffering_runtime::pacer::PcrPacer` on
+//! the live-edge preset): every TS packet is observed with its PCR and the
+//! datagrams are sent at the payload's release instant. The socket is opened
+//! through [`broadcast_net::udp_bind::bind_udp`] with the route's
+//! [`UdpOptions`].
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Instant;
