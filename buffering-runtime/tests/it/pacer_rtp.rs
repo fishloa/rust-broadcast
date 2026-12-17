@@ -51,7 +51,7 @@ fn frame(count: usize, tag: u32) -> Vec<u32> {
 }
 
 fn rtp_pacer() -> RtpSendPacer<u32> {
-    RtpSendPacer::<u32, CLOCK_RATE>::new(cfg(), spread()).unwrap()
+    RtpSendPacer::<u32, CLOCK_RATE>::new(rtp_cfg(), spread()).unwrap()
 }
 
 fn hold(at: Instant, now: Instant) -> i128 {
@@ -88,6 +88,24 @@ fn every_profile_has_the_same_rtp_preset() {
         let config = RtpSpreadConfig::for_profile(profile);
         config.validate().unwrap();
         assert_eq!(config, RtpSpreadConfig::for_profile(Profile::Server));
+    }
+}
+
+#[test]
+fn the_rtp_core_preset_shortens_only_the_drift_window() {
+    for profile in Profile::ALL {
+        let rtp = PacerConfig::for_rtp_profile(profile);
+        rtp.validate_for_clock(CLOCK_RATE, 1 << 32).unwrap();
+        assert_eq!(
+            rtp.drift_rebase_interval,
+            buffering_runtime::pacer::RTP_DRIFT_REBASE_INTERVAL
+        );
+        assert_eq!(rtp.drift_rebase_interval, Duration::from_secs(2));
+        assert_eq!(
+            rtp.with_drift_rebase_interval(cfg().drift_rebase_interval)
+                .unwrap(),
+            cfg()
+        );
     }
 }
 
@@ -1105,7 +1123,7 @@ fn peek_borrows_the_next_release_and_take_commits_it() {
 }
 
 fn rtp_cfg() -> PacerConfig {
-    cfg()
+    PacerConfig::for_rtp_profile(Profile::Server)
 }
 
 /// One scripted frame: its arrival, its send clock reading (the DTS on the

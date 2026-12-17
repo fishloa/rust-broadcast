@@ -10,9 +10,9 @@
 //! spreading on an RTP clock (RFC 3550 §5.1). Both take the caller's monotonic
 //! clock: they never read one and choose no number.
 //!
-//! Every policy value comes from [`PacerConfig::for_profile`] (and
-//! [`RtpSpreadConfig::for_profile`] for the RTP pacer) and its `with_*`
-//! setters.
+//! Every policy value comes from [`PacerConfig::for_profile`] (for the RTP
+//! pacer [`PacerConfig::for_rtp_profile`] and [`RtpSpreadConfig::for_profile`])
+//! and their `with_*` setters.
 
 use broadcast_common::clock33::Clock27;
 use broadcast_core::stage::Instant;
@@ -23,7 +23,7 @@ mod rtp;
 pub use clock::{
     BEHIND_THRESHOLD, ClockError, DRIFT_REBASE_INTERVAL, DRIFT_REBASE_TOLERANCE, MAX_ANCHOR_OFFSET,
     OFFSET_SETTLE, PCR_STEP_MAX, PacerConfig, PacerCore, PacerEvent, PacerStats, Pcr27,
-    RTP_DEFAULT_CLOCK_RATE, Reading, ReanchorCause, Release, Rtp,
+    RTP_DEFAULT_CLOCK_RATE, RTP_DRIFT_REBASE_INTERVAL, Reading, ReanchorCause, Release, Rtp,
 };
 pub use rtp::{
     INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent, RtpSendError,

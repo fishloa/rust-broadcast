@@ -13,7 +13,7 @@ use rtsp_runtime::AsyncRtspClient;
 
 fn pacer() -> RtpSendPacer<Vec<u8>, 90_000> {
     RtpSendPacer::new(
-        PacerConfig::for_profile(Profile::Server),
+        PacerConfig::for_rtp_profile(Profile::Server),
         RtpSpreadConfig::for_profile(Profile::Server)
             .with_initial_interval(Duration::from_nanos(1_000_000_000 / 60))
             .expect("60 fps initial interval"),

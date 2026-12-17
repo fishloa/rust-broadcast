@@ -413,6 +413,7 @@ fn check_runtimes(run: &mut Run) {
     run.all(buffering_runtime::config::PolicyConfig::for_profile);
     run.all(buffering_runtime::config::ControllerConfig::for_profile);
     run.all(buffering_runtime::pacer::PacerConfig::for_profile);
+    run.all(buffering_runtime::pacer::PacerConfig::for_rtp_profile);
     run.all(buffering_runtime::pacer::RtpSpreadConfig::for_profile);
     run.all(media_doctor::metrics_server::MetricsServerConfig::for_profile);
     run.all(media_doctor::WatchLimits::for_profile);

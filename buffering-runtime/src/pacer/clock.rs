@@ -52,6 +52,10 @@ use crate::error::{ConfigField, Error};
 pub const MAX_ANCHOR_OFFSET: Duration = Duration::from_secs(3);
 /// Wall time over which the drift correction gathers offsets (60 s).
 pub const DRIFT_REBASE_INTERVAL: Duration = Duration::from_secs(60);
+/// Drift-correction window of the RTP send pacer's preset (2 s): a lasting
+/// rise in arrival delay between one frame interval and the behind threshold
+/// is absorbed within one window instead of a minute.
+pub const RTP_DRIFT_REBASE_INTERVAL: Duration = Duration::from_secs(2);
 /// Deadband of the drift correction and of the offset-settle progress
 /// check (20 ms).
 pub const DRIFT_REBASE_TOLERANCE: Duration = Duration::from_millis(20);
@@ -395,6 +399,17 @@ impl PacerConfig {
             pcr_step_max: PCR_STEP_MAX,
             behind_threshold: BEHIND_THRESHOLD,
             offset_settle: OFFSET_SETTLE,
+        }
+    }
+
+    /// The [`broadcast_core::Profile`] preset of the RTP send pacer: the
+    /// [`for_profile`](Self::for_profile) numbers with the drift-correction
+    /// window shortened to [`RTP_DRIFT_REBASE_INTERVAL`].
+    #[must_use]
+    pub fn for_rtp_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            drift_rebase_interval: RTP_DRIFT_REBASE_INTERVAL,
+            ..Self::for_profile(profile)
         }
     }
 

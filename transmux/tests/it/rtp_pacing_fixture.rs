@@ -114,7 +114,7 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
         "the capture has multi-packet access units: {multi_packet}"
     );
 
-    let config = PacerConfig::for_profile(Profile::Server);
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
     let spread = RtpSpreadConfig::for_profile(Profile::Server)
         .with_max_hold(Duration::from_millis(100))
         .expect("a non-zero hold")
@@ -214,7 +214,7 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
 fn a_late_capture_releases_each_frame_at_once_within_max_hold() {
     let media = demux();
     let frames = packetise(&media);
-    let config = PacerConfig::for_profile(Profile::Server);
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
     let spread = RtpSpreadConfig::for_profile(Profile::Server);
     let mut pacer: RtpSendPacer<RtpPacket, 90_000> =
         RtpSendPacer::new(config, spread).expect("valid pacing config");

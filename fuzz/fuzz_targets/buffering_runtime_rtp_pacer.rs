@@ -18,7 +18,7 @@ fn millis(bytes: &[u8], field: usize) -> Duration {
 }
 
 fn config(bytes: &[u8]) -> Option<(PacerConfig, RtpSpreadConfig)> {
-    let mut core = PacerConfig::for_profile(broadcast_core::Profile::Server);
+    let mut core = PacerConfig::for_rtp_profile(broadcast_core::Profile::Server);
     let core_setters = [
         PacerConfig::with_max_anchor_offset,
         PacerConfig::with_drift_rebase_interval,
