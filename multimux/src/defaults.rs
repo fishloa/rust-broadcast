@@ -22,6 +22,14 @@ pub(crate) const CMAF_PUSH_MAX_FILL: Duration = Duration::from_secs(10);
 /// which must neither wedge the task nor outlive a cancel.
 pub(crate) const PUSH_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The largest unflagged PCR-to-PCR step the RTSP push's RTP clock follows
+/// as one time base; a larger step, either way, re-anchors the clock so the
+/// RTP timestamps continue instead of jumping. ETSI TR 101 290 v1.4.1
+/// Table 5.0b indicator 2.3b treats a PCR difference outside 0..=100 ms
+/// without `discontinuity_indicator` as an error, and ISO/IEC 13818-1
+/// §2.7.2 bounds the PCR interval at 100 ms.
+pub(crate) const PCR_MAX_STEP: Duration = Duration::from_millis(100);
+
 /// Slots a program can serve subtitle renditions in. The media playlist routes
 /// are fixed per slot, so the set of subtitle renditions can be learned from
 /// the stream after the router is built.

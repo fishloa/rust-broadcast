@@ -19,11 +19,10 @@
 //! recorded as they are. Both the requests and the payloads in the golden are
 //! therefore the bytes that crossed the socket, produced by the real client.
 //!
-//! The SSRC and the 90 kHz clock origin are injected
-//! (`RtspTransportConfig::test_wire`), so the RTP timestamps are
-//! deterministic: both batches are pushed inside the instant the connection
-//! is made and share timestamp zero, and the second batch exercises the
-//! sequence-number increment.
+//! The SSRC is injected (`RtspTransportConfig::test_wire`); the initial
+//! timestamp is random per connection and the timestamps are masked out of
+//! the golden, so the second batch exercises the sequence-number increment and
+//! every other byte of the wire is pinned.
 //!
 //! `GOLDEN_BLESS=<dir>` writes the recording instead of comparing it.
 
@@ -38,7 +37,6 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 /// Seconds to wait after RECORD, so its response is read before the first
 /// media packet and every frame lands under the right request.
-/// Mux a whole `Media` through one TS muxer stage.
 #[tokio::test]
 async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     use crate::push::rtsp::RTCP_SENDER_REPORT_INTERVAL;
@@ -48,7 +46,6 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
 
     const MARGIN: Duration = Duration::from_millis(300);
     const RTP_CLOCK_HZ: i128 = 90_000;
-    const NTP_RTP_TOLERANCE_TICKS: i128 = RTP_CLOCK_HZ / 10;
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -70,20 +67,55 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         .expect("setup")
         .expect("setup");
 
-    let batch = ts_batch();
-    for message in &batch {
-        tokio::time::timeout(GUARD, transport.send(message))
+    // Push one second of media paced in real time (what a live push does), so
+    // each packet's transmission-time timestamp tracks the wall clock.
+    let (specs, samples) = paced_second();
+    let mut last_send_window = (tokio::time::Instant::now(), tokio::time::Instant::now());
+    let start = tokio::time::Instant::now();
+    transport
+        .media_muxer()
+        .expect("a TS push carries its own mux")
+        .set_tracks(&specs)
+        .expect("announce tracks");
+    for (at, track_id, sample) in &samples {
+        tokio::time::sleep_until(start + *at).await;
+        let messages = transport
+            .media_muxer()
+            .expect("a TS push carries its own mux")
+            .encode_sample(*track_id, sample)
+            .expect("encode sample");
+        for message in messages {
+            let before = tokio::time::Instant::now();
+            tokio::time::timeout(GUARD, transport.send(&message))
+                .await
+                .expect("send")
+                .expect("send");
+            if !message.is_empty() {
+                last_send_window = (before, tokio::time::Instant::now());
+            }
+        }
+    }
+    let held = transport
+        .media_muxer()
+        .expect("a TS push carries its own mux")
+        .flush()
+        .expect("flush muxer");
+    for message in held {
+        let before = tokio::time::Instant::now();
+        tokio::time::timeout(GUARD, transport.send(&message))
             .await
             .expect("send")
             .expect("send");
+        if !message.is_empty() {
+            last_send_window = (before, tokio::time::Instant::now());
+        }
     }
     tokio::time::sleep(RTCP_SENDER_REPORT_INTERVAL + MARGIN).await;
-    for message in batch.iter().take(1) {
-        tokio::time::timeout(GUARD, transport.send(message))
-            .await
-            .expect("send after the report interval")
-            .expect("send after the report interval");
-    }
+    // An empty send triggers the periodic report without adding media.
+    tokio::time::timeout(GUARD, transport.send(&[]))
+        .await
+        .expect("send after the report interval")
+        .expect("send after the report interval");
     transport.close();
     let recorded = tokio::time::timeout(GUARD, server)
         .await
@@ -99,15 +131,17 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         .position(|(channel, _)| *channel == 1)
         .expect("a sender report on interleaved channel 1");
     assert!(
-        frames[..first_report_at]
-            .iter()
-            .all(|(channel, _)| *channel != 0),
-        "the sender report must precede the first RTP packet"
+        first_report_at > 0
+            && frames[..first_report_at]
+                .iter()
+                .all(|(channel, _)| *channel == 0),
+        "the RECORD sender report follows the first RTP rows"
     );
 
     let mut packet_count = 0u32;
     let mut octet_count = 0u32;
     let mut reports = Vec::new();
+    let mut rtp_timestamps: Vec<u32> = Vec::new();
     for (channel, payload) in &frames {
         match channel {
             0 => {
@@ -115,16 +149,19 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
                 assert_eq!(packet.ssrc.get(), GOLDEN_SSRC, "RTP SSRC");
                 packet_count = packet_count.saturating_add(1);
                 octet_count = octet_count.saturating_add(packet.payload.len() as u32);
+                rtp_timestamps.push(packet.timestamp);
             }
             1 => {
                 let report = SenderReport::parse(payload).expect("RTCP sender report");
                 assert_eq!(report.ssrc.get(), GOLDEN_SSRC, "sender report SSRC");
+                assert_eq!(report.packet_count, packet_count, "report packet count");
+                assert_eq!(report.octet_count, octet_count, "report octet count");
                 if reports.is_empty() {
-                    assert_eq!(report.packet_count, 0, "first report packet count");
-                    assert_eq!(report.octet_count, 0, "first report octet count");
-                } else {
-                    assert_eq!(report.packet_count, packet_count, "report packet count");
-                    assert_eq!(report.octet_count, octet_count, "report octet count");
+                    assert_eq!(
+                        report.rtp_timestamp,
+                        *rtp_timestamps.first().expect("the first RTP packet"),
+                        "the RECORD report pairs NTP with the first row actually sent"
+                    );
                 }
                 reports.push(report);
             }
@@ -133,6 +170,9 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     }
     assert!(reports.len() >= 2, "want an initial and a periodic report");
 
+    // RFC 3550 §6.4.1: the NTP and RTP fields of a report describe the same
+    // instant, so between two reports the NTP delta (on the 90 kHz clock) and
+    // the RTP delta agree to within one packet interval.
     let first = &reports[0];
     let last = reports.last().expect("at least one report");
     let ntp_fixed =
@@ -140,10 +180,63 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     let ntp_delta = ntp_fixed(last) - ntp_fixed(first);
     let rtp_delta = i128::from(last.rtp_timestamp) - i128::from(first.rtp_timestamp);
     let ntp_ticks = (ntp_delta * RTP_CLOCK_HZ) >> 32;
+    let packet_interval = match (rtp_timestamps.first(), rtp_timestamps.last()) {
+        (Some(first_packet), Some(last_packet)) if rtp_timestamps.len() > 1 => {
+            i128::from(last_packet.wrapping_sub(*first_packet)).abs()
+                / i128::try_from(rtp_timestamps.len() - 1).unwrap_or(1)
+        }
+        _ => 0,
+    };
+    // The sender's instant of the last packet is only known to the test to
+    // within the duration of the call that wrote it, so that window is added
+    // to the tolerance.
+    let send_window = i128::try_from(
+        last_send_window
+            .1
+            .saturating_duration_since(last_send_window.0)
+            .as_nanos(),
+    )
+    .unwrap_or(i128::MAX)
+        * RTP_CLOCK_HZ
+        / 1_000_000_000;
     assert!(
-        (ntp_ticks - rtp_delta).abs() <= NTP_RTP_TOLERANCE_TICKS,
-        "NTP/RTP pair drifted: {ntp_ticks} vs {rtp_delta}"
+        (ntp_ticks - rtp_delta).abs() <= packet_interval + send_window,
+        "NTP/RTP deltas disagree: {ntp_ticks} vs {rtp_delta} (one packet interval is {packet_interval} ticks, send window {send_window})"
     );
+}
+
+/// One second of the fixture's media, as `(media time after the first sample,
+/// track spec, sample)` in decode order, for a real-time paced push.
+fn paced_second() -> (
+    Vec<transmux::TrackSpec>,
+    Vec<(Duration, broadcast_core::ids::TrackId, transmux::Sample)>,
+) {
+    let ts = std::fs::read(fixture_path("ts/h264-aac.ts")).expect("h264-aac.ts fixture");
+    let media = test_harness::collect::media_from_ts(&ts).expect("demux h264-aac.ts");
+    let specs: Vec<transmux::TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut items: Vec<(i128, transmux::TrackSpec, transmux::Sample)> = Vec::new();
+    for track in &media.tracks {
+        for sample in &track.samples {
+            let dts = i128::from(sample.timing.and_then(|t| t.dts()).unwrap_or(0));
+            let dts_90k = dts * i128::from(SECOND) / i128::from(track.spec.timescale.get());
+            items.push((dts_90k, track.spec.clone(), sample.clone()));
+        }
+    }
+    items.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.track_id.value().cmp(&b.1.track_id.value()))
+    });
+    let origin = items.first().map_or(0, |(dts, _, _)| *dts);
+    items.retain(|(dts, _, _)| *dts - origin < i128::from(SECOND));
+    let paced = items
+        .into_iter()
+        .map(|(dts_90k, spec, sample)| {
+            let at = u64::try_from((dts_90k - origin).max(0)).unwrap_or(0);
+            let nanos = at.saturating_mul(1_000_000_000 / SECOND);
+            (Duration::from_nanos(nanos), spec.track_id, sample)
+        })
+        .collect();
+    (specs, paced)
 }
 
 const BEFORE_MEDIA: Duration = Duration::from_millis(100);

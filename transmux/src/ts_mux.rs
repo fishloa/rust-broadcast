@@ -887,6 +887,14 @@ impl TsMuxStage {
         self.psi_interval_ticks
     }
 
+    /// The PID that carries the PCR of the current track set (ISO/IEC
+    /// 13818-1 §2.4.4.9 `PCR_PID`): the first video track, else the first
+    /// continuous-audio track, else the first non-section-carried track.
+    /// `None` before any carriable track has been announced.
+    pub fn pcr_pid(&self) -> Option<Pid> {
+        self.pcr_pid
+    }
+
     /// Announce or update one track. A new or changed track set is written
     /// with a new PMT `version_number` (§2.4.4.9) ahead of the next packet.
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
