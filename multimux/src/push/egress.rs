@@ -26,9 +26,10 @@
 //! queuing the resulting wire messages rather than writing them itself.
 //! [`PushTransportEgress::flush_transmit`] is the async half a driving loop
 //! (`crate::push::drive_push`) calls once per iteration to actually push
-//! those queued messages out over `T`; it is the only way out, so every
-//! wire message reaches the transport's own write path (where an RTP
-//! transport stamps it) and [`PushEgress::poll_transmit`] stays `None`.
+//! those queued messages out over `T`. A caller that drives the queue itself
+//! pops each message with [`PushEgress::poll_transmit`] and writes it with
+//! [`PushTransport::write_message`], the same write path `flush_transmit`
+//! uses, where an RTP transport stamps it.
 //!
 //! # Encoded-frame ordering is load-bearing (I3)
 //!
@@ -38,7 +39,8 @@
 //! dropped, reordered or half-written frame leaves the peer's chunk-header
 //! state disagreeing with the sender's, i.e. a corrupt stream rather than a
 //! clean error. `outbound` is therefore a strict FIFO: [`PushEgress::send`]
-//! only appends, [`Self::flush_transmit`] only pops the front, and
+//! only appends, [`Self::flush_transmit`] and [`PushEgress::poll_transmit`]
+//! only pop the front, and
 //! [`Self::flush_transmit`] awaits [`PushTransport::write_message`] (which
 //! writes verbatim — see that method) for each popped message before popping
 //! the next. A write that fails mid-flush returns
@@ -357,6 +359,14 @@ impl<T: PushTransport> PushEgress for PushTransportEgress<T> {
         self.outbound
             .extend(muxer.encode_sample(track_id, &sample)?);
         Ok(())
+    }
+
+    /// Pop the oldest queued wire message. It is still unstamped TS (or
+    /// FLV) bytes: write it with [`PushTransport::write_message`] on
+    /// [`Self::transport_mut`], the path [`Self::flush_transmit`] takes,
+    /// before popping the next.
+    fn poll_transmit(&mut self) -> Option<Bytes> {
+        self.outbound.pop_front()
     }
 }
 

@@ -326,6 +326,32 @@ fn admitted_samples(media: &test_harness::collect::Collected) -> Vec<(TrackId, S
         .collect()
 }
 
+/// How a test drains the egress's queued wire messages.
+#[derive(Clone, Copy)]
+enum Drain {
+    /// `PushTransportEgress::flush_transmit`, as `drive_push` does.
+    Flush,
+    /// `PushEgress::poll_transmit`, each message written with the
+    /// transport's own `write_message`.
+    Poll,
+}
+
+/// Write out what `egress` has queued, by `drain`.
+async fn drain(egress: &mut PushTransportEgress<RtspTransport>, drain: Drain) {
+    match drain {
+        Drain::Flush => egress.flush_transmit().await.expect("flush"),
+        Drain::Poll => {
+            while let Some(message) = egress.poll_transmit() {
+                egress
+                    .transport_mut()
+                    .write_message(&message)
+                    .await
+                    .expect("write");
+            }
+        }
+    }
+}
+
 /// Push each batch of samples through a real
 /// `PushTransportEgress<RtspTransport>` to a loopback record peer, with a
 /// cursor discontinuity between consecutive batches. Returns every
@@ -333,6 +359,15 @@ fn admitted_samples(media: &test_harness::collect::Collected) -> Vec<(TrackId, S
 async fn push_batches(
     specs: &[transmux::TrackSpec],
     batches: &[Vec<(TrackId, Sample)>],
+) -> Vec<Frame> {
+    push_batches_draining(specs, batches, Drain::Flush).await
+}
+
+/// [`push_batches`], draining the queued wire messages by `mode`.
+async fn push_batches_draining(
+    specs: &[transmux::TrackSpec],
+    batches: &[Vec<(TrackId, Sample)>],
+    mode: Drain,
 ) -> Vec<Frame> {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
     let addr = listener.local_addr().expect("local addr");
@@ -377,11 +412,15 @@ async fn push_batches(
                 sample: sample.clone(),
             };
             egress.send(&item).expect("encode sample");
-            egress.flush_transmit().await.expect("flush");
+            if matches!(mode, Drain::Poll) {
+                egress.flush_mux().await.expect("flush muxer");
+            }
+            drain(&mut egress, mode).await;
         }
     }
     egress.flush_mux().await.expect("flush muxer");
-    egress.flush_transmit().await.expect("flush");
+    drain(&mut egress, mode).await;
+    assert!(egress.poll_transmit().is_none(), "the queue is empty");
     egress.transport_mut().close();
 
     tokio::time::timeout(GUARD, collect)
@@ -750,5 +789,28 @@ async fn rtsp_push_clock_follows_the_pcr_pid_when_video_joins_audio() {
         rtp_span.abs_diff(pcr_span) <= tolerance,
         "neither frozen nor detached, the RTP clock follows the video PCRs: \
          RTP span {rtp_span} vs PCR span {pcr_span}"
+    );
+}
+
+/// #5020: a caller that drains the push egress through
+/// `PushEgress::poll_transmit` and writes each message with the transport's
+/// `write_message` gets the same stamped wire as `flush_transmit`, and the
+/// queue empties.
+#[tokio::test]
+async fn rtsp_push_drained_by_poll_transmit_is_stamped_on_the_pcr_schedule() {
+    let (specs, samples) = fixture();
+    let frames = push_batches_draining(&specs, &[samples], Drain::Poll).await;
+    let wire = Wire::parse(&frames);
+    assert!(
+        wire.packets.len() > 1,
+        "poll_transmit hands out the queued messages"
+    );
+    assert_record_report_pairs_with_first_packet(&frames);
+    let initial_offset = Wire::initial_offset(&frames, &wire);
+    assert_timestamps_follow_the_schedule(&wire, initial_offset);
+    let flushed = Wire::parse(&push_batches(&specs, &[fixture().1]).await);
+    assert_eq!(
+        wire.stream, flushed.stream,
+        "the same TS bytes as flush_transmit"
     );
 }
