@@ -1161,14 +1161,18 @@ pub struct Mp2tRtpRow {
 /// last measured rate after the latest one.
 ///
 /// Every row is stamped the moment its payload is pushed: nothing waits for
-/// a PCR that has not arrived. Rows before the first PCR (in any payload)
-/// take that PCR's time; until a PCR has been seen at all, the row takes the
-/// initial offset.
+/// a PCR that has not arrived. The stamps never step back: when a PCR lands
+/// earlier than an extrapolation already stamped, later rows hold at the last
+/// stamp until the timeline catches up. Until a PCR has been seen at all, a
+/// row takes the initial offset.
 #[cfg(all(feature = "std", feature = "rtp"))]
 #[derive(Debug, Clone)]
 pub struct Mp2tTransmissionClock {
     initial_offset: u32,
     timeline: mpeg_ts::pcr::PcrTimeline,
+    /// The last stamped time on the 27 MHz timeline: no later row goes
+    /// before it.
+    last: Option<i128>,
 }
 
 #[cfg(all(feature = "std", feature = "rtp"))]
@@ -1181,6 +1185,7 @@ impl Mp2tTransmissionClock {
         Self {
             initial_offset,
             timeline: mpeg_ts::pcr::PcrTimeline::new(pcr_pid),
+            last: None,
         }
     }
 
@@ -1194,16 +1199,23 @@ impl Mp2tTransmissionClock {
     /// and return its RTP rows, in order, at most
     /// [`rtp_packet::payload::mp2t::MAX_PAYLOAD`] bytes each, every one
     /// stamped immediately: one row at a time, its bytes first (its PCRs
-    /// update the timeline), then its first byte's arrival time.
-    pub fn push(&mut self, data: &[u8]) -> Vec<Mp2tRtpRow> {
+    /// update the timeline), then its first byte's arrival time. Every
+    /// re-anchor and unreadable PCR of the timeline goes to `on_event`.
+    pub fn push(
+        &mut self,
+        data: &[u8],
+        mut on_event: impl FnMut(mpeg_ts::pcr::PcrEvent),
+    ) -> Vec<Mp2tRtpRow> {
         let mut out = Vec::with_capacity(data.len().div_ceil(MAX_PAYLOAD));
         for row in data.chunks(MAX_PAYLOAD) {
             let start = self.timeline.ingested();
-            self.timeline.push(row);
-            let timestamp = match self.timeline.time(start) {
-                Some(ticks) => self.timestamp_at(ticks),
-                None => self.initial_offset,
+            self.timeline.push(row, &mut on_event);
+            let time = match (self.timeline.time_at(start), self.last) {
+                (Some(time), Some(last)) => Some(time.max(last)),
+                (time, last) => time.or(last),
             };
+            self.last = time;
+            let timestamp = time.map_or(self.initial_offset, |ticks| self.timestamp_at(ticks));
             out.push(Mp2tRtpRow {
                 payload: Bytes::copy_from_slice(row),
                 timestamp,

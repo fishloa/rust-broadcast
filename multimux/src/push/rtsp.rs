@@ -511,7 +511,9 @@ impl RtspTransport {
             ));
         }
         Ok(match &mut self.clock {
-            Some(clock) => clock.push(data),
+            Some(clock) => clock.push(data, |event| {
+                tracing::debug!(%event, packet = event.packet(), "RTSP push PCR timeline");
+            }),
             None => data
                 .chunks(rtp_packet::payload::mp2t::MAX_PAYLOAD)
                 .map(|row| transmux::rtp::Mp2tRtpRow {

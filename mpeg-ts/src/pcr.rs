@@ -23,7 +23,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use broadcast_common::clock33::{self, Clock27, PCR_HZ};
+use broadcast_common::clock33::{Clock27, PCR_HZ};
 use broadcast_core::units::MICROS_PER_SEC;
 
 use crate::pid::Pid;
@@ -101,14 +101,72 @@ pub const PCR_BASE_LAST_BYTE: u64 = 10;
 /// the 27 MHz system clock).
 const NOMINAL_TICKS_PER_BYTE: i128 = 1;
 
+/// What [`PcrTimeline::push`] reports while it ingests: each new time base it
+/// starts, and each PCR on its PID it could not read. `packet` is the stream
+/// byte index of the first byte of the packet concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum PcrEvent {
+    /// A PCR packet with `discontinuity_indicator` set started a new time
+    /// base (ISO/IEC 13818-1 §2.4.3.5).
+    Discontinuity {
+        /// Stream byte index of the packet's first byte.
+        packet: u64,
+    },
+    /// A PCR stepped back from the previous one, without
+    /// `discontinuity_indicator`, and started a new time base.
+    Jump {
+        /// Stream byte index of the packet's first byte.
+        packet: u64,
+    },
+    /// A packet on the PCR PID whose PCR extension is outside 0..=299
+    /// (ISO/IEC 13818-1 §2.4.3.5); the PCR is ignored.
+    InvalidPcr {
+        /// Stream byte index of the packet's first byte.
+        packet: u64,
+    },
+    /// A packet on the PCR PID whose adaptation field does not parse
+    /// (ISO/IEC 13818-1 §2.4.3.4); the packet is ignored.
+    MalformedAdaptationField {
+        /// Stream byte index of the packet's first byte.
+        packet: u64,
+    },
+}
+
+impl PcrEvent {
+    /// The event's label.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Discontinuity { .. } => "discontinuity",
+            Self::Jump { .. } => "jump",
+            Self::InvalidPcr { .. } => "invalid_pcr",
+            Self::MalformedAdaptationField { .. } => "malformed_adaptation_field",
+        }
+    }
+
+    /// Stream byte index of the first byte of the packet concerned.
+    #[must_use]
+    pub fn packet(&self) -> u64 {
+        match *self {
+            Self::Discontinuity { packet }
+            | Self::Jump { packet }
+            | Self::InvalidPcr { packet }
+            | Self::MalformedAdaptationField { packet } => packet,
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PcrEvent);
+
 /// A PCR anchor: the stream byte index of the byte whose last bit is the last
 /// bit of `program_clock_reference_base`, its time on the timeline (unwrapped
-/// 27 MHz ticks) and the 42-bit PCR value the wire carried.
+/// 27 MHz ticks) and the PCR the wire carried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Anchor {
     pos: u64,
     time: i128,
-    pcr: u64,
+    pcr: Clock27,
 }
 
 /// How the timeline advances past its last PCR anchor.
@@ -137,21 +195,24 @@ enum Slope {
 /// programme the time is linear by byte position at the transport rate
 /// `(i' - i'') / (PCR(i') - PCR(i''))` (§2.4.2.3).
 ///
-/// The timeline is bounded: it never waits for a PCR that has not arrived yet.
-/// - Before the first PCR has been ingested, [`PcrTimeline::time`] is `None`.
-/// - A byte before the first PCR takes the first PCR's time, in whichever
-///   payload it is asked for.
-/// - A byte after the latest PCR is extrapolated at the last measured rate;
-///   with only one PCR of the time base seen, it takes the first PCR's time.
-/// - A PCR that arrives earlier than an extrapolation already given out does
-///   not move the answer back: later answers hold at the last one until the
-///   timeline catches up, so every query sequence is non-decreasing.
+/// The timeline is bounded: it never waits for a PCR that has not arrived
+/// yet, and it keeps only the anchors of the last [`push`](Self::push) plus
+/// the one before them. [`time_at`](Self::time_at) is a pure query:
+/// - it is `None` before the first PCR, for a byte older than the retained
+///   anchors, and past the bytes ingested;
+/// - a byte after the latest PCR is extrapolated at the last measured rate;
+///   with only one PCR of the time base seen, it takes that PCR's time.
+///
+/// A later PCR may land earlier than an extrapolation already given out, so
+/// successive answers can step back; a caller that needs a non-decreasing
+/// clock holds its own last answer.
 ///
 /// A PCR packet whose `discontinuity_indicator` is set, or whose PCR steps
 /// back, starts a new time base (§2.4.3.5): the timeline re-anchors so it
 /// continues from where it stood at that byte, using the rate measured
 /// between the last two PCRs of the old time base (§2.4.2.3), or the nominal
-/// rate when there was no such interval.
+/// rate when there was no such interval. Each re-anchor, and each PCR that
+/// cannot be read, is reported as a [`PcrEvent`].
 ///
 /// Both the PCR value (a 42-bit clock) and the rate across the wrap go through
 /// [`broadcast_common::clock33`], so a PCR wrap is an ordinary forward step.
@@ -162,17 +223,12 @@ pub struct PcrTimeline {
     pcr_pid: Pid,
     /// Bytes ingested so far: the stream position of the next byte pushed.
     ingested: u64,
-    /// The first PCR ever ingested and its time.
-    first: Option<Anchor>,
     /// The PCR anchors available for interpolation, in stream order: the last
     /// anchor of the previous [`push`](Self::push) (when there was one)
     /// followed by every anchor ingested by the current push.
     anchors: Vec<Anchor>,
     /// How the timeline advances past the last anchor.
     slope: Slope,
-    /// The last time returned by [`time`](Self::time): later answers never go
-    /// before it.
-    last_answer: Option<i128>,
 }
 
 impl PcrTimeline {
@@ -183,10 +239,8 @@ impl PcrTimeline {
         Self {
             pcr_pid,
             ingested: 0,
-            first: None,
             anchors: Vec::new(),
             slope: Slope::Flat,
-            last_answer: None,
         }
     }
 
@@ -204,12 +258,13 @@ impl PcrTimeline {
 
     /// Ingest `data`, a whole number of 188-byte TS packets starting at the
     /// current stream position; any trailing bytes that do not make a whole
-    /// packet are ignored.
+    /// packet are ignored. Every [`PcrEvent`] is handed to `on_event` in
+    /// stream order.
     ///
     /// A packet on the PCR PID whose adaptation field carries a valid PCR
     /// (an extension below 300) is an anchor at byte index 10 of the packet
     /// ([`PCR_BASE_LAST_BYTE`]). Anchors are kept until the next `push`.
-    pub fn push(&mut self, data: &[u8]) {
+    pub fn push(&mut self, data: &[u8], mut on_event: impl FnMut(PcrEvent)) {
         if let Some(last) = self.anchors.last().copied() {
             self.anchors.clear();
             self.anchors.push(last);
@@ -222,67 +277,48 @@ impl PcrTimeline {
             if packet.header.pid != self.pcr_pid {
                 continue;
             }
-            let Some(Ok(field)) = packet.adaptation_field() else {
-                continue;
+            let start = self.ingested + (index as u64) * (TS_PACKET_SIZE as u64);
+            let field = match packet.adaptation_field() {
+                None => continue,
+                Some(Err(_)) => {
+                    on_event(PcrEvent::MalformedAdaptationField { packet: start });
+                    continue;
+                }
+                Some(Ok(field)) => field,
             };
             let Some(pcr) = field.pcr else {
                 continue;
             };
             let Ok(clock) = pcr.to_clock27() else {
+                on_event(PcrEvent::InvalidPcr { packet: start });
                 continue;
             };
-            let pos = self.ingested + (index as u64) * (TS_PACKET_SIZE as u64) + PCR_BASE_LAST_BYTE;
-            self.add_anchor(pos, clock.ticks(), field.discontinuity_indicator);
+            let anchor =
+                self.next_anchor(start, clock, field.discontinuity_indicator, &mut on_event);
+            self.anchors.push(anchor);
         }
         self.ingested += (packets * TS_PACKET_SIZE) as u64;
     }
 
     /// The arrival time of stream byte `pos`, on the unwrapped 27 MHz clock
-    /// (ISO/IEC 13818-1 §2.4.2.3), or `None` before any PCR has been
-    /// ingested (or when `pos` is past the bytes ingested).
-    ///
-    /// The answer never goes below the previous answer of this timeline: a
-    /// late PCR earlier than the extrapolation that preceded it holds the
-    /// timeline until it catches up.
-    pub fn time(&mut self, pos: u64) -> Option<i128> {
+    /// (ISO/IEC 13818-1 §2.4.2.3): `None` before the first PCR, for a byte
+    /// older than the anchors this timeline retains, and past the bytes
+    /// ingested.
+    #[must_use]
+    pub fn time_at(&self, pos: u64) -> Option<i128> {
         if pos > self.ingested {
             return None;
         }
-        let first = self.first?;
-        let raw = if pos <= first.pos {
-            first.time
-        } else {
-            self.raw_time(pos)
-        };
-        let held = match self.last_answer {
-            Some(previous) => raw.max(previous),
-            None => raw,
-        };
-        self.last_answer = Some(held);
-        Some(held)
-    }
-
-    /// The timeline at `pos` from the anchors and the slope, before the
-    /// monotonic hold.
-    fn raw_time(&self, pos: u64) -> i128 {
-        let Some(first) = self.first else {
-            return 0;
-        };
         let upper = self.anchors.partition_point(|anchor| anchor.pos <= pos);
-        if upper == 0 {
-            return first.time;
-        }
-        let lower = upper - 1;
-        let lo = self.anchors[lower];
-        if upper < self.anchors.len() {
-            let hi = self.anchors[upper];
-            if hi.pos <= lo.pos || hi.time <= lo.time {
-                return lo.time;
+        let lo = *self.anchors.get(upper.checked_sub(1)?)?;
+        Some(match self.anchors.get(upper) {
+            Some(hi) if hi.pos > lo.pos && hi.time > lo.time => {
+                lo.time
+                    + (hi.time - lo.time) * i128::from(pos - lo.pos) / i128::from(hi.pos - lo.pos)
             }
-            return lo.time
-                + (hi.time - lo.time) * i128::from(pos - lo.pos) / i128::from(hi.pos - lo.pos);
-        }
-        self.extrapolate(lo, pos)
+            Some(_) => lo.time,
+            None => self.extrapolate(lo, pos),
+        })
     }
 
     /// The time at `pos` after the last anchor `from`, by the current slope.
@@ -298,39 +334,47 @@ impl PcrTimeline {
         }
     }
 
-    /// Record a PCR anchor at stream byte index `pos` with the 42-bit `pcr`
-    /// value as carried on the wire, flagged or not by `discontinuity`.
-    fn add_anchor(&mut self, pos: u64, pcr: u64, discontinuity: bool) {
-        let anchor = match self.anchors.last().copied() {
-            None => Anchor {
+    /// The anchor for the PCR `pcr` read from the packet starting at stream
+    /// byte `packet`, flagged or not by `discontinuity`.
+    fn next_anchor(
+        &mut self,
+        packet: u64,
+        pcr: Clock27,
+        discontinuity: bool,
+        on_event: &mut impl FnMut(PcrEvent),
+    ) -> Anchor {
+        let pos = packet + PCR_BASE_LAST_BYTE;
+        let Some(prev) = self.anchors.last().copied() else {
+            return Anchor {
                 pos,
-                time: i128::from(pcr),
+                time: i128::from(pcr.ticks()),
                 pcr,
-            },
-            Some(prev) => {
-                let delta = clock33::pcr_signed_distance(prev.pcr, pcr);
-                if discontinuity || delta < 0 {
-                    let time = self.extrapolate(prev, pos);
-                    if matches!(self.slope, Slope::Flat) {
-                        self.slope = Slope::Nominal;
-                    }
-                    Anchor { pos, time, pcr }
-                } else {
-                    let time = prev.time + i128::from(delta);
-                    if pos > prev.pos {
-                        self.slope = Slope::Measured {
-                            ticks: time - prev.time,
-                            bytes: pos - prev.pos,
-                        };
-                    }
-                    Anchor { pos, time, pcr }
-                }
-            }
+            };
         };
-        if self.first.is_none() {
-            self.first = Some(anchor);
+        let delta = prev.pcr.signed_distance_to(pcr);
+        let reanchor = if discontinuity {
+            Some(PcrEvent::Discontinuity { packet })
+        } else if delta < 0 {
+            Some(PcrEvent::Jump { packet })
+        } else {
+            None
+        };
+        if let Some(event) = reanchor {
+            on_event(event);
+            let time = self.extrapolate(prev, pos);
+            if matches!(self.slope, Slope::Flat) {
+                self.slope = Slope::Nominal;
+            }
+            return Anchor { pos, time, pcr };
         }
-        self.anchors.push(anchor);
+        let time = prev.time + i128::from(delta);
+        if pos > prev.pos {
+            self.slope = Slope::Measured {
+                ticks: time - prev.time,
+                bytes: pos - prev.pos,
+            };
+        }
+        Anchor { pos, time, pcr }
     }
 }
 
@@ -437,20 +481,20 @@ mod tests {
             ],
         );
         let mut timeline = PcrTimeline::new(PROGRAMME);
-        timeline.push(&data);
-        assert_eq!(timeline.time(0), Some(1_000 * 300));
-        assert_eq!(timeline.time(anchor_pos(1)), Some(1_000 * 300));
-        assert_eq!(timeline.time(anchor_pos(5)), Some(1_040 * 300));
+        timeline.push(&data, ignore);
+        assert_eq!(timeline.time_at(0), None, "a byte before the first PCR");
+        assert_eq!(timeline.time_at(anchor_pos(1)), Some(1_000 * 300));
+        assert_eq!(timeline.time_at(anchor_pos(5)), Some(1_040 * 300));
         // Byte 1316 lies between anchor 5 (pos 950) and anchor 9 (pos 1702):
         // 1040*300 + 40*300 * (1316 - 950) / (1702 - 950) = 317740.4.
         assert_eq!(
-            timeline.time(1316),
+            timeline.time_at(1316),
             Some(1_040 * 300 + 40 * 300 * (1316 - anchor_pos(5)) as i128 / 752)
         );
         // Past the latest PCR the time extrapolates at the measured rate
         // (40 ticks per 752 bytes): 1080*300 + 12000 * (3000 - 1702) / 752.
         assert_eq!(
-            timeline.time(3000),
+            timeline.time_at(3000),
             Some(1_080 * 300 + 12000 * (3000 - anchor_pos(9)) as i128 / 752)
         );
     }
@@ -468,15 +512,15 @@ mod tests {
         data.extend_from_slice(&pcr_packet(OTHER, hour_10 + FRAME_40MS, false));
 
         let mut a = PcrTimeline::new(PROGRAMME);
-        a.push(&data);
-        let a_start = a.time(anchor_pos(0)).expect("a first PCR");
-        let a_end = a.time(anchor_pos(2)).expect("A's second PCR");
+        a.push(&data, ignore);
+        let a_start = a.time_at(anchor_pos(0)).expect("a first PCR");
+        let a_end = a.time_at(anchor_pos(2)).expect("A's second PCR");
         assert_eq!(a_end - a_start, i128::from(FRAME_40MS));
 
         let mut b = PcrTimeline::new(OTHER);
-        b.push(&data);
-        let b_start = b.time(anchor_pos(1)).expect("B's first PCR");
-        let b_end = b.time(anchor_pos(3)).expect("B's second PCR");
+        b.push(&data, ignore);
+        let b_start = b.time_at(anchor_pos(1)).expect("B's first PCR");
+        let b_end = b.time_at(anchor_pos(3)).expect("B's second PCR");
         assert_eq!(b_end - b_start, i128::from(FRAME_40MS));
         assert_eq!(b_start - a_start, i128::from(hour_10));
     }
@@ -496,10 +540,10 @@ mod tests {
             ],
         );
         let mut timeline = PcrTimeline::new(PROGRAMME);
-        timeline.push(&data);
-        let t1 = timeline.time(anchor_pos(5)).expect("time");
-        let t_jump = timeline.time(anchor_pos(9)).expect("time");
-        let t_next = timeline.time(anchor_pos(13)).expect("time");
+        timeline.push(&data, ignore);
+        let t1 = timeline.time_at(anchor_pos(5)).expect("time");
+        let t_jump = timeline.time_at(anchor_pos(9)).expect("time");
+        let t_next = timeline.time_at(anchor_pos(13)).expect("time");
         // The flagged PCR continues the old time base's rate (40 90 kHz ticks
         // = 12 000 27 MHz ticks over 752 bytes): 4 packets on = 12 000 ticks.
         assert_eq!(t_jump - t1, 12_000);
@@ -524,31 +568,31 @@ mod tests {
         let mut timeline = PcrTimeline::new(PROGRAMME);
         // Up to and including the flagged PCR (packets 0..=7): the new time
         // base has only its first PCR so far.
-        timeline.push(&data[..8 * TS_PACKET_SIZE]);
-        let t1 = timeline.time(anchor_pos(1)).expect("time");
-        let t_disc = timeline.time(anchor_pos(5)).expect("time");
+        timeline.push(&data[..8 * TS_PACKET_SIZE], ignore);
+        let t1 = timeline.time_at(anchor_pos(1)).expect("time");
+        let t_disc = timeline.time_at(anchor_pos(5)).expect("time");
         assert_eq!(
             t_disc, t1,
             "a re-anchor continues from where the timeline stood"
         );
         // Until a second PCR of the new base exists the time advances one
         // 27 MHz tick per byte instead of freezing.
-        let mid = timeline.time(anchor_pos(5) + 100).expect("time");
+        let mid = timeline.time_at(anchor_pos(5) + 100).expect("time");
         assert_eq!(mid - t_disc, 100);
         // The second PCR of the new base lands at its own PCR delta.
-        timeline.push(&data[8 * TS_PACKET_SIZE..]);
-        let t9 = timeline.time(anchor_pos(9)).expect("time");
+        timeline.push(&data[8 * TS_PACKET_SIZE..], ignore);
+        let t9 = timeline.time_at(anchor_pos(9)).expect("time");
         assert_eq!(t9 - t_disc, 40 * 300, "the next PCR advances by its delta");
     }
 
     #[test]
-    fn an_extrapolation_that_overshot_holds_until_the_timeline_catches_up() {
+    fn a_late_pcr_moves_an_overshot_extrapolation_back_and_time_at_is_pure() {
         // Anchors at packets 1 and 5: 1000 and 1040 90 kHz ticks, 12 000
         // 27 MHz ticks over 752 bytes.
         let first = stream(12, &[(1, 1_000 * 300, false), (5, 1_040 * 300, false)]);
         let mut timeline = PcrTimeline::new(PROGRAMME);
-        timeline.push(&first);
-        let extrapolated = timeline.time(2000).expect("time");
+        timeline.push(&first, ignore);
+        let extrapolated = timeline.time_at(2000).expect("time");
         assert_eq!(
             extrapolated,
             1_040 * 300 + 12_000 * (2000 - anchor_pos(5)) as i128 / 752
@@ -559,13 +603,17 @@ mod tests {
         // than the extrapolation (40 ticks per packet) had put it.
         let tail = stream(80, &[(9, 1_040 * 300 + 20 * 300, false)]);
         let new_anchor = 12 * (TS_PACKET_SIZE as u64) + anchor_pos(9);
-        timeline.push(&tail);
-        // The new PCR lands at 1040*300 + 6000: the answer holds at the last
-        // one instead of moving back.
-        assert_eq!(timeline.time(2000), Some(extrapolated));
-        // Once the timeline (now 6000 ticks per 3008 bytes) passes the held
-        // value, the answer advances again.
-        let caught_up = timeline.time(10_000).expect("time");
+        timeline.push(&tail, ignore);
+        // The new PCR lands at 1040*300 + 6000: byte 2000 is now interpolated
+        // between the second anchor and it, earlier than the extrapolation,
+        // and asking again gives the same answer.
+        let interpolated = 1_040 * 300 + 6_000 * (2000 - anchor_pos(5)) as i128 / 3008;
+        assert!(interpolated < extrapolated);
+        assert_eq!(timeline.time_at(2000), Some(interpolated));
+        assert_eq!(timeline.time_at(2000), Some(interpolated));
+        // Further on, the timeline (now 6000 ticks per 3008 bytes) passes the
+        // overshot value.
+        let caught_up = timeline.time_at(10_000).expect("time");
         let raw = 1_040 * 300 + 6_000 + 6_000 * (10_000 - new_anchor) as i128 / 3008;
         assert!(raw > extrapolated, "{raw} vs {extrapolated}");
         assert_eq!(caught_up, raw);
@@ -576,25 +624,102 @@ mod tests {
         let start = PCR_WRAP_27MHZ - 10 * 300;
         let data = stream(10, &[(1, start, false), (5, 10 * 300, false)]);
         let mut timeline = PcrTimeline::new(PROGRAMME);
-        timeline.push(&data);
-        let t1 = timeline.time(anchor_pos(1)).expect("time");
-        let t2 = timeline.time(anchor_pos(5)).expect("time");
+        timeline.push(&data, ignore);
+        let t1 = timeline.time_at(anchor_pos(1)).expect("time");
+        let t2 = timeline.time_at(anchor_pos(5)).expect("time");
         assert_eq!(t2 - t1, 20 * 300);
+    }
+
+    fn ignore(_: PcrEvent) {}
+
+    /// A PCR packet whose `program_clock_reference_extension` is 511, outside
+    /// the 0..=299 the 27 MHz clock allows (ISO/IEC 13818-1 §2.4.3.5).
+    fn invalid_pcr_packet(pid: Pid) -> [u8; TS_PACKET_SIZE] {
+        let mut pkt = pcr_packet(pid, 0, false);
+        pkt[10] |= 0x01;
+        pkt[11] = 0xFF;
+        pkt
+    }
+
+    /// A packet on `pid` whose adaptation field sets `PCR_flag` but is too
+    /// short to hold the PCR.
+    fn malformed_af_packet(pid: Pid) -> [u8; TS_PACKET_SIZE] {
+        let mut pkt = pcr_packet(pid, 0, false);
+        pkt[4] = 1;
+        pkt
+    }
+
+    #[test]
+    fn time_at_is_none_before_the_first_pcr_past_the_ingested_bytes_and_older_than_the_window() {
+        let mut timeline = PcrTimeline::new(PROGRAMME);
+        assert_eq!(timeline.time_at(0), None, "no PCR ingested");
+        let data = stream(
+            12,
+            &[
+                (2, 1_000 * 300, false),
+                (6, 1_040 * 300, false),
+                (10, 1_080 * 300, false),
+            ],
+        );
+        timeline.push(&data[..8 * TS_PACKET_SIZE], ignore);
+        assert_eq!(timeline.time_at(0), None, "before the first PCR");
+        assert_eq!(timeline.time_at(anchor_pos(2)), Some(1_000 * 300));
+        assert_eq!(
+            timeline.time_at(timeline.ingested() + 1),
+            None,
+            "past the ingested bytes"
+        );
+        timeline.push(&data[8 * TS_PACKET_SIZE..], ignore);
+        assert_eq!(
+            timeline.time_at(anchor_pos(2)),
+            None,
+            "older than the retained window"
+        );
+        assert_eq!(timeline.time_at(anchor_pos(6)), Some(1_040 * 300));
+        assert_eq!(timeline.time_at(anchor_pos(10)), Some(1_080 * 300));
+    }
+
+    #[test]
+    fn reanchors_and_unreadable_pcrs_are_reported_as_events() {
+        let mut data = stream(
+            10,
+            &[
+                (1, 1_000 * 300, false),
+                (3, 1_040 * 300, false),
+                (5, 1_080 * 300, true),
+            ],
+        );
+        data[7 * TS_PACKET_SIZE..8 * TS_PACKET_SIZE]
+            .copy_from_slice(&invalid_pcr_packet(PROGRAMME));
+        data[8 * TS_PACKET_SIZE..9 * TS_PACKET_SIZE]
+            .copy_from_slice(&malformed_af_packet(PROGRAMME));
+        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut events = Vec::new();
+        timeline.push(&data, |event| events.push(event));
+        let packet = |index: u64| index * TS_PACKET_SIZE as u64;
+        assert_eq!(
+            events,
+            [
+                PcrEvent::Discontinuity { packet: packet(5) },
+                PcrEvent::InvalidPcr { packet: packet(7) },
+                PcrEvent::MalformedAdaptationField { packet: packet(8) },
+            ]
+        );
+        assert_eq!(alloc::format!("{}", events[0]), "discontinuity");
+        assert_eq!(events[1].name(), "invalid_pcr");
+        assert_eq!(events[2].packet(), packet(8));
     }
 
     #[test]
     fn nothing_is_known_before_the_first_pcr() {
         let mut timeline = PcrTimeline::new(PROGRAMME);
-        assert_eq!(timeline.time(0), None);
+        assert_eq!(timeline.time_at(0), None);
         let data = stream(4, &[(2, 1_000 * 300, false)]);
-        timeline.push(&data[..2 * TS_PACKET_SIZE]);
-        assert_eq!(timeline.time(0), None, "no PCR ingested yet");
-        timeline.push(&data[2 * TS_PACKET_SIZE..]);
-        assert_eq!(
-            timeline.time(0),
-            Some(1_000 * 300),
-            "bytes before the first PCR take its time"
-        );
-        assert_eq!(timeline.time(4), Some(1_000 * 300));
+        timeline.push(&data[..2 * TS_PACKET_SIZE], ignore);
+        assert_eq!(timeline.time_at(0), None, "no PCR ingested yet");
+        timeline.push(&data[2 * TS_PACKET_SIZE..], ignore);
+        assert_eq!(timeline.time_at(0), None, "a byte before the first PCR");
+        assert_eq!(timeline.time_at(anchor_pos(2) - 1), None);
+        assert_eq!(timeline.time_at(anchor_pos(2)), Some(1_000 * 300));
     }
 }

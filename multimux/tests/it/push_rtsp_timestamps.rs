@@ -222,9 +222,15 @@ impl Wire {
     fn expected_timestamps(&self, initial_offset: u32) -> Vec<u32> {
         let mut timeline = PcrTimeline::new(self.pcr_pid());
         let mut out = Vec::with_capacity(self.packets.len());
+        let mut last: Option<i128> = None;
         for packet in &self.packets {
-            timeline.push(&self.stream[packet.start..packet.end]);
-            let timestamp = match timeline.time(packet.start as u64) {
+            timeline.push(&self.stream[packet.start..packet.end], |_| {});
+            let time = match (timeline.time_at(packet.start as u64), last) {
+                (Some(time), Some(held)) => Some(time.max(held)),
+                (time, held) => time.or(held),
+            };
+            last = time;
+            let timestamp = match time {
                 Some(ticks_27mhz) => {
                     let ticks_90k =
                         i64::try_from(ticks_27mhz.div_euclid(TICKS_27MHZ_PER_90KHZ)).unwrap_or(0);
@@ -459,26 +465,24 @@ async fn rtsp_push_timestamps_follow_the_pcr_schedule() {
     // the first PCR's byte to the last PCR's byte its time advances by
     // (last PCR - first PCR) / 300.
     let mut timeline = PcrTimeline::new(wire.pcr_pid());
-    timeline.push(&wire.stream);
+    timeline.push(&wire.stream, |_| {});
     let first_anchor = wire.anchors.first().expect("a first PCR");
     let last_anchor = wire.anchors.last().expect("a last PCR");
     let pcr_span_90k = i128::from(pcr_forward_distance(
         first_anchor.pcr_27mhz,
         last_anchor.pcr_27mhz,
     )) / TICKS_27MHZ_PER_90KHZ;
-    let at_first = timeline.time(first_anchor.pos).expect("time");
-    let at_last = timeline.time(last_anchor.pos).expect("time");
+    let at_first = timeline.time_at(first_anchor.pos).expect("time");
+    let at_last = timeline.time_at(last_anchor.pos).expect("time");
     assert_eq!(at_last - at_first, pcr_span_90k * TICKS_27MHZ_PER_90KHZ);
     // The RTP timestamps span the timeline from the first byte to the last
     // packet's first byte: the PCR span plus the extrapolated tail past the
     // last PCR (at the last measured rate), on the 90 kHz clock.
     let last = wire.packets.last().expect("a last packet");
     let mut packet_timeline = PcrTimeline::new(wire.pcr_pid());
-    packet_timeline.push(&wire.stream);
-    let at_start = packet_timeline
-        .time(wire.packets[0].start as u64)
-        .expect("time");
-    let at_end = packet_timeline.time(last.start as u64).expect("time");
+    packet_timeline.push(&wire.stream, |_| {});
+    let at_start = packet_timeline.time_at(first_anchor.pos).expect("time");
+    let at_end = packet_timeline.time_at(last.start as u64).expect("time");
     let span = RTP_TIMESTAMP_SPACE.forward(
         u64::from(wire.packets[0].timestamp),
         u64::from(last.timestamp),
