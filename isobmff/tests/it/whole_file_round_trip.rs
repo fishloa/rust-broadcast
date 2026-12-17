@@ -2432,3 +2432,30 @@ fn an_empty_recorded_run_is_skipped_instead_of_mismatching() {
         "the rewrite keeps every delivered sample"
     );
 }
+
+/// `isobmff_whole_file` crash-9b4990ff: two `stco` entries of one track name the
+/// same offset, so a short sample and a longer one start at the same byte. The
+/// short one is pushed first; the longer one must still land whole, not be
+/// skipped as a sample already written at that offset.
+#[test]
+fn whole_file_crash_9b4990ff_aliased_chunks_of_different_lengths_rewrite_whole() {
+    let source = test_fixtures::read(
+        "mp4/fuzz-regressions/isobmff_whole_file/crash-9b4990ff298bdf1eece7caa39bb1d205b6f86a45",
+    );
+    let run = drive(&source);
+    let short = run
+        .samples
+        .iter()
+        .find(|sample| sample.track.value() == 1 && sample.index == 13)
+        .expect("sample 13");
+    let long = run
+        .samples
+        .iter()
+        .find(|sample| sample.track.value() == 1 && sample.index == 14)
+        .expect("sample 14");
+    assert_eq!(short.offset, long.offset, "the two samples alias");
+    assert!(short.size < long.size, "the first pushed is the shorter");
+    let written = rebuild(&source, &run);
+    let read_back = drive(&written);
+    assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
+}
