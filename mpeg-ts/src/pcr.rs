@@ -230,7 +230,9 @@ pub struct PcrTimeline {
     ingested: u64,
     /// The PCR anchors available for interpolation, in stream order: the last
     /// anchor of the previous [`push`](Self::push) (when there was one)
-    /// followed by every anchor ingested by the current push.
+    /// followed by every anchor ingested by the current push. Its capacity
+    /// is released at the start of each push, so memory does not follow the
+    /// largest push ever given.
     anchors: Vec<Anchor>,
     /// How the timeline advances past the last anchor.
     slope: Slope,
@@ -304,10 +306,10 @@ impl PcrTimeline {
     /// (an extension below 300) is an anchor at byte index 10 of the packet
     /// ([`PCR_BASE_LAST_BYTE`]). Anchors are kept until the next `push`.
     pub fn push(&mut self, data: &[u8], mut on_event: impl FnMut(PcrEvent)) {
-        if let Some(last) = self.anchors.last().copied() {
-            self.anchors.clear();
-            self.anchors.push(last);
-        }
+        let last = self.anchors.last().copied();
+        self.anchors.clear();
+        self.anchors.extend(last);
+        self.anchors.shrink_to_fit();
         let mut rest = data;
         if self.partial_len > 0 {
             let take = (TS_PACKET_SIZE - self.partial_len).min(rest.len());
@@ -933,6 +935,22 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn a_large_push_does_not_keep_its_anchor_capacity() {
+        let many: Vec<(usize, u64, bool)> = (0..1_000)
+            .map(|index| (index, index as u64 * 300, false))
+            .collect();
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        timeline.push(&stream(1_000, &many), ignore);
+        assert!(timeline.anchors.capacity() >= 1_000);
+        timeline.push(&plain_packet(PROGRAMME), ignore);
+        assert!(
+            timeline.anchors.capacity() <= 1,
+            "capacity {} after a small push",
+            timeline.anchors.capacity()
+        );
     }
 
     #[test]
