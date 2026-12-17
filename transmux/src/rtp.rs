@@ -1175,6 +1175,8 @@ pub struct Mp2tTransmissionClock {
     /// The last stamped time on the 27 MHz timeline, counted from the first
     /// PCR: no later row goes before it.
     last: Option<i128>,
+    /// The leading bytes of a TS packet the last push ended inside of.
+    partial: Vec<u8>,
 }
 
 #[cfg(all(feature = "std", feature = "rtp"))]
@@ -1194,6 +1196,7 @@ impl Mp2tTransmissionClock {
             initial_offset,
             timeline: mpeg_ts::pcr::PcrTimeline::new(pcr_pid, max_step),
             last: None,
+            partial: Vec::new(),
         }
     }
 
@@ -1216,19 +1219,28 @@ impl Mp2tTransmissionClock {
         self.timeline.set_pid(pcr_pid);
     }
 
-    /// Ingest one payload's TS bytes (a whole number of 188-byte TS packets)
-    /// and return its RTP rows, in order, at most
-    /// [`rtp_packet::payload::mp2t::MAX_PAYLOAD`] bytes each, every one
-    /// stamped immediately: one row at a time, its bytes first (its PCRs
-    /// update the timeline), then its first byte's arrival time. Every
+    /// Ingest the next bytes of the TS stream, in pieces of any size, and
+    /// return the RTP rows of the whole TS packets they complete, in order,
+    /// at most [`rtp_packet::payload::mp2t::MAX_PAYLOAD`] bytes each, every
+    /// one stamped immediately: one row at a time, its bytes first (its PCRs
+    /// update the timeline), then its first byte's arrival time. A packet
+    /// split across pushes goes out with the push that completes it. Every
     /// re-anchor and unreadable PCR of the timeline goes to `on_event`.
     pub fn push(
         &mut self,
         data: &[u8],
         mut on_event: impl FnMut(mpeg_ts::pcr::PcrEvent),
     ) -> Vec<Mp2tRtpRow> {
-        let mut out = Vec::with_capacity(data.len().div_ceil(MAX_PAYLOAD));
-        for row in data.chunks(MAX_PAYLOAD) {
+        let joined;
+        let bytes: &[u8] = if self.partial.is_empty() {
+            data
+        } else {
+            joined = [self.partial.as_slice(), data].concat();
+            &joined
+        };
+        let (packets, tail) = bytes.split_at(bytes.len() - bytes.len() % mpeg_ts::TS_PACKET_SIZE);
+        let mut out = Vec::with_capacity(packets.len().div_ceil(MAX_PAYLOAD));
+        for row in packets.chunks(MAX_PAYLOAD) {
             let start = self.timeline.ingested();
             self.timeline.push(row, &mut on_event);
             let since_first = self
@@ -1247,6 +1259,8 @@ impl Mp2tTransmissionClock {
                 timestamp,
             });
         }
+        self.partial.clear();
+        self.partial.extend_from_slice(tail);
         out
     }
 

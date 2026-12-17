@@ -201,6 +201,24 @@ fn a_discontinuity_at_the_second_pcr_holds_until_the_third_then_is_exact() {
 }
 
 #[test]
+fn a_push_split_at_100_bytes_gives_the_same_stamps_as_a_whole_push() {
+    const TICKS_PER_PACKET: u64 = 100 * 300;
+    let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
+    let mut packets = vec![plain_packet(); 7 * 10];
+    for index in (3..packets.len()).step_by(10) {
+        packets[index] = pcr_packet(index as u64 * TICKS_PER_PACKET);
+    }
+    let bytes: Vec<u8> = packets.iter().flatten().copied().collect();
+    let mut whole = Mp2tTransmissionClock::new(7, pcr_pid, MAX_STEP);
+    let expected = whole.push(&bytes, ignore);
+    let mut split = Mp2tTransmissionClock::new(7, pcr_pid, MAX_STEP);
+    let mut rows = split.push(&bytes[..100], ignore);
+    assert!(rows.is_empty(), "no whole TS packet yet");
+    rows.extend(split.push(&bytes[100..], ignore));
+    assert_eq!(rows, expected);
+}
+
+#[test]
 fn one_pcr_then_fifty_thousand_pcrless_packets_emit_every_row_at_once() {
     const OFFSET: u32 = 0x1234_5678;
     let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");

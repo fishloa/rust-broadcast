@@ -238,6 +238,10 @@ pub struct PcrTimeline {
     pid_changed: bool,
     /// The time of the first PCR ingested.
     first_time: Option<i128>,
+    /// The leading bytes of a TS packet the last push ended inside of.
+    partial: [u8; TS_PACKET_SIZE],
+    /// How many bytes of `partial` hold data.
+    partial_len: usize,
 }
 
 impl PcrTimeline {
@@ -255,6 +259,8 @@ impl PcrTimeline {
             slope: Slope::Flat,
             pid_changed: false,
             first_time: None,
+            partial: [0; TS_PACKET_SIZE],
+            partial_len: 0,
         }
     }
 
@@ -282,16 +288,17 @@ impl PcrTimeline {
         self.pcr_pid
     }
 
-    /// The number of stream bytes ingested so far.
+    /// The number of stream bytes ingested so far, in whole TS packets (the
+    /// bytes of a packet still waiting for its end are not counted).
     #[must_use]
     pub fn ingested(&self) -> u64 {
         self.ingested
     }
 
-    /// Ingest `data`, a whole number of 188-byte TS packets starting at the
-    /// current stream position; any trailing bytes that do not make a whole
-    /// packet are ignored. Every [`PcrEvent`] is handed to `on_event` in
-    /// stream order.
+    /// Ingest `data`, the next bytes of the transport stream, in pieces of
+    /// any size: a TS packet split across pushes is completed by the next
+    /// one, so stream byte positions stay exact. Every [`PcrEvent`] is handed
+    /// to `on_event` in stream order.
     ///
     /// A packet on the PCR PID whose adaptation field carries a valid PCR
     /// (an extension below 300) is an anchor at byte index 10 of the packet
@@ -301,36 +308,56 @@ impl PcrTimeline {
             self.anchors.clear();
             self.anchors.push(last);
         }
-        let packets = data.len() / TS_PACKET_SIZE;
-        for (index, raw) in data.chunks_exact(TS_PACKET_SIZE).enumerate() {
-            let Ok(packet) = TsPacket::parse(raw) else {
-                continue;
-            };
-            if packet.header.pid != self.pcr_pid {
-                continue;
+        let mut rest = data;
+        if self.partial_len > 0 {
+            let take = (TS_PACKET_SIZE - self.partial_len).min(rest.len());
+            self.partial[self.partial_len..self.partial_len + take].copy_from_slice(&rest[..take]);
+            self.partial_len += take;
+            rest = &rest[take..];
+            if self.partial_len < TS_PACKET_SIZE {
+                return;
             }
-            let start = self.ingested + (index as u64) * (TS_PACKET_SIZE as u64);
-            let field = match packet.adaptation_field() {
-                None => continue,
-                Some(Err(_)) => {
-                    on_event(PcrEvent::MalformedAdaptationField { packet: start });
-                    continue;
-                }
-                Some(Ok(field)) => field,
-            };
-            let Some(pcr) = field.pcr else {
-                continue;
-            };
-            let Ok(clock) = pcr.to_clock27() else {
-                on_event(PcrEvent::InvalidPcr { packet: start });
-                continue;
-            };
-            let anchor =
-                self.next_anchor(start, clock, field.discontinuity_indicator, &mut on_event);
-            self.first_time.get_or_insert(anchor.time);
-            self.anchors.push(anchor);
+            self.partial_len = 0;
+            let packet = self.partial;
+            self.ingest_packet(&packet, &mut on_event);
         }
-        self.ingested += (packets * TS_PACKET_SIZE) as u64;
+        let packets = rest.chunks_exact(TS_PACKET_SIZE);
+        let tail = packets.remainder();
+        for raw in packets {
+            self.ingest_packet(raw, &mut on_event);
+        }
+        self.partial[..tail.len()].copy_from_slice(tail);
+        self.partial_len = tail.len();
+    }
+
+    /// Ingest one whole 188-byte TS packet at the current stream position.
+    fn ingest_packet(&mut self, raw: &[u8], on_event: &mut impl FnMut(PcrEvent)) {
+        let start = self.ingested;
+        self.ingested += TS_PACKET_SIZE as u64;
+        let Ok(packet) = TsPacket::parse(raw) else {
+            return;
+        };
+        if packet.header.pid != self.pcr_pid {
+            return;
+        }
+        let field = match packet.adaptation_field() {
+            None => return,
+            Some(Err(_)) => {
+                on_event(PcrEvent::MalformedAdaptationField { packet: start });
+                return;
+            }
+            Some(Ok(field)) => field,
+        };
+        let Some(pcr) = field.pcr else {
+            return;
+        };
+        let Ok(clock) = pcr.to_clock27() else {
+            on_event(PcrEvent::InvalidPcr { packet: start });
+            return;
+        };
+        let anchor = self.next_anchor(start, clock, field.discontinuity_indicator, on_event);
+        self.first_time.get_or_insert(anchor.time);
+        self.anchors.push(anchor);
     }
 
     /// The arrival time of stream byte `pos`, on the unwrapped 27 MHz clock
@@ -878,6 +905,34 @@ mod tests {
         assert_eq!(alloc::format!("{}", events[0]), "discontinuity");
         assert_eq!(events[1].name(), "invalid_pcr");
         assert_eq!(events[2].packet(), packet(8));
+    }
+
+    #[test]
+    fn a_push_split_mid_packet_carries_the_partial_packet() {
+        let data = stream(
+            20,
+            &[
+                (1, 1_000 * 300, false),
+                (5, 1_040 * 300, false),
+                (9, 1_080 * 300, false),
+                (13, 1_120 * 300, false),
+            ],
+        );
+        let mut whole = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        whole.push(&data, ignore);
+        for split in [100, 950, 1_317, 2_000] {
+            let mut parts = PcrTimeline::new(PROGRAMME, MAX_STEP);
+            parts.push(&data[..split], ignore);
+            parts.push(&data[split..], ignore);
+            assert_eq!(parts.ingested(), whole.ingested(), "split at {split}");
+            for pos in (split as u64..whole.ingested()).step_by(97) {
+                assert_eq!(
+                    parts.time_at(pos),
+                    whole.time_at(pos),
+                    "split at {split}, byte {pos}"
+                );
+            }
+        }
     }
 
     #[test]
