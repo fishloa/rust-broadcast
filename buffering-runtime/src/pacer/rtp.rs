@@ -45,7 +45,9 @@ use core::time::Duration;
 use broadcast_core::stage::Instant;
 use broadcast_core::units::NANOS_PER_SEC;
 
-use super::clock::{MediaClock, PacerConfig, PacerCore, PacerEvent, PacerStats, Reading, Rtp};
+use super::clock::{
+    ClockError, MediaClock, PacerConfig, PacerCore, PacerEvent, PacerStats, Reading, Rtp,
+};
 use crate::error::{ConfigField, Error};
 
 /// Fraction of the learned frame interval that a frame's packets span,
@@ -119,6 +121,9 @@ pub enum RtpSendError {
         /// The refused reading.
         send_ts: u32,
     },
+    /// The pacing core refused the frame's clock reading; nothing is queued.
+    #[error(transparent)]
+    Clock(#[from] ClockError),
 }
 
 /// Caller-owned boundaries of [`RtpSendPacer`] on top of [`PacerConfig`]:
@@ -345,24 +350,36 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// once. `now` is the caller's monotonic arrival instant.
     ///
     /// # Errors
-    /// [`RtpSendError::EmptyFrame`] when `packets` is empty, and
+    /// [`RtpSendError::EmptyFrame`] when `packets` is empty,
     /// [`RtpSendError::SendClockWentBack`] when `send_ts` is behind the
-    /// previous reading by no more than the step limit; the queue and the
-    /// interval are unchanged once this returns an error.
+    /// previous reading by no more than the step limit, and
+    /// [`RtpSendError::Clock`] when the core refuses the reading; the queue,
+    /// the core and the interval are unchanged once this returns an error.
     pub fn push_frame(
         &mut self,
         packets: Vec<P>,
         send_ts: u32,
         now: Instant,
     ) -> Result<(), RtpSendError> {
+        self.push_reading(packets, send_ts, Reading::rtp(send_ts, HZ, now))
+    }
+
+    fn push_reading(
+        &mut self,
+        packets: Vec<P>,
+        send_ts: u32,
+        reading: Reading,
+    ) -> Result<(), RtpSendError> {
+        let now = reading.instant();
         if packets.is_empty() {
             return Err(RtpSendError::EmptyFrame);
         }
-        if let Some(interval) = self.send_step(send_ts)? {
+        let interval = self.send_step(send_ts)?;
+        let release = self.core.observe(reading)?;
+        if let Some(interval) = interval {
             self.interval = interval;
         }
-        let send = send_ts;
-        self.last_send = Some(send);
+        self.last_send = Some(send_ts);
 
         if packets.len() > self.spread.max_burst_packets {
             self.overflows += 1;
@@ -374,9 +391,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
 
         self.fix_newest();
 
-        let Ok(release) = self.core.observe(Reading::rtp(send, HZ, now)) else {
-            return Ok(());
-        };
         if let Some(event) = release.event() {
             self.events.push_back(RtpPacingEvent::Core(event));
         }
@@ -526,4 +540,30 @@ fn ticks_to_duration_unsigned(ticks: u64, clock_rate: u32) -> Option<Duration> {
 
 fn nanos_of(value: u128) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RtpSendError, RtpSendPacer, RtpSpreadConfig};
+    use crate::pacer::clock::{ClockError, PacerConfig, Reading};
+    use alloc::vec;
+    use broadcast_core::Profile;
+    use broadcast_core::stage::Instant;
+
+    #[test]
+    fn a_core_refusal_is_returned_and_queues_nothing() {
+        let mut pacer = RtpSendPacer::<u32, 90_000>::new(
+            PacerConfig::for_rtp_profile(Profile::Server),
+            RtpSpreadConfig::for_profile(Profile::Server),
+        )
+        .unwrap();
+        let now = Instant::from_millis(10);
+        pacer.push_frame(vec![1, 2], 0, now).unwrap();
+        let result = pacer.push_reading(vec![3, 4], 3_600, Reading::rtp(3_600, 48_000, now));
+        assert_eq!(result, Err(RtpSendError::Clock(ClockError::ClockMismatch)));
+        assert_eq!(pacer.queued(), 2);
+        assert_eq!(pacer.stats().paced, 1);
+        pacer.push_frame(vec![5], 3_600, now).unwrap();
+        assert_eq!(pacer.queued(), 3);
+    }
 }
