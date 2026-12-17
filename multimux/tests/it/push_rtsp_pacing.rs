@@ -121,9 +121,9 @@ async fn run_push(pacing: RtspPushPacing, rows: &[u8]) -> Vec<Instant> {
     transport.setup(&[]).await.expect("RECORD");
     // Two frames: the first sets the 90 kHz anchor, the second establishes the
     // learned frame interval from the push's own monotonic send clock.
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    tokio::time::sleep_until(Instant::now() + Duration::from_millis(40)).await;
     transport.send(rows).await.expect("first paced push");
-    tokio::time::sleep(Duration::from_millis(40)).await;
+    tokio::time::sleep_until(Instant::now() + Duration::from_millis(40)).await;
     transport.send(rows).await.expect("second paced push");
 
     let times = tokio::time::timeout(SERVER_WAIT, async {
