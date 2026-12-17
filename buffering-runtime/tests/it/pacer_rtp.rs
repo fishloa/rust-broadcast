@@ -588,6 +588,7 @@ struct SoakReport {
     reanchors: u64,
     drift_rebases: u64,
     packets: usize,
+    whole_frame_bursts_after_warm_up: Vec<usize>,
 }
 
 struct ScriptedFrame {
@@ -644,22 +645,14 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
 }
 
 /// The soak under `config`. With a latency budget the drift correction holds
-/// up to the budget on the least-delayed frame and moves the anchor within
-/// the deadband, so each bound on a frame's due time widens by the budget
-/// plus the deadband (`slack`); at budget 0 the slack is zero.
+/// up to the budget on the least-delayed frame, so each upper bound on a
+/// release widens by the budget (`slack`); at budget 0 the slack is zero.
+/// Nothing is ever early either way. Warm-up ends one drift window and one
+/// interval after the first stall, which sets the held latency.
 fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakReport {
     let frames = script(fps, minutes);
     let mut pacer = RtpSendPacer::<u32, CLOCK_RATE>::new(config, spread()).unwrap();
-    let slack = if config.latency_budget.is_zero() {
-        0
-    } else {
-        ns_of(config.latency_budget) + ns_of(config.drift_rebase_tolerance)
-    };
-    let early_slack = if config.latency_budget.is_zero() {
-        0
-    } else {
-        ns_of(config.drift_rebase_tolerance)
-    };
+    let slack = ns_of(config.latency_budget);
     let clock_rate = i128::from(CLOCK_RATE);
     let max_hold = ns_of(spread().max_hold);
     let interval = NS_PER_S / i128::from(fps);
@@ -672,6 +665,16 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
     let due_of = |index: usize| -> i128 {
         anchor + (i128::from(frames[index].send_ts) - first_ts) * NS_PER_S / clock_rate
     };
+    let first_stall = (0..frames.len())
+        .find(|index| {
+            i128::from(frames[*index].arrival.as_nanos()) - due_of(*index) > 100 * NS_PER_MS
+        })
+        .expect("the script stalls");
+    let warm_until = i128::from(frames[first_stall].arrival.as_nanos())
+        + ns_of(config.drift_rebase_interval)
+        + interval;
+    let mut first_release = vec![None::<i128>; frames.len()];
+    let mut last_release = vec![0i128; frames.len()];
 
     let mut next_frame = 0usize;
     let mut pushed_at: Vec<Option<Instant>> = vec![None; frames.len()];
@@ -725,6 +728,8 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
             let pushed = pushed_at[frame_index].expect("a released packet's frame was pushed");
             let due = due_of(frame_index);
             let release = i128::from(at.as_nanos());
+            first_release[frame_index].get_or_insert(release);
+            last_release[frame_index] = release;
             let bound = pushed
                 .as_nanos()
                 .max(u64::try_from(due + slack).unwrap_or(u64::MAX))
@@ -764,7 +769,7 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
             };
             let nominal = due + nominal_step * i128::from(ordinal);
             assert!(
-                release + i128::try_from(count).unwrap() + early_slack >= nominal,
+                release + i128::try_from(count).unwrap() >= nominal,
                 "fps {fps} frame {frame_index} packet {ordinal}: released at {release}, {} ns before its place {nominal}",
                 nominal - release
             );
@@ -787,6 +792,7 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
     assert_eq!(next_frame, frames.len());
     assert_eq!(pacer.queued(), 0, "every packet left");
     let stats = pacer.stats();
+    let after_warm_up = |index: &usize| i128::from(frames[*index].arrival.as_nanos()) >= warm_until;
     SoakReport {
         worst_hold,
         worst_latency,
@@ -795,6 +801,12 @@ fn event_driven_soak_with(fps: u32, minutes: u32, config: PacerConfig) -> SoakRe
         reanchors: stats.reanchors,
         drift_rebases: stats.drift_rebases,
         packets,
+        whole_frame_bursts_after_warm_up: (0..frames.len())
+            .filter(after_warm_up)
+            .filter(|index| {
+                frames[*index].packets > 1 && first_release[*index] == Some(last_release[*index])
+            })
+            .collect(),
     }
 }
 
@@ -1701,12 +1713,12 @@ fn the_ipbb_soak_holds_its_bounds_on_the_shipped_rtp_preset() {
     assert_eq!(config.latency_budget, ms(500));
     let report = event_driven_soak_with(25, 10, config);
     assert_eq!(report.reanchors, 0, "{report:?}");
-    let max_latency = NS_PER_S / 25
-        + ns_of(spread().max_hold)
-        + ns_of(config.latency_budget)
-        + ns_of(config.drift_rebase_tolerance);
+    let max_latency = ns_of(config.latency_budget) + NS_PER_S / 25 + ns_of(spread().max_hold);
     assert!(report.worst_latency <= max_latency, "{report:?}");
-    let stalled_frames = (200 * 25 / 1_000 + 2) as usize;
-    assert!(report.max_burst <= 300 * stalled_frames, "{report:?}");
+    assert_eq!(
+        report.whole_frame_bursts_after_warm_up,
+        Vec::<usize>::new(),
+        "no whole-frame burst after warm-up"
+    );
     assert!(report.packets >= 25 * 60 * 10);
 }
