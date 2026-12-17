@@ -95,7 +95,11 @@ pub fn check_udp(addr: SocketAddr, options: &UdpOptions) -> io::Result<()> {
     }
     options
         .validate()
-        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.reason()))
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.reason()))?;
+    options
+        .validate_send_interface(addr.is_ipv4())
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidInput, error.to_string()))?;
+    Ok(())
 }
 
 fn open(
@@ -142,18 +146,25 @@ fn open(
                     )
                 })?;
                 let hops = u32::try_from(hops).unwrap_or(0);
-                socket.set_unicast_hops_v6(hops)?;
                 socket.set_multicast_hops_v6(hops)?;
             }
         }
     }
     if let Some(interface) = &options.send_interface {
-        match addr.ip() {
-            IpAddr::V4(_) => {
-                socket.set_multicast_if_v4(&interface.ipv4())?;
+        match (addr.ip(), interface) {
+            (IpAddr::V4(_), crate::net::MulticastInterface::V4(address)) => {
+                socket.set_multicast_if_v4(address)?;
             }
-            IpAddr::V6(_) => {
-                socket.set_multicast_if_v6(interface.ipv6_index())?;
+            (IpAddr::V6(_), crate::net::MulticastInterface::V6Index(index)) => {
+                socket.set_multicast_if_v6(*index)?;
+            }
+            (IpAddr::V4(_), crate::net::MulticastInterface::Any)
+            | (IpAddr::V6(_), crate::net::MulticastInterface::Any) => {}
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidInput,
+                    crate::net::SendInterfaceError::Family.to_string(),
+                ));
             }
         }
     }
@@ -227,8 +238,6 @@ mod tests {
         );
     }
 
-    /// Without a receive-buffer request there is nothing to fall back from, so
-    /// a failed bind is reported as-is instead of retried (audit a23cp #3436).
     #[test]
     fn a_send_ttl_above_255_is_refused_for_an_ipv4_socket() {
         let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
@@ -252,6 +261,104 @@ mod tests {
         );
     }
 
+    #[test]
+    fn a_named_send_interface_is_a_typed_error() {
+        let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+        let name = crate::net::MulticastInterface::Name("definitely-no-such-if0".into());
+        let options = UdpOptions::new().with_send_interface(name.clone());
+        let error = options
+            .validate_send_interface(true)
+            .expect_err("a name is refused");
+        assert_eq!(
+            error,
+            crate::net::SendInterfaceError::Name("definitely-no-such-if0".into()),
+            "the typed error names the refusal"
+        );
+        let io_error = bind_udp(addr, &options).expect_err("the bind refuses a name");
+        assert_eq!(io_error.kind(), io::ErrorKind::InvalidInput);
+        assert!(
+            io_error.to_string().contains("system interface names"),
+            "{io_error}"
+        );
+    }
+
+    #[test]
+    fn a_wrong_family_send_interface_is_a_typed_error() {
+        let v4 = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+        let v6 = SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0));
+        let index =
+            UdpOptions::new().with_send_interface(crate::net::MulticastInterface::V6Index(2));
+        let address = UdpOptions::new()
+            .with_send_interface(crate::net::MulticastInterface::V4(Ipv4Addr::LOCALHOST));
+        assert_eq!(
+            index.validate_send_interface(true),
+            Err(crate::net::SendInterfaceError::Family),
+            "an IPv6 index on an IPv4 socket"
+        );
+        assert_eq!(
+            address.validate_send_interface(false),
+            Err(crate::net::SendInterfaceError::Family),
+            "an IPv4 address on an IPv6 socket"
+        );
+        let error = bind_udp(v4, &index).expect_err("v6 index on v4 socket");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert!(error.to_string().contains("address family"), "{error}");
+        let error = bind_udp(v6, &address).expect_err("v4 address on v6 socket");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            index.validate_send_interface(false),
+            Ok(()),
+            "an IPv6 index is accepted on an IPv6 socket"
+        );
+        assert_eq!(
+            address.validate_send_interface(true),
+            Ok(()),
+            "an IPv4 address is accepted on an IPv4 socket"
+        );
+    }
+
+    #[test]
+    fn an_ipv6_unicast_destination_keeps_the_default_unicast_hops() {
+        let default_socket = bind_udp(
+            SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0)),
+            &UdpOptions::new(),
+        )
+        .expect("bind default");
+        let default_hops = socket2::SockRef::from(&default_socket)
+            .unicast_hops_v6()
+            .expect("default unicast hops");
+        let options = UdpOptions::new().with_send_ttl(NonZeroU32::new(16).expect("non-zero"));
+        let unicast = bind_udp(
+            SocketAddr::from((std::net::Ipv6Addr::LOCALHOST, 0)),
+            &options,
+        )
+        .expect("bind unicast");
+        let sock = socket2::SockRef::from(&unicast);
+        assert_eq!(
+            sock.unicast_hops_v6().expect("unicast hops"),
+            default_hops,
+            "send_ttl never sets the unicast hop limit"
+        );
+        assert_eq!(
+            sock.multicast_hops_v6().expect("multicast hops"),
+            16,
+            "send_ttl is the multicast hop limit"
+        );
+        let multicast = bind_udp(
+            SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, 0)),
+            &options,
+        )
+        .expect("bind multicast");
+        assert_eq!(
+            socket2::SockRef::from(&multicast)
+                .multicast_hops_v6()
+                .expect("multicast hops"),
+            16
+        );
+    }
+
+    /// Without a receive-buffer request there is nothing to fall back from, so
+    /// a failed bind is reported as-is instead of retried (audit a23cp #3436).
     #[test]
     fn a_failed_bind_without_a_recv_buffer_request_is_not_retried() {
         let calls = Cell::new(0u32);
