@@ -615,6 +615,20 @@ impl UdpSocketSpec {
         Ok(options)
     }
 
+    /// Validate the send keys of a `udp_push` output: a non-zero `send_ttl`
+    /// and a `send_interface` the host can resolve, over the socket options
+    /// [`Self::to_send_options`] applies.
+    fn validate_send(&self) -> Result<()> {
+        if self.multicast_interface.is_some() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesInputMulticastInterface,
+                reason: "a UDP push output does not join a multicast group".into(),
+            });
+        }
+        push_udp_options(self, self.send_ttl, self.send_interface.as_deref())?;
+        Ok(())
+    }
+
     /// Reject a zero receive buffer (a request for a zero-length buffer is
     /// never what an operator means) and a `multicast_interface` that is
     /// written like an address or an index but is neither.
@@ -2898,8 +2912,7 @@ impl Route {
                             reason: reason.to_string(),
                         }
                     })?;
-                    socket.validate()?;
-                    push_udp_options(socket, socket.send_ttl, socket.send_interface.as_deref())?;
+                    socket.validate_send()?;
                     if let Some(packets) = datagram_packets
                         && !(crate::defaults::PUSH_DATAGRAM_PACKETS_RANGE.0
                             ..=crate::defaults::PUSH_DATAGRAM_PACKETS_RANGE.1)

@@ -4348,6 +4348,33 @@ mod udp_push_config_tests {
         }
     }
 
+    /// A `udp_push` route to 239.0.0.1:5000 with `send_ttl` 16 and interface
+    /// 127.0.0.1 validates, and the socket options carry both (applied and
+    /// read back with the socket2 getters).
+    #[test]
+    fn a_udp_push_route_accepts_and_applies_send_ttl_and_interface() {
+        let socket = UdpSocketSpec::default()
+            .with_send_ttl(16)
+            .with_send_interface("127.0.0.1".into());
+        let config = route_with(udp("udp://239.0.0.1:5000", None, socket.clone()));
+        config
+            .validate()
+            .expect("a udp_push with send_ttl and interface validates");
+        let options = push_udp_options(&socket, socket.send_ttl, socket.send_interface.as_deref())
+            .expect("options");
+        let std_socket = broadcast_net::udp_bind::bind_udp(
+            std::net::SocketAddr::from((std::net::Ipv4Addr::UNSPECIFIED, 0)),
+            &options,
+        )
+        .expect("bind");
+        let sock = socket2::SockRef::from(&std_socket);
+        assert_eq!(sock.multicast_ttl_v4().expect("TTL"), 16);
+        assert_eq!(
+            sock.multicast_if_v4().expect("interface"),
+            std::net::Ipv4Addr::LOCALHOST
+        );
+    }
+
     /// A zero `send_ttl` is refused, and the send keys belong to `udp_push`
     /// only (an SRT push or an input refuses them).
     #[test]
