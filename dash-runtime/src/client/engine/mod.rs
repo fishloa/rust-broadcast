@@ -162,6 +162,12 @@ struct Lane {
     announced_rep: Option<usize>,
     announced_init: Option<InitKey>,
     expired_run: u32,
+    /// End of the latest Media Segment this lane requested, presentation
+    /// time in microseconds.
+    issued_end_us: i128,
+    /// Where in its Period the lane goes on, carrying on from the lane of
+    /// the Period before (microseconds from the Period start).
+    resume_us: Option<i128>,
 }
 
 impl Lane {
@@ -1368,10 +1374,41 @@ impl DashClient {
         }
     }
 
+    /// A live Period that follows the one just played goes on where the
+    /// media already requested ends, never from a live-edge join of its own.
+    /// A refresh that names the next Period late (after segments past its
+    /// start were requested under the open Period before it, whose addresses
+    /// the presentation may share) would otherwise fetch and deliver that
+    /// media a second time, a jump back in the timeline (#4967).
+    /// Each lane goes on from the end of what its own counterpart (the lane
+    /// of the same kind in Period run `prev`) requested: lanes with
+    /// different segment durations reach different ends.
+    fn continue_from_issued(&mut self, prev: usize, pi: usize) {
+        if !self.is_live_mpd() || prev == pi {
+            return;
+        }
+        let ends: Vec<(SetClass, i128)> = self.periods[prev]
+            .lanes
+            .iter()
+            .filter(|l| l.issued_end_us > 0)
+            .map(|l| (l.kind, l.issued_end_us))
+            .collect();
+        let run = &mut self.periods[pi];
+        let start_us = run.start_us;
+        for lane in &mut run.lanes {
+            if let Some((_, end)) = ends.iter().find(|(kind, _)| *kind == lane.kind) {
+                lane.resume_us = Some(end.saturating_sub(start_us).max(0));
+            }
+        }
+    }
+
     /// Move a Representation that has not issued yet to the segment holding
     /// the seek target of its Period.
     pub(super) fn position_after_seek(&mut self, pi: usize, li: usize) {
-        let Some(seek) = self.periods[pi].seek_us else {
+        let Some(seek) = self.periods[pi].lanes[li]
+            .resume_us
+            .or(self.periods[pi].seek_us)
+        else {
             return;
         };
         let lane = &mut self.periods[pi].lanes[li];
@@ -1394,6 +1431,7 @@ impl DashClient {
         rep.next_issue = index;
         rep.joined = true;
         rep.positioned = true;
+        lane.resume_us = None;
         let run = &mut self.periods[pi];
         if run
             .lanes
@@ -1538,6 +1576,7 @@ impl DashClient {
                 if self.can_activate(next) {
                     self.activate(next);
                     self.issue = self.periods.len() - 1;
+                    self.continue_from_issued(pi, self.issue);
                     continue;
                 }
                 return;
@@ -1655,6 +1694,7 @@ impl DashClient {
         let end_us = period_start_us + seg.start.as_micros() + duration_micros(seg.duration);
         self.issued_end_us = self.issued_end_us.max(end_us);
         let rep_id = rep.id;
+        lane.issued_end_us = lane.issued_end_us.max(end_us);
         lane.queue.push_back(Slot {
             id: Some(id),
             rep: ri,
@@ -2163,6 +2203,8 @@ impl DashClient {
                         announced_rep: None,
                         announced_init: None,
                         expired_run: 0,
+                        issued_end_us: 0,
+                        resume_us: None,
                     });
                 }
                 Err(cause) => run.notices.push(Output::TrackDropped {
