@@ -388,7 +388,7 @@ pub struct ProgressiveWriter {
     extra_mdat_headers: Vec<PlannedMdat>,
     mdat_start: u64,
     source_mapped: bool,
-    written_offsets: BTreeMap<u64, u64>,
+    written_offsets: BTreeMap<u64, u32>,
     extras: TopLevelExtras,
     payload_offset: u64,
     payload_len: u64,
@@ -791,11 +791,12 @@ impl ProgressiveWriter {
         // Samples that alias one source range share their bytes, so only the
         // part past what an earlier alias at this offset already wrote is new.
         let written = self.written_offsets.get(&start).copied().unwrap_or(0);
-        if got <= written {
+        if planned <= written {
             self.placements[track_index].pushed.insert(index as usize);
             return Ok(Vec::new());
         }
-        self.written_offsets.insert(start, got);
+        self.written_offsets.insert(start, planned);
+        let written = u64::from(written);
         let skip = usize::try_from(written).map_err(|_| {
             Error::InvalidInput("progressive: an aliased sample exceeds the address space")
         })?;
