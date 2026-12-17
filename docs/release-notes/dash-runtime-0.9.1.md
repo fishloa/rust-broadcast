@@ -64,7 +64,7 @@ This release implements most of what ISO/IEC 23009-1:2026 added for players:
 
 ### Documentation
 
-- Segment Sequence and list MPD support from real files and spec-only entries are distinguished in `README.md` and `docs/COVERAGE.md` (#4601, #4602).
+- Segment Sequence and list MPD support from real files and spec-only entries are distinguished in `README.md` and `dash-runtime/docs/COVERAGE.md` (#4601, #4602).
 - README, rustdoc and examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.
 
 ---
