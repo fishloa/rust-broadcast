@@ -7,7 +7,7 @@
 
 ### Changed
 
-- Every multimux TS push target (RTSP, UDP and RTP) is paced by `buffering_runtime::pacer::PcrPacer` on the live-edge preset: each muxed chunk waits until the PCR of its last TS packet is due, then leaves, so datagrams spread over the stream's PCR span instead of one burst. Nothing is re-timed and no PCR is rewritten. `UdpSocketSpec` gains `send_ttl` and `send_interface` (refused on inputs and SRT sockets).
+- Every multimux TS push target (RTSP, UDP and RTP) is paced by `buffering_runtime::pacer::PcrPacer` on the live-edge preset: one `tokio::time::Instant` epoch is captured per connection, each packet is observed at the connection clock and each datagram leaves at its own PCR time (`sleep_until(epoch + at)`). A TS discontinuity or `PCR_PID` change re-anchors the pacer. The flush peeks the queued message and pops it only after the write succeeds, so a cancel or timeout mid-wait keeps it and leaves no RTP sequence gap. The RTP initial sequence number is drawn from the OS random source. Nothing is re-timed and no PCR is rewritten. `UdpSocketSpec` gains `send_ttl` (IPv4 multicast TTL / IPv6 multicast hop limit only, never the unicast hop limit) and `send_interface` (IPv4 address for a v4 socket, interface index for a v6 socket; a name or the other family is a typed error), accepted on `udp_push` only and refused on inputs and SRT sockets.
 
 ### Fixed
 
