@@ -964,6 +964,10 @@ const ALIAS_OFFSET: u64 = 90;
 const ALIAS_SAMPLE: &[u8; 8] = b"alias!!!";
 
 fn aliased_three_track_plan() -> OwnedPlan {
+    aliased_three_track_plan_with_offsets(ALIAS_OFFSET, ALIAS_OFFSET + 8)
+}
+
+fn aliased_three_track_plan_with_offsets(audio_offset: u64, other_offset: u64) -> OwnedPlan {
     let shapes = [
         video_shape(1, 1, 8),
         audio_shape(1, 1, 8),
@@ -981,9 +985,41 @@ fn aliased_three_track_plan() -> OwnedPlan {
     ];
     let mut tracks = build_plan(&shapes).tracks().to_vec();
     tracks[0].chunks = Some(source_chunks(ALIAS_OFFSET, 1));
-    tracks[1].chunks = Some(source_chunks(ALIAS_OFFSET, 1));
-    tracks[2].chunks = Some(source_chunks(ALIAS_OFFSET + 8, 1));
+    tracks[1].chunks = Some(source_chunks(audio_offset, 1));
+    tracks[2].chunks = Some(source_chunks(other_offset, 1));
     OwnedPlan::new(tracks)
+}
+
+fn written_with_sink(
+    plan: OwnedPlan,
+    sink: Sink,
+    order: &[u32],
+    samples: &[(u32, &[u8])],
+) -> Vec<u8> {
+    let span =
+        isobmff::plan::MdatSpan::new(82, 40, ALIAS_OFFSET, isobmff::plan::MdatHeaderForm::Compact);
+    let mut writer = new_writer(
+        plan,
+        &synthetic_header(),
+        Layout::new(true, Interleave::AsPlanned, sink).with_mdats(vec![span]),
+    );
+    let mut out = vec![0u8; usize::try_from(writer.file_len()).expect("file length")];
+    for write in writer.header() {
+        place(&mut out, write);
+    }
+    for track in order {
+        let (_, data) = samples
+            .iter()
+            .find(|(id, _)| id == track)
+            .expect("sample for track");
+        for write in writer.push(TrackId::new(*track), 0, data).expect("push") {
+            place(&mut out, write);
+        }
+    }
+    for write in writer.finish().expect("finish") {
+        place(&mut out, write);
+    }
+    out
 }
 
 fn append_only_writer(plan: OwnedPlan) -> ProgressiveWriter {
@@ -1043,6 +1079,72 @@ fn finish_refuses_a_nonempty_append_only_reorder_buffer() {
         }
         other => panic!("expected ReorderBufferNotEmpty, got {other:?}"),
     }
+}
+
+/// Review reproducer: the video sample is the first in file order, while the
+/// audio and other samples alias the same later offset. Pushing the alias
+/// before the video must not drain the audio out of turn.
+#[test]
+fn an_alias_pushed_before_its_file_turn_matches_the_seekable_sink() {
+    const AUDIO: &[u8; 8] = b"AAAAAAAA";
+    const VIDEO: &[u8; 8] = b"RRRRRRRR";
+    let plan = aliased_three_track_plan_with_offsets(ALIAS_OFFSET + 8, ALIAS_OFFSET + 8);
+    let samples = [
+        (VIDEO_TRACK, VIDEO.as_slice()),
+        (AUDIO_TRACK, AUDIO.as_slice()),
+        (OTHER_TRACK, ALIAS_SAMPLE.as_slice()),
+    ];
+    let order = [AUDIO_TRACK, OTHER_TRACK, VIDEO_TRACK];
+    let seekable = written_with_sink(plan.clone(), Sink::Seekable, &order, &samples);
+    let append_only = written_with_sink(
+        plan,
+        Sink::AppendOnly { reorder_bytes: 24 },
+        &order,
+        &samples,
+    );
+    assert_eq!(append_only, seekable, "both sinks place the same bytes");
+}
+
+/// The empty-sample variant: a zero-length sample pushed out of turn waits at
+/// its own file position and is drained when the cursor reaches it, emitting
+/// no write as on a seekable sink.
+#[test]
+fn an_empty_sample_pushed_out_of_turn_matches_the_seekable_sink() {
+    const VIDEO: &[u8; 8] = b"RRRRRRRR";
+    let shapes = [
+        video_shape(1, 1, 8),
+        audio_shape(1, 1, 0),
+        TrackShape {
+            track_id: OTHER_TRACK,
+            handler: *b"vide",
+            handler_name: b"OtherHandler\0",
+            entry: RAW_AVC1,
+            fourcc: *b"avc1",
+            timescale: VIDEO_TIMESCALE,
+            duration: 1,
+            samples: 1,
+            size: 8,
+        },
+    ];
+    let mut tracks = build_plan(&shapes).tracks().to_vec();
+    tracks[0].chunks = Some(source_chunks(ALIAS_OFFSET, 1));
+    tracks[1].chunks = Some(source_chunks(ALIAS_OFFSET + 8, 1));
+    tracks[2].chunks = Some(source_chunks(ALIAS_OFFSET + 16, 1));
+    let plan = OwnedPlan::new(tracks);
+    let samples = [
+        (VIDEO_TRACK, VIDEO.as_slice()),
+        (AUDIO_TRACK, &[][..]),
+        (OTHER_TRACK, ALIAS_SAMPLE.as_slice()),
+    ];
+    let order = [AUDIO_TRACK, VIDEO_TRACK, OTHER_TRACK];
+    let seekable = written_with_sink(plan.clone(), Sink::Seekable, &order, &samples);
+    let append_only = written_with_sink(
+        plan,
+        Sink::AppendOnly { reorder_bytes: 24 },
+        &order,
+        &samples,
+    );
+    assert_eq!(append_only, seekable, "both sinks place the same bytes");
 }
 
 #[test]
