@@ -857,3 +857,84 @@ async fn rtsp_push_drained_by_poll_transmit_is_stamped_on_the_pcr_schedule() {
         "the same TS bytes as flush_transmit"
     );
 }
+
+/// One PCR read by hand from a raw TS packet (ISO/IEC 13818-1 §2.4.3.4,
+/// §2.4.3.5): its PID, the stream index of the last byte of
+/// `program_clock_reference_base`, `base * 300 + extension`, and the
+/// `discontinuity_indicator`.
+struct RawPcr {
+    pid: u16,
+    pos: u64,
+    value: u64,
+    discontinuity: bool,
+}
+
+/// Every PCR in `stream`, decoded from the packet bytes without the
+/// workspace's parsers.
+fn raw_pcrs(stream: &[u8]) -> Vec<RawPcr> {
+    let mut out = Vec::new();
+    for (index, p) in stream.chunks_exact(188).enumerate() {
+        let has_adaptation = p[3] & 0x20 != 0;
+        if p[0] != 0x47 || !has_adaptation || p[4] < 7 || p[5] & 0x10 == 0 {
+            continue;
+        }
+        let base = u64::from(p[6]) << 25
+            | u64::from(p[7]) << 17
+            | u64::from(p[8]) << 9
+            | u64::from(p[9]) << 1
+            | u64::from(p[10]) >> 7;
+        let extension = u64::from(p[10] & 0x01) << 8 | u64::from(p[11]);
+        out.push(RawPcr {
+            pid: u16::from(p[1] & 0x1F) << 8 | u16::from(p[2]),
+            pos: index as u64 * 188 + 10,
+            value: base * 300 + extension,
+            discontinuity: p[5] & 0x80 != 0,
+        });
+    }
+    out
+}
+
+/// #5020: an oracle independent of `PcrTimeline`. For rows whose first byte
+/// lies between two PCRs that the sender had both seen when it stamped the
+/// row (the later one inside the row), the stamp is worked out here from the
+/// raw PCR fields and byte offsets: the byte time is linear between the two
+/// PCRs (ISO/IEC 13818-1 §2.4.2.2), and the stamp is the initial offset plus
+/// that time minus the first PCR, in 90 kHz ticks.
+#[tokio::test]
+async fn rtsp_push_stamps_match_a_hand_computed_pcr_interpolation() {
+    let (specs, samples) = fixture();
+    let frames = push_batches(&specs, &[samples]).await;
+    let wire = Wire::parse(&frames);
+    let initial_offset = Wire::initial_offset(&frames, &wire);
+    let pcr_pid = wire.pcr_pid().value();
+    let pcrs: Vec<RawPcr> = raw_pcrs(&wire.stream)
+        .into_iter()
+        .filter(|pcr| pcr.pid == pcr_pid)
+        .collect();
+    assert!(pcrs.iter().all(|pcr| !pcr.discontinuity), "one time base");
+    let first = pcrs.first().expect("a first PCR").value;
+    let mut checked = 0;
+    for (index, packet) in wire.packets.iter().enumerate().skip(1) {
+        let start = packet.start as u64;
+        let end = packet.end as u64;
+        let Some(next) = pcrs.iter().position(|pcr| pcr.pos > start) else {
+            break;
+        };
+        if next == 0 || pcrs[next].pos >= end {
+            continue;
+        }
+        let (lo, hi) = (&pcrs[next - 1], &pcrs[next]);
+        let time = lo.value + (start - lo.pos) * (hi.value - lo.value) / (hi.pos - lo.pos);
+        let expected =
+            initial_offset.wrapping_add(u32::try_from((time - first) / 300).expect("fits"));
+        if expected.wrapping_sub(wire.packets[index - 1].timestamp) > u32::MAX / 2 {
+            continue;
+        }
+        assert_eq!(packet.timestamp, expected, "row {index} at byte {start}");
+        checked += 1;
+        if checked == 5 {
+            break;
+        }
+    }
+    assert_eq!(checked, 5, "five rows checked by hand");
+}
