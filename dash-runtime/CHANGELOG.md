@@ -4,6 +4,7 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-17
 ### Changed
 
 - Technically breaking: `Action::{FetchMpd, FetchInit, FetchIndex, FetchSegment}` gained `headers: Vec<(String, String)>`, the Annex I request headers to send with that request. Code that constructs these variants or destructures them without `..` must handle the field (#4603).

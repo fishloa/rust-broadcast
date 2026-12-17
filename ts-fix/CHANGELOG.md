@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-17
 ### Added
 
 - `TsFix::take_damage()` drains conformance findings. An over-cap PMT is reported once per programme and content on its PID as `MetadataUninterpreted` with the typed cap cause: the PMT is forwarded unchanged because it cannot be rebuilt in-cap.

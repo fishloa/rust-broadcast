@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-17
 ### Changed
 
 - Technically breaking: `MediaSegment::map` and `OpenSegment::map` now hold `SharedMap`, a cheap shareable handle to one `EXT-X-MAP`: parsing a playlist with a large map no longer allocates a copy of it for every segment (#4938). `OpenSegment::with_map` accepts either a `MapTag` or a `SharedMap`; `SharedMap::same_source` compares handles without reading their contents.

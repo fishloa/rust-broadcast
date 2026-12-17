@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
 ### Changed
 
 - Technically breaking: `ConfigError::Programmes(usize)` is removed. A large `max_programmes` is no longer a configuration error because regenerated PATs may span sections.

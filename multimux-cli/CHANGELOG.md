@@ -4,6 +4,7 @@ All notable changes to `multimux-cli` will be documented in this file.
 
 ## [Unreleased]
 
+## [0.21.1] - 2026-12-17
 ### Changed
 
 - Builds against multimux 0.23.1, whose `MultimuxError::config_invalid` takes `impl Into<String>`: the quick-start error passes its message as a `&str`. No behaviour change.

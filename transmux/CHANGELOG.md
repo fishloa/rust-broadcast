@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-17
 ### Changed
 
 - Technically breaking: LL-HLS parts of a reordering video stream fit `PART-TARGET` (RFC 8216bis section 4.4.4.9) when the stream's reorder groups are no longer than its first ones: the segmenter measures the anchor's first reorder groups with its frame grid and, when the longest is longer than the target, states a `PART-TARGET` of that group, so parts end on group boundaries, present one stretch of time and stay within the target (`h264-aac.ts` at a 120 ms target now states 160 ms and cuts 160 ms parts, where they overran 120 ms). No part is cut before the groups are measured. A longer group that comes later (`france2.ts` lengthens its groups from 3 to 8 frames) still ends its part at the group's end, over the target, reported as `PART_TARGET_UNFIT`; cutting inside the group would keep the target but Apple's validator reports such parts as a frame-rate change, a choice left open (#4980). The parts of such streams change.

@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
 ### Changed
 
 - H.264 access-unit classification skips the full slice-header walk when the SPS has `frame_mbs_only_flag = 1`: `field_pic_flag` is absent then, so a progressive picture is always a frame. A malformed slice under such an SPS now classifies as `Frame` rather than `Unknown`, because no header is walked; field/MBAFF classification and every fixture test are unchanged. The TS read path retires 12.3% fewer instructions on the progressive capture (#4950).

@@ -6,6 +6,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.14.1] - 2026-12-17
 ### Added
 
 - New fuzz target `sec_rtmp_server_post_hs` drives `ServerSession` past a valid handshake into `connect`/`createStream`/`publish` before feeding arbitrary chunk bytes, with the `dict.rtmp` command dictionary and a shared entry point used by the crate regression test (#4944).

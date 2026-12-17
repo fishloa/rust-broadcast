@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
 First release. The crate has never been published, so nothing below is a change for an existing caller; the entries describe what 0.1.0 contains.
 
 ### Added

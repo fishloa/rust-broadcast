@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.20.1] - 2026-12-17
 ### Changed
 
 - Technically breaking: `check_container_codec` takes a fourth argument, the caller's `&broadcast_bitstream::vp9::Vp9Limits` for the VP9 frame walk, and `ContainerCodecChecker::new` takes the same `&Vp9Limits` (it took nothing); `ContainerCodecChecker` no longer implements `Default`. Pass `Vp9Limits::for_profile(profile)` (#4543).

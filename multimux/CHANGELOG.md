@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.23.1] - 2026-12-17
 ### Security
 
 - **Security (high), through `srt-runtime` (#4998):** SRT push outputs (caller and listener) and the SRT listener input protected every refreshed stream key with no secret, in every multimux release built on `srt-runtime` 0.13.0 or later. The refreshed SEK was wrapped under a KEK derived from an empty passphrase and the Salt the KMREQ carries in clear, so anyone able to capture the UDP stream could decrypt all payload sent after the first key refresh, and an on-path attacker could inject a refreshed key our side would accept; a libsrt peer refused the refreshed key and stopped receiving. The fix is in `srt-runtime`; no multimux configuration changes. Rotate passphrases used on SRT routes that ran long enough to refresh their key.

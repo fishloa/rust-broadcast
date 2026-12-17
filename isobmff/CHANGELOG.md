@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
 ### Changed
 
 - Technically breaking: `FragmentInfo::layout` is now an `Arc<FragmentLayout>` rather than an owned `FragmentLayout`; the reader's pending fragment layout is shared too, and a resolved fragment's info is moved to the caller instead of copied, so reading a fragmented file no longer deep-copies each fragment's recorded wire layout twice. No layout bytes or field values change (#4946).

@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-12-17
 ### Fixed
 
 - `seamless`: an unrelated datagram on a path no longer resets the RFC 3550 §A.1 validation of packets beyond the window; those packets now advance that path's extended count, so every index is delivered or reported as a `Loss` instead of falling a sequence wrap behind. Another stream validated on the same path keeps those packets and is still adopted during an outage (#4919).

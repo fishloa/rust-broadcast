@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-17
 ### Changed
 
 - Internal: the driver's tests moved out of `src/driver.rs` into `src/driver/tests/` (hot-plug, re-query and service suites), and the settle and tick paths share one poll pump instead of each carrying a copy. No public API or behaviour changes (#4574).

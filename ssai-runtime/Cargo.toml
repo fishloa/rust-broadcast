@@ -16,12 +16,12 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 # Session playlist rendering (issue #929): the per-session Interstitial
 # `EXT-X-DATERANGE` tag is appended to `MediaPlaylist::extra_tags` — the
 # injection point `broadcast-hls` documents for exactly this purpose.
-broadcast-hls     = { path = "../broadcast-hls",     version = "0.11.0", default-features = false }
+broadcast-hls     = { path = "../broadcast-hls",     version = "0.11.1", default-features = false }
 thiserror         = { version = "2", default-features = false }
 serde             = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 
@@ -34,7 +34,7 @@ test-alloc = { path = "../test-alloc" }
 # against. Neither is a runtime dependency of the sans-IO core itself — the
 # core takes plain tick counts, never SCTE-35/emsg wire types.
 scte35-splice = { path = "../scte35-splice", version = "9.2.0",   default-features = false }
-isobmff       = { path = "../isobmff",       version = "0.2.0", default-features = false }
+isobmff       = { path = "../isobmff",       version = "0.2.1", default-features = false }
 
 [features]
 default = ["std"]

@@ -17,8 +17,8 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 aes = { version = "0.8", default-features = false }
-broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false, features = ["std", "xml", "base64"] }
-broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false, features = ["std"] }
+broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std", "xml", "base64"] }
+broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false, features = ["std"] }
 cipher = { version = "0.4", default-features = false, features = ["block-padding"] }
 cbc = { version = "0.1", default-features = false, features = ["alloc", "block-padding"] }
 hmac = { version = "0.12", default-features = false }

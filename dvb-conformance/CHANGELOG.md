@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.3.0] - 2026-12-17
 ### Fixed
 
 - Indicator 2.3b fires on a backward PCR step of any size without `discontinuity_indicator` (#4902); `rules::pcr_discontinuity` returns `Backward` for it instead of `WithinRange` when the step is 100 ms or less.

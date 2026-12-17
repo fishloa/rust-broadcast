@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-17
 ### Changed
 
 - The unused `mpeg-ps` dev-dependency is gone; the PS drift guard pins `mpeg-pes::PACKET_START_CODE_PREFIX` instead (#4566).

@@ -4,6 +4,7 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+## [0.12.1] - 2026-12-17
 ### Changed
 
 - Internal: the `media` transport's tests moved out of `src/media/transport.rs` into `src/media/transport/tests.rs`, and the ICE agent and DTLS configuration are built by one function each instead of once per role. No public API or behaviour changes (#4574).

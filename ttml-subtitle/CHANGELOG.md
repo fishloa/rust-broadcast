@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-17
 ### Added
 
 - `TimeBase::from_attr`, `DropMode::from_attr`, `MarkerMode::from_attr` and `ClockMode::from_attr` read the `ttp:timeBase`, `ttp:dropMode`, `ttp:markerMode` and `ttp:clockMode` attribute values, falling back to each parameter's TTML2 initial value (`media`, `nonDrop`, `discontinuous`, `utc`) for any other value, as the document reader already did (#4574).

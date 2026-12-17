@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.2] - 2026-12-17
 ### Security
 
 - **Security, through `srt-runtime` 0.14.1:** an encrypted `srt://` source runs `srt-runtime`'s `CallerLink`, which shared three key-refresh defects with every `Link`. When the peer confirmed a refreshed key late, the next refresh could install a new key under the parity the link was still sending with, so later packets were encrypted under a key the peer did not hold (#5008); a refresh that could not be announced switched to a parity with no key and sent the following packets in cleartext (#4998); and reconnect attempts of one session, or links built from one refresh seed, could repeat a refreshed key and so the AES-CTR keystream (#4935, #4988). This source always handed its passphrase to the link, so it was not exposed to the empty-passphrase KEK defect of the `srt-runtime` tokio driver. No configuration changes; upgrading pulls in the fixed runtime.
