@@ -26,7 +26,7 @@ pub use clock::{
     RTP_DEFAULT_CLOCK_RATE, Reading, ReanchorCause, Release, Rtp,
 };
 pub use rtp::{
-    INITIAL_INTERVAL, INTERVAL_WINDOW, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent,
+    INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent,
     RtpSendError, RtpSendPacer, RtpSpreadConfig, SPREAD_FRACTION,
 };
 

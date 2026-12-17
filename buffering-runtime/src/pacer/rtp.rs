@@ -3,21 +3,22 @@
 //!
 //! RFC 3550 §5.1 defines the RTP timestamp and nothing about spacing the
 //! packets of one frame; this module supplies that schedule as plain data. A
-//! frame is queued with its send clock reading (the caller's decode timestamp
-//! rescaled to the RTP clock, or the frame's RTP timestamp when it has no
-//! separate one) and the wall instant it arrived:
+//! frame is queued with its send clock reading and the wall instant it
+//! arrived:
 //!
-//! - The **send clock** is monotone in send order. A send reading behind the
-//!   newest one sent by at most the core's `pcr_step_max` (in ticks of this
-//!   clock) takes the newest reading — a reordered frame (B-frame) — so it
-//!   neither re-anchors nor moves the learned interval. A larger backward
-//!   step is a source restart and goes to the core as a step, which re-anchors
-//!   once. [`RtpSendPacer::on_discontinuity`] resets the monotone state and
-//!   the interval learner as well as the core.
-//! - The **frame interval** is the monotone send clock's advance over the
-//!   last `interval_window` frames divided by the window: a backward step
-//!   never disturbs it, and the configured initial interval is used until a
-//!   full window of frames has been seen.
+//! - The **send clock** is the frame's decode timestamp (DTS) rescaled to the
+//!   RTP clock, which is monotone by definition. The RTP timestamp is the
+//!   presentation time and steps back on every reordered (B) frame, so it is
+//!   never the send clock. A reading behind the previous one by more than the
+//!   core's `pcr_step_max` (in ticks of this clock) is a source restart and
+//!   goes to the core as a step, which re-anchors once; at or below the limit
+//!   it is refused with [`RtpSendError::SendClockWentBack`] and nothing is
+//!   queued. [`RtpSendPacer::on_discontinuity`] resets the core and the send
+//!   clock.
+//! - A frame's **interval** is its send clock delta to the next frame. Until
+//!   the next frame arrives the previous delta stands in for it, or the
+//!   configured initial interval for the first frame. A step beyond the step
+//!   limit never changes it.
 //! - Each packet's **due time** is fixed when its frame is scheduled:
 //!   `frame due + step x ordinal`, `step = spread x window span`, where the
 //!   frame spans its nominal window `spread x interval` at its due time. A
@@ -57,11 +58,9 @@ pub const MAX_HOLD: Duration = Duration::from_millis(100);
 pub const MAX_BURST_PACKETS: usize = 1_024;
 /// Lag past the frame's due time before a frame is reported late (5 ms).
 pub const LATE_THRESHOLD: Duration = Duration::from_millis(5);
-/// Frame interval used until a full window establishes the learned one
-/// (40 ms, one 25 fps frame).
+/// Frame interval of the first frame, before a second send clock reading
+/// gives a delta (40 ms, one 25 fps frame).
 pub const INITIAL_INTERVAL: Duration = Duration::from_millis(40);
-/// Frames in the window the learned frame interval averages over (8).
-pub const INTERVAL_WINDOW: u32 = 8;
 
 /// What the host logs or counts about [`RtpSendPacer`]'s decisions: the
 /// core's own events and the RTP pacer's three.
@@ -109,6 +108,16 @@ pub enum RtpSendError {
     /// A frame with no packets cannot be spread or released.
     #[error("an empty frame has no packets to pace")]
     EmptyFrame,
+    /// The send clock stepped back by no more than the step limit: the caller
+    /// passed a reordered timestamp (the RTP presentation time of a B frame)
+    /// instead of the decode timestamp.
+    #[error("send clock went back from {previous} to {send_ts} ticks; pass the decode timestamp")]
+    SendClockWentBack {
+        /// The previous frame's send clock reading.
+        previous: u32,
+        /// The refused reading.
+        send_ts: u32,
+    },
 }
 
 /// Caller-owned boundaries of [`RtpSendPacer`] on top of [`PacerConfig`]:
@@ -128,13 +137,9 @@ pub struct RtpSpreadConfig {
     pub max_burst_packets: usize,
     /// Lag past the frame's due time before a frame counts as late.
     pub late_threshold: Duration,
-    /// Frame interval assumed until a full window establishes the learned
-    /// one.
+    /// Interval of the first frame, before a second send clock reading
+    /// gives a delta.
     pub initial_interval: Duration,
-    /// Frames the learned frame interval averages the monotone send clock's
-    /// advance over: `advance over the last interval_window frames /
-    /// interval_window` (8).
-    pub interval_window: u32,
 }
 
 impl RtpSpreadConfig {
@@ -148,7 +153,6 @@ impl RtpSpreadConfig {
             max_burst_packets: MAX_BURST_PACKETS,
             late_threshold: LATE_THRESHOLD,
             initial_interval: INITIAL_INTERVAL,
-            interval_window: INTERVAL_WINDOW,
         }
     }
 
@@ -203,16 +207,6 @@ impl RtpSpreadConfig {
         Ok(self)
     }
 
-    /// Replace [`Self::interval_window`] and re-validate.
-    ///
-    /// # Errors
-    /// [`Error::InvalidConfig`] naming [`ConfigField::RtpBounds`] when zero.
-    pub fn with_interval_window(mut self, value: u32) -> Result<Self, Error> {
-        self.interval_window = value;
-        self.validate()?;
-        Ok(self)
-    }
-
     /// Check every field.
     ///
     /// # Errors
@@ -225,7 +219,6 @@ impl RtpSpreadConfig {
         if self.late_threshold.is_zero()
             || self.initial_interval.is_zero()
             || self.max_burst_packets == 0
-            || self.interval_window == 0
         {
             return Err(Error::InvalidConfig(ConfigField::RtpBounds));
         }
@@ -265,7 +258,6 @@ pub struct RtpSendPacer<P, const HZ: u32 = { super::clock::RTP_DEFAULT_CLOCK_RAT
     core: PacerCore<Rtp<HZ>>,
     spread: RtpSpreadConfig,
     last_send: Option<u32>,
-    window: VecDeque<u32>,
     interval: Duration,
     pending: VecDeque<Scheduled<P>>,
     immediate: VecDeque<Immediate<P>>,
@@ -287,7 +279,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             core,
             spread,
             last_send: None,
-            window: VecDeque::new(),
             interval: spread.initial_interval,
             pending: VecDeque::new(),
             immediate: VecDeque::new(),
@@ -303,8 +294,8 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         HZ
     }
 
-    /// The learned frame interval: the configured initial one until a full
-    /// `interval_window` of frames has been seen.
+    /// The current frame interval: the send clock delta between the last two
+    /// frames within the step limit, or the configured initial interval.
     #[must_use]
     pub fn interval(&self) -> Duration {
         self.interval
@@ -345,26 +336,24 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     }
 
     /// Report a source discontinuity: the next frame anchors a fresh timeline
-    /// at its arrival, and the monotone send clock and the interval learner
-    /// start over.
+    /// at its arrival, and the send clock and the interval start over.
     pub fn on_discontinuity(&mut self) {
         self.core.on_discontinuity();
         self.last_send = None;
-        self.window.clear();
         self.interval = self.spread.initial_interval;
     }
 
-    /// Queue one access unit. `send_ts` is the pacing clock in RTP ticks: the
-    /// frame's decode timestamp rescaled to the RTP clock when the caller has
-    /// one, otherwise its RTP timestamp. The clock is monotone in send order:
-    /// a value behind the newest one sent by at most the step limit takes the
-    /// newest one (a reordered frame), a larger backward step is a source
-    /// restart and re-anchors once. `now` is the caller's monotonic arrival
-    /// instant.
+    /// Queue one access unit. `send_ts` is the frame's decode timestamp
+    /// (DTS) rescaled to the RTP clock, never its RTP timestamp: the DTS is
+    /// monotone in send order, the RTP timestamp of a reordered frame is not.
+    /// A step back beyond the step limit is a source restart and re-anchors
+    /// once. `now` is the caller's monotonic arrival instant.
     ///
     /// # Errors
-    /// [`RtpSendError::EmptyFrame`] when `packets` is empty; the queue and
-    /// the learned interval are unchanged once this returns.
+    /// [`RtpSendError::EmptyFrame`] when `packets` is empty, and
+    /// [`RtpSendError::SendClockWentBack`] when `send_ts` is behind the
+    /// previous reading by no more than the step limit; the queue and the
+    /// interval are unchanged once this returns an error.
     pub fn push_frame(
         &mut self,
         packets: Vec<P>,
@@ -374,8 +363,10 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         if packets.is_empty() {
             return Err(RtpSendError::EmptyFrame);
         }
-        let send = self.resolve_send(send_ts)?;
-        self.learn_interval(send);
+        if let Some(interval) = self.send_step(send_ts)? {
+            self.interval = interval;
+        }
+        let send = send_ts;
         self.last_send = Some(send);
 
         if packets.len() > self.spread.max_burst_packets {
@@ -474,51 +465,22 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         self.events.drain(..).collect()
     }
 
-    fn resolve_send(&self, send_ts: u32) -> Result<u32, RtpSendError> {
-        let Some(last) = self.last_send else {
-            return Ok(send_ts);
+    fn send_step(&self, send_ts: u32) -> Result<Option<Duration>, RtpSendError> {
+        let Some(previous) = self.last_send else {
+            return Ok(None);
         };
         let step = Rtp::<HZ>::signed_distance(
-            Rtp::<HZ>::from_ticks_wrapping(u64::from(last)),
+            Rtp::<HZ>::from_ticks_wrapping(u64::from(previous)),
             Rtp::<HZ>::from_ticks_wrapping(u64::from(send_ts)),
         );
-        if step >= 0 {
-            return Ok(send_ts);
+        let limit = Rtp::<HZ>::ticks_in(self.core.config().pcr_step_max);
+        if step.unsigned_abs() > limit {
+            return Ok(None);
         }
-        let back = step.unsigned_abs();
-        let limit = i128::from(ticks_of_rtp::<HZ>(self.core.config().pcr_step_max));
-        if i128::from(back) <= limit {
-            Ok(last)
-        } else {
-            Ok(send_ts)
+        if step < 0 {
+            return Err(RtpSendError::SendClockWentBack { previous, send_ts });
         }
-    }
-
-    fn learn_interval(&mut self, send: u32) {
-        let Some(last) = self.last_send else {
-            return;
-        };
-        let advance = Rtp::<HZ>::signed_distance(
-            Rtp::<HZ>::from_ticks_wrapping(u64::from(last)),
-            Rtp::<HZ>::from_ticks_wrapping(u64::from(send)),
-        );
-        if advance < 0 {
-            return;
-        }
-        let window = self.spread.interval_window;
-        if self.window.len() == usize::try_from(window).unwrap_or(usize::MAX) {
-            self.window.pop_front();
-        }
-        self.window
-            .push_back(u32::try_from(advance).unwrap_or(u32::MAX));
-        let total: u64 = self.window.iter().map(|step| u64::from(*step)).sum();
-        let samples = u64::try_from(self.window.len()).unwrap_or(1).max(1);
-        let ticks_per_frame = total / samples;
-        if let Some(interval) = ticks_to_duration_unsigned(ticks_per_frame, HZ)
-            && !interval.is_zero()
-        {
-            self.interval = interval;
-        }
+        Ok(ticks_to_duration_unsigned(step.unsigned_abs(), HZ).filter(|span| !span.is_zero()))
     }
 
     fn schedule(&self, due: Instant, now: Instant, packets: usize) -> (Instant, Duration) {
@@ -561,11 +523,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             }
         }
     }
-}
-
-fn ticks_of_rtp<const HZ: u32>(span: Duration) -> u64 {
-    let nanos = u128::from(u64::try_from(span.as_nanos()).unwrap_or(u64::MAX));
-    u64::try_from(nanos * u128::from(HZ) / u128::from(NANOS_PER_SEC)).unwrap_or(u64::MAX)
 }
 
 fn ticks_to_duration_unsigned(ticks: u64, clock_rate: u32) -> Option<Duration> {

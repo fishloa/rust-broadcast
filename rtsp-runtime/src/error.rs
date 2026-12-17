@@ -36,8 +36,8 @@ pub enum Error {
     #[error(transparent)]
     Damage(#[from] broadcast_core::damage::DamageError),
 
-    /// The interleaved RTP send pacer refused the frame (an empty frame has
-    /// no packets to pace).
+    /// The interleaved RTP send pacer refused the frame: an empty frame, or a
+    /// send clock (DTS) behind the previous frame's.
     #[cfg(feature = "tokio")]
     #[error(transparent)]
     Pacing(#[from] buffering_runtime::pacer::RtpSendError),

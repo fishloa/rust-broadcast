@@ -455,15 +455,15 @@ where
     /// [`RtpSendPacer::push_frame`](buffering_runtime::pacer::RtpSendPacer::push_frame)
     /// plus the pacing decisions it produced
     /// ([`RtpPacingEvent`](buffering_runtime::pacer::RtpPacingEvent)). Queueing
-    /// does no I/O and never blocks. An empty frame is refused with
-    /// [`Error::Pacing`] and the queue is unchanged.
+    /// does no I/O and never blocks.
     ///
-    /// `send_ts` is the frame's send clock reading in RTP ticks (its decode
-    /// timestamp rescaled to the RTP clock, or its RTP timestamp); `now` is
-    /// [`pacing_now`] on the adapter's clock.
+    /// `send_ts` is the frame's decode timestamp (DTS) rescaled to the RTP
+    /// clock, never its RTP timestamp, which steps back on every reordered
+    /// frame; `now` is [`pacing_now`] on the adapter's clock.
     ///
     /// # Errors
-    /// [`Error::Pacing`] for an empty frame.
+    /// [`Error::Pacing`] carrying the pacer's refusal (an empty frame, or a
+    /// send clock that went back); the queue is unchanged.
     pub fn queue_interleaved_paced<P, const HZ: u32>(
         &mut self,
         pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,

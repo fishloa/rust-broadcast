@@ -3,7 +3,7 @@
 use core::time::Duration;
 
 use broadcast_core::stage::Instant;
-use buffering_runtime::pacer::{PacerConfig, RtpSendPacer, RtpSpreadConfig};
+use buffering_runtime::pacer::{PacerConfig, RtpSendError, RtpSendPacer, RtpSpreadConfig};
 use libfuzzer_sys::fuzz_target;
 
 const CONFIG_LEN: usize = 12;
@@ -84,9 +84,21 @@ fuzz_target!(|data: &[u8]| {
         let packets: Vec<u64> = (0..count as u64)
             .map(|index| u64::from(tag) * 1_000 + index)
             .collect();
-        if pacer.push_frame(packets, send_ts, now).is_err() {
-            assert_eq!(count, 0, "a non-empty frame is accepted");
-            continue;
+        let queued = pacer.queued();
+        match pacer.push_frame(packets, send_ts, now) {
+            Ok(()) => {}
+            Err(RtpSendError::EmptyFrame) => {
+                assert_eq!(count, 0, "a non-empty frame is not refused as empty");
+                assert_eq!(pacer.queued(), queued);
+                continue;
+            }
+            Err(RtpSendError::SendClockWentBack { send_ts: refused, .. }) => {
+                assert!(backwards, "only a backward step is refused");
+                assert_eq!(refused, send_ts);
+                assert_eq!(pacer.queued(), queued, "a refused frame queues nothing");
+                continue;
+            }
+            Err(other) => panic!("unexpected refusal {other:?}"),
         }
         frames += 1;
         frame_due.push(None);
