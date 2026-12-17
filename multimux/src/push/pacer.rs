@@ -330,6 +330,7 @@ impl TsPacer {
 }
 
 /// Why a pacer could not be built.
+#[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PacerError {
     /// A pacer key was refused by [`PcrPacer::new`].

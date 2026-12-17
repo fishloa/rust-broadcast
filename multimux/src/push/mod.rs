@@ -56,7 +56,7 @@ pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
 /// A connection's initial RTP sequence number (RFC 3550 §5.1 leaves it to
 /// the sender; drawn from the OS random source like the SSRC).
 pub(crate) fn rtp_initial_seq() -> u16 {
-    let space = broadcast_common::modular::Modulus::new::<16>();
+    let space = broadcast_common::modular::Modulus::new::<{ u16::BITS }>();
     u16::try_from(space.reduce(u64::from(crate::secure_random::ssrc()))).unwrap_or(0)
 }
 
