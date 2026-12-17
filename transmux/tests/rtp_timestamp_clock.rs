@@ -20,6 +20,10 @@ const TS_PACKET_SIZE: usize = 188;
 const MAX_PAYLOAD: usize = 7 * TS_PACKET_SIZE;
 const PCRLESS_PACKETS: usize = 50_000;
 const PROGRAMME: u16 = 0x0100;
+/// TR 101 290's 100 ms PCR step bound.
+const MAX_STEP: std::time::Duration = std::time::Duration::from_millis(100);
+/// One hour on the 27 MHz clock.
+const ONE_HOUR: u64 = 3_600 * 27_000_000;
 
 fn pcr_packet(pcr_27mhz: u64) -> [u8; TS_PACKET_SIZE] {
     pcr_packet_on(PROGRAMME, pcr_27mhz, false)
@@ -65,7 +69,7 @@ fn stamps_by_row(clock: &mut Mp2tTransmissionClock, packets: &[[u8; TS_PACKET_SI
 fn a_late_pcr_holds_the_stamp_until_the_timeline_catches_up() {
     const TICKS_PER_PACKET: u64 = 100 * 300;
     let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
-    let mut clock = Mp2tTransmissionClock::new(0, pcr_pid);
+    let mut clock = Mp2tTransmissionClock::new(0, pcr_pid, MAX_STEP);
     let mut packets = vec![plain_packet(); 7 * 64];
     packets[0] = pcr_packet(0);
     packets[7] = pcr_packet(7 * TICKS_PER_PACKET);
@@ -83,11 +87,55 @@ fn a_late_pcr_holds_the_stamp_until_the_timeline_catches_up() {
     );
 }
 
+/// Whether `stamps` never step back, never jump more than `max_step`, and
+/// never hold for more than one row.
+fn assert_continuous(stamps: &[u32], max_step: u32) {
+    let deltas: Vec<u32> = stamps.windows(2).map(|p| p[1].wrapping_sub(p[0])).collect();
+    assert!(deltas.iter().all(|&d| d <= max_step), "no jump: {deltas:?}");
+    assert!(
+        deltas.windows(2).all(|p| p[0] > 0 || p[1] > 0),
+        "no hold longer than one row: {deltas:?}"
+    );
+}
+
+#[test]
+fn an_unflagged_one_hour_pcr_jump_gives_no_rtp_jump_and_no_long_hold() {
+    const TICKS_PER_PACKET: u64 = 100 * 300;
+    const ROW_90K: u32 = 7 * 100;
+    let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
+    let mut clock = Mp2tTransmissionClock::new(0, pcr_pid, MAX_STEP);
+    let mut packets = vec![plain_packet(); 7 * 40];
+    for index in (0..packets.len()).step_by(14) {
+        let jump = if index >= 140 { ONE_HOUR } else { 0 };
+        packets[index] = pcr_packet(index as u64 * TICKS_PER_PACKET + jump);
+    }
+    let mut events = Vec::new();
+    let mut stamps = Vec::new();
+    for row in packets.chunks(7) {
+        let bytes: Vec<u8> = row.iter().flatten().copied().collect();
+        let rows = clock.push(&bytes, |event| events.push(event));
+        stamps.push(rows[0].timestamp);
+    }
+    assert_eq!(
+        events,
+        [mpeg_ts::pcr::PcrEvent::Jump {
+            packet: 140 * TS_PACKET_SIZE as u64
+        }]
+    );
+    let measured = &stamps[2..];
+    assert_continuous(measured, ROW_90K);
+    assert_eq!(
+        measured.last().expect("rows") - measured[0],
+        ROW_90K * (measured.len() as u32 - 1),
+        "one row's worth per row across the jump"
+    );
+}
+
 #[test]
 fn one_pcr_then_fifty_thousand_pcrless_packets_emit_every_row_at_once() {
     const OFFSET: u32 = 0x1234_5678;
     let pcr_pid = mpeg_ts::pid::Pid::try_new(PROGRAMME).expect("a valid PID");
-    let mut clock = Mp2tTransmissionClock::new(OFFSET, pcr_pid);
+    let mut clock = Mp2tTransmissionClock::new(OFFSET, pcr_pid, MAX_STEP);
 
     // The lone PCR: its own packet's row comes back at once, at the offset.
     let first = clock.push(&pcr_packet(0), ignore);

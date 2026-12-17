@@ -508,6 +508,7 @@ impl RtspTransport {
             self.clock = Some(transmux::rtp::Mp2tTransmissionClock::new(
                 self.initial_offset,
                 pcr_pid,
+                crate::defaults::PCR_MAX_STEP,
             ));
         }
         Ok(match &mut self.clock {

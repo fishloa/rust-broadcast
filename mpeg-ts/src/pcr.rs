@@ -113,8 +113,9 @@ pub enum PcrEvent {
         /// Stream byte index of the packet's first byte.
         packet: u64,
     },
-    /// A PCR stepped back from the previous one, without
-    /// `discontinuity_indicator`, and started a new time base.
+    /// A PCR without `discontinuity_indicator` stepped outside
+    /// `0..=max_step` from the previous one ([`pcr_step_exceeds`]) and
+    /// started a new time base.
     Jump {
         /// Stream byte index of the packet's first byte.
         packet: u64,
@@ -208,7 +209,9 @@ enum Slope {
 /// clock holds its own last answer.
 ///
 /// A PCR packet whose `discontinuity_indicator` is set, or whose PCR steps
-/// back, starts a new time base (§2.4.3.5): the timeline re-anchors so it
+/// back or forward by more than the caller's `max_step` from the previous one
+/// (judged by [`pcr_step_exceeds`]), starts a new time base (§2.4.3.5): the
+/// timeline re-anchors so it
 /// continues from where it stood at that byte, using the rate measured
 /// between the last two PCRs of the old time base (§2.4.2.3), or the nominal
 /// rate when there was no such interval. Each re-anchor, and each PCR that
@@ -221,6 +224,8 @@ enum Slope {
 #[derive(Debug, Clone)]
 pub struct PcrTimeline {
     pcr_pid: Pid,
+    /// The largest unflagged forward PCR step followed as one time base.
+    max_step: Duration,
     /// Bytes ingested so far: the stream position of the next byte pushed.
     ingested: u64,
     /// The PCR anchors available for interpolation, in stream order: the last
@@ -233,11 +238,14 @@ pub struct PcrTimeline {
 
 impl PcrTimeline {
     /// A timeline for the programme whose PCRs are carried on `pcr_pid`
-    /// (ISO/IEC 13818-1 §2.4.4.9 `PCR_PID`).
+    /// (ISO/IEC 13818-1 §2.4.4.9 `PCR_PID`). An unflagged PCR step outside
+    /// `0..=max_step` re-anchors like a flagged discontinuity (TR 101 290
+    /// indicator 2.3b states 100 ms).
     #[must_use]
-    pub fn new(pcr_pid: Pid) -> Self {
+    pub fn new(pcr_pid: Pid, max_step: Duration) -> Self {
         Self {
             pcr_pid,
+            max_step,
             ingested: 0,
             anchors: Vec::new(),
             slope: Slope::Flat,
@@ -351,10 +359,9 @@ impl PcrTimeline {
                 pcr,
             };
         };
-        let delta = prev.pcr.signed_distance_to(pcr);
         let reanchor = if discontinuity {
             Some(PcrEvent::Discontinuity { packet })
-        } else if delta < 0 {
+        } else if pcr_step_exceeds(prev.pcr, pcr, self.max_step) {
             Some(PcrEvent::Jump { packet })
         } else {
             None
@@ -367,7 +374,7 @@ impl PcrTimeline {
             }
             return Anchor { pos, time, pcr };
         }
-        let time = prev.time + i128::from(delta);
+        let time = prev.time + i128::from(prev.pcr.signed_distance_to(pcr));
         if pos > prev.pos {
             self.slope = Slope::Measured {
                 ticks: time - prev.time,
@@ -419,6 +426,9 @@ mod tests {
     }
 
     const PROGRAMME: Pid = Pid::from_const(0x0100);
+    /// The largest unflagged PCR step the timeline follows: TR 101 290's
+    /// 100 ms.
+    const MAX_STEP: Duration = LIMIT;
     const OTHER: Pid = Pid::from_const(0x0200);
     /// 40 ms on the 27 MHz clock.
     const FRAME_40MS: u64 = 40 * TICKS_PER_MS;
@@ -480,7 +490,7 @@ mod tests {
                 (9, 1_080 * 300, false),
             ],
         );
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         timeline.push(&data, ignore);
         assert_eq!(timeline.time_at(0), None, "a byte before the first PCR");
         assert_eq!(timeline.time_at(anchor_pos(1)), Some(1_000 * 300));
@@ -511,13 +521,13 @@ mod tests {
         data.extend_from_slice(&pcr_packet(PROGRAMME, FRAME_40MS, false));
         data.extend_from_slice(&pcr_packet(OTHER, hour_10 + FRAME_40MS, false));
 
-        let mut a = PcrTimeline::new(PROGRAMME);
+        let mut a = PcrTimeline::new(PROGRAMME, MAX_STEP);
         a.push(&data, ignore);
         let a_start = a.time_at(anchor_pos(0)).expect("a first PCR");
         let a_end = a.time_at(anchor_pos(2)).expect("A's second PCR");
         assert_eq!(a_end - a_start, i128::from(FRAME_40MS));
 
-        let mut b = PcrTimeline::new(OTHER);
+        let mut b = PcrTimeline::new(OTHER, MAX_STEP);
         b.push(&data, ignore);
         let b_start = b.time_at(anchor_pos(1)).expect("B's first PCR");
         let b_end = b.time_at(anchor_pos(3)).expect("B's second PCR");
@@ -539,7 +549,7 @@ mod tests {
                 (13, 1_040 * 300 + ONE_HOUR + 40 * 300, false),
             ],
         );
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         timeline.push(&data, ignore);
         let t1 = timeline.time_at(anchor_pos(5)).expect("time");
         let t_jump = timeline.time_at(anchor_pos(9)).expect("time");
@@ -549,6 +559,76 @@ mod tests {
         assert_eq!(t_jump - t1, 12_000);
         // Following PCRs advance from the new base: 40 90 kHz ticks on.
         assert_eq!(t_next - t_jump, 12_000);
+    }
+
+    /// The timeline of `data` at anchors 1, 5, 9 and 13, and the events it
+    /// reported.
+    fn four_anchor_times(data: &[u8]) -> ([i128; 4], Vec<PcrEvent>) {
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        let mut events = Vec::new();
+        timeline.push(data, |event| events.push(event));
+        let times = [1, 5, 9, 13].map(|index| timeline.time_at(anchor_pos(index)).expect("time"));
+        (times, events)
+    }
+
+    #[test]
+    fn an_unflagged_forward_jump_past_max_step_reanchors_without_a_jump() {
+        let data = stream(
+            16,
+            &[
+                (1, 1_000 * 300, false),
+                (5, 1_040 * 300, false),
+                (9, 1_040 * 300 + ONE_HOUR, false),
+                (13, 1_040 * 300 + ONE_HOUR + 40 * 300, false),
+            ],
+        );
+        let ([_, t5, t9, t13], events) = four_anchor_times(&data);
+        assert_eq!(
+            events,
+            [PcrEvent::Jump {
+                packet: 9 * TS_PACKET_SIZE as u64
+            }]
+        );
+        assert_eq!(t9 - t5, 12_000, "the old rate carries across the jump");
+        assert_eq!(t13 - t9, 12_000, "the new base advances by its own deltas");
+    }
+
+    #[test]
+    fn an_unflagged_step_back_reanchors_and_the_time_continues() {
+        let data = stream(
+            16,
+            &[
+                (1, 1_000 * 300, false),
+                (5, 1_040 * 300, false),
+                (9, 500 * 300, false),
+                (13, 540 * 300, false),
+            ],
+        );
+        let ([_, t5, t9, t13], events) = four_anchor_times(&data);
+        assert_eq!(
+            events,
+            [PcrEvent::Jump {
+                packet: 9 * TS_PACKET_SIZE as u64
+            }]
+        );
+        assert_eq!(t9 - t5, 12_000, "the old rate carries across the step back");
+        assert_eq!(t13 - t9, 12_000, "the new base advances by its own deltas");
+    }
+
+    #[test]
+    fn a_forward_step_within_max_step_is_followed() {
+        let data = stream(
+            16,
+            &[
+                (1, 1_000 * 300, false),
+                (5, 1_040 * 300, false),
+                (9, 1_040 * 300 + 2 * FRAME_40MS, false),
+                (13, 1_040 * 300 + 2 * FRAME_40MS + 40 * 300, false),
+            ],
+        );
+        let ([_, t5, t9, _], events) = four_anchor_times(&data);
+        assert_eq!(events, []);
+        assert_eq!(t9 - t5, i128::from(2 * FRAME_40MS));
     }
 
     #[test]
@@ -565,7 +645,7 @@ mod tests {
                 (13, 80 * 300, false),
             ],
         );
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         // Up to and including the flagged PCR (packets 0..=7): the new time
         // base has only its first PCR so far.
         timeline.push(&data[..8 * TS_PACKET_SIZE], ignore);
@@ -590,7 +670,7 @@ mod tests {
         // Anchors at packets 1 and 5: 1000 and 1040 90 kHz ticks, 12 000
         // 27 MHz ticks over 752 bytes.
         let first = stream(12, &[(1, 1_000 * 300, false), (5, 1_040 * 300, false)]);
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         timeline.push(&first, ignore);
         let extrapolated = timeline.time_at(2000).expect("time");
         assert_eq!(
@@ -623,7 +703,7 @@ mod tests {
     fn a_pcr_wrap_is_a_forward_step_and_the_time_does_not_go_back() {
         let start = PCR_WRAP_27MHZ - 10 * 300;
         let data = stream(10, &[(1, start, false), (5, 10 * 300, false)]);
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         timeline.push(&data, ignore);
         let t1 = timeline.time_at(anchor_pos(1)).expect("time");
         let t2 = timeline.time_at(anchor_pos(5)).expect("time");
@@ -651,7 +731,7 @@ mod tests {
 
     #[test]
     fn time_at_is_none_before_the_first_pcr_past_the_ingested_bytes_and_older_than_the_window() {
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         assert_eq!(timeline.time_at(0), None, "no PCR ingested");
         let data = stream(
             12,
@@ -693,7 +773,7 @@ mod tests {
             .copy_from_slice(&invalid_pcr_packet(PROGRAMME));
         data[8 * TS_PACKET_SIZE..9 * TS_PACKET_SIZE]
             .copy_from_slice(&malformed_af_packet(PROGRAMME));
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         let mut events = Vec::new();
         timeline.push(&data, |event| events.push(event));
         let packet = |index: u64| index * TS_PACKET_SIZE as u64;
@@ -712,7 +792,7 @@ mod tests {
 
     #[test]
     fn nothing_is_known_before_the_first_pcr() {
-        let mut timeline = PcrTimeline::new(PROGRAMME);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
         assert_eq!(timeline.time_at(0), None);
         let data = stream(4, &[(2, 1_000 * 300, false)]);
         timeline.push(&data[..2 * TS_PACKET_SIZE], ignore);

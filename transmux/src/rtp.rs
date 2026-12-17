@@ -1179,12 +1179,18 @@ pub struct Mp2tTransmissionClock {
 impl Mp2tTransmissionClock {
     /// A clock whose RTP timestamps start at `initial_offset` (RFC 3550
     /// §5.1's random origin) for the programme whose PCRs are carried on
-    /// `pcr_pid` (ISO/IEC 13818-1 §2.4.4.9).
+    /// `pcr_pid` (ISO/IEC 13818-1 §2.4.4.9). An unflagged PCR step outside
+    /// `0..=max_step` re-anchors the timeline
+    /// ([`mpeg_ts::pcr::PcrTimeline::new`]).
     #[must_use]
-    pub fn new(initial_offset: u32, pcr_pid: mpeg_ts::pid::Pid) -> Self {
+    pub fn new(
+        initial_offset: u32,
+        pcr_pid: mpeg_ts::pid::Pid,
+        max_step: core::time::Duration,
+    ) -> Self {
         Self {
             initial_offset,
-            timeline: mpeg_ts::pcr::PcrTimeline::new(pcr_pid),
+            timeline: mpeg_ts::pcr::PcrTimeline::new(pcr_pid, max_step),
             last: None,
         }
     }

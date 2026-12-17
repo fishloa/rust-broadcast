@@ -1,19 +1,26 @@
 #![no_main]
 
+use core::time::Duration;
+
 use libfuzzer_sys::fuzz_target;
 use mpeg_ts::pcr::PcrTimeline;
 use mpeg_ts::pid::Pid;
 
 const PID_WIDTH: usize = 2;
+const STEP_WIDTH: usize = 2;
 const PACKET_SIZE: usize = 188;
 const PROBES_PER_PACKET: u64 = 4;
 
 fuzz_target!(|data: &[u8]| {
-    let Some((pid_bytes, packets)) = data.split_first_chunk::<PID_WIDTH>() else {
+    let Some((pid_bytes, rest)) = data.split_first_chunk::<PID_WIDTH>() else {
+        return;
+    };
+    let Some((step_bytes, packets)) = rest.split_first_chunk::<STEP_WIDTH>() else {
         return;
     };
     let pcr_pid = Pid::from_wire_masked(u16::from_be_bytes(*pid_bytes));
-    let mut timeline = PcrTimeline::new(pcr_pid);
+    let max_step = Duration::from_millis(u64::from(u16::from_be_bytes(*step_bytes)));
+    let mut timeline = PcrTimeline::new(pcr_pid, max_step);
     let mut previous_start = 0u64;
     for packet in packets.chunks_exact(PACKET_SIZE) {
         let start = timeline.ingested();

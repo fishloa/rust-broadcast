@@ -51,6 +51,10 @@ const RTP_TIMESTAMP_SPACE: Modulus = Modulus::new::<32>();
 /// §2.4.3.5): `mpeg_ts::pcr::PCR_BASE_LAST_BYTE`.
 const PCR_BASE_LAST_BYTE: u64 = mpeg_ts::pcr::PCR_BASE_LAST_BYTE;
 
+/// multimux's PCR step bound (`multimux::defaults::PCR_MAX_STEP`, TR 101 290
+/// indicator 2.3b).
+const PCR_MAX_STEP: Duration = Duration::from_millis(100);
+
 /// 27 MHz ticks per 90 kHz tick (ISO/IEC 13818-1 §2.4.3.5).
 const TICKS_27MHZ_PER_90KHZ: i128 = 300;
 
@@ -220,7 +224,7 @@ impl Wire {
     /// the wire one RTP packet at a time as the sender fed it one row at a
     /// time.
     fn expected_timestamps(&self, initial_offset: u32) -> Vec<u32> {
-        let mut timeline = PcrTimeline::new(self.pcr_pid());
+        let mut timeline = PcrTimeline::new(self.pcr_pid(), PCR_MAX_STEP);
         let mut out = Vec::with_capacity(self.packets.len());
         let mut last: Option<i128> = None;
         for packet in &self.packets {
@@ -464,7 +468,7 @@ async fn rtsp_push_timestamps_follow_the_pcr_schedule() {
     // The PCR timeline spans exactly the PCR span on the 90 kHz clock: from
     // the first PCR's byte to the last PCR's byte its time advances by
     // (last PCR - first PCR) / 300.
-    let mut timeline = PcrTimeline::new(wire.pcr_pid());
+    let mut timeline = PcrTimeline::new(wire.pcr_pid(), PCR_MAX_STEP);
     timeline.push(&wire.stream, |_| {});
     let first_anchor = wire.anchors.first().expect("a first PCR");
     let last_anchor = wire.anchors.last().expect("a last PCR");
@@ -479,7 +483,7 @@ async fn rtsp_push_timestamps_follow_the_pcr_schedule() {
     // packet's first byte: the PCR span plus the extrapolated tail past the
     // last PCR (at the last measured rate), on the 90 kHz clock.
     let last = wire.packets.last().expect("a last packet");
-    let mut packet_timeline = PcrTimeline::new(wire.pcr_pid());
+    let mut packet_timeline = PcrTimeline::new(wire.pcr_pid(), PCR_MAX_STEP);
     packet_timeline.push(&wire.stream, |_| {});
     let at_start = packet_timeline.time_at(first_anchor.pos).expect("time");
     let at_end = packet_timeline.time_at(last.start as u64).expect("time");
