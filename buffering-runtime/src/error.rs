@@ -40,6 +40,18 @@ pub enum ConfigField {
     EventQueue,
     /// `max_tracks` is zero.
     MaxTracks,
+    /// Pacer offset cap is zero.
+    PacerMaxAnchorOffset,
+    /// Pacer drift-rebase interval is zero.
+    PacerDriftInterval,
+    /// Pacer drift-rebase tolerance is zero.
+    PacerDriftTolerance,
+    /// Pacer PCR step limit is zero.
+    PacerStep,
+    /// Pacer behind threshold is zero.
+    PacerBehind,
+    /// Two pacer values contradict each other.
+    PacerOrdering,
 }
 
 impl ConfigField {
@@ -64,6 +76,12 @@ impl ConfigField {
             Self::GranularityDecay => "granularity_decay",
             Self::EventQueue => "event_queue_cap",
             Self::MaxTracks => "max_tracks",
+            Self::PacerMaxAnchorOffset => "max_anchor_offset",
+            Self::PacerDriftInterval => "drift_rebase_interval",
+            Self::PacerDriftTolerance => "drift_rebase_tolerance",
+            Self::PacerStep => "pcr_step_max",
+            Self::PacerBehind => "behind_threshold",
+            Self::PacerOrdering => "pacer_ordering",
         }
     }
 }

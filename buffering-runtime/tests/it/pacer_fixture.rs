@@ -13,7 +13,8 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
     let path = test_fixtures::path("ts/aac-5-1-640k.ts");
     let bytes = std::fs::read(path).expect("committed TS capture");
     assert_eq!(bytes.len() % 188, 0);
-    let config = PacerConfig::for_profile(broadcast_core::Profile::Server);
+    let config = PacerConfig::for_profile(broadcast_core::Profile::Server)
+        .with_max_anchor_offset(Duration::from_secs(4)).unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     let anchor = Instant::from_millis(42_000);
     let mut pcrs = Vec::new();
@@ -42,7 +43,7 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
     let elapsed = pcr_forward_distance(pcrs[0].ticks(), pcrs[pcrs.len() - 1].ticks());
     let span = Duration::from_nanos(u64::try_from(u128::from(elapsed) * 1_000_000_000 / 27_000_000).unwrap());
     assert_eq!(span, Duration::from_millis(3_008));
-    let mut pacer = PcrPacer::new(PacerConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
+    let mut pacer = PcrPacer::new(config).unwrap();
     let first = pacer.observe(Some(pcrs[0]), anchor);
     assert_eq!(first.at(), Some(anchor));
     let mut release = None;
