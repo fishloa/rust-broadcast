@@ -723,6 +723,9 @@ struct ConnParams {
     max_bw: MaxBwConfig,
     handshake: Duration,
     key_refresh_seed: Vec<u8>,
+    /// The passphrase the handshake settled, needed to wrap refreshed keys in
+    /// the same KEK the peer already installed.
+    crypto_passphrase: Vec<u8>,
 }
 
 /// A handle to an established SRT connection over UDP.

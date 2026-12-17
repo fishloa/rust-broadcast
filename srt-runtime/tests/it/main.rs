@@ -21,6 +21,7 @@ mod km_refresh;
 mod libsrt_crypto_interop;
 mod libsrt_fixtures;
 mod libsrt_interop;
+mod libsrt_key_refresh_interop;
 mod libsrt_loss;
 mod libsrt_media;
 mod libsrt_rendezvous;

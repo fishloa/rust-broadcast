@@ -13,10 +13,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - `CallerLink::new` now returns `Result<Self, Error>` and refuses a seed shorter than `key_schedule::MIN_SEED_LEN` when encryption is configured (`Error::SeedTooShort`). Callers must handle the error; the session seed must come from a cryptographically secure generator and be full length before any key is derived. `CallerParams::key_refresh_seed` is the seed for directly built `Link`s only; `CallerLink` replaces it with its per-attempt derivation (#4935).
 
 ### Fixed
+- Tokio caller, listener and rendezvous connections now wrap refreshed SRT keys with the connection's passphrase. The driver built a fresh `CallerParams` without the negotiated crypto config, so its `Link` derived the KEK from an empty passphrase: a self-vs-self key refresh agreed on the same wrong KEK and passed, while a real libsrt peer refused the refreshed KMREQ as `BADSECRET` and stopped delivering payloads (#4994).
 - Links built directly with `Link::new` from the same `CallerParams::key_refresh_seed` no longer repeat refreshed stream keys (AES-CTR keystream reuse after a key refresh): each refreshed Salt and SEK is now derived from the refresh seed, the link's own initial Salt and SEK (derived from its connection's fresh `ConnectionNonce`, or drawn by the initiating peer) and the draw counter, through the one `key_schedule` derivation. No API change; refreshed keys differ from earlier releases' derivation, which the peer never needed to reproduce (#4988).
 - Reconnects of one caller session no longer reuse AES-CTR keystreams after a key refresh: `CallerLink` derives its refresh seed from the session seed and the attempt number, so each attempt's refreshed SEK and salt are unique (#4935).
 - An out-of-memory path in the ARQ receiver: a sequence at the half-range tie could open a gap spanning almost the whole 31-bit space and enumerate it into the loss list; every gap is now bounded by the caller's flow window before enumeration (#4959).
 ### Added
+- `srt-live-transmit` interop tests drive two or more key switches in each direction (our caller against a libsrt listener, a libsrt caller against our listener) under AES-128 and AES-256 and check that every numbered payload survives (#4994).
 - New fuzz target `sec_srt_link` completes an HSv5 handshake and drives the established `Link` receive and send paths (ARQ, TSBPD, NAK retransmit, ACK feedback) with length-delimited datagrams and monotonic clock steps through an entry shared with the crate seed test (#4944).
 
 ### Changed

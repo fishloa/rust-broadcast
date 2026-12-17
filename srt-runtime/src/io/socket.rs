@@ -234,6 +234,10 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
+                            config
+                                .crypto
+                                .as_ref()
+                                .map_or_else(Vec::new, |crypto| crypto.passphrase().to_vec()),
                         );
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
@@ -261,6 +265,7 @@ impl SrtSocket {
         max_datagram: usize,
         io: &IoConfig,
         damage_policy: DamagePolicy,
+        crypto_passphrase: Vec<u8>,
     ) -> Result<SrtSocket> {
         // This socket is exclusively this connection's own (bound fresh by
         // the connect/rendezvous call, never shared) - no demux table needed.
@@ -300,6 +305,7 @@ impl SrtSocket {
             max_bw: io.max_bw,
             handshake: io.timeouts.handshake,
             key_refresh_seed: random_seed()?,
+            crypto_passphrase,
         }))
     }
 
@@ -476,6 +482,10 @@ impl SrtSocket {
                             max_datagram,
                             &io,
                             damage_policy,
+                            config
+                                .crypto
+                                .as_ref()
+                                .map_or_else(Vec::new, |crypto| crypto.passphrase().to_vec()),
                         );
                     }
                     HandshakeOutput::Rejected(reason) => return Err(Error::Rejected(reason)),
@@ -753,6 +763,7 @@ impl Driver {
         .with_max_bw(p.max_bw)
         .with_km_refresh_thresholds(p.crypto_thresholds);
         let mut link = Link::new(link_epoch, &setup, &params);
+        link.set_passphrase(p.crypto_passphrase);
         let concluded_at = Instant::now();
         link.start_idle_clock(LinkInstant::from_micros(
             link_epoch.as_micros().saturating_add(

@@ -1061,9 +1061,9 @@ impl Link {
         self.next_message_number = next;
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "tokio"))]
     /// Set the §6 passphrase a peer's Key Material is recovered with.
-    pub fn set_passphrase(&mut self, passphrase: Vec<u8>) {
+    pub(crate) fn set_passphrase(&mut self, passphrase: Vec<u8>) {
         self.crypto_passphrase = Zeroizing::new(passphrase);
     }
 
