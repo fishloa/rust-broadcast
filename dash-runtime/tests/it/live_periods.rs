@@ -159,43 +159,55 @@ fn a_period_that_appears_with_a_refresh_closes_the_previous_open_ended_one() {
     assert!(period_changes(&sim).len() >= 2);
 }
 
+/// `attr="value"` of an element's text.
+fn attr(element: &str, name: &str) -> i64 {
+    element
+        .split(&format!("{name}=\""))
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("{name} in {element}"))
+}
+
+/// Every `SegmentTemplate` of `xml` rewritten by `edit`.
+fn edit_templates(xml: &str, mut edit: impl FnMut(&str) -> String) -> String {
+    let mut out = String::new();
+    let mut rest = xml;
+    while let Some(i) = rest.find("<SegmentTemplate ") {
+        out.push_str(&rest[..i]);
+        let close = i + rest[i..].find("/>").expect("template");
+        out.push_str(&edit(&rest[i..close]));
+        rest = &rest[close..];
+    }
+    out.push_str(rest);
+    out
+}
+
 /// The second Period of a continuous presentation whose Periods share one
 /// segment address space (as livesim2's `periods_N/continuous_1` does): the
 /// same Representation ids, templates and init, `startNumber` and
 /// `presentationTimeOffset` carrying on, and the period-continuity signal.
-fn continuous_second_period(single: &str, boundary_us: i64, seg_us: i64) -> String {
+fn continuous_second_period(single: &str, boundary_us: i64) -> String {
     let open = "<Period id=\"P0\" start=\"PT0S\">";
     let at = single.find(open).expect("one Period");
     let end = at + single[at..].find("</Period>").expect("Period end") + "</Period>".len();
     let p0 = &single[at..end];
-    let mut p1 = String::new();
-    let mut rest = p0.replacen(
+    let renamed = p0.replacen(
         open,
         &format!("<Period id=\"P1\" start=\"PT{}S\">", boundary_us / MICROS),
         1,
     );
-    while let Some(i) = rest.find("<SegmentTemplate ") {
-        p1.push_str(&rest[..i]);
-        let close = i + rest[i..].find("/>").expect("template");
-        let template = &rest[i..close];
-        let scale: i64 = template
-            .split("timescale=\"")
-            .nth(1)
-            .and_then(|s| s.split('"').next())
-            .and_then(|s| s.parse().ok())
-            .expect("timescale");
-        p1.push_str(&template.replacen(
+    let p1 = edit_templates(&renamed, |template| {
+        let ticks = boundary_us / MICROS * attr(template, "timescale");
+        template.replacen(
             "startNumber=\"1\"",
             &format!(
-                "startNumber=\"{}\" presentationTimeOffset=\"{}\"",
-                1 + boundary_us / seg_us,
-                boundary_us / MICROS * scale
+                "startNumber=\"{}\" presentationTimeOffset=\"{ticks}\"",
+                1 + ticks / attr(template, "duration")
             ),
             1,
-        ));
-        rest = rest[close..].to_owned();
-    }
-    p1.push_str(&rest);
+        )
+    });
     let signal =
         "<SupplementalProperty schemeIdUri=\"urn:mpeg:dash:period-continuity:2015\" value=\"P0\"/>";
     let p1 = p1
@@ -224,7 +236,7 @@ fn a_continuous_period_named_late_goes_on_after_what_was_requested() {
         Some(if at_utc - AST_US < boundary + late {
             single
         } else {
-            continuous_second_period(&single, boundary, seg)
+            continuous_second_period(&single, boundary)
         })
     }));
     let (mut sim, geo) = sim_with(synth, 8 * MICROS, test_harness::dash::dash_config());
@@ -243,6 +255,76 @@ fn a_continuous_period_named_late_goes_on_after_what_was_requested() {
     );
     assert_no_duplicates(&reqs);
     assert_contiguous(&reqs);
+    assert_eq!(
+        period_changes(&sim),
+        vec![("P0".to_owned(), false), ("P1".to_owned(), true)]
+    );
+    assert_eq!(sim.count(|o| matches!(o, Output::Discontinuity)), 0);
+}
+
+/// #4967 with lanes that reach different ends: video segments of 8 s made
+/// available 6 s early (`availabilityTimeOffset`), audio segments of 2 s.
+/// When the refresh names the next Period, the video lane has requested to
+/// 32 s and the audio lane only to 28 or 30 s. Each lane goes on from its
+/// own end: audio from where audio stopped, not from where video did.
+#[test]
+fn each_lane_of_a_late_named_period_goes_on_from_its_own_end() {
+    let boundary = 24 * MICROS;
+    let late = 5 * MICROS;
+    let mut base = with_utc(Addressing::Number);
+    base.tsb_us = Some(120 * MICROS);
+    let video_segments = 4;
+    let early_s = 6;
+    let mut synth = with_utc(Addressing::Number);
+    synth.tsb_us = base.tsb_us;
+    synth.mpd_override = Some(Box::new(move |at_utc| {
+        let single = base.mpd_at(at_utc);
+        let video_at = single.find("contentType=\"video\"").expect("video set");
+        let video_end = video_at + single[video_at..].find("</AdaptationSet>").unwrap();
+        let video = edit_templates(&single[video_at..video_end], |template| {
+            let duration = attr(template, "duration");
+            template.replacen(
+                &format!("duration=\"{duration}\""),
+                &format!(
+                    "duration=\"{}\" availabilityTimeOffset=\"{early_s}\"",
+                    duration * video_segments
+                ),
+                1,
+            )
+        });
+        let single = format!("{}{video}{}", &single[..video_at], &single[video_end..]);
+        Some(if at_utc - AST_US < boundary + late {
+            single
+        } else {
+            continuous_second_period(&single, boundary)
+        })
+    }));
+    let mut dash = test_harness::dash::dash_config();
+    dash.use_availability_time_offset = true;
+    let (mut sim, _) = sim_with(synth, 8 * MICROS, dash);
+    sim.run_for(50 * MICROS as u64);
+    no_fatal(&sim);
+    assert!(sim.errors.is_empty(), "{:?}", sim.errors);
+    let mut numbers: std::collections::BTreeMap<String, Vec<u64>> = Default::default();
+    for l in sim.requests(Kind::Segment) {
+        if let Some((rep, n)) = common::synth::parse_segment_url(&l.url) {
+            numbers.entry(rep).or_default().push(n);
+        }
+    }
+    for (rep, ns) in &numbers {
+        assert!(
+            ns.windows(2).all(|w| w[1] == w[0] + 1),
+            "{rep}: every segment once, none skipped: {ns:?}"
+        );
+    }
+    let audio_past = numbers["A"]
+        .iter()
+        .filter(|n| (**n as i64) * 2 * MICROS > boundary + late)
+        .count();
+    assert!(
+        audio_past > 0,
+        "audio went on past the refresh: {numbers:?}"
+    );
     assert_eq!(
         period_changes(&sim),
         vec![("P0".to_owned(), false), ("P1".to_owned(), true)]
