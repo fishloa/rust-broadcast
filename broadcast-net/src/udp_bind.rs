@@ -123,6 +123,40 @@ fn open(
     if let Some(n) = recv_buffer {
         socket.set_recv_buffer_size(usize::try_from(n.get()).unwrap_or(usize::MAX))?;
     }
+    if let Some(ttl) = options.send_ttl {
+        match addr.ip() {
+            IpAddr::V4(_) => {
+                let ttl = u8::try_from(ttl.get()).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "IPv4 multicast TTL is above 255",
+                    )
+                })?;
+                socket.set_multicast_ttl_v4(u32::from(ttl))?;
+            }
+            IpAddr::V6(_) => {
+                let hops = i32::try_from(ttl.get()).map_err(|_| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "IPv6 hop limit is above i32::MAX",
+                    )
+                })?;
+                let hops = u32::try_from(hops).unwrap_or(0);
+                socket.set_unicast_hops_v6(hops)?;
+                socket.set_multicast_hops_v6(hops)?;
+            }
+        }
+    }
+    if let Some(interface) = &options.send_interface {
+        match addr.ip() {
+            IpAddr::V4(_) => {
+                socket.set_multicast_if_v4(&interface.ipv4())?;
+            }
+            IpAddr::V6(_) => {
+                socket.set_multicast_if_v6(interface.ipv6_index())?;
+            }
+        }
+    }
     socket.bind(&SockAddr::from(addr))?;
     if let Some(join) = &options.join {
         join_group(&socket, join)?;
@@ -195,6 +229,27 @@ mod tests {
 
     /// Without a receive-buffer request there is nothing to fall back from, so
     /// a failed bind is reported as-is instead of retried (audit a23cp #3436).
+    #[test]
+    fn a_send_ttl_above_255_is_refused_for_an_ipv4_socket() {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let options = UdpOptions::new()
+            .with_send_ttl(NonZeroU32::new(256).expect("non-zero"));
+        let error = bind_udp(addr, &options).expect_err("TTL above 255 is refused");
+        assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{error}");
+    }
+
+    #[test]
+    fn a_send_ttl_and_interface_are_applied_to_a_real_socket() {
+        let addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 0));
+        let options = UdpOptions::new()
+            .with_send_ttl(NonZeroU32::new(4).expect("non-zero"))
+            .with_send_interface(crate::net::MulticastInterface::V4(Ipv4Addr::LOCALHOST));
+        let socket = bind_udp(addr, &options).expect("bind");
+        let sock = socket2::SockRef::from(&socket);
+        assert_eq!(sock.multicast_ttl_v4().expect("TTL"), 4);
+        assert_eq!(sock.multicast_if_v4().expect("interface"), Ipv4Addr::LOCALHOST);
+    }
+
     #[test]
     fn a_failed_bind_without_a_recv_buffer_request_is_not_retried() {
         let calls = Cell::new(0u32);

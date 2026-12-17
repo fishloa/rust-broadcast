@@ -29,6 +29,15 @@ pub struct UdpOptions {
     /// Join a multicast group after the bind; `None` leaves the socket
     /// unicast-only.
     pub join: Option<MulticastJoin>,
+    /// Requested time to live of sent datagrams (the IPv4 multicast TTL,
+    /// RFC 1112 section 6.1; the IPv6 unicast or multicast hop limit,
+    /// RFC 3493 section 5.2); `None` keeps the OS default. Applies to a
+    /// socket that sends.
+    pub send_ttl: Option<NonZeroU32>,
+    /// Interface sent datagrams leave by (`IP_MULTICAST_IF` /
+    /// `IPV6_MULTICAST_IF`, RFC 1112 section 6.1, RFC 3493 section 5.2);
+    /// `None` leaves the OS route's choice. Applies to a socket that sends.
+    pub send_interface: Option<MulticastInterface>,
 }
 
 impl UdpOptions {
@@ -40,6 +49,8 @@ impl UdpOptions {
             reuse_address: false,
             reuse_port: false,
             join: None,
+            send_ttl: None,
+            send_interface: None,
         }
     }
 
@@ -68,6 +79,21 @@ impl UdpOptions {
     #[must_use]
     pub fn with_join(mut self, join: MulticastJoin) -> Self {
         self.join = Some(join);
+        self
+    }
+
+    /// Request a time to live (IPv4) or hop limit (IPv6) of `ttl` on sent
+    /// datagrams.
+    #[must_use]
+    pub const fn with_send_ttl(mut self, ttl: NonZeroU32) -> Self {
+        self.send_ttl = Some(ttl);
+        self
+    }
+
+    /// Send datagrams out of `interface`.
+    #[must_use]
+    pub fn with_send_interface(mut self, interface: MulticastInterface) -> Self {
+        self.send_interface = Some(interface);
         self
     }
 
@@ -308,6 +334,18 @@ mod tests {
         assert!(!options.reuse_address);
         assert!(!options.reuse_port);
         assert_eq!(options.join, None);
+        assert_eq!(options.send_ttl, None);
+        assert_eq!(options.send_interface, None);
+    }
+
+    #[test]
+    fn the_send_setters_carry_ttl_and_interface() {
+        let interface = MulticastInterface::V4(Ipv4Addr::new(10, 0, 0, 2));
+        let options = UdpOptions::new()
+            .with_send_ttl(NonZeroU32::new(16).unwrap())
+            .with_send_interface(interface.clone());
+        assert_eq!(options.send_ttl, NonZeroU32::new(16));
+        assert_eq!(options.send_interface, Some(interface));
     }
 
     #[test]
