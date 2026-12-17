@@ -36,6 +36,15 @@ fn chunk_arrival_ms(k: u64) -> u64 {
     START_MS + (position / CHUNK_FRAMES) * CHUNK_MS
 }
 
+/// A source restart at decode position `at`: a send clock jump beyond the
+/// step limit, or a flagged discontinuity with the send clock restarting at
+/// `base` (or continuing when `None`).
+#[derive(Clone, Copy, Debug)]
+enum Restart {
+    Jump(u64),
+    Discontinuity { at: u64, base: Option<u64> },
+}
+
 struct RtpRun {
     first_release: Vec<u64>,
     late_frames: Vec<usize>,
@@ -44,6 +53,51 @@ struct RtpRun {
     whole_frame_bursts_after_warm_up: usize,
     late_after_warm_up: usize,
     worst_added_latency: u64,
+    arrivals: Vec<u64>,
+    latencies: Vec<u64>,
+}
+
+/// The two phases after a re-anchor at decode position `at`, asserted on
+/// every frame from it on. While the anchor slews out the re-anchoring
+/// frame's excess (at most one chunk span, itself at most the budget, since
+/// that frame cannot be known to be its chunk's least delayed), a frame's
+/// latency is at most twice the budget plus one interval plus `max_hold`.
+/// Once `budget / max_slew_rate` plus one drift window has elapsed it is
+/// back within the budget plus one interval plus `max_hold`. No frame
+/// bursts whole in either phase.
+fn assert_reanchor_phases(run: &RtpRun, config: PacerConfig, at: u64, what: &str) {
+    let max_hold = u64::try_from(
+        RtpSpreadConfig::for_profile(Profile::Server)
+            .max_hold
+            .as_nanos(),
+    )
+    .unwrap();
+    let budget = u64::try_from(config.latency_budget.as_nanos()).unwrap();
+    let normal = budget + FRAME_MS * NS_PER_MS + max_hold;
+    let transient = normal + budget;
+    let rate = u64::try_from(config.max_slew_rate.as_nanos()).unwrap();
+    let settle = budget * 1_000 / (rate / NS_PER_MS)
+        + u64::try_from(config.drift_rebase_interval.as_nanos()).unwrap();
+    let index = usize::try_from(at).unwrap();
+    let reanchored = run.arrivals[index];
+    for (frame, latency) in run.latencies.iter().enumerate().skip(index) {
+        let bound = if run.arrivals[frame] < reanchored + settle {
+            transient
+        } else {
+            normal
+        };
+        assert!(
+            *latency <= bound,
+            "{what}: frame {frame} latency {latency} ns > {bound} ({} ms after the re-anchor)",
+            (run.arrivals[frame] - reanchored) / NS_PER_MS
+        );
+    }
+    let bursts: Vec<&usize> = run
+        .whole_frame_bursts
+        .iter()
+        .filter(|frame| **frame >= index)
+        .collect();
+    assert!(bursts.is_empty(), "{what}: whole-frame bursts {bursts:?}");
 }
 
 fn chunked_rtp(config: PacerConfig) -> RtpRun {
@@ -57,7 +111,7 @@ fn chunked_rtp(config: PacerConfig) -> RtpRun {
 /// `delay.1` ms late, a lasting rise in arrival delay.
 fn chunked_rtp_with(
     config: PacerConfig,
-    restart: Option<u64>,
+    restart: Option<Restart>,
     delay: Option<(u64, u64)>,
 ) -> RtpRun {
     let mut pacer: RtpSendPacer<u32> =
@@ -86,12 +140,19 @@ fn chunked_rtp_with(
         while arrivals.get(next).is_some_and(|a| *a <= now) {
             let tag = u32::try_from(next).unwrap();
             let packets = (0..PACKETS).map(|i| tag * 1_000 + i).collect();
-            let jump = if restart.is_some_and(|at| next as u64 >= at) {
-                RESTART_JUMP_TICKS
-            } else {
-                0
+            let k = next as u64;
+            let continuing = k * FRAME_MS * 90;
+            let send_ts = match restart {
+                Some(Restart::Jump(at)) if k >= at => continuing + RESTART_JUMP_TICKS,
+                Some(Restart::Discontinuity { at, base }) if k >= at => {
+                    if k == at {
+                        pacer.on_discontinuity();
+                    }
+                    base.map_or(continuing, |base| base + (k - at) * FRAME_MS * 90)
+                }
+                _ => continuing,
             };
-            let send_ts = u32::try_from(next as u64 * FRAME_MS * 90 + jump).unwrap();
+            let send_ts = u32::try_from(send_ts % (1 << 32)).unwrap();
             pacer
                 .push_frame(packets, send_ts, Instant::from_nanos(now))
                 .unwrap();
@@ -114,6 +175,12 @@ fn chunked_rtp_with(
         whole_frame_bursts_after_warm_up: 0,
         late_after_warm_up: 0,
         worst_added_latency: 0,
+        arrivals: arrivals.clone(),
+        latencies: releases
+            .iter()
+            .zip(&arrivals)
+            .map(|(at, arrival)| at[at.len() - 1] - arrival)
+            .collect(),
     };
     for (index, at) in releases.iter().enumerate() {
         assert_eq!(at.len(), PACKETS as usize, "frame {index}");
@@ -292,17 +359,11 @@ fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
 
 #[test]
 fn a_reanchor_keeps_the_held_latency_so_a_chunked_stream_never_bursts_after_it() {
-    let restart = 12 * 400;
+    let restart = 12 * 400 + 5;
     let config = PacerConfig::for_rtp_profile(Profile::Server);
-    let run = chunked_rtp_with(config, Some(restart), None);
+    let run = chunked_rtp_with(config, Some(Restart::Jump(restart)), None);
     assert_eq!(run.reanchors, 1, "the restart re-anchors once");
-    let after: Vec<usize> = run
-        .whole_frame_bursts
-        .iter()
-        .copied()
-        .filter(|index| *index as u64 >= restart)
-        .collect();
-    assert_eq!(after, Vec::<usize>::new(), "no burst after the re-anchor");
+    assert_reanchor_phases(&run, config, restart, "re-anchor");
 }
 
 #[test]
@@ -462,4 +523,196 @@ fn a_decay_of_the_held_latency_slews_over_the_next_window_without_a_burst() {
     }
     let largest = per_instant.values().max().copied().unwrap_or(0);
     assert!(largest <= 2, "{largest} packets left at one instant");
+}
+
+/// A deterministic uniform jitter source (64-bit LCG, Knuth's MMIX
+/// constants).
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+
+    /// Uniform in `[-bound, bound]` nanoseconds.
+    fn jitter(&mut self, bound: u64) -> i128 {
+        i128::from(self.next() % (2 * bound + 1)) - i128::from(bound)
+    }
+}
+
+struct Clean {
+    late: u64,
+    worst_early: i128,
+}
+
+/// A perfect sender clock: frame `k` is due at its DTS, arrives uniformly
+/// within `jitter` of it (never before the previous frame), and is paced on
+/// the shipped RTP preset. Counts Late frames after the first drift window
+/// (before it closes no latency can be held, so the first frame's own jitter
+/// decides) and the furthest any frame's target sat earlier than its DTS
+/// plus the held latency, less the jitter and the deadband.
+fn clean_stream(
+    hours: u64,
+    interval_of: &mut dyn FnMut(u64) -> u64,
+    jitter: u64,
+    seed: u64,
+) -> Clean {
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let mut pacer: RtpSendPacer<u32> =
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+    let mut rng = Lcg(seed);
+    let end = hours * 3_600 * 1_000 * NS_PER_MS;
+    let start = i128::from(START_MS * NS_PER_MS);
+    let slack =
+        i128::from(jitter) + i128::try_from(config.drift_rebase_tolerance.as_nanos()).unwrap();
+    let mut ideal = 0u64;
+    let mut previous = 0i128;
+    let mut clean = Clean {
+        late: 0,
+        worst_early: 0,
+    };
+    let mut k = 0u32;
+    while ideal < end {
+        let arrival = (start + i128::from(ideal) + rng.jitter(jitter)).max(previous);
+        previous = arrival;
+        let now = Instant::from_nanos(u64::try_from(arrival).unwrap());
+        let ts =
+            u32::try_from((u128::from(ideal) * 90_000 / 1_000_000_000) % (1u128 << 32)).unwrap();
+        pacer.push_frame(vec![k], ts, now).unwrap();
+        let warm = u128::from(ideal) >= config.drift_rebase_interval.as_nanos();
+        if pacer
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, RtpPacingEvent::Late { .. }))
+            && warm
+        {
+            clean.late += 1;
+        }
+        if let Some(due) = pacer.next_deadline() {
+            let floor = start
+                + i128::from(ideal)
+                + i128::try_from(pacer.stats().latency.as_nanos()).unwrap()
+                - slack;
+            clean.worst_early = clean.worst_early.max(floor - i128::from(due.as_nanos()));
+        }
+        while pacer.poll(Instant::from_nanos(u64::MAX >> 1)).is_some() {}
+        ideal += interval_of(u64::from(k));
+        k = k.wrapping_add(1);
+    }
+    clean
+}
+
+#[test]
+fn a_clean_25_fps_stream_with_5_ms_jitter_is_never_late_over_24_hours() {
+    let run = clean_stream(24, &mut |_| FRAME_MS * NS_PER_MS, 5 * NS_PER_MS, 1);
+    assert_eq!(run.late, 0, "Late frames over 24 h");
+    assert!(
+        run.worst_early <= 0,
+        "a target sat {} ns before its latency allows",
+        run.worst_early
+    );
+}
+
+#[test]
+fn clean_streams_at_other_rates_and_jitters_are_never_late() {
+    for (fps, jitter_ms, seed) in [(5u64, 5u64, 2u64), (50, 8, 3), (25, 15, 4)] {
+        let run = clean_stream(
+            6,
+            &mut |_| 1_000 * NS_PER_MS / fps,
+            jitter_ms * NS_PER_MS,
+            seed,
+        );
+        assert_eq!(run.late, 0, "{fps} fps ±{jitter_ms} ms: Late frames");
+        assert!(
+            run.worst_early <= 0,
+            "{fps} fps ±{jitter_ms} ms: {} ns early",
+            run.worst_early
+        );
+    }
+}
+
+#[test]
+fn a_random_variable_frame_rate_stream_is_never_late() {
+    let mut rng = Lcg(5);
+    let run = clean_stream(
+        6,
+        &mut |_| (15 + rng.next() % 66) * NS_PER_MS,
+        5 * NS_PER_MS,
+        6,
+    );
+    assert_eq!(run.late, 0, "VFR 15-80 ms: Late frames");
+    assert!(run.worst_early <= 0, "VFR: {} ns early", run.worst_early);
+}
+
+#[test]
+fn a_restart_mid_chunk_never_bursts_however_the_send_clock_restarts() {
+    let at = 12 * 300 + 5;
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    for restart in [
+        Restart::Jump(at),
+        Restart::Discontinuity { at, base: Some(0) },
+        Restart::Discontinuity { at, base: Some(7) },
+        Restart::Discontinuity { at, base: None },
+    ] {
+        let run = chunked_rtp_with(config, Some(restart), None);
+        assert_eq!(run.whole_frame_bursts_after_warm_up, 0, "{restart:?}");
+        assert_reanchor_phases(&run, config, at, &format!("{restart:?}"));
+    }
+}
+
+#[test]
+fn a_stale_now_mid_slew_never_reapplies_the_slew() {
+    use buffering_runtime::pacer::{PacerCore, Reading, Rtp};
+    let config = PacerConfig::for_rtp_profile(Profile::Server)
+        .with_latency_decay_windows(SHORT_DECAY_WINDOWS)
+        .unwrap();
+    let frames_per_window =
+        u64::try_from(config.drift_rebase_interval.as_millis()).unwrap() / FRAME_MS;
+    let slew_from = frames_per_window * (1 + u64::from(SHORT_DECAY_WINDOWS));
+    let run = |stale: bool| -> Vec<Option<Instant>> {
+        let mut core = PacerCore::<Rtp<90_000>>::new(config).unwrap();
+        let mut targets = Vec::new();
+        for k in 0..slew_from + frames_per_window * 3 {
+            let ideal = (START_MS + k * FRAME_MS) * NS_PER_MS;
+            let now = if (25..30).contains(&k) {
+                (START_MS + 25 * FRAME_MS + 185) * NS_PER_MS
+            } else {
+                ideal
+            };
+            if stale && k == slew_from + frames_per_window / 2 {
+                let _ = core.observe(Reading::at(Instant::from_nanos(
+                    ideal - frames_per_window / 4 * FRAME_MS * NS_PER_MS,
+                )));
+            }
+            let ts = u32::try_from(k * FRAME_MS * 90).unwrap();
+            targets.push(
+                core.observe(Reading::rtp(ts, 90_000, Instant::from_nanos(now)))
+                    .unwrap()
+                    .at(),
+            );
+        }
+        targets
+    };
+    let (with_stale, without) = (run(true), run(false));
+    let first_difference = with_stale.iter().zip(&without).position(|(a, b)| a != b);
+    assert_eq!(first_difference, None, "a stale now changes a target");
+}
+
+#[test]
+fn the_slew_rate_must_be_positive_and_the_presets_share_it() {
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    assert!(config.with_max_slew_rate(Duration::ZERO).is_err());
+    assert_eq!(
+        config.max_slew_rate,
+        buffering_runtime::pacer::MAX_SLEW_RATE
+    );
+    assert_eq!(config.max_slew_rate, Duration::from_millis(10));
+    assert_eq!(
+        PacerConfig::for_profile(Profile::Server).max_slew_rate,
+        config.max_slew_rate
+    );
 }

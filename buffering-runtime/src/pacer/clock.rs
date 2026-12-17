@@ -17,13 +17,17 @@
 //! offset `target - now` (the least-delayed arrival) and the smallest. At the
 //! first reading after the interval, when the window held at least two
 //! samples, the held latency is updated from their spread (up to
-//! `latency_budget`; it rises at once and decays only after
-//! `latency_decay_windows` windows that needed less, by at most the
-//! deadband per window), and when the largest offset lies further than the
-//! `drift_rebase_tolerance` deadband from the held latency the anchor moves
-//! by the difference (clamped at `Instant` zero). The least-delayed reading
-//! of the window is then held at the budgeted latency: at a budget of zero it
-//! would have been released at its arrival (the live edge). Late arrivals,
+//! `latency_budget`). It rises at once and moves the anchor later by exactly
+//! the rise; otherwise it approaches the largest need of the last
+//! `latency_decay_windows` windows by at most the deadband per window, each
+//! decrease slewed onto the anchor linearly over the following window from
+//! the latency actually applied, never below the held one. Separately, when
+//! the least-delayed reading's offset, less the applied latency, lies further
+//! than the `drift_rebase_tolerance` deadband from zero, the clock drift is
+//! corrected: a later anchor at once, an earlier one slewed over the next
+//! window when a budget is set and at once at budget zero (the live edge,
+//! where the least-delayed reading is released at its arrival). The anchor
+//! is clamped at `Instant` zero. Late arrivals,
 //! such as a stall burst, never raise the largest offset; an early outlier
 //! moves the anchor at most once and the next window moves it back.
 //!
@@ -90,6 +94,12 @@ pub const RTP_LATENCY_BUDGET: Duration = Duration::from_millis(500);
 /// late. The 25 fps I-P-B-B soak with jitter and stalls needs 10; 15 keeps a
 /// margin. Inert at a zero budget (the PCR preset).
 pub const LATENCY_DECAY_WINDOWS: u32 = 15;
+
+/// Fastest the anchor may move earlier, per second of wall time (10 ms, a 1 %
+/// speed-up a viewer does not notice): a 480 ms chunk gap then moves it at
+/// most 4.8 ms, well under one frame, so a downward slew never bursts a
+/// frame. Moving it later is never limited.
+pub const MAX_SLEW_RATE: Duration = Duration::from_millis(10);
 
 /// Samples a drift window needs before it may move the anchor: one
 /// sample cannot tell an outlier from the timeline.
@@ -409,14 +419,27 @@ pub struct PacerConfig {
     pub offset_settle: Duration,
     /// Latency the pacer may add to smooth a bursty arrival. Over each drift
     /// window the spread of the reading offsets (largest minus smallest)
-    /// up to this budget is held on the least-delayed reading, so the
-    /// most-delayed one is at most the excess late. Zero keeps the live
-    /// edge: the least-delayed reading is released at its arrival.
+    /// up to this budget is held on the least-delayed reading, so a later
+    /// reading that stays within the largest spread of the recent windows is
+    /// not late. Zero keeps the live edge: the least-delayed reading is
+    /// released at its arrival.
     pub latency_budget: Duration,
-    /// Consecutive drift windows that must need less latency than is held
-    /// before the held latency decays, by at most `drift_rebase_tolerance`
-    /// per window. A larger need raises it at once.
+    /// Drift windows whose largest need the held latency decays toward, by
+    /// at most `drift_rebase_tolerance` per window, each decrease slewed onto
+    /// the anchor over the following window. A larger need raises it at
+    /// once.
     pub latency_decay_windows: u32,
+    /// Fastest a downward anchor movement (a held-latency decrease, an
+    /// earlier drift correction) may proceed, as the movement allowed per
+    /// second of wall time. Each such slew runs over the longer of one drift
+    /// window and `total / max_slew_rate` seconds. With a zero latency
+    /// budget (the live-edge mode) a drift correction steps at once instead.
+    /// After a re-anchor the anchor slews out the re-anchoring reading's
+    /// excess (at most one chunk span, at most the budget): until
+    /// `latency_budget / max_slew_rate` plus one drift window has elapsed a
+    /// frame's latency is at most twice the budget plus one interval plus
+    /// `max_hold`, then at most the budget plus one interval plus `max_hold`.
+    pub max_slew_rate: Duration,
 }
 
 impl PacerConfig {
@@ -433,6 +456,7 @@ impl PacerConfig {
             offset_settle: OFFSET_SETTLE,
             latency_budget: PCR_LATENCY_BUDGET,
             latency_decay_windows: LATENCY_DECAY_WINDOWS,
+            max_slew_rate: MAX_SLEW_RATE,
         }
     }
 
@@ -533,6 +557,16 @@ impl PacerConfig {
         Ok(self)
     }
 
+    /// Replace [`Self::max_slew_rate`] and re-validate.
+    ///
+    /// # Errors
+    /// [`Error::InvalidConfig`] when zero.
+    pub fn with_max_slew_rate(mut self, value: Duration) -> Result<Self, Error> {
+        self.max_slew_rate = value;
+        self.validate()?;
+        Ok(self)
+    }
+
     /// Check every field and the combinations that would make the policy
     /// contradict itself, against the PCR clock.
     ///
@@ -572,6 +606,9 @@ impl PacerConfig {
         }
         if self.latency_decay_windows == 0 {
             return invalid(ConfigField::PacerLatencyDecay);
+        }
+        if self.max_slew_rate.is_zero() {
+            return invalid(ConfigField::PacerSlewRate);
         }
         if self.drift_rebase_tolerance >= self.drift_rebase_interval
             || self.drift_rebase_tolerance >= self.behind_threshold
@@ -762,17 +799,46 @@ pub struct PacerCore<C: MediaClock> {
     stats: PacerStats,
     last_behind: Duration,
     needs: VecDeque<Duration>,
-    slew: Option<Slew>,
+    applied_latency: u64,
+    latency_slew: Option<Slew>,
+    drift_slew: Option<Slew>,
 }
 
-/// A decrease of the held latency, moved onto the anchor linearly over one
-/// drift window: `total * elapsed / window` nanoseconds have been applied at
-/// `elapsed` since `from`, exactly `total` at the end.
+/// A downward anchor movement applied linearly over `span` nanoseconds:
+/// `total * elapsed / span` nanoseconds have been applied at `elapsed` since
+/// `from`, exactly `total` at the end.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Slew {
     from: Instant,
+    span: u64,
     total: u64,
     applied: u64,
+}
+
+impl Slew {
+    fn remaining(self) -> u64 {
+        self.total.saturating_sub(self.applied)
+    }
+}
+
+/// Move `slew` on to `now` and return the nanoseconds to apply now.
+/// `applied` never falls, so a `now` earlier than one already seen applies
+/// nothing again.
+fn advance(slew: &mut Option<Slew>, now: Instant) -> u64 {
+    let Some(current) = *slew else {
+        return 0;
+    };
+    let elapsed = nanos(now.saturating_duration_since(current.from)).min(current.span);
+    let due = u64::try_from(
+        u128::from(current.total) * u128::from(elapsed) / u128::from(current.span.max(1)),
+    )
+    .unwrap_or(current.total)
+    .max(current.applied);
+    *slew = (elapsed < current.span).then_some(Slew {
+        applied: due,
+        ..current
+    });
+    due - current.applied
 }
 
 /// The reading offsets of one drift window, in nanoseconds.
@@ -824,7 +890,9 @@ impl<C: MediaClock> PacerCore<C> {
             },
             last_behind: Duration::ZERO,
             needs: VecDeque::new(),
-            slew: None,
+            applied_latency: 0,
+            latency_slew: None,
+            drift_slew: None,
         })
     }
 
@@ -832,7 +900,8 @@ impl<C: MediaClock> PacerCore<C> {
     /// reading anchors a fresh timeline at the caller's `now`.
     pub fn on_discontinuity(&mut self) {
         self.last_behind = Duration::ZERO;
-        self.slew = None;
+        self.latency_slew = None;
+        self.drift_slew = None;
         self.anchor_clock = None;
         self.last_clock = None;
         self.window = None;
@@ -932,7 +1001,11 @@ impl<C: MediaClock> PacerCore<C> {
                 self.stats.drift_rebases += 1;
                 event = Some(PacerEvent::DriftRebased);
             }
-            self.track_window(offset - i128::from(self.slew_remaining()));
+            self.track_window(
+                offset
+                    - i128::from(self.applied_latency)
+                    - i128::from(self.drift_slew.map_or(0, Slew::remaining)),
+            );
         }
         if reading.is_reading() && self.renormalise() {
             offset = i128::from(self.anchor_wall.as_nanos())
@@ -961,6 +1034,15 @@ impl<C: MediaClock> PacerCore<C> {
         })
     }
 
+    /// Close a drift window: hold the latency its spread needs and correct
+    /// the clock drift its least-delayed reading shows. Returns the shift to
+    /// move the anchor by at once (positive: earlier), if any. A rise of the
+    /// held latency moves the anchor later at once by exactly the rise; a
+    /// decrease is slewed from the latency actually applied, never below the
+    /// held one. A drift correction moves the anchor later at once; with a
+    /// latency budget it moves it earlier by a slew over the next window (at
+    /// budget zero, the live edge, at once). Only the drift correction has a
+    /// deadband.
     fn correct_drift(&mut self, now: Instant) -> Option<i128> {
         if now.saturating_duration_since(self.window_start) < self.config.drift_rebase_interval {
             return None;
@@ -970,21 +1052,27 @@ impl<C: MediaClock> PacerCore<C> {
         if window.samples < MIN_DRIFT_SAMPLES {
             return None;
         }
-        let held = self.stats.latency;
         self.hold_latency(span(window.highest - window.lowest));
-        let reference = if self.stats.latency < held {
-            self.slew = Some(Slew {
-                from: now,
-                total: nanos(held - self.stats.latency),
-                applied: 0,
-            });
-            held
+        let held = nanos(self.stats.latency);
+        let mut shift = 0i128;
+        if held >= self.applied_latency {
+            shift -= i128::from(held - self.applied_latency);
+            self.applied_latency = held;
+            self.latency_slew = None;
+            self.drift_slew = None;
         } else {
-            self.stats.latency
-        };
-        let error = window.highest - i128::from(nanos(reference));
+            self.latency_slew = Some(self.slew(now, self.applied_latency - held));
+        }
         let deadband = i128::from(nanos(self.config.drift_rebase_tolerance));
-        (error.abs() > deadband).then_some(error)
+        let smoothing = !self.config.latency_budget.is_zero();
+        if window.highest < -deadband || (window.highest > deadband && !smoothing) {
+            shift += window.highest;
+        } else if window.highest > deadband {
+            let earlier = u64::try_from(window.highest).unwrap_or(u64::MAX);
+            let total = earlier.saturating_add(self.drift_slew.map_or(0, Slew::remaining));
+            self.drift_slew = Some(self.slew(now, total));
+        }
+        (shift != 0).then_some(shift)
     }
 
     /// Hold the largest need of the last `latency_decay_windows` windows
@@ -1008,29 +1096,28 @@ impl<C: MediaClock> PacerCore<C> {
         };
     }
 
-    fn advance_slew(&mut self, now: Instant) {
-        let Some(slew) = self.slew else {
-            return;
-        };
+    /// A slew of `total` nanoseconds from `now`, over the longer of one
+    /// drift window and `total / max_slew_rate` seconds.
+    fn slew(&self, now: Instant, total: u64) -> Slew {
         let window = nanos(self.config.drift_rebase_interval);
-        let elapsed = nanos(now.saturating_duration_since(slew.from)).min(window);
-        let due =
-            u64::try_from(u128::from(slew.total) * u128::from(elapsed) / u128::from(window.max(1)))
-                .unwrap_or(slew.total);
-        let step = due.saturating_sub(slew.applied);
-        self.anchor_wall = self
-            .anchor_wall
-            .checked_sub(Duration::from_nanos(step))
-            .unwrap_or(Instant::ZERO);
-        self.slew = (elapsed < window).then_some(Slew {
-            applied: due,
-            ..slew
-        });
+        let rate = u128::from(nanos(self.config.max_slew_rate).max(1));
+        let capped = (u128::from(total) * u128::from(NANOS_PER_SEC)).div_ceil(rate);
+        Slew {
+            from: now,
+            span: u64::try_from(capped).unwrap_or(u64::MAX).max(window),
+            total,
+            applied: 0,
+        }
     }
 
-    fn slew_remaining(&self) -> u64 {
-        self.slew
-            .map_or(0, |slew| slew.total.saturating_sub(slew.applied))
+    fn advance_slew(&mut self, now: Instant) {
+        let latency = advance(&mut self.latency_slew, now);
+        self.applied_latency = self.applied_latency.saturating_sub(latency);
+        let drift = advance(&mut self.drift_slew, now);
+        self.anchor_wall = self
+            .anchor_wall
+            .checked_sub(Duration::from_nanos(latency.saturating_add(drift)))
+            .unwrap_or(Instant::ZERO);
     }
 
     fn track_window(&mut self, offset: i128) {
@@ -1054,7 +1141,7 @@ impl<C: MediaClock> PacerCore<C> {
         ahead: Duration,
         now: Instant,
     ) -> Option<ReanchorCause> {
-        let lead = ahead.saturating_sub(self.stats.latency);
+        let lead = ahead.saturating_sub(Duration::from_nanos(self.applied_latency));
         let (side, magnitude) = if behind > self.config.behind_threshold {
             (Side::Behind, behind)
         } else if lead > self.config.behind_threshold {
@@ -1087,7 +1174,9 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     fn reanchor(&mut self, now: Instant, behind: Duration, cause: ReanchorCause) -> Release {
-        self.slew = None;
+        self.latency_slew = None;
+        self.drift_slew = None;
+        self.applied_latency = nanos(self.stats.latency);
         self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = self.last_clock;
         self.window_start = now;
@@ -1143,7 +1232,8 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     fn anchor(&mut self, clock: C, now: Instant) {
-        self.slew = None;
+        self.latency_slew = None;
+        self.applied_latency = nanos(self.stats.latency);
         self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = Some(clock);
         self.last_clock = Some(clock);
