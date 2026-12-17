@@ -37,7 +37,6 @@ const TEST_TIMEOUT: Duration = Duration::from_secs(90);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(30);
 const POLL: Duration = Duration::from_millis(20);
-const SETTLE: Duration = Duration::from_millis(500);
 const PAYLOAD_LEN: usize = 512;
 const PACKETS: u32 = 200;
 const REFRESH_PERIOD: u64 = 50;
@@ -50,6 +49,12 @@ const SEED: [u8; 32] = [0x22; 32];
 const SEQ_SPACE: u32 = 1 << 31;
 const LIBSRT_BADSECRET_LINE: &str = "BADSECRET";
 const LIBSRT_CALLER_READY_LINE: &str = "Connecting to";
+/// What `srt-live-transmit` 1.5.x prints once its SRT target is connected and
+/// it starts forwarding its `udp://` source: a datagram fed before that line
+/// may be read and dropped, so payload 0 would never reach the peer.
+const LIBSRT_CALLER_TARGET_CONNECTED_LINE: &str = "SRT target connected";
+const LIBSRT_LISTENER_TARGET_CONNECTED_LINE: &str = "Accepted SRT target connection";
+const LIBSRT_LISTENER_SOURCE_CONNECTED_LINE: &str = "Accepted SRT source connection";
 
 fn thresholds() -> KmRefreshThresholds {
     KmRefreshThresholds::new(REFRESH_PERIOD, PRE_ANNOUNCE).expect("thresholds")
@@ -126,6 +131,19 @@ fn libsrt_lines(port: u16) -> Vec<String> {
         .iter()
         .find(|(bound, _)| *bound == port)
         .map_or_else(Vec::new, |(_, lines)| lines.clone())
+}
+
+/// Waits until libsrt's log under `port` shows `needle`.
+async fn wait_for_libsrt_line(port: u16, needle: &str) {
+    let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+    while !libsrt_lines(port).iter().any(|line| line.contains(needle)) {
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "libsrt never reported {needle:?}; stderr:\n{}",
+            libsrt_lines(port).join("\n")
+        );
+        tokio::time::sleep(POLL).await;
+    }
 }
 
 fn assert_no_badsecret(label: &str, port: u16) {
@@ -339,6 +357,7 @@ async fn our_caller_sends(key_len: usize) {
     let _libsrt = KillOnDrop(child);
     let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
     let mut caller = connect_through(&relay, key_len).await;
+    wait_for_libsrt_line(listen_port, LIBSRT_LISTENER_SOURCE_CONNECTED_LINE).await;
     send_waves(&mut caller).await;
     let received = recv_udp(&discard).await;
     assert_all_packets_arrived("libsrt listener", &received);
@@ -362,7 +381,7 @@ async fn our_caller_receives(key_len: usize) {
     let _libsrt = KillOnDrop(child);
     let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
     let mut caller = connect_through(&relay, key_len).await;
-    tokio::time::sleep(SETTLE).await;
+    wait_for_libsrt_line(listen_port, LIBSRT_LISTENER_TARGET_CONNECTED_LINE).await;
     let received = feed_and_receive(source_port, &mut caller).await;
     assert_all_packets_arrived("our caller", &received);
     relay.assert_switched("libsrt listener -> our caller", Way::ToCaller);
@@ -400,6 +419,7 @@ async fn our_listener_receives(key_len: usize) {
     });
     let _libsrt = KillOnDrop(child);
     let mut receiver = accepting.await.expect("accept task");
+    wait_for_libsrt_line(source_port, LIBSRT_CALLER_TARGET_CONNECTED_LINE).await;
     let received = feed_and_receive(source_port, &mut receiver).await;
     assert_all_packets_arrived("our listener", &received);
     relay.assert_switched("libsrt caller -> our listener", Way::ToListener);
