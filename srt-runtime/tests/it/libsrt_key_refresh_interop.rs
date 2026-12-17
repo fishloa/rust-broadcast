@@ -1,19 +1,26 @@
-//! libsrt key-refresh interop (issue #4994): our refreshed keys must be
-//! accepted and decryptable by a real `srt-live-transmit` peer, and a real
-//! peer's refreshed keys must decrypt in our own listener, across two or more
-//! switches in both AES-128 and AES-256.
+//! libsrt key-refresh interop (issues #4994, #4998): refreshed keys must
+//! survive two or more switches in every direction between our tokio sockets
+//! and a real `srt-live-transmit` peer, under AES-128 and AES-256:
 //!
-//! Refresh is driven by packet count: the caller sets short thresholds on the
-//! sides it owns, and libsrt is given the equivalent `kmrefresh` URI options.
-//! Every packet carries its index, so a refused or undecryptable key shows up
-//! as a missing payload rather than a merely shortened stream.
+//! - our caller sends to a libsrt listener, and receives from one;
+//! - our listener receives from a libsrt caller, and sends to one.
+//!
+//! Every datagram passes through a relay that reads the `KK` field of each
+//! encrypted DATA packet, so a key switch is observed on the wire rather than
+//! inferred from a log: each direction must flip parity at least `SWITCHES`
+//! times. Every payload carries its index, so a refused or undecryptable key
+//! shows up as a missing payload, and libsrt's own log must never report a
+//! refreshed Key Material as `BADSECRET`. libsrt refreshes after
+//! `kmrefreshrate` packets; our side after `REFRESH_PERIOD` packets.
 //!
 //! Skips loudly without the binary, and hard-fails under
 //! `SRT_REQUIRE_LIBSRT=1`.
 
 #![cfg(all(feature = "tokio", feature = "crypto"))]
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use test_fixtures::process::KillOnDrop;
 use tokio::net::UdpSocket as TokioUdpSocket;
@@ -21,7 +28,7 @@ use tokio::net::UdpSocket as TokioUdpSocket;
 use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, KeySeed};
 use srt_runtime::io::{IoConfig, SrtListener, SrtSocket, SrtSocketConfig};
 use srt_runtime::km_refresh::KmRefreshThresholds;
-use srt_runtime::packet::EncryptionField;
+use srt_runtime::packet::{DataPacket, EncryptionField, EncryptionKeyField};
 
 include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
@@ -29,8 +36,8 @@ include!("support/libsrt_spawn.rs");
 const TEST_TIMEOUT: Duration = Duration::from_secs(90);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 const RECEIVE_TIMEOUT: Duration = Duration::from_secs(30);
-const LOG_TIMEOUT: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(20);
+const SETTLE: Duration = Duration::from_millis(500);
 const PAYLOAD_LEN: usize = 512;
 const PACKETS: u32 = 200;
 const REFRESH_PERIOD: u64 = 50;
@@ -40,7 +47,9 @@ const PRE_ANNOUNCE: u64 = 5;
 const SWITCHES: usize = 2;
 const PASSPHRASE: &str = "0123456789abcdef";
 const SEED: [u8; 32] = [0x22; 32];
-const LIBSRT_KMREQ_LINE: &str = "processSrtMsg_KMREQ";
+const SEQ_SPACE: u32 = 1 << 31;
+const LIBSRT_BADSECRET_LINE: &str = "BADSECRET";
+const LIBSRT_CALLER_READY_LINE: &str = "Connecting to";
 
 fn thresholds() -> KmRefreshThresholds {
     KmRefreshThresholds::new(REFRESH_PERIOD, PRE_ANNOUNCE).expect("thresholds")
@@ -76,6 +85,14 @@ fn socket_config(key_len: usize) -> SrtSocketConfig {
     )
 }
 
+/// The libsrt URI options of an encrypted peer that refreshes its keys on the
+/// same packet count as ours.
+fn libsrt_crypto(key_len: usize) -> String {
+    format!(
+        "passphrase={PASSPHRASE}&pbkeylen={key_len}&kmrefreshrate={REFRESH_PERIOD}&kmpreannounce={PRE_ANNOUNCE}"
+    )
+}
+
 fn payload(index: u32) -> Vec<u8> {
     let mut bytes = vec![0u8; PAYLOAD_LEN];
     bytes[..4].copy_from_slice(&index.to_be_bytes());
@@ -93,22 +110,14 @@ fn indexes(bytes: &[u8]) -> Vec<u32> {
 }
 
 fn assert_all_packets_arrived(label: &str, bytes: &[u8]) {
-    assert_eq!(
-        bytes.len(),
-        PAYLOAD_LEN * PACKETS as usize,
-        "{label}: short stream"
-    );
     let received = indexes(bytes);
     let want: Vec<u32> = (0..PACKETS).collect();
     assert_eq!(
-        received, want,
+        received.get(..want.len()).unwrap_or(&received),
+        want.as_slice(),
         "{label}: payloads lost or undecryptable across key switches"
     );
 }
-
-const LIBSRT_LISTENER_CONNECTED_LINE: &str = "Accepted SRT source connection";
-const LIBSRT_CALLER_CONNECTED_LINE: &str = "Media path:";
-const LIBSRT_BADSECRET_LINE: &str = "Rx process failure - BADSECRET";
 
 fn libsrt_lines(port: u16) -> Vec<String> {
     LIBSRT_STDERR
@@ -119,29 +128,135 @@ fn libsrt_lines(port: u16) -> Vec<String> {
         .map_or_else(Vec::new, |(_, lines)| lines.clone())
 }
 
-fn libsrt_lines_after(port: u16, marker: &str) -> Vec<String> {
+fn assert_no_badsecret(label: &str, port: u16) {
     let lines = libsrt_lines(port);
-    lines
+    let failures: Vec<&String> = lines
         .iter()
-        .position(|line| line.contains(marker))
-        .map_or(Vec::new(), |start| lines[start + 1..].to_vec())
+        .filter(|line| line.contains(LIBSRT_BADSECRET_LINE))
+        .collect();
+    assert!(
+        failures.is_empty(),
+        "{label}: libsrt refused a refreshed key: {failures:?}"
+    );
 }
 
-async fn wait_for_libsrt_lines(port: u16, needle: &str, marker: &str, min: usize) -> usize {
-    let deadline = tokio::time::Instant::now() + LOG_TIMEOUT;
-    loop {
-        let count = libsrt_lines_after(port, marker)
-            .iter()
-            .filter(|line| line.contains(needle))
-            .count();
-        if count >= min || tokio::time::Instant::now() >= deadline {
-            return count;
-        }
-        tokio::time::sleep(POLL).await;
+/// Which way a datagram crossed the relay.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Way {
+    /// From the caller to the listener.
+    ToListener,
+    /// From the listener to the caller.
+    ToCaller,
+}
+
+/// The key parity of every encrypted DATA packet seen in one direction, by
+/// sequence number (a retransmission overwrites its own entry).
+#[derive(Default)]
+struct Parities {
+    first_seq: Option<u32>,
+    by_offset: BTreeMap<u32, bool>,
+}
+
+impl Parities {
+    fn record(&mut self, seq: u32, odd: bool) {
+        let first = *self.first_seq.get_or_insert(seq);
+        self.by_offset
+            .insert(seq.wrapping_sub(first) % SEQ_SPACE, odd);
+    }
+
+    /// How many times the key parity changed, in sequence order.
+    fn switches(&self) -> usize {
+        self.by_offset
+            .values()
+            .zip(self.by_offset.values().skip(1))
+            .filter(|(a, b)| a != b)
+            .count()
     }
 }
 
-async fn recv_exact(discard: &TokioUdpSocket) -> Vec<u8> {
+/// A UDP relay between one SRT caller and one listener that records the key
+/// parity of the encrypted DATA packets in each direction.
+struct Relay {
+    addr: SocketAddr,
+    seen: Arc<Mutex<[Parities; 2]>>,
+    task: tokio::task::JoinHandle<()>,
+}
+
+impl Drop for Relay {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl Relay {
+    async fn to(listener: SocketAddr) -> Relay {
+        let front = TokioUdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind relay");
+        let back = TokioUdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind relay upstream");
+        back.connect(listener).await.expect("relay upstream");
+        let addr = front.local_addr().expect("relay addr");
+        let seen: Arc<Mutex<[Parities; 2]>> = Arc::default();
+        let record = Arc::clone(&seen);
+        let task = tokio::spawn(async move {
+            let mut caller: Option<SocketAddr> = None;
+            let mut from_caller = vec![0u8; 65536];
+            let mut from_listener = vec![0u8; 65536];
+            loop {
+                tokio::select! {
+                    got = front.recv_from(&mut from_caller) => {
+                        let Ok((n, peer)) = got else { return };
+                        caller = Some(peer);
+                        Relay::inspect(&record, Way::ToListener, &from_caller[..n]);
+                        let _ = back.send(&from_caller[..n]).await;
+                    }
+                    got = back.recv(&mut from_listener) => {
+                        let Ok(n) = got else { return };
+                        Relay::inspect(&record, Way::ToCaller, &from_listener[..n]);
+                        if let Some(peer) = caller {
+                            let _ = front.send_to(&from_listener[..n], peer).await;
+                        }
+                    }
+                }
+            }
+        });
+        Relay { addr, seen, task }
+    }
+
+    fn inspect(record: &Mutex<[Parities; 2]>, way: Way, datagram: &[u8]) {
+        let Ok(packet) = DataPacket::parse(datagram) else {
+            return;
+        };
+        let odd = match packet.key_flag {
+            EncryptionKeyField::Even => false,
+            EncryptionKeyField::Odd => true,
+            _ => return,
+        };
+        let mut seen = record
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        seen[usize::from(way == Way::ToCaller)].record(packet.seq_number, odd);
+    }
+
+    fn switches(&self, way: Way) -> usize {
+        self.seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)[usize::from(way == Way::ToCaller)]
+        .switches()
+    }
+
+    fn assert_switched(&self, label: &str, way: Way) {
+        let switches = self.switches(way);
+        assert!(
+            switches >= SWITCHES,
+            "{label}: the stream switched keys only {switches} times on the wire; expected at least {SWITCHES}"
+        );
+    }
+}
+
+async fn recv_udp(discard: &TokioUdpSocket) -> Vec<u8> {
     let mut out = Vec::new();
     let deadline = tokio::time::Instant::now() + RECEIVE_TIMEOUT;
     let want = PAYLOAD_LEN * PACKETS as usize;
@@ -159,95 +274,26 @@ async fn recv_exact(discard: &TokioUdpSocket) -> Vec<u8> {
     out
 }
 
-fn spawn_libsrt_listener(discard_port: u16, passphrase: &str, key_len: usize) -> (KillOnDrop, u16) {
-    let (child, port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
-        vec![
-            "-lfa:all".to_string(),
-            format!("srt://:{port}?passphrase={passphrase}&pbkeylen={key_len}"),
-            format!("udp://127.0.0.1:{discard_port}"),
-        ]
-    });
-    (KillOnDrop(child), port)
-}
-
-async fn our_caller_to_libsrt_listener(key_len: usize) {
-    skip_unless_tools!("srt-live-transmit" => "-version");
-    let discard = TokioUdpSocket::bind("127.0.0.1:0")
-        .await
-        .expect("bind discard");
-    let discard_port = discard.local_addr().expect("discard addr").port();
-    let (_libsrt, listen_port) = spawn_libsrt_listener(discard_port, PASSPHRASE, key_len);
-    let mut caller = tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        SrtSocket::connect(
-            SocketAddr::from(([127, 0, 0, 1], listen_port)),
-            socket_config(key_len),
-        ),
-    )
-    .await
-    .expect("caller connect deadline")
-    .expect("caller connect");
+/// Sends `PACKETS` numbered payloads over `socket` in waves.
+async fn send_waves(socket: &mut SrtSocket) {
     for wave in (0..PACKETS).step_by(WAVE as usize) {
         for index in wave..wave.saturating_add(WAVE).min(PACKETS) {
-            caller.send(&payload(index)).await.expect("send packet");
+            socket.send(&payload(index)).await.expect("send packet");
         }
         tokio::time::sleep(WAVE_GAP).await;
     }
-    let received = recv_exact(&discard).await;
-    let kmreqs = wait_for_libsrt_lines(
-        listen_port,
-        LIBSRT_KMREQ_LINE,
-        LIBSRT_LISTENER_CONNECTED_LINE,
-        SWITCHES,
-    )
-    .await;
-    assert_all_packets_arrived("libsrt listener", &received);
-    let failures = libsrt_lines_after(listen_port, LIBSRT_LISTENER_CONNECTED_LINE)
-        .iter()
-        .filter(|line| line.contains(LIBSRT_BADSECRET_LINE))
-        .count();
-    assert_eq!(failures, 0, "libsrt refused a refreshed key as BADSECRET");
-    assert!(
-        kmreqs >= SWITCHES,
-        "libsrt handled only {kmreqs} refreshed KMREQs; expected at least {SWITCHES} key switches"
-    );
 }
 
-async fn libsrt_caller_to_our_listener(key_len: usize) {
-    skip_unless_tools!("srt-live-transmit" => "-version");
-    let mut listener = SrtListener::bind("127.0.0.1:0", socket_config(key_len))
-        .await
-        .expect("bind listener");
-    let bound = listener.local_addr().expect("listener addr");
-    let accept = tokio::spawn(async move { listener.accept().await });
-    let (caller, source_port) = spawn_libsrt_ready(&[LIBSRT_UDP_SOURCE_BOUND_LINE], |port| {
-        vec![
-            "-lfa:all".to_string(),
-            format!("-chunk:{PAYLOAD_LEN}"),
-            format!("udp://127.0.0.1:{port}"),
-            format!(
-                "srt://127.0.0.1:{}?passphrase={}&pbkeylen={}&kmrefresh={}&kmpreannounce={}",
-                bound.port(),
-                PASSPHRASE,
-                key_len,
-                REFRESH_PERIOD,
-                PRE_ANNOUNCE,
-            ),
-        ]
-    });
-    let _caller = KillOnDrop(caller);
-    let mut receiver = tokio::time::timeout(CONNECT_TIMEOUT, accept)
-        .await
-        .expect("accept deadline")
-        .expect("accept")
-        .expect("accepted socket");
+/// Feeds numbered payloads into libsrt's `udp://` source at `source_port`
+/// until `receiver` has delivered `PACKETS` of them.
+async fn feed_and_receive(source_port: u16, receiver: &mut SrtSocket) -> Vec<u8> {
     let feeder = TokioUdpSocket::bind("127.0.0.1:0")
         .await
         .expect("bind feeder");
     let deadline = tokio::time::Instant::now() + RECEIVE_TIMEOUT;
-    let mut received: Vec<Vec<u8>> = Vec::new();
+    let mut received = Vec::new();
     let mut sent_index = 0u32;
-    while received.len() < PACKETS as usize {
+    while received.len() < PAYLOAD_LEN * PACKETS as usize {
         if tokio::time::Instant::now() >= deadline {
             break;
         }
@@ -260,57 +306,172 @@ async fn libsrt_caller_to_our_listener(key_len: usize) {
         }
         if let Ok(Ok(Some(bytes))) = tokio::time::timeout(POLL, receiver.recv()).await {
             assert_eq!(bytes.len(), PAYLOAD_LEN, "libsrt payload length");
-            received.push(bytes.to_vec());
+            received.extend_from_slice(&bytes);
         }
     }
-    let flat: Vec<u8> = received.into_iter().flatten().collect();
-    assert_all_packets_arrived("our listener", &flat);
-    for wave in (0..PACKETS).step_by(WAVE as usize) {
-        for index in wave..wave.saturating_add(WAVE).min(PACKETS) {
-            receiver
-                .send(&payload(index))
-                .await
-                .expect("listener sends to libsrt caller");
-        }
-        tokio::time::sleep(WAVE_GAP).await;
-    }
-    let kmreqs = wait_for_libsrt_lines(
-        source_port,
-        LIBSRT_KMREQ_LINE,
-        LIBSRT_CALLER_CONNECTED_LINE,
-        SWITCHES,
-    )
-    .await;
-    assert!(
-        kmreqs >= SWITCHES,
-        "libsrt handled only {kmreqs} refreshed KMREQs from our listener; expected at least {SWITCHES} key switches"
+    received
+}
+
+async fn connect_through(relay: &Relay, key_len: usize) -> SrtSocket {
+    tokio::time::timeout(CONNECT_TIMEOUT, SrtSocket::connect(relay.addr, socket_config(key_len)))
+        .await
+        .expect("caller connect deadline")
+        .expect("caller connect")
+}
+
+/// Our caller sends to a libsrt listener, which writes to a UDP sink.
+async fn our_caller_sends(key_len: usize) {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    let discard = TokioUdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind discard");
+    let discard_port = discard.local_addr().expect("discard addr").port();
+    let (child, listen_port) = spawn_libsrt_ready(&[LIBSRT_BOUND_LINE], |port| {
+        vec![
+            "-lfa:all".to_string(),
+            format!("srt://:{port}?{}", libsrt_crypto(key_len)),
+            format!("udp://127.0.0.1:{discard_port}"),
+        ]
+    });
+    let _libsrt = KillOnDrop(child);
+    let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
+    let mut caller = connect_through(&relay, key_len).await;
+    send_waves(&mut caller).await;
+    let received = recv_udp(&discard).await;
+    assert_all_packets_arrived("libsrt listener", &received);
+    relay.assert_switched("our caller -> libsrt listener", Way::ToListener);
+    assert_no_badsecret("our caller -> libsrt listener", listen_port);
+}
+
+/// A libsrt listener reads a UDP source and sends to our caller.
+async fn our_caller_receives(key_len: usize) {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    let source_port = free_udp_port();
+    let (child, listen_port) = spawn_libsrt_ready(
+        &[LIBSRT_UDP_SOURCE_BOUND_LINE, LIBSRT_BOUND_LINE],
+        |port| {
+            vec![
+                "-lfa:all".to_string(),
+                format!("-chunk:{PAYLOAD_LEN}"),
+                format!("udp://127.0.0.1:{source_port}"),
+                format!("srt://:{port}?{}", libsrt_crypto(key_len)),
+            ]
+        },
     );
+    let _libsrt = KillOnDrop(child);
+    let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
+    let mut caller = connect_through(&relay, key_len).await;
+    tokio::time::sleep(SETTLE).await;
+    let received = feed_and_receive(source_port, &mut caller).await;
+    assert_all_packets_arrived("our caller", &received);
+    relay.assert_switched("libsrt listener -> our caller", Way::ToCaller);
+    assert_no_badsecret("libsrt listener -> our caller", listen_port);
 }
 
-#[tokio::test]
-async fn libsrt_key_refresh_our_caller_aes128() {
-    tokio::time::timeout(TEST_TIMEOUT, our_caller_to_libsrt_listener(16))
+async fn our_listener(key_len: usize) -> (SrtListener, Relay) {
+    let listener = SrtListener::bind("127.0.0.1:0", socket_config(key_len))
+        .await
+        .expect("bind listener");
+    let bound = listener.local_addr().expect("listener addr");
+    let relay = Relay::to(bound).await;
+    (listener, relay)
+}
+
+async fn accept(mut listener: SrtListener) -> SrtSocket {
+    tokio::time::timeout(CONNECT_TIMEOUT, listener.accept())
+        .await
+        .expect("accept deadline")
+        .expect("accepted socket")
+}
+
+/// A libsrt caller reads a UDP source and sends to our listener.
+async fn our_listener_receives(key_len: usize) {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    let (listener, relay) = our_listener(key_len).await;
+    let accepting = tokio::spawn(accept(listener));
+    let (child, source_port) = spawn_libsrt_ready(&[LIBSRT_UDP_SOURCE_BOUND_LINE], |port| {
+        vec![
+            "-lfa:all".to_string(),
+            format!("-chunk:{PAYLOAD_LEN}"),
+            format!("udp://127.0.0.1:{port}"),
+            format!("srt://{}?{}", relay.addr, libsrt_crypto(key_len)),
+        ]
+    });
+    let _libsrt = KillOnDrop(child);
+    let mut receiver = accepting.await.expect("accept task");
+    let received = feed_and_receive(source_port, &mut receiver).await;
+    assert_all_packets_arrived("our listener", &received);
+    relay.assert_switched("libsrt caller -> our listener", Way::ToListener);
+    assert_no_badsecret("libsrt caller -> our listener", source_port);
+}
+
+/// Our listener sends to a libsrt caller, which writes to a UDP sink.
+async fn our_listener_sends(key_len: usize) {
+    skip_unless_tools!("srt-live-transmit" => "-version");
+    let discard = TokioUdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind discard");
+    let discard_port = discard.local_addr().expect("discard addr").port();
+    let (listener, relay) = our_listener(key_len).await;
+    let accepting = tokio::spawn(accept(listener));
+    let (child, log_key) = spawn_libsrt_ready(&[LIBSRT_CALLER_READY_LINE], |_| {
+        vec![
+            "-lfa:all".to_string(),
+            format!("srt://{}?{}", relay.addr, libsrt_crypto(key_len)),
+            format!("udp://127.0.0.1:{discard_port}"),
+        ]
+    });
+    let _libsrt = KillOnDrop(child);
+    let mut sender = accepting.await.expect("accept task");
+    send_waves(&mut sender).await;
+    let received = recv_udp(&discard).await;
+    assert_all_packets_arrived("libsrt caller", &received);
+    relay.assert_switched("our listener -> libsrt caller", Way::ToCaller);
+    assert_no_badsecret("our listener -> libsrt caller", log_key);
+}
+
+async fn bounded(test: impl std::future::Future<Output = ()>) {
+    tokio::time::timeout(TEST_TIMEOUT, test)
         .await
         .expect("test deadline");
 }
 
 #[tokio::test]
-async fn libsrt_key_refresh_our_caller_aes256() {
-    tokio::time::timeout(TEST_TIMEOUT, our_caller_to_libsrt_listener(32))
-        .await
-        .expect("test deadline");
+async fn libsrt_key_refresh_our_caller_sends_aes128() {
+    bounded(our_caller_sends(16)).await;
 }
 
 #[tokio::test]
-async fn libsrt_key_refresh_our_listener_aes128() {
-    tokio::time::timeout(TEST_TIMEOUT, libsrt_caller_to_our_listener(16))
-        .await
-        .expect("test deadline");
+async fn libsrt_key_refresh_our_caller_sends_aes256() {
+    bounded(our_caller_sends(32)).await;
 }
 
 #[tokio::test]
-async fn libsrt_key_refresh_our_listener_aes256() {
-    tokio::time::timeout(TEST_TIMEOUT, libsrt_caller_to_our_listener(32))
-        .await
-        .expect("test deadline");
+async fn libsrt_key_refresh_our_caller_receives_aes128() {
+    bounded(our_caller_receives(16)).await;
+}
+
+#[tokio::test]
+async fn libsrt_key_refresh_our_caller_receives_aes256() {
+    bounded(our_caller_receives(32)).await;
+}
+
+#[tokio::test]
+async fn libsrt_key_refresh_our_listener_receives_aes128() {
+    bounded(our_listener_receives(16)).await;
+}
+
+#[tokio::test]
+async fn libsrt_key_refresh_our_listener_receives_aes256() {
+    bounded(our_listener_receives(32)).await;
+}
+
+#[tokio::test]
+async fn libsrt_key_refresh_our_listener_sends_aes128() {
+    bounded(our_listener_sends(16)).await;
+}
+
+#[tokio::test]
+async fn libsrt_key_refresh_our_listener_sends_aes256() {
+    bounded(our_listener_sends(32)).await;
 }

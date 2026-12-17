@@ -1736,7 +1736,9 @@ impl Link {
         }
         if self.km_pending.is_none() {
             let active = self.km_refresh.active_parity();
-            if active != self.tx_parity {
+            // A refresh that could not be announced installed no key under `active`: the link
+            // keeps the current key, never falling back to cleartext.
+            if active != self.tx_parity && self.tx_keys.get(active).is_some() {
                 self.tx_parity = active;
                 self.tx_key_sent = 0;
             }
@@ -2829,6 +2831,8 @@ mod link_key_tests {
     }
 
     const PASSPHRASE: &[u8] = b"correct horse battery";
+    const REFRESH_PERIOD: u64 = 8;
+    const PRE_ANNOUNCE: u64 = 2;
 
     /// [`link_of_nonce`] whose handshake settled `passphrase` with its keys.
     fn link_of_passphrase(
@@ -2869,6 +2873,9 @@ mod link_key_tests {
                 crate::test_support::ARQ_BOUNDS,
                 seed,
                 TEST_DRIFT_WINDOW,
+            )
+            .with_km_refresh_thresholds(
+                KmRefreshThresholds::new(REFRESH_PERIOD, PRE_ANNOUNCE).expect("thresholds"),
             ),
         )
     }
@@ -3069,6 +3076,40 @@ mod link_key_tests {
         control.announce_key_for_test(KeyParity::Odd);
         assert_eq!(control.counts().key_refresh_failed, 0);
         assert_eq!(control.take_sent().len(), 1);
+    }
+
+    /// The key flags of the DATA packets `link` sends for `packets` payloads.
+    fn sent_key_flags(link: &mut Link, packets: u64) -> Vec<EncryptionKeyField> {
+        for index in 0..packets {
+            link.send(b"payload", at(index + 1));
+        }
+        link.take_sent()
+            .iter()
+            .filter_map(|datagram| crate::packet::DataPacket::parse(datagram).ok())
+            .map(|packet| packet.key_flag)
+            .collect()
+    }
+
+    /// A refresh refused for want of a passphrase leaves the link on its current key past the
+    /// switchover point: no payload goes out in cleartext or under a key it does not hold (#4998).
+    #[test]
+    fn a_refused_refresh_keeps_encrypting_under_the_current_key() {
+        let mut link = link_of_passphrase(alloc::vec![7; KEY_LEN], [5; 16], None);
+        let flags = sent_key_flags(&mut link, REFRESH_PERIOD * 3);
+        assert_eq!(flags.len(), usize::try_from(REFRESH_PERIOD * 3).expect("count"));
+        assert!(
+            flags.iter().all(|flag| *flag == EncryptionKeyField::Even),
+            "{flags:?}"
+        );
+        assert!(link.counts().key_refresh_failed > 0);
+
+        let mut control = link_of_passphrase(alloc::vec![7; KEY_LEN], [5; 16], Some(PASSPHRASE));
+        let flags = sent_key_flags(&mut control, REFRESH_PERIOD * 3);
+        assert!(flags.contains(&EncryptionKeyField::Even));
+        assert!(
+            flags.iter().all(|flag| *flag != EncryptionKeyField::NotEncrypted),
+            "{flags:?}"
+        );
     }
 
     /// A KMREQ carrying an Odd SEK wrapped under a KEK derived from `passphrase`.
