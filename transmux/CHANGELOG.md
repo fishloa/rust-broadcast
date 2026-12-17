@@ -8,9 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- `rtp::RtpSenderClock` replaces `rtp::RtpClockOrigin`: a per-connection RTP sender clock holding the SSRC, a random initial timestamp offset and the stream's presentation origin, mapping each frame's presentation time to its RTP timestamp through `broadcast_core::timescale::rescale` on the 90 kHz payload clock and wrapping modulo 2^32 through `broadcast_common::modular` (#5020).
-- `rtp::mp2t_pes_starts` and `rtp::Mp2tPesStart` list the PES packet starts of an MPEG-2 TS byte buffer (payload unit start with the PES start code prefix) with their byte offsets and PIDs, so a sender can attribute each packet to the frame it starts (#5020).
-- `TsMuxStage::track_pid` reports the elementary PID a track's stream is written on (#5020).
+- `rtp::Mp2tTransmissionClock` (with `rtp::Mp2tRtpRow`) is the transmission-time RTP clock of an MPEG-2 TS payload (RFC 2250 §2; ETSI TS 102 034 Annex A.1): it splits a pushed TS payload into RTP rows of at most seven TS packets and stamps each row `initial_offset + T / 300 mod 2^32`, where `T` is the 27 MHz transmission time of the row's first TS byte, interpolated linearly by byte position between the PCR anchors the TS mux wrote. A row is returned once the anchor after its first byte has been ingested (`finish` clamps the tail to the last anchor); a packet whose adaptation field sets `discontinuity_indicator`, or whose PCR steps back, continues the timeline at the previous interval's byte rate, so the clock stays monotonic and continuous across a discontinuity (#5020).
 
 ## [0.35.1] - 2026-12-17
 ### Changed

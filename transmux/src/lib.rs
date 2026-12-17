@@ -378,7 +378,7 @@ pub use rtp::{
     VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE,
 };
 #[cfg(all(feature = "std", feature = "rtp"))]
-pub use rtp::{Mp2tPesStart, RtpSenderClock, mp2t_pes_starts};
+pub use rtp::{Mp2tRtpRow, Mp2tTransmissionClock};
 #[cfg(feature = "rtp")]
 pub use rtp::{
     RtpPacket, RtpPacketiserStage, depacketise_klv, packetise_klv, packetise_video_sample,

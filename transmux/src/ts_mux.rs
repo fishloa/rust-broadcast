@@ -887,18 +887,6 @@ impl TsMuxStage {
         self.psi_interval_ticks
     }
 
-    /// The PID the mux writes `track_id`'s elementary stream on, once its
-    /// track has been announced and is carriable in a transport stream; `None`
-    /// for an unannounced track or one whose codec has no TS carriage (its
-    /// samples are skipped, not packetised).
-    pub fn track_pid(&self, track_id: TrackId) -> Option<Pid> {
-        self.tracks
-            .iter()
-            .find(|t| t.spec.track_id == track_id)
-            .and_then(|t| t.plan.as_ref())
-            .map(|plan| plan.pid)
-    }
-
     /// Announce or update one track. A new or changed track set is written
     /// with a new PMT `version_number` (§2.4.4.9) ahead of the next packet.
     fn announce(&mut self, spec: TrackSpec) -> Result<()> {
