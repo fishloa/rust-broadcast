@@ -378,14 +378,21 @@ impl PushTransport for RtspTransport {
         if let Some(mut client) = self.client.take() {
             let tail = self.clock.finish();
             let channel = self.channel;
-            let packets: Vec<Vec<u8>> = tail
-                .iter()
-                .filter_map(|row| self.stream.packetise(&row.payload, row.timestamp).ok())
-                .flatten()
-                .collect();
+            let mut packets = Vec::with_capacity(tail.len());
+            for row in &tail {
+                match self.stream.packetise(&row.payload, row.timestamp) {
+                    Ok(mut row_packets) => packets.append(&mut row_packets),
+                    Err(error) => tracing::warn!(
+                        %error,
+                        "a trailing RTP row past the last PCR could not be packetised"
+                    ),
+                }
+            }
             let Some(handle) = teardown_runtime_handle() else {
                 tracing::debug!(
-                    "RTSP push closed outside a Tokio runtime; skipping the best-effort TEARDOWN"
+                    packets = packets.len(),
+                    "RTSP push closed outside a Tokio runtime; skipping the best-effort TEARDOWN \
+                     and any trailing RTP packets"
                 );
                 return;
             };

@@ -229,7 +229,7 @@ fn paced_second() -> (
         .into_iter()
         .map(|(dts_90k, spec, sample)| {
             let at = u64::try_from((dts_90k - origin).max(0)).unwrap_or(0);
-            let nanos = at.saturating_mul(1_000_000_000 / u64::from(SECOND));
+            let nanos = at.saturating_mul(1_000_000_000 / SECOND);
             (Duration::from_nanos(nanos), spec.track_id, sample)
         })
         .collect();

@@ -502,7 +502,7 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
         .expect("a discontinuity anchor");
     let last_time = *times.last().expect("a last anchor time");
     assert!(
-        last_time > post.1 + i128::from(TICKS_27MHZ_PER_90KHZ),
+        last_time > post.1 + TICKS_27MHZ_PER_90KHZ,
         "the clock keeps advancing after the discontinuity: post {} last {last_time}",
         post.1
     );
