@@ -377,6 +377,8 @@ pub use rtp::{
     DEFAULT_AAC_CLOCK_RATE, DEFAULT_AUDIO_PT, DEFAULT_KLV_PT, DEFAULT_VIDEO_PT, RtpMediaKind,
     VIDEO_CLOCK_RATE, VIDEO_CLOCK_TIMESCALE,
 };
+#[cfg(all(feature = "std", feature = "rtp"))]
+pub use rtp::{Mp2tRtpRow, Mp2tTransmissionClock};
 #[cfg(feature = "rtp")]
 pub use rtp::{
     RtpPacket, RtpPacketiserStage, depacketise_klv, packetise_klv, packetise_video_sample,

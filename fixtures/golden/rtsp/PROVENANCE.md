@@ -196,6 +196,10 @@ that move: never regenerate it.
   the wire.
 - Recorded against rtsp-runtime's own sans-IO `ServerSession` behind a loopback TCP listener
   that keeps each request's raw bytes (`AsyncRtspServer` returns parsed events, not bytes).
+- Re-blessed for #5020 (the only change): the RECORD sender report follows the first RTP packet
+  (with its RTP timestamp paired with that packet's) instead of preceding it, and the RTP
+  timestamps now carry the transmission time of each packet's first TS byte. Both timestamp
+  fields are masked as above, so the diff is the moved sender report and its live counts.
 
 Pinned by `multimux/src/seam_tests/push_rtsp_wire.rs`:
 

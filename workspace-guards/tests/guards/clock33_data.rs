@@ -37,6 +37,11 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
+        name: "mpeg-ts",
+        banned: BANNED_FULL,
+        allow: &[],
+    },
+    Crate {
         name: "playout-runtime",
         banned: BANNED_FULL,
         allow: &[],

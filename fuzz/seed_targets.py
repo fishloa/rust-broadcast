@@ -102,6 +102,7 @@ TARGETS: dict[str, dict] = {
     "mpeg_ps_private_stream": {"recipes": (("ps_private1", ""),)},
     "mpeg_ps_scanner": {"recipes": (("ps_head", "", (b"\x00", b"\x3f")),)},
     "mpeg_ts_descriptor_loop": {"recipes": (("ts_desc", "loops", (bytes(8),)),)},
+    "mpeg_ts_pcr_timeline": {"recipes": (("ts_run", "32", (b"\x01\x00", b"\x00\x00")),)},
     "pes": {"recipes": (("ts_pes", ""), ("ps_pes", ""))},
     "rist_runtime": {"recipes": (("udp", "rtcp"),)},
     "rist_tunnel": {"recipes": (("udp", "any"),)},
