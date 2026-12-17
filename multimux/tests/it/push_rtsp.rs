@@ -29,6 +29,7 @@
 //! and safe to add locally). Run with `--nocapture` to see the skip line or
 //! the pre-fix failure this test is designed to catch.
 
+use std::cell::Cell;
 use std::process::{Command, Stdio};
 use std::time::Duration;
 
@@ -48,6 +49,8 @@ use transmux::CodecConfig;
 /// is bounded, so a broken connect/push path fails the test rather than
 /// hanging the suite.
 const GUARD: Duration = Duration::from_secs(20);
+const MEDIAMTX_START_ATTEMPTS: usize = 4;
+const MEDIAMTX_READY_POLL: Duration = Duration::from_millis(50);
 
 /// The workspace scratch directory, removed when the test ends.
 fn scratch_dir(name: &str) -> test_fixtures::process::Scratch {
@@ -113,6 +116,20 @@ impl MediaMtx {
     /// used to name this instance's scratch dir so the two tests' config
     /// files never collide.
     fn start(auth_method: &str, user: &str, pass: &str) -> Self {
+        let mut last = String::new();
+        for _ in 0..MEDIAMTX_START_ATTEMPTS {
+            match Self::launch_once(auth_method, user, pass) {
+                Ok(server) => return server,
+                Err((server, error)) => {
+                    crate::support::mediamtx::kill_pid(server._server.pid);
+                    last = error;
+                }
+            }
+        }
+        panic!("mediamtx never started after {MEDIAMTX_START_ATTEMPTS} attempts: {last}");
+    }
+
+    fn launch_once(auth_method: &str, user: &str, pass: &str) -> Result<Self, (Box<Self>, String)> {
         let rtsp_port = free_tcp_port();
         let api_port = free_tcp_port();
         let config_dir = scratch_dir(auth_method);
@@ -157,27 +174,35 @@ impl MediaMtx {
         let server =
             spawn_tied_to_parent(&command, Stdio::null(), Stdio::null()).expect("spawn mediamtx");
 
-        // Wait for the RTSP listener to actually accept connections — a
-        // just-spawned process needs to parse its config and bind before
-        // it does, and a bare `connect()` immediately after `spawn()` races
-        // that (observed: "Connection refused" 100% of the time).
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
-        loop {
-            if std::net::TcpStream::connect(("127.0.0.1", rtsp_port)).is_ok() {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "mediamtx never opened its RTSP port {rtsp_port}"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-
-        Self {
+        // Both listeners must answer, and the process must still be alive: a
+        // port stolen between the free-port probe and mediamtx's bind exits
+        // the process and leaves another listener answering connect().
+        let me = Self {
             _server: server,
             rtsp_port,
             api_port,
             _dir: config_dir,
+        };
+        let deadline = std::time::Instant::now() + GUARD;
+        loop {
+            let rtsp = std::net::TcpStream::connect(("127.0.0.1", rtsp_port)).is_ok();
+            let api = std::net::TcpStream::connect(("127.0.0.1", api_port)).is_ok();
+            if rtsp && api {
+                return Ok(me);
+            }
+            if !crate::support::mediamtx::process_alive(me._server.pid) {
+                return Err((
+                    Box::new(me),
+                    format!("mediamtx exited (rtsp={rtsp}, api={api})"),
+                ));
+            }
+            if std::time::Instant::now() >= deadline {
+                return Err((
+                    Box::new(me),
+                    format!("mediamtx never opened its ports (rtsp={rtsp}, api={api})"),
+                ));
+            }
+            std::thread::sleep(MEDIAMTX_READY_POLL);
         }
     }
 
@@ -339,6 +364,39 @@ async fn rtsp_push_survives_basic_auth_against_mediamtx() {
     let cfg = RtspTransportConfig::default()
         .with_credentials("pushuser".to_string(), "pushpass123".to_string());
     push_and_read_back(&server, cfg, push_url, read_url).await;
+}
+
+/// Regression for #5005: a mediamtx start that exits before it opens its RTSP
+/// port must be retried on fresh ports instead of failing the push test.
+#[test]
+fn mediamtx_start_retries_after_a_failed_start() {
+    if !mediamtx_available() {
+        eprintln!("SKIP mediamtx_start_retries_after_a_failed_start: mediamtx not on PATH");
+        return;
+    }
+    const READY: Duration = Duration::from_secs(3);
+    let attempts = Cell::new(0);
+    let server = crate::support::mediamtx::Mediamtx::start_with_ports_and_config(
+        "failed-start",
+        false,
+        false,
+        "  all_others:\n",
+        READY,
+        crate::support::mediamtx::fresh_ports,
+        |config| {
+            if attempts.get() == 0 {
+                config.push_str("broken: [\n");
+            }
+            attempts.set(attempts.get() + 1);
+        },
+    );
+    assert!(attempts.get() > 1, "helper never retried the failed start");
+    assert_ne!(server.webrtc_port, 0);
+    assert!(
+        std::net::TcpStream::connect(("127.0.0.1", server.rtsp_port)).is_ok(),
+        "mediamtx did not bind the retried RTSP port {}",
+        server.rtsp_port
+    );
 }
 
 /// Feed the whole `Media` through the transport one sample at a time, in
