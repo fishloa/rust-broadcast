@@ -2,14 +2,13 @@
 
 ## [Unreleased]
 
-### Removed
+### Changed
 
 - Technically breaking: `ConfigError::Programmes(usize)` is removed. A large `max_programmes` is no longer a configuration error because regenerated PATs may span sections.
 
 ### Fixed
 
-- An unflagged backward PCR step of 100 ms or less is now counted and reported as an unflagged PCR jump (#4902), like a larger one; the timeline already took any non-forward step as a re-anchor candidate. Needs the `mpeg-ts` release carrying the signed 2.3b predicate.
-
+- An unflagged backward PCR step of 100 ms or less is now counted and reported as an unflagged PCR jump (#4902), like a larger one; the timeline already took any non-forward step as a re-anchor candidate. Requires `mpeg-ts` 0.12.1, which carries the signed 2.3b predicate.
 - A CAT whose bytes change without a version bump is accepted: the collector restarts for that section set instead of ignoring the conflicting section.
 - Multi-section input PATs are collected as complete section sets too: a version change swaps the programme map only when all sections arrive, so no programme is briefly removed or remapped.
 - Input CATs are collected as complete section sets before routing or regeneration, so a multi-section CAT keeps every descriptor/EMM PID and a repeated cycle no longer bumps the output version. When a split CAT disappears, every old section is removed.

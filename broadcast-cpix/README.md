@@ -1,13 +1,15 @@
 # broadcast-cpix
 
 DASH-IF CPIX 2.3 document model, reader, canonical writer and content-key
-decryptor. `std` only.
+decryptor: read a key server's CPIX response, write a CPIX request, and
+decrypt the content keys it carries for `transmux`'s CENC stages. `std` only;
+MSRV 1.95.0. The crate has no cargo features.
 
 ## Install
 
 ```toml
 [dependencies]
-broadcast-cpix = { version = "0.1.0", path = "broadcast-cpix" }
+broadcast-cpix = "0.1.0"
 ```
 
 ## Coverage
@@ -107,6 +109,13 @@ writer output against the workspace XSD with `xmllint`, loaded through
 Secret key material is redacted in `Debug` and zeroized on drop on a best-effort
 basis: `KeyBytes::as_bytes` lends a borrow, so bytes copied out by a caller
 cannot be wiped by this crate.
+
+## Examples
+
+- `cargo run -p broadcast-cpix --example read_keys [-- <cpix.xml>]`: read a CPIX
+  document (or a built-in one) under explicit limits and list its content keys.
+- `cargo run -p broadcast-cpix --example build_request`: build a CPIX request
+  for a key server from typed values and write it.
 
 ## License
 

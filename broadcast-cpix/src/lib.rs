@@ -36,6 +36,15 @@
 //! # Ok::<(), broadcast_cpix::Error>(())
 //! ```
 //!
+//! # Examples
+//!
+//! - `examples/read_keys.rs`: read a CPIX document (a path argument, or a
+//!   built-in one) under explicit limits and list its content keys.
+//! - `examples/build_request.rs`: build a key-server request from typed values
+//!   and write it.
+//!
+//! The crate has no cargo features; it is `std` only. MSRV 1.95.0.
+//!
 //! # Fixtures and oracle
 //!
 //! Tests read the DASH-IF published CPIX test vectors via `test-fixtures`

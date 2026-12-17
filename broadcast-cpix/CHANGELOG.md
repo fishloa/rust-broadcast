@@ -7,47 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+First release. The crate has never been published, so nothing below is a change for an existing caller; the entries describe what 0.1.0 contains.
+
 ### Added
 
-- `DeliveryKeys` carries caller-unwrapped document/MAC keys; decrypt APIs now
-  check both algorithm URIs and keep a clear-keys-only document path.
-- Typed records for unknown usage-rule filters (namespace URI, local name,
-  attributes, children and text) and list `id`/`updateVersion` metadata;
-  writer output preserves element/attribute sets and schema validity.
-- `zeroize` on drop of `KeyBytes`, `DecryptedKey` and `DeliveryKeys` (best
-  effort for borrowed bytes).
-- The writer no longer invents `DocumentKey@Algorithm` from the nested
-  `EncryptionMethod` when the source omitted it (fuzz-found round-trip break).
-- The decrypted content-key buffer (and the scratch it is decrypted in) is
-  zeroized on drop, including when decryption fails.
+- DASH-IF CPIX 2.3 (also ETSI TS 103 799 V1.1.1) typed document model: the `CPIX` root and its six lists, `DeliveryData` with X509 certificate, document key and `MACMethod`, content keys (KID, explicit IV, CENC scheme from `broadcast_core::cenc::CencScheme`, `PlainValue` or `EncryptedValue` with its `ValueMAC`), DRM systems (PSSH, `ContentProtectionData`, `URIExtXKey`, HLS, Smooth and HDS signalling), key periods by index or `xs:dateTime`, usage rules with all five filter types, update history, list `id`/`updateVersion` metadata, and a recorded `ds:Signature` (`id`, `Reference@URI`).
+- A bounded reader over `broadcast_common::xml` for UTF-8 (with or without BOM) and UTF-16LE/BE with BOM, every count bounded by the caller's `Limits` (`Limits::for_profile` with `Embedded`, `Device` and `Server` presets and `with_*` setters; no `Default`). `Profile` is re-exported from `broadcast_core`. Count-limit hits return the core `LimitExceeded` error.
+- Usage-rule filters the specification does not define (§5.2.13.1), in any namespace including an undefined CPIX-namespace element, are recorded as typed unknown filters (namespace URI, local name, attributes, children, text), so a rule carrying one is unusable rather than read as broader.
+- A canonical writer that rebuilds every element from typed fields and never echoes source bytes; it keeps element and attribute sets and schema validity, writes `explicitIV` as base64 (or as UUID text when it was read in that legacy form, which the parse flags), and never invents a `DocumentKey@Algorithm` the source omitted. Its output differences from the input (comments, attribute order, prefixes, whitespace, UTF-16 to UTF-8, signatures dropped) are listed in the README.
+- `crypto::decrypt_content_key`: HMAC-SHA512 verification of each `CipherValue` before AES-256-CBC decryption, with the document and MAC keys the caller unwrapped with its RSA key passed in `DeliveryKeys`; both algorithm URIs are checked (RSA-OAEP-MGF1P, or the §9.4 default when absent). `None` instead of keys is accepted only for a clear `PlainValue`-only document.
+- Trust model (#4971, #4972): XML signatures are recorded but never verified, and `ValueMAC` does not cover the KID a key is filed under, so `decrypt_content_key` takes a required `TrustedTransport` attestation for every document, signed or not, and refuses a `PlainValue` key in a document that also carries `DeliveryData` (`Error::PlainValueWithDeliveryData`). The crate root and README state the key-to-KID binding gap.
+- Secret handling: `KeyBytes`, `DecryptedKey` and `DeliveryKeys` are redacted in `Debug` and zeroized on drop (best effort for borrowed bytes), as are the decrypted content-key buffer and its scratch, also when decryption fails.
+- Tests against every published DASH-IF CPIX test vector (counts, system ids and decrypted key values from the upstream readme), an OpenSSL oracle that unwraps the real document and MAC keys from `Cert1.pfx`, and an `xmllint` validation of every writer output against the CPIX XSD. Examples `read_keys` and `build_request`. The `transmux_cpix` fuzz target parses arbitrary documents and plans keys from them through `transmux`.
 
-### Changed
-
-- BREAKING: `decrypt_content_key` takes a required `TrustedTransport` value for
-  every document. XML signatures are recorded but never verified (#4972), so a
-  recorded `ds:Signature` changes nothing and the key-to-KID binding is only as
-  trustworthy as the caller-attested transport or storage. A clear `PlainValue`
-  key in a document with `DeliveryData` is
-  refused with `Error::PlainValueWithDeliveryData`, because `ValueMAC` covers
-  only `CipherValue`, not the KID it is filed under. Crate docs and README state
-  the key-to-KID binding gap.
-- `decrypt_content_key` takes `Option<&DeliveryKeys>`: `None` is only for clear
-  `PlainValue`-only documents; `Some` requires both unwrapped keys. The
-  `all_content_keys` alias was removed. `ContentKey` equality now includes the
-  `explicitIV` legacy-text warning. Count-limit hits return the core `Limit`
-  error, and `Device` has its own limit preset.
-- Unrecognised usage-rule filters (§5.2.13.1) are recorded whatever their
-  namespace, including a CPIX-namespace element §5.2.13 does not define, so
-  such a rule is never read as broader. They come from the one bounded XML
-  tree (`broadcast_common::xml`, which now keeps namespace URIs), with
-  attribute values and text unescaped and written back escaped once by
-  quick-xml; names are whatever the XML reader accepts.
-- `Profile` is re-exported from `broadcast_core`, `explicitIV` is written as
-  base64, or as UUID text when it was read in that legacy form (flagged on parse), and the key-server example
-  emits key ids and signalling without fabricated key data.
-
-- Initial `broadcast-cpix` crate: DASH-IF CPIX 2.3 typed document model,
-  caller-limited UTF-8/UTF-16 reader, canonical typed writer, recorded XML
-  signatures, and AES-256-CBC/HMAC-SHA512 content-key decryption.
-- Real-fixture test suite against the published DASH-IF CPIX test vectors and
-  an OpenSSL-gated document-key oracle.

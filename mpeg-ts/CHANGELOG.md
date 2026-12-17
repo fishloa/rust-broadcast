@@ -8,7 +8,7 @@
 
 ### Dependencies
 
-- Uses `broadcast_common::crc32_mpeg2::{INIT, update, finish}`, new in the next broadcast-common release: the `broadcast-common` requirement must move to that version (15.3.0) when this ships.
+- Requires `broadcast-common` 15.3.0 for `crc32_mpeg2::{INIT, update, finish}`.
 
 ### Changed
 
