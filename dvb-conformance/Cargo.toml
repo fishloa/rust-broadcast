@@ -2,7 +2,7 @@
 name         = "dvb-conformance"
 version      = "17.3.0"
 edition      = "2024"
-description  = "ETSI TR 101 290 transport-stream conformance monitor (DVB measurement guidelines)."
+description  = "ETSI TR 101 290 transport-stream conformance monitor (DVB measurement guidelines), with an H.222.0 T-STD buffer model."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords     = ["dvb", "mpeg-ts", "conformance", "monitoring"]

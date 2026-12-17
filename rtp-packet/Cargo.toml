@@ -2,7 +2,7 @@
 name    = "rtp-packet"
 version = "0.11.1"
 edition = "2024"
-description = "RTP fixed header + CSRC list + generic header extension (RFC 3550 §5.1/§5.3.1) and RTCP control packets (§6) — spec-complete parse/serialize, no_std."
+description = "RTP fixed header + CSRC list + generic header extension (RFC 3550 §5.1/§5.3.1) and RTCP control packets (§6), plus RTP payload formats (H.264, AAC, KLV, MPEG-2 TS, SMPTE ST 2110-20 video and ST 2110-30 audio) — spec-complete parse/serialize, no_std."
 license      = "MIT OR Apache-2.0"
 authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
 keywords = ["rtp", "rtcp", "rfc3550", "no-std", "media"]
