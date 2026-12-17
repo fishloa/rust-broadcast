@@ -87,6 +87,35 @@ async fn connected() -> (
     (client, rx)
 }
 
+const POLL_BUDGET: usize = 64;
+
+/// The producer's driving loop: pump what is due, then drop the client and
+/// wait (`sleep_until_pacing`) for the next deadline, at most `POLL_BUDGET`
+/// times. A pacer that never makes progress (an epoch-based wait that returns
+/// at once and spins) exhausts the budget and fails instead of hanging.
+async fn drive<const HZ: u32>(
+    client: &mut AsyncRtspClient<tokio::io::DuplexStream>,
+    pacer: &mut RtpSendPacer<Vec<u8>, HZ>,
+) -> usize {
+    let mut polls = 0usize;
+    loop {
+        polls += 1;
+        assert!(
+            polls <= POLL_BUDGET,
+            "pacing did not settle in {POLL_BUDGET} polls (the wait returned at once?)"
+        );
+        let now = rtsp_runtime::pacing_now();
+        let deadline = client
+            .pump_interleaved_paced(0, pacer, now)
+            .await
+            .expect("pump");
+        let Some(deadline) = deadline else {
+            return polls;
+        };
+        rtsp_runtime::sleep_until_pacing(deadline).await;
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_send_made_ten_seconds_after_start_completes() {
     let (mut client, mut arrivals) = connected().await;
@@ -96,19 +125,19 @@ async fn a_send_made_ten_seconds_after_start_completes() {
     assert!(start.elapsed() >= Duration::from_secs(10));
     let now = rtsp_runtime::pacing_now();
     let packets = vec![vec![1u8, 2, 3], vec![4, 5, 6]];
-    let events = tokio::time::timeout(
-        Duration::from_secs(1),
-        client.send_interleaved_paced(0, &mut pacer, packets, 0, now),
-    )
-    .await
-    .expect("a send made 10 s after start completes")
-    .expect("paced send completes");
+    let events = client
+        .queue_interleaved_paced(&mut pacer, packets, 0, now)
+        .expect("a non-empty frame queues at once");
     assert!(
         events
             .iter()
             .all(|event| !matches!(event, buffering_runtime::pacer::RtpPacingEvent::Late { .. })),
         "an on-time first frame is never late: {events:?}"
     );
+    let polls = tokio::time::timeout(Duration::from_secs(2), drive(&mut client, &mut pacer))
+        .await
+        .expect("a send made 10 s after start completes within its bound");
+    assert!(polls >= 2, "the driver waited between polls: {polls}");
     for index in 0..2 {
         tokio::time::timeout(Duration::from_secs(1), arrivals.recv())
             .await
@@ -124,7 +153,7 @@ async fn sixty_fps_for_ten_seconds_stays_within_one_frame_of_real_time() {
     let start = tokio::time::Instant::now();
     let mut sent = 0usize;
     let mut worst_late = Duration::ZERO;
-    let mut last_frame_elapsed = Duration::ZERO;
+    let mut polls = 0usize;
     for step in 0..600u32 {
         let due = Duration::from_nanos(u64::from(step) * 1_000_000_000 / 60);
         let elapsed = start.elapsed();
@@ -155,48 +184,36 @@ async fn sixty_fps_for_ten_seconds_stays_within_one_frame_of_real_time() {
             )
         )));
         sent += 3;
+        // One pump per frame: the producer never waits for the whole frame.
         let deadline = client
             .pump_interleaved_paced(0, &mut pacer, now)
             .await
             .expect("pump");
-        // The producer never waits for a whole frame: the next deadline it is
-        // told to sleep to is within one frame of now.
         if let Some(deadline) = deadline {
             let wait = deadline.saturating_duration_since(now);
             assert!(
                 wait <= Duration::from_nanos(1_000_000_000 / 60),
                 "frame {step}: the pump asks to wait {wait:?}"
             );
-            tokio::time::sleep_until(tokio::time::Instant::now() + wait).await;
-            let at = rtsp_runtime::pacing_now();
-            client
-                .pump_interleaved_paced(0, &mut pacer, at)
-                .await
-                .expect("pump after wait");
+            polls += 1;
+            assert!(polls <= 600 * POLL_BUDGET);
+            rtsp_runtime::sleep_until_pacing(deadline).await;
         }
-        last_frame_elapsed = start.elapsed();
     }
     assert!(
         worst_late <= Duration::from_nanos(1_000_000_000 / 60),
         "worst lateness {worst_late:?}"
     );
-    let pacer_lag = last_frame_elapsed.saturating_sub(Duration::from_secs(10));
-    println!("LAG {pacer_lag:?} elapsed {last_frame_elapsed:?}");
+    let elapsed = start.elapsed();
     assert!(
-        pacer_lag <= Duration::from_nanos(1_000_000_000 / 60),
-        "10 s of 60 fps stays within one frame: {last_frame_elapsed:?}"
+        elapsed <= Duration::from_secs(10) + Duration::from_nanos(1_000_000_000 / 60),
+        "10 s of 60 fps stays within one frame: {elapsed:?}"
     );
     while pacer.queued() > 0 {
-        let Some(deadline) = pacer.next_deadline() else {
-            break;
-        };
-        let wait = deadline.saturating_duration_since(rtsp_runtime::pacing_now());
-        tokio::time::sleep_until(tokio::time::Instant::now() + wait).await;
-        let at = rtsp_runtime::pacing_now();
-        client
-            .pump_interleaved_paced(0, &mut pacer, at)
+        let polls = tokio::time::timeout(Duration::from_secs(1), drive(&mut client, &mut pacer))
             .await
-            .expect("final pump");
+            .expect("the tail drains within its bound");
+        assert!(polls <= POLL_BUDGET);
     }
     let mut received = 0usize;
     while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(1), arrivals.recv()).await {
@@ -211,15 +228,43 @@ async fn an_empty_frame_is_an_error_and_never_hangs() {
     let (mut client, _arrivals) = connected().await;
     let mut pacer = pacer();
     let now = rtsp_runtime::pacing_now();
-    let result = tokio::time::timeout(
-        Duration::from_secs(1),
-        client.send_interleaved_paced(0, &mut pacer, Vec::<Vec<u8>>::new(), 0, now),
-    )
-    .await
-    .expect("an empty frame returns at once, never hangs");
+    let result = client.queue_interleaved_paced(&mut pacer, Vec::<Vec<u8>>::new(), 0, now);
     assert!(
         matches!(result, Err(rtsp_runtime::Error::Pacing(_))),
         "{result:?}"
     );
     assert_eq!(pacer.queued(), 0, "nothing queued by an empty frame");
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_client_is_not_held_across_a_wait_so_control_keeps_flowing() {
+    let (mut client, mut arrivals) = connected().await;
+    let mut pacer = pacer();
+    let now = rtsp_runtime::pacing_now();
+    let packets = vec![vec![1u8; 8], vec![2u8; 8], vec![3u8; 8]];
+    client
+        .queue_interleaved_paced(&mut pacer, packets, 0, now)
+        .expect("queued");
+    let deadline = client
+        .pump_interleaved_paced(0, &mut pacer, now)
+        .await
+        .expect("pump");
+    let deadline = deadline.expect("a second packet is pending");
+    assert!(deadline > now, "the next packet is in the future");
+    // Between polls the client is free: the keepalive drive can run and the
+    // wait does not borrow it.
+    client
+        .poll_keepalive()
+        .await
+        .expect("keepalive while paused");
+    let first = arrivals.recv().await.expect("first packet");
+    let _ = first;
+    rtsp_runtime::sleep_until_pacing(deadline).await;
+    let at = rtsp_runtime::pacing_now();
+    assert!(at >= deadline, "the wait ended at the deadline");
+    client
+        .pump_interleaved_paced(0, &mut pacer, at)
+        .await
+        .expect("pump after wait");
+    let _ = tokio::time::timeout(Duration::from_millis(100), arrivals.recv()).await;
 }

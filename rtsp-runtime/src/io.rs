@@ -74,6 +74,23 @@ pub fn pacing_now() -> stage::Instant {
     stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
 }
 
+/// Wait until the adapter's pacing clock reaches `deadline`, without holding
+/// an [`AsyncRtspClient`] across the wait, so RTCP reads and keepalives keep
+/// flowing while a paced send waits for its next packet.
+///
+/// The wait is `tokio::time::Instant::now() + wait` on the **current**
+/// monotonic time base — never the process epoch plus a wait, which would
+/// return at once and spin the caller. A deadline already reached returns at
+/// once.
+pub async fn sleep_until_pacing(deadline: stage::Instant) {
+    let now = pacing_now();
+    if let Some(wait) = deadline.checked_duration_since(now)
+        && !wait.is_zero()
+    {
+        tokio::time::sleep_until(tokio::time::Instant::now() + wait).await;
+    }
+}
+
 /// Maps a tokio IO error into the crate error type.
 pub(crate) fn io_err(context: IoContext, source: std::io::Error) -> Error {
     Error::Io { context, source }
@@ -460,63 +477,33 @@ where
 
     /// Write the interleaved media frames (§10.12) due at `now` and return
     /// the next deadline the pacer holds, or `None` when nothing is queued.
-    /// The host drives pacing with this: sleep until the returned deadline on
-    /// the current monotonic time base, then call it again, so the producer
-    /// never waits for a whole frame.
+    ///
+    /// The caller drives pacing with this and never holds the client across a
+    /// wait: poll, drop the borrow, sleep on the current monotonic time base
+    /// to the returned deadline (or to its next frame), then poll again —
+    /// RTCP reads and keepalives keep flowing between polls. The producer
+    /// never waits for a whole frame. Cancel safety: the next packet is
+    /// written as a peek first and only removed from the pacer after the
+    /// write returned `Ok`; a cancelled write (a dropped future) leaves the
+    /// packet in the pacer, though as for [`send_interleaved`](Self::send_interleaved)
+    /// a cancelled write can leave a partial `$` frame on the wire, which no
+    /// later call can resynchronise.
     ///
     /// # Errors
     /// A write error leaves the connection dead as in
-    /// [`send_interleaved`](Self::send_interleaved): the partial `$` frame
-    /// cannot be resynchronised.
+    /// [`send_interleaved`](Self::send_interleaved).
     pub async fn pump_interleaved_paced<P: AsRef<[u8]>, const HZ: u32>(
         &mut self,
         channel: u8,
         pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
         now: stage::Instant,
     ) -> Result<Option<stage::Instant>> {
-        while let Some(packet) = pacer.poll(now) {
-            self.send_interleaved(channel, packet.as_ref()).await?;
+        while let Some(packet) = pacer.peek(now) {
+            let payload = packet.as_ref().to_vec();
+            self.send_interleaved(channel, &payload).await?;
+            pacer.take_released();
         }
         Ok(pacer.next_deadline())
-    }
-
-    /// Queue one access unit's RTP packets in `pacer` and send every packet
-    /// the pacer holds as interleaved frames, waiting until each
-    /// [`RtpSendPacer::next_deadline`](buffering_runtime::pacer::RtpSendPacer::next_deadline) on the **current** monotonic time base
-    /// (`tokio::time::Instant::now() + wait`, never the process epoch plus a
-    /// wait). Returns the pacing decisions for the host to log or count.
-    ///
-    /// The wait ends when the pacer's queue drains, so a caller that sends a
-    /// frame per frame interval is blocked for at most that frame's spread;
-    /// a caller that must not wait for a whole frame uses
-    /// [`queue_interleaved_paced`](Self::queue_interleaved_paced) and
-    /// [`pump_interleaved_paced`](Self::pump_interleaved_paced). An empty
-    /// frame is refused with [`Error::Pacing`]. A write error leaves the
-    /// connection dead as in [`send_interleaved`](Self::send_interleaved).
-    ///
-    /// # Errors
-    /// [`Error::Pacing`] for an empty frame, or a write error.
-    pub async fn send_interleaved_paced<P: AsRef<[u8]>, const HZ: u32>(
-        &mut self,
-        channel: u8,
-        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
-        packets: Vec<P>,
-        send_ts: u32,
-        now: stage::Instant,
-    ) -> Result<Vec<buffering_runtime::pacer::RtpPacingEvent>> {
-        let events = self.queue_interleaved_paced(pacer, packets, send_ts, now)?;
-        let mut at = now;
-        loop {
-            let Some(deadline) = self.pump_interleaved_paced(channel, pacer, at).await? else {
-                return Ok(events);
-            };
-            if let Some(wait) = deadline.checked_duration_since(at)
-                && !wait.is_zero()
-            {
-                tokio::time::sleep_until(tokio::time::Instant::now() + wait).await;
-            }
-            at = pacing_now();
-        }
     }
 
     /// Drive the RTSP keepalive for a SEND-ONLY pusher: if the session's

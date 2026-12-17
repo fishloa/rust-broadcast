@@ -7,7 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Added
 
-- `AsyncRtspClient` (feature `tokio`) interleaved RTP send pacing (#5019): `queue_interleaved_paced` queues one access unit in a `buffering_runtime::pacer::RtpSendPacer` without blocking, `pump_interleaved_paced` writes the packets due at `now` and returns the next deadline, and `send_interleaved_paced` queues and drives the pacer until empty, waiting with `sleep_until(tokio::time::Instant::now() + wait)` on the current monotonic base. `pacing_now()` is that clock as a `broadcast_core::stage::Instant`. An empty frame is refused with `Error::Pacing` (`buffering_runtime::pacer::RtpSendError`). The feature pulls `buffering-runtime` (the sans-IO pacer; the core needs none).
+- `AsyncRtspClient` (feature `tokio`) interleaved RTP send pacing (#5019): `queue_interleaved_paced` queues one access unit in a `buffering_runtime::pacer::RtpSendPacer` without blocking and `pump_interleaved_paced` writes the packets due at `now`, returning the next deadline (peek, write, then commit, so a cancelled write leaves the packet queued). The wait is the caller's: `sleep_until_pacing(deadline)` waits with `sleep_until(tokio::time::Instant::now() + wait)` on the current monotonic base, taking no client borrow so RTCP reads and keepalives keep flowing. `pacing_now()` is that clock as a `broadcast_core::stage::Instant`. An empty frame is refused with `Error::Pacing` (`buffering_runtime::pacer::RtpSendError`). The feature pulls `buffering-runtime` (the sans-IO pacer; the core needs none).
 
 ## [0.16.0] - 2026-12-08
 ### Changed

@@ -208,7 +208,7 @@ pub use error::{
 };
 pub use interleaved::InterleavedFrame;
 #[cfg(feature = "tokio")]
-pub use io::{AsyncRtspClient, AsyncRtspServer, pacing_now};
+pub use io::{AsyncRtspClient, AsyncRtspServer, pacing_now, sleep_until_pacing};
 pub use limits::RtspLimits;
 pub use play::{PlannedSetup, PlayPlan, PlaySession, PlayTrack, SkippedMedia};
 pub use server::{ServerEvent, ServerSession};
