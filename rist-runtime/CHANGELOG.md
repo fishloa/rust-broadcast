@@ -4,6 +4,7 @@ All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-17
 ### Added
 
 - RIST Main Profile, VSF TR-06-2:2024 (#4542): the `tunnel` module with the GRE header and packet (§5.1, §7.1: `RV`, `H`, Key/Nonce, Sequence Number, reserved bits kept), the VSF EtherType and packet header (§5.2), Reduced Overhead packets in the VSF and legacy encapsulations and full datagrams (§5.3), the keep-alive with its capability flags (§5.6.3) and the Future Nonce Announcement (§7.6), all round-tripping every datagram of librist 0.2.18 captures.

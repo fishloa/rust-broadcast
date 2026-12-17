@@ -6,6 +6,7 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-17
 ### Changed
 
 - HLS playlist rendering wraps `EXT-X-MAP` in `broadcast_hls::SharedMap`, sharing one init-section value across a period's segments (#4938).

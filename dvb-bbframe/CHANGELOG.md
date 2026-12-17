@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [17.3.0] - 2026-12-17
+### Changed
+
+- Lockstep release; no functional changes.
+
 ## [17.2.0] - 2026-12-08
 
 ### Changed

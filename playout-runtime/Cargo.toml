@@ -16,8 +16,8 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.2.0", default-features = false }
-broadcast-core = { path = "../broadcast-core", version = "0.1.1", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
+broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 # Splice-point conditioning (nearest-boundary snap with an explicit
 # tolerance): this crate decides *when* a transition happens, ssai-runtime
 # decides *how the splice lands* — see the crate-root docs. Not duplicated
@@ -33,7 +33,7 @@ test-fixtures = { path = "../test-fixtures" }
 # Real-fixture tests/examples only (`fixtures/scte35/`): decode the real
 # emsg-carried cue this crate's transition/emission logic is verified
 # against. Not a runtime dependency of the core itself.
-isobmff  = { path = "../isobmff",  version = "0.2.0", default-features = false }
+isobmff  = { path = "../isobmff",  version = "0.2.1", default-features = false }
 
 [features]
 default = ["std"]

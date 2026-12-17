@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.13.1] - 2026-12-17
 ### Changed
 
 - `Probe::drain_byte_tap` drains `TsResync` losses after each tap chunk and reports them as `compliance_probe_resync_losses_total`, so a long-running probe no longer retains one allocation per sync loss (#4943).

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-17
 ### Added
 
 - `payload::st2110_20`: SMPTE ST 2110-20:2022 uncompressed video (on RFC 4175): `VideoPayload` (Extended Sequence Number, SRD headers, segments and padding, byte-exact parse/serialize; more than three headers are read, as RFC 4175 allows), `pgroup` (Tables 1 to 4), `VideoFormat`, `packetise` (General and Block Packing Modes, `PacketPlan` ranges into the picture), `depacketise` (pictures checked for exact coverage in row and offset order, held as they arrive under the caller's `DepacketiseLimits`, with a `Damage` for each dropped one) and `fmtp::VideoFmtp` with the §7 value enums, `Dimension`, kept unknown entries (`FmtpParam`) and `conformance_findings` (#4540).

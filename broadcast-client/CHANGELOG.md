@@ -7,12 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Breaking
+## [0.10.2] - 2026-12-17
+### Security
 
-- The `srt://` source builds its encryption from srt-runtime's new `CryptoConfig::new(passphrase, KeySeed)`: the configured `entropy_seed` is the key seed, and each attempt's Salt and SEK are derived from it and a per-attempt nonce. A seed shorter than `srt_runtime::key_schedule::MIN_SEED_LEN` now fails the connection with `SeedTooShort` (the seed type already guarantees the length, so no valid configuration changes behaviour) (#4973).
+- **Security, through `srt-runtime` 0.14.1:** an encrypted `srt://` source runs `srt-runtime`'s `CallerLink`, which shared three key-refresh defects with every `Link`. When the peer confirmed a refreshed key late, the next refresh could install a new key under the parity the link was still sending with, so later packets were encrypted under a key the peer did not hold (#5008); a refresh that could not be announced switched to a parity with no key and sent the following packets in cleartext (#4998); and reconnect attempts of one session, or links built from one refresh seed, could repeat a refreshed key and so the AES-CTR keystream (#4935, #4988). This source always handed its passphrase to the link, so it was not exposed to the empty-passphrase KEK defect of the `srt-runtime` tokio driver. No configuration changes; upgrading pulls in the fixed runtime.
 
 ### Changed
 
+- Technically breaking: The `srt://` source builds its encryption from srt-runtime's new `CryptoConfig::new(passphrase, KeySeed)`: the configured `entropy_seed` is the key seed, and each attempt's Salt and SEK are derived from it and a per-attempt nonce. A seed shorter than `srt_runtime::key_schedule::MIN_SEED_LEN` now fails the connection with `SeedTooShort` (the seed type already guarantees the length, so no valid configuration changes behaviour) (#4973).
 - The `srt://` source passes its configured key length explicitly to the runtime's passphrase builder and propagates a rejected empty passphrase or caller-link connect failure through the session's close path (#4956).
 - The `srt://` source reports a rejected caller link (a too-short entropy seed) through the session's close path with the typed reason instead of silently skipping the connection (#4935).
 - HLS errors report an unsupported `KEYFORMAT` through `broadcast_hls::Error::UnsupportedKeyFormat`, whose `keyformat` is now an `Arc<str>` shared across affected segments (#4938).

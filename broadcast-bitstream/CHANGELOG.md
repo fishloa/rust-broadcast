@@ -7,12 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-17
 ### Changed
 
 - H.264 access-unit classification skips the full slice-header walk when the SPS has `frame_mbs_only_flag = 1`: `field_pic_flag` is absent then, so a progressive picture is always a frame. A malformed slice under such an SPS now classifies as `Frame` rather than `Unknown`, because no header is walked; field/MBAFF classification and every fixture test are unchanged. The TS read path retires 12.3% fewer instructions on the progressive capture (#4950).
-
-- VP9 frame parsing now requires a caller-held `Vp9StreamState` and `Vp9Limits`; every frame applies `refresh_frame_flags`, an inter frame with an unknown reference is a typed error, inferred colour leaves `color_range` unknown, segmentation probabilities and feature data are retained (#4543).
-
 - RBSP emulation-prevention unescape and escape copy clean spans between byte-pattern matches instead of pushing one byte at a time (64 KiB NAL: unescape 423 µs → 15.5 µs, −96%; escape 176 µs → 39.7 µs, −69%; byte-identical output).
 - AC-3 and DTS first-syncword searches use SIMD-backed byte-pattern matching instead of a bounds-checked read at every offset (no dedicated bench; one scan per buffer instead of one cursor construction per byte, byte-identical offsets).
 - Annex B NAL iteration is lazy and length-prefixed conversion can visit each NAL in the same scan, replacing a second position list and scan on the TS → CMAF video path (`h264-aac-40s.ts` conversion 144.9 → 78.7 µs, 45.7% faster; smaller fixtures within noise); trailing zero-byte stripping and every existing signature are unchanged.
@@ -20,12 +18,19 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 ### Added
 
 - `nal::sei_messages_in` walks SEI payloads into caller-owned unescape storage, yielding borrowed payloads; `nal::sei_messages` keeps its owned shape and is now a thin wrapper. With transmux's reused display-tracker scratch, `read_ts` fell from 4.99 to 3.90 and `read_ps` from 13.50 to 7.46 allocations per sample (#4951).
-
 - VP9 frame and superframe facts (`vp9`, default-on, #4543): de facto (VP9
   spec v0.6, pinned by libvpx test vectors) `uncompressed_header()` with
   caller-threaded reference state, an Annex B superframe index parser and
-  serializer, and caller-supplied `Vp9Limits`.
-
+  serializer, and caller-supplied `Vp9Limits`. Frame parsing takes a
+  caller-held `Vp9StreamState`: every frame applies `refresh_frame_flags`, an
+  inter frame naming an unknown reference is a typed error, inferred colour
+  leaves `color_range` unknown, and segmentation probabilities and feature
+  data are kept. Superframe frame sizes are read least-significant byte first,
+  as libvpx writes them and FFmpeg's `vp9_superframe_split` reads them (the
+  draft's text disagrees; the serializer matches the vectors), a
+  `header_size_in_bytes` of 0 follows the §6.1 padding path, a marker without
+  a repeated index header is one frame, and a malformed index is a typed error
+  with every frame marker checked.
 - `av1::tile_data_ranges` reports every `decode_tile()` byte range of a
   temporal unit in low-overhead OBU format, including `OBU_FRAME`, multiple
   tile groups and multiple frames, for the AV1 CENC subsample map of binding
@@ -66,12 +71,6 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 - H.264 slice-header id, slice-type and full-prefix reads use the bit reader's inline storage, so id peeks, `parse_slice` and access-unit classification allocate no RBSP buffer per picture; one bit-read implementation serves inline and owned readers, NAL length no longer changes an id peek, and `AvcParamSets` stays `Send + Sync` (#4949).
 - The Annex B access-unit splitter emits each AU at its final size from a reused working buffer and reuses its scan index vectors, instead of rebuilding both on every access unit and push (#4952).
 - The Annex B access-unit splitter no longer rescans or retains leading junk before the first start code: the scan resumes across pushes, only the bytes that could begin a start code are held, a clean start code reports no finding, dropped zeros are restored only when contiguous with the first code, leading bytes still count toward the caller's cap, and the reported offset matches a one-shot split (#4933).
-- VP9 superframe sizes follow the published vector layout; `header_size_in_bytes == 0` follows the §6.1 padding path; a marker without a repeated index header is one frame (#4543).
-
-- VP9 Annex B superframe sizes are read little-endian (libvpx de facto layout, erratum in `vp9-03`); a malformed index is a typed error and every frame marker is checked (#4543).
-
-- VP9 Annex B superframe sizes are read least-significant byte first, as libvpx writes them and FFmpeg's `vp9_superframe_split` reads them; the byte-exact serializer matches (#4543).
-
 - The crate builds with `aac` off and another codec enabled: the frame walker's `ControlFlow` import is no longer gated on `aac` (#4873).
 
 ## [0.2.0] - 2026-12-08

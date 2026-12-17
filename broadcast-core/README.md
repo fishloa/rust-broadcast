@@ -35,12 +35,12 @@ wraps in its own `Error`.
 | `ids` (`TrackId`) | The one track identity the box layer, the muxing hub and damage reports share. |
 | `range` (`ByteRange`) | An absolute byte range of the input, with a checked end. |
 | `stage` (`Stage`, `Demand`, `Instant`) | The streaming-stage contract and the nanosecond monotonic clock it is driven on. |
-| `damage` | The report of content a reader skipped, and the caller's policy for it. |
+| `damage` | The report of content a reader skipped, and the caller's policy for it; a report may cover a run of consecutive units (`DamageLocation::count`). |
 | `units` | Decimal time-unit and byte ratios. |
 | `reserved` | Typed runs of reserved bits that round-trip what was parsed, including `FieldValue<BITS>` for a catch-all arm's wire bits. |
 | `timescale` (`timescale!`) | A non-zero media timescale and wrap-safe rescaling. |
 | `cenc` (`cenc::CencScheme`) | The container-independent CENC scheme identity: `cenc`, `cens`, `cbc1`, `cbcs`. |
-| `wire` | The checked `Reader` cursor and `Writer`, with big-endian, little-endian, signed and 24/48-bit forms, and `field::<N>()` for an offset the caller already holds. |
+| `wire` | The checked `Reader` cursor and `Writer`, with big-endian, little-endian, signed and 24/48-bit forms, and `field::<N>()` for an offset the caller already holds; the one bounded LEB128 reader and writer (`read_leb128`, `write_leb128`, `write_leb128_padded`, `leb128_width`) shared by AV1 and IAMF. |
 | `impl_spec_display!` | The `Display`-from-`name()` macro every public spec enum uses. |
 
 ## Feature flags

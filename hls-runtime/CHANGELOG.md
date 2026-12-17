@@ -7,6 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-17
 ### Changed
 
 - Pruning live map URLs uses a source-id set instead of pairwise handle comparisons, and map lookup falls back to the canonical value index for handles created outside the current playlist read (preload hints). Canonical map keys are length-prefixed and record quoted/bare attributes, so distinct maps cannot collide (#4938, #4957).

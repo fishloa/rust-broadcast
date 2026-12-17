@@ -231,6 +231,7 @@ More: [`examples/build_and_parse_pat.rs`](examples/build_and_parse_pat.rs),
 | an AIT | `tables::ait::AitSection` + `descriptors::ait::parse_ait_loop` | the AIT has its own descriptor namespace |
 | a DSM-CC carousel | `carousel::{Dsi, Dii, DownloadDataBlock, ModuleReassembler}` → `carousel::CarouselFs` | `flate2` feature for compressed modules |
 | a value to emit | build the struct (`new(..)`), then `Serialize::serialize_into` | then [`mpeg-ts`](https://crates.io/crates/mpeg-ts) packetises it |
+| a PAT or CAT too long for one section | `tables::psi_split::split_psi_loop` | the minimal in-cap section sequence, numbered; PAT/CAT/TSDT/PMT serializers refuse a section over the 1021-byte cap with `Error::LimitExceeded` |
 | JSON for a UI / log | the `serde` feature (`serde_json::to_string(&section)`) | serialize-only: re-parse from wire bytes, never from JSON |
 | a parsed view to keep (cache, other thread) | `owned::Owned<T>` | feature `yoke`; no re-parse, `Send + Sync + 'static` |
 

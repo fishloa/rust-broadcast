@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.16.1] - 2026-12-17
 ### Fixed
 
 - An audio follower states whole audio frames covering the leader's own part target when the leader's is longer than the configured one (a reorder group longer than the target, transmux #4980), so its parts, cut at the leader's, stay within its `PART-TARGET`: `AudioFollower::set_leader_part_target`, called by `ProgramSegmenter` with each batch of leader part boundaries, and `take_part_target` hands out a new target when that changes it (#4982).

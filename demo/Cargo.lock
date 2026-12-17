@@ -46,7 +46,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -57,7 +57,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-common"
-version = "15.2.0"
+version = "15.3.0"
 dependencies = [
  "base64 0.23.1",
  "broadcast-core",
@@ -72,14 +72,14 @@ dependencies = [
 
 [[package]]
 name = "broadcast-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "broadcast-dash"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-hls"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -101,7 +101,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-matroska"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "broadcast-core",
  "bytes",
@@ -119,7 +119,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-smooth"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -175,7 +175,7 @@ dependencies = [
 
 [[package]]
 name = "container-probe"
-version = "0.8.0"
+version = "0.8.1"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -251,7 +251,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-conformance"
-version = "17.2.0"
+version = "17.3.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -286,7 +286,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.2.0"
+version = "17.3.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -414,7 +414,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "broadcast-core",
  "serde",
@@ -509,7 +509,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -522,7 +522,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.12.0"
+version = "0.12.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -588,7 +588,7 @@ dependencies = [
 
 [[package]]
 name = "rtmp-runtime"
-version = "0.14.0"
+version = "0.14.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -599,7 +599,7 @@ dependencies = [
 
 [[package]]
 name = "rtp-packet"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.35.0"
+version = "0.35.1"
 dependencies = [
  "aes",
  "broadcast-bitstream",

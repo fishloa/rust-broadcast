@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+## [17.3.0] - 2026-12-17
 ### Added
 
 - `tables::psi_split::split_psi_loop` builds the minimal sequence of in-cap PAT/CAT sections, with `section_number` / `last_section_number` set, so callers can emit a large program list or descriptor loop instead of dropping it.
