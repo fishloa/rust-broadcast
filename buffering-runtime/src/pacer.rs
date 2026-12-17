@@ -91,7 +91,8 @@ impl PacerConfig {
     /// Replace [`Self::drift_rebase_interval`] and re-validate.
     ///
     /// # Errors
-    /// [`Error::InvalidConfig`] when zero or below the tolerance.
+    /// [`Error::InvalidConfig`] when zero, not above the tolerance, or at
+    /// least half the PCR wrap.
     pub fn with_drift_rebase_interval(mut self, value: Duration) -> Result<Self, Error> {
         self.drift_rebase_interval = value;
         self.validate()?;
@@ -169,6 +170,8 @@ impl PacerConfig {
         if self.drift_rebase_tolerance >= self.drift_rebase_interval
             || self.drift_rebase_tolerance >= self.behind_threshold
             || pcr_ticks_from_duration(self.pcr_step_max) >= WRAP_33BIT_HALF * PCR_EXT_MODULUS
+            || pcr_ticks_from_duration(self.drift_rebase_interval)
+                >= WRAP_33BIT_HALF * PCR_EXT_MODULUS
         {
             return invalid(ConfigField::PacerOrdering);
         }

@@ -343,6 +343,7 @@ fn config_rejects_zero_and_inconsistent_values() {
         .unwrap();
     assert!(wide.with_pcr_step_max(half_wrap).is_err());
     assert!(wide.with_pcr_step_max(half_wrap * 2).is_err());
+    assert!(cfg().with_drift_rebase_interval(half_wrap).is_err());
 }
 
 #[test]
