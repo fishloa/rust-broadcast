@@ -79,8 +79,7 @@ async fn connected() -> (
                 } else {
                     ""
                 };
-                let response =
-                    format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n{session}\r\n");
+                let response = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n{session}\r\n");
                 let _ = server_io.write_all(response.as_bytes()).await;
             }
         }
@@ -97,21 +96,25 @@ async fn a_send_made_ten_seconds_after_start_completes() {
     assert!(start.elapsed() >= Duration::from_secs(10));
     let now = rtsp_runtime::pacing_now();
     let packets = vec![vec![1u8, 2, 3], vec![4, 5, 6]];
-    let events = client
-        .send_interleaved_paced(0, &mut pacer, packets, 0, now)
-        .await
-        .expect("paced send completes");
-    let _ = events;
-    let first = tokio::time::timeout(Duration::from_secs(1), arrivals.recv())
-        .await
-        .expect("an arrival within a second")
-        .expect("a frame");
-    let _ = first;
-    let second = tokio::time::timeout(Duration::from_secs(1), arrivals.recv())
-        .await
-        .expect("second arrival within a second")
-        .expect("a frame");
-    let _ = second;
+    let events = tokio::time::timeout(
+        Duration::from_secs(1),
+        client.send_interleaved_paced(0, &mut pacer, packets, 0, now),
+    )
+    .await
+    .expect("a send made 10 s after start completes")
+    .expect("paced send completes");
+    assert!(
+        events
+            .iter()
+            .all(|event| !matches!(event, buffering_runtime::pacer::RtpPacingEvent::Late { .. })),
+        "an on-time first frame is never late: {events:?}"
+    );
+    for index in 0..2 {
+        tokio::time::timeout(Duration::from_secs(1), arrivals.recv())
+            .await
+            .unwrap_or_else(|_| panic!("arrival {index} within a second"))
+            .expect("a frame");
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -136,7 +139,11 @@ async fn sixty_fps_for_ten_seconds_stays_within_one_frame_of_real_time() {
             late <= Duration::from_nanos(1_000_000_000 / 60),
             "frame {step} is pushed {late:?} past its due time"
         );
-        let packets = vec![vec![step as u8; 8], vec![step as u8; 8], vec![step as u8; 8]];
+        let packets = vec![
+            vec![step as u8; 8],
+            vec![step as u8; 8],
+            vec![step as u8; 8],
+        ];
         let send_ts = step * 1_500;
         let events = client
             .queue_interleaved_paced(&mut pacer, packets, send_ts, now)
@@ -169,7 +176,10 @@ async fn sixty_fps_for_ten_seconds_stays_within_one_frame_of_real_time() {
         }
         last_frame_elapsed = start.elapsed();
     }
-    assert!(worst_late <= Duration::from_nanos(1_000_000_000 / 60), "worst lateness {worst_late:?}");
+    assert!(
+        worst_late <= Duration::from_nanos(1_000_000_000 / 60),
+        "worst lateness {worst_late:?}"
+    );
     let pacer_lag = last_frame_elapsed.saturating_sub(Duration::from_secs(10));
     println!("LAG {pacer_lag:?} elapsed {last_frame_elapsed:?}");
     assert!(
@@ -195,7 +205,6 @@ async fn sixty_fps_for_ten_seconds_stays_within_one_frame_of_real_time() {
     assert_eq!(received, sent, "every queued packet left");
     assert_eq!(pacer.stats().reanchors, 0);
 }
-
 
 #[tokio::test(start_paused = true)]
 async fn an_empty_frame_is_an_error_and_never_hangs() {

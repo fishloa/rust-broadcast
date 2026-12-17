@@ -101,9 +101,7 @@ fn fixture_rows() -> Vec<u8> {
 
 async fn run_push(pacing: RtspPushPacing, rows: &[u8]) -> Vec<Instant> {
     let port = test_fixtures::process::free_tcp_port();
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .await
-        .expect("bind");
+    let listener = TcpListener::bind(("127.0.0.1", port)).await.expect("bind");
     let arrivals = Arc::new(Mutex::new(Vec::new()));
     let server_arrivals = Arc::clone(&arrivals);
     let arrival_signal = Arc::new(Notify::new());
@@ -144,7 +142,11 @@ async fn run_push(pacing: RtspPushPacing, rows: &[u8]) -> Vec<Instant> {
 #[tokio::test]
 async fn the_default_pacing_spreads_a_frames_rtp_packets_over_its_interval() {
     let rows = fixture_rows();
-    let times = run_push(RtspPushPacing::for_profile(broadcast_core::Profile::Server), &rows).await;
+    let times = run_push(
+        RtspPushPacing::for_profile(broadcast_core::Profile::Server),
+        &rows,
+    )
+    .await;
     let second = &times[TS_ROWS..];
     let first_packet = second[0];
     let last_packet = second[second.len() - 1];
@@ -188,5 +190,8 @@ fn the_default_config_paces_and_with_pacing_overrides_it() {
     let off = RtspTransportConfig::default().with_pacing(RtspPushPacing::off());
     assert_eq!(off.pacing, RtspPushPacing::Off);
     let preset = RtspPushPacing::for_profile(broadcast_core::Profile::Embedded);
-    assert_eq!(preset, RtspPushPacing::for_profile(broadcast_core::Profile::Server));
+    assert_eq!(
+        preset,
+        RtspPushPacing::for_profile(broadcast_core::Profile::Server)
+    );
 }

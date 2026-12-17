@@ -22,8 +22,8 @@ mod rtp;
 
 pub use clock::{
     BEHIND_THRESHOLD, DRIFT_REBASE_INTERVAL, DRIFT_REBASE_TOLERANCE, MAX_ANCHOR_OFFSET,
-    OFFSET_SETTLE, PCR_STEP_MAX, PacerConfig, PacerCore, PacerEvent, PacerStats, Pcr27, Reading,
-    RTP_DEFAULT_CLOCK_RATE, ReanchorCause, Release, Rtp,
+    OFFSET_SETTLE, PCR_STEP_MAX, PacerConfig, PacerCore, PacerEvent, PacerStats, Pcr27,
+    RTP_DEFAULT_CLOCK_RATE, Reading, ReanchorCause, Release, Rtp,
 };
 pub use rtp::{
     INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent, RtpSendError,

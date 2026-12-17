@@ -12,9 +12,7 @@ use core::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::{Instant, Stage};
-use buffering_runtime::pacer::{
-    PacerConfig, RtpPacingEvent, RtpSendPacer, RtpSpreadConfig,
-};
+use buffering_runtime::pacer::{PacerConfig, RtpPacingEvent, RtpSendPacer, RtpSpreadConfig};
 use test_harness::collect::Collected as Media;
 use transmux::RtpPacket;
 
@@ -65,7 +63,10 @@ fn packetise(media: &Media) -> Vec<Frame> {
         while let Some(transmux::mux_stage::MuxOutput::Bytes(bytes)) = stage.poll() {
             packets.push(RtpPacket::from_contiguous(bytes).expect("whole RTP datagram"));
         }
-        let dts = sample.timing.and_then(|timing| timing.dts()).expect("DTS on every sample");
+        let dts = sample
+            .timing
+            .and_then(|timing| timing.dts())
+            .expect("DTS on every sample");
         let dts_ticks = u32::try_from(
             u128::try_from(dts).expect("non-negative DTS") * u128::from(CLOCK_RATE)
                 / u128::from(timescale),
@@ -77,7 +78,9 @@ fn packetise(media: &Media) -> Vec<Frame> {
 }
 
 fn timestamp(packet: &RtpPacket) -> u32 {
-    let bytes: [u8; 4] = packet.header[RTP_HEADER_TIMESTAMP].try_into().expect("4 bytes");
+    let bytes: [u8; 4] = packet.header[RTP_HEADER_TIMESTAMP]
+        .try_into()
+        .expect("4 bytes");
     u32::from_be_bytes(bytes)
 }
 
@@ -97,9 +100,19 @@ fn hold_ns(at: Instant, now: Instant) -> i128 {
 fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
     let media = demux();
     let frames = packetise(&media);
-    assert!(frames.len() > 800, "the 40 s capture has many frames, got {}", frames.len());
-    let multi_packet = frames.iter().filter(|frame| frame.packets.len() > 1).count();
-    assert!(multi_packet > 100, "the capture has multi-packet access units: {multi_packet}");
+    assert!(
+        frames.len() > 800,
+        "the 40 s capture has many frames, got {}",
+        frames.len()
+    );
+    let multi_packet = frames
+        .iter()
+        .filter(|frame| frame.packets.len() > 1)
+        .count();
+    assert!(
+        multi_packet > 100,
+        "the capture has multi-packet access units: {multi_packet}"
+    );
 
     let config = PacerConfig::for_profile(Profile::Server);
     let spread = RtpSpreadConfig::for_profile(Profile::Server)
@@ -154,10 +167,7 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
             worst_hold = worst_hold.max(over_due);
             let at = if deadline > now { deadline } else { now };
             let packet = pacer.poll(at).expect("a packet is due at its deadline");
-            let tag = u32::from(u16::from_be_bytes([
-                packet.header[2],
-                packet.header[3],
-            ]));
+            let tag = u32::from(u16::from_be_bytes([packet.header[2], packet.header[3]]));
             assert!(
                 last_tag.is_none_or(|last| tag != last),
                 "frame {index}: sequence number repeated"
@@ -166,7 +176,10 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
             released += 1;
         }
         for event in pacer.take_events() {
-            if matches!(event, RtpPacingEvent::Core(buffering_runtime::pacer::PacerEvent::Reanchored(_))) {
+            if matches!(
+                event,
+                RtpPacingEvent::Core(buffering_runtime::pacer::PacerEvent::Reanchored(_))
+            ) {
                 reanchors += 1;
             }
         }
@@ -176,8 +189,14 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
     assert_eq!(released, total, "every packet of the capture left");
     assert_eq!(reanchors, 0, "a real-time capture never re-anchors");
     assert_eq!(pacer.stats().reanchors, 0);
-    assert!(worst_hold <= max_hold, "worst hold past due {worst_hold} ns");
-    assert!(worst_hold > 0, "a multi-packet frame holds its tail past due");
+    assert!(
+        worst_hold <= max_hold,
+        "worst hold past due {worst_hold} ns"
+    );
+    assert!(
+        worst_hold > 0,
+        "a multi-packet frame holds its tail past due"
+    );
 
     // The capture's own 90 kHz timestamps are distinct across frames.
     let stamps: Vec<u32> = frames
@@ -185,7 +204,10 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
         .filter(|frame| !frame.packets.is_empty())
         .map(|frame| timestamp(&frame.packets[0]))
         .collect();
-    assert!(stamps.windows(2).any(|pair| pair[1] != pair[0]), "distinct frame timestamps");
+    assert!(
+        stamps.windows(2).any(|pair| pair[1] != pair[0]),
+        "distinct frame timestamps"
+    );
 }
 
 #[test]

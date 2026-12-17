@@ -434,8 +434,10 @@ where
         bounded(self.timeouts.write, "write", self.framed.send(bytes)).await
     }
 
-    /// Queue one access unit's RTP packets in `pacer`: [`RtpSendPacer::push_frame`]
-    /// plus the pacing decisions it produced ([`RtpPacingEvent`]). Queueing
+    /// Queue one access unit's RTP packets in `pacer`:
+    /// [`RtpSendPacer::push_frame`](buffering_runtime::pacer::RtpSendPacer::push_frame)
+    /// plus the pacing decisions it produced
+    /// ([`RtpPacingEvent`](buffering_runtime::pacer::RtpPacingEvent)). Queueing
     /// does no I/O and never blocks. An empty frame is refused with
     /// [`Error::Pacing`] and the queue is unchanged.
     ///
@@ -480,7 +482,7 @@ where
 
     /// Queue one access unit's RTP packets in `pacer` and send every packet
     /// the pacer holds as interleaved frames, waiting until each
-    /// [`RtpSendPacer::next_deadline`] on the **current** monotonic time base
+    /// [`RtpSendPacer::next_deadline`](buffering_runtime::pacer::RtpSendPacer::next_deadline) on the **current** monotonic time base
     /// (`tokio::time::Instant::now() + wait`, never the process epoch plus a
     /// wait). Returns the pacing decisions for the host to log or count.
     ///

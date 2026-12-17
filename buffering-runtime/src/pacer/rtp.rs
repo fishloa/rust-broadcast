@@ -282,7 +282,12 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// Packets not yet released.
     #[must_use]
     pub fn queued(&self) -> usize {
-        self.immediate.len() + self.pending.iter().map(|frame| frame.packets.len()).sum::<usize>()
+        self.immediate.len()
+            + self
+                .pending
+                .iter()
+                .map(|frame| frame.packets.len())
+                .sum::<usize>()
     }
 
     /// Packets released by [`poll`](Self::poll).
@@ -470,7 +475,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         due.min(limit).max(now)
     }
 
-
     fn flush_pending(&mut self, now: Instant) {
         let first = self.pending.pop_front();
         if let Some(first) = first {
@@ -484,7 +488,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             }
         }
     }
-
 }
 
 fn nanos_of(value: u128) -> u64 {
@@ -497,5 +500,3 @@ fn ticks_to_duration(ticks: i64, clock_rate: u32) -> Option<Duration> {
         .checked_div(i128::from(clock_rate))?;
     u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
-
-

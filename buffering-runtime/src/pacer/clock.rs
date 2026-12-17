@@ -36,8 +36,7 @@
 use core::time::Duration;
 
 use broadcast_common::clock33::{
-    Clock27, PCR_EXT_MODULUS, PCR_HZ, WRAP_33BIT_HALF, pcr_signed_distance,
-    pcr_ticks_from_duration,
+    Clock27, PCR_EXT_MODULUS, PCR_HZ, WRAP_33BIT_HALF, pcr_signed_distance, pcr_ticks_from_duration,
 };
 use broadcast_common::modular::Modulus;
 use broadcast_core::stage::Instant;
@@ -561,7 +560,9 @@ impl<C: MediaClock> PacerCore<C> {
     /// clock rate is outside what a tick rate can be.
     pub fn new(config: PacerConfig) -> Result<Self, Error> {
         config.validate()?;
-        rtp_rate(u32::try_from(C::HZ).map_err(|_| Error::InvalidConfig(ConfigField::RtpClockRate))?)?;
+        rtp_rate(
+            u32::try_from(C::HZ).map_err(|_| Error::InvalidConfig(ConfigField::RtpClockRate))?,
+        )?;
         Ok(Self {
             config,
             anchor_wall: Instant::ZERO,
@@ -620,8 +621,7 @@ impl<C: MediaClock> PacerCore<C> {
                 }
                 Some(last) => {
                     let step = C::signed_distance(last, next);
-                    if i128::from(step).abs()
-                        > i128::from(ticks_of::<C>(self.config.pcr_step_max))
+                    if i128::from(step).abs() > i128::from(ticks_of::<C>(self.config.pcr_step_max))
                     {
                         event = Some(PacerEvent::Reanchored(ReanchorCause::PcrStep {
                             from: clock27_of(last),
@@ -794,9 +794,8 @@ impl<C: MediaClock> PacerCore<C> {
         let Some(wall) = self.anchor_wall.checked_add(Duration::from_micros(micros)) else {
             return;
         };
-        let advance =
-            (u128::from(micros) * u128::from(hz) / u128::from(broadcast_core::units::MICROS_PER_SEC))
-                as u64;
+        let advance = (u128::from(micros) * u128::from(hz)
+            / u128::from(broadcast_core::units::MICROS_PER_SEC)) as u64;
         if advance == 0 {
             return;
         }
