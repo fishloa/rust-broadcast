@@ -12,4 +12,4 @@ Documentation only: the README and crate-root examples stream a capture in bound
 
 ---
 
-Published from tag `dvb-t2mi-v17.3.0`.
+Published from tag `v17.3.0`.

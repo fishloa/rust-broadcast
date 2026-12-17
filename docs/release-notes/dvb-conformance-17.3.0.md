@@ -32,4 +32,4 @@ New dependency: `broadcast-bitstream` 0.2.1, to split audio PES packets into cod
 
 ---
 
-Published from tag `dvb-conformance-v17.3.0`.
+Published from tag `v17.3.0`.

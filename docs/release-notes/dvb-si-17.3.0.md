@@ -26,4 +26,4 @@ PAT, CAT, TSDT and PMT serialization now refuses a section over the 1021-byte H.
 
 ---
 
-Published from tag `dvb-si-v17.3.0`.
+Published from tag `v17.3.0`.

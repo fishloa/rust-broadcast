@@ -6,4 +6,4 @@ Lockstep release; no functional changes.
 
 ---
 
-Published from tag `dvb-tools-v17.3.0`.
+Published from tag `v17.3.0`.
