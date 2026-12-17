@@ -370,3 +370,90 @@ fn a_lasting_delay_past_the_offset_cap_reanchors_and_spreads_the_frame_from_the_
         );
     }
 }
+
+#[test]
+fn a_decay_of_the_held_latency_slews_over_the_next_window_without_a_burst() {
+    // 25 fps, every frame on time except frames 25..29, which arrive together
+    // 185 ms late: the first window needs 185 ms. Five calm windows later
+    // the held latency decays by the deadband per window (185, 165, 145,
+    // ...), and each decrease is moved onto the anchor linearly over the
+    // following window, `total * elapsed / window`.
+    const DELAYED: core::ops::Range<u64> = 25..30;
+    const PACKETS_PER_FRAME: u32 = 10;
+    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    let window = u64::try_from(config.drift_rebase_interval.as_nanos()).unwrap();
+    let step = u64::try_from(config.drift_rebase_tolerance.as_nanos()).unwrap();
+    let frames_per_window = window / (FRAME_MS * NS_PER_MS);
+    let held = 185 * NS_PER_MS;
+    let mut pacer: RtpSendPacer<u32> =
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+    let start = START_MS * NS_PER_MS;
+    let frames = 900u64;
+    let arrival = |k: u64| -> u64 {
+        if DELAYED.contains(&k) {
+            start + DELAYED.start * FRAME_MS * NS_PER_MS + held
+        } else {
+            start + k * FRAME_MS * NS_PER_MS
+        }
+    };
+    let decay_from = frames_per_window * (1 + u64::from(config.latency_decay_windows));
+    let slewed_due = |k: u64| -> u64 {
+        let t = arrival(k);
+        let mut latency = held;
+        let mut correction = decay_from;
+        while correction <= k && latency > 0 {
+            let total = step.min(latency);
+            let elapsed = (t - start - correction * FRAME_MS * NS_PER_MS).min(window);
+            latency -= u64::try_from(u128::from(total) * u128::from(elapsed) / u128::from(window))
+                .unwrap();
+            correction += frames_per_window;
+        }
+        t + latency
+    };
+    let mut per_instant = std::collections::BTreeMap::<u64, usize>::new();
+    let mut first = vec![None::<u64>; usize::try_from(frames).unwrap()];
+    let mut next = 0u64;
+    let mut now = 0u64;
+    loop {
+        let due = (next < frames).then(|| arrival(next));
+        let deadline = pacer.next_deadline().map(|d| d.as_nanos());
+        let event = match (due, deadline) {
+            (Some(a), Some(d)) => a.min(d),
+            (Some(a), None) => a,
+            (None, Some(d)) => d,
+            (None, None) => break,
+        };
+        now = now.max(event);
+        while next < frames && arrival(next) <= now {
+            let tag = u32::try_from(next).unwrap();
+            let packets = (0..PACKETS_PER_FRAME).map(|i| tag * 1_000 + i).collect();
+            let ts = u32::try_from(next * FRAME_MS * 90).unwrap();
+            pacer
+                .push_frame(packets, ts, Instant::from_nanos(now))
+                .unwrap();
+            next += 1;
+        }
+        while let Some(packet) = pacer.poll(Instant::from_nanos(now)) {
+            let k = usize::try_from(packet / 1_000).unwrap();
+            first[k].get_or_insert(now);
+            if u64::from(packet / 1_000) >= frames_per_window * 2 {
+                *per_instant.entry(now).or_default() += 1;
+            }
+        }
+    }
+    assert_eq!(
+        pacer.stats().latency,
+        Duration::ZERO,
+        "the held latency decayed all the way"
+    );
+    for k in frames_per_window * 2..frames {
+        let released = first[usize::try_from(k).unwrap()].unwrap();
+        assert!(
+            released >= slewed_due(k),
+            "frame {k} left at {released}, before its slewed due {}",
+            slewed_due(k)
+        );
+    }
+    let largest = per_instant.values().max().copied().unwrap_or(0);
+    assert!(largest <= 2, "{largest} packets left at one instant");
+}

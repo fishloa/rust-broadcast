@@ -42,6 +42,7 @@
 //! `with_*` setters; the caller owns the clock and never lets the core read
 //! one.
 
+use alloc::collections::VecDeque;
 use core::time::Duration;
 
 use broadcast_common::clock33::{
@@ -745,7 +746,7 @@ struct Streak {
 }
 
 /// The shared pacing core: a media clock anchored to the caller's wall clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PacerCore<C: MediaClock> {
     config: PacerConfig,
     anchor_wall: Instant,
@@ -756,7 +757,18 @@ pub struct PacerCore<C: MediaClock> {
     streak: Option<Streak>,
     stats: PacerStats,
     last_behind: Duration,
-    lower_need_windows: u32,
+    needs: VecDeque<Duration>,
+    slew: Option<Slew>,
+}
+
+/// A decrease of the held latency, moved onto the anchor linearly over one
+/// drift window: `total * elapsed / window` nanoseconds have been applied at
+/// `elapsed` since `from`, exactly `total` at the end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Slew {
+    from: Instant,
+    total: u64,
+    applied: u64,
 }
 
 /// The reading offsets of one drift window, in nanoseconds.
@@ -807,7 +819,8 @@ impl<C: MediaClock> PacerCore<C> {
                 latency: Duration::ZERO,
             },
             last_behind: Duration::ZERO,
-            lower_need_windows: 0,
+            needs: VecDeque::new(),
+            slew: None,
         })
     }
 
@@ -815,6 +828,7 @@ impl<C: MediaClock> PacerCore<C> {
     /// reading anchors a fresh timeline at the caller's `now`.
     pub fn on_discontinuity(&mut self) {
         self.last_behind = Duration::ZERO;
+        self.slew = None;
         self.anchor_clock = None;
         self.last_clock = None;
         self.window = None;
@@ -878,6 +892,7 @@ impl<C: MediaClock> PacerCore<C> {
             self.last_behind = Duration::ZERO;
             return Ok(Release { at: None, event });
         };
+        self.advance_slew(now);
         let mut offset = i128::from(self.anchor_wall.as_nanos())
             + elapsed_nanos::<C>(anchor_clock, last)
             - i128::from(now.as_nanos());
@@ -907,12 +922,13 @@ impl<C: MediaClock> PacerCore<C> {
             if let Some(shift) = self.correct_drift(now) {
                 self.anchor_wall = instant(i128::from(now.as_nanos()) + offset - shift);
                 offset = i128::from(self.anchor_wall.as_nanos()) - i128::from(now.as_nanos());
+                self.last_behind = span(-offset);
                 self.anchor_clock = self.last_clock;
                 self.stats.anchor = self.anchor_wall;
                 self.stats.drift_rebases += 1;
                 event = Some(PacerEvent::DriftRebased);
             }
-            self.track_window(offset);
+            self.track_window(offset - i128::from(self.slew_remaining()));
         }
         if reading.is_reading() && self.renormalise() {
             offset = i128::from(self.anchor_wall.as_nanos())
@@ -950,27 +966,67 @@ impl<C: MediaClock> PacerCore<C> {
         if window.samples < MIN_DRIFT_SAMPLES {
             return None;
         }
+        let held = self.stats.latency;
         self.hold_latency(span(window.highest - window.lowest));
-        let error = window.highest - i128::from(nanos(self.stats.latency));
+        let reference = if self.stats.latency < held {
+            self.slew = Some(Slew {
+                from: now,
+                total: nanos(held - self.stats.latency),
+                applied: 0,
+            });
+            held
+        } else {
+            self.stats.latency
+        };
+        let error = window.highest - i128::from(nanos(reference));
         let deadband = i128::from(nanos(self.config.drift_rebase_tolerance));
         (error.abs() > deadband).then_some(error)
     }
 
+    /// Hold the largest need of the last `latency_decay_windows` windows
+    /// (each window's offset spread, capped at the budget): a larger need is
+    /// held at once, a smaller one is approached by at most the deadband per
+    /// window.
     fn hold_latency(&mut self, spread: Duration) {
-        let wanted = spread.min(self.config.latency_budget);
-        if wanted >= self.stats.latency {
-            self.stats.latency = wanted;
-            self.lower_need_windows = 0;
-            return;
+        self.needs.push_back(spread.min(self.config.latency_budget));
+        let keep = usize::try_from(self.config.latency_decay_windows).unwrap_or(usize::MAX);
+        while self.needs.len() > keep {
+            self.needs.pop_front();
         }
-        self.lower_need_windows = self.lower_need_windows.saturating_add(1);
-        if self.lower_need_windows >= self.config.latency_decay_windows {
-            self.stats.latency = self
-                .stats
+        let target = self.needs.iter().copied().max().unwrap_or_default();
+        self.stats.latency = if target >= self.stats.latency {
+            target
+        } else {
+            self.stats
                 .latency
                 .saturating_sub(self.config.drift_rebase_tolerance)
-                .max(wanted);
-        }
+                .max(target)
+        };
+    }
+
+    fn advance_slew(&mut self, now: Instant) {
+        let Some(slew) = self.slew else {
+            return;
+        };
+        let window = nanos(self.config.drift_rebase_interval);
+        let elapsed = nanos(now.saturating_duration_since(slew.from)).min(window);
+        let due =
+            u64::try_from(u128::from(slew.total) * u128::from(elapsed) / u128::from(window.max(1)))
+                .unwrap_or(slew.total);
+        let step = due.saturating_sub(slew.applied);
+        self.anchor_wall = self
+            .anchor_wall
+            .checked_sub(Duration::from_nanos(step))
+            .unwrap_or(Instant::ZERO);
+        self.slew = (elapsed < window).then_some(Slew {
+            applied: due,
+            ..slew
+        });
+    }
+
+    fn slew_remaining(&self) -> u64 {
+        self.slew
+            .map_or(0, |slew| slew.total.saturating_sub(slew.applied))
     }
 
     fn track_window(&mut self, offset: i128) {
@@ -1027,6 +1083,7 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     fn reanchor(&mut self, now: Instant, behind: Duration, cause: ReanchorCause) -> Release {
+        self.slew = None;
         self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = self.last_clock;
         self.window_start = now;
@@ -1082,6 +1139,7 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     fn anchor(&mut self, clock: C, now: Instant) {
+        self.slew = None;
         self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = Some(clock);
         self.last_clock = Some(clock);

@@ -32,7 +32,7 @@ pub use rtp::{
 };
 
 /// Sans-IO sender pacer driven by one TS packet at a time on the PCR clock.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PcrPacer {
     core: PacerCore<Pcr27>,
 }
