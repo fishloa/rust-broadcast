@@ -4629,6 +4629,7 @@ dependencies = [
  "broadcast-hls",
  "broadcast-matroska",
  "broadcast-smooth",
+ "buffering-runtime",
  "bytes",
  "caption-convert",
  "cbc 0.2.1",
