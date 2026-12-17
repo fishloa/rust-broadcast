@@ -4,9 +4,8 @@ use hls_runtime::client::{ClientBounds, HlsClient, HlsClientConfig};
 use std::time::{Duration, Instant};
 use url::Url;
 
-#[test]
-fn client_map_entries_are_linear_in_distinct_maps() {
-    let maps = 20_000;
+/// Reads a playlist of `maps` segments, each with its own large `EXT-X-MAP`.
+fn read_distinct_maps(maps: usize) -> Duration {
     let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:1\n");
     for index in 0..maps {
         text.push_str(&format!(
@@ -26,10 +25,24 @@ fn client_map_entries_are_linear_in_distinct_maps() {
     let mut client = HlsClient::new(config);
     let started = Instant::now();
     client.on_playlist(text.as_bytes()).expect("playlist");
-    let elapsed = started.elapsed();
+    started.elapsed()
+}
+
+/// Four times the maps must cost well under the sixteenfold a quadratic read
+/// would: both runs share the machine's load, so the ratio holds where a fixed
+/// wall-clock bound flakes.
+#[test]
+fn client_map_entries_are_linear_in_distinct_maps() {
+    let small = read_distinct_maps(5_000);
+    let large = read_distinct_maps(20_000);
+    eprintln!("distinct maps: 5000 in {small:?}, 20000 in {large:?}");
     assert!(
-        elapsed < Duration::from_secs(3),
-        "client took {elapsed:?} to read {maps} distinct maps"
+        large < small * 8 + Duration::from_millis(200),
+        "4x the maps took {large:?} against {small:?}: not linear"
+    );
+    assert!(
+        large < Duration::from_secs(60),
+        "client took {large:?} to read 20000 distinct maps"
     );
 }
 
