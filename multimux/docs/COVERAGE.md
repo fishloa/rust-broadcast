@@ -33,6 +33,7 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 - Pull credentials are origin-scoped: HLS, DASH and Smooth pull and TS-over-HTTP credentials are bound to the (scheme, host, port) of the configured source URL; a request to any other origin (an absolute URL on another host, a redirect target) goes without `Authorization`, and a Digest challenge from a redirect target is not answered.
 - The admin API is opt-in, binds a listener that must differ from the media listener, and requires its own auth (see below).
 - ICE credentials, WHIP/WHEP session ids, `ETag` tokens and RTP SSRCs come from the OS CSPRNG; `Debug` never prints a secret.
+- The per-client request share is opt-in: `max_concurrent_requests_per_ip` (IPv6 peers keyed by their /64) is absent by default so existing configurations start unchanged. Set it when viewers reach the origin directly, or one address can hold the whole `max_concurrent_requests` pool; leave it unset behind a CDN or proxy, where every viewer shares the proxy's address.
 
 ## Standards supported
 
@@ -48,7 +49,7 @@ CMAF output is the segments `transmux` writes: accepted by Apple's `mediastreamv
 | Adobe RTMP 1.0 | Vendored | RTMP publish ingest and RTMP push | Partial | Publish only; via `rtmp-runtime` |
 | SRT, `draft-sharabayko-srt-01` | -01 (vendored) | SRT caller and listener ingest, SRT push | Partial | No payload encryption in the adapter |
 | IETF RFC 9725 WHIP, `draft-ietf-wish-whep` | RFC 9725; WHEP draft -04 | Feature `whip` ingest (H.264 only), feature `whep` egress, session resources, Trickle ICE, ICE restart | Partial | RFC 8445/5764/3711 via `webrtc-runtime` |
-| DASH-IF Live Media Ingest 1.3 (Interface-1, CMAF ingest) | 1 Sep 2026 (transcribed) | `dashif_ingest` push input: HTTP/1.1 POST/PUT of MPD, CMAF headers and segments/chunks (incl. HTTP chunked, gzip request bodies, Basic/Digest/Bearer auth), §5.3 status codes | Partial | Receiver only: no TLS (terminate at a proxy), no Interface-1 sender, no redundant-source failover; see [DASH-IF ingest](#dash-if-live-media-ingest) |
+| DASH-IF Live Media Ingest 1.3 (Interface-1, CMAF ingest) | 1 Sep 2026 (transcribed) | `dashif_ingest` push input: HTTP/1.1 POST/PUT of MPD, CMAF headers and segments/chunks (incl. HTTP chunked, gzip request bodies, Basic/Digest/Bearer auth), §5.3 status codes | Partial | Receiver (`dashif_ingest`) and sender (`dashif_cmaf_push` output); no TLS on the listener (terminate at a proxy), no redundant-source failover; see [DASH-IF ingest](#dash-if-live-media-ingest) |
 | DASH-IF Live Media Ingest 1.3 (Interface-2, DASH and HLS ingest) | 1 Sep 2026 (transcribed) | `dashif_interface2` input: PUT/POST/DELETE of manifests and media objects held and served back as received, Table 6 extensions and media types, §5.3 status codes, §7.3.4 order report; `dashif_push` output: the route's fMP4 segments uploaded as an HLS presentation in the §7.3.4 order with the §7.1.3 retry rules | Partial | No TLS on the listener; see [Interface-2](#dash-if-interface-2) |
 | IETF RFC 3550 RTP, RFC 6184 | As numbered | Raw RTP/UDP ingest with SDP, low-delay H.264 and one-AAC-AU-per-packet depayload, in-order only | Partial | |
 | ISO/IEC 13818-1 MPEG-2 TS | 08/2023 (vendored) | TS over UDP, HTTP and SRT; TS output via `ts_hls` and push | Full for carriable codecs | |
@@ -777,7 +778,7 @@ complete, runnable example.
 - **HTTP resource limits + ingest timeouts** — per-request timeout,
   concurrency bound, and request-body cap on the listener
   (`request_timeout_secs`/`max_concurrent_requests`/
-  `max_request_body_bytes`); `blocking_wait_timeout_secs` (5 s, which
+  `max_request_body_bytes`), an optional per-IP share (`max_concurrent_requests_per_ip`), a stalled-response deadline (`idle_write_timeout_secs`) and an HTTP/2 idle close that counts only open streams, with the protocol sniff bounded as a whole by the header-read deadline; `blocking_wait_timeout_secs` (5 s, which
   `request_timeout_secs` must exceed) bounds a playlist, part, segment, DASH
   and Smooth wait; `max_http_body_bytes`, `max_inflight_fetches` and
   `live_event_queue_bytes` bound each pull input; `signalling_max_pending_requests`,

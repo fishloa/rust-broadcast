@@ -17,6 +17,10 @@ and Bento4, GPAC and FFmpeg decryption of our output as the interop gate.
 `cens` and `cbc1` have no AV1 map in the binding and stay refused under
 `SubsamplePolicy::Video`; whole-sample protection remains available.
 
+VP9 subsample maps keep every frame's uncompressed header and the superframe
+index clear (`cenc` block-aligns the protected part); `cens` and `cbc1` are
+refused for VP9 under `SubsamplePolicy::Video` as for AV1.
+
 **Does not:** encode or decode media. It parses codec *config headers* (SPS/PPS/VPS, AAC `AudioSpecificConfig`, AC-3 BSI, EBML and box config — the bitstream parsers themselves live in `broadcast-bitstream`, including the AAC, AC-3/E-AC-3, DTS and MHAS ones) only far enough to build container boxes and derive metadata (dimensions, profile, sample rate, the `codecs=` string). Compressed samples are opaque `bytes::Bytes` copied through byte for byte. It also does not do ABR ladders, transcoding, DRM licence acquisition, or HLS/DASH delivery (see `hls-runtime` and `multimux`). HLS *playlist syntax* lives in `broadcast-hls`; transmux's `ts_hls` and `ll_hls` segmenters produce container bytes and playlist values and depend on it.
 
 **The exceptions to any-to-any:** WebM's Vorbis tracks have no published ISOBMFF carriage (the `esds` object type 0xDD layout some tools write is a de facto format with no specification, and is not implemented), so they cannot enter the fMP4/CMAF, progressive-MP4, DASH, HLS or Smooth mux path (`Error::UnsupportedCodec`); only `WebM -> WebM` or Matroska round-trips them. WebM's VP8 goes to MP4/CMAF/DASH/HLS as a `vp08` entry with `vpcC` (VP Codec ISO Media File Format Binding); a VP8 stream with hidden altref frames cannot be carried by that binding. Other limits per output are in the matrix below.
@@ -32,12 +36,13 @@ The standards table, input x output matrix and codec matrix are in [`docs/COVERA
 | `std` | yes | `std::error::Error` impls and every XML path (DASH and LL-DASH MPD generate and parse, Smooth, PlayReady WRMHEADER on `quick-xml`), `jiff` durations. Without it the crate is `no_std` + `alloc`. |
 | `serde` | no | `Serialize` on box types and IR types. |
 | `cenc` | yes | CENC and CBCS crypto (`aes`, `ctr`, `cbc`, with `zeroize` and constant-time key compare). DRM signalling does not need it. |
-| `flv` | yes | The FLV container spoke: `FlvMuxStage`, `StreamingFlvDemux`, and the RTMP signalling that carries FLV, over `rtmp-runtime`'s wire layer. |
+| `flv` | yes | The FLV container spoke: `FlvMuxStage`, `StreamingFlvDemux`, and the RTMP signalling that carries FLV, over `rtmp-runtime`'s wire layer. Enhanced RTMP v2 (E-RTMP) bodies carry HEVC, VVC, AV1, VP9, VP8, Opus, FLAC, AC-3, E-AC-3 and MP3, and multitrack streams map each `trackId` to its own track. |
 | `rtp` | yes | The RTP/RTCP spoke: `RtpPacketiserStage`, `RtpStreamDepacketiser`, the RTCP packet types and the A/V alignment helper, over `rtp-packet`. The payload-format types and clock constants the IR and the SDP path share stay available without it. |
 | `ps` | yes | The MPEG-2 Program Stream demux stage `StreamingPsDemux`, over `mpeg-ps`. |
 | `matroska` | yes | The EBML/Matroska/WebM spoke: `MatroskaDemux` and `MkvMuxStage`, over `broadcast-matroska`. |
 | `hls` | yes | The HLS segmenters (`StreamingTsHlsSegmenter`, `LlHlsSegmenter`), the `HlsPackager` playlist renderer and the HLS `INSTREAM-ID` half of caption detection, over `broadcast-hls`. |
 | `captions` | yes | Caption presence detection (`caption_detect`): the `cc_data()` triplet walk and the CEA-608/708 service decoders from `cc-data`. |
+| `cpix` | no | `cpix::plan`: DASH-IF CPIX 2.3 usage rules choose one content key per track and yield the KID, key, scheme, IV, `pssh` boxes and the `KeyMap` the CENC stages take, over `broadcast-cpix`; implies `std` and `cenc`. Every document needs the caller's `TrustedTransport`, because CPIX signatures are not verified. |
 | `sample-aes` | no | HLS Sample-AES and whole-segment AES-128; implies `cenc` and `hls`. |
 | `codec` | no | The codec seam in the pipeline: `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder` traits, and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only — never on a codec. Not implied by `cli` or any other feature. |
 | `motion-imagery-metadata` | no | `Sample::misb()`, a lazy typed MISB ST 0601 view of a KLV sample through the `motion-imagery-metadata` crate. Off by default: no container path decodes a payload unless the caller asks. |

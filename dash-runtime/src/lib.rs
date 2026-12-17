@@ -64,6 +64,10 @@
 //!   `examples/play_static.rs`.
 //! - Bound what the parser and planner may read: [`limits`],
 //!   `examples/list_segments.rs`.
+//! - Seek a presentation: [`client::DashClient::seek_to`].
+//! - Play Alternative MPD insertion and replacement events: [`alt_mpd`] and
+//!   [`client::DashClient`] (`Action::FetchAlternativeMpd`).
+//! - Report CMCD on requests: [`cmcd`], [`client::DashClient::set_cmcd_session`].
 //! - Drive a DASH-IF ingest origin: [`ingest`], `examples/ingest_origin.rs`.
 //! - Receive or send a DASH-IF Interface-2 presentation:
 //!   [`ingest::interface2`], `examples/interface2_loopback.rs`.
@@ -93,7 +97,10 @@
 //! and availability windows).
 //!
 //! Playback: [`client`] (state machine, actions, failures), [`selection`]
-//! (AdaptationSet and Representation choice).
+//! (AdaptationSet and Representation choice), [`alt_mpd`] (ISO/IEC
+//! 23009-1:2026 5.16 Alternative MPD events), [`nonlinear`] (Annex L
+//! selections), [`supplementary`] (5.8.5.16 supplementary video), [`ari`]
+//! (Annex M ARI index) and [`cmcd`] (CTA-5004-B CMCD version 2).
 //!
 //! Origination: [`ingest`] (DASH-IF Interface-1 sans-IO core and source in
 //! [`ingest::cmaf_source`], and both ends of Interface-2 in
