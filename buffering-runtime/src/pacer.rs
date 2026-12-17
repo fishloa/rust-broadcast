@@ -306,7 +306,9 @@ impl PcrPacer {
                 }
                 Some(last) => {
                     let step = pcr_signed_distance(last.ticks(), next.ticks());
-                    if i128::from(step).abs() > i128::from(pcr_ticks_from_duration(self.config.pcr_step_max)) {
+                    if i128::from(step).abs()
+                        > i128::from(pcr_ticks_from_duration(self.config.pcr_step_max))
+                    {
                         event = Some(PacerEvent::Reanchored(ReanchorCause::PcrStep {
                             from: last,
                             to: next,
@@ -372,7 +374,10 @@ impl PcrPacer {
                 self.stats.ahead += 1;
             }
         }
-        Release { at: Some(at), event }
+        Release {
+            at: Some(at),
+            event,
+        }
     }
 
     fn anchor(&mut self, pcr: Clock27, now: Instant) {
@@ -391,7 +396,8 @@ fn elapsed_nanos(from: Clock27, to: Clock27) -> i128 {
 fn shift(base: Instant, nanos: i128) -> Instant {
     if nanos >= 0 {
         let span = Duration::from_nanos(u64::try_from(nanos).unwrap_or(u64::MAX));
-        base.checked_add(span).unwrap_or(Instant::from_nanos(u64::MAX))
+        base.checked_add(span)
+            .unwrap_or(Instant::from_nanos(u64::MAX))
     } else {
         let span = Duration::from_nanos(u64::try_from(-nanos).unwrap_or(u64::MAX));
         base.checked_sub(span).unwrap_or(Instant::ZERO)
@@ -408,21 +414,26 @@ mod tests {
         for profile in broadcast_core::Profile::ALL {
             let config = PacerConfig::for_profile(profile);
             config.validate().unwrap();
-            assert_eq!(config, PacerConfig::for_profile(broadcast_core::Profile::Server));
+            assert_eq!(
+                config,
+                PacerConfig::for_profile(broadcast_core::Profile::Server)
+            );
         }
     }
 
     #[test]
     fn construction_rejects_a_bad_config() {
-        let bad = PacerConfig::for_profile(broadcast_core::Profile::Server)
-            .with_behind_threshold(core::time::Duration::ZERO)
-            .unwrap();
-        assert!(PcrPacer::new(bad).is_err());
+        assert!(
+            PacerConfig::for_profile(broadcast_core::Profile::Server)
+                .with_behind_threshold(core::time::Duration::ZERO)
+                .is_err()
+        );
     }
 
     #[test]
     fn no_pcr_never_produces_a_target() {
-        let mut pacer = PcrPacer::new(PacerConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
+        let mut pacer =
+            PcrPacer::new(PacerConfig::for_profile(broadcast_core::Profile::Server)).unwrap();
         assert_eq!(pacer.observe(None, Instant::from_millis(10)).at(), None);
     }
 }

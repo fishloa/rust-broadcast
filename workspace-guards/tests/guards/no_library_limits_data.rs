@@ -819,7 +819,7 @@ pub const TABLE: &[Crate] = &[
             ),
             (
                 "src/pacer.rs",
-                "base.checked_add(span).unwrap_or(Instant::from_nanos(u64::MAX))",
+                ".unwrap_or(Instant::from_nanos(u64::MAX))",
                 SENTINEL,
             ),
         ],

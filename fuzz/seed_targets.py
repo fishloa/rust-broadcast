@@ -161,6 +161,7 @@ NO_SEEDS: dict[str, str] = {
     "broadcast_client": SCRIPTED,
     "broadcast_net_text": "HTTP header text; no capture of this kind",
     "buffering_runtime": STATE,
+    "buffering_runtime_pacer": {"recipes": TS_RECIPES, **SMALL_CAP},
     "cenc_decrypt_stage": "key and scheme header bytes then synthetic sample bytes",
     "cenc_encrypt_stage": "key and scheme header bytes then synthetic sample bytes",
     "ci_apdu": "no EN 50221 capture exists",

@@ -14,7 +14,8 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
     let bytes = std::fs::read(path).expect("committed TS capture");
     assert_eq!(bytes.len() % 188, 0);
     let config = PacerConfig::for_profile(broadcast_core::Profile::Server)
-        .with_max_anchor_offset(Duration::from_secs(4)).unwrap();
+        .with_max_anchor_offset(Duration::from_secs(4))
+        .unwrap();
     let mut pacer = PcrPacer::new(config).unwrap();
     let anchor = Instant::from_millis(42_000);
     let mut pcrs = Vec::new();
@@ -41,7 +42,9 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
     assert!(pcrs.len() >= 20, "only {} PCRs in the capture", pcrs.len());
     assert_eq!(events, [PacerEvent::Anchored]);
     let elapsed = pcr_forward_distance(pcrs[0].ticks(), pcrs[pcrs.len() - 1].ticks());
-    let span = Duration::from_nanos(u64::try_from(u128::from(elapsed) * 1_000_000_000 / 27_000_000).unwrap());
+    let span = Duration::from_nanos(
+        u64::try_from(u128::from(elapsed) * 1_000_000_000 / 27_000_000).unwrap(),
+    );
     assert_eq!(span, Duration::from_millis(3_008));
     let mut pacer = PcrPacer::new(config).unwrap();
     let first = pacer.observe(Some(pcrs[0]), anchor);
@@ -50,7 +53,10 @@ fn every_pcr_of_a_real_capture_is_released_on_the_original_anchor() {
     for pcr in &pcrs[1..] {
         release = Some(pacer.observe(Some(*pcr), anchor));
     }
-    assert_eq!(release.unwrap().at(), Some(anchor.checked_add(span).unwrap()));
+    assert_eq!(
+        release.unwrap().at(),
+        Some(anchor.checked_add(span).unwrap())
+    );
     assert_eq!(pacer.stats().anchor, anchor);
 }
 
@@ -71,5 +77,9 @@ fn capture_pcr_values_are_strictly_increasing_without_wrap() {
                 .map(|pcr| pcr.to_clock27().unwrap())
         })
         .collect();
-    assert!(values.windows(2).all(|window| window[0].ticks() < window[1].ticks()));
+    assert!(
+        values
+            .windows(2)
+            .all(|window| window[0].ticks() < window[1].ticks())
+    );
 }
