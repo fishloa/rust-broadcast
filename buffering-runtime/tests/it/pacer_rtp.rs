@@ -575,6 +575,7 @@ struct SoakReport {
 struct ScriptedFrame {
     arrival: Instant,
     send_ts: u32,
+    rtp_ts: u32,
     packets: usize,
 }
 
@@ -598,18 +599,20 @@ fn script(fps: u32, minutes: u32) -> Vec<ScriptedFrame> {
         arrival = arrival.max(previous).max(stall_until);
         previous = arrival;
         // I-P-B-B decode order: an I frame every 12 frames is a 300-packet
-        // access unit; the others are 5-20 packet P and B frames. The send
-        // clock is the decode clock at the frame index, 25/50/60 fps.
+        // access unit; the others are 5-20 packet P and B frames. The RTP
+        // timestamp is the presentation time, reordered; the send clock is
+        // the decode time at the frame index, monotone, 25/50/60 fps.
         let position = step % 12;
         let packets = if position == 0 {
             300
         } else {
             usize::try_from(rng.range(5, 20)).unwrap()
         };
-        let send_ts = ticks_at(step, fps);
+        let (presentation, decode) = ipbb(step);
         frames.push(ScriptedFrame {
             arrival: instant(arrival),
-            send_ts,
+            send_ts: ticks_at(decode, fps),
+            rtp_ts: ticks_at(presentation, fps),
             packets,
         });
     }
@@ -643,8 +646,6 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
     let mut packets = 0usize;
     let mut now: Option<Instant> = None;
     let mut released_this_instant = 0usize;
-    let mut instant_frames: std::collections::BTreeSet<usize> = std::collections::BTreeSet::new();
-    let mut instant_backlog = false;
     let mut frame_ordinal = 0u32;
     loop {
         let arrival = frames.get(next_frame).map(|frame| frame.arrival);
@@ -659,16 +660,8 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
             if released_this_instant > 1 {
                 bursts += 1;
             }
-            // Normal pacing: an instant holds one frame's packets.
-            assert!(
-                instant_backlog || instant_frames.len() <= 1,
-                "fps {fps}: instantaneous burst of {} packets across frames {instant_frames:?}",
-                released_this_instant
-            );
             max_burst = max_burst.max(released_this_instant);
             released_this_instant = 0;
-            instant_frames.clear();
-            instant_backlog = false;
         }
         now = Some(now.map_or(event, |current| current.max(event)));
         let at = now.unwrap();
@@ -720,6 +713,22 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
                 ordinal, frame_ordinal,
                 "packets of frame {frame_index} leave in order"
             );
+            // Never early: a packet leaves no sooner than its nominal place
+            // in its frame's window, so an instant holding several packets
+            // (a stall backlog) holds only packets already due. Each step
+            // is a whole number of nanoseconds, hence one per ordinal.
+            let count = frames[frame_index].packets;
+            let nominal_step = if count > 1 {
+                interval / i128::try_from(count - 1).unwrap()
+            } else {
+                0
+            };
+            let nominal = due + nominal_step * i128::from(ordinal);
+            assert!(
+                release + i128::try_from(count).unwrap() >= nominal,
+                "fps {fps} frame {frame_index} packet {ordinal}: released at {release}, {} ns before its place {nominal}",
+                nominal - release
+            );
             frame_ordinal += 1;
             if frame_ordinal as usize == frames[frame_index].packets {
                 frame_ordinal = 0;
@@ -732,10 +741,6 @@ fn event_driven_soak(fps: u32, minutes: u32) -> SoakReport {
                 last_released = Some(frame_index);
             }
             remaining[frame_index] -= 1;
-            if due + interval <= release {
-                instant_backlog = true;
-            }
-            instant_frames.insert(frame_index);
             released_this_instant += 1;
             packets += 1;
         }
@@ -775,8 +780,8 @@ fn realtime_arrival_soak_at_25_50_and_60_fps_holds_under_max_hold_without_reanch
         // No single-instant burst larger than the backlog being released: a
         // 200 ms stall releases the frames that became due while stalled (at
         // most 200 ms / frame interval + 2), each at most 300 packets (an I
-        // frame). Outside a stall an instant holds one frame's packets only
-        // (checked per packet in the loop above).
+        // frame). Every packet of an instant is already due (checked per
+        // packet in the loop above).
         let stalled_frames = (200 * fps / 1_000 + 2) as usize;
         assert!(
             report.max_burst >= 1 && report.max_burst <= 300 * stalled_frames,
@@ -793,6 +798,42 @@ fn realtime_arrival_soak_at_25_50_and_60_fps_holds_under_max_hold_without_reanch
             "fps {fps}: the stall and jitter profile overtakes some frames"
         );
     }
+}
+
+#[test]
+fn the_soak_script_paced_on_its_rtp_timestamps_is_refused_at_the_first_b_frame() {
+    let frames = script(25, 1);
+    let mut pacer = rtp_pacer();
+    for (index, scripted) in frames.iter().enumerate().take(2) {
+        pacer
+            .push_frame(
+                frame(scripted.packets, u32::try_from(index).unwrap()),
+                scripted.rtp_ts,
+                scripted.arrival,
+            )
+            .unwrap();
+    }
+    assert_eq!(
+        pacer.push_frame(
+            frame(frames[2].packets, 2),
+            frames[2].rtp_ts,
+            frames[2].arrival
+        ),
+        Err(RtpSendError::SendClockWentBack {
+            previous: frames[1].rtp_ts,
+            send_ts: frames[2].rtp_ts
+        })
+    );
+    assert!(
+        frames
+            .windows(2)
+            .all(|pair| pair[1].send_ts > pair[0].send_ts)
+    );
+    assert!(
+        frames
+            .windows(2)
+            .any(|pair| pair[1].rtp_ts < pair[0].rtp_ts)
+    );
 }
 
 #[test]
