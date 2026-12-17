@@ -7,7 +7,6 @@
 use core::time::Duration;
 
 use broadcast_core::Profile;
-use broadcast_core::stage::Instant;
 use buffering_runtime::pacer::{PacerConfig, RtpSendPacer, RtpSpreadConfig};
 use rtsp_runtime::AsyncRtspClient;
 
@@ -21,15 +20,22 @@ fn pacer() -> RtpSendPacer<Vec<u8>, 90_000> {
     .expect("valid pacing config")
 }
 
-/// A connected loopback client paired with a server task that reads every
-/// interleaved frame and counts them on a channel.
-async fn connected() -> (
-    AsyncRtspClient<tokio::io::DuplexStream>,
-    tokio::sync::mpsc::UnboundedReceiver<Instant>,
-) {
-    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
-    let (client_io, mut server_io) = duplex(64 * 1024);
-    let client = AsyncRtspClient::from_stream(client_io, crate::support::io_config());
+/// One interleaved frame the loopback server read: its channel, the RTP
+/// sequence number (bytes 2..4 of the payload) and the paused-clock instant.
+#[derive(Clone, Copy, Debug)]
+struct Received {
+    channel: u8,
+    seq: u16,
+    at: tokio::time::Instant,
+}
+
+/// Read every interleaved frame off `server_io` and report it, answering
+/// RTSP requests with a bare 200.
+fn serve<S>(mut server_io: S) -> tokio::sync::mpsc::UnboundedReceiver<Received>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+{
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     tokio::spawn(async move {
         let mut buf = [0u8; 4096];
@@ -51,7 +57,17 @@ async fn connected() -> (
                     if pending.len() < 4 + len {
                         break;
                     }
-                    let _ = tx.send(Instant::from_micros(0));
+                    let payload = &pending[4..4 + len];
+                    let seq = if payload.len() >= 4 {
+                        u16::from_be_bytes([payload[2], payload[3]])
+                    } else {
+                        0
+                    };
+                    let _ = tx.send(Received {
+                        channel: pending[1],
+                        seq,
+                        at: tokio::time::Instant::now(),
+                    });
                     pending.drain(..4 + len);
                     continue;
                 }
@@ -84,7 +100,108 @@ async fn connected() -> (
             }
         }
     });
-    (client, rx)
+    rx
+}
+
+/// A connected loopback client paired with a server task that reports every
+/// interleaved frame it reads.
+async fn connected() -> (
+    AsyncRtspClient<tokio::io::DuplexStream>,
+    tokio::sync::mpsc::UnboundedReceiver<Received>,
+) {
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    let client = AsyncRtspClient::from_stream(client_io, crate::support::io_config());
+    (client, serve(server_io))
+}
+
+/// A client transport whose writes and flushes pend while its gate is shut,
+/// so a write in flight can be cancelled.
+struct Gated {
+    io: tokio::io::DuplexStream,
+    open: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Gated {
+    fn shut(&self) -> bool {
+        !self.open.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl tokio::io::AsyncRead for Gated {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncWrite for Gated {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        if self.shut() {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.io).poll_write(cx, buf)
+    }
+
+    fn poll_flush(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        if self.shut() {
+            return std::task::Poll::Pending;
+        }
+        std::pin::Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::pin::Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
+async fn gated() -> (
+    AsyncRtspClient<Gated>,
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    tokio::sync::mpsc::UnboundedReceiver<Received>,
+) {
+    let (client_io, server_io) = tokio::io::duplex(64 * 1024);
+    let open = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let client = AsyncRtspClient::from_stream(
+        Gated {
+            io: client_io,
+            open: open.clone(),
+        },
+        crate::support::io_config(),
+    );
+    (client, open, serve(server_io))
+}
+
+/// A minimal RTP packet (RFC 3550 §5.1 fixed header) carrying `seq`.
+fn rtp(seq: u16) -> Vec<u8> {
+    let mut packet = vec![0x80, 33];
+    packet.extend_from_slice(&seq.to_be_bytes());
+    packet.extend_from_slice(&[0u8; 8]);
+    packet.extend_from_slice(&[0xAB; 16]);
+    packet
+}
+
+/// Everything the server has reported once the client has gone quiet.
+async fn received(arrivals: &mut tokio::sync::mpsc::UnboundedReceiver<Received>) -> Vec<Received> {
+    let mut all = Vec::new();
+    while let Ok(Some(frame)) =
+        tokio::time::timeout(Duration::from_millis(1), arrivals.recv()).await
+    {
+        all.push(frame);
+    }
+    all
 }
 
 const POLL_BUDGET: usize = 64;
@@ -93,10 +210,13 @@ const POLL_BUDGET: usize = 64;
 /// wait (`sleep_until_pacing`) for the next deadline, at most `POLL_BUDGET`
 /// times. A pacer that never makes progress (an epoch-based wait that returns
 /// at once and spins) exhausts the budget and fails instead of hanging.
-async fn drive<const HZ: u32>(
-    client: &mut AsyncRtspClient<tokio::io::DuplexStream>,
+async fn drive<S, const HZ: u32>(
+    client: &mut AsyncRtspClient<S>,
     pacer: &mut RtpSendPacer<Vec<u8>, HZ>,
-) -> usize {
+) -> usize
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let mut polls = 0usize;
     loop {
         polls += 1;
@@ -267,4 +387,187 @@ async fn the_client_is_not_held_across_a_wait_so_control_keeps_flowing() {
         .await
         .expect("pump after wait");
     let _ = tokio::time::timeout(Duration::from_millis(100), arrivals.recv()).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_pump_cancelled_during_its_flush_neither_duplicates_nor_loses_a_packet() {
+    let (mut client, open, mut arrivals) = gated().await;
+    let mut pacer = pacer();
+    let now = rtsp_runtime::pacing_now();
+    client
+        .queue_interleaved_paced(&mut pacer, (0..3).map(rtp).collect(), 0, now)
+        .expect("queued");
+    open.store(false, std::sync::atomic::Ordering::SeqCst);
+    let all_due = now.checked_add(Duration::from_secs(1)).expect("fits");
+    let cancelled = tokio::time::timeout(
+        Duration::from_millis(10),
+        client.pump_interleaved_paced(0, &mut pacer, all_due),
+    )
+    .await;
+    assert!(
+        cancelled.is_err(),
+        "the flush pends and the pump is cancelled"
+    );
+    open.store(true, std::sync::atomic::Ordering::SeqCst);
+    client
+        .queue_interleaved_paced(
+            &mut pacer,
+            (3..5).map(rtp).collect(),
+            1_500,
+            rtsp_runtime::pacing_now(),
+        )
+        .expect("queued after the cancel");
+    tokio::time::timeout(Duration::from_secs(1), drive(&mut client, &mut pacer))
+        .await
+        .expect("drains");
+    let seqs: Vec<u16> = received(&mut arrivals)
+        .await
+        .iter()
+        .filter(|frame| frame.channel == 0)
+        .map(|frame| frame.seq)
+        .collect();
+    assert_eq!(seqs, vec![0, 1, 2, 3, 4], "no duplicate, no loss");
+}
+
+#[tokio::test(start_paused = true)]
+async fn sixty_fps_frames_of_twenty_packets_leave_one_step_apart_on_the_wire() {
+    // Every frame after the first is pushed ahead of its due time (odd frames
+    // 5 ms, even ones 2 ms, more than the 1 ms timer granularity), while the
+    // previous frame is still being paced: the previous frame keeps its own
+    // step and is never flushed by the push.
+    const FRAMES: u16 = 120;
+    const PACKETS: u16 = 20;
+    let (mut client, mut arrivals) = connected().await;
+    let mut pacer = pacer();
+    let interval_ns = 1_000_000_000u64 / 60;
+    let start = tokio::time::Instant::now();
+    for frame in 0..FRAMES {
+        let ahead = match frame {
+            0 => Duration::ZERO,
+            odd if odd % 2 == 1 => Duration::from_millis(5),
+            _ => Duration::from_millis(2),
+        };
+        let push_at = start + Duration::from_nanos(u64::from(frame) * interval_ns) - ahead;
+        loop {
+            let deadline = client
+                .pump_interleaved_paced(0, &mut pacer, rtsp_runtime::pacing_now())
+                .await
+                .expect("pump");
+            let now = tokio::time::Instant::now();
+            if now >= push_at {
+                break;
+            }
+            let wake = deadline.map_or(push_at, |deadline| {
+                push_at.min(now + deadline.saturating_duration_since(rtsp_runtime::pacing_now()))
+            });
+            tokio::time::sleep_until(wake).await;
+        }
+        let packets = (0..PACKETS).map(|k| rtp(frame * PACKETS + k)).collect();
+        client
+            .queue_interleaved_paced(
+                &mut pacer,
+                packets,
+                u32::from(frame) * 1_500,
+                rtsp_runtime::pacing_now(),
+            )
+            .expect("queued");
+    }
+    tokio::time::timeout(Duration::from_secs(1), drive(&mut client, &mut pacer))
+        .await
+        .expect("the tail drains");
+    let frames = received(&mut arrivals).await;
+    assert_eq!(frames.len(), usize::from(FRAMES * PACKETS));
+    let origin = frames[0].at;
+    let step_ns = interval_ns / u64::from(PACKETS - 1);
+    for (index, frame) in frames.iter().enumerate() {
+        assert_eq!(usize::from(frame.seq), index, "in order");
+        let n = u64::from(frame.seq / PACKETS);
+        let k = u64::from(frame.seq % PACKETS);
+        let expected = origin + Duration::from_nanos(n * 1_000_000_000 / 60 + k * step_ns);
+        let error = if frame.at > expected {
+            frame.at - expected
+        } else {
+            expected - frame.at
+        };
+        assert!(
+            error <= Duration::from_millis(1),
+            "frame {n} packet {k}: on the wire {error:?} off its step"
+        );
+    }
+    assert_eq!(pacer.stats().reanchors, 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rtcp_sender_reports_keep_flowing_while_a_long_frame_is_paced() {
+    const PACKETS: u16 = 101;
+    const REPORT_EVERY: Duration = Duration::from_millis(100);
+    let (mut client, mut arrivals) = connected().await;
+    let mut pacer: RtpSendPacer<Vec<u8>, 90_000> = RtpSendPacer::new(
+        PacerConfig::for_rtp_profile(Profile::Server),
+        RtpSpreadConfig::for_profile(Profile::Server)
+            .with_initial_interval(Duration::from_secs(1))
+            .expect("a one-second frame")
+            .with_max_hold(Duration::from_secs(2))
+            .expect("a hold past the frame"),
+    )
+    .expect("valid pacing config");
+    let start = tokio::time::Instant::now();
+    client
+        .queue_interleaved_paced(
+            &mut pacer,
+            (0..PACKETS).map(rtp).collect(),
+            0,
+            rtsp_runtime::pacing_now(),
+        )
+        .expect("queued");
+    let mut next_report = start;
+    let mut reports = 0u16;
+    loop {
+        let deadline = client
+            .pump_interleaved_paced(0, &mut pacer, rtsp_runtime::pacing_now())
+            .await
+            .expect("pump");
+        let now = tokio::time::Instant::now();
+        if now >= next_report {
+            client
+                .send_interleaved(1, &rtp(reports))
+                .await
+                .expect("sender report");
+            reports += 1;
+            next_report += REPORT_EVERY;
+        }
+        let Some(deadline) = deadline else {
+            break;
+        };
+        let wake =
+            next_report.min(now + deadline.saturating_duration_since(rtsp_runtime::pacing_now()));
+        tokio::time::sleep_until(wake).await;
+    }
+    let frames = received(&mut arrivals).await;
+    let media: Vec<&Received> = frames.iter().filter(|frame| frame.channel == 0).collect();
+    assert_eq!(media.len(), usize::from(PACKETS));
+    let first = media[0].at;
+    let last = media[media.len() - 1].at;
+    assert!(
+        last - first >= Duration::from_millis(999),
+        "the frame spans its second"
+    );
+    let during: Vec<&Received> = frames
+        .iter()
+        .filter(|frame| frame.channel == 1 && frame.at > first && frame.at < last)
+        .collect();
+    assert!(
+        during.len() >= 9,
+        "sender reports during the frame: {}",
+        during.len()
+    );
+    for report in &during {
+        let since = report.at - start;
+        let offset = since.as_nanos() % REPORT_EVERY.as_nanos();
+        assert!(
+            offset <= Duration::from_millis(1).as_nanos(),
+            "report {} sent {since:?} after start, not on its 100 ms tick",
+            report.seq
+        );
+    }
 }

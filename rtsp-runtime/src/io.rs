@@ -44,9 +44,10 @@ use crate::server_config::RtspServerConfig;
 use crate::transport::{Transport, TransportSpec};
 use crate::{Method, StatusCode};
 
-/// The epoch [`now_us`] measures from: this process's first use of the clock.
-/// (An epoch is needed because tokio's paused-clock `Instant` has an arbitrary
-/// zero; the value itself carries no wall-clock meaning.)
+/// The epoch [`now_us`] measures from: fixed when the first client is built,
+/// or at the first clock read if that comes earlier. (An epoch is needed
+/// because tokio's paused-clock `Instant` has an arbitrary zero; the value
+/// itself carries no wall-clock meaning.)
 static NOW_EPOCH: std::sync::LazyLock<tokio::time::Instant> =
     std::sync::LazyLock::new(tokio::time::Instant::now);
 
@@ -128,6 +129,10 @@ pub struct AsyncRtspClient<S> {
     /// means the interval does not fit the clock, so no deadline exists and
     /// the read has no timer (it never fires).
     idle_deadline: Option<tokio::time::Instant>,
+    /// A paced packet was fed into the write buffer and taken from its pacer,
+    /// but the flush that sends it has not completed (it was cancelled): the
+    /// next pump flushes it first and never feeds it again.
+    paced_unflushed: bool,
 }
 
 impl AsyncRtspClient<TcpStream> {
@@ -158,6 +163,7 @@ where
 {
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspClientIoConfig) -> Self {
+        std::sync::LazyLock::force(&NOW_EPOCH);
         let timeouts = config.timeouts;
         let limits = config.session.limits();
         AsyncRtspClient {
@@ -167,6 +173,7 @@ where
             timeouts,
             limits,
             idle_deadline: tokio::time::Instant::now().checked_add(timeouts.read_idle),
+            paced_unflushed: false,
         }
     }
 
@@ -482,12 +489,14 @@ where
     /// wait: poll, drop the borrow, sleep on the current monotonic time base
     /// to the returned deadline (or to its next frame), then poll again —
     /// RTCP reads and keepalives keep flowing between polls. The producer
-    /// never waits for a whole frame. Cancel safety: the next packet is
-    /// written as a peek first and only removed from the pacer after the
-    /// write returned `Ok`; a cancelled write (a dropped future) leaves the
-    /// packet in the pacer, though as for [`send_interleaved`](Self::send_interleaved)
-    /// a cancelled write can leave a partial `$` frame on the wire, which no
-    /// later call can resynchronise.
+    /// never waits for a whole frame.
+    ///
+    /// Cancel safety: each due packet is fed into the write buffer and only
+    /// then taken from the pacer, and the frames fed are flushed together. A
+    /// pump cancelled before a feed completes leaves the packet in the pacer;
+    /// one cancelled during the flush has already taken its packets, and the
+    /// next pump flushes them before anything else, so a packet is never sent
+    /// twice and never lost.
     ///
     /// # Errors
     /// A write error leaves the connection dead as in
@@ -498,10 +507,20 @@ where
         pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
         now: stage::Instant,
     ) -> Result<Option<stage::Instant>> {
+        if pacer.peek(now).is_some() {
+            self.poll_keepalive().await?;
+            self.drain_inbound().await?;
+        }
         while let Some(packet) = pacer.peek(now) {
-            let payload = packet.as_ref().to_vec();
-            self.send_interleaved(channel, &payload).await?;
+            let bytes =
+                crate::interleaved::InterleavedFrame::slice_to_bytes(channel, packet.as_ref())?;
+            bounded(self.timeouts.write, "write", self.framed.feed(bytes)).await?;
             pacer.take_released();
+            self.paced_unflushed = true;
+        }
+        if self.paced_unflushed {
+            bounded(self.timeouts.write, "write", self.framed.flush()).await?;
+            self.paced_unflushed = false;
         }
         Ok(pacer.next_deadline())
     }
