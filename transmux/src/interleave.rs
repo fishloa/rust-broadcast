@@ -72,6 +72,7 @@ struct HeldTrack {
     running: i64,
     seen_timed: bool,
     watermark: Option<i64>,
+    untimed: bool,
 }
 
 impl HeldTrack {
@@ -86,6 +87,7 @@ impl HeldTrack {
             running: 0,
             seen_timed: false,
             watermark: None,
+            untimed: false,
         }
     }
 
@@ -146,6 +148,7 @@ impl HeldTrack {
             self.watermark = Some(self.running);
             self.enqueue(order, dts, sample);
         } else if sample.timing.is_none() {
+            self.untimed = true;
             let key = self.running;
             self.enqueue(order, key, sample);
         } else if self.seen_timed {
@@ -175,7 +178,10 @@ fn duration_ticks(sample: &Sample) -> i64 {
 /// leave in track announcement order, then in arrival order. A sample with no
 /// `dts` placed after the track's timed samples takes the track's running
 /// decode time; one that arrives before the track's first timed sample is held
-/// until that sample fixes where the head plays.
+/// until that sample fixes where the head plays. A sample with no timing at
+/// all (a section-carried sample, [`Sample::timing`] `None`) carries no decode
+/// time to place it by: it takes its track's running time, and a track that
+/// has produced such a sample does not hold the other tracks' samples back.
 ///
 /// # Release
 ///
@@ -311,7 +317,7 @@ impl InterleaveStage {
                     core::cmp::Ordering::Equal => candidate < index,
                     core::cmp::Ordering::Less => false,
                 },
-                None => false,
+                None => other.untimed,
             }
         })
     }

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `TsMuxStage` emits each PCR-only fill packet before any packet later in time is released, so after a video stall the fills follow stream time instead of arriving bunched behind the audio already flushed (ISO/IEC 13818-1 §2.4.2.2): a fill is keyed at its own time as soon as the fed stream moves past it, rather than when the next PCR-carrying sample arrives, and the muxer holds back only packets past the last fed key. A gap past `max_pcr_fill` is still not filled further and is marked discontinuous, and the audio tail after the last PCR-carrying sample now carries the fills it was owed (#5022).
+- `TsMuxStage` documents that it takes its samples in decode order (an `InterleaveStage` in front of it) and never writes a backward PCR silently: a PCR-carrying sample whose PCR would land below the last PCR already emitted carries `discontinuity_indicator` and is reported as a `TimelineRepaired` damage (#5022).
+- `InterleaveStage` no longer holds every other track for a track whose samples carry no timing (`Sample::timing` is `None`, e.g. a PES private-data track): such a track has no decode time to place it by and no longer blocks the release of the other tracks' samples (#5022).
 
 ### Added
 

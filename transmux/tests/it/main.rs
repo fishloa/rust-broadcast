@@ -337,6 +337,7 @@ mod ts_hls_audio_catch_up;
 mod ts_hls_stage;
 mod ts_mux;
 mod ts_mux_pcr_gap_limit;
+mod ts_mux_pcr_order;
 mod ts_mux_pcr_stall;
 mod ts_mux_pmt_update;
 mod ts_mux_psi_pcr;

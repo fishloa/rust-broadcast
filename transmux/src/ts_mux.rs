@@ -367,6 +367,9 @@ const TS_CLOCK_HZ: u64 = 90_000;
 pub(crate) const PCR_GAP_DAMAGE: &str =
     "PCR gap over the fill limit, not filled and marked discontinuous";
 
+/// The `what` of a PCR below the last PCR already emitted (out-of-order input).
+pub(crate) const PCR_BACKWARD_DAMAGE: &str = "PCR below the last PCR emitted; marked discontinuous";
+
 fn bounded_damage(kind: DamageKind, what: &'static str, track: TrackId, ordinal: u64) -> Damage {
     Damage::new(kind, Severity::Degraded, what).with_location(
         DamageLocation::new()
@@ -377,6 +380,15 @@ fn bounded_damage(kind: DamageKind, what: &'static str, track: TrackId, ordinal:
 
 fn pcr_gap_damage(track: TrackId, breaks: u64) -> Damage {
     bounded_damage(DamageKind::LimitReached, PCR_GAP_DAMAGE, track, breaks)
+}
+
+fn pcr_backward_damage(track: TrackId, breaks: u64) -> Damage {
+    bounded_damage(
+        DamageKind::TimelineRepaired,
+        PCR_BACKWARD_DAMAGE,
+        track,
+        breaks,
+    )
 }
 
 pub(crate) const CLAMPED_SAMPLE_DAMAGE: &str =
@@ -701,6 +713,18 @@ const PSI_SECTIONS_PER_REPEAT: usize = 2;
 /// must already be in decode order across tracks, which is what an
 /// [`InterleaveStage`](crate::mux_stage::InterleaveStage) in front of the stage
 /// provides.
+///
+/// # Input order
+///
+/// Samples must be fed in decode order across tracks (interleaved: the
+/// earliest decode time first), which is what an
+/// [`InterleaveStage`](crate::mux_stage::InterleaveStage) in front of the
+/// stage provides. The PCR-only fills are emitted as the fed stream moves past
+/// their times, so a track fed ahead of another makes the fills overshoot it.
+/// A PCR-carrying sample whose PCR would land below the last PCR already
+/// emitted is never written silently: its first packet carries the
+/// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5) and the stage reports a
+/// `Damage` through [`TsMuxStage::take_damage`].
 #[derive(Debug, Clone)]
 pub struct TsMuxStage {
     psi_interval: Option<Duration>,
@@ -725,10 +749,12 @@ pub struct TsMuxStage {
     scratch: Vec<TaggedPacket>,
     pes_buf: Vec<u8>,
     /// Interleave key of the last PCR-carrying sample on [`Self::pcr_pid`],
-    /// the key of the next PCR-only fill due after it, and the continuity
+    /// the key of the next PCR-only fill due after it, the key of the last
+    /// PCR emitted on that PID (a sample's or a fill's), and the continuity
     /// counter its last packet carried.
     last_pcr_at: Option<u64>,
     next_fill_at: Option<u64>,
+    last_pcr_emitted: Option<u64>,
     pcr_cc: u8,
     /// Interleave key of the most recently fed sample: keys are non-decreasing
     /// in feed order, so no later sample can be keyed below it.
@@ -744,6 +770,7 @@ pub struct TsMuxStage {
     /// mark, removed as that PID's packet is built.
     discontinuity_marks: Vec<Pid>,
     pcr_gap_breaks: u64,
+    pcr_backward_breaks: u64,
     damage: Option<Damage>,
     /// Tracks whose dropped `ES_info` tail is already reported (at most one
     /// entry per announced track), and the reports not yet taken.
@@ -844,6 +871,7 @@ impl TsMuxStage {
             pes_buf: Vec::new(),
             last_pcr_at: None,
             next_fill_at: None,
+            last_pcr_emitted: None,
             pcr_cc: 0,
             last_fed_at: None,
             started: false,
@@ -851,6 +879,7 @@ impl TsMuxStage {
             prev_at: None,
             discontinuity_marks: Vec::new(),
             pcr_gap_breaks: 0,
+            pcr_backward_breaks: 0,
             damage: None,
             es_info_reported: Vec::new(),
             es_info_damage: VecDeque::new(),
@@ -862,16 +891,16 @@ impl TsMuxStage {
         }
     }
 
-    /// The report of PCR gaps left unfilled since the last call, then (once
-    /// none is waiting) one `MetadataSkipped` report per track whose PMT
-    /// `ES_info` descriptor loop ended mid-descriptor and had its tail
-    /// dropped, then of samples stamped at the stream origin because they
-    /// decoded before it; `None` when there is nothing to report.
+    /// The report of PCR gaps left unfilled or PCRs that went backwards since
+    /// the last call, then (once none is waiting) one `MetadataSkipped` report
+    /// per track whose PMT `ES_info` descriptor loop ended mid-descriptor and
+    /// had its tail dropped, then of samples stamped at the stream origin
+    /// because they decoded before it; `None` when there is nothing to report.
     ///
-    /// PCR-gap and clamp reports coalesce: one report covers every event since
-    /// the previous call, names the track of the latest, and its ordinal is
-    /// the running count. A dropped-tail report is made once per track. A call
-    /// returns one report; call again for the next.
+    /// PCR-gap, backward-PCR and clamp reports coalesce: one report covers
+    /// every event since the previous call, names the track of the latest, and
+    /// its ordinal is the running count. A dropped-tail report is made once
+    /// per track. A call returns one report; call again for the next.
     pub fn take_damage(&mut self) -> Option<Damage> {
         self.damage
             .take()
@@ -995,6 +1024,7 @@ impl TsMuxStage {
             // starts a fresh gap on the new PID.
             self.last_pcr_at = None;
             self.next_fill_at = None;
+            self.last_pcr_emitted = None;
         }
         self.pcr_pid = pcr_pid;
         self.pat = None;
@@ -1159,6 +1189,11 @@ impl TsMuxStage {
             self.pcr_gap_breaks = self.pcr_gap_breaks.saturating_add(1);
             self.damage = Some(pcr_gap_damage(track_id, self.pcr_gap_breaks));
         }
+        if self.pcr_pid == Some(pid) && self.last_pcr_emitted.is_some_and(|last| sort_key < last) {
+            marked = true;
+            self.pcr_backward_breaks = self.pcr_backward_breaks.saturating_add(1);
+            self.damage = Some(pcr_backward_damage(track_id, self.pcr_backward_breaks));
+        }
         let mut cc = self.continuity.next_for(pid);
         let mut tagged = core::mem::take(&mut self.scratch);
         tagged.clear();
@@ -1196,6 +1231,7 @@ impl TsMuxStage {
             }
             self.last_pcr_at = Some(sort_key);
             self.next_fill_at = Some(sort_key.saturating_add(MAX_PCR_INTERVAL_TICKS));
+            self.last_pcr_emitted = Some(sort_key);
             self.pcr_cc = cc.wrapping_sub(1) & CC_MASK;
         } else if let Some(fed) = self.last_fed_at {
             self.emit_pcr_fills_before(fed);
@@ -1234,6 +1270,7 @@ impl TsMuxStage {
                 false,
             );
             insert_packet(&mut self.pending, next, TIELESS, packet);
+            self.last_pcr_emitted = Some(next);
             next = next.saturating_add(MAX_PCR_INTERVAL_TICKS);
         }
         self.next_fill_at = Some(next);

@@ -1,0 +1,235 @@
+//! Issue #5022 follow-up: the TS push path's muxer takes samples in decode
+//! order. `TsPushMux` feeds its `TsMuxStage` through the one decode-order
+//! interleave (`InterleaveStage`), so a demuxer's emission order (one track
+//! ahead of another) never makes the PCR-only fills overshoot and the next
+//! PCR step back.
+
+use super::*;
+use broadcast_common::clock33::pcr_signed_distance;
+use mpeg_ts::TsPacket;
+use transmux::ir::TrackSpec;
+use transmux::{DemuxEvent, StreamingTsDemux};
+
+/// One TS packet.
+const PKT: usize = 188;
+/// `adaptation_field_control` value of a payload-free packet.
+const ADAPTATION_ONLY_BITS: u8 = 2;
+/// Shift of the `adaptation_field_control` field in the header byte.
+const AFC_SHIFT: u8 = 4;
+/// Width of the `adaptation_field_control` field.
+const AFC_WIDTH: u8 = 3;
+/// Fills the push path emits for each replayed capture on `main` (the push
+/// muxer without an interleave), flushing each sample in the demuxer's
+/// emission order.
+const MAIN_FILLS: [(&str, usize); 3] = [
+    ("ts/h264-aac.ts", 0),
+    ("ts/france2.ts", 0),
+    ("ts/h264-aac-40s.ts", 45),
+];
+/// 90 kHz ticks in one 40 ms video frame.
+const FRAME_TICKS: u32 = 3_600;
+/// 44.1 kHz ticks in one 10 ms audio sample.
+const AUDIO_TICKS: u32 = 441;
+/// Video frame period in milliseconds.
+const FRAME_MS: i64 = 40;
+/// Audio sample period in milliseconds.
+const AUDIO_MS: i64 = 10;
+/// Video frames in the synthetic scenario.
+const FRAMES: i64 = 8;
+
+/// Every PCR anchor `(pid, ticks_27mhz, discontinuity)` in `stream`, in stream
+/// order.
+fn pcr_anchors(stream: &[u8]) -> Vec<(u16, u64, bool)> {
+    let mut out = Vec::new();
+    for raw in stream.chunks_exact(PKT) {
+        let Ok(packet) = TsPacket::parse(raw) else {
+            continue;
+        };
+        let Some(Ok(field)) = packet.adaptation_field() else {
+            continue;
+        };
+        if let Some(pcr) = field.pcr
+            && let Ok(clock) = pcr.to_clock27()
+        {
+            out.push((
+                packet.header.pid.value(),
+                clock.ticks(),
+                field.discontinuity_indicator,
+            ));
+        }
+    }
+    out
+}
+
+/// Whether `packet` is a PCR-only fill packet (no payload).
+fn is_fill(packet: &[u8]) -> bool {
+    ((packet[3] >> AFC_SHIFT) & AFC_WIDTH) == ADAPTATION_ONLY_BITS
+}
+
+/// `(backward PCR steps, fill packets)` on the stream's PCR PID.
+fn pcr_order(stream: &[u8]) -> (usize, usize) {
+    let anchors = pcr_anchors(stream);
+    let pcr_pid = anchors.first().expect("a first PCR").0;
+    let pcrs: Vec<u64> = anchors
+        .into_iter()
+        .filter(|a| a.0 == pcr_pid)
+        .map(|a| a.1)
+        .collect();
+    let backward = pcrs
+        .windows(2)
+        .filter(|pair| pcr_signed_distance(pair[0], pair[1]) < 0)
+        .count();
+    let fills = stream.chunks_exact(PKT).filter(|p| is_fill(p)).count();
+    (backward, fills)
+}
+
+/// Replay one fixture through `StreamingTsDemux` in its emission order into a
+/// fresh `TsPushMux`, flushing after every sample. Returns the TS bytes and the
+/// number of PCR-only fill packets.
+fn replay(rel: &str) -> (Vec<u8>, usize) {
+    let data = test_fixtures::read(rel);
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    let mut mux = TsPushMux::new();
+    let mut specs: Vec<TrackSpec> = Vec::new();
+    let mut out = Vec::new();
+    let run = |demux: &mut StreamingTsDemux,
+               mux: &mut TsPushMux,
+               specs: &mut Vec<TrackSpec>,
+               out: &mut Vec<u8>| {
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                    match specs.iter_mut().find(|s| s.track_id == spec.track_id) {
+                        Some(existing) => *existing = spec,
+                        None => specs.push(spec),
+                    }
+                    mux.set_tracks(specs).expect("announce tracks");
+                }
+                DemuxEvent::Sample {
+                    track_id, sample, ..
+                } => {
+                    for chunk in mux.encode_sample(track_id, &sample).expect("encode") {
+                        out.extend_from_slice(&chunk);
+                    }
+                    for chunk in mux.flush().expect("flush") {
+                        out.extend_from_slice(&chunk);
+                    }
+                }
+                _ => {}
+            }
+        }
+    };
+    for chunk in data.chunks(PKT * 7) {
+        demux.feed(chunk).expect("feed");
+        run(&mut demux, &mut mux, &mut specs, &mut out);
+    }
+    demux.finish().expect("finish");
+    run(&mut demux, &mut mux, &mut specs, &mut out);
+    let fills = out.chunks_exact(PKT).filter(|p| is_fill(p)).count();
+    (out, fills)
+}
+
+/// Replaying `StreamingTsDemux`'s emission order of these captures through the
+/// push path (flushing each sample) never steps the PCR backwards, and emits
+/// no more fill packets than the same replay on `main`.
+#[test]
+fn demux_emission_order_through_the_ts_push_mux_never_steps_the_pcr_back() {
+    for (rel, main_fills) in MAIN_FILLS {
+        let (stream, fills) = replay(rel);
+        let (backward, _) = pcr_order(&stream);
+        assert_eq!(backward, 0, "{rel}: PCR steps backwards on the push path");
+        assert!(
+            fills <= main_fills,
+            "{rel}: {fills} fill packets, main emitted {main_fills}"
+        );
+    }
+}
+
+/// The video and audio track specs of the committed `h264-aac.ts` capture.
+fn fixture_specs() -> (TrackSpec, TrackSpec) {
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+        .expect("demux h264-aac.ts");
+    let video = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video())
+        .expect("a video track")
+        .spec
+        .clone();
+    let audio = media
+        .tracks
+        .iter()
+        .find(|t| !t.spec.config.is_video())
+        .expect("an audio track")
+        .spec
+        .clone();
+    (video, audio)
+}
+
+/// One 40 ms video frame at `dts` on the video clock.
+fn video_frame(dts: i64) -> Sample {
+    Sample::new(
+        vec![0, 0, 0, 2, 0x65, 0xAA],
+        Some(dts),
+        Some(dts),
+        Some(FRAME_TICKS),
+        true,
+    )
+    .expect("valid timing")
+}
+
+/// One 10 ms audio sample at `dts` on the audio clock.
+fn audio_frame(dts: i64) -> Sample {
+    Sample::new(
+        vec![0x21u8, 0x10, 0x04, 0x60, 0x8C, 0x1C],
+        Some(dts),
+        Some(dts),
+        Some(AUDIO_TICKS),
+        true,
+    )
+    .expect("valid timing")
+}
+
+/// Audio fed 100 ms and 300 ms ahead of video (no stall) through the
+/// interleaved push muxer: the output keeps decode order, so no PCR step goes
+/// backwards and no fill is emitted.
+#[test]
+fn audio_ahead_of_video_through_the_ts_push_mux_stays_in_decode_order() {
+    let (video, audio) = fixture_specs();
+    for ahead_ms in [100, 300] {
+        let mut mux = TsPushMux::new();
+        mux.set_tracks(&[video.clone(), audio.clone()])
+            .expect("announce tracks");
+        let mut out = Vec::new();
+        let mut audio_ms = 0i64;
+        for frame in 0..FRAMES {
+            let frame_ms = frame * FRAME_MS;
+            while audio_ms <= frame_ms + ahead_ms {
+                let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+                for chunk in mux
+                    .encode_sample(audio.track_id, &audio_frame(ticks))
+                    .expect("encode audio")
+                {
+                    out.extend_from_slice(&chunk);
+                }
+                for chunk in mux.flush().expect("flush") {
+                    out.extend_from_slice(&chunk);
+                }
+                audio_ms += AUDIO_MS;
+            }
+            let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
+            for chunk in mux
+                .encode_sample(video.track_id, &video_frame(ticks))
+                .expect("encode video")
+            {
+                out.extend_from_slice(&chunk);
+            }
+            for chunk in mux.flush().expect("flush") {
+                out.extend_from_slice(&chunk);
+            }
+        }
+        let (backward, fills) = pcr_order(&out);
+        assert_eq!(backward, 0, "audio {ahead_ms} ms ahead: backward PCR");
+        assert_eq!(fills, 0, "audio {ahead_ms} ms ahead: needless fills");
+    }
+}

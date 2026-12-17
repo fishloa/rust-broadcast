@@ -75,10 +75,10 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage;
 use transmux::ir::{Sample, TrackSpec};
-use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::mux_stage::{InterleaveOrder, InterleaveStage, MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
-use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP};
+use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP, ts_push_interleave_limits};
 
 pub use rtmp::{DroppedTrack, RtmpPushError, RtmpTransport, RtmpTransportConfig};
 pub use rtsp::{RtspPushError, RtspTransport, RtspTransportConfig};
@@ -187,23 +187,33 @@ pub trait MediaMuxer {
 }
 
 /// The per-connection MPEG-2 TS muxer a TS push transport feeds one sample at
-/// a time (issue #1024, Phase 4): one [`TsMuxStage`] carrying continuity
-/// counters, the PCR and the PSI schedule across samples, and the track set it
-/// last announced.
+/// a time (issue #1024, Phase 4): a decode-order [`InterleaveStage`] in front
+/// of one [`TsMuxStage`] carrying continuity counters, the PCR and the PSI
+/// schedule across samples, and the track set it last announced.
+///
+/// A pushed stream's samples arrive in demuxer emission order, where one
+/// track runs ahead of another (an audio track arriving before the video it
+/// follows in time); the interleave merges them into decode order, which is
+/// the order [`TsMuxStage`] requires, so the PCR-only fills it emits follow
+/// stream time instead of overshooting a track that arrives late.
 pub(crate) struct TsPushMux {
+    interleave: InterleaveStage,
     stage: TsMuxStage,
     announced: Vec<TrackSpec>,
+    fed_since_flush: bool,
 }
 
 impl TsPushMux {
     fn new() -> Self {
         Self {
+            interleave: InterleaveStage::new(ts_push_interleave_limits(), InterleaveOrder::Arrival),
             stage: TsMuxStage::new(
                 Some(DEFAULT_PSI_INTERVAL),
                 TS_MUX_HELD_LIMIT_BYTES,
                 TS_MUX_MAX_PCR_FILL,
             ),
             announced: Vec::new(),
+            fed_since_flush: false,
         }
     }
 
@@ -215,6 +225,30 @@ impl TsPushMux {
             }
         }
         out
+    }
+
+    /// Feed one input through the decode-order interleave into the TS muxer
+    /// and collect every whole TS packet the muxer emits.
+    fn feed(&mut self, input: MuxInput) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        if !matches!(input, MuxInput::Flush) {
+            self.fed_since_flush = true;
+        }
+        self.interleave
+            .feed(input, stage::Instant::ZERO)
+            .map_err(MuxError::Package)?;
+        if let Some(damage) = self.interleave.take_damage() {
+            tracing::warn!(
+                what = damage.what(),
+                releases = self.interleave.degraded_releases(),
+                "TS push interleave reached its limit"
+            );
+        }
+        while let Some(ordered) = self.interleave.poll() {
+            self.stage
+                .feed(ordered, stage::Instant::ZERO)
+                .map_err(MuxError::Package)?;
+        }
+        Ok(self.take_ready())
     }
 
     /// The PID that carries the PCR of the announced track set (ISO/IEC
@@ -230,12 +264,7 @@ impl MediaMuxer for TsPushMux {
             return Ok(());
         }
         for spec in tracks {
-            self.stage
-                .feed(
-                    MuxInput::Track(Box::new(spec.clone())),
-                    stage::Instant::ZERO,
-                )
-                .map_err(MuxError::Package)?;
+            self.feed(MuxInput::Track(Box::new(spec.clone())))?;
         }
         self.announced = tracks.to_vec();
         Ok(())
@@ -247,22 +276,25 @@ impl MediaMuxer for TsPushMux {
         track: TrackId,
         sample: &Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(
-                MuxInput::Sample {
-                    track,
-                    sample: sample.clone(),
-                },
-                stage::Instant::ZERO,
-            )
-            .map_err(MuxError::Package)?;
-        Ok(self.take_ready())
+        self.feed(MuxInput::Sample {
+            track,
+            sample: sample.clone(),
+        })
     }
 
     /// Close the unit being built now: emit the packets the stage still holds
     /// (its interleave window waits for the next PCR-carrying sample, so an
     /// idle stream would otherwise leave the last few frames queued).
     fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        if !self.fed_since_flush {
+            return self.feed(MuxInput::Flush);
+        }
+        self.fed_since_flush = false;
+        while let Some(ordered) = self.interleave.poll() {
+            self.stage
+                .feed(ordered, stage::Instant::ZERO)
+                .map_err(MuxError::Package)?;
+        }
         self.stage
             .feed(MuxInput::Flush, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
@@ -272,13 +304,7 @@ impl MediaMuxer for TsPushMux {
     /// Mark the next packet of every carried PID with the adaptation field's
     /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5).
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(
-                MuxInput::Discontinuity { track: None },
-                stage::Instant::ZERO,
-            )
-            .map_err(MuxError::Package)?;
-        Ok(self.take_ready())
+        self.feed(MuxInput::Discontinuity { track: None })
     }
 }
 
@@ -888,6 +914,9 @@ pub async fn drive_push<T: PushTransport>(
         }
     }
 }
+
+#[cfg(test)]
+mod ts_push_tests;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {

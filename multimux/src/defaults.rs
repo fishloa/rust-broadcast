@@ -1,6 +1,7 @@
 //! The small fixed numbers this server chooses for itself and that no config
 //! file sets. None grows with the input; each doc line says what it bounds.
 
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 /// The `Retry-After` value, in seconds, on a `503` for a playlist or program
@@ -51,3 +52,30 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// does not exist yet (RFC 8216bis §6.2.5.2 speaks of three target durations;
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The most samples a TS push's decode-order interleave holds while waiting
+/// for an earlier sample of another track: 512, `InterleaveLimits::for_profile`
+/// of the server profile (the origin's push interleave depth).
+pub(crate) const TS_PUSH_INTERLEAVE_HELD_SAMPLES: NonZeroUsize = match NonZeroUsize::new(512) {
+    Some(value) => value,
+    None => NonZeroUsize::MIN,
+};
+
+/// The most sample bytes a TS push's decode-order interleave holds: 64 MiB,
+/// `InterleaveLimits::for_profile`'s shared 4K unit ceiling.
+pub(crate) const TS_PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
+    match NonZeroUsize::new(64 * 1024 * 1024) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    };
+
+/// The caller's bounds for a TS push's decode-order interleave: every push
+/// transport that carries MPEG-2 TS (SRT and RTSP) hands its muxer these
+/// values, so the order the transport sees is the media's decode order rather
+/// than the order samples arrived in.
+#[must_use]
+pub(crate) fn ts_push_interleave_limits() -> transmux::mux_stage::InterleaveLimits {
+    transmux::mux_stage::InterleaveLimits::for_profile(broadcast_core::Profile::Server)
+        .with_max_held_samples(TS_PUSH_INTERLEAVE_HELD_SAMPLES)
+        .with_max_held_bytes(TS_PUSH_INTERLEAVE_HELD_BYTES)
+}

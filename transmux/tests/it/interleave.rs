@@ -313,3 +313,51 @@ fn output_is_a_permutation_of_input_keeping_each_tracks_order() {
         }
     }
 }
+
+/// A sample with no timing at all (a section-carried sample).
+fn untimed_sample(bytes: usize) -> Sample {
+    Sample::new(vec![0u8; bytes], None, None, None, true).expect("untimed sample")
+}
+
+/// A track whose samples carry no timing at all (no `dts`, no duration) has
+/// no decode time to place it by: once it has produced a sample, it does not
+/// hold the other tracks' samples back.
+#[test]
+fn an_untimed_track_does_not_hold_the_other_tracks() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(100, 1 << 20),
+        &[(1, 1000), (2, 1000)],
+    );
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: untimed_sample(4),
+            },
+            Instant::ZERO,
+        )
+        .expect("untimed sample");
+    for dts in [0, 10, 20] {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: sample(dts, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("timed sample");
+    }
+    let mut out = Vec::new();
+    while let Some(item) = stage.poll() {
+        if let MuxInput::Sample { track, sample } = item {
+            out.push((track.value(), sample.timing.and_then(|t| t.dts())));
+        }
+    }
+    assert_eq!(
+        out,
+        vec![(1, Some(0)), (2, None), (1, Some(10)), (1, Some(20))],
+        "the timed track's samples leave without waiting for the untimed track; the untimed sample has no decode time and takes the track's running time"
+    );
+}
