@@ -36,6 +36,7 @@ fn chunk_arrival_ms(k: u64) -> u64 {
 
 struct RtpRun {
     first_release: Vec<u64>,
+    late_frames: Vec<usize>,
     whole_frame_bursts: Vec<usize>,
     reanchors: u64,
     whole_frame_bursts_after_warm_up: usize,
@@ -44,18 +45,27 @@ struct RtpRun {
 }
 
 fn chunked_rtp(config: PacerConfig) -> RtpRun {
-    chunked_rtp_restarting(config, None)
+    chunked_rtp_with(config, None, None)
 }
 
 /// The chunked run; from decode position `restart` on (if any) the send clock
 /// jumps forward by more than the step limit, a source restart that
 /// re-anchors once.
-fn chunked_rtp_restarting(config: PacerConfig, restart: Option<u64>) -> RtpRun {
+/// From decode position `delay.0` on (if any) every arrival is a further
+/// `delay.1` ms late, a lasting rise in arrival delay.
+fn chunked_rtp_with(
+    config: PacerConfig,
+    restart: Option<u64>,
+    delay: Option<(u64, u64)>,
+) -> RtpRun {
     let mut pacer: RtpSendPacer<u32> =
         RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
     let frames = MINUTES * 60 * 1_000 / FRAME_MS;
     let arrivals: Vec<u64> = (0..frames)
-        .map(|k| chunk_arrival_ms(k) * NS_PER_MS)
+        .map(|k| {
+            let extra = delay.filter(|(from, _)| k >= *from).map_or(0, |(_, ms)| ms);
+            (chunk_arrival_ms(k) + extra) * NS_PER_MS
+        })
         .collect();
     let mut releases: Vec<Vec<u64>> = vec![Vec::new(); usize::try_from(frames).unwrap()];
     let mut late = vec![false; releases.len()];
@@ -96,6 +106,7 @@ fn chunked_rtp_restarting(config: PacerConfig, restart: Option<u64>) -> RtpRun {
     let warm = (START_MS + WARM_UP_MS) * NS_PER_MS;
     let mut run = RtpRun {
         first_release: Vec::new(),
+        late_frames: Vec::new(),
         whole_frame_bursts: Vec::new(),
         reanchors: pacer.stats().reanchors,
         whole_frame_bursts_after_warm_up: 0,
@@ -105,6 +116,9 @@ fn chunked_rtp_restarting(config: PacerConfig, restart: Option<u64>) -> RtpRun {
     for (index, at) in releases.iter().enumerate() {
         assert_eq!(at.len(), PACKETS as usize, "frame {index}");
         run.first_release.push(at[0]);
+        if late[index] {
+            run.late_frames.push(index);
+        }
         if at.first() == at.last() {
             run.whole_frame_bursts.push(index);
         }
@@ -276,7 +290,7 @@ fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
 fn a_reanchor_keeps_the_held_latency_so_a_chunked_stream_never_bursts_after_it() {
     let restart = 12 * 400;
     let config = PacerConfig::for_rtp_profile(Profile::Server);
-    let run = chunked_rtp_restarting(config, Some(restart));
+    let run = chunked_rtp_with(config, Some(restart), None);
     assert_eq!(run.reanchors, 1, "the restart re-anchors once");
     let after: Vec<usize> = run
         .whole_frame_bursts
@@ -329,4 +343,30 @@ fn an_offset_cap_reanchor_lands_on_the_held_latency() {
         "re-anchored on the held latency"
     );
     assert_eq!(core.stats().latency, held, "the held latency persists");
+}
+
+#[test]
+fn a_lasting_delay_past_the_offset_cap_reanchors_and_spreads_the_frame_from_the_new_anchor() {
+    let delayed_from = 12 * 300 + 1;
+    for budget in [None, Some(Duration::ZERO)] {
+        let config = PacerConfig::for_rtp_profile(Profile::Server);
+        let config = budget.map_or(config, |budget| with_budget(config, budget));
+        let delay_ms =
+            u64::try_from((config.max_anchor_offset + Duration::from_millis(500)).as_millis())
+                .unwrap();
+        let run = chunked_rtp_with(config, None, Some((delayed_from, delay_ms)));
+        assert!(
+            run.reanchors >= 1,
+            "budget {budget:?}: the delay re-anchors"
+        );
+        let index = usize::try_from(delayed_from).unwrap();
+        assert!(
+            !run.whole_frame_bursts.contains(&index),
+            "budget {budget:?}: the re-anchoring frame {index} is spread, not burst"
+        );
+        assert!(
+            !run.late_frames.contains(&index),
+            "budget {budget:?}: the re-anchoring frame {index} is not Late"
+        );
+    }
 }

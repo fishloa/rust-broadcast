@@ -814,6 +814,7 @@ impl<C: MediaClock> PacerCore<C> {
     /// Report a flagged discontinuity or a clock source change. The next
     /// reading anchors a fresh timeline at the caller's `now`.
     pub fn on_discontinuity(&mut self) {
+        self.last_behind = Duration::ZERO;
         self.anchor_clock = None;
         self.last_clock = None;
         self.window = None;
@@ -827,7 +828,8 @@ impl<C: MediaClock> PacerCore<C> {
     }
 
     /// How far behind its target the last release decision was (zero when
-    /// on time or ahead).
+    /// on time or ahead, and after a re-anchor, whose target is the new
+    /// anchor).
     #[must_use]
     pub fn last_behind(&self) -> Duration {
         self.last_behind
@@ -1037,6 +1039,7 @@ impl<C: MediaClock> PacerCore<C> {
         } else {
             self.stats.paced += 1;
         }
+        self.last_behind = Duration::ZERO;
         Release {
             at: Some(self.anchor_wall),
             event: Some(PacerEvent::Reanchored(cause)),
