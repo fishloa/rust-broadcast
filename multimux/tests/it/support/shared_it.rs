@@ -203,7 +203,7 @@ pub async fn push_tracks_through_muxer<T: multimux::push::PushTransport>(
                     .unwrap_or_else(|e| panic!("encode sample: {e}")),
             );
         }
-        messages.extend(muxer.flush().unwrap_or_else(|e| panic!("flush muxer: {e}")));
+        messages.extend(muxer.finish().unwrap_or_else(|e| panic!("finish muxer: {e}")));
         messages
     };
     let mut total = 0u64;

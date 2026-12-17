@@ -428,12 +428,12 @@ async fn push_batches_draining(
             };
             egress.send(&item).expect("encode sample");
             if matches!(mode, Drain::Poll) {
-                egress.flush_mux().await.expect("flush muxer");
+                egress.drain_ready().expect("drain muxer");
             }
             drain(&mut egress, mode).await;
         }
     }
-    egress.flush_mux().await.expect("flush muxer");
+    egress.finish().expect("finish muxer");
     drain(&mut egress, mode).await;
     assert!(egress.poll_transmit().is_none(), "the queue is empty");
     egress.transport_mut().close();
@@ -762,8 +762,8 @@ async fn push_audio_then_all(
     let held = transport
         .media_muxer()
         .expect("a TS push carries its own mux")
-        .flush()
-        .expect("flush muxer");
+        .finish()
+        .expect("finish muxer");
     for message in held {
         transport.send(&message).await.expect("send");
     }

@@ -183,13 +183,11 @@ impl<T: PushTransport> PushTransportEgress<T> {
     /// see that method's own doc) — the async half of
     /// this adapter, called once per driving-loop iteration after a batch
     /// of `send` calls (see the module doc for why `PushEgress::send`
-    /// itself cannot do this: it is synchronous).
+    /// itself cannot do this: it is synchronous). It first queues what the
+    /// muxer has ready ([`Self::drain_ready`]), never what its decode-order
+    /// hold still keeps.
     pub async fn flush_transmit(&mut self) -> Result<(), SendMediaError> {
-        // A per-sample muxer holds a sample until its ordering key is safe to
-        // emit (one pending sample per announced track); the end of a batch is
-        // that point, so whatever it still holds goes out now rather than
-        // waiting for the next sample of another track.
-        self.flush_mux().await?;
+        self.drain_ready()?;
         while let Some(message) = self.outbound.pop_front() {
             self.transport
                 .write_message(&message)
@@ -200,11 +198,22 @@ impl<T: PushTransport> PushTransportEgress<T> {
         Ok(())
     }
 
-    /// Emit every wire message the transport's muxer still holds after an idle
-    /// period, queuing it for [`Self::flush_transmit`].
-    pub async fn flush_mux(&mut self) -> Result<(), SendMediaError> {
+    /// Queue every wire message the transport's muxer can emit without giving
+    /// up its decode-order hold ([`MediaMuxer::drain_ready`](crate::push::MediaMuxer::drain_ready)); the samples it
+    /// holds wait for the next sample of the track that may precede them.
+    pub fn drain_ready(&mut self) -> Result<(), SendMediaError> {
         if let Some(muxer) = self.transport.media_muxer() {
-            let messages = muxer.flush()?;
+            let messages = muxer.drain_ready()?;
+            self.outbound.extend(messages);
+        }
+        Ok(())
+    }
+
+    /// The stream ended: queue everything the transport's muxer still holds
+    /// ([`MediaMuxer::finish`](crate::push::MediaMuxer::finish)) for [`Self::flush_transmit`].
+    pub fn finish(&mut self) -> Result<(), SendMediaError> {
+        if let Some(muxer) = self.transport.media_muxer() {
+            let messages = muxer.finish()?;
             self.outbound.extend(messages);
         }
         Ok(())
@@ -402,7 +411,11 @@ mod tests {
             Ok(self.0.iter().map(|m| Bytes::copy_from_slice(m)).collect())
         }
 
-        fn flush(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
+        fn drain_ready(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
+            Ok(Vec::new())
+        }
+
+        fn finish(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
             Ok(Vec::new())
         }
 

@@ -217,7 +217,11 @@ impl crate::push::MediaMuxer for RtmpPushMux {
         })
     }
 
-    fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+    fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        Ok(drain(&mut self.stage))
+    }
+
+    fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
         self.feed(MuxInput::Flush)
     }
 

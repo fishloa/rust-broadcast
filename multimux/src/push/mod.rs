@@ -147,7 +147,8 @@ pub enum MuxError {
 /// [`MuxInput`]/[`MuxOutput`], so this trait is their one object-safe view:
 /// [`PushTransport::media_muxer`] returns it and
 /// [`egress::PushTransportEgress`] is its one driver (announce the negotiated
-/// track set, feed one drained sample at a time, flush at an idle boundary).
+/// track set, feed one drained sample at a time, drain what is ready each
+/// driving-loop iteration, finish at the end of the stream).
 ///
 /// The state lives and dies with the transport, so a reconnect (a new
 /// transport, a new [`PushTransportEgress`]) starts a fresh stream with fresh
@@ -170,12 +171,21 @@ pub trait MediaMuxer {
         sample: &Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 
-    /// Emit every message the muxer still holds because the stream went idle
-    /// or ended (an interleave window, or one pending sample per track).
+    /// Return every message the muxer can already emit without giving up its
+    /// decode-order hold: called once per driving-loop iteration, it never
+    /// releases a sample that an earlier sample of another track may still
+    /// precede.
     ///
     /// # Errors
     /// The muxer's own error.
-    fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
+    fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
+
+    /// The stream ended: release everything the muxer holds, in order, and
+    /// return every message that completes.
+    ///
+    /// # Errors
+    /// The muxer's own error.
+    fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 
     /// The source timeline broke before the next sample: frame the transport's
     /// own in-stream marker (a TS `discontinuity_indicator`, an RTMP timestamp
@@ -200,7 +210,6 @@ pub(crate) struct TsPushMux {
     interleave: InterleaveStage,
     stage: TsMuxStage,
     announced: Vec<TrackSpec>,
-    fed_since_flush: bool,
 }
 
 impl TsPushMux {
@@ -213,7 +222,6 @@ impl TsPushMux {
                 TS_MUX_MAX_PCR_FILL,
             ),
             announced: Vec::new(),
-            fed_since_flush: false,
         }
     }
 
@@ -230,9 +238,6 @@ impl TsPushMux {
     /// Feed one input through the decode-order interleave into the TS muxer
     /// and collect every whole TS packet the muxer emits.
     fn feed(&mut self, input: MuxInput) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        if !matches!(input, MuxInput::Flush) {
-            self.fed_since_flush = true;
-        }
         self.interleave
             .feed(input, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
@@ -282,23 +287,19 @@ impl MediaMuxer for TsPushMux {
         })
     }
 
-    /// Close the unit being built now: emit the packets the stage still holds
-    /// (its interleave window waits for the next PCR-carrying sample, so an
-    /// idle stream would otherwise leave the last few frames queued).
-    fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        if !self.fed_since_flush {
-            return self.feed(MuxInput::Flush);
-        }
-        self.fed_since_flush = false;
-        while let Some(ordered) = self.interleave.poll() {
-            self.stage
-                .feed(ordered, stage::Instant::ZERO)
-                .map_err(MuxError::Package)?;
-        }
+    /// Close the TS muxer's own packet window (it waits for the next
+    /// PCR-carrying sample, so an idle stream would otherwise leave the last
+    /// few frames queued) without feeding the interleave a flush: the samples
+    /// it holds wait for the track that may still precede them.
+    fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
         self.stage
             .feed(MuxInput::Flush, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
         Ok(self.take_ready())
+    }
+
+    fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        self.feed(MuxInput::Flush)
     }
 
     /// Mark the next packet of every carried PID with the adaptation field's
@@ -382,8 +383,8 @@ pub trait PushTransport: Send + 'static {
     /// there is nothing to frame a sample through.
     ///
     /// [`egress::PushTransportEgress`] is the one driver: it announces the
-    /// negotiated track set, feeds one drained sample at a time and flushes at
-    /// an idle boundary, so no push path builds a whole batch.
+    /// negotiated track set, feeds one drained sample at a time and drains what
+    /// is ready each iteration, so no push path builds a whole batch.
     fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
         None
     }
@@ -867,12 +868,6 @@ pub async fn drive_push<T: PushTransport>(
         // see `PushTransportEgress::flush_transmit`'s own doc); otherwise
         // sleep out the backoff (cancellation-aware).
         if let Some(egress) = session.egress_mut() {
-            // Emit the packets the per-connection muxer still holds: a muxer
-            // keeps one interleave window, so the tail of an idle stream would
-            // otherwise wait for the next sample.
-            if let Err(error) = egress.flush_mux().await {
-                tracing::error!(error = %error, "push mux flush failed; continuing");
-            }
             let outcome = egress
                 .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
                 .await;

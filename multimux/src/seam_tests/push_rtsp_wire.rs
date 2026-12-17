@@ -104,8 +104,8 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     let held = transport
         .media_muxer()
         .expect("a TS push carries its own mux")
-        .flush()
-        .expect("flush muxer");
+        .finish()
+        .expect("finish muxer");
     for message in held {
         let before = tokio::time::Instant::now();
         tokio::time::timeout(GUARD, transport.send(&message))

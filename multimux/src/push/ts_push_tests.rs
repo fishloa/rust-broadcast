@@ -6,6 +6,7 @@
 
 use super::*;
 use broadcast_common::clock33::pcr_signed_distance;
+use media_plane::trunk::SampleCursorItem;
 use mpeg_ts::TsPacket;
 use transmux::ir::TrackSpec;
 use transmux::{DemuxEvent, StreamingTsDemux};
@@ -111,7 +112,7 @@ fn replay(rel: &str) -> (Vec<u8>, usize) {
                     for chunk in mux.encode_sample(track_id, &sample).expect("encode") {
                         out.extend_from_slice(&chunk);
                     }
-                    for chunk in mux.flush().expect("flush") {
+                    for chunk in mux.drain_ready().expect("drain") {
                         out.extend_from_slice(&chunk);
                     }
                 }
@@ -212,7 +213,7 @@ fn audio_ahead_of_video_through_the_ts_push_mux_stays_in_decode_order() {
                 {
                     out.extend_from_slice(&chunk);
                 }
-                for chunk in mux.flush().expect("flush") {
+                for chunk in mux.drain_ready().expect("drain") {
                     out.extend_from_slice(&chunk);
                 }
                 audio_ms += AUDIO_MS;
@@ -224,7 +225,7 @@ fn audio_ahead_of_video_through_the_ts_push_mux_stays_in_decode_order() {
             {
                 out.extend_from_slice(&chunk);
             }
-            for chunk in mux.flush().expect("flush") {
+            for chunk in mux.drain_ready().expect("drain") {
                 out.extend_from_slice(&chunk);
             }
         }
@@ -269,10 +270,149 @@ fn zz_probe_order() {
             out.extend_from_slice(&m);
         }
     }
-    let held = mux.flush().expect("flush");
+    let held = mux.finish().expect("finish");
     println!("  flush -> {} msgs", held.len());
     for m in held {
         out.extend_from_slice(&m);
     }
     println!("probe total bytes {}", out.len());
+}
+
+/// A TS push transport double: the real [`TsPushMux`] as its muxer, every
+/// written message appended to one byte stream.
+#[derive(Default)]
+struct CapturingTsTransport {
+    mux: Option<TsPushMux>,
+    written: Vec<u8>,
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("capturing transport error")]
+struct CapturingError;
+
+#[async_trait::async_trait]
+impl PushTransport for CapturingTsTransport {
+    type Config = ();
+    type Error = CapturingError;
+
+    async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+        Ok(Self {
+            mux: Some(TsPushMux::new()),
+            written: Vec::new(),
+        })
+    }
+
+    async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        self.written.extend_from_slice(data);
+        Ok(())
+    }
+
+    fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
+        self.mux.as_mut().map(|mux| mux as &mut dyn MediaMuxer)
+    }
+
+    fn close(&mut self) {}
+}
+
+/// Every `discontinuity_indicator` set in `stream`'s adaptation fields.
+fn discontinuity_flags(stream: &[u8]) -> usize {
+    stream
+        .chunks_exact(PKT)
+        .filter_map(|raw| TsPacket::parse(raw).ok())
+        .filter_map(|packet| packet.adaptation_field().and_then(Result::ok))
+        .filter(|field| field.discontinuity_indicator)
+        .count()
+}
+
+/// What one replay through the production egress sequence produced.
+struct EgressReplay {
+    stream: Vec<u8>,
+    max_held: usize,
+}
+
+/// `StreamingTsDemux`'s emission order of `rel`, as the tracks announced before
+/// the first sample and the samples in emission order.
+fn emission_order(rel: &str) -> (Vec<TrackSpec>, Vec<(TrackId, Sample)>) {
+    let data = test_fixtures::read(rel);
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    let mut specs: Vec<TrackSpec> = Vec::new();
+    let mut samples = Vec::new();
+    let mut drain = |demux: &mut StreamingTsDemux| {
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                    match specs.iter_mut().find(|s| s.track_id == spec.track_id) {
+                        Some(existing) => *existing = spec,
+                        None => specs.push(spec),
+                    }
+                }
+                DemuxEvent::Sample {
+                    track_id, sample, ..
+                } => samples.push((track_id, sample)),
+                _ => {}
+            }
+        }
+    };
+    for chunk in data.chunks(PKT * 7) {
+        demux.feed(chunk).expect("feed");
+        drain(&mut demux);
+    }
+    demux.finish().expect("finish");
+    drain(&mut demux);
+    (specs, samples)
+}
+
+/// Replay `rel` through a `PushTransportEgress` over the real `TsPushMux`,
+/// one sample per driving-loop iteration, calling the egress exactly as
+/// `drive_push` does on each iteration.
+async fn replay_through_the_egress(rel: &str) -> EgressReplay {
+    let (specs, samples) = emission_order(rel);
+    let transport = CapturingTsTransport::connect("", &()).await.expect("connect");
+    let mut egress = egress::PushTransportEgress::new(transport);
+    assert!(
+        matches!(
+            media_plane::egress::PushEgress::negotiate(&mut egress, &specs),
+            media_plane::egress::NegotiationOutcome::Accepted(_)
+        ),
+        "{rel}: negotiate"
+    );
+    let cancel = CancellationToken::new();
+    let mut max_held = 0;
+    for (track_id, sample) in samples {
+        media_plane::egress::PushEgress::send(
+            &mut egress,
+            &SampleCursorItem::Timed { track_id, sample },
+        )
+        .expect("send");
+        let outcome = egress
+            .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
+            .await;
+        assert!(matches!(outcome, egress::FlushOutcome::Flushed), "{rel}: flush");
+        let held = egress
+            .transport_mut()
+            .mux
+            .as_ref()
+            .map_or(0, |mux| mux.interleave.held_samples());
+        max_held = max_held.max(held);
+    }
+    let stream = core::mem::take(&mut egress.transport_mut().written);
+    EgressReplay { stream, max_held }
+}
+
+/// The production per-iteration egress sequence over `StreamingTsDemux`'s
+/// emission order: the interleave holds samples between iterations, so no PCR
+/// steps backwards and no PCR is flagged discontinuous.
+#[tokio::test]
+async fn the_drive_push_sequence_keeps_the_interleave_and_the_pcr_order() {
+    for (rel, _) in MAIN_FILLS {
+        let replay = replay_through_the_egress(rel).await;
+        let (backward, _) = pcr_order(&replay.stream);
+        assert_eq!(backward, 0, "{rel}: PCR steps backwards");
+        assert_eq!(
+            discontinuity_flags(&replay.stream),
+            0,
+            "{rel}: discontinuity flags"
+        );
+        assert!(replay.max_held > 0, "{rel}: the interleave never held a sample");
+    }
 }

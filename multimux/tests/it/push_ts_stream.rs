@@ -243,7 +243,7 @@ async fn push_over_srt(
         egress.send(&item).expect("encode");
         egress.flush_transmit().await.expect("flush");
     }
-    egress.flush_mux().await.expect("flush held packets");
+    egress.finish().expect("finish the muxer");
     egress.flush_transmit().await.expect("flush");
     tokio::time::timeout(GUARD, receiver)
         .await
