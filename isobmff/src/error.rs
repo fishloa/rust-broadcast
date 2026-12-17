@@ -290,6 +290,15 @@ pub enum Error {
         cap: u64,
     },
 
+    /// The append-only sink still held out-of-turn samples when the writer was
+    /// finished, so the file would have lost their bytes.
+    #[error("reorder buffer still holds {bytes} bytes at finish")]
+    #[non_exhaustive]
+    ReorderBufferNotEmpty {
+        /// The number of buffered sample bytes left at finish.
+        bytes: u64,
+    },
+
     /// A planned sample was never pushed when the writer was finished.
     #[error("track {track} sample {missing} was planned but never pushed")]
     #[non_exhaustive]
