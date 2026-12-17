@@ -69,6 +69,18 @@ pub const BEHIND_THRESHOLD: Duration = Duration::from_millis(200);
 /// side of its target before the core re-anchors (2 s).
 pub const OFFSET_SETTLE: Duration = Duration::from_secs(2);
 
+/// Latency the PCR preset may add to smooth a bursty arrival: none, so the
+/// least-delayed packet of each drift window is released at its arrival
+/// (the live edge).
+pub const PCR_LATENCY_BUDGET: Duration = Duration::ZERO;
+/// Latency the RTP send pacer's preset may add to smooth a bursty arrival
+/// (500 ms): a producer that delivers up to this much media at once is paced
+/// smoothly instead of at the live edge.
+pub const RTP_LATENCY_BUDGET: Duration = Duration::from_millis(500);
+/// Consecutive drift windows that must need less latency before the held
+/// latency starts to decay (5).
+pub const LATENCY_DECAY_WINDOWS: u32 = 5;
+
 /// Samples a drift window needs before it may move the anchor: one
 /// sample cannot tell an outlier from the timeline.
 const MIN_DRIFT_SAMPLES: u32 = 2;
@@ -385,6 +397,16 @@ pub struct PacerConfig {
     /// Wall time every reading must stay more than `behind_threshold`
     /// behind, or ahead of, its target before a re-anchor.
     pub offset_settle: Duration,
+    /// Latency the pacer may add to smooth a bursty arrival. Over each drift
+    /// window the spread of the reading offsets (largest minus smallest)
+    /// up to this budget is held on the least-delayed reading, so the
+    /// most-delayed one is at most the excess late. Zero keeps the live
+    /// edge: the least-delayed reading is released at its arrival.
+    pub latency_budget: Duration,
+    /// Consecutive drift windows that must need less latency than is held
+    /// before the held latency decays, by at most `drift_rebase_tolerance`
+    /// per window. A larger need raises it at once.
+    pub latency_decay_windows: u32,
 }
 
 impl PacerConfig {
@@ -399,16 +421,20 @@ impl PacerConfig {
             pcr_step_max: PCR_STEP_MAX,
             behind_threshold: BEHIND_THRESHOLD,
             offset_settle: OFFSET_SETTLE,
+            latency_budget: PCR_LATENCY_BUDGET,
+            latency_decay_windows: LATENCY_DECAY_WINDOWS,
         }
     }
 
     /// The [`broadcast_core::Profile`] preset of the RTP send pacer: the
     /// [`for_profile`](Self::for_profile) numbers with the drift-correction
-    /// window shortened to [`RTP_DRIFT_REBASE_INTERVAL`].
+    /// window shortened to [`RTP_DRIFT_REBASE_INTERVAL`] and a latency
+    /// budget of [`RTP_LATENCY_BUDGET`].
     #[must_use]
     pub fn for_rtp_profile(profile: broadcast_core::Profile) -> Self {
         Self {
             drift_rebase_interval: RTP_DRIFT_REBASE_INTERVAL,
+            latency_budget: RTP_LATENCY_BUDGET,
             ..Self::for_profile(profile)
         }
     }
@@ -477,6 +503,26 @@ impl PacerConfig {
         Ok(self)
     }
 
+    /// Replace [`Self::latency_budget`] and re-validate.
+    ///
+    /// # Errors
+    /// [`Error::InvalidConfig`] when not below the offset cap.
+    pub fn with_latency_budget(mut self, value: Duration) -> Result<Self, Error> {
+        self.latency_budget = value;
+        self.validate()?;
+        Ok(self)
+    }
+
+    /// Replace [`Self::latency_decay_windows`] and re-validate.
+    ///
+    /// # Errors
+    /// [`Error::InvalidConfig`] when zero.
+    pub fn with_latency_decay_windows(mut self, value: u32) -> Result<Self, Error> {
+        self.latency_decay_windows = value;
+        self.validate()?;
+        Ok(self)
+    }
+
     /// Check every field and the combinations that would make the policy
     /// contradict itself, against the PCR clock.
     ///
@@ -514,6 +560,9 @@ impl PacerConfig {
         if self.offset_settle.is_zero() {
             return invalid(ConfigField::PacerOffsetSettle);
         }
+        if self.latency_decay_windows == 0 {
+            return invalid(ConfigField::PacerLatencyDecay);
+        }
         if self.drift_rebase_tolerance >= self.drift_rebase_interval
             || self.drift_rebase_tolerance >= self.behind_threshold
             || ticks_of(self.drift_rebase_interval, clock_rate)
@@ -522,7 +571,9 @@ impl PacerConfig {
         {
             return invalid(ConfigField::PacerOrdering);
         }
-        if self.pcr_step_max > self.max_anchor_offset {
+        if self.pcr_step_max > self.max_anchor_offset
+            || self.latency_budget >= self.max_anchor_offset
+        {
             return invalid(ConfigField::PacerOrdering);
         }
         Ok(())
@@ -670,6 +721,9 @@ pub struct PacerStats {
     pub reanchors: u64,
     /// Drift corrections of the anchor.
     pub drift_rebases: u64,
+    /// Latency held on the least-delayed reading to smooth a bursty arrival,
+    /// at most the configured `latency_budget`.
+    pub latency: Duration,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -693,10 +747,19 @@ pub struct PacerCore<C: MediaClock> {
     anchor_clock: Option<C>,
     last_clock: Option<C>,
     window_start: Instant,
-    window: Option<(i128, u32)>,
+    window: Option<Window>,
     streak: Option<Streak>,
     stats: PacerStats,
     last_behind: Duration,
+    lower_need_windows: u32,
+}
+
+/// The reading offsets of one drift window, in nanoseconds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Window {
+    highest: i128,
+    lowest: i128,
+    samples: u32,
 }
 
 impl PacerCore<Pcr27> {
@@ -736,8 +799,10 @@ impl<C: MediaClock> PacerCore<C> {
                 behind: 0,
                 reanchors: 0,
                 drift_rebases: 0,
+                latency: Duration::ZERO,
             },
             last_behind: Duration::ZERO,
+            lower_need_windows: 0,
         })
     }
 
@@ -874,15 +939,45 @@ impl<C: MediaClock> PacerCore<C> {
             return None;
         }
         self.window_start = now;
-        let (hi, samples) = self.window.take()?;
+        let window = self.window.take()?;
+        if window.samples < MIN_DRIFT_SAMPLES {
+            return None;
+        }
+        self.hold_latency(span(window.highest - window.lowest));
+        let error = window.highest - i128::from(nanos(self.stats.latency));
         let deadband = i128::from(nanos(self.config.drift_rebase_tolerance));
-        (samples >= MIN_DRIFT_SAMPLES && hi.abs() > deadband).then_some(hi)
+        (error.abs() > deadband).then_some(error)
+    }
+
+    fn hold_latency(&mut self, spread: Duration) {
+        let wanted = spread.min(self.config.latency_budget);
+        if wanted >= self.stats.latency {
+            self.stats.latency = wanted;
+            self.lower_need_windows = 0;
+            return;
+        }
+        self.lower_need_windows = self.lower_need_windows.saturating_add(1);
+        if self.lower_need_windows >= self.config.latency_decay_windows {
+            self.stats.latency = self
+                .stats
+                .latency
+                .saturating_sub(self.config.drift_rebase_tolerance)
+                .max(wanted);
+        }
     }
 
     fn track_window(&mut self, offset: i128) {
         self.window = Some(match self.window {
-            Some((hi, samples)) => (hi.max(offset), samples.saturating_add(1)),
-            None => (offset, 1),
+            Some(window) => Window {
+                highest: window.highest.max(offset),
+                lowest: window.lowest.min(offset),
+                samples: window.samples.saturating_add(1),
+            },
+            None => Window {
+                highest: offset,
+                lowest: offset,
+                samples: 1,
+            },
         });
     }
 
@@ -892,10 +987,11 @@ impl<C: MediaClock> PacerCore<C> {
         ahead: Duration,
         now: Instant,
     ) -> Option<ReanchorCause> {
+        let lead = ahead.saturating_sub(self.stats.latency);
         let (side, magnitude) = if behind > self.config.behind_threshold {
             (Side::Behind, behind)
-        } else if ahead > self.config.behind_threshold {
-            (Side::Ahead, ahead)
+        } else if lead > self.config.behind_threshold {
+            (Side::Ahead, lead)
         } else {
             self.streak = None;
             return None;

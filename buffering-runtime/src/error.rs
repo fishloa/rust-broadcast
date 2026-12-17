@@ -52,6 +52,8 @@ pub enum ConfigField {
     PacerBehind,
     /// Pacer offset settle time is zero.
     PacerOffsetSettle,
+    /// Pacer latency decay window count is zero.
+    PacerLatencyDecay,
     /// Two pacer values contradict each other.
     PacerOrdering,
     /// RTP send pacer spread is zero over zero, above one, or a hold is zero.
@@ -91,6 +93,7 @@ impl ConfigField {
             Self::PacerStep => "pcr_step_max",
             Self::PacerBehind => "behind_threshold",
             Self::PacerOffsetSettle => "offset_settle",
+            Self::PacerLatencyDecay => "latency_decay_windows",
             Self::PacerOrdering => "pacer_ordering",
             Self::RtpSpread => "rtp_spread",
             Self::RtpBounds => "rtp_bounds",

@@ -50,8 +50,15 @@ fn frame(count: usize, tag: u32) -> Vec<u32> {
         .collect()
 }
 
+/// The RTP preset at the live edge (no latency budget), so a frame's due
+/// time stays `anchor + DTS` for the schedule these tests check; the budget
+/// has its own tests in `pacer_latency`.
 fn rtp_pacer() -> RtpSendPacer<u32> {
-    RtpSendPacer::<u32, CLOCK_RATE>::new(rtp_cfg(), spread()).unwrap()
+    RtpSendPacer::<u32, CLOCK_RATE>::new(live_edge_cfg(), spread()).unwrap()
+}
+
+fn live_edge_cfg() -> PacerConfig {
+    rtp_cfg().with_latency_budget(Duration::ZERO).unwrap()
 }
 
 fn hold(at: Instant, now: Instant) -> i128 {
@@ -92,7 +99,7 @@ fn every_profile_has_the_same_rtp_preset() {
 }
 
 #[test]
-fn the_rtp_core_preset_shortens_only_the_drift_window() {
+fn the_rtp_core_preset_shortens_the_drift_window_and_adds_a_latency_budget() {
     for profile in Profile::ALL {
         let rtp = PacerConfig::for_rtp_profile(profile);
         rtp.validate_for_clock(CLOCK_RATE, 1 << 32).unwrap();
@@ -102,7 +109,15 @@ fn the_rtp_core_preset_shortens_only_the_drift_window() {
         );
         assert_eq!(rtp.drift_rebase_interval, Duration::from_secs(2));
         assert_eq!(
+            rtp.latency_budget,
+            buffering_runtime::pacer::RTP_LATENCY_BUDGET
+        );
+        assert_eq!(rtp.latency_budget, Duration::from_millis(500));
+        assert_eq!(rtp.latency_decay_windows, 5);
+        assert_eq!(
             rtp.with_drift_rebase_interval(cfg().drift_rebase_interval)
+                .unwrap()
+                .with_latency_budget(Duration::ZERO)
                 .unwrap(),
             cfg()
         );
