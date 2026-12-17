@@ -47,5 +47,8 @@ name = "live_loop"
 [[example]]
 name = "multi_track"
 
+[[example]]
+name = "pace_ts_file"
+
 [lints]
 workspace = true

@@ -29,6 +29,12 @@ It does **not**: do any I/O, read a clock, spawn a thread, demux, depend on `tra
 
 **Guarantee.** `PolicyConfig::max` is a hard cap on the target and on every start/resume threshold: the controller never asks the caller to hold more than `max` of media (`OverMax` reports when the estimated need was clamped). The actual lead can exceed it if the source delivers faster than real time; size queues as `max` plus a burst allowance.
 
+## PCR pacer (sender side)
+
+`buffering_runtime::pacer::PcrPacer` is the sender-side companion to the playout controller. Call `observe(pcr, now)` once per TS packet; `Release::at()` is the `Instant` at which the host may send it, and `None` means "no PCR yet, send now". The target is `anchor_wall + (last_pcr - anchor_pcr) / 27 MHz`, with the 33-bit wrap handled by `broadcast_common::clock33`. A stall backlog drains on the original anchor; the anchor moves on a flagged discontinuity, a PCR step beyond `pcr_step_max`, an offset beyond `max_anchor_offset`, or an aligned drift rebase. No I/O, no clock read, no numbers chosen by the library: start from `PacerConfig::for_profile` and replace values with its `with_*` setters. `PacerStats` exposes the counters for the host to export.
+
+The 1 s PCR step limit is ten times the 100 ms maximum PCR repetition of ISO/IEC 13818-1 §2.7.2 (`private/specs-verified/mpeg/mpeg-ts/tables/h222_0/pcr.md`); the other preset values are sender-side policy. `examples/pace_ts_file.rs` drives a TS file through the pacer, and the integration suite feeds every PCR of `fixtures/ts/aac-5-1-640k.ts` through it (48 PCRs, 3.008 s span).
+
 ## Standards and sources
 
 Nothing here is a wire format, so `Parse`/`Serialize` do not apply. The columns follow `docs/DOC-STANDARD.md`.

@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `pacer::PcrPacer`: a sans-IO, integer-only sender pacer that releases TS packets at `anchor_wall + PCR elapsed`, drains stall backlogs on the original anchor, re-anchors on broken PCR timelines and treats the 33-bit wrap as continuous. `PacerConfig::for_profile` carries the documented preset values, `PacerStats` exports the counters, and `examples/pace_ts_file.rs` drives a real capture (#5017).
+
 ## [0.7.0] - 2026-12-08
 ### Changed
 

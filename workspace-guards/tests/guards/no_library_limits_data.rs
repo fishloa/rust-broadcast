@@ -817,6 +817,11 @@ pub const TABLE: &[Crate] = &[
                 "pub const MAX_DIFFERENCE_ERROR: Duration = Duration::from_nanos(NANOS_PER_MICRO - 1);",
                 ALGORITHMIC_BOUND,
             ),
+            (
+                "src/pacer.rs",
+                "base.checked_add(span).unwrap_or(Instant::from_nanos(u64::MAX))",
+                SENTINEL,
+            ),
         ],
     },
     Crate {
