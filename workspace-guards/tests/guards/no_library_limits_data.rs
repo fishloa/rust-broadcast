@@ -68,6 +68,7 @@ const OPTIONAL_ATTRIBUTE: &str = "optional filter or specification attribute who
 const PROTOCOL_VALUE: &str = "protocol-derived value; the specification citation is in the crate or module docs rather than on the item";
 const SERIALISED_CONFIG_FALLBACK: &str =
     "value used only when a serialised config omits a field (#4560); every preset states it";
+const NAMED_RTP_PRESET: &str = "documented value of the RTP send pacer's core preset, named only by `PacerConfig::for_rtp_profile` (a second preset of the same type, so it cannot be a `for_profile` body); the caller replaces it with `with_drift_rebase_interval` (#5019)";
 const DEVICE_FACT: &str = "device fact named by a per-device constructor, not a deployment limit: EN 50221 §A.4 fixes no poll, grace, retry or settle value; the CXD2099 settle came from a manual live test, not from the driver measuring the bridge (#4766, #4560)";
 
 const fn library(name: &'static str) -> Crate {
@@ -823,9 +824,9 @@ pub const TABLE: &[Crate] = &[
                 SENTINEL,
             ),
             (
-                "src/pacer/rtp.rs",
-                ".unwrap_or(Instant::from_nanos(u64::MAX))",
-                SENTINEL,
+                "src/pacer/clock.rs",
+                "pub const RTP_DRIFT_REBASE_INTERVAL: Duration = Duration::from_secs(2);",
+                NAMED_RTP_PRESET,
             ),
         ],
     },

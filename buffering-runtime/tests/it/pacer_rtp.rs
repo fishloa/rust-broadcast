@@ -819,10 +819,10 @@ fn the_soak_script_paced_on_its_rtp_timestamps_is_refused_at_the_first_b_frame()
             frames[2].rtp_ts,
             frames[2].arrival
         ),
-        Err(RtpSendError::SendClockWentBack {
-            previous: frames[1].rtp_ts,
-            send_ts: frames[2].rtp_ts
-        })
+        Err(RtpSendError::send_clock_went_back(
+            frames[1].rtp_ts,
+            frames[2].rtp_ts
+        ))
     );
     assert!(
         frames
@@ -1270,10 +1270,7 @@ fn a_send_clock_step_back_within_the_step_limit_is_refused_and_queues_nothing() 
     let interval = pacer.interval();
     assert_eq!(
         pacer.push_frame(frame(3, 1), 3_600, plus(start, ns_of(ms(40)))),
-        Err(RtpSendError::SendClockWentBack {
-            previous: 7_200,
-            send_ts: 3_600
-        })
+        Err(RtpSendError::send_clock_went_back(7_200, 3_600))
     );
     assert_eq!(pacer.queued(), 3, "nothing queued");
     assert_eq!(pacer.next_deadline(), deadline);
@@ -1458,10 +1455,7 @@ fn an_ipbb_stream_is_paced_on_its_dts_and_its_rtp_timestamps_are_refused() {
         refused,
         Some((
             2,
-            Err(RtpSendError::SendClockWentBack {
-                previous: 4 * 3_600,
-                send_ts: 2 * 3_600
-            })
+            Err(RtpSendError::send_clock_went_back(4 * 3_600, 2 * 3_600))
         ))
     );
 

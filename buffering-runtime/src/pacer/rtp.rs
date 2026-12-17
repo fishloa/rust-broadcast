@@ -115,6 +115,7 @@ pub enum RtpSendError {
     /// passed a reordered timestamp (the RTP presentation time of a B frame)
     /// instead of the decode timestamp.
     #[error("send clock went back from {previous} to {send_ts} ticks; pass the decode timestamp")]
+    #[non_exhaustive]
     SendClockWentBack {
         /// The previous frame's send clock reading.
         previous: u32,
@@ -124,6 +125,15 @@ pub enum RtpSendError {
     /// The pacing core refused the frame's clock reading; nothing is queued.
     #[error(transparent)]
     Clock(#[from] ClockError),
+}
+
+impl RtpSendError {
+    /// [`Self::SendClockWentBack`] from the previous reading and the refused
+    /// one.
+    #[must_use]
+    pub const fn send_clock_went_back(previous: u32, send_ts: u32) -> Self {
+        Self::SendClockWentBack { previous, send_ts }
+    }
 }
 
 /// Caller-owned boundaries of [`RtpSendPacer`] on top of [`PacerConfig`]:
@@ -459,11 +469,13 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     }
 
     fn ready_at(&self, frame: &Scheduled<P>, ordinal: usize) -> Option<Instant> {
-        let hold = frame
-            .start
-            .checked_add(self.spread.max_hold)
-            .unwrap_or(Instant::from_nanos(u64::MAX));
-        Some(frame.packet_due(ordinal)?.min(hold))
+        let due = frame.packet_due(ordinal)?;
+        Some(
+            frame
+                .start
+                .checked_add(self.spread.max_hold)
+                .map_or(due, |hold| due.min(hold)),
+        )
     }
 
     fn fix_newest(&mut self) {
