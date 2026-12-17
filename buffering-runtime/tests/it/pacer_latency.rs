@@ -256,6 +256,11 @@ fn the_held_latency_rises_at_once_and_decays_only_after_the_decay_windows() {
             "window {window}: no decay before the decay windows"
         );
     }
+    assert_eq!(
+        held[decay_from],
+        delayed - tolerance,
+        "the decay starts exactly at window {decay_from}: {held:?}"
+    );
     for pair in held.windows(2).skip(decay_from - 1) {
         assert!(pair[1] <= pair[0], "{held:?}");
         assert!(

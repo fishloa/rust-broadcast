@@ -1637,3 +1637,39 @@ fn max_hold_bounds_every_packet_from_its_frame_start_even_after_a_respread() {
         assert_eq!(pacer.poll(deadline.max(arrive)), Some(ordinal));
     }
 }
+
+#[test]
+fn a_respread_never_schedules_a_packet_before_the_instant_it_respreads() {
+    // The first frame runs on the 40 ms initial interval; its successor
+    // arrives with a 20 ms delta, after the exact line has already passed
+    // the fifth packet's place. The six unsent packets are spread from the
+    // arrival to the end of the exact window, so none is due before the
+    // arrival and they do not all leave at once.
+    let mut pacer = rtp_pacer();
+    let start = instant(10_000 * NS_PER_MS);
+    pacer.push_frame(frame(10, 0), 0, start).unwrap();
+    let step = ns_of(ms(40)) / 9;
+    for ordinal in 0..=3 {
+        assert!(pacer.poll(plus(start, step * ordinal)).is_some());
+    }
+    let arrive = plus(start, step * 4);
+    pacer.push_frame(frame(2, 1), 1_800, arrive).unwrap();
+    let end = plus(start, ns_of(ms(20)));
+    let mut previous = arrive;
+    for ordinal in 4..10u32 {
+        let deadline = pacer.next_deadline().unwrap();
+        assert!(
+            deadline >= arrive,
+            "packet {ordinal} due {deadline:?}, before the re-spread at {arrive:?}"
+        );
+        assert!(deadline >= previous && deadline <= end, "packet {ordinal}");
+        if ordinal > 4 {
+            assert!(
+                deadline > arrive,
+                "packet {ordinal} leaves at once with packet 4"
+            );
+        }
+        previous = deadline;
+        assert_eq!(pacer.poll(deadline), Some(ordinal));
+    }
+}
