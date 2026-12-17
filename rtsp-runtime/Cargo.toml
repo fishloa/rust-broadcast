@@ -48,6 +48,9 @@ getrandom     = "0.4"
 tokio-util    = { version = "0.7", optional = true, default-features = false, features = ["codec"] }
 futures-util  = { workspace = true, optional = true, features = ["sink", "std"] }
 bytes         = { version = "1", default-features = false, features = ["std"] }
+# Send pacing for interleaved RTP in the tokio adapter (#5019): the sans-IO
+# pacer sits beside the PCR pacer in buffering-runtime; the core needs none.
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.0", default-features = false, optional = true }
 
 [features]
 default = []
@@ -56,7 +59,7 @@ test-seams = ["tokio"]
 # Derive serde on the public wire/event types.
 serde = ["dep:serde", "bytes/serde"]
 # Real-socket client + server IO over the sans-IO core (pulls tokio).
-tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util"]
+tokio = ["dep:tokio", "dep:tokio-util", "dep:futures-util", "dep:buffering-runtime"]
 # `rtsps://` (RTSP over TLS) on top of the tokio adapter.
 tls   = ["tokio", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifier"]
 

@@ -64,6 +64,16 @@ fn deadline_instant(due_us: u64) -> tokio::time::Instant {
     *NOW_EPOCH + Duration::from_micros(due_us)
 }
 
+/// The adapter's monotonic clock as a [`stage::Instant`] (nanoseconds since
+/// `NOW_EPOCH`, the same base the tokio [`sleep_until`](tokio::time::sleep_until)
+/// deadlines are computed on). Pass it as `now` to the paced interleaved send
+/// methods so the caller's clock and the adapter's wait share one base.
+#[must_use]
+pub fn pacing_now() -> stage::Instant {
+    let elapsed = NOW_EPOCH.elapsed();
+    stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
+}
+
 /// Maps a tokio IO error into the crate error type.
 pub(crate) fn io_err(context: IoContext, source: std::io::Error) -> Error {
     Error::Io { context, source }
@@ -422,6 +432,89 @@ where
         self.drain_inbound().await?;
         let bytes = crate::interleaved::InterleavedFrame::slice_to_bytes(channel, payload)?;
         bounded(self.timeouts.write, "write", self.framed.send(bytes)).await
+    }
+
+    /// Queue one access unit's RTP packets in `pacer`: [`RtpSendPacer::push_frame`]
+    /// plus the pacing decisions it produced ([`RtpPacingEvent`]). Queueing
+    /// does no I/O and never blocks. An empty frame is refused with
+    /// [`Error::Pacing`] and the queue is unchanged.
+    ///
+    /// `send_ts` is the frame's send clock reading in RTP ticks (its decode
+    /// timestamp rescaled to the RTP clock, or its RTP timestamp); `now` is
+    /// [`pacing_now`] on the adapter's clock.
+    ///
+    /// # Errors
+    /// [`Error::Pacing`] for an empty frame.
+    pub fn queue_interleaved_paced<P, const HZ: u32>(
+        &mut self,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        packets: Vec<P>,
+        send_ts: u32,
+        now: stage::Instant,
+    ) -> Result<Vec<buffering_runtime::pacer::RtpPacingEvent>> {
+        pacer.push_frame(packets, send_ts, now)?;
+        Ok(pacer.take_events())
+    }
+
+    /// Write the interleaved media frames (§10.12) due at `now` and return
+    /// the next deadline the pacer holds, or `None` when nothing is queued.
+    /// The host drives pacing with this: sleep until the returned deadline on
+    /// the current monotonic time base, then call it again, so the producer
+    /// never waits for a whole frame.
+    ///
+    /// # Errors
+    /// A write error leaves the connection dead as in
+    /// [`send_interleaved`](Self::send_interleaved): the partial `$` frame
+    /// cannot be resynchronised.
+    pub async fn pump_interleaved_paced<P: AsRef<[u8]>, const HZ: u32>(
+        &mut self,
+        channel: u8,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        now: stage::Instant,
+    ) -> Result<Option<stage::Instant>> {
+        while let Some(packet) = pacer.poll(now) {
+            self.send_interleaved(channel, packet.as_ref()).await?;
+        }
+        Ok(pacer.next_deadline())
+    }
+
+    /// Queue one access unit's RTP packets in `pacer` and send every packet
+    /// the pacer holds as interleaved frames, waiting until each
+    /// [`RtpSendPacer::next_deadline`] on the **current** monotonic time base
+    /// (`tokio::time::Instant::now() + wait`, never the process epoch plus a
+    /// wait). Returns the pacing decisions for the host to log or count.
+    ///
+    /// The wait ends when the pacer's queue drains, so a caller that sends a
+    /// frame per frame interval is blocked for at most that frame's spread;
+    /// a caller that must not wait for a whole frame uses
+    /// [`queue_interleaved_paced`](Self::queue_interleaved_paced) and
+    /// [`pump_interleaved_paced`](Self::pump_interleaved_paced). An empty
+    /// frame is refused with [`Error::Pacing`]. A write error leaves the
+    /// connection dead as in [`send_interleaved`](Self::send_interleaved).
+    ///
+    /// # Errors
+    /// [`Error::Pacing`] for an empty frame, or a write error.
+    pub async fn send_interleaved_paced<P: AsRef<[u8]>, const HZ: u32>(
+        &mut self,
+        channel: u8,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        packets: Vec<P>,
+        send_ts: u32,
+        now: stage::Instant,
+    ) -> Result<Vec<buffering_runtime::pacer::RtpPacingEvent>> {
+        let events = self.queue_interleaved_paced(pacer, packets, send_ts, now)?;
+        let mut at = now;
+        loop {
+            let Some(deadline) = self.pump_interleaved_paced(channel, pacer, at).await? else {
+                return Ok(events);
+            };
+            if let Some(wait) = deadline.checked_duration_since(at)
+                && !wait.is_zero()
+            {
+                tokio::time::sleep_until(tokio::time::Instant::now() + wait).await;
+            }
+            at = pacing_now();
+        }
     }
 
     /// Drive the RTSP keepalive for a SEND-ONLY pusher: if the session's

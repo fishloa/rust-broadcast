@@ -36,6 +36,12 @@ pub enum Error {
     #[error(transparent)]
     Damage(#[from] broadcast_core::damage::DamageError),
 
+    /// The interleaved RTP send pacer refused the frame (an empty frame has
+    /// no packets to pace).
+    #[cfg(feature = "tokio")]
+    #[error(transparent)]
+    Pacing(#[from] buffering_runtime::pacer::RtpSendError),
+
     /// The OS random source failed while a `Session` id was being allocated; the request is not
     /// answered, since a predictable id would let another client take the session over.
     #[error("the OS random source is unavailable")]

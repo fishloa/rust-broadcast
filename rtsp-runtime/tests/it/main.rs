@@ -6,6 +6,7 @@ mod golden_wire;
 mod integration;
 mod io_audit22;
 mod io_loopback;
+mod io_paced_send;
 mod io_push_drain;
 mod io_timeouts;
 mod k2_server;
