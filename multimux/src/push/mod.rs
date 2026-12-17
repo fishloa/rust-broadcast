@@ -241,7 +241,8 @@ impl TsPushMux {
         self.interleave
             .feed(input, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
-        if let Some(damage) = self.interleave.take_damage() {
+        while let Some(damage) = self.interleave.take_damage() {
+            metrics::counter!(crate::prometheus::PUSH_INTERLEAVE_DAMAGE_TOTAL).increment(1);
             tracing::warn!(
                 what = damage.what(),
                 releases = self.interleave.degraded_releases(),

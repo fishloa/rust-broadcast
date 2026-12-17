@@ -416,3 +416,142 @@ async fn the_drive_push_sequence_keeps_the_interleave_and_the_pcr_order() {
         assert!(replay.max_held > 0, "{rel}: the interleave never held a sample");
     }
 }
+
+/// The most samples the push interleave may hold while a track is silent:
+/// what the video and audio tracks the scenarios feed send within the TS
+/// push's lead bound, plus one of each.
+const LEAD_HELD_BOUND: usize = (1_000 / FRAME_MS + 1 + 1_000 / AUDIO_MS + 1) as usize;
+/// Video frames the silent-track scenarios feed.
+const SILENT_SCENARIO_FRAMES: i64 = 250;
+/// Audio milliseconds fed before the audio track ends.
+const AUDIO_ENDS_MS: i64 = 1_000;
+
+/// A third track id, distinct from the fixture's.
+fn other_id(specs: &[&TrackSpec]) -> TrackId {
+    let max = specs.iter().map(|s| s.track_id.value()).max().unwrap_or(0);
+    TrackId::new(max + 1)
+}
+
+/// An announced opaque data track (PES-carried, `stream_type` 0x06).
+fn data_spec(track_id: TrackId) -> TrackSpec {
+    TrackSpec::new(
+        track_id,
+        test_harness::values::timescale(90_000),
+        transmux::CodecConfig::Data {
+            identity: transmux::ir::DataIdentity::Ts {
+                stream_type: 0x06,
+                descriptors: Vec::new(),
+                carriage: transmux::ir::DataCarriage::Pes,
+            },
+        },
+    )
+}
+
+/// Feed video for `SILENT_SCENARIO_FRAMES` frames and audio up to
+/// `audio_until_ms`, in decode order, draining the muxer after every sample as
+/// the driving loop does. Returns the most samples the interleave held, and
+/// what it holds at the end.
+fn feed_decode_order(
+    mux: &mut TsPushMux,
+    video: &TrackSpec,
+    audio: &TrackSpec,
+    audio_until_ms: i64,
+) -> (usize, usize) {
+    let mut max_held = 0;
+    let mut audio_ms = 0i64;
+    for frame in 0..SILENT_SCENARIO_FRAMES {
+        let frame_ms = frame * FRAME_MS;
+        while audio_ms <= frame_ms && audio_ms < audio_until_ms {
+            let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+            mux.encode_sample(audio.track_id, &audio_frame(ticks))
+                .expect("encode audio");
+            mux.drain_ready().expect("drain");
+            max_held = max_held.max(mux.interleave.held_samples());
+            audio_ms += AUDIO_MS;
+        }
+        let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
+        mux.encode_sample(video.track_id, &video_frame(ticks))
+            .expect("encode video");
+        mux.drain_ready().expect("drain");
+        max_held = max_held.max(mux.interleave.held_samples());
+    }
+    (max_held, mux.interleave.held_samples())
+}
+
+/// A third media track announced and never sent costs at most the TS push's
+/// lead bound of hold, not the interleave's whole sample limit.
+#[test]
+fn a_third_track_that_never_sends_holds_at_most_the_lead() {
+    let (video, audio) = fixture_specs();
+    let mut third = audio.clone();
+    third.track_id = other_id(&[&video, &audio]);
+    let mut mux = TsPushMux::new();
+    mux.set_tracks(&[video.clone(), audio.clone(), third])
+        .expect("announce tracks");
+    let (max_held, held) = feed_decode_order(&mut mux, &video, &audio, i64::MAX);
+    assert!(
+        max_held <= LEAD_HELD_BOUND,
+        "a silent third track held {max_held} samples (bound {LEAD_HELD_BOUND})"
+    );
+    assert!(held <= 1, "{held} samples still held once the silent track was given up");
+}
+
+/// Audio that ends after a second does not leave video in a steady hold.
+#[test]
+fn audio_that_ends_leaves_no_steady_hold() {
+    let (video, audio) = fixture_specs();
+    let mut mux = TsPushMux::new();
+    mux.set_tracks(&[video.clone(), audio.clone()])
+        .expect("announce tracks");
+    let (max_held, held) = feed_decode_order(&mut mux, &video, &audio, AUDIO_ENDS_MS);
+    assert!(
+        max_held <= LEAD_HELD_BOUND,
+        "the ended audio track held {max_held} samples (bound {LEAD_HELD_BOUND})"
+    );
+    assert!(held <= 1, "{held} samples still held after the audio ended");
+}
+
+/// A data track announced but silent never holds the media tracks.
+#[test]
+fn a_silent_data_track_holds_nothing() {
+    let (video, audio) = fixture_specs();
+    let data = data_spec(other_id(&[&video, &audio]));
+    let mut mux = TsPushMux::new();
+    mux.set_tracks(&[video.clone(), audio.clone(), data])
+        .expect("announce tracks");
+    let (max_held, _) = feed_decode_order(&mut mux, &video, &audio, i64::MAX);
+    assert!(
+        max_held <= 1,
+        "a silent data track held {max_held} samples back"
+    );
+}
+
+/// The value of the unlabelled counter `name` in the process recorder.
+fn counter_value(name: &str) -> f64 {
+    crate::prometheus::install()
+        .render()
+        .lines()
+        .find(|line| line.starts_with(name) && !line.starts_with('#'))
+        .and_then(|line| line.rsplit(' ').next())
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0.0)
+}
+
+/// A track the push interleave gives up on is counted in the push metrics,
+/// not only logged.
+#[test]
+fn interleave_damage_is_counted() {
+    const METRIC: &str = "multimux_push_interleave_damage_total";
+    let before = counter_value(METRIC);
+    let (video, audio) = fixture_specs();
+    let mut third = audio.clone();
+    third.track_id = other_id(&[&video, &audio]);
+    let mut mux = TsPushMux::new();
+    mux.set_tracks(&[video.clone(), audio.clone(), third])
+        .expect("announce tracks");
+    feed_decode_order(&mut mux, &video, &audio, i64::MAX);
+    assert!(
+        counter_value(METRIC) >= before + 1.0,
+        "the silent track given up on is not counted"
+    );
+}

@@ -69,6 +69,13 @@ pub(crate) const TS_PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
         None => NonZeroUsize::MIN,
     };
 
+/// The most media time a TS push's decode-order interleave waits for a track
+/// that has fallen silent or ended: 1 s, the most coded audio and video meant
+/// to be presented together may lie apart in a Transport Stream (Rec. ITU-T
+/// H.222.0 | ISO/IEC 13818-1 §2.4.2.7, the one-second T-STD buffer delay), so
+/// a live track further behind than that is not coming.
+pub(crate) const TS_PUSH_INTERLEAVE_MAX_LEAD: Duration = Duration::from_secs(1);
+
 /// The caller's bounds for a TS push's decode-order interleave: every push
 /// transport that carries MPEG-2 TS (SRT and RTSP) hands its muxer these
 /// values, so the order the transport sees is the media's decode order rather
@@ -78,4 +85,5 @@ pub(crate) fn ts_push_interleave_limits() -> transmux::mux_stage::InterleaveLimi
     transmux::mux_stage::InterleaveLimits::for_profile(broadcast_core::Profile::Server)
         .with_max_held_samples(TS_PUSH_INTERLEAVE_HELD_SAMPLES)
         .with_max_held_bytes(TS_PUSH_INTERLEAVE_HELD_BYTES)
+        .with_max_lead(TS_PUSH_INTERLEAVE_MAX_LEAD)
 }

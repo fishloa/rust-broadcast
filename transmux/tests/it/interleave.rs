@@ -3,15 +3,43 @@
 
 use core::num::{NonZeroU32, NonZeroUsize};
 
+use broadcast_bitstream::MpegAudioLayer;
 use broadcast_core::damage::DamageKind;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
+use isobmff::mp4esds::{DecoderConfigDescriptor, ESDescriptor, EsdsBox};
 use transmux::ir::{CodecConfig, DataCarriage, DataIdentity};
 use transmux::mux_stage::{InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput};
 use transmux::{Sample, TrackSpec};
 
+/// An audio track: a media track, which holds the others until it is seen
+/// past their samples.
 fn spec(id: u32, scale: u32) -> TrackSpec {
+    TrackSpec::new(
+        TrackId::new(id),
+        Timescale::try_new(scale).expect("non-zero timescale"),
+        CodecConfig::MpegAudio {
+            esds: EsdsBox {
+                es_descriptor: ESDescriptor::new(
+                    1,
+                    0,
+                    Some(DecoderConfigDescriptor::new(
+                        0x6B, 0x05, false, 0, 0, 0, None,
+                    )),
+                    None,
+                ),
+            },
+            layer: MpegAudioLayer::LayerII,
+            channel_count: 2,
+            sample_rate: 48_000,
+            sample_size: 16,
+        },
+    )
+}
+
+/// An opaque data track (PES-carried, `stream_type` 0x06).
+fn data_spec(id: u32, scale: u32) -> TrackSpec {
     TrackSpec::new(
         TrackId::new(id),
         Timescale::try_new(scale).expect("non-zero timescale"),
@@ -360,4 +388,122 @@ fn an_untimed_track_does_not_hold_the_other_tracks() {
         vec![(1, Some(0)), (2, None), (1, Some(10)), (1, Some(20))],
         "the timed track's samples leave without waiting for the untimed track; the untimed sample has no decode time and takes the track's running time"
     );
+}
+
+/// Feed track 1 samples every 10 ms up to `until`, returning the most samples
+/// held after any feed.
+fn feed_track_one(stage: &mut InterleaveStage, until: i64) -> usize {
+    let mut max_held = 0;
+    for dts in (0..until).step_by(10) {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: sample(dts, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("feed");
+        max_held = max_held.max(stage.held_samples());
+        while stage.poll().is_some() {}
+    }
+    max_held
+}
+
+/// A track announced as data, not audio or video, never holds the media
+/// tracks, though it has sent nothing.
+#[test]
+fn a_silent_data_track_announced_holds_nothing() {
+    let mut stage = InterleaveStage::new(limits(100, 1 << 20), InterleaveOrder::Arrival);
+    for spec in [spec(1, 1000), data_spec(2, 1000)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("announce");
+    }
+    assert_eq!(feed_track_one(&mut stage, 500), 0);
+    assert!(stage.take_damage().is_none());
+}
+
+/// A silent media track is given up on once the held sample trails the
+/// latest by more than the caller's lead, with one damage report naming it,
+/// and holds nothing after that until it sends again.
+#[test]
+fn a_silent_media_track_costs_at_most_the_lead() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(10_000, 1 << 20).with_max_lead(core::time::Duration::from_millis(100)),
+        &[(1, 1000), (2, 1000)],
+    );
+    let max_held = feed_track_one(&mut stage, 2_000);
+    assert!(max_held <= 11, "held {max_held} samples past a 100 ms lead");
+    assert_eq!(stage.held_samples(), 0);
+    let damage = stage.take_damage().expect("the silent track is reported");
+    assert_eq!(damage.kind(), DamageKind::LimitReached);
+    assert_eq!(damage.location().track(), Some(TrackId::new(2)));
+    assert_eq!(damage.location().ordinal(), Some(1));
+    assert!(stage.take_damage().is_none());
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: sample(2_000, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("the track returns");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample(2_100, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    assert_eq!(
+        stage.held_samples(),
+        1,
+        "a track that sends again holds the others again"
+    );
+}
+
+/// A media track whose last sample carried no timing stops holding the
+/// others, and holds them again once it sends a timed sample.
+#[test]
+fn a_media_track_is_reevaluated_when_it_sends_timed_samples() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(100, 1 << 20),
+        &[(1, 1000), (2, 1000)],
+    );
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: untimed_sample(4),
+            },
+            Instant::ZERO,
+        )
+        .expect("untimed");
+    assert_eq!(feed_track_one(&mut stage, 30), 0);
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: sample(30, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("timed");
+    while stage.poll().is_some() {}
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample(50, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    assert_eq!(stage.held_samples(), 1, "the timed track holds again");
 }
