@@ -281,17 +281,19 @@ impl<P> Scheduled<P> {
     }
 
     /// Spread the unreleased packets evenly from the later of `floor` and
-    /// their place on the line `[start, end]` to `end`, over at most
-    /// `max_hold`, and return the last one's due time. Starting on or above
-    /// that line and ending on it, no packet leaves before its place.
+    /// their place on the line `[start, end]` to `end`, and return the last
+    /// one's due time. Starting on or above that line and ending on it, no
+    /// packet leaves before its place. `start + max_hold` caps the whole
+    /// spread, so no packet of the frame is due after it.
     fn spread_to(&mut self, end: Instant, floor: Instant, max_hold: Duration) -> Option<Instant> {
         let remaining = self.count.checked_sub(self.released)?;
         let whole = end.saturating_duration_since(self.start);
         let place = self.start.checked_add(
             step_for(whole, self.count).checked_mul(u32::try_from(self.released).ok()?)?,
         )?;
-        let from = self.start.max(place).max(floor);
-        let span = end.saturating_duration_since(from).min(max_hold);
+        let hold = self.start.checked_add(max_hold).unwrap_or(end);
+        let from = self.start.max(place).max(floor).min(hold);
+        let span = end.min(hold).saturating_duration_since(from);
         self.from = from;
         self.base = self.released;
         self.step = Some(step_for(span, remaining));
