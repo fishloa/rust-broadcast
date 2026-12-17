@@ -613,10 +613,12 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
     );
 }
 
-/// #5020: video stalls for about a second while audio continues, then
+/// #5020, #5022: video stalls for about a second while audio continues, then
 /// resumes. Packets keep flowing, the clock keeps advancing through the
 /// stall, the stamps stay monotone, and no single step between consecutive
-/// RTP packets exceeds the stall plus the muxer's own PCR interval.
+/// RTP packets exceeds one PCR interval: the fill PCRs follow the stream's
+/// byte positions, so the interpolated clock never jumps over a bunch of
+/// them.
 #[tokio::test]
 async fn rtsp_push_clock_through_a_video_stall_that_resumes() {
     let (specs, samples) = fixture();
@@ -694,9 +696,8 @@ async fn rtsp_push_clock_through_a_video_stall_that_resumes() {
             RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp));
         assert!(step >= 0, "monotone at packet {}", index + 1);
         assert!(
-            step as u64 <= stall_90k + one_pcr_interval,
-            "packet {}: a step of {step} exceeds the stall ({stall_90k}) plus one PCR \
-             interval ({one_pcr_interval})",
+            step as u64 <= one_pcr_interval,
+            "packet {}: a step of {step} exceeds one PCR interval ({one_pcr_interval})",
             index + 1
         );
     }

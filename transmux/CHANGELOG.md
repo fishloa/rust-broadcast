@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- `TsMuxStage` emits each PCR-only fill packet before any packet later in time is released, so after a video stall the fills follow stream time instead of arriving bunched behind the audio already flushed (ISO/IEC 13818-1 §2.4.2.2): a fill is keyed at its own time as soon as the fed stream moves past it, rather than when the next PCR-carrying sample arrives, and the muxer holds back only packets past the last fed key. A gap past `max_pcr_fill` is still not filled further and is marked discontinuous, and the audio tail after the last PCR-carrying sample now carries the fills it was owed (#5022).
+
 ### Added
 
 - `rtp::Mp2tTransmissionClock` (with `rtp::Mp2tRtpRow`) is the transmission-time RTP clock of an MPEG-2 TS payload (RFC 2250 §2; ETSI TS 102 034 Annex A.1; `mpeg_ts::pcr::PcrTimeline`): built for the PCR PID named at construction, it splits a pushed TS payload into RTP rows of at most seven TS packets and stamps each row at once with `initial_offset + (T - T0) / 300 mod 2^32`, where `T` is the arrival time of the row's first TS byte on the programme's PCR timeline and `T0` the first PCR's: rows before the first PCR, and the first PCR's own row, take `initial_offset`, and the clock runs on continuously from there. Nothing is queued: a row after the latest PCR is extrapolated at the last measured rate, and the stamps never step back (a PCR earlier than a stamped extrapolation holds later rows at the last stamp until the timeline catches up). `push` takes the stream in pieces of any size (a TS packet split across pushes goes out with the push that completes it) and hands the timeline's `PcrEvent`s to the caller, and `set_pcr_pid` follows the programme's PCR to another PID, continuing from the last stamp (#5020).

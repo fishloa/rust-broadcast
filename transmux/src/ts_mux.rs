@@ -725,8 +725,10 @@ pub struct TsMuxStage {
     scratch: Vec<TaggedPacket>,
     pes_buf: Vec<u8>,
     /// Interleave key of the last PCR-carrying sample on [`Self::pcr_pid`],
-    /// and the continuity counter its last packet carried.
+    /// the key of the next PCR-only fill due after it, and the continuity
+    /// counter its last packet carried.
     last_pcr_at: Option<u64>,
+    next_fill_at: Option<u64>,
     pcr_cc: u8,
     /// Interleave key of the most recently fed sample: keys are non-decreasing
     /// in feed order, so no later sample can be keyed below it.
@@ -841,6 +843,7 @@ impl TsMuxStage {
             scratch: Vec::new(),
             pes_buf: Vec::new(),
             last_pcr_at: None,
+            next_fill_at: None,
             pcr_cc: 0,
             last_fed_at: None,
             started: false,
@@ -991,6 +994,7 @@ impl TsMuxStage {
             // A PCR-only gap is filled on one PID at a time: a carrier change
             // starts a fresh gap on the new PID.
             self.last_pcr_at = None;
+            self.next_fill_at = None;
         }
         self.pcr_pid = pcr_pid;
         self.pat = None;
@@ -1135,6 +1139,10 @@ impl TsMuxStage {
             track.sections_cc = Some(packetiser.continuity_counter().value());
             self.continuity
                 .set_next_for(pid, packetiser.continuity_counter().value());
+            if let Some(fed) = self.last_fed_at {
+                self.emit_pcr_fills_before(fed);
+            }
+            self.release_ready()?;
             return Ok(());
         }
 
@@ -1183,23 +1191,14 @@ impl TsMuxStage {
             // A mark's sample starts a new time base, so no PCR-only packet
             // fills the gap into it: the marked packet itself carries the new
             // time base's first PCR (§2.4.3.5).
-            if let Some(previous) = self.last_pcr_at
-                && !marked
-            {
-                for key in pcr_gap_at(previous, sort_key) {
-                    let mut packet = [STUFFING_BYTE; TS_PACKET_SIZE];
-                    write_pcr_only_packet(
-                        &mut packet,
-                        pid,
-                        ContinuityCounter::from_wire_masked(self.pcr_cc),
-                        pcr_for(key + PCR_LEAD_TICKS),
-                        false,
-                    );
-                    insert_packet(&mut self.pending, key, TIELESS, packet);
-                }
+            if !marked {
+                self.emit_pcr_fills_before(sort_key);
             }
             self.last_pcr_at = Some(sort_key);
+            self.next_fill_at = Some(sort_key.saturating_add(MAX_PCR_INTERVAL_TICKS));
             self.pcr_cc = cc.wrapping_sub(1) & CC_MASK;
+        } else if let Some(fed) = self.last_fed_at {
+            self.emit_pcr_fills_before(fed);
         }
         for held in &tagged {
             insert_packet(&mut self.pending, sort_key, index as u32, held.packet);
@@ -1208,27 +1207,55 @@ impl TsMuxStage {
         self.release_ready()
     }
 
+    /// Emit the PCR-only fill packets due before `before`: one every maximum
+    /// PCR interval from the last PCR-carrying sample on the PCR PID, keyed at
+    /// the fill's own time, while the gap can still be filled (ISO/IEC
+    /// 13818-1 §2.4.2.2). A fill is emitted as soon as the stream has moved
+    /// past it, so it is in the output before any packet later in time; no
+    /// fill is emitted into a gap a pending `discontinuity_indicator` marks
+    /// as a new time base (§2.4.3.5).
+    fn emit_pcr_fills_before(&mut self, before: u64) {
+        let (Some(pid), Some(previous), Some(mut next)) =
+            (self.pcr_pid, self.last_pcr_at, self.next_fill_at)
+        else {
+            return;
+        };
+        if self.discontinuity_marks.contains(&pid) {
+            return;
+        }
+        let limit = previous.saturating_add(self.max_pcr_fill_ticks);
+        while next < before && next < limit {
+            let mut packet = [STUFFING_BYTE; TS_PACKET_SIZE];
+            write_pcr_only_packet(
+                &mut packet,
+                pid,
+                ContinuityCounter::from_wire_masked(self.pcr_cc),
+                pcr_for(next + PCR_LEAD_TICKS),
+                false,
+            );
+            insert_packet(&mut self.pending, next, TIELESS, packet);
+            next = next.saturating_add(MAX_PCR_INTERVAL_TICKS);
+        }
+        self.next_fill_at = Some(next);
+    }
+
     /// Release every held packet no future PCR-only insertion can precede: a
-    /// packet keyed at or before `last_pcr_at + MAX_PCR_INTERVAL_TICKS` comes
-    /// before the first insertion of any gap that could still open (its
-    /// insertions start strictly after that bound).
+    /// packet keyed before the latest fed key, because any PCR-only fill for a
+    /// gap still open is keyed at or past that key and every fill below it has
+    /// already been emitted.
     fn release_ready(&mut self) -> Result<()> {
         let Some(fed) = self.last_fed_at else {
             return Ok(());
         };
-        let Some(previous) = self.last_pcr_at else {
+        if self.last_pcr_at.is_none() {
             let kept = usize::try_from(self.held_limit_bytes / TS_PACKET_SIZE as u64)
                 .unwrap_or(usize::MAX);
             let excess = self.pending.len().saturating_sub(kept);
             return self.emit(excess);
-        };
+        }
         // A key equal to the one just fed may still be shared by a sample of an
-        // earlier track fed next (two tracks can round onto one 90 kHz tick),
-        // and packets keyed past the first possible PCR-only insertion of a gap
-        // that could still open must wait for that gap's end.
-        let limit = fed
-            .saturating_sub(1)
-            .min(previous.saturating_add(MAX_PCR_INTERVAL_TICKS));
+        // earlier track fed next (two tracks can round onto one 90 kHz tick).
+        let limit = fed.saturating_sub(1);
         let ready = insertion_point(&self.pending, (limit, TIELESS));
         self.emit(ready)
     }
@@ -1383,7 +1410,7 @@ pub(crate) use plan::mux_tracks_at_continuing;
 pub(crate) use plan::plan_elementary_streams;
 pub use plan::*;
 use plan::{
-    DroppedDescriptor, IdAllocator, insert_packet, insert_psi_marker, insertion_point, pcr_gap_at,
+    DroppedDescriptor, IdAllocator, insert_packet, insert_psi_marker, insertion_point,
     plan_plans_with,
 };
 

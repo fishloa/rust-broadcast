@@ -290,3 +290,113 @@ fn dropped_tails_and_a_pcr_gap_are_each_reported_once() {
         ]
     );
 }
+
+/// One video sample at `dts_ticks` (90 kHz) on the dummy video track: one
+/// 2-byte length-prefixed NAL.
+fn dummy_video_sample(dts_ticks: i64) -> Sample {
+    Sample::new(
+        vec![0, 0, 0, 2, 0x65, 0xAA],
+        Some(dts_ticks),
+        Some(dts_ticks),
+        Some(120),
+        true,
+    )
+    .expect("valid timing")
+}
+
+/// One 1024-tick AAC sample at `dts_ticks` (48 kHz) on the dummy audio track.
+fn dummy_audio_sample(dts_ticks: i64) -> Sample {
+    Sample::new(
+        vec![0x21u8, 0x10, 0x04, 0x60, 0x8C, 0x1C],
+        Some(dts_ticks),
+        Some(dts_ticks),
+        Some(1_024),
+        true,
+    )
+    .expect("valid timing")
+}
+
+/// A `discontinuity_indicator` on the PCR PID marks a new time base
+/// (ISO/IEC 13818-1 §2.4.3.5): the gap it opens takes no PCR-only fill of the
+/// old time base, even while audio keeps the stream moving past the fill
+/// times before the marked PCR sample arrives.
+#[test]
+fn a_discontinuity_mark_suspends_pcr_fills_into_its_gap() {
+    let video = hub_fixtures::video_track();
+    let audio = hub_fixtures::audio_track();
+    let mut stage = TsMuxStage::new(None, u64::MAX, FILL_LIMIT);
+    let feed = |stage: &mut TsMuxStage, input: MuxInput| {
+        Stage::feed(stage, input, Instant::ZERO).expect("feed")
+    };
+    feed(&mut stage, MuxInput::Track(Box::new(video.clone())));
+    feed(&mut stage, MuxInput::Track(Box::new(audio.clone())));
+    let mut bytes = Vec::new();
+    let drain = |stage: &mut TsMuxStage, bytes: &mut Vec<u8>| {
+        while let Some(output) = Stage::poll(stage) {
+            if let MuxOutput::Bytes(chunk) = output {
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+    };
+    feed(
+        &mut stage,
+        MuxInput::Sample {
+            track: video.track_id,
+            sample: dummy_video_sample(0),
+        },
+    );
+    drain(&mut stage, &mut bytes);
+    let before_mark = bytes.len();
+    feed(
+        &mut stage,
+        MuxInput::Discontinuity {
+            track: Some(video.track_id),
+        },
+    );
+    // Audio at 10, 20, 45, 60 and 70 ms (48 kHz ticks): the keys past 40 ms
+    // are past the first fill time of the gap, but the gap is a discontinuity
+    // and takes no fill.
+    for ms in [10, 20, 45, 60, 70] {
+        feed(
+            &mut stage,
+            MuxInput::Sample {
+                track: audio.track_id,
+                sample: dummy_audio_sample(ms * 48),
+            },
+        );
+        drain(&mut stage, &mut bytes);
+    }
+    let fillers = bytes[before_mark..]
+        .chunks_exact(PKT)
+        .filter(|p| is_payload_free(p))
+        .count();
+    assert_eq!(
+        fillers, 0,
+        "no PCR-only fill enters the gap a discontinuity mark opens"
+    );
+    feed(
+        &mut stage,
+        MuxInput::Sample {
+            track: video.track_id,
+            sample: dummy_video_sample(7_200),
+        },
+    );
+    Stage::finish(&mut stage).expect("finish");
+    drain(&mut stage, &mut bytes);
+    let pcr_pid = stage.pcr_pid().expect("a PCR PID").value();
+    let flagged: Vec<(u16, bool)> = bytes
+        .chunks_exact(PKT)
+        .filter(|p| has_flag(p, DISCONTINUITY_FLAG))
+        .map(|p| {
+            (
+                u16::from(p[1] & 0x1F) << 8 | u16::from(p[2]),
+                is_payload_free(p),
+            )
+        })
+        .collect();
+    assert_eq!(
+        flagged,
+        vec![(pcr_pid, false)],
+        "only the marked PCR PID's next packet is flagged, and it is no fill"
+    );
+}
