@@ -114,7 +114,11 @@ fn the_whole_h264_capture_is_paced_on_real_time_arrival_without_reanchor() {
         "the capture has multi-packet access units: {multi_packet}"
     );
 
-    let config = PacerConfig::for_rtp_profile(Profile::Server);
+    // The oracle is `anchor + DTS`, so the pacer runs at the live edge (no
+    // latency budget): a held latency would move every due time later.
+    let config = PacerConfig::for_rtp_profile(Profile::Server)
+        .with_latency_budget(Duration::ZERO)
+        .expect("a zero budget is valid");
     let spread = RtpSpreadConfig::for_profile(Profile::Server)
         .with_max_hold(Duration::from_millis(100))
         .expect("a non-zero hold")
