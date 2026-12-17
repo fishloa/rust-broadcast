@@ -339,3 +339,61 @@ mod import_fallback_tests {
         assert_eq!(periods[0].id.as_deref(), Some("regular"));
     }
 }
+
+#[cfg(test)]
+mod counterpart_tests {
+    use crate::client::engine::*;
+
+    const AUDIO_EN: u64 = 2;
+    const AUDIO_FR: u64 = 3;
+    const VIDEO: u64 = 1;
+    const EN_END: i128 = 12_000_000;
+    const FR_END: i128 = 15_000_000;
+    const VIDEO_END: i128 = 16_000_000;
+
+    fn ends() -> Vec<(SetClass, Option<u64>, i128)> {
+        vec![
+            (SetClass::Video, Some(VIDEO), VIDEO_END),
+            (SetClass::Audio, Some(AUDIO_EN), EN_END),
+            (SetClass::Audio, Some(AUDIO_FR), FR_END),
+        ]
+    }
+
+    #[test]
+    fn same_kind_lanes_continue_from_their_associated_lane() {
+        let ends = ends();
+        assert_eq!(
+            counterpart_end(&ends, SetClass::Audio, Some(AUDIO_EN)),
+            Some(EN_END)
+        );
+        assert_eq!(
+            counterpart_end(&ends, SetClass::Audio, Some(AUDIO_FR)),
+            Some(FR_END)
+        );
+        assert_eq!(
+            counterpart_end(&ends, SetClass::Video, Some(VIDEO)),
+            Some(VIDEO_END)
+        );
+    }
+
+    #[test]
+    fn an_unassociated_lane_among_several_of_its_kind_starts_new() {
+        let ends = ends();
+        assert_eq!(counterpart_end(&ends, SetClass::Audio, Some(9)), None);
+        assert_eq!(counterpart_end(&ends, SetClass::Audio, None), None);
+    }
+
+    #[test]
+    fn the_only_lane_of_a_kind_is_the_counterpart_without_an_id_match() {
+        let ends = ends();
+        assert_eq!(
+            counterpart_end(&ends, SetClass::Video, Some(9)),
+            Some(VIDEO_END)
+        );
+        assert_eq!(
+            counterpart_end(&ends, SetClass::Video, None),
+            Some(VIDEO_END)
+        );
+        assert_eq!(counterpart_end(&[], SetClass::Video, None), None);
+    }
+}

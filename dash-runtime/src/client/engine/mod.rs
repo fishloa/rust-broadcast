@@ -428,6 +428,32 @@ fn range_pair(r: Option<ByteRangeSpec>) -> std::result::Result<Option<ByteRange>
         .transpose()
 }
 
+/// The requested end of the lane, among the previous Period's `(kind,
+/// AdaptationSet@id, end)`, that a new lane of `kind` and `set_id` continues.
+/// Adaptation Sets of two Periods with the same `@id` are associated
+/// (ISO/IEC 23009-1:2026 5.3.2.4, `private/specs-verified/dash/23009-1-2026/05-3-2-period.md`),
+/// so that lane is the counterpart (the clause also asks for equivalent Asset
+/// Identifiers, which are not compared here). Without one, the only lane of the same
+/// kind is: the media timeline it requested still goes on. With several of
+/// that kind and none associated there is no counterpart, and the lane
+/// starts as a new one.
+fn counterpart_end(
+    ends: &[(SetClass, Option<u64>, i128)],
+    kind: SetClass,
+    set_id: Option<u64>,
+) -> Option<i128> {
+    if set_id.is_some()
+        && let Some((_, _, end)) = ends.iter().find(|(k, id, _)| *k == kind && *id == set_id)
+    {
+        return Some(*end);
+    }
+    let mut same_kind = ends.iter().filter(|(k, _, _)| *k == kind);
+    match (same_kind.next(), same_kind.next()) {
+        (Some((_, _, end)), None) => Some(*end),
+        _ => None,
+    }
+}
+
 fn continuity_signals(set: &broadcast_dash::AdaptationSet, previous: &str) -> bool {
     let named = |d: &Descriptor| {
         d.scheme_id_uri == SCHEME_PERIOD_CONTINUITY && d.value.as_deref() == Some(previous)
@@ -1380,23 +1406,23 @@ impl DashClient {
     /// start were requested under the open Period before it, whose addresses
     /// the presentation may share) would otherwise fetch and deliver that
     /// media a second time, a jump back in the timeline (#4967).
-    /// Each lane goes on from the end of what its own counterpart (the lane
-    /// of the same kind in Period run `prev`) requested: lanes with
-    /// different segment durations reach different ends.
+    /// Each lane goes on from the end of what its own counterpart in Period
+    /// run `prev` requested (see [`counterpart_end`]): lanes with different
+    /// segment durations reach different ends.
     fn continue_from_issued(&mut self, prev: usize, pi: usize) {
         if !self.is_live_mpd() || prev == pi {
             return;
         }
-        let ends: Vec<(SetClass, i128)> = self.periods[prev]
+        let ends: Vec<(SetClass, Option<u64>, i128)> = self.periods[prev]
             .lanes
             .iter()
             .filter(|l| l.issued_end_us > 0)
-            .map(|l| (l.kind, l.issued_end_us))
+            .map(|l| (l.kind, l.set_id, l.issued_end_us))
             .collect();
         let run = &mut self.periods[pi];
         let start_us = run.start_us;
         for lane in &mut run.lanes {
-            if let Some((_, end)) = ends.iter().find(|(kind, _)| *kind == lane.kind) {
+            if let Some(end) = counterpart_end(&ends, lane.kind, lane.set_id) {
                 lane.resume_us = Some(end.saturating_sub(start_us).max(0));
             }
         }

@@ -784,16 +784,18 @@ impl ProgressiveWriter {
             return Err(Error::InvalidInput("sample pushed twice"));
         }
         if data.is_empty() {
+            let position = self.file_position(track_index, index)?;
             self.placements[track_index].pushed.insert(index as usize);
-            return Ok(Vec::new());
+            return Ok(self.skip_written(position));
         }
         let start = self.sample_offset(track_index, index)?;
         // Samples that alias one source range share their bytes, so only the
         // part past what an earlier alias at this offset already wrote is new.
         let written = self.written_offsets.get(&start).copied().unwrap_or(0);
         if planned <= written {
+            let position = self.file_position(track_index, index)?;
             self.placements[track_index].pushed.insert(index as usize);
-            return Ok(Vec::new());
+            return Ok(self.skip_written(position));
         }
         self.written_offsets.insert(start, planned);
         let written = u64::from(written);
@@ -854,6 +856,11 @@ impl ProgressiveWriter {
             return Err(Error::InvalidInput(
                 "the layout reserved leading mdat boxes that were never written",
             ));
+        }
+        if self.buffered_bytes > 0 {
+            return Err(Error::ReorderBufferNotEmpty {
+                bytes: self.buffered_bytes,
+            });
         }
         for (track_index, track) in self.plan.tracks().iter().enumerate() {
             if let Some(index) = self.placements[track_index].pushed.first_missing() {
@@ -945,15 +952,39 @@ impl ProgressiveWriter {
         self.next_file_pos = self.next_file_pos.saturating_add(1);
     }
 
+    /// Mark a sample whose bytes the sink already has as done at its own
+    /// file-order position, then drain whatever that releases. The cursor only
+    /// moves through `drain`, so a sample pushed out of turn cannot let a later
+    /// one jump ahead of it.
+    fn skip_written(&mut self, position: u64) -> Vec<Write<'_>> {
+        if matches!(self.sink, SinkState::Seekable) {
+            return Vec::new();
+        }
+        if position >= self.next_file_pos {
+            self.buffered.insert(
+                position,
+                BufferedSample {
+                    offset: 0,
+                    data: Vec::new(),
+                },
+            );
+        }
+        let mut out = Vec::new();
+        self.drain(&mut out);
+        out
+    }
+
     /// Emit every buffered sample whose turn has come.
     fn drain<'a>(&mut self, out: &mut Vec<Write<'a>>) {
         while let Some(sample) = self.buffered.remove(&self.next_file_pos) {
             let len = u64::try_from(sample.data.len()).unwrap_or(u64::MAX);
-            out.push(Write {
-                offset: sample.offset,
-                bytes: Cow::Owned(sample.data),
-            });
             self.buffered_bytes = self.buffered_bytes.saturating_sub(len);
+            if !sample.data.is_empty() {
+                out.push(Write {
+                    offset: sample.offset,
+                    bytes: Cow::Owned(sample.data),
+                });
+            }
             self.advance_file_pos();
         }
     }
