@@ -828,6 +828,11 @@ pub const TABLE: &[Crate] = &[
                 "pub const RTP_DRIFT_REBASE_INTERVAL: Duration = Duration::from_secs(2);",
                 NAMED_RTP_PRESET,
             ),
+            (
+                "src/pacer/clock.rs",
+                "pub const RTP_LATENCY_BUDGET: Duration = Duration::from_millis(500);",
+                NAMED_RTP_PRESET,
+            ),
         ],
     },
     Crate {
