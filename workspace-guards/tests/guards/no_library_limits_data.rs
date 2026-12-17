@@ -827,11 +827,6 @@ pub const TABLE: &[Crate] = &[
                 ".unwrap_or(Instant::from_nanos(u64::MAX))",
                 SENTINEL,
             ),
-            (
-                "src/pacer/rtp.rs",
-                ".unwrap_or(Instant::from_nanos(u64::MAX));",
-                SENTINEL,
-            ),
         ],
     },
     Crate {

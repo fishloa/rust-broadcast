@@ -7,14 +7,24 @@
 //! rescaled to the RTP clock, or the frame's RTP timestamp when it has no
 //! separate one) and the wall instant it arrived:
 //!
-//! - The **send clock** is monotone in send order. A frame whose reading is
-//!   behind the newest one sent takes the newest reading, so reordered frames
-//!   (B-frames) never re-anchor.
-//! - The **frame interval** is learned from consecutive send-clock deltas;
-//!   the configured initial interval is used until two frames are seen.
+//! - The **send clock** is monotone in send order. A send reading behind the
+//!   newest one sent by at most the core's `pcr_step_max` (in ticks of this
+//!   clock) takes the newest reading — a reordered frame (B-frame) — so it
+//!   neither re-anchors nor moves the learned interval. A larger backward
+//!   step is a source restart and goes to the core as a step, which re-anchors
+//!   once. [`RtpSendPacer::on_discontinuity`] resets the monotone state and
+//!   the interval learner as well as the core.
+//! - The **frame interval** is the monotone send clock's advance over the
+//!   last `interval_window` frames divided by the window: a backward step
+//!   never disturbs it, and the configured initial interval is used until a
+//!   full window of frames has been seen.
 //! - Each packet's **due time** is fixed when its frame is scheduled:
-//!   `frame due + step x ordinal`, `step = spread x interval / (packets - 1)`.
-//!   Scheduling a later frame never changes it.
+//!   `frame due + step x ordinal`, `step = spread x window span`, where the
+//!   frame spans its nominal window `spread x interval` at its due time. A
+//!   frame whose due time is already past is spread only over the remainder
+//!   of that window (`due + spread x interval - now`), clamped at zero: it
+//!   ends where it would have ended, and a frame with nothing left is
+//!   released at once. Scheduling a later frame never changes a due time.
 //! - A frame arriving while the previous frame still has packets queued
 //!   releases the previous frame's remaining packets immediately, then
 //!   spreads the new one.
@@ -47,9 +57,11 @@ pub const MAX_HOLD: Duration = Duration::from_millis(100);
 pub const MAX_BURST_PACKETS: usize = 1_024;
 /// Lag past the frame's due time before a frame is reported late (5 ms).
 pub const LATE_THRESHOLD: Duration = Duration::from_millis(5);
-/// Frame interval used until two frames establish the learned one (40 ms,
-/// one 25 fps frame).
+/// Frame interval used until a full window establishes the learned one
+/// (40 ms, one 25 fps frame).
 pub const INITIAL_INTERVAL: Duration = Duration::from_millis(40);
+/// Frames in the window the learned frame interval averages over (8).
+pub const INTERVAL_WINDOW: u32 = 8;
 
 /// What the host logs or counts about [`RtpSendPacer`]'s decisions: the
 /// core's own events and the RTP pacer's three.
@@ -116,8 +128,13 @@ pub struct RtpSpreadConfig {
     pub max_burst_packets: usize,
     /// Lag past the frame's due time before a frame counts as late.
     pub late_threshold: Duration,
-    /// Frame interval assumed until two frames establish the learned one.
+    /// Frame interval assumed until a full window establishes the learned
+    /// one.
     pub initial_interval: Duration,
+    /// Frames the learned frame interval averages the monotone send clock's
+    /// advance over: `advance over the last interval_window frames /
+    /// interval_window` (8).
+    pub interval_window: u32,
 }
 
 impl RtpSpreadConfig {
@@ -131,6 +148,7 @@ impl RtpSpreadConfig {
             max_burst_packets: MAX_BURST_PACKETS,
             late_threshold: LATE_THRESHOLD,
             initial_interval: INITIAL_INTERVAL,
+            interval_window: INTERVAL_WINDOW,
         }
     }
 
@@ -185,6 +203,16 @@ impl RtpSpreadConfig {
         Ok(self)
     }
 
+    /// Replace [`Self::interval_window`] and re-validate.
+    ///
+    /// # Errors
+    /// [`Error::InvalidConfig`] naming [`ConfigField::RtpBounds`] when zero.
+    pub fn with_interval_window(mut self, value: u32) -> Result<Self, Error> {
+        self.interval_window = value;
+        self.validate()?;
+        Ok(self)
+    }
+
     /// Check every field.
     ///
     /// # Errors
@@ -197,6 +225,7 @@ impl RtpSpreadConfig {
         if self.late_threshold.is_zero()
             || self.initial_interval.is_zero()
             || self.max_burst_packets == 0
+            || self.interval_window == 0
         {
             return Err(Error::InvalidConfig(ConfigField::RtpBounds));
         }
@@ -236,6 +265,7 @@ pub struct RtpSendPacer<P, const HZ: u32 = { super::clock::RTP_DEFAULT_CLOCK_RAT
     core: PacerCore<Rtp<HZ>>,
     spread: RtpSpreadConfig,
     last_send: Option<u32>,
+    window: VecDeque<u32>,
     interval: Duration,
     pending: VecDeque<Scheduled<P>>,
     immediate: VecDeque<Immediate<P>>,
@@ -257,6 +287,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             core,
             spread,
             last_send: None,
+            window: VecDeque::new(),
             interval: spread.initial_interval,
             pending: VecDeque::new(),
             immediate: VecDeque::new(),
@@ -272,8 +303,8 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         HZ
     }
 
-    /// The learned frame interval: the configured initial one until two
-    /// frames have been seen.
+    /// The learned frame interval: the configured initial one until a full
+    /// `interval_window` of frames has been seen.
     #[must_use]
     pub fn interval(&self) -> Duration {
         self.interval
@@ -308,26 +339,27 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         self.core.stats()
     }
 
-    /// The core itself, for a discontinuity or the stats.
+    /// The core itself, for the stats.
     pub fn core_mut(&mut self) -> &mut PacerCore<Rtp<HZ>> {
         &mut self.core
     }
 
+    /// Report a source discontinuity: the next frame anchors a fresh timeline
+    /// at its arrival, and the monotone send clock and the interval learner
+    /// start over.
+    pub fn on_discontinuity(&mut self) {
+        self.core.on_discontinuity();
+        self.last_send = None;
+        self.window.clear();
+        self.interval = self.spread.initial_interval;
+    }
+
     /// Queue one access unit. `send_ts` is the pacing clock in RTP ticks: the
     /// frame's decode timestamp rescaled to the RTP clock when the caller has
-    /// one, otherwise its RTP timestamp. It is monotone in send order: a
-    /// value behind the newest one sent takes the newest one, so reordered
-    /// frames never re-anchor. `now` is the caller's monotonic arrival
-    /// instant.
-    ///
-    /// # Errors
-    /// [`RtpSendError::EmptyFrame`] when `packets` is empty; the queue and
-    /// the learned interval are unchanged.
-    /// Queue one access unit. `send_ts` is the pacing clock in RTP ticks: the
-    /// frame's decode timestamp rescaled to the RTP clock when the caller has
-    /// one, otherwise its RTP timestamp. It is monotone in send order: a
-    /// value behind the newest one sent takes the newest one, so reordered
-    /// frames never re-anchor. `now` is the caller's monotonic arrival
+    /// one, otherwise its RTP timestamp. The clock is monotone in send order:
+    /// a value behind the newest one sent by at most the step limit takes the
+    /// newest one (a reordered frame), a larger backward step is a source
+    /// restart and re-anchors once. `now` is the caller's monotonic arrival
     /// instant.
     ///
     /// # Errors
@@ -342,19 +374,8 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         if packets.is_empty() {
             return Err(RtpSendError::EmptyFrame);
         }
-        let send = self.monotone(send_ts);
-        if let Some(last) = self.last_send {
-            let delta = Rtp::<HZ>::signed_distance(
-                Rtp::<HZ>::from_ticks_wrapping(u64::from(last)),
-                Rtp::<HZ>::from_ticks_wrapping(u64::from(send)),
-            );
-            if delta > 0
-                && let Some(interval) = ticks_to_duration(delta, HZ)
-                && !interval.is_zero()
-            {
-                self.interval = interval;
-            }
-        }
+        let send = self.resolve_send(send_ts)?;
+        self.learn_interval(send);
         self.last_send = Some(send);
 
         if packets.len() > self.spread.max_burst_packets {
@@ -367,7 +388,9 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
 
         self.flush_pending(now);
 
-        let release = self.core.observe(Reading::rtp(send, now));
+        let Ok(release) = self.core.observe(Reading::rtp(send, HZ, now)) else {
+            return Ok(());
+        };
         if let Some(event) = release.event() {
             self.events.push_back(RtpPacingEvent::Core(event));
         }
@@ -376,9 +399,8 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             self.events.push_back(RtpPacingEvent::Late { by: behind });
         }
         let due = release.at().unwrap_or(now);
-
-        let step = self.step_for(self.interval, packets.len());
-        let frame_due = self.frame_due(due, now);
+        let scheduled_due = due.checked_sub(behind).unwrap_or(Instant::ZERO);
+        let (frame_due, step) = self.schedule(scheduled_due, now, packets.len());
         self.pending.push_back(Scheduled {
             packets: packets.into(),
             due: frame_due,
@@ -388,22 +410,38 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         Ok(())
     }
 
-    /// Release the packet due at `now`, one per call, in queue order. Packets
-    /// of one frame leave in the order given, and the remaining packets of a
-    /// frame overtaken by the next one leave before any packet of the new
-    /// frame.
+    /// Release the packet due at `now`, one per call, in queue order: the
+    /// packets of one frame leave in the order given, and the remaining
+    /// packets of a frame overtaken by the next one leave before any packet
+    /// of the new frame. A packet is not released before its due time.
     pub fn poll(&mut self, now: Instant) -> Option<P> {
-        if let Some(ready) = self.immediate.pop_front() {
-            if now.checked_duration_since(ready.at).is_none() {
-                self.immediate.push_front(ready);
-                return None;
-            }
-            self.releases += 1;
-            return Some(ready.packet);
+        self.peek(now)?;
+        self.take_released()
+    }
+
+    /// Borrow the packet [`poll`](Self::poll) would release at `now` without
+    /// removing it, so a host that can be cancelled (a dropped write) only
+    /// commits the release with [`take_released`](Self::take_released) after
+    /// the write succeeded.
+    #[must_use]
+    pub fn peek(&self, now: Instant) -> Option<&P> {
+        if let Some(front) = self.immediate.front() {
+            return now.checked_duration_since(front.at).map(|_| &front.packet);
         }
         let frame = self.pending.front()?;
         let ready = frame.packet_due()?.min(self.hold_limit(frame.due));
         now.checked_duration_since(ready)?;
+        frame.packets.front()
+    }
+
+    /// Commit the release of the packet [`peek`](Self::peek) borrowed: the
+    /// packet leaves the queue and [`released`](Self::released) advances.
+    pub fn take_released(&mut self) -> Option<P> {
+        if !self.immediate.is_empty() {
+            let ready = self.immediate.pop_front()?;
+            self.releases += 1;
+            return Some(ready.packet);
+        }
         let front = self.pending.front_mut()?;
         let packet = front.packets.pop_front()?;
         front.released += 1;
@@ -436,67 +474,107 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         self.events.drain(..).collect()
     }
 
-    fn monotone(&self, send_ts: u32) -> u32 {
-        match self.last_send {
-            Some(last)
-                if Rtp::<HZ>::signed_distance(
-                    Rtp::<HZ>::from_ticks_wrapping(u64::from(last)),
-                    Rtp::<HZ>::from_ticks_wrapping(u64::from(send_ts)),
-                ) < 0 =>
-            {
-                last
-            }
-            _ => send_ts,
+    fn resolve_send(&self, send_ts: u32) -> Result<u32, RtpSendError> {
+        let Some(last) = self.last_send else {
+            return Ok(send_ts);
+        };
+        let step = Rtp::<HZ>::signed_distance(
+            Rtp::<HZ>::from_ticks_wrapping(u64::from(last)),
+            Rtp::<HZ>::from_ticks_wrapping(u64::from(send_ts)),
+        );
+        if step >= 0 {
+            return Ok(send_ts);
+        }
+        let back = step.unsigned_abs();
+        let limit = i128::from(ticks_of_rtp::<HZ>(self.core.config().pcr_step_max));
+        if i128::from(back) <= limit {
+            Ok(last)
+        } else {
+            Ok(send_ts)
         }
     }
 
-    fn step_for(&self, interval: Duration, packets: usize) -> Duration {
+    fn learn_interval(&mut self, send: u32) {
+        let Some(last) = self.last_send else {
+            return;
+        };
+        let advance = Rtp::<HZ>::signed_distance(
+            Rtp::<HZ>::from_ticks_wrapping(u64::from(last)),
+            Rtp::<HZ>::from_ticks_wrapping(u64::from(send)),
+        );
+        if advance < 0 {
+            return;
+        }
+        let window = self.spread.interval_window;
+        if self.window.len() == usize::try_from(window).unwrap_or(usize::MAX) {
+            self.window.pop_front();
+        }
+        self.window
+            .push_back(u32::try_from(advance).unwrap_or(u32::MAX));
+        let total: u64 = self.window.iter().map(|step| u64::from(*step)).sum();
+        let samples = u64::try_from(self.window.len()).unwrap_or(1).max(1);
+        let ticks_per_frame = total / samples;
+        if let Some(interval) = ticks_to_duration_unsigned(ticks_per_frame, HZ)
+            && !interval.is_zero()
+        {
+            self.interval = interval;
+        }
+    }
+
+    fn schedule(&self, due: Instant, now: Instant, packets: usize) -> (Instant, Duration) {
+        let nominal = self.window_span(self.interval);
+        let (frame_due, span) = match now.checked_duration_since(due) {
+            Some(_) => {
+                let end = due.checked_add(nominal);
+                let remaining = end
+                    .and_then(|end| end.checked_duration_since(now))
+                    .unwrap_or(Duration::ZERO);
+                (now, remaining)
+            }
+            None => (due, nominal),
+        };
+        (frame_due, self.step_for(span, packets))
+    }
+
+    fn window_span(&self, interval: Duration) -> Duration {
         let (numerator, denominator) = self.spread.spread;
-        let span = Duration::from_nanos(nanos_of(
+        Duration::from_nanos(nanos_of(
             interval
                 .as_nanos()
                 .saturating_mul(u128::from(numerator))
                 .checked_div(u128::from(denominator))
                 .unwrap_or_default(),
-        ));
+        ))
+    }
+
+    fn step_for(&self, span: Duration, packets: usize) -> Duration {
         if packets <= 1 {
             return Duration::ZERO;
         }
         Duration::from_nanos(nanos_of(span.as_nanos() / (packets - 1) as u128))
     }
 
-    fn frame_due(&self, due: Instant, now: Instant) -> Instant {
-        if now.checked_duration_since(due).is_some() {
-            return now;
-        }
-        let limit = due
-            .checked_add(self.spread.max_hold)
-            .unwrap_or(Instant::from_nanos(u64::MAX));
-        due.min(limit).max(now)
-    }
-
     fn flush_pending(&mut self, now: Instant) {
-        let first = self.pending.pop_front();
-        if let Some(first) = first {
-            for packet in first.packets {
+        while let Some(frame) = self.pending.pop_front() {
+            for packet in frame.packets {
                 self.immediate.push_back(Immediate { packet, at: now });
             }
-            while let Some(frame) = self.pending.pop_front() {
-                for packet in frame.packets {
-                    self.immediate.push_back(Immediate { packet, at: now });
-                }
-            }
         }
     }
+}
+
+fn ticks_of_rtp<const HZ: u32>(span: Duration) -> u64 {
+    let nanos = u128::from(u64::try_from(span.as_nanos()).unwrap_or(u64::MAX));
+    u64::try_from(nanos * u128::from(HZ) / u128::from(NANOS_PER_SEC)).unwrap_or(u64::MAX)
+}
+
+fn ticks_to_duration_unsigned(ticks: u64, clock_rate: u32) -> Option<Duration> {
+    let nanos = u128::from(ticks)
+        .checked_mul(u128::from(NANOS_PER_SEC))?
+        .checked_div(u128::from(clock_rate))?;
+    u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
 
 fn nanos_of(value: u128) -> u64 {
     u64::try_from(value).unwrap_or(u64::MAX)
-}
-
-fn ticks_to_duration(ticks: i64, clock_rate: u32) -> Option<Duration> {
-    let nanos = i128::from(ticks)
-        .checked_mul(i128::from(NANOS_PER_SEC))?
-        .checked_div(i128::from(clock_rate))?;
-    u64::try_from(nanos).ok().map(Duration::from_nanos)
 }
