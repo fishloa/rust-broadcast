@@ -97,6 +97,20 @@ slow-timeout = { period = "60s", terminate-after = 6 }
 filter = 'package(transmux) & binary(ts_demux_hostile_memory)'
 slow-timeout = { period = "60s", terminate-after = 6 }
 
+# transmux bench_953 generates a ~35 MB fragmented MP4 (CENC-protected in the
+# decrypt cell) and pushes it through the CLI in a debug build: 8-18 s on CI
+# when it has the cores, but twice it stalled past the 90 s cap (main runs
+# 49911541032 and 49965835560, PR runs on pl/mm2 and pl/fzr) when CPU-heavy
+# neighbours shared the shard, and never locally in 30 runs. It runs alone so
+# its wall time measures the conversion, not the neighbours.
+[[profile.default.overrides]]
+filter = 'package(transmux) & binary(bench_953)'
+threads-required = "num-cpus"
+
+[[profile.ci.overrides]]
+filter = 'package(transmux) & binary(bench_953)'
+threads-required = "num-cpus"
+
 # Nightly: the full-length soak tests (RUST_BROADCAST_SOAK=1) legitimately run
 # for minutes, so the 90 s PR cap does not apply; a per-test hang is still
 # terminated, after 1 h.
