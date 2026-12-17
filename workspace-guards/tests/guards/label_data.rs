@@ -1782,7 +1782,6 @@ pub const TABLE: &[Crate] = &[
             "AckCif",          // data-carrying ADT (Full/Small/Light field sets)
             "LossListEntry",   // data-carrying ADT (Single/Range sequence numbers)
             "HandshakeOutput", // data-carrying ADT (handshake SM event, not a wire label)
-            "KmRefreshEvent",  // data-carrying ADT (KM refresh driver event, not a wire label)
             // Why an srt:// URL was rejected — a parse-error classification
             // (authority, latency, mode), not a spec token.
             "UrlRejection",

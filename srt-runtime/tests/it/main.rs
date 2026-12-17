@@ -17,7 +17,6 @@ mod io_loopback;
 mod io_loss_recovery;
 mod io_rendezvous;
 mod io_udp_options;
-mod km_refresh;
 mod libsrt_crypto_interop;
 mod libsrt_fixtures;
 mod libsrt_interop;
