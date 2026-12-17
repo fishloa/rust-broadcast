@@ -432,7 +432,8 @@ fn range_pair(r: Option<ByteRangeSpec>) -> std::result::Result<Option<ByteRange>
 /// AdaptationSet@id, end)`, that a new lane of `kind` and `set_id` continues.
 /// Adaptation Sets of two Periods with the same `@id` are associated
 /// (ISO/IEC 23009-1:2026 5.3.2.4, `private/specs-verified/dash/23009-1-2026/05-3-2-period.md`),
-/// so that lane is the counterpart. Without one, the only lane of the same
+/// so that lane is the counterpart (the clause also asks for equivalent Asset
+/// Identifiers, which are not compared here). Without one, the only lane of the same
 /// kind is: the media timeline it requested still goes on. With several of
 /// that kind and none associated there is no counterpart, and the lane
 /// starts as a new one.
