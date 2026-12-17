@@ -642,28 +642,49 @@ fn nak_for(seq: u32) -> Vec<u8> {
     bytes
 }
 
-async fn recv_one(sink: &UdpSocket, buf: &mut [u8], deadline: tokio::time::Instant) -> Vec<u8> {
-    const RECV_STEP: Duration = Duration::from_millis(10);
-    loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        assert!(!remaining.is_zero(), "timed out waiting for a datagram");
-        let wait = remaining.min(RECV_STEP);
-        match tokio::time::timeout(wait, sink.recv(buf)).await {
-            Ok(result) => {
-                let n = result.expect("UDP receive");
+/// A datagram wait's budget, in steps of paused time. Each step moves the clock by at most
+/// [`crate::link::MIN_WAKE`] (the driver's own wake-up floor) or parks on the socket, so
+/// the count is engine work, not wall time, and a loaded host cannot use any of it up.
+const DATAGRAM_WAIT_STEPS: u32 = 30_000;
+
+/// Wait for one datagram in the socket. With the clock paused the runtime only moves time
+/// when it parks on a timer, so the one timer here is the driver's own floor: time moves
+/// a driver floor at a time and the driver's deadlines fire in order, however loaded the
+/// host is. A datagram already sent is taken via the biased socket branch first.
+async fn recv_one(sink: &UdpSocket, buf: &mut [u8]) -> Vec<u8> {
+    for _ in 0..DATAGRAM_WAIT_STEPS {
+        tokio::select! {
+            biased;
+            read = sink.recv(buf) => {
+                let n = read.expect("UDP receive");
                 return buf[..n].to_vec();
             }
-            Err(_) if remaining > wait => tokio::time::advance(wait).await,
-            Err(_) => panic!("timed out waiting for a datagram"),
+            () = tokio::time::sleep(crate::link::MIN_WAKE) => {}
         }
     }
+    panic!("timed out waiting for a datagram after {DATAGRAM_WAIT_STEPS} driver wake-ups");
+}
+
+/// Wait for the driver task to end, counting steps of paused time rather than wall time.
+async fn await_driver(handle: tokio::task::JoinHandle<()>) {
+    let mut handle = handle;
+    for _ in 0..DATAGRAM_WAIT_STEPS {
+        tokio::select! {
+            biased;
+            joined = &mut handle => {
+                joined.expect("driver task");
+                return;
+            }
+            () = tokio::time::sleep(crate::link::MIN_WAKE) => {}
+        }
+    }
+    panic!("the driver task did not end within {DATAGRAM_WAIT_STEPS} driver wake-ups");
 }
 
 async fn data_seqs(sink: &UdpSocket, buf: &mut [u8], expected: usize) -> Vec<u32> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     let mut seqs = Vec::new();
     while seqs.len() < expected {
-        let bytes = recv_one(sink, buf, deadline).await;
+        let bytes = recv_one(sink, buf).await;
         if let Ok(SrtPacket::Data(data)) = SrtPacket::parse(&bytes)
             && !data.retransmitted
         {
@@ -678,10 +699,9 @@ async fn recv_until(
     buf: &mut [u8],
     mut found: impl FnMut(&[u8]) -> bool,
 ) -> Vec<Vec<u8>> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(1);
     let mut packets = Vec::new();
     loop {
-        let bytes = recv_one(sink, buf, deadline).await;
+        let bytes = recv_one(sink, buf).await;
         let done = found(&bytes);
         packets.push(bytes);
         if done {
