@@ -430,7 +430,7 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Loose,
         // Enums that are intentionally **not** spec/field labels.
-        skip: &["Error"],
+        skip: &["Error", "RtpSendError", "ClockError"],
         expected: None,
         min_enums: None,
     },
@@ -445,7 +445,7 @@ pub const TABLE: &[Crate] = &[
         scope: Scope::Crate,
         matcher: Matcher::Loose,
         // Enums that are intentionally **not** spec/field labels.
-        skip: &["Error"],
+        skip: &["Error", "RtpSendError", "ClockError"],
         expected: None,
         min_enums: None,
     },

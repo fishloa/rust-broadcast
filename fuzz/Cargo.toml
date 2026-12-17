@@ -567,6 +567,18 @@ test = false
 doc  = false
 
 [[bin]]
+name = "buffering_runtime_pacer"
+path = "fuzz_targets/buffering_runtime_pacer.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "buffering_runtime_rtp_pacer"
+path = "fuzz_targets/buffering_runtime_rtp_pacer.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "broadcast_client"
 path = "fuzz_targets/broadcast_client.rs"
 test = false

@@ -90,12 +90,22 @@
 //!   example yet.
 //! - Measure delivery jitter on its own: [`DeliveryJitter`]; no example yet.
 //! - Hand events to C: [`Event::to_record`], [`EventRecord`]; no example yet.
+//! - Pace a live TS sender on its PCR timeline: [`pacer::PcrPacer`],
+//!   [`pacer::PacerConfig`], `examples/pace_ts_file.rs`. It is the sender-side
+//!   counterpart of this receiver controller: each packet's release time is
+//!   the anchor plus its PCR elapsed time, with 33-bit wrap handled by
+//!   `broadcast_common::clock33`. It never reads a clock or chooses a number;
+//!   the preset values and the caller's setters are documented in [`pacer`].
 //!
 //! # Modules
 //!
 //! Control: [`controller`] (the state machine), [`config`] (the caller's
 //! configuration and the documented policy values), [`events`] (states,
 //! hints, events, statistics and the C records), [`error`].
+//!
+//! Sender pacing: [`pacer`] (the shared `pacer::clock` core, the sans-IO PCR
+//! pacer [`pacer::PcrPacer`] and the sans-IO RTP send pacer
+//! [`pacer::RtpSendPacer`], each with its caller-owned policy).
 //!
 //! Measurement: [`jitter`] (the delay-variation estimator, usable alone),
 //! [`window`] (sliding minimum), [`histogram`] (forgetting histogram of
@@ -117,7 +127,10 @@
 //! # Spec citations
 //!
 //! RFC 5481 §4.2 and §7.1.2 (packet delay variation), RFC 3550 §6.4.1 and
-//! Appendix A.8 (interarrival jitter). The policy is this crate's own; the
+//! Appendix A.8 (interarrival jitter). The PCR pacer's 1 s step limit is ten
+//! times the 100 ms maximum PCR repetition of ISO/IEC 13818-1 §2.7.2
+//! (`private/specs-verified/mpeg/mpeg-ts/tables/h222_0/pcr.md`); its other
+//! preset values are sender-side policy. The policy is this crate's own; the
 //! design and the trace analysis are in
 //! [`docs/buffering-runtime/DESIGN.md`](https://github.com/fishloa/rust-broadcast/blob/main/docs/buffering-runtime/DESIGN.md).
 #![no_std]
@@ -137,6 +150,7 @@ pub mod events;
 pub mod histogram;
 pub mod input_log;
 pub mod jitter;
+pub mod pacer;
 pub mod policy;
 pub mod presets;
 pub mod stall_memory;
@@ -149,6 +163,10 @@ pub use controller::BufferController;
 pub use error::{ConfigField, Error};
 pub use events::{Event, EventRecord, Hint, Reason, State, Stats, kind};
 pub use jitter::{DeliveryJitter, JitterEstimate, SampleOutcome};
+pub use pacer::{
+    PacerConfig, PacerEvent, PacerStats, Pcr27, PcrPacer, Reading, ReanchorCause, Release, Rtp,
+    RtpPacingEvent, RtpSendError, RtpSendPacer, RtpSpreadConfig,
+};
 pub use stall_memory::StallMemorySnapshot;
 pub use time::{
     MAX_DIFFERENCE_ERROR, duration_add, duration_between, instant_micros, micros_as_duration,

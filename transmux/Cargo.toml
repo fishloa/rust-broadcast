@@ -161,6 +161,9 @@ motion-imagery-metadata = ["dep:motion-imagery-metadata", "broadcast-common/std"
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
+# RTP send pacing gate (`tests/it/rtp_pacing_fixture.rs`, #5019): the pacer
+# lives in buffering-runtime beside the PCR pacer; dev-only.
+buffering-runtime = { path = "../buffering-runtime" }
 container-probe = { path = "../container-probe", version = "0.8.1" }
 # `tests/it/rtp.rs` / `golden_wire.rs` render the session description over
 # `rtp_run::RtpOutput::medias` with the one workspace builder (`rtsp-runtime::sdp`).

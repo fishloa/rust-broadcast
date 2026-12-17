@@ -606,6 +606,7 @@ version = "0.7.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "mpeg-ts",
  "serde",
  "serde_json",
  "test-fixtures",
@@ -3620,6 +3621,7 @@ dependencies = [
  "broadcast-common",
  "broadcast-core",
  "broadcast-net",
+ "buffering-runtime",
  "bytes",
  "futures-util",
  "getrandom 0.4.3",
@@ -4628,6 +4630,7 @@ dependencies = [
  "broadcast-hls",
  "broadcast-matroska",
  "broadcast-smooth",
+ "buffering-runtime",
  "bytes",
  "caption-convert",
  "cbc 0.2.1",

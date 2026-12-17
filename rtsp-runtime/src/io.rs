@@ -44,9 +44,10 @@ use crate::server_config::RtspServerConfig;
 use crate::transport::{Transport, TransportSpec};
 use crate::{Method, StatusCode};
 
-/// The epoch [`now_us`] measures from: this process's first use of the clock.
-/// (An epoch is needed because tokio's paused-clock `Instant` has an arbitrary
-/// zero; the value itself carries no wall-clock meaning.)
+/// The epoch [`now_us`] measures from: fixed when the first client is built,
+/// or at the first clock read if that comes earlier. (An epoch is needed
+/// because tokio's paused-clock `Instant` has an arbitrary zero; the value
+/// itself carries no wall-clock meaning.)
 static NOW_EPOCH: std::sync::LazyLock<tokio::time::Instant> =
     std::sync::LazyLock::new(tokio::time::Instant::now);
 
@@ -62,6 +63,33 @@ fn now_us() -> u64 {
 /// session says.
 fn deadline_instant(due_us: u64) -> tokio::time::Instant {
     *NOW_EPOCH + Duration::from_micros(due_us)
+}
+
+/// The adapter's monotonic clock as a [`stage::Instant`] (nanoseconds since
+/// `NOW_EPOCH`, the same base the tokio [`sleep_until`](tokio::time::sleep_until)
+/// deadlines are computed on). Pass it as `now` to the paced interleaved send
+/// methods so the caller's clock and the adapter's wait share one base.
+#[must_use]
+pub fn pacing_now() -> stage::Instant {
+    let elapsed = NOW_EPOCH.elapsed();
+    stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
+}
+
+/// Wait until the adapter's pacing clock reaches `deadline`, without holding
+/// an [`AsyncRtspClient`] across the wait, so RTCP reads and keepalives keep
+/// flowing while a paced send waits for its next packet.
+///
+/// The wait is `tokio::time::Instant::now() + wait` on the **current**
+/// monotonic time base — never the process epoch plus a wait, which would
+/// return at once and spin the caller. A deadline already reached returns at
+/// once.
+pub async fn sleep_until_pacing(deadline: stage::Instant) {
+    let now = pacing_now();
+    if let Some(wait) = deadline.checked_duration_since(now)
+        && !wait.is_zero()
+    {
+        tokio::time::sleep_until(tokio::time::Instant::now() + wait).await;
+    }
 }
 
 /// Maps a tokio IO error into the crate error type.
@@ -101,6 +129,10 @@ pub struct AsyncRtspClient<S> {
     /// means the interval does not fit the clock, so no deadline exists and
     /// the read has no timer (it never fires).
     idle_deadline: Option<tokio::time::Instant>,
+    /// A paced packet was fed into the write buffer and taken from its pacer,
+    /// but the flush that sends it has not completed (it was cancelled): the
+    /// next pump flushes it first and never feeds it again.
+    paced_unflushed: bool,
 }
 
 impl AsyncRtspClient<TcpStream> {
@@ -131,6 +163,7 @@ where
 {
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspClientIoConfig) -> Self {
+        std::sync::LazyLock::force(&NOW_EPOCH);
         let timeouts = config.timeouts;
         let limits = config.session.limits();
         AsyncRtspClient {
@@ -140,6 +173,7 @@ where
             timeouts,
             limits,
             idle_deadline: tokio::time::Instant::now().checked_add(timeouts.read_idle),
+            paced_unflushed: false,
         }
     }
 
@@ -422,6 +456,74 @@ where
         self.drain_inbound().await?;
         let bytes = crate::interleaved::InterleavedFrame::slice_to_bytes(channel, payload)?;
         bounded(self.timeouts.write, "write", self.framed.send(bytes)).await
+    }
+
+    /// Queue one access unit's RTP packets in `pacer`:
+    /// [`RtpSendPacer::push_frame`](buffering_runtime::pacer::RtpSendPacer::push_frame)
+    /// plus the pacing decisions it produced
+    /// ([`RtpPacingEvent`](buffering_runtime::pacer::RtpPacingEvent)). Queueing
+    /// does no I/O and never blocks.
+    ///
+    /// `send_ts` is the frame's decode timestamp (DTS) rescaled to the RTP
+    /// clock, never its RTP timestamp, which steps back on every reordered
+    /// frame; `now` is [`pacing_now`] on the adapter's clock.
+    ///
+    /// # Errors
+    /// [`Error::Pacing`] carrying the pacer's refusal (an empty frame, or a
+    /// send clock that went back); the queue is unchanged.
+    pub fn queue_interleaved_paced<P, const HZ: u32>(
+        &mut self,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        packets: Vec<P>,
+        send_ts: u32,
+        now: stage::Instant,
+    ) -> Result<Vec<buffering_runtime::pacer::RtpPacingEvent>> {
+        pacer.push_frame(packets, send_ts, now)?;
+        Ok(pacer.take_events())
+    }
+
+    /// Write the interleaved media frames (§10.12) due at `now` and return
+    /// the next deadline the pacer holds, or `None` when nothing is queued.
+    ///
+    /// The caller drives pacing with this and never holds the client across a
+    /// wait: poll, drop the borrow, sleep on the current monotonic time base
+    /// to the returned deadline (or to its next frame), then poll again —
+    /// RTCP reads and keepalives keep flowing between polls. The producer
+    /// never waits for a whole frame.
+    ///
+    /// Cancel safety: each due packet is fed into the write buffer and only
+    /// then taken from the pacer, and the frames fed are flushed together. A
+    /// pump cancelled before a feed completes leaves the packet in the pacer;
+    /// one cancelled during the flush has already taken its packets, which stay
+    /// in the write buffer (a partly written frame included) until the next
+    /// pump completes the flush, so a packet is never sent twice and never
+    /// lost.
+    ///
+    /// # Errors
+    /// A write error leaves the connection dead as in
+    /// [`send_interleaved`](Self::send_interleaved).
+    pub async fn pump_interleaved_paced<P: AsRef<[u8]>, const HZ: u32>(
+        &mut self,
+        channel: u8,
+        pacer: &mut buffering_runtime::pacer::RtpSendPacer<P, HZ>,
+        now: stage::Instant,
+    ) -> Result<Option<stage::Instant>> {
+        if pacer.peek(now).is_some() {
+            self.poll_keepalive().await?;
+            self.drain_inbound().await?;
+        }
+        while let Some(packet) = pacer.peek(now) {
+            let bytes =
+                crate::interleaved::InterleavedFrame::slice_to_bytes(channel, packet.as_ref())?;
+            bounded(self.timeouts.write, "write", self.framed.feed(bytes)).await?;
+            pacer.take_released();
+            self.paced_unflushed = true;
+        }
+        if self.paced_unflushed {
+            bounded(self.timeouts.write, "write", self.framed.flush()).await?;
+            self.paced_unflushed = false;
+        }
+        Ok(pacer.next_deadline())
     }
 
     /// Drive the RTSP keepalive for a SEND-ONLY pusher: if the session's

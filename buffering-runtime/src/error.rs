@@ -40,6 +40,33 @@ pub enum ConfigField {
     EventQueue,
     /// `max_tracks` is zero.
     MaxTracks,
+    /// Pacer offset cap is zero.
+    PacerMaxAnchorOffset,
+    /// Pacer drift-rebase interval is zero.
+    PacerDriftInterval,
+    /// Pacer drift-rebase tolerance is zero.
+    PacerDriftTolerance,
+    /// Pacer PCR step limit is zero.
+    PacerStep,
+    /// Pacer behind threshold is zero.
+    PacerBehind,
+    /// Pacer offset settle time is zero.
+    PacerOffsetSettle,
+    /// Pacer latency decay window count is zero.
+    PacerLatencyDecay,
+    /// Pacer slew rate is zero.
+    PacerSlewRate,
+    /// Two pacer values contradict each other.
+    PacerOrdering,
+    /// RTP send pacer spread is zero over zero, above one, or a hold is zero.
+    RtpSpread,
+    /// RTP send pacer initial interval, late threshold or hold is zero, or
+    /// the burst bound is zero.
+    RtpBounds,
+    /// RTP send pacer late threshold is not above the drift deadband.
+    RtpLateThreshold,
+    /// An RTP clock rate is zero.
+    RtpClockRate,
 }
 
 impl ConfigField {
@@ -64,6 +91,19 @@ impl ConfigField {
             Self::GranularityDecay => "granularity_decay",
             Self::EventQueue => "event_queue_cap",
             Self::MaxTracks => "max_tracks",
+            Self::PacerMaxAnchorOffset => "max_anchor_offset",
+            Self::PacerDriftInterval => "drift_rebase_interval",
+            Self::PacerDriftTolerance => "drift_rebase_tolerance",
+            Self::PacerStep => "pcr_step_max",
+            Self::PacerBehind => "behind_threshold",
+            Self::PacerOffsetSettle => "offset_settle",
+            Self::PacerLatencyDecay => "latency_decay_windows",
+            Self::PacerSlewRate => "max_slew_rate",
+            Self::PacerOrdering => "pacer_ordering",
+            Self::RtpSpread => "rtp_spread",
+            Self::RtpBounds => "rtp_bounds",
+            Self::RtpLateThreshold => "late_threshold",
+            Self::RtpClockRate => "rtp_clock_rate",
         }
     }
 }

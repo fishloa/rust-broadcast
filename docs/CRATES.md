@@ -610,7 +610,7 @@ Turns chunk arrivals, PCR and the PTS-domain media position into a target buffer
 - **Cargo description:** Sans-IO live-TS playout buffer controller: measures delivery jitter (RFC 5481 PDV), keeps a stall memory, and decides when a player should start, pause and resume and how deep its buffer must be. Integer-only, no_std + alloc.
 - **Version (in-tree):** 0.7.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`test-harness`](#test-harness)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`rtsp-runtime`](#rtsp-runtime), [`test-harness`](#test-harness)
 - **Links:** [README](../buffering-runtime/README.md) · [CHANGELOG](../buffering-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/buffering-runtime) · [docs.rs](https://docs.rs/buffering-runtime)
 
 #### rtp-packet
@@ -675,7 +675,7 @@ Driveable client and server state machines with CSeq correlation, Transport nego
 - **Standards:** RFC 2326 (RTSP 1.0) incl. Appendix A state machines, §10.12 interleaving, §12.39 Transport, §14 auth
 - **Cargo description:** Sans-IO RTSP 1.0 (RFC 2326) session engine — driveable client + server state machines, interleaved RTP/RTCP framing, Basic/Digest/Bearer auth (via broadcast-auth), over the rtsp-types codec; optional tokio (+ rustls) socket adapter.
 - **Version (in-tree):** 0.16.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 5
-- **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net)
+- **Depends on (workspace):** [`broadcast-auth`](#broadcast-auth), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-net`](#broadcast-net), [`buffering-runtime`](#buffering-runtime)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`multimux`](#multimux), [`test-harness`](#test-harness)
 - **Links:** [README](../rtsp-runtime/README.md) · [CHANGELOG](../rtsp-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/rtsp-runtime) · [docs.rs](https://docs.rs/rtsp-runtime)
 
@@ -1169,7 +1169,6 @@ flowchart BT
   atsc3_route --> rmt_flute
   broadcast_auth --> broadcast_net
   broadcast_bitstream --> isobmff
-  broadcast_client --> buffering_runtime
   broadcast_client --> dash_runtime
   broadcast_client --> hls_runtime
   broadcast_client --> rtsp_runtime
@@ -1243,6 +1242,7 @@ flowchart BT
   rtmp_runtime --> broadcast_net
   rtp_packet --> mpeg_ts
   rtsp_runtime --> broadcast_auth
+  rtsp_runtime --> buffering_runtime
   scte104 --> broadcast_core
   scte35_splice --> mpeg_ts
   smooth_runtime --> media_plane

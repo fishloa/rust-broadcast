@@ -227,6 +227,7 @@ mod rtmp_play_peer;
 mod rtmp_spoke_equivalence;
 #[cfg(feature = "rtp")]
 mod rtp;
+mod rtp_pacing_fixture;
 #[cfg(feature = "std")]
 #[path = "support/rtp_run.rs"]
 mod rtp_run;

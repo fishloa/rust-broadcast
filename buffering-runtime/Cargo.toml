@@ -23,6 +23,7 @@ thiserror        = { version = "2", default-features = false }
 serde            = { version = "1", default-features = false, optional = true, features = ["derive", "alloc"] }
 
 [dev-dependencies]
+mpeg-ts       = { path = "../mpeg-ts" }
 test-fixtures = { path = "../test-fixtures" }
 serde_json    = { workspace = true }
 
@@ -45,6 +46,9 @@ name = "live_loop"
 
 [[example]]
 name = "multi_track"
+
+[[example]]
+name = "pace_ts_file"
 
 [lints]
 workspace = true
