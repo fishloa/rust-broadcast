@@ -19,7 +19,6 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Instant;
 
 use broadcast_core::Serialize as _;
-use broadcast_core::stage;
 use broadcast_net::net::UdpOptions;
 use rtp_packet::Ssrc;
 use rtp_packet::payload::mp2t::{MAX_PAYLOAD, Packetiser};
@@ -31,10 +30,6 @@ use crate::push::PushTransport;
 use crate::push::TsPushMux;
 use crate::push::pacer::{PacerSpec, TsPacer};
 use crate::push::rtsp::RTCP_SENDER_REPORT_INTERVAL;
-
-/// The sequence number of a connection's first RTP datagram (RFC 3550 §5.1
-/// leaves the start to the sender).
-const INITIAL_SEQ: u16 = 0;
 
 /// The 90 kHz MP2T RTP clock (RFC 2250 §2) as a timescale.
 const RTP_CLOCK: broadcast_core::timescale::Timescale =
@@ -51,10 +46,6 @@ const NTP_UNIX_EPOCH_OFFSET_SECS: u64 = 2_208_988_800;
 /// Bits in the fractional word of an NTP timestamp (RFC 3550 §6.4.1;
 /// `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
 const NTP_FRACTION_BITS: u32 = 32;
-
-/// Bytes of the RTP fixed header ahead of each datagram's payload
-/// (RFC 3550 §5.1).
-const RTP_HEADER_LEN: usize = 12;
 
 /// Whole TS packets one datagram on the wire may carry, the RFC 2250 §2
 /// maximum on the RTP (MP2T) payload format.
@@ -139,6 +130,9 @@ pub enum UdpPushError {
     /// The transport was closed.
     #[error("push transport closed")]
     Closed,
+    /// The configured PCR pacer limits were refused.
+    #[error("invalid pacer configuration: {0:?}")]
+    Pacer(PacerSpec),
 }
 
 /// Whether a datagram carries raw TS or RFC 2250 RTP.
@@ -279,6 +273,12 @@ impl UdpTransport {
             },
             0,
         );
+        let pacer_config = config
+            .pacer
+            .resolve()
+            .map_err(|_| UdpPushError::Pacer(config.pacer.clone()))?;
+        let pacer =
+            TsPacer::new(pacer_config).map_err(|_| UdpPushError::Pacer(config.pacer.clone()))?;
         let std_socket =
             broadcast_net::udp_bind::bind_udp(local, &config.udp).map_err(UdpPushError::Socket)?;
         let socket = UdpSocket::from_std(std_socket).map_err(UdpPushError::Socket)?;
@@ -292,15 +292,10 @@ impl UdpTransport {
             socket: Some(socket),
             peer: addr,
             carriage,
-            pacer: TsPacer::new_infallible(
-                config
-                    .pacer
-                    .resolve()
-                    .unwrap_or_else(|_| crate::push::pacer::pacer_defaults()),
-            ),
+            pacer,
             config: config.clone(),
             ts_mux: TsPushMux::new(),
-            packetiser: Packetiser::new(wire.ssrc, INITIAL_SEQ),
+            packetiser: Packetiser::new(wire.ssrc, crate::push::rtp_initial_seq()),
             wire,
             initial_offset: crate::secure_random::ssrc(),
             clock: None,
@@ -312,40 +307,36 @@ impl UdpTransport {
         })
     }
 
-    /// Feed one muxed payload of whole TS packets into the pacer and return
-    /// the datagrams to send once the pacer releases it, each with its RTP
-    /// timestamp (for raw TS, the payload's single stamp is `None`).
-    fn prepare(&mut self, data: &[u8]) -> Result<Vec<(Vec<u8>, u32)>, UdpPushError> {
-        if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
-            return Err(UdpPushError::NotTsAligned);
-        }
-        let pcr_pid = self.ts_mux.pcr_pid();
-        let now = stage::Instant::from_instant(Instant::now(), Instant::now());
-        self.pacer
-            .observe(data, pcr_pid.map(|pid| pid.value()), now);
+    /// The whole-TS-packet payload split into its datagrams: chunks of
+    /// `datagram_packets` TS packets for raw TS; RFC 2250 §2 rows for RTP,
+    /// each stamped with the transmission time of its first TS byte on the
+    /// PCR timeline.
+    fn datagrams(&mut self, data: &[u8]) -> Result<Vec<(Vec<u8>, u32)>, UdpPushError> {
+        let packets = self.config.datagram_packets.min(MAX_DATAGRAM_PACKETS);
         match self.carriage {
             Carriage::Ts => {
-                let chunk = usize::from(self.config.datagram_packets) * mpeg_ts::ts::TS_PACKET_SIZE;
+                let chunk = usize::from(packets.max(1)) * mpeg_ts::ts::TS_PACKET_SIZE;
                 Ok(data
-                    .chunks(chunk.max(mpeg_ts::ts::TS_PACKET_SIZE))
+                    .chunks(chunk)
                     .map(|d| (d.to_vec(), self.initial_offset))
                     .collect())
             }
-            Carriage::Rtp => self.rtp_datagrams(data),
+            Carriage::Rtp => self.rtp_rows(data, usize::from(packets.max(1))),
         }
     }
 
-    /// The RFC 2250 §2 datagrams of one payload, each row's RTP timestamp the
-    /// transmission time of its first TS byte on the PCR timeline.
-    ///
-    /// The transmission clock hands out rows of up to seven TS packets; for a
-    /// smaller configured datagram size each row is split at that size, every
-    /// piece stamped with the row's timestamp (the row's first byte is no
-    /// later than any piece's first byte, and the pieces leave together).
-    fn rtp_datagrams(&mut self, data: &[u8]) -> Result<Vec<(Vec<u8>, u32)>, UdpPushError> {
-        let max_row = usize::from(self.config.datagram_packets.min(MAX_DATAGRAM_PACKETS))
-            * mpeg_ts::ts::TS_PACKET_SIZE;
-        let max_row = max_row.clamp(mpeg_ts::ts::TS_PACKET_SIZE, MAX_PAYLOAD);
+    /// The RFC 2250 §2 rows of one payload, each `packets` whole TS packets
+    /// (at most seven): each row's RTP timestamp is the transmission time of
+    /// its first TS byte on the PCR timeline. The transmission clock hands out
+    /// rows of seven TS packets, so a smaller datagram size feeds it one
+    /// datagram at a time and every row keeps its own first-byte time.
+    fn rtp_rows(
+        &mut self,
+        data: &[u8],
+        packets: usize,
+    ) -> Result<Vec<(Vec<u8>, u32)>, UdpPushError> {
+        let max_row =
+            (packets * mpeg_ts::ts::TS_PACKET_SIZE).clamp(mpeg_ts::ts::TS_PACKET_SIZE, MAX_PAYLOAD);
         if let Some(pcr_pid) = self.ts_mux.pcr_pid() {
             match &mut self.clock {
                 Some(clock) => clock.set_pcr_pid(pcr_pid),
@@ -358,37 +349,32 @@ impl UdpTransport {
                 }
             }
         }
-        let rows: Vec<Mp2tRtpRow> = match &mut self.clock {
-            Some(clock) => clock.push(data, |event| {
-                tracing::debug!(%event, packet = event.packet(), "UDP/RTP push PCR timeline");
-            }),
-            None => data
-                .chunks(max_row)
-                .map(|row| Mp2tRtpRow {
-                    payload: bytes::Bytes::copy_from_slice(row),
+        let mut out = Vec::new();
+        for piece in data.chunks(max_row) {
+            let rows: Vec<Mp2tRtpRow> = match &mut self.clock {
+                Some(clock) => clock.push(piece, |event| {
+                    tracing::debug!(%event, packet = event.packet(), "UDP/RTP push PCR timeline");
+                }),
+                None => vec![Mp2tRtpRow {
+                    payload: bytes::Bytes::copy_from_slice(piece),
                     timestamp: self.initial_offset,
-                })
-                .collect(),
-        };
-        let mut datagrams = Vec::new();
-        for row in &rows {
-            for piece in row.payload.chunks(max_row) {
-                for packet in self.packetiser.packetise(piece, row.timestamp)? {
-                    datagrams.push((packet, row.timestamp));
+                }],
+            };
+            for row in &rows {
+                for sub in row.payload.chunks(max_row) {
+                    out.push((sub.to_vec(), row.timestamp));
                 }
             }
         }
-        Ok(datagrams)
+        Ok(out)
     }
 
-    async fn send_datagrams(&mut self, datagrams: &[Vec<u8>]) -> Result<(), UdpPushError> {
+    async fn send_one(&self, datagram: &[u8]) -> Result<(), UdpPushError> {
         let socket = self.socket.as_ref().ok_or(UdpPushError::Closed)?;
-        for datagram in datagrams {
-            socket
-                .send_to(datagram, self.peer)
-                .await
-                .map_err(UdpPushError::Send)?;
-        }
+        socket
+            .send_to(datagram, self.peer)
+            .await
+            .map_err(UdpPushError::Send)?;
         Ok(())
     }
 
@@ -479,36 +465,50 @@ impl PushTransport for UdpTransport {
     }
 
     async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
-        let datagrams = self.prepare(data)?;
+        if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
+            return Err(UdpPushError::NotTsAligned);
+        }
+        let pcr_pid = self.ts_mux.pcr_pid().map(|pid| pid.value());
+        let per = usize::from(
+            self.config
+                .datagram_packets
+                .min(MAX_DATAGRAM_PACKETS)
+                .max(1),
+        );
+        let releases = self.pacer.observe(data, pcr_pid, per);
+        let datagrams = self.datagrams(data)?;
         if datagrams.is_empty() {
             return Ok(());
         }
-        self.pacer.wait().await;
-        let wire: Vec<Vec<u8>> = datagrams.iter().map(|(d, _)| d.clone()).collect();
-        let stamps: Vec<u32> = datagrams.iter().map(|(_, s)| *s).collect();
-        self.send_datagrams(&wire).await?;
-        if self.carriage == Carriage::Rtp {
-            let datagrams: Vec<(Vec<u8>, u32)> = wire.into_iter().zip(stamps).collect();
-            let octets: usize = datagrams
-                .iter()
-                .map(|(d, _)| d.len().saturating_sub(RTP_HEADER_LEN))
-                .sum();
-            self.rtcp.packet_count = self
-                .rtcp
-                .packet_count
-                .saturating_add(u32::try_from(datagrams.len()).unwrap_or(u32::MAX));
-            self.rtcp.octet_count = self
-                .rtcp
-                .octet_count
-                .saturating_add(u32::try_from(octets).unwrap_or(u32::MAX));
-            let last_stamp = datagrams
-                .last()
-                .map_or(self.initial_offset, |(_, stamp)| *stamp);
-            self.last_packet = Some((last_stamp, Instant::now()));
-            if self.first_row.is_none() {
-                self.first_row = Some(datagrams[0].1);
-                self.report_owed = true;
+        let mut sent_rtp = 0u32;
+        let mut octets = 0u32;
+        for (index, (payload, stamp)) in datagrams.iter().enumerate() {
+            if let Some(at) = releases.get(index) {
+                self.pacer.wait_until(*at).await;
             }
+            let datagram = match self.carriage {
+                Carriage::Ts => payload.clone(),
+                Carriage::Rtp => self
+                    .packetiser
+                    .packetise(payload, *stamp)?
+                    .into_iter()
+                    .next()
+                    .ok_or(UdpPushError::NotTsAligned)?,
+            };
+            self.send_one(&datagram).await?;
+            if self.carriage == Carriage::Rtp {
+                sent_rtp = sent_rtp.saturating_add(1);
+                octets = octets.saturating_add(u32::try_from(payload.len()).unwrap_or(u32::MAX));
+                self.last_packet = Some((*stamp, Instant::now()));
+                if self.first_row.is_none() {
+                    self.first_row = Some(*stamp);
+                    self.report_owed = true;
+                }
+            }
+        }
+        if self.carriage == Carriage::Rtp {
+            self.rtcp.packet_count = self.rtcp.packet_count.saturating_add(sent_rtp);
+            self.rtcp.octet_count = self.rtcp.octet_count.saturating_add(octets);
             let due = self
                 .rtcp
                 .last_report

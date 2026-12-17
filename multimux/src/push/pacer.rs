@@ -215,80 +215,136 @@ impl PacerSpec {
 }
 
 /// The PCR pacer of one push connection.
+///
+/// One `tokio::time::Instant` epoch is captured when the connection opens;
+/// every `observe` passes `now = (tokio::time::Instant::now() - epoch)` and
+/// every wait sleeps until `epoch + at`, so the pacer's clock is the
+/// connection's own monotonic timeline (paused in tests, wall in production).
 pub(crate) struct TsPacer {
-    pacer: Option<PcrPacer>,
-    release: Option<stage::Instant>,
+    pacer: PcrPacer,
+    epoch: tokio::time::Instant,
     pcr_pid: Option<u16>,
-    last_wake: stage::Instant,
 }
 
 impl TsPacer {
-    /// Build the pacer from checked limits.
+    /// Build the pacer for a connection opened now.
     ///
     /// # Errors
     ///
-    /// The name of the key the pacer refused (never on a validated [`PacerSpec`]).
-    pub(crate) fn new(spec: PacerSpec) -> Result<Self, &'static str> {
-        let config = spec.resolve()?;
+    /// [`PacerError::Invalid`] naming the key the pacer refused.
+    pub(crate) fn new(config: PacerConfig) -> Result<Self, PacerError> {
+        let pacer =
+            PcrPacer::new(config).map_err(|error| PacerError::Invalid(error.to_string()))?;
         Ok(Self {
-            pacer: Some(PcrPacer::new(config).map_err(|_| "pacer")?),
-            release: None,
+            pacer,
+            epoch: tokio::time::Instant::now(),
             pcr_pid: None,
-            last_wake: stage::Instant::ZERO,
         })
     }
 
-    /// A pacer built from limits already checked (a validated config).
-    pub(crate) fn new_infallible(config: PacerConfig) -> Self {
+    /// The live-edge pacer on a connection opened at `epoch`.
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) fn live_edge_at(epoch: tokio::time::Instant) -> Self {
         Self {
-            pacer: PcrPacer::new(config).ok(),
-            release: None,
+            pacer: PcrPacer::new(pacer_defaults()).expect("live-edge preset is valid"),
+            epoch,
             pcr_pid: None,
-            last_wake: stage::Instant::ZERO,
         }
     }
 
-    /// The live-edge pacer.
-    pub(crate) fn live_edge() -> Self {
-        Self::new_infallible(pacer_defaults())
+    /// The connection's monotonic clock reading.
+    fn now(&self) -> stage::Instant {
+        let elapsed = self.epoch.elapsed();
+        stage::Instant::from_nanos(u64::try_from(elapsed.as_nanos()).unwrap_or(u64::MAX))
     }
 
-    /// Feed one muxed chunk of whole TS packets, read the PCR of each packet
-    /// on `pcr_pid`, and keep the release instant of the chunk's last packet:
-    /// the time at which every packet it emits may be sent.
-    pub(crate) fn observe(&mut self, packets: &[u8], pcr_pid: Option<u16>, now: stage::Instant) {
-        self.pcr_pid = pcr_pid;
-        let mut release = self.release;
-        for packet in packets.chunks_exact(TS_PACKET_SIZE) {
+    /// Report a source discontinuity (a TS `discontinuity_indicator` or a
+    /// `PCR_PID` change): the next PCR anchors a fresh timeline at now.
+    pub(crate) fn on_discontinuity(&mut self) {
+        self.pacer.on_discontinuity();
+    }
+
+    /// Feed one whole-TS-packet payload: read each packet's PCR on `pcr_pid`
+    /// and return one release instant per datagram (`datagram_packets` whole
+    /// TS packets each), the instant of its last packet. A `pcr_pid` change
+    /// reports a discontinuity to the pacer first, so the first PCR of the
+    /// new PID anchors a fresh timeline.
+    pub(crate) fn observe(
+        &mut self,
+        packets: &[u8],
+        pcr_pid: Option<u16>,
+        datagram_packets: usize,
+    ) -> Vec<stage::Instant> {
+        if self.pcr_pid != pcr_pid {
+            if self.pcr_pid.is_some() {
+                self.on_discontinuity();
+            }
+            self.pcr_pid = pcr_pid;
+        }
+        let now = self.now();
+        let per = datagram_packets.max(1) * TS_PACKET_SIZE;
+        let per_packets = datagram_packets.max(1);
+        let mut releases = Vec::new();
+        let mut release = None;
+        for (index, packet) in packets.chunks_exact(TS_PACKET_SIZE).enumerate() {
             let pcr = self.pcr_pid.and_then(|pid| packet_pcr(packet, pid));
-            if let Some(at) = self
-                .pacer
-                .as_mut()
-                .and_then(|pacer| pacer.observe(pcr, now).at())
-            {
+            if pcr.is_some() && packet_discontinuity(packet) {
+                self.pacer.on_discontinuity();
+            }
+            if let Some(at) = self.pacer.observe(pcr, now).at() {
                 release = Some(at);
             }
+            if (index + 1) % per_packets == 0
+                && let Some(at) = release
+            {
+                releases.push(at);
+            }
         }
-        self.release = release;
+        if !packets.len().is_multiple_of(per)
+            && let Some(at) = release
+        {
+            releases.push(at);
+        }
+        releases
     }
 
-    /// Wait until the last observed chunk may be sent. Nothing is awaited
-    /// before the first PCR, or once its release instant has passed.
-    pub(crate) async fn wait(&mut self) {
-        let Some(at) = self.release else {
-            return;
-        };
-        let base = std::time::Instant::now();
-        let now = stage::Instant::from_instant(base, base).max(self.last_wake);
-        let Some(delay) = at.checked_duration_since(now) else {
+    /// The `tokio::time::Instant` a stage instant names on this connection's
+    /// epoch.
+    pub(crate) fn deadline(&self, at: stage::Instant) -> tokio::time::Instant {
+        self.epoch + at.since_epoch()
+    }
+
+    /// Wait until `at` on the connection's epoch. Nothing is awaited once the
+    /// instant has passed.
+    pub(crate) async fn wait_until(&self, at: stage::Instant) {
+        let deadline = self.deadline(at);
+        let now = tokio::time::Instant::now();
+        let Some(delay) = deadline.checked_duration_since(now) else {
             return;
         };
         if delay.is_zero() {
             return;
         }
-        tokio::time::sleep(delay).await;
-        self.last_wake = now.checked_add(delay).unwrap_or(now);
+        tokio::time::sleep_until(deadline).await;
     }
+}
+
+/// Why a pacer could not be built.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum PacerError {
+    /// A pacer key was refused by [`PcrPacer::new`].
+    #[error("invalid pacer configuration: {0}")]
+    Invalid(String),
+}
+
+/// Whether the TS packet's adaptation field sets `discontinuity_indicator`
+/// (ISO/IEC 13818-1 §2.4.3.5).
+fn packet_discontinuity(packet: &[u8]) -> bool {
+    TsPacket::parse(packet)
+        .ok()
+        .and_then(|ts| ts.adaptation_field())
+        .and_then(|field| field.ok())
+        .is_some_and(|field| field.discontinuity_indicator)
 }
 
 /// The PCR of a TS packet when it is carried on `pcr_pid` and decodes to a
@@ -332,5 +388,160 @@ mod tests {
             ..PacerSpec::live_edge()
         };
         assert_eq!(bad.resolve(), Err("behind_threshold"));
+    }
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::*;
+
+    fn pcr_packet(pid: u16, pcr_27mhz: u64, discontinuity: bool) -> Vec<u8> {
+        let mut pkt = vec![0xFFu8; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
+        pkt[1] = 0x40 | u8::try_from(pid >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid & 0xFF).unwrap_or(0);
+        pkt[3] = 0x20;
+        pkt[4] = 183;
+        pkt[5] = if discontinuity { 0x90 } else { 0x10 };
+        let pcr = mpeg_ts::ts::Pcr::from_27mhz(pcr_27mhz).expect("a valid PCR");
+        pkt[6..12].copy_from_slice(&pcr.to_field_bytes());
+        pkt
+    }
+
+    fn plain_packet(pid: u16) -> Vec<u8> {
+        let mut pkt = vec![0xFFu8; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
+        pkt[1] = u8::try_from(pid >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid & 0xFF).unwrap_or(0);
+        pkt[3] = 0x10;
+        pkt
+    }
+
+    fn ms(n: u64) -> u64 {
+        n * 27_000
+    }
+
+    /// A PCR packet carrying `discontinuity_indicator` makes the pacer anchor
+    /// a fresh timeline at now: the next PCR's target is counted from now, not
+    /// from the old anchor.
+    #[tokio::test(start_paused = true)]
+    async fn a_discontinuity_indicator_reanchors_the_pacer() {
+        let mut pacer = TsPacer::new(pacer_defaults()).expect("pacer");
+        let packet = pcr_packet(0x100, ms(1_000), false);
+        let _ = pacer.observe(&packet, Some(0x100), 7);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let marked = pcr_packet(0x100, ms(1_040), true);
+        let releases = pacer.observe(&marked, Some(0x100), 7);
+        assert_eq!(releases.len(), 1);
+        tokio::time::sleep(Duration::from_millis(0)).await;
+        let next = pcr_packet(0x100, ms(1_080), false);
+        let releases = pacer.observe(&next, Some(0x100), 7);
+        let at = releases.first().expect("a release instant");
+        let now = pacer.now();
+        let delay = at.checked_duration_since(now).unwrap_or(Duration::ZERO);
+        assert!(
+            delay >= Duration::from_millis(30) && delay <= Duration::from_millis(40),
+            "after the discontinuity the next PCR is paced 40 ms after now, not from the old anchor: {delay:?}"
+        );
+    }
+
+    /// A PCR_PID change re-anchors the pacer the same way.
+    #[tokio::test(start_paused = true)]
+    async fn a_pcr_pid_change_reanchors_the_pacer() {
+        let mut pacer = TsPacer::new(pacer_defaults()).expect("pacer");
+        let packet = pcr_packet(0x100, ms(1_000), false);
+        let _ = pacer.observe(&packet, Some(0x100), 7);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let moved = pcr_packet(0x101, ms(1_000), false);
+        let releases = pacer.observe(&moved, Some(0x101), 7);
+        assert_eq!(releases.len(), 1);
+        let next = pcr_packet(0x101, ms(1_040), false);
+        let releases = pacer.observe(&next, Some(0x101), 7);
+        let at = releases.first().expect("a release instant");
+        let now = pacer.now();
+        let delay = at.checked_duration_since(now).unwrap_or(Duration::ZERO);
+        assert!(
+            delay >= Duration::from_millis(30) && delay <= Duration::from_millis(40),
+            "after a PCR_PID change the next PCR is paced 40 ms after now: {delay:?}"
+        );
+    }
+
+    /// A plain (unmarked) PCR continues the timeline from the original anchor.
+    #[tokio::test(start_paused = true)]
+    async fn a_plain_pcr_keeps_the_original_anchor() {
+        let mut pacer = TsPacer::new(pacer_defaults()).expect("pacer");
+        let packet = pcr_packet(0x100, ms(1_000), false);
+        let _ = pacer.observe(&packet, Some(0x100), 7);
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let next = pcr_packet(0x100, ms(1_040), false);
+        let releases = pacer.observe(&next, Some(0x100), 7);
+        let at = releases.first().expect("a release instant");
+        let now = pacer.now();
+        assert!(
+            at.checked_duration_since(now).is_none_or(|d| d.is_zero()),
+            "without a discontinuity the 40 ms PCR is already due"
+        );
+        let _ = plain_packet(0x100);
+    }
+}
+
+#[cfg(test)]
+mod datagram_release_tests {
+    use super::*;
+
+    fn pcr_packet(pid: u16, pcr_27mhz: u64) -> Vec<u8> {
+        let mut pkt = vec![0xFFu8; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
+        pkt[1] = 0x40 | u8::try_from(pid >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid & 0xFF).unwrap_or(0);
+        pkt[3] = 0x20;
+        pkt[4] = 183;
+        pkt[5] = 0x10;
+        let pcr = mpeg_ts::ts::Pcr::from_27mhz(pcr_27mhz).expect("a valid PCR");
+        pkt[6..12].copy_from_slice(&pcr.to_field_bytes());
+        pkt
+    }
+
+    fn plain_packet(pid: u16) -> Vec<u8> {
+        let mut pkt = vec![0xFFu8; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
+        pkt[1] = u8::try_from(pid >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid & 0xFF).unwrap_or(0);
+        pkt[3] = 0x10;
+        pkt
+    }
+
+    /// Pacing is per datagram, not per mux chunk: a chunk splits into its
+    /// datagrams and each is released at its own PCR time.
+    #[tokio::test(start_paused = true)]
+    async fn each_datagram_gets_its_own_pcr_release_instant() {
+        let mut pacer = TsPacer::new(pacer_defaults()).expect("pacer");
+        let mut chunk = Vec::new();
+        chunk.extend(pcr_packet(0x100, 27_000_000)); // t0 = 0
+        chunk.extend(plain_packet(0x100));
+        chunk.extend(plain_packet(0x100));
+        chunk.extend(pcr_packet(0x100, 27_000_000 + 27_000 * 80)); // +80 ms
+        chunk.extend(plain_packet(0x100));
+        let releases = pacer.observe(&chunk, Some(0x100), 1);
+        assert_eq!(releases.len(), 5, "one release per datagram");
+        for release in &releases[..3] {
+            assert_eq!(
+                release.since_epoch(),
+                Duration::ZERO,
+                "packets before the next PCR keep the previous target"
+            );
+        }
+        for release in &releases[3..] {
+            assert_eq!(
+                release.since_epoch(),
+                Duration::from_millis(80),
+                "the packets after the 80 ms PCR are released at 80 ms, not with the chunk's start"
+            );
+        }
+        // With 5-packet datagrams the chunk is one datagram: one release.
+        let mut whole = TsPacer::new(pacer_defaults()).expect("pacer");
+        let releases = whole.observe(&chunk, Some(0x100), 5);
+        assert_eq!(releases.len(), 1);
+        assert_eq!(releases[0].since_epoch(), Duration::from_millis(80));
     }
 }

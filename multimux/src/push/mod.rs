@@ -53,6 +53,13 @@ pub mod udp;
 pub use pacer::{PacerSpec, pacer_defaults};
 pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
 
+/// A connection's initial RTP sequence number (RFC 3550 §5.1 leaves it to
+/// the sender; drawn from the OS random source like the SSRC).
+pub(crate) fn rtp_initial_seq() -> u16 {
+    let space = broadcast_common::modular::Modulus::new::<16>();
+    u16::try_from(space.reduce(u64::from(crate::secure_random::ssrc()))).unwrap_or(0)
+}
+
 /// What a push session's TS muxer holds back while the PCR track is silent:
 /// 64 MiB, multimux's own default.
 const TS_MUX_HELD_LIMIT_BYTES: u64 = 64 << 20;
@@ -891,6 +898,20 @@ pub async fn drive_push<T: PushTransport>(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod initial_seq_tests {
+    use super::*;
+
+    #[test]
+    fn the_rtp_initial_sequence_is_drawn_from_the_os_random_source() {
+        let values: std::collections::BTreeSet<u16> = (0..64).map(|_| rtp_initial_seq()).collect();
+        assert!(
+            values.len() > 1,
+            "the initial sequence number must vary: {values:?}"
+        );
     }
 }
 
