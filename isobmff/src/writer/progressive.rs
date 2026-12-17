@@ -813,10 +813,10 @@ impl ProgressiveWriter {
             SinkState::AppendOnly { reorder_bytes } => {
                 let position = self.file_position(track_index, index)?;
                 let len = got.saturating_sub(written);
-                if position != self.next_file_pos {
-                    if self.buffered_bytes.saturating_add(len) > reorder_bytes {
-                        return Err(Error::ReorderBufferFull { cap: reorder_bytes });
-                    }
+                if position != self.next_file_pos
+                    && self.buffered_bytes.saturating_add(len) > reorder_bytes
+                {
+                    return Err(Error::ReorderBufferFull { cap: reorder_bytes });
                 }
                 let mut out = Vec::new();
                 self.placements[track_index].pushed.insert(index as usize);
