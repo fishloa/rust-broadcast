@@ -631,6 +631,37 @@ mod tests {
         assert_eq!(t9 - t5, i128::from(2 * FRAME_40MS));
     }
 
+    /// The post-anchor rate, in 27 MHz ticks per byte, of a 5 Mbit/s stream
+    /// (PCR every 20 packets) whose PCR at packet `reanchor` is flagged, read
+    /// over 3000 bytes after the re-anchor before the next PCR arrives.
+    fn post_anchor_rate_at_5_mbit(reanchor: usize) -> f64 {
+        const TICKS_PER_20_PACKETS: u64 = 162_432;
+        let anchors: Vec<(usize, u64, bool)> = (0..=reanchor / 20)
+            .map(|k| {
+                let index = k * 20;
+                let flagged = index == reanchor;
+                let base = if flagged { 7 * ONE_HOUR } else { 0 };
+                (index, base + k as u64 * TICKS_PER_20_PACKETS, flagged)
+            })
+            .collect();
+        let data = stream(reanchor + 19, &anchors);
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        timeline.push(&data, ignore);
+        let from = anchor_pos(reanchor);
+        let at = |pos| timeline.time_at(pos).expect("time");
+        (at(from + 3000) - at(from)) as f64 / 3000.0
+    }
+
+    #[test]
+    fn a_5_mbit_stream_reanchored_after_a_measured_interval_keeps_its_rate() {
+        const TRUE_TICKS_PER_BYTE: f64 = 27_000_000.0 * 8.0 / 5_000_000.0;
+        let rate = post_anchor_rate_at_5_mbit(40);
+        assert!(
+            (rate - TRUE_TICKS_PER_BYTE).abs() / TRUE_TICKS_PER_BYTE < 0.01,
+            "{rate} ticks per byte vs {TRUE_TICKS_PER_BYTE}"
+        );
+    }
+
     #[test]
     fn a_discontinuity_at_the_second_pcr_keeps_the_timeline_advancing() {
         // The second PCR is flagged: no interval of the old time base exists,
