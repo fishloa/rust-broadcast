@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+The client holds each distinct `EXT-X-MAP` and `EXT-X-KEY` once per reload and resolves its URL once, so a playlist with large map or key URIs costs one comparison and one URL parse per reload instead of work per segment (#4938, #4957). The origin keeps the largest `PART-TARGET` it has announced, so a source reconnect probing a shorter target can no longer shrink `EXT-X-PART-INF` mid-playlist (#4992).
+
+## Changes in detail
+
 ### Changed
 
 - Pruning live map URLs uses a source-id set instead of pairwise handle comparisons, and map lookup falls back to the canonical value index for handles created outside the current playlist read (preload hints). Canonical map keys are length-prefixed and record quoted/bare attributes, so distinct maps cannot collide (#4938, #4957).

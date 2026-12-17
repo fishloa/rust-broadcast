@@ -2,6 +2,28 @@
 
 _Released 2026-12-17._
 
+## Security
+
+- **CENC IVs are always the caller's.** `EncryptConfig` used to default to `IvGen::Counter` starting at zero, so two encryptors under one key (two renditions, or a restarted packager) repeated IVs, which under `cenc` reuses the AES-CTR keystream. `EncryptConfig::new` now takes the `IvGen` as a required argument, `IvGen::Counter` carries the caller's `base`, and the documentation states that two stages under one key need disjoint IV spaces from a CSPRNG or a partitioned counter (#4936).
+- **A hostile multi-key `senc` is bounded.** `CencDecryptStage` validates a multi-key subsample map against the sample length before building per-key shares, so a map declaring `0xFFFFFFFF` protected bytes is refused instead of expanding into millions of filler runs (#4934).
+- **One copy of each content key.** Decryption keeps only the KID per track, `KeyMap` entries are boxed `Zeroizing` values, and the AES key schedules are zeroized (#4937).
+- The new `cpix` feature takes a required `broadcast_cpix::TrustedTransport` for every document, because CPIX signatures are not verified and a `ValueMAC` does not bind a key to its KID (#4971). This was settled before the feature first shipped.
+
+## Highlights
+
+- **LL-HLS parts follow `PART-TARGET`.** A segment is now the exact byte concatenation of its parts; parts of a reordering video stream end on reorder-group boundaries and the stated `PART-TARGET` grows to the measured group; audio-anchored and audio-only tails are cut within the target; no part states `DURATION=0`; and every over-target part is reported as `PART_TARGET_UNFIT` (#4970, #4980-#4986). The parts and segments of affected streams change, so this is listed as technically breaking.
+- **Enhanced RTMP in FLV and RTMP** (#4534): the FLV demuxer reads HEVC, VVC, AV1, VP9, VP8, Opus, FLAC, AC-3, E-AC-3 and MP3 tracks and each multitrack `trackId` as its own track; `FlvMuxStage` and `RtmpMuxStage` write them, and the CLI's `flv` output carries them, checked by `ffprobe` and `ffmpeg`.
+- **AV1 and VP9 CENC.** `CencEncryptStage` writes AV1 subsample maps for `cenc` and `cbcs` per the AV1 ISOBMFF binding 1.3.0 §4.1, and VP9 maps that keep every uncompressed header and the superframe index clear.
+- **CPIX** (feature `cpix`): DASH-IF CPIX 2.3 usage rules pick one content key per track and produce the `KeyMap`, IVs and `pssh` boxes the CENC stages take.
+- **Bounded memory.** A forward-only progressive MP4 is read one sample at a time (a 30 MiB capture peaks at 1.7 MB instead of 68 MB), the TS demuxer reuses its resync buffer, and display tracking no longer allocates in the steady state.
+- `MatroskaDemux` reads AV1, drops a track whose `CodecPrivate` cannot be parsed instead of failing the file, and announces declared tracks that carried no Block.
+
+## Upgrading
+
+Pass an `IvGen` to `EncryptConfig::new` (a persisted `next_counter` becomes `IvGen::Counter`'s `base`; `CencEncryptStage::resume` is gone, use `new`). Pass a `TrustedTransport` to `cpix::plan`. Consumers of LL-HLS output should expect segments made of several `moof` boxes and `mfhd.sequence_number` counting parts. These are technically breaking and ship as a patch under the workspace's 0.x policy.
+
+## Changes in detail
+
 ### Changed
 
 - Technically breaking: LL-HLS parts of a reordering video stream fit `PART-TARGET` (RFC 8216bis section 4.4.4.9) when the stream's reorder groups are no longer than its first ones: the segmenter measures the anchor's first reorder groups with its frame grid and, when the longest is longer than the target, states a `PART-TARGET` of that group, so parts end on group boundaries, present one stretch of time and stay within the target (`h264-aac.ts` at a 120 ms target now states 160 ms and cuts 160 ms parts, where they overran 120 ms). No part is cut before the groups are measured. A longer group that comes later (`france2.ts` lengthens its groups from 3 to 8 frames) still ends its part at the group's end, over the target, reported as `PART_TARGET_UNFIT`; cutting inside the group would keep the target but Apple's validator reports such parts as a frame-rate change, a choice left open (#4980). The parts of such streams change.

@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+`regen_psi` splits a PAT of more than 253 programmes across sections instead of dropping it, and the honour and restamp modes treat a backward PCR step of 100 ms or less without `discontinuity_indicator` as the TR 101 290 2.3b break it is (#4902, through `mpeg-ts` 0.12.1). `TsFix::take_damage` reports an over-cap PMT that is forwarded unchanged.
+
+## Changes in detail
+
 ### Added
 
 - `TsFix::take_damage()` drains conformance findings. An over-cap PMT is reported once per programme and content on its PID as `MetadataUninterpreted` with the typed cap cause: the PMT is forwarded unchanged because it cannot be rebuilt in-cap.

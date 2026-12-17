@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+PAT, CAT, TSDT and PMT serialization now refuses a section over the 1021-byte H.222.0 cap, and a PMT descriptor loop over 1023 bytes, with a typed `Error::LimitExceeded` instead of writing a section a receiver cannot take; parsing stays best effort. `tables::psi_split::split_psi_loop` builds the minimal set of in-cap PAT or CAT sections for a large list, which `ts-fix` and `ts-remux` now use. Section version gating does one tree operation per section instead of three.
+
+## Changes in detail
+
 ### Added
 
 - `tables::psi_split::split_psi_loop` builds the minimal sequence of in-cap PAT/CAT sections, with `section_number` / `last_section_number` set, so callers can emit a large program list or descriptor loop instead of dropping it.

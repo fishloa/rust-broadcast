@@ -2,6 +2,12 @@
 
 _Released 2026-12-17._
 
+This release implements **Enhanced RTMP v2** (Veovera E-RTMP, v2-2026-11-22-r2, #4534): the `ExVideoTagHeader`/`ExAudioTagHeader` bodies with FourCC codecs, every packet type, `ModEx` with nanosecond timestamp offsets, all three multitrack forms and `colorInfo`; capability negotiation in `connect` (`ertmp::EnhancedCaps`, with `check_publish`/`select_publish` deciding what a server offered); reconnect requests; and publishing FourCC codecs and further tracks as `OneTrack` multitrack messages. Chunk reassembly of a burst of small messages is about 175 times faster. Two new fuzz targets cover the server past the handshake and the E-RTMP tags.
+
+`SoundFormat` 9 is now `SoundFormat::ExHeader` rather than `Reserved(9)`, which a caller matching on it sees as a change.
+
+## Changes in detail
+
 ### Added
 
 - New fuzz target `sec_rtmp_server_post_hs` drives `ServerSession` past a valid handshake into `connect`/`createStream`/`publish` before feeding arbitrary chunk bytes, with the `dict.rtmp` command dictionary and a shared entry point used by the crate regression test (#4944).

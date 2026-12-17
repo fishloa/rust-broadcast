@@ -2,6 +2,12 @@
 
 _Released 2026-12-17._
 
+`broadcast-common` 15.3.0 is an additive minor. The shared XML tree keeps the namespace URI each element and attribute resolved to (`Elem::ns_uri`, `Attr::ns_uri`), which `broadcast-cpix` needs to record usage-rule filters of any namespace; namespace declarations are now normalised as Namespaces in XML 1.0 §3 requires. `crc32_mpeg2` gains a streaming form (`INIT`, `update`, `finish`) that `mpeg-ts` uses to check a section's CRC without copying it, and `compute` is about 80% faster through eight-byte table folding, with identical results.
+
+Publish this before `mpeg-ts` 0.12.1, `broadcast-cpix` 0.1.0 and the other crates of the wave that require 15.3.0.
+
+## Changes in detail
+
 ### Added
 
 - `xml::Elem::ns_uri` and `xml::Attr::ns_uri` keep the namespace URI each element and attribute resolved to, so an owner can re-emit an element of a namespace its `Namespace` classifier does not name (CPIX `xs:any` usage-rule filters). Both structs are `#[non_exhaustive]`, so the new fields are additive (minor). Existing readers see the same tree as before.

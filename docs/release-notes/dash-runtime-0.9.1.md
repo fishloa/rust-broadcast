@@ -2,6 +2,27 @@
 
 _Released 2026-12-17._
 
+## Security
+
+The URL policy every MPD-derived URL passes (http or https only, no scheme downgrade, origin pin) now also covers Alternative MPD `@uri` and ImportedMPD URLs and the final URL of an import answer, so an MPD cannot steer the client to a URL the policy refuses elsewhere (#4942). Both features are new in this release, so no published version was exposed. Superseded Representations release their state, and remembered Alternative MPD events are pruned and bounded by the caller's `DashBounds::with_max_alternative_events`, so a live MPD that renames Representations or adds events on every refresh no longer grows the client without limit (#4939, #4941).
+
+## Highlights
+
+This release implements most of what ISO/IEC 23009-1:2026 added for players:
+
+- **Alternative MPD insertion and replacement** (5.16), with `@clip`, `@returnOffset`, `@executeOnce`, `@noJump`, MPD updates during the alternative, a cut in decode order and the new `Output::PresentFrom` for decode-only lead-ins; `DashClient::seek_to` and `playhead`.
+- **`MPD@type="list"`** (5.3.2.6): Linked Periods resolved through `Action::FetchImportedMpd` and merged per step 3.
+- **Segment Sequences** (5.3.9.7) addressed as Partial Segments with closed-form lookups; nested patterns are refused with a typed cause because the edition contradicts itself (open upstream as MPEGGroup/DASHSchema#175).
+- **Annex I request parameters** as query or header on every request type the client issues; **CMCD version 2** (CTA-5004-B), checked against `@svta/cml-cmcd`; Annex L non-linear selections, 5.8.5.16 supplementary video and an Annex M ARI index.
+- **DASH-IF Live Media Ingest**, both ends, sans-IO: an Interface-2 receiver and sender (HLS or DASH) and an Interface-1 CMAF sender and source, interoperating with livesim2's `cmaf-ingest-receiver`.
+- A live Period entered from the one before continues each lane after the media it already requested, instead of fetching and delivering segments twice (#4967, #4997).
+
+## Upgrading
+
+`Action::{FetchMpd, FetchInit, FetchIndex, FetchSegment}` carry a `headers` field to send; `mpd::urls::segment_url_query` is replaced by `request_params`; a Partial Segment's `ResourceId::Segment::number` counts Partials. These are technically breaking and ship as a patch under the workspace's 0.x policy.
+
+## Changes in detail
+
 ### Changed
 
 - Technically breaking: `Action::{FetchMpd, FetchInit, FetchIndex, FetchSegment}` gained `headers: Vec<(String, String)>`, the Annex I request headers to send with that request. Code that constructs these variants or destructures them without `..` must handle the field (#4603).

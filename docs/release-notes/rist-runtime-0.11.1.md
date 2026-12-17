@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+This release adds the **RIST Main Profile** (VSF TR-06-2:2024) tunnel (#4542): the GRE header and packet, the VSF EtherType, Reduced Overhead packets, keep-alives with capability flags and the Future Nonce Announcement, all round-tripping every datagram of librist 0.2.18 captures; a sans-IO `tunnel::endpoint::Tunnel` that interoperates with `ristsender`/`ristreceiver` in both directions, clear and PSK; and `tunnel::psk` (feature `psk`), AES-128/256-CTR under a PBKDF2 key with the TR-06-2:2024 IV layout (the insecure 2020 layout and zero nonces are refused). Nonces come from the caller's `NonceSource`, a counter wrap without a fresh nonce refuses to send rather than reuse a keystream block, and a key only acts once it has decrypted traffic. The module documentation states what PSK, which has no authentication, cannot protect against. Bonding (TR-06-1 §5.4) is verified through the existing `arq::Receiver` on librist's redundant and load-share captures. All additive; a 0.x patch under the workspace policy.
+
+## Changes in detail
+
 ### Added
 
 - RIST Main Profile, VSF TR-06-2:2024 (#4542): the `tunnel` module with the GRE header and packet (§5.1, §7.1: `RV`, `H`, Key/Nonce, Sequence Number, reserved bits kept), the VSF EtherType and packet header (§5.2), Reduced Overhead packets in the VSF and legacy encapsulations and full datagrams (§5.3), the keep-alive with its capability flags (§5.6.3) and the Future Nonce Announcement (§7.6), all round-tripping every datagram of librist 0.2.18 captures.

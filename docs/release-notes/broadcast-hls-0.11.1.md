@@ -2,6 +2,21 @@
 
 _Released 2026-12-17._
 
+## Security
+
+A playlist with a large `EXT-X-MAP` or `EXT-X-KEY` URI used to be copied into every segment it applied to, so a hostile playlist could make a parser hold the URI size times the segment count. Maps and keys are now shared handles (`SharedMap`, `SharedKey`) held once, and whole-playlist rendering is linear instead of re-reading every earlier key for each segment (#4938, #4957).
+
+## Highlights
+
+- `MasterPlaylist::parse_tolerant` and `parse_with_options` read `#EXT-X-MEDIA`, `#EXT-X-STREAM-INF` and `#EXT-X-I-FRAME-STREAM-INF` with safe defaults where a value cannot be represented, and keep each entry's source line and original attributes for validators (#4878).
+- A strict parse that refuses an `#EXT-X-MEDIA` rule returns `Error::MasterAttributeViolation` with a typed `MasterAttributeViolationKind` instead of prose.
+
+## Upgrading
+
+`MediaSegment::map` and `OpenSegment::map` hold a `SharedMap`; `segment_keys`, `segment_key_results`, `open_segment_key` and `keys_at_maps` yield `SharedKey`; `Error::UnsupportedKeyFormat::keyformat` is an `Arc<str>`. These are technically breaking and ship as a patch under the workspace's 0.x policy.
+
+## Changes in detail
+
 ### Changed
 
 - Technically breaking: `MediaSegment::map` and `OpenSegment::map` now hold `SharedMap`, a cheap shareable handle to one `EXT-X-MAP`: parsing a playlist with a large map no longer allocates a copy of it for every segment (#4938). `OpenSegment::with_map` accepts either a `MapTag` or a `SharedMap`; `SharedMap::same_source` compares handles without reading their contents.

@@ -2,6 +2,16 @@
 
 _Released 2026-12-17._
 
+## Highlights
+
+- **T-STD buffer model** (`tstd_model`, #4532): a sans-IO model of the H.222.0 §2.4.2 system target decoder (Bsys, audio Bn, video MBn/EBn with the leak method), sizing DVB AC-3/E-AC-3 and DTS buffers from ETSI TS 101 154. `ConformanceMonitor` drives it for one programme when `Config::with_tstd_reporting` is set and reports overflow and underflow as 3.3 `Buffer_error`, MBn not emptied as 3.9 and data delay as 3.10. With reporting off the indicator stream is unchanged. Anything the model cannot size, MPEG-2 video among it, is reported as `Event::Unmodelled` rather than guessed.
+- **Indicator 2.3b** fires on a backward PCR step of any size without `discontinuity_indicator` (#4902), through `mpeg-ts` 0.12.1.
+- `ConformanceMonitor::feed` parses each PSI/SI section once and skips sweeps until a timer can expire: a 300-sub-table EIT load feeds 95% faster.
+
+New dependency: `broadcast-bitstream` 0.2.1, to split audio PES packets into coded frames.
+
+## Changes in detail
+
 ### Fixed
 
 - Indicator 2.3b fires on a backward PCR step of any size without `discontinuity_indicator` (#4902); `rules::pcr_discontinuity` returns `Backward` for it instead of `WithinRange` when the step is 100 ms or less.

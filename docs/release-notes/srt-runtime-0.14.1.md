@@ -2,6 +2,31 @@
 
 _Released 2026-12-17._
 
+## Security
+
+**Upgrade every encrypted SRT deployment and rotate its passphrases.** Three defects in the key-refresh path of `srt-runtime` 0.13.0 (#4267) through 0.14.0 are fixed here.
+
+- **Refreshed keys were wrapped under an empty passphrase (high).** The tokio driver (`SrtSocket::connect`, every `SrtListener` accept and every rendezvous connection) built its `Link` without the connection's passphrase. Each refreshed stream key (SEK) was therefore wrapped under a key-encrypting key derived from an empty passphrase and the Salt, which the refresh message carries in clear. Anyone able to capture the UDP stream could unwrap every refreshed key and decrypt all payload sent after the first key refresh (2^25 - 4000 packets into the stream under `KmRefreshThresholds::RECOMMENDED`, sooner with shorter thresholds). An on-path attacker could also inject a refresh wrapped the same way and have the receiver install a key of the attacker's choosing. The first key, wrapped under the real passphrase during the handshake, was not exposed. A libsrt peer refuses such a refresh (`BADSECRET`) and stopped receiving, but two of our own endpoints agreed on the same wrong key, so the defect did not show in self-tests. Fixed in #5007 (#4998, #4994).
+- **A refused refresh fell back to cleartext.** When a refresh could not be announced (no passphrase, too short a refresh seed, or key material that could not be built), the link switched to a parity with no installed key and sent the following DATA packets unencrypted. It now keeps encrypting under the current key and ends with `LinkEnd::KeyExhausted` if that key's packet budget runs out first. Fixed in #5007 (#4998).
+- **A late key confirmation could overwrite the send key.** The refresh schedule counted packets independently of the key in use. When the peer confirmed a refreshed key late, the next refresh installed a new key under the parity the link was still sending with, so the packets that followed were encrypted under a key the peer did not hold: silent corruption, since AES-CTR has no authentication. The schedule now counts packets sent under the current key, installs only under the other parity after its previous key is retired, and switches only to a key it freshly announced and the peer confirmed. Fixed in #5011 (#5000) and #5014 (#5008).
+
+The release also closes three ways the AES-CTR keystream could repeat: the connection Salt and SEK are now derived inside the library from a secret seed and a fresh per-connection nonce instead of being taken from a reusable configuration (#4973), reconnect attempts of one caller session derive distinct refresh material (#4935), and links built from one refresh seed no longer draw the same refreshed keys (#4988). The ARQ receiver bounds a loss gap by the flow window before enumerating it, so a sequence number at the half-range tie can no longer make it allocate a near-2^31 loss list (#4959).
+
+**What to do:** upgrade to 0.14.1, and rotate any passphrase used on an SRT connection that may have been captured and ran long enough to refresh its key. There is no configuration switch that avoids the defect on 0.13.0 to 0.14.0 other than not encrypting with key refresh.
+
+## Upgrading
+
+This is a 0.x patch release under the workspace version policy, but the key-material API changed to make the fixes above hold by construction; every such change is listed under "Changed" with a "Technically breaking" prefix.
+
+- Build encryption with `CryptoConfig::new(passphrase, seed)`, where `seed` is a `KeySeed` of at least `key_schedule::MIN_SEED_LEN` bytes from a cryptographically secure generator. An empty passphrase is `Error::InvalidConfig` and a short seed `Error::SeedTooShort`. The raw Salt and SEK fields are gone: no caller-chosen key material reaches the wire.
+- `CallerHandshake::new` and `RendezvousHandshake::new` take a `handshake_sm::ConnectionNonce`, consumed by value. The tokio paths draw one from the OS for every connection.
+- `CallerParams::with_passphrase` is deleted; set the cipher and `HandshakeConfig::with_crypto(Some(CryptoConfig::new(passphrase, seed)?))`. `CallerLink::new` and `CallerLink::connect` now return `Result`.
+- `km_refresh::KmRefreshDriver` and `KmRefreshEvent` are deleted; the schedule lives in `Link` and is still configured with `KmRefreshThresholds`.
+
+The `srt-live-transmit` interop suite now runs all four directions under AES-128 and AES-256 and requires at least two key switches on the wire, so a refresh that libsrt refuses fails the test. A new fuzz target, `sec_srt_link`, drives the established link.
+
+## Changes in detail
+
 ### Security
 
 - **Security (high): refreshed SRT keys were protected by no secret on tokio connections, since 0.13.0 (#4267) (#4998).** The `io` driver (every `SrtSocket::connect`, `SrtListener` accept and rendezvous connection) built its `Link` without the connection's passphrase, so every refreshed SEK was wrapped under a KEK derived from an empty passphrase and the Salt, which the refreshed KMREQ carries in clear. A passive observer of the UDP stream could unwrap every refreshed key and decrypt all payload sent after the first key refresh (announced 2^25 - 4000 packets into the stream under `KmRefreshThresholds::RECOMMENDED`, sooner with shorter `IoConfig::km_refresh_thresholds`); the stream's first key, wrapped under the real passphrase at the handshake, was not exposed. An on-path attacker could also inject a KMREQ wrapped under the same empty-passphrase KEK and have our receiver install a key of its choosing. Against a real libsrt peer the refreshed KMREQ was refused as `BADSECRET` and payload stopped after the first refresh; two of our own endpoints agreed on the same wrong KEK, so the defect was invisible in self-tests. Now the handshake carries the passphrase with the negotiated keys (`NegotiatedParams::passphrase`), every `Link` takes it from there, and a link holding a negotiated SEK but no (or an empty) passphrase refuses to announce or accept a refreshed key: the refusal is counted in `LinkCounts::key_refresh_failed` and reported as damage, and no KEK is ever derived from an empty passphrase. Rotate any passphrase used on an SRT connection that ran long enough to refresh its key (#4994, #4998).

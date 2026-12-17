@@ -2,6 +2,28 @@
 
 _Released 2026-12-17._
 
+## Security
+
+Three hostile-input amplifications in the reader are closed:
+
+- `ItemReader` deep-copied an associated property for every association, so a still image with one large opaque property and thousands of repeated associations amplified its heap by the association count. Properties are now shared and each item/property pair is kept once (#4930).
+- A `moof` with many track fragments for an undeclared track spent quadratic time moving the warning queue; warnings now drain in constant time and the finding is reported once per track per fragment (#4931).
+- A file of many small `sidx` boxes cost quadratic CPU and an unbounded seen-set; the reader now remembers at most the caller's `max_remembered_indexes` offsets with map lookup (#4932).
+
+## Highlights
+
+- **Writer data-loss fixes.** An append-only `ProgressiveWriter` no longer drops samples whose bytes an alias already wrote or that are empty, and `finish` refuses to close with samples still in the reorder buffer (#5001). A rewrite whose source names one offset for two chunks of different lengths now writes the longer sample whole (#5002, found by the `isobmff_whole_file` fuzz target).
+- **CMAF Addressable Resource Index** (`cmaf_ari`, ISO/IEC 23009-1:2026 Annex M.2), built from the specification; no ARI file exists publicly.
+- **Apple Stereo Video 1.0** boxes (`cams`, `blin`, `cmfy`, `dadj`, `proj`/`prji`/`rect`, `hfov`), citing the final 1.0 text instead of the beta.
+- Spec-only typed boxes for twelve codes from held final specifications, 21 more MP4RA identifier codes, and `BoxHeaderForm` so every box keeps its encoded `size` form. The MP4RA tables now count no held-but-untyped code.
+- `fragmented_segment` copies an unprotected fragment's media once instead of four times.
+
+## Upgrading
+
+`FragmentInfo::layout` is an `Arc<FragmentLayout>` (technically breaking; dereference it as before). This ships as a patch under the workspace's 0.x policy.
+
+## Changes in detail
+
 ### Changed
 
 - Technically breaking: `FragmentInfo::layout` is now an `Arc<FragmentLayout>` rather than an owned `FragmentLayout`; the reader's pending fragment layout is shared too, and a resolved fragment's info is moved to the caller instead of copied, so reading a fragmented file no longer deep-copies each fragment's recorded wire layout twice. No layout bytes or field values change (#4946).

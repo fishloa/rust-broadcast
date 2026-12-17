@@ -2,6 +2,20 @@
 
 _Released 2026-12-17._
 
+## Highlights
+
+- **HLS reload checks.** `HlsReloadState` applies the RFC 8216bis §6.2.1/§6.2.2 rules across successive reloads of one Media Playlist (sequence monotonicity, segment identity, target-duration stability, start-only removal, `ENDLIST` and EVENT/VOD append-only), and `watch --hls-reload <FILE>` runs them on the caller's interval with per-rule Prometheus counters (#4878).
+- **Alternate renditions.** `check_hls_playlist` applies the `#EXT-X-MEDIA` rules of §4.4.6.1-§4.4.6.2 and the applicable Apple authoring items through the tolerant `broadcast-hls` read. The invented `hls-media-instream-id-on-non-cc` rule is removed: `INSTREAM-ID` is optional outside closed captions.
+- **DVB-DASH.** `check_dash_mpd` applies 24 rules of ETSI TS 103 285 V1.4.1 clause 4 to an MPD naming a DVB DASH profile, each a typed `DvbDashRule` with clause and severity (#4539).
+- **VP9.** `vpcc-bitstream-mismatch` compares a `vpcC` record with its track's VP9 bitstream (#4543).
+- A live watch no longer keeps one allocation per TS sync loss, and checking thousands of equivalent rendition groups is linear (#4940, #4943).
+
+## Upgrading
+
+`check_container_codec` and `ContainerCodecChecker::new` take the caller's `&Vp9Limits` (build it with `Vp9Limits::for_profile`), and `ContainerCodecChecker` no longer implements `Default`. JSON findings keep the bare-integer `pid` field; an HLS media sequence number appears in a new optional `msn` field. The first is technically breaking and ships as a patch under the workspace's 0.x policy.
+
+## Changes in detail
+
 ### Changed
 
 - Technically breaking: `check_container_codec` takes a fourth argument, the caller's `&broadcast_bitstream::vp9::Vp9Limits` for the VP9 frame walk, and `ContainerCodecChecker::new` takes the same `&Vp9Limits` (it took nothing); `ContainerCodecChecker` no longer implements `Default`. Pass `Vp9Limits::for_profile(profile)` (#4543).

@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+Multi-section PATs and CATs are now collected and regenerated as complete section sets, so a large programme list or a split CAT keeps every programme and EMM PID and a repeated cycle no longer bumps the output version; a `max_programmes` above 253 is therefore no longer a configuration error, and `ConfigError::Programmes` is removed (technically breaking, a 0.x patch under the workspace policy). An unflagged backward PCR step of 100 ms or less is reported as an unflagged jump (#4902, through `mpeg-ts` 0.12.1).
+
+## Changes in detail
+
 ### Changed
 
 - Technically breaking: `ConfigError::Programmes(usize)` is removed. A large `max_programmes` is no longer a configuration error because regenerated PATs may span sections.

@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+`ByteMerge` gains `MergePolicy::Hitless2022_7`: SMPTE ST 2022-7 seamless protection switching over `st2022`'s `SeamlessMerger`, merging redundant RTP paths into one stream in sequence order and reporting each run no path delivered as `Damage` (#4536). An LL-HLS audio follower sizes its parts to the leader's actual part target, so they stay within `PART-TARGET` when the leader's reorder groups raise it (#4982), and a Matroska file whose every track is refused maps to `FileReaderError::NoPlayableSamples`. The unused optional `serde` dependency is gone; the feature stays as a no-op so enabling it still builds.
+
+## Changes in detail
+
 ### Fixed
 
 - An audio follower states whole audio frames covering the leader's own part target when the leader's is longer than the configured one (a reorder group longer than the target, transmux #4980), so its parts, cut at the leader's, stay within its `PART-TARGET`: `AudioFollower::set_leader_part_target`, called by `ProgramSegmenter` with each batch of leader part boundaries, and `take_part_target` hands out a new target when that changes it (#4982).

@@ -2,6 +2,17 @@
 
 _Released 2026-12-17._
 
+This release adds two codecs and removes per-picture allocations from the hot paths. It is a 0.x patch under the workspace version policy although it is largely additive.
+
+- **AV1** (`av1`, default on): OBU walkers for low-overhead and Annex B streams, the whole `uncompressed_header()` with caller-threaded reference state, tile-group layout, temporal-unit classification and `tile_data_ranges` for CENC subsample maps; verified frame by frame against FFmpeg's `trace_headers` on twelve libaom streams.
+- **VP9** (`vp9`, default on, de facto: VP9 bitstream v0.6 pinned by the libvpx test vectors): the uncompressed header with caller-held `Vp9StreamState` and `Vp9Limits`, and the Annex B superframe index read and written as libvpx lays it out.
+- `nal::sei_messages_in` and inline slice-header reads remove the per-picture allocations of SEI and slice-id walks (#4949, #4951); the Annex B access-unit splitter no longer rescans leading junk or rebuilds its buffers (#4933, #4952); RBSP unescape is 96% faster on a 64 KiB NAL.
+- An H.264 SPS with `frame_mbs_only_flag = 1` skips the slice-header walk, so a malformed slice under it classifies as `Frame` rather than `Unknown` (#4950).
+
+Requires `broadcast-core` 0.1.2 for its LEB128 reader.
+
+## Changes in detail
+
 ### Changed
 
 - H.264 access-unit classification skips the full slice-header walk when the SPS has `frame_mbs_only_flag = 1`: `field_pic_flag` is absent then, so a progressive picture is always a frame. A malformed slice under such an SPS now classifies as `Frame` rather than `Unknown`, because no header is walked; field/MBAFF classification and every fixture test are unchanged. The TS read path retires 12.3% fewer instructions on the progressive capture (#4950).

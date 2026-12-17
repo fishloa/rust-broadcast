@@ -2,6 +2,10 @@
 
 _Released 2026-12-17._
 
+The MPD model reads and writes the ISO/IEC 23009-1:2026 Event bodies (Alternative MPD insertion and replacement, Annex L selections) instead of refusing them, the supplementary video descriptor's `SupVideoInfo`, the rest of the `AdaptationSet` Table 6 attributes (for the DVB-DASH checks in `media-doctor`), `$SubNumber$`, and the 2016 URL-query and HTTP-header parameter descriptors. A Segment Sequence pattern nested inside a pattern is marked `Unsupported::NestedSegmentSequencePattern`, because the edition contradicts itself there (open upstream as MPEGGroup/DASHSchema#175). All additive; `dash-runtime` 0.9.1 builds on it.
+
+## Changes in detail
+
 ### Added
 
 - `StreamEvent::payload` (`EventPayload`) types the Event bodies of ISO/IEC 23009-1:2026: `InsertPresentation` and `ReplacePresentation` (5.16.3-5.16.5, `AlternativeMpd`, `ReplacePresentation`) and Annex L's `SelectionInfo`/`Selection`; they are read and written instead of being refused. A document naming the alternative MPD in `@url` (Shaka Player's test asset) where the schema has `@uri` is read, recorded as `UriAttribute::Url` and written back as found. `Descriptor::sup_video_info` carries the `SupVideoInfo` child of a supplementary video descriptor (5.8.5.16; the schema declares `SupVideoInfoType` but no element of it, so the element is read and written in the MPD namespace as the text specifies). Only foreign-namespace payloads remain `Unsupported::EventXmlPayload`; a DASH body that breaks its schema type is kept as `Unsupported::EventPayloadInvalid` instead of refusing the whole MPD, and `SupVideoInfo` is read in any namespace (#4605).

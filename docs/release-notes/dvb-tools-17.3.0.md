@@ -2,9 +2,7 @@
 
 _Released 2026-12-17._
 
-### Changed
-
-- Lockstep release; no functional changes.
+Lockstep release; no functional changes.
 
 ---
 
