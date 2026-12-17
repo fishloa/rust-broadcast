@@ -57,10 +57,14 @@ async fn push_and_collect(
     samples: Vec<(broadcast_core::ids::TrackId, Sample)>,
     cancel_second_flush: bool,
 ) -> Vec<(u16, Vec<u8>)> {
-    let port = test_fixtures::process::free_udp_port();
-    let socket = UdpSocket::bind(("127.0.0.1", port))
-        .await
-        .expect("bind receiver");
+    let socket = loop {
+        let port = test_fixtures::process::free_udp_port();
+        match UdpSocket::bind(("127.0.0.1", port)).await {
+            Ok(socket) => break socket,
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("bind receiver: {error}"),
+        }
+    };
     let addr = socket.local_addr().expect("local addr");
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4096);
     tokio::spawn(async move {

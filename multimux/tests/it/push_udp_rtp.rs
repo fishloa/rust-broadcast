@@ -39,9 +39,15 @@ async fn receiver(
     port: u16,
     carriage: Carriage,
 ) -> (std::net::SocketAddr, mpsc::Receiver<Datagram>) {
-    let socket = UdpSocket::bind(("127.0.0.1", port))
-        .await
-        .expect("bind receiver");
+    let socket = loop {
+        match UdpSocket::bind(("127.0.0.1", port)).await {
+            Ok(socket) => break socket,
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+                return Box::pin(receiver(test_fixtures::process::free_udp_port(), carriage)).await;
+            }
+            Err(error) => panic!("bind receiver: {error}"),
+        }
+    };
     let addr = socket.local_addr().expect("local addr");
     let (tx, rx) = mpsc::channel(4096);
     tokio::spawn(async move {
