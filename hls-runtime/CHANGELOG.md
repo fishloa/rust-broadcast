@@ -15,6 +15,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Playlist map handling compares shared handles by source before falling back to value comparison and resolves a repeated initialization-section URI once per playlist, so a large `EXT-X-MAP` costs one comparison and one URL parse per reload (#4938).
 - Playlist handling builds on `broadcast_hls::SharedMap`, so a large `EXT-X-MAP` is held once rather than once per segment (#4938).
 
+### Fixed
+
+- `HlsOrigin::set_part_target` keeps the largest `PART-TARGET` ever announced instead of replacing it, so a source reconnect probing a shorter target cannot shrink `EXT-X-PART-INF:PART-TARGET` mid-playlist (#4992).
+
 ### Documentation
 
 - README, rustdoc and examples use the `for_profile` preset as it is instead of overriding a bound with `NonZero*::MAX`.

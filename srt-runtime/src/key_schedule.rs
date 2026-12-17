@@ -6,8 +6,14 @@
 //! an SEK from the caller either. A reusable [`crate::handshake_sm::CryptoConfig`] carries a
 //! secret [`KeySeed`]; each connection's Salt and SEK are [`derive`]d from that seed and a
 //! [`ConnectionNonce`] the connection consumes, inside the handshake engine that puts them on the
-//! wire. The same function derives a link's refreshed keys (§6.1.6, from its refresh seed and
-//! draw counter) and a [`crate::CallerLink`]'s Socket ID, ISN, refresh seed and nonce.
+//! wire. The same function derives a link's refreshed keys (§6.1.6, from its refresh seed, the
+//! link's own initial Salt and SEK, and a draw counter) and a [`crate::CallerLink`]'s Socket ID,
+//! ISN, refresh seed and nonce.
+//!
+//! A refresh seed is a plain value too, and a host may build several links from the same one;
+//! each link's draw counter starts at zero. The link's initial Salt and SEK, which the initiating
+//! side derived from the connection's own [`ConnectionNonce`] (or the initiating peer drew), are
+//! mixed into every refreshed key, so two links of one refresh seed never draw the same key.
 //!
 //! # Why a random nonce, not a counter
 //!
@@ -49,6 +55,41 @@ const LABEL_CONNECTION_SEK: &[u8] = b"srt-sek";
 const LABEL_REFRESH_SALT: &[u8] = b"srt-refresh-salt";
 #[cfg(feature = "link")]
 const LABEL_REFRESH_SEK: &[u8] = b"srt-refresh-sek";
+#[cfg(feature = "link")]
+const LABEL_REFRESH_LINK: &[u8] = b"srt-refresh-link";
+
+/// What one link mixes into every refreshed key: derived from its initial Salt and SEK, the
+/// per-connection secret the handshake settled. Wiped when dropped.
+#[cfg(feature = "link")]
+pub(crate) type LinkRefreshId = Zeroizing<[u8; DERIVED_LEN]>;
+
+/// The [`LinkRefreshId`] of a link whose handshake settled `initial_salt` and `initial_sek`.
+#[cfg(feature = "link")]
+pub(crate) fn link_refresh_id(
+    initial_salt: Option<&[u8; SALT_LEN]>,
+    initial_sek: Option<&[u8]>,
+) -> LinkRefreshId {
+    Zeroizing::new(derive(
+        initial_sek.unwrap_or_default(),
+        LABEL_REFRESH_LINK,
+        initial_salt.map_or(&[][..], |salt| &salt[..]),
+    ))
+}
+
+/// The refreshed Salt and `key_len`-byte SEK a link draws for its `draw`th refresh, from the
+/// refresh `seed` and the link's own `link` id.
+#[cfg(feature = "link")]
+pub(crate) fn refresh_keys(
+    seed: &[u8],
+    link: &LinkRefreshId,
+    draw: u64,
+    key_len: usize,
+) -> StreamKeys {
+    let mut input = Zeroizing::new([0u8; DERIVED_LEN + core::mem::size_of::<u64>()]);
+    input[..DERIVED_LEN].copy_from_slice(&link[..]);
+    input[DERIVED_LEN..].copy_from_slice(&draw.to_be_bytes());
+    stream_keys(seed, KeyPurpose::Refresh, &input[..], key_len)
+}
 
 /// The value `seed` derives under `label` for `input`: `SHA-256(seed || label || input)`.
 /// Nothing it returns is a secret by itself; the seed is.
