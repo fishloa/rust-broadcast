@@ -799,12 +799,17 @@ fn realtime_arrival_soak_at_25_50_and_60_fps_holds_under_max_hold_without_reanch
             "fps {fps}: worst latency {:?} > {max_latency}",
             report.worst_latency
         );
-        // No single-instant burst larger than the frame being released: each
-        // frame's own packets are spaced across its window (spread 1 over the
-        // learned interval), so at most one packet of a normal frame lands on
-        // an instant; the only multi-packet instant is a frame overtaken and
-        // flushed at the arrival of the next frame (one such flush per frame).
-        let _ = report.max_burst;
+        // No single-instant burst larger than the backlog being released: a
+        // 200 ms stall releases the frames that became due while stalled (at
+        // most 200 ms / frame interval + 2), each at most 300 packets (an I
+        // frame). Outside a stall an instant holds one frame's packets only
+        // (checked per packet in the loop above).
+        let stalled_frames = (200 * fps / 1_000 + 2) as usize;
+        assert!(
+            report.max_burst >= 1 && report.max_burst <= 300 * stalled_frames,
+            "fps {fps}: largest instant {} packets (stall backlog at most {stalled_frames} frames)",
+            report.max_burst
+        );
         assert!(
             report.packets >= fps as usize * 60 * 10,
             "fps {fps}: {} packets over 10 minutes",
@@ -868,7 +873,6 @@ fn a_source_restart_reanchors_once_with_or_without_on_discontinuity() {
         // arrival instant.
         let restart_step = 50i128;
         let restart_now = plus(start, restart_step * frame_ns);
-        let mut next_deadline = None;
         for k in 0..50i128 {
             let ts = after.wrapping_add(ticks_at(k, 25));
             let now = if k == 0 {
@@ -888,11 +892,9 @@ fn a_source_restart_reanchors_once_with_or_without_on_discontinuity() {
                 }
             }
             while let Some(deadline) = pacer.next_deadline() {
-                next_deadline = Some(deadline);
                 assert!(pacer.poll(deadline.max(now)).is_some());
             }
         }
-        let _ = next_deadline;
         if discontinuity {
             assert_eq!(reanchors, 0, "a flagged discontinuity anchors afresh");
             assert_eq!(
