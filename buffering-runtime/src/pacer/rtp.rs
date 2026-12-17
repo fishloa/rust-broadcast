@@ -19,17 +19,18 @@
 //!   the next frame arrives the previous delta stands in for it, or the
 //!   configured initial interval for the first frame. A step beyond the step
 //!   limit never changes it.
-//! - Each packet's **due time** is fixed when its frame is scheduled:
-//!   `frame due + step x ordinal`, `step = spread x window span`, where the
-//!   frame spans its nominal window `spread x interval` at its due time. A
-//!   frame whose due time is already past is spread only over the remainder
-//!   of that window (`due + spread x interval - now`), clamped at zero: it
-//!   ends where it would have ended, and a frame with nothing left is
-//!   released at once. Scheduling a later frame never changes a due time.
-//! - A frame arriving while the previous frame still has packets queued
-//!   releases the previous frame's remaining packets immediately, then
-//!   spreads the new one.
-//! - No packet is held past its frame's due time + `max_hold`.
+//! - A frame **starts** at the latest of its due time, its arrival and the
+//!   previous frame's last due time, so frames never reorder and no packet
+//!   is released early. It is spread over what remains of its nominal
+//!   window `[due, due + spread x interval]` after its start, clamped at
+//!   zero: it ends where it would have ended, and a frame with nothing left
+//!   is released at once.
+//! - Each packet's **due time** is `start + step x ordinal`, `step = span /
+//!   (packets - 1)`, fixed when the frame's successor arrives or when its
+//!   first packet leaves, whichever comes first. A frame pushed ahead of
+//!   time therefore spans exactly its own delta; nothing changes a due time
+//!   once fixed.
+//! - No packet is held past its frame's start + `max_hold`.
 //! - A frame over `max_burst_packets` is spread like any other frame and
 //!   reported as [`RtpPacingEvent::Overflow`].
 //!
@@ -227,26 +228,22 @@ impl RtpSpreadConfig {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Immediate<P> {
-    packet: P,
-    at: Instant,
-}
-
-#[derive(Debug, PartialEq, Eq)]
 struct Scheduled<P> {
     packets: VecDeque<P>,
     due: Instant,
-    step: Duration,
+    start: Instant,
+    step: Option<Duration>,
     released: usize,
 }
 
 impl<P> Scheduled<P> {
-    fn packet_due(&self) -> Option<Instant> {
+    fn packet_due(&self, ordinal: usize) -> Option<Instant> {
         let offset = self
             .step
+            .unwrap_or_default()
             .as_nanos()
-            .checked_mul(u128::try_from(self.released).ok()?)?;
-        let nanos = u128::from(self.due.as_nanos()).checked_add(offset)?;
+            .checked_mul(u128::try_from(ordinal).ok()?)?;
+        let nanos = u128::from(self.start.as_nanos()).checked_add(offset)?;
         u64::try_from(nanos).ok().map(Instant::from_nanos)
     }
 }
@@ -260,7 +257,7 @@ pub struct RtpSendPacer<P, const HZ: u32 = { super::clock::RTP_DEFAULT_CLOCK_RAT
     last_send: Option<u32>,
     interval: Duration,
     pending: VecDeque<Scheduled<P>>,
-    immediate: VecDeque<Immediate<P>>,
+    last_due: Option<Instant>,
     events: VecDeque<RtpPacingEvent>,
     releases: u64,
     overflows: u64,
@@ -281,7 +278,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             last_send: None,
             interval: spread.initial_interval,
             pending: VecDeque::new(),
-            immediate: VecDeque::new(),
+            last_due: None,
             events: VecDeque::new(),
             releases: 0,
             overflows: 0,
@@ -304,12 +301,10 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// Packets not yet released.
     #[must_use]
     pub fn queued(&self) -> usize {
-        self.immediate.len()
-            + self
-                .pending
-                .iter()
-                .map(|frame| frame.packets.len())
-                .sum::<usize>()
+        self.pending
+            .iter()
+            .map(|frame| frame.packets.len())
+            .sum::<usize>()
     }
 
     /// Packets released by [`poll`](Self::poll).
@@ -377,7 +372,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             });
         }
 
-        self.flush_pending(now);
+        self.fix_newest();
 
         let Ok(release) = self.core.observe(Reading::rtp(send, HZ, now)) else {
             return Ok(());
@@ -389,22 +384,27 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         if behind > self.spread.late_threshold {
             self.events.push_back(RtpPacingEvent::Late { by: behind });
         }
-        let due = release.at().unwrap_or(now);
-        let scheduled_due = due.checked_sub(behind).unwrap_or(Instant::ZERO);
-        let (frame_due, step) = self.schedule(scheduled_due, now, packets.len());
+        let due = release
+            .at()
+            .unwrap_or(now)
+            .checked_sub(behind)
+            .unwrap_or(Instant::ZERO);
+        let start = self
+            .last_due
+            .map_or(due.max(now), |last| due.max(now).max(last));
         self.pending.push_back(Scheduled {
             packets: packets.into(),
-            due: frame_due,
-            step,
+            due,
+            start,
+            step: None,
             released: 0,
         });
         Ok(())
     }
 
     /// Release the packet due at `now`, one per call, in queue order: the
-    /// packets of one frame leave in the order given, and the remaining
-    /// packets of a frame overtaken by the next one leave before any packet
-    /// of the new frame. A packet is not released before its due time.
+    /// packets of one frame leave in the order given and before any packet of
+    /// a later frame. A packet is never released before its due time.
     pub fn poll(&mut self, now: Instant) -> Option<P> {
         self.peek(now)?;
         self.take_released()
@@ -416,22 +416,15 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// the write succeeded.
     #[must_use]
     pub fn peek(&self, now: Instant) -> Option<&P> {
-        if let Some(front) = self.immediate.front() {
-            return now.checked_duration_since(front.at).map(|_| &front.packet);
-        }
-        let frame = self.pending.front()?;
-        let ready = frame.packet_due()?.min(self.hold_limit(frame.due));
-        now.checked_duration_since(ready)?;
-        frame.packets.front()
+        now.checked_duration_since(self.next_deadline()?)?;
+        self.pending.front()?.packets.front()
     }
 
     /// Commit the release of the packet [`peek`](Self::peek) borrowed: the
     /// packet leaves the queue and [`released`](Self::released) advances.
     pub fn take_released(&mut self) -> Option<P> {
-        if !self.immediate.is_empty() {
-            let ready = self.immediate.pop_front()?;
-            self.releases += 1;
-            return Some(ready.packet);
+        if self.pending.len() == 1 {
+            self.fix_newest();
         }
         let front = self.pending.front_mut()?;
         let packet = front.packets.pop_front()?;
@@ -447,17 +440,39 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     /// packet, or `None` when nothing is queued.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        if let Some(front) = self.immediate.front() {
-            return Some(front.at);
-        }
         let frame = self.pending.front()?;
-        Some(frame.packet_due()?.min(self.hold_limit(frame.due)))
+        self.ready_at(frame, frame.released)
     }
 
-    fn hold_limit(&self, frame_due: Instant) -> Instant {
-        frame_due
+    fn ready_at(&self, frame: &Scheduled<P>, ordinal: usize) -> Option<Instant> {
+        let hold = frame
+            .start
             .checked_add(self.spread.max_hold)
-            .unwrap_or(Instant::from_nanos(u64::MAX))
+            .unwrap_or(Instant::from_nanos(u64::MAX));
+        Some(frame.packet_due(ordinal)?.min(hold))
+    }
+
+    fn fix_newest(&mut self) {
+        let nominal = self.window_span(self.interval);
+        let Some(frame) = self.pending.back() else {
+            return;
+        };
+        if frame.step.is_some() {
+            return;
+        }
+        let span = frame
+            .due
+            .checked_add(nominal)
+            .and_then(|end| end.checked_duration_since(frame.start))
+            .unwrap_or(Duration::ZERO);
+        let count = frame.packets.len();
+        let step = self.step_for(span, count);
+        if let Some(frame) = self.pending.back_mut() {
+            frame.step = Some(step);
+        }
+        if let Some(frame) = self.pending.back() {
+            self.last_due = self.ready_at(frame, count.saturating_sub(1));
+        }
     }
 
     /// Drain the events the host logs or counts.
@@ -483,21 +498,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
         Ok(ticks_to_duration_unsigned(step.unsigned_abs(), HZ).filter(|span| !span.is_zero()))
     }
 
-    fn schedule(&self, due: Instant, now: Instant, packets: usize) -> (Instant, Duration) {
-        let nominal = self.window_span(self.interval);
-        let (frame_due, span) = match now.checked_duration_since(due) {
-            Some(_) => {
-                let end = due.checked_add(nominal);
-                let remaining = end
-                    .and_then(|end| end.checked_duration_since(now))
-                    .unwrap_or(Duration::ZERO);
-                (now, remaining)
-            }
-            None => (due, nominal),
-        };
-        (frame_due, self.step_for(span, packets))
-    }
-
     fn window_span(&self, interval: Duration) -> Duration {
         let (numerator, denominator) = self.spread.spread;
         Duration::from_nanos(nanos_of(
@@ -514,14 +514,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             return Duration::ZERO;
         }
         Duration::from_nanos(nanos_of(span.as_nanos() / (packets - 1) as u128))
-    }
-
-    fn flush_pending(&mut self, now: Instant) {
-        while let Some(frame) = self.pending.pop_front() {
-            for packet in frame.packets {
-                self.immediate.push_back(Immediate { packet, at: now });
-            }
-        }
     }
 }
 

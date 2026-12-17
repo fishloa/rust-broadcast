@@ -26,8 +26,8 @@ pub use clock::{
     RTP_DEFAULT_CLOCK_RATE, Reading, ReanchorCause, Release, Rtp,
 };
 pub use rtp::{
-    INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent,
-    RtpSendError, RtpSendPacer, RtpSpreadConfig, SPREAD_FRACTION,
+    INITIAL_INTERVAL, LATE_THRESHOLD, MAX_BURST_PACKETS, MAX_HOLD, RtpPacingEvent, RtpSendError,
+    RtpSendPacer, RtpSpreadConfig, SPREAD_FRACTION,
 };
 
 /// Sans-IO sender pacer driven by one TS packet at a time on the PCR clock.

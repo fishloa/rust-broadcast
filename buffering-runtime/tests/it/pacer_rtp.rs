@@ -227,10 +227,16 @@ fn a_clock_step_in_either_direction_reanchors_across_the_wrap() {
         .unwrap();
     let events = pacer.take_events();
     assert!(events.iter().any(is_reanchor), "{events:?}");
+    let tail = plus(start, ns_of(ms(40)));
+    assert_eq!(
+        pacer.poll(tail),
+        Some(1),
+        "the first frame's tail keeps its due time"
+    );
     assert_eq!(
         pacer.next_deadline(),
-        Some(now),
-        "re-anchored frame is due now"
+        Some(tail),
+        "the re-anchored frame starts after the previous frame's last packet"
     );
 }
 
@@ -261,51 +267,45 @@ fn the_interval_is_learned_from_consecutive_send_clock_deltas() {
 
 #[test]
 fn a_step_fixed_when_the_frame_is_scheduled_is_never_rescaled() {
+    // The first frame is fixed when its first packet leaves, on the initial
+    // 40 ms interval. A second frame pushed mid-frame with a 50 ms delta
+    // neither flushes nor rescales the first frame's remaining packets; it
+    // starts at its own due time and spans its own interval.
     let mut pacer = rtp_pacer();
     let start = instant(10_000 * NS_PER_MS);
     pacer.push_frame(frame(10, 0), 0, start).unwrap();
-    let step = ms(40) / 9;
+    let step = ns_of(ms(40)) / 9;
     for ordinal in 0..=3 {
-        assert!(pacer.poll(plus(start, ns_of(step) * ordinal)).is_some());
-    }
-    let arrive = plus(start, ns_of(step) * 4);
-    let send_ts = u32::try_from(ns_of(step) * 4 * i128::from(CLOCK_RATE) / 1_000_000_000).unwrap();
-    pacer.push_frame(frame(4, 1), send_ts, arrive).unwrap();
-    assert_eq!(pacer.next_deadline(), Some(arrive));
-    for tag in 4..10 {
         assert_eq!(
-            pacer.poll(arrive),
-            Some(tag),
-            "overtaken frame drains at once"
+            pacer.poll(plus(start, step * ordinal)),
+            Some(u32::try_from(ordinal).unwrap())
         );
     }
-    let new_due = arrive;
-    assert_eq!(pacer.next_deadline(), Some(new_due));
-    assert_eq!(pacer.poll(new_due), Some(1000));
-    let learned = pacer.interval();
-    assert!(
-        (ns_of(learned) - ns_of(arrive.checked_duration_since(start).unwrap())).abs()
-            <= ns_of(ms(1)),
-        "learned {learned:?}"
-    );
-    // The frame was due at the anchor plus its send stamp (one learned
-    // interval after the first frame) and arrived 11 µs later, so it is
-    // spread over the remainder of its nominal window `[due, due + interval]`.
-    let due = plus(start, ns_of(learned));
-    assert!(arrive > due);
-    let remaining = ns_of(learned)
-        - (ns_of(arrive.checked_duration_since(start).unwrap())
-            - ns_of(due.checked_duration_since(start).unwrap()));
-    let step = remaining / 3;
-    let second = plus(new_due, step);
-    assert_eq!(pacer.next_deadline(), Some(second));
-    assert_eq!(pacer.poll(second), Some(1001));
-    let third = plus(new_due, step * 2);
-    assert_eq!(pacer.next_deadline(), Some(third));
-    assert_eq!(pacer.poll(third), Some(1002));
-    let last = plus(new_due, step * 3);
-    assert_eq!(pacer.poll(last), Some(1003));
-    assert_eq!(pacer.poll(plus(last, ns_of(ms(1_000)))), None);
+    let arrive = plus(start, step * 4);
+    pacer.push_frame(frame(4, 1), 4_500, arrive).unwrap();
+    assert_eq!(pacer.interval(), ms(50));
+    assert_eq!(pacer.poll(arrive), Some(4), "the fifth packet is due now");
+    for ordinal in 5..10 {
+        let due = plus(start, step * ordinal);
+        assert_eq!(
+            pacer.next_deadline(),
+            Some(due),
+            "packet {ordinal} keeps its due time"
+        );
+        assert_eq!(pacer.poll(due), Some(u32::try_from(ordinal).unwrap()));
+    }
+    let second = plus(start, ns_of(ms(50)));
+    let second_step = ns_of(ms(50)) / 3;
+    for ordinal in 0..4u32 {
+        let due = plus(second, second_step * i128::from(ordinal));
+        assert_eq!(
+            pacer.next_deadline(),
+            Some(due),
+            "second frame packet {ordinal}"
+        );
+        assert_eq!(pacer.poll(due), Some(1_000 + ordinal));
+    }
+    assert_eq!(pacer.next_deadline(), None);
 }
 
 #[test]
@@ -958,7 +958,12 @@ fn a_late_frame_spreads_over_the_remainder_of_its_window_only() {
 }
 
 fn perfect_six_hours<const HZ: u32>(frame_ticks: u32) -> (i128, u64, u64) {
-    let mut pacer = RtpSendPacer::<u32, HZ>::new(cfg(), spread()).unwrap();
+    let frame_span = Duration::from_nanos(
+        u64::try_from(i128::from(frame_ticks) * NS_PER_S / i128::from(HZ)).unwrap(),
+    );
+    let mut pacer =
+        RtpSendPacer::<u32, HZ>::new(cfg(), spread().with_initial_interval(frame_span).unwrap())
+            .unwrap();
     let start = instant(1_000 * NS_PER_MS);
     // 6 h at a perfect clock: each frame arrives exactly on the wall-clock
     // grid; its due time must equal the arrival to the nanosecond.
@@ -1244,7 +1249,10 @@ fn a_frame_spans_its_send_clock_delta_to_the_next_frame_under_variable_frame_rat
     let driven = drive(&mut pacer, &frames);
     let mut due = start;
     for (index, releases) in driven.releases.iter().enumerate() {
-        let span = deltas_ms.get(index).copied().unwrap_or(deltas_ms[deltas_ms.len() - 1]);
+        let span = deltas_ms
+            .get(index)
+            .copied()
+            .unwrap_or(deltas_ms[deltas_ms.len() - 1]);
         let step = span * NS_PER_MS / 4;
         let expected: Vec<i128> = (0..5i128).map(|ordinal| due + step * ordinal).collect();
         assert_eq!(*releases, expected, "frame {index}");
