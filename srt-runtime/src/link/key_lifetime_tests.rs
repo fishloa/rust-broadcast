@@ -23,6 +23,7 @@ fn link(limit: u64) -> Link {
         group: None,
         sek: None,
         salt: None,
+        passphrase: None,
     };
     let caller = CallerParams::new(
         HandshakeConfig::for_profile(broadcast_core::Profile::Server),

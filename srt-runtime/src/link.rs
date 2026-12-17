@@ -619,8 +619,9 @@ pub struct LinkCounts {
     pub duplicates: u64,
     /// Sequence numbers given up on: too late for TSBPD (§4.6) or named by a peer drop request.
     pub lost: u64,
-    /// Key refreshes that could not be announced (no key-refresh entropy, or the key material
-    /// could not be built); each is retried on the next send.
+    /// Key refreshes that could not be announced (no key-refresh entropy, no passphrase, or the
+    /// key material could not be built), each retried on the next send, and peer refreshes
+    /// refused because the link holds no passphrase to recover them with.
     pub key_refresh_failed: u64,
     /// Refresh keys that reached their switchover point unconfirmed by the peer, so the old key
     /// stayed in use.
@@ -769,7 +770,7 @@ pub struct Link {
     /// The earliest instant the next DATA packet may go out; `None` while no DATA packet is
     /// pacing-blocked.
     next_data_send_at_us: Option<u64>,
-    crypto_passphrase: Zeroizing<Vec<u8>>,
+    crypto_passphrase: Option<crate::handshake_sm::SecretBytes>,
     tx_keys: KeySet,
     rx_keys: KeySet,
     tx_parity: KeyParity,
@@ -843,14 +844,7 @@ impl Link {
             refuse_cleartext: params.refuse_cleartext,
             ended: false,
             next_data_send_at_us: None,
-            crypto_passphrase: Zeroizing::new(
-                params
-                    .handshake
-                    .crypto
-                    .as_ref()
-                    .map(|c| c.passphrase().to_vec())
-                    .unwrap_or_default(),
-            ),
+            crypto_passphrase: setup.params.passphrase.clone(),
             tx_keys: KeySet::initial(setup.params.sek.as_deref(), setup.params.salt),
             rx_keys: KeySet::initial(setup.params.sek.as_deref(), setup.params.salt),
             tx_parity: KeyParity::Even,
@@ -1061,11 +1055,12 @@ impl Link {
         self.next_message_number = next;
     }
 
-    #[cfg(any(test, feature = "tokio"))]
+    #[cfg(test)]
     /// Set the §6 passphrase a peer's Key Material is recovered with.
     pub(crate) fn set_passphrase(&mut self, passphrase: Vec<u8>) {
-        self.crypto_passphrase = Zeroizing::new(passphrase);
+        self.crypto_passphrase = Some(crate::handshake_sm::SecretBytes::new(passphrase));
     }
+
 
     #[cfg(test)]
     /// Whether both direction keys are installed (a `KK = Both` exchange).
@@ -1772,6 +1767,10 @@ impl Link {
             self.key_refresh_failed(parity);
             return;
         }
+        let Some(passphrase) = kek_passphrase(self.crypto_passphrase.as_ref()) else {
+            self.key_refresh_failed(parity);
+            return;
+        };
         let draw = self.key_refresh_counter;
         self.key_refresh_counter = draw.saturating_add(1);
         let keys = crate::key_schedule::refresh_keys(
@@ -1782,7 +1781,7 @@ impl Link {
         );
         let salt = keys.salt;
         let sek = keys.sek.to_vec();
-        let Ok(kek) = crate::crypto::derive_kek(&self.crypto_passphrase, &salt, key_len) else {
+        let Ok(kek) = crate::crypto::derive_kek(passphrase, &salt, key_len) else {
             self.key_refresh_failed(parity);
             return;
         };
@@ -1870,9 +1869,13 @@ impl Link {
             return;
         }
         self.last_peer_kmreq_us = Some(now_us);
+        let Some(passphrase) = kek_passphrase(self.crypto_passphrase.as_ref()) else {
+            self.counts.key_refresh_failed = self.counts.key_refresh_failed.saturating_add(1);
+            return;
+        };
         let installed = match km.kk {
             KmKeyFlag::Both => crate::handshake_sm::recover_both_seks(
-                &self.crypto_passphrase,
+                passphrase,
                 km,
                 &mut self.kek_cache,
             )
@@ -1887,7 +1890,7 @@ impl Link {
                 } else {
                     KeyParity::Even
                 };
-                crate::handshake_sm::recover_sek(&self.crypto_passphrase, km, &mut self.kek_cache)
+                crate::handshake_sm::recover_sek(passphrase, km, &mut self.kek_cache)
                     .map(|(sek, salt)| self.rx_keys.install(parity, sek.to_vec(), salt))
                     .is_ok()
             }
@@ -1921,6 +1924,15 @@ const LABEL_CONNECTION_NONCE: &[u8] = b"srt-connection-nonce";
 /// The value `seed` derives for `attempt` under `label`, through the crate's one derivation.
 fn derive(seed: &[u8], label: &[u8], attempt: u64) -> [u8; KEY_LEN] {
     crate::key_schedule::derive(seed, label, &attempt.to_be_bytes())
+}
+
+/// The §6.1.4 passphrase refreshed keys are wrapped and recovered under, or `None` when the link
+/// holds none or an empty one: a KEK is never derived from an empty passphrase, whose only secret
+/// would be the Salt every KMREQ carries in clear (#4998).
+fn kek_passphrase(passphrase: Option<&crate::handshake_sm::SecretBytes>) -> Option<&[u8]> {
+    passphrase
+        .map(|passphrase| &**passphrase)
+        .filter(|passphrase| !passphrase.is_empty())
 }
 
 fn first_u32(bytes: &[u8; KEY_LEN]) -> u32 {
@@ -2244,6 +2256,7 @@ mod caller_link_tests {
             group: None,
             sek: None,
             salt: None,
+            passphrase: None,
         }
     }
 
@@ -2750,6 +2763,7 @@ mod link_key_tests {
             group: None,
             sek: None,
             salt: None,
+            passphrase: None,
         };
         Link::new(
             Instant::ZERO,
@@ -2811,6 +2825,17 @@ mod link_key_tests {
         seed: Vec<u8>,
         nonce: [u8; crate::handshake_sm::CONNECTION_NONCE_LEN],
     ) -> Link {
+        link_of_passphrase(seed, nonce, Some(PASSPHRASE))
+    }
+
+    const PASSPHRASE: &[u8] = b"correct horse battery";
+
+    /// [`link_of_nonce`] whose handshake settled `passphrase` with its keys.
+    fn link_of_passphrase(
+        seed: Vec<u8>,
+        nonce: [u8; crate::handshake_sm::CONNECTION_NONCE_LEN],
+        passphrase: Option<&[u8]>,
+    ) -> Link {
         let config_seed =
             crate::key_schedule::KeySeed::new(alloc::vec![0x5E; KEY_LEN]).expect("seed");
         let initial = crate::key_schedule::connection_keys(
@@ -2831,8 +2856,9 @@ mod link_key_tests {
             group: None,
             sek: Some(crate::handshake_sm::SecretBytes::from(initial.sek.to_vec())),
             salt: Some(initial.salt),
+            passphrase: passphrase.map(|p| crate::handshake_sm::SecretBytes::from(p.to_vec())),
         };
-        let mut link = Link::new(
+        Link::new(
             Instant::ZERO,
             &LinkSetup::new(params, 0, 0),
             &CallerParams::new(
@@ -2844,9 +2870,7 @@ mod link_key_tests {
                 seed,
                 TEST_DRIFT_WINDOW,
             ),
-        );
-        link.set_passphrase(b"correct horse battery".to_vec());
-        link
+        )
     }
 
     /// The refreshed (Salt, SEK) `link` draws next for `parity`.
@@ -3020,6 +3044,82 @@ mod link_key_tests {
             link.poll(at(micros(Duration::from_millis(41)))).items(),
             [DeliveredItem::Ended(LinkEnd::PeerIdle)]
         ));
+    }
+
+    /// A link holding a negotiated SEK but no passphrase never derives a KEK from an empty one,
+    /// whose only secret would be the Salt the KMREQ carries in clear: the refresh is counted,
+    /// reported and not sent (#4998).
+    #[test]
+    fn a_negotiated_key_without_a_passphrase_is_never_refreshed() {
+        for passphrase in [None, Some(&b""[..])] {
+            let mut link = link_of_passphrase(alloc::vec![7; KEY_LEN], [3; 16], passphrase);
+            link.announce_key_for_test(KeyParity::Odd);
+            assert_eq!(link.counts().key_refresh_failed, 1, "{passphrase:?}");
+            assert!(!link.tx_key_installed(KeyParity::Odd), "{passphrase:?}");
+            assert!(link.take_sent().is_empty(), "{passphrase:?}");
+            assert!(
+                link.poll(at(1))
+                    .items()
+                    .iter()
+                    .any(|i| matches!(i, DeliveredItem::Damage(_))),
+                "{passphrase:?}"
+            );
+        }
+        let mut control = link_of_passphrase(alloc::vec![7; KEY_LEN], [3; 16], Some(PASSPHRASE));
+        control.announce_key_for_test(KeyParity::Odd);
+        assert_eq!(control.counts().key_refresh_failed, 0);
+        assert_eq!(control.take_sent().len(), 1);
+    }
+
+    /// A KMREQ carrying an Odd SEK wrapped under a KEK derived from `passphrase`.
+    fn kmreq_under(passphrase: &[u8]) -> Vec<u8> {
+        let salt = [0x3Cu8; crate::crypto::SALT_LEN];
+        let sek = [0x77u8; 16];
+        let kek = crate::crypto::derive_kek(passphrase, &salt, sek.len()).expect("kek");
+        let (icv, wrapped) = crate::crypto::wrap_sek(&kek, &sek).expect("wrap");
+        let km = KeyMaterial {
+            kk: KmKeyFlag::Odd,
+            keki: 0,
+            cipher: crate::packet::Cipher::AesCtr,
+            auth: crate::packet::KmAuth::None,
+            se: crate::packet::StreamEncapsulation::MpegTsSrt,
+            salt: &salt,
+            icv,
+            x_sek: &wrapped,
+            o_sek: None,
+        };
+        let mut cif = alloc::vec![0u8; km.serialized_len()];
+        km.serialize_into(&mut cif).expect("km");
+        let ud = ControlPacket::UserDefined(crate::packet::UserDefinedPacket {
+            control_type: crate::packet::ControlType::UserDefined.to_bits(),
+            subtype: EXT_TYPE_KMREQ,
+            type_specific_info: 0,
+            timestamp: crate::packet::SrtTimestamp::ZERO,
+            dest_socket_id: SocketId::from_wire(2),
+            cif: &cif,
+        });
+        let mut out = alloc::vec![0u8; ud.serialized_len()];
+        ud.serialize_into(&mut out).expect("ud");
+        out
+    }
+
+    /// A forged KMREQ wrapped under the empty-passphrase KEK is never accepted by a link that
+    /// holds no passphrase: no key is installed, no KMRSP confirms it, and the refusal is counted
+    /// (#4998). The same KMREQ under the link's real passphrase is accepted.
+    #[test]
+    fn a_kmreq_under_an_empty_passphrase_is_not_accepted() {
+        for passphrase in [None, Some(&b""[..])] {
+            let mut link = link_of_passphrase(alloc::vec![7; KEY_LEN], [4; 16], passphrase);
+            let _ = link.on_datagram(&kmreq_under(b""), at(1));
+            assert!(!link.rx_keys_installed(), "{passphrase:?}");
+            assert!(link.take_sent().is_empty(), "{passphrase:?}");
+            assert_eq!(link.counts().key_refresh_failed, 1, "{passphrase:?}");
+        }
+        let mut control = link_of_passphrase(alloc::vec![7; KEY_LEN], [4; 16], Some(PASSPHRASE));
+        let _ = control.on_datagram(&kmreq_under(PASSPHRASE), at(1));
+        assert!(control.rx_keys_installed());
+        assert_eq!(control.take_sent().len(), 1);
+        assert_eq!(control.counts().key_refresh_failed, 0);
     }
 
     #[test]

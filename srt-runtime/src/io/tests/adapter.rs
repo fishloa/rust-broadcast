@@ -129,6 +129,8 @@ fn test_setup(max_flow_window: u32, tlpkt_drop: bool, peer_timestamp_us: u32) ->
         sek: None,
         #[cfg(feature = "crypto")]
         salt: None,
+        #[cfg(feature = "crypto")]
+        passphrase: None,
     };
     LinkSetup::new(params, 0, peer_timestamp_us)
 }

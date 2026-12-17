@@ -796,11 +796,6 @@ impl ListenerCore {
             max_bw: self.io.max_bw,
             handshake: self.io.timeouts.handshake,
             key_refresh_seed: random_seed().ok()?,
-            crypto_passphrase: self
-                .config
-                .crypto
-                .as_ref()
-                .map_or_else(Vec::new, |crypto| crypto.passphrase().to_vec()),
         });
         Some(Ok(conn))
     }

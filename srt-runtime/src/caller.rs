@@ -398,6 +398,11 @@ impl CallerHandshake {
             sek: crypto_result.as_ref().map(|(sek, _)| sek.clone()),
             #[cfg(feature = "crypto")]
             salt: crypto_result.as_ref().map(|(_, salt)| *salt),
+            #[cfg(feature = "crypto")]
+            passphrase: crypto_result
+                .as_ref()
+                .and(self.config.crypto.as_ref())
+                .map(|crypto| handshake_sm::SecretBytes::new(crypto.passphrase().to_vec())),
         };
         self.negotiated = Some(negotiated.clone());
         self.state = CallerHandshakeState::Connected;

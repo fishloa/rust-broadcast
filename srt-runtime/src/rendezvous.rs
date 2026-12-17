@@ -928,7 +928,7 @@ impl RendezvousHandshake {
                 reason: "reached Connected without the peer's Handshake Extension Message",
             });
         };
-        Ok(NegotiatedParams {
+        let negotiated = NegotiatedParams {
             version: HANDSHAKE_VERSION_5,
             flags: HandshakeExtensionMessageFlags::new(
                 self.config.flags.get() & peer_msg.srt_flags.get(),
@@ -975,7 +975,19 @@ impl RendezvousHandshake {
                     None => None,
                 }
             },
-        })
+            #[cfg(feature = "crypto")]
+            passphrase: None,
+        };
+        #[cfg(feature = "crypto")]
+        let negotiated = NegotiatedParams {
+            passphrase: negotiated
+                .sek
+                .as_ref()
+                .and(self.config.crypto.as_ref())
+                .map(|crypto| handshake_sm::SecretBytes::new(crypto.passphrase().to_vec())),
+            ..negotiated
+        };
+        Ok(negotiated)
     }
 }
 
