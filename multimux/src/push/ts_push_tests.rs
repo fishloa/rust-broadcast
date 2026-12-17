@@ -233,3 +233,46 @@ fn audio_ahead_of_video_through_the_ts_push_mux_stays_in_decode_order() {
         assert_eq!(fills, 0, "audio {ahead_ms} ms ahead: needless fills");
     }
 }
+
+#[test]
+fn zz_probe_order() {
+    let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+        .expect("demux");
+    let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let mut items: Vec<(i128, TrackSpec, Sample)> = Vec::new();
+    for track in &media.tracks {
+        for sample in &track.samples {
+            let dts = i128::from(sample.timing.and_then(|t| t.dts()).unwrap_or(0));
+            let dts_90k = dts * 90_000 / i128::from(track.spec.timescale.get());
+            items.push((dts_90k, track.spec.clone(), sample.clone()));
+        }
+    }
+    items.sort_by(|a, b| {
+        a.0.cmp(&b.0)
+            .then(a.1.track_id.value().cmp(&b.1.track_id.value()))
+    });
+    let origin = items.first().map_or(0, |(dts, _, _)| *dts);
+    items.retain(|(dts, _, _)| *dts - origin < 90_000);
+    // which track comes first at each step?
+    let mut mux = TsPushMux::new();
+    mux.set_tracks(&specs).expect("tracks");
+    let mut out = Vec::new();
+    for (k, spec, sample) in &items {
+        let got = mux.encode_sample(spec.track_id, sample).expect("enc");
+        let n: usize = got.iter().map(|m| m.len()).sum();
+        println!(
+            "  item dts90k {k} track {} -> {} bytes",
+            spec.track_id.value(),
+            n
+        );
+        for m in got {
+            out.extend_from_slice(&m);
+        }
+    }
+    let held = mux.flush().expect("flush");
+    println!("  flush -> {} msgs", held.len());
+    for m in held {
+        out.extend_from_slice(&m);
+    }
+    println!("probe total bytes {}", out.len());
+}
