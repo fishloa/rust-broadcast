@@ -31,6 +31,10 @@ struct Measured {
     late_ns: u128,
 }
 
+/// Calls timed per phase; the fastest of them is compared, so one scheduler
+/// pause on a loaded machine cannot fail the test.
+const TIMING_SAMPLES: u64 = 10;
+
 fn run(refreshes: u64, events: u64) -> Measured {
     let mut dash = test_harness::dash::dash_config();
     dash.max_alternative_events = 32;
@@ -48,8 +52,8 @@ fn run(refreshes: u64, events: u64) -> Measured {
     let mut now_us = 0u64;
     let mut accepted = 0u64;
     let mut refused = 0usize;
-    let mut early_ns = 0;
-    let mut late_ns = 0;
+    let mut early_ns = u128::MAX;
+    let mut late_ns = u128::MAX;
     for refresh in 0..refreshes {
         let mut awaited = false;
         for _ in 0..30 {
@@ -69,11 +73,11 @@ fn run(refreshes: u64, events: u64) -> Measured {
             accepted += 1;
         }
         let elapsed = started.elapsed().as_nanos();
-        if refresh == refreshes / 2 {
-            early_ns = elapsed;
+        if (refreshes / 2..refreshes / 2 + TIMING_SAMPLES).contains(&refresh) {
+            early_ns = early_ns.min(elapsed);
         }
-        if refresh + 1 == refreshes {
-            late_ns = elapsed;
+        if refresh + TIMING_SAMPLES >= refreshes {
+            late_ns = late_ns.min(elapsed);
         }
         while let Some(output) = client.next_output() {
             refused += usize::from(matches!(
