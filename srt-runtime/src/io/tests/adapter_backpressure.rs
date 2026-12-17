@@ -227,10 +227,7 @@ async fn a_close_that_expires_reports_damage() {
     tokio::time::advance(linger).await;
     tokio::task::yield_now().await;
     assert!(handle.is_finished(), "the linger bound must end the close");
-    tokio::time::timeout(Duration::from_secs(1), handle)
-        .await
-        .expect("expiry must end the close")
-        .expect("driver task");
+    await_driver(handle).await;
     let report = damage
         .lock()
         .expect("damage slot")
@@ -269,10 +266,7 @@ async fn a_close_pending_at_peer_idle_reports_damage_and_shuts_down() {
         close_tx.send(()).await.expect("close request");
         let handle = tokio::spawn(driver.run(app_rx));
         tokio::time::advance(IDLE * 2).await;
-        tokio::time::timeout(Duration::from_secs(1), handle)
-            .await
-            .expect("close must finish")
-            .expect("driver task");
+        await_driver(handle).await;
         assert!(
             report_slot.lock().expect("damage slot").is_some(),
             "round {round}: pending close lost the unacknowledged tail"

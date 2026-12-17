@@ -526,10 +526,7 @@ async fn a_close_sends_every_payload_already_queued() {
             tokio::time::advance(Duration::from_millis(10)).await;
             tokio::task::yield_now().await;
         }
-        tokio::time::timeout(Duration::from_secs(1), handle)
-            .await
-            .expect("close must finish")
-            .expect("driver task");
+        await_driver(handle).await;
     }
 }
 
@@ -622,10 +619,7 @@ async fn a_close_keeps_the_link_deadlines_while_draining_a_dropped_tail() {
         .await
         .expect("ACK for recovered tail");
     tokio::time::advance(Duration::from_millis(10)).await;
-    tokio::time::timeout(Duration::from_secs(1), handle)
-        .await
-        .expect("close must finish after the recovered tail is ACKed")
-        .expect("driver task");
+    await_driver(handle).await;
     recv_until(&sink, &mut buf, |bytes| {
         matches!(
             SrtPacket::parse(bytes),

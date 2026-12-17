@@ -5,6 +5,9 @@ All notable changes to `srt-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- The close-drain tests (`a_close_sends_every_payload_already_queued`, `a_close_keeps_the_link_deadlines_while_draining_a_dropped_tail`, `a_close_pending_at_peer_idle_reports_damage_and_shuts_down`, `a_close_that_expires_reports_damage`) no longer time out waiting for a datagram under a loaded host (#5023). Their datagram wait had a wall-clock bound that the paused clock could consume when the runtime auto-advanced past the driver's own wake-ups; it now steps paused time by the driver's floor and is bounded in driver wake-ups, and the driver-join wait is bounded the same way instead of by a wall-clock timeout.
 
 ## [0.14.1] - 2026-12-17
 ### Security
