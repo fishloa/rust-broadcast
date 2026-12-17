@@ -261,6 +261,22 @@ impl<P> Scheduled<P> {
         let nanos = u128::from(self.start.as_nanos()).checked_add(offset)?;
         u64::try_from(nanos).ok().map(Instant::from_nanos)
     }
+
+    fn ready_at(&self, ordinal: usize, max_hold: Duration) -> Option<Instant> {
+        let due = self.packet_due(ordinal)?;
+        Some(
+            self.start
+                .checked_add(max_hold)
+                .map_or(due, |hold| due.min(hold)),
+        )
+    }
+}
+
+fn step_for(span: Duration, packets: usize) -> Duration {
+    if packets <= 1 {
+        return Duration::ZERO;
+    }
+    Duration::from_nanos(nanos_of(span.as_nanos() / (packets - 1) as u128))
 }
 
 /// The RTP send pacer: frames in, packets out at their due instants, no clock
@@ -465,22 +481,13 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
         let frame = self.pending.front()?;
-        self.ready_at(frame, frame.released)
-    }
-
-    fn ready_at(&self, frame: &Scheduled<P>, ordinal: usize) -> Option<Instant> {
-        let due = frame.packet_due(ordinal)?;
-        Some(
-            frame
-                .start
-                .checked_add(self.spread.max_hold)
-                .map_or(due, |hold| due.min(hold)),
-        )
+        frame.ready_at(frame.released, self.spread.max_hold)
     }
 
     fn fix_newest(&mut self) {
         let nominal = self.window_span(self.interval);
-        let Some(frame) = self.pending.back() else {
+        let max_hold = self.spread.max_hold;
+        let Some(frame) = self.pending.back_mut() else {
             return;
         };
         if frame.step.is_some() {
@@ -492,13 +499,8 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             .and_then(|end| end.checked_duration_since(frame.start))
             .unwrap_or(Duration::ZERO);
         let count = frame.packets.len();
-        let step = self.step_for(span, count);
-        if let Some(frame) = self.pending.back_mut() {
-            frame.step = Some(step);
-        }
-        if let Some(frame) = self.pending.back() {
-            self.last_due = self.ready_at(frame, count.saturating_sub(1));
-        }
+        frame.step = Some(step_for(span, count));
+        self.last_due = frame.ready_at(count.saturating_sub(1), max_hold);
     }
 
     /// Drain the events the host logs or counts.
@@ -519,7 +521,7 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
             return Ok(None);
         }
         if step < 0 {
-            return Err(RtpSendError::SendClockWentBack { previous, send_ts });
+            return Err(RtpSendError::send_clock_went_back(previous, send_ts));
         }
         Ok(ticks_to_duration_unsigned(step.unsigned_abs(), HZ).filter(|span| !span.is_zero()))
     }
@@ -533,13 +535,6 @@ impl<P, const HZ: u32> RtpSendPacer<P, HZ> {
                 .checked_div(u128::from(denominator))
                 .unwrap_or_default(),
         ))
-    }
-
-    fn step_for(&self, span: Duration, packets: usize) -> Duration {
-        if packets <= 1 {
-            return Duration::ZERO;
-        }
-        Duration::from_nanos(nanos_of(span.as_nanos() / (packets - 1) as u128))
     }
 }
 

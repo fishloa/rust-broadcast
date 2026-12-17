@@ -494,9 +494,10 @@ where
     /// Cancel safety: each due packet is fed into the write buffer and only
     /// then taken from the pacer, and the frames fed are flushed together. A
     /// pump cancelled before a feed completes leaves the packet in the pacer;
-    /// one cancelled during the flush has already taken its packets, and the
-    /// next pump flushes them before anything else, so a packet is never sent
-    /// twice and never lost.
+    /// one cancelled during the flush has already taken its packets, which stay
+    /// in the write buffer (a partly written frame included) until the next
+    /// pump completes the flush, so a packet is never sent twice and never
+    /// lost.
     ///
     /// # Errors
     /// A write error leaves the connection dead as in
