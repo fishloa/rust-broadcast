@@ -207,14 +207,15 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
         / 1_000_000_000;
     // The first media message went out at the pacing time of the sample that
     // released it through the muxer's decode-order interleave, not at the
-    // pacing time of the first sample: the wall clock of the first report lags
-    // the media clock by that hold.
+    // pacing time of the first sample: the first report's wall clock is that
+    // hold later than its media time, so the NTP delta falls short of the RTP
+    // delta by exactly the measured hold.
     let first_hold = first_sent_at.map_or(0, |at| {
         i128::try_from(at.as_nanos()).unwrap_or(i128::MAX) * RTP_CLOCK_HZ / 1_000_000_000
     });
     assert!(
-        (ntp_ticks - rtp_delta).abs() <= packet_interval + send_window + first_hold,
-        "NTP/RTP deltas disagree: {ntp_ticks} vs {rtp_delta} (one packet interval is {packet_interval} ticks, send window {send_window})"
+        (ntp_ticks + first_hold - rtp_delta).abs() <= packet_interval + send_window,
+        "NTP/RTP deltas disagree: {ntp_ticks} plus the first hold {first_hold} vs {rtp_delta} (one packet interval is {packet_interval} ticks, send window {send_window})"
     );
 }
 
