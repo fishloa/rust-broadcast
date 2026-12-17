@@ -959,6 +959,92 @@ fn two_tracks_sharing_one_range_write_one_copy() {
     writer.finish().expect("finish");
 }
 
+const OTHER_TRACK: u32 = 3;
+const ALIAS_OFFSET: u64 = 90;
+const ALIAS_SAMPLE: &[u8; 8] = b"alias!!!";
+
+fn aliased_three_track_plan() -> OwnedPlan {
+    let shapes = [
+        video_shape(1, 1, 8),
+        audio_shape(1, 1, 8),
+        TrackShape {
+            track_id: OTHER_TRACK,
+            handler: *b"vide",
+            handler_name: b"OtherHandler\0",
+            entry: RAW_AVC1,
+            fourcc: *b"avc1",
+            timescale: VIDEO_TIMESCALE,
+            duration: 1,
+            samples: 1,
+            size: 8,
+        },
+    ];
+    let mut tracks = build_plan(&shapes).tracks().to_vec();
+    tracks[0].chunks = Some(source_chunks(ALIAS_OFFSET, 1));
+    tracks[1].chunks = Some(source_chunks(ALIAS_OFFSET, 1));
+    tracks[2].chunks = Some(source_chunks(ALIAS_OFFSET + 8, 1));
+    OwnedPlan::new(tracks)
+}
+
+fn append_only_writer(plan: OwnedPlan) -> ProgressiveWriter {
+    let span =
+        isobmff::plan::MdatSpan::new(82, 34, ALIAS_OFFSET, isobmff::plan::MdatHeaderForm::Compact);
+    new_writer(
+        plan,
+        &synthetic_header(),
+        Layout::new(
+            true,
+            Interleave::AsPlanned,
+            Sink::AppendOnly { reorder_bytes: 24 },
+        )
+        .with_mdats(vec![span]),
+    )
+}
+
+/// An alias whose bytes the sink already has still advances the append-only
+/// file-order cursor, or every later sample stays buffered and is dropped.
+#[test]
+fn a_fully_written_alias_advances_the_append_only_cursor() {
+    let mut writer = append_only_writer(aliased_three_track_plan());
+    let _ = writer.header();
+    let mut offsets = Vec::new();
+    for track in [VIDEO_TRACK, AUDIO_TRACK, OTHER_TRACK] {
+        for write in writer
+            .push(TrackId::new(track), 0, ALIAS_SAMPLE)
+            .expect("push")
+        {
+            offsets.push(write.offset);
+        }
+    }
+    assert_eq!(offsets.len(), 2, "the alias writes no copy");
+    assert_eq!(
+        offsets[1].saturating_sub(offsets[0]),
+        8,
+        "the third sample is not buffered"
+    );
+    let _ = writer.finish().expect("finish");
+}
+
+/// `finish` refuses to close a file with samples still held in the reorder
+/// buffer: a silent drop would leave the mdat short of its planned bytes.
+#[test]
+fn finish_refuses_a_nonempty_append_only_reorder_buffer() {
+    let mut writer = append_only_writer(aliased_three_track_plan());
+    let _ = writer.header();
+    let _ = writer
+        .push(TrackId::new(OTHER_TRACK), 0, ALIAS_SAMPLE)
+        .expect("push");
+    match writer
+        .finish()
+        .expect_err("finish must not drop buffered samples")
+    {
+        isobmff::Error::ReorderBufferNotEmpty { bytes, .. } => {
+            assert_eq!(bytes, 8, "the one buffered sample's bytes");
+        }
+        other => panic!("expected ReorderBufferNotEmpty, got {other:?}"),
+    }
+}
+
 #[test]
 fn two_source_mdats_emit_two_headers_at_source_boundaries() {
     let spans = vec![

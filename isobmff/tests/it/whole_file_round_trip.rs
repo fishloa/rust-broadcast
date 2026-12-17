@@ -471,10 +471,14 @@ fn rebuild_progressive(bytes: &[u8], run: &Run) -> Vec<u8> {
     rebuild_progressive_with_plan(bytes, run, run.plan.clone())
 }
 
+fn rebuild_progressive_with_sink(bytes: &[u8], run: &Run, sink: Sink) -> Vec<u8> {
+    progressive_part(bytes, run, run.plan.clone(), sink).1
+}
+
 /// Rewrite a progressive file from a caller-supplied plan (the typed-entry
 /// variant replaces each track's raw `stsd` bytes with its typed serialisation).
 fn rebuild_progressive_with_plan(bytes: &[u8], run: &Run, plan: OwnedPlan) -> Vec<u8> {
-    progressive_part(bytes, run, plan).1
+    progressive_part(bytes, run, plan, Sink::Seekable).1
 }
 
 /// The progressive writer over `plan` and the bytes it placed: the whole file
@@ -483,6 +487,7 @@ fn progressive_part(
     bytes: &[u8],
     run: &Run,
     plan: OwnedPlan,
+    sink: Sink,
 ) -> (isobmff::writer::ProgressiveWriter, Vec<u8>) {
     let shell = plan.shell().expect("a plan read from a file");
     let boxes = top_boxes(bytes);
@@ -492,7 +497,7 @@ fn progressive_part(
         (Some(_), None) => true,
         _ => false,
     };
-    let layout = Layout::new(faststart, Interleave::AsPlanned, Sink::Seekable);
+    let layout = Layout::new(faststart, Interleave::AsPlanned, sink);
     let layout = if is_hybrid(run) {
         layout.with_fragments_following()
     } else {
@@ -663,7 +668,7 @@ fn rebuild_fragmented(bytes: &[u8], run: &Run) -> Vec<u8> {
 /// A hybrid file: the progressive part through the progressive writer, then
 /// the fragments through the writer that continues it.
 fn rebuild_hybrid(bytes: &[u8], run: &Run) -> Vec<u8> {
-    let (progressive, mut out) = progressive_part(bytes, run, run.plan.clone());
+    let (progressive, mut out) = progressive_part(bytes, run, run.plan.clone(), Sink::Seekable);
     let mut writer = Writer::fragments_after(&progressive, test_harness::isobmff_limits())
         .expect("fragments after the progressive part");
     writer.set_index_layout(run.index.clone(), run.fragments.len());
@@ -1288,7 +1293,7 @@ fn a_hybrid_rewrite_keeps_every_sample_and_the_trailing_boxes_once() {
 fn fragments_follow_only_a_layout_that_asks_for_them() {
     let source = test_fixtures::read("mp4/progressive/av-prog.mp4");
     let run = drive(&source);
-    let (progressive, _) = progressive_part(&source, &run, run.plan.clone());
+    let (progressive, _) = progressive_part(&source, &run, run.plan.clone(), Sink::Seekable);
     assert!(!progressive.fragments_follow());
     assert!(matches!(
         Writer::fragments_after(&progressive, test_harness::isobmff_limits()),
@@ -2458,4 +2463,39 @@ fn whole_file_crash_9b4990ff_aliased_chunks_of_different_lengths_rewrite_whole()
     let written = rebuild(&source, &run);
     let read_back = drive(&written);
     assert_eq!(sample_map(&written, &read_back), sample_map(&source, &run));
+}
+
+/// The same aliased input rewritten to an append-only sink: an alias whose bytes
+/// were already written still advances the file-order cursor, and every sample
+/// must reach the sink before `finish` returns.
+#[test]
+fn aliased_chunks_rewrite_whole_to_an_append_only_sink() {
+    let source = test_fixtures::read(
+        "mp4/fuzz-regressions/isobmff_whole_file/crash-9b4990ff298bdf1eece7caa39bb1d205b6f86a45",
+    );
+    let run = drive(&source);
+    let total = u64::try_from(source.len()).expect("source length");
+    let seekable = rebuild_progressive(&source, &run);
+    let append_only = rebuild_progressive_with_sink(
+        &source,
+        &run,
+        Sink::AppendOnly {
+            reorder_bytes: total,
+        },
+    );
+    let difference = append_only
+        .iter()
+        .zip(&seekable)
+        .position(|(append_only, seekable)| append_only != seekable)
+        .unwrap_or(append_only.len().min(seekable.len()));
+    assert_eq!(
+        (difference, append_only.len()),
+        (seekable.len(), seekable.len()),
+        "the append-only sink writes the same file as a seekable one"
+    );
+    assert_eq!(
+        sample_map(&append_only, &drive(&append_only)),
+        sample_map(&source, &run),
+        "the append-only rewrite keeps every delivered sample"
+    );
 }

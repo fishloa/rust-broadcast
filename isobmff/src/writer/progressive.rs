@@ -785,7 +785,7 @@ impl ProgressiveWriter {
         }
         if data.is_empty() {
             self.placements[track_index].pushed.insert(index as usize);
-            return Ok(Vec::new());
+            return Ok(self.skip_written());
         }
         let start = self.sample_offset(track_index, index)?;
         // Samples that alias one source range share their bytes, so only the
@@ -793,7 +793,7 @@ impl ProgressiveWriter {
         let written = self.written_offsets.get(&start).copied().unwrap_or(0);
         if planned <= written {
             self.placements[track_index].pushed.insert(index as usize);
-            return Ok(Vec::new());
+            return Ok(self.skip_written());
         }
         self.written_offsets.insert(start, planned);
         let written = u64::from(written);
@@ -854,6 +854,11 @@ impl ProgressiveWriter {
             return Err(Error::InvalidInput(
                 "the layout reserved leading mdat boxes that were never written",
             ));
+        }
+        if self.buffered_bytes > 0 {
+            return Err(Error::ReorderBufferNotEmpty {
+                bytes: self.buffered_bytes,
+            });
         }
         for (track_index, track) in self.plan.tracks().iter().enumerate() {
             if let Some(index) = self.placements[track_index].pushed.first_missing() {
@@ -943,6 +948,18 @@ impl ProgressiveWriter {
             (order_index, within.saturating_add(1))
         };
         self.next_file_pos = self.next_file_pos.saturating_add(1);
+    }
+
+    /// Advance past a sample whose bytes the sink already has: the file-order
+    /// cursor must not stall on an alias or an empty sample.
+    fn skip_written(&mut self) -> Vec<Write<'_>> {
+        if matches!(self.sink, SinkState::Seekable) {
+            return Vec::new();
+        }
+        let mut out = Vec::new();
+        self.advance_file_pos();
+        self.drain(&mut out);
+        out
     }
 
     /// Emit every buffered sample whose turn has come.
