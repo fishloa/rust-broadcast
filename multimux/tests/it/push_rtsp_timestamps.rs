@@ -273,6 +273,21 @@ impl Wire {
         offset
     }
 
+    /// The stream byte index of every PES packet start on `pid`.
+    fn pes_starts_on(&self, pid: u16) -> Vec<usize> {
+        self.stream
+            .chunks_exact(mpeg_ts::TS_PACKET_SIZE)
+            .enumerate()
+            .filter_map(|(index, raw)| {
+                let packet = TsPacket::parse(raw).ok()?;
+                (packet.header.pid.value() == pid
+                    && packet.header.pusi
+                    && packet.payload.is_some_and(|p| p.starts_with(&[0, 0, 1])))
+                .then_some(index * mpeg_ts::TS_PACKET_SIZE)
+            })
+            .collect()
+    }
+
     /// The number of PES packet starts per PID in the concatenated TS stream.
     fn pes_starts_per_pid(&self) -> HashMap<u16, usize> {
         let mut counts = HashMap::new();
@@ -599,9 +614,9 @@ async fn rtsp_push_clock_stays_monotonic_and_continuous_across_a_discontinuity()
 }
 
 /// #5020: video stalls for about a second while audio continues, then
-/// resumes. Packets keep flowing, the stamps stay monotone, and no single
-/// step between consecutive RTP packets exceeds the stall plus one PCR
-/// interval.
+/// resumes. Packets keep flowing, the clock keeps advancing through the
+/// stall, the stamps stay monotone, and no single step between consecutive
+/// RTP packets exceeds the stall plus the muxer's own PCR interval.
 #[tokio::test]
 async fn rtsp_push_clock_through_a_video_stall_that_resumes() {
     let (specs, samples) = fixture();
@@ -646,14 +661,42 @@ async fn rtsp_push_clock_through_a_video_stall_that_resumes() {
     let initial_offset = Wire::initial_offset(&frames, &wire);
     assert_timestamps_follow_the_schedule(&wire, initial_offset);
 
-    let one_pcr_interval = PCR_MAX_STEP.as_millis() as u64 * 90;
+    let pcr_pid = wire.pcr_pid().value();
+    let pcrs: Vec<&WireAnchor> = wire.anchors.iter().filter(|a| a.pid == pcr_pid).collect();
+    let one_pcr_interval = pcrs
+        .windows(2)
+        .map(|pair| pcr_forward_distance(pair[0].pcr_27mhz, pair[1].pcr_27mhz))
+        .max()
+        .expect("two PCRs")
+        / TICKS_27MHZ_PER_90KHZ as u64;
+    let video_starts = wire.pes_starts_on(pcr_pid);
+    let (stall_start, stall_end) = video_starts
+        .windows(2)
+        .map(|pair| (pair[0], pair[1]))
+        .max_by_key(|(from, to)| to - from)
+        .expect("two video PES");
+    let during: Vec<u32> = wire
+        .packets
+        .iter()
+        .filter(|packet| (stall_start..stall_end).contains(&packet.start))
+        .map(|packet| packet.timestamp)
+        .collect();
+    let advance = RTP_TIMESTAMP_SPACE.forward(
+        u64::from(*during.first().expect("packets during the stall")),
+        u64::from(*during.last().expect("packets during the stall")),
+    );
+    assert!(
+        advance >= stall_90k / 2,
+        "the clock keeps advancing during the stall: {advance} over a {stall_90k}-tick stall"
+    );
     for (index, pair) in wire.packets.windows(2).enumerate() {
         let step =
             RTP_TIMESTAMP_SPACE.signed(u64::from(pair[0].timestamp), u64::from(pair[1].timestamp));
         assert!(step >= 0, "monotone at packet {}", index + 1);
         assert!(
             step as u64 <= stall_90k + one_pcr_interval,
-            "packet {}: a step of {step} exceeds the stall ({stall_90k}) plus one PCR interval",
+            "packet {}: a step of {step} exceeds the stall ({stall_90k}) plus one PCR \
+             interval ({one_pcr_interval})",
             index + 1
         );
     }
