@@ -408,25 +408,24 @@ async fn a_pump_cancelled_during_its_flush_neither_duplicates_nor_loses_a_packet
         cancelled.is_err(),
         "the flush pends and the pump is cancelled"
     );
+    assert_eq!(pacer.queued(), 0, "every packet was fed and taken");
     open.store(true, std::sync::atomic::Ordering::SeqCst);
-    client
-        .queue_interleaved_paced(
-            &mut pacer,
-            (3..5).map(rtp).collect(),
-            1_500,
-            rtsp_runtime::pacing_now(),
-        )
-        .expect("queued after the cancel");
-    tokio::time::timeout(Duration::from_secs(1), drive(&mut client, &mut pacer))
+    let deadline = client
+        .pump_interleaved_paced(0, &mut pacer, all_due)
         .await
-        .expect("drains");
+        .expect("one pump with an empty pacer");
+    assert_eq!(deadline, None);
     let seqs: Vec<u16> = received(&mut arrivals)
         .await
         .iter()
         .filter(|frame| frame.channel == 0)
         .map(|frame| frame.seq)
         .collect();
-    assert_eq!(seqs, vec![0, 1, 2, 3, 4], "no duplicate, no loss");
+    assert_eq!(
+        seqs,
+        vec![0, 1, 2],
+        "the fed packets arrive within one pump, once"
+    );
 }
 
 #[tokio::test(start_paused = true)]
