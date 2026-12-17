@@ -115,3 +115,38 @@ fn a_key_refresh_seed_below_the_minimum_entropy_is_refused() {
     link.announce_key_for_test(KeyParity::Odd);
     assert!(link.tx_key_installed(KeyParity::Odd));
 }
+
+/// A refresh for the parity whose previous key is still installed fails: the link keeps its
+/// current key and its budget, and never switches to the stale key, which already encrypted
+/// packets in an earlier epoch (#5000).
+#[test]
+fn a_failed_refresh_never_revives_the_stale_key_of_its_parity() {
+    const SENT: u64 = 7;
+    let mut link = link(KEY_LIMIT);
+    link.install_key(KeyParity::Odd, alloc::vec![2u8; DEFAULT_SEK_LEN]);
+    link.km_refresh = KmRefreshDriver::new(link.km_refresh_thresholds, KeyParity::Odd);
+    link.tx_key_sent = SENT;
+    link.crypto_passphrase = None;
+    link.announce_key_for_test(KeyParity::Odd);
+    assert_eq!(link.counts().key_refresh_failed, 1);
+    link.advance_key_refresh(0);
+    assert_eq!(link.counts().key_refresh_failed, 2, "the retry failed too");
+    assert_eq!(
+        link.tx_parity_name(),
+        "even",
+        "the stale key was switched to"
+    );
+    assert_eq!(link.tx_key_sent, SENT, "the current key's budget was reset");
+
+    link.set_passphrase(b"passphrase".to_vec());
+    link.advance_key_refresh(1);
+    assert!(link.refresh_pending(), "the retry announced a fresh key");
+    link.km_pending = None;
+    link.advance_key_refresh(2);
+    assert_eq!(
+        link.tx_parity_name(),
+        "odd",
+        "the fresh, confirmed key is used"
+    );
+    assert_eq!(link.tx_key_sent, 0);
+}

@@ -776,6 +776,11 @@ pub struct Link {
     tx_parity: KeyParity,
     km_pending: Option<PendingKm>,
     retire_deferred: Option<KeyParity>,
+    /// The parity whose key the last successful KM Refresh announcement installed, until the link
+    /// switches to it. Only such a key may become the send key: a key left under that parity by
+    /// an earlier epoch has already encrypted packets, and a refresh that failed must not revive
+    /// it (#5000).
+    tx_announced: Option<KeyParity>,
     crypto_key_len: usize,
     km_refresh: KmRefreshDriver,
     #[cfg(test)]
@@ -850,6 +855,7 @@ impl Link {
             tx_parity: KeyParity::Even,
             km_pending: None,
             retire_deferred: None,
+            tx_announced: None,
             crypto_key_len: setup
                 .params
                 .sek
@@ -1735,10 +1741,15 @@ impl Link {
         }
         if self.km_pending.is_none() {
             let active = self.km_refresh.active_parity();
-            // A refresh that could not be announced installed no key under `active`: the link
-            // keeps the current key, never falling back to cleartext.
-            if active != self.tx_parity && self.tx_keys.get(active).is_some() {
+            // A refresh that could not be announced installed no fresh key under `active`: the
+            // link keeps the current key, never falling back to cleartext and never reviving a
+            // key an earlier epoch left under `active` (#5000).
+            if active != self.tx_parity
+                && self.tx_announced == Some(active)
+                && self.tx_keys.get(active).is_some()
+            {
                 self.tx_parity = active;
+                self.tx_announced = None;
                 self.tx_key_sent = 0;
             }
         }
@@ -1746,6 +1757,9 @@ impl Link {
             && retired != self.tx_parity
         {
             self.tx_keys.clear(retired);
+            if self.tx_announced == Some(retired) {
+                self.tx_announced = None;
+            }
             self.retire_deferred = None;
         }
     }
@@ -1809,6 +1823,7 @@ impl Link {
             return;
         };
         self.tx_keys.install(parity, sek, salt);
+        self.tx_announced = Some(parity);
         self.outbound_control.push(datagram.clone());
         self.km_pending = Some(PendingKm {
             parity,
