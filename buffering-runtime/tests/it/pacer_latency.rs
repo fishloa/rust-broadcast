@@ -746,8 +746,8 @@ struct Drifting {
 /// than their DTS advances (a negative `ppm` arrives faster), five packets
 /// a frame, paced on the shipped RTP preset with every packet released at
 /// its deadline. Counts Late frames after the first drift window, frames
-/// whose packets all left at one instant, and packets released before
-/// their frame arrived.
+/// whose packets all left at one instant, and packets released before the
+/// due time the pacer scheduled for them.
 fn drifting_stream(ppm: i64, minutes: u64) -> Drifting {
     const FRAME_PACKETS: u32 = 5;
     const PPM: i128 = 1_000_000;
@@ -796,29 +796,33 @@ fn drifting_stream(ppm: i64, minutes: u64) -> Drifting {
             }
             next += 1;
         }
-        while let Some(packet) = pacer.poll(Instant::from_nanos(now)) {
+        while let Some(due) = pacer.next_deadline().map(|d| d.as_nanos()) {
+            let Some(packet) = pacer.poll(Instant::from_nanos(now)) else {
+                break;
+            };
+            if now < due {
+                run.early += 1;
+            }
             releases[usize::try_from(packet / 1_000).unwrap()].push(now);
         }
     }
-    for (k, at) in releases.iter().enumerate() {
+    for at in &releases {
         if at.first() == at.last() {
             run.whole_frame_bursts += 1;
         }
-        let arrived = arrival(u64::try_from(k).unwrap());
-        run.early += at.iter().filter(|release| **release < arrived).count();
     }
     run
 }
 
 #[test]
-fn a_sender_clock_off_by_up_to_100_ppm_is_never_late_bursty_or_early() {
-    for ppm in [50i64, 100, -100] {
+fn a_sender_clock_off_by_up_to_300_ppm_is_never_late_bursty_or_early() {
+    for ppm in [50i64, -50, 100, -100, 300, -300] {
         let run = drifting_stream(ppm, 30);
         assert_eq!(run.late, 0, "{ppm} ppm: Late frames");
         assert_eq!(run.whole_frame_bursts, 0, "{ppm} ppm: whole-frame bursts");
         assert_eq!(
             run.early, 0,
-            "{ppm} ppm: packets released before they arrived"
+            "{ppm} ppm: packets released before their due time"
         );
     }
 }
@@ -838,4 +842,127 @@ fn a_late_threshold_within_the_drift_deadband_is_refused() {
             buffering_runtime::ConfigField::RtpLateThreshold
         ))
     );
+}
+
+#[test]
+fn late_means_a_lag_beyond_the_late_threshold() {
+    let threshold = RtpSpreadConfig::for_profile(Profile::Server).late_threshold;
+    let one_micro = Duration::from_micros(1);
+    for (lag, late) in [
+        (threshold - one_micro, false),
+        (threshold + one_micro, true),
+    ] {
+        let mut pacer: RtpSendPacer<u32> = RtpSendPacer::new(
+            PacerConfig::for_rtp_profile(Profile::Server),
+            RtpSpreadConfig::for_profile(Profile::Server),
+        )
+        .unwrap();
+        let start = Instant::from_nanos(START_MS * NS_PER_MS);
+        pacer.push_frame(vec![0], 0, start).unwrap();
+        let _ = pacer.take_events();
+        let due = start.checked_add(Duration::from_millis(FRAME_MS)).unwrap();
+        pacer
+            .push_frame(
+                vec![1],
+                u32::try_from(FRAME_MS * 90).unwrap(),
+                due.checked_add(lag).unwrap(),
+            )
+            .unwrap();
+        let reported = pacer
+            .take_events()
+            .iter()
+            .any(|event| matches!(event, RtpPacingEvent::Late { .. }));
+        assert_eq!(reported, late, "a lag of {lag:?}");
+    }
+}
+
+/// Clean 25 fps, ten packets a frame. Frame 0 arrives `lateness` late and
+/// anchors the stream; frames 1 to 4 never arrive (a DTS gap), so every
+/// later frame arrives on time and `lateness` ahead of its target, a spread
+/// of zero: the first window starts an earlier drift slew with no latency
+/// rise. A source restart at frame `at` is a send clock jump beyond the step
+/// limit, or (the control) a flagged discontinuity. Returns the release
+/// instants of every packet from frame `FIRST_ON_TIME` on, in order.
+fn slewing_restart(budget: Duration, lateness: Duration, at: u64, jump: bool) -> Vec<u64> {
+    const FRAME_PACKETS: u32 = 10;
+    let config = with_budget(PacerConfig::for_rtp_profile(Profile::Server), budget);
+    let mut pacer: RtpSendPacer<u32> =
+        RtpSendPacer::new(config, RtpSpreadConfig::for_profile(Profile::Server)).unwrap();
+    let frames = at + 600;
+    let late = u64::try_from(lateness.as_nanos()).unwrap();
+    let arrival = |k: u64| -> u64 {
+        let ideal = (START_MS + k * FRAME_MS) * NS_PER_MS;
+        if k == 0 { ideal + late } else { ideal }
+    };
+    let mut released = Vec::new();
+    let mut next = 0u64;
+    let mut now = 0u64;
+    loop {
+        let due = (next < frames).then(|| arrival(next));
+        let deadline = pacer.next_deadline().map(|d| d.as_nanos());
+        let event = match (due, deadline) {
+            (Some(a), Some(d)) => a.min(d),
+            (Some(a), None) => a,
+            (None, Some(d)) => d,
+            (None, None) => break,
+        };
+        now = now.max(event);
+        while next < frames && arrival(next) <= now {
+            if next == 1 {
+                next = FIRST_ON_TIME;
+                continue;
+            }
+            if next == at && !jump {
+                pacer.on_discontinuity();
+            }
+            let restarted = if next >= at { RESTART_JUMP_TICKS } else { 0 };
+            let ts = u32::try_from(next * FRAME_MS * 90 + restarted).unwrap();
+            let tag = u32::try_from(next).unwrap();
+            pacer
+                .push_frame(
+                    (0..FRAME_PACKETS).map(|i| tag * 1_000 + i).collect(),
+                    ts,
+                    Instant::from_nanos(now),
+                )
+                .unwrap();
+            next += 1;
+        }
+        while let Some(packet) = pacer.poll(Instant::from_nanos(now)) {
+            if u64::from(packet / 1_000) >= FIRST_ON_TIME {
+                released.push(now);
+            }
+        }
+    }
+    released
+}
+
+/// The first frame after the DTS gap of [`slewing_restart`].
+const FIRST_ON_TIME: u64 = 5;
+
+#[test]
+fn a_send_clock_jump_during_a_drift_slew_reanchors_as_cleanly_as_a_discontinuity() {
+    for budget in [Duration::from_millis(100), Duration::from_millis(500)] {
+        for lateness_ms in [150u64, 170, 190] {
+            for at in [3_000 / FRAME_MS, 12_000 / FRAME_MS] {
+                let lateness = Duration::from_millis(lateness_ms);
+                let jumped = slewing_restart(budget, lateness, at, true);
+                let control = slewing_restart(budget, lateness, at, false);
+                let what =
+                    format!("budget {budget:?}, frame 0 {lateness_ms} ms late, jump at {at}");
+                let largest = jumped
+                    .windows(2)
+                    .map(|pair| pair[1] - pair[0])
+                    .max()
+                    .unwrap_or(0);
+                assert!(
+                    largest <= FRAME_MS * NS_PER_MS,
+                    "{what}: a {largest} ns hole"
+                );
+                assert_eq!(
+                    jumped, control,
+                    "{what}: the jump releases unlike the discontinuity"
+                );
+            }
+        }
+    }
 }

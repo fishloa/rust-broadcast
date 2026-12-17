@@ -1232,6 +1232,7 @@ impl<C: MediaClock> PacerCore<C> {
 
     fn anchor(&mut self, clock: C, now: Instant) {
         self.latency_slew = None;
+        self.drift_slew = None;
         self.applied_latency = nanos(self.stats.latency);
         self.anchor_wall = later(now, self.stats.latency);
         self.anchor_clock = Some(clock);
