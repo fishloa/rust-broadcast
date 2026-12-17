@@ -948,7 +948,7 @@ fn a_segment_never_takes_a_second_sliver() {
         Duration::ZERO,
     );
     let frames = synthetic(scale, 1, 0, 200);
-    let mut feed = |s: &mut CmafSource, range: std::ops::Range<usize>| {
+    let feed = |s: &mut CmafSource, range: std::ops::Range<usize>| {
         for n in range {
             s.on_sample(id, frames[n].clone(), at(n as u64 * 40));
         }
