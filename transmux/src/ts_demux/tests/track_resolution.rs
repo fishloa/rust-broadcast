@@ -1017,6 +1017,114 @@ fn unstamped_pes_access_unit_is_interpolated_not_restamped() {
             .collect::<Vec<_>>()
     );
 }
+/// A backward step in the emitted samples is not by itself a timeline break
+/// (issue #4196): an unstamped access unit is interpolated forward by one
+/// measured frame period (ISO/IEC 13818-1 §2.4.2.6), and when the next wire
+/// stamp lands short of that guess the samples step back, though the wire
+/// timeline never did. The real-capture coverage of this rule (the TF1 data
+/// PID's padding PES) went when #5035 stopped interpolating data units, so
+/// it is kept here on video: the real H.264 access units of
+/// `fixtures/ts/h264-aac.ts`, stamped by hand so the wire timeline advances
+/// half a period after the unstamped unit.
+#[test]
+fn an_interpolated_step_back_is_not_a_timeline_break() {
+    const FRAME_PERIOD: i64 = 3600;
+    const UNSTAMPED: usize = 2;
+    let source = test_fixtures::read("ts/h264-aac.ts");
+    let media = crate::collect::media_from_ts(&source).expect("demux h264-aac.ts");
+    let video = media
+        .tracks
+        .iter()
+        .find(|t| matches!(t.config(), CodecConfig::Avc { .. }))
+        .expect("h264-aac.ts has an AVC track");
+    let dts0 = video.samples[0]
+        .timing
+        .and_then(|t| t.dts())
+        .expect("the fixture's AVC track is stamped");
+
+    let mut input = Vec::new();
+    for _ in 0..mpeg_ts::resync::LOCK_CONFIRMATIONS + 1 {
+        input.extend_from_slice(&null_packet());
+    }
+    input.extend_from_slice(&psi_section_packets(
+        PAT_PID_UNDER_TEST,
+        0,
+        TABLE_ID_PAT,
+        &pat_body(),
+    ));
+    input.extend_from_slice(&psi_section_packets(
+        PMT_PID_UNDER_TEST,
+        0,
+        TABLE_ID_PMT,
+        &pmt_body(ES_PID_UNDER_TEST, STREAM_TYPE_AVC),
+    ));
+    let mut cc = 0u8;
+    let mut wire = Vec::new();
+    for (i, sample) in video.samples.iter().take(UNSTAMPED * 4).enumerate() {
+        let mut au = Vec::new();
+        for nal in broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+            .expect("4-byte NAL length prefixes")
+        {
+            au.extend_from_slice(&[0x00, 0x00, 0x00, 0x01]);
+            au.extend_from_slice(nal);
+        }
+        // Stamped one period apart up to the unstamped unit; from the next
+        // one on, the wire clock sits half a period past the last wire stamp
+        // before it, short of the unstamped unit's interpolated guess.
+        let dts = match i {
+            _ if i <= UNSTAMPED => dts0 + i as i64 * FRAME_PERIOD,
+            _ => dts0 + (i as i64 - 1) * FRAME_PERIOD - FRAME_PERIOD / 2,
+        };
+        let pes = if i == UNSTAMPED {
+            pes_packet_untimed(ES_STREAM_ID_VIDEO, &au)
+        } else {
+            wire.push(dts);
+            pes_packet(ES_STREAM_ID_VIDEO, dts, Some(dts), &au)
+        };
+        let packets = pes_packets(ES_PID_UNDER_TEST, cc, &pes);
+        cc = cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
+        input.extend_from_slice(&packets);
+    }
+    assert!(
+        wire.windows(2).all(|w| w[1] > w[0]),
+        "the wire timeline only advances: {wire:?}"
+    );
+
+    let mut demux = StreamingTsDemux::new(test_limits());
+    demux.feed(&input).expect("valid timing");
+    demux.finish().expect("valid timing");
+    let events: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
+    let dts: Vec<i64> = events
+        .iter()
+        .filter_map(|e| match e {
+            DemuxEvent::Sample { sample, .. } => sample.timing.and_then(|t| t.dts()),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        dts.windows(2).any(|w| w[1] < w[0]),
+        "the samples step back where the wire stamp corrects the guess: {dts:?}"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            DemuxEvent::Discontinuity {
+                kind: DiscontinuityKind::TimelineReanchored { .. },
+                ..
+            }
+        )),
+        "a step back that only corrects an interpolated stamp is no break"
+    );
+    assert!(
+        !events.iter().any(|e| matches!(
+            e,
+            DemuxEvent::Damage(damage)
+                if damage.kind() == broadcast_core::damage::DamageKind::TimelineRepaired
+        )),
+        "nothing was repaired, so nothing claims a timeline repair"
+    );
+}
+
 /// PROVENANCE: synthesised, deliberately. The case under test is a
 /// **constant integer PES increment** at 44.1 kHz, and no committed
 /// capture here carries one — `fixtures/ts/h264-aac.ts` is 48 kHz, where
