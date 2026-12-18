@@ -247,6 +247,7 @@ fn a_flipped_byte_in_one_syncframe_of_a_damaged_unit_is_delivered_only_through_i
 }
 
 const STREAM_TYPE_EAC3: u8 = 0x87;
+const STREAM_TYPE_AC3: u8 = 0x81;
 const ES_PID: u16 = 0x0100;
 const PMT_PID: u16 = 0x0064;
 const PROGRAM: u16 = 1;
@@ -262,11 +263,11 @@ fn pat_section() -> Vec<u8> {
     section_bytes(0x00, PROGRAM, &body)
 }
 
-fn pmt_section() -> Vec<u8> {
+fn pmt_section(stream_type: u8) -> Vec<u8> {
     let mut body = Vec::new();
     body.extend_from_slice(&(0xE000 | ES_PID).to_be_bytes());
     body.extend_from_slice(&0xF000u16.to_be_bytes());
-    body.push(STREAM_TYPE_EAC3);
+    body.push(stream_type);
     body.extend_from_slice(&(0xE000 | ES_PID).to_be_bytes());
     body.extend_from_slice(&0xF000u16.to_be_bytes());
     section_bytes(0x02, PROGRAM, &body)
@@ -295,10 +296,14 @@ fn psi_packets(pid: u16, cc: u8, section: &[u8]) -> Vec<u8> {
     pes_packets(pid, cc, &payload)
 }
 
-fn ts_head() -> Vec<u8> {
+fn ts_head_for(stream_type: u8) -> Vec<u8> {
     let mut ts = psi_packets(0x0000, 0, &pat_section());
-    ts.extend_from_slice(&psi_packets(PMT_PID, 0, &pmt_section()));
+    ts.extend_from_slice(&psi_packets(PMT_PID, 0, &pmt_section(stream_type)));
     ts
+}
+
+fn ts_head() -> Vec<u8> {
+    ts_head_for(STREAM_TYPE_EAC3)
 }
 
 fn pes_packets(pid: u16, cc0: u8, payload: &[u8]) -> Vec<u8> {
@@ -334,4 +339,255 @@ fn pes_packets(pid: u16, cc0: u8, payload: &[u8]) -> Vec<u8> {
         cc = cc.wrapping_add(1);
     }
     out
+}
+
+// ---------------------------------------------------------------------------
+// Timeline of a dropped AC-3 / E-AC-3 syncframe (#5053)
+// ---------------------------------------------------------------------------
+
+/// Real syncframes cut from the committed aligned Dolby capture: the first
+/// three samples of the AC-3 (PID 0x102) or E-AC-3 (PID 0x103) track of
+/// `ts/audio-pes-straddle/sintel-ac3-eac3-aligned.ts` (48 kHz, one syncframe
+/// per sample, 1536 samples = 2880 ticks of the 90 kHz PES clock each).
+fn real_syncframes(stream_type: u8) -> [Vec<u8>; 3] {
+    let bytes = test_fixtures::read("ts/audio-pes-straddle/sintel-ac3-eac3-aligned.ts");
+    let media = test_harness::collect::media_from_ts(&bytes).expect("demux the capture");
+    let want = if stream_type == STREAM_TYPE_AC3 {
+        "AC-3"
+    } else {
+        "E-AC-3"
+    };
+    let track = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.name() == want)
+        .unwrap_or_else(|| panic!("the capture carries a {want} track"));
+    assert_eq!(track.spec.timescale.get(), 48_000);
+    let frames: Vec<Vec<u8>> = track
+        .samples
+        .iter()
+        .take(3)
+        .map(|s| s.data.to_vec())
+        .collect();
+    assert_eq!(frames.len(), 3, "three syncframes");
+    for f in &frames {
+        assert!(
+            f.len() > 2 && f[0] == 0x0B && f[1] == 0x77,
+            "a real syncframe starts with 0x0B77"
+        );
+        assert!(
+            eac3_frame_crc_ok(f),
+            "a real syncframe passes its CRC check"
+        );
+    }
+    [frames[0].clone(), frames[1].clone(), frames[2].clone()]
+}
+
+/// One flipped body byte: the frame keeps its header (a whole syncframe is
+/// still cut there), only its `crc2` fails.
+fn flip_body_byte(frame: &mut [u8]) {
+    let mid = frame.len() / 2;
+    frame[mid] ^= 0x10;
+}
+
+/// The five-byte PTS field of a PES header (ISO/IEC 13818-1 §2.4.3.7,
+/// Table 2-21): `0010 PTS[32..30] 1 | PTS[29..22] | PTS[21..15] 1 | PTS[14..7] |
+/// PTS[6..0] 1`.
+fn pts_field(pts: u64) -> [u8; 5] {
+    let p = pts & 0x1_FFFF_FFFF;
+    [
+        0x20 | (((p >> 30) & 0x7) as u8) << 1 | 1,
+        ((p >> 22) & 0xFF) as u8,
+        (((p >> 15) & 0x7F) as u8) << 1 | 1,
+        ((p >> 7) & 0xFF) as u8,
+        ((p & 0x7F) as u8) << 1 | 1,
+    ]
+}
+
+/// One bounded PES with a PTS and a PTS-only optional header carrying
+/// `payload` (private stream 1: the AC-3 / E-AC-3 carriage).
+fn pes_with_pts(pts: u64, payload: &[u8]) -> Vec<u8> {
+    let mut pes = vec![0x00, 0x00, 0x01, 0xBD];
+    let length = 3 + 5 + payload.len();
+    pes.extend_from_slice(&(length as u16).to_be_bytes());
+    pes.extend_from_slice(&[0x80, 0x80, 0x05]);
+    pes.extend_from_slice(&pts_field(pts));
+    pes.extend_from_slice(payload);
+    pes
+}
+
+/// What one synthetic capture gave: the delivered samples' `(bytes, dts)`,
+/// the "audio frame" `Damage` count and the `TimelineRepaired` count.
+struct TimelineOutcome {
+    samples: Vec<(Vec<u8>, i64)>,
+    /// Damage reports whose `what` is "audio frame".
+    audio_frame_drops: usize,
+    /// Every `Damage` report.
+    damages: usize,
+    timeline_repaired: usize,
+}
+
+fn demux_timeline(ts: &[u8]) -> TimelineOutcome {
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    for chunk in ts.chunks(4 * 1024) {
+        demux.feed(chunk).expect("valid timing");
+    }
+    demux.finish().expect("valid timing");
+    let mut out = TimelineOutcome {
+        samples: Vec::new(),
+        audio_frame_drops: 0,
+        damages: 0,
+        timeline_repaired: 0,
+    };
+    while let Some(event) = demux.poll_event() {
+        match event {
+            DemuxEvent::Sample { sample, .. } => out.samples.push((
+                sample.data.to_vec(),
+                sample
+                    .timing
+                    .and_then(|t| t.dts())
+                    .expect("a timed audio sample"),
+            )),
+            DemuxEvent::Damage(damage) => {
+                out.damages += 1;
+                if damage.what() == "audio frame" {
+                    out.audio_frame_drops += 1;
+                }
+                if damage.kind() == broadcast_core::damage::DamageKind::TimelineRepaired {
+                    out.timeline_repaired += 1;
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The 90 kHz PES clock of the test: unit A at 1 s, unit B three frame
+/// durations later (1536 samples at 48 kHz = 2880 ticks of 90 kHz each).
+const PTS_A: u64 = 90_000;
+const FRAME_TICKS_90K: u64 = 2_880;
+const PTS_B: u64 = PTS_A + 3 * FRAME_TICKS_90K;
+const BASE_TRACK_TICK: i64 = 48_000;
+const FRAME_TICKS: i64 = 1_536;
+
+/// Pick the outcome rows the timeline assertions need for one codec and one
+/// corruption pattern, under both the intact (normal path) and the damaged
+/// (gap-caught, salvage) route.
+fn assert_dropped_frame_keeps_its_slot(stream_type: u8, corrupt_first: bool) {
+    let [f0, f1, f2] = real_syncframes(stream_type);
+    let mut corrupt = [f0.clone(), f1.clone(), f2.clone()];
+    flip_body_byte(&mut corrupt[1]);
+    assert!(
+        !eac3_frame_crc_ok(&corrupt[1]),
+        "the middle frame fails its CRC"
+    );
+    if corrupt_first {
+        flip_body_byte(&mut corrupt[0]);
+        assert!(
+            !eac3_frame_crc_ok(&corrupt[0]),
+            "the first frame fails its CRC"
+        );
+    }
+    let payload_a: Vec<u8> = [
+        corrupt[0].as_slice(),
+        corrupt[1].as_slice(),
+        corrupt[2].as_slice(),
+    ]
+    .concat();
+    let payload_b: Vec<u8> = [f0.as_slice(), f1.as_slice(), f2.as_slice()].concat();
+    let unit_a = pes_with_pts(PTS_A, &payload_a);
+    // The unit's own TS packets: PUSI on the first, continuations after. A
+    // gap-caught variant follows them with a continuation whose
+    // continuity_counter skips one (a continuity gap, §2.4.3.3), so the
+    // assembler discards the unit and hands its bytes received so far out
+    // through `pop_lost` (OnGap::HandOut): the salvage route.
+    let packets_a = unit_a.len().div_ceil(188 - 4);
+    assert!(packets_a >= 2, "the unit spans several TS packets");
+    let mut gap_packet = [0xFFu8; 188];
+    gap_packet[0] = 0x47;
+    gap_packet[1] = ((ES_PID >> 8) as u8) & 0x1F;
+    gap_packet[2] = (ES_PID & 0xFF) as u8;
+    gap_packet[3] = 0x10 | ((packets_a as u8 + 1) & 0x0F);
+
+    for damaged in [false, true] {
+        let mut ts = ts_head_for(stream_type);
+        ts.extend_from_slice(&pes_packets(ES_PID, 0, &unit_a));
+        let cc_b = if damaged {
+            ts.extend_from_slice(&gap_packet);
+            packets_a as u8 + 2
+        } else {
+            packets_a as u8
+        };
+        ts.extend_from_slice(&pes_packets(ES_PID, cc_b, &pes_with_pts(PTS_B, &payload_b)));
+
+        let out = demux_timeline(&ts);
+        let tag =
+            format!("stream_type {stream_type:#x} damaged={damaged} corrupt_first={corrupt_first}");
+        let base = BASE_TRACK_TICK;
+        // Unit A: the frames whose CRC passes, each at its own time.
+        let mut delivered_a: Vec<(&[u8], i64)> = Vec::new();
+        if !corrupt_first {
+            delivered_a.push((f0.as_slice(), base));
+        }
+        delivered_a.push((f2.as_slice(), base + 2 * FRAME_TICKS));
+        // Unit B: the next intact unit, continuing the frame-exact cursor.
+        let mut delivered: Vec<(&[u8], i64)> = delivered_a.clone();
+        delivered.push((f0.as_slice(), base + 3 * FRAME_TICKS));
+        delivered.push((f1.as_slice(), base + 4 * FRAME_TICKS));
+        delivered.push((f2.as_slice(), base + 5 * FRAME_TICKS));
+        assert_eq!(
+            out.samples.len(),
+            delivered.len(),
+            "{tag}: delivered samples"
+        );
+        for (i, ((bytes, dts), (want_bytes, want_dts))) in
+            out.samples.iter().zip(delivered.iter()).enumerate()
+        {
+            assert_eq!(
+                bytes.as_slice(),
+                *want_bytes,
+                "{tag}: sample {i} byte-exact"
+            );
+            assert_eq!(*dts, *want_dts, "{tag}: sample {i} dts");
+        }
+        // Each corrupt syncframe is reported exactly once as a Damage, and
+        // the cursor covers the dropped frame: no TimelineRepaired.
+        let corrupt_count = if corrupt_first { 2 } else { 1 };
+        assert_eq!(
+            out.audio_frame_drops, corrupt_count,
+            "{tag}: each dropped syncframe is reported once"
+        );
+        // The only other report is the damage that made the unit damaged in
+        // the first place: the continuity gap that caught it.
+        assert_eq!(
+            out.damages,
+            corrupt_count + usize::from(damaged),
+            "{tag}: no report is duplicated"
+        );
+        assert_eq!(
+            out.timeline_repaired, 0,
+            "{tag}: the dropped frame keeps its slot; no TimelineRepaired"
+        );
+    }
+}
+
+#[test]
+fn a_dropped_ac3_syncframe_keeps_its_timeline_slot() {
+    assert_dropped_frame_keeps_its_slot(STREAM_TYPE_AC3, false);
+}
+
+#[test]
+fn a_dropped_eac3_syncframe_keeps_its_timeline_slot() {
+    assert_dropped_frame_keeps_its_slot(STREAM_TYPE_EAC3, false);
+}
+
+#[test]
+fn a_corrupt_first_ac3_syncframe_keeps_the_rest_on_their_true_times() {
+    assert_dropped_frame_keeps_its_slot(STREAM_TYPE_AC3, true);
+}
+
+#[test]
+fn a_corrupt_first_eac3_syncframe_keeps_the_rest_on_their_true_times() {
+    assert_dropped_frame_keeps_its_slot(STREAM_TYPE_EAC3, true);
 }
