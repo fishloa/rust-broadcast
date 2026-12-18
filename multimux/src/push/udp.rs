@@ -636,6 +636,12 @@ impl PushTransport for UdpTransport {
         }
     }
 
+    /// A datagram is the wire unit and the unsent datagrams of a cut-off
+    /// message stay pending, so the next write resumes at the first of them.
+    fn resumes_interrupted_writes(&self) -> bool {
+        true
+    }
+
     fn close(&mut self) {
         self.socket = None;
     }
@@ -699,6 +705,20 @@ mod tests {
         n * 27_000
     }
 
+    /// Every datagram the receiver task forwards, waiting on the real clock
+    /// (the paused test clock would fire a receive timeout before the socket's
+    /// readiness reaches the receiver task, under load), then pausing again.
+    async fn drain_real_time(rx: &mut mpsc::Receiver<Vec<u8>>) -> Vec<Vec<u8>> {
+        const IDLE: Duration = Duration::from_millis(100);
+        tokio::time::resume();
+        let mut datagrams = Vec::new();
+        while let Ok(Some(datagram)) = tokio::time::timeout(IDLE, rx.recv()).await {
+            datagrams.push(datagram);
+        }
+        tokio::time::pause();
+        datagrams
+    }
+
     /// A message cancelled after some of its datagrams have left resumes at
     /// the first unsent datagram on the next call: nothing goes out twice and
     /// the RTP sequence stays gapless.
@@ -746,21 +766,12 @@ mod tests {
                 () = tokio::time::sleep(Duration::from_millis(20)) => {}
             }
         }
-        let mut packets = Vec::new();
-        while let Ok(Some(datagram)) =
-            tokio::time::timeout(Duration::from_millis(1), rx.recv()).await
-        {
-            packets.push(datagram);
-        }
+        let mut packets = drain_real_time(&mut rx).await;
         assert_eq!(packets.len(), 2, "two datagrams left before the cancel");
 
         // Retry: resumes at the third datagram, never resending the first two.
         transport.send(&chunk).await.expect("retry the message");
-        while let Ok(Some(datagram)) =
-            tokio::time::timeout(Duration::from_millis(1), rx.recv()).await
-        {
-            packets.push(datagram);
-        }
+        packets.extend(drain_real_time(&mut rx).await);
         assert_eq!(
             packets.len(),
             4,

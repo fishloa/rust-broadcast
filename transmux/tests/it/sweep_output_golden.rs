@@ -657,8 +657,12 @@ fn muxer_outputs_are_unchanged() {
     // default `TsMuxStage` now repeats PAT/PMT periodically (R7); that default is
     // covered by tests/it/ts_mux_psi_repeat.rs, which proves the default output is
     // exactly this once-only output plus the PSI repeats.
+    // #5022 re-pinned this hash: PCR-only fills are emitted as the stream
+    // advances instead of when the next PCR-carrying sample arrives, so the
+    // fixture's audio tail past its last video frame carries the two fill
+    // PCRs it was owed and had never received.
     let ts = ts_mux_stage::mux_with(&media, None);
-    check(&mut bad, "ts", fnv1a(&ts), 0xe5b08f3fd235cf03);
+    check(&mut bad, "ts", fnv1a(&ts), 0xc25a_13ea_80d7_7736);
     assert!(bad.is_empty(), "output changed: {bad:?}");
 }
 

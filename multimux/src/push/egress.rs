@@ -117,6 +117,9 @@ pub struct PushTransportEgress<T: PushTransport> {
     /// Payload bytes [`Self::flush_transmit`] has written successfully over
     /// the transport, for [`crate::push::PushMetrics::bytes_sent`].
     bytes_sent: u64,
+    /// A write began and did not finish (cancelled, timed out or failed
+    /// part-way): what the transport put on the wire ends mid-message.
+    write_cut_off: bool,
 }
 
 ///How a [`PushTransportEgress::flush_transmit_bounded`] ended.
@@ -130,6 +133,9 @@ pub(crate) enum FlushOutcome {
     TimedOut,
     /// The transport reported a write failure.
     Failed(MuxError),
+    /// The connection's muxer failed to drain what it had ready: its state is
+    /// no longer known, so the connection is not reported as flushed.
+    MuxFailed(SendMediaError),
 }
 
 impl<T: PushTransport> PushTransportEgress<T> {
@@ -145,6 +151,7 @@ impl<T: PushTransport> PushTransportEgress<T> {
             sync_gate: transmux::live_join::SyncGate::new(false),
             unselected_samples: 0,
             bytes_sent: 0,
+            write_cut_off: false,
         }
     }
 
@@ -183,30 +190,51 @@ impl<T: PushTransport> PushTransportEgress<T> {
     /// see that method's own doc) — the async half of
     /// this adapter, called once per driving-loop iteration after a batch
     /// of `send` calls (see the module doc for why `PushEgress::send`
-    /// itself cannot do this: it is synchronous).
+    /// itself cannot do this: it is synchronous). It first queues what the
+    /// muxer has ready ([`Self::drain_ready`]), never what its decode-order
+    /// hold still keeps.
     pub async fn flush_transmit(&mut self) -> Result<(), SendMediaError> {
-        // A per-sample muxer holds a sample until its ordering key is safe to
-        // emit (one pending sample per announced track); the end of a batch is
-        // that point, so whatever it still holds goes out now rather than
-        // waiting for the next sample of another track.
-        self.flush_mux().await?;
+        self.drain_ready()?;
         while let Some(message) = self.outbound.front() {
             let message = message.clone();
+            self.write_cut_off = !self.transport.resumes_interrupted_writes();
             self.transport
                 .write_message(&message)
                 .await
                 .map_err(|e| SendMediaError::Transport(Box::new(e)))?;
+            self.write_cut_off = false;
             self.outbound.pop_front();
             self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
         }
         Ok(())
     }
 
-    /// Emit every wire message the transport's muxer still holds after an idle
-    /// period, queuing it for [`Self::flush_transmit`].
-    pub async fn flush_mux(&mut self) -> Result<(), SendMediaError> {
+    /// Whether a write began and never finished (its future was cancelled or
+    /// timed out, or the transport failed part-way) on a transport that cannot
+    /// resume it ([`PushTransport::resumes_interrupted_writes`]): the peer's
+    /// view of the stream ends mid-message, so nothing more may be written
+    /// after it. A resumable write (UDP/RTP: whole datagrams, the unsent ones
+    /// kept pending) never cuts the stream off.
+    pub fn write_cut_off(&self) -> bool {
+        self.write_cut_off
+    }
+
+    /// Queue every wire message the transport's muxer can emit without giving
+    /// up its decode-order hold ([`MediaMuxer::drain_ready`](crate::push::MediaMuxer::drain_ready)); the samples it
+    /// holds wait for the next sample of the track that may precede them.
+    pub fn drain_ready(&mut self) -> Result<(), SendMediaError> {
         if let Some(muxer) = self.transport.media_muxer() {
-            let messages = muxer.flush()?;
+            let messages = muxer.drain_ready()?;
+            self.outbound.extend(messages);
+        }
+        Ok(())
+    }
+
+    /// The stream ended: queue everything the transport's muxer still holds
+    /// ([`MediaMuxer::finish`](crate::push::MediaMuxer::finish)) for [`Self::flush_transmit`].
+    pub fn finish(&mut self) -> Result<(), SendMediaError> {
+        if let Some(muxer) = self.transport.media_muxer() {
+            let messages = muxer.finish()?;
             self.outbound.extend(messages);
         }
         Ok(())
@@ -223,18 +251,23 @@ impl<T: PushTransport> PushTransportEgress<T> {
         cancel: &tokio_util::sync::CancellationToken,
         limit: std::time::Duration,
     ) -> FlushOutcome {
-        // A muxer failure is not a transport failure (`flush_transmit` reports
-        // it as a non-transport error too): the driver logs `flush_mux` on
-        // its own call and the queued messages are still written.
-        let _ = self.flush_mux().await;
+        match self.drain_ready() {
+            Ok(()) => {}
+            Err(SendMediaError::Transport(err)) => {
+                return FlushOutcome::Failed(MuxError::Transport(err));
+            }
+            Err(err) => return FlushOutcome::MuxFailed(err),
+        }
         while let Some(message) = self.outbound.front() {
             let message = message.clone();
+            self.write_cut_off = !self.transport.resumes_interrupted_writes();
             let outcome = tokio::select! {
                 () = cancel.cancelled() => return FlushOutcome::Cancelled,
                 outcome = self.transport.write_message_within(&message, limit) => outcome,
             };
             match outcome {
                 WriteOutcome::Written => {
+                    self.write_cut_off = false;
                     self.outbound.pop_front();
                     self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
                 }
@@ -414,7 +447,11 @@ mod tests {
             Ok(self.0.iter().map(|m| Bytes::copy_from_slice(m)).collect())
         }
 
-        fn flush(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
+        fn drain_ready(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
+            Ok(Vec::new())
+        }
+
+        fn finish(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
             Ok(Vec::new())
         }
 

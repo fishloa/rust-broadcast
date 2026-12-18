@@ -88,10 +88,12 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage;
 use broadcast_core::stage::Stage;
 use transmux::ir::{Sample, TrackSpec};
-use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::mux_stage::{InterleaveOrder, InterleaveStage, MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
-use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP};
+use crate::defaults::{
+    PUSH_CLOSE_FLUSH_TIMEOUT, PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP, push_interleave_limits,
+};
 
 pub use rtmp::{DroppedTrack, RtmpPushError, RtmpTransport, RtmpTransportConfig};
 pub use rtsp::{RtspPushError, RtspTransport, RtspTransportConfig};
@@ -172,7 +174,8 @@ pub enum MuxError {
 /// [`MuxInput`]/[`MuxOutput`], so this trait is their one object-safe view:
 /// [`PushTransport::media_muxer`] returns it and
 /// [`egress::PushTransportEgress`] is its one driver (announce the negotiated
-/// track set, feed one drained sample at a time, flush at an idle boundary).
+/// track set, feed one drained sample at a time, drain what is ready each
+/// driving-loop iteration, finish at the end of the stream).
 ///
 /// The state lives and dies with the transport, so a reconnect (a new
 /// transport, a new [`PushTransportEgress`]) starts a fresh stream with fresh
@@ -195,12 +198,21 @@ pub trait MediaMuxer {
         sample: &Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 
-    /// Emit every message the muxer still holds because the stream went idle
-    /// or ended (an interleave window, or one pending sample per track).
+    /// Return every message the muxer can already emit without giving up its
+    /// decode-order hold: called once per driving-loop iteration, it never
+    /// releases a sample that an earlier sample of another track may still
+    /// precede.
     ///
     /// # Errors
     /// The muxer's own error.
-    fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
+    fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
+
+    /// The stream ended: release everything the muxer holds, in order, and
+    /// return every message that completes.
+    ///
+    /// # Errors
+    /// The muxer's own error.
+    fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 
     /// The source timeline broke before the next sample: frame the transport's
     /// own in-stream marker (a TS `discontinuity_indicator`, an RTMP timestamp
@@ -211,11 +223,32 @@ pub trait MediaMuxer {
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 }
 
+/// Count and log every damage report a push's decode-order interleave made
+/// since the last call: samples released out of order at its count limit, or
+/// a silent track given up on past [`PUSH_INTERLEAVE_MAX_LEAD`](crate::defaults::PUSH_INTERLEAVE_MAX_LEAD).
+pub(crate) fn report_interleave_damage(interleave: &mut InterleaveStage) {
+    while let Some(damage) = interleave.take_damage() {
+        metrics::counter!(crate::prometheus::PUSH_INTERLEAVE_DAMAGE_TOTAL).increment(1);
+        tracing::warn!(
+            what = damage.what(),
+            releases = interleave.degraded_releases(),
+            "push interleave reached its limit"
+        );
+    }
+}
+
 /// The per-connection MPEG-2 TS muxer a TS push transport feeds one sample at
-/// a time (issue #1024, Phase 4): one [`TsMuxStage`] carrying continuity
-/// counters, the PCR and the PSI schedule across samples, and the track set it
-/// last announced.
+/// a time (issue #1024, Phase 4): a decode-order [`InterleaveStage`] in front
+/// of one [`TsMuxStage`] carrying continuity counters, the PCR and the PSI
+/// schedule across samples, and the track set it last announced.
+///
+/// A pushed stream's samples arrive in demuxer emission order, where one
+/// track runs ahead of another (an audio track arriving before the video it
+/// follows in time); the interleave merges them into decode order, which is
+/// the order [`TsMuxStage`] requires, so the PCR-only fills it emits follow
+/// stream time instead of overshooting a track that arrives late.
 pub(crate) struct TsPushMux {
+    interleave: InterleaveStage,
     stage: TsMuxStage,
     announced: Vec<TrackSpec>,
 }
@@ -223,6 +256,7 @@ pub(crate) struct TsPushMux {
 impl TsPushMux {
     fn new() -> Self {
         Self {
+            interleave: InterleaveStage::new(push_interleave_limits(), InterleaveOrder::Arrival),
             stage: TsMuxStage::new(
                 Some(DEFAULT_PSI_INTERVAL),
                 TS_MUX_HELD_LIMIT_BYTES,
@@ -242,6 +276,21 @@ impl TsPushMux {
         out
     }
 
+    /// Feed one input through the decode-order interleave into the TS muxer
+    /// and collect every whole TS packet the muxer emits.
+    fn feed(&mut self, input: MuxInput) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        self.interleave
+            .feed(input, stage::Instant::ZERO)
+            .map_err(MuxError::Package)?;
+        report_interleave_damage(&mut self.interleave);
+        while let Some(ordered) = self.interleave.poll() {
+            self.stage
+                .feed(ordered, stage::Instant::ZERO)
+                .map_err(MuxError::Package)?;
+        }
+        Ok(self.take_ready())
+    }
+
     /// The PID that carries the PCR of the announced track set (ISO/IEC
     /// 13818-1 §2.4.4.9 `PCR_PID`), once a carriable track is announced.
     pub(crate) fn pcr_pid(&self) -> Option<mpeg_ts::pid::Pid> {
@@ -255,12 +304,7 @@ impl MediaMuxer for TsPushMux {
             return Ok(());
         }
         for spec in tracks {
-            self.stage
-                .feed(
-                    MuxInput::Track(Box::new(spec.clone())),
-                    stage::Instant::ZERO,
-                )
-                .map_err(MuxError::Package)?;
+            self.feed(MuxInput::Track(Box::new(spec.clone())))?;
         }
         self.announced = tracks.to_vec();
         Ok(())
@@ -272,38 +316,31 @@ impl MediaMuxer for TsPushMux {
         track: TrackId,
         sample: &Sample,
     ) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(
-                MuxInput::Sample {
-                    track,
-                    sample: sample.clone(),
-                },
-                stage::Instant::ZERO,
-            )
-            .map_err(MuxError::Package)?;
-        Ok(self.take_ready())
+        self.feed(MuxInput::Sample {
+            track,
+            sample: sample.clone(),
+        })
     }
 
-    /// Close the unit being built now: emit the packets the stage still holds
-    /// (its interleave window waits for the next PCR-carrying sample, so an
-    /// idle stream would otherwise leave the last few frames queued).
-    fn flush(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+    /// Close the TS muxer's own packet window (it waits for the next
+    /// PCR-carrying sample, so an idle stream would otherwise leave the last
+    /// few frames queued) without feeding the interleave a flush: the samples
+    /// it holds wait for the track that may still precede them.
+    fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
         self.stage
             .feed(MuxInput::Flush, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
         Ok(self.take_ready())
     }
 
+    fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        self.feed(MuxInput::Flush)
+    }
+
     /// Mark the next packet of every carried PID with the adaptation field's
     /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.5).
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
-        self.stage
-            .feed(
-                MuxInput::Discontinuity { track: None },
-                stage::Instant::ZERO,
-            )
-            .map_err(MuxError::Package)?;
-        Ok(self.take_ready())
+        self.feed(MuxInput::Discontinuity { track: None })
     }
 }
 
@@ -373,6 +410,15 @@ pub trait PushTransport: Send + 'static {
         }
     }
 
+    /// Whether a message write cut off part-way (its future dropped by a
+    /// cancel or a timeout) can be resumed: the next write of the same message
+    /// continues from its first unsent wire write, so the peer never sees a
+    /// partial unit. Default `false`: the peer's view of the stream may end
+    /// mid-message, and nothing may be written after it.
+    fn resumes_interrupted_writes(&self) -> bool {
+        false
+    }
+
     /// Optional session setup before the first `send` — e.g.
     /// RTMP's `connect`/`createStream`/`publish` (issue #934: also where the
     /// AVC/AAC sequence headers + `onMetaData` are sent, once), or RTSP's
@@ -400,8 +446,8 @@ pub trait PushTransport: Send + 'static {
     /// there is nothing to frame a sample through.
     ///
     /// [`egress::PushTransportEgress`] is the one driver: it announces the
-    /// negotiated track set, feeds one drained sample at a time and flushes at
-    /// an idle boundary, so no push path builds a whole batch.
+    /// negotiated track set, feeds one drained sample at a time and drains what
+    /// is ready each iteration, so no push path builds a whole batch.
     fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
         None
     }
@@ -622,11 +668,51 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
     }
 }
 
-async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
-    if let Some(egress) = session.egress_mut()
-        && let Err(error) = egress.transport_mut().close_gracefully().await
-    {
+/// Close a live egress gracefully: release everything its muxer still holds
+/// ([`PushTransportEgress::finish`]), write it within [`PUSH_CLOSE_FLUSH_TIMEOUT`],
+/// then close the transport. A reconnect or failure retires its egress
+/// without this, because that transport is dead: the samples its muxer held
+/// are discarded with it. So is the tail of an egress whose last write was cut
+/// off mid-message ([`PushTransportEgress::write_cut_off`]): a tail written
+/// after a partial message would reach the peer as a corrupt stream, so the
+/// transport is closed without it.
+///
+/// A paced transport (UDP/RTP) keeps pacing the tail on its PCR schedule:
+/// [`PUSH_CLOSE_FLUSH_TIMEOUT`] bounds the whole tail write, its pacing waits
+/// included (unlike a driving-loop flush, where only each wire write is
+/// bounded), so a tail longer than the bound is cut there and the close still
+/// ends inside the egress rebind grace. The decode-order interleave holds at
+/// most its lead of media, well inside the bound.
+pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+    if egress.write_cut_off() {
+        tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
+    } else {
+        write_held_tail(egress).await;
+    }
+    if let Err(error) = egress.transport_mut().close_gracefully().await {
         tracing::warn!(%error, "push close failed");
+    }
+}
+
+async fn write_held_tail<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+    match egress.finish() {
+        Ok(()) => match tokio::time::timeout(PUSH_CLOSE_FLUSH_TIMEOUT, egress.flush_transmit())
+            .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "push close could not write the held tail"),
+            Err(_) => tracing::warn!(
+                timeout = ?PUSH_CLOSE_FLUSH_TIMEOUT,
+                "push close timed out writing the held tail"
+            ),
+        },
+        Err(error) => tracing::error!(%error, "push mux finish failed; closing"),
+    }
+}
+
+async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
+    if let Some(egress) = session.egress_mut() {
+        finish_and_close(egress).await;
     }
 }
 
@@ -635,16 +721,12 @@ async fn retire_egress<T: PushTransport>(
     written: &mut u64,
     graceful: bool,
 ) {
-    *written = written.saturating_add(egress.bytes_sent());
-    let result = if graceful {
-        egress.transport_mut().close_gracefully().await
+    if graceful {
+        finish_and_close(&mut egress).await;
     } else {
         egress.transport_mut().close();
-        Ok(())
-    };
-    if let Err(error) = result {
-        tracing::warn!(%error, "push close failed");
     }
+    *written = written.saturating_add(egress.bytes_sent());
 }
 
 fn flush_result(outcome: &FlushOutcome) -> FlushResult {
@@ -652,7 +734,7 @@ fn flush_result(outcome: &FlushOutcome) -> FlushResult {
         FlushOutcome::Flushed => FlushResult::Flushed,
         FlushOutcome::Cancelled => FlushResult::Cancelled,
         FlushOutcome::TimedOut => FlushResult::TimedOut,
-        FlushOutcome::Failed(_) => FlushResult::Failed,
+        FlushOutcome::Failed(_) | FlushOutcome::MuxFailed(_) => FlushResult::Failed,
     }
 }
 
@@ -691,9 +773,7 @@ fn publish_metrics<T: PushTransport>(
 /// Returns the [`PushMetrics`] accumulated for the lifetime of this task.
 /// Cancellation is cooperative via `cancel` — the loop checks it between
 /// drain steps (never mid-`send`).
-#[cfg(all(test, feature = "whip", feature = "whep"))]
-static DRIVE_PUSH_TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
+///
 /// Drives one push task from a trunk to its destination until cancellation, returning its accumulated metrics.
 pub async fn drive_push<T: PushTransport>(
     trunk: Arc<Trunk>,
@@ -702,6 +782,23 @@ pub async fn drive_push<T: PushTransport>(
     _format: PushFormat,
     reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
+) -> PushMetrics {
+    drive_push_counted::<T>(trunk, url, config, _format, reconnect, cancel, None).await
+}
+
+/// A push driver's loop-iteration counter. Production passes `None`; the
+/// backoff test hands its own driver a `Some`, so the turns it reads are
+/// that driver's alone and another test's driver cannot move them.
+type TurnCounter = Option<Arc<AtomicU64>>;
+
+async fn drive_push_counted<T: PushTransport>(
+    trunk: Arc<Trunk>,
+    url: String,
+    config: T::Config,
+    _format: PushFormat,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
+    cancel: CancellationToken,
+    turns: TurnCounter,
 ) -> PushMetrics {
     // The destination as it may appear in a log line: a push URL carries
     // credentials in its userinfo and a stream key in its path/query, none of
@@ -728,8 +825,9 @@ pub async fn drive_push<T: PushTransport>(
     let _ = _format;
 
     loop {
-        #[cfg(all(test, feature = "whip", feature = "whep"))]
-        DRIVE_PUSH_TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(turns) = &turns {
+            turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if cancel.is_cancelled() {
             close_connected(&mut session).await;
             return publish_metrics(metrics, &mut session, written_bytes);
@@ -885,12 +983,6 @@ pub async fn drive_push<T: PushTransport>(
         // see `PushTransportEgress::flush_transmit`'s own doc); otherwise
         // sleep out the backoff (cancellation-aware).
         if let Some(egress) = session.egress_mut() {
-            // Emit the packets the per-connection muxer still holds: a muxer
-            // keeps one interleave window, so the tail of an idle stream would
-            // otherwise wait for the next sample.
-            if let Err(error) = egress.flush_mux().await {
-                tracing::error!(error = %error, "push mux flush failed; continuing");
-            }
             let outcome = egress
                 .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
                 .await;
@@ -900,6 +992,9 @@ pub async fn drive_push<T: PushTransport>(
                 }
                 FlushOutcome::TimedOut => {
                     tracing::warn!(url = %log_url, timeout = ?PUSH_FLUSH_TIMEOUT, "push send stalled; reconnecting");
+                }
+                FlushOutcome::MuxFailed(error) => {
+                    tracing::error!(url = %log_url, error = %scrub(error), "push mux flush failed; reconnecting");
                 }
                 _ => {}
             }
@@ -946,6 +1041,9 @@ mod initial_seq_tests {
         );
     }
 }
+
+#[cfg(test)]
+mod ts_push_tests;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
@@ -1285,17 +1383,14 @@ mod tests {
 
         #[async_trait::async_trait]
         impl PushTransport for CountingFailsTransport {
-            type Config = ();
+            type Config = Arc<AtomicU64>;
             type Error = CountingFailsError;
 
-            async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+            async fn connect(_url: &str, turns: &Self::Config) -> Result<Self, Self::Error> {
                 DIALS
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((
-                        std::time::Instant::now(),
-                        DRIVE_PUSH_TURNS.load(Ordering::Relaxed),
-                    ));
+                    .push((std::time::Instant::now(), turns.load(Ordering::Relaxed)));
                 Err(CountingFailsError)
             }
 
@@ -1310,7 +1405,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
-        DRIVE_PUSH_TURNS.store(0, Ordering::Relaxed);
+        let turns = Arc::new(AtomicU64::new(0));
         let trunk = Trunk::new(crate::source::base_trunk_config().with_segment_capacity(nz(64)));
         // A live sample stream: every `trunk.listen()` resolves at once, so
         // the loop's own 250 ms wake-up cap is not what paces it.
@@ -1346,13 +1441,14 @@ mod tests {
             Duration::from_secs(30),
             broadcast_net::backoff::RetryLimit::Forever,
         );
-        let run = tokio::spawn(drive_push::<CountingFailsTransport>(
+        let run = tokio::spawn(drive_push_counted::<CountingFailsTransport>(
             Arc::clone(&trunk),
             "srt://127.0.0.1:1/live".to_string(),
-            (),
+            Arc::clone(&turns),
             PushFormat::Ts,
             reconnect,
             cancel.clone(),
+            Some(Arc::clone(&turns)),
         ));
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);

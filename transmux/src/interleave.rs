@@ -14,7 +14,7 @@ use core::num::NonZeroUsize;
 
 use broadcast_core::damage::{Damage, DamageKind, DamageLocation, Severity};
 use broadcast_core::stage::{Instant, Stage};
-use broadcast_core::timescale::{Timescale, cmp_ticks};
+use broadcast_core::timescale::{Rounding, Timescale, cmp_ticks, from_duration, rescale_i64};
 
 use crate::error::{Error, Result};
 use crate::ir::Sample;
@@ -23,6 +23,9 @@ use broadcast_core::ids::TrackId;
 
 const LIMIT_DAMAGE: &str =
     "interleave hold reached the caller's limit; samples released out of order";
+
+const LEAD_DAMAGE: &str =
+    "a track stayed silent past the caller's lead; released without waiting for it";
 
 /// What an [`InterleaveStage`] may hold before it releases out of order.
 ///
@@ -35,6 +38,9 @@ pub struct InterleaveLimits {
     pub max_held_samples: NonZeroUsize,
     /// The most sample bytes held at once.
     pub max_held_bytes: NonZeroUsize,
+    /// The most media time the other tracks may advance while a track
+    /// holding them back stays silent, before that track is given up on.
+    pub max_lead: core::time::Duration,
 }
 
 /// How an [`InterleaveStage`] orders one track's own samples.
@@ -72,10 +78,18 @@ struct HeldTrack {
     running: i64,
     seen_timed: bool,
     watermark: Option<i64>,
+    last_dts: Option<i64>,
+    /// The latest media decode time of the stream when this track last sent
+    /// a sample, or when it was first found holding the others: how far the
+    /// stream has advanced since says how long the track has been silent.
+    silent_since: Option<(i64, Timescale)>,
+    media: bool,
+    untimed: bool,
+    stalled: bool,
 }
 
 impl HeldTrack {
-    fn new(track: TrackId, timescale: Timescale) -> Self {
+    fn new(track: TrackId, timescale: Timescale, media: bool) -> Self {
         Self {
             track,
             timescale,
@@ -86,6 +100,11 @@ impl HeldTrack {
             running: 0,
             seen_timed: false,
             watermark: None,
+            last_dts: None,
+            silent_since: None,
+            media,
+            untimed: !media,
+            stalled: false,
         }
     }
 
@@ -113,6 +132,14 @@ impl HeldTrack {
         self.queue.pop_front().map(|(_, sample)| sample)
     }
 
+    fn front_is_timed(&self) -> bool {
+        let front = match self.sorted.first_key_value() {
+            Some((_, sample)) => Some(sample),
+            None => self.queue.front().map(|(_, sample)| sample),
+        };
+        front.is_some_and(|sample| sample.timing.is_some())
+    }
+
     fn is_queued(&self) -> bool {
         self.front_key().is_some()
     }
@@ -126,7 +153,13 @@ impl HeldTrack {
         }
     }
 
+    fn holds(&self) -> bool {
+        !self.untimed && !self.stalled
+    }
+
     fn push(&mut self, order: InterleaveOrder, sample: Sample) {
+        self.stalled = false;
+        self.untimed = sample.timing.is_none() || !self.media;
         let duration = duration_ticks(&sample);
         if let Some(dts) = sample.timing.and_then(|timing| timing.dts()) {
             if !self.seen_timed {
@@ -144,6 +177,7 @@ impl HeldTrack {
             }
             self.running = dts.saturating_add(duration);
             self.watermark = Some(self.running);
+            self.last_dts = Some(dts);
             self.enqueue(order, dts, sample);
         } else if sample.timing.is_none() {
             let key = self.running;
@@ -175,7 +209,15 @@ fn duration_ticks(sample: &Sample) -> i64 {
 /// leave in track announcement order, then in arrival order. A sample with no
 /// `dts` placed after the track's timed samples takes the track's running
 /// decode time; one that arrives before the track's first timed sample is held
-/// until that sample fixes where the head plays.
+/// until that sample fixes where the head plays. A sample with no timing at
+/// all (a section-carried sample, [`Sample::timing`] `None`) carries no decode
+/// time to place it by: it takes its track's running time, and a track whose
+/// last sample was such a sample does not hold the other tracks' samples back
+/// until it sends a timed one.
+///
+/// A track announced as neither audio nor video (subtitles, SCTE-35, opaque
+/// data) never holds the other tracks back: it is sparse, and its silence says
+/// nothing about where the media is.
 ///
 /// # Release
 ///
@@ -186,10 +228,15 @@ fn duration_ticks(sample: &Sample) -> i64 {
 /// # Bound
 ///
 /// The hold is the caller's ([`InterleaveLimits`]). A track that stays silent
-/// would otherwise stall the merge for ever, so when either limit is reached
-/// the earliest held sample is released out of turn and the event is
-/// reported through [`InterleaveStage::take_damage`]: nothing is dropped and
-/// nothing is held without bound.
+/// would otherwise stall the merge for ever, so when either count limit is
+/// reached the earliest held sample is released out of turn, and a track
+/// that holds the earliest sample back while staying silent as the other
+/// tracks advance more than [`InterleaveLimits::max_lead`] is given up on
+/// until it sends again (an ended or silent track then costs at most that
+/// lead). A track that keeps sending is waited for however far behind the
+/// others its samples run, so its samples are never released behind theirs.
+/// Each event is reported through [`InterleaveStage::take_damage`]: nothing is
+/// dropped and nothing is held without bound.
 ///
 /// [`MuxInput::Discontinuity`], [`MuxInput::Flush`] and
 /// [`MuxInput::TrackRemoved`] release everything held, in order, and then
@@ -203,7 +250,9 @@ pub struct InterleaveStage {
     held_bytes: usize,
     ready: VecDeque<MuxInput>,
     degraded: u64,
+    stalls: u64,
     damage: Option<Damage>,
+    lead_damage: Option<Damage>,
 }
 
 impl InterleaveStage {
@@ -218,19 +267,23 @@ impl InterleaveStage {
             held_bytes: 0,
             ready: VecDeque::new(),
             degraded: 0,
+            stalls: 0,
             damage: None,
+            lead_damage: None,
         }
     }
 
-    /// The report of samples released out of order since the last call, or
-    /// `None` when the hold never reached a limit.
+    /// The report of samples released out of order since the last call, then
+    /// (once none is waiting) of tracks given up on for trailing more than the
+    /// caller's lead; `None` when the hold never reached a limit.
     ///
-    /// Reports coalesce: one report covers every degraded release since the
-    /// previous call, names the track of the latest, and its ordinal is the
-    /// running count of degraded releases, so a long silent track costs one
-    /// pending report, not one per sample.
+    /// Reports coalesce per kind: one report covers every degraded release
+    /// (or every track given up on) since the previous call, names the track
+    /// of the latest, and its ordinal is the running count, so a long silent
+    /// track costs one pending report, not one per sample. A call returns one
+    /// report; call again for the next.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take()
+        self.damage.take().or_else(|| self.lead_damage.take())
     }
 
     /// The number of samples released out of order, over the stage's life.
@@ -262,10 +315,16 @@ impl InterleaveStage {
                     self.release_all();
                     self.tracks[index].timescale = spec.timescale;
                 }
+                let media = spec.config.is_audio() || spec.config.is_video();
+                let held = &mut self.tracks[index];
+                held.media = media;
+                held.untimed = held.untimed || !media;
             }
-            None => self
-                .tracks
-                .push(HeldTrack::new(spec.track_id, spec.timescale)),
+            None => self.tracks.push(HeldTrack::new(
+                spec.track_id,
+                spec.timescale,
+                spec.config.is_audio() || spec.config.is_video(),
+            )),
         }
     }
 
@@ -281,8 +340,21 @@ impl InterleaveStage {
     }
 
     fn earliest(&self) -> Option<usize> {
+        self.earliest_where(|_| true)
+    }
+
+    /// The track whose front sample is the earliest one with timing: an
+    /// untimed sample is never compared with the lead.
+    fn earliest_timed(&self) -> Option<usize> {
+        self.earliest_where(HeldTrack::front_is_timed)
+    }
+
+    fn earliest_where(&self, eligible: impl Fn(&HeldTrack) -> bool) -> Option<usize> {
         let mut best: Option<(usize, i64, Timescale)> = None;
         for (index, held) in self.tracks.iter().enumerate() {
+            if !eligible(held) {
+                continue;
+            }
             let Some(key) = held.front_key() else {
                 continue;
             };
@@ -302,7 +374,7 @@ impl InterleaveStage {
         };
         let scale = self.tracks[candidate].timescale;
         self.tracks.iter().enumerate().all(|(index, other)| {
-            if index == candidate || other.is_queued() {
+            if index == candidate || other.is_queued() || !other.holds() {
                 return true;
             }
             match other.watermark {
@@ -384,6 +456,86 @@ impl InterleaveStage {
         }
     }
 
+    /// The latest decode time any media track has sent since its last
+    /// discontinuity, from timed samples only.
+    fn latest(&self) -> Option<(i64, Timescale)> {
+        let mut latest: Option<(i64, Timescale)> = None;
+        for held in self.tracks.iter().filter(|held| held.media) {
+            let Some(dts) = held.last_dts else {
+                continue;
+            };
+            let later = latest
+                .is_none_or(|(best, scale)| cmp_ticks(dts, held.timescale, best, scale).is_gt());
+            if later {
+                latest = Some((dts, held.timescale));
+            }
+        }
+        latest
+    }
+
+    /// Whether the stream has advanced more than the caller's lead from
+    /// `since` to `latest`.
+    fn advanced_past_lead(&self, since: (i64, Timescale), latest: (i64, Timescale)) -> bool {
+        let (latest, latest_scale) = latest;
+        let (since, scale) = since;
+        let latest = rescale_i64(latest, latest_scale, scale, Rounding::Floor);
+        let lead = from_duration(self.limits.max_lead, scale, Rounding::Ceil);
+        i128::from(latest) - i128::from(since) > i128::from(lead)
+    }
+
+    /// Give up on every track that holds the earliest timed sample back and
+    /// has stayed silent while the stream advanced past the caller's lead. A
+    /// track that is still sending is waited for, however far behind its
+    /// samples run (a multiplex may carry one track well behind another):
+    /// releasing ahead of it would leave its next samples behind those
+    /// already released.
+    fn enforce_lead(&mut self) {
+        while let Some(candidate) = self.earliest_timed() {
+            if self.safe_to_release(candidate) {
+                return;
+            }
+            let (Some(key), Some(latest)) = (self.tracks[candidate].front_key(), self.latest())
+            else {
+                return;
+            };
+            let scale = self.tracks[candidate].timescale;
+            let mut given_up = None;
+            for index in 0..self.tracks.len() {
+                let other = &self.tracks[index];
+                if index == candidate || other.is_queued() || !other.holds() {
+                    continue;
+                }
+                let behind = other
+                    .watermark
+                    .is_none_or(|seen| cmp_ticks(seen, other.timescale, key, scale).is_le());
+                if !behind {
+                    continue;
+                }
+                match other.silent_since {
+                    None => self.tracks[index].silent_since = Some(latest),
+                    Some(since) if self.advanced_past_lead(since, latest) => {
+                        self.tracks[index].stalled = true;
+                        given_up = Some(self.tracks[index].track);
+                    }
+                    Some(_) => {}
+                }
+            }
+            let Some(track) = given_up else {
+                return;
+            };
+            self.stalls = self.stalls.saturating_add(1);
+            self.lead_damage = Some(
+                Damage::new(DamageKind::LimitReached, Severity::Degraded, LEAD_DAMAGE)
+                    .with_location(
+                        DamageLocation::new()
+                            .with_track(track)
+                            .with_ordinal(self.stalls),
+                    ),
+            );
+            self.release_ready();
+        }
+    }
+
     fn push_sample(&mut self, track: TrackId, sample: Sample) -> Result<()> {
         let index = self
             .index_of(track)
@@ -391,7 +543,9 @@ impl InterleaveStage {
         self.account(&sample, true);
         let order = self.order;
         self.tracks[index].push(order, sample);
+        self.tracks[index].silent_since = self.latest();
         self.release_ready();
+        self.enforce_lead();
         self.enforce_limits();
         Ok(())
     }
@@ -419,8 +573,11 @@ impl Stage for InterleaveStage {
             MuxInput::Discontinuity { track } => {
                 self.release_all();
                 for held in &mut self.tracks {
+                    held.silent_since = None;
                     if track.is_none_or(|named| named == held.track) {
                         held.watermark = None;
+                        held.last_dts = None;
+                        held.running = 0;
                     }
                 }
                 self.ready.push_back(MuxInput::Discontinuity { track });
@@ -452,6 +609,19 @@ const INTERLEAVE_MAX_HELD_SAMPLES_SERVER: core::num::NonZeroUsize = crate::units
 /// Headend: 65 536 samples, the packager's interleave depth.
 const INTERLEAVE_MAX_HELD_SAMPLES_HEADEND: core::num::NonZeroUsize =
     crate::units::non_zero(1 << 16);
+/// Embedded: 3 s, about what [`INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED`] holds of a
+/// 25 frame/s video and 48 kHz AAC programme (72 samples a second).
+const INTERLEAVE_MAX_LEAD_EMBEDDED: core::time::Duration = core::time::Duration::from_secs(3);
+/// Device: 7 s, about what [`INTERLEAVE_MAX_HELD_SAMPLES_DEVICE`] holds of a
+/// 25 frame/s video and 48 kHz AAC programme (72 samples a second).
+const INTERLEAVE_MAX_LEAD_DEVICE: core::time::Duration = core::time::Duration::from_secs(7);
+/// Server: 7 s, about what [`INTERLEAVE_MAX_HELD_SAMPLES_SERVER`] holds of a
+/// 25 frame/s video and 48 kHz AAC programme (72 samples a second).
+const INTERLEAVE_MAX_LEAD_SERVER: core::time::Duration = core::time::Duration::from_secs(7);
+/// Headend: 900 s, about what [`INTERLEAVE_MAX_HELD_SAMPLES_HEADEND`] holds of
+/// a 25 frame/s video and 48 kHz AAC programme (72 samples a second), so a
+/// file whose tracks are stored apart still interleaves exactly.
+const INTERLEAVE_MAX_LEAD_HEADEND: core::time::Duration = core::time::Duration::from_secs(900);
 /// Every profile: the shared 4K unit ceiling, so one 4K access unit can be held (#4809).
 const INTERLEAVE_MAX_HELD_BYTES: core::num::NonZeroUsize =
     crate::units::non_zero(broadcast_core::units::UNIT_BYTES_4K);
@@ -469,6 +639,12 @@ impl InterleaveLimits {
                 INTERLEAVE_MAX_HELD_SAMPLES_HEADEND,
             ),
             max_held_bytes: INTERLEAVE_MAX_HELD_BYTES,
+            max_lead: profile.select(
+                INTERLEAVE_MAX_LEAD_EMBEDDED,
+                INTERLEAVE_MAX_LEAD_DEVICE,
+                INTERLEAVE_MAX_LEAD_SERVER,
+                INTERLEAVE_MAX_LEAD_HEADEND,
+            ),
         }
     }
 
@@ -479,6 +655,13 @@ impl InterleaveLimits {
         max_held_samples: core::num::NonZeroUsize,
     ) -> Self {
         self.max_held_samples = max_held_samples;
+        self
+    }
+
+    /// Replace [`Self::max_lead`].
+    #[must_use]
+    pub const fn with_max_lead(mut self, max_lead: core::time::Duration) -> Self {
+        self.max_lead = max_lead;
         self
     }
 
@@ -503,6 +686,7 @@ mod interleave_limits_presets {
                 limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_EMBEDDED,
                 "max_held_samples"
             );
+            assert_eq!(limits.max_lead, INTERLEAVE_MAX_LEAD_EMBEDDED, "max_lead");
             assert_eq!(
                 limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
@@ -514,6 +698,7 @@ mod interleave_limits_presets {
                 limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_DEVICE,
                 "max_held_samples"
             );
+            assert_eq!(limits.max_lead, INTERLEAVE_MAX_LEAD_DEVICE, "max_lead");
             assert_eq!(
                 limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
@@ -525,6 +710,7 @@ mod interleave_limits_presets {
                 limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_SERVER,
                 "max_held_samples"
             );
+            assert_eq!(limits.max_lead, INTERLEAVE_MAX_LEAD_SERVER, "max_lead");
             assert_eq!(
                 limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
@@ -536,6 +722,7 @@ mod interleave_limits_presets {
                 limits.max_held_samples, INTERLEAVE_MAX_HELD_SAMPLES_HEADEND,
                 "max_held_samples"
             );
+            assert_eq!(limits.max_lead, INTERLEAVE_MAX_LEAD_HEADEND, "max_lead");
             assert_eq!(
                 limits.max_held_bytes, INTERLEAVE_MAX_HELD_BYTES,
                 "max_held_bytes"
@@ -552,6 +739,8 @@ mod interleave_limits_presets {
         );
         let v = Profile::ALL.map(|p| InterleaveLimits::for_profile(p).max_held_bytes);
         assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_held_bytes: {v:?}");
+        let v = Profile::ALL.map(|p| InterleaveLimits::for_profile(p).max_lead);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_lead: {v:?}");
     }
 
     #[test]
@@ -574,6 +763,17 @@ mod interleave_limits_presets {
             assert_eq!(
                 changed.max_held_samples, base.max_held_samples,
                 "max_held_samples"
+            );
+        }
+        {
+            let base = InterleaveLimits::for_profile(Profile::Server);
+            let value = core::time::Duration::from_millis(1);
+            let changed = base.with_max_lead(value);
+            assert_eq!(changed.max_lead, value);
+            assert_eq!(
+                (changed.max_held_samples, changed.max_held_bytes),
+                (base.max_held_samples, base.max_held_bytes),
+                "count limits"
             );
         }
     }

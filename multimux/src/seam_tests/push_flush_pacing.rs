@@ -134,7 +134,7 @@ async fn udp_push_flushes_15s_of_paced_media_without_timing_out() {
             })
             .expect("send");
     }
-    egress.flush_mux().await.expect("flush mux");
+    egress.finish().expect("finish the muxer");
     let cancel = tokio_util::sync::CancellationToken::new();
     let started = tokio::time::Instant::now();
     let outcome = egress
@@ -290,7 +290,7 @@ async fn rtsp_push_flushes_15s_of_paced_media_without_timing_out() {
             })
             .expect("send");
     }
-    egress.flush_mux().await.expect("flush mux");
+    egress.finish().expect("finish the muxer");
     // Pause the clock so the pacer's waits are virtual.
     tokio::time::pause();
     let cancel = tokio_util::sync::CancellationToken::new();

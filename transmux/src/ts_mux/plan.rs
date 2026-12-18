@@ -75,37 +75,6 @@ pub(super) fn insert_psi_marker(
     );
 }
 
-/// The interleave orders of the PCR-only packets the mux fills the gap between
-/// consecutive PCR stamps `previous` and `next` with: one every
-/// [`MAX_PCR_INTERVAL_TICKS`], starting one interval after `previous`, while
-/// still strictly before `next`.
-pub(super) fn pcr_gap_at(previous: u64, next: u64) -> PcrGap {
-    PcrGap {
-        next,
-        pending: previous
-            .checked_add(MAX_PCR_INTERVAL_TICKS)
-            .filter(|&key| key < next),
-        step: MAX_PCR_INTERVAL_TICKS,
-    }
-}
-
-/// The ascending PCR-only insertion times of one PCR gap; see [`pcr_gap_at`].
-pub(super) struct PcrGap {
-    next: u64,
-    pending: Option<u64>,
-    step: u64,
-}
-
-impl Iterator for PcrGap {
-    type Item = u64;
-
-    fn next(&mut self) -> Option<u64> {
-        let key = self.pending?;
-        self.pending = key.checked_add(self.step).filter(|&next| next < self.next);
-        Some(key)
-    }
-}
-
 /// Plan the carriable elementary streams of `specs` (PID + `stream_type` +
 /// per-codec framing state), failing when no track carries a codec the TS
 /// layer can represent at all.

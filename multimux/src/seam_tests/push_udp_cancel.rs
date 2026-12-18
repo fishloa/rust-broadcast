@@ -118,10 +118,11 @@ async fn push_and_collect(
     };
 
     let cancel = tokio_util::sync::CancellationToken::new();
-    // Batches of samples queue messages; each batch leaves one flush later.
+    // Batches of samples queue messages; each batch leaves one flush later,
+    // which drains what the muxer has ready (its decode-order interleave
+    // keeps the rest until the stream is finished).
     let mut batches = 0usize;
     while batch(&mut egress, 3) {
-        egress.flush_mux().await.expect("flush mux");
         batches += 1;
         if cancel_second_flush && batches == 2 {
             // Cancel while the flush is waiting for the pacer: the message is
@@ -142,6 +143,8 @@ async fn push_and_collect(
         }
         egress.flush_transmit().await.expect("flush");
     }
+    egress.finish().expect("finish the muxer");
+    egress.flush_transmit().await.expect("flush the tail");
     egress.transport_mut().close();
 
     // Drain without a timer: under a paused clock a timeout can fire before

@@ -1867,9 +1867,7 @@ async fn serve_with_registry_impl(
 ///
 /// Every built-in variant drives [`supervisor::supervise_driver`] with the
 /// matching `crate::source::*::run_*` entry point;
-/// How long an egress task is given to wind down after its `Trunk` is
-/// replaced before [`follow_trunk`] moves on to the new one regardless.
-const EGRESS_REBIND_GRACE: Duration = Duration::from_secs(5);
+use crate::defaults::EGRESS_REBIND_GRACE;
 
 /// Run an egress (`run`) against the route's current `Trunk` and keep it
 /// bound to the route's *current* one (audit r07-C4, issue #1083).
