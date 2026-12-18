@@ -578,26 +578,40 @@ impl ClientSession {
 
     /// End a publish: the closing command sequence on the connection's command
     /// chunk stream — `FCUnpublish` (the publish name), then `deleteStream`
-    /// (the allocated stream id, §7.2.2.3) — returning the chunk-stream-framed
-    /// bytes to write before the socket closes. Only valid in `Publishing`
-    /// state; the session is then no longer publishing and sends no media.
+    /// (the allocated stream id as its stream-id argument, §7.2.2.3) —
+    /// returning the chunk-stream-framed bytes to write before the socket
+    /// closes. Only valid in `Publishing` state; the session is then no longer
+    /// publishing and sends no media.
+    ///
+    /// Both commands travel on message stream 0 (the `NetConnection` stream),
+    /// as ffmpeg and librtmp send them: `deleteStream` names the stream to
+    /// destroy in its argument rather than on the message stream, and the
+    /// server session accepts either message stream id. `FCUnpublish` is
+    /// numbered with the connection's next transaction id, the way
+    /// `FCPublish` is; `deleteStream` carries transaction id 0 (§7.2.2.3).
     ///
     /// The server sends no response to either command, so no reply is waited
     /// for: the caller writes the bytes and closes the connection.
     ///
     /// # Errors
-    /// [`RtmpError::UnexpectedState`] unless the session is publishing, and
-    /// the command body or chunk writer's error.
+    /// [`RtmpError::UnexpectedState`] unless the session is publishing and
+    /// holds the stream id `createStream` allocated, and the command body or
+    /// chunk writer's error.
     pub fn close_publish(&mut self) -> Result<Vec<u8>> {
         if self.state != ClientState::Publishing {
             return Err(RtmpError::UnexpectedState {
                 what: "close_publish requires the Publishing state",
             });
         }
+        let stream_id = self.stream_id.ok_or(RtmpError::UnexpectedState {
+            what: "close_publish requires the stream id createStream allocated",
+        })?;
         let mut out = Vec::new();
+        let txn_id = self.next_txn_id;
+        self.next_txn_id += 1.0;
         let unpublish = Command {
             name: CMD_FC_UNPUBLISH.to_string(),
-            transaction_id: 0.0,
+            transaction_id: txn_id,
             arguments: vec![
                 Amf0Value::Null,
                 Amf0Value::String(self.config.stream_key.clone()),
@@ -611,7 +625,6 @@ impl ClientSession {
             payload: unpublish.to_body()?,
         };
         out.extend_from_slice(&self.writer.write(&unpublish)?);
-        let stream_id = self.stream_id.unwrap_or(MessageStreamId::new(1));
         let delete_stream = Command {
             name: CMD_DELETE_STREAM.to_string(),
             transaction_id: 0.0,
@@ -624,7 +637,7 @@ impl ClientSession {
             chunk_stream_id: ChunkStreamId::new(COMMAND_CHUNK_STREAM_ID),
             timestamp: Timestamp::ZERO,
             message_type_id: MessageTypeId::CommandAmf0,
-            message_stream_id: stream_id,
+            message_stream_id: MessageStreamId::new(0),
             payload: delete_stream.to_body()?,
         };
         out.extend_from_slice(&self.writer.write(&delete_stream)?);
@@ -1330,6 +1343,21 @@ mod tests {
             commands[0].arguments,
             vec![Amf0Value::Null, Amf0Value::String("test_key".to_string())]
         );
+        let streams: Vec<u32> = messages
+            .iter()
+            .filter(|m| m.message_type_id == MessageTypeId::CommandAmf0)
+            .map(|m| m.message_stream_id.get())
+            .collect();
+        assert_eq!(
+            streams,
+            [0, 0],
+            "FCUnpublish and deleteStream go on message stream 0, as ffmpeg and librtmp send them"
+        );
+        assert_eq!(
+            commands[0].transaction_id, 5.0,
+            "FCUnpublish is numbered like FCPublish: the next transaction id"
+        );
+        assert_eq!(commands[1].transaction_id, 0.0, "deleteStream txn is 0");
         let stream_id = match commands[1].arguments.as_slice() {
             [Amf0Value::Null, Amf0Value::Number(n)] => *n,
             other => panic!("deleteStream arguments: {other:?}"),
@@ -1345,6 +1373,23 @@ mod tests {
             client.close_publish(),
             Err(RtmpError::UnexpectedState { .. })
         ));
+    }
+
+    /// A publishing session without the stream id `createStream` allocated is
+    /// refused with a typed error rather than inventing a stream id.
+    #[test]
+    fn close_publish_without_a_stream_id_is_an_unexpected_state() {
+        let config = RtmpClientConfig {
+            app: "live".to_string(),
+            stream_key: "test_key".to_string(),
+            ..RtmpClientConfig::default()
+        };
+        let mut client = ClientSession::new(config);
+        client.state = ClientState::Publishing;
+        client.stream_id = None;
+        let err = client.close_publish().unwrap_err();
+        assert!(matches!(err, RtmpError::UnexpectedState { .. }), "{err:?}");
+        assert!(!matches!(client.state, ClientState::Closed));
     }
 
     /// RTMP-W8 (#1108): the client never answered a User Control

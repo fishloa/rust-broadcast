@@ -7,7 +7,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ## [Unreleased]
 ### Added
 
-- `ClientSession::close_publish` and its async adapter half `AsyncRtmpClient::close_publish` (plus the sans-IO `AsyncRtmpClient::encode_close_publish`): the client ends a publish with the closing command sequence on the connection's command chunk stream — `FCUnpublish` (the stream key), then `deleteStream` (the allocated stream id, Adobe RTMP 1.0 §7.2.2.3) — so a server learns the stream ended before the socket closes (#5028). The session is no longer publishing afterwards; `close_publish` outside `Publishing` is `RtmpError::UnexpectedState`.
+- `ClientSession::close_publish` and its async adapter half `AsyncRtmpClient::close_publish` (plus the sans-IO `AsyncRtmpClient::encode_close_publish`): the client ends a publish with the closing command sequence on the connection's command chunk stream — `FCUnpublish` (the stream key, numbered with the connection's next transaction id as `FCPublish` is), then `deleteStream` (the allocated stream id as its stream-id argument, Adobe RTMP 1.0 §7.2.2.3) — so a server learns the stream ended before the socket closes (#5028). Both commands are sent on message stream 0, as ffmpeg and librtmp send them; `ServerSession` accepts either message stream id. The session is no longer publishing afterwards; `close_publish` outside `Publishing` or without the stream id `createStream` allocated is `RtmpError::UnexpectedState`.
 
 ## [0.14.1] - 2026-12-17
 ### Added
