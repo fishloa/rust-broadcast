@@ -35,7 +35,7 @@ fn decode(ts: &[u8], name: &str, pid: u16) -> Vec<SubtitleEvent> {
             events.push(event);
         }
     }
-    decoder.finish();
+    decoder.finish().expect("drained before finish");
     while let Some(event) = decoder.poll() {
         events.push(event);
     }

@@ -492,7 +492,7 @@ fn finish_flushes_the_open_dvb_display_set() {
         drain(&mut decoder).is_empty(),
         "no EDS: the set is still open"
     );
-    decoder.finish();
+    decoder.finish().expect("drained before finish");
     let events = drain(&mut decoder);
     assert_eq!(events.len(), 1, "finish flushes the open set: {events:?}");
     assert_eq!(events[0].pts(), 7_000);
@@ -504,6 +504,32 @@ fn finish_flushes_the_open_dvb_display_set() {
         panic!("expected Bitmap");
     };
     assert_eq!((*x, *y), (5 + WINDOW_X, 6 + WINDOW_Y));
+}
+
+#[test]
+fn full_finish_is_refused_and_flushes_after_a_poll() {
+    // Two sets without EDS: the second PTS closes the first, filling the
+    // one-event queue while the second set is still open. `finish` must
+    // refuse rather than drop it, then flush it after the poll.
+    let entries = four_bit_entries();
+    let mut decoder = SubtitleDecoder::new(dvb_source(), &limits().with_max_pending_events(1));
+    let typed = [
+        dds(),
+        pc(COMPOSITION, 10, PageState::AcquisitionPoint, &[(0, 5, 6)]),
+        region(COMPOSITION, 0, 2, 1, PixelDepth::Four, 0, Some(1), vec![]),
+    ];
+    let clut = clut_bytes(COMPOSITION, 0, &entries);
+    let open = pes_bytes(&typed, &[&clut]);
+    decoder.push_pes(7_000, &open).expect("first set accepted");
+    decoder.push_pes(16_000, &open).expect("second set accepted");
+    assert_eq!(decoder.finish(), Err(Error::Full), "queue full at finish");
+    let first = drain(&mut decoder);
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert_eq!(first[0].pts(), 7_000);
+    decoder.finish().expect("finish accepted after poll");
+    let last = drain(&mut decoder);
+    assert_eq!(last.len(), 1, "the open set was kept, not dropped: {last:?}");
+    assert_eq!(last[0].pts(), 16_000);
 }
 
 #[test]
@@ -529,7 +555,7 @@ fn decoder_is_cloneable_and_reusable_after_finish() {
     let mut a = SubtitleDecoder::new(dvb_source(), &limits());
     a.push_pes(9_000, &field).expect("accepted");
     let first = drain(&mut a);
-    a.finish();
+    a.finish().expect("drained before finish");
     let mut b = SubtitleDecoder::new(dvb_source(), &limits());
     b.push_pes(9_000, &field).expect("accepted");
     assert_eq!(drain(&mut b), first);

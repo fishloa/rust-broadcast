@@ -41,7 +41,7 @@ fn decode_pes(source: SubtitleSource, pes: &[(u64, Vec<u8>)]) -> (Vec<SubtitleEv
         }
         damage += decoder.take_damage().len();
     }
-    decoder.finish();
+    decoder.finish().expect("drained before finish");
     while let Some(event) = decoder.poll() {
         events.push(event);
     }

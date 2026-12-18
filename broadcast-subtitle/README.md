@@ -101,7 +101,9 @@ cargo run -p broadcast-subtitle --example first_show_pam -- --input fixtures/ts/
 `SubtitleLimits::for_profile(Profile)` and replace any value with its `with_*`
 setter (`max_region_bytes`, `max_regions`, `max_cluts`, `max_pending_events`).
 A full pending-event queue is back-pressure: `push_pes` returns `Error::Full`
-and the state is unchanged.
+and the state is unchanged; `finish` refuses the same way. The check is made
+on entry, so one teletext PES that completes several pages may leave more than
+`max_pending_events` queued until it is drained.
 
 ## MSRV and licence
 

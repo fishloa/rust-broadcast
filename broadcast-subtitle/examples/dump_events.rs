@@ -220,7 +220,7 @@ fn run(cli: &Cli) -> Result<(), Box<dyn std::error::Error>> {
         let pts = pes.header.and_then(|h| h.pts).map_or(0, |p| p.ticks());
         let _ = decoder.push_pes(pts, pes.payload);
     }
-    decoder.finish();
+    decoder.finish()?;
     while let Some(event) = decoder.poll() {
         print_event(events, &event);
         events += 1;

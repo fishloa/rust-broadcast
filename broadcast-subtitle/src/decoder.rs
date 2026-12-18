@@ -155,7 +155,9 @@ impl SubtitleDecoder {
     /// [`Error::Full`] when `max_pending_events` events are already pending:
     /// drain with [`poll`](Self::poll) and push the same PES again. The
     /// decoder state is unchanged by the refused push (back-pressure, never a
-    /// drop).
+    /// drop). The check is made on entry: one teletext PES that completes
+    /// several pages queues all of them, so the queue may then hold more than
+    /// `max_pending_events` until it is drained.
     pub fn push_pes(&mut self, pts: u64, data: &[u8]) -> Result<()> {
         if self.pending.len() >= self.limits.max_pending_events {
             return Err(Error::Full);
@@ -221,9 +223,14 @@ impl SubtitleDecoder {
 
     /// End of stream: flush the display set (DVB) or page (teletext) still in
     /// progress; a DVB set in progress is returned as its last PTS's page.
-    pub fn finish(&mut self) {
+    ///
+    /// # Errors
+    /// [`Error::Full`] when `max_pending_events` events are already pending:
+    /// drain with [`poll`](Self::poll) and call `finish` again. Nothing is
+    /// flushed by the refused call.
+    pub fn finish(&mut self) -> Result<()> {
         if self.pending.len() >= self.limits.max_pending_events {
-            return;
+            return Err(Error::Full);
         }
         let mut event = None;
         let mut damage = Vec::new();
@@ -239,6 +246,7 @@ impl SubtitleDecoder {
         }
         self.damage.extend(damage);
         self.pending.extend(event);
+        Ok(())
     }
 
     /// Take the next event, oldest first.

@@ -93,10 +93,12 @@ fuzz_target!(|data: &[u8]| {
                 _ => {}
             }
         }
-        assert!(events <= MAX_PENDING, "pending queue bounded");
+        // One push is refused only on entry, and one teletext PES may complete
+        // several pages: the queue is bounded by the limit plus that PES.
+        assert!(events <= MAX_PENDING + chunk.len(), "pending queue bounded");
         let _ = decoder.take_damage();
     }
-    decoder.finish();
+    decoder.finish().expect("the queue was drained before finish");
     let mut after = 0usize;
     while decoder.poll().is_some() {
         after += 1;
