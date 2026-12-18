@@ -73,3 +73,101 @@ fn every_seeded_multi_timeline_stream_keeps_the_ts_invariants() {
     }
 }
 
+/// Seconds the first timeline of the `next`-reset scenario starts at.
+const OLD_TIMELINE_S: i64 = 3_600;
+/// Video frames before the break: three seconds, so the data track's running
+/// time on the old timeline lies well past the new timeline's.
+const OLD_FRAMES: i64 = 75;
+/// Video frames after the break.
+const FRAMES: i64 = 10;
+/// 90 kHz ticks in one 40 ms frame.
+const FRAME_TICKS: i64 = 3_600;
+/// The 90 kHz clock.
+const CLOCK_HZ: i64 = 90_000;
+
+/// A PES-carried data track (`stream_type` 0x06) whose samples may carry no
+/// timing at all.
+fn data_spec(id: u32) -> transmux::TrackSpec {
+    transmux::TrackSpec::new(
+        broadcast_core::ids::TrackId::new(id),
+        test_harness::values::timescale(90_000),
+        transmux::CodecConfig::Data {
+            identity: transmux::ir::DataIdentity::Ts {
+                stream_type: 0x06,
+                descriptors: Vec::new(),
+                carriage: transmux::ir::DataCarriage::Pes,
+            },
+        },
+    )
+}
+
+/// A data track that sent a timed sample on the old timeline, then an
+/// untimed one after a backward break: the untimed sample takes the new
+/// timeline's running time, so no PCR fill runs ahead to the old timeline's
+/// position and nothing steps back or is reported as damage.
+#[test]
+fn a_dts_less_sample_after_a_backward_break_takes_the_new_running_time() {
+    use transmux::mux_stage::MuxInput;
+    let tracks = Tracks::from_fixture(splice_null());
+    let data = data_spec(tracks.video.track_id.value() + tracks.audio.track_id.value());
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
+    let mut bytes = Vec::new();
+    let video = |dts: i64| {
+        transmux::Sample::new(
+            vec![0, 0, 0, 2, 0x65, 0xAA],
+            Some(dts),
+            Some(dts),
+            u32::try_from(FRAME_TICKS).ok(),
+            true,
+        )
+        .expect("video timing")
+    };
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(tracks.video.clone())),
+        MuxInput::Track(Box::new(data.clone())),
+    ];
+    let old = OLD_TIMELINE_S * CLOCK_HZ;
+    for frame in 0..OLD_FRAMES {
+        inputs.push(MuxInput::Sample {
+            track: tracks.video.track_id,
+            sample: video(old + frame * FRAME_TICKS),
+        });
+    }
+    let last = old + (OLD_FRAMES - 1) * FRAME_TICKS;
+    inputs.push(MuxInput::Sample {
+        track: data.track_id,
+        sample: transmux::Sample::timed(vec![0xAB; 8], last, last, core::num::NonZeroU32::new(1)),
+    });
+    inputs.push(MuxInput::Discontinuity { track: None });
+    for frame in 0..FRAMES {
+        inputs.push(MuxInput::Sample {
+            track: tracks.video.track_id,
+            sample: video(frame * FRAME_TICKS),
+        });
+        if frame == FRAMES / 2 {
+            inputs.push(MuxInput::Sample {
+                track: data.track_id,
+                sample: transmux::Sample::new(vec![0xCD; 8], None, None, None, true)
+                    .expect("untimed"),
+            });
+        }
+    }
+    for input in inputs {
+        Stage::feed(&mut stage, input, Instant::ZERO).expect("feed");
+        while let Some(output) = Stage::poll(&mut stage) {
+            if let MuxOutput::Bytes(chunk) = output {
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+    }
+    Stage::finish(&mut stage).expect("finish");
+    while let Some(output) = Stage::poll(&mut stage) {
+        if let MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    let damage = stage.take_damage().map(|d| d.what());
+    assert_eq!(damage, None, "the break is reported as damage");
+    let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
+    check(&bytes, psi_ms).expect("the stream keeps the TS invariants");
+}
