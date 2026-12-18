@@ -281,6 +281,84 @@ async fn rtp_push_is_gapless_payload_type_33_and_paced_by_pcr() {
         );
     }
 
+    // Independently of `Mp2tTransmissionClock`, hand-compute the expected
+    // transmission-time stamp of a few datagrams straight from the raw PCR
+    // fields and the byte offsets (ISO/IEC 13818-1 §2.4.2.3; RFC 2250 §2:
+    // `initial_offset + (T - T0) / 300`).
+    let space = broadcast_common::modular::Modulus::new::<32>();
+    let mut anchors: Vec<RawAnchor> = Vec::new();
+    let mut first_time: Option<i128> = None;
+    let mut last_time: Option<i128> = None;
+    let mut offset = 0u64;
+    let mut expected_stamps: Vec<u32> = Vec::new();
+    // Walk the stream in the transport's own units (a chunk, then rows of at
+    // most seven TS packets), ingesting each row's PCR anchors and reading the
+    // transmission time of the row's first byte from the anchors known so far.
+    for chunk in &chunks {
+        for row in chunk.chunks(rtp_packet::payload::mp2t::MAX_PAYLOAD) {
+            let start = offset;
+            for (index, packet) in row.chunks_exact(TS_PACKET_SIZE).enumerate() {
+                let Ok(parsed) = mpeg_ts::TsPacket::parse(packet) else {
+                    continue;
+                };
+                if parsed.header.pid.value() != pcr_pid.value() {
+                    continue;
+                }
+                let Some(Ok(field)) = parsed.adaptation_field() else {
+                    continue;
+                };
+                let Some(pcr) = field.pcr.and_then(|p| p.to_clock27().ok()) else {
+                    continue;
+                };
+                let pos = start
+                    + (index as u64) * TS_PACKET_SIZE as u64
+                    + mpeg_ts::pcr::PCR_BASE_LAST_BYTE;
+                let time = match anchors.last() {
+                    None => i128::from(pcr.ticks()),
+                    Some(prev) => {
+                        let delta =
+                            broadcast_common::clock33::pcr_forward_distance(prev.raw, pcr.ticks());
+                        prev.time + i128::from(delta)
+                    }
+                };
+                anchors.push(RawAnchor {
+                    pos,
+                    time,
+                    raw: pcr.ticks(),
+                });
+                first_time.get_or_insert(time);
+            }
+            offset += row.len() as u64;
+            // Stamps never step back: a row that the last slope ran ahead of
+            // (a sparse-PCR stretch) holds at the previous row's time until
+            // the timeline catches up, as the PCR model requires.
+            let time = match (hand_time_at(&anchors, start), last_time) {
+                (Some(time), Some(last)) => Some(time.max(last)),
+                (time, last) => time.or(last),
+            };
+            last_time = time;
+            let stamp = match time.zip(first_time) {
+                Some((time, first)) => {
+                    let ticks = time - first;
+                    let rtp = u64::try_from(ticks.div_euclid(300)).unwrap_or(0);
+                    u32::try_from(space.add(u64::from(initial), rtp)).unwrap_or(initial)
+                }
+                None => initial,
+            };
+
+            expected_stamps.push(stamp);
+        }
+    }
+    assert_eq!(expected_stamps.len(), packets.len(), "a datagram per row");
+    assert!(anchors.len() > 2, "the stream carries several PCRs");
+    for (index, expected) in expected_stamps.iter().enumerate() {
+        assert_eq!(
+            packets[index].timestamp, *expected,
+            "datagram {index}: hand-computed transmission stamp (got {}, hand {expected})",
+            packets[index].timestamp
+        );
+    }
+
     let span = pcr_span(&reassembled);
     let spread = arrivals
         .last()
@@ -734,5 +812,113 @@ async fn an_invalid_pacer_config_is_a_typed_error() {
     assert!(
         matches!(error, multimux::push::UdpPushError::Pacer(_)),
         "expected a typed pacer error, got {error:?}"
+    );
+    assert!(
+        error.to_string().contains("behind_threshold"),
+        "the typed pacer error keeps the refused key: {error}"
+    );
+}
+
+/// One PCR anchor read from raw TS bytes: the stream byte position of the
+/// last bit of `program_clock_reference_base` (ISO/IEC 13818-1 §2.4.2.3,
+/// §2.4.3.5) and its 27 MHz value (unwrapped).
+struct RawAnchor {
+    pos: u64,
+    time: i128,
+    raw: u64,
+}
+
+/// The transmission time of stream byte `pos` on the PCR timeline by hand
+/// (ISO/IEC 13818-1 §2.4.2.3): linear in the byte position between the two
+/// surrounding PCR anchors, extrapolated at the measured rate after the
+/// latest anchor; `None` before the first anchor.
+fn hand_time_at(anchors: &[RawAnchor], pos: u64) -> Option<i128> {
+    let upper = anchors.partition_point(|anchor| anchor.pos <= pos);
+    let lo_index = upper.checked_sub(1)?;
+    let lo = &anchors[lo_index];
+    match anchors.get(upper) {
+        Some(hi) if hi.pos > lo.pos && hi.time > lo.time => Some(
+            lo.time + (hi.time - lo.time) * i128::from(pos - lo.pos) / i128::from(hi.pos - lo.pos),
+        ),
+        Some(_) => Some(lo.time),
+        None => match lo_index.checked_sub(1).map(|index| &anchors[index]) {
+            Some(prev) if lo.pos > prev.pos && lo.time > prev.time => {
+                let ticks = lo.time - prev.time;
+                let bytes = i128::from(lo.pos - prev.pos);
+                let ahead = i128::from(pos.saturating_sub(lo.pos));
+                Some(lo.time + ticks * ahead / bytes)
+            }
+            _ => Some(lo.time),
+        },
+    }
+}
+
+/// RFC 3550 §11: for `rtp://host:port` the RTP data goes to `port` (payload
+/// type 33 only) and RTCP sender reports go to `port + 1`, where a valid SR
+/// parses.
+#[tokio::test(start_paused = true)]
+async fn rtp_push_sends_rtcp_sender_reports_to_port_plus_one() {
+    use rtp_packet::rtcp::SenderReport;
+    let (data_addr, mut data_rx, mut rtcp_rx) = loop {
+        let port = test_fixtures::process::free_udp_port();
+        if port == u16::MAX {
+            continue;
+        }
+        let Ok(data) = UdpSocket::bind(("127.0.0.1", port)).await else {
+            continue;
+        };
+        let Ok(rtcp) = UdpSocket::bind(("127.0.0.1", port + 1)).await else {
+            continue;
+        };
+        let addr = data.local_addr().expect("addr");
+        let collect = |socket: UdpSocket| {
+            let (tx, rx) = mpsc::channel::<Vec<u8>>(4096);
+            tokio::spawn(async move {
+                let mut buf = vec![0u8; 65_536];
+                loop {
+                    match socket.recv_from(&mut buf).await {
+                        Ok((n, _)) => {
+                            if tx.send(buf[..n].to_vec()).await.is_err() {
+                                return;
+                            }
+                        }
+                        Err(_) => return,
+                    }
+                }
+            });
+            rx
+        };
+        break (addr, collect(data), collect(rtcp));
+    };
+    let (specs, chunks) = muxed_fixture();
+    let url = format!("rtp://{data_addr}");
+    let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
+        .await
+        .expect("connect rtp");
+    let egress = PushTransportEgress::new(transport);
+    tokio::select! {
+        () = push_all(egress, &specs, &chunks) => {}
+        () = tokio::time::sleep(GUARD) => panic!("the rtp push must finish inside the guard"),
+    }
+    // The data port carries RTP payload type 33 only.
+    let mut data_packets = 0usize;
+    while let Ok(Some(datagram)) =
+        tokio::time::timeout(Duration::from_millis(50), data_rx.recv()).await
+    {
+        let packet = RtpPacket::parse(&datagram).expect("an RTP packet on the data port");
+        assert_eq!(packet.payload_type, PAYLOAD_TYPE, "payload type 33 only");
+        data_packets += 1;
+    }
+    assert!(data_packets > 0, "RTP datagrams reached the data port");
+    // The RTCP port (port + 1) carries a valid sender report.
+    let report = tokio::time::timeout(Duration::from_millis(100), rtcp_rx.recv())
+        .await
+        .expect("an RTCP sender report on port + 1")
+        .expect("the rtcp channel is open");
+    let report = <SenderReport as broadcast_core::Parse>::parse(&report)
+        .expect("a valid RTCP sender report on port + 1");
+    assert!(
+        report.packet_count > 0,
+        "the report counts the RTP packets sent"
     );
 }

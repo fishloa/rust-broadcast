@@ -60,6 +60,7 @@ pub(crate) const PUSH_DATAGRAM_PACKETS: u8 = 7;
 /// packet up to the RFC 2250 §2 maximum of seven.
 pub(crate) const PUSH_DATAGRAM_PACKETS_RANGE: (u8, u8) = (1, PUSH_DATAGRAM_PACKETS);
 
-/// Default `send_ttl` of a `udp_push`/`rtp_push` socket: one hop, the RFC 1112
-/// default an operator raises to cross routers.
+/// Default `send_ttl` of a `udp_push` socket (both `udp://` and `rtp://`
+/// destinations): one hop, the RFC 1112 default an operator raises to cross
+/// routers.
 pub(crate) const PUSH_SEND_TTL: u32 = 1;

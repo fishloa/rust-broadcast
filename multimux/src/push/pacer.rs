@@ -285,25 +285,23 @@ impl TsPacer {
         let per = datagram_packets.max(1) * TS_PACKET_SIZE;
         let per_packets = datagram_packets.max(1);
         let mut releases = Vec::new();
-        let mut release = None;
+        let mut release = now;
         for (index, packet) in packets.chunks_exact(TS_PACKET_SIZE).enumerate() {
             let pcr = self.pcr_pid.and_then(|pid| packet_pcr(packet, pid));
             if pcr.is_some() && packet_discontinuity(packet) {
                 self.pacer.on_discontinuity();
             }
-            if let Some(at) = self.pacer.observe(pcr, now).at() {
-                release = Some(at);
-            }
-            if (index + 1) % per_packets == 0
-                && let Some(at) = release
-            {
-                releases.push(at);
+            // Before the first PCR (or after a discontinuity until the next
+            // PCR anchors the timeline) the pacer has no release instant yet:
+            // the datagram leaves now, and the release list keeps one entry
+            // per datagram so the mapping is never shifted.
+            release = self.pacer.observe(pcr, now).at().unwrap_or(now);
+            if (index + 1) % per_packets == 0 {
+                releases.push(release);
             }
         }
-        if !packets.len().is_multiple_of(per)
-            && let Some(at) = release
-        {
-            releases.push(at);
+        if !packets.len().is_multiple_of(per) {
+            releases.push(release);
         }
         releases
     }
@@ -329,12 +327,12 @@ impl TsPacer {
     }
 }
 
-/// Why a pacer could not be built.
+/// Why a pacer could not be built: the message [`PcrPacer::new`] returned.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum PacerError {
-    /// A pacer key was refused by [`PcrPacer::new`].
-    #[error("invalid pacer configuration: {0}")]
+    /// A pacer configuration value was refused by [`PcrPacer::new`].
+    #[error("{0}")]
     Invalid(String),
 }
 
@@ -544,5 +542,36 @@ mod datagram_release_tests {
         let releases = whole.observe(&chunk, Some(0x100), 5);
         assert_eq!(releases.len(), 1);
         assert_eq!(releases[0].since_epoch(), Duration::from_millis(80));
+    }
+
+    /// Before the first PCR, every datagram still gets its own release (now),
+    /// so the datagram-to-release mapping is not shifted: the first paced
+    /// release lands on the datagram that carries the PCR, not an earlier one.
+    #[tokio::test(start_paused = true)]
+    async fn before_the_first_pcr_every_datagram_gets_its_own_release() {
+        let mut pacer = TsPacer::new(pacer_defaults()).expect("pacer");
+        let mut chunk = Vec::new();
+        chunk.extend(plain_packet(0x100)); // datagram 0: no PCR yet
+        chunk.extend(plain_packet(0x100)); // datagram 1: no PCR yet
+        chunk.extend(pcr_packet(0x100, 27_000_000)); // datagram 2: first PCR, t0
+        chunk.extend(pcr_packet(0x100, 27_000_000 + 27_000 * 80)); // datagram 3: +80 ms
+        let releases = pacer.observe(&chunk, Some(0x100), 1);
+        assert_eq!(
+            releases.len(),
+            4,
+            "one release per datagram, including the ones before the first PCR"
+        );
+        for release in &releases[..3] {
+            assert_eq!(
+                release.since_epoch(),
+                Duration::ZERO,
+                "before the first PCR a datagram leaves at once"
+            );
+        }
+        assert_eq!(
+            releases[3].since_epoch(),
+            Duration::from_millis(80),
+            "the +80 ms PCR's datagram is paced 80 ms out, not shifted onto an earlier datagram"
+        );
     }
 }

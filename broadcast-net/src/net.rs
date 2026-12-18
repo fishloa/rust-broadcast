@@ -29,10 +29,10 @@ pub struct UdpOptions {
     /// Join a multicast group after the bind; `None` leaves the socket
     /// unicast-only.
     pub join: Option<MulticastJoin>,
-    /// Requested time to live of sent datagrams (the IPv4 multicast TTL,
-    /// RFC 1112 section 6.1; the IPv6 unicast or multicast hop limit,
-    /// RFC 3493 section 5.2); `None` keeps the OS default. Applies to a
-    /// socket that sends.
+    /// Requested multicast time to live of sent datagrams (the IPv4
+    /// multicast TTL, RFC 1112 section 6.1; the IPv6 multicast hop limit,
+    /// RFC 3493 section 5.2); `None` keeps the OS default. The IPv6 unicast
+    /// hop limit is never changed. Applies to a socket that sends.
     pub send_ttl: Option<NonZeroU32>,
     /// Interface sent datagrams leave by (`IP_MULTICAST_IF` /
     /// `IPV6_MULTICAST_IF`, RFC 1112 section 6.1, RFC 3493 section 5.2);
@@ -107,19 +107,9 @@ impl UdpOptions {
         self
     }
 
-    /// The join interface is one value (`Any`, an IPv4 address, an IPv6 index,
-    /// or a name the host resolves), so the former "interface address and
-    /// interface index never set together" rule holds by construction. A name
-    /// cannot be checked against the family here; it is the host's when it
-    /// resolves the name.
-    ///
-    /// # Errors
-    ///
-    /// [`JoinMismatch::Group`] when the joined address is neither a multicast
-    /// group nor the unspecified address, [`JoinMismatch::Family`] when the interface kind cannot join the
-    /// Check [`Self::send_interface`] against a socket of `family`
-    /// (`ipv4`): an IPv4 socket takes an IPv4 address, an IPv6 socket an
-    /// interface index; a system interface name is refused (give the IPv4
+    /// Check [`Self::send_interface`] against a socket of the given address
+    /// family (`ipv4`): an IPv4 socket takes an IPv4 address, an IPv6 socket
+    /// an interface index; a system interface name is refused (give the IPv4
     /// address or the IPv6 index instead, from the host's interface table).
     ///
     /// # Errors
@@ -141,8 +131,19 @@ impl UdpOptions {
         }
     }
 
-    /// group's address family, or [`JoinMismatch::SourceFamily`] when the
-    /// source-specific source is of the other family or is itself a group.
+    /// The join interface is one value (`Any`, an IPv4 address, an IPv6 index,
+    /// or a name the host resolves), so the former "interface address and
+    /// interface index never set together" rule holds by construction. A name
+    /// cannot be checked against the family here; it is the host's when it
+    /// resolves the name.
+    ///
+    /// # Errors
+    ///
+    /// [`JoinMismatch::Group`] when the joined address is neither a multicast
+    /// group nor the unspecified address, [`JoinMismatch::Family`] when the
+    /// interface kind cannot join the group's address family, or
+    /// [`JoinMismatch::SourceFamily`] when the source-specific source is of
+    /// the other family or is itself a group.
     pub fn validate(&self) -> Result<(), JoinMismatch> {
         let Some(join) = &self.join else {
             return Ok(());
