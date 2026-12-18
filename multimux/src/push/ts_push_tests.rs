@@ -1056,7 +1056,6 @@ struct DyingPeerTransport {
 struct DyingPeer {
     dead: std::sync::atomic::AtomicBool,
     shutdown_sent: std::sync::atomic::AtomicBool,
-    closed_synchronously: std::sync::atomic::AtomicBool,
 }
 
 #[async_trait::async_trait]
@@ -1082,11 +1081,7 @@ impl PushTransport for DyingPeerTransport {
         Some(&mut self.mux)
     }
 
-    fn close(&mut self) {
-        self.state
-            .closed_synchronously
-            .store(true, Ordering::Relaxed);
-    }
+    fn close(&mut self) {}
 
     async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
         self.state.shutdown_sent.store(true, Ordering::Relaxed);
@@ -1094,9 +1089,10 @@ impl PushTransport for DyingPeerTransport {
     }
 }
 
-/// A push cancelled while its peer is dead ends within the egress rebind
-/// grace: the held tail's write is cut at the close deadline, and after that
-/// cut-off no graceful close runs (#5028 review).
+/// A push cancelled while its peer is dead still closes gracefully (sends
+/// the SRT shutdown) within the egress rebind grace: the held tail's write is
+/// bounded shorter than that grace, and a message transport's graceful close
+/// runs after the cut-off.
 #[tokio::test(start_paused = true)]
 async fn a_close_to_a_dead_peer_shuts_down_within_the_rebind_grace() {
     let (video, audio) = fixture_specs();
@@ -1137,12 +1133,8 @@ async fn a_close_to_a_dead_peer_shuts_down_within_the_rebind_grace() {
     let closed = tokio::time::timeout(crate::defaults::EGRESS_REBIND_GRACE, &mut push).await;
     assert!(closed.is_ok(), "the close outlived the rebind grace");
     assert!(
-        !peer.shutdown_sent.load(Ordering::Relaxed),
-        "no graceful close runs after the tail write was cut off"
-    );
-    assert!(
-        peer.closed_synchronously.load(Ordering::Relaxed),
-        "the cut-off close is the synchronous one"
+        peer.shutdown_sent.load(Ordering::Relaxed),
+        "the graceful close (SRT shutdown) ran"
     );
 }
 

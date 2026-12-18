@@ -383,6 +383,10 @@ impl PushTransport for RtspTransport {
         Some(&mut self.ts_mux)
     }
 
+    fn cut_off_cancels_closing_command(&self) -> bool {
+        true
+    }
+
     async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
         match self.write_inner(data, None).await {
             Ok(()) => Ok(()),

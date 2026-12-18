@@ -326,6 +326,10 @@ impl PushTransport for RtmpTransport {
         flv_track_kind(config).is_some()
     }
 
+    fn cut_off_cancels_closing_command(&self) -> bool {
+        true
+    }
+
     /// Send `onMetaData` plus every track's sequence header once, before any
     /// frame data (issue #934) — a decoder cannot initialise without them.
     /// Tracks FLV cannot carry (`transmux::flv_track_kind`) are excluded. A

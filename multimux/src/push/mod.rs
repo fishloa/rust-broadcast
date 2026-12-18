@@ -419,6 +419,18 @@ pub trait PushTransport: Send + 'static {
         false
     }
 
+    /// Whether a closing command written after a message write was cut off
+    /// mid-message would corrupt the stream the peer sees: `true` for
+    /// byte-stream transports (RTMP, RTSP interleaved over TCP), where the
+    /// peer parses every byte as one continuous stream and a command after a
+    /// partial message would be misframed; `false` for message transports
+    /// (SRT, UDP/RTP), whose graceful close is its own stream message (SRT
+    /// shutdown, a datagram) that still runs after a cut-off tail, bounded by
+    /// what is left of the close deadline. Default `false`.
+    fn cut_off_cancels_closing_command(&self) -> bool {
+        false
+    }
+
     /// Optional session setup before the first `send` — e.g.
     /// RTMP's `connect`/`createStream`/`publish` (issue #934: also where the
     /// AVC/AAC sequence headers + `onMetaData` are sent, once), or RTSP's
@@ -692,7 +704,10 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// are discarded with it. So is the tail of an egress whose last write was cut
 /// off mid-message ([`PushTransportEgress::write_cut_off`]): a tail written
 /// after a partial message would reach the peer as a corrupt stream, so the
-/// transport is closed without it.
+/// transport is closed without it. The closing command is dropped the same
+/// way only for a byte-stream transport
+/// ([`PushTransport::cut_off_cancels_closing_command`]); a message transport
+/// still sends its graceful close, within what is left of the one deadline.
 ///
 /// A paced transport (UDP/RTP) keeps pacing the tail on its PCR schedule:
 /// [`PUSH_CLOSE_FLUSH_TIMEOUT`] bounds the whole tail write, its pacing waits
@@ -704,16 +719,18 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// limits bound that hold, so a tail can be longer than the bound and is cut
 /// at it, on a whole datagram.
 pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+    let deadline = tokio::time::Instant::now() + PUSH_CLOSE_FLUSH_TIMEOUT;
     if egress.write_cut_off() {
         tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
-        egress.transport_mut().close();
-        return;
+    } else {
+        write_held_tail(egress, deadline).await;
+        if egress.write_cut_off() {
+            tracing::warn!("push close cut the held tail at the deadline mid-message");
+        }
     }
-    let deadline = tokio::time::Instant::now() + PUSH_CLOSE_FLUSH_TIMEOUT;
-    write_held_tail(egress, deadline).await;
-    if egress.write_cut_off() {
+    if egress.write_cut_off() && egress.transport_mut().cut_off_cancels_closing_command() {
         tracing::warn!(
-            "push close drops the closing command: the tail write was cut off mid-message"
+            "push close drops the closing command: the last write was cut off mid-message"
         );
         egress.transport_mut().close();
         return;
@@ -1744,6 +1761,10 @@ mod close_deadline_tests {
 
         fn media_muxer(&mut self) -> Option<&mut dyn crate::push::MediaMuxer> {
             Some(&mut self.muxer)
+        }
+
+        fn cut_off_cancels_closing_command(&self) -> bool {
+            true
         }
 
         fn close(&mut self) {
