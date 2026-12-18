@@ -1069,3 +1069,90 @@ fn a_mutated_stuffing_byte_parses_round_trips_and_reports() {
         eprintln!("no fixture object with the recommended stuffing byte loaded; skipped");
     }
 }
+
+const ODS_UNTERMINATED_RULE: &str = "object_data: code string has no end_of_string_signal before the end of its field (Tables 22, 24, 26)";
+
+#[test]
+fn truncating_a_fixture_code_string_reports_unterminated() {
+    let mut found = false;
+    for &(path, pids) in CAPTURES {
+        if super::fixture_subtitle::capture_bytes(path).is_none() {
+            continue;
+        }
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let Ok(field) = PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in &field.segments {
+                    let AnySegment::ObjectData(ods) = seg else {
+                        continue;
+                    };
+                    let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload else {
+                        continue;
+                    };
+                    let raw = ods.try_to_bytes().unwrap();
+                    let clean_any = parse_segment(&raw);
+                    assert_clean_of(&clean_any, ODS_UNTERMINATED_RULE);
+                    let blocks = &ip.top_sub_blocks;
+                    // Rebuild the top field up to and including block
+                    // `cut_block`, dropping that block's last byte (its end
+                    // marker). Everything before stays; the segment is
+                    // rebuilt with no bottom field so the truncated string is
+                    // the field's last.
+                    for cut_block in 0..blocks.len() {
+                        if blocks[cut_block].runs().is_none() || blocks[cut_block].data().is_empty()
+                        {
+                            continue;
+                        }
+                        let mut top = Vec::new();
+                        for b in &blocks[..=cut_block] {
+                            top.push(b.data_type().to_u8());
+                            top.extend_from_slice(b.data());
+                        }
+                        top.pop();
+                        let payload = dvb_subtitle::interlaced_payload(&top, &[]);
+                        let seg_len = (3 + payload.len()) as u16;
+                        let mut s = raw[..4].to_vec();
+                        s.extend_from_slice(&seg_len.to_be_bytes());
+                        s.extend_from_slice(&raw[6..9]);
+                        s.extend_from_slice(&payload);
+                        let any = parse_segment(&s);
+                        let AnySegment::ObjectData(m) = &any else {
+                            panic!("expected ODS");
+                        };
+                        let ObjectDataPayload::InterlacedPixels(mip) = &m.payload else {
+                            panic!("expected interlaced pixels");
+                        };
+                        assert_eq!(mip.bottom_sub_blocks.len(), 0);
+                        assert!(
+                            mip.top_sub_blocks
+                                .get(cut_block)
+                                .is_some_and(|b| b.is_unterminated()),
+                            "dropped end marker leaves the block unterminated"
+                        );
+                        assert_reports(&any, ODS_UNTERMINATED_RULE, Severity::Degraded);
+                        found = true;
+                        break;
+                    }
+                    if found {
+                        break;
+                    }
+                }
+                if found {
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        if found {
+            break;
+        }
+    }
+    assert!(
+        found,
+        "no fixture code string truncated into an unterminated one"
+    );
+}

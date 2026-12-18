@@ -231,9 +231,9 @@ fn expected_data_len(data_type: DataType, data: &[u8]) -> Option<usize> {
         return Some(len);
     }
     match data_type {
-        DataType::CodeString2Bit if !data.is_empty() => Some(scan_2bit_code_string(data)),
-        DataType::CodeString4Bit if !data.is_empty() => Some(scan_4bit_code_string(data)),
-        DataType::CodeString8Bit if !data.is_empty() => Some(scan_8bit_code_string(data)),
+        DataType::CodeString2Bit if !data.is_empty() => Some(scan_2bit_code_string(data).0),
+        DataType::CodeString4Bit if !data.is_empty() => Some(scan_4bit_code_string(data).0),
+        DataType::CodeString8Bit if !data.is_empty() => Some(scan_8bit_code_string(data).0),
         DataType::CodeString2Bit | DataType::CodeString4Bit | DataType::CodeString8Bit => Some(0),
         _ => None,
     }
@@ -251,6 +251,12 @@ pub struct PixelDataSubBlock<'a> {
     /// For map tables this is the fixed-size table data.
     #[cfg_attr(feature = "serde", serde(skip))]
     data: &'a [u8],
+    /// Whether a code string ran to the end of its field without its
+    /// `end_of_string_signal` (Table 22/24/26); the decoder can still use its
+    /// runs, and conformance() reports it. Always false for non-code-string
+    /// sub-blocks and for sub-blocks built with `new`.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    unterminated: bool,
 }
 
 impl<'a> PixelDataSubBlock<'a> {
@@ -278,7 +284,26 @@ impl<'a> PixelDataSubBlock<'a> {
                 actual: data.len(),
             });
         }
-        Ok(Self { data_type, data })
+        Ok(Self {
+            data_type,
+            data,
+            unterminated: false,
+        })
+    }
+
+    /// Whether this code-string sub-block reached the end of its field
+    /// without an `end_of_string_signal` (Tables 22, 24, 26): the scan
+    /// clamped to the field length, and `conformance()` reports it as a
+    /// shall-rule breach. False for a sub-block built by [`Self::new`] and
+    /// for non-code-string sub-blocks.
+    #[must_use]
+    pub fn is_unterminated(&self) -> bool {
+        self.unterminated
+    }
+
+    fn with_unterminated(mut self, unterminated: bool) -> Self {
+        self.unterminated = unterminated;
+        self
     }
 
     /// The `data_type` (Table 21).
@@ -817,10 +842,11 @@ impl Iterator for PixelRunIter<'_> {
     }
 }
 
-/// Scan a 2-bit/pixel_code_string to find its end marker and total byte length.
-/// Returns the number of bytes consumed INCLUDING any trailing 2-bit stuffing.
-/// Table 22, 23.
-fn scan_2bit_code_string(data: &[u8]) -> usize {
+/// Scan a 2-bit/pixel_code_string to find its end marker and total byte
+/// length. Returns the number of bytes consumed INCLUDING any trailing 2-bit
+/// stuffing, and whether the `end_of_string_signal` (`switch_3` = 00) was
+/// seen before the data ended. Table 22, 23.
+fn scan_2bit_code_string(data: &[u8]) -> (usize, bool) {
     let mut bitpos: usize = 0;
     let bits = |bp: usize, n: usize| -> u8 {
         let byte_idx = bp / u8::BITS as usize;
@@ -841,30 +867,49 @@ fn scan_2bit_code_string(data: &[u8]) -> usize {
             (v1 | v2) as u8
         }
     };
+    let mut terminated = false;
     loop {
         let b2 = bits(bitpos, NARROW_CODE_BITS);
         bitpos += NARROW_CODE_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         if b2 != 0 {
             continue;
         }
         // 2-bit_zero, check switch_1
         let s1 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         if s1 == 1 {
             // run_length_3-10 (3 bits) + 2-bitpixel-code (2 bits)
             bitpos += RUN_COUNT_NARROW_BITS + NARROW_CODE_BITS;
+            if bitpos > data.len() * u8::BITS as usize {
+                break;
+            }
             continue;
         }
         let s2 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         if s2 == 1 {
             // 1 pixel in colour 0
             continue;
         }
         let s3 = bits(bitpos, NARROW_CODE_BITS);
         bitpos += NARROW_CODE_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         match s3 {
-            0b00 => break,    // end of string
+            0b00 => {
+                terminated = true;
+                break;
+            }
             0b01 => continue, // 2 pixels in colour 0
             0b10 => {
                 bitpos += WIDE_CODE_BITS + NARROW_CODE_BITS; // run_length_12-27 + pixel-code
@@ -877,13 +922,13 @@ fn scan_2bit_code_string(data: &[u8]) -> usize {
     }
     // Byte-align: the sub-block includes 2_stuff_bits if not byte-aligned
     let byte_len = bitpos.div_ceil(u8::BITS as usize);
-    byte_len.min(data.len())
+    (byte_len.min(data.len()), terminated)
 }
 
-/// Scan a 4-bit/pixel_code_string to find its end marker and total byte length.
-/// Returns number of bytes consumed INCLUDING any trailing 4-bit stuffing.
-/// Table 24, 25.
-fn scan_4bit_code_string(data: &[u8]) -> usize {
+/// Scan a 4-bit/pixel_code_string: total byte length including any trailing
+/// 4-bit stuffing, and whether the end_of_string_signal was seen. Table 24,
+/// 25.
+fn scan_4bit_code_string(data: &[u8]) -> (usize, bool) {
     let mut bitpos: usize = 0;
     let bits = |bp: usize, n: usize| -> u8 {
         let byte_idx = bp / u8::BITS as usize;
@@ -904,20 +949,32 @@ fn scan_4bit_code_string(data: &[u8]) -> usize {
             (v1 | v2) as u8
         }
     };
+    let total_bits = data.len() * u8::BITS as usize;
+    let mut terminated = false;
     loop {
         let b4 = bits(bitpos, WIDE_CODE_BITS);
         bitpos += WIDE_CODE_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         if b4 != 0 {
             continue;
         }
         // 4-bit_zero
         let s1 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         if s1 == 0 {
             let n3 = bits(bitpos, RUN_COUNT_NARROW_BITS);
             bitpos += RUN_COUNT_NARROW_BITS;
+            if bitpos > total_bits {
+                break;
+            }
             if n3 == 0 {
                 // end_of_string_signal
+                terminated = true;
                 break;
             }
             // run_length_3-9 in colour 0
@@ -925,33 +982,49 @@ fn scan_4bit_code_string(data: &[u8]) -> usize {
         }
         let s2 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         if s2 == 0 {
             // run_length_4-7 (2 bits) + 4-bit_pixel-code
             bitpos += NARROW_CODE_BITS + WIDE_CODE_BITS;
+            if bitpos > total_bits {
+                break;
+            }
             continue;
         }
         let s3 = bits(bitpos, NARROW_CODE_BITS);
         bitpos += NARROW_CODE_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         match s3 {
             0b00 | 0b01 => continue, // 1 or 2 pixels in colour 0
             0b10 => {
                 bitpos += WIDE_CODE_BITS + WIDE_CODE_BITS; // run_length_9-24 + pixel-code
+                if bitpos > total_bits {
+                    break;
+                }
             }
             0b11 => {
                 bitpos += BYTE_CODE_BITS + WIDE_CODE_BITS; // run_length_25-280 + pixel-code
+                if bitpos > total_bits {
+                    break;
+                }
             }
             _ => {}
         }
     }
     // Byte-align: if not byte-aligned, 4_stuff_bits are implied
     let byte_len = bitpos.div_ceil(u8::BITS as usize);
-    byte_len.min(data.len())
+    (byte_len.min(data.len()), terminated)
 }
 
-/// Scan an 8-bit/pixel_code_string to find its end marker and total byte length.
-/// Table 26.
-fn scan_8bit_code_string(data: &[u8]) -> usize {
+/// Scan an 8-bit/pixel_code_string: total byte length and whether the
+/// end_of_string_signal was seen before the data ended. Table 26.
+fn scan_8bit_code_string(data: &[u8]) -> (usize, bool) {
     let mut pos: usize = 0;
+    let mut terminated = false;
     loop {
         if pos >= data.len() {
             break;
@@ -971,6 +1044,7 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
             if rl == 0 {
                 // end_of_string_signal
                 pos += RUN_HEADER_BYTES;
+                terminated = true;
                 break;
             }
             // run_length_1-127 in colour 0
@@ -980,7 +1054,7 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
             pos += COLOURED_RUN_BYTES;
         }
     }
-    pos.min(data.len())
+    (pos.min(data.len()), terminated)
 }
 
 /// Parse pixel-data sub-blocks from raw bytes, bounded by the given field length.
@@ -991,7 +1065,6 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
 fn parse_pixel_sub_blocks<'a>(
     bytes: &'a [u8],
     field_len: usize,
-    what: &'static str,
 ) -> Result<alloc::vec::Vec<PixelDataSubBlock<'a>>> {
     let end = field_len.min(bytes.len());
     let field = &bytes[..end];
@@ -1001,14 +1074,23 @@ fn parse_pixel_sub_blocks<'a>(
         let data_type = DataType::from_u8(field[pos]);
         pos += 1; // consume data_type byte
 
-        let data_len = match data_type {
-            DataType::CodeString2Bit => scan_2bit_code_string(&field[pos..]),
-            DataType::CodeString4Bit => scan_4bit_code_string(&field[pos..]),
-            DataType::CodeString8Bit => scan_8bit_code_string(&field[pos..]),
-            DataType::MapTable2To4 | DataType::MapTable2To8 | DataType::MapTable4To8 => {
-                fixed_data_len(data_type).unwrap_or_default()
+        let (data_len, terminated) = match data_type {
+            DataType::CodeString2Bit => {
+                let (len, done) = scan_2bit_code_string(&field[pos..]);
+                (len, done)
             }
-            DataType::EndOfLine => 0,
+            DataType::CodeString4Bit => {
+                let (len, done) = scan_4bit_code_string(&field[pos..]);
+                (len, done)
+            }
+            DataType::CodeString8Bit => {
+                let (len, done) = scan_8bit_code_string(&field[pos..]);
+                (len, done)
+            }
+            DataType::MapTable2To4 | DataType::MapTable2To8 | DataType::MapTable4To8 => {
+                (fixed_data_len(data_type).unwrap_or_default(), true)
+            }
+            DataType::EndOfLine => (0, true),
             DataType::Reserved(_) => {
                 return Err(Error::SubBlockLength {
                     data_type,
@@ -1027,13 +1109,8 @@ fn parse_pixel_sub_blocks<'a>(
             });
         }
         let block_data = &field[pos..block_end];
-        blocks.push(PixelDataSubBlock::new(data_type, block_data)?);
+        blocks.push(PixelDataSubBlock::new(data_type, block_data)?.with_unterminated(!terminated));
         pos = block_end;
-    }
-    if pos != end {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(end, pos, what),
-        ));
     }
     Ok(blocks)
 }
@@ -1044,6 +1121,9 @@ const ODS_CODING_METHOD_RULE: &str =
 /// `what` of an 8-bit coloured run shorter than 3 (Table 26).
 const ODS_RESERVED_RUN_RULE: &str =
     "object_data: 8-bit coloured run_length shall not be less than three (Table 26)";
+/// `what` of a code-string sub-block whose `end_of_string_signal` is missing
+/// before the end of its field (Tables 22, 24, 26).
+const ODS_UNTERMINATED_RULE: &str = "object_data: code string has no end_of_string_signal before the end of its field (Tables 22, 24, 26)";
 /// `what` of stuffing that is neither absent nor the recommended single
 /// `0000 0000` byte (Tables 18, 19).
 const ODS_STUFFING_RULE: &str =
@@ -1069,6 +1149,15 @@ impl ObjectDataSegment<'_> {
             }
             if reserved != 0 {
                 super::report(out, Severity::Degraded, ODS_RESERVED_RUN_RULE);
+            }
+            let mut unterminated = false;
+            for sub in ip.top_sub_blocks.iter().chain(ip.bottom_sub_blocks.iter()) {
+                if sub.is_unterminated() {
+                    unterminated = true;
+                }
+            }
+            if unterminated {
+                super::report(out, Severity::Degraded, ODS_UNTERMINATED_RULE);
             }
             if matches!(ip.stuffing, Stuffing::Other(_)) {
                 super::report(out, Severity::Informational, ODS_STUFFING_RULE);
@@ -1151,17 +1240,10 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                     other => Stuffing::Other(other.to_vec()),
                 };
 
-                let top_sub_blocks = parse_pixel_sub_blocks(
-                    &payload_data[top_start..top_end],
-                    top_len,
-                    "top pixel sub-blocks",
-                )?;
+                let top_sub_blocks =
+                    parse_pixel_sub_blocks(&payload_data[top_start..top_end], top_len)?;
                 let bottom_sub_blocks = if bottom_len > 0 {
-                    parse_pixel_sub_blocks(
-                        &payload_data[bottom_start..bottom_end],
-                        bottom_len,
-                        "bottom pixel sub-blocks",
-                    )?
+                    parse_pixel_sub_blocks(&payload_data[bottom_start..bottom_end], bottom_len)?
                 } else {
                     alloc::vec::Vec::new()
                 };
@@ -1488,7 +1570,7 @@ mod tests {
                 // fixture bytes: the two must never disagree about where the
                 // code string ends.
                 let sub = &ip.top_sub_blocks[2];
-                let scanned_len = scan_4bit_code_string(sub.data());
+                let (scanned_len, _) = scan_4bit_code_string(sub.data());
                 let mut it = sub.runs().expect("code string sub-block has runs()");
                 let mut iterations = 0;
                 while it.next().is_some() {
@@ -1576,7 +1658,7 @@ mod tests {
         );
         assert_eq!(it.next(), None);
         // scan_8bit_code_string must agree on the consumed length.
-        assert_eq!(scan_8bit_code_string(&data), it.bitpos.div_ceil(8));
+        assert_eq!(scan_8bit_code_string(&data).0, it.bitpos.div_ceil(8));
     }
 
     #[test]
