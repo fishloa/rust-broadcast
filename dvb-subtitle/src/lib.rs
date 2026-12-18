@@ -60,7 +60,8 @@
 //! [`DisplayDefinitionSegment`], [`EndOfDisplaySetSegment`],
 //! [`StuffingSegment`].
 //!
-//! Colour: [`ClutDefinitionSegment`], [`AlternativeClutSegment`].
+//! Colour: [`ClutDefinitionSegment`], [`AlternativeClutSegment`],
+//! [`ResolvedClut`] (a CLUT family from its §10 defaults).
 //!
 //! Objects: [`ObjectDataSegment`] with [`ObjectDataPayload`],
 //! [`PixelDataSubBlock`] and [`PixelRun`].
@@ -144,8 +145,8 @@ pub use segments::alternative_clut::{
 };
 pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
 pub use segments::default_clut::{
-    CLUT_4_ENTRIES, CLUT_16_ENTRIES, CLUT_256_ENTRIES, default_clut_4_rgba, default_clut_16_rgba,
-    default_clut_256_rgba, default_clut_rgba,
+    CLUT_4_ENTRIES, CLUT_16_ENTRIES, CLUT_256_ENTRIES, ResolvedClut, default_clut_4_rgba,
+    default_clut_16_rgba, default_clut_256_rgba, default_clut_rgba,
 };
 pub use segments::disparity_signalling::{
     DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,

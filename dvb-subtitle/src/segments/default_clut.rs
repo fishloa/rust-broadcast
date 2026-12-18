@@ -226,9 +226,156 @@ pub const fn default_clut_rgba(depth: PixelDepth, code: u8) -> Rgba {
     }
 }
 
+/// One CLUT family of EN 300 743 §10: its 2-, 4- and 8-bit-entry tables.
+///
+/// Constructed with the §10 defaults (Tables 36-38) and updated by each
+/// [`ClutDefinitionSegment`](crate::ClutDefinitionSegment) for the family,
+/// every entry landing in exactly the tables its `2-bit/entry_CLUT_flag`,
+/// `4-bit/entry_CLUT_flag` and `8-bit/entry_CLUT_flag` name (Table 16). An
+/// entry that no segment redefined keeps its §10 default, including one no
+/// code can reach: for every `(depth, code)` it is the default of that
+/// entry, never transparent (EN 300 743 §10.0, "Entries that have not been
+/// redefined shall retain their default contents").
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct ResolvedClut {
+    /// CLUT family identifier (`CLUT_id`, Table 16).
+    clut_id: u8,
+    /// The 2-bit-entry CLUT (4 entries, §10.3 Table 38).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    table_2bit: [Rgba; CLUT_4_ENTRIES],
+    /// The 4-bit-entry CLUT (16 entries, §10.2 Table 37).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    table_4bit: [Rgba; CLUT_16_ENTRIES],
+    /// The 8-bit-entry CLUT (256 entries, §10.1 Table 36).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    table_8bit: [Rgba; CLUT_256_ENTRIES],
+}
+
+impl ResolvedClut {
+    /// The CLUT family `clut_id` at the §10 default contents.
+    #[must_use]
+    pub const fn new(clut_id: u8) -> Self {
+        let mut table_2bit = [[0; RGBA_CHANNELS]; CLUT_4_ENTRIES];
+        let mut i = 0;
+        while i < CLUT_4_ENTRIES {
+            table_2bit[i] = default_clut_4_rgba(i as u32);
+            i += 1;
+        }
+        let mut table_4bit = [[0; RGBA_CHANNELS]; CLUT_16_ENTRIES];
+        let mut i = 0;
+        while i < CLUT_16_ENTRIES {
+            table_4bit[i] = default_clut_16_rgba(i as u32);
+            i += 1;
+        }
+        let mut table_8bit = [[0; RGBA_CHANNELS]; CLUT_256_ENTRIES];
+        let mut i = 0;
+        while i < CLUT_256_ENTRIES {
+            table_8bit[i] = default_clut_256_rgba(i as u32);
+            i += 1;
+        }
+        Self {
+            clut_id,
+            table_2bit,
+            table_4bit,
+            table_8bit,
+        }
+    }
+
+    /// The CLUT family identifier (`CLUT_id`).
+    #[must_use]
+    pub fn clut_id(&self) -> u8 {
+        self.clut_id
+    }
+
+    /// Apply the entries of `segment` to this family: each entry is converted
+    /// through [`ClutEntry::rgba`](crate::ClutEntry::rgba) (full-range and
+    /// reduced-range alike) and stored in every table its flags select whose
+    /// entry number it addresses (a 2-bit entry id outside 0..=3 or a 4-bit
+    /// id outside 0..=15 is not in that table and is not stored). Entries the
+    /// segment does not define keep what they held; a second entry for the
+    /// same id replaces the first.
+    pub fn apply(&mut self, segment: &crate::ClutDefinitionSegment) {
+        for entry in &segment.entries {
+            let rgba = entry.rgba();
+            let id = usize::from(entry.clut_entry_id);
+            if entry.flag_2bit
+                && let Some(slot) = self.table_2bit.get_mut(id)
+            {
+                *slot = rgba;
+            }
+            if entry.flag_4bit
+                && let Some(slot) = self.table_4bit.get_mut(id)
+            {
+                *slot = rgba;
+            }
+            if entry.flag_8bit
+                && let Some(slot) = self.table_8bit.get_mut(id)
+            {
+                *slot = rgba;
+            }
+        }
+    }
+
+    /// The RGBA8 of pixel code `code` in the CLUT addressed by a pixel code of
+    /// `depth` (2-bit codes address the 4-entry table, 4-bit codes the
+    /// 16-entry table, 8-bit codes the 256-entry table). A code outside its
+    /// table answers the §10 default for that code.
+    #[must_use]
+    pub fn rgba(&self, depth: PixelDepth, code: u8) -> Rgba {
+        match depth {
+            PixelDepth::Two => self
+                .table_2bit
+                .get(usize::from(code))
+                .copied()
+                .unwrap_or_else(|| default_clut_4_rgba(u32::from(code))),
+            PixelDepth::Four => self
+                .table_4bit
+                .get(usize::from(code))
+                .copied()
+                .unwrap_or_else(|| default_clut_16_rgba(u32::from(code))),
+            PixelDepth::Eight => self.table_8bit[usize::from(code)],
+        }
+    }
+
+    /// The RGBA8 the §10 default gives pixel code `code` for a CLUT of that
+    /// depth, before any CLUT definition segment.
+    #[must_use]
+    pub const fn default_rgba(depth: PixelDepth, code: u8) -> Rgba {
+        default_clut_rgba(depth, code)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolved_clut_starts_at_defaults() {
+        let clut = ResolvedClut::new(0);
+        for code in 0..=u8::MAX {
+            assert_eq!(
+                clut.rgba(PixelDepth::Eight, code),
+                default_clut_256_rgba(code.into())
+            );
+        }
+        for code in 0..CLUT_16_ENTRIES as u8 {
+            assert_eq!(
+                clut.rgba(PixelDepth::Four, code),
+                default_clut_16_rgba(code.into())
+            );
+        }
+        for code in 0..CLUT_4_ENTRIES as u8 {
+            assert_eq!(
+                clut.rgba(PixelDepth::Two, code),
+                default_clut_4_rgba(code.into())
+            );
+        }
+        assert_eq!(
+            ResolvedClut::default_rgba(PixelDepth::Two, 3),
+            [128, 128, 128, 255]
+        );
+    }
 
     #[test]
     fn default_clut_rgba_dispatches_by_depth() {

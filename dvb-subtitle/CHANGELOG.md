@@ -26,6 +26,7 @@ fields, exact CLUT colour and conformance reporting.
 ### Added
 
 - Default CLUT contents (EN 300 743 §10.1-§10.3, Tables 36-38) as straight RGBA8 computed from each entry's bits: `default_clut_4_rgba`, `default_clut_16_rgba`, `default_clut_256_rgba`, `default_clut_rgba(depth, code)` and the entry counts `CLUT_4_ENTRIES`/`CLUT_16_ENTRIES`/`CLUT_256_ENTRIES` (#5045).
+- `ResolvedClut`: one CLUT family's 2-, 4- and 8-bit tables at the §10 defaults, updated by `apply(&ClutDefinitionSegment)` (each entry into the tables its flags name, through `ClutEntry::rgba`), read with `rgba(depth, code)`; an entry no segment defined answers its §10 default, never transparent (#5045).
 
 ### Changed
 

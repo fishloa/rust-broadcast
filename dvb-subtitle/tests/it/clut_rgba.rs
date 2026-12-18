@@ -163,3 +163,153 @@ fn sub_block_depth_follows_its_code_string_type() {
     assert_eq!(depth(DataType::EndOfLine, &[]), None);
     assert_eq!(depth(DataType::MapTable2To4, &[0x00, 0x00]), None);
 }
+
+#[test]
+fn resolved_clut_before_any_definition_is_the_section_10_default() {
+    let clut = dvb_subtitle::ResolvedClut::new(7);
+    assert_eq!(clut.clut_id(), 7);
+    for code in 0..=u8::MAX {
+        assert_eq!(
+            clut.rgba(PixelDepth::Eight, code),
+            dvb_subtitle::default_clut_256_rgba(code.into())
+        );
+    }
+    for code in 0..16u8 {
+        assert_eq!(
+            clut.rgba(PixelDepth::Four, code),
+            dvb_subtitle::default_clut_16_rgba(code.into())
+        );
+    }
+    for code in 0..4u8 {
+        assert_eq!(
+            clut.rgba(PixelDepth::Two, code),
+            dvb_subtitle::default_clut_4_rgba(code.into())
+        );
+    }
+    assert_eq!(clut.rgba(PixelDepth::Two, 3), [128, 128, 128, 255]);
+    assert_eq!(clut.rgba(PixelDepth::Four, 1), [255, 0, 0, 255]);
+    assert_eq!(clut.rgba(PixelDepth::Eight, 0x11), [255, 0, 0, 255]);
+}
+
+#[test]
+fn a_real_cds_redefines_exactly_its_entries_and_keeps_the_rest_at_default() {
+    let mut updated = 0;
+    for (path, pids) in CAPTURES.iter().copied().chain([TNT_5W]) {
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let Ok(field) = PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in field.segments {
+                    let AnySegment::ClutDefinition(cds) = seg else {
+                        continue;
+                    };
+                    if cds.entries.is_empty() {
+                        continue;
+                    }
+                    let mut clut = dvb_subtitle::ResolvedClut::new(cds.clut_id);
+                    clut.apply(&cds);
+                    for code in 0..=u8::MAX {
+                        let expected = cds
+                            .entries
+                            .iter()
+                            .rev()
+                            .find(|e| e.flag_8bit && e.clut_entry_id == code)
+                            .map_or_else(
+                                || dvb_subtitle::default_clut_256_rgba(code.into()),
+                                ClutEntry::rgba,
+                            );
+                        assert_eq!(
+                            clut.rgba(PixelDepth::Eight, code),
+                            expected,
+                            "8-bit {path} pid {pid:#06X} code {code:#04X}"
+                        );
+                    }
+                    for code in 0..16u8 {
+                        let expected = cds
+                            .entries
+                            .iter()
+                            .rev()
+                            .find(|e| e.flag_4bit && e.clut_entry_id == code)
+                            .map_or_else(
+                                || dvb_subtitle::default_clut_16_rgba(code.into()),
+                                ClutEntry::rgba,
+                            );
+                        assert_eq!(
+                            clut.rgba(PixelDepth::Four, code),
+                            expected,
+                            "4-bit {path} pid {pid:#06X} code {code:#04X}"
+                        );
+                    }
+                    for code in 0..4u8 {
+                        let expected = cds
+                            .entries
+                            .iter()
+                            .rev()
+                            .find(|e| e.flag_2bit && e.clut_entry_id == code)
+                            .map_or_else(
+                                || dvb_subtitle::default_clut_4_rgba(code.into()),
+                                ClutEntry::rgba,
+                            );
+                        assert_eq!(
+                            clut.rgba(PixelDepth::Two, code),
+                            expected,
+                            "2-bit {path} pid {pid:#06X} code {code:#04X}"
+                        );
+                    }
+                    let defined_8 = cds.entries.iter().filter(|e| e.flag_8bit).count();
+                    assert!(defined_8 < 256, "a real CDS never defines all 256 entries");
+                    updated += 1;
+                }
+            }
+        }
+    }
+    assert!(updated >= 1, "no capture carries a CLUT definition");
+}
+
+#[test]
+fn partial_redefinition_keeps_undefined_entries_at_default() {
+    let mut full = entry(0, true, 235, 128, 128, 0);
+    full.flag_2bit = false;
+    full.flag_4bit = true;
+    full.flag_8bit = true;
+    let mut reduced = entry(1, false, 0x10, 8, 8, 0);
+    reduced.flag_2bit = true;
+    reduced.flag_4bit = false;
+    reduced.flag_8bit = false;
+    let mut cds = real_clut();
+    cds.entries = vec![full.clone(), reduced.clone()];
+    let expected_full = full.rgba();
+    let expected_reduced = reduced.rgba();
+    let mut clut = dvb_subtitle::ResolvedClut::new(cds.clut_id);
+    let before = clut.clone();
+    clut.apply(&cds);
+    assert_eq!(clut.rgba(PixelDepth::Four, 0), expected_full);
+    assert_eq!(clut.rgba(PixelDepth::Eight, 0), expected_full);
+    assert_eq!(clut.rgba(PixelDepth::Two, 1), expected_reduced);
+    for code in 0..=u8::MAX {
+        if code != 0 {
+            assert_eq!(
+                clut.rgba(PixelDepth::Eight, code),
+                before.rgba(PixelDepth::Eight, code)
+            );
+        }
+    }
+    for code in 0..16u8 {
+        if code != 0 {
+            assert_eq!(
+                clut.rgba(PixelDepth::Four, code),
+                before.rgba(PixelDepth::Four, code)
+            );
+        }
+    }
+    for code in 0..4u8 {
+        if code != 1 {
+            assert_eq!(
+                clut.rgba(PixelDepth::Two, code),
+                before.rgba(PixelDepth::Two, code)
+            );
+        }
+    }
+    assert_eq!(clut.rgba(PixelDepth::Two, 3), [128, 128, 128, 255]);
+}
