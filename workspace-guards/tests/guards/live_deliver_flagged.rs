@@ -70,7 +70,7 @@ fn live_applications_never_select_drop() {
         let examples = crate_dir(c.name).join("examples");
         for path in rs_files(&examples) {
             let rel = path
-                .strip_prefix(&crate_dir(c.name))
+                .strip_prefix(crate_dir(c.name))
                 .unwrap_or(&path)
                 .to_string_lossy()
                 .replace('\\', "/");
