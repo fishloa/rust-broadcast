@@ -5,6 +5,9 @@ All notable changes to `rtmp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `ClientSession::close_publish` and its async adapter half `AsyncRtmpClient::close_publish` (plus the sans-IO `AsyncRtmpClient::encode_close_publish`): the client ends a publish with the closing command sequence on the connection's command chunk stream — `FCUnpublish` (the stream key), then `deleteStream` (the allocated stream id, Adobe RTMP 1.0 §7.2.2.3) — so a server learns the stream ended before the socket closes (#5028). The session is no longer publishing afterwards; `close_publish` outside `Publishing` is `RtmpError::UnexpectedState`.
 
 ## [0.14.1] - 2026-12-17
 ### Added

@@ -434,6 +434,34 @@ impl PushTransport for RtmpTransport {
         self.client = None;
         self.muxer = None;
     }
+
+    /// Ends the publish before the socket closes: the session engine writes
+    /// `FCUnpublish` then `deleteStream` (§7.2.2.3) through the connection,
+    /// bounded by `PUSH_CLOSE_FLUSH_TIMEOUT`, so the server learns the stream
+    /// ended before the connection drops. A failed or timed-out closing
+    /// command still closes the connection.
+    async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+        let Some(client) = self.client.as_mut() else {
+            return Ok(());
+        };
+        let closed = tokio::time::timeout(
+            crate::defaults::PUSH_CLOSE_FLUSH_TIMEOUT,
+            client.close_publish(),
+        )
+        .await;
+        match closed {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                tracing::warn!(%error, "RTMP push close could not send the closing commands")
+            }
+            Err(_) => tracing::warn!(
+                timeout = ?crate::defaults::PUSH_CLOSE_FLUSH_TIMEOUT,
+                "RTMP push close timed out sending the closing commands"
+            ),
+        }
+        self.close();
+        Ok(())
+    }
 }
 
 /// Errors from the RTMP push transport.

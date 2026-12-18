@@ -232,3 +232,173 @@ async fn drive_push_negotiates_and_carries_only_flv_compatible_tracks() {
         );
     }
 }
+
+/// Issue #5028: on a graceful stop the RTMP push sends the closing command
+/// sequence (`FCUnpublish`, then `deleteStream`) through the session engine
+/// before it drops the TCP connection, after the FLV tail. The server session
+/// is the real ingest engine; the test also decodes the socket bytes itself
+/// so it sees every command in arrival order.
+#[tokio::test]
+async fn a_graceful_rtmp_push_stop_sends_fcunpublish_then_delete_stream_before_eof() {
+    use broadcast_core::ParseWith;
+    use rtmp_runtime::amf0::Command;
+    use rtmp_runtime::chunk::ChunkAssembler;
+    use tokio::sync::mpsc;
+
+    let media =
+        test_harness::collect::media_from_flv(FLV.as_slice()).expect("demux av.flv fixture");
+    let trunk: Arc<Trunk> = Trunk::new(
+        test_harness::plane::trunk_config()
+            .with_timed_capacity(nz(256))
+            .with_sparse_capacity(nz(64))
+            .with_segment_capacity(nz(8))
+            .with_event_capacity(nz(64))
+            .with_part_capacity(nz(64)),
+    );
+    let specs: Vec<TrackSpec> = media.tracks.iter().map(|t| t.spec.clone()).collect();
+    let writer = trunk
+        .writer()
+        .expect("trunk has a writer (nothing else holds it yet)");
+    writer.set_tracks(specs);
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("local addr");
+    let (saw_media_tx, mut saw_media_rx) = mpsc::channel::<()>(1);
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.expect("accept");
+        let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
+            broadcast_core::Profile::Server,
+        ));
+        let mut tap = ChunkAssembler::new(rtmp_runtime::chunk::ChunkLimits::for_profile(
+            broadcast_core::Profile::Server,
+        ));
+        let mut handshake_bytes_left = tap_handshake_bytes();
+        let mut saw_eof = false;
+        let mut commands: Vec<String> = Vec::new();
+        let mut media_after_close = 0usize;
+        let mut buf = vec![0u8; 65536];
+        loop {
+            let n = match tokio::time::timeout(GUARD, sock.read(&mut buf)).await {
+                Ok(Ok(0)) | Err(_) => break,
+                Ok(Ok(n)) => n,
+                Ok(Err(e)) => panic!("server read failed: {e}"),
+            };
+            let (out, events) = session
+                .handle_data(&buf[..n])
+                .expect("server-side RTMP decode must not error");
+            if !out.is_empty() {
+                sock.write_all(&out).await.expect("server write reply");
+            }
+            for ev in events {
+                match ev {
+                    ServerEvent::Eof => saw_eof = true,
+                    ServerEvent::Media { .. } if saw_eof => media_after_close += 1,
+                    ServerEvent::Media { .. } => {
+                        let _ = saw_media_tx.try_send(());
+                    }
+                    _ => {}
+                }
+            }
+            let mut chunk_bytes = &buf[..n];
+            if handshake_bytes_left > 0 {
+                let skip = handshake_bytes_left.min(chunk_bytes.len());
+                handshake_bytes_left -= skip;
+                chunk_bytes = &chunk_bytes[skip..];
+            }
+            if chunk_bytes.is_empty() {
+                continue;
+            }
+            tap.feed(chunk_bytes);
+            while let Some(msg) = tap.next_message().expect("tap decodes the push") {
+                if let Some(rtmp_runtime::message::ProtocolControl::SetChunkSize(size)) =
+                    rtmp_runtime::message::ProtocolControl::from_message(&msg)
+                        .expect("protocol control")
+                {
+                    tap.adopt_peer_chunk_size(size).expect("tap chunk size");
+                }
+                if msg.message_type_id == rtmp_runtime::message::MessageTypeId::CommandAmf0 {
+                    let cmd = Command::parse_with(
+                        &msg.payload,
+                        &rtmp_runtime::amf0::Amf0Limits::for_profile(
+                            broadcast_core::Profile::Server,
+                        ),
+                    )
+                    .expect("amf0 command");
+                    commands.push(cmd.name);
+                }
+            }
+            if saw_eof {
+                break;
+            }
+        }
+        (commands, saw_eof, media_after_close)
+    });
+
+    let url = format!("rtmp://{addr}/live/test");
+    let cfg = RtmpTransportConfig::new(
+        RtmpTarget::parse(&url).expect("a valid test target"),
+        crate::source::default_timeouts(),
+    );
+    let cancel = CancellationToken::new();
+    let push_cancel = cancel.clone();
+    let push_task = tokio::spawn(async move {
+        drive_push::<RtmpTransport>(
+            trunk,
+            url,
+            cfg,
+            PushFormat::Ts,
+            ReconnectPolicy::doubling(
+                Duration::from_millis(100),
+                Duration::from_millis(1_000),
+                broadcast_net::backoff::RetryLimit::Forever,
+            ),
+            push_cancel,
+        )
+        .await
+    });
+
+    let publish_media = media.clone();
+    let publish_task = tokio::spawn(async move {
+        loop {
+            for track in &publish_media.tracks {
+                for sample in &track.samples {
+                    writer.publish(track.spec.track_id, RetentionClass::Timed, sample.clone());
+                }
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    });
+
+    tokio::time::timeout(GUARD, saw_media_rx.recv())
+        .await
+        .expect("the server must receive media")
+        .expect("channel open");
+    cancel.cancel();
+    let _ = tokio::time::timeout(GUARD, push_task)
+        .await
+        .expect("the push task must end on cancel");
+    publish_task.abort();
+
+    let (commands, saw_eof, media_after_close) = tokio::time::timeout(GUARD, server)
+        .await
+        .expect("server task must not hang")
+        .expect("server task panicked");
+    assert!(saw_eof, "the server must see the stream end");
+    let position = |name: &str| commands.iter().position(|c| c == name);
+    let delete = position("deleteStream").expect("deleteStream must be sent before the close");
+    let unpublish = position("FCUnpublish").expect("FCUnpublish must be sent before deleteStream");
+    assert!(
+        unpublish < delete,
+        "FCUnpublish must precede deleteStream: {commands:?}"
+    );
+    assert_eq!(
+        media_after_close, 0,
+        "no media may follow the closing commands"
+    );
+}
+
+/// Bytes of the client's C0+C1+C2 simple handshake before its first RTMP
+/// chunk (Adobe RTMP 1.0 §5.2).
+fn tap_handshake_bytes() -> usize {
+    1 + 2 * rtmp_runtime::handshake::HANDSHAKE_PACKET_LEN
+}

@@ -63,6 +63,13 @@ const FLASH_VER: &str = "FMLE/3.0 (compatible; rtmp-runtime)";
 /// (Adobe FMLE publish sequence, as FMLE-compatible publishers send it).
 const CMD_RELEASE_STREAM: &str = "releaseStream";
 const CMD_FC_PUBLISH: &str = "FCPublish";
+/// The FMLE-style closing command that releases the publish name, sent before
+/// `deleteStream` (the mirror of [`CMD_FC_PUBLISH`]; FMLE-compatible publishers
+/// send it when the publish ends).
+const CMD_FC_UNPUBLISH: &str = "FCUnpublish";
+/// The NetStream command that destroys the stream a publisher created
+/// (§7.2.2.3); the server sends no response.
+const CMD_DELETE_STREAM: &str = "deleteStream";
 /// `play` Start argument (§7.2.2.1): `-2` plays the live stream of that name, else a recorded
 /// one, else waits for a live one.
 const PLAY_START_LIVE_OR_RECORDED: f64 = -2.0;
@@ -279,14 +286,21 @@ pub enum ClientEvent {
 enum ClientState {
     Init,
     HandshakeDone,
-    ConnectSent { txn_id: f64 },
+    ConnectSent {
+        txn_id: f64,
+    },
     Connected,
-    CreateStreamSent { txn_id: f64 },
+    CreateStreamSent {
+        txn_id: f64,
+    },
     StreamCreated,
     PublishSent,
     Publishing,
     PlaySent,
     Playing,
+    /// `deleteStream` was sent for the open stream: no media or closing
+    /// command may follow.
+    Closed,
 }
 
 /// Client-side handshake: generate C0+C1, consume S0+S1+S2, produce C2.
@@ -560,6 +574,62 @@ impl ClientSession {
     #[must_use]
     pub fn is_publishing(&self) -> bool {
         self.state == ClientState::Publishing
+    }
+
+    /// End a publish: the closing command sequence on the connection's command
+    /// chunk stream — `FCUnpublish` (the publish name), then `deleteStream`
+    /// (the allocated stream id, §7.2.2.3) — returning the chunk-stream-framed
+    /// bytes to write before the socket closes. Only valid in `Publishing`
+    /// state; the session is then no longer publishing and sends no media.
+    ///
+    /// The server sends no response to either command, so no reply is waited
+    /// for: the caller writes the bytes and closes the connection.
+    ///
+    /// # Errors
+    /// [`RtmpError::UnexpectedState`] unless the session is publishing, and
+    /// the command body or chunk writer's error.
+    pub fn close_publish(&mut self) -> Result<Vec<u8>> {
+        if self.state != ClientState::Publishing {
+            return Err(RtmpError::UnexpectedState {
+                what: "close_publish requires the Publishing state",
+            });
+        }
+        let mut out = Vec::new();
+        let unpublish = Command {
+            name: CMD_FC_UNPUBLISH.to_string(),
+            transaction_id: 0.0,
+            arguments: vec![
+                Amf0Value::Null,
+                Amf0Value::String(self.config.stream_key.clone()),
+            ],
+        };
+        let unpublish = Message {
+            chunk_stream_id: ChunkStreamId::new(COMMAND_CHUNK_STREAM_ID),
+            timestamp: Timestamp::ZERO,
+            message_type_id: MessageTypeId::CommandAmf0,
+            message_stream_id: MessageStreamId::new(0),
+            payload: unpublish.to_body()?,
+        };
+        out.extend_from_slice(&self.writer.write(&unpublish)?);
+        let stream_id = self.stream_id.unwrap_or(MessageStreamId::new(1));
+        let delete_stream = Command {
+            name: CMD_DELETE_STREAM.to_string(),
+            transaction_id: 0.0,
+            arguments: vec![
+                Amf0Value::Null,
+                Amf0Value::Number(f64::from(stream_id.get())),
+            ],
+        };
+        let delete_stream = Message {
+            chunk_stream_id: ChunkStreamId::new(COMMAND_CHUNK_STREAM_ID),
+            timestamp: Timestamp::ZERO,
+            message_type_id: MessageTypeId::CommandAmf0,
+            message_stream_id: stream_id,
+            payload: delete_stream.to_body()?,
+        };
+        out.extend_from_slice(&self.writer.write(&delete_stream)?);
+        self.state = ClientState::Closed;
+        Ok(out)
     }
 
     fn drive_handshake<'a>(
@@ -1215,6 +1285,66 @@ mod tests {
             ]
         );
         assert!(client.is_publishing());
+    }
+
+    /// Issue #5028: ending a publish sends `FCUnpublish` (the stream key) and
+    /// then `deleteStream` (the allocated stream id, §7.2.2.3) on the
+    /// connection's command chunk stream; the server session reports Eof on
+    /// them and the client is no longer publishing afterwards.
+    #[test]
+    fn close_publish_sends_fcunpublish_then_delete_stream() {
+        use broadcast_core::ParseWith;
+
+        let config = RtmpClientConfig {
+            app: "live".to_string(),
+            stream_key: "test_key".to_string(),
+            ..RtmpClientConfig::default()
+        };
+        let mut client = ClientSession::new(config.clone());
+        let mut server = ServerSession::new(
+            RtmpServerConfig::default().with_expected_stream_key(Some("test_key".to_string())),
+        );
+        let c0_c1 = client.start();
+        let (s0_s1_s2, _) = server.handle_data(&c0_c1).unwrap();
+        let (mut to_server, _) = client.handle_data(&s0_s1_s2).unwrap();
+        for _ in 0..4 {
+            let (to_client, _) = server.handle_data(&to_server).unwrap();
+            let (next, _) = client.handle_data(&to_client).unwrap();
+            to_server = next;
+        }
+        assert!(client.is_publishing());
+
+        let close = client.close_publish().unwrap();
+        assert!(!client.is_publishing());
+        let mut assembler = ChunkAssembler::new(TEST_CHUNK_LIMITS);
+        assembler.set_chunk_size(ChunkSize::new(config.chunk_size).unwrap());
+        let messages = assembler.push(&close).unwrap();
+        let commands: Vec<Command> = messages
+            .iter()
+            .filter(|m| m.message_type_id == MessageTypeId::CommandAmf0)
+            .map(|m| Command::parse_with(&m.payload, &DEFAULT_AMF0_LIMITS).unwrap())
+            .collect();
+        let names: Vec<&str> = commands.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["FCUnpublish", "deleteStream"]);
+        assert_eq!(
+            commands[0].arguments,
+            vec![Amf0Value::Null, Amf0Value::String("test_key".to_string())]
+        );
+        let stream_id = match commands[1].arguments.as_slice() {
+            [Amf0Value::Null, Amf0Value::Number(n)] => *n,
+            other => panic!("deleteStream arguments: {other:?}"),
+        };
+        assert_eq!(stream_id, 1.0);
+
+        let (_out, events) = server.handle_data(&close).unwrap();
+        assert!(
+            events.contains(&crate::server::ServerEvent::Eof),
+            "the server ends the session on the closing commands: {events:?}"
+        );
+        assert!(matches!(
+            client.close_publish(),
+            Err(RtmpError::UnexpectedState { .. })
+        ));
     }
 
     /// RTMP-W8 (#1108): the client never answered a User Control

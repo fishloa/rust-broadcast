@@ -424,3 +424,67 @@ fn accepted_connection_debug_names_the_peer() {
     assert!(text.contains("peer"), "{text}");
     assert!(text.contains("127.0.0.1:1935"), "{text}");
 }
+
+/// Issue #5028: the async adapter's `close_publish` writes the closing
+/// commands the session engine builds (`FCUnpublish`, then `deleteStream`),
+/// and the server session reports Eof once they arrive.
+#[tokio::test]
+async fn close_publish_ends_the_publish_on_a_real_server_before_the_socket_closes() {
+    let server = AsyncRtmpServer::bind(
+        "127.0.0.1:0",
+        RtmpServerConfig::new(crate::support::server_config(), timeouts()),
+    )
+    .await
+    .expect("bind");
+    let port = server.local_addr().expect("addr").port();
+    let server_task = tokio::spawn(async move {
+        let mut conn = server.accept().await.expect("accept").into_connection();
+        let mut seen = Vec::new();
+        while let Ok(Ok(Some(batch))) =
+            tokio::time::timeout(Duration::from_secs(5), conn.next_events()).await
+        {
+            seen.extend(batch);
+            if seen.iter().any(|e| matches!(e, ServerEvent::Eof)) {
+                break;
+            }
+        }
+        seen
+    });
+    let target = RtmpTarget::parse(&format!("rtmp://127.0.0.1:{port}/live/testkey")).unwrap();
+    let mut c = AsyncRtmpClient::connect(RtmpClientConfig::new(
+        target,
+        crate::support::client_config(),
+        timeouts(),
+    ))
+    .await
+    .expect("connect");
+    c.publish().await.expect("publish");
+    c.send_video(
+        rtmp_runtime::ids::Timestamp::from_millis(0),
+        &[0x17, 0x01, 0, 0, 0, 0xDE, 0xAD],
+    )
+    .await
+    .expect("video");
+    c.close_publish().await.expect("close_publish");
+    let seen = tokio::time::timeout(Duration::from_secs(5), server_task)
+        .await
+        .expect("server must see the close")
+        .expect("server task");
+    assert!(
+        seen.iter().any(|e| matches!(e, ServerEvent::Media { .. })),
+        "the video frame precedes the close: {seen:?}"
+    );
+    assert!(
+        seen.iter().any(|e| matches!(e, ServerEvent::Eof)),
+        "the closing commands reach the server as Eof: {seen:?}"
+    );
+    let last_media = seen
+        .iter()
+        .rposition(|e| matches!(e, ServerEvent::Media { .. }))
+        .expect("a media event");
+    let eof = seen
+        .iter()
+        .position(|e| matches!(e, ServerEvent::Eof))
+        .expect("an Eof event");
+    assert!(last_media < eof, "the close follows the media: {seen:?}");
+}
