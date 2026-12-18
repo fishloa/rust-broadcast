@@ -79,7 +79,9 @@ impl<'a> Parse<'a> for PesDataField<'a> {
             }
 
             let seg_bytes = &bytes[pos..segment_end];
-            let segment_type = bytes[pos + SUBTITLE_STREAM_ID_OFFSET];
+            let segment_type = crate::segments::segment_type::SegmentType::from_u8(
+                bytes[pos + SUBTITLE_STREAM_ID_OFFSET],
+            );
 
             match AnySegment::dispatch(segment_type, seg_bytes) {
                 Some(Ok(seg)) => segments.push(seg),
@@ -92,7 +94,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                     // gate couldn't fail even if every typed parse of this
                     // segment_type was broken.
                     segments.push(AnySegment::Malformed {
-                        segment_type,
+                        segment_type: segment_type.to_u8(),
                         page_id: Reader::at(seg_bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?,
                         data: &seg_bytes[HEADER_LEN..],
                         err: e,
@@ -101,7 +103,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
                 None => {
                     // Unknown segment_type: preserve as raw
                     segments.push(AnySegment::Unknown {
-                        segment_type,
+                        segment_type: segment_type.to_u8(),
                         page_id: Reader::at(seg_bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?,
                         data: &seg_bytes[HEADER_LEN..],
                     });

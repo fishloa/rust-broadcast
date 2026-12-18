@@ -393,9 +393,9 @@ fn region_field_labels() {
     assert_eq!(ObjectProviderFlag::InStream.name(), "in_stream");
     assert_eq!(ObjectProviderFlag::InRom.name(), "in_rom");
     assert_eq!(ObjectProviderFlag::Reserved(2).name(), "reserved");
-    assert_eq!(PageState::Normal.name(), "normal");
-    assert_eq!(PageState::Acquisition.name(), "acquisition");
-    assert_eq!(PageState::ModeChange.name(), "mode_change");
+    assert_eq!(PageState::Normal.name(), "normal case");
+    assert_eq!(PageState::AcquisitionPoint.name(), "acquisition point");
+    assert_eq!(PageState::ModeChange.name(), "mode change");
     assert_eq!(PageState::Reserved(3).name(), "reserved");
 }
 

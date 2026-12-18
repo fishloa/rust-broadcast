@@ -78,6 +78,21 @@ macro_rules! declare_segments {
             /// Every segment_type the generated dispatcher routes.
             pub const DISPATCHED_SEGMENT_TYPES: &'static [u8] = &[$($seg_type),+];
 
+            /// The segment's type (Table 7): the typed variant's code for a
+            /// dispatched segment, or the raw `segment_type` byte of a
+            /// [`Self::Unknown`] or [`Self::Malformed`] one.
+            #[must_use]
+            pub fn segment_type(&self) -> crate::segments::segment_type::SegmentType {
+                match self {
+                    $(
+                        Self::$variant(_) =>
+                            crate::segments::segment_type::SegmentType::from_u8($seg_type),
+                    )+
+                    Self::Unknown { segment_type, .. } | Self::Malformed { segment_type, .. } =>
+                        crate::segments::segment_type::SegmentType::from_u8(*segment_type),
+                }
+            }
+
             /// Diagnostic name of the contained segment — the type's
             /// [`SegmentDef::NAME`](crate::traits::SegmentDef::NAME)
             /// (`"PAGE_COMPOSITION"`, `"OBJECT_DATA"`, …); `"UNKNOWN"` for
@@ -101,13 +116,17 @@ macro_rules! declare_segments {
             /// caller turns that into [`AnySegment::Unknown`]). `Some(Err)`
             /// is a typed parse failure for a recognized segment_type (the
             /// caller turns that into [`AnySegment::Malformed`]).
-            pub(crate) fn dispatch(segment_type: u8, full: &$lt [u8]) -> Option<crate::Result<Self>> {
-                match segment_type {
-                    $(
-                        $seg_type => Some(<$($path)::+>::parse(full).map(Self::$variant)),
-                    )+
-                    _ => None,
-                }
+            pub(crate) fn dispatch(
+                segment_type: crate::segments::segment_type::SegmentType,
+                full: &$lt [u8],
+            ) -> Option<crate::Result<Self>> {
+                let mut parsed = None;
+                $(
+                    if parsed.is_none() && segment_type.to_u8() == $seg_type {
+                        parsed = Some(<$($path)::+>::parse(full).map(Self::$variant));
+                    }
+                )+
+                parsed
             }
 
             pub(crate) fn serialized_len(&self) -> usize {

@@ -44,34 +44,47 @@ const REGION_VERTICAL_OFFSET: usize = 4;
 #[repr(u8)]
 #[non_exhaustive]
 pub enum PageState {
-    /// Normal case — page update.
+    /// 00: normal case — page update.
     Normal = 0x00,
-    /// Acquisition point — page refresh.
-    Acquisition = 0x01,
-    /// Mode change — new page.
+    /// 01: acquisition point — page refresh.
+    AcquisitionPoint = 0x01,
+    /// 10: mode change — new page.
     ModeChange = 0x02,
-    /// Reserved.
+    /// 11: reserved for future use.
     Reserved(u8),
 }
 
 impl PageState {
-    /// Human-readable name.
+    /// The page state for a two-bit value (Table 10).
     #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::Acquisition => "acquisition",
-            Self::ModeChange => "mode_change",
-            Self::Reserved(_) => "reserved",
+    pub const fn from_bits(bits: u8) -> Self {
+        match bits & PAGE_STATE_MASK {
+            0x00 => Self::Normal,
+            0x01 => Self::AcquisitionPoint,
+            0x02 => Self::ModeChange,
+            v => Self::Reserved(v),
         }
     }
 
-    fn to_bits(self) -> u8 {
+    /// The two-bit value of this page state (Table 10).
+    #[must_use]
+    pub const fn to_bits(self) -> u8 {
         match self {
             Self::Normal => 0x00,
-            Self::Acquisition => 0x01,
+            Self::AcquisitionPoint => 0x01,
             Self::ModeChange => 0x02,
             Self::Reserved(v) => v,
+        }
+    }
+
+    /// The Table 10 page state name.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Normal => "normal case",
+            Self::AcquisitionPoint => "acquisition point",
+            Self::ModeChange => "mode change",
+            Self::Reserved(_) => "reserved",
         }
     }
 }
@@ -160,12 +173,7 @@ impl<'a> Parse<'a> for PageCompositionSegment {
         let page_version_number = body[PAGE_STATE_OFFSET] >> PAGE_VERSION_SHIFT;
         let page_state_bits = (body[PAGE_STATE_OFFSET] >> PAGE_STATE_SHIFT) & PAGE_STATE_MASK;
         let reserved = body[PAGE_STATE_OFFSET] & RESERVED_MASK;
-        let page_state = match page_state_bits {
-            0x00 => PageState::Normal,
-            0x01 => PageState::Acquisition,
-            0x02 => PageState::ModeChange,
-            v => PageState::Reserved(v),
-        };
+        let page_state = PageState::from_bits(page_state_bits);
 
         let region_data = &body[FIXED_LEN..];
         let region_count = region_data.len() / REGION_ENTRY_LEN;
@@ -254,7 +262,7 @@ mod tests {
         let seg = PageCompositionSegment::parse(&bytes).unwrap();
         assert_eq!(seg.page_time_out, 10);
         assert_eq!(seg.page_version_number, 0);
-        assert_eq!(seg.page_state, PageState::Acquisition);
+        assert_eq!(seg.page_state, PageState::AcquisitionPoint);
         assert_eq!(seg.regions.len(), 2);
         assert_eq!(seg.regions[0].region_id, 1);
         assert_eq!(seg.regions[0].region_horizontal_address, 100);

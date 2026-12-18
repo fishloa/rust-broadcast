@@ -130,6 +130,7 @@ pub use segments::region_composition::{
     CharacterPixelCodes, ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility, RegionObjectEntry,
 };
+pub use segments::segment_type::SegmentType;
 pub use segments::stuffing::StuffingSegment;
 
 // Implement SegmentDef for each type

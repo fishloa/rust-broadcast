@@ -5,5 +5,6 @@ mod fixture_subtitle;
 mod hostility;
 mod pixel_runs;
 mod region_page_fields;
+mod segment_type_codes;
 mod serialize_field_width;
 mod support;

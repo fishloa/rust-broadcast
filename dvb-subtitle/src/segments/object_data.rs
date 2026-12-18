@@ -170,7 +170,24 @@ impl DataType {
 }
 
 impl DataType {
-    fn to_bits(self) -> u8 {
+    /// The typed data type for a `data_type` byte (Table 21).
+    #[must_use]
+    pub const fn from_u8(code: u8) -> Self {
+        match code {
+            0x10 => Self::CodeString2Bit,
+            0x11 => Self::CodeString4Bit,
+            0x12 => Self::CodeString8Bit,
+            0x20 => Self::MapTable2To4,
+            0x21 => Self::MapTable2To8,
+            0x22 => Self::MapTable4To8,
+            0xF0 => Self::EndOfLine,
+            v => Self::Reserved(v),
+        }
+    }
+
+    /// The `data_type` byte of this type (Table 21).
+    #[must_use]
+    pub const fn to_u8(self) -> u8 {
         match self {
             Self::CodeString2Bit => 0x10,
             Self::CodeString4Bit => 0x11,
@@ -313,7 +330,7 @@ impl<'a> PixelDataSubBlock<'a> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) {
-        buf[0] = self.data_type.to_bits();
+        buf[0] = self.data_type.to_u8();
         buf[1..1 + self.data.len()].copy_from_slice(self.data);
     }
 }
@@ -883,17 +900,7 @@ fn parse_pixel_sub_blocks<'a>(
     let mut blocks = alloc::vec::Vec::new();
     let mut pos: usize = 0;
     while pos < field.len() {
-        let data_type_byte = field[pos];
-        let data_type = match data_type_byte {
-            0x10 => DataType::CodeString2Bit,
-            0x11 => DataType::CodeString4Bit,
-            0x12 => DataType::CodeString8Bit,
-            0x20 => DataType::MapTable2To4,
-            0x21 => DataType::MapTable2To8,
-            0x22 => DataType::MapTable4To8,
-            0xF0 => DataType::EndOfLine,
-            v => DataType::Reserved(v),
-        };
+        let data_type = DataType::from_u8(field[pos]);
         pos += 1; // consume data_type byte
 
         let data_len = match data_type {
