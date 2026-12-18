@@ -105,7 +105,7 @@ builds (see the table above against the in-tree versions below).
 | [`dvb-ci`](#dvb-ci) | Common Interface, conditional access, scrambling, SimulCrypt | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci.svg)](https://crates.io/crates/dvb-ci) | yes | 4 | on crates.io |
 | [`dvb-ci-runtime`](#dvb-ci-runtime) | Common Interface, conditional access, scrambling, SimulCrypt | 0.24.1 | [![crates.io](https://img.shields.io/crates/v/dvb-ci-runtime.svg)](https://crates.io/crates/dvb-ci-runtime) | no | 5 | on crates.io |
 | [`cc-data`](#cc-data) | Subtitles, captions, teletext, VBI and ancillary data | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 1 | on crates.io |
-| [`dvb-subtitle`](#dvb-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 1 | on crates.io |
+| [`dvb-subtitle`](#dvb-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
 | [`dvb-vbi`](#dvb-vbi) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
 | [`ttml-subtitle`](#ttml-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
 | [`st291`](#st291) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
@@ -197,7 +197,7 @@ Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32
 - **Cargo description:** Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, wrap-safe modular counters, SDP media sections and the bounded XML reader. no_std + alloc.
 - **Version (in-tree):** 15.3.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 46 workspace crates
+- **Used by (workspace):** 47 workspace crates
 - **Links:** [README](../broadcast-common/README.md) · [CHANGELOG](../broadcast-common/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-common) · [docs.rs](https://docs.rs/broadcast-common)
 
 #### broadcast-bitstream
@@ -398,8 +398,8 @@ Parses and builds the subtitling segments of a DVB subtitle PES data field, incl
 
 - **Standards:** ETSI EN 300 743 V1.6.1
 - **Cargo description:** DVB subtitling (bitmap) segment parser — ETSI EN 300 743, the segments carried in subtitle PES.
-- **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
-- **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
+- **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** none
 - **Links:** [README](../dvb-subtitle/README.md) · [CHANGELOG](../dvb-subtitle/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-subtitle) · [docs.rs](https://docs.rs/dvb-subtitle)
 
@@ -1057,8 +1057,8 @@ Layer 0 has no workspace dependencies; every other crate sits one layer above it
 
 ```text
 layer 0: broadcast-core, mp4-emsg, rtcp-packet, test-alloc, tshttp-runtime, workspace-guards
-layer 1: broadcast-codec, broadcast-common, broadcast-loudness, broadcast-matroska, cc-data, dvb-simulcrypt, dvb-subtitle, isobmff, rdd29, rmt-flute, scte104, st337, test-fixtures
-layer 2: atsc3-route, broadcast-bitstream, broadcast-cpix, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, st12-1, st377-1, ttml-subtitle
+layer 1: broadcast-codec, broadcast-common, broadcast-loudness, broadcast-matroska, cc-data, dvb-simulcrypt, isobmff, rdd29, rmt-flute, scte104, st337, test-fixtures
+layer 2: atsc3-route, broadcast-bitstream, broadcast-cpix, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-subtitle, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-pes, mpeg-ts, st12-1, st377-1, ttml-subtitle
 layer 3: broadcast-net, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-ps, rtp-packet, scte35-splice, ssai-runtime, ule
 layer 4: broadcast-auth, dvb-ci, dvb-conformance, dvb-stream, dvb-tools, playout-runtime, rist-runtime, rtmp-runtime, srt-runtime, st2022, st291, timed-metadata, ts-remux
 layer 5: caption-convert, dvb-ci-runtime, rtsp-runtime, transmux, ts-fix, webrtc-runtime
@@ -1086,7 +1086,6 @@ flowchart BT
     broadcast_matroska["broadcast-matroska"]
     cc_data["cc-data"]
     dvb_simulcrypt["dvb-simulcrypt"]
-    dvb_subtitle["dvb-subtitle"]
     isobmff["isobmff"]
     rdd29["rdd29"]
     rmt_flute["rmt-flute"]
@@ -1103,6 +1102,7 @@ flowchart BT
     buffering_runtime["buffering-runtime"]
     dvb_bbframe["dvb-bbframe"]
     dvb_mabr["dvb-mabr"]
+    dvb_subtitle["dvb-subtitle"]
     dvb_vbi["dvb-vbi"]
     isobmff_tokio["isobmff-tokio"]
     mpeg_pes["mpeg-pes"]
@@ -1208,7 +1208,7 @@ flowchart BT
   dvb_stream --> dvb_si
   dvb_stream --> dvb_t2mi
   dvb_stream --> rtp_packet
-  dvb_subtitle --> broadcast_core
+  dvb_subtitle --> broadcast_common
   dvb_t2mi --> dvb_bbframe
   dvb_t2mi --> mpeg_ts
   dvb_tools --> dvb_si

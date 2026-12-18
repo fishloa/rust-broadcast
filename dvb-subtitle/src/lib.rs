@@ -6,8 +6,9 @@
 //! reassembled PES payload from `mpeg-ts` and `mpeg-pes`, and depends only on
 //! `broadcast-core`.
 //!
-//! The `decoder` module groups a service's segments into display sets
-//! (EN 300 743 §5.1.2). It is
+//! The `decoder` module groups a service's segments into display sets and
+//! composes a page into RGBA region bitmaps (EN 300 743 §5); it is not a
+//! player: no clock is read and disparity is not applied. It is
 //! `no_std` + `alloc`, and a segment it cannot type is kept verbatim as
 //! [`AnySegment::Unknown`] or [`AnySegment::Malformed`] so a capture still
 //! round-trips.
@@ -48,13 +49,14 @@
 //!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
 //! - Group one service's segments into display sets: [`decoder::DisplaySetCollector`].
+//! - Decode a page to RGBA regions: [`decoder::state::Decoder`], no example yet.
 //! - Encode pixel-data code strings and a field: [`encode_code_string`],
 //!   [`encode_field`].
 //!
 //! # Modules
 //!
-//! The segments are re-exported at the root; the display-set collector lives
-//! in the public module `decoder`.
+//! The segments are re-exported at the root; the decoder lives in the public
+//! module `decoder`.
 //!
 //! Container: [`PesDataField`], [`AnySegment`], [`SegmentDef`] and the wire
 //! constants [`DATA_IDENTIFIER`], [`SUBTITLE_STREAM_ID`], [`SYNC_BYTE`],

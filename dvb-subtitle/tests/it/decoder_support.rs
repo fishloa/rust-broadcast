@@ -1,10 +1,11 @@
-//! Shared builders for the display-set tests (`decoder_display_set.rs`).
+//! Shared builders for the decoder tests (`decoder_display_set.rs`,
+//! `decoder_state.rs`). Test files import what they use from here.
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
-    AnySegment, ClutEntry, DATA_IDENTIFIER, END_OF_PES_MARKER, EndOfDisplaySetSegment,
-    PageCompositionSegment, PageRegionEntry, PageState, PixelDepth, RegionCompositionSegment,
-    RegionDepth, RegionLevelOfCompatibility,
+    AnySegment, ClutEntry, DATA_IDENTIFIER, END_OF_PES_MARKER, EndOfDisplaySetSegment, MapTable,
+    PageCompositionSegment, PageRegionEntry, PageState, PixelDepth, PixelRun,
+    RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility,
 };
 
 /// The composition page of the test service.
@@ -13,6 +14,14 @@ pub const COMPOSITION: u16 = 0x0001;
 pub const ANCILLARY: u16 = 0x0002;
 /// A page that is not the test service.
 pub const OTHER_PAGE: u16 = 0x0042;
+
+/// One pixel run of a pixel-data code string.
+pub fn run(pixel_code: u8, run_length: u32) -> PixelRun {
+    PixelRun {
+        pixel_code,
+        run_length,
+    }
+}
 
 /// A page composition segment.
 pub fn pc(
@@ -99,6 +108,19 @@ pub fn region(
         objects,
         trailing: Vec::new(),
     })
+}
+
+/// A basic-object bitmap reference at `(x, y)` inside the region.
+pub fn object_ref(object_id: u16, x: u16, y: u16) -> dvb_subtitle::RegionObjectEntry {
+    dvb_subtitle::RegionObjectEntry {
+        object_id,
+        object_type: dvb_subtitle::ObjectType::BasicBitmap,
+        object_provider_flag: dvb_subtitle::ObjectProviderFlag::InStream,
+        object_horizontal_position: x,
+        object_vertical_position: y,
+        reserved: 0,
+        character_pixel_codes: None,
+    }
 }
 
 /// A full-range CLUT entry for depth `d`.
@@ -197,6 +219,65 @@ pub fn clut_bytes(page_id: u16, clut_id: u8, entries: &[ClutEntry]) -> Vec<u8> {
     raw_segment(0x12, page_id, &body)
 }
 
+/// An interlaced object (coding method 0, Table 18) for the composition page:
+/// `top` lines and `bottom` lines of runs at object depth `d`, its map tables
+/// before the lines, and `non_modifying_colour_flag`.
+pub fn object_bytes(
+    object_id: u16,
+    d: PixelDepth,
+    map_tables: &[MapTable],
+    top: &[&[PixelRun]],
+    bottom: &[&[PixelRun]],
+    non_modifying_colour: bool,
+) -> Vec<u8> {
+    let top_field = dvb_subtitle::encode_field(d, top, map_tables).expect("encode top");
+    let bottom_field = if bottom.is_empty() {
+        Vec::new()
+    } else {
+        dvb_subtitle::encode_field(d, bottom, &[]).expect("encode bottom")
+    };
+    let payload = dvb_subtitle::interlaced_payload(&top_field, &bottom_field).expect("payload");
+    let mut body = Vec::with_capacity(3 + payload.len());
+    body.extend_from_slice(&object_id.to_be_bytes());
+    body.push(u8::from(non_modifying_colour) << 1);
+    body.extend_from_slice(&payload);
+    raw_segment(0x13, COMPOSITION, &body)
+}
+
+/// A character-object segment (coding method 1, Table 18).
+pub fn character_bytes(object_id: u16, codes: &[u16]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&object_id.to_be_bytes());
+    body.push(0x01 << 2);
+    body.push(codes.len() as u8);
+    for c in codes {
+        body.extend_from_slice(&c.to_be_bytes());
+    }
+    raw_segment(0x13, COMPOSITION, &body)
+}
+
+/// A progressive pixel block object (coding method 2, Table 27).
+pub fn progressive_bytes(object_id: u16, width: u16, height: u16, compressed: &[u8]) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.extend_from_slice(&object_id.to_be_bytes());
+    body.push(0x02 << 2);
+    body.extend_from_slice(&width.to_be_bytes());
+    body.extend_from_slice(&height.to_be_bytes());
+    body.extend_from_slice(&(compressed.len() as u16).to_be_bytes());
+    body.extend_from_slice(compressed);
+    raw_segment(0x13, COMPOSITION, &body)
+}
+
+/// A CLUT definition segment parsed from [`clut_bytes`] output held in a
+/// PES field buffer; the returned segment borrows from `buf`.
+pub fn parse_clut_from(buf: &[u8]) -> dvb_subtitle::ClutDefinitionSegment {
+    let field = dvb_subtitle::PesDataField::parse(buf).expect("field parses");
+    match field.segments.into_iter().next().expect("one segment") {
+        AnySegment::ClutDefinition(seg) => seg,
+        other => panic!("expected a CLUT definition, got {}", other.name()),
+    }
+}
+
 /// A `PesDataField` parsed from `bytes`.
 pub fn field(bytes: &[u8]) -> dvb_subtitle::PesDataField<'_> {
     dvb_subtitle::PesDataField::parse(bytes).expect("field parses")
@@ -211,3 +292,11 @@ pub fn push(
     collector.push(pts, &field(bytes))
 }
 
+/// Push one PES that must complete a display set.
+pub fn completed(
+    collector: &mut dvb_subtitle::decoder::DisplaySetCollector,
+    pts: u64,
+    bytes: &[u8],
+) -> dvb_subtitle::decoder::OwnedDisplaySet {
+    push(collector, pts, bytes).expect("the push completes a display set")
+}

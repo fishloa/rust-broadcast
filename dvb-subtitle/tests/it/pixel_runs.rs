@@ -826,7 +826,6 @@ fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
 
     let mut objects = 0usize;
     let mut lines_total = 0usize;
-    let mut segments = Vec::new();
     for &(path, pids) in super::fixture_subtitle::CAPTURES {
         if super::fixture_subtitle::capture_bytes(path).is_none() {
             continue;
@@ -881,8 +880,7 @@ fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
                         0x00,
                     ]);
                     raw.extend_from_slice(&payload_bytes);
-                    let raw: &'static [u8] = Box::leak(raw.into_boxed_slice());
-                    let rebuilt = ObjectDataSegment::parse(raw).expect("rebuilt segment parses");
+                    let rebuilt = ObjectDataSegment::parse(&raw).expect("rebuilt segment parses");
                     let ObjectDataPayload::InterlacedPixels(new_ip) = &rebuilt.payload else {
                         panic!("rebuilt object is interlaced pixels");
                     };
@@ -922,7 +920,6 @@ fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
                         }
                     }
                     assert!(rebuilt.try_to_bytes().is_ok());
-                    segments.push(rebuilt);
                     objects += 1;
                 }
             }
