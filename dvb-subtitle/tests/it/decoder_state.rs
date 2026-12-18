@@ -1706,3 +1706,79 @@ fn decoder_holds_no_memory_across_a_thousand_real_display_sets() {
         "leak: live {after_all} bytes after {SETS} sets vs {after_warmup} after {WARMUP} (slack {SLACK})"
     );
 }
+
+#[test]
+fn decoder_holds_no_memory_across_a_thousand_real_display_sets_with_objects() {
+    // The same gate over a real display set that carries ODS objects and
+    // renders pixels: the France TNT 0x24 component (PID 0x0096, pages 1/1)
+    // from the private capture; its 19 subtitle PES fields are replayed
+    // repeatedly at fresh PTS values until 1000 display sets have been
+    // decoded. The first page must render > 1000 non-transparent pixels, so
+    // the object decode path really runs. Live heap bytes after the last set
+    // must not exceed the live bytes after the 10th set plus the same slack.
+    const SETS: usize = 1000;
+    const WARMUP: usize = 10;
+    const SLACK: usize = 16 * 1024;
+    const PATH: &str = "ts/france-tnt-uhf32-si-audio.ts";
+    if super::fixture_subtitle::capture_bytes(PATH).is_none() {
+        eprintln!(
+            "SKIP decoder_holds_no_memory_across_a_thousand_real_display_sets_with_objects: \
+             private fixture `{PATH}` not available"
+        );
+        return;
+    }
+    let pes: Vec<Vec<u8>> = super::fixture_subtitle::subtitle_pes_of(PATH, 0x0096)
+        .into_iter()
+        .map(|(_, payload)| payload)
+        .collect();
+    assert!(!pes.is_empty(), "France TNT 0x24 carries subtitle PES");
+    let pages = ServicePages {
+        composition_page_id: 1,
+        ancillary_page_id: 1,
+    };
+    let limits = DecoderLimits::for_profile(broadcast_core::Profile::Device);
+    let mut collector = DisplaySetCollector::new(pages);
+    let mut decoder = Decoder::new(pages, &limits);
+    let mut damage: Vec<Damage> = Vec::new();
+    let mut after_warmup = 0usize;
+    let mut sets = 0usize;
+    let mut rendered_non_transparent = 0usize;
+    let mut pts = 9000u64;
+    'outer: for round in 0.. {
+        for bytes in &pes {
+            let parsed = super::decoder_support::field(bytes);
+            if let Some(set) = collector.push(pts, &parsed) {
+                if let Some(page) = decoder.apply(&set)
+                    && round == 0
+                    && rendered_non_transparent == 0
+                {
+                    rendered_non_transparent = page
+                        .regions
+                        .iter()
+                        .flat_map(|r| r.rgba.chunks_exact(4))
+                        .filter(|p| p[3] != 0)
+                        .count();
+                }
+                sets += 1;
+                if sets == WARMUP {
+                    after_warmup = test_alloc::ThreadCapped::<LIVE_BUDGET>::live();
+                }
+                if sets == SETS {
+                    break 'outer;
+                }
+            }
+            decoder.take_damage(&mut damage);
+            damage.clear();
+            pts += 3600;
+        }
+    }
+    assert!(
+        rendered_non_transparent > 1000,
+        "the France TNT set renders object pixels: {rendered_non_transparent} non-transparent"
+    );
+    let after_all = test_alloc::ThreadCapped::<LIVE_BUDGET>::live();
+    assert!(
+        after_all <= after_warmup + SLACK,
+        "leak: live {after_all} bytes after {sets} sets vs {after_warmup} after {WARMUP} (slack {SLACK})"
+    );
+}
