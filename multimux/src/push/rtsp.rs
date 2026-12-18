@@ -346,14 +346,15 @@ impl PushTransport for RtspTransport {
             record_report_owed: false,
             rtcp: RtcpSenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
-            pacer: match TsPacer::new(config.pacer.resolve().map_err(|_| {
-                RtspPushError::Connect(RtspConnectError::Pacer(config.pacer.clone()))
-            })?) {
+            pacer: match TsPacer::new(
+                config
+                    .pacer
+                    .resolve()
+                    .map_err(|key| RtspPushError::Connect(RtspConnectError::Pacer(key)))?,
+            ) {
                 Ok(pacer) => pacer,
                 Err(_) => {
-                    return Err(RtspPushError::Connect(RtspConnectError::Pacer(
-                        config.pacer.clone(),
-                    )));
+                    return Err(RtspPushError::Connect(RtspConnectError::Pacer("pacer")));
                 }
             },
             teardown: None,
@@ -702,9 +703,9 @@ pub enum RtspConnectError {
     /// The client has not connected (or was closed) when a send was attempted.
     #[error("not connected")]
     NotConnected,
-    /// The configured PCR pacer limits were refused.
-    #[error("invalid pacer configuration: {0:?}")]
-    Pacer(crate::push::pacer::PacerSpec),
+    /// The configured PCR pacer limits were refused, naming the key.
+    #[error("invalid pacer configuration: {0}")]
+    Pacer(&'static str),
 }
 
 /// Why an RTSP push failed at the protocol layer.

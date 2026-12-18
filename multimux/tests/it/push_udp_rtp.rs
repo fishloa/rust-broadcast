@@ -39,14 +39,12 @@ async fn receiver(
     port: u16,
     carriage: Carriage,
 ) -> (std::net::SocketAddr, mpsc::Receiver<Datagram>) {
-    let socket = loop {
-        match UdpSocket::bind(("127.0.0.1", port)).await {
-            Ok(socket) => break socket,
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-                return Box::pin(receiver(test_fixtures::process::free_udp_port(), carriage)).await;
-            }
-            Err(error) => panic!("bind receiver: {error}"),
+    let socket = match UdpSocket::bind(("127.0.0.1", port)).await {
+        Ok(socket) => socket,
+        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
+            return Box::pin(receiver(test_fixtures::process::free_udp_port(), carriage)).await;
         }
+        Err(error) => panic!("bind receiver: {error}"),
     };
     let addr = socket.local_addr().expect("local addr");
     let (tx, rx) = mpsc::channel(4096);
@@ -272,9 +270,11 @@ async fn rtp_push_is_gapless_payload_type_33_and_paced_by_pcr() {
         "one transmission-time row per datagram"
     );
     for (index, (row, packet)) in rows.iter().zip(&packets).enumerate() {
-        let packet_bytes: &[u8] = &packet.payload;
-        let row_bytes: &[u8] = &row.payload;
-        assert_eq!(packet_bytes, row_bytes, "datagram {index} payload");
+        assert_eq!(
+            bytes::Bytes::copy_from_slice(packet.payload),
+            row.payload,
+            "datagram {index} payload"
+        );
         assert_eq!(
             packet.timestamp, row.timestamp,
             "datagram {index} RTP timestamp is the transmission time of its first TS byte"

@@ -130,9 +130,9 @@ pub enum UdpPushError {
     /// The transport was closed.
     #[error("push transport closed")]
     Closed,
-    /// The configured PCR pacer limits were refused.
-    #[error("invalid pacer configuration: {0:?}")]
-    Pacer(PacerSpec),
+    /// The configured PCR pacer limits were refused, naming the key.
+    #[error("invalid pacer configuration: {0}")]
+    Pacer(&'static str),
 }
 
 /// Whether a datagram carries raw TS or RFC 2250 RTP.
@@ -273,12 +273,8 @@ impl UdpTransport {
             },
             0,
         );
-        let pacer_config = config
-            .pacer
-            .resolve()
-            .map_err(|_| UdpPushError::Pacer(config.pacer.clone()))?;
-        let pacer =
-            TsPacer::new(pacer_config).map_err(|_| UdpPushError::Pacer(config.pacer.clone()))?;
+        let pacer_config = config.pacer.resolve().map_err(UdpPushError::Pacer)?;
+        let pacer = TsPacer::new(pacer_config).map_err(|_| UdpPushError::Pacer("pacer"))?;
         let std_socket =
             broadcast_net::udp_bind::bind_udp(local, &config.udp).map_err(UdpPushError::Socket)?;
         let socket = UdpSocket::from_std(std_socket).map_err(UdpPushError::Socket)?;
@@ -469,12 +465,7 @@ impl PushTransport for UdpTransport {
             return Err(UdpPushError::NotTsAligned);
         }
         let pcr_pid = self.ts_mux.pcr_pid().map(|pid| pid.value());
-        let per = usize::from(
-            self.config
-                .datagram_packets
-                .min(MAX_DATAGRAM_PACKETS)
-                .max(1),
-        );
+        let per = usize::from(self.config.datagram_packets.clamp(1, MAX_DATAGRAM_PACKETS));
         let releases = self.pacer.observe(data, pcr_pid, per);
         let datagrams = self.datagrams(data)?;
         if datagrams.is_empty() {
