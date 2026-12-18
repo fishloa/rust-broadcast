@@ -958,8 +958,7 @@ impl MosaicBlocks {
         }
     }
 
-    /// Whether all six blocks are set (the held mosaic shown in place of an
-    /// attribute cell under Hold Mosaics).
+    /// Whether all six blocks are set (the full-block G1 character 7/F).
     #[must_use]
     pub fn is_full(&self) -> bool {
         self.top_left
@@ -978,6 +977,10 @@ const MOSAIC_MIDDLE_LEFT_BIT: u8 = 0x04;
 const MOSAIC_MIDDLE_RIGHT_BIT: u8 = 0x08;
 const MOSAIC_LOWER_LEFT_BIT: u8 = 0x10;
 const MOSAIC_LOWER_RIGHT_BIT: u8 = 0x40;
+/// G1 mosaic code bit 6, which marks a character adoptable as the held mosaic
+/// (Table 26, 1/E: "the most recent mosaics character with bit 6 = '1' in its
+/// code on that row").
+const MOSAIC_HELD_BIT: u8 = 0x20;
 
 /// How the six blocks of a G1 mosaic are drawn, per the mosaic graphic
 /// control codes 1/9 and 1/A (Table 26).
@@ -1169,6 +1172,24 @@ struct CellStyle {
     mosaic: bool,
     mosaic_layout: MosaicLayout,
     hold_mosaics: bool,
+    /// The "Held-Mosaic" character of EN 300 706 §12.2 (1/E): the most recent
+    /// mosaics character with bit 6 = '1' in its code on the row, kept in the
+    /// contiguous or separated form it was displayed in. `None` stands for the
+    /// SPACE it is reset to at the start of each row, on a change of
+    /// alphanumeric/mosaics mode and on a change of size.
+    held_mosaic: Option<(MosaicBlocks, MosaicLayout)>,
+    /// The size setting in force (normal or double height at Levels 1 and
+    /// 1.5); a change of size resets the held mosaic, reinforcing the existing
+    /// setting does not.
+    size: MosaicSize,
+}
+
+/// The size-level distinction 1/E uses to reset the held mosaic: a change of
+/// size resets it, reinforcement of the existing setting does not.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MosaicSize {
+    Normal,
+    DoubleHeight,
 }
 
 impl CellStyle {
@@ -1182,6 +1203,8 @@ impl CellStyle {
             mosaic: false,
             mosaic_layout: MosaicLayout::Contiguous,
             hold_mosaics: false,
+            held_mosaic: None,
+            size: MosaicSize::Normal,
         }
     }
 
@@ -1294,11 +1317,17 @@ fn spacing_attribute(code: u8) -> Option<SpacingAttribute> {
 fn apply_attribute(state: &mut CellStyle, code: u8, attribute: SpacingAttribute) {
     match attribute {
         SpacingAttribute::AlphaColour => {
+            if state.mosaic {
+                state.held_mosaic = None;
+            }
             state.foreground = TeletextColour::from_index(code);
             state.mosaic = false;
             state.conceal = false;
         }
         SpacingAttribute::MosaicColour => {
+            if !state.mosaic {
+                state.held_mosaic = None;
+            }
             state.foreground = TeletextColour::from_index(code - MOSAIC_COLOUR_FIRST);
             state.mosaic = true;
             state.conceal = false;
@@ -1306,8 +1335,20 @@ fn apply_attribute(state: &mut CellStyle, code: u8, attribute: SpacingAttribute)
         SpacingAttribute::Flash => state.flash = true,
         SpacingAttribute::Steady => state.flash = false,
         SpacingAttribute::EndBox | SpacingAttribute::StartBox => {}
-        SpacingAttribute::NormalSize => state.double_height = false,
-        SpacingAttribute::DoubleHeight => state.double_height = true,
+        SpacingAttribute::NormalSize => {
+            if state.size != MosaicSize::Normal {
+                state.held_mosaic = None;
+            }
+            state.size = MosaicSize::Normal;
+            state.double_height = false;
+        }
+        SpacingAttribute::DoubleHeight => {
+            if state.size != MosaicSize::DoubleHeight {
+                state.held_mosaic = None;
+            }
+            state.size = MosaicSize::DoubleHeight;
+            state.double_height = true;
+        }
         SpacingAttribute::Conceal => state.conceal = true,
         SpacingAttribute::ContiguousMosaic => state.mosaic_layout = MosaicLayout::Contiguous,
         SpacingAttribute::SeparatedMosaic => state.mosaic_layout = MosaicLayout::Separated,
@@ -1452,7 +1493,7 @@ fn displayed_cells(
             if displayed {
                 out.push(DisplayedCell {
                     col,
-                    cell: attribute_cell(code, &state),
+                    cell: attribute_cell(&state),
                     style: state.public(),
                 });
             }
@@ -1469,8 +1510,12 @@ fn displayed_cells(
         let cell = if state.conceal {
             StyledCell::Char(' ')
         } else if state.mosaic {
+            let blocks = MosaicBlocks::from_code(code);
+            if code & MOSAIC_HELD_BIT != 0 {
+                state.held_mosaic = Some((blocks, state.mosaic_layout));
+            }
             StyledCell::Mosaic {
-                blocks: MosaicBlocks::from_code(code),
+                blocks,
                 layout: state.mosaic_layout,
             }
         } else {
@@ -1491,16 +1536,16 @@ fn displayed_cells(
 /// (referred to as the 'Held-Mosaic' character) is displayed in place of the
 /// character 'SPACE' corresponding to a control character. Substitution only
 /// takes place in mosaics mode when Hold Mosaics mode is in force"). The
-/// held-mosaic character is the one whose six blocks are the code's own bits
-/// 1-5 and 7: every spacing attribute is a G1 code position, so e.g. 1/E
-/// (Hold Mosaics itself) shows the blocks of 0x1E and a colour code 1/1..1/6
-/// the blocks of its own position.
-fn attribute_cell(code: u8, state: &CellStyle) -> StyledCell {
-    if state.hold_mosaics && state.mosaic {
-        return StyledCell::Mosaic {
-            blocks: MosaicBlocks::from_code(code),
-            layout: state.mosaic_layout,
-        };
+/// held mosaic is the most recent mosaics character with bit 6 = '1' in its
+/// code on the row, "always displayed in its original contiguous or separated
+/// form regardless of the mode prevailing at the time of substitution"
+/// (Table 26, 1/E; Annex G.3.3: 1/A Separated shows the held 3/9 contiguous).
+fn attribute_cell(state: &CellStyle) -> StyledCell {
+    if state.hold_mosaics
+        && state.mosaic
+        && let Some((blocks, layout)) = state.held_mosaic
+    {
+        return StyledCell::Mosaic { blocks, layout };
     }
     StyledCell::Char(' ')
 }
@@ -2569,27 +2614,195 @@ mod tests {
         assert_eq!(style_at(row, 4).background, TeletextColour::Black);
     }
 
+    fn mosaic(blocks: MosaicBlocks, layout: MosaicLayout) -> StyledCell {
+        StyledCell::Mosaic { blocks, layout }
+    }
+
     #[test]
-    fn styled_rows_hold_mosaics_shows_the_held_mosaic_in_attribute_cells() {
-        // 1/3 Mosaics Yellow, then 1/E Hold Mosaics (Set-At, itself an
-        // attribute cell shown as the held mosaic under hold), a space, a
-        // colour 1/4, and a G1 character. In mosaics mode with Hold Mosaics
-        // the attribute cells show the held mosaic instead of a space.
-        let asm = styled_page(false, false, &[(20, &[0x13, 0x1E, b' ', 0x14, 0x7F])]);
+    fn styled_rows_hold_mosaics_annex_g331_worked_example() {
+        // EN 300 706 Annex G.3.3 (PDF p. 141), the worked example sequence
+        // `17 66 1E 39 1A 1F 66` at the start of a display row:
+        //   1/7 Mosaics White   - displayed as a black background;
+        //   6/6 G1 mosaic       - contiguous, adopted as the held mosaic;
+        //   1/E Hold Mosaics    - shows the held mosaic (6/6) contiguous;
+        //   3/9 G1 mosaic       - contiguous, adopted as the held mosaic;
+        //   1/A Separated       - shows the held mosaic (3/9) in its original
+        //                         contiguous form;
+        //   1/F Release Mosaics - Set-After: its own cell still shows the held
+        //                         mosaic (3/9) contiguous, then hold ends;
+        //   6/6 G1 mosaic       - displayed separated (1/A took effect for the
+        //                         next new mosaics character), adopted separated.
+        let row: &[u8] = &[0x17, 0x66, 0x1E, 0x39, 0x1A, 0x1F, 0x66];
+        let asm = styled_page(false, false, &[(20, row)]);
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        let cells = row_cells(row);
+        assert!(cells.len() >= 7, "seven cells in the worked example");
+        let white_on_black = TeletextStyle {
+            foreground: TeletextColour::White,
+            background: TeletextColour::Black,
+            flash: false,
+            conceal: false,
+            double_height: false,
+        };
+        for (index, style) in cells.iter().map(|c| c.0).enumerate() {
+            assert_eq!(style, white_on_black, "cell {index} style");
+        }
+        assert_eq!(cells[0].1, StyledCell::Char(' '), "1/7 cell is a space");
+        let m66 = MosaicBlocks::from_code(0x66);
+        let m39 = MosaicBlocks::from_code(0x39);
+        assert_eq!(
+            cells[1].1,
+            mosaic(m66, MosaicLayout::Contiguous),
+            "6/6 cell"
+        );
+        assert_eq!(
+            cells[2].1,
+            mosaic(m66, MosaicLayout::Contiguous),
+            "1/E shows held 6/6"
+        );
+        assert_eq!(
+            cells[3].1,
+            mosaic(m39, MosaicLayout::Contiguous),
+            "3/9 cell"
+        );
+        assert_eq!(
+            cells[4].1,
+            mosaic(m39, MosaicLayout::Contiguous),
+            "1/A shows held 3/9 contiguous"
+        );
+        assert_eq!(
+            cells[5].1,
+            mosaic(m39, MosaicLayout::Contiguous),
+            "1/F own cell shows held 3/9"
+        );
+        assert_eq!(
+            cells[6].1,
+            mosaic(m66, MosaicLayout::Separated),
+            "6/6 now separated"
+        );
+        // The block bits, explicitly (not just the variant): 0x66 has bits 2,
+        // 3, 6 and 7 set (top-right, middle-left, lower-right, bit 6);
+        // 0x39 has bits 1, 4, 5 and 6 (top-left, middle-right, lower-left,
+        // bit 6).
+        assert_eq!(
+            m66,
+            MosaicBlocks {
+                top_left: false,
+                top_right: true,
+                middle_left: true,
+                middle_right: false,
+                lower_left: false,
+                lower_right: true,
+            }
+        );
+        assert_eq!(
+            m39,
+            MosaicBlocks {
+                top_left: true,
+                top_right: false,
+                middle_left: false,
+                middle_right: true,
+                lower_left: true,
+                lower_right: false,
+            }
+        );
+    }
+
+    #[test]
+    fn styled_rows_hold_mosaics_resets_on_mode_change() {
+        // 1/7 Mosaics White, 6/6 (held), 1/E Hold Mosaics, 0/7 Alpha White
+        // (alphanumeric mode: resets the held mosaic), 1/3 Mosaics Yellow
+        // (mosaics mode again, still holding), 1/E Hold Mosaics: its own
+        // Set-At cell is the test cell.
+        let asm = styled_page(false, false, &[(20, &[0x17, 0x66, 0x1E, 0x07, 0x13, 0x1E])]);
         let row = &asm.styled_rows()[0];
-        assert!(matches!(cell_at(row, 0), StyledCell::Char(' ')));
-        assert!(matches!(cell_at(row, 1), StyledCell::Mosaic { .. }));
-        assert!(matches!(cell_at(row, 2), StyledCell::Mosaic { .. }));
-        assert!(matches!(cell_at(row, 3), StyledCell::Mosaic { .. }));
-        // 1/F Release Mosaics (Set-After) ends hold for the next cell.
-        let asm = styled_page(false, false, &[(20, &[0x13, 0x1E, 0x1F, 0x7F])]);
+        let cells = row_cells(row);
+        assert_eq!(
+            cells[2].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "1/E shows the held 6/6"
+        );
+        // 0/7 Alpha White is Set-After: its own cell is still mosaics mode
+        // and shows the held 6/6; the code then changes to alpha mode and
+        // resets the held mosaic.
+        assert_eq!(
+            cells[3].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "0/7 own cell is still mosaics mode"
+        );
+        // 1/3 Mosaics Yellow switches back to mosaics mode (and resets the
+        // held mosaic, which is already None); its own cell is alpha mode.
+        assert_eq!(cells[4].1, StyledCell::Char(' '));
+        // 1/E Hold Mosaics is Set-At and its own cell, now in mosaics mode,
+        // shows a space because the held mosaic was reset by the mode change.
+        assert_eq!(
+            cells[5].1,
+            StyledCell::Char(' '),
+            "after a mode change the held mosaic is a space"
+        );
+    }
+
+    #[test]
+    fn styled_rows_hold_mosaics_resets_on_size_change_and_not_on_reinforcement() {
+        // 0/D Double Height from normal size is a change of size: it resets.
+        // 0/D is Set-After, so its own cell (index 3) still shows the held
+        // mosaic, and the next Hold Mosaics cell (index 4) is a space.
+        let asm = styled_page(false, false, &[(20, &[0x17, 0x66, 0x1E, 0x0D, 0x1E])]);
         let row = &asm.styled_rows()[0];
-        assert!(matches!(cell_at(row, 1), StyledCell::Mosaic { .. }));
-        assert!(matches!(cell_at(row, 2), StyledCell::Mosaic { .. }));
-        // After release the attribute cell is a space again.
-        let asm = styled_page(false, false, &[(20, &[0x13, 0x1E, 0x1F, 0x14, 0x7F])]);
+        let cells = row_cells(row);
+        assert_eq!(
+            cells[3].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "0/D own cell still shows the held mosaic"
+        );
+        assert_eq!(
+            cells[4].1,
+            StyledCell::Char(' '),
+            "a change of size resets the held mosaic"
+        );
+
+        // 0/C Normal Size when already normal size reinforces the existing
+        // size: the held mosaic survives it.
+        let asm = styled_page(false, false, &[(20, &[0x17, 0x66, 0x1E, 0x0C, 0x1E])]);
         let row = &asm.styled_rows()[0];
-        assert_eq!(cell_at(row, 3), StyledCell::Char(' '));
+        let cells = row_cells(row);
+        assert_eq!(
+            cells[4].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "0/C at normal size keeps the held mosaic"
+        );
+
+        // 0/D while already double height reinforces the size: no reset.
+        let asm = styled_page(false, false, &[(20, &[0x0D, 0x17, 0x66, 0x1E, 0x0D, 0x1E])]);
+        let row = &asm.styled_rows()[0];
+        let cells = row_cells(row);
+        assert_eq!(
+            cells[5].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "0/D at double height keeps the held mosaic"
+        );
+    }
+
+    #[test]
+    fn styled_rows_hold_mosaics_is_not_reset_by_hold_mode_change() {
+        // 1/F Release Mosaics cancels Hold Mosaics; re-asserting 1/E must show
+        // the same held mosaic (a change in Hold Mosaics mode does not reset
+        // it).
+        let asm = styled_page(false, false, &[(20, &[0x17, 0x66, 0x1E, 0x1F, 0x1E])]);
+        let row = &asm.styled_rows()[0];
+        let cells = row_cells(row);
+        assert_eq!(
+            cells[3].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "1/F own cell still shows the held mosaic"
+        );
+        assert_eq!(
+            cells[4].1,
+            mosaic(MosaicBlocks::from_code(0x66), MosaicLayout::Contiguous),
+            "re-holding shows the same held mosaic"
+        );
     }
 
     #[test]
