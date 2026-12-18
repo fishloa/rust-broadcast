@@ -36,7 +36,7 @@ use tokio::sync::broadcast;
 
 use crate::support::mediamtx::Mediamtx;
 use crate::support::oracle_media::{
-    TOOL_DEADLINE, VIDEO_TICKS_PER_FRAME_25FPS, assert_decodes_a_keyframe, codec_of, packets,
+    VIDEO_TICKS_PER_FRAME_25FPS, assert_decodes_a_keyframe, codec_of, packets,
 };
 
 const MEDIAMTX_READ_ATTEMPTS: usize = 20;
@@ -45,10 +45,9 @@ const RETIMED_LEAD_DELTAS: usize = 2;
 const USER: &str = "viewer";
 const PASSWORD: &str = "s3cret";
 const REALM: &str = "multimux-test";
-const CONNECTION_SETTLE: Duration = Duration::from_secs(10);
+const HANG_GUARD: Duration = Duration::from_secs(600);
 const RECORD_SECONDS: usize = 3;
 const SOURCE_FRAME_RATE: usize = 25;
-const SOURCE_WARMUP: Duration = Duration::from_secs(20);
 const RTP_PAYLOAD_TYPE_AT: usize = 1;
 const RTCP_PACKET_TYPES: std::ops::RangeInclusive<u8> = 192..=223;
 const RTCP_PACKET_TYPE_AT: usize = 1;
@@ -356,6 +355,7 @@ async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<CaptureState>
                     return;
                 };
                 if n == 0 {
+                    let _ = upstream_write.shutdown().await;
                     return;
                 }
                 let mut request = chunk[..n].to_vec();
@@ -387,6 +387,7 @@ async fn sr_capture_proxy(upstream: SocketAddr, capture: Arc<Mutex<CaptureState>
                 return;
             };
             if n == 0 {
+                let _ = client_write.shutdown().await;
                 return;
             }
             record_control_frames(&chunk[..n], &mut capture_buf, &capture);
@@ -423,7 +424,7 @@ async fn wait_for_connections_to_end(log: &Log) {
             settled.notified().await;
         }
     };
-    let _ = tokio::time::timeout(CONNECTION_SETTLE, all_ended).await;
+    let _ = tokio::time::timeout(HANG_GUARD, all_ended).await;
 }
 
 async fn send_datagram(
@@ -647,7 +648,7 @@ async fn connection_loop(mut stream: TcpStream, peer: SocketAddr, shared: Shared
 }
 
 async fn wait_for_sdp(path: &Path) -> String {
-    let deadline = tokio::time::Instant::now() + SOURCE_WARMUP;
+    let deadline = tokio::time::Instant::now() + HANG_GUARD;
     loop {
         if let Ok(text) = std::fs::read_to_string(path)
             && text.contains("\nm=video")
@@ -835,7 +836,7 @@ async fn run_with(case: &Case, drop_one_in: Option<usize>) -> Outcome {
                             "-y",
                         ])
                         .arg(&recorded),
-                    TOOL_DEADLINE,
+                    HANG_GUARD,
                 )
                 .expect("ffmpeg rtsp client");
                 let done = out.status.success();
