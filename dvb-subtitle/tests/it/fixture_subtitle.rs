@@ -6,19 +6,43 @@
 //! byte-exact on real-world bytes (the round-trip invariant, on data we did
 //! not author).
 
+use std::collections::BTreeMap;
 use std::fs;
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{AnySegment, PesDataField};
-use mpeg_pes::{PesAssembler, StreamId};
+use mpeg_pes::{PesAssembler, PesPacket, Pts, StreamId};
 
 pub(crate) fn m6_bytes() -> Vec<u8> {
-    let path = test_fixtures::path("ts/m6-single.ts");
+    let path = test_fixtures::path(M6);
     fs::read(path).expect("fixture m6-single.ts must be present")
 }
 
+fn capture_bytes(path: &str) -> Option<Vec<u8>> {
+    if path == M6 {
+        return Some(m6_bytes());
+    }
+    test_fixtures::require_bytes(path, "fixture_subtitle")
+}
+
 const PKT: usize = 188;
+const M6: &str = "ts/m6-single.ts";
+const FRANCE_TNT: &str = "ts/france-tnt-uhf32-si-audio.ts";
+const TF1_HEAD: &str = "ts/tf1-data-pid-pts0-head-2-mb-zenith-tv.ts";
 pub(crate) const SUBTITLE_PID: u16 = 0x008C; // component in m6-single.ts carrying DVB subtitle
+
+/// Every capture fixture and the subtitle PIDs on it (PMT scan, 2026-12-18).
+/// `m6-single.ts` is public; the other two come from the private repo.
+pub(crate) const CAPTURES: &[(&str, &[u16])] = &[
+    (M6, &[SUBTITLE_PID]),
+    (
+        FRANCE_TNT,
+        &[
+            0x0096, 0x0097, 0x00FA, 0x00FB, 0x0226, 0x0227, 0x028A, 0x028B, 0x02EE,
+        ],
+    ),
+    (TF1_HEAD, &[0x0096, 0x0097]),
+];
 // DVB subtitle is carried in private_stream_1 with data_identifier 0x20; the same
 // PID also multiplexes padding_stream (0xBE) PES, which are not subtitle.
 const PRIVATE_STREAM_1: StreamId = StreamId::new(0xBD);
@@ -72,6 +96,112 @@ pub(crate) fn subtitle_payload(raw: &[u8]) -> Option<&[u8]> {
     }
     let hdl = usize::from(*raw.get(8)?);
     raw.get(9 + hdl..)
+}
+
+/// Every DVB subtitle PES data field on `pid`, with the PES PTS if it announces one.
+pub(crate) fn subtitle_pes_of(path: &str, pid: u16) -> Vec<(Option<u64>, Vec<u8>)> {
+    let Some(ts) = capture_bytes(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for raw in subtitle_pes(&ts, pid) {
+        let Some(payload) = subtitle_payload(&raw) else {
+            continue;
+        };
+        let pts = PesPacket::parse_unit(&raw)
+            .ok()
+            .and_then(|(packet, _)| packet.header)
+            .and_then(|h| h.pts)
+            .map(Pts::ticks);
+        out.push((pts, payload.to_vec()));
+    }
+    out
+}
+
+/// `PesDataField::parse` and its round trip over every PES data field of every capture PID.
+#[test]
+fn every_capture_pid_parses_and_round_trips() {
+    let mut french_tnt = 0usize;
+    for &(path, pids) in CAPTURES {
+        for &pid in pids {
+            let ts = capture_bytes(path).expect("capture present");
+            if path == FRANCE_TNT {
+                french_tnt += subtitle_pes(&ts, pid).len();
+            }
+            let pes = subtitle_pes_of(path, pid);
+            for (index, (pts, payload)) in pes.iter().enumerate() {
+                let at = format!("{path} pid {pid:#06X} PES {index} (pts {pts:?})");
+                let field = PesDataField::parse(payload)
+                    .unwrap_or_else(|e| panic!("{at}: parse failed: {e:?}"));
+                let bytes = field
+                    .try_to_bytes()
+                    .unwrap_or_else(|e| panic!("{at}: serialize failed: {e:?}"));
+                assert_eq!(bytes, *payload, "{at}: round-trip differs");
+            }
+        }
+    }
+    assert!(
+        french_tnt >= 1000,
+        "france-tnt-uhf32-si-audio.ts carries {french_tnt} PES units, expected >= 1000"
+    );
+}
+
+/// Count segment types, object coding methods, sub-block data types and region
+/// depths over every capture. Printed with `--nocapture`; PCS, RCS, CDS, ODS
+/// and EDS must each appear at least once.
+#[test]
+fn segment_census() {
+    use dvb_subtitle::ObjectDataPayload;
+
+    let mut segment_types: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut coding_methods: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut data_types: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut region_depths: BTreeMap<&'static str, usize> = BTreeMap::new();
+
+    for &(path, pids) in CAPTURES {
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let field = PesDataField::parse(&payload).expect("PES_data_field parses");
+                for seg in &field.segments {
+                    *segment_types.entry(seg.name()).or_default() += 1;
+                    match seg {
+                        AnySegment::ObjectData(ods) => {
+                            *coding_methods
+                                .entry(ods.object_coding_method.name())
+                                .or_default() += 1;
+                            if let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload {
+                                for sub in
+                                    ip.top_sub_blocks.iter().chain(ip.bottom_sub_blocks.iter())
+                                {
+                                    *data_types.entry(sub.data_type.name()).or_default() += 1;
+                                }
+                            }
+                        }
+                        AnySegment::RegionComposition(rcs) => {
+                            *region_depths.entry(rcs.region_depth.name()).or_default() += 1;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    eprintln!("segment types: {segment_types:?}");
+    eprintln!("object coding methods: {coding_methods:?}");
+    eprintln!("sub-block data types: {data_types:?}");
+    eprintln!("region depths: {region_depths:?}");
+    for required in [
+        "PAGE_COMPOSITION",
+        "REGION_COMPOSITION",
+        "CLUT_DEFINITION",
+        "OBJECT_DATA",
+        "END_OF_DISPLAY_SET",
+    ] {
+        assert!(
+            segment_types.get(required).copied().unwrap_or(0) >= 1,
+            "expected at least one {required} segment, got {segment_types:?}"
+        );
+    }
 }
 
 #[test]
