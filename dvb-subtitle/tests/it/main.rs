@@ -1,6 +1,8 @@
 mod alt_clut_disparity;
 mod clut_rgba;
 mod conformance;
+mod decoder_display_set;
+mod decoder_support;
 mod error_variants;
 mod fixture_subtitle;
 mod hostility;

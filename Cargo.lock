@@ -1398,9 +1398,12 @@ dependencies = [
 name = "dvb-subtitle"
 version = "0.12.0"
 dependencies = [
+ "broadcast-common",
  "broadcast-core",
+ "flate2",
  "mpeg-pes",
  "serde",
+ "test-alloc",
  "test-fixtures",
  "thiserror 2.0.21",
 ]
