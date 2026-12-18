@@ -633,36 +633,38 @@ async fn a_graceful_close_delivers_every_held_sample() {
     writer.set_tracks(vec![video.clone(), audio.clone(), silent]);
     let written = Arc::new(std::sync::Mutex::new(Vec::new()));
     let cancel = CancellationToken::new();
-    let push = tokio::spawn(drive_push::<SharedTsTransport>(
+    let push = drive_push::<SharedTsTransport>(
         Arc::clone(&trunk),
         "push://receiver/live".to_string(),
         Arc::clone(&written),
         PushFormat::Ts,
         crate::config::default_push_reconnect(),
         cancel.clone(),
-    ));
-    tokio::time::sleep(SETTLE).await;
-    for frame in 0..HELD_FRAMES {
-        let frame_ms = frame * FRAME_MS;
-        let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
-        writer.publish(
-            video.track_id,
-            media_plane::trunk::RetentionClass::Timed,
-            video_frame(ticks),
-        );
-        for step in 0..AUDIO_PER_FRAME {
-            let audio_ms = frame_ms + step * AUDIO_MS;
-            let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+    );
+    let publish = async {
+        tokio::time::sleep(SETTLE).await;
+        for frame in 0..HELD_FRAMES {
+            let frame_ms = frame * FRAME_MS;
+            let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
             writer.publish(
-                audio.track_id,
+                video.track_id,
                 media_plane::trunk::RetentionClass::Timed,
-                audio_frame(ticks),
+                video_frame(ticks),
             );
+            for step in 0..AUDIO_PER_FRAME {
+                let audio_ms = frame_ms + step * AUDIO_MS;
+                let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+                writer.publish(
+                    audio.track_id,
+                    media_plane::trunk::RetentionClass::Timed,
+                    audio_frame(ticks),
+                );
+            }
         }
-    }
-    tokio::time::sleep(SETTLE).await;
-    cancel.cancel();
-    let metrics = push.await.expect("push task");
+        tokio::time::sleep(SETTLE).await;
+        cancel.cancel();
+    };
+    let (metrics, ()) = tokio::join!(push, publish);
     let published = usize::try_from(HELD_FRAMES * (1 + AUDIO_PER_FRAME)).expect("small");
     assert_eq!(
         metrics.samples_sent(),
