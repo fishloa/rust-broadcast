@@ -170,6 +170,78 @@ impl SubtitlingType {
 }
 broadcast_core::impl_spec_display!(SubtitlingType, Reserved);
 
+/// Monitor class a DVB subtitle (`stream_content = 0x03`) service is intended
+/// for — ETSI EN 300 468 Table 26.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum SubtitleAspectRatio {
+    /// "with no monitor aspect ratio criticality" (0x10, 0x20).
+    NoRatio,
+    /// "for display on 4:3 aspect ratio monitor" (0x11, 0x21).
+    FourByThree,
+    /// "for display on 16:9 aspect ratio monitor" (0x12, 0x22).
+    SixteenByNine,
+    /// "for display on 2.21:1 aspect ratio monitor" (0x13, 0x23).
+    TwoPointTwoOneByOne,
+    /// "for display on a high definition monitor"; also the plano-stereoscopic
+    /// disparity HD types (0x14, 0x15, 0x24, 0x25).
+    HighDefinition,
+    /// "for display on an ultra high definition monitor" (0x16, 0x26).
+    UltraHighDefinition,
+}
+
+impl SubtitleAspectRatio {
+    /// The monitor class as Table 26 describes it.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::NoRatio => "no monitor aspect ratio criticality",
+            Self::FourByThree => "4:3 aspect ratio monitor",
+            Self::SixteenByNine => "16:9 aspect ratio monitor",
+            Self::TwoPointTwoOneByOne => "2.21:1 aspect ratio monitor",
+            Self::HighDefinition => "high definition monitor",
+            Self::UltraHighDefinition => "ultra high definition monitor",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(SubtitleAspectRatio);
+
+impl SubtitlingType {
+    /// Whether this is a DVB subtitle type "for the hard of hearing" (Table
+    /// 26: 0x20..=0x26). False for every other value, including teletext,
+    /// VBI, reserved and user-defined ones.
+    #[must_use]
+    pub const fn is_hard_of_hearing(self) -> bool {
+        matches!(self.to_u8(), 0x20..=0x26)
+    }
+
+    /// The monitor class this DVB subtitle type is intended for (Table 26:
+    /// 0x10..=0x16 and their hard-of-hearing counterparts 0x20..=0x26), or
+    /// `None` for every other value (teletext, VBI, sign language, reserved,
+    /// user-defined).
+    #[must_use]
+    pub const fn aspect_ratio(self) -> Option<SubtitleAspectRatio> {
+        match self.to_u8() {
+            0x10 | 0x20 => Some(SubtitleAspectRatio::NoRatio),
+            0x11 | 0x21 => Some(SubtitleAspectRatio::FourByThree),
+            0x12 | 0x22 => Some(SubtitleAspectRatio::SixteenByNine),
+            0x13 | 0x23 => Some(SubtitleAspectRatio::TwoPointTwoOneByOne),
+            0x14 | 0x15 | 0x24 | 0x25 => Some(SubtitleAspectRatio::HighDefinition),
+            0x16 | 0x26 => Some(SubtitleAspectRatio::UltraHighDefinition),
+            _ => None,
+        }
+    }
+
+    /// Whether this DVB subtitle type is "with plano-stereoscopic disparity"
+    /// (Table 26: 0x15, 0x25).
+    #[must_use]
+    pub const fn is_plano_stereoscopic(self) -> bool {
+        matches!(self.to_u8(), 0x15 | 0x25)
+    }
+}
+
 /// One subtitling component.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -358,5 +430,70 @@ mod tests {
     fn subtitling_type_round_trip_0x15_0x25() {
         assert_eq!(SubtitlingType::from_u8(0x15).to_u8(), 0x15);
         assert_eq!(SubtitlingType::from_u8(0x25).to_u8(), 0x25);
+    }
+
+    #[test]
+    fn hard_of_hearing_and_aspect_ratio_follow_table_26() {
+        use SubtitleAspectRatio::*;
+        // (code, hard of hearing, monitor class, plano-stereoscopic)
+        let rows: &[(u8, bool, Option<SubtitleAspectRatio>, bool)] = &[
+            (0x01, false, None, false), // EBU Teletext subtitles
+            (0x02, false, None, false), // associated EBU Teletext
+            (0x03, false, None, false), // VBI data
+            (0x10, false, Some(NoRatio), false),
+            (0x11, false, Some(FourByThree), false),
+            (0x12, false, Some(SixteenByNine), false),
+            (0x13, false, Some(TwoPointTwoOneByOne), false),
+            (0x14, false, Some(HighDefinition), false),
+            (0x15, false, Some(HighDefinition), true),
+            (0x16, false, Some(UltraHighDefinition), false),
+            (0x20, true, Some(NoRatio), false),
+            (0x21, true, Some(FourByThree), false),
+            (0x22, true, Some(SixteenByNine), false),
+            (0x23, true, Some(TwoPointTwoOneByOne), false),
+            (0x24, true, Some(HighDefinition), false),
+            (0x25, true, Some(HighDefinition), true),
+            (0x26, true, Some(UltraHighDefinition), false),
+            (0x30, false, None, false), // open sign language interpretation
+            (0x31, false, None, false), // closed sign language interpretation
+            (0x00, false, None, false), // reserved
+            (0x17, false, None, false), // reserved
+            (0x2F, false, None, false), // reserved
+            (0xB0, false, None, false), // user defined
+            (0xFF, false, None, false), // reserved
+        ];
+        for &(code, hoh, ratio, plano) in rows {
+            let t = SubtitlingType::from_u8(code);
+            assert_eq!(t.is_hard_of_hearing(), hoh, "{code:#04X} hard of hearing");
+            assert_eq!(t.aspect_ratio(), ratio, "{code:#04X} monitor class");
+            assert_eq!(
+                t.is_plano_stereoscopic(),
+                plano,
+                "{code:#04X} plano-stereoscopic"
+            );
+        }
+        // 0x14 is high definition; 0x24 is its hard-of-hearing counterpart.
+        let hd = SubtitlingType::from_u8(0x14);
+        let hoh_hd = SubtitlingType::from_u8(0x24);
+        assert!(!hd.is_hard_of_hearing());
+        assert!(hoh_hd.is_hard_of_hearing());
+        assert_eq!(hd.aspect_ratio(), hoh_hd.aspect_ratio());
+        assert_eq!(hd.aspect_ratio(), Some(HighDefinition));
+        // Every value outside the DVB-subtitle rows reports nothing.
+        for b in 0..=0xFF_u8 {
+            let in_hoh = (0x20..=0x26).contains(&b);
+            let in_dvb = (0x10..=0x16).contains(&b);
+            let t = SubtitlingType::from_u8(b);
+            assert_eq!(t.is_hard_of_hearing(), in_hoh, "{b:#04X}");
+            assert_eq!(t.aspect_ratio().is_some(), in_dvb || in_hoh, "{b:#04X}");
+            assert_eq!(
+                t.is_plano_stereoscopic(),
+                b == 0x15 || b == 0x25,
+                "{b:#04X}"
+            );
+        }
+        assert_eq!(NoRatio.name(), "no monitor aspect ratio criticality");
+        assert_eq!(HighDefinition.name(), "high definition monitor");
+        assert_eq!(UltraHighDefinition.name(), "ultra high definition monitor");
     }
 }
