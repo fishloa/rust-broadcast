@@ -599,8 +599,8 @@ fn render_row(codes: &RowCodes, option: NationalOption, boxed_page: bool) -> Ren
 }
 
 /// Accumulates one tracked `(magazine, page)`'s row packets into display
-/// text (ETSI EN 300 706 §7.2: a page's body is its header packet plus all
-/// subsequent `Y=1..=24` packets in the same magazine, up to the next
+/// text (ETSI EN 300 706 §7.2.1: a page's body is its header packet plus all
+/// subsequent `Y=1..=24` packets in the same magazine, up to the next page
 /// header).
 #[derive(Debug, Clone)]
 pub struct PageAssembler {
@@ -613,8 +613,48 @@ pub struct PageAssembler {
     inhibited: bool,
     boxed_page: bool,
     national_option: NationalOption,
+    /// Whether the service is in serial transmission mode: C11 of the header
+    /// that began the tracked page's current transmission (Table 2). In serial
+    /// mode the transmission is terminated by the next page header of any
+    /// magazine, in parallel mode by the next header of the same magazine
+    /// (§7.2.1).
+    serial: bool,
+    /// The decoded header packet that began the tracked page's current
+    /// transmission.
+    header: Option<PageHeader>,
     /// Index `0` = row 1 .. index `23` = row 24.
     rows: [Option<RowCodes>; DISPLAY_ROWS],
+}
+
+/// One completed transmission of the tracked page (EN 300 706 §7.2.1): "The
+/// transmission of a given page begins with, and includes, its page header
+/// packet. It is terminated by and excludes the next page header packet
+/// having the same magazine address in parallel transmission mode, or any
+/// magazine address in serial transmission mode."
+///
+/// The rows are the page as it stood at the end of that transmission — the
+/// header that terminates it has not been applied, so an erase-page C4 on
+/// that header does not empty the page that just completed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletedPage {
+    header: PageHeader,
+    rows: Vec<StyledRow>,
+}
+
+impl CompletedPage {
+    /// The decoded page header packet that began the transmission.
+    #[must_use]
+    pub fn header(&self) -> &PageHeader {
+        &self.header
+    }
+
+    /// The page's styled rows at the end of the transmission
+    /// ([`PageAssembler::styled_rows`] of the page before the terminating
+    /// header).
+    #[must_use]
+    pub fn rows(&self) -> &[StyledRow] {
+        &self.rows
+    }
 }
 
 impl PageAssembler {
@@ -630,17 +670,38 @@ impl PageAssembler {
             inhibited: false,
             boxed_page: false,
             national_option: NationalOption::English,
+            serial: false,
+            header: None,
             rows: [None; DISPLAY_ROWS],
         }
     }
 
-    /// Feed one data field. Fields of another magazine, of another page, of a
+    /// Feed one data field. Returns the completed transmission of the tracked
+    /// page when this field is the page header that terminates it
+    /// (EN 300 706 §7.2.1), else `None`.
+    ///
+    /// Fields of another magazine (in parallel mode), of another page, of a
     /// row outside `Y=1..=24`, or whose `framing_code` is not the EBU one are
-    /// ignored; a header on this magazine that does not decode ends the
-    /// tracked page, since the page in transmission is then unknown.
-    pub fn push(&mut self, field: &TeletextDataField) {
+    /// ignored. Page termination follows §7.2.1: the next page header packet
+    /// having the same magazine address in parallel transmission mode (C11 =
+    /// 0), or any magazine address in serial transmission mode (C11 = 1). The
+    /// Table 2 wording ("with a different page number") is not followed: a
+    /// header for the same magazine and page number still begins the next
+    /// transmission of that page and terminates its previous one, which is how
+    /// a page's repeated transmissions are delimited on air. A header that
+    /// does not decode still terminates a transmission in progress, since the
+    /// page in transmission is then unknown.
+    ///
+    /// # Which C11 decides the mode
+    ///
+    /// Table 2 states "The same setting shall be used for all page headers in
+    /// the service", so the serial/parallel mode is taken from C11 of the
+    /// header that began the tracked page's transmission. A header whose
+    /// address bytes do not decode as a packet address cannot be attributed to
+    /// any magazine and is ignored.
+    pub fn push(&mut self, field: &TeletextDataField) -> Option<CompletedPage> {
         if field.framing_code != FRAMING_CODE_EBU {
-            return;
+            return None;
         }
         // EN 300 706 transmits each byte of the magazine/packet address and
         // data block LSB-first (§7.1.2/§8.1/§8.2's "bslbf" fields, EN 301 775
@@ -649,32 +710,79 @@ impl PageAssembler {
         // directly) against its output, not the raw `txt_data_block`.
         let block: [u8; TXT_DATA_BLOCK_LEN] = field.txt_data_block_logical();
         let block = &block;
-        let Some(addr) = decode_packet_address(block[0], block[1]) else {
-            return;
-        };
-        if addr.magazine != self.magazine {
-            return;
-        }
+        let addr = decode_packet_address(block[0], block[1])?;
         if addr.row == 0 {
-            let Some(header) = PageHeader::parse(block) else {
-                self.active = false;
-                return;
-            };
-            self.active = header.page == self.page;
-            if self.active {
-                if header.erase_page {
-                    self.rows = [None; DISPLAY_ROWS];
-                }
-                self.inhibited = header.inhibit_display;
-                self.boxed_page = header.subtitle || header.newsflash;
-                self.national_option = header.national_option;
-            }
-            return;
+            return self.push_header(addr.magazine, block);
+        }
+        if addr.magazine != self.magazine {
+            return None;
         }
         if !self.active || usize::from(addr.row) > DISPLAY_ROWS {
-            return;
+            return None;
         }
         self.rows[usize::from(addr.row) - 1] = Some(decode_row_codes(block));
+        None
+    }
+
+    /// Handle a page header packet (`Y = 0`) of magazine `magazine`: decide
+    /// whether it terminates the tracked page's transmission (returning the
+    /// completed page), then begin the next transmission if it is the tracked
+    /// page.
+    ///
+    /// §7.2.1: in parallel transmission mode (C11 = 0) a page is terminated
+    /// by the next page header having the same magazine address; in serial
+    /// mode (C11 = 1) by the next page header of any magazine. The mode is
+    /// C11 of the header that began the tracked page's transmission (Table 2:
+    /// "The same setting shall be used for all page headers in the service").
+    fn push_header(
+        &mut self,
+        magazine: u8,
+        block: &[u8; TXT_DATA_BLOCK_LEN],
+    ) -> Option<CompletedPage> {
+        let terminates = self.serial || magazine == self.magazine;
+        if !terminates {
+            return None;
+        }
+        let completed = self.active_page();
+        if magazine != self.magazine {
+            if self.serial {
+                self.active = false;
+                self.header = None;
+            }
+            return completed;
+        }
+        let Some(header) = PageHeader::parse(block) else {
+            self.active = false;
+            self.header = None;
+            return completed;
+        };
+        self.active = header.page == self.page;
+        if self.active {
+            if header.erase_page {
+                self.rows = [None; DISPLAY_ROWS];
+            }
+            self.inhibited = header.inhibit_display;
+            self.boxed_page = header.subtitle || header.newsflash;
+            self.national_option = header.national_option;
+            self.serial = header.magazine_serial;
+            self.header = Some(header);
+        } else {
+            self.header = None;
+        }
+        completed
+    }
+
+    /// The tracked page as it currently stands, as a [`CompletedPage`], when
+    /// a transmission is in progress.
+    fn active_page(&self) -> Option<CompletedPage> {
+        let header = self.header?;
+        if !self.active {
+            return None;
+        }
+        Some(CompletedPage {
+            header,
+            rows: self.styled_rows(),
+        })
     }
 
     /// The currently displayed subtitle text: non-empty rows 1-24 as rendered
@@ -1981,6 +2089,33 @@ mod tests {
         b
     }
 
+    /// Test-only: a page header packet for `(magazine, page)` with C4, C6
+    /// and C11 set as given (C5, C10 clear, S1-S4 zero, English).
+    pub(super) fn build_page_header(
+        magazine: u8,
+        page: u8,
+        erase_page: bool,
+        subtitle: bool,
+        serial: bool,
+    ) -> [u8; 42] {
+        let mag_field = if magazine == 8 { 0 } else { magazine };
+        let mut b = [0u8; 42];
+        b[0] = encode_hamming_8_4(mag_field);
+        b[1] = encode_hamming_8_4(0);
+        b[2] = encode_hamming_8_4(page & 0x0F);
+        b[3] = encode_hamming_8_4((page >> 4) & 0x0F);
+        b[4] = encode_hamming_8_4(0);
+        b[5] = encode_hamming_8_4(u8::from(erase_page) << 3);
+        b[6] = encode_hamming_8_4(0);
+        b[7] = encode_hamming_8_4(u8::from(subtitle) << 3);
+        b[8] = encode_hamming_8_4(0);
+        b[9] = encode_hamming_8_4(u8::from(serial));
+        for byte in b.iter_mut().skip(10) {
+            *byte = broadcast_common::parity::set_odd_parity(0x20);
+        }
+        b
+    }
+
     /// Test-only helper: build a 42-byte `txt_data_block` for a display row
     /// packet (`Y=1..=24`) carrying `text` (ASCII only, right-padded with
     /// spaces to 40 columns), odd-parity encoded per §8.1.
@@ -2589,5 +2724,125 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn push_returns_completed_page_on_the_next_same_magazine_header_in_parallel_mode() {
+        // Parallel mode (C11 = 0): the next header of the same magazine ends
+        // the page, whatever its page number.
+        let mut asm = PageAssembler::new(8, 0x88);
+        assert!(
+            asm.push(&field_from_block(
+                build_page_header(8, 0x88, true, true, false),
+                0
+            ))
+            .is_none()
+        );
+        assert!(
+            asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20))
+                .is_none()
+        );
+        let completed = asm
+            .push(&field_from_block(
+                build_page_header(8, 0x01, true, false, false),
+                0,
+            ))
+            .expect("the next header of the same magazine completes the page");
+        assert_eq!(completed.header().page, 0x88);
+        assert!(completed.header().subtitle);
+        assert_eq!(completed.rows().len(), 1);
+        assert_eq!(completed.rows()[0].row(), 20);
+        assert_eq!(completed.rows()[0].text().trim(), "HI");
+        // No transmission in progress now.
+        assert!(
+            asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn parallel_mode_other_magazine_header_does_not_end_the_page() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_page_header(8, 0x88, true, true, false),
+            0,
+        ));
+        asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20));
+        // A header on another magazine is ignored in parallel mode.
+        assert!(
+            asm.push(&field_from_block(
+                build_page_header(1, 0x01, true, false, false),
+                0
+            ))
+            .is_none()
+        );
+        assert_eq!(asm.display_text(), "HI");
+        // The same magazine's header still completes it with the pre-other-page rows.
+        let completed = asm
+            .push(&field_from_block(
+                build_page_header(8, 0x01, true, false, false),
+                0,
+            ))
+            .expect("same-magazine header completes");
+        assert_eq!(completed.rows()[0].text().trim(), "HI");
+    }
+
+    #[test]
+    fn serial_mode_ends_the_page_on_any_magazines_header() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_page_header(8, 0x88, true, true, true),
+            0,
+        ));
+        asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20));
+        let completed = asm
+            .push(&field_from_block(
+                build_page_header(1, 0x01, true, false, true),
+                0,
+            ))
+            .expect("any magazine's header completes a serial page");
+        assert_eq!(completed.header().page, 0x88);
+        assert_eq!(completed.rows()[0].text().trim(), "HI");
+        assert!(!asm.active || asm.display_text().is_empty());
+    }
+
+    #[test]
+    fn completed_page_is_the_pre_erase_content_when_the_next_header_has_c4() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_page_header(8, 0x88, true, true, false),
+            0,
+        ));
+        asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20));
+        let completed = asm
+            .push(&field_from_block(
+                build_page_header(8, 0x88, true, true, false),
+                0,
+            ))
+            .expect("the next header of the tracked page completes it");
+        assert_eq!(completed.rows()[0].text().trim(), "HI");
+        // The erase-page on the terminating header has cleared the assembler.
+        assert_eq!(asm.display_text(), "");
+    }
+
+    #[test]
+    fn undecodable_header_still_ends_the_page() {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_page_header(8, 0x88, true, true, false),
+            0,
+        ));
+        asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20));
+        let mut bad = build_page_header(8, 0x01, true, false, false);
+        bad[PAGE_TENS_OFFSET] ^= 0b11;
+        let completed = asm
+            .push(&field_from_block(bad, 0))
+            .expect("an undecodable header of this magazine still completes the page");
+        assert_eq!(completed.rows()[0].text().trim(), "HI");
+        assert!(!asm.active);
+        assert!(
+            asm.push(&field_from_block(build_boxed_row(8, 20, "HI"), 20))
+                .is_none()
+        );
     }
 }
