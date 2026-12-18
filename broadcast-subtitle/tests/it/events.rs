@@ -521,14 +521,20 @@ fn full_finish_is_refused_and_flushes_after_a_poll() {
     let clut = clut_bytes(COMPOSITION, 0, &entries);
     let open = pes_bytes(&typed, &[&clut]);
     decoder.push_pes(7_000, &open).expect("first set accepted");
-    decoder.push_pes(16_000, &open).expect("second set accepted");
+    decoder
+        .push_pes(16_000, &open)
+        .expect("second set accepted");
     assert_eq!(decoder.finish(), Err(Error::Full), "queue full at finish");
     let first = drain(&mut decoder);
     assert_eq!(first.len(), 1, "{first:?}");
     assert_eq!(first[0].pts(), 7_000);
     decoder.finish().expect("finish accepted after poll");
     let last = drain(&mut decoder);
-    assert_eq!(last.len(), 1, "the open set was kept, not dropped: {last:?}");
+    assert_eq!(
+        last.len(),
+        1,
+        "the open set was kept, not dropped: {last:?}"
+    );
     assert_eq!(last[0].pts(), 16_000);
 }
 
