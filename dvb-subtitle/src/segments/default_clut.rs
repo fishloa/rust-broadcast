@@ -110,8 +110,10 @@ const fn rgba_from_per_mille(red: u32, green: u32, blue: u32, transparency: u32)
     }
 }
 
-/// `code` masked to the `width` bits of the entry number, `width` being an
-/// entry code width of 4 or 8.
+/// `code` as the `width`-bit entry number of Tables 36-38. Every caller has
+/// already rejected a `code` at or above the depth's entry count, so `code`
+/// already lies in `0..2^width`; the mask only drops the unused upper bits of
+/// the `u32` parameter and never aliases an out-of-range entry.
 const fn entry_code(code: u32, width: u32) -> u32 {
     code & ((1 << width) - 1)
 }
@@ -124,8 +126,14 @@ const fn entry_bit(code: u32, width: u32, b_index: u32) -> u32 {
 
 /// Default RGBA8 of 4-entry CLUT entry `code` (2 bits: `b1` is the most
 /// significant bit, `b2` the least) — EN 300 743 §10.3, Table 38.
+///
+/// Table 38 defines 4 entries (0..=3); a `code` of 4 or more addresses no
+/// entry of that CLUT and is fully transparent `[0, 0, 0, 0]`.
 #[must_use]
 pub const fn default_clut_4_rgba(code: u32) -> Rgba {
+    if code >= CLUT_4_ENTRIES as u32 {
+        return [0; RGBA_CHANNELS];
+    }
     let b1 = entry_bit(code, NARROW_ENTRY_WIDTH, FIRST_BIT);
     let b2 = entry_bit(code, NARROW_ENTRY_WIDTH, SECOND_BIT);
     match (b1, b2) {
@@ -138,8 +146,14 @@ pub const fn default_clut_4_rgba(code: u32) -> Rgba {
 
 /// Default RGBA8 of 16-entry CLUT entry `code` (4 bits: `b1` is the most
 /// significant bit, `b4` the least) — EN 300 743 §10.2, Table 37.
+///
+/// Table 37 defines 16 entries (0..=15); a `code` of 16 or more addresses no
+/// entry of that CLUT and is fully transparent `[0, 0, 0, 0]`.
 #[must_use]
 pub const fn default_clut_16_rgba(code: u32) -> Rgba {
+    if code >= CLUT_16_ENTRIES as u32 {
+        return [0; RGBA_CHANNELS];
+    }
     let b1 = entry_bit(code, CODE_4_BITS, FIRST_BIT);
     let b2 = entry_bit(code, CODE_4_BITS, SECOND_BIT);
     let b3 = entry_bit(code, CODE_4_BITS, THIRD_BIT);
@@ -155,8 +169,14 @@ pub const fn default_clut_16_rgba(code: u32) -> Rgba {
 
 /// Default RGBA8 of 256-entry CLUT entry `code` (8 bits: `b1` is the most
 /// significant bit, `b8` the least) — EN 300 743 §10.1, Table 36.
+///
+/// Table 36 defines 256 entries (0..=255); a `code` of 256 or more addresses
+/// no entry of that CLUT and is fully transparent `[0, 0, 0, 0]`.
 #[must_use]
 pub const fn default_clut_256_rgba(code: u32) -> Rgba {
+    if code >= CLUT_256_ENTRIES as u32 {
+        return [0; RGBA_CHANNELS];
+    }
     let b1 = entry_bit(code, CODE_8_BITS, FIRST_BIT);
     let b2 = entry_bit(code, CODE_8_BITS, SECOND_BIT);
     let b3 = entry_bit(code, CODE_8_BITS, THIRD_BIT);
@@ -217,6 +237,10 @@ pub const fn default_clut_256_rgba(code: u32) -> Rgba {
 /// Default RGBA8 of entry `code` of the CLUT addressed by a pixel code of
 /// `depth`: Table 38 for 2-bit codes, Table 37 for 4-bit codes, Table 36 for
 /// 8-bit codes (EN 300 743 §10.1-§10.3).
+///
+/// A `code` beyond the depth's entry count (4, 16 or 256 — the tables define
+/// exactly those entries) addresses no entry and is fully transparent
+/// `[0, 0, 0, 0]`; it is never aliased onto the low bits of another entry.
 #[must_use]
 pub const fn default_clut_rgba(depth: PixelDepth, code: u8) -> Rgba {
     match depth {
@@ -319,8 +343,9 @@ impl ResolvedClut {
 
     /// The RGBA8 of pixel code `code` in the CLUT addressed by a pixel code of
     /// `depth` (2-bit codes address the 4-entry table, 4-bit codes the
-    /// 16-entry table, 8-bit codes the 256-entry table). A code outside its
-    /// table answers the §10 default for that code.
+    /// 16-entry table, 8-bit codes the 256-entry table). A code beyond the
+    /// depth's entry count addresses no entry and is fully transparent
+    /// `[0, 0, 0, 0]`, never a masked or wrapped entry.
     #[must_use]
     pub fn rgba(&self, depth: PixelDepth, code: u8) -> Rgba {
         match depth {
@@ -328,12 +353,12 @@ impl ResolvedClut {
                 .table_2bit
                 .get(usize::from(code))
                 .copied()
-                .unwrap_or_else(|| default_clut_4_rgba(u32::from(code))),
+                .unwrap_or([0; RGBA_CHANNELS]),
             PixelDepth::Four => self
                 .table_4bit
                 .get(usize::from(code))
                 .copied()
-                .unwrap_or_else(|| default_clut_16_rgba(u32::from(code))),
+                .unwrap_or([0; RGBA_CHANNELS]),
             PixelDepth::Eight => self.table_8bit[usize::from(code)],
         }
     }

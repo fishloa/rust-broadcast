@@ -384,7 +384,10 @@ impl ClutDefinitionSegment {
     /// entry with that `CLUT_entry_id` that loads into the CLUT of that depth.
     /// A code no entry defines keeps its §10 default for that depth (Tables
     /// 36-38; EN 300 743 §10.0: "Entries that have not been redefined shall
-    /// retain their default contents"), never transparent.
+    /// retain their default contents"). An `index` beyond the depth's entry
+    /// count (4 for 2-bit, 16 for 4-bit, 256 for 8-bit — the tables define
+    /// exactly those entries) addresses no CLUT entry and is fully transparent
+    /// `[0, 0, 0, 0]`, never a masked or wrapped entry.
     #[must_use]
     pub fn rgba(&self, index: u8, depth: PixelDepth) -> Rgba {
         self.entries

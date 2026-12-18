@@ -345,3 +345,57 @@ fn partial_redefinition_keeps_undefined_entries_at_default() {
     }
     assert_eq!(clut.rgba(PixelDepth::Two, 3), [128, 128, 128, 255]);
 }
+
+#[test]
+fn an_index_beyond_the_depths_table_is_fully_transparent_from_every_lookup() {
+    use dvb_subtitle::{
+        ResolvedClut, default_clut_4_rgba, default_clut_16_rgba, default_clut_256_rgba,
+        default_clut_rgba,
+    };
+    let transparent = [0, 0, 0, 0];
+    // 2-bit CLUT has 4 entries (Table 38): 4 and 255 address none.
+    for index in [4u8, 5, 255] {
+        assert_eq!(
+            default_clut_4_rgba(u32::from(index)),
+            transparent,
+            "default 4 index {index}"
+        );
+        assert_eq!(default_clut_rgba(PixelDepth::Two, index), transparent);
+        assert_eq!(
+            ResolvedClut::default_rgba(PixelDepth::Two, index),
+            transparent
+        );
+        assert_eq!(
+            ResolvedClut::new(0).rgba(PixelDepth::Two, index),
+            transparent
+        );
+        let mut clut = real_clut();
+        clut.entries.clear();
+        assert_eq!(
+            clut.rgba(index, PixelDepth::Two),
+            transparent,
+            "CDS 2-bit index {index}"
+        );
+    }
+    // 4-bit CLUT has 16 entries (Table 37): 16 and beyond address none.
+    for index in [16u8, 255] {
+        assert_eq!(default_clut_16_rgba(u32::from(index)), transparent);
+        assert_eq!(default_clut_rgba(PixelDepth::Four, index), transparent);
+        assert_eq!(
+            ResolvedClut::default_rgba(PixelDepth::Four, index),
+            transparent
+        );
+        assert_eq!(
+            ResolvedClut::new(0).rgba(PixelDepth::Four, index),
+            transparent
+        );
+        assert_eq!(real_clut().rgba(index, PixelDepth::Four), transparent);
+    }
+    // In-range defaults stay unchanged.
+    assert_eq!(default_clut_4_rgba(1), [255, 255, 255, 255]);
+    assert_eq!(default_clut_16_rgba(15), [128, 128, 128, 255]);
+    assert_eq!(default_clut_256_rgba(0x11), [255, 0, 0, 255]);
+    assert_eq!(default_clut_rgba(PixelDepth::Two, 3), [128, 128, 128, 255]);
+    assert_eq!(default_clut_rgba(PixelDepth::Four, 1), [255, 0, 0, 255]);
+    assert_eq!(default_clut_rgba(PixelDepth::Eight, 0x11), [255, 0, 0, 255]);
+}

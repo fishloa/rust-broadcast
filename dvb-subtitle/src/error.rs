@@ -27,9 +27,6 @@ pub enum Error {
     /// An unrecognised or invalid segment_type was encountered.
     #[error("unknown segment_type: {0:#04X}")]
     UnknownSegmentType(u8),
-    /// Stuffing byte was not 0x00.
-    #[error("non-zero stuffing byte: {0:#04X} (expected 0x00)")]
-    BadStuffingByte(u8),
     /// Segment length too large for parsed data.
     #[error("segment too large to serialize: segment_length oversized")]
     SegmentTooLarge,
