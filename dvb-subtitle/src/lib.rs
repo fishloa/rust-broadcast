@@ -111,8 +111,8 @@ pub use pes_data_field::SYNC_BYTE;
 
 // Re-export segment types and enums for convenience.
 pub use segments::alternative_clut::{
-    AlternativeClutEntry, AlternativeClutSegment, ClutParameters, DynamicRangeColourGamut,
-    OutputBitDepth,
+    AlternativeClutEntry, AlternativeClutSegment, ClutParameters, ColourComponentType,
+    DynamicRangeAndColourGamut, OutputBitDepth,
 };
 pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
 pub use segments::disparity_signalling::{

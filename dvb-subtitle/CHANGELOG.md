@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `PixelDataSubBlock` fields are private; `PixelDataSubBlock::new(data_type, data)` checks the length Table 20 gives the type (`Error::SubBlockLength`, built with `Error::sub_block_length`; reserved types are refused) and `data_type()`/`data()` read them.
 - `PixelRunIter::reserved_runs()` counts 8-bit coloured runs with a `run_length` below 3 (Table 26); runs of 1 or 2 are still painted, a run of 0 paints nothing.
 
+- `ClutParameters` fields are typed: `colour_component_type: ColourComponentType` (Table 32), `output_bit_depth: OutputBitDepth` (Table 33), `dynamic_range_and_colour_gamut: DynamicRangeAndColourGamut` (Table 34). A reserved `output_bit_depth` is refused with `Error::InvalidValue` on parse and on serialize; entry sizes come from the typed depth.
+
 ### Changed
 
 - `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).

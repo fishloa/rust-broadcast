@@ -6,9 +6,10 @@
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
-    AlternativeClutEntry, AlternativeClutSegment, ClutParameters, DisparityRegion,
-    DisparityShiftInterval, DisparityShiftUpdateSequence, DisparitySignallingSegment,
-    DynamicRangeColourGamut, OutputBitDepth, Subregion, SubregionPosition,
+    AlternativeClutEntry, AlternativeClutSegment, ClutParameters, ColourComponentType,
+    DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,
+    DisparitySignallingSegment, DynamicRangeAndColourGamut, Error, OutputBitDepth, Subregion,
+    SubregionPosition,
 };
 
 fn alt_segment(body: &[u8]) -> Vec<u8> {
@@ -36,10 +37,10 @@ fn alternative_clut_8bit_entries_round_trip_byte_exact() {
         seg.clut_parameters,
         ClutParameters {
             entry_max_number: 2,
-            colour_component_type: 1,
-            output_bit_depth: 0,
+            colour_component_type: ColourComponentType::Reserved(1),
+            output_bit_depth: OutputBitDepth::Bit8,
             reserved: 1,
-            dynamic_range_and_colour_gamut: 0,
+            dynamic_range_and_colour_gamut: DynamicRangeAndColourGamut::SdrBt709,
         }
     );
     assert_eq!(
@@ -84,9 +85,12 @@ fn alternative_clut_10bit_entries_pack_exactly() {
     ];
     let bytes = alt_segment(&body);
     let seg = AlternativeClutSegment::parse(&bytes).unwrap();
-    assert_eq!(seg.clut_parameters.output_bit_depth, 1);
+    assert_eq!(seg.clut_parameters.output_bit_depth, OutputBitDepth::Bit10);
     assert_eq!(seg.clut_parameters.entry_max_number, 3);
-    assert_eq!(seg.clut_parameters.colour_component_type, 2);
+    assert_eq!(
+        seg.clut_parameters.colour_component_type,
+        ColourComponentType::Reserved(2)
+    );
     assert_eq!(seg.clut_parameters.reserved, 1);
     assert_eq!(
         seg.entries,
@@ -467,17 +471,116 @@ fn alternative_clut_parameter_labels() {
     assert_eq!(OutputBitDepth::Bit8.name(), "8-bit");
     assert_eq!(OutputBitDepth::Bit10.name(), "10-bit");
     assert_eq!(OutputBitDepth::Reserved(2).name(), "reserved");
-    assert_eq!(DynamicRangeColourGamut::SdrBt709.name(), "SDR_BT.709");
-    assert_eq!(DynamicRangeColourGamut::SdrBt2020.name(), "SDR_BT.2020");
+    assert_eq!(ColourComponentType::Ycbcr.name(), "YCbCr");
+    assert_eq!(ColourComponentType::Reserved(1).name(), "reserved");
+    assert_eq!(DynamicRangeAndColourGamut::SdrBt709.name(), "SDR_BT.709");
+    assert_eq!(DynamicRangeAndColourGamut::SdrBt2020.name(), "SDR_BT.2020");
     assert_eq!(
-        DynamicRangeColourGamut::HdrBt2100Pq.name(),
+        DynamicRangeAndColourGamut::HdrBt2100Pq.name(),
         "HDR_BT.2100_PQ"
     );
     assert_eq!(
-        DynamicRangeColourGamut::HdrBt2100Hlg.name(),
+        DynamicRangeAndColourGamut::HdrBt2100Hlg.name(),
         "HDR_BT.2100_HLG"
     );
-    assert_eq!(DynamicRangeColourGamut::Reserved(4).name(), "reserved");
+    assert_eq!(DynamicRangeAndColourGamut::Reserved(4).name(), "reserved");
+}
+
+fn acs_body(depth_code: u8, entry_bytes: &[u8]) -> Vec<u8> {
+    let mut body = vec![
+        0x01, // clut_id
+        0x00, // version 0, reserved 0
+        (depth_code << 1) & 0x0E,
+        0x00, // SDR BT.709
+    ];
+    body.extend_from_slice(entry_bytes);
+    body
+}
+
+#[test]
+fn parameters_are_typed() {
+    let body = [
+        0x07, // clut_id
+        0xA5, // version 0xA, reserved 5
+        0xE3, // entry_max 3, colour_component 2, depth 1 (10-bit), reserved 1
+        0x02, // HDR BT.2100 PQ
+        0xAA, 0x95, 0x5F, 0xFD, 0x55,
+    ];
+    let bytes = alt_segment(&body);
+    let seg = AlternativeClutSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.clut_parameters.output_bit_depth, OutputBitDepth::Bit10);
+    assert_eq!(
+        seg.clut_parameters.colour_component_type,
+        ColourComponentType::Reserved(2)
+    );
+    assert_eq!(
+        seg.clut_parameters.dynamic_range_and_colour_gamut,
+        DynamicRangeAndColourGamut::HdrBt2100Pq
+    );
+
+    let body8 = [
+        0x07, 0x00, 0x00, 0x01, // entry_max 0, YCbCr, 8-bit, SDR BT.2020
+        0x12, 0x34, 0x56, 0x78,
+    ];
+    let seg8 = AlternativeClutSegment::parse(&alt_segment(&body8)).unwrap();
+    assert_eq!(seg8.clut_parameters.output_bit_depth, OutputBitDepth::Bit8);
+    assert_eq!(
+        seg8.clut_parameters.colour_component_type,
+        ColourComponentType::Ycbcr
+    );
+    assert_eq!(
+        seg8.clut_parameters.dynamic_range_and_colour_gamut,
+        DynamicRangeAndColourGamut::SdrBt2020
+    );
+    assert_eq!(seg8.entries[0].luma_value, 0x12);
+}
+
+#[test]
+fn ten_bit_acs_round_trips() {
+    let bytes = alt_segment(&acs_body(1, &[0xAA, 0x95, 0x5F, 0xFD, 0x55]));
+    let seg = AlternativeClutSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.clut_parameters.output_bit_depth, OutputBitDepth::Bit10);
+    assert_eq!(seg.entries.len(), 1);
+    assert_eq!(
+        seg.entries[0],
+        AlternativeClutEntry {
+            luma_value: 0x2AA,
+            chroma1_value: 0x155,
+            chroma2_value: 0x3FF,
+            t_value: 0x155,
+        }
+    );
+    assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn reserved_output_bit_depth_is_refused_on_parse() {
+    for code in 2..=7u8 {
+        let bytes = alt_segment(&acs_body(code, &[0x80, 0x80, 0x80, 0x80]));
+        assert!(
+            matches!(
+                AlternativeClutSegment::parse(&bytes),
+                Err(Error::InvalidValue(_))
+            ),
+            "output_bit_depth code {code} must be refused"
+        );
+    }
+}
+
+#[test]
+fn reserved_output_bit_depth_is_refused_on_serialize() {
+    let mut seg =
+        AlternativeClutSegment::parse(&alt_segment(&acs_body(0, &[0x12, 0x34, 0x56, 0x78])))
+            .unwrap();
+    for code in 2..=7u8 {
+        seg.clut_parameters.output_bit_depth = OutputBitDepth::Reserved(code);
+        assert!(
+            matches!(seg.try_to_bytes(), Err(Error::InvalidValue(_))),
+            "output_bit_depth code {code} must be refused"
+        );
+    }
+    seg.clut_parameters.output_bit_depth = OutputBitDepth::Bit8;
+    assert_eq!(seg.try_to_bytes().unwrap().len(), 6 + 4 + 4);
 }
 
 #[test]
