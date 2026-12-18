@@ -419,6 +419,18 @@ pub trait PushTransport: Send + 'static {
         false
     }
 
+    /// Whether a closing command written after a message write was cut off
+    /// mid-message would corrupt the stream the peer sees: `true` for
+    /// byte-stream transports (RTMP, RTSP interleaved over TCP), where the
+    /// peer parses every byte as one continuous stream and a command after a
+    /// partial message would be misframed; `false` for message transports
+    /// (SRT, UDP/RTP), whose graceful close is its own stream message (SRT
+    /// shutdown, a datagram) that still runs after a cut-off tail, bounded by
+    /// what is left of the close deadline. Default `false`.
+    fn cut_off_cancels_closing_command(&self) -> bool {
+        false
+    }
+
     /// Optional session setup before the first `send` — e.g.
     /// RTMP's `connect`/`createStream`/`publish` (issue #934: also where the
     /// AVC/AAC sequence headers + `onMetaData` are sent, once), or RTSP's
@@ -460,6 +472,23 @@ pub trait PushTransport: Send + 'static {
     async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
         self.close();
         Ok(())
+    }
+
+    /// [`close_gracefully`](Self::close_gracefully) bounded by `limit`: the
+    /// share that is left of the close's one deadline (`PUSH_CLOSE_FLUSH_TIMEOUT`
+    /// from the start of the close) after the held tail was written. A
+    /// transport whose graceful close sends something to the peer (RTMP's
+    /// closing commands) must finish inside `limit`; past it the connection
+    /// is closed the synchronous way. The default races `close_gracefully`
+    /// against `limit` and closes synchronously when it elapses.
+    async fn close_gracefully_within(&mut self, limit: Duration) -> Result<(), Self::Error> {
+        match tokio::time::timeout(limit, self.close_gracefully()).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.close();
+                Ok(())
+            }
+        }
     }
 }
 
@@ -675,7 +704,10 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// are discarded with it. So is the tail of an egress whose last write was cut
 /// off mid-message ([`PushTransportEgress::write_cut_off`]): a tail written
 /// after a partial message would reach the peer as a corrupt stream, so the
-/// transport is closed without it.
+/// transport is closed without it. The closing command is dropped the same
+/// way only for a byte-stream transport
+/// ([`PushTransport::cut_off_cancels_closing_command`]); a message transport
+/// still sends its graceful close, within what is left of the one deadline.
 ///
 /// A paced transport (UDP/RTP) keeps pacing the tail on its PCR schedule:
 /// [`PUSH_CLOSE_FLUSH_TIMEOUT`] bounds the whole tail write, its pacing waits
@@ -687,21 +719,38 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// limits bound that hold, so a tail can be longer than the bound and is cut
 /// at it, on a whole datagram.
 pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+    let deadline = tokio::time::Instant::now() + PUSH_CLOSE_FLUSH_TIMEOUT;
     if egress.write_cut_off() {
         tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
     } else {
-        write_held_tail(egress).await;
+        write_held_tail(egress, deadline).await;
+        if egress.write_cut_off() {
+            tracing::warn!("push close cut the held tail at the deadline mid-message");
+        }
     }
-    if let Err(error) = egress.transport_mut().close_gracefully().await {
+    if egress.write_cut_off() && egress.transport_mut().cut_off_cancels_closing_command() {
+        tracing::warn!(
+            "push close drops the closing command: the last write was cut off mid-message"
+        );
+        egress.transport_mut().close();
+        return;
+    }
+    let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+    if let Err(error) = egress
+        .transport_mut()
+        .close_gracefully_within(remaining)
+        .await
+    {
         tracing::warn!(%error, "push close failed");
     }
 }
 
-async fn write_held_tail<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+async fn write_held_tail<T: PushTransport>(
+    egress: &mut PushTransportEgress<T>,
+    deadline: tokio::time::Instant,
+) {
     match egress.finish() {
-        Ok(()) => match tokio::time::timeout(PUSH_CLOSE_FLUSH_TIMEOUT, egress.flush_transmit())
-            .await
-        {
+        Ok(()) => match tokio::time::timeout_at(deadline, egress.flush_transmit()).await {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, "push close could not write the held tail"),
             Err(_) => tracing::warn!(
@@ -1625,5 +1674,212 @@ mod tests {
         );
         assert!(logs.contains("carried=1 "), "{logs}");
         assert!(logs.contains("proposed=4 "), "{logs}");
+    }
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod close_deadline_tests {
+    use super::*;
+    use broadcast_core::ids::TrackId;
+    use media_plane::SampleCursorItem;
+    use media_plane::egress::PushEgress;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    #[derive(Clone, Copy)]
+    enum TailWrite {
+        Stalls,
+        Takes(Duration),
+    }
+
+    #[derive(Default)]
+    struct Record {
+        grace_limits: Vec<Duration>,
+        immediate_closes: usize,
+    }
+
+    struct RecordingTransport {
+        record: Arc<Mutex<Record>>,
+        tail: TailWrite,
+        muxer: FixedMuxer,
+    }
+
+    struct FixedMuxer;
+
+    impl crate::push::MediaMuxer for FixedMuxer {
+        fn set_tracks(&mut self, _tracks: &[TrackSpec]) -> Result<(), SendMediaError> {
+            Ok(())
+        }
+
+        fn encode_sample(
+            &mut self,
+            _track: TrackId,
+            _sample: &transmux::ir::Sample,
+        ) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+            Ok(vec![bytes::Bytes::from_static(b"m")])
+        }
+
+        fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+            Ok(Vec::new())
+        }
+
+        fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+            Ok(Vec::new())
+        }
+
+        fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+            Ok(Vec::new())
+        }
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("recording transport error")]
+    struct RecordingError;
+
+    #[async_trait::async_trait]
+    impl PushTransport for RecordingTransport {
+        type Config = ();
+        type Error = RecordingError;
+
+        async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+            Ok(Self {
+                record: Arc::new(Mutex::new(Record::default())),
+                tail: TailWrite::Stalls,
+                muxer: FixedMuxer,
+            })
+        }
+
+        async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
+            match self.tail {
+                TailWrite::Stalls => std::future::pending().await,
+                TailWrite::Takes(t) => {
+                    tokio::time::sleep(t).await;
+                    Ok(())
+                }
+            }
+        }
+
+        fn media_muxer(&mut self) -> Option<&mut dyn crate::push::MediaMuxer> {
+            Some(&mut self.muxer)
+        }
+
+        fn cut_off_cancels_closing_command(&self) -> bool {
+            true
+        }
+
+        fn close(&mut self) {
+            self.record.lock().expect("record").immediate_closes += 1;
+        }
+
+        async fn close_gracefully_within(&mut self, limit: Duration) -> Result<(), Self::Error> {
+            self.record.lock().expect("record").grace_limits.push(limit);
+            self.close();
+            Ok(())
+        }
+    }
+
+    fn video_spec() -> TrackSpec {
+        TrackSpec::new(
+            TrackId::new(1),
+            test_harness::values::timescale(90_000),
+            transmux::CodecConfig::Avc {
+                config: isobmff::AVCConfigurationBox::new(isobmff::AVCDecoderConfigurationRecord {
+                    configuration_version: 1,
+                    profile_indication: 0x42,
+                    profile_compatibility: 0,
+                    level_indication: 0x1f,
+                    length_size_minus_one: 3,
+                    sps: Vec::new(),
+                    pps: Vec::new(),
+                    chroma_format: None,
+                    bit_depth_luma_minus8: None,
+                    bit_depth_chroma_minus8: None,
+                    sps_ext: Vec::new(),
+                }),
+                width: 0,
+                height: 0,
+            },
+        )
+    }
+
+    fn egress_with_queued_sample(
+        tail: TailWrite,
+        record: &Arc<Mutex<Record>>,
+    ) -> PushTransportEgress<RecordingTransport> {
+        let mut egress = PushTransportEgress::new(RecordingTransport {
+            record: Arc::clone(record),
+            tail,
+            muxer: FixedMuxer,
+        });
+        let spec = video_spec();
+        assert!(matches!(
+            egress.negotiate(std::slice::from_ref(&spec)),
+            media_plane::egress::NegotiationOutcome::Accepted(_)
+        ));
+        let sample = transmux::ir::Sample::new(
+            bytes::Bytes::from_static(&[0x17, 0x01, 0, 0, 0, 0xAA]),
+            Some(0),
+            Some(0),
+            Some(3_600),
+            true,
+        )
+        .expect("timing");
+        egress
+            .send(&SampleCursorItem::Timed {
+                track_id: spec.track_id,
+                sample,
+            })
+            .expect("send");
+        egress
+    }
+
+    /// Once the last write was cut off mid-message (the tail write timed out
+    /// on a transport that cannot resume it), the closing command is skipped
+    /// and the transport is closed synchronously.
+    #[tokio::test(start_paused = true)]
+    async fn a_cut_off_tail_closes_without_a_closing_command() {
+        let record = Arc::new(Mutex::new(Record::default()));
+        let mut egress = egress_with_queued_sample(TailWrite::Stalls, &record);
+        let started = tokio::time::Instant::now();
+        finish_and_close(&mut egress).await;
+        assert_eq!(
+            started.elapsed(),
+            PUSH_CLOSE_FLUSH_TIMEOUT,
+            "the cut-off tail is bounded by the close deadline"
+        );
+        let record = record.lock().expect("record");
+        assert!(
+            record.grace_limits.is_empty(),
+            "no graceful close may run after a cut-off: {:?}",
+            record.grace_limits
+        );
+        assert_eq!(
+            record.immediate_closes, 1,
+            "the transport is closed synchronously"
+        );
+    }
+
+    /// The tail write and the closing command share one deadline of
+    /// `PUSH_CLOSE_FLUSH_TIMEOUT` from the start of the close: a tail that
+    /// took part of the bound leaves only the rest to the graceful close.
+    #[tokio::test(start_paused = true)]
+    async fn the_tail_write_and_the_closing_command_share_one_deadline() {
+        const TAIL: Duration = Duration::from_secs(3);
+        let record = Arc::new(Mutex::new(Record::default()));
+        let mut egress = egress_with_queued_sample(TailWrite::Takes(TAIL), &record);
+        let started = tokio::time::Instant::now();
+        finish_and_close(&mut egress).await;
+        assert!(
+            started.elapsed() <= PUSH_CLOSE_FLUSH_TIMEOUT,
+            "the close never exceeds one deadline, took {:?}",
+            started.elapsed()
+        );
+        let record = record.lock().expect("record");
+        assert_eq!(record.grace_limits.len(), 1);
+        assert_eq!(
+            record.grace_limits[0],
+            PUSH_CLOSE_FLUSH_TIMEOUT - TAIL,
+            "the closing command gets what is left of the one deadline"
+        );
     }
 }

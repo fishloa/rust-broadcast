@@ -514,6 +514,27 @@ impl<S: AsyncRead + AsyncWrite + Unpin> AsyncRtmpClient<S> {
         self.driver.framed.codec_mut().session_mut().server_caps()
     }
 
+    /// Sans-IO half of [`close_publish`](Self::close_publish): the
+    /// chunk-stream-framed closing commands (`FCUnpublish`, then
+    /// `deleteStream`) without writing them.
+    pub fn encode_close_publish(&mut self) -> io::Result<Vec<u8>> {
+        self.driver
+            .framed
+            .codec_mut()
+            .session_mut()
+            .close_publish()
+            .map_err(io_err)
+    }
+
+    /// Ends the publish: writes the closing command sequence (`FCUnpublish`,
+    /// then `deleteStream`) the session engine builds, bounded by
+    /// [`Timeouts::write`], so the server learns the stream ended before the
+    /// socket closes.
+    pub async fn close_publish(&mut self) -> io::Result<()> {
+        let bytes = self.encode_close_publish()?;
+        self.queue(bytes).await
+    }
+
     /// Writes one already-framed message verbatim (the async half of the
     /// `encode_*` methods above), bounded by [`Timeouts::write`].
     pub async fn write_frame(&mut self, bytes: Vec<u8>) -> io::Result<()> {

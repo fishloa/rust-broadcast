@@ -11,7 +11,10 @@
 //! first invariant it breaks.
 
 use broadcast_common::clock33::{MARKED_FIELD_LEN, unpack_marked};
+use broadcast_core::Parse;
 use broadcast_core::ids::TrackId;
+use dvb_si::tables::pmt;
+use dvb_si::tables::pmt::PmtSection;
 use transmux::ir::{DataCarriage, DataIdentity, Sample, TrackSpec};
 use transmux::mux_stage::MuxInput;
 
@@ -743,6 +746,28 @@ fn pes_pts(payload: &[u8]) -> Option<u64> {
     Some(unpack_marked(&field).timestamp)
 }
 
+/// The video-stream PIDs a PMT section starting in `payload` declares via
+/// `StreamType::is_video` (ISO/IEC 13818-1 Table 2-34), each merged into
+/// `video_pids`. A section that is not a PMT or fails to parse leaves the set
+/// as it was.
+fn pmt_video_pids(payload: &[u8], video_pids: &mut std::collections::BTreeSet<u16>) {
+    let pointer = usize::from(*payload.first().unwrap_or(&0));
+    let Some(section) = payload
+        .get(1 + pointer..)
+        .filter(|s| s.first() == Some(&pmt::TABLE_ID))
+    else {
+        return;
+    };
+    let Ok(pmt) = PmtSection::parse(section) else {
+        return;
+    };
+    for stream in &pmt.streams {
+        if stream.stream_type.is_video() {
+            video_pids.insert(stream.elementary_pid.value());
+        }
+    }
+}
+
 /// The `PCR_PID` of a PMT section starting in `payload` (§2.4.4.9).
 fn pmt_pcr_pid(payload: &[u8]) -> Option<u16> {
     const TABLE_ID_PMT: u8 = 0x02;
@@ -815,6 +840,13 @@ pub struct Report {
 /// - PAT and PMT repeat at most `psi_interval_ms` plus one packet slot apart,
 ///   on a clock that advances with the PCR and stands still across a flagged
 ///   discontinuity, checked at every PCR and at the end of the stream.
+/// - Within one timeline (between full-stream breaks, each a PCR flagged
+///   discontinuous), each PID's PES decode time (`DTS`, else `PTS`) is
+///   non-decreasing in stream order, and never equal on a PID the PMT declares
+///   a video stream (`StreamType::is_video`, ISO/IEC 13818-1 Table 2-34). A
+///   PID's own packet flagged discontinuous (`§2.4.3.5`) starts its next PES
+///   with a decode time afresh; a PES with none (an untimed data unit) is
+///   not ordered and leaves the restart pending, as the `PTS` rule below does.
 /// - With `pts_order`, no PID's PES `PTS` steps back except at the first PES
 ///   with a `PTS` after a packet of that PID flagged discontinuous (two data
 ///   units may share an instant; a data PES may carry no `PTS` at all).
@@ -859,11 +891,58 @@ fn pes_span(index: usize, span: Option<(u64, u64)>) -> Result<(), String> {
     }
 }
 
+/// Per-PID decode-time state of the current timeline: the last PES decode
+/// time (`DTS`, else `PTS`) and a PID whose next PES starts the state afresh
+/// (the PID's own packet carried `discontinuity_indicator`).
+struct DecodeOrder {
+    last_decode: std::collections::BTreeMap<u16, u64>,
+    fresh_pids: std::collections::BTreeSet<u16>,
+}
+
+impl DecodeOrder {
+    fn new() -> Self {
+        Self {
+            last_decode: std::collections::BTreeMap::new(),
+            fresh_pids: std::collections::BTreeSet::new(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.last_decode.clear();
+        self.fresh_pids.clear();
+    }
+
+    fn check(&mut self, index: usize, pid: u16, decode: u64, video: bool) -> Result<(), String> {
+        let fresh = self.fresh_pids.remove(&pid);
+        let Some(previous) = self.last_decode.insert(pid, decode) else {
+            return Ok(());
+        };
+        if fresh {
+            return Ok(());
+        }
+        let strict = video;
+        let broken = if strict {
+            decode <= previous
+        } else {
+            decode < previous
+        };
+        if broken {
+            return Err(format!(
+                "packet {index}: PID {pid:#x} decode time {decode} {} {previous}",
+                if strict { "not after" } else { "before" }
+            ));
+        }
+        Ok(())
+    }
+}
+
 fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Report, String> {
     const TS_TO_27MHZ: u64 = 300;
     let mut cc: std::collections::BTreeMap<u16, u8> = std::collections::BTreeMap::new();
     let mut pts: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
     let mut flagged_pids: std::collections::BTreeSet<u16> = std::collections::BTreeSet::new();
+    let mut video_pids: std::collections::BTreeSet<u16> = std::collections::BTreeSet::new();
+    let mut decode_order = DecodeOrder::new();
     let mut last_pcr: Option<u64> = None;
     let mut pcr_pid: Option<u16> = None;
     let mut es_pids: Option<std::collections::BTreeSet<u16>> = None;
@@ -880,9 +959,15 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
         let packet = parse(raw);
         if packet.pid == PMT_PID
             && packet.pusi
-            && let Some(pids) = packet.payload.and_then(pmt_es_pids)
+            && let Some(payload) = packet.payload
         {
-            es_pids = Some(pids);
+            if let Some(pids) = pmt_es_pids(payload) {
+                es_pids = Some(pids);
+            }
+            if let Some(pid) = pmt_pcr_pid(payload) {
+                pcr_pid = Some(pid);
+            }
+            pmt_video_pids(payload, &mut video_pids);
         }
         if packet.payload.is_some()
             && packet.pid != 0
@@ -896,12 +981,6 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
                 packet.pid
             ));
         }
-        if packet.pid == PMT_PID
-            && packet.pusi
-            && let Some(pid) = packet.payload.and_then(pmt_pcr_pid)
-        {
-            pcr_pid = Some(pid);
-        }
         if let Some(pcr) = packet.pcr {
             if pcr_pid != Some(packet.pid) {
                 return Err(format!(
@@ -913,6 +992,7 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
             span = None;
             if packet.discontinuity {
                 report.flagged_pcrs += 1;
+                decode_order.reset();
             } else if let Some(previous) = last_pcr {
                 if pcr <= previous {
                     return Err(format!("packet {index}: PCR {pcr} not after {previous}"));
@@ -945,6 +1025,7 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
         }
         if packet.discontinuity {
             flagged_pids.insert(packet.pid);
+            decode_order.fresh_pids.insert(packet.pid);
         }
         if packet.pid == 0 || packet.pid == PMT_PID {
             if let Some(previous) = last_psi.insert(packet.pid, elapsed)
@@ -963,6 +1044,7 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
         };
         report.units += 1;
         if let Some(decode) = pes_decode_time(payload) {
+            decode_order.check(index, packet.pid, decode, video_pids.contains(&packet.pid))?;
             let decode = decode * TS_TO_27MHZ;
             if let Some(clock) = last_pcr
                 && (decode < clock || decode - clock > max_lead)
@@ -997,4 +1079,281 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
     pes_span(end, span)?;
     psi_open_gaps(end, &last_psi, elapsed, psi_bound)?;
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use broadcast_common::clock33::pack_marked;
+    use broadcast_core::Serialize;
+    use dvb_si::descriptors::any::DescriptorLoop;
+    use dvb_si::tables::SectionVersion;
+    use dvb_si::tables::pat::{PatEntry, PatSection};
+    use dvb_si::tables::pmt::{PmtSection, PmtStream, StreamType};
+    use mpeg_ts::mux::SectionPacketiser;
+    use mpeg_ts::pid::Pid;
+    use mpeg_ts::ts::ContinuityCounter;
+
+    use super::*;
+
+    const PAT_PID: u16 = 0x0000;
+    const VIDEO_PID: u16 = 0x0100;
+    const AUDIO_PID: u16 = 0x0101;
+    const PROGRAM_NUMBER: u16 = 1;
+    const PTS_PREFIX: u8 = 0b0010;
+    const VIDEO_STREAM_ID: u8 = 0xE0;
+    const AUDIO_STREAM_ID: u8 = 0xC0;
+    const TS_PER_PCR: u64 = 300;
+    const FRAME_TICKS: u64 = 3_600;
+    const FIRST_PCR: u64 = 90_000 * 300;
+    const DISCONTINUITY_FLAG: u8 = 0x80;
+    const PCR_FLAG: u8 = 0x10;
+    const ADAPTATION_ONLY: u8 = 0x20;
+    const PAYLOAD_ONLY: u8 = 0x10;
+    const ADAPTATION_AND_PAYLOAD: u8 = 0x30;
+    const PUSI: u8 = 0x40;
+    const TS_PACKET_START: u8 = 0x47;
+    const AF_LEN_PCR: u8 = 7;
+    const AF_LEN_FLAGS_ONLY: u8 = 1;
+    const STUFF: u8 = 0xFF;
+    const PSI_INTERVAL_MS: u64 = 100;
+    const PMT_VIDEO_STREAM_TYPE: StreamType = StreamType::H264;
+    const PMT_AUDIO_STREAM_TYPE: StreamType = StreamType::AacAdts;
+
+    /// A minimal compliant TS stream: one programme (a video PID and an audio
+    /// PID, the video PCR_PID) whose PES the caller writes frame by frame.
+    struct Synth {
+        bytes: Vec<u8>,
+        last_cc: std::collections::BTreeMap<u16, u8>,
+    }
+
+    impl Synth {
+        fn new() -> Self {
+            Self {
+                bytes: Vec::new(),
+                last_cc: std::collections::BTreeMap::new(),
+            }
+        }
+
+        /// The continuity counter for a payload-bearing packet: the next value
+        /// after the last packet of `pid` (starts at 0).
+        fn payload_cc(&mut self, pid: u16) -> u8 {
+            let slot = self.last_cc.entry(pid).or_insert(0);
+            let value = *slot;
+            *slot = (*slot + 1) & 0x0F;
+            value
+        }
+
+        fn write_packet(&mut self, pid: u16, payload: &[u8], pcr: Option<u64>, disc: bool) {
+            let payload_free = payload.is_empty();
+            let cc = if payload_free {
+                self.last_cc
+                    .get(&pid)
+                    .map_or(0, |next| next.wrapping_sub(1) & 0x0F)
+            } else {
+                self.payload_cc(pid)
+            };
+            let mut packet = [STUFF; PKT];
+            packet[0] = TS_PACKET_START;
+            let pusi = if payload_free { 0 } else { PUSI };
+            packet[1] = pusi | ((pid >> 8) as u8 & 0x1F);
+            packet[2] = (pid & 0xFF) as u8;
+            if pcr.is_some() || disc {
+                let mut flags = 0u8;
+                if disc {
+                    flags |= DISCONTINUITY_FLAG;
+                }
+                let afc = if payload_free {
+                    ADAPTATION_ONLY
+                } else {
+                    ADAPTATION_AND_PAYLOAD
+                };
+                packet[3] = afc | (cc & 0x0F);
+                if let Some(pcr) = pcr {
+                    flags |= PCR_FLAG;
+                    let base = pcr / TS_PER_PCR;
+                    let ext = (pcr % TS_PER_PCR) as u16;
+                    packet[4] = AF_LEN_PCR;
+                    packet[5] = flags;
+                    packet[6] = (base >> 25) as u8;
+                    packet[7] = (base >> 17) as u8;
+                    packet[8] = (base >> 9) as u8;
+                    packet[9] = (base >> 1) as u8;
+                    packet[10] = (((base & 1) as u8) << 7) | 0x7E | ((ext >> 8) as u8 & 1);
+                    packet[11] = (ext & 0xFF) as u8;
+                    let take = payload.len().min(PKT - 12);
+                    packet[12..12 + take].copy_from_slice(&payload[..take]);
+                } else {
+                    packet[4] = AF_LEN_FLAGS_ONLY;
+                    packet[5] = flags;
+                    let take = payload.len().min(PKT - 6);
+                    packet[6..6 + take].copy_from_slice(&payload[..take]);
+                }
+            } else {
+                packet[3] = PAYLOAD_ONLY | (cc & 0x0F);
+                let take = payload.len().min(PKT - 4);
+                packet[4..4 + take].copy_from_slice(&payload[..take]);
+            }
+            self.bytes.extend_from_slice(&packet);
+        }
+
+        /// Write one PES as one TS packet (`small` payloads only), with a
+        /// PTS-only header carrying `stamp` and, when `pcr` is `Some`, that
+        /// PCR in the same packet's adaptation field.
+        fn pes(&mut self, pid: u16, stream_id: u8, stamp: u64, pcr: Option<u64>) {
+            let mut pes = vec![0u8, 0, 1, stream_id, 0, 0, 0x80, 0x80];
+            pes.push(5);
+            pes.extend_from_slice(&pack_marked(stamp, PTS_PREFIX));
+            self.write_packet(pid, &pes, pcr, false);
+        }
+
+        /// A full-stream break: a PCR-only packet on the video PID flagged
+        /// `discontinuity_indicator`.
+        fn break_pcr(&mut self, pcr: u64) {
+            self.write_packet(VIDEO_PID, &[], Some(pcr), true);
+        }
+
+        /// One PES whose TS packet is flagged `discontinuity_indicator` (a
+        /// per-PID time-base restart, no PCR).
+        fn flagged_pes(&mut self, pid: u16, stream_id: u8, stamp: u64) {
+            let mut pes = vec![0u8, 0, 1, stream_id, 0, 0, 0x80, 0x80];
+            pes.push(5);
+            pes.extend_from_slice(&pack_marked(stamp, PTS_PREFIX));
+            self.write_packet(pid, &pes, None, true);
+        }
+
+        fn psi(&mut self) {
+            let pat = PatSection::new(
+                1,
+                0,
+                true,
+                0,
+                0,
+                vec![PatEntry::new(PROGRAM_NUMBER, Pid::from_const(PMT_PID))],
+            );
+            let pat = pat.try_to_bytes().expect("pat");
+            let mut packetiser = SectionPacketiser::with_continuity(
+                Pid::from_const(PAT_PID),
+                ContinuityCounter::from_wire_masked(self.payload_cc(PAT_PID)),
+            );
+            for packet in packetiser.packetise(&[&pat]) {
+                self.bytes.extend_from_slice(&packet);
+            }
+            let pmt = PmtSection::new(
+                PROGRAM_NUMBER,
+                SectionVersion::new(0, true, 0, 0),
+                Pid::from_const(VIDEO_PID),
+                DescriptorLoop::from(&[][..]),
+                vec![
+                    PmtStream::new(
+                        PMT_VIDEO_STREAM_TYPE,
+                        Pid::from_const(VIDEO_PID),
+                        DescriptorLoop::from(&[][..]),
+                    ),
+                    PmtStream::new(
+                        PMT_AUDIO_STREAM_TYPE,
+                        Pid::from_const(AUDIO_PID),
+                        DescriptorLoop::from(&[][..]),
+                    ),
+                ],
+            );
+            let pmt = pmt.try_to_bytes().expect("pmt");
+            let mut packetiser = SectionPacketiser::with_continuity(
+                Pid::from_const(PMT_PID),
+                ContinuityCounter::from_wire_masked(self.payload_cc(PMT_PID)),
+            );
+            for packet in packetiser.packetise(&[&pmt]) {
+                self.bytes.extend_from_slice(&packet);
+            }
+        }
+    }
+
+    /// The DTS the first PES of the synthetic stream carries.
+    const BASE: u64 = FIRST_PCR / TS_PER_PCR;
+
+    #[test]
+    fn increasing_video_and_audio_decode_times_pass() {
+        let mut synth = Synth::new();
+        synth.psi();
+        synth.pes(VIDEO_PID, VIDEO_STREAM_ID, BASE, Some(FIRST_PCR));
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE, None);
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE, None);
+        synth.pes(
+            VIDEO_PID,
+            VIDEO_STREAM_ID,
+            BASE + FRAME_TICKS,
+            Some(FIRST_PCR + FRAME_TICKS * TS_PER_PCR),
+        );
+        check(&synth.bytes, PSI_INTERVAL_MS).expect("increasing video, repeated audio");
+    }
+
+    #[test]
+    fn a_repeated_video_decode_time_is_rejected() {
+        let mut synth = Synth::new();
+        synth.psi();
+        synth.pes(VIDEO_PID, VIDEO_STREAM_ID, BASE + 1, Some(FIRST_PCR));
+        synth.pes(
+            VIDEO_PID,
+            VIDEO_STREAM_ID,
+            BASE + 1,
+            Some(FIRST_PCR + TS_PER_PCR),
+        );
+        let err = check(&synth.bytes, PSI_INTERVAL_MS).expect_err("duplicated video decode time");
+        assert!(err.contains("decode time"), "{err}");
+        assert!(err.contains("not after"), "{err}");
+    }
+
+    #[test]
+    fn a_backward_audio_decode_time_is_rejected() {
+        let mut synth = Synth::new();
+        synth.psi();
+        synth.pes(VIDEO_PID, VIDEO_STREAM_ID, BASE, Some(FIRST_PCR));
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE + FRAME_TICKS, None);
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE, None);
+        let err =
+            check_reordered(&synth.bytes, PSI_INTERVAL_MS).expect_err("backward audio decode time");
+        assert!(err.contains("decode time"), "{err}");
+        assert!(err.contains("before"), "{err}");
+    }
+
+    #[test]
+    fn a_flagged_break_restarts_a_pids_decode_order() {
+        let mut synth = Synth::new();
+        synth.psi();
+        synth.pes(VIDEO_PID, VIDEO_STREAM_ID, BASE, Some(FIRST_PCR));
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE + FRAME_TICKS, None);
+        synth.break_pcr(FIRST_PCR);
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE + 1, None);
+        check_reordered(&synth.bytes, PSI_INTERVAL_MS).expect("the break resets the timeline");
+    }
+
+    #[test]
+    fn a_pids_own_discontinuity_restarts_its_decode_order() {
+        let mut synth = Synth::new();
+        synth.psi();
+        synth.pes(VIDEO_PID, VIDEO_STREAM_ID, BASE, Some(FIRST_PCR));
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE + FRAME_TICKS, None);
+        synth.flagged_pes(AUDIO_PID, AUDIO_STREAM_ID, BASE + 1);
+        synth.pes(AUDIO_PID, AUDIO_STREAM_ID, BASE + 1 + 1, None);
+        check(&synth.bytes, PSI_INTERVAL_MS).expect("the flagged packet restarts the audio PID");
+    }
+
+    #[test]
+    fn a_backward_video_decode_time_is_rejected_by_check_reordered() {
+        let mut synth = Synth::new();
+        synth.psi();
+        synth.pes(
+            VIDEO_PID,
+            VIDEO_STREAM_ID,
+            BASE + FRAME_TICKS,
+            Some(FIRST_PCR),
+        );
+        synth.pes(
+            VIDEO_PID,
+            VIDEO_STREAM_ID,
+            BASE + 1,
+            Some(FIRST_PCR + TS_PER_PCR),
+        );
+        let err = check_reordered(&synth.bytes, PSI_INTERVAL_MS).expect_err("backward video DTS");
+        assert!(err.contains("not after"), "{err}");
+    }
 }

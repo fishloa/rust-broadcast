@@ -22,6 +22,7 @@ broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
 broadcast-hls = { path = "../broadcast-hls", version = "0.11.1" }
 container-probe = { path = "../container-probe", version = "0.8.1" }
 dash-runtime = { path = "../dash-runtime", version = "0.9.1" }
+dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["std", "ts"] }
 smooth-runtime = { path = "../smooth-runtime", version = "0.6.1" }
 broadcast-dash = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.1" }

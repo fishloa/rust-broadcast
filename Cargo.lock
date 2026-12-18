@@ -4297,6 +4297,7 @@ dependencies = [
  "bytes",
  "container-probe",
  "dash-runtime",
+ "dvb-si",
  "hls-runtime",
  "isobmff",
  "jiff",
