@@ -29,6 +29,8 @@ test-fixtures = { path = "../test-fixtures" }
 mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
 # TS framing for the continuity-carrying PES reassembly in the fixture tests.
 mpeg-ts = { path = "../mpeg-ts", version = "0.12.1" }
+# PMT subtitling descriptors in the capture decoder tests.
+dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
 test-alloc = { path = "../test-alloc" }
 
 [features]

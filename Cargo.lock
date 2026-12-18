@@ -1400,6 +1400,7 @@ version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "dvb-si",
  "flate2",
  "mpeg-pes",
  "mpeg-ts",
