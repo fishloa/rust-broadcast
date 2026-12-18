@@ -205,3 +205,7 @@ pub mod push_udp_cancel;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod push_flush_pacing;
+
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub mod push_udp_write;

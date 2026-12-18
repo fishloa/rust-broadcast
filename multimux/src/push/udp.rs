@@ -127,6 +127,14 @@ pub(crate) enum Carriage {
     Rtp,
 }
 
+/// A test seam for the datagram send: replaces the socket's `send_to`, so a
+/// test can make a send block, fail or record what left.
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+#[async_trait::async_trait]
+pub(crate) trait TestSend: Send {
+    async fn send_to(&mut self, datagram: &[u8], dst: SocketAddr) -> std::io::Result<usize>;
+}
+
 /// A `udp://` or `rtp://` push transport: one sending datagram socket, the
 /// connection's TS muxer, the PCR pacer and (for RTP) the packetiser state.
 pub struct UdpTransport {
@@ -166,6 +174,9 @@ pub struct UdpTransport {
     /// and how many have left the socket. It survives a cancelled or stalled
     /// write so the next call resumes at the first unsent datagram.
     pending: Option<PendingWrite>,
+    /// Test seam for the datagram send (`None` in production: the socket).
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    test_sender: Option<Box<dyn TestSend>>,
 }
 
 /// One datagram of a message being written: the payload bytes (whole TS
@@ -224,6 +235,12 @@ impl UdpTransport {
         let port = parsed
             .port()
             .ok_or_else(|| UdpPushError::Url("expected an explicit port".into()))?;
+        if carriage == Carriage::Rtp && port.checked_add(1).is_none() {
+            return Err(UdpPushError::Url(format!(
+                "an rtp:// destination needs its RTCP port (port + 1, RFC 3550 section 11); \
+                 port {port} has none"
+            )));
+        }
         let ip = match host {
             url::Host::Ipv4(v4) => IpAddr::V4(v4),
             url::Host::Ipv6(v6) => IpAddr::V6(v6),
@@ -263,11 +280,15 @@ impl UdpTransport {
                 config.datagram_packets
             )));
         }
-        let rtcp_port = addr
-            .port()
-            .checked_add(1)
-            .ok_or_else(|| UdpPushError::Url("destination port has no RTCP port (+1)".into()))?;
-        let rtcp_peer = SocketAddr::new(addr.ip(), rtcp_port);
+        let rtcp_peer = match carriage {
+            Carriage::Ts => addr,
+            Carriage::Rtp => {
+                let rtcp_port = addr.port().checked_add(1).ok_or_else(|| {
+                    UdpPushError::Url("destination port has no RTCP port (+1)".into())
+                })?;
+                SocketAddr::new(addr.ip(), rtcp_port)
+            }
+        };
         let local = SocketAddr::new(
             if addr.is_ipv4() {
                 IpAddr::V4(Ipv4Addr::UNSPECIFIED)
@@ -309,7 +330,22 @@ impl UdpTransport {
             report_due: false,
             report_owed: false,
             pending: None,
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
+            test_sender: None,
         })
+    }
+
+    /// Inject a test sender in place of the socket's `send_to`.
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) fn set_test_sender(&mut self, sender: Box<dyn TestSend>) {
+        self.test_sender = Some(sender);
+    }
+
+    /// The PCR PID of the announced track set (test hook for crafted
+    /// TS packets).
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    pub(crate) fn pcr_pid_for_test(&self) -> Option<u16> {
+        self.ts_mux.pcr_pid().map(|pid| pid.value())
     }
 
     /// The whole-TS-packet payload split into its datagrams: chunks of
@@ -374,13 +410,28 @@ impl UdpTransport {
         Ok(out)
     }
 
-    async fn send_one(&self, datagram: &[u8]) -> Result<(), UdpPushError> {
+    /// Send one datagram to `dst` through the socket, or the injected test
+    /// sender.
+    async fn send_to(&mut self, datagram: &[u8], dst: SocketAddr) -> Result<(), UdpPushError> {
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
+        if let Some(sender) = self.test_sender.as_mut() {
+            sender
+                .send_to(datagram, dst)
+                .await
+                .map_err(UdpPushError::Send)?;
+            return Ok(());
+        }
         let socket = self.socket.as_ref().ok_or(UdpPushError::Closed)?;
         socket
-            .send_to(datagram, self.peer)
+            .send_to(datagram, dst)
             .await
             .map_err(UdpPushError::Send)?;
         Ok(())
+    }
+
+    async fn send_one(&mut self, datagram: &[u8]) -> Result<(), UdpPushError> {
+        let peer = self.peer;
+        self.send_to(datagram, peer).await
     }
 
     /// The next datagram of the message being written: its index in the
@@ -431,15 +482,22 @@ impl UdpTransport {
             if let Some(at) = release {
                 self.pacer.wait_until(at).await;
             }
-            let datagram = match self.carriage {
-                Carriage::Ts => payload.clone(),
-                Carriage::Rtp => self
-                    .packetiser
-                    .packetise(&payload, stamp)
-                    .map_err(|error| WriteStop::Error(error.into()))?
-                    .into_iter()
-                    .next()
-                    .ok_or(WriteStop::Error(UdpPushError::NotTsAligned))?,
+            // Packetise into a clone of the connection's packetiser: its RTP
+            // sequence number is committed only once the datagram's send
+            // succeeds, so a timeout or cancel during the send leaves the
+            // sequence gapless on retry.
+            let (datagram, next_packetiser) = match self.carriage {
+                Carriage::Ts => (payload.clone(), None),
+                Carriage::Rtp => {
+                    let mut packetiser = self.packetiser.clone();
+                    let datagram = packetiser
+                        .packetise(&payload, stamp)
+                        .map_err(|error| WriteStop::Error(error.into()))?
+                        .into_iter()
+                        .next()
+                        .ok_or(WriteStop::Error(UdpPushError::NotTsAligned))?;
+                    (datagram, Some(packetiser))
+                }
             };
             let send = self.send_one(&datagram);
             match limit {
@@ -448,6 +506,9 @@ impl UdpTransport {
                     Err(_) => return Err(WriteStop::TimedOut),
                 },
                 None => send.await.map_err(WriteStop::Error)?,
+            }
+            if let Some(packetiser) = next_packetiser {
+                self.packetiser = packetiser;
             }
             if let Some(pending) = self.pending.as_mut() {
                 pending.next = index + 1;
@@ -467,7 +528,7 @@ impl UdpTransport {
             if self.rtcp.last_report().is_some() && self.rtcp.periodic_due(now) {
                 self.report_due = true;
             }
-            self.maybe_send_report().await.map_err(WriteStop::Error)?;
+            self.maybe_send_report(limit).await?;
         }
         Ok(())
     }
@@ -475,25 +536,28 @@ impl UdpTransport {
     /// Build and send the periodic RTCP sender report (RFC 3550 §6.4.1) once
     /// the interval elapsed, and the first report owed once a datagram has
     /// gone out. A report goes to the RTCP port, the destination port + 1
-    /// (RFC 3550 §11).
-    async fn maybe_send_report(&mut self) -> Result<(), UdpPushError> {
+    /// (RFC 3550 §11), and its send is bounded by the same per-write `limit`
+    /// as a datagram.
+    async fn maybe_send_report(&mut self, limit: Option<Duration>) -> Result<(), WriteStop> {
         if self.carriage != Carriage::Rtp {
             return Ok(());
         }
         if self.report_owed
             && let Some(first) = self.first_row
         {
+            let report = self.sender_report_bytes(first).map_err(WriteStop::Error)?;
+            self.write_report(&report, limit).await?;
             self.report_owed = false;
-            let report = self.sender_report_bytes(first)?;
-            self.write_report(&report).await?;
         }
         if self.report_due {
-            self.report_due = false;
             let now = Instant::now();
             let rtp_timestamp =
                 SenderState::report_timestamp(now, self.last_packet, self.initial_offset);
-            let report = self.sender_report_bytes(rtp_timestamp)?;
-            self.write_report(&report).await?;
+            let report = self
+                .sender_report_bytes(rtp_timestamp)
+                .map_err(WriteStop::Error)?;
+            self.write_report(&report, limit).await?;
+            self.report_due = false;
         }
         Ok(())
     }
@@ -504,12 +568,22 @@ impl UdpTransport {
             .map_err(UdpPushError::SenderReport)
     }
 
-    async fn write_report(&mut self, report: &[u8]) -> Result<(), UdpPushError> {
-        let socket = self.socket.as_ref().ok_or(UdpPushError::Closed)?;
-        socket
-            .send_to(report, self.rtcp_peer)
-            .await
-            .map_err(UdpPushError::Send)?;
+    /// Send one RTCP sender report to the RTCP port, bounded by `limit` when
+    /// given (the same per-write bound as a datagram).
+    async fn write_report(
+        &mut self,
+        report: &[u8],
+        limit: Option<Duration>,
+    ) -> Result<(), WriteStop> {
+        let peer = self.rtcp_peer;
+        let send = self.send_to(report, peer);
+        match limit {
+            Some(limit) => match tokio::time::timeout(limit, send).await {
+                Ok(result) => result.map_err(WriteStop::Error)?,
+                Err(_) => return Err(WriteStop::TimedOut),
+            },
+            None => send.await.map_err(WriteStop::Error)?,
+        }
         self.rtcp.reported(Instant::now());
         Ok(())
     }

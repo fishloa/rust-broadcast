@@ -130,6 +130,7 @@ impl PushErrorKind for SendMediaError {
 
 /// How one bounded message write ended ([`PushTransport::write_message_within`]).
 #[non_exhaustive]
+#[derive(Debug)]
 pub enum WriteOutcome<E> {
     /// Every wire write of the message completed.
     Written,
