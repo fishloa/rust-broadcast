@@ -15,7 +15,7 @@ pub mod stuffing;
 
 use crate::error::Error;
 
-/// Bytes of the generic subtitling_segment header (EN 300 743 §7.2, Table 2).
+/// Bytes of the generic subtitling_segment header (EN 300 743 §7.2.0, Table 6).
 pub(crate) const HEADER_LEN: usize = 6;
 /// Offset of `segment_type` within a segment header.
 pub(crate) const SEGMENT_TYPE_OFFSET: usize = 1;

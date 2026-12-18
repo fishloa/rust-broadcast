@@ -479,9 +479,9 @@ pub(super) fn merge_es_info_descriptors(
 /// - Dolby Vision (`DOVI_video_stream_descriptor`): §4.3, "A PTS value shall
 ///   be present in every PES header"
 ///   (`private/specs-verified/dolby/vision/dolby-vision-streams-in-mpeg2-ts-v1.2.md`);
-/// - DVB bitmap subtitles (`subtitling_descriptor`): kept conservatively, as
-///   before #5035, until the ETSI EN 300 743 PES constraints are transcribed
-///   (#5038).
+/// - DVB bitmap subtitles (`subtitling_descriptor`): ETSI EN 300 743 §5.1.2,
+///   "Each PES header shall carry a PTS"
+///   (`private/specs-verified/dvb/dvb-subtitle/tables/en_300_743/02-pes-packet-carriage.md`).
 pub(super) fn data_requires_pts(descriptors: &[u8]) -> bool {
     use dvb_si::descriptors::extension::{ExtensionBodyDef, TtmlSubtitling};
     let mut vanc_registered = false;

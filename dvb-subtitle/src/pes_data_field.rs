@@ -1,4 +1,4 @@
-//! PES data field parsing — ETSI EN 300 743 §7.2, Table 3.
+//! PES data field parsing — ETSI EN 300 743 §6.2, Table 3.
 //!
 //! The top-level structure that wraps the subtitling segments within a
 //! DVB subtitle PES packet.

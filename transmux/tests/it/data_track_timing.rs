@@ -179,9 +179,8 @@ fn data_samples_carry_their_own_pes_pts_or_none() {
 /// only). france2's subtitle PIDs carry unstamped PES between stamped ones;
 /// with their `subtitling_descriptor` removed they are generic private data
 /// and come back out of a TS to TS remux unstamped, every stamped one keeping
-/// its stamp. As DVB subtitles proper they keep a running-time PTS,
-/// conservatively, until the EN 300 743 PES constraints are transcribed
-/// (#5038).
+/// its stamp. As DVB subtitles proper they keep a running-time PTS, which
+/// ETSI EN 300 743 §5.1.2 requires on every subtitle PES.
 #[test]
 fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
     use transmux::ir::DataIdentity;
@@ -228,7 +227,7 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
         data_tracks(&output)
             .iter()
             .all(|&(untimed, _)| untimed == 0),
-        "as DVB subtitles every PES keeps a PTS (#5038)"
+        "as DVB subtitles every PES keeps a PTS (EN 300 743 §5.1.2)"
     );
 }
 
