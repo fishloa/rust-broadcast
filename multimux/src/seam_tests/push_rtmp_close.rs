@@ -36,7 +36,10 @@ const HANDSHAKE_PREFIX: usize = 1 + 2 * rtmp_runtime::handshake::HANDSHAKE_PACKE
 /// A peer that accepts a real RTMP publish, then stops reading the socket so
 /// the TCP window fills. Once the client has closed, it drains what arrived
 /// and returns the commands it decoded from those wire bytes.
-fn spawn_stalled_peer(listener: TcpListener) -> tokio::task::JoinHandle<Vec<String>> {
+fn spawn_stalled_peer(
+    listener: TcpListener,
+    resume_reading: tokio::sync::oneshot::Receiver<()>,
+) -> tokio::task::JoinHandle<Vec<String>> {
     tokio::spawn(async move {
         let (mut sock, _) = listener.accept().await.expect("accept");
         let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
@@ -59,9 +62,10 @@ fn spawn_stalled_peer(listener: TcpListener) -> tokio::task::JoinHandle<Vec<Stri
                 break;
             }
         }
-        // Stop reading: the client's writes fill the TCP window. Once the
-        // client closes, the socket ends and what reached this side is
-        // decoded below.
+        // Stop reading until the test says the close is over: the client's
+        // writes fill the TCP window. What reached this side before the
+        // client closed is drained and decoded below.
+        let _ = resume_reading.await;
         while let Ok(n) = sock.read(&mut buf).await {
             if n == 0 {
                 break;
@@ -93,32 +97,46 @@ fn spawn_stalled_peer(listener: TcpListener) -> tokio::task::JoinHandle<Vec<Stri
     })
 }
 
-async fn listener_with_small_window() -> TcpListener {
+/// Bind the IPv6 loopback with a small receive buffer: an IPv6 literal target
+/// connects without a DNS lookup, whose blocking thread a paused clock would
+/// outrun.
+fn listener_with_small_window() -> Option<TcpListener> {
     let sock = socket2::Socket::new(
-        socket2::Domain::IPV4,
+        socket2::Domain::IPV6,
         socket2::Type::STREAM,
         Some(socket2::Protocol::TCP),
     )
-    .expect("socket");
-    sock.set_recv_buffer_size(PEER_RCVBUF).expect("rcvbuf");
-    sock.set_reuse_address(true).expect("reuse");
-    sock.bind(
-        &"127.0.0.1:0"
-            .parse::<std::net::SocketAddr>()
-            .unwrap()
-            .into(),
-    )
-    .expect("bind");
-    sock.listen(16).expect("listen");
-    sock.set_nonblocking(true).expect("nonblocking");
-    TcpListener::from_std(sock.into()).expect("listener")
+    .ok()?;
+    sock.set_only_v6(true).ok()?;
+    sock.set_recv_buffer_size(PEER_RCVBUF).ok()?;
+    sock.set_reuse_address(true).ok()?;
+    sock.bind(&"[::1]:0".parse::<std::net::SocketAddr>().ok()?.into())
+        .ok()?;
+    sock.listen(16).ok()?;
+    sock.set_nonblocking(true).ok()?;
+    TcpListener::from_std(sock.into()).ok()
+}
+
+/// Await `future` while a zero-duration sleep keeps the paused clock from
+/// jumping to a pending timer deadline before the socket readiness the future
+/// waits on is delivered: the nearest timer stays at "now", so auto-advance
+/// moves time by zero and the runtime polls the reactor again.
+async fn hold_paused_time<F: std::future::Future>(future: F) -> F::Output {
+    let ticker = tokio::spawn(async {
+        loop {
+            tokio::time::sleep(Duration::ZERO).await;
+        }
+    });
+    let output = future.await;
+    ticker.abort();
+    output
 }
 
 /// An RTMP peer that stops reading (TCP window full) followed by a graceful
 /// stop: the held tail's write is cut off at the close deadline, the closing
 /// commands are not queued after it, and the close returns before the egress
 /// rebind grace.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grace() {
     let media =
         test_harness::collect::media_from_flv(FLV.as_slice()).expect("demux av.flv fixture");
@@ -130,18 +148,31 @@ async fn a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grac
         .spec
         .clone();
 
-    let listener = listener_with_small_window().await;
+    let Some(listener) = listener_with_small_window() else {
+        eprintln!(
+            "SKIP a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grace: \
+             no IPv6 loopback on this host"
+        );
+        return;
+    };
     let addr = listener.local_addr().expect("addr");
-    let peer = spawn_stalled_peer(listener);
+    let (resume_reading, resume_rx) = tokio::sync::oneshot::channel();
+    let peer = spawn_stalled_peer(listener, resume_rx);
 
     let url = format!("rtmp://{addr}/live/test");
     let cfg = RtmpTransportConfig::new(
         RtmpTarget::parse(&url).expect("a valid test target"),
         crate::source::default_timeouts(),
     );
-    let mut transport = RtmpTransport::connect(&url, &cfg).await.expect("connect");
-    transport
-        .setup(std::slice::from_ref(&video))
+    // The clock is paused from the start so every timer of the connection is
+    // a paused-clock timer. A zero-duration sleep keeps the next timer at
+    // "now" while the connection handshakes, so the paused clock does not
+    // jump to the handshake deadline while the socket's readiness for the
+    // connect is on its way.
+    let mut transport = hold_paused_time(RtmpTransport::connect(&url, &cfg))
+        .await
+        .expect("connect");
+    hold_paused_time(transport.setup(std::slice::from_ref(&video)))
         .await
         .expect("setup");
 
@@ -176,10 +207,13 @@ async fn a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grac
             .expect("send");
     }
 
-    tokio::time::pause();
     let started = tokio::time::Instant::now();
     crate::push::finish_and_close(&mut egress).await;
     let elapsed = started.elapsed();
+    assert!(
+        egress.write_cut_off(),
+        "the held tail's write was cut off before the close finished"
+    );
     assert!(
         elapsed < EGRESS_REBIND_GRACE,
         "the close took {elapsed:?}, past the rebind grace (one deadline of {PUSH_CLOSE_FLUSH_TIMEOUT:?})"
@@ -189,11 +223,8 @@ async fn a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grac
         "the held tail must be cut at the deadline, took {elapsed:?}"
     );
 
-    tokio::time::resume();
-    let commands = tokio::time::timeout(Duration::from_secs(5), peer)
-        .await
-        .expect("peer finishes")
-        .expect("peer task");
+    let _ = resume_reading.send(());
+    let commands = hold_paused_time(peer).await.expect("peer task");
     assert!(
         !commands
             .iter()
