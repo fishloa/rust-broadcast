@@ -130,6 +130,9 @@ pub(crate) enum FlushOutcome {
     TimedOut,
     /// The transport reported a write failure.
     Failed(MuxError),
+    /// The connection's muxer failed to drain what it had ready: its state is
+    /// no longer known, so the connection is not reported as flushed.
+    MuxFailed(SendMediaError),
 }
 
 impl<T: PushTransport> PushTransportEgress<T> {
@@ -238,8 +241,7 @@ impl<T: PushTransport> PushTransportEgress<T> {
                 Ok(Err(SendMediaError::Transport(err))) => {
                     FlushOutcome::Failed(MuxError::Transport(err))
                 }
-                // Only transport failures end a connection (as before).
-                Ok(Err(_)) => FlushOutcome::Flushed,
+                Ok(Err(err)) => FlushOutcome::MuxFailed(err),
             },
         }
     }

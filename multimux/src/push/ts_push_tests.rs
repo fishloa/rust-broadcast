@@ -672,3 +672,73 @@ async fn a_graceful_close_delivers_every_held_sample() {
         "every held sample reaches the receiver at a graceful close"
     );
 }
+
+/// A muxer whose drain always fails.
+struct FailingDrainMuxer;
+
+impl MediaMuxer for FailingDrainMuxer {
+    fn set_tracks(&mut self, _tracks: &[TrackSpec]) -> Result<(), SendMediaError> {
+        Ok(())
+    }
+
+    fn encode_sample(
+        &mut self,
+        _track: TrackId,
+        _sample: &Sample,
+    ) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        Ok(Vec::new())
+    }
+
+    fn drain_ready(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        Err(SendMediaError::Mux(MuxError::NoMuxer))
+    }
+
+    fn finish(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        Ok(Vec::new())
+    }
+
+    fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError> {
+        Ok(Vec::new())
+    }
+}
+
+/// A transport whose muxer fails to drain.
+struct FailingDrainTransport(FailingDrainMuxer);
+
+#[async_trait::async_trait]
+impl PushTransport for FailingDrainTransport {
+    type Config = ();
+    type Error = CapturingError;
+
+    async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+        Ok(Self(FailingDrainMuxer))
+    }
+
+    async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
+        Ok(())
+    }
+
+    fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
+        Some(&mut self.0)
+    }
+
+    fn close(&mut self) {}
+}
+
+/// A mux error while draining inside the bounded flush is reported as a mux
+/// failure, never as a flush that succeeded.
+#[tokio::test]
+async fn a_drain_error_is_reported_not_flushed() {
+    let mut egress = egress::PushTransportEgress::new(FailingDrainTransport(FailingDrainMuxer));
+    let outcome = egress
+        .flush_transmit_bounded(&CancellationToken::new(), PUSH_FLUSH_TIMEOUT)
+        .await;
+    assert!(
+        matches!(outcome, egress::FlushOutcome::MuxFailed(_)),
+        "a drain error came back as {outcome:?}"
+    );
+    assert!(
+        !matches!(flush_result(&outcome), FlushResult::Flushed),
+        "the session is not told the flush succeeded"
+    );
+}

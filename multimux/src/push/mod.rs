@@ -659,7 +659,7 @@ fn flush_result(outcome: &FlushOutcome) -> FlushResult {
         FlushOutcome::Flushed => FlushResult::Flushed,
         FlushOutcome::Cancelled => FlushResult::Cancelled,
         FlushOutcome::TimedOut => FlushResult::TimedOut,
-        FlushOutcome::Failed(_) => FlushResult::Failed,
+        FlushOutcome::Failed(_) | FlushOutcome::MuxFailed(_) => FlushResult::Failed,
     }
 }
 
@@ -901,6 +901,9 @@ pub async fn drive_push<T: PushTransport>(
                 }
                 FlushOutcome::TimedOut => {
                     tracing::warn!(url = %log_url, timeout = ?PUSH_FLUSH_TIMEOUT, "push send stalled; reconnecting");
+                }
+                FlushOutcome::MuxFailed(error) => {
+                    tracing::error!(url = %log_url, error = %scrub(error), "push mux flush failed; reconnecting");
                 }
                 _ => {}
             }
