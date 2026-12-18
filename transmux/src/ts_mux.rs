@@ -1086,15 +1086,17 @@ impl TsMuxStage {
 
     /// A timeline break before the next sample of `track` (every track when
     /// `None`): release the packets held on the old timeline, arm the marks,
-    /// and forget the old timeline's ordering keys and PCR fill state, so the
-    /// new time base's samples order among themselves and no PCR-only fill
-    /// carries an old-timeline PCR after the break (§2.4.3.5).
+    /// and forget the old timeline's ordering keys, running decode times and
+    /// PCR fill state, so the new time base's samples order among themselves
+    /// and no PCR-only fill carries an old-timeline PCR after the break
+    /// (§2.4.3.5).
     fn restart_timeline(&mut self, track: Option<TrackId>) -> Result<()> {
         self.release_all()?;
         self.mark_discontinuity(track);
         let mut pcr_track_restarts = false;
         for held in &mut self.tracks {
             if track.is_none_or(|named| named == held.spec.track_id) {
+                held.next = 0;
                 held.last_order = 0;
                 pcr_track_restarts |= held
                     .plan
