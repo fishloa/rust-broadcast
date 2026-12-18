@@ -61,6 +61,7 @@ mod dash_mpd;
 mod dash_xsd;
 #[cfg(feature = "matroska")]
 mod data_identity_map;
+mod data_track_timing;
 mod degraded_at_track;
 #[path = "support/demux_baseline.rs"]
 mod demux_baseline;

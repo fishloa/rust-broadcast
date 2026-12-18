@@ -5,8 +5,10 @@
 //! full-stream `Discontinuity`s: forward and backward jumps, one below the
 //! first origin, one of an hour or more, back-to-back breaks, optional video
 //! stalls, an optional PCR PID change (video joining an audio-only start) and
-//! optional untimed SCTE-35 cues. [`check`] reads a muxer's output back and
-//! reports the first invariant it breaks.
+//! optional untimed SCTE-35 cues. [`stream_per_track`] joins the same
+//! timelines with one per-track `Discontinuity` for each announced track
+//! instead (#5029). [`check`] reads a muxer's output back and reports the
+//! first invariant it breaks.
 
 use broadcast_common::clock33::{MARKED_FIELD_LEN, unpack_marked};
 use broadcast_core::Parse;
@@ -143,6 +145,18 @@ pub struct Stream {
     pub bases_ms: Vec<i64>,
     /// Full-stream breaks with samples after them: one flagged PCR each.
     pub breaks: usize,
+    /// Seams whose new timeline starts below every earlier timeline's start:
+    /// with per-track breaks, the stream's origin then has to move.
+    pub below_origin: usize,
+}
+
+/// How a generated stream joins its timelines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seam {
+    /// One `Discontinuity { track: None }`.
+    Stream,
+    /// One `Discontinuity { track: Some(_) }` per announced track.
+    PerTrack,
 }
 
 fn video_frame(dts: i64, duration: i64) -> Sample {
@@ -186,6 +200,30 @@ fn data_sample(timed: Option<i64>) -> Sample {
 /// may have its video stalled for part or all of it, and may carry SCTE-35
 /// cues and a private data track with timed and untimed samples.
 pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream {
+    generate(seed, tracks, allow_pcr_pid_change, Seam::Stream)
+}
+
+/// [`stream`] with every seam given as one per-track `Discontinuity` for each
+/// track announced so far (the shape a demuxer that reports breaks per PID
+/// emits), so a seam below the first origin is a per-track break below it.
+pub fn stream_per_track(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream {
+    generate(seed, tracks, allow_pcr_pid_change, Seam::PerTrack)
+}
+
+fn seam(inputs: &mut Vec<MuxInput>, kind: Seam, announced: &[TrackId]) {
+    match kind {
+        Seam::Stream => inputs.push(MuxInput::Discontinuity { track: None }),
+        Seam::PerTrack => {
+            for track in announced {
+                inputs.push(MuxInput::Discontinuity {
+                    track: Some(*track),
+                });
+            }
+        }
+    }
+}
+
+fn generate(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool, kind: Seam) -> Stream {
     let mut rng = Rng::new(seed);
     let timelines = usize::try_from(rng.range(2, 6)).expect("small");
     let cues = rng.chance(50);
@@ -206,6 +244,8 @@ pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream 
     }
     let first_base = rng.range(10_000, 100_000);
     let mut bases_ms = Vec::new();
+    let mut below_origin = 0;
+    let mut origin_ms = first_base;
     let mut units = 0;
     let mut previous_end = first_base;
     let mut video_announced = !pcr_pid_change;
@@ -218,9 +258,23 @@ pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream 
             _ => rng.range(0, previous_end.max(1)),
         };
         if timeline > 0 {
-            inputs.push(MuxInput::Discontinuity { track: None });
+            let mut announced = vec![tracks.audio.track_id];
+            if video_announced {
+                announced.push(tracks.video.track_id);
+            }
+            if cues {
+                announced.push(tracks.cues.track_id);
+            }
+            if data {
+                announced.push(tracks.data.track_id);
+            }
+            seam(&mut inputs, kind, &announced);
             if rng.chance(25) {
-                inputs.push(MuxInput::Discontinuity { track: None });
+                seam(&mut inputs, kind, &announced);
+            }
+            if base < origin_ms {
+                below_origin += 1;
+                origin_ms = base;
             }
         }
         bases_ms.push(base);
@@ -306,6 +360,315 @@ pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream 
         pcr_pid_change,
         bases_ms,
         breaks: timelines - 1,
+        below_origin,
+    }
+}
+
+/// One timeline on which only the PCR-carrying video track breaks, one to
+/// four times, while audio, SCTE-35 cues and a private data track carry on
+/// (#5029): each break is a per-track `Discontinuity` of the video, whose
+/// frames resume on the same timeline, sometimes after a stall. Each break
+/// the video resumes after is one flagged PCR (`breaks`).
+pub fn stream_pcr_track_breaks(seed: u64, tracks: &Tracks) -> Stream {
+    let mut rng = Rng::new(seed);
+    let base = rng.range(10_000, 100_000);
+    let length = rng.range(1_000, 3_000);
+    let cues = rng.chance(50);
+    let data = rng.chance(50);
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video_rate = i64::from(tracks.video.timescale.get());
+    let data_rate = i64::from(tracks.data.timescale.get());
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(tracks.audio.clone())),
+        MuxInput::Track(Box::new(tracks.video.clone())),
+    ];
+    if cues {
+        inputs.push(MuxInput::Track(Box::new(tracks.cues.clone())));
+    }
+    if data {
+        inputs.push(MuxInput::Track(Box::new(tracks.data.clone())));
+    }
+    let wanted = usize::try_from(rng.range(1, 4)).expect("small");
+    let mut break_at: Vec<i64> = (0..wanted)
+        .map(|_| {
+            rng.range(VIDEO_FRAME_MS, length - VIDEO_FRAME_MS) / VIDEO_FRAME_MS * VIDEO_FRAME_MS
+        })
+        .collect();
+    break_at.sort_unstable();
+    break_at.dedup();
+    let mut units = 0;
+    let mut breaks = 0;
+    let mut video_ms = 0i64;
+    let mut audio_index = 0i64;
+    let mut stalled_until = None;
+    let mut broken = false;
+    loop {
+        let audio_ms = audio_index * AAC_FRAME_SAMPLES * 1_000 / audio_rate;
+        if video_ms >= length && audio_ms >= length {
+            break;
+        }
+        let now_ms = if video_ms <= audio_ms && video_ms < length {
+            if break_at.contains(&video_ms) && stalled_until.is_none() {
+                inputs.push(MuxInput::Discontinuity {
+                    track: Some(tracks.video.track_id),
+                });
+                broken = true;
+                if rng.chance(50) {
+                    stalled_until = Some(video_ms + rng.range(1, 10) * VIDEO_FRAME_MS);
+                }
+            }
+            if stalled_until.is_some_and(|until| video_ms < until) {
+                video_ms += VIDEO_FRAME_MS;
+                continue;
+            }
+            stalled_until = None;
+            if core::mem::take(&mut broken) {
+                breaks += 1;
+            }
+            inputs.push(MuxInput::Sample {
+                track: tracks.video.track_id,
+                sample: video_frame(
+                    (base + video_ms) * video_rate / 1_000,
+                    VIDEO_FRAME_MS * video_rate / 1_000,
+                ),
+            });
+            units += 1;
+            video_ms += VIDEO_FRAME_MS;
+            video_ms - VIDEO_FRAME_MS
+        } else {
+            inputs.push(MuxInput::Sample {
+                track: tracks.audio.track_id,
+                sample: audio_frame(base * audio_rate / 1_000 + audio_index * AAC_FRAME_SAMPLES),
+            });
+            units += 1;
+            audio_index += 1;
+            audio_ms
+        };
+        if cues && rng.chance(2) {
+            inputs.push(MuxInput::Sample {
+                track: tracks.cues.track_id,
+                sample: cue(&tracks.cue),
+            });
+            units += 1;
+        }
+        if data && rng.chance(5) {
+            let timed = rng.chance(50).then(|| (base + now_ms) * data_rate / 1_000);
+            inputs.push(MuxInput::Sample {
+                track: tracks.data.track_id,
+                sample: data_sample(timed),
+            });
+            units += 1;
+        }
+    }
+    Stream {
+        inputs,
+        units,
+        pcr_pid_change: false,
+        bases_ms: vec![base],
+        breaks,
+        below_origin: 0,
+    }
+}
+
+/// The jumps a [`stream_pcr_track_jumps`] break takes the whole programme
+/// by, in milliseconds: forward by 100 ms, 2 s and 15 s (past a 10 s fill
+/// limit), and back by 2 s.
+pub const PCR_TRACK_JUMPS_MS: [i64; 4] = [100, 2_000, 15_000, -2_000];
+
+/// Breaks of the PCR-carrying video track alone at which the programme's
+/// timeline jumps (#5029 review): the video gets a per-track
+/// `Discontinuity`, maybe sends one untimed sample, falls silent while up
+/// to half a second of audio (and cues and data) carries on on the old
+/// timeline, and then video and everything after it resume shifted by one
+/// of [`PCR_TRACK_JUMPS_MS`]. Returns the stream and each break's jump;
+/// each break is one flagged PCR at the new time base.
+pub fn stream_pcr_track_jumps(seed: u64, tracks: &Tracks) -> (Stream, Vec<i64>) {
+    const MAX_WAIT_MS: i64 = 500;
+    let mut rng = Rng::new(seed);
+    let base = rng.range(10_000, 100_000);
+    let length = rng.range(1_500, 4_000);
+    let cues = rng.chance(50);
+    let data = rng.chance(50);
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video_rate = i64::from(tracks.video.timescale.get());
+    let data_rate = i64::from(tracks.data.timescale.get());
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(tracks.audio.clone())),
+        MuxInput::Track(Box::new(tracks.video.clone())),
+    ];
+    if cues {
+        inputs.push(MuxInput::Track(Box::new(tracks.cues.clone())));
+    }
+    if data {
+        inputs.push(MuxInput::Track(Box::new(tracks.data.clone())));
+    }
+    let wanted = usize::try_from(rng.range(1, 3)).expect("small");
+    let mut break_at: Vec<i64> = (0..wanted)
+        .map(|_| {
+            rng.range(VIDEO_FRAME_MS * 5, length - VIDEO_FRAME_MS * 5) / VIDEO_FRAME_MS
+                * VIDEO_FRAME_MS
+        })
+        .collect();
+    break_at.sort_unstable();
+    break_at.dedup();
+    let mut jumps = Vec::new();
+    let mut units = 0;
+    // The shift every timestamp takes, and the video's wait after a break:
+    // audio up to this many ms carries on before the shift.
+    let mut shift = 0i64;
+    let mut wait_until: Option<i64> = None;
+    let mut video_ms = 0i64;
+    let mut audio_index = 0i64;
+    loop {
+        let audio_ms = audio_index * AAC_FRAME_SAMPLES * 1_000 / audio_rate;
+        if video_ms >= length && audio_ms >= length {
+            break;
+        }
+        let video_due = video_ms <= audio_ms && video_ms < length;
+        if video_due && wait_until.is_none() && break_at.first() == Some(&video_ms) {
+            break_at.remove(0);
+            inputs.push(MuxInput::Discontinuity {
+                track: Some(tracks.video.track_id),
+            });
+            if rng.chance(50) {
+                inputs.push(MuxInput::Sample {
+                    track: tracks.video.track_id,
+                    sample: Sample::new(vec![0, 0, 0, 2, 0x65, 0xAB], None, None, None, true)
+                        .expect("an untimed video sample"),
+                });
+                units += 1;
+            }
+            wait_until = Some(audio_ms + rng.range(0, MAX_WAIT_MS));
+        }
+        let waiting = wait_until.is_some_and(|until| audio_ms < until);
+        let now_ms = if video_due && !waiting {
+            if wait_until.take().is_some() {
+                let mut jump =
+                    PCR_TRACK_JUMPS_MS[usize::try_from(rng.range(0, 3)).expect("an index")];
+                // The new base starts `jump` from the last audio the old one
+                // carried; a backward jump stays above the stream's origin
+                // (a jump below it is the re-anchor case, tested apart).
+                if shift + audio_ms + jump < 0 {
+                    jump = -jump;
+                }
+                jumps.push(jump);
+                shift += jump + (audio_ms - video_ms);
+                audio_index = (video_ms * audio_rate + AAC_FRAME_SAMPLES * 1_000 - 1)
+                    / (AAC_FRAME_SAMPLES * 1_000);
+            }
+            inputs.push(MuxInput::Sample {
+                track: tracks.video.track_id,
+                sample: video_frame(
+                    (base + shift + video_ms) * video_rate / 1_000,
+                    VIDEO_FRAME_MS * video_rate / 1_000,
+                ),
+            });
+            units += 1;
+            video_ms += VIDEO_FRAME_MS;
+            video_ms - VIDEO_FRAME_MS
+        } else if audio_ms < length || waiting {
+            inputs.push(MuxInput::Sample {
+                track: tracks.audio.track_id,
+                sample: audio_frame(
+                    (base + shift) * audio_rate / 1_000 + audio_index * AAC_FRAME_SAMPLES,
+                ),
+            });
+            units += 1;
+            audio_index += 1;
+            audio_ms
+        } else {
+            video_ms += VIDEO_FRAME_MS;
+            continue;
+        };
+        if cues && rng.chance(2) {
+            inputs.push(MuxInput::Sample {
+                track: tracks.cues.track_id,
+                sample: cue(&tracks.cue),
+            });
+            units += 1;
+        }
+        if data && rng.chance(5) {
+            let timed = rng
+                .chance(50)
+                .then(|| (base + shift + now_ms) * data_rate / 1_000);
+            inputs.push(MuxInput::Sample {
+                track: tracks.data.track_id,
+                sample: data_sample(timed),
+            });
+            units += 1;
+        }
+    }
+    let breaks = jumps.len();
+    (
+        Stream {
+            inputs,
+            units,
+            pcr_pid_change: false,
+            bases_ms: vec![base],
+            breaks,
+            below_origin: 0,
+        },
+        jumps,
+    )
+}
+
+/// Two PCR-affecting track-set changes inside one held window (#5029): an
+/// audio-only programme is joined by video (the PCR moves to it), the video
+/// sends one frame at the very instant of an audio frame (the same ordering
+/// key, so neither is released before the other), and is removed again at
+/// once (the PCR moves back), while a data track joins and sends a sample
+/// at that same instant. Several PSI markers are then held together, and
+/// each must describe its own track set, including every track whose
+/// packets follow it.
+pub fn stream_two_changes(seed: u64, tracks: &Tracks) -> Stream {
+    let mut rng = Rng::new(seed);
+    let base = rng.range(10_000, 100_000);
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video_rate = i64::from(tracks.video.timescale.get());
+    let data_rate = i64::from(tracks.data.timescale.get());
+    let joins_at = (1..)
+        .map(|n| n * rng.range(1, 3))
+        .find(|&n| (n * AAC_FRAME_SAMPLES * video_rate) % audio_rate == 0)
+        .expect("an audio frame on the video clock");
+    let frames = joins_at + rng.range(5, 30);
+    let first = base * audio_rate / 1_000;
+    let mut inputs = vec![MuxInput::Track(Box::new(tracks.audio.clone()))];
+    let mut units = 0;
+    for index in 0..frames {
+        inputs.push(MuxInput::Sample {
+            track: tracks.audio.track_id,
+            sample: audio_frame(first + index * AAC_FRAME_SAMPLES),
+        });
+        units += 1;
+        if index == joins_at {
+            let at = first * video_rate / audio_rate
+                + index * AAC_FRAME_SAMPLES * video_rate / audio_rate;
+            inputs.push(MuxInput::Track(Box::new(tracks.video.clone())));
+            inputs.push(MuxInput::Sample {
+                track: tracks.video.track_id,
+                sample: video_frame(at, VIDEO_FRAME_MS * video_rate / 1_000),
+            });
+            units += 1;
+            // A third change at the same instant: a data track joins and
+            // sends a sample keyed with the video frame.
+            inputs.push(MuxInput::Track(Box::new(tracks.data.clone())));
+            inputs.push(MuxInput::Sample {
+                track: tracks.data.track_id,
+                sample: data_sample(Some(at * data_rate / video_rate)),
+            });
+            units += 1;
+            inputs.push(MuxInput::TrackRemoved {
+                track: tracks.video.track_id,
+            });
+        }
+    }
+    Stream {
+        inputs,
+        units,
+        pcr_pid_change: true,
+        bases_ms: vec![base],
+        breaks: 0,
+        below_origin: 0,
     }
 }
 
@@ -419,6 +782,34 @@ fn pmt_pcr_pid(payload: &[u8]) -> Option<u16> {
     Some((u16::from(hi & 0x1F) << 8) | u16::from(lo))
 }
 
+/// The elementary PIDs a PMT section starting in `payload` lists
+/// (§2.4.4.9; the muxer's PMT fits one packet).
+fn pmt_es_pids(payload: &[u8]) -> Option<std::collections::BTreeSet<u16>> {
+    const TABLE_ID_PMT: u8 = 0x02;
+    const SECTION_HEADER: usize = 3;
+    const PROGRAM_INFO_LENGTH_AT: usize = 10;
+    const LOOP_AT: usize = 12;
+    const ES_HEADER: usize = 5;
+    const CRC_LEN: usize = 4;
+    let pointer = usize::from(*payload.first()?);
+    let section = payload.get(1 + pointer..)?;
+    if *section.first()? != TABLE_ID_PMT {
+        return None;
+    }
+    let length = (usize::from(*section.get(1)? & 0x0F) << 8) | usize::from(*section.get(2)?);
+    let end = (SECTION_HEADER + length).checked_sub(CRC_LEN)?;
+    let info = (usize::from(*section.get(PROGRAM_INFO_LENGTH_AT)? & 0x0F) << 8)
+        | usize::from(*section.get(PROGRAM_INFO_LENGTH_AT + 1)?);
+    let mut at = LOOP_AT + info;
+    let mut pids = std::collections::BTreeSet::new();
+    while at + ES_HEADER <= end {
+        let es = section.get(at..at + ES_HEADER)?;
+        pids.insert((u16::from(es[1] & 0x1F) << 8) | u16::from(es[2]));
+        at += ES_HEADER + ((usize::from(es[3] & 0x0F) << 8) | usize::from(es[4]));
+    }
+    Some(pids)
+}
+
 /// What a stream that keeps every invariant carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Report {
@@ -434,9 +825,11 @@ pub struct Report {
 /// - Continuity counters advance by one on each payload packet of a PID and
 ///   stay put on an adaptation-only one, unless the packet sets
 ///   `discontinuity_indicator` (§2.4.3.3).
-/// - PCRs appear only on the PMT's `PCR_PID` (the PID a PMT update just moved
-///   them from stays accepted until the first PCR on the new one: the update
-///   can precede the old carrier's last packets, #5029), strictly increase and are at
+/// - PCRs appear only on the `PCR_PID` of the PMT last written before them, so
+///   a PMT naming a new PCR PID never precedes a packet that still carries the
+///   PCR on the old one (#5029), and every packet with a payload is on a PID
+///   that PMT lists (no PMT describes a later track set than the packets
+///   after it); PCRs strictly increase and are at
 ///   most 100 ms apart (§2.7.2) except at a PCR flagged discontinuous
 ///   (§2.4.3.5); and, flagged or not, no run of PES between two PCRs spans
 ///   more than 100 ms of decode time, so a timeline without a PCR fails.
@@ -452,10 +845,11 @@ pub struct Report {
 ///   non-decreasing in stream order, and never equal on a PID the PMT declares
 ///   a video stream (`StreamType::is_video`, ISO/IEC 13818-1 Table 2-34). A
 ///   PID's own packet flagged discontinuous (`§2.4.3.5`) starts its next PES
-///   afresh.
+///   with a decode time afresh; a PES with none (an untimed data unit) is
+///   not ordered and leaves the restart pending, as the `PTS` rule below does.
 /// - With `pts_order`, no PID's PES `PTS` steps back except at the first PES
-///   after a packet of that PID flagged discontinuous (two data units may
-///   share an instant).
+///   with a `PTS` after a packet of that PID flagged discontinuous (two data
+///   units may share an instant; a data PES may carry no `PTS` at all).
 pub fn check(stream: &[u8], psi_interval_ms: u64) -> Result<Report, String> {
     check_with(stream, psi_interval_ms, true)
 }
@@ -551,7 +945,7 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
     let mut decode_order = DecodeOrder::new();
     let mut last_pcr: Option<u64> = None;
     let mut pcr_pid: Option<u16> = None;
-    let mut outgoing_pcr_pid: Option<u16> = None;
+    let mut es_pids: Option<std::collections::BTreeSet<u16>> = None;
     let mut span: Option<(u64, u64)> = None;
     let mut elapsed = 0u64;
     let mut last_psi: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
@@ -567,18 +961,28 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
             && packet.pusi
             && let Some(payload) = packet.payload
         {
-            if let Some(pid) = pmt_pcr_pid(payload)
-                && pcr_pid != Some(pid)
-            {
-                outgoing_pcr_pid = pcr_pid;
+            if let Some(pids) = pmt_es_pids(payload) {
+                es_pids = Some(pids);
+            }
+            if let Some(pid) = pmt_pcr_pid(payload) {
                 pcr_pid = Some(pid);
             }
             pmt_video_pids(payload, &mut video_pids);
         }
+        if packet.payload.is_some()
+            && packet.pid != 0
+            && packet.pid != PMT_PID
+            && es_pids
+                .as_ref()
+                .is_some_and(|pids| !pids.contains(&packet.pid))
+        {
+            return Err(format!(
+                "packet {index}: PID {:#x} carries a payload the PMT before it does not list",
+                packet.pid
+            ));
+        }
         if let Some(pcr) = packet.pcr {
-            if pcr_pid == Some(packet.pid) {
-                outgoing_pcr_pid = None;
-            } else if outgoing_pcr_pid != Some(packet.pid) {
+            if pcr_pid != Some(packet.pid) {
                 return Err(format!(
                     "packet {index}: PCR on PID {:#x}, the PMT's PCR_PID is {pcr_pid:?}",
                     packet.pid
@@ -656,8 +1060,11 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
                 (low.min(decode), high.max(decode))
             }));
         }
-        let new_base = flagged_pids.remove(&packet.pid);
-        if let Some(stamp) = pes_pts(payload).filter(|_| pts_order)
+        let stamped = pes_pts(payload);
+        // A PES with no PTS has no time on either base: the first stamped
+        // PES after the flag is the one that may step back.
+        let new_base = stamped.is_some() && flagged_pids.remove(&packet.pid);
+        if let Some(stamp) = stamped.filter(|_| pts_order)
             && let Some(previous) = pts.insert(packet.pid, stamp)
             && !new_base
             && stamp < previous

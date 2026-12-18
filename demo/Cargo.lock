@@ -702,6 +702,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "st291"
+version = "0.11.0"
+dependencies = [
+ "broadcast-common",
+ "broadcast-core",
+ "mpeg-pes",
+ "rtp-packet",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "subtle"
 version = "2.6.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -791,6 +803,7 @@ dependencies = [
  "rtmp-runtime",
  "rtp-packet",
  "serde",
+ "st291",
  "subtle",
  "thiserror",
  "zeroize",

@@ -15,6 +15,15 @@ pub(super) const MAX_PCR_INTERVAL_TICKS: u64 = PCR_INTERVAL_MS * TS_CLOCK_HZ / 1
 /// See [`MAX_PCR_INTERVAL_TICKS`].
 pub(super) const PCR_INTERVAL_MS: u64 = 40;
 
+/// The §2.4.2.2 bound itself, 100 ms in 90 kHz ticks: while the PCR track's
+/// new time base waits for its first sample, the old base's clock is kept
+/// alive at this spacing only, so the gap into the new base takes no more
+/// fills than the bound requires.
+pub(super) const PCR_BOUND_TICKS: u64 = PCR_BOUND_MS * TS_CLOCK_HZ / 1000;
+
+/// See [`PCR_BOUND_TICKS`].
+pub(super) const PCR_BOUND_MS: u64 = 100;
+
 /// Insert PCR-only TS packets on `pcr_pid` wherever the gap between two
 /// consecutive PCRs exceeds [`MAX_PCR_INTERVAL_TICKS`], so the §2.4.2.2
 /// repetition bound holds even when the PCR PID's own PES packets are sparse.
@@ -87,7 +96,7 @@ pub(super) fn emit_pcr_only_packets(
             order: t,
             track_index: TIELESS,
             packet: pkt,
-            psi: false,
+            psi: None,
         });
     }
 }
@@ -532,7 +541,7 @@ pub(super) fn packetise_pes(
             order: sort_key,
             track_index: TIELESS,
             packet: pkt,
-            psi: false,
+            psi: None,
         });
         first = false;
     }
@@ -619,18 +628,20 @@ pub(super) fn write_af_packet(
 pub(super) fn build_pes_bytes(
     plan: &EsPlan,
     es_payload: &[u8],
-    pts90: u64,
-    dts90: u64,
+    stamps: Option<(u64, u64)>,
     out: &mut Vec<u8>,
 ) -> Result<()> {
     let mut packet = PesPacket::new(plan.stream_id, es_payload);
     let mut header = PesHeader::new();
     // Both stamps live in the 33-bit field (ISO/IEC 13818-1 §2.4.3.7): the
     // field carries the clock sample modulo 2^33, the same reduction the
-    // demuxer's own wrap arithmetic applies.
-    header.pts = Some(Pts::from(Clock33::from_ticks_wrapping(pts90)));
-    if dts90 != pts90 {
-        header.dts = Some(Dts::from(Clock33::from_ticks_wrapping(dts90)));
+    // demuxer's own wrap arithmetic applies. `None` writes neither
+    // (`PTS_DTS_flags` '00').
+    if let Some((pts90, dts90)) = stamps {
+        header.pts = Some(Pts::from(Clock33::from_ticks_wrapping(pts90)));
+        if dts90 != pts90 {
+            header.dts = Some(Dts::from(Clock33::from_ticks_wrapping(dts90)));
+        }
     }
     packet.header = Some(header);
     if plan.kind.is_video() {

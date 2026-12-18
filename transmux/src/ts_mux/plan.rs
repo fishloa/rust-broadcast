@@ -51,17 +51,18 @@ pub(super) fn insert_packet(
             order: sort_key,
             track_index,
             packet,
-            psi: false,
+            psi: None,
         },
     );
 }
 
-/// Insert a PSI placeholder at `sort_key`, ordered among that key's packets by
-/// `track_index` like a packet of that track.
+/// Insert a PSI placeholder for the snapshot `set` at `sort_key`, ordered
+/// among that key's packets by `track_index` like a packet of that track.
 pub(super) fn insert_psi_marker(
     pending: &mut VecDeque<TaggedPacket>,
     sort_key: u64,
     track_index: u32,
+    set: u32,
 ) {
     let at = insertion_point(pending, (sort_key, track_index));
     pending.insert(
@@ -70,7 +71,7 @@ pub(super) fn insert_psi_marker(
             order: sort_key,
             track_index,
             packet: [STUFFING_BYTE; TS_PACKET_SIZE],
-            psi: true,
+            psi: Some(set),
         },
     );
 }
@@ -462,6 +463,55 @@ pub(super) fn merge_es_info_descriptors(
     Ok((out, dropped))
 }
 
+/// Whether a private data stream's carriage puts a PTS on every PES, judged
+/// from its ES_info descriptors:
+/// - VBI and teletext (`VBI_data_descriptor`, `VBI_teletext_descriptor`,
+///   `teletext_descriptor`): ETSI EN 301 775 §4.3, a VBI PES "always carries
+///   a PTS" (`private/specs-verified/dvb/dvb-vbi/vbi.md`);
+/// - SMPTE ST 2038 ANC data: an `anc_data_descriptor` preceded by a
+///   `registration_descriptor` with `format_identifier` "VANC", as §4.1.3
+///   requires; its PES header has `PTS_DTS_flags` '10'
+///   (`private/specs-verified/smpte/st291/st_2038.md` §4.1.2, §4.1.3, Table 2);
+///   without the registration, tag 0xC4 is someone else's private tag;
+/// - DVB-TTML subtitles (`TTML_subtitling_descriptor`): ETSI EN 303 560
+///   §5.2.2.2.1 Table 15
+///   (`private/specs-verified/dvb/dvb-si/descriptors/en_303_560/15-pes-header-constraints-for-carriage-of-dvb-ttml-subtitles-in-a-pes.md`);
+/// - Dolby Vision (`DOVI_video_stream_descriptor`): §4.3, "A PTS value shall
+///   be present in every PES header"
+///   (`private/specs-verified/dolby/vision/dolby-vision-streams-in-mpeg2-ts-v1.2.md`);
+/// - DVB bitmap subtitles (`subtitling_descriptor`): kept conservatively, as
+///   before #5035, until the ETSI EN 300 743 PES constraints are transcribed
+///   (#5038).
+pub(super) fn data_requires_pts(descriptors: &[u8]) -> bool {
+    use dvb_si::descriptors::extension::{ExtensionBodyDef, TtmlSubtitling};
+    let mut vanc_registered = false;
+    for entry in RawDescriptorLoop::new(descriptors)
+        .entries()
+        .map_while(core::result::Result::ok)
+    {
+        let required = match entry.tag {
+            dvb_si::descriptors::vbi_data::TAG
+            | dvb_si::descriptors::vbi_teletext::TAG
+            | dvb_si::descriptors::teletext::TAG
+            | dvb_si::descriptors::dovi_video_stream::TAG
+            | dvb_si::descriptors::subtitling::TAG => true,
+            dvb_si::descriptors::registration::TAG => {
+                vanc_registered |= entry.body.starts_with(&st291::VANC_FORMAT_IDENTIFIER_BYTES);
+                false
+            }
+            st291::ANC_DATA_DESCRIPTOR_TAG => vanc_registered,
+            dvb_si::descriptors::extension::TAG => {
+                entry.body.first() == Some(&<TtmlSubtitling as ExtensionBodyDef>::TAG_EXTENSION)
+            }
+            _ => false,
+        };
+        if required {
+            return true;
+        }
+    }
+    false
+}
+
 /// The dedup key [`merge_es_info_descriptors`] compares an inherited
 /// descriptor's tag against a synthesized one's (issue #775 follow-up, R4).
 ///
@@ -814,7 +864,7 @@ pub(super) fn mux_tracks_timed_with_cc(
                         order: sort_key,
                         track_index: track_idx as u32,
                         packet: pkt,
-                        psi: false,
+                        psi: None,
                     });
                 }
             } else {
@@ -833,7 +883,7 @@ pub(super) fn mux_tracks_timed_with_cc(
                         sort_key.saturating_sub(previous) > max_pcr_fill_ticks
                     });
                 pcr_gap_breaks += u64::from(gap_over);
-                build_pes_bytes(plan, &es_payload, pts90, dts90, &mut pes)?;
+                build_pes_bytes(plan, &es_payload, Some((pts90, dts90)), &mut pes)?;
                 packetise_pes(
                     &pes,
                     &PesPacketing {

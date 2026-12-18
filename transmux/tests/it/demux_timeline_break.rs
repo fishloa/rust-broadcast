@@ -278,16 +278,16 @@ fn a_continuous_capture_reports_no_timeline_break() {
     );
 }
 
-/// A backward step in the emitted samples is not by itself a timeline break:
-/// this real capture's DVB subtitle track (PES PID `0x96`) carries `0xBE`
-/// padding PES between its sparse stamped access units, and each unstamped one
-/// is interpolated forward by one measured frame period
-/// (ISO/IEC 13818-1 §2.4.2.6). The interpolation overshoots the next wire
-/// stamp, so the samples step back when the wire value takes over again — but
-/// the track's timeline never did, and before the wire-stamped rule the demux
-/// reported two breaks on a capture where nothing broke.
+/// This real capture's DVB subtitle track (PES PID `0x96`) carries `0xBE`
+/// padding PES between its sparse stamped access units. Each unstamped one
+/// was once interpolated forward by one measured frame period
+/// (ISO/IEC 13818-1 §2.4.2.6), overshooting the next wire stamp, so the
+/// samples stepped back when the wire value took over again, and before the
+/// wire-stamped rule the demux reported two breaks on a capture where nothing
+/// broke. Since #5035 an unstamped data unit is delivered untimed, so no
+/// sample steps back at all, and still no break or repair is reported.
 #[test]
-fn an_interpolated_step_back_on_a_real_capture_is_not_a_timeline_break() {
+fn unstamped_data_units_on_a_real_capture_neither_step_back_nor_break() {
     let Some(bytes) =
         test_fixtures::require_bytes("http/live-channels/tf1-live.ts", "demux_timeline_break")
     else {
@@ -317,8 +317,15 @@ fn an_interpolated_step_back_on_a_real_capture_is_not_a_timeline_break() {
         }
     }
     assert!(
-        !stepped.is_empty(),
-        "the capture really does emit a backward step: {stepped:?}"
+        stepped.is_empty(),
+        "no stamp is invented for an unstamped data unit, so nothing steps back: {stepped:?}"
+    );
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            DemuxEvent::Sample { sample, .. } if sample.timing.is_none()
+        )),
+        "the capture's unstamped padding PES are delivered, untimed"
     );
     let found = breaks(&events);
     assert!(

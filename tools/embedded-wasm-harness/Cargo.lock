@@ -629,6 +629,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
+name = "st291"
+version = "0.11.0"
+dependencies = [
+ "broadcast-common",
+ "broadcast-core",
+ "mpeg-pes",
+ "rtp-packet",
+ "serde",
+ "thiserror",
+]
+
+[[package]]
 name = "stable_deref_trait"
 version = "1.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -734,6 +746,7 @@ dependencies = [
  "quick-xml",
  "rtp-packet",
  "serde",
+ "st291",
  "subtle",
  "thiserror",
  "zeroize",

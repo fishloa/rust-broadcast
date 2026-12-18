@@ -225,13 +225,13 @@ fn pcr_only_packets_repeat_the_counter_of_the_pcr_pid_not_another_pid() {
             order: GAP_START,
             track_index: 0,
             packet: payload_packet(pcr_pid, PCR_PID_CC),
-            psi: false,
+            psi: None,
         },
         TaggedPacket {
             order: GAP_START,
             track_index: 1,
             packet: payload_packet(other_pid, OTHER_PID_CC),
-            psi: false,
+            psi: None,
         },
     ];
     emit_pcr_only_packets(pcr_pid, &mut [GAP_START, GAP_END], u64::MAX, &mut tagged);
@@ -664,7 +664,7 @@ fn audio_pes_packet_length_past_65535_errors() {
     const FIXED_AND_PTS: usize = 3 + 5;
     let fits = alloc::vec![0u8; u16::MAX as usize - FIXED_AND_PTS];
     let mut ok = Vec::new();
-    build_pes_bytes(&plan, &fits, 0, 0, &mut ok).expect("the maximum legal PES must build");
+    build_pes_bytes(&plan, &fits, Some((0, 0)), &mut ok).expect("the maximum legal PES must build");
     assert_eq!(
         u16::from_be_bytes([ok[4], ok[5]]),
         u16::MAX,
@@ -673,7 +673,7 @@ fn audio_pes_packet_length_past_65535_errors() {
 
     let over = alloc::vec![0u8; fits.len() + 1];
     let mut out = Vec::new();
-    let err = build_pes_bytes(&plan, &over, 0, 0, &mut out).unwrap_err();
+    let err = build_pes_bytes(&plan, &over, Some((0, 0)), &mut out).unwrap_err();
     assert!(
         matches!(
             err,
@@ -702,7 +702,7 @@ fn video_pes_packet_length_above_65535_is_unbounded() {
     };
     let big = alloc::vec![0u8; u16::MAX as usize + 1];
     let mut pes = Vec::new();
-    build_pes_bytes(&plan, &big, 0, 0, &mut pes).expect("video may be unbounded");
+    build_pes_bytes(&plan, &big, Some((0, 0)), &mut pes).expect("video may be unbounded");
     assert_eq!(
         u16::from_be_bytes([pes[4], pes[5]]),
         0,
