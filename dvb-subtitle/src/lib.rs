@@ -44,12 +44,12 @@
 //!   `examples/parse_segment.rs`.
 //! - Read page regions and character strings: [`PageCompositionSegment`],
 //!   [`ObjectDataSegment`], `examples/parse_full_pes.rs`.
-//! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], no example yet.
+//! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], `examples/object_runs.rs`.
 //! - Report EN 300 743 shall rules a damaged input breaks:
 //!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
 //! - Group one service's segments into display sets: [`decoder::DisplaySetCollector`].
-//! - Decode a page to RGBA regions: [`decoder::state::Decoder`], no example yet.
+//! - Decode a page to RGBA regions: [`decoder::state::Decoder`], `examples/decode_display_set.rs`.
 //! - Encode pixel-data code strings and a field: [`encode_code_string`],
 //!   [`encode_field`].
 //!

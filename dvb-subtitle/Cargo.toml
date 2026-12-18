@@ -31,6 +31,8 @@ mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
 mpeg-ts = { path = "../mpeg-ts", version = "0.12.1" }
 # PMT subtitling descriptors in the capture decoder tests.
 dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
+# CLI parsing for the `decode_display_set` and `object_runs` examples.
+clap       = { workspace = true, features = ["derive"] }
 test-alloc = { path = "../test-alloc" }
 
 [features]
