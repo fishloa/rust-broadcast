@@ -408,10 +408,12 @@ pub(crate) const REANCHORED_DAMAGE: &str =
 
 /// The stream's position `fed` on the PCR timeline (the latest fed key), in
 /// `timescale`: where a sample with no timing at all is stamped, so its PTS
-/// lies beside the clock rather than back at the origin.
+/// lies beside the clock rather than back at the origin. Rounded up, so on
+/// a timescale coarser than the clock the stamp, and the ordering key taken
+/// from it, never fall below `fed` (nor below a seam PCR keyed there).
 fn running_time(fed: Option<u64>, timescale: Timescale) -> i64 {
     let fed = i64::try_from(fed.unwrap_or(0)).unwrap_or(i64::MAX);
-    rescale_i64(fed, TS_CLOCK, timescale, Rounding::Floor)
+    rescale_i64(fed, TS_CLOCK, timescale, Rounding::Ceil)
 }
 
 fn reanchored_damage(track: TrackId, breaks: u64) -> Damage {
@@ -719,9 +721,11 @@ struct PsiSet {
 
 /// Tie-break index of a time base's first PCR: ahead of every track's packet
 /// at the same key (a packet inserted later at an equal key and index goes
-/// after it), and no packet of the new base has a lower key, since each
-/// seam releases what the old base held first and none of the new base is
-/// stamped below the seam's PCR.
+/// after it). For decode-ordered input that is enough: each seam releases
+/// what the old base held first, the seam PCR is keyed at its first sample
+/// less the cross-timescale rounding of one instant ([`TsMuxStage::seam_slack`]),
+/// and an untimed sample is keyed at the running time rounded up
+/// ([`running_time`]), so no packet of the new base is keyed below the PCR.
 const SEAM_TIE_BREAK: u32 = 0;
 
 /// Tie-break index of a packet that belongs to no track (a PCR-only packet).

@@ -365,19 +365,36 @@ fn a_dts_less_sample_after_a_backward_break_takes_the_new_running_time() {
 }
 
 /// The PCR track's first sample of a new base carries the base's flagged
-/// PCR; an untimed sample fed right after it, on a track announced before
-/// the video (a lower tie-break index) whose carriage keeps a PTS (teletext,
-/// ETSI EN 301 775 §4.3), is stamped at that same key. The flagged PCR must
-/// still go out first, or the teletext PES is read against the old base's
+/// PCR; an untimed sample fed right after it, on a track whose carriage
+/// keeps a PTS (teletext, ETSI EN 301 775 §4.3), is stamped at the running
+/// time. Whatever the track's timescale (rounding the running time onto a
+/// coarse one must not land it below the seam) and whether it was announced
+/// before the video (a lower tie-break index) or after it, the flagged PCR
+/// goes out first, or the teletext PES is read against the old base's
 /// clock, two seconds behind (#5029 review).
 #[test]
 fn an_untimed_sample_at_the_seam_key_follows_the_flagged_pcr() {
+    for timescale in [90_000, 1_000, 48_000] {
+        for teletext_first in [true, false] {
+            if let Err(violation) = untimed_at_the_seam(timescale, teletext_first) {
+                panic!(
+                    "teletext at {timescale} Hz, announced {} the video: {violation}",
+                    if teletext_first { "before" } else { "after" }
+                );
+            }
+        }
+    }
+}
+
+/// One case of [`an_untimed_sample_at_the_seam_key_follows_the_flagged_pcr`].
+fn untimed_at_the_seam(timescale: u32, teletext_first: bool) -> Result<(), String> {
     use transmux::mux_stage::MuxInput;
     const TELETEXT_TAG: u8 = 0x56;
     const FRAMES: i64 = 10;
     const JUMP_TICKS: i64 = 2 * CLOCK_HZ;
     let tracks = Tracks::from_fixture(splice_null());
     let mut teletext = data_spec(tracks.video.track_id.value() + 10);
+    teletext.timescale = test_harness::values::timescale(timescale);
     if let transmux::CodecConfig::Data {
         identity: transmux::ir::DataIdentity::Ts { descriptors, .. },
     } = &mut teletext.config
@@ -394,10 +411,17 @@ fn an_untimed_sample_at_the_seam_key_follows_the_flagged_pcr() {
         )
         .expect("video timing")
     };
-    let mut inputs = vec![
-        MuxInput::Track(Box::new(teletext.clone())),
-        MuxInput::Track(Box::new(tracks.video.clone())),
-    ];
+    let mut inputs = if teletext_first {
+        vec![
+            MuxInput::Track(Box::new(teletext.clone())),
+            MuxInput::Track(Box::new(tracks.video.clone())),
+        ]
+    } else {
+        vec![
+            MuxInput::Track(Box::new(tracks.video.clone())),
+            MuxInput::Track(Box::new(teletext.clone())),
+        ]
+    };
     let start = OLD_TIMELINE_S * CLOCK_HZ;
     for frame in 0..FRAMES {
         inputs.push(MuxInput::Sample {
@@ -425,22 +449,28 @@ fn an_untimed_sample_at_the_seam_key_follows_the_flagged_pcr() {
     let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
     let mut bytes = Vec::new();
     for input in inputs {
-        Stage::feed(&mut stage, input, Instant::ZERO).expect("feed");
+        Stage::feed(&mut stage, input, Instant::ZERO).map_err(|e| format!("feed: {e}"))?;
         while let Some(output) = Stage::poll(&mut stage) {
             if let MuxOutput::Bytes(chunk) = output {
                 bytes.extend_from_slice(&chunk);
             }
         }
     }
-    Stage::finish(&mut stage).expect("finish");
+    Stage::finish(&mut stage).map_err(|e| format!("finish: {e}"))?;
     while let Some(output) = Stage::poll(&mut stage) {
         if let MuxOutput::Bytes(chunk) = output {
             bytes.extend_from_slice(&chunk);
         }
     }
     let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
-    let report = check(&bytes, psi_ms).expect("the stream keeps the TS invariants");
-    assert_eq!(report.flagged_pcrs, 1, "one flagged PCR opens the new base");
+    let report = check(&bytes, psi_ms)?;
+    if report.flagged_pcrs != 1 {
+        return Err(format!(
+            "{} flagged PCRs, one expected",
+            report.flagged_pcrs
+        ));
+    }
+    Ok(())
 }
 
 /// A contradictory input: only the PCR-carrying video breaks and jumps 15 s
