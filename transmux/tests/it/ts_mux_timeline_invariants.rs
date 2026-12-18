@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
-use test_harness::ts_timeline::{Stream, Tracks, check, stream};
+use test_harness::ts_timeline::{Stream, Tracks, check, stream, stream_per_track};
 use transmux::mux_stage::MuxOutput;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
@@ -31,12 +31,17 @@ fn splice_null() -> Vec<u8> {
 /// `seed`'s stream through a fresh `TsMuxStage`: the first broken invariant,
 /// or `Ok`.
 fn run(seed: u64, tracks: &Tracks) -> Result<(), String> {
-    run_generated(stream(seed, tracks, true))
+    run_generated(stream(seed, tracks, true), 0)
 }
 
+/// The report of a per-track break that moved the stream's origin.
+const REANCHORED: &str = "per-track break below the stream origin; the stream re-anchored there";
+
 /// `generated` through a fresh `TsMuxStage`: the first broken invariant, or
-/// `Ok`.
-fn run_generated(generated: Stream) -> Result<(), String> {
+/// `Ok`. `reanchors` per-track breaks below the origin are expected to have
+/// re-anchored the stream, as one coalesced report counting them; any other
+/// damage fails.
+fn run_generated(generated: Stream, reanchors: usize) -> Result<(), String> {
     let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
     let mut bytes = Vec::new();
     for input in generated.inputs {
@@ -51,6 +56,16 @@ fn run_generated(generated: Stream) -> Result<(), String> {
     while let Some(output) = Stage::poll(&mut stage) {
         if let MuxOutput::Bytes(chunk) = output {
             bytes.extend_from_slice(&chunk);
+        }
+    }
+    if reanchors > 0 {
+        let damage = stage.take_damage().ok_or("no re-anchor reported")?;
+        let ordinal = damage.location().ordinal();
+        if damage.what() != REANCHORED || ordinal != u64::try_from(reanchors).ok() {
+            return Err(format!(
+                "damage: {} (ordinal {ordinal:?}, {reanchors} re-anchors expected)",
+                damage.what()
+            ));
         }
     }
     if let Some(damage) = stage.take_damage() {
@@ -71,6 +86,34 @@ fn run_generated(generated: Stream) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+/// #5029: the same streams with every seam given as one per-track
+/// `Discontinuity` per announced track. A seam below the first origin moves
+/// every track below it, so the muxer re-anchors the whole stream there as it
+/// does at a full break (one flagged PCR) instead of clamping every later
+/// sample to the origin.
+#[test]
+fn every_seeded_per_track_break_stream_keeps_the_ts_invariants() {
+    let tracks = Tracks::from_fixture(splice_null());
+    let mut failed = Vec::new();
+    for seed in SEED_RANGES.into_iter().flatten() {
+        let generated = stream_per_track(seed, &tracks, true);
+        let reanchors = generated.below_origin;
+        if let Err(violation) = run_generated(generated, reanchors) {
+            failed.push((seed, violation));
+        }
+    }
+    if let Some((seed, violation)) = failed.first() {
+        let generated = stream_per_track(*seed, &tracks, true);
+        panic!(
+            "{} of {} seeds fail; seed {seed} (bases {:?} ms, PCR PID change {}): {violation}",
+            failed.len(),
+            SEED_RANGES.iter().map(|r| r.end - r.start).sum::<u64>(),
+            generated.bases_ms,
+            generated.pcr_pid_change
+        );
+    }
 }
 
 #[test]

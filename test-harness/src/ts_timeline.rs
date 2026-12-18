@@ -142,7 +142,8 @@ pub struct Stream {
     pub bases_ms: Vec<i64>,
     /// Full-stream breaks with samples after them: one flagged PCR each.
     pub breaks: usize,
-    /// Seams whose new timeline starts below the first timeline's origin.
+    /// Seams whose new timeline starts below every earlier timeline's start:
+    /// with per-track breaks, the stream's origin then has to move.
     pub below_origin: usize,
 }
 
@@ -241,6 +242,7 @@ fn generate(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool, kind: Seam) 
     let first_base = rng.range(10_000, 100_000);
     let mut bases_ms = Vec::new();
     let mut below_origin = 0;
+    let mut origin_ms = first_base;
     let mut units = 0;
     let mut previous_end = first_base;
     let mut video_announced = !pcr_pid_change;
@@ -267,8 +269,9 @@ fn generate(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool, kind: Seam) 
             if rng.chance(25) {
                 seam(&mut inputs, kind, &announced);
             }
-            if base < first_base {
+            if base < origin_ms {
                 below_origin += 1;
+                origin_ms = base;
             }
         }
         bases_ms.push(base);

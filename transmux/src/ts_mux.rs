@@ -401,6 +401,28 @@ fn pcr_backward_damage(track: TrackId, breaks: u64) -> Damage {
 pub(crate) const CLAMPED_SAMPLE_DAMAGE: &str =
     "sample decode time before the stream origin, stamped at the origin";
 
+/// The `what` of a per-track break whose track restarted below the stream
+/// origin: the stream was re-anchored there, as at a full-stream break.
+pub(crate) const REANCHORED_DAMAGE: &str =
+    "per-track break below the stream origin; the stream re-anchored there";
+
+/// The stream's position `fed` on the PCR timeline (the latest fed key), in
+/// `timescale`: where a sample with no timing at all is stamped, so its PTS
+/// lies beside the clock rather than back at the origin.
+fn running_time(fed: Option<u64>, timescale: Timescale) -> i64 {
+    let fed = i64::try_from(fed.unwrap_or(0)).unwrap_or(i64::MAX);
+    rescale_i64(fed, TS_CLOCK, timescale, Rounding::Floor)
+}
+
+fn reanchored_damage(track: TrackId, breaks: u64) -> Damage {
+    bounded_damage(
+        DamageKind::TimelineRepaired,
+        REANCHORED_DAMAGE,
+        track,
+        breaks,
+    )
+}
+
 fn clamped_damage(track: TrackId, samples: u64) -> Damage {
     bounded_damage(
         DamageKind::TimelineRepaired,
@@ -450,6 +472,14 @@ const TS_TIMESTAMP_MOD: u64 = broadcast_common::clock33::WRAP_33BIT;
 /// PCR lead time ahead of the first DTS, ~100 ms of 90 kHz ticks — keeps the PCR
 /// slightly ahead of the earliest presentation so a decoder's STC is primed.
 const PCR_LEAD_TICKS: u64 = 9_000;
+/// 90 kHz ticks, beyond one tick of the coarsest track timescale, that a seam
+/// PCR keeping the stream origin stands ahead of the sample that opens it:
+/// one for the floor of the origin re-expressed in a sample's timescale and
+/// one for the nearest rounding onto the ordering clock. Two samples of one
+/// instant on different timescales land at most that far apart (the source's
+/// own rounding onto its timescale adds the timescale tick), so the PCR
+/// precedes both. See [`TsMuxStage::seam_slack`].
+const SEAM_ROUNDING_TICKS: u64 = 2;
 
 /// Elementary-stream class recovered from a track's [`CodecConfig`], selecting
 /// the `stream_type`, PES `stream_id` family, and per-sample payload framing.
@@ -790,6 +820,10 @@ pub struct TsMuxStage {
     /// the report of those not yet taken.
     clamped_samples: u64,
     clamp_damage: Option<Damage>,
+    /// Per-track breaks that re-anchored the whole stream, and the report of
+    /// those not yet taken.
+    reanchored_breaks: u64,
+    reanchor_damage: Option<Damage>,
     /// Each track's PID and `stream_id`, kept for the track's whole life.
     ids: IdAllocator,
     /// The PAT/PMT were written since the last packet left the muxer.
@@ -798,6 +832,12 @@ pub struct TsMuxStage {
     /// flagged discontinuous, goes out ahead of every packet of the new time
     /// base (§2.4.3.5). See [`Self::emit_clock_pcr`].
     seam_pcr_due: bool,
+    /// A sample with a decode time was fed since the last break.
+    timed_since_break: bool,
+    /// The latest key fed before the per-track breaks of a seam that waits
+    /// for its first timed sample: where an untimed sample fed meanwhile
+    /// stands, on the old time base.
+    old_base_at: Option<u64>,
     /// A PCR has been emitted: the stream's clock is open.
     clock_opened: bool,
     /// The track set changed since `pat`/`pmt` were built: they still describe
@@ -837,6 +877,10 @@ struct StageTrack {
     /// The track's PMT entry is new: a PAT/PMT must stand ahead of its first
     /// packet.
     awaiting_psi: bool,
+    /// A per-track break waits for the track's first timed sample, which is
+    /// placed against the stream origin (or re-anchors the stream when it
+    /// decodes before it).
+    restarted: bool,
 }
 
 impl StageTrack {
@@ -848,6 +892,7 @@ impl StageTrack {
             last_order: 0,
             sections_cc: None,
             awaiting_psi: false,
+            restarted: false,
         }
     }
 }
@@ -909,9 +954,13 @@ impl TsMuxStage {
             es_info_damage: VecDeque::new(),
             clamped_samples: 0,
             clamp_damage: None,
+            reanchored_breaks: 0,
+            reanchor_damage: None,
             ids: IdAllocator::retaining(),
             psi_fresh: false,
             seam_pcr_due: false,
+            timed_since_break: false,
+            old_base_at: None,
             clock_opened: false,
             psi_outdated: false,
             psi_markers_held: 0,
@@ -936,6 +985,7 @@ impl TsMuxStage {
             .or_else(|| self.backward_damage.take())
             .or_else(|| self.es_info_damage.pop_front())
             .or_else(|| self.clamp_damage.take())
+            .or_else(|| self.reanchor_damage.take())
     }
 
     /// The configured PAT/PMT repetition interval (`None` = written once).
@@ -1135,12 +1185,27 @@ impl TsMuxStage {
     /// the next sample's `dts` (a new time base that starts at the origin
     /// again, wherever the source's timestamps went) and makes the PAT/PMT
     /// due at the seam, from where they repeat on the new base.
+    ///
+    /// A break of one track keeps the origin: the track restarts against it,
+    /// and its first timed sample places it (#5029). When that sample decodes
+    /// before the origin the stream is re-anchored there instead of clamping
+    /// it, reported as `TimelineRepaired` ([`Self::reanchor_at_break`]). A
+    /// break of the PCR track is a new time base for the programme, opened
+    /// with a flagged PCR by the first timed sample of a track that broke; an
+    /// untimed sample, or one of a track that did not break, stays on the old
+    /// base until then.
     fn restart_timeline(&mut self, track: Option<TrackId>) -> Result<()> {
         self.release_all()?;
+        self.timed_since_break = false;
+        self.old_base_at = match track {
+            None => None,
+            Some(_) => self.old_base_at.max(self.last_fed_at),
+        };
         self.mark_discontinuity(track);
         let mut pcr_track_restarts = false;
         for held in &mut self.tracks {
             if track.is_none_or(|named| named == held.spec.track_id) {
+                held.restarted = track.is_some();
                 held.next = 0;
                 held.last_order = 0;
                 pcr_track_restarts |= held
@@ -1157,13 +1222,64 @@ impl TsMuxStage {
                 self.prev_at = None;
                 None
             }
+            // The programme clock waits for the new time base's first timed
+            // sample: until then the stream stands where it was.
+            Some(_) if pcr_track_restarts || self.seam_pcr_due => self.last_fed_at,
             Some(_) => self.tracks.iter().map(|held| held.last_order).max(),
         };
         if pcr_track_restarts {
             self.last_pcr_at = None;
             self.next_fill_at = None;
             self.last_pcr_emitted = None;
+            // The PCR track carries the programme clock (§2.4.2.2): its break
+            // is a new time base for the programme, opened by a flagged PCR
+            // ahead of its first packet, with the PAT/PMT due there.
+            self.seam_pcr_due = true;
+            self.psi_due = self.psi_interval_ticks.map(|_| 0);
+            self.prev_at = None;
         }
+        Ok(())
+    }
+
+    /// 90 kHz ticks a seam that keeps the stream origin opens ahead of its
+    /// first sample: one tick of the coarsest track timescale plus
+    /// [`SEAM_ROUNDING_TICKS`].
+    fn seam_slack(&self) -> u64 {
+        self.tracks
+            .iter()
+            .map(|held| TS_CLOCK_HZ.div_ceil(u64::from(held.spec.timescale.get())))
+            .max()
+            .unwrap_or(0)
+            .saturating_add(SEAM_ROUNDING_TICKS)
+    }
+
+    /// Re-anchor the whole stream on the next sample's `dts`, a per-track
+    /// break having moved a track below the origin. While nothing timed was
+    /// fed since the break, the break itself becomes the new time base's seam
+    /// (what was held goes out on the old one first, and every PID's next
+    /// packet is marked, as at a full-stream break: a mark already pending is
+    /// kept, one spent on the old base is armed again); otherwise the stream
+    /// breaks here, as at a full-stream `Discontinuity`.
+    fn reanchor_at_break(&mut self) -> Result<()> {
+        if self.timed_since_break {
+            return self.restart_timeline(None);
+        }
+        self.release_all()?;
+        self.last_fed_at = None;
+        self.old_base_at = None;
+        self.mark_discontinuity(None);
+        for held in &mut self.tracks {
+            held.next = 0;
+            held.last_order = 0;
+            held.restarted = false;
+        }
+        self.origin = None;
+        self.psi_due = self.psi_interval_ticks.map(|_| 0);
+        self.prev_at = None;
+        self.seam_pcr_due = true;
+        self.last_pcr_at = None;
+        self.next_fill_at = None;
+        self.last_pcr_emitted = None;
         Ok(())
     }
 
@@ -1182,14 +1298,6 @@ impl TsMuxStage {
         }
     }
 
-    /// The stream's current position on the PCR timeline (the latest fed
-    /// key), in `timescale`: where a sample with no timing at all is stamped,
-    /// so its PTS lies beside the clock rather than back at the origin.
-    fn running_time(&self, timescale: Timescale) -> i64 {
-        let fed = i64::try_from(self.last_fed_at.unwrap_or(0)).unwrap_or(i64::MAX);
-        rescale_i64(fed, TS_CLOCK, timescale, Rounding::Floor)
-    }
-
     /// Feed one coded sample.
     fn push_sample(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
         sample.require_no_key_group(track_id, "the TS muxer")?;
@@ -1205,10 +1313,62 @@ impl TsMuxStage {
         }
         let timescale = self.tracks[index].spec.timescale;
         let dts = sample.timing.and_then(|t| t.dts());
+        let restarted = self.tracks[index].restarted;
+        if let Some(dts) = dts
+            && core::mem::take(&mut self.tracks[index].restarted)
+            && let Some((ticks, scale)) = self.origin
+            && dts < rescale_i64(ticks, scale, timescale, Rounding::Floor)
+        {
+            // A per-track break restarts the track against the stream origin
+            // (one programme clock, §2.4.2.2), which cannot place a time
+            // before the origin: the stream starts a new time base there, as
+            // at a full-stream break, and the repair is reported.
+            self.reanchor_at_break()?;
+            self.reanchored_breaks = self.reanchored_breaks.saturating_add(1);
+            self.reanchor_damage = Some(reanchored_damage(track_id, self.reanchored_breaks));
+        }
+        self.timed_since_break |= dts.is_some();
+        let origin_kept = self.origin.is_some();
         if let Some(dts) = dts
             && self.origin.is_none()
         {
             self.origin = Some((dts, timescale));
+        }
+        // After a per-track break of the PCR track the origin stays, so the
+        // new time base's position is known only from the first timed sample
+        // of a track that broke: an untimed sample, or one of a track that
+        // did not break, stays on the old base and does not open the seam.
+        // When the seam opens, what the old base still holds goes out first;
+        // the tracks that did not break stay unmarked.
+        let on_pcr_pid = self.pcr_pid.is_some()
+            && self.pcr_pid == self.tracks[index].plan.as_ref().map(|plan| plan.pid);
+        let new_base_sample = dts.is_some() && (restarted || on_pcr_pid);
+        let seam_opens = self.seam_pcr_due && (!origin_kept || new_base_sample);
+        let seam_waits = self.seam_pcr_due && !seam_opens;
+        // The PCR track's own first sample carries the new base's flagged PCR
+        // in its PES, keyed early enough to stand ahead of another track's
+        // sample of the same instant.
+        let own_seam = seam_opens && origin_kept && on_pcr_pid;
+        if seam_opens && origin_kept {
+            self.release_all()?;
+            self.last_fed_at = None;
+            self.old_base_at = None;
+            self.prev_at = None;
+            self.psi_due = self.psi_interval_ticks.map(|_| 0);
+            let waiting: Vec<TrackId> = self
+                .tracks
+                .iter()
+                .filter(|held| held.restarted)
+                .map(|held| held.spec.track_id)
+                .collect();
+            for track in waiting {
+                // Its break's mark may have gone on an untimed packet of the
+                // old base: its first packet of the new one is marked too.
+                self.mark_discontinuity(Some(track));
+            }
+            for held in &mut self.tracks {
+                held.last_order = 0;
+            }
         }
         let base = self
             .origin
@@ -1218,7 +1378,10 @@ impl TsMuxStage {
             Some(dts) => dts.checked_sub(base).ok_or(Error::InvalidInput(
                 "sample decode time is more than i64 ticks from the timeline origin",
             ))?,
-            None if sample.timing.is_none() => self.running_time(timescale),
+            None if sample.timing.is_none() && seam_waits => {
+                running_time(self.old_base_at.max(self.last_fed_at), timescale)
+            }
+            None if sample.timing.is_none() => running_time(self.last_fed_at, timescale),
             None => self.tracks[index].next,
         };
         let duration = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
@@ -1230,15 +1393,28 @@ impl TsMuxStage {
         }
         let dts_local = local.max(0) as u64;
         let dts90 = rescale(dts_local, timescale) + PCR_LEAD_TICKS;
-        let sort_key =
-            rescale_for_ordering(dts_local, timescale).max(self.tracks[index].last_order);
+        let ordering = rescale_for_ordering(dts_local, timescale);
+        let ordering = if own_seam {
+            ordering.saturating_sub(self.seam_slack())
+        } else {
+            ordering
+        };
+        let sort_key = ordering.max(self.tracks[index].last_order);
         self.tracks[index].last_order = sort_key;
         self.last_fed_at = Some(self.last_fed_at.map_or(sort_key, |fed| fed.max(sort_key)));
         let opens_the_clock = !self.clock_opened
             && self.pcr_pid.is_some()
             && self.pcr_pid != self.tracks[index].plan.as_ref().map(|plan| plan.pid);
-        if core::mem::take(&mut self.seam_pcr_due) {
-            self.emit_clock_pcr(sort_key, true);
+        if seam_opens {
+            self.seam_pcr_due = false;
+            if !own_seam {
+                let at = if origin_kept {
+                    sort_key.saturating_sub(self.seam_slack())
+                } else {
+                    sort_key
+                };
+                self.emit_clock_pcr(at, true);
+            }
         } else if opens_the_clock {
             self.emit_clock_pcr(sort_key, false);
         }
