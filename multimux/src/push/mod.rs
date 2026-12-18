@@ -647,9 +647,7 @@ fn publish_metrics<T: PushTransport>(
 /// Returns the [`PushMetrics`] accumulated for the lifetime of this task.
 /// Cancellation is cooperative via `cancel` — the loop checks it between
 /// drain steps (never mid-`send`).
-#[cfg(all(test, feature = "whip", feature = "whep"))]
-static DRIVE_PUSH_TURNS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-
+///
 /// Drives one push task from a trunk to its destination until cancellation, returning its accumulated metrics.
 pub async fn drive_push<T: PushTransport>(
     trunk: Arc<Trunk>,
@@ -658,6 +656,23 @@ pub async fn drive_push<T: PushTransport>(
     _format: PushFormat,
     reconnect: broadcast_net::backoff::ReconnectPolicy,
     cancel: CancellationToken,
+) -> PushMetrics {
+    drive_push_counted::<T>(trunk, url, config, _format, reconnect, cancel, None).await
+}
+
+/// A push driver's loop-iteration counter. Production passes `None`; the
+/// backoff test hands its own driver a `Some`, so the turns it reads are
+/// that driver's alone and another test's driver cannot move them.
+type TurnCounter = Option<Arc<AtomicU64>>;
+
+async fn drive_push_counted<T: PushTransport>(
+    trunk: Arc<Trunk>,
+    url: String,
+    config: T::Config,
+    _format: PushFormat,
+    reconnect: broadcast_net::backoff::ReconnectPolicy,
+    cancel: CancellationToken,
+    turns: TurnCounter,
 ) -> PushMetrics {
     // The destination as it may appear in a log line: a push URL carries
     // credentials in its userinfo and a stream key in its path/query, none of
@@ -684,8 +699,9 @@ pub async fn drive_push<T: PushTransport>(
     let _ = _format;
 
     loop {
-        #[cfg(all(test, feature = "whip", feature = "whep"))]
-        DRIVE_PUSH_TURNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if let Some(turns) = &turns {
+            turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
         if cancel.is_cancelled() {
             close_connected(&mut session).await;
             return publish_metrics(metrics, &mut session, written_bytes);
@@ -1227,17 +1243,14 @@ mod tests {
 
         #[async_trait::async_trait]
         impl PushTransport for CountingFailsTransport {
-            type Config = ();
+            type Config = Arc<AtomicU64>;
             type Error = CountingFailsError;
 
-            async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+            async fn connect(_url: &str, turns: &Self::Config) -> Result<Self, Self::Error> {
                 DIALS
                     .lock()
                     .unwrap_or_else(std::sync::PoisonError::into_inner)
-                    .push((
-                        std::time::Instant::now(),
-                        DRIVE_PUSH_TURNS.load(Ordering::Relaxed),
-                    ));
+                    .push((std::time::Instant::now(), turns.load(Ordering::Relaxed)));
                 Err(CountingFailsError)
             }
 
@@ -1252,7 +1265,7 @@ mod tests {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
-        DRIVE_PUSH_TURNS.store(0, Ordering::Relaxed);
+        let turns = Arc::new(AtomicU64::new(0));
         let trunk = Trunk::new(crate::source::base_trunk_config().with_segment_capacity(nz(64)));
         // A live sample stream: every `trunk.listen()` resolves at once, so
         // the loop's own 250 ms wake-up cap is not what paces it.
@@ -1288,13 +1301,14 @@ mod tests {
             Duration::from_secs(30),
             broadcast_net::backoff::RetryLimit::Forever,
         );
-        let run = tokio::spawn(drive_push::<CountingFailsTransport>(
+        let run = tokio::spawn(drive_push_counted::<CountingFailsTransport>(
             Arc::clone(&trunk),
             "srt://127.0.0.1:1/live".to_string(),
-            (),
+            Arc::clone(&turns),
             PushFormat::Ts,
             reconnect,
             cancel.clone(),
+            Some(Arc::clone(&turns)),
         ));
 
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
