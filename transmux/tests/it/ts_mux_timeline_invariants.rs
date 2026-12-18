@@ -10,7 +10,7 @@
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
-use test_harness::ts_timeline::{Tracks, check, stream};
+use test_harness::ts_timeline::{Stream, Tracks, check, stream};
 use transmux::mux_stage::MuxOutput;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
@@ -31,7 +31,12 @@ fn splice_null() -> Vec<u8> {
 /// `seed`'s stream through a fresh `TsMuxStage`: the first broken invariant,
 /// or `Ok`.
 fn run(seed: u64, tracks: &Tracks) -> Result<(), String> {
-    let generated = stream(seed, tracks, true);
+    run_generated(stream(seed, tracks, true))
+}
+
+/// `generated` through a fresh `TsMuxStage`: the first broken invariant, or
+/// `Ok`.
+fn run_generated(generated: Stream) -> Result<(), String> {
     let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
     let mut bytes = Vec::new();
     for input in generated.inputs {

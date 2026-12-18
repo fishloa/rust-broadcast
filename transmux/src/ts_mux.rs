@@ -800,6 +800,13 @@ pub struct TsMuxStage {
     seam_pcr_due: bool,
     /// A PCR has been emitted: the stream's clock is open.
     clock_opened: bool,
+    /// The track set changed since `pat`/`pmt` were built: they still describe
+    /// the set of the packets held ahead of the change's PSI marker.
+    psi_outdated: bool,
+    /// PSI markers held in `pending`: while one is, a repetition restates the
+    /// set already on the wire, so the new set's PMT never precedes a packet
+    /// of the old one (#5029).
+    psi_markers_held: usize,
     out: VecDeque<MuxOutput>,
 }
 
@@ -906,6 +913,8 @@ impl TsMuxStage {
             psi_fresh: false,
             seam_pcr_due: false,
             clock_opened: false,
+            psi_outdated: false,
+            psi_markers_held: 0,
             out: VecDeque::new(),
         }
     }
@@ -957,9 +966,13 @@ impl TsMuxStage {
                 if self.tracks[index].spec == spec {
                     return Ok(());
                 }
+                self.keep_wire_psi()?;
                 self.tracks[index].spec = spec;
             }
-            None => self.tracks.push(StageTrack::new(spec)),
+            None => {
+                self.keep_wire_psi()?;
+                self.tracks.push(StageTrack::new(spec));
+            }
         }
         self.rebuild_plans()?;
         let live = self.started || !self.pending.is_empty();
@@ -982,11 +995,11 @@ impl TsMuxStage {
             .iter()
             .find(|t| t.spec.track_id == track)
             .and_then(|t| t.plan.as_ref().map(|p| p.pid));
-        let before = self.tracks.len();
-        self.tracks.retain(|t| t.spec.track_id != track);
-        if self.tracks.len() == before {
+        if !self.tracks.iter().any(|t| t.spec.track_id == track) {
             return Ok(());
         }
+        self.keep_wire_psi()?;
+        self.tracks.retain(|t| t.spec.track_id != track);
         if self.tracks.is_empty() {
             return Err(Error::TrackRemovalNotCarried { stage: "ts" });
         }
@@ -1012,6 +1025,19 @@ impl TsMuxStage {
         }
         let key = self.last_fed_at.unwrap_or(0);
         insert_psi_marker(&mut self.pending, key, TIELESS);
+        self.psi_markers_held += 1;
+    }
+
+    /// Before the track set changes while packets of the current set may
+    /// still be held, build the current set's PAT/PMT if nothing has yet, so
+    /// the PSI written ahead of those packets describes them, not the set
+    /// that follows (#5029).
+    fn keep_wire_psi(&mut self) -> Result<()> {
+        let live = self.started || !self.pending.is_empty();
+        if live && (self.pat.is_none() || self.pmt.is_none()) {
+            self.build_psi()?;
+        }
+        Ok(())
     }
 
     /// Re-derive each announced track's elementary stream, the PCR PID and the
@@ -1050,8 +1076,7 @@ impl TsMuxStage {
             self.pcr_cc = previous_cc(self.continuity.next_for(pid));
         }
         self.pcr_pid = pcr_pid;
-        self.pat = None;
-        self.pmt = None;
+        self.psi_outdated = true;
         Ok(())
     }
 
@@ -1224,6 +1249,7 @@ impl TsMuxStage {
                 .any(|held| held.psi && (held.order, held.track_index) < (sort_key, index as u32))
         {
             insert_psi_marker(&mut self.pending, sort_key, 0);
+            self.psi_markers_held += 1;
         }
 
         if self.tracks[index]
@@ -1436,8 +1462,9 @@ impl TsMuxStage {
         for tagged in pending.drain(..ready) {
             let key = tagged.order;
             if tagged.psi {
-                if !(self.started && self.psi_fresh && self.pat.is_some()) {
-                    self.write_psi(&mut bytes)?;
+                self.psi_markers_held = self.psi_markers_held.saturating_sub(1);
+                if !(self.started && self.psi_fresh && self.pat.is_some() && !self.psi_outdated) {
+                    self.write_psi(&mut bytes, true)?;
                     self.started = true;
                     self.psi_due = self
                         .psi_interval_ticks
@@ -1445,9 +1472,10 @@ impl TsMuxStage {
                 }
                 continue;
             }
+            let refresh = self.psi_markers_held == 0;
             if !self.started {
                 self.started = true;
-                self.write_psi(&mut bytes)?;
+                self.write_psi(&mut bytes, refresh)?;
                 self.psi_due = self
                     .psi_interval_ticks
                     .map(|interval| key.saturating_add(interval));
@@ -1455,7 +1483,7 @@ impl TsMuxStage {
                 && key >= due
                 && self.prev_at != Some(key)
             {
-                self.write_psi(&mut bytes)?;
+                self.write_psi(&mut bytes, refresh)?;
                 self.psi_due = Some(key.saturating_add(interval));
             }
             self.prev_at = Some(key);
@@ -1469,23 +1497,36 @@ impl TsMuxStage {
         Ok(())
     }
 
-    /// Packetise the current PAT + PMT with the running per-PID continuity
-    /// counters and append them to `bytes`.
-    fn write_psi(&mut self, bytes: &mut Vec<u8>) -> Result<()> {
-        if self.pat.is_none() || self.pmt.is_none() {
-            let Some(pcr_pid) = self.pcr_pid else {
+    /// Build the PAT + PMT of the current track set (nothing before a
+    /// carriable track gives the programme a PCR PID).
+    fn build_psi(&mut self) -> Result<()> {
+        let Some(pcr_pid) = self.pcr_pid else {
+            return Ok(());
+        };
+        let ordered: Vec<EsPlan> = self.tracks.iter().filter_map(|t| t.plan.clone()).collect();
+        let pmt_v0 = build_pmt_section(pcr_pid, &ordered, 0)?;
+        let version = self.continuity.pmt_version_for(pmt_v0.clone());
+        let pmt = if version == 0 {
+            pmt_v0
+        } else {
+            build_pmt_section(pcr_pid, &ordered, version)?
+        };
+        self.pat = Some(build_pat_section(PMT_PID)?);
+        self.pmt = Some(pmt);
+        self.psi_outdated = false;
+        Ok(())
+    }
+
+    /// Packetise the PAT + PMT with the running per-PID continuity counters
+    /// and append them to `bytes`: the current track set's when `refresh`
+    /// (no change waits for its PSI marker), else the set already on the
+    /// wire.
+    fn write_psi(&mut self, bytes: &mut Vec<u8>, refresh: bool) -> Result<()> {
+        if self.pat.is_none() || self.pmt.is_none() || (refresh && self.psi_outdated) {
+            self.build_psi()?;
+            if self.pat.is_none() || self.pmt.is_none() {
                 return Ok(());
-            };
-            let ordered: Vec<EsPlan> = self.tracks.iter().filter_map(|t| t.plan.clone()).collect();
-            let pmt_v0 = build_pmt_section(pcr_pid, &ordered, 0)?;
-            let version = self.continuity.pmt_version_for(pmt_v0.clone());
-            let pmt = if version == 0 {
-                pmt_v0
-            } else {
-                build_pmt_section(pcr_pid, &ordered, version)?
-            };
-            self.pat = Some(build_pat_section(PMT_PID)?);
-            self.pmt = Some(pmt);
+            }
         }
         let pat = self.pat.take().expect("built above");
         let mut pat_cc = self.continuity.next_for(PAT_PID);
@@ -1541,7 +1582,7 @@ impl Stage for TsMuxStage {
             // A batch mux with no samples still writes the PSI once.
             self.started = true;
             let mut bytes = Vec::new();
-            self.write_psi(&mut bytes)?;
+            self.write_psi(&mut bytes, true)?;
             self.out.push_back(MuxOutput::Bytes(bytes.into()));
         }
         self.release_all()

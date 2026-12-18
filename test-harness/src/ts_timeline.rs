@@ -5,8 +5,10 @@
 //! full-stream `Discontinuity`s: forward and backward jumps, one below the
 //! first origin, one of an hour or more, back-to-back breaks, optional video
 //! stalls, an optional PCR PID change (video joining an audio-only start) and
-//! optional untimed SCTE-35 cues. [`check`] reads a muxer's output back and
-//! reports the first invariant it breaks.
+//! optional untimed SCTE-35 cues. [`stream_per_track`] joins the same
+//! timelines with one per-track `Discontinuity` for each announced track
+//! instead (#5029). [`check`] reads a muxer's output back and reports the
+//! first invariant it breaks.
 
 use broadcast_common::clock33::{MARKED_FIELD_LEN, unpack_marked};
 use broadcast_core::ids::TrackId;
@@ -140,6 +142,17 @@ pub struct Stream {
     pub bases_ms: Vec<i64>,
     /// Full-stream breaks with samples after them: one flagged PCR each.
     pub breaks: usize,
+    /// Seams whose new timeline starts below the first timeline's origin.
+    pub below_origin: usize,
+}
+
+/// How a generated stream joins its timelines.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Seam {
+    /// One `Discontinuity { track: None }`.
+    Stream,
+    /// One `Discontinuity { track: Some(_) }` per announced track.
+    PerTrack,
 }
 
 fn video_frame(dts: i64, duration: i64) -> Sample {
@@ -183,6 +196,30 @@ fn data_sample(timed: Option<i64>) -> Sample {
 /// may have its video stalled for part or all of it, and may carry SCTE-35
 /// cues and a private data track with timed and untimed samples.
 pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream {
+    generate(seed, tracks, allow_pcr_pid_change, Seam::Stream)
+}
+
+/// [`stream`] with every seam given as one per-track `Discontinuity` for each
+/// track announced so far (the shape a demuxer that reports breaks per PID
+/// emits), so a seam below the first origin is a per-track break below it.
+pub fn stream_per_track(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream {
+    generate(seed, tracks, allow_pcr_pid_change, Seam::PerTrack)
+}
+
+fn seam(inputs: &mut Vec<MuxInput>, kind: Seam, announced: &[TrackId]) {
+    match kind {
+        Seam::Stream => inputs.push(MuxInput::Discontinuity { track: None }),
+        Seam::PerTrack => {
+            for track in announced {
+                inputs.push(MuxInput::Discontinuity {
+                    track: Some(*track),
+                });
+            }
+        }
+    }
+}
+
+fn generate(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool, kind: Seam) -> Stream {
     let mut rng = Rng::new(seed);
     let timelines = usize::try_from(rng.range(2, 6)).expect("small");
     let cues = rng.chance(50);
@@ -203,6 +240,7 @@ pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream 
     }
     let first_base = rng.range(10_000, 100_000);
     let mut bases_ms = Vec::new();
+    let mut below_origin = 0;
     let mut units = 0;
     let mut previous_end = first_base;
     let mut video_announced = !pcr_pid_change;
@@ -215,9 +253,22 @@ pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream 
             _ => rng.range(0, previous_end.max(1)),
         };
         if timeline > 0 {
-            inputs.push(MuxInput::Discontinuity { track: None });
+            let mut announced = vec![tracks.audio.track_id];
+            if video_announced {
+                announced.push(tracks.video.track_id);
+            }
+            if cues {
+                announced.push(tracks.cues.track_id);
+            }
+            if data {
+                announced.push(tracks.data.track_id);
+            }
+            seam(&mut inputs, kind, &announced);
             if rng.chance(25) {
-                inputs.push(MuxInput::Discontinuity { track: None });
+                seam(&mut inputs, kind, &announced);
+            }
+            if base < first_base {
+                below_origin += 1;
             }
         }
         bases_ms.push(base);
@@ -303,6 +354,7 @@ pub fn stream(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool) -> Stream 
         pcr_pid_change,
         bases_ms,
         breaks: timelines - 1,
+        below_origin,
     }
 }
 
@@ -409,9 +461,9 @@ pub struct Report {
 /// - Continuity counters advance by one on each payload packet of a PID and
 ///   stay put on an adaptation-only one, unless the packet sets
 ///   `discontinuity_indicator` (§2.4.3.3).
-/// - PCRs appear only on the PMT's `PCR_PID` (the PID a PMT update just moved
-///   them from stays accepted until the first PCR on the new one: the update
-///   can precede the old carrier's last packets, #5029), strictly increase and are at
+/// - PCRs appear only on the `PCR_PID` of the PMT last written before them, so
+///   a PMT naming a new PCR PID never precedes a packet that still carries the
+///   PCR on the old one (#5029); they strictly increase and are at
 ///   most 100 ms apart (§2.7.2) except at a PCR flagged discontinuous
 ///   (§2.4.3.5); and, flagged or not, no run of PES between two PCRs spans
 ///   more than 100 ms of decode time, so a timeline without a PCR fails.
@@ -473,7 +525,6 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
     let mut flagged_pids: std::collections::BTreeSet<u16> = std::collections::BTreeSet::new();
     let mut last_pcr: Option<u64> = None;
     let mut pcr_pid: Option<u16> = None;
-    let mut outgoing_pcr_pid: Option<u16> = None;
     let mut span: Option<(u64, u64)> = None;
     let mut elapsed = 0u64;
     let mut last_psi: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
@@ -488,15 +539,11 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
         if packet.pid == PMT_PID
             && packet.pusi
             && let Some(pid) = packet.payload.and_then(pmt_pcr_pid)
-            && pcr_pid != Some(pid)
         {
-            outgoing_pcr_pid = pcr_pid;
             pcr_pid = Some(pid);
         }
         if let Some(pcr) = packet.pcr {
-            if pcr_pid == Some(packet.pid) {
-                outgoing_pcr_pid = None;
-            } else if outgoing_pcr_pid != Some(packet.pid) {
+            if pcr_pid != Some(packet.pid) {
                 return Err(format!(
                     "packet {index}: PCR on PID {:#x}, the PMT's PCR_PID is {pcr_pid:?}",
                     packet.pid
