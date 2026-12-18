@@ -361,6 +361,112 @@ fn generate(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool, kind: Seam) 
     }
 }
 
+/// One timeline on which only the PCR-carrying video track breaks, one to
+/// four times, while audio, SCTE-35 cues and a private data track carry on
+/// (#5029): each break is a per-track `Discontinuity` of the video, whose
+/// frames resume on the same timeline, sometimes after a stall. Each break
+/// the video resumes after is one flagged PCR (`breaks`).
+pub fn stream_pcr_track_breaks(seed: u64, tracks: &Tracks) -> Stream {
+    let mut rng = Rng::new(seed);
+    let base = rng.range(10_000, 100_000);
+    let length = rng.range(1_000, 3_000);
+    let cues = rng.chance(50);
+    let data = rng.chance(50);
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video_rate = i64::from(tracks.video.timescale.get());
+    let data_rate = i64::from(tracks.data.timescale.get());
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(tracks.audio.clone())),
+        MuxInput::Track(Box::new(tracks.video.clone())),
+    ];
+    if cues {
+        inputs.push(MuxInput::Track(Box::new(tracks.cues.clone())));
+    }
+    if data {
+        inputs.push(MuxInput::Track(Box::new(tracks.data.clone())));
+    }
+    let wanted = usize::try_from(rng.range(1, 4)).expect("small");
+    let mut break_at: Vec<i64> = (0..wanted)
+        .map(|_| {
+            rng.range(VIDEO_FRAME_MS, length - VIDEO_FRAME_MS) / VIDEO_FRAME_MS * VIDEO_FRAME_MS
+        })
+        .collect();
+    break_at.sort_unstable();
+    break_at.dedup();
+    let mut units = 0;
+    let mut breaks = 0;
+    let mut video_ms = 0i64;
+    let mut audio_index = 0i64;
+    let mut stalled_until = None;
+    let mut broken = false;
+    loop {
+        let audio_ms = audio_index * AAC_FRAME_SAMPLES * 1_000 / audio_rate;
+        if video_ms >= length && audio_ms >= length {
+            break;
+        }
+        let now_ms = if video_ms <= audio_ms && video_ms < length {
+            if break_at.contains(&video_ms) && stalled_until.is_none() {
+                inputs.push(MuxInput::Discontinuity {
+                    track: Some(tracks.video.track_id),
+                });
+                broken = true;
+                if rng.chance(50) {
+                    stalled_until = Some(video_ms + rng.range(1, 10) * VIDEO_FRAME_MS);
+                }
+            }
+            if stalled_until.is_some_and(|until| video_ms < until) {
+                video_ms += VIDEO_FRAME_MS;
+                continue;
+            }
+            stalled_until = None;
+            if core::mem::take(&mut broken) {
+                breaks += 1;
+            }
+            inputs.push(MuxInput::Sample {
+                track: tracks.video.track_id,
+                sample: video_frame(
+                    (base + video_ms) * video_rate / 1_000,
+                    VIDEO_FRAME_MS * video_rate / 1_000,
+                ),
+            });
+            units += 1;
+            video_ms += VIDEO_FRAME_MS;
+            video_ms - VIDEO_FRAME_MS
+        } else {
+            inputs.push(MuxInput::Sample {
+                track: tracks.audio.track_id,
+                sample: audio_frame(base * audio_rate / 1_000 + audio_index * AAC_FRAME_SAMPLES),
+            });
+            units += 1;
+            audio_index += 1;
+            audio_ms
+        };
+        if cues && rng.chance(2) {
+            inputs.push(MuxInput::Sample {
+                track: tracks.cues.track_id,
+                sample: cue(&tracks.cue),
+            });
+            units += 1;
+        }
+        if data && rng.chance(5) {
+            let timed = rng.chance(50).then(|| (base + now_ms) * data_rate / 1_000);
+            inputs.push(MuxInput::Sample {
+                track: tracks.data.track_id,
+                sample: data_sample(timed),
+            });
+            units += 1;
+        }
+    }
+    Stream {
+        inputs,
+        units,
+        pcr_pid_change: false,
+        bases_ms: vec![base],
+        breaks,
+        below_origin: 0,
+    }
+}
+
 /// Two PCR-affecting track-set changes inside one held window (#5029): an
 /// audio-only programme is joined by video (the PCR moves to it), the video
 /// sends one frame at the very instant of an audio frame (the same ordering

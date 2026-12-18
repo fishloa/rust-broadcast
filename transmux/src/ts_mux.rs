@@ -1255,9 +1255,14 @@ impl TsMuxStage {
             Some(_) => self.tracks.iter().map(|held| held.last_order).max(),
         };
         if pcr_track_restarts {
-            self.last_pcr_at = None;
-            self.next_fill_at = None;
-            self.last_pcr_emitted = None;
+            // A full break starts the clock afresh; a break of the PCR track
+            // alone keeps the old base's clock running for the tracks that
+            // carry on until the new base opens.
+            if track.is_none() {
+                self.last_pcr_at = None;
+                self.next_fill_at = None;
+                self.last_pcr_emitted = None;
+            }
             // The PCR track carries the programme clock (§2.4.2.2): its break
             // is a new time base for the programme, opened by a flagged PCR
             // ahead of its first packet, with the PAT/PMT due there.
@@ -1382,6 +1387,9 @@ impl TsMuxStage {
             self.old_base_at = None;
             self.prev_at = None;
             self.psi_due = self.psi_interval_ticks.map(|_| 0);
+            self.last_pcr_at = None;
+            self.next_fill_at = None;
+            self.last_pcr_emitted = None;
             let waiting: Vec<TrackId> = self
                 .tracks
                 .iter()
@@ -1611,10 +1619,36 @@ impl TsMuxStage {
         else {
             return;
         };
+        let limit = previous.saturating_add(self.max_pcr_fill_ticks);
         if self.discontinuity_marks.contains(&pid) {
+            // The mark belongs to the new base's first PCR. While a break of
+            // the PCR track alone waits for it, the tracks that carry on keep
+            // the old base's clock, filled only as far as §2.4.2.2 requires.
+            if !(self.seam_pcr_due && self.origin.is_some()) {
+                return;
+            }
+            let mut at = self
+                .last_pcr_emitted
+                .map_or(previous, |last| last.max(previous));
+            while at.saturating_add(PCR_BOUND_TICKS) < before
+                && at.saturating_add(PCR_BOUND_TICKS) < limit
+            {
+                at = at.saturating_add(PCR_BOUND_TICKS);
+                let mut packet = [STUFFING_BYTE; TS_PACKET_SIZE];
+                write_pcr_only_packet(
+                    &mut packet,
+                    pid,
+                    ContinuityCounter::from_wire_masked(self.pcr_cc),
+                    pcr_for(at + PCR_LEAD_TICKS),
+                    false,
+                );
+                insert_packet(&mut self.pending, at, TIELESS, packet);
+                self.last_pcr_emitted = Some(at);
+            }
+            self.last_pcr_at = Some(at);
+            self.next_fill_at = Some(next.max(at.saturating_add(MAX_PCR_INTERVAL_TICKS)));
             return;
         }
-        let limit = previous.saturating_add(self.max_pcr_fill_ticks);
         while next < before && next < limit {
             let mut packet = [STUFFING_BYTE; TS_PACKET_SIZE];
             write_pcr_only_packet(

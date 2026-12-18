@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
 use test_harness::ts_timeline::{
-    Stream, Tracks, check, stream, stream_per_track, stream_two_changes,
+    Stream, Tracks, check, stream, stream_pcr_track_breaks, stream_per_track, stream_two_changes,
 };
 use transmux::mux_stage::MuxOutput;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
@@ -123,6 +123,23 @@ fn two_held_track_changes_each_write_their_own_set() {
         if let Err(violation) = run_generated(stream_two_changes(seed, &tracks), 0) {
             panic!("seed {seed}: {violation}");
         }
+    }
+}
+
+/// Only the PCR track breaks while the other tracks carry on: each break is
+/// one flagged PCR, every other invariant holds, and nothing is reported as
+/// damage (#5029).
+#[test]
+fn a_pcr_track_break_alone_keeps_the_ts_invariants() {
+    let tracks = Tracks::from_fixture(splice_null());
+    let mut failed = Vec::new();
+    for seed in SEED_RANGES.into_iter().flatten() {
+        if let Err(violation) = run_generated(stream_pcr_track_breaks(seed, &tracks), 0) {
+            failed.push((seed, violation));
+        }
+    }
+    if let Some((seed, violation)) = failed.first() {
+        panic!("{} seeds fail; seed {seed}: {violation}", failed.len());
     }
 }
 
