@@ -478,7 +478,10 @@ pub(super) fn merge_es_info_descriptors(
 ///   (`private/specs-verified/dvb/dvb-si/descriptors/en_303_560/15-pes-header-constraints-for-carriage-of-dvb-ttml-subtitles-in-a-pes.md`);
 /// - Dolby Vision (`DOVI_video_stream_descriptor`): §4.3, "A PTS value shall
 ///   be present in every PES header"
-///   (`private/specs-verified/dolby/vision/dolby-vision-streams-in-mpeg2-ts-v1.2.md`).
+///   (`private/specs-verified/dolby/vision/dolby-vision-streams-in-mpeg2-ts-v1.2.md`);
+/// - DVB bitmap subtitles (`subtitling_descriptor`): kept conservatively, as
+///   before #5035, until the ETSI EN 300 743 PES constraints are transcribed
+///   (#5038).
 pub(super) fn data_requires_pts(descriptors: &[u8]) -> bool {
     use dvb_si::descriptors::extension::{ExtensionBodyDef, TtmlSubtitling};
     let mut vanc_registered = false;
@@ -490,7 +493,8 @@ pub(super) fn data_requires_pts(descriptors: &[u8]) -> bool {
             dvb_si::descriptors::vbi_data::TAG
             | dvb_si::descriptors::vbi_teletext::TAG
             | dvb_si::descriptors::teletext::TAG
-            | dvb_si::descriptors::dovi_video_stream::TAG => true,
+            | dvb_si::descriptors::dovi_video_stream::TAG
+            | dvb_si::descriptors::subtitling::TAG => true,
             dvb_si::descriptors::registration::TAG => {
                 vanc_registered |= entry.body.starts_with(&st291::VANC_FORMAT_IDENTIFIER_BYTES);
                 false

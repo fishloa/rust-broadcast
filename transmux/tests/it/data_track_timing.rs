@@ -173,17 +173,20 @@ fn data_samples_carry_their_own_pes_pts_or_none() {
     assert!(untimed > 0, "the capture carries unstamped subtitle PES");
 }
 
-/// #5022 carry-over: `TsMuxStage` writes an untimed data sample as a PES
-/// with no PTS (`PTS_DTS_flags = '00'`, ISO/IEC 13818-1 §2.4.3.7; the PTS
-/// spacing rule of §2.7.4 binds audio and video only), so france2's unstamped
-/// subtitle PES come back out of a TS to TS remux unstamped, and every
-/// stamped one keeps its stamp.
+/// #5022 carry-over: `TsMuxStage` writes an untimed sample of generic
+/// private data as a PES with no PTS (`PTS_DTS_flags = '00'`, ISO/IEC
+/// 13818-1 §2.4.3.7; the PTS spacing rule of §2.7.4 binds audio and video
+/// only). france2's subtitle PIDs carry unstamped PES between stamped ones;
+/// with their `subtitling_descriptor` removed they are generic private data
+/// and come back out of a TS to TS remux unstamped, every stamped one keeping
+/// its stamp. As DVB subtitles proper they keep a running-time PTS,
+/// conservatively, until the EN 300 743 PES constraints are transcribed
+/// (#5038).
 #[test]
 fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
+    use transmux::ir::DataIdentity;
     let data = test_fixtures::read("ts/france2.ts");
     let source = test_harness::collect::media_from_ts(&data).expect("demux france2.ts");
-    let remuxed = crate::ts_mux_stage::mux(&source);
-    let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
     let data_tracks = |media: &test_harness::collect::Collected| -> Vec<(usize, usize)> {
         media
             .tracks
@@ -200,10 +203,32 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
         before.iter().any(|&(untimed, _)| untimed > 0),
         "the source carries untimed data samples"
     );
+
+    let mut generic = test_harness::collect::media_from_ts(&data).expect("demux france2.ts");
+    for track in &mut generic.tracks {
+        if let CodecConfig::Data {
+            identity: DataIdentity::Ts { descriptors, .. },
+        } = &mut track.spec.config
+        {
+            descriptors.clear();
+            track.spec.es_info_descriptors.clear();
+        }
+    }
+    let remuxed = crate::ts_mux_stage::mux(&generic);
+    let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
     assert_eq!(
         data_tracks(&output),
         before,
-        "each data track keeps its (untimed, timed) sample counts through the remux"
+        "as generic private data, each track keeps its (untimed, timed) counts through the remux"
+    );
+
+    let remuxed = crate::ts_mux_stage::mux(&source);
+    let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
+    assert!(
+        data_tracks(&output)
+            .iter()
+            .all(|&(untimed, _)| untimed == 0),
+        "as DVB subtitles every PES keeps a PTS (#5038)"
     );
 }
 
@@ -211,11 +236,11 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
 /// time stamp for an untimed sample; generic private data does not. One case
 /// per descriptor that marks such a carriage (VBI_data, VBI_teletext,
 /// teletext, ST 2038 ANC with its "VANC" registration, DVB-TTML, Dolby
-/// Vision), and three that do not: no descriptor, a bare
+/// Vision, DVB subtitling), and three that do not: no descriptor, a bare
 /// 0xC4 tag without the "VANC" registration, and a language descriptor.
 #[test]
 fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
-    let cases: [(&str, Vec<u8>, bool); 9] = [
+    let cases: [(&str, Vec<u8>, bool); 10] = [
         ("VBI_data", vec![0x45, 2, 0x02, 0x00], true),
         (
             "VBI_teletext",
@@ -238,6 +263,11 @@ fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
             true,
         ),
         ("DOVI", vec![0xB0, 5, 1, 0, 0x10, 0x35, 0x00], true),
+        (
+            "subtitling",
+            vec![0x59, 8, b'f', b'r', b'a', 0x10, 0x00, 0x01, 0x00, 0x01],
+            true,
+        ),
         ("generic private data", Vec::new(), false),
         ("0xC4 without VANC", vec![0xC4, 0], false),
         (
