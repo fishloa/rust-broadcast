@@ -145,7 +145,10 @@ pub enum OutputKind {
     ///
     /// For an `rtp://` destination the RTP data goes to `port` and the RTCP
     /// sender reports go to `port + 1` (RFC 3550 §11); there is no RTCP-mux
-    /// option, so the destination must keep `port + 1` free for RTCP.
+    /// option, so the destination must keep `port + 1` free for RTCP, port
+    /// 65535 is refused at config validation, and an odd port is accepted
+    /// though §11 recommends an even one (RTCP on `port + 2` then). A raw
+    /// `udp://` destination needs no RTCP port.
     #[serde(rename = "udp_push")]
     UdpPush {
         /// Destination URL: `udp://host:port` (raw TS) or `rtp://host:port`
