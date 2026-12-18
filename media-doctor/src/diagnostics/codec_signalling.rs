@@ -104,10 +104,11 @@ struct CodecSignallingScan {
 }
 
 impl DiagnosticScan for CodecSignallingScan {
-    fn feed(&mut self, packet: &[u8], _report: &mut Report) {
+    fn feed(&mut self, packet: &[u8], report: &mut Report) {
         if self.video_pids.is_empty() && self.audio_pids.is_empty() {
             return;
         }
+        let index = self.assembler.packets_seen();
         let Self {
             video_pids,
             audio_pids,
@@ -116,21 +117,28 @@ impl DiagnosticScan for CodecSignallingScan {
             assembler,
         } = self;
         let mut wanted = |pid: Pid| video_pids.contains(&pid) || audio_pids.contains(&pid);
-        assembler.feed(packet, &mut wanted, &mut |payload, _packet_index, pid| {
+        let damages = assembler.feed(packet, &mut wanted, &mut |payload, _packet_index, pid| {
             observe(video_seen, audio_seen, payload, pid)
         });
+        for (pid, damage) in &damages {
+            super::codec_common::report_pes_damage(report, index, *pid, damage);
+        }
     }
 
     fn finish(&mut self, report: &mut Report) {
+        let index = self.assembler.packets_seen();
         let Self {
             video_seen,
             audio_seen,
             assembler,
             ..
         } = self;
-        assembler.finish(&mut |payload, _packet_index, pid| {
+        let damages = assembler.finish(&mut |payload, _packet_index, pid| {
             observe(video_seen, audio_seen, payload, pid)
         });
+        for (pid, damage) in &damages {
+            super::codec_common::report_pes_damage(report, index, *pid, damage);
+        }
 
         for (&pid, seen) in &*video_seen {
             if seen.any_au && !seen.structured {

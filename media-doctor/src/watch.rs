@@ -342,6 +342,10 @@ struct EsTrack {
     prev_decode: Option<u64>,
     /// A backward decode-timestamp jump has been observed on this PID.
     decode_anomaly: bool,
+    /// `PesAssembler` dropped bytes on this PID (a continuity gap that
+    /// discarded the unit in progress, a short bounded unit, trailing bytes
+    /// past a finished unit, or the unit cap).
+    pes_damaged: bool,
 }
 
 impl EsTrack {
@@ -353,6 +357,7 @@ impl EsTrack {
             structured: false,
             prev_decode: None,
             decode_anomaly: false,
+            pes_damaged: false,
         }
     }
 }
@@ -422,6 +427,10 @@ pub struct WatchSnapshot {
     /// Decode-timestamp anomaly per PID (only PIDs with a decode timestamp
     /// seen).
     pub pts_dts_anomaly: Vec<PidFlag>,
+    /// PES-assembly damage reports (`PesAssembler::take_damage`) observed.
+    pub pes_damage: u64,
+    /// PIDs on which `PesAssembler` dropped bytes.
+    pub pes_damaged: Vec<PidFlag>,
     /// Ingest clock of the most recently processed packet, in seconds.
     pub last_packet_clock_seconds: f64,
     /// Successive Media Playlists observed through
@@ -464,6 +473,7 @@ pub struct WatchState {
     scte35_in_past_total: u64,
     scte35_immediate_total: u64,
     pts_dts_anomalies_total: u64,
+    pes_damage_total: u64,
     hls_reload: crate::HlsReloadState,
     hls_reload_interval: Option<Duration>,
     next_hls_reload: Option<Duration>,
@@ -491,6 +501,7 @@ impl WatchState {
             scte35_in_past_total: 0,
             scte35_immediate_total: 0,
             pts_dts_anomalies_total: 0,
+            pes_damage_total: 0,
             hls_reload: crate::HlsReloadState::new(limits.hls_reload),
             hls_reload_interval: limits.hls_reload.reload_interval,
             next_hls_reload: None,
@@ -877,11 +888,24 @@ impl WatchState {
             return;
         }
 
-        let pes_bytes = track.assembler.feed(ts_packet.header.pusi, payload);
-        let Some(pes_bytes) = pes_bytes else {
-            return;
-        };
-        self.process_es_unit(pid, &pes_bytes);
+        let continuity = Some(mpeg_ts::unit::Continuity::new(
+            ts_packet.header.continuity_counter,
+            discontinuity,
+        ));
+        track
+            .assembler
+            .feed(ts_packet.header.pusi, payload, continuity);
+        let units: Vec<Vec<u8>> = core::iter::from_fn(|| track.assembler.pop()).collect();
+        let damages = track.assembler.take_damage();
+        if !damages.is_empty() {
+            track.pes_damaged = true;
+            self.pes_damage_total = self
+                .pes_damage_total
+                .saturating_add(u64::try_from(damages.len()).unwrap_or(u64::MAX));
+        }
+        for pes_bytes in units {
+            self.process_es_unit(pid, &pes_bytes);
+        }
     }
 
     /// Check one reassembled PES unit's ES-payload framing and decode
@@ -978,6 +1002,16 @@ impl WatchState {
                 .map(|(&pid, t)| PidFlag {
                     pid: Pid::from_wire_masked(pid),
                     set: t.decode_anomaly,
+                })
+                .collect(),
+            pes_damage: self.pes_damage_total,
+            pes_damaged: self
+                .es_tracks
+                .iter()
+                .filter(|(_, t)| t.pes_damaged)
+                .map(|(&pid, _)| PidFlag {
+                    pid: Pid::from_wire_masked(pid),
+                    set: true,
                 })
                 .collect(),
             last_packet_clock_seconds: self.last_clock.as_secs_f64(),
@@ -1934,9 +1968,14 @@ pub(crate) mod tests {
         }
 
         let text = render(&state);
+        // Each PES is bounded (`PES_packet_length` set) and completes inside its
+        // own packet now that `PesAssembler` closes at the stated length (#5048),
+        // so the last PES (100 000, a step back from 400 000) is checked too:
+        // 2 anomalies, not 1 (before, the last PES was only delivered by the
+        // next PUSI and never flushed here).
         assert_eq!(
             metric_value(&text, "media_doctor_pts_dts_anomalies_total"),
-            Some(1.0),
+            Some(2.0),
             "the discontinuity packet's PTS must baseline the next comparison, so the backward step after it is reported:
 {text}",
         );
