@@ -47,6 +47,8 @@
 //! - Report EN 300 743 shall rules a damaged input breaks:
 //!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
+//! - Encode pixel-data code strings and a field: [`encode_code_string`],
+//!   [`encode_field`].
 //!
 //! # Modules
 //!
@@ -168,6 +170,10 @@ pub use segments::object_data::{
     PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock,
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
+pub use segments::pixel_encode::{
+    END_OF_LINE_CODE, code_string_data_type, encode_code_string, encode_field, interlaced_payload,
+    recommended_stuffing_len,
+};
 pub use segments::region_composition::{
     CharacterPixelCodes, ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility, RegionObjectEntry,

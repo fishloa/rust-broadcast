@@ -769,3 +769,156 @@ fn data_field_and_accessors() {
     assert_eq!(block.data_type(), DataType::CodeString8Bit);
     assert_eq!(block.data(), &data);
 }
+
+/// Decode one interlaced field's sub-blocks into per-line run lists and
+/// count the lines. Non-code-string sub-blocks (map tables) are returned
+/// separately so the rebuild can put them back first.
+type FieldLines = (Vec<Vec<PixelRun>>, Vec<(DataType, Vec<u8>)>);
+
+fn field_lines(blocks: &[PixelDataSubBlock<'_>]) -> FieldLines {
+    let mut lines = Vec::new();
+    let mut tables = Vec::new();
+    let mut current: Option<Vec<PixelRun>> = None;
+    for block in blocks {
+        match block.data_type() {
+            DataType::EndOfLine => {
+                if let Some(line) = current.take() {
+                    lines.push(line);
+                }
+            }
+            DataType::CodeString2Bit | DataType::CodeString4Bit | DataType::CodeString8Bit => {
+                let mut runs = current.take().unwrap_or_default();
+                runs.extend(block.runs().expect("code string"));
+                current = Some(runs);
+            }
+            other => tables.push((other, block.data().to_vec())),
+        }
+    }
+    if let Some(line) = current {
+        lines.push(line);
+    }
+    (lines, tables)
+}
+
+/// Every coding-method-0 object in the committed subtitle fixtures: decode
+/// each field's lines to pixel runs, rebuild the field with the encoder, parse
+/// the rebuilt segment back, and assert the per-line pixels are identical.
+#[test]
+fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
+    use dvb_subtitle::PixelRun as Run;
+    use dvb_subtitle::{
+        PixelDepth, code_string_data_type, encode_code_string, encode_field, interlaced_payload,
+        recommended_stuffing_len,
+    };
+
+    let mut objects = 0usize;
+    let mut lines_total = 0usize;
+    let mut segments = Vec::new();
+    for &(path, pids) in super::fixture_subtitle::CAPTURES {
+        if super::fixture_subtitle::capture_bytes(path).is_none() {
+            continue;
+        }
+        for &pid in pids {
+            for (_, payload) in super::fixture_subtitle::subtitle_pes_of(path, pid) {
+                let Ok(field) = dvb_subtitle::PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in field.segments {
+                    let dvb_subtitle::AnySegment::ObjectData(ods) = seg else {
+                        continue;
+                    };
+                    let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload else {
+                        continue;
+                    };
+                    let mut rebuilt_top = Vec::new();
+                    let mut rebuilt_bottom = Vec::new();
+                    for (blocks, out) in [
+                        (&ip.top_sub_blocks, &mut rebuilt_top),
+                        (&ip.bottom_sub_blocks, &mut rebuilt_bottom),
+                    ] {
+                        let (lines, tables) = field_lines(blocks);
+                        // Map tables in this fixture set: none; a rebuild with
+                        // the default tables would drop custom ones, so keep
+                        // the parsed bytes as typed sub-block bytes.
+                        for (dt, data) in &tables {
+                            out.push(dt.to_u8());
+                            out.extend_from_slice(data);
+                        }
+                        let depth = blocks
+                            .iter()
+                            .find_map(PixelDataSubBlock::depth)
+                            .unwrap_or(PixelDepth::Four);
+                        for line in &lines {
+                            out.push(code_string_data_type(depth).to_u8());
+                            out.extend_from_slice(&encode_code_string(depth, line).unwrap());
+                            out.push(0xF0);
+                            lines_total += 1;
+                        }
+                    }
+                    if rebuilt_top.is_empty() && rebuilt_bottom.is_empty() {
+                        continue;
+                    }
+                    let payload_bytes = interlaced_payload(&rebuilt_top, &rebuilt_bottom);
+                    let seg_len = (3 + payload_bytes.len()) as u16;
+                    let mut raw = vec![0x0F, 0x13, 0x00, 0x01];
+                    raw.extend_from_slice(&seg_len.to_be_bytes());
+                    raw.extend_from_slice(&[
+                        ods.object_id.to_be_bytes()[0],
+                        ods.object_id.to_be_bytes()[1],
+                        0x00,
+                    ]);
+                    raw.extend_from_slice(&payload_bytes);
+                    let raw: &'static [u8] = Box::leak(raw.into_boxed_slice());
+                    let rebuilt = ObjectDataSegment::parse(raw).expect("rebuilt segment parses");
+                    let ObjectDataPayload::InterlacedPixels(new_ip) = &rebuilt.payload else {
+                        panic!("rebuilt object is interlaced pixels");
+                    };
+                    assert_eq!(
+                        new_ip.stuffing.len(),
+                        recommended_stuffing_len(rebuilt_top.len() + rebuilt_bottom.len())
+                    );
+                    for (before, after) in [
+                        (&ip.top_sub_blocks, &new_ip.top_sub_blocks),
+                        (&ip.bottom_sub_blocks, &new_ip.bottom_sub_blocks),
+                    ] {
+                        let (a_lines, _) = field_lines(before);
+                        let (b_lines, _) = field_lines(after);
+                        assert_eq!(a_lines.len(), b_lines.len(), "line count");
+                        for (a, b) in a_lines.iter().zip(&b_lines) {
+                            let mut merged_a: Vec<Run> = Vec::new();
+                            for r in a {
+                                if let Some(last) = merged_a.last_mut()
+                                    && last.pixel_code == r.pixel_code
+                                {
+                                    last.run_length += r.run_length;
+                                    continue;
+                                }
+                                merged_a.push(*r);
+                            }
+                            let mut merged_b: Vec<Run> = Vec::new();
+                            for r in b {
+                                if let Some(last) = merged_b.last_mut()
+                                    && last.pixel_code == r.pixel_code
+                                {
+                                    last.run_length += r.run_length;
+                                    continue;
+                                }
+                                merged_b.push(*r);
+                            }
+                            assert_eq!(merged_a, merged_b, "per-line pixels");
+                        }
+                    }
+                    assert!(rebuilt.try_to_bytes().is_ok());
+                    segments.push(rebuilt);
+                    objects += 1;
+                }
+            }
+        }
+    }
+    eprintln!("encoder fixture run: {objects} objects, {lines_total} lines");
+    assert!(
+        objects >= 1,
+        "no interlaced-pixels object in the loaded fixtures"
+    );
+    let _ = encode_field;
+}
