@@ -208,20 +208,70 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
 }
 
 /// A data track whose carriage requires a PTS on every PES keeps a running
-/// time stamp for an untimed sample; generic private data does not. Here a
-/// teletext track (`teletext_descriptor`, tag 0x56; ETSI EN 301 775 §4.3: a
-/// VBI PES "always carries a PTS",
-/// `private/specs-verified/dvb/dvb-vbi/vbi.md`) beside a descriptor-less
-/// private data track, both fed untimed samples between video frames.
+/// time stamp for an untimed sample; generic private data does not. One case
+/// per descriptor that marks such a carriage (VBI_data, VBI_teletext,
+/// teletext, ST 2038 ANC with its "VANC" registration, DVB-TTML, Dolby
+/// Vision), and three that do not: no descriptor, a bare
+/// 0xC4 tag without the "VANC" registration, and a language descriptor.
 #[test]
 fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
+    let cases: [(&str, Vec<u8>, bool); 9] = [
+        ("VBI_data", vec![0x45, 2, 0x02, 0x00], true),
+        (
+            "VBI_teletext",
+            vec![0x46, 5, b'e', b'n', b'g', 0x09, 0x00],
+            true,
+        ),
+        (
+            "teletext",
+            vec![0x56, 5, b'e', b'n', b'g', 0x09, 0x00],
+            true,
+        ),
+        (
+            "ST 2038 ANC",
+            vec![0x05, 4, b'V', b'A', b'N', b'C', 0xC4, 0],
+            true,
+        ),
+        (
+            "TTML_subtitling",
+            vec![0x7F, 6, 0x20, b'e', b'n', b'g', 0x01, 0x00],
+            true,
+        ),
+        ("DOVI", vec![0xB0, 5, 1, 0, 0x10, 0x35, 0x00], true),
+        ("generic private data", Vec::new(), false),
+        ("0xC4 without VANC", vec![0xC4, 0], false),
+        (
+            "ISO 639 language only",
+            vec![0x0A, 4, b'e', b'n', b'g', 0],
+            false,
+        ),
+    ];
+    for (name, descriptors, stamped) in cases {
+        let (untimed, timed) = remux_untimed(descriptors);
+        if stamped {
+            assert!(
+                untimed == 0 && timed > 0,
+                "{name}: every PES keeps a PTS ({untimed} untimed, {timed} timed)"
+            );
+        } else {
+            assert!(
+                untimed > 0 && timed == 0,
+                "{name}: no PTS is invented ({untimed} untimed, {timed} timed)"
+            );
+        }
+    }
+}
+
+/// Mux untimed samples of a private data track with `descriptors` between
+/// video frames, demux the output, and count the data track's (untimed,
+/// timed) samples.
+fn remux_untimed(descriptors: Vec<u8>) -> (usize, usize) {
     use broadcast_core::ids::TrackId;
     use broadcast_core::stage::{Instant, Stage};
     use transmux::ir::{DataCarriage, DataIdentity};
     use transmux::mux_stage::{MuxInput, MuxOutput};
     use transmux::{DEFAULT_PSI_INTERVAL, Sample, TrackSpec, TsMuxStage};
 
-    const TELETEXT_TAG: u8 = 0x56;
     const FRAMES: i64 = 25;
     const FRAME_TICKS: i64 = 3_600;
     let video = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
@@ -231,24 +281,17 @@ fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
         .find(|t| t.spec.config.is_video())
         .expect("a video track")
         .spec;
-    let data = |id: u32, descriptors: Vec<u8>| {
-        TrackSpec::new(
-            TrackId::new(id),
-            test_harness::values::timescale(90_000),
-            CodecConfig::Data {
-                identity: DataIdentity::Ts {
-                    stream_type: 0x06,
-                    descriptors,
-                    carriage: DataCarriage::Pes,
-                },
+    let data = TrackSpec::new(
+        TrackId::new(video.track_id.value() + 1),
+        test_harness::values::timescale(90_000),
+        CodecConfig::Data {
+            identity: DataIdentity::Ts {
+                stream_type: 0x06,
+                descriptors: descriptors.clone(),
+                carriage: DataCarriage::Pes,
             },
-        )
-    };
-    let teletext = data(
-        video.track_id.value() + 1,
-        vec![TELETEXT_TAG, 5, b'e', b'n', b'g', 0x09, 0x00],
+        },
     );
-    let generic = data(video.track_id.value() + 2, Vec::new());
     let mut stage = TsMuxStage::new(
         Some(DEFAULT_PSI_INTERVAL),
         u64::MAX,
@@ -263,9 +306,8 @@ fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
             }
         }
     };
-    for spec in [&video, &teletext, &generic] {
-        feed(&mut stage, MuxInput::Track(Box::new(spec.clone())));
-    }
+    feed(&mut stage, MuxInput::Track(Box::new(video.clone())));
+    feed(&mut stage, MuxInput::Track(Box::new(data.clone())));
     for frame in 0..FRAMES {
         let dts = frame * FRAME_TICKS;
         feed(
@@ -282,15 +324,13 @@ fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
                 .expect("video timing"),
             },
         );
-        for track in [teletext.track_id, generic.track_id] {
-            feed(
-                &mut stage,
-                MuxInput::Sample {
-                    track,
-                    sample: Sample::new(vec![0xAB; 46], None, None, None, true).expect("untimed"),
-                },
-            );
-        }
+        feed(
+            &mut stage,
+            MuxInput::Sample {
+                track: data.track_id,
+                sample: Sample::new(vec![0xAB; 46], None, None, None, true).expect("untimed"),
+            },
+        );
     }
     Stage::finish(&mut stage).expect("finish");
     while let Some(output) = Stage::poll(&mut stage) {
@@ -299,30 +339,11 @@ fn an_untimed_sample_keeps_a_pts_only_where_the_carriage_requires_one() {
         }
     }
     let output = test_harness::collect::media_from_ts(&bytes).expect("demux the mux");
-    let untimed = |descriptor_tag: Option<u8>| -> (usize, usize) {
-        let track = output
-            .tracks
-            .iter()
-            .find(|t| match &t.spec.config {
-                CodecConfig::Data {
-                    identity: DataIdentity::Ts { descriptors, .. },
-                } => descriptors.first().copied() == descriptor_tag,
-                _ => false,
-            })
-            .expect("the data track comes back");
-        let none = track.samples.iter().filter(|s| s.timing.is_none()).count();
-        (none, track.samples.len() - none)
-    };
-    let (_, stamped) = untimed(Some(TELETEXT_TAG));
-    assert!(stamped > 0, "teletext PES keep a PTS");
-    assert_eq!(
-        untimed(Some(TELETEXT_TAG)).0,
-        0,
-        "no teletext PES goes out unstamped"
-    );
-    let (none, stamped) = untimed(None);
-    assert!(
-        none > 0 && stamped == 0,
-        "generic private data goes out unstamped: {none} untimed, {stamped} stamped"
-    );
+    let track = output
+        .tracks
+        .iter()
+        .find(|t| t.spec.track_id != video.track_id && !t.spec.config.is_video())
+        .expect("the data track comes back");
+    let untimed = track.samples.iter().filter(|s| s.timing.is_none()).count();
+    (untimed, track.samples.len() - untimed)
 }

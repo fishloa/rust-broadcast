@@ -38,6 +38,10 @@ isobmff    = { path = "../isobmff", version = "0.2.1", default-features = false 
 mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.1", default-features = false }
 mpeg-pes   = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
 mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.1", default-features = false, optional = true }
+# SMPTE ST 2038 ANC data in a TS: the `anc_data_descriptor` tag and the "VANC"
+# registration the TS muxer recognises a PTS-bearing ANC stream by. st291 does
+# not depend on transmux (no cycle).
+st291      = { path = "../st291",    version = "0.11.0", default-features = false, features = ["ts"] }
 rtp-packet = { path = "../rtp-packet", version = "0.11.1", default-features = false, optional = true }
 bytes      = { version = "1", default-features = false }
 # Caption presence detection (`caption_detect`): `cc_data()` triplets and the 708 service decoder.
@@ -103,7 +107,7 @@ required-features = ["codec", "std"]
 
 [features]
 default = ["std", "cenc", "flv", "rtp", "ps", "matroska", "hls", "captions"]
-std    = ["broadcast-bitstream/std", "cc-data?/std", "dvb-si/std", "broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "broadcast-common/lang", "thiserror/std", "serde?/std", "broadcast-hls?/std", "isobmff/std", "broadcast-matroska?/std", "mpeg-ts/std", "mpeg-pes/std", "mpeg-ps?/std", "dep:rtp-packet", "rtp-packet/std", "dep:quick-xml", "dep:jiff", "dep:broadcast-smooth", "broadcast-smooth/manifest", "dep:broadcast-dash"]
+std    = ["broadcast-bitstream/std", "cc-data?/std", "dvb-si/std", "broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "broadcast-common/lang", "thiserror/std", "serde?/std", "broadcast-hls?/std", "isobmff/std", "broadcast-matroska?/std", "mpeg-ts/std", "mpeg-pes/std", "mpeg-ps?/std", "st291/std", "dep:rtp-packet", "rtp-packet/std", "dep:quick-xml", "dep:jiff", "dep:broadcast-smooth", "broadcast-smooth/manifest", "dep:broadcast-dash"]
 serde  = ["dep:serde", "broadcast-bitstream/serde", "broadcast-common/serde", "broadcast-core/serde", "broadcast-hls?/serde", "isobmff/serde", "mpeg-ts/serde", "mpeg-pes/serde", "mpeg-ps?/serde", "rtp-packet?/serde"]
 cenc   = ["dep:aes", "dep:ctr", "dep:cbc", "dep:zeroize", "dep:subtle"]
 # `flv` enables the Adobe FLV container spoke: the FLV muxer ([`FlvMuxStage`]), the
