@@ -1400,6 +1400,14 @@ impl TsMuxStage {
         // in its PES, keyed early enough to stand ahead of another track's
         // sample of the same instant.
         let own_seam = seam_opens && origin_kept && on_pcr_pid;
+        // The old base's clock, for the step the seam takes from it, and
+        // whether a track carries on across it without a break of its own.
+        let old_clock = self.last_pcr_emitted.max(self.last_pcr_at);
+        let carried_on = self
+            .tracks
+            .iter()
+            .enumerate()
+            .any(|(at, held)| at != index && held.plan.is_some() && !held.restarted);
         if seam_opens && origin_kept {
             self.release_all()?;
             self.last_fed_at = None;
@@ -1459,6 +1467,22 @@ impl TsMuxStage {
         let opens_the_clock = !self.clock_opened
             && self.pcr_pid.is_some()
             && self.pcr_pid != self.tracks[index].plan.as_ref().map(|plan| plan.pid);
+        if seam_opens
+            && origin_kept
+            && let Some(old) = old_clock
+        {
+            if sort_key < old {
+                // The programme steps back: every stream's stamps step back
+                // with it, so each PID's next packet is marked (§2.4.3.5).
+                self.mark_discontinuity(None);
+            } else if carried_on && sort_key.saturating_sub(old) > self.max_pcr_fill_ticks {
+                // A step forward past the fill limit, under a track that
+                // carried on without a break, is a gap the PCR fills would
+                // not have bridged, reported as such.
+                self.pcr_gap_breaks = self.pcr_gap_breaks.saturating_add(1);
+                self.damage = Some(pcr_gap_damage(track_id, self.pcr_gap_breaks));
+            }
+        }
         if seam_opens {
             self.seam_pcr_due = false;
             if !own_seam {
@@ -1521,7 +1545,9 @@ impl TsMuxStage {
         let pts_local = local.max(0) + i64::from(sample.composition_offset()?.unwrap_or(0));
         let pts90 = rescale_signed(pts_local, timescale) + PCR_LEAD_TICKS;
         let pid = self.tracks[index].plan.as_ref().expect("checked above").pid;
-        let mut marked = self.take_discontinuity_mark(pid);
+        // A PES with no decode time has no time on either base: the break's
+        // mark waits for the track's first timed packet (§2.4.3.5).
+        let mut marked = dts.is_some() && self.take_discontinuity_mark(pid);
         if self.pcr_pid == Some(pid)
             && self
                 .last_pcr_at

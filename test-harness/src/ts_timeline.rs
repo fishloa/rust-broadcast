@@ -467,6 +467,148 @@ pub fn stream_pcr_track_breaks(seed: u64, tracks: &Tracks) -> Stream {
     }
 }
 
+/// The jumps a [`stream_pcr_track_jumps`] break takes the whole programme
+/// by, in milliseconds: forward by 100 ms, 2 s and 15 s (past a 10 s fill
+/// limit), and back by 2 s.
+pub const PCR_TRACK_JUMPS_MS: [i64; 4] = [100, 2_000, 15_000, -2_000];
+
+/// Breaks of the PCR-carrying video track alone at which the programme's
+/// timeline jumps (#5029 review): the video gets a per-track
+/// `Discontinuity`, maybe sends one untimed sample, falls silent while up
+/// to half a second of audio (and cues and data) carries on on the old
+/// timeline, and then video and everything after it resume shifted by one
+/// of [`PCR_TRACK_JUMPS_MS`]. Returns the stream and each break's jump;
+/// each break is one flagged PCR at the new time base.
+pub fn stream_pcr_track_jumps(seed: u64, tracks: &Tracks) -> (Stream, Vec<i64>) {
+    const MAX_WAIT_MS: i64 = 500;
+    let mut rng = Rng::new(seed);
+    let base = rng.range(10_000, 100_000);
+    let length = rng.range(1_500, 4_000);
+    let cues = rng.chance(50);
+    let data = rng.chance(50);
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video_rate = i64::from(tracks.video.timescale.get());
+    let data_rate = i64::from(tracks.data.timescale.get());
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(tracks.audio.clone())),
+        MuxInput::Track(Box::new(tracks.video.clone())),
+    ];
+    if cues {
+        inputs.push(MuxInput::Track(Box::new(tracks.cues.clone())));
+    }
+    if data {
+        inputs.push(MuxInput::Track(Box::new(tracks.data.clone())));
+    }
+    let wanted = usize::try_from(rng.range(1, 3)).expect("small");
+    let mut break_at: Vec<i64> = (0..wanted)
+        .map(|_| {
+            rng.range(VIDEO_FRAME_MS * 5, length - VIDEO_FRAME_MS * 5) / VIDEO_FRAME_MS
+                * VIDEO_FRAME_MS
+        })
+        .collect();
+    break_at.sort_unstable();
+    break_at.dedup();
+    let mut jumps = Vec::new();
+    let mut units = 0;
+    // The shift every timestamp takes, and the video's wait after a break:
+    // audio up to this many ms carries on before the shift.
+    let mut shift = 0i64;
+    let mut wait_until: Option<i64> = None;
+    let mut video_ms = 0i64;
+    let mut audio_index = 0i64;
+    loop {
+        let audio_ms = audio_index * AAC_FRAME_SAMPLES * 1_000 / audio_rate;
+        if video_ms >= length && audio_ms >= length {
+            break;
+        }
+        let video_due = video_ms <= audio_ms && video_ms < length;
+        if video_due && wait_until.is_none() && break_at.first() == Some(&video_ms) {
+            break_at.remove(0);
+            inputs.push(MuxInput::Discontinuity {
+                track: Some(tracks.video.track_id),
+            });
+            if rng.chance(50) {
+                inputs.push(MuxInput::Sample {
+                    track: tracks.video.track_id,
+                    sample: Sample::new(vec![0, 0, 0, 2, 0x65, 0xAB], None, None, None, true)
+                        .expect("an untimed video sample"),
+                });
+                units += 1;
+            }
+            wait_until = Some(audio_ms + rng.range(0, MAX_WAIT_MS));
+        }
+        let waiting = wait_until.is_some_and(|until| audio_ms < until);
+        let now_ms = if video_due && !waiting {
+            if wait_until.take().is_some() {
+                let mut jump =
+                    PCR_TRACK_JUMPS_MS[usize::try_from(rng.range(0, 3)).expect("an index")];
+                // The new base starts `jump` from the last audio the old one
+                // carried; a backward jump stays above the stream's origin
+                // (a jump below it is the re-anchor case, tested apart).
+                if shift + audio_ms + jump < 0 {
+                    jump = -jump;
+                }
+                jumps.push(jump);
+                shift += jump + (audio_ms - video_ms);
+                audio_index = (video_ms * audio_rate + AAC_FRAME_SAMPLES * 1_000 - 1)
+                    / (AAC_FRAME_SAMPLES * 1_000);
+            }
+            inputs.push(MuxInput::Sample {
+                track: tracks.video.track_id,
+                sample: video_frame(
+                    (base + shift + video_ms) * video_rate / 1_000,
+                    VIDEO_FRAME_MS * video_rate / 1_000,
+                ),
+            });
+            units += 1;
+            video_ms += VIDEO_FRAME_MS;
+            video_ms - VIDEO_FRAME_MS
+        } else if audio_ms < length || waiting {
+            inputs.push(MuxInput::Sample {
+                track: tracks.audio.track_id,
+                sample: audio_frame(
+                    (base + shift) * audio_rate / 1_000 + audio_index * AAC_FRAME_SAMPLES,
+                ),
+            });
+            units += 1;
+            audio_index += 1;
+            audio_ms
+        } else {
+            video_ms += VIDEO_FRAME_MS;
+            continue;
+        };
+        if cues && rng.chance(2) {
+            inputs.push(MuxInput::Sample {
+                track: tracks.cues.track_id,
+                sample: cue(&tracks.cue),
+            });
+            units += 1;
+        }
+        if data && rng.chance(5) {
+            let timed = rng
+                .chance(50)
+                .then(|| (base + shift + now_ms) * data_rate / 1_000);
+            inputs.push(MuxInput::Sample {
+                track: tracks.data.track_id,
+                sample: data_sample(timed),
+            });
+            units += 1;
+        }
+    }
+    let breaks = jumps.len();
+    (
+        Stream {
+            inputs,
+            units,
+            pcr_pid_change: false,
+            bases_ms: vec![base],
+            breaks,
+            below_origin: 0,
+        },
+        jumps,
+    )
+}
+
 /// Two PCR-affecting track-set changes inside one held window (#5029): an
 /// audio-only programme is joined by video (the PCR moves to it), the video
 /// sends one frame at the very instant of an audio frame (the same ordering

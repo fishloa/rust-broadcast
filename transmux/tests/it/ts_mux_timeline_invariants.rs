@@ -11,7 +11,8 @@ use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
 use test_harness::ts_timeline::{
-    Stream, Tracks, check, stream, stream_pcr_track_breaks, stream_per_track, stream_two_changes,
+    PCR_TRACK_JUMPS_MS, Stream, Tracks, check, stream, stream_pcr_track_breaks,
+    stream_pcr_track_jumps, stream_per_track, stream_two_changes,
 };
 use transmux::mux_stage::MuxOutput;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
@@ -141,6 +142,87 @@ fn a_pcr_track_break_alone_keeps_the_ts_invariants() {
     if let Some((seed, violation)) = failed.first() {
         panic!("{} seeds fail; seed {seed}: {violation}", failed.len());
     }
+}
+
+/// A break of the PCR track alone at which the programme jumps (#5029
+/// review): an untimed video sample on the old base never spends the break's
+/// mark, so the new base opens with one flagged PCR whatever the jump, PSI
+/// keeps repeating, and only a jump past the PCR fill limit is reported, as
+/// one PCR-gap damage per such break.
+#[test]
+fn a_pcr_track_break_with_a_jump_opens_one_flagged_base() {
+    let tracks = Tracks::from_fixture(splice_null());
+    let limit_ms = i64::try_from(MAX_PCR_FILL.as_millis()).expect("small");
+    let mut failed = Vec::new();
+    for seed in SEED_RANGES.into_iter().flatten() {
+        let (generated, jumps) = stream_pcr_track_jumps(seed, &tracks);
+        let gaps = jumps.iter().filter(|&&jump| jump > limit_ms).count();
+        if let Err(violation) = run_jumps(generated, gaps) {
+            failed.push((seed, jumps, violation));
+        }
+    }
+    assert!(
+        PCR_TRACK_JUMPS_MS.iter().any(|&jump| jump > limit_ms),
+        "a jump past the fill limit is generated"
+    );
+    if let Some((seed, jumps, violation)) = failed.first() {
+        panic!(
+            "{} of {} seeds fail; seed {seed} (jumps {jumps:?} ms): {violation}",
+            failed.len(),
+            SEED_RANGES.iter().map(|r| r.end - r.start).sum::<u64>()
+        );
+    }
+}
+
+/// [`run_generated`] for [`stream_pcr_track_jumps`]: `gaps` PCR-gap damage
+/// reports are expected, coalesced into one, and nothing else.
+fn run_jumps(generated: Stream, gaps: usize) -> Result<(), String> {
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
+    let mut bytes = Vec::new();
+    for input in generated.inputs {
+        Stage::feed(&mut stage, input, Instant::ZERO).map_err(|e| format!("feed: {e}"))?;
+        while let Some(output) = Stage::poll(&mut stage) {
+            if let MuxOutput::Bytes(chunk) = output {
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+    }
+    Stage::finish(&mut stage).map_err(|e| format!("finish: {e}"))?;
+    while let Some(output) = Stage::poll(&mut stage) {
+        if let MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    if gaps > 0 {
+        let damage = stage.take_damage().ok_or("no PCR-gap damage reported")?;
+        if damage.kind() != broadcast_core::damage::DamageKind::LimitReached
+            || damage.location().ordinal() != u64::try_from(gaps).ok()
+        {
+            return Err(format!(
+                "damage: {} (ordinal {:?}, {gaps} gaps expected)",
+                damage.what(),
+                damage.location().ordinal()
+            ));
+        }
+    }
+    if let Some(damage) = stage.take_damage() {
+        return Err(format!("damage: {}", damage.what()));
+    }
+    let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
+    let report = check(&bytes, psi_ms)?;
+    if report.units != generated.units {
+        return Err(format!(
+            "{} units delivered of {}",
+            report.units, generated.units
+        ));
+    }
+    if report.flagged_pcrs != generated.breaks {
+        return Err(format!(
+            "{} flagged PCRs for {} breaks",
+            report.flagged_pcrs, generated.breaks
+        ));
+    }
+    Ok(())
 }
 
 /// Run each seed's per-track-break stream; fail naming how many broke and
@@ -359,4 +441,84 @@ fn an_untimed_sample_at_the_seam_key_follows_the_flagged_pcr() {
     let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
     let report = check(&bytes, psi_ms).expect("the stream keeps the TS invariants");
     assert_eq!(report.flagged_pcrs, 1, "one flagged PCR opens the new base");
+}
+
+/// A contradictory input: only the PCR-carrying video breaks and jumps 15 s
+/// ahead, while the audio carries on where it was. No timestamp is invented
+/// to reconcile them (the audio keeps its own times, behind the new clock);
+/// the jump past the PCR fill limit under a track that did not break is
+/// reported as PCR-gap damage (#5029 review).
+#[test]
+fn a_pcr_track_jump_the_other_tracks_contradict_is_reported() {
+    use transmux::mux_stage::MuxInput;
+    const JUMP_TICKS: i64 = 15 * CLOCK_HZ;
+    const AUDIO_FRAME: i64 = 1_024;
+    let tracks = Tracks::from_fixture(splice_null());
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video = |dts: i64| {
+        transmux::Sample::new(
+            vec![0, 0, 0, 2, 0x65, 0xAA],
+            Some(dts),
+            Some(dts),
+            u32::try_from(FRAME_TICKS).ok(),
+            true,
+        )
+        .expect("video timing")
+    };
+    let audio = |index: i64| {
+        let dts = OLD_TIMELINE_S * audio_rate + index * AUDIO_FRAME;
+        transmux::Sample::new(
+            vec![0x21, 0x10, 0x04, 0x60, 0x8C, 0x1C],
+            Some(dts),
+            Some(dts),
+            Some(1_024),
+            true,
+        )
+        .expect("audio timing")
+    };
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(tracks.audio.clone())),
+        MuxInput::Track(Box::new(tracks.video.clone())),
+    ];
+    let start = OLD_TIMELINE_S * CLOCK_HZ;
+    let mut audio_index = 0;
+    for frame in 0..FRAMES {
+        inputs.push(MuxInput::Sample {
+            track: tracks.video.track_id,
+            sample: video(start + frame * FRAME_TICKS),
+        });
+        inputs.push(MuxInput::Sample {
+            track: tracks.audio.track_id,
+            sample: audio(audio_index),
+        });
+        audio_index += 1;
+    }
+    inputs.push(MuxInput::Discontinuity {
+        track: Some(tracks.video.track_id),
+    });
+    for frame in FRAMES..FRAMES * 2 {
+        inputs.push(MuxInput::Sample {
+            track: tracks.video.track_id,
+            sample: video(start + frame * FRAME_TICKS + JUMP_TICKS),
+        });
+        inputs.push(MuxInput::Sample {
+            track: tracks.audio.track_id,
+            sample: audio(audio_index),
+        });
+        audio_index += 1;
+    }
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
+    for input in inputs {
+        Stage::feed(&mut stage, input, Instant::ZERO).expect("feed");
+        while Stage::poll(&mut stage).is_some() {}
+    }
+    Stage::finish(&mut stage).expect("finish");
+    while Stage::poll(&mut stage).is_some() {}
+    let damage = stage.take_damage().expect("the contradiction is reported");
+    assert_eq!(
+        damage.kind(),
+        broadcast_core::damage::DamageKind::LimitReached,
+        "reported as a PCR gap past the fill limit: {}",
+        damage.what()
+    );
 }
