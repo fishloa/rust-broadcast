@@ -1121,6 +1121,10 @@ const ODS_CODING_METHOD_RULE: &str =
 /// `what` of an 8-bit coloured run shorter than 3 (Table 26).
 const ODS_RESERVED_RUN_RULE: &str =
     "object_data: 8-bit coloured run_length shall not be less than three (Table 26)";
+/// `what` of bytes after a progressive pixel block's compressed data
+/// (Table 27: `compressed_data_block_length` should reach the segment's end).
+const ODS_PROGRESSIVE_TRAILING_RULE: &str =
+    "object_data: trailing bytes after the progressive pixel block, kept verbatim (Table 27)";
 /// `what` of a code-string sub-block whose `end_of_string_signal` is missing
 /// before the end of its field (Tables 22, 24, 26).
 const ODS_UNTERMINATED_RULE: &str = "object_data: code string has no end_of_string_signal before the end of its field (Tables 22, 24, 26)";
@@ -1162,6 +1166,11 @@ impl ObjectDataSegment<'_> {
             if matches!(ip.stuffing, Stuffing::Other(_)) {
                 super::report(out, Severity::Informational, ODS_STUFFING_RULE);
             }
+        }
+        if let ObjectDataPayload::ProgressivePixels(pp) = &self.payload
+            && !pp.trailing.is_empty()
+        {
+            super::report(out, Severity::Informational, ODS_PROGRESSIVE_TRAILING_RULE);
         }
     }
 }
@@ -1281,6 +1290,10 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                     Reader::at(payload_data, BITMAP_HEIGHT_OFFSET).u16("BITMAP_HEIGHT")?;
                 let compressed_len =
                     Reader::at(payload_data, COMPRESSED_LEN_OFFSET).u16("COMPRESSED_LEN")? as usize;
+                // Table 27: compressed_data_block_length counts the bytes
+                // following it; a length past the segment's end is refused
+                // because the block cannot be read. Bytes after the block
+                // are kept verbatim and reported by conformance().
                 need_in(
                     payload_data,
                     PROGRESSIVE_HEADER_LEN + compressed_len,

@@ -1017,3 +1017,62 @@ fn bottom_field_accessors_handle_zero_and_nonzero_bottom_length() {
     assert!(!ip.bottom_repeats_top());
     assert_eq!(ip.bottom_field_sub_blocks().len(), 1);
 }
+
+#[test]
+fn progressive_block_validates_length_and_trailing_bytes() {
+    let flags = 0x08; // coding method 2
+    let data = [0xDEu8, 0xAD, 0xBE];
+    let mut payload = vec![0x12u8, 0x34, 0x05, 0x67, 0x00, 0x03];
+    payload.extend_from_slice(&data);
+    let exact = segment(flags, &payload);
+    let seg = ObjectDataSegment::parse(&exact).unwrap();
+    let ObjectDataPayload::ProgressivePixels(pp) = &seg.payload else {
+        panic!("expected progressive pixels");
+    };
+    assert_eq!(pp.compressed_data.len(), 3);
+    assert!(pp.trailing.is_empty());
+    assert_eq!(seg.try_to_bytes().unwrap(), exact);
+    let mut out = Vec::new();
+    dvb_subtitle::AnySegment::ObjectData(seg.clone()).conformance(&mut out);
+    assert!(out.iter().all(|d| d.what() != "object_data: trailing bytes after the progressive pixel block, kept verbatim (Table 27)"));
+
+    // Length too long: declared 4 with 3 bytes present -> error.
+    let too_long = segment(
+        flags,
+        &[0x00, 0x01, 0x00, 0x01, 0x00, 0x04, 0xDE, 0xAD, 0xBE],
+    );
+    assert!(ObjectDataSegment::parse(&too_long).is_err());
+
+    // Extra trailing bytes: parses, round-trips byte-identically, reports.
+    let mut extra_payload = payload.clone();
+    extra_payload.extend_from_slice(&[0x11, 0x22]);
+    let extra = segment(flags, &extra_payload);
+    let seg = ObjectDataSegment::parse(&extra).unwrap();
+    let ObjectDataPayload::ProgressivePixels(pp) = &seg.payload else {
+        panic!("expected progressive pixels");
+    };
+    assert_eq!(pp.trailing, &[0x11, 0x22]);
+    assert_eq!(seg.try_to_bytes().unwrap(), extra);
+    let mut out = Vec::new();
+    dvb_subtitle::AnySegment::ObjectData(seg).conformance(&mut out);
+    assert!(out.iter().any(|d| d.what() == "object_data: trailing bytes after the progressive pixel block, kept verbatim (Table 27)"));
+
+    // Serializer: an over-u16 compressed slice is a length error.
+    let big = vec![0u8; usize::from(u16::MAX) + 1];
+    let overflow = dvb_subtitle::ProgressivePixelBlock {
+        bitmap_width: 1,
+        bitmap_height: 1,
+        compressed_data: &big,
+        trailing: &[],
+    };
+    let seg = ObjectDataSegment {
+        page_id: 1,
+        object_id: 1,
+        object_version_number: 0,
+        object_coding_method: ObjectCodingMethod::ProgressivePixels,
+        non_modifying_colour_flag: false,
+        reserved: 0,
+        payload: ObjectDataPayload::ProgressivePixels(overflow),
+    };
+    assert!(seg.try_to_bytes().is_err());
+}
