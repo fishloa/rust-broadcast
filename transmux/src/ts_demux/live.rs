@@ -85,12 +85,15 @@ pub(super) fn push_live_au(
             LiveKind::Data {
                 pending,
                 last_duration,
-            } if dts_source == DtsSource::Unanchored => {
-                // A data access unit with no time to give it (a padding PES or
-                // an unstamped private PES ahead of the PID's first stamp) is
-                // delivered untimed, as a section is, rather than stamped
-                // 0: a zero there read as a time tens of thousands of seconds
-                // before the media (broadcast-client #4859).
+            } if matches!(dts_source, DtsSource::Unanchored | DtsSource::Interpolated) => {
+                // A data access unit whose PES carried no stamp (a padding PES
+                // or an unstamped private PES) is delivered untimed, as a
+                // section is. Ahead of the PID's first stamp the placeholder
+                // was 0, read as a time tens of thousands of seconds before
+                // the media (broadcast-client #4859); after it, the stamp
+                // carried forward was the previous unit's (an opaque data
+                // stream has no frame period), a time the source never gave
+                // this unit (#5035).
                 flush_one_behind(pending, *last_duration, track_id, provenance, events);
                 let mut sample = Sample::new(data.clone(), None, None, None, true)?;
                 sample.flags = sample.flags.with_damaged(live_damaged);

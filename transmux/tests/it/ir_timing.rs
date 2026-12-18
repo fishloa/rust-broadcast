@@ -632,13 +632,12 @@ fn data_track_subtitle_pes_passthrough() {
             (Some(wire_pts), None) => {
                 panic!("sample {i}'s PES carried PTS {wire_pts}, so the sample must carry it")
             }
-            // No stamp to give it: untimed only while nothing earlier on the
-            // PID was stamped either (§2.4.2.6 derives only forward).
-            (None, None) => assert!(
-                all_pes[..cursor].iter().all(|p| p.pts.is_none()),
-                "sample {i} is untimed although an earlier PES on its PID was stamped"
-            ),
-            (None, Some(_)) => {}
+            // No stamp to give it: an opaque data stream has no frame period
+            // to carry an earlier stamp forward with, so it is untimed (#5035).
+            (None, None) => {}
+            (None, Some(pts)) => {
+                panic!("sample {i}'s PES carried no PTS, so the stamp {pts} was invented")
+            }
         }
     }
     assert_eq!(
