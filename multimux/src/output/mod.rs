@@ -142,9 +142,14 @@ pub enum OutputKind {
     },
     /// Push raw MPEG-2 TS in UDP datagrams (`udp://host:port`) or RFC 2250
     /// RTP (`rtp://host:port`). Issue #5018.
+    ///
+    /// For an `rtp://` destination the RTP data goes to `port` and the RTCP
+    /// sender reports go to `port + 1` (RFC 3550 §11); there is no RTCP-mux
+    /// option, so the destination must keep `port + 1` free for RTCP.
     #[serde(rename = "udp_push")]
     UdpPush {
-        /// Destination URL: `udp://host:port` (raw TS) or `rtp://host:port`.
+        /// Destination URL: `udp://host:port` (raw TS) or `rtp://host:port`
+        /// (RFC 2250 RTP; RTCP sender reports go to `port + 1`, RFC 3550 §11).
         url: String,
         #[serde(default)]
         /// Container format to push; omitted means the route's default push format.

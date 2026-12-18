@@ -242,7 +242,7 @@ unaffected):
 | `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime` | `url` required |
 | `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime` | `url` required |
 | `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; PCR-paced (`pacer` keys optional) | `url` required |
-| `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz); PCR-paced; `send_ttl`, `send_interface`, `datagram_packets` and `pacer` keys optional | `url` required |
+| `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
 | `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`) | see [WHIP / WHEP](#whip--whep-session-resources) |
 
 `"llhls"`/`"dash"`/`"ll_dash"`/`"smooth"` all read the exact same segmented CMAF —
