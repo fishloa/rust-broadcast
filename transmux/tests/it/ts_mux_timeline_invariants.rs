@@ -10,7 +10,9 @@
 use std::time::Duration;
 
 use broadcast_core::stage::{Instant, Stage};
-use test_harness::ts_timeline::{Stream, Tracks, check, stream, stream_per_track};
+use test_harness::ts_timeline::{
+    Stream, Tracks, check, stream, stream_per_track, stream_two_changes,
+};
 use transmux::mux_stage::MuxOutput;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
@@ -109,6 +111,19 @@ fn every_seeded_per_track_break_stream_keeps_the_ts_invariants() {
 #[test]
 fn per_track_break_regression_seeds_keep_the_ts_invariants() {
     per_track_seeds(PER_TRACK_REGRESSION_SEEDS.into_iter());
+}
+
+/// Two PCR-affecting track-set changes held together: the PSI written at
+/// each change describes that change's own set, so no PCR stands on a PID
+/// the PMT before it does not name (#5029).
+#[test]
+fn two_held_track_changes_each_write_their_own_set() {
+    let tracks = Tracks::from_fixture(splice_null());
+    for seed in SEED_RANGES[0].clone() {
+        if let Err(violation) = run_generated(stream_two_changes(seed, &tracks), 0) {
+            panic!("seed {seed}: {violation}");
+        }
+    }
 }
 
 /// Run each seed's per-track-break stream; fail naming how many broke and

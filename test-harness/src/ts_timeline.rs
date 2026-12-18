@@ -361,6 +361,55 @@ fn generate(seed: u64, tracks: &Tracks, allow_pcr_pid_change: bool, kind: Seam) 
     }
 }
 
+/// Two PCR-affecting track-set changes inside one held window (#5029): an
+/// audio-only programme is joined by video (the PCR moves to it), the video
+/// sends one frame at the very instant of an audio frame (the same ordering
+/// key, so neither is released before the other), and is removed again at
+/// once (the PCR moves back). Two PSI markers are then held together, and
+/// each must describe its own track set.
+pub fn stream_two_changes(seed: u64, tracks: &Tracks) -> Stream {
+    let mut rng = Rng::new(seed);
+    let base = rng.range(10_000, 100_000);
+    let audio_rate = i64::from(tracks.audio.timescale.get());
+    let video_rate = i64::from(tracks.video.timescale.get());
+    let joins_at = (1..)
+        .map(|n| n * rng.range(1, 3))
+        .find(|&n| (n * AAC_FRAME_SAMPLES * video_rate) % audio_rate == 0)
+        .expect("an audio frame on the video clock");
+    let frames = joins_at + rng.range(5, 30);
+    let first = base * audio_rate / 1_000;
+    let mut inputs = vec![MuxInput::Track(Box::new(tracks.audio.clone()))];
+    let mut units = 0;
+    for index in 0..frames {
+        inputs.push(MuxInput::Sample {
+            track: tracks.audio.track_id,
+            sample: audio_frame(first + index * AAC_FRAME_SAMPLES),
+        });
+        units += 1;
+        if index == joins_at {
+            let at = first * video_rate / audio_rate
+                + index * AAC_FRAME_SAMPLES * video_rate / audio_rate;
+            inputs.push(MuxInput::Track(Box::new(tracks.video.clone())));
+            inputs.push(MuxInput::Sample {
+                track: tracks.video.track_id,
+                sample: video_frame(at, VIDEO_FRAME_MS * video_rate / 1_000),
+            });
+            units += 1;
+            inputs.push(MuxInput::TrackRemoved {
+                track: tracks.video.track_id,
+            });
+        }
+    }
+    Stream {
+        inputs,
+        units,
+        pcr_pid_change: true,
+        bases_ms: vec![base],
+        breaks: 0,
+        below_origin: 0,
+    }
+}
+
 /// One parsed TS packet's fields the invariants need.
 struct Packet<'a> {
     pid: u16,
@@ -449,6 +498,34 @@ fn pmt_pcr_pid(payload: &[u8]) -> Option<u16> {
     Some((u16::from(hi & 0x1F) << 8) | u16::from(lo))
 }
 
+/// The elementary PIDs a PMT section starting in `payload` lists
+/// (§2.4.4.9; the muxer's PMT fits one packet).
+fn pmt_es_pids(payload: &[u8]) -> Option<std::collections::BTreeSet<u16>> {
+    const TABLE_ID_PMT: u8 = 0x02;
+    const SECTION_HEADER: usize = 3;
+    const PROGRAM_INFO_LENGTH_AT: usize = 10;
+    const LOOP_AT: usize = 12;
+    const ES_HEADER: usize = 5;
+    const CRC_LEN: usize = 4;
+    let pointer = usize::from(*payload.first()?);
+    let section = payload.get(1 + pointer..)?;
+    if *section.first()? != TABLE_ID_PMT {
+        return None;
+    }
+    let length = (usize::from(*section.get(1)? & 0x0F) << 8) | usize::from(*section.get(2)?);
+    let end = (SECTION_HEADER + length).checked_sub(CRC_LEN)?;
+    let info = (usize::from(*section.get(PROGRAM_INFO_LENGTH_AT)? & 0x0F) << 8)
+        | usize::from(*section.get(PROGRAM_INFO_LENGTH_AT + 1)?);
+    let mut at = LOOP_AT + info;
+    let mut pids = std::collections::BTreeSet::new();
+    while at + ES_HEADER <= end {
+        let es = section.get(at..at + ES_HEADER)?;
+        pids.insert((u16::from(es[1] & 0x1F) << 8) | u16::from(es[2]));
+        at += ES_HEADER + ((usize::from(es[3] & 0x0F) << 8) | usize::from(es[4]));
+    }
+    Some(pids)
+}
+
 /// What a stream that keeps every invariant carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Report {
@@ -466,7 +543,9 @@ pub struct Report {
 ///   `discontinuity_indicator` (§2.4.3.3).
 /// - PCRs appear only on the `PCR_PID` of the PMT last written before them, so
 ///   a PMT naming a new PCR PID never precedes a packet that still carries the
-///   PCR on the old one (#5029); they strictly increase and are at
+///   PCR on the old one (#5029), and every packet with a payload is on a PID
+///   that PMT lists (no PMT describes a later track set than the packets
+///   after it); PCRs strictly increase and are at
 ///   most 100 ms apart (§2.7.2) except at a PCR flagged discontinuous
 ///   (§2.4.3.5); and, flagged or not, no run of PES between two PCRs spans
 ///   more than 100 ms of decode time, so a timeline without a PCR fails.
@@ -528,6 +607,7 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
     let mut flagged_pids: std::collections::BTreeSet<u16> = std::collections::BTreeSet::new();
     let mut last_pcr: Option<u64> = None;
     let mut pcr_pid: Option<u16> = None;
+    let mut es_pids: Option<std::collections::BTreeSet<u16>> = None;
     let mut span: Option<(u64, u64)> = None;
     let mut elapsed = 0u64;
     let mut last_psi: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
@@ -539,6 +619,24 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
     };
     for (index, raw) in stream.chunks_exact(PKT).enumerate() {
         let packet = parse(raw);
+        if packet.pid == PMT_PID
+            && packet.pusi
+            && let Some(pids) = packet.payload.and_then(pmt_es_pids)
+        {
+            es_pids = Some(pids);
+        }
+        if packet.payload.is_some()
+            && packet.pid != 0
+            && packet.pid != PMT_PID
+            && es_pids
+                .as_ref()
+                .is_some_and(|pids| !pids.contains(&packet.pid))
+        {
+            return Err(format!(
+                "packet {index}: PID {:#x} carries a payload the PMT before it does not list",
+                packet.pid
+            ));
+        }
         if packet.pid == PMT_PID
             && packet.pusi
             && let Some(pid) = packet.payload.and_then(pmt_pcr_pid)

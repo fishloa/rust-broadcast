@@ -225,14 +225,14 @@ fn pcr_only_packets_repeat_the_counter_of_the_pcr_pid_not_another_pid() {
             order: GAP_START,
             track_index: 0,
             packet: payload_packet(pcr_pid, PCR_PID_CC),
-            psi: false,
+            psi: None,
             seam: false,
         },
         TaggedPacket {
             order: GAP_START,
             track_index: 1,
             packet: payload_packet(other_pid, OTHER_PID_CC),
-            psi: false,
+            psi: None,
             seam: false,
         },
     ];

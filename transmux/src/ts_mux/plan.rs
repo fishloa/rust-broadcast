@@ -51,7 +51,7 @@ pub(super) fn insert_packet(
             order: sort_key,
             track_index,
             packet,
-            psi: false,
+            psi: None,
             seam: false,
         },
     );
@@ -76,18 +76,19 @@ pub(super) fn insert_seam_packet(
             order: sort_key,
             track_index: 0,
             packet,
-            psi: false,
+            psi: None,
             seam: true,
         },
     );
 }
 
-/// Insert a PSI placeholder at `sort_key`, ordered among that key's packets by
-/// `track_index` like a packet of that track.
+/// Insert a PSI placeholder for the snapshot `set` at `sort_key`, ordered
+/// among that key's packets by `track_index` like a packet of that track.
 pub(super) fn insert_psi_marker(
     pending: &mut VecDeque<TaggedPacket>,
     sort_key: u64,
     track_index: u32,
+    set: u32,
 ) {
     let at = insertion_point(pending, (sort_key, track_index));
     pending.insert(
@@ -96,7 +97,7 @@ pub(super) fn insert_psi_marker(
             order: sort_key,
             track_index,
             packet: [STUFFING_BYTE; TS_PACKET_SIZE],
-            psi: true,
+            psi: Some(set),
             seam: false,
         },
     );
@@ -841,7 +842,7 @@ pub(super) fn mux_tracks_timed_with_cc(
                         order: sort_key,
                         track_index: track_idx as u32,
                         packet: pkt,
-                        psi: false,
+                        psi: None,
                         seam: false,
                     });
                 }
