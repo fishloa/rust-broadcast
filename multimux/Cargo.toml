@@ -1,6 +1,6 @@
 [package]
 name         = "multimux"
-version      = "0.24.0"
+version      = "0.23.1"
 edition      = "2024"
 rust-version.workspace = true
 license      = "MIT OR Apache-2.0"
@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # `flv_sequence_header_payloads` / `flv_frame_payloads`, which do not
 # exist in 0.23.0 (verified at the tag). Published multimux 0.8.0 shipped
 # with the understated `"0.23"` bound.
-transmux          = { path = "../transmux",     version = "0.37.0", features = ["serde"] }
+transmux          = { path = "../transmux",     version = "0.36.0", features = ["serde"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1" }
 isobmff           = { path = "../isobmff",       version = "0.2.1", default-features = false }
 isobmff-tokio     = { path = "../isobmff-tokio", version = "0.2.0" }
@@ -56,7 +56,7 @@ srt-runtime       = { path = "../srt-runtime",   version = "0.14.1", features = 
 # `HlsOrigin::closed_segments()`, which do not exist in the published
 # 0.5.0 (verified: 0 hits at the hls-runtime-v0.5.0 tag). hls-runtime
 # must publish 0.6.0 before multimux can publish.
-hls-runtime       = { path = "../hls-runtime",   version = "0.19.0", features = ["std", "serde", "server"] }
+hls-runtime       = { path = "../hls-runtime",   version = "0.18.1", features = ["std", "serde", "server"] }
 # DASH-pull policy core (`source::dash_pull`): MPD parsing, segment addressing
 # for every Period and selected AdaptationSet, the UTC clock ladder, live
 # refresh/join/availability and failure classification. `dash_pull` keeps the
@@ -197,7 +197,7 @@ dvb-si            = { path = "../dvb-si", version = "17.3.0", default-features =
 buffering-runtime = { path = "../buffering-runtime", version = "0.7.0" }
 # TS packet framing: the datagram and packet sizes the push transports and the
 # TS-carrying sources chunk by.
-mpeg-ts           = { path = "../mpeg-ts", version = "0.13.0" }
+mpeg-ts           = { path = "../mpeg-ts", version = "0.12.1" }
 mpeg-ps           = { path = "../mpeg-ps", version = "0.12.1" }
 # Canonical timed-metadata event types (issue #969): `source::scte35` /
 # `route` ingest `timed_metadata::TimedEvent` values into the trunk's event
@@ -249,7 +249,7 @@ name = "custom_scheme"
 
 [dev-dependencies]
 rcgen            = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.3.0", default-features = false, features = ["h264", "hevc", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
@@ -258,7 +258,7 @@ workspace-guards = { path = "../workspace-guards" }
 # test time (it cannot be committed) and `test-alloc` reports the peak.
 test-harness = { path = "../test-harness" }
 test-alloc   = { path = "../test-alloc" }
-transmux = { path = "../transmux", version = "0.37.0", features = ["sample-aes"] }
+transmux = { path = "../transmux", version = "0.36.0", features = ["sample-aes"] }
 # webrtc-runtime's fault-injection hooks for this crate's unit tests (inert
 # without `media`, so this pulls nothing extra into builds without whip/whep).
 webrtc-runtime   = { path = "../webrtc-runtime", version = "0.12.1", default-features = false, features = ["test-seams"] }

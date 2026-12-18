@@ -41,7 +41,7 @@ Depends on `broadcast-common`, `broadcast-core`, `mpeg-ts` and `thiserror`
 
 ```toml
 [dependencies]
-mpeg-pes = "0.13"
+mpeg-pes = "0.12"
 ```
 
 ## Quick start

@@ -1,6 +1,6 @@
 [package]
 name         = "transmux"
-version      = "0.37.0"
+version      = "0.36.0"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -16,7 +16,7 @@ readme       = "README.md"
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["base64"] }
 # The bitstream parsers that used to be private modules here (the bit reader,
 # NAL classification, Annex B conversion, access-unit splitting).
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.3.0", default-features = false, features = ["h264", "hevc", "vvc", "av1", "vp9", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc", "vvc", "av1", "vp9", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 thiserror  = { version = "2", default-features = false }
 # Calendar and duration handling (SP5): CLI availabilityStartTime, xs:duration parse/build. `std`-only, so the no_std core is unaffected.
@@ -35,8 +35,8 @@ broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1", defaul
 # set, sample tables, CENC boxes). It sits below transmux (broadcast-common +
 # thiserror only), so a box-only consumer need not pull in the muxing hub.
 isobmff    = { path = "../isobmff", version = "0.2.1", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts",  version = "0.13.0", default-features = false }
-mpeg-pes   = { path = "../mpeg-pes", version = "0.13.0", default-features = false }
+mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.1", default-features = false }
+mpeg-pes   = { path = "../mpeg-pes", version = "0.12.0", default-features = false }
 mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.1", default-features = false, optional = true }
 # SMPTE ST 2038 ANC data in a TS: the `anc_data_descriptor` tag and the "VANC"
 # registration the TS muxer recognises a PTS-bearing ANC stream by. st291 does

@@ -24,7 +24,7 @@ serde      = { version = "1", default-features = false, optional = true, feature
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 # Reassemble subtitle PES from a real TS capture in the integration fixture test.
-mpeg-pes = { path = "../mpeg-pes", version = "0.13.0" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
 
 [features]
 default = ["std"]
