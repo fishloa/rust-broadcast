@@ -12,42 +12,12 @@
 //! carries the unbounded form and whose audio PID carries the exact form.
 
 use mpeg_pes::{PesPacket, StreamId};
-use std::collections::BTreeMap;
 
-const TS: usize = 188;
+/// `packet_start_code_prefix(3) + stream_id(1) + PES_packet_length(2)`.
 const PES_FIXED: usize = 6;
 
 fn pes_packets(ts: &[u8]) -> Vec<Vec<u8>> {
-    let mut asms: BTreeMap<u16, mpeg_pes::PesAssembler> = BTreeMap::new();
-    let mut out = Vec::new();
-    for p in ts.chunks_exact(TS) {
-        if p[0] != 0x47 {
-            continue;
-        }
-        let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-        let pusi = p[1] & 0x40 != 0;
-        let start = match (p[3] >> 4) & 3 {
-            1 => 4,
-            3 => 5 + usize::from(p[4]),
-            _ => continue,
-        };
-        if start >= TS {
-            continue;
-        }
-        if let Some(v) = asms
-            .entry(pid)
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(pusi, &p[start..])
-        {
-            out.push(v);
-        }
-    }
-    for (_, mut a) in asms {
-        if let Some(v) = a.flush() {
-            out.push(v);
-        }
-    }
-    out
+    crate::support::pes_packets_per_pid(ts, 1 << 24)
 }
 
 fn wire_length(raw: &[u8]) -> u16 {

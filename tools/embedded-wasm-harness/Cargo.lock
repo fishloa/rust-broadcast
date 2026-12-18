@@ -481,10 +481,11 @@ checksum = "cf8baf1c55e62ffcace7a9f06f4bd9cd3f0c4beb022d3b367256b91b87513d98"
 
 [[package]]
 name = "mpeg-pes"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
+ "mpeg-ts",
  "serde",
  "thiserror",
 ]
@@ -723,7 +724,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.35.1"
+version = "0.36.0"
 dependencies = [
  "aes",
  "broadcast-bitstream",

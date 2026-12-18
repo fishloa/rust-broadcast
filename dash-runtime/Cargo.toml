@@ -25,7 +25,7 @@ broadcast-dash   = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-hls    = { path = "../broadcast-hls", version = "0.11.1" }
 bytes            = "1"
 percent-encoding = "2"
-transmux         = { path = "../transmux", version = "0.35.1", default-features = false, features = ["std"] }
+transmux         = { path = "../transmux", version = "0.36.0", default-features = false, features = ["std"] }
 isobmff          = { path = "../isobmff", version = "0.2.1", default-features = false }
 media-plane      = { path = "../media-plane", version = "0.16.1", optional = true, default-features = false, features = ["std"] }
 http             = "1"

@@ -447,18 +447,22 @@ fn real_fixture_remux_is_lossless_and_parseable() {
         let Some(payload) = pkt.payload() else {
             continue;
         };
+        let continuity = crate::common::continuity_of(pkt.raw());
         match pkt.pid().value() {
             0x0100 => {
-                if let Some(c) = vid_asm.feed(pkt.pusi(), payload) {
+                vid_asm.feed(pkt.pusi(), payload, continuity);
+                while let Some(c) = vid_asm.pop() {
                     ingest_vid(&c, &mut vid);
                 }
             }
             0x0101 => {
-                if let Some(c) = aud_asm.feed(pkt.pusi(), payload)
-                    && let Ok(pes) = mpeg_pes::PesPacket::parse(&c)
-                    && !pes.payload.is_empty()
-                {
-                    aud.push(pes.payload.to_vec());
+                aud_asm.feed(pkt.pusi(), payload, continuity);
+                while let Some(c) = aud_asm.pop() {
+                    if let Ok(pes) = mpeg_pes::PesPacket::parse(&c)
+                        && !pes.payload.is_empty()
+                    {
+                        aud.push(pes.payload.to_vec());
+                    }
                 }
             }
             _ => {}

@@ -23,9 +23,9 @@ dvb-si           = { path = "../dvb-si",           features = ["ts", "serde", "j
 mpeg-ts          = { path = "../mpeg-ts",          version = "0.12.1", default-features = false }
 dvb-conformance  = { path = "../dvb-conformance",  version = "17.3.0", features = ["serde"] }
 scte35-splice    = { path = "../scte35-splice",    version = "9.2.0", features = ["serde"] }
-mpeg-pes         = { path = "../mpeg-pes",         version = "0.11.0" }
+mpeg-pes         = { path = "../mpeg-pes",         version = "0.12.0" }
 dvb-subtitle     = { path = "../dvb-subtitle",     version = "0.12.0" }
-transmux         = { path = "../transmux",         version = "0.35.1", features = ["serde"] }
+transmux         = { path = "../transmux",         version = "0.36.0", features = ["serde"] }
 container-probe  = { path = "../container-probe",  version = "0.8.1" }
 isobmff          = { path = "../isobmff",          version = "0.2.1", default-features = false }
 wasm-bindgen     = "0.2"

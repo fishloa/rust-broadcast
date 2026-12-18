@@ -38,7 +38,8 @@ fn demux_annexb_nals<P: AsRef<std::path::Path>>(path: P, pid: u16) -> Vec<Vec<u8
         if pkt.pid() != Pid::from_wire_masked(pid) {
             continue;
         }
-        if let Some(completed) = assembler.feed(pkt.pusi(), payload) {
+        assembler.feed(pkt.pusi(), payload, crate::common::continuity_of(pkt.raw()));
+        while let Some(completed) = assembler.pop() {
             // Skip PES header: 6 bytes minimum (start code + stream_id + length)
             let body = if completed.len() > 6 {
                 &completed[6..]

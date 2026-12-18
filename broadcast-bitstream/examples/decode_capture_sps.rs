@@ -73,20 +73,28 @@ fn sps_in_force_at_first_idr(input: &mut File) -> io::Result<Option<Vec<u8>>> {
         let Some(payload) = ts.payload else {
             continue;
         };
-        let Some(pes) = assemblers
+        let discontinuity = ts
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|af| af.discontinuity_indicator);
+        let continuity = Some(mpeg_ts::unit::Continuity::new(
+            ts.header.continuity_counter,
+            discontinuity,
+        ));
+        let assembler = assemblers
             .entry(ts.header.pid.value())
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(ts.header.pusi, payload)
-        else {
-            continue;
-        };
-        for nal in iter_annexb_nals(&pes) {
-            match nal_type(nal) {
-                Some(AvcNalUnitType::Sps) => sps = Some(nal.to_vec()),
-                Some(AvcNalUnitType::CodedSliceIdr) => return Ok(sps),
-                _ => {}
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
+        assembler.feed(ts.header.pusi, payload, continuity);
+        while let Some(pes) = assembler.pop() {
+            for nal in iter_annexb_nals(&pes) {
+                match nal_type(nal) {
+                    Some(AvcNalUnitType::Sps) => sps = Some(nal.to_vec()),
+                    Some(AvcNalUnitType::CodedSliceIdr) => return Ok(sps),
+                    _ => {}
+                }
             }
         }
+        let _ = assembler.take_damage();
     }
 }
 

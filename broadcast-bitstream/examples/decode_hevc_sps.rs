@@ -75,18 +75,26 @@ fn first_hevc_sps(input: &mut File) -> io::Result<Option<Vec<u8>>> {
         let Some(payload) = ts.payload else {
             continue;
         };
-        let Some(pes) = assemblers
+        let discontinuity = ts
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|af| af.discontinuity_indicator);
+        let continuity = Some(mpeg_ts::unit::Continuity::new(
+            ts.header.continuity_counter,
+            discontinuity,
+        ));
+        let assembler = assemblers
             .entry(ts.header.pid.value())
-            .or_insert_with(|| PesAssembler::new(MAX_PES_BYTES))
-            .feed(ts.header.pusi, payload)
-        else {
-            continue;
-        };
-        for nal in iter_annexb_nals(&pes) {
-            let kind = nal_unit_type(NalCodec::Hevc, nal).map(HevcNalUnitType::from_u8);
-            if kind == Some(HevcNalUnitType::SpsNut) {
-                return Ok(Some(nal.to_vec()));
+            .or_insert_with(|| PesAssembler::new(MAX_PES_BYTES));
+        assembler.feed(ts.header.pusi, payload, continuity);
+        while let Some(pes) = assembler.pop() {
+            for nal in iter_annexb_nals(&pes) {
+                let kind = nal_unit_type(NalCodec::Hevc, nal).map(HevcNalUnitType::from_u8);
+                if kind == Some(HevcNalUnitType::SpsNut) {
+                    return Ok(Some(nal.to_vec()));
+                }
             }
         }
+        let _ = assembler.take_damage();
     }
 }

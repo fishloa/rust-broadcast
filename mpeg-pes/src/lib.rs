@@ -38,9 +38,10 @@
 //! assert_eq!(packet.try_to_bytes()?, bytes);
 //!
 //! let mut assembler = PesAssembler::new(1 << 20);
-//! assert!(assembler.feed(true, &bytes[..8]).is_none());
-//! assert!(assembler.feed(false, &bytes[8..]).is_none());
-//! assert_eq!(assembler.flush().as_deref(), Some(&bytes[..]));
+//! assembler.feed(true, &bytes[..8], None);
+//! assembler.feed(false, &bytes[8..], None);
+//! assert_eq!(assembler.pop().as_deref(), Some(&bytes[..]));
+//! assert!(assembler.take_damage().is_empty());
 //! # Ok::<(), mpeg_pes::Error>(())
 //! ```
 //!
@@ -77,7 +78,7 @@
 //!   [`PesExtensionField`].
 //! - Stream ids: [`StreamId`], [`STREAM_ID_EXTENSION_AVS3_VIDEO`],
 //!   [`STREAM_ID_EXTENSION_AVS3_AUDIO`].
-//! - Reassembly: [`PesAssembler`].
+//! - Reassembly: [`PesAssembler`] (completed PES packets from `pop`, end of stream from `flush`, losses from `take_damage`).
 //! - Errors: [`Error`], [`Result`].
 //!
 //! # Feature flags
@@ -88,9 +89,11 @@
 //!
 //! # Spec citations
 //!
-//! - ITU-T H.222.0 v9 (08/2023) / ISO/IEC 13818-1 §2.4.3.6 (PES packet),
-//!   §2.4.3.7 (semantics), Table 2-21 (optional fields, PES extension, P-STD
-//!   buffer, trick modes), `stream_id` assignments.
+//! - ITU-T H.222.0 v9 (08/2023) / ISO/IEC 13818-1 §2.4.3.2 (PES payload
+//!   start, no pointer_field), §2.4.3.3 (continuity_counter, duplicate and
+//!   gap handling), §2.4.3.6 (PES packet), §2.4.3.7 (semantics, `PES_packet_length`
+//!   0, Table 2-21 optional fields, PES extension, P-STD buffer, trick
+//!   modes), `stream_id` assignments.
 //! - ETSI TS 101 154 V2.10.1 §4.1.8: AVS3 `stream_id_extension` carriage.
 //! - T/AI 109.7-2024 clause 8.1.2: AVS3 `stream_id_extension` values.
 #![no_std]

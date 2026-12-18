@@ -2,6 +2,8 @@
 
 use mpeg_pes::{PesAssembler, StreamId};
 
+use crate::support::cc;
+
 #[test]
 fn assembler_state_follows_the_in_progress_unit() {
     let mut assembler = PesAssembler::new(1 << 24);
@@ -9,13 +11,15 @@ fn assembler_state_follows_the_in_progress_unit() {
     assert_eq!(assembler.len(), 0);
     assert!(!assembler.is_started());
 
-    assert_eq!(assembler.feed(true, &[0xAA; 10]), None);
+    let mut unbounded = vec![0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00];
+    unbounded.extend_from_slice(&[0xAA; 10]);
+    assembler.feed(true, &unbounded, cc(0));
     assert!(!assembler.is_empty());
-    assert_eq!(assembler.len(), 10);
+    assert_eq!(assembler.len(), unbounded.len());
     assert!(assembler.is_started());
 
     let unit = assembler.flush().expect("flushed unit");
-    assert_eq!(unit, vec![0xAA; 10]);
+    assert_eq!(unit, unbounded);
     assert!(assembler.is_empty());
     assert_eq!(assembler.len(), 0);
     assert!(!assembler.is_started());

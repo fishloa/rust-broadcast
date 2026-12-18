@@ -156,13 +156,22 @@ fn for_each_pes(
         let Some(payload) = ts.payload else {
             continue;
         };
-        if let Some(pes) = assemblers
+        let discontinuity = ts
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|af| af.discontinuity_indicator);
+        let continuity = Some(mpeg_ts::unit::Continuity::new(
+            ts.header.continuity_counter,
+            discontinuity,
+        ));
+        let assembler = assemblers
             .entry(pid)
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(ts.header.pusi, payload)
-        {
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
+        assembler.feed(ts.header.pusi, payload, continuity);
+        while let Some(pes) = assembler.pop() {
             visit(pid, pes);
         }
+        let _ = assembler.take_damage();
     }
     for (pid, assembler) in &mut assemblers {
         if let Some(pes) = assembler.flush() {

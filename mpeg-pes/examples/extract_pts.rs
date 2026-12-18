@@ -10,6 +10,8 @@ use std::fs::File;
 use std::io::{self, Read};
 
 use mpeg_pes::{PesAssembler, PesPacket};
+use mpeg_ts::ts::TsPacket;
+use mpeg_ts::unit::Continuity;
 
 const PKT: usize = 188;
 
@@ -30,19 +32,24 @@ fn read_packet(reader: &mut impl Read, packet: &mut [u8; PKT]) -> io::Result<boo
 }
 const PES_PID: u16 = 0x0082; // an ES PID carrying PES with PTS in this capture
 
-/// (pid, payload_unit_start, payload) for a TS packet that carries payload.
-fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
+/// (pid, payload_unit_start, payload, continuity) for a TS packet that
+/// carries payload.
+fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8], Continuity)> {
     if p.len() != PKT || p[0] != 0x47 {
         return None;
     }
-    let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-    let pusi = p[1] & 0x40 != 0;
-    let start = match (p[3] >> 4) & 0x03 {
-        1 => 4,                     // payload only
-        3 => 5 + usize::from(p[4]), // adaptation field, then payload
-        _ => return None,           // 0 reserved / 2 adaptation only
-    };
-    (start < PKT).then(|| (pid, pusi, &p[start..]))
+    let packet = TsPacket::parse(p).ok()?;
+    let payload = packet.payload?;
+    let discontinuity = packet
+        .adaptation_field()
+        .and_then(Result::ok)
+        .is_some_and(|field| field.discontinuity_indicator);
+    Some((
+        packet.header.pid.value(),
+        packet.header.pusi,
+        payload,
+        Continuity::new(packet.header.continuity_counter, discontinuity),
+    ))
 }
 
 fn main() {
@@ -64,11 +71,13 @@ fn main() {
     while read_packet(&mut reader, &mut packet)
         .unwrap_or_else(|e| panic!("fixture read failed: {e}"))
     {
-        if let Some((pid, pusi, payload)) = ts_payload(&packet)
+        if let Some((pid, pusi, payload, continuity)) = ts_payload(&packet)
             && pid == PES_PID
-            && let Some(v) = asm.feed(pusi, payload)
         {
-            tally.unit(&v);
+            asm.feed(pusi, payload, Some(continuity));
+            while let Some(v) = asm.pop() {
+                tally.unit(&v);
+            }
         }
     }
     if let Some(v) = asm.flush() {

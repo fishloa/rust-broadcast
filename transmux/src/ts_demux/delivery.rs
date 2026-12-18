@@ -85,10 +85,29 @@ pub(super) fn flush_stream_pes_tail(
     // Only a PES assembler has a trailing partial payload to flush; a trailing
     // partial (incomplete) section is genuinely undecodable and is simply
     // dropped by `SectionReassembler` itself.
-    let completed = match &mut stream.carrier {
-        Carrier::Pes(assembler) => assembler.flush(),
-        Carrier::Section(_) => None,
+    let (completed, flushed_damages) = match &mut stream.carrier {
+        Carrier::Pes(assembler) => {
+            let completed = assembler.flush();
+            (completed, assembler.take_damage())
+        }
+        Carrier::Section(_) => (None, Vec::new()),
     };
+    for damage in flushed_damages {
+        let bytes = usize::try_from(damage.location().count().unwrap_or(0)).unwrap_or(0);
+        let range = Some(ByteRange::new(
+            stream.pes_start_offset,
+            u64::try_from(bytes).unwrap_or(u64::MAX),
+        ));
+        events.push_back(DemuxEvent::damage(stream.damage(
+            damage.kind(),
+            damage.severity(),
+            damage.what(),
+            range,
+        )));
+        if damage.kind() == DamageKind::MediaUnitDropped {
+            stream.note_unit_dropped();
+        }
+    }
     if let Some(completed) = completed {
         // The same two-part intactness rule the mid-stream path uses
         // (r04-W49): the CC mark, *and* — for a bounded PES — the declared

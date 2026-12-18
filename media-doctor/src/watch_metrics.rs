@@ -23,6 +23,8 @@ const SCTE35_EVENTS_TOTAL: &str = "media_doctor_scte35_events_total";
 const SCTE35_OPEN_EVENTS: &str = "media_doctor_scte35_open_events";
 const SCTE35_CUES_TOTAL: &str = "media_doctor_scte35_cues_total";
 const PTS_DTS_ANOMALIES_TOTAL: &str = "media_doctor_pts_dts_anomalies_total";
+const PES_DAMAGE_TOTAL: &str = "media_doctor_pes_damage_total";
+const PES_DAMAGED: &str = "media_doctor_pes_damaged";
 const CODEC_SIGNALLING_MISMATCH: &str = "media_doctor_codec_signalling_mismatch";
 const PTS_DTS_ANOMALY: &str = "media_doctor_pts_dts_anomaly";
 const LAST_PACKET_CLOCK_SECONDS: &str = "media_doctor_last_packet_clock_seconds";
@@ -78,6 +80,14 @@ pub fn publish(state: &WatchState) {
         "SCTE-35 splice_insert cues observed, by where the target time lands relative to the program's reference decode timestamp (ANSI/SCTE 35 section 9.7.3.1)."
     );
     describe_counter!(
+        PES_DAMAGE_TOTAL,
+        "PES-assembly losses reported by mpeg-pes PesAssembler (a continuity gap, a short bounded unit, trailing bytes or the unit cap)."
+    );
+    describe_gauge!(
+        PES_DAMAGED,
+        "1 when mpeg-pes PesAssembler dropped bytes on the PID."
+    );
+    describe_counter!(
         PTS_DTS_ANOMALIES_TOTAL,
         "Non-monotonic decode-timestamp (DTS, else PTS) events observed on tracked PES PIDs."
     );
@@ -117,6 +127,11 @@ pub fn publish(state: &WatchState) {
     counter!(SCTE35_CUES_TOTAL, "timing" => "immediate").absolute(s.scte35_immediate);
     gauge!(SCTE35_OPEN_EVENTS).set(f64::from(u32::try_from(s.scte35_open).unwrap_or(u32::MAX)));
     counter!(PTS_DTS_ANOMALIES_TOTAL).absolute(s.pts_dts_anomalies);
+    counter!(PES_DAMAGE_TOTAL).absolute(s.pes_damage);
+    for f in &s.pes_damaged {
+        gauge!(PES_DAMAGED, "pid" => alloc::format!("0x{:04X}", f.pid))
+            .set(f64::from(u8::from(f.set)));
+    }
     for f in &s.codec_signalling {
         gauge!(CODEC_SIGNALLING_MISMATCH, "pid" => alloc::format!("0x{:04X}", f.pid))
             .set(f64::from(u8::from(f.set)));
@@ -155,6 +170,8 @@ mod tests {
             SCTE35_CUES_TOTAL,
             HLS_RELOAD_TOTAL,
             HLS_RELOAD_RULE_FINDINGS_TOTAL,
+            PES_DAMAGE_TOTAL,
+            PES_DAMAGED,
         ];
         for name in new_meta.keys() {
             assert!(

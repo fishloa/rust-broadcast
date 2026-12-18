@@ -54,6 +54,10 @@ pub(super) struct PendingPacket {
     pub(super) gap: bool,
     pub(super) index: u64,
     pub(super) payload: Vec<u8>,
+    /// The packet's `continuity_counter` and `discontinuity_indicator`, in
+    /// the transport order the packet arrived in, carried to the reassembler
+    /// once a PMT claims the PID (ISO/IEC 13818-1 §2.4.3.3).
+    pub(super) continuity: Option<mpeg_ts::unit::Continuity>,
 }
 
 /// One payload-bearing TS packet of an elementary-stream PID, with what the
@@ -64,6 +68,10 @@ pub(super) struct EsPacket<'a> {
     pub(super) cc_verdict: CcVerdict,
     pub(super) index: u64,
     pub(super) payload: &'a [u8],
+    /// The packet's `continuity_counter` and adaptation-field
+    /// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3), passed through
+    /// to `PesAssembler`.
+    pub(super) continuity: Option<mpeg_ts::unit::Continuity>,
 }
 
 impl PendingPacket {
@@ -882,7 +890,7 @@ pub(super) fn program_key(declarers: &BTreeMap<Pid, BTreeSet<Pid>>, pid: Pid) ->
 /// decoded [`Codec`] or a PES-carried [`Codec::Data`] always gets
 /// [`Carrier::Pes`]).
 pub(super) enum Carrier {
-    Pes(PesAssembler),
+    Pes(alloc::boxed::Box<PesAssembler>),
     Section(SectionReassembler),
 }
 
@@ -892,7 +900,10 @@ pub(super) fn initial_carrier(codec: Codec, max_pes_unit_bytes: NonZeroUsize) ->
         Codec::Data(stream_type) if data_carriage(stream_type) == DataCarriage::Sections => {
             Carrier::Section(SectionReassembler::default())
         }
-        _ => Carrier::Pes(PesAssembler::new(max_pes_unit_bytes.get())),
+        _ => Carrier::Pes(alloc::boxed::Box::new(PesAssembler::with_on_gap(
+            max_pes_unit_bytes.get(),
+            OnGap::HandOut,
+        ))),
     }
 }
 

@@ -759,25 +759,37 @@ fn analyze_impl(bytes: &[u8]) -> AnalysisResult {
             }
         }
 
+        let discontinuity = ts_packet
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|af| af.discontinuity_indicator);
+        let continuity = Some(mpeg_ts::unit::Continuity::new(
+            ts_packet.header.continuity_counter,
+            discontinuity,
+        ));
+
         // ── PTS/DTS timing on tracked video/audio PIDs ───────────────────
         if let Some(asm) = pes_pids.get_mut(&pid)
             && let Some(payload) = ts_packet.payload
-            && let Some(completed) = asm.feed(ts_packet.header.pusi, payload)
         {
-            process_pes(
-                &completed,
-                pid,
-                idx,
-                clock.as_secs_f64(),
-                &mut pts_samples,
-                &mut pes_parse_errors,
-                &mut timing_truncated,
-            );
+            asm.feed(ts_packet.header.pusi, payload, continuity);
+            while let Some(completed) = asm.pop() {
+                process_pes(
+                    &completed,
+                    pid,
+                    idx,
+                    clock.as_secs_f64(),
+                    &mut pts_samples,
+                    &mut pes_parse_errors,
+                    &mut timing_truncated,
+                );
+            }
+            let _ = asm.take_damage();
         }
 
         // ── DVB (bitmap) subtitle reassembly, on the first PID found ────
         if let Some(payload) = ts_packet.payload {
-            subtitles.feed(pid, ts_packet.header.pusi, payload);
+            subtitles.feed(pid, ts_packet.header.pusi, payload, continuity);
         }
     }
 

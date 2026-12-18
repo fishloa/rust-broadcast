@@ -11,19 +11,33 @@ use transmux::{AfdPersistence, UnitLossPolicy};
 
 /// `(PID, stream_type, units dropped)`: the three E-AC-3 PIDs (stream_type 6,
 /// private PES); the Data PIDs configure and report nothing.
+/// Each E-AC-3 PID's bounded units complete at their stated length before the
+/// lost packets are reached, so each counts one fewer dropped unit than before
+/// the `PesAssembler` change (131, 132: 22 -> 21).
 const EXPECTED_NEVER_INTACT: [(u16, Option<u8>, u64); 3] =
-    [(130, Some(6), 21), (131, Some(6), 22), (132, Some(6), 22)];
+    [(130, Some(6), 21), (131, Some(6), 21), (132, Some(6), 21)];
 
 const CHUNK: usize = 64 * 1024;
 
 /// `(PID, samples, flagged)`: the three E-AC-3 PIDs (0x82 0x83 0x84) lose every
-/// unit to the decimation, so none announces a track under `Drop`.
-const EXPECTED_DROP: [(u16, usize, usize); 3] = [(140, 1, 0), (170, 1, 0), (171, 2, 0)];
+/// unit to the decimation, so none announces a track under `Drop`. PID 0x8C
+/// (140) now yields 6 samples, not 1: each of its bounded PES
+/// (`PES_packet_length` 1 or 8 on `padding_stream`, 36 on its subtitle unit)
+/// closes at its stated length as a whole unit once its bytes are in, instead
+/// of being finished by the next PUSI and cut by whatever gap fell in between.
+const EXPECTED_DROP: [(u16, usize, usize); 3] = [(140, 6, 0), (170, 1, 0), (171, 2, 0)];
+/// PID 140 (0x8C) samples 8 -> 6 (flagged 7 -> 4) and the E-AC-3 PIDs
+/// 42/45/50 -> 20/23/25: a bounded PES now closes at its stated length, and a
+/// unit that cannot reach that length is discarded (the assembler's gap and
+/// short-unit drops) instead of being spliced up to the next PUSI. A bounded
+/// PES that is still short at end of stream is dropped too (`PesAssembler::flush`
+/// hands out only an unbounded unit), so the last unit of PID 130 and PID 132
+/// adds no frame: 20/25 -> 19/24.
 const EXPECTED_DELIVER_FLAGGED: [(u16, usize, usize); 6] = [
-    (130, 42, 42),
-    (131, 45, 45),
-    (132, 50, 50),
-    (140, 8, 7),
+    (130, 19, 19),
+    (131, 23, 23),
+    (132, 24, 24),
+    (140, 6, 4),
     (170, 1, 0),
     (171, 2, 0),
 ];
