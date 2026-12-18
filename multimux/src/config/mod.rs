@@ -467,9 +467,10 @@ pub struct UdpSocketSpec {
     /// `rtp_push` socket; `None` keeps the OS default (1).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_ttl: Option<u32>,
-    /// Interface a `udp_push` or `rtp_push` socket sends datagrams from: an
-    /// IPv4 literal, an IPv6 interface index, or a system interface name;
-    /// `None` leaves the OS route's choice.
+    /// Interface a `udp_push` socket sends datagrams from: the interface's
+    /// IPv4 address for an IPv4 destination or its interface index (a
+    /// decimal number) for an IPv6 destination; `None` leaves the OS route's
+    /// choice. A system interface name is refused.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send_interface: Option<String>,
 }
@@ -615,18 +616,25 @@ impl UdpSocketSpec {
         Ok(options)
     }
 
-    /// Validate the send keys of a `udp_push` output: a non-zero `send_ttl`
-    /// and a `send_interface` the host can resolve, over the socket options
-    /// [`Self::to_send_options`] applies.
-    fn validate_send(&self) -> Result<()> {
+    /// Validate the send keys of a `udp_push` output the way the bind applies
+    /// them: a `send_ttl` of 1 to 255, and a `send_interface` matching the
+    /// destination's address family (`ipv4` from the destination URL) —
+    /// [`broadcast_net::net::UdpOptions::validate_send_interface`] — over the
+    /// socket options [`Self::to_send_options`] applies.
+    fn validate_send(&self, ipv4: bool) -> Result<()> {
         if self.multicast_interface.is_some() {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::RoutesInputMulticastInterface,
                 reason: "a UDP push output does not join a multicast group".into(),
             });
         }
-        push_udp_options(self, self.send_ttl, self.send_interface.as_deref())?;
-        Ok(())
+        let options = push_udp_options(self, self.send_ttl, self.send_interface.as_deref())?;
+        options
+            .validate_send_interface(ipv4)
+            .map_err(|error| MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendInterface,
+                reason: error.to_string(),
+            })
     }
 
     /// Reject a zero receive buffer (a request for a zero-length buffer is
@@ -1063,6 +1071,13 @@ pub(crate) fn push_udp_options(
             field: ConfigField::RoutesOutputsSendTtl,
             reason: "must be greater than zero".into(),
         })?;
+        let max = u32::from(u8::MAX);
+        if ttl.get() > max {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendTtl,
+                reason: format!("must be between 1 and {max}"),
+            });
+        }
         options = options.with_send_ttl(ttl);
     }
     if let Some(text) = send_interface {
@@ -2906,13 +2921,14 @@ impl Route {
                     pacer,
                     ..
                 } => {
-                    crate::push::UdpTransport::parse_url(url).map_err(|reason| {
-                        MultimuxError::ConfigInvalid {
-                            field: ConfigField::RoutesOutputsUrl,
-                            reason: reason.to_string(),
-                        }
-                    })?;
-                    socket.validate_send()?;
+                    let (addr, _) =
+                        crate::push::UdpTransport::parse_url(url).map_err(|reason| {
+                            MultimuxError::ConfigInvalid {
+                                field: ConfigField::RoutesOutputsUrl,
+                                reason: reason.to_string(),
+                            }
+                        })?;
+                    socket.validate_send(addr.is_ipv4())?;
                     if let Some(packets) = datagram_packets
                         && !(crate::defaults::PUSH_DATAGRAM_PACKETS_RANGE.0
                             ..=crate::defaults::PUSH_DATAGRAM_PACKETS_RANGE.1)

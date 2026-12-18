@@ -4375,6 +4375,61 @@ mod udp_push_config_tests {
         );
     }
 
+    /// Config validation matches the bind: `send_interface` is checked
+    /// against the destination URL's address family and a `send_ttl` above
+    /// 255 is refused, each as a typed config error.
+    #[test]
+    fn udp_push_send_keys_are_validated_against_the_destination() {
+        let cases: [(&str, UdpSocketSpec, ConfigField); 4] = [
+            (
+                "udp://239.0.0.1:5000",
+                UdpSocketSpec::default().with_send_interface("eth0".into()),
+                ConfigField::RoutesOutputsSendInterface,
+            ),
+            (
+                "udp://[ff02::1]:5000",
+                UdpSocketSpec::default().with_send_interface("127.0.0.1".into()),
+                ConfigField::RoutesOutputsSendInterface,
+            ),
+            (
+                "udp://239.0.0.1:5000",
+                UdpSocketSpec::default().with_send_interface("3".into()),
+                ConfigField::RoutesOutputsSendInterface,
+            ),
+            (
+                "udp://239.0.0.1:5000",
+                UdpSocketSpec::default().with_send_ttl(300),
+                ConfigField::RoutesOutputsSendTtl,
+            ),
+        ];
+        for (url, socket, expected) in cases {
+            let err = route_with(udp(url, None, socket))
+                .validate()
+                .expect_err("the config error must match the bind's refusal");
+            assert_eq!(field(err), expected, "{url}");
+        }
+        // The matching kinds are accepted: an IPv4 address on a v4
+        // destination, an index on a v6 destination, a TTL up to 255.
+        for (url, socket) in [
+            (
+                "udp://239.0.0.1:5000",
+                UdpSocketSpec::default().with_send_interface("127.0.0.1".into()),
+            ),
+            (
+                "udp://[ff02::1]:5000",
+                UdpSocketSpec::default().with_send_interface("3".into()),
+            ),
+            (
+                "udp://239.0.0.1:5000",
+                UdpSocketSpec::default().with_send_ttl(255),
+            ),
+        ] {
+            route_with(udp(url, None, socket))
+                .validate()
+                .unwrap_or_else(|error| panic!("{url}: {error}"));
+        }
+    }
+
     /// A zero `send_ttl` is refused, and the send keys belong to `udp_push`
     /// only (an SRT push or an input refuses them).
     #[test]
