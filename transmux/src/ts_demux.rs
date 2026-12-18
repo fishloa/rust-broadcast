@@ -261,6 +261,7 @@ use mpeg_ts::resync::TsResync;
 use mpeg_ts::ts::{
     ContinuityCounter, ScramblingControl, SectionReassembler, TS_PACKET_SIZE, TsPacket,
 };
+use mpeg_ts::unit::Continuity;
 
 use crate::UnitLossPolicy;
 use crate::demux_damage;

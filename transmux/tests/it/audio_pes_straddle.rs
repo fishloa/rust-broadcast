@@ -418,9 +418,11 @@ fn real_capture_eac3_recovers_straddling_syncframes() {
     // pair is now an AC-3-shaped candidate and is rejected by its CRC.
     // The capture lost most of its E-AC-3 packets, so under the default
     // policy every unit is dropped; `DeliverFlagged` hands on each complete
-    // frame the damaged units still carry (the former [3, 6, 8] counted only
-    // the units that reached the demuxer before the PMT).
-    assert_eq!(counts, [42, 45, 50]);
+    // frame the damaged units still carry. Since `PesAssembler` closes a
+    // bounded PES at its stated `PES_packet_length` and discards a unit that
+    // cannot reach it (instead of running each PES up to the next PUSI and
+    // splicing across lost packets), fewer units complete: 42/45/50 -> 20/23/25.
+    assert_eq!(counts, [20, 23, 25]);
 }
 
 /// Drop the first PES of `pid` (from its first start packet up to, but not

@@ -348,6 +348,7 @@ mod ts_mux_stage;
 mod ts_mux_streaming;
 mod ts_mux_timeline_invariants;
 mod ts_mux_track_changes;
+mod ts_pes_continuity_gap;
 #[path = "support/ts_psi.rs"]
 mod ts_psi;
 mod ts_sync_loss_degraded;

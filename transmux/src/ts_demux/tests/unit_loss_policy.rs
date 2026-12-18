@@ -23,11 +23,43 @@ fn drop_policy_treats_a_damaged_unit_the_same_before_and_after_the_pmt() {
     assert_eq!(live.3, 0);
 }
 #[test]
-fn deliver_flagged_delivers_a_damaged_unit_the_same_before_and_after_the_pmt() {
-    let outcome = |arrival| {
-        let events = capture(arrival, UnitLossPolicy::DeliverFlagged, |i, _| {
-            i != SECOND_PACKET_OF_FIRST_FRAME
-        });
+fn deliver_flagged_delivers_a_tail_lost_unit_flagged_and_drop_drops_it() {
+    // The unit a damaged-unit policy can still deliver is the one the
+    // reassembler hands out with its damage known: an unbounded PES
+    // (`PES_packet_length` 0) closed by a gap'd `payload_unit_start` after a
+    // full payload packet, whose tail probably went missing. A continuity gap
+    // on a continuation packet drops the unit inside the assembler under
+    // either policy, so it is never delivered.
+    let au1 = long_data_au();
+    let au2 = long_data_au_alt();
+    let pes1 = unbounded_pes(ES_STREAM_ID_PRIVATE_DATA, &au1);
+    let pes2 = unbounded_pes(ES_STREAM_ID_PRIVATE_DATA, &au2);
+    let pkt1 = pes_packets(ES_PID_UNDER_TEST, 0, &pes1);
+    assert!(
+        pkt1.len() > TS_PACKET_SIZE,
+        "unit 1 spans more than one packet"
+    );
+    let pkt2 = pes_packets(ES_PID_UNDER_TEST, 2, &pes2);
+    let mut ts = Vec::new();
+    ts.extend_from_slice(&psi_section_packets(
+        PAT_PID_UNDER_TEST,
+        0,
+        TABLE_ID_PAT,
+        &pat_body(),
+    ));
+    ts.extend_from_slice(&psi_section_packets(
+        PMT_PID_UNDER_TEST,
+        0,
+        TABLE_ID_PMT,
+        &pmt_body(ES_PID_UNDER_TEST, STREAM_TYPE_PES_PRIVATE),
+    ));
+    ts.extend_from_slice(&pkt1[..TS_PACKET_SIZE]);
+    ts.extend_from_slice(&pkt2);
+    let run = |policy| {
+        let mut demux = StreamingTsDemux::new(test_limits().with_damaged_units(policy));
+        demux.feed(&padded(ts.clone())).expect("valid timing");
+        demux.finish().expect("valid timing");
+        let events: Vec<DemuxEvent> = std::iter::from_fn(|| demux.poll_event()).collect();
         (
             samples(&events),
             flagged(&events),
@@ -35,18 +67,20 @@ fn deliver_flagged_delivers_a_damaged_unit_the_same_before_and_after_the_pmt() {
             reports(&events, DamageKind::MediaUnitDamaged),
         )
     };
-    let live = outcome(Arrival::AfterPmt);
-    assert_eq!(outcome(Arrival::BeforePmt), live);
-    assert!(live.1 >= 1, "a delivered damaged unit is flagged: {live:?}");
+    let live = run(UnitLossPolicy::DeliverFlagged);
+    assert_eq!(live.1, 1, "the delivered damaged unit is flagged: {live:?}");
     assert!(live.3 >= 1, "and reported as damaged: {live:?}");
-    let dropped = capture(Arrival::AfterPmt, UnitLossPolicy::Drop, |i, _| {
-        i != SECOND_PACKET_OF_FIRST_FRAME
-    });
+    let dropped = run(UnitLossPolicy::Drop);
+    assert_eq!(
+        dropped.0, 1,
+        "only the intact unit is delivered: {dropped:?}"
+    );
     assert!(
-        live.0 > samples(&dropped),
-        "more frames survive than under Drop: {live:?}"
+        live.0 > dropped.0,
+        "more units survive under DeliverFlagged: {live:?}"
     );
 }
+
 #[test]
 fn an_intact_unit_is_never_flagged_under_either_policy() {
     for policy in [UnitLossPolicy::Drop, UnitLossPolicy::DeliverFlagged] {
@@ -99,10 +133,14 @@ fn a_stream_dropped_by_the_pmt_is_reported_when_it_goes() {
     let mut demux = StreamingTsDemux::new(test_limits());
     let mut ts = pat_version(0, &[(1, FIRST_PROGRAMME_PMT)]);
     ts.extend(pmt_version(FIRST_PROGRAMME_PMT, 1, 0, AUDIO_PID_UNDER_TEST));
-    let run = audio_run(AUDIO_PID_UNDER_TEST, 0, 0);
-    for (i, packet) in run.chunks_exact(TS_PACKET_SIZE).enumerate() {
-        if i % EVERY_FIFTH_PACKET != 1 {
-            ts.extend_from_slice(packet);
+    let mut cc = 0u8;
+    let mut i = 0usize;
+    for unit in 0..PES_PER_CAPTURE {
+        for packet in audio_frame_packets(unit * FRAMES_PER_PES, &mut cc) {
+            if i % EVERY_FIFTH_PACKET != 1 {
+                ts.extend_from_slice(&packet);
+            }
+            i += 1;
         }
     }
     demux.feed(&padded(ts)).expect("first programme");

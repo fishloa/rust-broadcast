@@ -79,3 +79,18 @@ pub fn run_bounded(mut cmd: Command, deadline: Duration, label: &str) -> std::io
     let _ = std::fs::remove_dir_all(&dir);
     Ok(result)
 }
+
+/// The continuity a 188-byte TS packet carries for `PesAssembler`:
+/// `continuity_counter` and the adaptation-field `discontinuity_indicator`
+/// (ISO/IEC 13818-1 §2.4.3.3). `None` when the packet does not parse.
+pub fn continuity_of(raw: &[u8; mpeg_ts::TS_PACKET_SIZE]) -> Option<mpeg_ts::unit::Continuity> {
+    let packet = mpeg_ts::ts::TsPacket::parse(raw).ok()?;
+    let discontinuity = packet
+        .adaptation_field()
+        .and_then(Result::ok)
+        .is_some_and(|field| field.discontinuity_indicator);
+    Some(mpeg_ts::unit::Continuity::new(
+        packet.header.continuity_counter,
+        discontinuity,
+    ))
+}

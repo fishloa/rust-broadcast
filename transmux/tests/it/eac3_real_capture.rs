@@ -150,21 +150,29 @@ fn real_capture_france_tnt_eac3_unchanged() {
     else {
         return;
     };
+    // Re-pinned when `PesAssembler` began closing a bounded PES at its stated
+    // `PES_packet_length` (ISO/IEC 13818-1 §2.4.3.7) instead of running it on
+    // to the next PUSI and discarding a unit a continuity gap caught
+    // (§2.4.3.3): each track now carries the frames of the whole bounded units
+    // that complete, with slightly fewer timeline gaps (the old assembler
+    // spliced and dropped differently). Before: [(1560,49), (1536,51),
+    // (1533,34), (1518,55), (1542,52), (1536,53), (1566,47), (1540,33),
+    // (1566,48), (1524,51), (1542,50), (1603,31)].
     assert_eq!(
         check("france-tnt-uhf32-si-audio.ts", &buf),
         [
-            (1560, 49),
-            (1536, 51),
-            (1533, 34),
-            (1518, 55),
-            (1542, 52),
-            (1536, 53),
-            (1566, 47),
-            (1540, 33),
-            (1566, 48),
-            (1524, 51),
-            (1542, 50),
-            (1603, 31)
+            (1578, 51),
+            (1560, 54),
+            (1575, 36),
+            (1524, 56),
+            (1554, 52),
+            (1560, 56),
+            (1590, 50),
+            (1575, 35),
+            (1590, 51),
+            (1548, 53),
+            (1566, 51),
+            (1617, 32)
         ]
     );
 }

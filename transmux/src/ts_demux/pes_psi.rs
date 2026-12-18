@@ -1,54 +1,67 @@
 use super::*;
 /// Feeds one TS payload to a PID's `Carrier::Pes` assembler with the
 /// caller-supplied `max_pes_unit_bytes` enforced (issue #663 P5.2; the bound
-/// moved from a library constant to a caller field in #4146). Mirrors [`mpeg_pes::PesAssembler::feed`]'s own bookkeeping
-/// (reset the running total on `payload_unit_start`, else add) so the cap can
-/// be checked without a private accessor into the assembler's buffer. On
-/// overflow the in-progress PES is dropped (`assembler.flush()`'s return
-/// discarded) and a [`DemuxEvent::Discontinuity`] is raised for `pid`: any PES
-/// that had *already* completed at this same call (a `payload_unit_start`
-/// whose previous buffer was ready) is still returned normally; only the
-/// newly-started, now-oversized buffer is affected.
+/// moved from a library constant to a caller field in #4146). The assembler
+/// is handed the packet's continuity (`continuity_counter` and
+/// `discontinuity_indicator`, ISO/IEC 13818-1 §2.4.3.3): it discards a unit
+/// a continuity gap caught, never splicing two PES across lost packets, and
+/// closes a bounded PES at its stated length. Every completed PES is
+/// returned (a PUSI can close the previous PES and complete a new bounded
+/// one in the same payload), and every loss the assembler took is reported:
+/// `DamageKind::LimitReached` as the [`DiscontinuityKind::BudgetExceeded`]
+/// event and its damage report beside it, any other loss as a
+/// [`DemuxEvent::Damage`] naming it.
 pub(super) fn feed_pes_bounded(
     stream: &mut StreamState,
     pid: Pid,
     pusi: bool,
     payload: &[u8],
+    continuity: Option<Continuity>,
     max_pes_unit_bytes: NonZeroUsize,
     events: &mut VecDeque<DemuxEvent>,
-) -> Result<Option<Vec<u8>>> {
+) -> Result<Vec<Vec<u8>>> {
     if !matches!(stream.carrier, Carrier::Pes(_)) {
-        return Ok(None);
+        return Ok(Vec::new());
     }
     stream.note_pes_bytes(pusi, payload)?;
     let Carrier::Pes(assembler) = &mut stream.carrier else {
-        return Ok(None);
+        return Ok(Vec::new());
     };
-    // Track how much of the in-progress PES has arrived and what it declared,
-    // so a later CC gap can tell "the unit was already complete" from "the unit
-    // lost bytes" (r04-W49). The declared length sits at bytes 4..6 of the PES
-    // (start code prefix + stream_id + `PES_packet_length`), which the first
-    // packet of a unit always carries.
-
-    let was_started = assembler.is_started();
-    let prev_len = assembler.len();
-    let projected = if pusi {
-        payload.len()
-    } else if was_started {
-        prev_len.saturating_add(payload.len())
-    } else {
-        0
-    };
-    let overflow = if pusi {
-        payload.len() > max_pes_unit_bytes.get()
-    } else {
-        was_started && prev_len.saturating_add(payload.len()) > max_pes_unit_bytes.get()
-    };
-    let completed = assembler.feed(pusi, payload);
-    if overflow {
-        let _ = assembler.flush();
+    let _ = max_pes_unit_bytes;
+    assembler.feed(pusi, payload, continuity);
+    let mut completed = Vec::new();
+    while let Some(unit) = assembler.pop() {
+        completed.push(unit);
+    }
+    let damages = assembler.take_damage();
+    let mut over_cap = None;
+    let mut unit_dropped = false;
+    for loss in damages {
+        let bytes = usize::try_from(loss.location().count().unwrap_or(0)).unwrap_or(0);
+        let range = Some(ByteRange::new(
+            stream.pes_start_offset,
+            u64::try_from(bytes).unwrap_or(u64::MAX),
+        ));
+        events.push_back(DemuxEvent::damage(stream.damage(
+            loss.kind(),
+            loss.severity(),
+            loss.what(),
+            range,
+        )));
+        if loss.kind() == DamageKind::LimitReached {
+            over_cap = Some(bytes);
+        } else if loss.kind() == DamageKind::MediaUnitDropped {
+            unit_dropped = true;
+        }
+    }
+    if unit_dropped {
+        stream.note_unit_dropped();
         clear_audio_carry(stream, events)?;
-        report_pes_budget(stream, pid, projected, events);
+    }
+    if let Some(dropped) = over_cap {
+        stream.note_unit_dropped();
+        clear_audio_carry(stream, events)?;
+        report_pes_budget(stream, pid, dropped, events);
     }
     Ok(completed)
 }

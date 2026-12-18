@@ -82,7 +82,19 @@ fn collect_pes(data: &[u8], target_pid: u16) -> Vec<PesAu> {
         let Some(payload) = pkt.payload else {
             continue;
         };
-        if let Some(completed) = assembler.feed(pkt.header.pusi, payload) {
+        let discontinuity = pkt
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|field| field.discontinuity_indicator);
+        assembler.feed(
+            pkt.header.pusi,
+            payload,
+            Some(mpeg_ts::unit::Continuity::new(
+                pkt.header.continuity_counter,
+                discontinuity,
+            )),
+        );
+        while let Some(completed) = assembler.pop() {
             push_pes(&mut out, &completed);
         }
     }
@@ -112,7 +124,19 @@ fn collect_all_pes(data: &[u8], target_pid: u16) -> Vec<PesAu> {
         let Some(payload) = pkt.payload else {
             continue;
         };
-        if let Some(completed) = assembler.feed(pkt.header.pusi, payload) {
+        let discontinuity = pkt
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|field| field.discontinuity_indicator);
+        assembler.feed(
+            pkt.header.pusi,
+            payload,
+            Some(mpeg_ts::unit::Continuity::new(
+                pkt.header.continuity_counter,
+                discontinuity,
+            )),
+        );
+        while let Some(completed) = assembler.pop() {
             push_pes(&mut out, &completed);
         }
     }
@@ -579,13 +603,15 @@ fn data_track_subtitle_pes_passthrough() {
     // PID is one of the badly damaged ones in a badly damaged capture — 8 PES
     // units across 68 payload-bearing packets, of which only 30 are contiguous
     // — so the demux must keep the handful of units whose packets really did
-    // arrive together. Two is the measured outcome of the rule on this
-    // capture, asserted as a floor so a regression to zero is caught. One of
-    // the two was a unit held from before the PMT, which the default policy
-    // now drops like a live one: the measured outcome is one.
+    // arrive together. Six is the measured outcome of the rule on this
+    // capture, asserted as a floor so a regression to zero is caught. Before
+    // `PesAssembler` closed a bounded PES at its stated `PES_packet_length`
+    // (#5048) the outcome was one: each PES was only finished by the next
+    // PUSI and spliced with what followed, so a continuity gap discarded it;
+    // closed at its stated length each whole unit survives.
     assert_eq!(
         data_track.samples.len(),
-        1,
+        6,
         "the units whose packets arrived intact must survive: {} of {} PES          delivered",
         data_track.samples.len(),
         all_pes.len()

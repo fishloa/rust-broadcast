@@ -114,8 +114,15 @@ fn count_invalid_param_sets(bytes: &[u8]) -> usize {
     n
 }
 
+/// A continuity gap inside the first access unit (a jumped continuation
+/// counter) discards that unit inside `PesAssembler` (ISO/IEC 13818-1
+/// §2.4.3.3), so its parameter sets never reach the probe: the track is
+/// initialised from the first intact access unit, later than the clean
+/// stream's (before the assembler owned the gap discard, the damaged first
+/// unit was handed out and its parameter sets initialised a track at the first
+/// packet after the PES start, packet 4).
 #[test]
-fn g1_positive_damaged_first_au_yields_init() {
+fn g1_gap_damaged_first_au_is_discarded_and_initialises_nothing() {
     let clean = load();
     let damaged = corrupt_first_au_slice(&clean);
     let clean_first = first_track_added_packet(&clean).unwrap();
@@ -124,22 +131,35 @@ fn g1_positive_damaged_first_au_yields_init() {
         "CLEAN first init: {} DAMAGED first init: {}",
         clean_first, damaged_first
     );
-    assert!(damaged_first < clean_first, "damaged should init earlier");
-    assert!(damaged_first <= 5, "expected init from first AU");
+    assert!(
+        damaged_first >= clean_first,
+        "the damaged first AU must not initialise a track earlier: {damaged_first} < {clean_first}"
+    );
+    assert!(
+        damaged_first > 5,
+        "no init from the first, gap-damaged AU (was packet 4)"
+    );
 }
 
+/// The corrupted SPS sits in the same first access unit, which the continuity
+/// gap now discards before any parameter set is parsed: nothing invalid is
+/// counted and no track is initialised from it (before, the damaged unit was
+/// handed out, its corrupted SPS failed validation and was counted).
 #[test]
-fn g1_negative_invalid_sps_ignored_and_counted() {
+fn g1_negative_invalid_sps_in_the_discarded_unit_is_never_parsed() {
     let clean = load();
     let damaged = corrupt_sps_in_first_au(&clean);
     let invalid = count_invalid_param_sets(&damaged);
     let first = first_track_added_packet(&damaged);
     println!("invalid param sets: {} first init: {:?}", invalid, first);
-    assert!(invalid > 0, "invalid SPS must be counted");
-    assert!(invalid > 0, "invalid SPS must be counted");
-    // first init should not come from the damaged first AU's invalid SPS:
-    // it must be no earlier than the clean stream's first init minus ... just
-    // ensure we didn't treat invalid SPS as valid by checking count.
+    assert_eq!(
+        invalid, 0,
+        "the gap-damaged unit is discarded before parsing"
+    );
+    assert!(
+        first.is_some_and(|at| at > 5),
+        "no init from the discarded unit's invalid SPS: {first:?}"
+    );
 }
 
 #[test]
@@ -156,6 +176,8 @@ fn g1_audio_only_stray_damaged_video_yields_no_video_track() {
     let media = test_harness::collect::media_from_ts(&bytes).unwrap();
     // 26 -> 28: a unit held from before the PMT now follows the live rule, so
     // a damaged video unit there promotes its PID from its own parameter sets
-    // as a live one does (PIDs 620 and 720, beside the AVC track on 120).
+    // as a live one does (PIDs 620 and 720, beside the AVC track on 120). Each
+    // such unit is a whole bounded PES (closed at its stated length, not
+    // spliced across a continuity gap) since #5048.
     assert_eq!(media.tracks.len(), 28, "phantom video track added");
 }
