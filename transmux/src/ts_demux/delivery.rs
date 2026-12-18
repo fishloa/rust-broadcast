@@ -85,13 +85,25 @@ pub(super) fn flush_stream_pes_tail(
     // Only a PES assembler has a trailing partial payload to flush; a trailing
     // partial (incomplete) section is genuinely undecodable and is simply
     // dropped by `SectionReassembler` itself.
-    let (completed, flushed_damages) = match &mut stream.carrier {
+    let (completed, lost, flushed_damages) = match &mut stream.carrier {
         Carrier::Pes(assembler) => {
             let completed = assembler.flush();
-            (completed, assembler.take_damage())
+            let mut lost = Vec::new();
+            while let Some(unit) = assembler.pop_lost() {
+                lost.push(unit);
+            }
+            (completed, lost, assembler.take_damage())
         }
-        Carrier::Section(_) => (None, Vec::new()),
+        Carrier::Section(_) => (None, Vec::new(), Vec::new()),
     };
+    // A bounded unit short at end of stream, handed out through `pop_lost`
+    // (OnGap::HandOut), is salvaged like any other damaged unit (#5053).
+    for unit in lost {
+        let handled = deliver_salvaged_unit(stream, pid, None, &unit, epoch, events)?;
+        if !handled {
+            harvest_damaged_au(stream, pid, &unit, events);
+        }
+    }
     for damage in flushed_damages {
         let bytes = usize::try_from(damage.location().count().unwrap_or(0)).unwrap_or(0);
         let range = Some(ByteRange::new(

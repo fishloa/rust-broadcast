@@ -849,7 +849,9 @@ impl<F: Framing> UnitReassembler<F> {
     /// reassembler (a bounded unit closed short at end of stream).
     pub fn hand_out_lost(&mut self, unit: Bytes) {
         if self.options.on_gap == OnGap::HandOut {
-            self.lost.push_back(unit);
+            // Copy only the bytes the unit holds: a buffer handed in from a
+            // caller may carry a large reserved capacity the queue would keep.
+            self.lost.push_back(Bytes::copy_from_slice(&unit));
         }
     }
 

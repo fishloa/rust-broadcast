@@ -144,7 +144,7 @@ fn tf1_eac3_tracks_deliver_only_crc_valid_syncframes_and_salvage_more() {
     );
     assert_eq!(
         counts(&df_shape),
-        vec![(130, 299), (131, 312), (132, 346)],
+        vec![(130, 299), (131, 314), (132, 346)],
         "DeliverFlagged: head had 277/280/279"
     );
     assert_eq!(
@@ -153,7 +153,7 @@ fn tf1_eac3_tracks_deliver_only_crc_valid_syncframes_and_salvage_more() {
     );
     assert_eq!(df_bad, 0, "every delivered syncframe passes the CRC check");
     // Before: CRC-valid delivered under DeliverFlagged 243/245/250 = 738;
-    // now 299+312+346 = 957, all of them valid.
+    // now 299+314+346 = 959, all of them valid.
     let df_total: usize = df_shape.values().map(|s| s.2).sum();
     assert!(
         df_total > 738,
