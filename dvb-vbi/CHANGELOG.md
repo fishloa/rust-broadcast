@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `PageAssembler::styled_rows()`: the page's displayed rows with the EN 300 706 §12.2 Table 26 Level-1 spacing attributes applied (colours, flash, conceal, double height, box mode, mosaics), as `StyledRow`/`StyledSpan`/`StyledCell`/`TeletextStyle`/`TeletextColour`/`MosaicBlocks`/`MosaicLayout`. `display_text()` is unchanged (#5047).
 
 ## [0.10.0] - 2026-12-04
 ### Breaking

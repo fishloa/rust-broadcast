@@ -29,10 +29,17 @@
 //!   number prefix common to every packet (§7.1.2).
 //! - [`PageHeader`] / [`PageHeader::parse`] — the page header packet (`Y=0`,
 //!   §9.3.1): page number, sub-code, and all eleven control bits (Table 2).
-//! - `PageAssembler` (crate-private) — accumulates a single tracked
-//!   `(magazine, page)`'s row packets (`Y=1..=24`) into display text,
-//!   applying the erase-page (C4) and inhibit-display (C10) control bits;
-//!   composed by [`PageAssembler`], the text a subtitle extractor diffs.
+//! - [`PageAssembler`] — accumulates a single tracked `(magazine, page)`'s
+//!   row packets (`Y=1..=24`) into display text ([`PageAssembler::display_text`]),
+//!   applying the erase-page (C4) and inhibit-display (C10) control bits, and
+//!   into styled rows ([`PageAssembler::styled_rows`]) with the EN 300 706
+//!   §12.2 spacing attributes (Table 26) applied: [`StyledRow`], [`StyledSpan`],
+//!   [`StyledCell`], [`TeletextStyle`], [`TeletextColour`], [`MosaicBlocks`]
+//!   and [`MosaicLayout`]. A cell is text (G0 via [`latin_g0_char`]) or, in
+//!   mosaics mode, a typed mosaics cell (G1); a raw code byte is never exposed.
+//!   `private/specs-verified/dvb/timed-metadata/teletext-spacing-attributes.md`
+//!   transcribes Table 26 (all 32 codes, Set-At/Set-After timing, start-of-row
+//!   defaults, the four codes without response at Levels 1 and 1.5).
 //!
 //! # Documented losses (first pass, matching this crate's `cc-data`
 //! extractors' lossy-by-design philosophy)
@@ -40,11 +47,19 @@
 //! - **No enhancement packets**: `X/26` (character/attribute overwrite),
 //!   `X/27`/`X/28`/`M/29` (page linking, character-set re-designation, side
 //!   panels, CLUTs) are not processed. Only basic Level-1 page composition
-//!   (`X/0` header + `X/1`-`X/24` display rows) is decoded.
-//! - **No styling**: spacing-attribute control codes (`0x00`-`0x1F`, clause
-//!   12.2 — colour, flash, double-height, etc.) are rendered as a space, not
-//!   carried into the WebVTT payload as cue styling. Start Box / End Box are
-//!   interpreted: a C5/C6 page displays only the boxed text.
+//!   (`X/0` header + `X/1`-`X/24` display rows) is decoded. ESC (1/B) therefore
+//!   has no effect: it toggles between the G0 sets that X/28/0 Format 1,
+//!   X/28/4, M/29/0 or M/29/4 define, none of which is decoded here.
+//! - **Plain text keeps no styling**: [`PageAssembler::display_text`] renders
+//!   every spacing-attribute control code (`0x00`-`0x1F`, §12.2) as a space;
+//!   the styles are carried only by [`PageAssembler::styled_rows`]. Start Box
+//!   and End Box are interpreted on both: a C5/C6 page displays only the
+//!   boxed text.
+//! - **Styled rows are Level 1 (Table 26)**: the four codes without response
+//!   at Levels 1 and 1.5 (0/0 Alpha Black, 0/E Double Width, 0/F Double Size,
+//!   1/0 Mosaics Black) leave a space and change nothing; flash is reported,
+//!   not timed; and the row below a row containing double-height characters is
+//!   not emitted (its transmitted characters are ignored, Table 26 0/D).
 //! - **Sub-code ignored for page matching**: a page is matched by magazine +
 //!   page number only; multi-subpage rotation (e.g. multi-language subtitle
 //!   variants sharing one page number) is not distinguished.
@@ -698,6 +713,706 @@ impl PageAssembler {
             .map(|r| r.attributes)
             .sum()
     }
+
+    /// The page's displayed rows with the Level-1 spacing attributes of
+    /// EN 300 706 §12.2 (Table 26) applied, in row order. Empty when the page
+    /// is inhibited (C10) or no row displays anything.
+    ///
+    /// Each [`StyledRow`] is one transmitted row that displays at least one
+    /// cell; its [`StyledSpan`]s are runs of adjacent displayed cells sharing
+    /// one style. A trailing cell that is a space in the start-of-row
+    /// background is not emitted, and a row whose displayed cells are all
+    /// such spaces is not emitted (the same rows [`display_text`](Self::display_text)
+    /// keeps).
+    #[must_use]
+    pub fn styled_rows(&self) -> Vec<StyledRow> {
+        if self.inhibited {
+            return Vec::new();
+        }
+        let suppressed = double_height_suppressed_rows(&self.rows);
+        let mut out = Vec::new();
+        for (index, codes) in self.rows.iter().enumerate() {
+            let Some(codes) = codes else {
+                continue;
+            };
+            if suppressed[index] {
+                continue;
+            }
+            let row_number = row_number_of(index);
+            if let Some(spans) = render_styled_row(codes, self.national_option, self.boxed_page) {
+                out.push(StyledRow {
+                    row: row_number,
+                    spans,
+                });
+            }
+        }
+        out
+    }
+}
+
+/// A foreground or background colour of a Level-1 teletext cell: the eight
+/// colours named by EN 300 706 §12.2 Table 26, shared by the alpha colour
+/// codes (0/0 to 0/7), the mosaic colour codes (1/0 to 1/7), the
+/// start-of-row foreground default (White) and the background default
+/// (Black).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum TeletextColour {
+    /// Black: 0/0 Alpha Black, 1/0 Mosaics Black; the start-of-row background
+    /// default (1/C).
+    Black,
+    /// Red: 0/1, 1/1.
+    Red,
+    /// Green: 0/2, 1/2.
+    Green,
+    /// Yellow: 0/3, 1/3.
+    Yellow,
+    /// Blue: 0/4, 1/4.
+    Blue,
+    /// Magenta: 0/5, 1/5.
+    Magenta,
+    /// Cyan: 0/6, 1/6.
+    Cyan,
+    /// White: 0/7, 1/7; the start-of-row foreground default.
+    White,
+}
+
+impl TeletextColour {
+    /// Spec token, the Table 26 colour name (e.g. `"Yellow"`).
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            TeletextColour::Black => "Black",
+            TeletextColour::Red => "Red",
+            TeletextColour::Green => "Green",
+            TeletextColour::Yellow => "Yellow",
+            TeletextColour::Blue => "Blue",
+            TeletextColour::Magenta => "Magenta",
+            TeletextColour::Cyan => "Cyan",
+            TeletextColour::White => "White",
+        }
+    }
+
+    /// The colour of colour-code index `0..=7` (0 Black .. 7 White).
+    fn from_index(index: u8) -> TeletextColour {
+        match index & COLOUR_INDEX_MASK {
+            0 => TeletextColour::Black,
+            1 => TeletextColour::Red,
+            2 => TeletextColour::Green,
+            3 => TeletextColour::Yellow,
+            4 => TeletextColour::Blue,
+            5 => TeletextColour::Magenta,
+            6 => TeletextColour::Cyan,
+            _ => TeletextColour::White,
+        }
+    }
+}
+broadcast_core::impl_spec_display!(TeletextColour);
+
+/// The low three bits of a colour code, its colour-table index.
+const COLOUR_INDEX_MASK: u8 = 0x7;
+
+/// The six graphic blocks of one G1 mosaics character (EN 300 706 §12.2,
+/// mosaic colour code text): for the G1 columns 2, 3, 6 and 7, bits 1, 2, 3,
+/// 4, 5 and 7 set the top left, top right, middle left, middle right, lower
+/// left and lower right blocks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct MosaicBlocks {
+    /// Top-left block (G1 code bit 1).
+    pub top_left: bool,
+    /// Top-right block (bit 2).
+    pub top_right: bool,
+    /// Middle-left block (bit 3).
+    pub middle_left: bool,
+    /// Middle-right block (bit 4).
+    pub middle_right: bool,
+    /// Lower-left block (bit 5).
+    pub lower_left: bool,
+    /// Lower-right block (bit 7).
+    pub lower_right: bool,
+}
+
+impl MosaicBlocks {
+    /// The blocks of a G1 mosaic character code (`0x20..=0x7F`): bits 1-5 and
+    /// 7 of the code (§12.2).
+    #[must_use]
+    pub fn from_code(code: u8) -> Self {
+        MosaicBlocks {
+            top_left: code & MOSAIC_TOP_LEFT_BIT != 0,
+            top_right: code & MOSAIC_TOP_RIGHT_BIT != 0,
+            middle_left: code & MOSAIC_MIDDLE_LEFT_BIT != 0,
+            middle_right: code & MOSAIC_MIDDLE_RIGHT_BIT != 0,
+            lower_left: code & MOSAIC_LOWER_LEFT_BIT != 0,
+            lower_right: code & MOSAIC_LOWER_RIGHT_BIT != 0,
+        }
+    }
+
+    /// Whether all six blocks are set (the held mosaic shown in place of an
+    /// attribute cell under Hold Mosaics).
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.top_left
+            && self.top_right
+            && self.middle_left
+            && self.middle_right
+            && self.lower_left
+            && self.lower_right
+    }
+}
+
+/// G1 mosaic code bits 1-5 and 7 (§12.2).
+const MOSAIC_TOP_LEFT_BIT: u8 = 0x01;
+const MOSAIC_TOP_RIGHT_BIT: u8 = 0x02;
+const MOSAIC_MIDDLE_LEFT_BIT: u8 = 0x04;
+const MOSAIC_MIDDLE_RIGHT_BIT: u8 = 0x08;
+const MOSAIC_LOWER_LEFT_BIT: u8 = 0x10;
+const MOSAIC_LOWER_RIGHT_BIT: u8 = 0x40;
+
+/// How the six blocks of a G1 mosaic are drawn, per the mosaic graphic
+/// control codes 1/9 and 1/A (Table 26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum MosaicLayout {
+    /// 1/9 Contiguous Mosaic Graphics: the blocks adjoin one another (the
+    /// start-of-row default).
+    Contiguous,
+    /// 1/A Separated Mosaic Graphics: each block is surrounded by a border of
+    /// the background colour.
+    Separated,
+}
+
+impl MosaicLayout {
+    /// Spec token (Table 26: `"Contiguous Mosaic Graphics"` /
+    /// `"Separated Mosaic Graphics"`).
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            MosaicLayout::Contiguous => "Contiguous Mosaic Graphics",
+            MosaicLayout::Separated => "Separated Mosaic Graphics",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(MosaicLayout);
+
+/// The content of one displayed teletext cell.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub enum StyledCell {
+    /// An alphanumeric character from the Latin G0 set of the page's national
+    /// option ([`latin_g0_char`]); `' '` for a cell that displays as a space
+    /// (attribute cells, concealed cells, G0 spaces).
+    Char(char),
+    /// A G1 mosaics character, in the mosaic graphics layout selected at that
+    /// cell.
+    Mosaic {
+        /// Which of the six blocks are set.
+        blocks: MosaicBlocks,
+        /// Whether the blocks are contiguous or separated.
+        layout: MosaicLayout,
+    },
+}
+
+/// The style of one displayed teletext cell (EN 300 706 §12.2, Table 26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[non_exhaustive]
+pub struct TeletextStyle {
+    /// Foreground colour (0/0-0/7 alpha, 1/0-1/7 mosaic; White at the start
+    /// of a row).
+    pub foreground: TeletextColour,
+    /// Background colour (1/C black, 1/D adopts the foreground; Black at the
+    /// start of a row).
+    pub background: TeletextColour,
+    /// 0/8 Flash: the foreground alternates with the background until 0/9
+    /// Steady or the start of a new row.
+    pub flash: bool,
+    /// 1/8 Conceal: the following characters, up to a colour code or the end
+    /// of the row, are displayed as spaces.
+    pub conceal: bool,
+    /// 0/D Double Height: the following characters are stretched into the
+    /// row below.
+    pub double_height: bool,
+}
+
+/// A run of adjacent displayed cells of one teletext row sharing one style.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct StyledSpan {
+    start_col: u8,
+    cells: Vec<StyledCell>,
+    style: TeletextStyle,
+}
+
+impl StyledSpan {
+    /// Start column, `0..=39` (column 0 is the first character cell).
+    #[must_use]
+    pub fn start_col(&self) -> u8 {
+        self.start_col
+    }
+
+    /// The cells' content, one entry per column of the run.
+    #[must_use]
+    pub fn cells(&self) -> &[StyledCell] {
+        &self.cells
+    }
+
+    /// The style shared by every cell in the run.
+    #[must_use]
+    pub fn style(&self) -> &TeletextStyle {
+        &self.style
+    }
+
+    /// How many columns the run spans.
+    #[must_use]
+    pub fn width(&self) -> usize {
+        self.cells.len()
+    }
+}
+
+/// One displayed teletext row: its display row number and its styled spans.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+pub struct StyledRow {
+    row: u8,
+    spans: Vec<StyledSpan>,
+}
+
+impl StyledRow {
+    /// Display row number, `1..=24` (row 0 is the page header).
+    #[must_use]
+    pub fn row(&self) -> u8 {
+        self.row
+    }
+
+    /// Runs of adjacent displayed cells, in column order, covering the row's
+    /// displayed cells up to its last cell that is not a trailing start-of-row
+    /// background space.
+    #[must_use]
+    pub fn spans(&self) -> &[StyledSpan] {
+        &self.spans
+    }
+
+    /// The row's displayed cells as text in column order: each
+    /// [`StyledCell::Char`] is its character and a mosaics cell is `' '`.
+    #[must_use]
+    pub fn text(&self) -> String {
+        let mut out = String::new();
+        for cell in self.spans.iter().flat_map(|s| &s.cells) {
+            out.push(match cell {
+                StyledCell::Char(c) => *c,
+                StyledCell::Mosaic { .. } => ' ',
+            });
+        }
+        out
+    }
+}
+
+/// The start-of-row background colour: 1/C Black Background is the default.
+const DEFAULT_BACKGROUND: TeletextColour = TeletextColour::Black;
+/// The start-of-row foreground colour: 0/7 Alpha White is the Table 26
+/// default.
+const DEFAULT_FOREGROUND: TeletextColour = TeletextColour::White;
+
+/// Table 26 alpha colour codes 0/0 to 0/7.
+const ALPHA_COLOUR_FIRST: u8 = 0x00;
+const ALPHA_COLOUR_LAST: u8 = 0x07;
+/// Table 26 mosaic colour codes 1/0 to 1/7.
+const MOSAIC_COLOUR_FIRST: u8 = 0x10;
+const MOSAIC_COLOUR_LAST: u8 = 0x17;
+
+/// Table 26 0/8 Flash (Set-After).
+const FLASH: u8 = 0x08;
+/// Table 26 0/9 Steady (Set-At).
+const STEADY: u8 = 0x09;
+/// Table 26 0/C Normal Size (Set-At).
+const NORMAL_SIZE: u8 = 0x0C;
+/// Table 26 0/D Double Height (Set-After).
+const HEIGHT_STRETCH: u8 = 0x0D;
+/// Table 26 1/8 Conceal (Set-At).
+const CONCEAL: u8 = 0x18;
+/// Table 26 1/9 Contiguous Mosaic Graphics (Set-At, start-of-row default).
+const CONTIGUOUS_MOSAICS: u8 = 0x19;
+/// Table 26 1/A Separated Mosaic Graphics (Set-At).
+const SEPARATED_MOSAICS: u8 = 0x1A;
+/// Table 26 1/B ESC, or Switch (Set-After; no effect without X/28 or M/29).
+const ESC: u8 = 0x1B;
+/// Table 26 1/C Black Background (Set-At, start-of-row default).
+const BLACK_BACKGROUND: u8 = 0x1C;
+/// Table 26 1/D New Background (Set-At).
+const NEW_BACKGROUND: u8 = 0x1D;
+/// Table 26 1/E Hold Mosaics (Set-At).
+const HOLD_MOSAICS: u8 = 0x1E;
+/// Table 26 1/F Release Mosaics (Set-After, start-of-row default).
+const RELEASE_MOSAICS: u8 = 0x1F;
+
+/// The mutable cell state Table 26's attributes act on within one row.
+#[derive(Debug, Clone, Copy)]
+struct CellStyle {
+    foreground: TeletextColour,
+    background: TeletextColour,
+    flash: bool,
+    conceal: bool,
+    double_height: bool,
+    mosaic: bool,
+    mosaic_layout: MosaicLayout,
+    hold_mosaics: bool,
+}
+
+impl CellStyle {
+    fn start_of_row() -> Self {
+        CellStyle {
+            foreground: DEFAULT_FOREGROUND,
+            background: DEFAULT_BACKGROUND,
+            flash: false,
+            conceal: false,
+            double_height: false,
+            mosaic: false,
+            mosaic_layout: MosaicLayout::Contiguous,
+            hold_mosaics: false,
+        }
+    }
+
+    fn public(&self) -> TeletextStyle {
+        TeletextStyle {
+            foreground: self.foreground,
+            background: self.background,
+            flash: self.flash,
+            conceal: self.conceal,
+            double_height: self.double_height,
+        }
+    }
+}
+
+/// One displayed cell of a row: its column, content and style.
+struct DisplayedCell {
+    col: u8,
+    cell: StyledCell,
+    style: TeletextStyle,
+}
+
+/// How a spacing attribute timing acts (Table 26 "Timing" column).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Timing {
+    /// Acts on the attribute's own character cell.
+    SetAt,
+    /// Acts on the cell after the attribute's.
+    SetAfter,
+}
+
+/// The response of a spacing attribute code at Levels 1 and 1.5 (Table 26's
+/// presentation-level marks). The four codes with no response at Levels 1
+/// and 1.5 are 0/0 Alpha Black, 0/E Double Width, 0/F Double Size and 1/0
+/// Mosaics Black.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SpacingAttribute {
+    AlphaColour,
+    MosaicColour,
+    Flash,
+    Steady,
+    EndBox,
+    StartBox,
+    NormalSize,
+    DoubleHeight,
+    Conceal,
+    ContiguousMosaic,
+    SeparatedMosaic,
+    Esc,
+    BlackBackground,
+    NewBackground,
+    HoldMosaics,
+    ReleaseMosaics,
+}
+
+impl SpacingAttribute {
+    /// Table 26's timing for this code.
+    fn timing(self) -> Timing {
+        match self {
+            SpacingAttribute::Steady
+            | SpacingAttribute::NormalSize
+            | SpacingAttribute::Conceal
+            | SpacingAttribute::ContiguousMosaic
+            | SpacingAttribute::SeparatedMosaic
+            | SpacingAttribute::BlackBackground
+            | SpacingAttribute::NewBackground
+            | SpacingAttribute::HoldMosaics => Timing::SetAt,
+            SpacingAttribute::AlphaColour
+            | SpacingAttribute::MosaicColour
+            | SpacingAttribute::Flash
+            | SpacingAttribute::EndBox
+            | SpacingAttribute::StartBox
+            | SpacingAttribute::DoubleHeight
+            | SpacingAttribute::Esc
+            | SpacingAttribute::ReleaseMosaics => Timing::SetAfter,
+        }
+    }
+}
+
+/// Classify a spacing attribute code `0x00..=0x1F` by Table 26's Level 1
+/// response, or `None` for the four codes with no response at Levels 1 and
+/// 1.5: 0/0, 0/E, 0/F and 1/0.
+fn spacing_attribute(code: u8) -> Option<SpacingAttribute> {
+    Some(match code {
+        ALPHA_COLOUR_FIRST => return None,
+        0x01..=0x06 => SpacingAttribute::AlphaColour,
+        ALPHA_COLOUR_LAST => SpacingAttribute::AlphaColour,
+        FLASH => SpacingAttribute::Flash,
+        STEADY => SpacingAttribute::Steady,
+        END_BOX => SpacingAttribute::EndBox,
+        START_BOX => SpacingAttribute::StartBox,
+        NORMAL_SIZE => SpacingAttribute::NormalSize,
+        HEIGHT_STRETCH => SpacingAttribute::DoubleHeight,
+        0x0E | 0x0F => return None,
+        MOSAIC_COLOUR_FIRST => return None,
+        0x11..=0x16 => SpacingAttribute::MosaicColour,
+        MOSAIC_COLOUR_LAST => SpacingAttribute::MosaicColour,
+        CONCEAL => SpacingAttribute::Conceal,
+        CONTIGUOUS_MOSAICS => SpacingAttribute::ContiguousMosaic,
+        SEPARATED_MOSAICS => SpacingAttribute::SeparatedMosaic,
+        ESC => SpacingAttribute::Esc,
+        BLACK_BACKGROUND => SpacingAttribute::BlackBackground,
+        NEW_BACKGROUND => SpacingAttribute::NewBackground,
+        HOLD_MOSAICS => SpacingAttribute::HoldMosaics,
+        RELEASE_MOSAICS => SpacingAttribute::ReleaseMosaics,
+        _ => return None,
+    })
+}
+
+/// Apply one spacing attribute to the cell state.
+fn apply_attribute(state: &mut CellStyle, code: u8, attribute: SpacingAttribute) {
+    match attribute {
+        SpacingAttribute::AlphaColour => {
+            state.foreground = TeletextColour::from_index(code);
+            state.mosaic = false;
+            state.conceal = false;
+        }
+        SpacingAttribute::MosaicColour => {
+            state.foreground = TeletextColour::from_index(code - MOSAIC_COLOUR_FIRST);
+            state.mosaic = true;
+            state.conceal = false;
+        }
+        SpacingAttribute::Flash => state.flash = true,
+        SpacingAttribute::Steady => state.flash = false,
+        SpacingAttribute::EndBox | SpacingAttribute::StartBox => {}
+        SpacingAttribute::NormalSize => state.double_height = false,
+        SpacingAttribute::DoubleHeight => state.double_height = true,
+        SpacingAttribute::Conceal => state.conceal = true,
+        SpacingAttribute::ContiguousMosaic => state.mosaic_layout = MosaicLayout::Contiguous,
+        SpacingAttribute::SeparatedMosaic => state.mosaic_layout = MosaicLayout::Separated,
+        SpacingAttribute::Esc => {}
+        SpacingAttribute::BlackBackground => state.background = DEFAULT_BACKGROUND,
+        SpacingAttribute::NewBackground => state.background = state.foreground,
+        SpacingAttribute::HoldMosaics => state.hold_mosaics = true,
+        SpacingAttribute::ReleaseMosaics => state.hold_mosaics = false,
+    }
+}
+
+/// Rows (0-based indices) whose transmitted characters are ignored because
+/// the row above carries a double-height character (Table 26, 0/D: "the row
+/// below normal height characters on that row is displayed with the same
+/// local background colour and no foreground data. Any transmitted Level 1
+/// characters and attributes for the lower row are ignored").
+fn double_height_suppressed_rows(rows: &[Option<RowCodes>; DISPLAY_ROWS]) -> [bool; DISPLAY_ROWS] {
+    let mut suppressed = [false; DISPLAY_ROWS];
+    for (index, codes) in rows.iter().enumerate() {
+        let Some(codes) = codes else {
+            continue;
+        };
+        if !row_ends_double_height(codes) {
+            continue;
+        }
+        if let Some(next) = suppressed.get_mut(index + 1) {
+            *next = true;
+        }
+    }
+    suppressed
+}
+
+/// Whether Double Height (0/D) is in force at the end of the row: a 0/D
+/// before any later 0/C Normal Size. A row that only adds a 0/D attribute
+/// cell (e.g. a space then a 0/D followed by nothing) still stretches the row
+/// below.
+fn row_ends_double_height(codes: &RowCodes) -> bool {
+    let mut double_height = false;
+    for &code in codes {
+        match code {
+            Some(HEIGHT_STRETCH) => double_height = true,
+            Some(NORMAL_SIZE) => double_height = false,
+            _ => {}
+        }
+    }
+    double_height
+}
+
+/// Render one row's displayed cells with Table 26 applied and group them into
+/// spans. Returns `None` when the row displays nothing.
+fn render_styled_row(
+    codes: &RowCodes,
+    option: NationalOption,
+    boxed_page: bool,
+) -> Option<Vec<StyledSpan>> {
+    let cells = displayed_cells(codes, option, boxed_page);
+    let trimmed = trim_trailing_background_spaces(&cells);
+    if trimmed.is_empty() {
+        return None;
+    }
+    let mut spans: Vec<StyledSpan> = Vec::new();
+    for cell in trimmed {
+        let merges = spans.last().is_some_and(|last| {
+            last.style == cell.style
+                && usize::from(last.start_col) + last.cells.len() == usize::from(cell.col)
+        });
+        if merges {
+            if let Some(last) = spans.last_mut() {
+                last.cells.push(cell.cell);
+            }
+        } else {
+            spans.push(StyledSpan {
+                start_col: cell.col,
+                cells: alloc::vec![cell.cell],
+                style: cell.style,
+            });
+        }
+    }
+    Some(spans)
+}
+
+/// The display row number (1..=24) of the 0-based row slot. `DISPLAY_ROWS`
+/// is 24, so every slot fits in a `u8`.
+fn row_number_of(index: usize) -> u8 {
+    u8::try_from(index + 1).unwrap_or(0)
+}
+
+/// The column (0..=39) of the 0-based character position within a row.
+/// `ROW_LEN` is 40, so every position fits in a `u8`.
+fn column_of(col: usize) -> u8 {
+    u8::try_from(col).unwrap_or(0)
+}
+
+/// The displayed cells of one row in column order, with Table 26 applied.
+///
+/// A spacing attribute's action (Set-At or Set-After) applies to the whole
+/// row, including the parts outside a box: on a boxed page a Start Box "defines
+/// the start of an area that is to be boxed into the normal video picture.
+/// Characters outside this area are not displayed, but changes in display
+/// mode, colour, height etc., will affect the boxed area" (Table 26, 0/B).
+/// Only which cells are displayed depends on the box. The Start Box itself
+/// opens the box (Set-After: its own cell is outside it) and the End Box closes
+/// it (Set-After: its own cell is the last inside it).
+fn displayed_cells(
+    codes: &RowCodes,
+    option: NationalOption,
+    boxed_page: bool,
+) -> Vec<DisplayedCell> {
+    let mut state = CellStyle::start_of_row();
+    let mut in_box = !boxed_page;
+    let mut out: Vec<DisplayedCell> = Vec::new();
+    for (col, &code) in codes.iter().enumerate() {
+        let col = column_of(col);
+        let Some(code) = code else {
+            if in_box {
+                out.push(DisplayedCell {
+                    col,
+                    cell: StyledCell::Char('\u{FFFD}'),
+                    style: state.public(),
+                });
+            }
+            continue;
+        };
+        if code < FIRST_GRAPHIC_CODE {
+            let attribute = spacing_attribute(code);
+            if let Some(attribute) = attribute
+                && attribute.timing() == Timing::SetAt
+            {
+                apply_attribute(&mut state, code, attribute);
+            }
+            let displayed = match attribute {
+                Some(SpacingAttribute::StartBox) if boxed_page => {
+                    in_box = true;
+                    false
+                }
+                Some(SpacingAttribute::EndBox) if boxed_page => {
+                    in_box = false;
+                    true
+                }
+                _ => in_box,
+            };
+            if displayed {
+                out.push(DisplayedCell {
+                    col,
+                    cell: attribute_cell(code, &state),
+                    style: state.public(),
+                });
+            }
+            if let Some(attribute) = attribute
+                && attribute.timing() == Timing::SetAfter
+            {
+                apply_attribute(&mut state, code, attribute);
+            }
+            continue;
+        }
+        if !in_box {
+            continue;
+        }
+        let cell = if state.conceal {
+            StyledCell::Char(' ')
+        } else if state.mosaic {
+            StyledCell::Mosaic {
+                blocks: MosaicBlocks::from_code(code),
+                layout: state.mosaic_layout,
+            }
+        } else {
+            StyledCell::Char(latin_g0_char(code, option))
+        };
+        out.push(DisplayedCell {
+            col,
+            cell,
+            style: state.public(),
+        });
+    }
+    out
+}
+
+/// What an attribute cell displays: a space in the style then in force, or,
+/// under Hold Mosaics, the held mosaic — the mosaic character displayed in
+/// place of the space (Table 26, 1/E: "A mosaic character from the G1 set
+/// (referred to as the 'Held-Mosaic' character) is displayed in place of the
+/// character 'SPACE' corresponding to a control character. Substitution only
+/// takes place in mosaics mode when Hold Mosaics mode is in force"). The
+/// held-mosaic character is the one whose six blocks are the code's own bits
+/// 1-5 and 7: every spacing attribute is a G1 code position, so e.g. 1/E
+/// (Hold Mosaics itself) shows the blocks of 0x1E and a colour code 1/1..1/6
+/// the blocks of its own position.
+fn attribute_cell(code: u8, state: &CellStyle) -> StyledCell {
+    if state.hold_mosaics && state.mosaic {
+        return StyledCell::Mosaic {
+            blocks: MosaicBlocks::from_code(code),
+            layout: state.mosaic_layout,
+        };
+    }
+    StyledCell::Char(' ')
+}
+
+/// Drop trailing cells that display nothing: a space (or an attribute cell
+/// shown as a space) in the start-of-row style (default background and
+/// foreground, no flash, conceal or double height). The padding columns the
+/// transmission leaves after its content are such cells.
+fn trim_trailing_background_spaces(cells: &[DisplayedCell]) -> &[DisplayedCell] {
+    let mut end = cells.len();
+    while end > 0 {
+        let cell = &cells[end - 1];
+        let is_blank = matches!(cell.cell, StyledCell::Char(' '))
+            && cell.style.background == DEFAULT_BACKGROUND;
+        if !is_blank {
+            break;
+        }
+        end -= 1;
+    }
+    &cells[..end]
 }
 
 #[cfg(test)]
@@ -1413,5 +2128,466 @@ mod tests {
         row.extend_from_slice(&[END_BOX, END_BOX]);
         asm.push(&field_from_block(build_row_bytes(8, 20, &row), 20));
         assert_eq!(asm.display_text(), "Hi Yo");
+    }
+
+    fn styled_page(boxed: bool, inhibit: bool, rows: &[(u8, &[u8])]) -> PageAssembler {
+        let mut asm = PageAssembler::new(8, 0x88);
+        asm.push(&field_from_block(
+            build_header_block(8, 0x88, true, boxed, inhibit, NationalOption::English),
+            0,
+        ));
+        for &(row, codes) in rows {
+            asm.push(&field_from_block(build_row_bytes(8, row, codes), row));
+        }
+        asm
+    }
+
+    fn row_cells(row: &StyledRow) -> Vec<(TeletextStyle, StyledCell)> {
+        row.spans()
+            .iter()
+            .flat_map(|s| s.cells().iter().map(move |c| (*s.style(), *c)))
+            .collect()
+    }
+
+    fn trimmed(row: &StyledRow) -> String {
+        let text = row.text();
+        String::from(text.trim_end())
+    }
+
+    fn style_at(row: &StyledRow, index: usize) -> TeletextStyle {
+        row_cells(row)[index].0
+    }
+
+    fn cell_at(row: &StyledRow, index: usize) -> StyledCell {
+        row_cells(row)[index].1
+    }
+
+    const START_STYLE: TeletextStyle = TeletextStyle {
+        foreground: TeletextColour::White,
+        background: TeletextColour::Black,
+        flash: false,
+        conceal: false,
+        double_height: false,
+    };
+
+    #[test]
+    fn styled_rows_default_style_is_white_on_black() {
+        let asm = styled_page(false, false, &[(20, b"A B")]);
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.row(), 20);
+        assert_eq!(row.text(), "A B");
+        assert_eq!(row.spans().len(), 1);
+        assert_eq!(row.spans()[0].start_col(), 0);
+        assert_eq!(*row.spans()[0].style(), START_STYLE);
+        assert_eq!(
+            row.spans()[0].cells(),
+            &[
+                StyledCell::Char('A'),
+                StyledCell::Char(' '),
+                StyledCell::Char('B'),
+            ]
+        );
+    }
+
+    #[test]
+    fn styled_rows_trailing_spaces_in_start_of_row_style_are_not_emitted() {
+        // "AB" then 10 spaces on the default style and a final "C" at col 12.
+        let mut codes = vec![b'A', b'B'];
+        codes.extend_from_slice(&[b' '; 10]);
+        codes.push(b'C');
+        codes.extend_from_slice(&[b' '; 5]);
+        let asm = styled_page(false, false, &[(5, &codes)]);
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].text(), "AB          C");
+        // The trailing spaces after C are dropped; one default-style span
+        // covers cols 0..=12.
+        let spans = rows[0].spans();
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0].start_col(), 0);
+        assert_eq!(spans[0].width(), 13);
+    }
+
+    #[test]
+    fn styled_rows_row_of_only_default_spaces_is_not_emitted() {
+        let asm = styled_page(false, false, &[(1, b"   "), (2, b"X")]);
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].row(), 2);
+    }
+
+    #[test]
+    fn styled_rows_alpha_colour_is_set_after_and_colours_its_own_cell_before() {
+        // 0/3 (Alpha Yellow) at col 0: its own cell displays as a space in the
+        // style then in force (white on black), 'A' at col 1 is yellow.
+        let asm = styled_page(false, false, &[(20, &[0x03, b'A', b'B'])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(trimmed(row), " AB");
+        assert_eq!(style_at(row, 0).foreground, TeletextColour::White);
+        assert_eq!(cell_at(row, 0), StyledCell::Char(' '));
+        assert_eq!(style_at(row, 1).foreground, TeletextColour::Yellow);
+        assert_eq!(style_at(row, 2).foreground, TeletextColour::Yellow);
+    }
+
+    #[test]
+    fn styled_rows_all_alpha_colours_map_to_table_26_colours() {
+        let expected = [
+            (0x01, TeletextColour::Red),
+            (0x02, TeletextColour::Green),
+            (0x03, TeletextColour::Yellow),
+            (0x04, TeletextColour::Blue),
+            (0x05, TeletextColour::Magenta),
+            (0x06, TeletextColour::Cyan),
+            (0x07, TeletextColour::White),
+        ];
+        for (code, colour) in expected {
+            let asm = styled_page(false, false, &[(20, &[code, b'X'])]);
+            let row = &asm.styled_rows()[0];
+            assert_eq!(
+                style_at(row, 1).foreground,
+                colour,
+                "code {code:#04X} sets {colour:?}"
+            );
+            assert_eq!(cell_at(row, 1), StyledCell::Char('X'));
+        }
+    }
+
+    #[test]
+    fn styled_rows_flash_is_set_after_and_steady_is_set_at() {
+        // 0/8 Flash (Set-After): its own cell is steady, 'A' flashes.
+        let asm = styled_page(false, false, &[(20, &[0x08, b'A', b'B'])]);
+        let row = &asm.styled_rows()[0];
+        assert!(!style_at(row, 0).flash, "flash is Set-After");
+        assert!(style_at(row, 1).flash);
+        assert!(style_at(row, 2).flash);
+
+        // 0/9 Steady (Set-At): its own cell is already steady, so a flashing
+        // character before it flashes and 0/9 ends flash for its own cell too.
+        let asm = styled_page(false, false, &[(20, &[0x08, b'A', 0x09, b'B'])]);
+        let row = &asm.styled_rows()[0];
+        let cells = row_cells(row);
+        assert!(!cells[0].0.flash, "the 0/8 cell itself stays steady");
+        assert!(cells[1].0.flash, "'A' after 0/8 flashes");
+        assert!(!cells[2].0.flash, "0/9 Steady is Set-At");
+        assert!(!cells[3].0.flash, "'B' steady");
+    }
+
+    #[test]
+    fn styled_rows_conceal_is_set_at_and_ends_at_a_colour_code() {
+        // 1/8 Conceal (Set-At): its own cell is concealed too; the concealed
+        // characters are spaces with conceal set; 0/2 (colour) ends conceal
+        // for its own (Set-After: space in the previous style) cell and the
+        // next character displays.
+        let asm = styled_page(false, false, &[(20, &[0x18, b'S', b'T', 0x02, b'V'])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(trimmed(row), "    V");
+        assert!(style_at(row, 0).conceal, "1/8 is Set-At");
+        assert!(style_at(row, 1).conceal);
+        assert_eq!(cell_at(row, 1), StyledCell::Char(' '));
+        assert_eq!(cell_at(row, 2), StyledCell::Char(' '));
+        // The colour code is Set-After: its own cell keeps the conceal in
+        // force (displaying as a space), and the colour it sets, which ends
+        // conceal, applies from the next cell.
+        assert!(
+            style_at(row, 3).conceal,
+            "the colour code's own cell is still concealed"
+        );
+        assert_eq!(cell_at(row, 3), StyledCell::Char(' '));
+        assert!(
+            !style_at(row, 4).conceal,
+            "a colour code ends conceal for the next cell"
+        );
+        assert_eq!(style_at(row, 4).foreground, TeletextColour::Green);
+        assert_eq!(cell_at(row, 4), StyledCell::Char('V'));
+    }
+
+    #[test]
+    fn styled_rows_mosaic_colour_and_g1_cell() {
+        // 1/3 Mosaics Yellow sets mosaics mode and yellow; a G1 code 0x7F at
+        // the next column is a mosaic cell with all six blocks, contiguous by
+        // default.
+        let asm = styled_page(false, false, &[(20, &[0x13, 0x7F])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(style_at(row, 0).foreground, TeletextColour::White);
+        assert_eq!(style_at(row, 1).foreground, TeletextColour::Yellow);
+        assert_eq!(
+            cell_at(row, 1),
+            StyledCell::Mosaic {
+                blocks: MosaicBlocks {
+                    top_left: true,
+                    top_right: true,
+                    middle_left: true,
+                    middle_right: true,
+                    lower_left: true,
+                    lower_right: true,
+                },
+                layout: MosaicLayout::Contiguous,
+            }
+        );
+        // 1/A Separated Mosaic Graphics is Set-At: its own cell is an
+        // attribute cell (a space, not a mosaic, without Hold Mosaics) and
+        // the mosaic after it is separated.
+        let asm = styled_page(false, false, &[(20, &[0x13, 0x7F, 0x1A, 0x7F])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(
+            cell_at(row, 1),
+            StyledCell::Mosaic {
+                blocks: MosaicBlocks::from_code(0x7F),
+                layout: MosaicLayout::Contiguous,
+            }
+        );
+        assert_eq!(cell_at(row, 2), StyledCell::Char(' '));
+        assert_eq!(
+            cell_at(row, 3),
+            StyledCell::Mosaic {
+                blocks: MosaicBlocks::from_code(0x7F),
+                layout: MosaicLayout::Separated,
+            }
+        );
+    }
+
+    #[test]
+    fn styled_rows_mosaic_blocks_follow_code_bits_1_to_5_and_7() {
+        // G1 3/F (0x3F): bits 1-5 set (top-left .. lower-left), bit 7 clear.
+        assert_eq!(
+            MosaicBlocks::from_code(0x3F),
+            MosaicBlocks {
+                top_left: true,
+                top_right: true,
+                middle_left: true,
+                middle_right: true,
+                lower_left: true,
+                lower_right: false,
+            }
+        );
+        // G1 2/A (0x2A): bits 2 and 4 only.
+        assert_eq!(
+            MosaicBlocks::from_code(0x2A),
+            MosaicBlocks {
+                top_left: false,
+                top_right: true,
+                middle_left: false,
+                middle_right: true,
+                lower_left: false,
+                lower_right: false,
+            }
+        );
+    }
+
+    #[test]
+    fn styled_rows_double_height_suppresses_the_row_below() {
+        // Row 20 with 0/D (Set-After): its own cell is normal, following
+        // characters double height. Row 21's characters are then ignored.
+        let asm = styled_page(
+            false,
+            false,
+            &[(20, &[0x0D, b'A', b'B']), (21, b"IGNORED"), (22, b"KEPT")],
+        );
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].row(), 20);
+        assert!(!style_at(&rows[0], 0).double_height);
+        assert!(style_at(&rows[0], 1).double_height);
+        assert!(style_at(&rows[0], 2).double_height);
+        assert_eq!(rows[1].row(), 22);
+        assert_eq!(trimmed(&rows[1]), "KEPT");
+        // display_text is not changed: the row below is still plain text there.
+        assert_eq!(asm.display_text(), " AB\nIGNORED\nKEPT");
+    }
+
+    #[test]
+    fn styled_rows_normal_size_cancels_double_height_for_the_next_row() {
+        // 0/D then 0/C Normal Size: row 21 is displayed normally.
+        let asm = styled_page(false, false, &[(20, &[0x0D, 0x0C, b'A']), (21, b"SHOWN")]);
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[1].row(), 21);
+        assert_eq!(trimmed(&rows[1]), "SHOWN");
+    }
+
+    #[test]
+    fn styled_rows_new_background_adopts_the_foreground() {
+        // 0/3 Alpha Yellow (Set-After) then 1/D New Background (Set-At): its
+        // own cell has background yellow (foreground is still white because
+        // 0/3 acts on the next cell, 1/D is Set-At). Level 1: "the foreground
+        // colour currently selected is adopted as the background colour".
+        let asm = styled_page(false, false, &[(20, &[0x03, 0x1D, b'A'])]);
+        let row = &asm.styled_rows()[0];
+        // col 0 = 0/3 cell: white on black; col 1 = 1/D cell: background yellow;
+        // col 2 = 'A': background yellow, foreground yellow (0/3 from col 1?).
+        assert_eq!(style_at(row, 0).background, TeletextColour::Black);
+        assert_eq!(style_at(row, 0).foreground, TeletextColour::White);
+        assert_eq!(style_at(row, 1).background, TeletextColour::Yellow);
+        assert_eq!(style_at(row, 2).background, TeletextColour::Yellow);
+    }
+
+    #[test]
+    fn styled_rows_black_background_restores_black_and_is_set_at() {
+        // 1/D makes the background yellow, then 1/C Black Background (Set-At)
+        // restores black from its own cell.
+        let asm = styled_page(false, false, &[(20, &[0x03, 0x1D, b'A', 0x1C, b'B'])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(style_at(row, 2).background, TeletextColour::Yellow);
+        assert_eq!(style_at(row, 3).background, TeletextColour::Black);
+        assert_eq!(style_at(row, 4).background, TeletextColour::Black);
+    }
+
+    #[test]
+    fn styled_rows_hold_mosaics_shows_the_held_mosaic_in_attribute_cells() {
+        // 1/3 Mosaics Yellow, then 1/E Hold Mosaics (Set-At, itself an
+        // attribute cell shown as the held mosaic under hold), a space, a
+        // colour 1/4, and a G1 character. In mosaics mode with Hold Mosaics
+        // the attribute cells show the held mosaic instead of a space.
+        let asm = styled_page(false, false, &[(20, &[0x13, 0x1E, b' ', 0x14, 0x7F])]);
+        let row = &asm.styled_rows()[0];
+        assert!(matches!(cell_at(row, 0), StyledCell::Char(' ')));
+        assert!(matches!(cell_at(row, 1), StyledCell::Mosaic { .. }));
+        assert!(matches!(cell_at(row, 2), StyledCell::Mosaic { .. }));
+        assert!(matches!(cell_at(row, 3), StyledCell::Mosaic { .. }));
+        // 1/F Release Mosaics (Set-After) ends hold for the next cell.
+        let asm = styled_page(false, false, &[(20, &[0x13, 0x1E, 0x1F, 0x7F])]);
+        let row = &asm.styled_rows()[0];
+        assert!(matches!(cell_at(row, 1), StyledCell::Mosaic { .. }));
+        assert!(matches!(cell_at(row, 2), StyledCell::Mosaic { .. }));
+        // After release the attribute cell is a space again.
+        let asm = styled_page(false, false, &[(20, &[0x13, 0x1E, 0x1F, 0x14, 0x7F])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(cell_at(row, 3), StyledCell::Char(' '));
+    }
+
+    #[test]
+    fn styled_rows_no_response_codes_have_no_effect_and_display_a_space() {
+        // 0/0, 0/E, 0/F and 1/0 have no response at Levels 1 and 1.5: their
+        // cell is a space and the following character keeps the default style.
+        for code in [0x00u8, 0x0E, 0x0F, 0x10] {
+            let asm = styled_page(false, false, &[(20, &[code, b'A'])]);
+            let row = &asm.styled_rows()[0];
+            assert_eq!(trimmed(row), " A", "code {code:#04X}");
+            assert_eq!(cell_at(row, 0), StyledCell::Char(' '));
+            assert_eq!(style_at(row, 1), START_STYLE, "code {code:#04X}");
+            assert_eq!(cell_at(row, 1), StyledCell::Char('A'));
+        }
+    }
+
+    #[test]
+    fn styled_rows_esc_has_no_effect_without_enhancement_packets() {
+        let asm = styled_page(false, false, &[(20, &[0x1B, b'A'])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(trimmed(row), " A");
+        assert_eq!(style_at(row, 1), START_STYLE);
+    }
+
+    #[test]
+    fn styled_rows_boxed_page_displays_only_cells_between_start_and_end_box() {
+        let mut row = vec![b' ', b' ', b' ', b'x', START_BOX, START_BOX, b' '];
+        row.extend_from_slice(b"Hi");
+        row.extend_from_slice(&[b' ', END_BOX, END_BOX, b'y', b'z']);
+        let asm = styled_page(true, false, &[(20, &row)]);
+        let rows = asm.styled_rows();
+        assert_eq!(rows.len(), 1);
+        let text = String::from(rows[0].text().trim());
+        assert_eq!(text, "Hi");
+        assert_eq!(asm.display_text(), "Hi");
+    }
+
+    #[test]
+    fn styled_rows_unboxed_page_displays_every_cell() {
+        let asm = styled_page(false, false, &[(20, b"plain")]);
+        let rows = asm.styled_rows();
+        assert_eq!(trimmed(&rows[0]), "plain");
+    }
+
+    #[test]
+    fn styled_rows_inhibited_page_has_no_rows() {
+        let asm = styled_page(false, true, &[(20, b"hidden")]);
+        assert!(asm.styled_rows().is_empty());
+        assert_eq!(asm.display_text(), "");
+    }
+
+    #[test]
+    fn styled_rows_style_runs_merge_only_adjacent_equal_styles() {
+        // 0/3 at col 0 colours "AB" yellow (cols 1-2); 0/1 at col 3 is a
+        // space in the yellow style (cols 3), then "C" red at col 4.
+        let asm = styled_page(false, false, &[(20, &[0x03, b'A', b'B', 0x01, b'C'])]);
+        let row = &asm.styled_rows()[0];
+        assert_eq!(trimmed(row), " AB C");
+        let spans = row.spans();
+        assert_eq!(spans.len(), 3);
+        assert_eq!(spans[0].start_col(), 0);
+        assert_eq!(spans[0].width(), 1);
+        assert_eq!(*spans[0].style(), START_STYLE);
+        assert_eq!(spans[1].start_col(), 1);
+        assert_eq!(spans[1].width(), 3);
+        assert_eq!(spans[1].style().foreground, TeletextColour::Yellow);
+        assert_eq!(spans[2].start_col(), 4);
+        assert_eq!(spans[2].width(), 1);
+        assert_eq!(spans[2].style().foreground, TeletextColour::Red);
+    }
+
+    #[test]
+    fn styled_rows_colour_names_are_the_table_26_names() {
+        let names = [
+            (TeletextColour::Black, "Black"),
+            (TeletextColour::Red, "Red"),
+            (TeletextColour::Green, "Green"),
+            (TeletextColour::Yellow, "Yellow"),
+            (TeletextColour::Blue, "Blue"),
+            (TeletextColour::Magenta, "Magenta"),
+            (TeletextColour::Cyan, "Cyan"),
+            (TeletextColour::White, "White"),
+        ];
+        for (colour, name) in names {
+            assert_eq!(colour.name(), name);
+            assert_eq!(alloc::format!("{colour}"), name);
+        }
+        assert_eq!(
+            MosaicLayout::Contiguous.name(),
+            "Contiguous Mosaic Graphics"
+        );
+        assert_eq!(MosaicLayout::Separated.name(), "Separated Mosaic Graphics");
+    }
+
+    #[test]
+    fn styled_rows_every_table_26_code_is_exercised_at_level_1() {
+        // Each of the 32 codes 0x00..=0x1F through the row builder: a row
+        // [code, 'A', 'B'] must produce three cells without panicking, and
+        // the four no-response codes leave 'A' in the default style.
+        for code in 0x00u8..=0x1F {
+            // The trailing 0/7 Alpha White ends conceal (1/8), so the cell
+            // after it always shows and the row is never empty; for every
+            // other code it is a no-op colour reset.
+            let asm = styled_page(false, false, &[(20, &[code, b'A', b'B', 0x07, b'C'])]);
+            let rows = asm.styled_rows();
+            assert_eq!(rows.len(), 1, "code {code:#04X}");
+            let cells = row_cells(&rows[0]);
+            assert!(cells.len() >= 3, "code {code:#04X}");
+            if (0x11..=0x17).contains(&code) {
+                // A mosaic colour code selects G1: the following characters
+                // are mosaics, not alphanumerics (0/7 switches back to G0).
+                assert!(
+                    matches!(cells[1].1, StyledCell::Mosaic { .. }),
+                    "code {code:#04X}"
+                );
+                assert!(
+                    matches!(cells[2].1, StyledCell::Mosaic { .. }),
+                    "code {code:#04X}"
+                );
+            } else if code == 0x18 {
+                // 1/8 Conceal is Set-At and holds A and B concealed (spaces).
+                assert_eq!(cells[1].1, StyledCell::Char(' '), "code {code:#04X}");
+                assert_eq!(cells[2].1, StyledCell::Char(' '), "code {code:#04X}");
+            } else {
+                assert!(
+                    matches!(cells[1].1, StyledCell::Char('A')),
+                    "code {code:#04X}"
+                );
+                assert!(
+                    matches!(cells[2].1, StyledCell::Char('B')),
+                    "code {code:#04X}"
+                );
+            }
+        }
     }
 }

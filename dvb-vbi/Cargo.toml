@@ -38,8 +38,16 @@ serde = ["dep:serde"]
 teletext = []
 
 [[example]]
+name              = "build_data_field"
+required-features = ["std"]
+
+[[example]]
+name              = "parse_data_field"
+required-features = ["std"]
+
+[[example]]
 name              = "teletext_page"
-required-features = ["teletext"]
+required-features = ["std", "teletext"]
 
 [lints]
 workspace = true

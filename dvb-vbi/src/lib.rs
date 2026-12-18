@@ -102,6 +102,7 @@ pub use payload::{
 #[cfg(feature = "teletext")]
 #[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
 pub use teletext::{
-    NationalOption, PacketAddress, PageAssembler, PageHeader, decode_hamming_8_4,
+    MosaicBlocks, MosaicLayout, NationalOption, PacketAddress, PageAssembler, PageHeader,
+    StyledCell, StyledRow, StyledSpan, TeletextColour, TeletextStyle, decode_hamming_8_4,
     decode_packet_address, encode_hamming_8_4, latin_g0_char,
 };
