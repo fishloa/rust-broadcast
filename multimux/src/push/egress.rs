@@ -117,6 +117,9 @@ pub struct PushTransportEgress<T: PushTransport> {
     /// Payload bytes [`Self::flush_transmit`] has written successfully over
     /// the transport, for [`crate::push::PushMetrics::bytes_sent`].
     bytes_sent: u64,
+    /// A write began and did not finish (cancelled, timed out or failed
+    /// part-way): what the transport put on the wire ends mid-message.
+    write_cut_off: bool,
 }
 
 ///How a [`PushTransportEgress::flush_transmit_bounded`] ended.
@@ -148,6 +151,7 @@ impl<T: PushTransport> PushTransportEgress<T> {
             sync_gate: transmux::live_join::SyncGate::new(false),
             unselected_samples: 0,
             bytes_sent: 0,
+            write_cut_off: false,
         }
     }
 
@@ -192,13 +196,22 @@ impl<T: PushTransport> PushTransportEgress<T> {
     pub async fn flush_transmit(&mut self) -> Result<(), SendMediaError> {
         self.drain_ready()?;
         while let Some(message) = self.outbound.pop_front() {
+            self.write_cut_off = true;
             self.transport
                 .write_message(&message)
                 .await
                 .map_err(|e| SendMediaError::Transport(Box::new(e)))?;
+            self.write_cut_off = false;
             self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
         }
         Ok(())
+    }
+
+    /// Whether a write began and never finished (its future was cancelled or
+    /// timed out, or the transport failed part-way): the peer's view of the
+    /// stream ends mid-message, so nothing more may be written after it.
+    pub fn write_cut_off(&self) -> bool {
+        self.write_cut_off
     }
 
     /// Queue every wire message the transport's muxer can emit without giving

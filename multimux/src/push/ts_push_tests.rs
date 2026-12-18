@@ -868,3 +868,140 @@ async fn laps_with_discontinuities_and_scte35_cues_flag_each_break_once() {
         assert_laps(rel, &replay_laps(rel, LAPS, true).await);
     }
 }
+
+/// The message a stalling transport cuts off part-way.
+const STALLED_MESSAGE: usize = 3;
+/// How long the stalled write blocks.
+const STALL: Duration = Duration::from_secs(2);
+/// When the push is cancelled, while the write is still stalled.
+const CANCEL_AT: Duration = Duration::from_secs(1);
+
+/// A TS push transport that writes the first half of one message's packets,
+/// then blocks: a write cut off mid-message.
+struct StallingTsTransport {
+    mux: TsPushMux,
+    written: Arc<std::sync::Mutex<Vec<u8>>>,
+    messages: usize,
+}
+
+#[async_trait::async_trait]
+impl PushTransport for StallingTsTransport {
+    type Config = Arc<std::sync::Mutex<Vec<u8>>>;
+    type Error = CapturingError;
+
+    async fn connect(_url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+        Ok(Self {
+            mux: TsPushMux::new(),
+            written: Arc::clone(config),
+            messages: 0,
+        })
+    }
+
+    async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        self.messages += 1;
+        if self.messages == STALLED_MESSAGE {
+            let half = data.len() / PKT / 2 * PKT;
+            self.written
+                .lock()
+                .map_err(|_| CapturingError)?
+                .extend_from_slice(&data[..half]);
+            tokio::time::sleep(STALL).await;
+            self.written
+                .lock()
+                .map_err(|_| CapturingError)?
+                .extend_from_slice(&data[half..]);
+            return Ok(());
+        }
+        self.written
+            .lock()
+            .map_err(|_| CapturingError)?
+            .extend_from_slice(data);
+        Ok(())
+    }
+
+    fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
+        Some(&mut self.mux)
+    }
+
+    fn close(&mut self) {}
+}
+
+/// Continuity-counter errors a receiver sees in `stream` (ISO/IEC 13818-1
+/// §2.4.3.3): a payload-carrying packet whose counter is not the previous
+/// one on its PID plus one, unless it is flagged discontinuous.
+fn continuity_errors(stream: &[u8]) -> usize {
+    let mut last = std::collections::BTreeMap::new();
+    let mut errors = 0;
+    for packet in stream
+        .chunks_exact(PKT)
+        .filter_map(|raw| TsPacket::parse(raw).ok())
+    {
+        let pid = packet.header.pid.value();
+        if packet.payload.is_none() {
+            continue;
+        }
+        let cc = packet.header.continuity_counter.value();
+        let flagged =
+            matches!(packet.adaptation_field(), Some(Ok(field)) if field.discontinuity_indicator);
+        if let Some(previous) = last.insert(pid, cc)
+            && !flagged
+            && cc != previous.wrapping_add(1) & 0x0F
+        {
+            errors += 1;
+        }
+    }
+    errors
+}
+
+/// A push cancelled while a write is cut off mid-message closes without
+/// writing the muxer's held tail after the partial message: the receiver
+/// sees no continuity-counter error.
+#[tokio::test(start_paused = true)]
+async fn a_cancelled_partial_write_gets_no_tail() {
+    let (video, audio) = fixture_specs();
+    let trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
+    let writer = trunk.writer().expect("the writer is free");
+    writer.set_tracks(vec![video.clone(), audio.clone()]);
+    let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let cancel = CancellationToken::new();
+    let push = drive_push::<StallingTsTransport>(
+        Arc::clone(&trunk),
+        "push://receiver/live".to_string(),
+        Arc::clone(&written),
+        PushFormat::Ts,
+        crate::config::default_push_reconnect(),
+        cancel.clone(),
+    );
+    let publish = async {
+        tokio::time::sleep(SETTLE).await;
+        for frame in 0..HELD_FRAMES {
+            let frame_ms = frame * FRAME_MS;
+            let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
+            writer.publish(
+                video.track_id,
+                media_plane::trunk::RetentionClass::Timed,
+                video_frame(ticks),
+            );
+            for step in 0..AUDIO_PER_FRAME {
+                let audio_ms = frame_ms + step * AUDIO_MS;
+                let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+                writer.publish(
+                    audio.track_id,
+                    media_plane::trunk::RetentionClass::Timed,
+                    audio_frame(ticks),
+                );
+            }
+            tokio::task::yield_now().await;
+        }
+        tokio::time::sleep(CANCEL_AT).await;
+        cancel.cancel();
+    };
+    tokio::join!(push, publish);
+    let stream = written.lock().expect("written").clone();
+    assert!(!stream.is_empty(), "the push wrote before it stalled");
+    assert_eq!(
+        continuity_errors(&stream),
+        0,
+        "the receiver sees a continuity error after the cut-off message"
+    );
+}

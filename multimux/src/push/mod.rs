@@ -617,8 +617,22 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// ([`PushTransportEgress::finish`]), write it within [`PUSH_FLUSH_TIMEOUT`],
 /// then close the transport. A reconnect or failure retires its egress
 /// without this, because that transport is dead: the samples its muxer held
-/// are discarded with it.
+/// are discarded with it. So is the tail of an egress whose last write was cut
+/// off mid-message ([`PushTransportEgress::write_cut_off`]): a tail written
+/// after a partial message would reach the peer as a corrupt stream, so the
+/// transport is closed without it.
 pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+    if egress.write_cut_off() {
+        tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
+    } else {
+        write_held_tail(egress).await;
+    }
+    if let Err(error) = egress.transport_mut().close_gracefully().await {
+        tracing::warn!(%error, "push close failed");
+    }
+}
+
+async fn write_held_tail<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
     match egress.finish() {
         Ok(()) => match tokio::time::timeout(PUSH_FLUSH_TIMEOUT, egress.flush_transmit()).await {
             Ok(Ok(())) => {}
@@ -629,9 +643,6 @@ pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTranspor
             ),
         },
         Err(error) => tracing::error!(%error, "push mux finish failed; closing"),
-    }
-    if let Err(error) = egress.transport_mut().close_gracefully().await {
-        tracing::warn!(%error, "push close failed");
     }
 }
 
