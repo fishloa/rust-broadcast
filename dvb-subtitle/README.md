@@ -35,16 +35,24 @@ stream analysers and head-end tooling.
 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
-| ETSI EN 300 743, Digital Video Broadcasting (DVB); Subtitling systems | V1.6.1 (2018-10), checked against `private/specs-md/INDEX.md` | §7.1 PES data field (`data_identifier` 0x20, `subtitle_stream_id` 0x00, end marker 0xFF) | Full | Trailing bytes after the last segment are kept for byte-exact round-trip |
-| | | §7.2.1 display definition (0x14), §7.2.2 page composition (0x10), §7.2.3 region composition (0x11), §7.2.4 CLUT definition (0x12), §7.2.6 end of display set (0x80), Table 7 stuffing (0xFF) | Full | |
+| ETSI EN 300 743, Digital Video Broadcasting (DVB); Subtitling systems | V1.6.1 (2018-10), checked against `private/specs-md/INDEX.md` | §6.2 PES data field (Table 3: `data_identifier` 0x20, `subtitle_stream_id` 0x00, end marker 0xFF) | Full | Trailing bytes after the last segment are kept for byte-exact round-trip; a truncated segment is reported, not refused |
+| | | §7.2.0 generic segment, Table 7 `SegmentType`; §7.2.1 display definition (0x14) with `DisplayWindow`; §7.2.2 page composition (0x10) with `PageState`; §7.2.3 region composition (0x11) with `CharacterPixelCodes`; §7.2.4 CLUT definition (0x12) (Y/Cr/Cb per ITU-R BT.601 studio range, T max + 1 transparent); §7.2.6 end of display set (0x80); stuffing (0xFF) | Full | `conformance()` reports the EN 300 743 shall rules as `broadcast_core::damage::Damage` |
 | | | §7.2.5 object data (0x13): 2/4/8-bit pixel-data sub-blocks, map tables, character strings, progressive pixel block header | Partial | Progressive pixel data is typed-opaque (compressed bytes); pixel runs are decoded on request, no rendering |
-| | | §7.2.7 disparity signalling (0x15), §7.2.8 alternative CLUT (0x16) | Full | |
+| | | §7.2.7 disparity signalling (0x15), §7.2.8 alternative CLUT (0x16) with typed `ClutParameters` | Full | |
 | | | Rendering model (§8, §9 decoder behaviour), PMT subtitling descriptor | Not implemented | Descriptor is in `dvb-si` |
 
 Segment types with no typed implementation parse as `AnySegment::Unknown`;
 a recognised type whose typed parse fails becomes `AnySegment::Malformed`.
 Both re-serialize their body verbatim, so a capture never fails to round-trip
 because of one bad segment.
+
+**Refuse or report.** Parse returns `Err` only when framing is lost (a bad
+`sync_byte`, a sub-block whose length cannot be determined, a reserved
+`output_bit_depth`, a `data_identifier` other than 0x20). Everything else is
+kept verbatim so `serialize(parse(x)) == x` (a partial trailing entry, extra
+bytes, a truncated trailing segment, reserved enum values as `Reserved(v)`),
+and `conformance()` reports each EN 300 743 shall rule the input breaks as
+`broadcast_core::damage::Damage`.
 
 ## Feature flags
 
@@ -84,7 +92,7 @@ run with `cargo run -p dvb-subtitle --example <name>`.
   `EndOfDisplaySetSegment`, `StuffingSegment`.
 - **Colour:** `ClutDefinitionSegment`/`ClutEntry` (full and reduced-range
   entries, `applies_to(PixelDepth)` and `rgba()` accessors), `AlternativeClutSegment`
-  (`DynamicRangeColourGamut`, `OutputBitDepth`).
+  (`DynamicRangeAndColourGamut`, `OutputBitDepth`, `ColourComponentType`).
 - **Objects:** `ObjectDataSegment` with `ObjectDataPayload` (interlaced pixel
   sub-blocks, character codes, progressive block, reserved), `PixelDataSubBlock`,
   `PixelDepth`, `PixelRun` iterator.
@@ -97,8 +105,9 @@ run with `cargo run -p dvb-subtitle --example <name>`.
 
 - Zero-copy: parsed structs borrow `&'a [u8]` from the input.
 - Symmetric `Parse` / `Serialize`; parse then serialize is byte-identical, and
-  serialize then parse compares equal. Tested against real M6 subtitle PES
-  reassembled from `fixtures/ts/m6-single.ts` (`tests/it/fixture_subtitle.rs`).
+  serialize then parse compares equal. Tested against real subtitle PES from
+  the committed captures, intact PES only (m6, tnt-5w and, when checked out,
+  the private French TNT captures; `tests/it/fixture_subtitle.rs`).
 - Serializers reject a value wider than its bit-field (`Error::FieldOverflow`)
   instead of masking; reserved code values are carried verbatim as `Reserved(v)`.
 - Hostile input never panics (`tests/it/hostility.rs`: truncation at every length,

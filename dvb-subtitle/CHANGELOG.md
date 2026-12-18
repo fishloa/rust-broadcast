@@ -6,25 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
-### Breaking
 
-- `RegionObjectEntry::character_pixel_codes: Option<CharacterPixelCodes>` replaces the independent `foreground_pixel_code` and `background_pixel_code`; the codes are present iff `object_type` is `BasicCharacter` or `CompositeString` (EN 300 743 Table 11), and the serializer refuses a mismatch with `Error::PresenceMismatch { what }`.
-- `Error::PresenceMismatch { what }` (built with `Error::presence_mismatch`) replaces `Error::SubregionPositionMismatch`.
-- `DisplayDefinitionSegment::window: Option<DisplayWindow>` replaces `display_window_flag` and the four window `Option<u16>` fields; the flag is written as `window.is_some()` (Table 8).
-- `Subregion::position: Option<SubregionPosition>` replaces `subregion_horizontal_position` and `subregion_width`; the serializer requires `position.is_some() == (subregions.len() > 1)` (Table 29) and refuses a mismatch with `Error::PresenceMismatch { what: "subregion position" }`.
+Targets 0.12.0 (breaking; the date is stamped at release sign-off). EN 300 743
+V1.6.1 correctness: one refuse-or-report policy, typed options for gated
+fields, exact CLUT colour and conformance reporting.
 
-- `PixelDataSubBlock` fields are private; `PixelDataSubBlock::new(data_type, data)` checks the length Table 20 gives the type (`Error::SubBlockLength`, built with `Error::sub_block_length`; reserved types are refused) and `data_type()`/`data()` read them.
-- `PixelRunIter::reserved_runs()` counts 8-bit coloured runs with a `run_length` below 3 (Table 26); runs of 1 or 2 are still painted, a run of 0 paints nothing.
+### Breaking (migration)
 
-- `ClutParameters` fields are typed: `colour_component_type: ColourComponentType` (Table 32), `output_bit_depth: OutputBitDepth` (Table 33), `dynamic_range_and_colour_gamut: DynamicRangeAndColourGamut` (Table 34). A reserved `output_bit_depth` is refused with `Error::InvalidValue` on parse and on serialize; entry sizes come from the typed depth.
-
-- `SegmentType` (Table 7: typed code plus `PrivateData(u8)` and `Reserved(u8)` ranges), `AnySegment::segment_type()`, and the dispatcher works on `SegmentType`; `PageState` is `Normal`/`AcquisitionPoint`/`ModeChange`/`Reserved(u8)` with `from_bits`/`to_bits` (Table 10, names per the table); `DataType::from_u8`/`to_u8` (Table 21).
-
-- One refuse-or-report policy (crate-root `Damaged input` section): partial trailing entries and extra bytes are kept in each segment's `trailing` (and `PesDataField::end_of_pes_data_field_marker: Option<u8>` replaces the `Error::BadEndOfPesMarker` refusal); `Error::TrailingEntryBytes` and `Error::BadEndOfPesMarker` are removed.
-- `conformance(&self, out: &mut Vec<Damage>)` on every segment, on `AnySegment` and on `PesDataField` reports EN 300 743 shall rules as `broadcast_core::damage::Damage` (`DamageKind::MetadataUninterpreted`).
-- `PageCompositionSegment::trailing`, `RegionCompositionSegment::trailing`, `DisparitySignallingSegment::trailing`, `AlternativeClutSegment::trailing` and `EndOfDisplaySetSegment::trailing` are new public fields.
-
-- `PesDataField::truncated_segment` marks a field whose segment loop stopped because a segment's `segment_length` runs past the end (or its header is cut short): the whole segments before it are typed, everything from its sync byte on stays in `suffix`, `end_of_pes_data_field_marker` is `None`, and `conformance()` reports `"pes_data_field: segment_length runs past the end of the field (Table 3)"` (`Severity::Degraded`) instead of the end-marker rule.
+- `RegionObjectEntry::character_pixel_codes: Option<CharacterPixelCodes>` replaces `foreground_pixel_code`/`background_pixel_code`: use `entry.character_pixel_codes.map(|c| c.foreground)` or match on `Some(CharacterPixelCodes { foreground, background })`; the serializer refuses a mismatch with `object_type` as `Error::presence_mismatch("character_pixel_codes")`.
+- `Error::PresenceMismatch { what }` replaces `Error::SubregionPositionMismatch`: match `Error::PresenceMismatch { .. }` or compare with `Error::presence_mismatch("subregion position")`.
+- `DisplayDefinitionSegment::window: Option<DisplayWindow>` replaces `display_window_flag` and the four window `Option<u16>` fields: test `window.is_some()` for the flag and read `window.unwrap().horizontal_position_minimum` (etc.).
+- `Subregion::position: Option<SubregionPosition>` replaces `subregion_horizontal_position`/`subregion_width`: read `position.map(|p| p.horizontal_position)`; the serializer requires `position.is_some() == (subregions.len() > 1)`.
+- `PixelDataSubBlock` fields are private: build with `PixelDataSubBlock::new(data_type, data)` (refuses a length its `data_type` does not define, `Error::SubBlockLength`) and read `data_type()`/`data()`; `PixelRunIter::reserved_runs()` counts 8-bit coloured runs shorter than 3 (Table 26).
+- `ClutParameters` fields are typed: compare `colour_component_type` with `ColourComponentType`, `output_bit_depth` with `OutputBitDepth`, `dynamic_range_and_colour_gamut` with `DynamicRangeAndColourGamut` (renamed from `DynamicRangeColourGamut`); a reserved `output_bit_depth` is refused (`Error::InvalidValue`).
+- `SegmentType` (Table 7) is the typed `segment_type`, returned by `AnySegment::segment_type()`: match on `SegmentType::PageComposition` etc. instead of raw bytes; `PageState::Acquisition` is renamed `PageState::AcquisitionPoint` (Table 10), `PageState::from_bits`/`to_bits` are public `const fn`, and `DataType::from_u8`/`to_u8` are the data-type codec.
+- Partial trailing entries and extra bytes are now kept in each segment's `trailing` (new public fields on `PageCompositionSegment`, `RegionCompositionSegment`, `DisparitySignallingSegment`, `AlternativeClutSegment` and `EndOfDisplaySetSegment`, so struct literals need `trailing: vec![]` or `..`); `Error::TrailingEntryBytes` is removed, and `PesDataField::end_of_pes_data_field_marker: Option<u8>` plus `PesDataField::truncated_segment: bool` replace the `Error::BadEndOfPesMarker` refusal.
+- `conformance(&self, out: &mut Vec<broadcast_core::damage::Damage>)` is added on every segment, on `AnySegment` and on `PesDataField`; EN 300 743 shall-rule breaks are reported as `Damage` (`MetadataUninterpreted`) instead of being ignored or refused.
 
 ### Changed
 
