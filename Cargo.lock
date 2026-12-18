@@ -595,9 +595,11 @@ dependencies = [
 name = "broadcast-subtitle"
 version = "0.1.0"
 dependencies = [
+ "broadcast-common",
  "broadcast-core",
  "dvb-si",
  "dvb-subtitle",
+ "dvb-vbi",
  "mpeg-pes",
  "mpeg-ts",
  "test-alloc",

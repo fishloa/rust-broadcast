@@ -17,8 +17,10 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
+broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 dvb-subtitle     = { path = "../dvb-subtitle", version = "0.12.0", default-features = false }
+dvb-vbi          = { path = "../dvb-vbi", version = "0.11.0", default-features = false, features = ["teletext"] }
 dvb-si           = { path = "../dvb-si", version = "17.3.0", default-features = false }
 thiserror        = { version = "2", default-features = false }
 
@@ -33,7 +35,7 @@ default = ["std"]
 # `std` links the standard library. Without it the crate is `#![no_std]` and
 # needs only `alloc`; progressive DVB pixel blocks then need the caller's own
 # `dvb-subtitle/std` feature to inflate.
-std = ["broadcast-core/std", "dvb-subtitle/std", "dvb-si/std", "thiserror/std"]
+std = ["broadcast-common/std", "broadcast-core/std", "dvb-subtitle/std", "dvb-vbi/std", "dvb-si/std", "thiserror/std"]
 
 [lints]
 workspace = true

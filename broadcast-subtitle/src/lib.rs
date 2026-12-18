@@ -45,10 +45,14 @@ struct ReadmeDoctests;
 
 extern crate alloc;
 
+mod decoder;
 mod error;
+mod event;
 mod limits;
 mod source;
 
+pub use decoder::SubtitleDecoder;
 pub use error::{Error, Result};
+pub use event::{DisplaySize, Item, Span, SubtitleEvent};
 pub use limits::SubtitleLimits;
 pub use source::SubtitleSource;

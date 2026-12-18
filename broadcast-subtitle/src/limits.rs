@@ -30,6 +30,10 @@ pub struct SubtitleLimits {
     /// Largest number of events held before a push refuses with
     /// [`Error::Full`](crate::Error::Full).
     pub max_pending_events: usize,
+    /// The profile this limits value was built from: the DVB decoder's
+    /// `for_profile` preset is taken from it (the `with_*` setters replace
+    /// the three DVB bounds above individually).
+    pub(crate) profile: Profile,
 }
 
 impl SubtitleLimits {
@@ -50,6 +54,7 @@ impl SubtitleLimits {
                 PENDING_EVENTS_SERVER,
                 PENDING_EVENTS_HEADEND,
             ),
+            profile,
         }
     }
 
