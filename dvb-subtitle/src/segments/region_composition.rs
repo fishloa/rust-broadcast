@@ -256,6 +256,17 @@ impl ObjectProviderFlag {
 
 broadcast_core::impl_spec_display!(ObjectProviderFlag, Reserved);
 
+/// The character pixel codes of a region object entry: present only when
+/// `object_type` is `basic character` or `composite string` (Table 11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct CharacterPixelCodes {
+    /// Foreground pixel code.
+    pub foreground: u8,
+    /// Background pixel code.
+    pub background: u8,
+}
+
 /// An object entry within a region composition segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -273,15 +284,23 @@ pub struct RegionObjectEntry {
     /// The reserved nibble before `object_vertical_position`, written back
     /// as received.
     pub reserved: u8,
-    /// Foreground pixel code (only for character/composite objects).
-    pub foreground_pixel_code: Option<u8>,
-    /// Background pixel code (only for character/composite objects).
-    pub background_pixel_code: Option<u8>,
+    /// Foreground and background pixel codes: present iff `object_type` is
+    /// `BasicCharacter` or `CompositeString` (Table 11).
+    pub character_pixel_codes: Option<CharacterPixelCodes>,
 }
 
 impl RegionObjectEntry {
+    /// Whether this entry's `object_type` gates the character pixel codes
+    /// (Table 11: `object_type == 0x01` or `0x02`).
+    fn has_character_codes(&self) -> bool {
+        matches!(
+            self.object_type,
+            ObjectType::BasicCharacter | ObjectType::CompositeString
+        )
+    }
+
     fn serialized_len(&self) -> usize {
-        if self.foreground_pixel_code.is_some() {
+        if self.character_pixel_codes.is_some() {
             OBJECT_ENTRY_BASE_LEN + OBJECT_EXTRA_LEN
         } else {
             OBJECT_ENTRY_BASE_LEN
@@ -289,6 +308,9 @@ impl RegionObjectEntry {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<()> {
+        if self.character_pixel_codes.is_some() != self.has_character_codes() {
+            return Err(Error::presence_mismatch("character_pixel_codes"));
+        }
         buf[..OBJECT_FLAGS_OFFSET].copy_from_slice(&self.object_id.to_be_bytes());
         let hpos = self.object_horizontal_position;
         let vpos = self.object_vertical_position;
@@ -318,9 +340,9 @@ impl RegionObjectEntry {
                 << OBJECT_RESERVED_SHIFT)
                 | ((vpos >> POS_HIGH_SHIFT) as u8 & POS_HIGH_NIBBLE_MASK);
         buf[OBJECT_VPOS_OFFSET + 1] = vpos as u8;
-        if let (Some(fg), Some(bg)) = (self.foreground_pixel_code, self.background_pixel_code) {
-            buf[OBJECT_FOREGROUND_OFFSET] = fg;
-            buf[OBJECT_BACKGROUND_OFFSET] = bg;
+        if let Some(codes) = self.character_pixel_codes {
+            buf[OBJECT_FOREGROUND_OFFSET] = codes.foreground;
+            buf[OBJECT_BACKGROUND_OFFSET] = codes.background;
         }
         Ok(())
     }
@@ -390,8 +412,10 @@ fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
         v => ObjectProviderFlag::Reserved(v),
     };
 
-    let has_extra = obj_type_val == ObjectType::BasicCharacter.to_bits()
-        || obj_type_val == ObjectType::CompositeString.to_bits();
+    let has_extra = matches!(
+        obj_type,
+        ObjectType::BasicCharacter | ObjectType::CompositeString
+    );
     if has_extra {
         need_in(
             bytes,
@@ -406,8 +430,10 @@ fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
                 object_horizontal_position: obj_hpos,
                 object_vertical_position: obj_vpos,
                 reserved,
-                foreground_pixel_code: Some(bytes[OBJECT_FOREGROUND_OFFSET]),
-                background_pixel_code: Some(bytes[OBJECT_BACKGROUND_OFFSET]),
+                character_pixel_codes: Some(CharacterPixelCodes {
+                    foreground: bytes[OBJECT_FOREGROUND_OFFSET],
+                    background: bytes[OBJECT_BACKGROUND_OFFSET],
+                }),
             },
             OBJECT_ENTRY_BASE_LEN + OBJECT_EXTRA_LEN,
         ))
@@ -420,8 +446,7 @@ fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
                 object_horizontal_position: obj_hpos,
                 object_vertical_position: obj_vpos,
                 reserved,
-                foreground_pixel_code: None,
-                background_pixel_code: None,
+                character_pixel_codes: None,
             },
             OBJECT_ENTRY_BASE_LEN,
         ))
@@ -646,18 +671,32 @@ mod tests {
         let seg = RegionCompositionSegment::parse(&bytes).unwrap();
         assert_eq!(seg.objects.len(), 1);
         assert_eq!(seg.objects[0].object_type, ObjectType::BasicCharacter);
-        assert_eq!(seg.objects[0].foreground_pixel_code, Some(0xAA));
-        assert_eq!(seg.objects[0].background_pixel_code, Some(0xBB));
+        assert_eq!(
+            seg.objects[0].character_pixel_codes,
+            Some(CharacterPixelCodes {
+                foreground: 0xAA,
+                background: 0xBB
+            })
+        );
         let out = seg.try_to_bytes().unwrap();
         assert_eq!(out, bytes);
 
         // Biting test
         let mut seg2 = seg.clone();
-        seg2.objects[0].foreground_pixel_code = Some(0xCC);
+        seg2.objects[0].character_pixel_codes = Some(CharacterPixelCodes {
+            foreground: 0xCC,
+            background: 0xBB,
+        });
         let out2 = seg2.try_to_bytes().unwrap();
         assert_ne!(out2, bytes);
         let reparse = RegionCompositionSegment::parse(&out2).unwrap();
-        assert_eq!(reparse.objects[0].foreground_pixel_code, Some(0xCC));
+        assert_eq!(
+            reparse.objects[0].character_pixel_codes,
+            Some(CharacterPixelCodes {
+                foreground: 0xCC,
+                background: 0xBB
+            })
+        );
     }
 
     /// The reserved nibble of an object entry is written back as received.

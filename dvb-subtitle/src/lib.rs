@@ -127,7 +127,7 @@ pub use segments::object_data::{
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
 pub use segments::region_composition::{
-    ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
+    CharacterPixelCodes, ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility, RegionObjectEntry,
 };
 pub use segments::stuffing::StuffingSegment;

@@ -43,12 +43,16 @@ pub enum Error {
     /// 1..=4 subregions are representable.
     #[error("invalid subregion count: {0} (must be 1..=4)")]
     InvalidSubregionCount(usize),
-    /// A `Subregion`'s `subregion_horizontal_position`/`subregion_width`
-    /// presence didn't match the region's subregion count (Table 29: both
-    /// are present for every subregion when, and only when, the region has
-    /// more than one).
-    #[error("subregion position presence inconsistent with subregion count")]
-    SubregionPositionMismatch,
+    /// A field's presence does not match the field that gates it (e.g. a
+    /// `Subregion`'s position fields against the region's subregion count,
+    /// Table 29; or a region object's character pixel codes against its
+    /// `object_type`, Table 11).
+    #[error("{what}: presence does not match the field that gates it")]
+    #[non_exhaustive]
+    PresenceMismatch {
+        /// Which gated field was inconsistent.
+        what: &'static str,
+    },
     /// A repeating-entry loop (Table 31's CLUT entry loop; Table 9's page
     /// composition region loop) had leftover bytes that don't form a whole
     /// entry, where the spec's own loop condition never leaves a remainder.
@@ -66,4 +70,14 @@ pub enum Error {
     /// reduced-range CLUT colour component wider than its 6/4/2-bit slot).
     #[error(transparent)]
     InvalidValue(#[from] broadcast_core::error::InvalidValue),
+}
+
+impl Error {
+    /// A gated field's presence does not match the field that gates it:
+    /// `what` names the field (e.g. `"subregion position"`,
+    /// `"character_pixel_codes"`).
+    #[must_use]
+    pub const fn presence_mismatch(what: &'static str) -> Self {
+        Self::PresenceMismatch { what }
+    }
 }

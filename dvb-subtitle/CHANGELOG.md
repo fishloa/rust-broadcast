@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Breaking
+
+- `RegionObjectEntry::character_pixel_codes: Option<CharacterPixelCodes>` replaces the independent `foreground_pixel_code` and `background_pixel_code`; the codes are present iff `object_type` is `BasicCharacter` or `CompositeString` (EN 300 743 Table 11), and the serializer refuses a mismatch with `Error::PresenceMismatch { what }`.
+- `Error::PresenceMismatch { what }` replaces `Error::SubregionPositionMismatch`.
+
+### Changed
+
+- `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).
 
 ## [0.11.0] - 2026-12-04
 ### Breaking

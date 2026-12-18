@@ -4,9 +4,10 @@
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
-    ClutDefinitionSegment, ClutEntry, DisplayDefinitionSegment, Error, ObjectProviderFlag,
-    ObjectType, PageCompositionSegment, PageRegionEntry, PageState, PesDataField,
-    RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility, RegionObjectEntry,
+    CharacterPixelCodes, ClutDefinitionSegment, ClutEntry, DisplayDefinitionSegment, Error,
+    ObjectProviderFlag, ObjectType, PageCompositionSegment, PageRegionEntry, PageState,
+    PesDataField, RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility,
+    RegionObjectEntry,
 };
 
 fn segment(segment_type: u8, body: &[u8]) -> Vec<u8> {
@@ -64,8 +65,7 @@ fn region_composition_fields_and_objects() {
                 object_horizontal_position: 0xFFF,
                 object_vertical_position: 0xABC,
                 reserved: 0,
-                foreground_pixel_code: None,
-                background_pixel_code: None,
+                character_pixel_codes: None,
             },
             RegionObjectEntry {
                 object_id: 0x0456,
@@ -74,8 +74,10 @@ fn region_composition_fields_and_objects() {
                 object_horizontal_position: 0x123,
                 object_vertical_position: 0x456,
                 reserved: 0,
-                foreground_pixel_code: Some(0x55),
-                background_pixel_code: Some(0xAA),
+                character_pixel_codes: Some(CharacterPixelCodes {
+                    foreground: 0x55,
+                    background: 0xAA,
+                }),
             },
             RegionObjectEntry {
                 object_id: 0x0789,
@@ -84,8 +86,10 @@ fn region_composition_fields_and_objects() {
                 object_horizontal_position: 0,
                 object_vertical_position: 1,
                 reserved: 0,
-                foreground_pixel_code: Some(0x01),
-                background_pixel_code: Some(0x02),
+                character_pixel_codes: Some(CharacterPixelCodes {
+                    foreground: 0x01,
+                    background: 0x02,
+                }),
             },
         ]
     );
@@ -95,6 +99,74 @@ fn region_composition_fields_and_objects() {
 #[test]
 fn region_composition_rejects_short_input() {
     assert!(RegionCompositionSegment::parse(&[0x0F]).is_err());
+}
+
+fn rcs_with_object(entry: RegionObjectEntry) -> RegionCompositionSegment {
+    RegionCompositionSegment {
+        page_id: 1,
+        region_id: 1,
+        region_version_number: 0,
+        region_fill_flag: false,
+        reserved_byte1: 0,
+        region_width: 100,
+        region_height: 50,
+        region_level_of_compatibility: RegionLevelOfCompatibility::Clut8Bit,
+        region_depth: RegionDepth::Depth8Bit,
+        reserved_byte6: 0,
+        clut_id: 0,
+        region_8bit_pixel_code: 0,
+        region_4bit_pixel_code: 0,
+        region_2bit_pixel_code: 0,
+        reserved_byte9: 0,
+        objects: vec![entry],
+    }
+}
+
+fn object_entry(object_type: ObjectType, codes: Option<CharacterPixelCodes>) -> RegionObjectEntry {
+    RegionObjectEntry {
+        object_id: 1,
+        object_type,
+        object_provider_flag: ObjectProviderFlag::InStream,
+        object_horizontal_position: 10,
+        object_vertical_position: 20,
+        reserved: 0,
+        character_pixel_codes: codes,
+    }
+}
+
+#[test]
+fn character_object_round_trips_its_codes() {
+    let codes = CharacterPixelCodes {
+        foreground: 5,
+        background: 9,
+    };
+    let seg = rcs_with_object(object_entry(ObjectType::BasicCharacter, Some(codes)));
+    let bytes = seg.try_to_bytes().unwrap();
+    let parsed = RegionCompositionSegment::parse(&bytes).unwrap();
+    assert_eq!(parsed, seg);
+    assert_eq!(parsed.objects[0].character_pixel_codes, Some(codes));
+}
+
+#[test]
+fn bitmap_object_with_codes_is_refused() {
+    let codes = CharacterPixelCodes {
+        foreground: 5,
+        background: 9,
+    };
+    let seg = rcs_with_object(object_entry(ObjectType::BasicBitmap, Some(codes)));
+    assert_eq!(
+        seg.try_to_bytes(),
+        Err(Error::presence_mismatch("character_pixel_codes"))
+    );
+}
+
+#[test]
+fn character_object_without_codes_is_refused() {
+    let seg = rcs_with_object(object_entry(ObjectType::BasicCharacter, None));
+    assert_eq!(
+        seg.try_to_bytes(),
+        Err(Error::presence_mismatch("character_pixel_codes"))
+    );
 }
 
 #[test]

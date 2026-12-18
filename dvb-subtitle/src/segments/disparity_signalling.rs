@@ -220,7 +220,9 @@ impl Subregion {
         let stored_has_pos =
             self.subregion_horizontal_position.is_some() && self.subregion_width.is_some();
         if stored_has_pos != has_pos {
-            return Err(Error::SubregionPositionMismatch);
+            return Err(Error::PresenceMismatch {
+                what: "subregion position",
+            });
         }
         let mut off = 0;
         if let (Some(h), Some(w)) = (self.subregion_horizontal_position, self.subregion_width) {
@@ -715,7 +717,9 @@ mod tests {
         let mut buf = [0u8; 32];
         assert!(matches!(
             region.serialize_into(&mut buf),
-            Err(Error::SubregionPositionMismatch)
+            Err(Error::PresenceMismatch {
+                what: "subregion position"
+            })
         ));
     }
 
