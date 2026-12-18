@@ -712,6 +712,9 @@ struct TaggedPacket {
 struct PsiSet {
     id: u32,
     sections: Option<(Vec<u8>, Vec<u8>)>,
+    /// The track-set change count when `sections` were built: the set
+    /// includes every track announced at or before it.
+    changes: u64,
 }
 
 /// Tie-break index of a time base's first PCR: ahead of every track's packet
@@ -863,6 +866,8 @@ pub struct TsMuxStage {
     psi_sets: Vec<PsiSet>,
     /// The id the next snapshot takes.
     next_psi_set: u32,
+    /// Track-set changes made so far (announcements and removals).
+    track_changes: u64,
     out: VecDeque<MuxOutput>,
 }
 
@@ -890,9 +895,10 @@ struct StageTrack {
     /// A section-carried `Data` track's next `continuity_counter`, which
     /// persists across its samples (§2.4.3.3). `None` for a PES-carried ES.
     sections_cc: Option<u8>,
-    /// The track's PMT entry is new: a PAT/PMT must stand ahead of its first
-    /// packet.
-    awaiting_psi: bool,
+    /// The track's PMT entry is new: a PAT/PMT built after its announcement
+    /// (track-set change count at or past this one) must stand ahead of its
+    /// first packet.
+    awaiting_psi: Option<u64>,
     /// A per-track break waits for the track's first timed sample, which is
     /// placed against the stream origin (or re-anchors the stream when it
     /// decodes before it).
@@ -907,7 +913,7 @@ impl StageTrack {
             next: 0,
             last_order: 0,
             sections_cc: None,
-            awaiting_psi: false,
+            awaiting_psi: None,
             restarted: false,
         }
     }
@@ -980,6 +986,7 @@ impl TsMuxStage {
             clock_opened: false,
             psi_sets: Vec::new(),
             next_psi_set: 0,
+            track_changes: 0,
             out: VecDeque::new(),
         }
     }
@@ -1041,10 +1048,12 @@ impl TsMuxStage {
             }
         }
         self.rebuild_plans()?;
+        self.track_changes = self.track_changes.wrapping_add(1);
         let live = self.started || !self.pending.is_empty();
+        let changes = self.track_changes;
         for track in &mut self.tracks {
             if track.spec.track_id == track_id {
-                track.awaiting_psi = live && track.plan.is_some();
+                track.awaiting_psi = (live && track.plan.is_some()).then_some(changes);
             }
         }
         self.signal_track_change()
@@ -1073,6 +1082,7 @@ impl TsMuxStage {
             self.discontinuity_marks.retain(|&held| held != pid);
         }
         self.rebuild_plans()?;
+        self.track_changes = self.track_changes.wrapping_add(1);
         self.signal_track_change()
     }
 
@@ -1090,8 +1100,10 @@ impl TsMuxStage {
         if let Some(set) = self.pending.back().and_then(|held| held.psi) {
             // Nothing stands between this change and the last: one marker
             // writes the set as it now stands.
+            let changes = self.track_changes;
             if let Some(held) = self.psi_sets.iter_mut().find(|held| held.id == set) {
                 held.sections = sections;
+                held.changes = changes;
             }
             return Ok(());
         }
@@ -1105,7 +1117,11 @@ impl TsMuxStage {
     fn snapshot(&mut self, sections: Option<(Vec<u8>, Vec<u8>)>) -> u32 {
         let id = self.next_psi_set;
         self.next_psi_set = self.next_psi_set.wrapping_add(1);
-        self.psi_sets.push(PsiSet { id, sections });
+        self.psi_sets.push(PsiSet {
+            id,
+            sections,
+            changes: self.track_changes,
+        });
         id
     }
 
@@ -1456,9 +1472,14 @@ impl TsMuxStage {
         } else if opens_the_clock {
             self.emit_clock_pcr(sort_key, false);
         }
-        if core::mem::take(&mut self.tracks[index].awaiting_psi)
+        if let Some(announced) = self.tracks[index].awaiting_psi.take()
             && !self.pending.iter().any(|held| {
-                held.psi.is_some() && (held.order, held.track_index) < (sort_key, index as u32)
+                (held.order, held.track_index) < (sort_key, index as u32)
+                    && held.psi.is_some_and(|set| {
+                        self.psi_sets
+                            .iter()
+                            .any(|recorded| recorded.id == set && recorded.changes >= announced)
+                    })
             })
         {
             let sections = self.build_sections()?;

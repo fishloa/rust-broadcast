@@ -471,13 +471,16 @@ pub fn stream_pcr_track_breaks(seed: u64, tracks: &Tracks) -> Stream {
 /// audio-only programme is joined by video (the PCR moves to it), the video
 /// sends one frame at the very instant of an audio frame (the same ordering
 /// key, so neither is released before the other), and is removed again at
-/// once (the PCR moves back). Two PSI markers are then held together, and
-/// each must describe its own track set.
+/// once (the PCR moves back), while a data track joins and sends a sample
+/// at that same instant. Several PSI markers are then held together, and
+/// each must describe its own track set, including every track whose
+/// packets follow it.
 pub fn stream_two_changes(seed: u64, tracks: &Tracks) -> Stream {
     let mut rng = Rng::new(seed);
     let base = rng.range(10_000, 100_000);
     let audio_rate = i64::from(tracks.audio.timescale.get());
     let video_rate = i64::from(tracks.video.timescale.get());
+    let data_rate = i64::from(tracks.data.timescale.get());
     let joins_at = (1..)
         .map(|n| n * rng.range(1, 3))
         .find(|&n| (n * AAC_FRAME_SAMPLES * video_rate) % audio_rate == 0)
@@ -499,6 +502,14 @@ pub fn stream_two_changes(seed: u64, tracks: &Tracks) -> Stream {
             inputs.push(MuxInput::Sample {
                 track: tracks.video.track_id,
                 sample: video_frame(at, VIDEO_FRAME_MS * video_rate / 1_000),
+            });
+            units += 1;
+            // A third change at the same instant: a data track joins and
+            // sends a sample keyed with the video frame.
+            inputs.push(MuxInput::Track(Box::new(tracks.data.clone())));
+            inputs.push(MuxInput::Sample {
+                track: tracks.data.track_id,
+                sample: data_sample(Some(at * data_rate / video_rate)),
             });
             units += 1;
             inputs.push(MuxInput::TrackRemoved {
