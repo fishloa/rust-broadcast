@@ -25,7 +25,7 @@ const LIMIT_DAMAGE: &str =
     "interleave hold reached the caller's limit; samples released out of order";
 
 const LEAD_DAMAGE: &str =
-    "a track fell more than the caller's lead behind; released without waiting for it";
+    "a track stayed silent past the caller's lead; released without waiting for it";
 
 /// What an [`InterleaveStage`] may hold before it releases out of order.
 ///
@@ -38,8 +38,8 @@ pub struct InterleaveLimits {
     pub max_held_samples: NonZeroUsize,
     /// The most sample bytes held at once.
     pub max_held_bytes: NonZeroUsize,
-    /// The most media time a held sample may trail the latest media sample
-    /// fed before the tracks holding it are given up on.
+    /// The most media time the other tracks may advance while a track
+    /// holding them back stays silent, before that track is given up on.
     pub max_lead: core::time::Duration,
 }
 
@@ -79,6 +79,10 @@ struct HeldTrack {
     seen_timed: bool,
     watermark: Option<i64>,
     last_dts: Option<i64>,
+    /// The latest media decode time of the stream when this track last sent
+    /// a sample, or when it was first found holding the others: how far the
+    /// stream has advanced since says how long the track has been silent.
+    silent_since: Option<(i64, Timescale)>,
     media: bool,
     untimed: bool,
     stalled: bool,
@@ -97,6 +101,7 @@ impl HeldTrack {
             seen_timed: false,
             watermark: None,
             last_dts: None,
+            silent_since: None,
             media,
             untimed: !media,
             stalled: false,
@@ -224,10 +229,12 @@ fn duration_ticks(sample: &Sample) -> i64 {
 ///
 /// The hold is the caller's ([`InterleaveLimits`]). A track that stays silent
 /// would otherwise stall the merge for ever, so when either count limit is
-/// reached the earliest held sample is released out of turn, and when the
-/// earliest held sample trails the latest media sample fed by more than
-/// [`InterleaveLimits::max_lead`] the tracks holding it are given up on until
-/// they send again (an ended or silent track then costs at most that lead).
+/// reached the earliest held sample is released out of turn, and a track
+/// that holds the earliest sample back while staying silent as the other
+/// tracks advance more than [`InterleaveLimits::max_lead`] is given up on
+/// until it sends again (an ended or silent track then costs at most that
+/// lead). A track that keeps sending is waited for however far behind the
+/// others its samples run, so its samples are never released behind theirs.
 /// Each event is reported through [`InterleaveStage::take_damage`]: nothing is
 /// dropped and nothing is held without bound.
 ///
@@ -466,38 +473,51 @@ impl InterleaveStage {
         latest
     }
 
-    fn trails_past_lead(&self, candidate: usize) -> bool {
-        let (Some(key), Some((latest, latest_scale))) =
-            (self.tracks[candidate].front_key(), self.latest())
-        else {
-            return false;
-        };
-        let scale = self.tracks[candidate].timescale;
+    /// Whether the stream has advanced more than the caller's lead from
+    /// `since` to `latest`.
+    fn advanced_past_lead(&self, since: (i64, Timescale), latest: (i64, Timescale)) -> bool {
+        let (latest, latest_scale) = latest;
+        let (since, scale) = since;
         let latest = rescale_i64(latest, latest_scale, scale, Rounding::Floor);
         let lead = from_duration(self.limits.max_lead, scale, Rounding::Ceil);
-        i128::from(latest) - i128::from(key) > i128::from(lead)
+        i128::from(latest) - i128::from(since) > i128::from(lead)
     }
 
+    /// Give up on every track that holds the earliest timed sample back and
+    /// has stayed silent while the stream advanced past the caller's lead. A
+    /// track that is still sending is waited for, however far behind its
+    /// samples run (a multiplex may carry one track well behind another):
+    /// releasing ahead of it would leave its next samples behind those
+    /// already released.
     fn enforce_lead(&mut self) {
         while let Some(candidate) = self.earliest_timed() {
-            if self.safe_to_release(candidate) || !self.trails_past_lead(candidate) {
+            if self.safe_to_release(candidate) {
                 return;
             }
-            let Some(key) = self.tracks[candidate].front_key() else {
+            let (Some(key), Some(latest)) = (self.tracks[candidate].front_key(), self.latest())
+            else {
                 return;
             };
             let scale = self.tracks[candidate].timescale;
             let mut given_up = None;
-            for (index, other) in self.tracks.iter_mut().enumerate() {
+            for index in 0..self.tracks.len() {
+                let other = &self.tracks[index];
                 if index == candidate || other.is_queued() || !other.holds() {
                     continue;
                 }
                 let behind = other
                     .watermark
                     .is_none_or(|seen| cmp_ticks(seen, other.timescale, key, scale).is_le());
-                if behind {
-                    other.stalled = true;
-                    given_up = Some(other.track);
+                if !behind {
+                    continue;
+                }
+                match other.silent_since {
+                    None => self.tracks[index].silent_since = Some(latest),
+                    Some(since) if self.advanced_past_lead(since, latest) => {
+                        self.tracks[index].stalled = true;
+                        given_up = Some(self.tracks[index].track);
+                    }
+                    Some(_) => {}
                 }
             }
             let Some(track) = given_up else {
@@ -523,6 +543,7 @@ impl InterleaveStage {
         self.account(&sample, true);
         let order = self.order;
         self.tracks[index].push(order, sample);
+        self.tracks[index].silent_since = self.latest();
         self.release_ready();
         self.enforce_lead();
         self.enforce_limits();
@@ -552,6 +573,7 @@ impl Stage for InterleaveStage {
             MuxInput::Discontinuity { track } => {
                 self.release_all();
                 for held in &mut self.tracks {
+                    held.silent_since = None;
                     if track.is_none_or(|named| named == held.track) {
                         held.watermark = None;
                         held.last_dts = None;

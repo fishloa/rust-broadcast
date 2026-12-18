@@ -42,10 +42,17 @@ struct MainReplay {
     /// maximum PCR interval (ISO/IEC 13818-1 §2.7.2), which `main` never
     /// emitted because it filled only between two PCR-carrying samples.
     tail_fills: usize,
+    /// PCR-only packets the branch writes ahead of the PCR track's first
+    /// sample: a stream whose first sample is not on the PCR PID opens its
+    /// clock there, so no PES precedes the first PCR (§2.4.3.5), and the
+    /// clock is filled every maximum PCR interval until the PCR track starts
+    /// (§2.7.2); `main` wrote those PES with no PCR at all.
+    opening_fills: usize,
     /// PAT and PMT packets the branch writes: the decode-ordered input keeps
-    /// the 100 ms PSI repetition over the whole stream, audio tail included
-    /// (`main`'s audio fed ahead of video skipped repetitions, leaving a
-    /// 480 ms PAT gap in france2.ts, and its tail had none).
+    /// the 100 ms PSI repetition over the whole stream, the audio tail and the
+    /// opened clock included (`main`'s audio fed ahead of video skipped
+    /// repetitions, leaving a 480 ms PAT gap in france2.ts, and its tail and
+    /// opening had none).
     psi_branch: usize,
 }
 
@@ -56,6 +63,7 @@ const MAIN_REPLAYS: [MainReplay; 3] = [
         fills: 0,
         psi: 52,
         tail_fills: 2,
+        opening_fills: 0,
         psi_branch: 56,
     },
     MainReplay {
@@ -64,7 +72,8 @@ const MAIN_REPLAYS: [MainReplay; 3] = [
         fills: 0,
         psi: 40,
         tail_fills: 23,
-        psi_branch: 72,
+        opening_fills: 19,
+        psi_branch: 74,
     },
     MainReplay {
         rel: "ts/h264-aac-40s.ts",
@@ -72,6 +81,7 @@ const MAIN_REPLAYS: [MainReplay; 3] = [
         fills: 45,
         psi: 812,
         tail_fills: 2,
+        opening_fills: 0,
         psi_branch: 882,
     },
 ];
@@ -313,9 +323,26 @@ fn tail_fills_and_psi(stream: &[u8]) -> (usize, usize) {
     (tail_fills, psi)
 }
 
+/// PCR-only packets ahead of the first PCR a sample carries: the clock the
+/// muxer opens at a stream's first sample when that sample is not on the PCR
+/// PID, and its fills up to the PCR track's first sample.
+fn opening_fills(stream: &[u8]) -> usize {
+    stream
+        .chunks_exact(PKT)
+        .take_while(|raw| {
+            is_fill(raw)
+                || TsPacket::parse(raw)
+                    .ok()
+                    .and_then(|packet| packet.adaptation_field().and_then(Result::ok))
+                    .is_none_or(|field| field.pcr.is_none())
+        })
+        .filter(|raw| is_fill(raw))
+        .count()
+}
+
 /// The replay ended with the interleave finished writes every media packet
-/// `main` wrote; the only additions are the audio-tail fills and the PSI
-/// repetitions `main` skipped, each an exact count.
+/// `main` wrote; the only additions are the opening and audio-tail fills and
+/// the PSI repetitions `main` skipped, each an exact count.
 ///
 /// One lap: `main`'s measured baseline has no discontinuity to compare with;
 /// the lapped replays below carry the breaks.
@@ -326,12 +353,17 @@ async fn the_finished_replay_matches_main_but_for_the_audio_tail_and_psi() {
         let rel = main.rel;
         let (_, fills) = pcr_order(&replay.stream);
         let (tail_fills, psi) = tail_fills_and_psi(&replay.stream);
+        let opening = opening_fills(&replay.stream);
+        assert_eq!(
+            opening, main.opening_fills,
+            "{rel}: the clock opened ahead of the PCR track's first sample"
+        );
         assert_eq!(
             tail_fills, main.tail_fills,
             "{rel}: fills owed to the audio after the last video PCR (§2.7.2)"
         );
         assert_eq!(
-            fills - tail_fills,
+            fills - tail_fills - opening,
             main.fills,
             "{rel}: fills before the last sample PCR differ from main"
         );
@@ -341,8 +373,8 @@ async fn the_finished_replay_matches_main_but_for_the_audio_tail_and_psi() {
         );
         assert_eq!(
             replay.stream.len(),
-            main.bytes + PKT * (main.tail_fills + main.psi_branch - main.psi),
-            "{rel}: bytes beyond main's other than the tail fills and PSI repetitions"
+            main.bytes + PKT * (main.tail_fills + main.opening_fills + main.psi_branch - main.psi),
+            "{rel}: bytes beyond main's other than the opening and tail fills and PSI repetitions"
         );
     }
 }
