@@ -4430,6 +4430,21 @@ mod udp_push_config_tests {
         }
     }
 
+    /// The RTCP port only exists for `rtp://`: an `rtp://` destination on
+    /// port 65535 has no port + 1 and is refused at config validation (a
+    /// typed error), while a raw `udp://` destination on 65535 needs no RTCP
+    /// port and validates.
+    #[test]
+    fn rtp_push_on_port_65535_is_refused_at_config_validation() {
+        let err = route_with(udp("rtp://127.0.0.1:65535", None, UdpSocketSpec::default()))
+            .validate()
+            .expect_err("rtp:// on port 65535 has no RTCP port (port + 1)");
+        assert_eq!(field(err), ConfigField::RoutesOutputsUrl);
+        route_with(udp("udp://127.0.0.1:65535", None, UdpSocketSpec::default()))
+            .validate()
+            .expect("a raw udp:// destination on 65535 needs no RTCP port");
+    }
+
     /// A zero `send_ttl` is refused, and the send keys belong to `udp_push`
     /// only (an SRT push or an input refuses them).
     #[test]
