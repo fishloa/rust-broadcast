@@ -68,7 +68,10 @@ const MAIN_REPLAYS: [MainReplay; 3] = [
     },
     MainReplay {
         rel: "ts/france2.ts",
-        bytes: 2_994_464,
+        // Re-pinned for #5053: the demux (Drop, `ts_limits`) now also delivers
+        // the CRC-valid E-AC-3 syncframes salvaged from damaged units, so
+        // the replayed stream carries more media packets.
+        bytes: 3_002_360,
         fills: 0,
         psi: 40,
         tail_fills: 23,

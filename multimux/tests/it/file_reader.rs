@@ -1119,7 +1119,7 @@ async fn damaged_flag_survives_the_file_reader_to_the_trunk() {
         }
     })
     .assert_lossless("the lossy capture's timeline");
-    assert_eq!(total, 1433, "the capture delivers every sample: {total}");
+    assert_eq!(total, 1435, "the capture delivers every sample: {total}");
     // 234 damaged video samples + 16/17/16 E-AC-3: the demux flags each unit
     // it delivers despite lost bytes, and the flag reaches the trunk.
     assert_eq!(
