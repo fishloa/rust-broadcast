@@ -847,6 +847,10 @@ fn assert_laps(rel: &str, replay: &LappedReplay) {
         replay.max_held > 0,
         "{rel}: the interleave never held a sample"
     );
+    let psi_ms = u64::try_from(transmux::DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
+    if let Err(violation) = test_harness::ts_timeline::check_reordered(&replay.stream, psi_ms) {
+        panic!("{rel}: {violation}");
+    }
 }
 
 /// Five laps of each capture in `StreamingTsDemux`'s emission order with a
@@ -1098,4 +1102,77 @@ async fn a_close_to_a_dead_peer_shuts_down_within_the_rebind_grace() {
         peer.shutdown_sent.load(Ordering::Relaxed),
         "the graceful close (SRT shutdown) ran"
     );
+}
+
+/// Seeds of the multi-timeline streams replayed through the push egress.
+const EGRESS_SEEDS: u64 = 30;
+
+/// Seeded multi-timeline streams (no PCR PID change: the egress fixes the
+/// track set at negotiation) through the production egress sequence and the
+/// graceful close: the output keeps the TS invariants across every seam and
+/// delivers every sample the live-join gate admits.
+#[tokio::test]
+async fn seeded_multi_timeline_streams_through_the_push_egress_keep_the_ts_invariants() {
+    use test_harness::ts_timeline::{Tracks, check, stream};
+    use transmux::mux_stage::MuxInput;
+    let cue = scte35_cue().data.to_vec();
+    let tracks = Tracks::from_fixture(cue);
+    let psi_ms = u64::try_from(transmux::DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
+    for seed in 0..EGRESS_SEEDS {
+        let generated = stream(seed, &tracks, false);
+        let specs: Vec<TrackSpec> = generated
+            .inputs
+            .iter()
+            .filter_map(|input| match input {
+                MuxInput::Track(spec) => Some((**spec).clone()),
+                _ => None,
+            })
+            .collect();
+        let transport = CapturingTsTransport::connect("", &())
+            .await
+            .expect("connect");
+        let mut egress = egress::PushTransportEgress::new(transport);
+        assert!(
+            matches!(
+                media_plane::egress::PushEgress::negotiate(&mut egress, &specs),
+                media_plane::egress::NegotiationOutcome::Accepted(_)
+            ),
+            "seed {seed}: negotiate"
+        );
+        let cancel = CancellationToken::new();
+        let mut gate_open = false;
+        let mut admitted = 0;
+        for input in generated.inputs {
+            let item = match input {
+                MuxInput::Sample { track, sample } => {
+                    gate_open =
+                        gate_open || (track == tracks.video.track_id && sample.flags.is_sync);
+                    admitted += usize::from(gate_open);
+                    SampleCursorItem::Timed {
+                        track_id: track,
+                        sample,
+                    }
+                }
+                MuxInput::Discontinuity { .. } => SampleCursorItem::Discontinuity,
+                _ => continue,
+            };
+            media_plane::egress::PushEgress::send(&mut egress, &item).expect("send");
+            let outcome = egress
+                .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
+                .await;
+            assert!(
+                matches!(outcome, egress::FlushOutcome::Flushed),
+                "seed {seed}: flush"
+            );
+        }
+        finish_and_close(&mut egress).await;
+        let bytes = core::mem::take(&mut egress.transport_mut().written);
+        match check(&bytes, psi_ms) {
+            Ok(units) => assert_eq!(units, admitted, "seed {seed}: units delivered"),
+            Err(violation) => panic!(
+                "seed {seed} (bases {:?} ms): {violation}",
+                generated.bases_ms
+            ),
+        }
+    }
 }
