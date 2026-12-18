@@ -435,8 +435,11 @@ fn random_announce_and_remove_sequences_never_move_a_track_to_another_pid() {
 
         let mut pid_of_track: std::collections::BTreeMap<u32, u16> = Default::default();
         let mut stream_ids: std::collections::BTreeMap<u16, u8> = Default::default();
+        // A PID whose packets are all PCR-only fills (the PCR carrier of a
+        // track removed before it sent anything) carries no track.
         let pids: std::collections::BTreeSet<u16> = ts
             .chunks_exact(188)
+            .filter(|packet| packet[3] & 0x10 != 0)
             .map(pid_of)
             .filter(|pid| (FIRST_ES_PID..PMT_PID).contains(pid))
             .collect();

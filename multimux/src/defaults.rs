@@ -1,6 +1,7 @@
 //! The small fixed numbers this server chooses for itself and that no config
 //! file sets. None grows with the input; each doc line says what it bounds.
 
+use std::num::NonZeroUsize;
 use std::time::Duration;
 
 /// The `Retry-After` value, in seconds, on a `503` for a playlist or program
@@ -21,6 +22,22 @@ pub(crate) const CMAF_PUSH_MAX_FILL: Duration = Duration::from_secs(10);
 /// peer that stopped consuming (SRT's `send` waits for flow-window room),
 /// which must neither wedge the task nor outlive a cancel.
 pub(crate) const PUSH_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a route's egress supervisor waits for an egress task to wind down
+/// after its `Trunk` is replaced or the route is cancelled, before it drops
+/// the task.
+pub(crate) const EGRESS_REBIND_GRACE: Duration = Duration::from_secs(5);
+
+/// The longest a graceful push close spends writing the muxer's held tail:
+/// 4 s, shorter than [`EGRESS_REBIND_GRACE`], so the transport's own graceful
+/// close (the SRT shutdown) still runs before the supervisor drops the task,
+/// even when the peer has stopped consuming.
+pub(crate) const PUSH_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
+
+const _: () = assert!(
+    PUSH_CLOSE_FLUSH_TIMEOUT.as_nanos() < EGRESS_REBIND_GRACE.as_nanos(),
+    "the close flush must end inside the egress rebind grace"
+);
 
 /// The largest unflagged PCR-to-PCR step the RTSP push's RTP clock follows
 /// as one time base; a larger step, either way, re-anchors the clock so the
@@ -51,3 +68,46 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// does not exist yet (RFC 8216bis §6.2.5.2 speaks of three target durations;
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The most samples a push's decode-order interleave holds while waiting
+/// for an earlier sample of another track: 512, `InterleaveLimits::for_profile`
+/// of the server profile (the origin's push interleave depth).
+pub(crate) const PUSH_INTERLEAVE_HELD_SAMPLES: NonZeroUsize = match NonZeroUsize::new(512) {
+    Some(value) => value,
+    None => NonZeroUsize::MIN,
+};
+
+/// The most sample bytes a push's decode-order interleave holds: 64 MiB,
+/// `InterleaveLimits::for_profile`'s shared 4K unit ceiling.
+pub(crate) const PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
+    match NonZeroUsize::new(64 * 1024 * 1024) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    };
+
+/// The most media time a push's decode-order interleave waits for a track
+/// that has fallen silent or ended: 1 s, the most coded audio and video meant
+/// to be presented together may lie apart in a Transport Stream (Rec. ITU-T
+/// H.222.0 | ISO/IEC 13818-1 §2.4.2.7, the one-second T-STD buffer delay).
+/// A track that keeps sending is waited for however far behind it runs: that
+/// hold is bounded only by the interleave's sample and byte limits, and a
+/// limit that trips is reported as damage.
+///
+/// A source that pauses one track for longer than this while another goes on
+/// (outside that §2.4.2.7 bound) is given up on for the pause: its samples
+/// after it leave behind the others' rather than in decode order, and each
+/// such event is reported as damage and counted in
+/// `multimux_push_interleave_damage_total`.
+pub(crate) const PUSH_INTERLEAVE_MAX_LEAD: Duration = Duration::from_secs(1);
+
+/// The caller's bounds for a push's decode-order interleave: every push
+/// transport (SRT, RTSP and RTMP) hands its muxer these values, so the order
+/// the transport sees is the media's decode order rather than the order
+/// samples arrived in.
+#[must_use]
+pub(crate) fn push_interleave_limits() -> transmux::mux_stage::InterleaveLimits {
+    transmux::mux_stage::InterleaveLimits::for_profile(broadcast_core::Profile::Server)
+        .with_max_held_samples(PUSH_INTERLEAVE_HELD_SAMPLES)
+        .with_max_held_bytes(PUSH_INTERLEAVE_HELD_BYTES)
+        .with_max_lead(PUSH_INTERLEAVE_MAX_LEAD)
+}

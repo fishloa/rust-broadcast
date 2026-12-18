@@ -590,7 +590,7 @@ pub const TABLE: &[Crate] = &[
         allow: &[
             (
                 "ts_mux.rs",
-                "self.pcr_cc = cc.wrapping_sub(1) & CC_MASK;",
+                "cc.wrapping_sub(1) & CC_MASK",
                 "4-bit continuity-counter modular decrement",
             ),
             (

@@ -337,12 +337,15 @@ mod ts_hls_audio_catch_up;
 mod ts_hls_stage;
 mod ts_mux;
 mod ts_mux_pcr_gap_limit;
+mod ts_mux_pcr_order;
+mod ts_mux_pcr_stall;
 mod ts_mux_pmt_update;
 mod ts_mux_psi_pcr;
 mod ts_mux_psi_repeat;
 #[path = "support/ts_mux_stage.rs"]
 mod ts_mux_stage;
 mod ts_mux_streaming;
+mod ts_mux_timeline_invariants;
 mod ts_mux_track_changes;
 #[path = "support/ts_psi.rs"]
 mod ts_psi;

@@ -358,6 +358,7 @@ mod headend_preset_pins {
             InterleaveLimits {
                 max_held_samples: nz(1 << 16),
                 max_held_bytes: nz(64 * MIB),
+                max_lead: Duration::from_secs(900),
             }
         );
         assert_eq!(

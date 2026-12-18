@@ -159,6 +159,11 @@ pub(crate) const DVR_PREDECESSOR_FLUSH_FAILED_TOTAL: &str =
 /// track that never resolves while others flow. Labels: none.
 pub(crate) const TS_BACKLOG_DROPPED_TOTAL: &str = "multimux_ts_backlog_dropped_total";
 
+/// Counter: damage reports a push's decode-order interleave made (samples
+/// released out of order at its count limit, or a silent track given up on
+/// past its lead bound). Labels: none.
+pub(crate) const PUSH_INTERLEAVE_DAMAGE_TOTAL: &str = "multimux_push_interleave_damage_total";
+
 /// Counter: one damage report an input's reader published — content the
 /// viewer lost (`severity="degraded"`) or metadata it did not interpret
 /// (`severity="informational"`), by the report's own kind and by the input

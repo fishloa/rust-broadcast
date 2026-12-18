@@ -3,15 +3,43 @@
 
 use core::num::{NonZeroU32, NonZeroUsize};
 
+use broadcast_bitstream::MpegAudioLayer;
 use broadcast_core::damage::DamageKind;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use broadcast_core::timescale::Timescale;
+use isobmff::mp4esds::{DecoderConfigDescriptor, ESDescriptor, EsdsBox};
 use transmux::ir::{CodecConfig, DataCarriage, DataIdentity};
 use transmux::mux_stage::{InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput};
 use transmux::{Sample, TrackSpec};
 
+/// An audio track: a media track, which holds the others until it is seen
+/// past their samples.
 fn spec(id: u32, scale: u32) -> TrackSpec {
+    TrackSpec::new(
+        TrackId::new(id),
+        Timescale::try_new(scale).expect("non-zero timescale"),
+        CodecConfig::MpegAudio {
+            esds: EsdsBox {
+                es_descriptor: ESDescriptor::new(
+                    1,
+                    0,
+                    Some(DecoderConfigDescriptor::new(
+                        0x6B, 0x05, false, 0, 0, 0, None,
+                    )),
+                    None,
+                ),
+            },
+            layer: MpegAudioLayer::LayerII,
+            channel_count: 2,
+            sample_rate: 48_000,
+            sample_size: 16,
+        },
+    )
+}
+
+/// An opaque data track (PES-carried, `stream_type` 0x06).
+fn data_spec(id: u32, scale: u32) -> TrackSpec {
     TrackSpec::new(
         TrackId::new(id),
         Timescale::try_new(scale).expect("non-zero timescale"),
@@ -312,4 +340,370 @@ fn output_is_a_permutation_of_input_keeping_each_tracks_order() {
             assert_eq!(&got, expected, "round {round} track {id}");
         }
     }
+}
+
+/// A sample with no timing at all (a section-carried sample).
+fn untimed_sample(bytes: usize) -> Sample {
+    Sample::new(vec![0u8; bytes], None, None, None, true).expect("untimed sample")
+}
+
+/// A track whose samples carry no timing at all (no `dts`, no duration) has
+/// no decode time to place it by: once it has produced a sample, it does not
+/// hold the other tracks' samples back.
+#[test]
+fn an_untimed_track_does_not_hold_the_other_tracks() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(100, 1 << 20),
+        &[(1, 1000), (2, 1000)],
+    );
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: untimed_sample(4),
+            },
+            Instant::ZERO,
+        )
+        .expect("untimed sample");
+    for dts in [0, 10, 20] {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: sample(dts, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("timed sample");
+    }
+    let mut out = Vec::new();
+    while let Some(item) = stage.poll() {
+        if let MuxInput::Sample { track, sample } = item {
+            out.push((track.value(), sample.timing.and_then(|t| t.dts())));
+        }
+    }
+    assert_eq!(
+        out,
+        vec![(1, Some(0)), (2, None), (1, Some(10)), (1, Some(20))],
+        "the timed track's samples leave without waiting for the untimed track; the untimed sample has no decode time and takes the track's running time"
+    );
+}
+
+/// Feed track 1 samples every 10 ms up to `until`, returning the most samples
+/// held after any feed.
+fn feed_track_one(stage: &mut InterleaveStage, until: i64) -> usize {
+    let mut max_held = 0;
+    for dts in (0..until).step_by(10) {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(1),
+                    sample: sample(dts, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("feed");
+        max_held = max_held.max(stage.held_samples());
+        while stage.poll().is_some() {}
+    }
+    max_held
+}
+
+/// A track announced as data, not audio or video, never holds the media
+/// tracks, though it has sent nothing.
+#[test]
+fn a_silent_data_track_announced_holds_nothing() {
+    let mut stage = InterleaveStage::new(limits(100, 1 << 20), InterleaveOrder::Arrival);
+    for spec in [spec(1, 1000), data_spec(2, 1000)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("announce");
+    }
+    assert_eq!(feed_track_one(&mut stage, 500), 0);
+    assert!(stage.take_damage().is_none());
+}
+
+/// A silent media track is given up on once the held sample trails the
+/// latest by more than the caller's lead, with one damage report naming it,
+/// and holds nothing after that until it sends again.
+#[test]
+fn a_silent_media_track_costs_at_most_the_lead() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(10_000, 1 << 20).with_max_lead(core::time::Duration::from_millis(100)),
+        &[(1, 1000), (2, 1000)],
+    );
+    let max_held = feed_track_one(&mut stage, 2_000);
+    assert!(max_held <= 11, "held {max_held} samples past a 100 ms lead");
+    assert_eq!(stage.held_samples(), 0);
+    let damage = stage.take_damage().expect("the silent track is reported");
+    assert_eq!(damage.kind(), DamageKind::LimitReached);
+    assert_eq!(damage.location().track(), Some(TrackId::new(2)));
+    assert_eq!(damage.location().ordinal(), Some(1));
+    assert!(stage.take_damage().is_none());
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: sample(2_000, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("the track returns");
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample(2_100, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    assert_eq!(
+        stage.held_samples(),
+        1,
+        "a track that sends again holds the others again"
+    );
+}
+
+/// A media track whose last sample carried no timing stops holding the
+/// others, and holds them again once it sends a timed sample.
+#[test]
+fn a_media_track_is_reevaluated_when_it_sends_timed_samples() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(100, 1 << 20),
+        &[(1, 1000), (2, 1000)],
+    );
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: untimed_sample(4),
+            },
+            Instant::ZERO,
+        )
+        .expect("untimed");
+    assert_eq!(feed_track_one(&mut stage, 30), 0);
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(2),
+                sample: sample(30, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("timed");
+    while stage.poll().is_some() {}
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(1),
+                sample: sample(50, 10, 4),
+            },
+            Instant::ZERO,
+        )
+        .expect("feed");
+    assert_eq!(stage.held_samples(), 1, "the timed track holds again");
+}
+
+/// Media seconds the first timeline of the restart scenario starts at.
+const BEFORE_BREAK_MS: i64 = 3_600_000;
+/// Samples each track sends on either side of the break.
+const RESTART_SAMPLES: i64 = 250;
+/// How far track 2 runs ahead of track 1 in the feed, in milliseconds.
+const RESTART_SKEW_MS: i64 = 20;
+/// The step between one track's samples, in milliseconds.
+const RESTART_STEP_MS: i64 = 10;
+
+/// Feed both tracks from `origin` ms, track 2 `RESTART_SKEW_MS` ahead, and
+/// collect the released `(track, dts)` pairs.
+fn feed_restart_timeline(stage: &mut InterleaveStage, origin: i64, out: &mut Vec<(u32, i64)>) {
+    for step in 0..RESTART_SAMPLES {
+        let at = origin + step * RESTART_STEP_MS;
+        for (track, dts) in [(2, at + RESTART_SKEW_MS), (1, at)] {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: TrackId::new(track),
+                        sample: sample(dts, 10, 4),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("feed");
+            drain(stage, out);
+        }
+    }
+}
+
+/// A source restart (a backward `Discontinuity`) starts the lead comparison
+/// afresh: the new timeline keeps decode order and is never reported as
+/// trailing the old one.
+#[test]
+fn a_backward_discontinuity_resets_the_lead_reference() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(10_000, 1 << 20).with_max_lead(core::time::Duration::from_secs(1)),
+        &[(1, 1000), (2, 1000)],
+    );
+    let mut before = Vec::new();
+    feed_restart_timeline(&mut stage, BEFORE_BREAK_MS, &mut before);
+    while stage.take_damage().is_some() {}
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("break");
+    drain(&mut stage, &mut before);
+    let mut after = Vec::new();
+    feed_restart_timeline(&mut stage, 0, &mut after);
+    let inversions = after
+        .windows(2)
+        .filter(|pair| pair[1].1 < pair[0].1)
+        .count();
+    let mut damage = 0;
+    while stage.take_damage().is_some() {
+        damage += 1;
+    }
+    assert_eq!(
+        (inversions, damage),
+        (0, 0),
+        "inversions and damage after the restart"
+    );
+}
+
+/// An SCTE-35-style untimed sample on a data track, sent before the first
+/// media sample at startup and again after a restart, is never compared with
+/// the lead: no damage, and it leaves ahead of the media that follows it.
+#[test]
+fn an_untimed_sample_never_takes_part_in_the_lead() {
+    let mut stage = InterleaveStage::new(
+        limits(10_000, 1 << 20).with_max_lead(core::time::Duration::from_secs(1)),
+        InterleaveOrder::Arrival,
+    );
+    for spec in [spec(1, 1000), spec(2, 1000), data_spec(3, 90_000)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("announce");
+    }
+    while stage.poll().is_some() {}
+    let mut out: Vec<(u32, Option<i64>)> = Vec::new();
+    let run = |stage: &mut InterleaveStage, out: &mut Vec<(u32, Option<i64>)>, origin: i64| {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(3),
+                    sample: untimed_sample(4),
+                },
+                Instant::ZERO,
+            )
+            .expect("cue");
+        for step in 0..RESTART_SAMPLES {
+            let at = origin + step * RESTART_STEP_MS;
+            for (track, dts) in [(2, at + RESTART_SKEW_MS), (1, at)] {
+                stage
+                    .feed(
+                        MuxInput::Sample {
+                            track: TrackId::new(track),
+                            sample: sample(dts, 10, 4),
+                        },
+                        Instant::ZERO,
+                    )
+                    .expect("feed");
+            }
+        }
+        stage.finish().expect("finish");
+        while let Some(item) = stage.poll() {
+            if let MuxInput::Sample { track, sample } = item {
+                out.push((track.value(), sample.timing.and_then(|t| t.dts())));
+            }
+        }
+    };
+    run(&mut stage, &mut out, BEFORE_BREAK_MS);
+    assert_eq!(
+        out.first(),
+        Some(&(3, None)),
+        "the cue leaves first at startup"
+    );
+    assert!(stage.take_damage().is_none(), "no damage at startup");
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("break");
+    while stage.poll().is_some() {}
+    out.clear();
+    run(&mut stage, &mut out, 0);
+    let cue = out
+        .iter()
+        .position(|entry| *entry == (3, None))
+        .expect("the cue after the break");
+    assert!(
+        out[..cue].iter().all(|(_, dts)| *dts == Some(0)),
+        "only media at the cue's own time leave before it: {:?}",
+        &out[..=cue]
+    );
+    assert!(stage.take_damage().is_none(), "no damage after the break");
+}
+
+/// An untimed cue on a track whose last timed sample was on the old
+/// timeline, sent after a backward `Discontinuity`, takes the new timeline's
+/// start, not the old track's running time: it is not held behind the new
+/// media.
+#[test]
+fn an_untimed_cue_after_a_backward_break_is_not_held() {
+    let mut stage = InterleaveStage::new(limits(10_000, 1 << 20), InterleaveOrder::Arrival);
+    for spec in [spec(1, 1000), spec(2, 1000), data_spec(3, 1000)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("announce");
+    }
+    for (track, dts) in [
+        (3, BEFORE_BREAK_MS),
+        (1, BEFORE_BREAK_MS),
+        (2, BEFORE_BREAK_MS),
+    ] {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(track),
+                    sample: sample(dts, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("old timeline");
+    }
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("break");
+    while stage.poll().is_some() {}
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(3),
+                sample: untimed_sample(4),
+            },
+            Instant::ZERO,
+        )
+        .expect("cue");
+    let mut cue_released = false;
+    for step in 0..RESTART_SAMPLES {
+        for track in [1, 2] {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: TrackId::new(track),
+                        sample: sample(step * RESTART_STEP_MS, 10, 4),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("new timeline");
+        }
+        while let Some(item) = stage.poll() {
+            if let MuxInput::Sample { track, .. } = item {
+                cue_released |= track == TrackId::new(3);
+            }
+        }
+    }
+    assert!(
+        cue_released,
+        "the cue is held behind the whole new timeline"
+    );
 }

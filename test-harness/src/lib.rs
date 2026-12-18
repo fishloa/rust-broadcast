@@ -14,6 +14,7 @@ pub mod plane;
 pub mod repackage;
 pub mod rtmp_play_peer;
 pub mod still_image;
+pub mod ts_timeline;
 pub mod values;
 
 #[cfg(test)]

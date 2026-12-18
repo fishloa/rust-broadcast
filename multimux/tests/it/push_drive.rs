@@ -78,7 +78,11 @@ impl multimux::push::MediaMuxer for ScriptedMuxer {
         Ok(vec![Bytes::from_static(&MESSAGE)])
     }
 
-    fn flush(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
+    fn drain_ready(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
+        Ok(Vec::new())
+    }
+
+    fn finish(&mut self) -> Result<Vec<Bytes>, SendMediaError> {
         Ok(Vec::new())
     }
 

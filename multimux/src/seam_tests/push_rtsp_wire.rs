@@ -71,6 +71,11 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     // each packet's transmission-time timestamp tracks the wall clock.
     let (specs, samples) = paced_second();
     let mut last_send_window = (tokio::time::Instant::now(), tokio::time::Instant::now());
+    // The pacing time at which the first media message was sent: the push
+    // muxer interleaves its input in decode order, so it holds the first rows
+    // until every track has a sample and sends them at the pacing time of the
+    // sample that releases them, later than the first sample's own time.
+    let mut first_sent_at = None;
     let start = tokio::time::Instant::now();
     transport
         .media_muxer()
@@ -92,14 +97,15 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
                 .expect("send");
             if !message.is_empty() {
                 last_send_window = (before, tokio::time::Instant::now());
+                first_sent_at.get_or_insert(*at);
             }
         }
     }
     let held = transport
         .media_muxer()
         .expect("a TS push carries its own mux")
-        .flush()
-        .expect("flush muxer");
+        .finish()
+        .expect("finish muxer");
     for message in held {
         let before = tokio::time::Instant::now();
         tokio::time::timeout(GUARD, transport.send(&message))
@@ -199,9 +205,17 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     .unwrap_or(i128::MAX)
         * RTP_CLOCK_HZ
         / 1_000_000_000;
+    // The first media message went out at the pacing time of the sample that
+    // released it through the muxer's decode-order interleave, not at the
+    // pacing time of the first sample: the first report's wall clock is that
+    // hold later than its media time, so the NTP delta falls short of the RTP
+    // delta by exactly the measured hold.
+    let first_hold = first_sent_at.map_or(0, |at| {
+        i128::try_from(at.as_nanos()).unwrap_or(i128::MAX) * RTP_CLOCK_HZ / 1_000_000_000
+    });
     assert!(
-        (ntp_ticks - rtp_delta).abs() <= packet_interval + send_window,
-        "NTP/RTP deltas disagree: {ntp_ticks} vs {rtp_delta} (one packet interval is {packet_interval} ticks, send window {send_window})"
+        (ntp_ticks + first_hold - rtp_delta).abs() <= packet_interval + send_window,
+        "NTP/RTP deltas disagree: {ntp_ticks} plus the first hold {first_hold} vs {rtp_delta} (one packet interval is {packet_interval} ticks, send window {send_window})"
     );
 }
 
