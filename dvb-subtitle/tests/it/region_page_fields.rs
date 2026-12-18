@@ -4,9 +4,10 @@
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
-    ClutDefinitionSegment, ClutEntry, DisplayDefinitionSegment, Error, ObjectProviderFlag,
-    ObjectType, PageCompositionSegment, PageRegionEntry, PageState, PesDataField,
-    RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility, RegionObjectEntry,
+    CharacterPixelCodes, ClutDefinitionSegment, ClutEntry, DisplayDefinitionSegment, DisplayWindow,
+    Error, ObjectProviderFlag, ObjectType, PageCompositionSegment, PageRegionEntry, PageState,
+    PesDataField, RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility,
+    RegionObjectEntry,
 };
 
 fn segment(segment_type: u8, body: &[u8]) -> Vec<u8> {
@@ -64,8 +65,7 @@ fn region_composition_fields_and_objects() {
                 object_horizontal_position: 0xFFF,
                 object_vertical_position: 0xABC,
                 reserved: 0,
-                foreground_pixel_code: None,
-                background_pixel_code: None,
+                character_pixel_codes: None,
             },
             RegionObjectEntry {
                 object_id: 0x0456,
@@ -74,8 +74,10 @@ fn region_composition_fields_and_objects() {
                 object_horizontal_position: 0x123,
                 object_vertical_position: 0x456,
                 reserved: 0,
-                foreground_pixel_code: Some(0x55),
-                background_pixel_code: Some(0xAA),
+                character_pixel_codes: Some(CharacterPixelCodes {
+                    foreground: 0x55,
+                    background: 0xAA,
+                }),
             },
             RegionObjectEntry {
                 object_id: 0x0789,
@@ -84,8 +86,10 @@ fn region_composition_fields_and_objects() {
                 object_horizontal_position: 0,
                 object_vertical_position: 1,
                 reserved: 0,
-                foreground_pixel_code: Some(0x01),
-                background_pixel_code: Some(0x02),
+                character_pixel_codes: Some(CharacterPixelCodes {
+                    foreground: 0x01,
+                    background: 0x02,
+                }),
             },
         ]
     );
@@ -95,6 +99,75 @@ fn region_composition_fields_and_objects() {
 #[test]
 fn region_composition_rejects_short_input() {
     assert!(RegionCompositionSegment::parse(&[0x0F]).is_err());
+}
+
+fn rcs_with_object(entry: RegionObjectEntry) -> RegionCompositionSegment {
+    RegionCompositionSegment {
+        page_id: 1,
+        region_id: 1,
+        region_version_number: 0,
+        region_fill_flag: false,
+        reserved_byte1: 0,
+        region_width: 100,
+        region_height: 50,
+        region_level_of_compatibility: RegionLevelOfCompatibility::Clut8Bit,
+        region_depth: RegionDepth::Depth8Bit,
+        reserved_byte6: 0,
+        clut_id: 0,
+        region_8bit_pixel_code: 0,
+        region_4bit_pixel_code: 0,
+        region_2bit_pixel_code: 0,
+        reserved_byte9: 0,
+        objects: vec![entry],
+        trailing: vec![],
+    }
+}
+
+fn object_entry(object_type: ObjectType, codes: Option<CharacterPixelCodes>) -> RegionObjectEntry {
+    RegionObjectEntry {
+        object_id: 1,
+        object_type,
+        object_provider_flag: ObjectProviderFlag::InStream,
+        object_horizontal_position: 10,
+        object_vertical_position: 20,
+        reserved: 0,
+        character_pixel_codes: codes,
+    }
+}
+
+#[test]
+fn character_object_round_trips_its_codes() {
+    let codes = CharacterPixelCodes {
+        foreground: 5,
+        background: 9,
+    };
+    let seg = rcs_with_object(object_entry(ObjectType::BasicCharacter, Some(codes)));
+    let bytes = seg.try_to_bytes().unwrap();
+    let parsed = RegionCompositionSegment::parse(&bytes).unwrap();
+    assert_eq!(parsed, seg);
+    assert_eq!(parsed.objects[0].character_pixel_codes, Some(codes));
+}
+
+#[test]
+fn bitmap_object_with_codes_is_refused() {
+    let codes = CharacterPixelCodes {
+        foreground: 5,
+        background: 9,
+    };
+    let seg = rcs_with_object(object_entry(ObjectType::BasicBitmap, Some(codes)));
+    assert_eq!(
+        seg.try_to_bytes(),
+        Err(Error::presence_mismatch("character_pixel_codes"))
+    );
+}
+
+#[test]
+fn character_object_without_codes_is_refused() {
+    let seg = rcs_with_object(object_entry(ObjectType::BasicCharacter, None));
+    assert_eq!(
+        seg.try_to_bytes(),
+        Err(Error::presence_mismatch("character_pixel_codes"))
+    );
 }
 
 #[test]
@@ -146,13 +219,10 @@ fn page_composition_region_loop_remainder() {
     ];
     body.push(0xEE); // one leftover byte
     let bytes = segment(0x10, &body);
-    match PageCompositionSegment::parse(&bytes) {
-        Err(Error::BufferTooShort(e)) => {
-            assert_eq!(e.need, 24);
-            assert_eq!(e.have, 19);
-        }
-        other => panic!("expected BufferTooShort, got {other:?}"),
-    }
+    let seg = PageCompositionSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.regions.len(), 3);
+    assert_eq!(seg.trailing, [0xEE]);
+    assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     assert!(PageCompositionSegment::parse(&[0x0F]).is_err());
 }
 
@@ -224,16 +294,55 @@ fn display_definition_window_fields() {
     let seg = DisplayDefinitionSegment::parse(&bytes).unwrap();
     assert_eq!(seg.page_id, 1);
     assert_eq!(seg.dds_version_number, 0xB);
-    assert!(seg.display_window_flag);
+    assert_eq!(
+        seg.window,
+        Some(DisplayWindow {
+            horizontal_position_minimum: 0x0010,
+            horizontal_position_maximum: 0x02CF,
+            vertical_position_minimum: 0x0005,
+            vertical_position_maximum: 0x01DF,
+        })
+    );
     assert_eq!(seg.reserved, 3);
     assert_eq!(seg.display_width, 719);
     assert_eq!(seg.display_height, 479);
-    assert_eq!(seg.display_window_horizontal_position_minimum, Some(0x0010));
-    assert_eq!(seg.display_window_horizontal_position_maximum, Some(0x02CF));
-    assert_eq!(seg.display_window_vertical_position_minimum, Some(0x0005));
-    assert_eq!(seg.display_window_vertical_position_maximum, Some(0x01DF));
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     assert!(DisplayDefinitionSegment::parse(&[0x0F]).is_err());
+}
+
+fn dds(window: Option<DisplayWindow>) -> DisplayDefinitionSegment {
+    DisplayDefinitionSegment {
+        page_id: 1,
+        dds_version_number: 0,
+        reserved: 0,
+        display_width: 719,
+        display_height: 575,
+        window,
+        trailing: vec![],
+    }
+}
+
+#[test]
+fn dds_window_none_writes_flag_zero_and_no_window() {
+    let bytes = dds(None).try_to_bytes().unwrap();
+    assert_eq!(bytes.len(), 6 + 5);
+    assert_eq!(bytes[6] & 0x08, 0, "display_window_flag must be 0");
+    assert_eq!(DisplayDefinitionSegment::parse(&bytes).unwrap(), dds(None));
+}
+
+#[test]
+fn dds_window_some_round_trips() {
+    let window = DisplayWindow {
+        horizontal_position_minimum: 0,
+        horizontal_position_maximum: 719,
+        vertical_position_minimum: 0,
+        vertical_position_maximum: 575,
+    };
+    let seg = dds(Some(window));
+    let bytes = seg.try_to_bytes().unwrap();
+    assert_eq!(bytes.len(), 6 + 5 + 8);
+    assert_ne!(bytes[6] & 0x08, 0, "display_window_flag must be 1");
+    assert_eq!(DisplayDefinitionSegment::parse(&bytes).unwrap(), seg);
 }
 
 #[test]
@@ -256,11 +365,10 @@ fn pes_data_field_header_and_boundaries() {
         Err(Error::BadDataIdentifier(0x21))
     ));
 
-    // A lone trailing byte must be the end marker.
-    assert!(matches!(
-        PesDataField::parse(&[0x20, 0x00, 0xFE]),
-        Err(Error::BadEndOfPesMarker(0xFE))
-    ));
+    // A lone trailing byte is kept as a non-0xFF end marker.
+    let field = PesDataField::parse(&[0x20, 0x00, 0xFE]).unwrap();
+    assert_eq!(field.end_of_pes_data_field_marker, Some(0xFE));
+    assert_eq!(field.try_to_bytes().unwrap(), [0x20, 0x00, 0xFE]);
 }
 
 #[test]
@@ -282,9 +390,9 @@ fn region_field_labels() {
     assert_eq!(ObjectProviderFlag::InStream.name(), "in_stream");
     assert_eq!(ObjectProviderFlag::InRom.name(), "in_rom");
     assert_eq!(ObjectProviderFlag::Reserved(2).name(), "reserved");
-    assert_eq!(PageState::Normal.name(), "normal");
-    assert_eq!(PageState::Acquisition.name(), "acquisition");
-    assert_eq!(PageState::ModeChange.name(), "mode_change");
+    assert_eq!(PageState::Normal.name(), "normal case");
+    assert_eq!(PageState::AcquisitionPoint.name(), "acquisition point");
+    assert_eq!(PageState::ModeChange.name(), "mode change");
     assert_eq!(PageState::Reserved(3).name(), "reserved");
 }
 

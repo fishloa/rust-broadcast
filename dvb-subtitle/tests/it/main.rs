@@ -1,9 +1,11 @@
 mod alt_clut_disparity;
 mod clut_rgba;
+mod conformance;
 mod error_variants;
 mod fixture_subtitle;
 mod hostility;
 mod pixel_runs;
 mod region_page_fields;
+mod segment_type_codes;
 mod serialize_field_width;
 mod support;

@@ -300,7 +300,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-subtitle"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "broadcast-core",
  "serde",

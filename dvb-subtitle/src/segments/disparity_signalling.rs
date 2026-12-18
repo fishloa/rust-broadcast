@@ -179,14 +179,24 @@ impl DisparityShiftUpdateSequence {
     }
 }
 
+/// The position of a subregion within its region, relative to the page:
+/// present iff the region has more than one subregion (Table 29's
+/// `number_of_subregions_minus_1 > 0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct SubregionPosition {
+    /// Horizontal position relative to the page.
+    pub horizontal_position: u16,
+    /// Width in pixels.
+    pub width: u16,
+}
+
 /// A subregion within a region for disparity signalling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Subregion {
-    /// Horizontal position relative to page (only if multiple subregions).
-    pub subregion_horizontal_position: Option<u16>,
-    /// Width in pixels (only if multiple subregions).
-    pub subregion_width: Option<u16>,
+    /// Position, present iff the region has more than one subregion.
+    pub position: Option<SubregionPosition>,
     /// Disparity shift integer part (signed).
     pub subregion_disparity_shift_integer: i8,
     /// Disparity shift fractional part (unsigned, in 1/16 pixel).
@@ -199,7 +209,7 @@ pub struct Subregion {
 
 impl Subregion {
     fn serialized_len(&self) -> usize {
-        let base = if self.subregion_horizontal_position.is_some() {
+        let base = if self.position.is_some() {
             SUBREGION_POSITION_LEN + SUBREGION_BASE_LEN
         } else {
             SUBREGION_BASE_LEN
@@ -213,20 +223,19 @@ impl Subregion {
     /// `has_pos` comes from the *region*, not this subregion (Table 29: the
     /// position fields are present for every subregion in a region, or none
     /// of them, per `number_of_subregions_minus_1`) — see DisparityRegion::
-    /// serialize_into. Errors if this subregion's stored `Option`s disagree
+    /// serialize_into. Errors if this subregion's stored `Option` disagrees
     /// with that (#1108/DS-W3): writing this subregion's own state instead
     /// could silently misframe the following subregions/regions.
     fn serialize_into(&self, buf: &mut [u8], has_pos: bool) -> Result<()> {
-        let stored_has_pos =
-            self.subregion_horizontal_position.is_some() && self.subregion_width.is_some();
-        if stored_has_pos != has_pos {
-            return Err(Error::SubregionPositionMismatch);
+        if self.position.is_some() != has_pos {
+            return Err(Error::presence_mismatch("subregion position"));
         }
         let mut off = 0;
-        if let (Some(h), Some(w)) = (self.subregion_horizontal_position, self.subregion_width) {
+        if let Some(pos) = self.position {
             buf[SUBREGION_HORIZONTAL_OFFSET..SUBREGION_WIDTH_OFFSET]
-                .copy_from_slice(&h.to_be_bytes());
-            buf[SUBREGION_WIDTH_OFFSET..SUBREGION_POSITION_LEN].copy_from_slice(&w.to_be_bytes());
+                .copy_from_slice(&pos.horizontal_position.to_be_bytes());
+            buf[SUBREGION_WIDTH_OFFSET..SUBREGION_POSITION_LEN]
+                .copy_from_slice(&pos.width.to_be_bytes());
             off = SUBREGION_POSITION_LEN;
         }
         buf[off] = self.subregion_disparity_shift_integer as u8;
@@ -316,6 +325,79 @@ pub struct DisparitySignallingSegment {
     pub page_update_sequence: Option<DisparityShiftUpdateSequence>,
     /// Region entries.
     pub regions: alloc::vec::Vec<DisparityRegion>,
+    /// Bytes past the last whole region (or subregion), kept verbatim so the
+    /// segment serializes back at its own length (Table 29's region loop has
+    /// no stuffing provision; a remainder is reported).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
+/// `what` of the rule that `division_period_count` shall be at least 1
+/// (Table 30).
+const DSS_DIVISION_PERIOD_RULE: &str =
+    "disparity_signalling: division_period_count shall be at least 1 (Table 30)";
+/// `what` of the rule that `interval_count` shall be at least 1 (Table 30).
+const DSS_INTERVAL_COUNT_RULE: &str =
+    "disparity_signalling: interval_count shall be at least 1 (Table 30)";
+/// `what` of the rule that `interval_duration` shall be at least 1 (Table 30:
+/// "an exact multiple (>= 1) of frame periods"). Only the `>= 1` part is
+/// checked: the frame rate is not carried in the subtitle stream.
+const DSS_INTERVAL_DURATION_RULE: &str =
+    "disparity_signalling: interval_duration shall be at least 1 (Table 30)";
+/// `what` of non-empty bytes kept past the last whole region (Table 29).
+const DSS_TRAILING_RULE: &str =
+    "disparity_signalling: trailing partial region, kept verbatim (Table 29)";
+/// Minimum `division_period_count` (Table 30: "number of unique disparity
+/// values (>= 1)").
+const MIN_DIVISION_PERIOD_COUNT: usize = 1;
+/// Minimum `interval_count` (Table 30: "interval count >= 1").
+const MIN_INTERVAL_COUNT: u8 = 1;
+/// Minimum `interval_duration` (Table 30: "an exact multiple (>= 1) of frame
+/// periods").
+const MIN_INTERVAL_DURATION: u32 = 1;
+
+impl DisparityShiftUpdateSequence {
+    fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if self.intervals.len() < MIN_DIVISION_PERIOD_COUNT {
+            super::report(out, Severity::Informational, DSS_DIVISION_PERIOD_RULE);
+        }
+        if self
+            .intervals
+            .iter()
+            .any(|i| i.interval_count < MIN_INTERVAL_COUNT)
+        {
+            super::report(out, Severity::Informational, DSS_INTERVAL_COUNT_RULE);
+        }
+        if self.interval_duration < MIN_INTERVAL_DURATION {
+            super::report(out, Severity::Informational, DSS_INTERVAL_DURATION_RULE);
+        }
+    }
+}
+
+impl DisparitySignallingSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: the update
+    /// sequences' counts and duration limits (Table 30) and trailing bytes.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if let Some(seq) = &self.page_update_sequence {
+            seq.conformance(out);
+        }
+        for region in &self.regions {
+            for sub in &region.subregions {
+                if let Some(seq) = &sub.update_sequence {
+                    seq.conformance(out);
+                }
+            }
+        }
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            Severity::Degraded,
+            DSS_TRAILING_RULE,
+        );
+    }
 }
 
 impl<'a> Parse<'a> for DisparitySignallingSegment {
@@ -359,16 +441,13 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
         };
 
         let mut regions = alloc::vec::Vec::new();
+        let mut trailing = alloc::vec::Vec::new();
         while pos < body.len() {
-            // Table 29's region loop is `while (processed_length <
-            // segment_length)` with no stuffing provision, so 1 leftover
-            // byte means the segment is malformed, not that it should be
-            // silently dropped (#1108/DS-W6: this used to just `break`).
-            need_in(
-                body,
-                pos + REGION_HEADER_LEN,
-                "disparity_signalling_segment region header",
-            )?;
+            if body.len() - pos < REGION_HEADER_LEN {
+                trailing = body[pos..].to_vec();
+                break;
+            }
+            let region_start = pos;
             let region_id = body[pos];
             pos += 1;
             let update_flag = (body[pos] & REGION_FLAG_MASK) != 0;
@@ -384,16 +463,22 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 } else {
                     SUBREGION_BASE_LEN
                 };
-                need_in(body, pos + entry_len, "subregion entry")?;
+                if body.len() - pos < entry_len {
+                    trailing = body[region_start..].to_vec();
+                    break;
+                }
 
-                let (hpos, width) = if has_pos {
-                    let h = Reader::at(body, pos).u16("pos")?;
-                    let w =
+                let position = if has_pos {
+                    let horizontal_position = Reader::at(body, pos).u16("pos")?;
+                    let width =
                         Reader::at(body, pos + SUBREGION_WIDTH_OFFSET).u16("SUBREGION_WIDTH")?;
                     pos += SUBREGION_POSITION_LEN;
-                    (Some(h), Some(w))
+                    Some(SubregionPosition {
+                        horizontal_position,
+                        width,
+                    })
                 } else {
-                    (None, None)
+                    None
                 };
 
                 let shift_int = body[pos] as i8;
@@ -410,8 +495,7 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 };
 
                 subregions.push(Subregion {
-                    subregion_horizontal_position: hpos,
-                    subregion_width: width,
+                    position,
                     subregion_disparity_shift_integer: shift_int,
                     subregion_disparity_shift_fractional: shift_frac,
                     reserved,
@@ -419,6 +503,10 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 });
             }
 
+            let complete = subregions.len() == usize::from(num_subregions_minus_1) + 1;
+            if !complete {
+                break;
+            }
             regions.push(DisparityRegion {
                 region_id,
                 update_sequence_region_flag: update_flag,
@@ -435,6 +523,7 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
             page_default_disparity_shift,
             page_update_sequence,
             regions,
+            trailing,
         })
     }
 }
@@ -454,6 +543,7 @@ impl Serialize for DisparitySignallingSegment {
                 .iter()
                 .map(|r| r.serialized_len())
                 .sum::<usize>()
+            + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
@@ -485,6 +575,7 @@ impl Serialize for DisparitySignallingSegment {
             region.serialize_into(&mut buf[off..])?;
             off += region.serialized_len();
         }
+        buf[off..off + self.trailing.len()].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }
@@ -554,14 +645,17 @@ mod tests {
     /// single leftover byte after the last complete region is now rejected,
     /// not silently dropped via a bare `break`.
     #[test]
-    fn rejects_trailing_partial_region() {
+    fn keeps_trailing_partial_region() {
         let bytes = [
             0x0F, 0x15, 0x00, 0x01, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF,
         ];
-        assert!(matches!(
-            DisparitySignallingSegment::parse(&bytes),
-            Err(Error::BufferTooShort(..))
-        ));
+        let seg = DisparitySignallingSegment::parse(&bytes).unwrap();
+        assert_eq!(seg.regions.len(), 1);
+        assert_eq!(seg.trailing, [0xFF]);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+        let mut out = alloc::vec::Vec::new();
+        seg.conformance(&mut out);
+        assert!(out.iter().any(|d| d.what() == DSS_TRAILING_RULE));
     }
 
     #[test]
@@ -665,8 +759,7 @@ mod tests {
         ));
 
         let sub = Subregion {
-            subregion_horizontal_position: None,
-            subregion_width: None,
+            position: None,
             subregion_disparity_shift_integer: 0,
             subregion_disparity_shift_fractional: 0,
             reserved: 0,
@@ -691,20 +784,18 @@ mod tests {
     #[test]
     fn rejects_inconsistent_subregion_position() {
         let with_pos = Subregion {
-            subregion_horizontal_position: Some(10),
-            subregion_width: Some(20),
+            position: Some(SubregionPosition {
+                horizontal_position: 10,
+                width: 20,
+            }),
             subregion_disparity_shift_integer: 0,
             subregion_disparity_shift_fractional: 0,
             reserved: 0,
             update_sequence: None,
         };
         let without_pos = Subregion {
-            subregion_horizontal_position: None,
-            subregion_width: None,
-            subregion_disparity_shift_integer: 0,
-            subregion_disparity_shift_fractional: 0,
-            reserved: 0,
-            update_sequence: None,
+            position: None,
+            ..with_pos.clone()
         };
         let region = DisparityRegion {
             region_id: 1,
@@ -715,7 +806,9 @@ mod tests {
         let mut buf = [0u8; 32];
         assert!(matches!(
             region.serialize_into(&mut buf),
-            Err(Error::SubregionPositionMismatch)
+            Err(Error::PresenceMismatch {
+                what: "subregion position"
+            })
         ));
     }
 

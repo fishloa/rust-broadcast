@@ -16,6 +16,12 @@ use broadcast_core::{Parse, Serialize};
 /// Offset of `sync_byte` within a segment header.
 const SYNC_BYTE_OFFSET: usize = 0;
 
+/// `what` of an unsupported segment type (Table 7 private data or reserved).
+const UNKNOWN_SEGMENT_RULE: &str = "segment: segment type not supported, kept verbatim (Table 7)";
+/// `what` of a recognised segment type whose typed parse failed.
+const MALFORMED_SEGMENT_RULE: &str =
+    "segment: recognised segment type failed its typed parse, kept verbatim";
+
 /// Declares [`AnySegment`] + its dispatcher from one segment type list.
 ///
 /// Each line is `Variant = 0xSEGMENT_TYPE => module::Type[<'a>]`.
@@ -78,6 +84,21 @@ macro_rules! declare_segments {
             /// Every segment_type the generated dispatcher routes.
             pub const DISPATCHED_SEGMENT_TYPES: &'static [u8] = &[$($seg_type),+];
 
+            /// The segment's type (Table 7): the typed variant's code for a
+            /// dispatched segment, or the raw `segment_type` byte of a
+            /// [`Self::Unknown`] or [`Self::Malformed`] one.
+            #[must_use]
+            pub fn segment_type(&self) -> crate::segments::segment_type::SegmentType {
+                match self {
+                    $(
+                        Self::$variant(_) =>
+                            crate::segments::segment_type::SegmentType::from_u8($seg_type),
+                    )+
+                    Self::Unknown { segment_type, .. } | Self::Malformed { segment_type, .. } =>
+                        crate::segments::segment_type::SegmentType::from_u8(*segment_type),
+                }
+            }
+
             /// Diagnostic name of the contained segment — the type's
             /// [`SegmentDef::NAME`](crate::traits::SegmentDef::NAME)
             /// (`"PAGE_COMPOSITION"`, `"OBJECT_DATA"`, …); `"UNKNOWN"` for
@@ -101,12 +122,46 @@ macro_rules! declare_segments {
             /// caller turns that into [`AnySegment::Unknown`]). `Some(Err)`
             /// is a typed parse failure for a recognized segment_type (the
             /// caller turns that into [`AnySegment::Malformed`]).
-            pub(crate) fn dispatch(segment_type: u8, full: &$lt [u8]) -> Option<crate::Result<Self>> {
-                match segment_type {
+            pub(crate) fn dispatch(
+                segment_type: crate::segments::segment_type::SegmentType,
+                full: &$lt [u8],
+            ) -> Option<crate::Result<Self>> {
+                let mut parsed = None;
+                $(
+                    if parsed.is_none() && segment_type.to_u8() == $seg_type {
+                        parsed = Some(<$($path)::+>::parse(full).map(Self::$variant));
+                    }
+                )+
+                parsed
+            }
+
+            /// Report EN 300 743 shall rules the contained segment breaks, as
+            /// [`broadcast_core::damage::Damage`] pushed to `out`: the
+            /// segment's own findings, a reserved segment type, or bytes kept
+            /// as [`Self::Unknown`] whose type this crate does not support.
+            pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+                match self {
                     $(
-                        $seg_type => Some(<$($path)::+>::parse(full).map(Self::$variant)),
+                        Self::$variant(s) => s.conformance(out),
                     )+
-                    _ => None,
+                    Self::Unknown { segment_type, .. } => {
+                        let severity = if matches!(
+                            crate::segments::segment_type::SegmentType::from_u8(*segment_type),
+                            crate::segments::segment_type::SegmentType::Reserved(_)
+                        ) {
+                            broadcast_core::damage::Severity::Informational
+                        } else {
+                            broadcast_core::damage::Severity::Degraded
+                        };
+                        crate::segments::report(out, severity, UNKNOWN_SEGMENT_RULE);
+                    }
+                    Self::Malformed { .. } => {
+                        crate::segments::report(
+                            out,
+                            broadcast_core::damage::Severity::Degraded,
+                            MALFORMED_SEGMENT_RULE,
+                        );
+                    }
                 }
             }
 

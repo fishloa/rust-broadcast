@@ -27,6 +27,12 @@ pub struct StuffingSegment<'a> {
     pub data: &'a [u8],
 }
 
+impl StuffingSegment<'_> {
+    /// Report EN 300 743 shall rules this segment breaks (none: stuffing
+    /// has no rules beyond its framing, which parse checks).
+    pub fn conformance(&self, _out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {}
+}
+
 impl<'a> Parse<'a> for StuffingSegment<'a> {
     type Error = Error;
 

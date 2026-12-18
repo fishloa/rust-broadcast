@@ -5,7 +5,8 @@
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
-    DataType, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment, PixelDataSubBlock, PixelRun,
+    DataType, Error, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment, PixelDataSubBlock,
+    PixelRun,
 };
 
 struct Bits {
@@ -36,7 +37,7 @@ impl Bits {
 }
 
 fn runs(data_type: DataType, data: &[u8]) -> Vec<PixelRun> {
-    let block = PixelDataSubBlock { data_type, data };
+    let block = PixelDataSubBlock::new(data_type, data).expect("valid sub-block");
     block
         .runs()
         .expect("code string sub-block")
@@ -202,9 +203,9 @@ fn assert_scanned_len(data_type: u8, code_bytes: &[u8], expected: usize) {
     let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
         panic!("expected interlaced payload");
     };
-    assert_eq!(ip.top_sub_blocks[0].data.len(), expected);
-    assert_eq!(ip.top_sub_blocks[1].data_type, DataType::MapTable2To4);
-    assert_eq!(ip.top_sub_blocks[1].data, &[0xAA, 0xBB]);
+    assert_eq!(ip.top_sub_blocks[0].data().len(), expected);
+    assert_eq!(ip.top_sub_blocks[1].data_type(), DataType::MapTable2To4);
+    assert_eq!(ip.top_sub_blocks[1].data(), &[0xAA, 0xBB]);
 }
 
 #[test]
@@ -309,7 +310,6 @@ fn pixel_sub_block_dispatch_and_map_table_sizes() {
     table_4to8.extend(0u8..16);
     top.extend_from_slice(&table_4to8);
     top.push(0xF0); // end of line
-    top.extend_from_slice(&[0x30, 0x01, 0x02]); // reserved: consumes the rest
 
     let wire = interlaced(&top, &[], &[]);
     let seg = ObjectDataSegment::parse(&wire).unwrap();
@@ -317,20 +317,18 @@ fn pixel_sub_block_dispatch_and_map_table_sizes() {
         panic!("expected interlaced payload");
     };
     let blocks = &ip.top_sub_blocks;
-    assert_eq!(blocks.len(), 8);
-    assert_eq!(blocks[0].data_type, DataType::CodeString2Bit);
-    assert_eq!(blocks[1].data_type, DataType::CodeString4Bit);
-    assert_eq!(blocks[2].data_type, DataType::CodeString8Bit);
-    assert_eq!(blocks[3].data_type, DataType::MapTable2To4);
-    assert_eq!(blocks[3].data, &[0xAA, 0xBB]);
-    assert_eq!(blocks[4].data_type, DataType::MapTable2To8);
-    assert_eq!(blocks[4].data, &[0x01, 0x02, 0x03, 0x04]);
-    assert_eq!(blocks[5].data_type, DataType::MapTable4To8);
-    assert_eq!(blocks[5].data.len(), 16);
-    assert_eq!(blocks[6].data_type, DataType::EndOfLine);
-    assert!(blocks[6].data.is_empty());
-    assert_eq!(blocks[7].data_type, DataType::Reserved(0x30));
-    assert_eq!(blocks[7].data, &[0x01, 0x02]);
+    assert_eq!(blocks.len(), 7);
+    assert_eq!(blocks[0].data_type(), DataType::CodeString2Bit);
+    assert_eq!(blocks[1].data_type(), DataType::CodeString4Bit);
+    assert_eq!(blocks[2].data_type(), DataType::CodeString8Bit);
+    assert_eq!(blocks[3].data_type(), DataType::MapTable2To4);
+    assert_eq!(blocks[3].data(), &[0xAA, 0xBB]);
+    assert_eq!(blocks[4].data_type(), DataType::MapTable2To8);
+    assert_eq!(blocks[4].data(), &[0x01, 0x02, 0x03, 0x04]);
+    assert_eq!(blocks[5].data_type(), DataType::MapTable4To8);
+    assert_eq!(blocks[5].data().len(), 16);
+    assert_eq!(blocks[6].data_type(), DataType::EndOfLine);
+    assert!(blocks[6].data().is_empty());
 
     let out = seg.try_to_bytes().unwrap();
     assert_eq!(out, interlaced(&top, &[], &[]));
@@ -338,22 +336,26 @@ fn pixel_sub_block_dispatch_and_map_table_sizes() {
 
 #[test]
 fn top_and_bottom_field_offsets_are_independent() {
-    let mut top = vec![0xF0u8];
-    top.extend(std::iter::repeat_n(0x00u8, 299));
-    let mut bottom = vec![0xF0u8];
-    bottom.extend(std::iter::repeat_n(0x00u8, 69));
+    let and_then = |bytes: usize| {
+        let mut top = vec![0xF0u8];
+        for _ in 0..bytes {
+            top.extend_from_slice(&[0x20, 0xAA, 0xBB]);
+        }
+        top
+    };
+    let top = and_then(299);
+    let bottom = and_then(69);
     let bytes = interlaced(&top, &bottom, &[]);
     let seg = ObjectDataSegment::parse(&bytes).unwrap();
     let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
         panic!("expected interlaced payload");
     };
-    assert_eq!(ip.top_sub_blocks.len(), 2);
-    assert_eq!(ip.top_sub_blocks[0].data_type, DataType::EndOfLine);
-    assert_eq!(ip.top_sub_blocks[1].data.len(), top.len() - 2);
-    assert_eq!(ip.bottom_sub_blocks[1].data.len(), bottom.len() - 2);
-    assert_eq!(ip.top_sub_blocks[1].data, &top[2..]);
-    assert_eq!(ip.bottom_sub_blocks.len(), 2);
-    assert_eq!(ip.bottom_sub_blocks[1].data, &bottom[2..]);
+    assert_eq!(ip.top_sub_blocks.len(), 1 + 299);
+    assert_eq!(ip.top_sub_blocks[0].data_type(), DataType::EndOfLine);
+    assert_eq!(ip.top_sub_blocks[1].data(), &[0xAA, 0xBB]);
+    assert_eq!(ip.bottom_sub_blocks.len(), 1 + 69);
+    assert_eq!(ip.bottom_sub_blocks[1].data(), &[0xAA, 0xBB]);
+    assert_eq!(ip.bottom_sub_blocks[69].data(), &[0xAA, 0xBB]);
     assert!(ip.stuffing.is_empty());
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 }
@@ -671,4 +673,99 @@ fn cross_byte_iterator_reads_pin_both_bytes() {
         runs(DataType::CodeString2Bit, &b.bytes()),
         vec![run(3, 209), run(2, 1), run(0, 1)]
     );
+}
+
+#[test]
+fn map_table_wrong_length_is_refused() {
+    for (data_type, expected) in [
+        (DataType::MapTable2To4, 2usize),
+        (DataType::MapTable2To8, 4),
+        (DataType::MapTable4To8, 16),
+    ] {
+        let too_short = vec![0u8; expected - 1];
+        let too_long = vec![0u8; expected + 1];
+        assert!(matches!(
+            PixelDataSubBlock::new(data_type, &too_short),
+            Err(Error::SubBlockLength {
+                data_type: dt,
+                expected: e,
+                actual: a,
+                ..
+            }) if dt == data_type && e == expected && a == expected - 1
+        ));
+        assert!(matches!(
+            PixelDataSubBlock::new(data_type, &too_long),
+            Err(Error::SubBlockLength {
+                data_type: dt,
+                expected: e,
+                actual: a,
+                ..
+            }) if dt == data_type && e == expected && a == expected + 1
+        ));
+        let exact = vec![0u8; expected];
+        assert_eq!(
+            PixelDataSubBlock::new(data_type, &exact)
+                .expect("exact length")
+                .data_type(),
+            data_type
+        );
+    }
+}
+
+#[test]
+fn end_of_line_with_data_is_refused() {
+    assert_eq!(
+        PixelDataSubBlock::new(DataType::EndOfLine, &[0xAA]),
+        Err(Error::sub_block_length(DataType::EndOfLine, 0, 1))
+    );
+    assert!(PixelDataSubBlock::new(DataType::EndOfLine, &[]).is_ok());
+    assert!(matches!(
+        PixelDataSubBlock::new(DataType::Reserved(0x30), &[0x01, 0x02]),
+        Err(Error::SubBlockLength { .. })
+    ));
+}
+
+#[test]
+fn code_string_must_end_at_its_end_signal() {
+    assert_eq!(
+        PixelDataSubBlock::new(DataType::CodeString8Bit, &[0x05, 0x00, 0x00, 0xAA]),
+        Err(Error::sub_block_length(DataType::CodeString8Bit, 3, 4))
+    );
+    assert!(PixelDataSubBlock::new(DataType::CodeString8Bit, &[0x05, 0x00, 0x00]).is_ok());
+}
+
+#[test]
+fn eight_bit_short_coloured_run_is_painted_and_counted() {
+    let data = [0x00, 0x82, 0x07, 0x00, 0x00];
+    let block = PixelDataSubBlock::new(DataType::CodeString8Bit, &data).expect("valid sub-block");
+    let mut it = block.runs().expect("code string");
+    assert_eq!(it.next(), Some(run(7, 2)));
+    assert_eq!(it.next(), None);
+    assert_eq!(it.reserved_runs(), 1);
+}
+
+#[test]
+fn eight_bit_zero_coloured_run_paints_nothing() {
+    let data = [0x00, 0x80, 0x07, 0x00, 0x00];
+    let block = PixelDataSubBlock::new(DataType::CodeString8Bit, &data).expect("valid sub-block");
+    let mut it = block.runs().expect("code string");
+    assert_eq!(it.next(), None);
+    assert_eq!(it.reserved_runs(), 1);
+}
+
+#[test]
+fn eight_bit_valid_coloured_run_is_not_counted() {
+    let data = [0x00, 0x83, 0x07, 0x00, 0x00];
+    let block = PixelDataSubBlock::new(DataType::CodeString8Bit, &data).expect("valid sub-block");
+    let runs: Vec<_> = block.runs().expect("code string").collect();
+    assert_eq!(runs, vec![run(7, 3)]);
+    assert_eq!(block.runs().expect("code string").reserved_runs(), 0);
+}
+
+#[test]
+fn data_field_and_accessors() {
+    let data = [0x05, 0x00, 0x00];
+    let block = PixelDataSubBlock::new(DataType::CodeString8Bit, &data).expect("valid sub-block");
+    assert_eq!(block.data_type(), DataType::CodeString8Bit);
+    assert_eq!(block.data(), &data);
 }

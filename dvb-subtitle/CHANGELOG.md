@@ -7,6 +7,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+Targets 0.12.0 (breaking; the date is stamped at release sign-off). EN 300 743
+V1.6.1 correctness: one refuse-or-report policy, typed options for gated
+fields, exact CLUT colour and conformance reporting.
+
+### Breaking (migration)
+
+- `RegionObjectEntry::character_pixel_codes: Option<CharacterPixelCodes>` replaces `foreground_pixel_code`/`background_pixel_code`: use `entry.character_pixel_codes.map(|c| c.foreground)` or match on `Some(CharacterPixelCodes { foreground, background })`; the serializer refuses a mismatch with `object_type` as `Error::presence_mismatch("character_pixel_codes")`.
+- `Error::PresenceMismatch { what }` replaces `Error::SubregionPositionMismatch`: match `Error::PresenceMismatch { .. }` or compare with `Error::presence_mismatch("subregion position")`.
+- `DisplayDefinitionSegment::window: Option<DisplayWindow>` replaces `display_window_flag` and the four window `Option<u16>` fields: test `window.is_some()` for the flag and read `window.unwrap().horizontal_position_minimum` (etc.).
+- `Subregion::position: Option<SubregionPosition>` replaces `subregion_horizontal_position`/`subregion_width`: read `position.map(|p| p.horizontal_position)`; the serializer requires `position.is_some() == (subregions.len() > 1)`.
+- `PixelDataSubBlock` fields are private: build with `PixelDataSubBlock::new(data_type, data)` (refuses a length its `data_type` does not define, `Error::SubBlockLength`) and read `data_type()`/`data()`; `PixelRunIter::reserved_runs()` counts 8-bit coloured runs shorter than 3 (Table 26).
+- `ClutParameters` fields are typed: compare `colour_component_type` with `ColourComponentType`, `output_bit_depth` with `OutputBitDepth`, `dynamic_range_and_colour_gamut` with `DynamicRangeAndColourGamut` (renamed from `DynamicRangeColourGamut`); a reserved `output_bit_depth` is refused (`Error::InvalidValue`).
+- `SegmentType` (Table 7) is the typed `segment_type`, returned by `AnySegment::segment_type()`: match on `SegmentType::PageComposition` etc. instead of raw bytes; `PageState::Acquisition` is renamed `PageState::AcquisitionPoint` (Table 10), `PageState::from_bits`/`to_bits` are public `const fn`, and `DataType::from_u8`/`to_u8` are the data-type codec.
+- Partial trailing entries and extra bytes are now kept in each segment's `trailing` (new public fields on `PageCompositionSegment`, `RegionCompositionSegment`, `DisparitySignallingSegment`, `AlternativeClutSegment` and `EndOfDisplaySetSegment`, so struct literals need `trailing: vec![]` or `..`); `Error::TrailingEntryBytes` is removed, and `PesDataField::end_of_pes_data_field_marker: Option<u8>` plus `PesDataField::truncated_segment: bool` replace the `Error::BadEndOfPesMarker` refusal.
+- `conformance(&self, out: &mut Vec<broadcast_core::damage::Damage>)` is added on every segment, on `AnySegment` and on `PesDataField`; EN 300 743 shall-rule breaks are reported as `Damage` (`MetadataUninterpreted`) instead of being ignored or refused.
+
+### Changed
+
+- `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).
+
 ## [0.11.0] - 2026-12-04
 ### Breaking
 

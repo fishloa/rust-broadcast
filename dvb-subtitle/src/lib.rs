@@ -44,6 +44,8 @@
 //! - Read page regions and character strings: [`PageCompositionSegment`],
 //!   [`ObjectDataSegment`], `examples/parse_full_pes.rs`.
 //! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], no example yet.
+//! - Report EN 300 743 shall rules a damaged input breaks:
+//!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
 //!
 //! # Modules
@@ -72,12 +74,38 @@
 //! - `std` (default): links `std` and the `std::error::Error` impls.
 //! - `serde`: serialize-only `serde::Serialize` on segments.
 //!
+//! # Damaged input
+//!
+//! The policy is refuse-or-report:
+//!
+//! - **Refuse** (return `Err`) only when framing is lost: a bad `sync_byte`;
+//!   a sub-block whose length cannot be determined; a reserved
+//!   `output_bit_depth`, because the entry width is then unknown; or a
+//!   `data_identifier` other than `0x20`, which means another payload format
+//!   (EN 300 743 §6.2), not a damaged subtitle field.
+//! - **Keep and report** everything else: a partial trailing entry or extra
+//!   bytes stay verbatim in the segment's `trailing` field (or `suffix`), so
+//!   `serialize(parse(x)) == x`. A segment whose `segment_length` runs past
+//!   the end of the field is parsed best-effort too: the whole segments
+//!   before it are typed and everything from its sync byte on is kept
+//!   verbatim, with [`PesDataField::truncated_segment`] set and
+//!   [`PesDataField::end_of_pes_data_field_marker`] `None`. Reserved enum
+//!   values are kept as `Reserved(v)`; and every "shall" rule the input
+//!   breaks is reported by [`PesDataField::conformance`] (and each
+//!   segment's own `conformance`) as `broadcast_core::damage::Damage` with
+//!   kind `DamageKind::MetadataUninterpreted`. Severity is
+//!   `Severity::Degraded` when the violation changes what is drawn (a
+//!   region or object outside its display or region, a reserved
+//!   `object_coding_method`, a non-zero `reserved_runs`, a trailing partial
+//!   entry, a segment truncated by the field's end) and
+//!   `Severity::Informational` otherwise.
+//!
 //! # Spec citations
 //!
 //! ETSI EN 300 743 V1.6.1: §6.2 Table 3 (PES data field), §7.2.1 (display
 //! definition), §7.2.2 (page composition), §7.2.3 (region composition),
 //! §7.2.4 (CLUT definition), §7.2.5 (object data), §7.2.6 (end of display set),
-//! §7.2.7 (disparity signalling), §7.2.8 (alternative CLUT), Table 7
+//! §7.2.7 (disparity signalling), §7.2.8 (alternative CLUT), §7.2.0 Table 7
 //! (stuffing).
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
@@ -111,15 +139,15 @@ pub use pes_data_field::SYNC_BYTE;
 
 // Re-export segment types and enums for convenience.
 pub use segments::alternative_clut::{
-    AlternativeClutEntry, AlternativeClutSegment, ClutParameters, DynamicRangeColourGamut,
-    OutputBitDepth,
+    AlternativeClutEntry, AlternativeClutSegment, ClutParameters, ColourComponentType,
+    DynamicRangeAndColourGamut, OutputBitDepth,
 };
 pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
 pub use segments::disparity_signalling::{
     DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,
-    DisparitySignallingSegment, Subregion,
+    DisparitySignallingSegment, Subregion, SubregionPosition,
 };
-pub use segments::display_definition::DisplayDefinitionSegment;
+pub use segments::display_definition::{DisplayDefinitionSegment, DisplayWindow};
 pub use segments::end_of_display_set::EndOfDisplaySetSegment;
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,
@@ -127,9 +155,10 @@ pub use segments::object_data::{
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
 pub use segments::region_composition::{
-    ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
+    CharacterPixelCodes, ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility, RegionObjectEntry,
 };
+pub use segments::segment_type::SegmentType;
 pub use segments::stuffing::StuffingSegment;
 
 // Implement SegmentDef for each type

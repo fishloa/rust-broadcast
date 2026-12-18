@@ -44,34 +44,47 @@ const REGION_VERTICAL_OFFSET: usize = 4;
 #[repr(u8)]
 #[non_exhaustive]
 pub enum PageState {
-    /// Normal case — page update.
+    /// 00: normal case — page update.
     Normal = 0x00,
-    /// Acquisition point — page refresh.
-    Acquisition = 0x01,
-    /// Mode change — new page.
+    /// 01: acquisition point — page refresh.
+    AcquisitionPoint = 0x01,
+    /// 10: mode change — new page.
     ModeChange = 0x02,
-    /// Reserved.
+    /// 11: reserved for future use.
     Reserved(u8),
 }
 
 impl PageState {
-    /// Human-readable name.
+    /// The page state for a two-bit value (Table 10).
     #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Normal => "normal",
-            Self::Acquisition => "acquisition",
-            Self::ModeChange => "mode_change",
-            Self::Reserved(_) => "reserved",
+    pub const fn from_bits(bits: u8) -> Self {
+        match bits & PAGE_STATE_MASK {
+            0x00 => Self::Normal,
+            0x01 => Self::AcquisitionPoint,
+            0x02 => Self::ModeChange,
+            v => Self::Reserved(v),
         }
     }
 
-    fn to_bits(self) -> u8 {
+    /// The two-bit value of this page state (Table 10).
+    #[must_use]
+    pub const fn to_bits(self) -> u8 {
         match self {
             Self::Normal => 0x00,
-            Self::Acquisition => 0x01,
+            Self::AcquisitionPoint => 0x01,
             Self::ModeChange => 0x02,
             Self::Reserved(v) => v,
+        }
+    }
+
+    /// The Table 10 page state name.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Normal => "normal case",
+            Self::AcquisitionPoint => "acquisition point",
+            Self::ModeChange => "mode change",
+            Self::Reserved(_) => "reserved",
         }
     }
 }
@@ -132,6 +145,47 @@ pub struct PageCompositionSegment {
     pub reserved: u8,
     /// Region entries.
     pub regions: alloc::vec::Vec<PageRegionEntry>,
+    /// Bytes past the last whole region entry, kept verbatim so the segment
+    /// serializes back at its own length (Table 9's region loop has no
+    /// stuffing provision; a remainder is reported).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
+/// `what` of the rule that region ids are unique within the page (§8.1, Table 9).
+const PCS_REGION_ID_RULE: &str =
+    "page_composition: region_id shall be unique within the page (Table 9)";
+/// `what` of non-empty bytes kept past the last whole region entry (Table 9).
+const PCS_TRAILING_RULE: &str =
+    "page_composition: trailing partial region entry, kept verbatim (Table 9)";
+/// `what` of a reserved `page_state` (Table 10).
+const PCS_PAGE_STATE_RULE: &str = "page_composition: reserved page_state (Table 10)";
+impl PageCompositionSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: unique region ids,
+    /// a reserved page state, and trailing bytes. Region addresses are
+    /// checked by [`crate::PesDataField::conformance`], which knows the
+    /// display from the DDS in the same data field.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if matches!(self.page_state, PageState::Reserved(_)) {
+            super::report(out, Severity::Informational, PCS_PAGE_STATE_RULE);
+        }
+        let mut seen = alloc::vec::Vec::with_capacity(self.regions.len());
+        for region in &self.regions {
+            if seen.contains(&region.region_id) {
+                super::report(out, Severity::Informational, PCS_REGION_ID_RULE);
+                break;
+            }
+            seen.push(region.region_id);
+        }
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            Severity::Degraded,
+            PCS_TRAILING_RULE,
+        );
+    }
 }
 
 impl<'a> Parse<'a> for PageCompositionSegment {
@@ -160,12 +214,7 @@ impl<'a> Parse<'a> for PageCompositionSegment {
         let page_version_number = body[PAGE_STATE_OFFSET] >> PAGE_VERSION_SHIFT;
         let page_state_bits = (body[PAGE_STATE_OFFSET] >> PAGE_STATE_SHIFT) & PAGE_STATE_MASK;
         let reserved = body[PAGE_STATE_OFFSET] & RESERVED_MASK;
-        let page_state = match page_state_bits {
-            0x00 => PageState::Normal,
-            0x01 => PageState::Acquisition,
-            0x02 => PageState::ModeChange,
-            v => PageState::Reserved(v),
-        };
+        let page_state = PageState::from_bits(page_state_bits);
 
         let region_data = &body[FIXED_LEN..];
         let region_count = region_data.len() / REGION_ENTRY_LEN;
@@ -175,20 +224,12 @@ impl<'a> Parse<'a> for PageCompositionSegment {
         // bytes should be captured (#1108/DS-W6: this used to be checked
         // here and then ALSO stored in a `suffix` field that, because of
         // this very check, could never end up holding anything).
-        if !region_data.len().is_multiple_of(REGION_ENTRY_LEN) {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    (region_count + 1) * REGION_ENTRY_LEN,
-                    region_data.len(),
-                    "page_composition_segment regions",
-                ),
-            ));
-        }
         let mut regions = alloc::vec::Vec::with_capacity(region_count);
         for i in 0..region_count {
             let entry_bytes = &region_data[i * REGION_ENTRY_LEN..][..REGION_ENTRY_LEN];
             regions.push(PageRegionEntry::parse(entry_bytes)?);
         }
+        let trailing = region_data[region_count * REGION_ENTRY_LEN..].to_vec();
 
         Ok(PageCompositionSegment {
             page_id,
@@ -197,6 +238,7 @@ impl<'a> Parse<'a> for PageCompositionSegment {
             page_state,
             reserved,
             regions,
+            trailing,
         })
     }
 }
@@ -205,7 +247,7 @@ impl Serialize for PageCompositionSegment {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        HEADER_LEN + FIXED_LEN + self.regions.len() * REGION_ENTRY_LEN
+        HEADER_LEN + FIXED_LEN + self.regions.len() * REGION_ENTRY_LEN + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
@@ -236,6 +278,8 @@ impl Serialize for PageCompositionSegment {
             let off = HEADER_LEN + FIXED_LEN + i * REGION_ENTRY_LEN;
             region.serialize_into(&mut buf[off..off + REGION_ENTRY_LEN]);
         }
+        let trailing_at = HEADER_LEN + FIXED_LEN + self.regions.len() * REGION_ENTRY_LEN;
+        buf[trailing_at..len].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }
@@ -254,7 +298,7 @@ mod tests {
         let seg = PageCompositionSegment::parse(&bytes).unwrap();
         assert_eq!(seg.page_time_out, 10);
         assert_eq!(seg.page_version_number, 0);
-        assert_eq!(seg.page_state, PageState::Acquisition);
+        assert_eq!(seg.page_state, PageState::AcquisitionPoint);
         assert_eq!(seg.regions.len(), 2);
         assert_eq!(seg.regions[0].region_id, 1);
         assert_eq!(seg.regions[0].region_horizontal_address, 100);

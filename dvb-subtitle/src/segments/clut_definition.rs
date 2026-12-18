@@ -67,40 +67,50 @@ const REDUCED_CR_MASK: u8 = 0x03;
 /// Mask of the packed `T_value` bits in the second byte.
 const REDUCED_T_MASK: u8 = 0x03;
 
-/// `Cr`/`Cb` are offset binary around this value (ITU-R BT.601 digital
-/// component coding, 8 bits).
-const CHROMA_OFFSET: f32 = 128.0;
-/// ITU-R BT.601 `R = Y + 1.402 * (Cr - 128)`.
-const R_FROM_CR: f32 = 1.402;
-/// ITU-R BT.601 `G = Y - 0.344136 * (Cb - 128) - 0.714136 * (Cr - 128)`.
-const G_FROM_CB: f32 = 0.344_136;
-/// See [`G_FROM_CB`].
-const G_FROM_CR: f32 = 0.714_136;
-/// ITU-R BT.601 `B = Y + 1.772 * (Cb - 128)`.
-const B_FROM_CB: f32 = 1.772;
-/// Added before truncation to round a non-negative component to nearest.
-const ROUND_UP_BIAS: f32 = 0.5;
+/// Reduced-range components hold "only the most significant bits"
+/// (16-clut-definition-segment.md: `full_range_flag`), so each is shifted
+/// left into its 8-bit position rather than scaled.
+const REDUCED_Y_LSB_SHIFT: u32 = u8::BITS - 6;
+/// See [`REDUCED_Y_LSB_SHIFT`]; `Cr_value` is 4 bits in reduced range.
+const REDUCED_CR_LSB_SHIFT: u32 = u8::BITS - 4;
+/// See [`REDUCED_Y_LSB_SHIFT`]; `Cb_value` is 4 bits in reduced range.
+const REDUCED_CB_LSB_SHIFT: u32 = u8::BITS - 4;
+/// See [`REDUCED_Y_LSB_SHIFT`]; `T_value` is 2 bits in reduced range.
+const REDUCED_T_LSB_SHIFT: u32 = u8::BITS - 2;
+
+/// Offset of Y in ITU-R BT.601 studio range: `Y` 16 is black, so `c = Y - 16`.
+const BT601_Y_OFFSET: i32 = 16;
+/// Offset of Cr/Cb from their neutral (zero-signal) value: "digital codes
+/// 128 correspond to zero analog signal" (ITU-R BT.601, 8-bit component
+/// coding).
+const BT601_CHROMA_OFFSET: i32 = 128;
+/// Coefficient of `c = Y - offset` in the BT.601 RGB matrix.
+const BT601_LUMA: i32 = 298;
+/// Coefficient of `e = Cr - offset` in R.
+const BT601_R_FROM_CR: i32 = 409;
+/// Coefficient of `d = Cb - offset` in G.
+const BT601_G_FROM_CB: i32 = 100;
+/// Coefficient of `e = Cr - offset` in G.
+const BT601_G_FROM_CR: i32 = 208;
+/// Coefficient of `d = Cb - offset` in B.
+const BT601_B_FROM_CB: i32 = 516;
+/// Added before the `>> 8` to round to nearest.
+const BT601_ROUNDING: i32 = 128;
+/// The matrix outputs are scaled by 256 (8 fractional bits).
+const BT601_FRACTION_BITS: u32 = 8;
+
 /// Channels of an [`Rgba`] pixel: red, green, blue, alpha.
 pub const RGBA_CHANNELS: usize = 4;
 
 /// One non-premultiplied RGBA8 pixel.
 pub type Rgba = [u8; RGBA_CHANNELS];
 
-/// Divisor turning `+ max / divisor` into round-to-nearest integer division.
-const ROUND_TO_NEAREST_DIVISOR: u32 = 2;
-
 /// A fully transparent, black RGBA pixel.
 const TRANSPARENT: Rgba = [0; RGBA_CHANNELS];
 
-/// Scale a reduced-range component whose largest value is `max_in` to the
-/// full 8-bit range, rounding to nearest.
-fn scale_to_8bit(value: u8, max_in: u8) -> u8 {
-    let max_in = u32::from(max_in);
-    ((u32::from(value) * u32::from(u8::MAX) + max_in / ROUND_TO_NEAREST_DIVISOR) / max_in) as u8
-}
-
-fn component(v: f32) -> u8 {
-    (v.clamp(0.0, f32::from(u8::MAX)) + ROUND_UP_BIAS) as u8
+/// Clamp a BT.601 studio-range component to the 8-bit output range.
+fn clamp8(value: i32) -> u8 {
+    value.clamp(0, i32::from(u8::MAX)) as u8
 }
 
 /// A single CLUT entry.
@@ -142,10 +152,12 @@ impl ClutEntry {
         }
     }
 
-    /// This entry as non-premultiplied RGBA8: Y/Cr/Cb to RGB by ITU-R BT.601,
-    /// reduced-range components scaled to 8 bits, `T_value` as the inverse of
-    /// alpha. A `Y_value` of 0 means full transparency whatever the other
-    /// components are (EN 300 743 §7.2.4, Table 16).
+    /// This entry as non-premultiplied RGBA8: Y/Cr/Cb to RGB by ITU-R BT.601
+    /// studio range, reduced-range components taking their bits as the most
+    /// significant bits, and `T_value` as the inverse of alpha (the maximum
+    /// value plus one is fully transparent). A `Y_value` of 0 means full
+    /// transparency whatever the other components are (EN 300 743 §7.2.4,
+    /// Table 16).
     #[must_use]
     pub fn rgba(&self) -> Rgba {
         if self.y_value == 0 {
@@ -155,19 +167,20 @@ impl ClutEntry {
             (self.y_value, self.cr_value, self.cb_value, self.t_value)
         } else {
             (
-                scale_to_8bit(self.y_value, REDUCED_Y_MAX),
-                scale_to_8bit(self.cr_value, REDUCED_CR_CB_MAX),
-                scale_to_8bit(self.cb_value, REDUCED_CR_CB_MAX),
-                scale_to_8bit(self.t_value, REDUCED_T_MAX),
+                self.y_value << REDUCED_Y_LSB_SHIFT,
+                self.cr_value << REDUCED_CR_LSB_SHIFT,
+                self.cb_value << REDUCED_CB_LSB_SHIFT,
+                self.t_value << REDUCED_T_LSB_SHIFT,
             )
         };
-        let yf = f32::from(y);
-        let crf = f32::from(cr) - CHROMA_OFFSET;
-        let cbf = f32::from(cb) - CHROMA_OFFSET;
+        let c = i32::from(y) - BT601_Y_OFFSET;
+        let d = i32::from(cb) - BT601_CHROMA_OFFSET;
+        let e = i32::from(cr) - BT601_CHROMA_OFFSET;
+        let luma = BT601_LUMA * c + BT601_ROUNDING;
         [
-            component(yf + R_FROM_CR * crf),
-            component(yf - G_FROM_CB * cbf - G_FROM_CR * crf),
-            component(yf + B_FROM_CB * cbf),
+            clamp8((luma + BT601_R_FROM_CR * e) >> BT601_FRACTION_BITS),
+            clamp8((luma - BT601_G_FROM_CB * d - BT601_G_FROM_CR * e) >> BT601_FRACTION_BITS),
+            clamp8((luma + BT601_B_FROM_CB * d) >> BT601_FRACTION_BITS),
             u8::MAX.saturating_sub(t),
         ]
     }
@@ -311,7 +324,62 @@ pub struct ClutDefinitionSegment {
     pub(crate) suffix: alloc::vec::Vec<u8>,
 }
 
+/// `what` of the rule that each CLUT entry flags one of the 2/4/8-bit entry
+/// CLUTs (Table 16: "Only one N-bit/entry_CLUT_flag shall be set to 1").
+const CDS_ENTRY_FLAG_RULE: &str =
+    "clut_definition: CLUT entry shall set exactly one of the 2/4/8-bit flags (Table 16)";
+/// `what` of the rule that each entry also sets one of the 2/4/8-bit entry
+/// CLUTs (Table 16, same rule worded from the "at least one" side).
+const CDS_ENTRY_NONE_FLAG_RULE: &str =
+    "clut_definition: CLUT entry shall set at least one of the 2/4/8-bit flags (Table 16)";
+/// `what` of the rule that a 2-bit entry id lies within the 2-bit code range
+/// (Table 16: the 2-bit CLUT has entries 0..=3).
+const CDS_2BIT_ID_RANGE_RULE: &str =
+    "clut_definition: 2-bit entry id shall be within the 2-bit code range 0..=3 (Table 16)";
+/// `what` of the rule that a 4-bit entry id lies within the 4-bit code range
+/// (Table 16: the 4-bit CLUT has entries 0..=15).
+const CDS_4BIT_ID_RANGE_RULE: &str =
+    "clut_definition: 4-bit entry id shall be within the 4-bit code range 0..=15 (Table 16)";
+/// `what` of non-empty bytes kept after the last whole entry (Table 16).
+const CDS_TRAILING_RULE: &str =
+    "clut_definition: trailing bytes after the last whole entry, kept verbatim (Table 16)";
+/// Entry count of a CLUT addressed by a narrow (2-bit) pixel code: the
+/// code's range is 0..=3 (Table 16).
+const NARROW_CLUT_ENTRIES: u16 = 0x04;
+/// Entry count of a CLUT addressed by a wide (4-bit) pixel code: the
+/// code's range is 0..=15 (Table 16).
+const WIDE_CLUT_ENTRIES: u16 = 0x10;
+
 impl ClutDefinitionSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: each entry sets
+    /// exactly one of the 2/4/8-bit flags; 2-bit and 4-bit entry ids lie in
+    /// the code range of that depth; and any trailing bytes.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        for entry in &self.entries {
+            let flags =
+                u8::from(entry.flag_2bit) + u8::from(entry.flag_4bit) + u8::from(entry.flag_8bit);
+            if flags > 1 {
+                super::report(out, Severity::Informational, CDS_ENTRY_FLAG_RULE);
+            }
+            if flags == 0 {
+                super::report(out, Severity::Informational, CDS_ENTRY_NONE_FLAG_RULE);
+            }
+            if entry.flag_2bit && u16::from(entry.clut_entry_id) >= NARROW_CLUT_ENTRIES {
+                super::report(out, Severity::Informational, CDS_2BIT_ID_RANGE_RULE);
+            }
+            if entry.flag_4bit && u16::from(entry.clut_entry_id) >= WIDE_CLUT_ENTRIES {
+                super::report(out, Severity::Informational, CDS_4BIT_ID_RANGE_RULE);
+            }
+        }
+        super::report_trailing(
+            out,
+            self.suffix.len(),
+            Severity::Informational,
+            CDS_TRAILING_RULE,
+        );
+    }
     /// The RGBA8 colour of pixel code `index` for pixels of `depth`: the first
     /// entry with that `CLUT_entry_id` that loads into the CLUT of that depth.
     /// A code no entry defines is fully transparent rather than a guessed
