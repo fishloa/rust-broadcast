@@ -900,8 +900,9 @@ pub(super) fn initial_carrier(codec: Codec, max_pes_unit_bytes: NonZeroUsize) ->
         Codec::Data(stream_type) if data_carriage(stream_type) == DataCarriage::Sections => {
             Carrier::Section(SectionReassembler::default())
         }
-        _ => Carrier::Pes(alloc::boxed::Box::new(PesAssembler::new(
+        _ => Carrier::Pes(alloc::boxed::Box::new(PesAssembler::with_on_gap(
             max_pes_unit_bytes.get(),
+            OnGap::HandOut,
         ))),
     }
 }

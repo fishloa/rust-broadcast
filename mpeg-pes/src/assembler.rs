@@ -12,15 +12,18 @@
 //!
 //! Every payload-bearing packet carries a `continuity_counter`
 //! (§2.4.3.3): a legal duplicate (the same counter and the same bytes as the
-//! previous packet) is discarded, and a skipped counter is a gap in which
-//! packets were lost: the PES in progress is discarded, never spliced with
-//! what follows, and the next PUSI starts a fresh packet.
+//! previous packet) is discarded, and a skipped counter — or under the
+//! pointer-less start a counter repeated with different bytes — is a gap in
+//! which packets were lost: the PES in progress is discarded, never spliced
+//! with what follows, and the next PUSI starts a fresh packet.
 //!
 //! The reassembly is [`mpeg_ts::unit::UnitReassembler`] with the PES framing
 //! ([`PesFraming`]: `packet_start_code_prefix`, `stream_id`, `PES_packet_length`
 //! over this crate's own constants), pointer-less unit starts and
-//! [`OnGap::Discard`]. Everything it drops is reported as a
-//! [`broadcast_core::damage::Damage`] through [`PesAssembler::take_damage`].
+//! [`OnGap::Discard`], or [`OnGap::HandOut`] under which the bytes of the
+//! discarded unit also come out of [`PesAssembler::pop_lost`]. Everything it
+//! drops is reported as a [`broadcast_core::damage::Damage`] through
+//! [`PesAssembler::take_damage`].
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -77,9 +80,10 @@ impl Framing for PesFraming {
 ///   length drops the short unit and reports it;
 /// - an unbounded PES (`PES_packet_length = 0`) is handed out at the next
 ///   PUSI or at [`flush`](Self::flush);
-/// - a continuity gap drops the PES in progress and reports it; a legal
-///   duplicate packet (same counter, same bytes, no `discontinuity_indicator`)
-///   is discarded silently;
+/// - a continuity gap drops the PES in progress and reports it (under
+///   [`OnGap::HandOut`] its bytes are also handed out by
+///   [`pop_lost`](Self::pop_lost)); a legal duplicate packet (same counter,
+///   same bytes, no `discontinuity_indicator`) is discarded silently;
 /// - a unit that would pass the caller's `max_unit_size` is discarded and
 ///   reported, and nothing accumulates until the next PUSI restarts it. The
 ///   cap is the caller's, with no library default.
@@ -100,6 +104,19 @@ impl PesAssembler {
     /// `max_unit_size` bytes.
     #[must_use]
     pub fn new(max_unit_size: usize) -> Self {
+        Self::with_on_gap(max_unit_size, OnGap::Discard)
+    }
+
+    /// A new, empty assembler like [`new`](Self::new) whose continuity-gap
+    /// policy is `on_gap` (ISO/IEC 13818-1 §2.4.3.3): [`OnGap::Discard`], the
+    /// default, discards the unit a gap caught, and [`OnGap::HandOut`] does
+    /// the same and also hands its bytes out through
+    /// [`pop_lost`](Self::pop_lost) so the caller can read what the damaged
+    /// unit carried (but never deliver it as a packet). [`OnGap::Ignore`]
+    /// splices the packets either side of the loss into one unit; it is not
+    /// a valid PES reassembly, and `new` does not use it.
+    #[must_use]
+    pub fn with_on_gap(max_unit_size: usize, on_gap: OnGap) -> Self {
         let max = NonZeroUsize::new(max_unit_size).unwrap_or(NonZeroUsize::MIN);
         Self {
             inner: UnitReassembler::new(
@@ -110,7 +127,7 @@ impl PesAssembler {
                     Duplicates::Any,
                     max,
                 )
-                .with_on_gap(OnGap::Discard)
+                .with_on_gap(on_gap)
                 .with_unit_start(UnitStart::Direct),
             ),
             max_unit_size: max.get(),
@@ -175,6 +192,16 @@ impl PesAssembler {
     /// The next complete PES packet, if any.
     pub fn pop(&mut self) -> Option<Vec<u8>> {
         self.inner.pop().map(|unit| unit.to_vec())
+    }
+
+    /// The next PES packet a continuity gap caught, under
+    /// [`OnGap::HandOut`]: its bytes as received up to the gap, in the order
+    /// the gaps occurred. It is never one of the packets [`pop`](Self::pop)
+    /// returns, and each one is also reported through
+    /// [`take_damage`](Self::take_damage) as a continuity gap; `None` under
+    /// any other [`OnGap`].
+    pub fn pop_lost(&mut self) -> Option<Vec<u8>> {
+        self.inner.pop_lost().map(|unit| unit.to_vec())
     }
 
     /// Take the reports of everything dropped since the last call, in order.
@@ -346,6 +373,41 @@ mod tests {
         let next = pes(0xC0, &[0x01]);
         a.feed(true, &next, cc(4));
         assert_eq!(a.pop().as_deref(), Some(&next[..]));
+    }
+
+    #[test]
+    fn a_gap_under_hand_out_hands_the_unit_out_through_pop_lost_and_reports_it() {
+        let raw = pes(0xE0, &[0x11; 97]);
+        let mut a = PesAssembler::with_on_gap(TEST_CAP, OnGap::HandOut);
+        a.feed(true, &raw[..50], cc(0));
+        a.feed(false, &raw[50..100], cc(2));
+        assert!(a.pop().is_none(), "a lost unit is never a complete packet");
+        assert_eq!(
+            a.pop_lost().as_deref(),
+            Some(&raw[..50]),
+            "its bytes up to the gap are handed out"
+        );
+        assert!(a.pop_lost().is_none());
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1, "still reported, as under Discard");
+        assert!(damage[0].what().contains("gap"));
+        assert_eq!(damage[0].location().count(), Some(50));
+        // The next PUSI starts a clean unit; pop_lost holds nothing for it.
+        let next = pes(0xC0, &[0x01]);
+        a.feed(true, &next, cc(4));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+        assert!(a.pop_lost().is_none());
+    }
+
+    #[test]
+    fn a_gap_under_discard_hands_nothing_out_through_pop_lost() {
+        let raw = pes(0xE0, &[0x11; 97]);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &raw[..50], cc(0));
+        a.feed(false, &raw[50..100], cc(2));
+        assert!(a.pop_lost().is_none());
+        assert!(a.pop().is_none());
+        assert_eq!(a.take_damage().len(), 1);
     }
 
     #[test]

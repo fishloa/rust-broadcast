@@ -295,6 +295,13 @@ pub enum OnGap {
     /// The unit in progress is discarded and the reassembler waits for the
     /// next PUSI, because a unit spliced across the loss is never valid.
     Discard,
+    /// Like [`Discard`](Self::Discard) — the unit is never handed out as a
+    /// complete one by [`UnitReassembler::pop`], is reported as
+    /// [`Loss::GapDiscardedUnit`], and the reassembler waits for the next
+    /// PUSI — but the bytes it held are handed out through
+    /// [`UnitReassembler::pop_lost`] so the caller can read what the damaged
+    /// unit carried (e.g. the parameter sets of a probing video track).
+    HandOut,
 }
 
 impl OnGap {
@@ -304,6 +311,7 @@ impl OnGap {
         match self {
             Self::Ignore => "ignore",
             Self::Discard => "discard",
+            Self::HandOut => "hand_out",
         }
     }
 }
@@ -434,6 +442,7 @@ pub struct UnitReassembler<F> {
     options: UnitOptions,
     buf: BytesMut,
     ready: VecDeque<Bytes>,
+    lost: VecDeque<Bytes>,
     losses: VecDeque<Loss>,
     synced: bool,
     last: Option<LastPayload>,
@@ -449,6 +458,7 @@ impl<F: Framing> UnitReassembler<F> {
             options,
             buf: BytesMut::new(),
             ready: VecDeque::new(),
+            lost: VecDeque::new(),
             losses: VecDeque::new(),
             synced: false,
             last: None,
@@ -471,7 +481,21 @@ impl<F: Framing> UnitReassembler<F> {
                         .is_some_and(|last| last.matches(c.counter, payload));
                 let gap = !c.discontinuity
                     && self.last.as_ref().is_some_and(|last| {
-                        c.counter.forward_distance_from(last.counter) > LOST_PACKET_DISTANCE
+                        let distance = c.counter.forward_distance_from(last.counter);
+                        // A counter that skips a value lost packets. Under
+                        // `UnitStart::Direct` (PES over TS) a counter repeated
+                        // with different bytes is a loss too: it is not the
+                        // legal duplicate of ISO/IEC 13818-1 §2.4.3.3 (same
+                        // counter *and* same bytes) but a continuity error, and
+                        // no packet of it may be joined to the unit in progress.
+                        // The pointer world keeps accepting such a packet as
+                        // data: `SectionReassembler`'s gap is only a skipped
+                        // counter (`a_repeated_counter_with_different_bytes_is_
+                        // not_a_legal_duplicate`).
+                        distance > LOST_PACKET_DISTANCE
+                            || (distance == 0
+                                && self.options.unit_start == UnitStart::Direct
+                                && !last.matches(c.counter, payload))
                     });
                 self.last = Some(LastPayload::new(c.counter, payload));
                 // Under `UnitStart::Direct` a PUSI payload opens with the first
@@ -482,7 +506,7 @@ impl<F: Framing> UnitReassembler<F> {
                 // Under `UnitStart::Pointer` the pointer tail belongs to the
                 // unit in progress, so a gap there really did lose its bytes.
                 let gap_truncates = gap
-                    && self.options.on_gap == OnGap::Discard
+                    && self.options.on_gap != OnGap::Ignore
                     && !(pusi && self.options.unit_start == UnitStart::Direct);
                 if gap_truncates {
                     self.discard_for_gap();
@@ -502,13 +526,19 @@ impl<F: Framing> UnitReassembler<F> {
         Fed::Accepted
     }
 
-    /// A continuity gap with [`OnGap::Discard`]: the unit in progress is
-    /// discarded and reported, and nothing is accepted until the next PUSI.
+    /// A continuity gap with [`OnGap::Discard`] or [`OnGap::HandOut`]: the
+    /// unit in progress is discarded (handed out through
+    /// [`pop_lost`](Self::pop_lost) under `HandOut`) and reported, and nothing
+    /// is accepted until the next PUSI.
     fn discard_for_gap(&mut self) {
         if self.synced && !self.buf.is_empty() {
             self.discarded_partials = self.discarded_partials.saturating_add(1);
             self.losses
                 .push_back(Loss::GapDiscardedUnit(self.buf.len()));
+            if self.options.on_gap == OnGap::HandOut {
+                let unit = self.buf.split().freeze();
+                self.lost.push_back(unit);
+            }
         }
         self.buf.clear();
         self.synced = false;
@@ -797,6 +827,15 @@ impl<F: Framing> UnitReassembler<F> {
     /// The next complete unit.
     pub fn pop(&mut self) -> Option<Bytes> {
         self.ready.pop_front()
+    }
+
+    /// The next unit a continuity gap caught, under [`OnGap::HandOut`]: its
+    /// bytes as received up to the gap, in the order the gaps occurred. It is
+    /// never one of the units [`pop`](Self::pop) returns, and each one was
+    /// already reported as [`Loss::GapDiscardedUnit`]; `None` under any other
+    /// [`OnGap`].
+    pub fn pop_lost(&mut self) -> Option<Bytes> {
+        self.lost.pop_front()
     }
 
     /// The next loss report, in the order the losses happened.
@@ -1189,6 +1228,10 @@ mod tests {
     }
 
     fn direct(max: usize) -> UnitReassembler<Sized> {
+        direct_with_gap(max, OnGap::Discard)
+    }
+
+    fn direct_with_gap(max: usize, on_gap: OnGap) -> UnitReassembler<Sized> {
         UnitReassembler::new(
             Sized,
             UnitOptions::new(
@@ -1197,7 +1240,7 @@ mod tests {
                 Duplicates::Any,
                 NonZeroUsize::MIN.saturating_add(max - 1),
             )
-            .with_on_gap(OnGap::Discard)
+            .with_on_gap(on_gap)
             .with_unit_start(UnitStart::Direct),
         )
     }
@@ -1297,6 +1340,64 @@ mod tests {
         r.feed(&[1, 0xAA], true, cc(4));
         assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
         assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn a_gap_mid_unit_under_hand_out_hands_it_out_through_pop_lost_and_not_pop() {
+        let mut r = direct_with_gap(64, OnGap::HandOut);
+        r.feed(&[9, 1, 2, 3], true, cc(0));
+        r.feed(&[4, 5], false, cc(2));
+        assert!(
+            drain_sized(&mut r).is_empty(),
+            "a unit a gap caught is never a complete unit"
+        );
+        assert_eq!(
+            r.pop_lost().as_deref(),
+            Some(&[9, 1, 2, 3][..]),
+            "its bytes up to the gap are handed out"
+        );
+        assert!(r.pop_lost().is_none(), "once per gap, not once per packet");
+        assert_eq!(take_losses(&mut r), [Loss::GapDiscardedUnit(4)]);
+        r.feed(&[6, 7, 8, 9], false, cc(3));
+        assert!(r.pop_lost().is_none());
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+        r.feed(&[1, 0xAA], true, cc(4));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
+        assert!(r.pop_lost().is_none());
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn a_gap_under_discard_hands_nothing_out_through_pop_lost() {
+        let mut r = direct(64);
+        r.feed(&[9, 1, 2, 3], true, cc(0));
+        r.feed(&[4, 5], false, cc(2));
+        assert!(r.pop_lost().is_none());
+        assert_eq!(take_losses(&mut r), [Loss::GapDiscardedUnit(4)]);
+    }
+
+    #[test]
+    fn under_a_direct_start_a_repeated_counter_with_other_bytes_is_a_gap() {
+        // ISO/IEC 13818-1 §2.4.3.3: only an identical repeat is a legal
+        // duplicate; a repeated counter with different bytes is a continuity
+        // error (the demux classifies it as a gap), so under `UnitStart::Direct`
+        // (PES over TS) it loses the unit in progress rather than being joined
+        // to it.
+        let mut r = direct_with_gap(64, OnGap::HandOut);
+        r.feed(&[9, 1, 2, 3], true, cc(0));
+        r.feed(&[3, 4], false, cc(1));
+        assert_eq!(r.len(), 6);
+        // Same counter as the packet before, different bytes.
+        r.feed(&[5, 6], false, cc(1));
+        assert!(r.is_empty());
+        assert_eq!(
+            r.pop_lost().as_deref(),
+            Some(&[9, 1, 2, 3, 3, 4][..]),
+            "the bytes up to the continuity error, both packets"
+        );
+        assert_eq!(take_losses(&mut r), [Loss::GapDiscardedUnit(6)]);
+        r.feed(&[1, 0xAA], true, cc(2));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
     }
 
     #[test]

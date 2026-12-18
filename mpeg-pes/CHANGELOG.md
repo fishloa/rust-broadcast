@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `PesAssembler::with_on_gap(max_unit_size, on_gap)` and `PesAssembler::pop_lost`: under `mpeg_ts::unit::OnGap::HandOut` a PES packet a continuity gap caught is still never handed out by `pop()` and is still reported by `take_damage()`, and its bytes as received up to the gap are handed out by `pop_lost()` so a caller can read what the damaged unit carried; `PesAssembler::new` keeps `OnGap::Discard` (#5048).
 
 ## [0.12.0] - 2026-12-18
 ### Breaking

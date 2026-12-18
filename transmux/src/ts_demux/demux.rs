@@ -991,6 +991,11 @@ impl StreamingTsDemux {
                     // held from the previous unit can no longer be joined to
                     // what follows (issue #1160).
                     clear_audio_carry(stream, &mut self.events)?;
+                    // The dropped unit's parameter sets still seed a probing
+                    // H.264/HEVC track (issue G1).
+                    if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
+                        harvest_damaged_au(stream, pid, &completed, &mut self.events);
+                    }
                 } else {
                     on_completed_pes(
                         stream,

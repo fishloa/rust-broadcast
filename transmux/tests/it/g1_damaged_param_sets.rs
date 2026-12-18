@@ -116,13 +116,12 @@ fn count_invalid_param_sets(bytes: &[u8]) -> usize {
 
 /// A continuity gap inside the first access unit (a jumped continuation
 /// counter) discards that unit inside `PesAssembler` (ISO/IEC 13818-1
-/// §2.4.3.3), so its parameter sets never reach the probe: the track is
-/// initialised from the first intact access unit, later than the clean
-/// stream's (before the assembler owned the gap discard, the damaged first
-/// unit was handed out and its parameter sets initialised a track at the first
-/// packet after the PES start, packet 4).
+/// §2.4.3.3), but its bytes still reach `harvest_damaged_au` through
+/// `OnGap::HandOut`'s `pop_lost`: its valid parameter sets initialise the
+/// track at the first packet after the PES start (packet 4), as they did
+/// before the assembler owned the gap discard.
 #[test]
-fn g1_gap_damaged_first_au_is_discarded_and_initialises_nothing() {
+fn g1_positive_damaged_first_au_yields_init() {
     let clean = load();
     let damaged = corrupt_first_au_slice(&clean);
     let clean_first = first_track_added_packet(&clean).unwrap();
@@ -131,34 +130,25 @@ fn g1_gap_damaged_first_au_is_discarded_and_initialises_nothing() {
         "CLEAN first init: {} DAMAGED first init: {}",
         clean_first, damaged_first
     );
-    assert!(
-        damaged_first >= clean_first,
-        "the damaged first AU must not initialise a track earlier: {damaged_first} < {clean_first}"
-    );
-    assert!(
-        damaged_first > 5,
-        "no init from the first, gap-damaged AU (was packet 4)"
-    );
+    assert!(damaged_first < clean_first, "damaged should init earlier");
+    assert!(damaged_first <= 5, "expected init from first AU");
 }
 
-/// The corrupted SPS sits in the same first access unit, which the continuity
-/// gap now discards before any parameter set is parsed: nothing invalid is
-/// counted and no track is initialised from it (before, the damaged unit was
-/// handed out, its corrupted SPS failed validation and was counted).
+/// The corrupted SPS sits in the same first access unit; the continuity gap
+/// discards the unit, but the bytes up to the gap reach `harvest_damaged_au`
+/// (the hand-out of the lost unit), where the corrupted SPS fails validation
+/// and is counted.
 #[test]
-fn g1_negative_invalid_sps_in_the_discarded_unit_is_never_parsed() {
+fn g1_negative_invalid_sps_ignored_and_counted() {
     let clean = load();
     let damaged = corrupt_sps_in_first_au(&clean);
     let invalid = count_invalid_param_sets(&damaged);
     let first = first_track_added_packet(&damaged);
     println!("invalid param sets: {} first init: {:?}", invalid, first);
-    assert_eq!(
-        invalid, 0,
-        "the gap-damaged unit is discarded before parsing"
-    );
+    assert!(invalid > 0, "invalid SPS must be counted");
     assert!(
-        first.is_some_and(|at| at > 5),
-        "no init from the discarded unit's invalid SPS: {first:?}"
+        first.is_some(),
+        "the track is still announced from the valid sets"
     );
 }
 

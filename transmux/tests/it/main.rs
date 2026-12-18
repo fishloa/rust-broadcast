@@ -146,6 +146,7 @@ mod ll_hls;
 #[cfg(feature = "std")]
 #[path = "support/ll_packager.rs"]
 mod ll_packager;
+mod lossy_capture_track;
 #[cfg(feature = "matroska")]
 mod matroska_demux_ac3;
 #[cfg(feature = "matroska")]

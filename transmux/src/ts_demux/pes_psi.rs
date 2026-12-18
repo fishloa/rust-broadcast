@@ -24,16 +24,28 @@ pub(super) fn feed_pes_bounded(
         return Ok(Vec::new());
     }
     stream.note_pes_bytes(pusi, payload)?;
-    let Carrier::Pes(assembler) = &mut stream.carrier else {
-        return Ok(Vec::new());
+    let (completed, lost, damages) = {
+        let Carrier::Pes(assembler) = &mut stream.carrier else {
+            return Ok(Vec::new());
+        };
+        let _ = max_pes_unit_bytes;
+        assembler.feed(pusi, payload, continuity);
+        let mut completed = Vec::new();
+        while let Some(unit) = assembler.pop() {
+            completed.push(unit);
+        }
+        let mut lost = Vec::new();
+        while let Some(unit) = assembler.pop_lost() {
+            lost.push(unit);
+        }
+        (completed, lost, assembler.take_damage())
     };
-    let _ = max_pes_unit_bytes;
-    assembler.feed(pusi, payload, continuity);
-    let mut completed = Vec::new();
-    while let Some(unit) = assembler.pop() {
-        completed.push(unit);
+    // A damaged unit is dropped, never handed on as a sample, but its bytes
+    // still go through the parameter-set harvest so a probing H.264/HEVC
+    // track is announced from the first access unit's sets (issue G1).
+    for unit in lost {
+        harvest_damaged_au(stream, pid, &unit, events);
     }
-    let damages = assembler.take_damage();
     let mut over_cap = None;
     let mut unit_dropped = false;
     for loss in damages {
