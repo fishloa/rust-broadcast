@@ -42,7 +42,7 @@ regenerating VBI services from a DVB stream.
 | | | §4.8 Closed Captioning (`0xC5`) | Typed-opaque | 16-bit block, not decoded into 608 characters |
 | | | §4.9 Monochrome 4:2:2 samples (`0xC6`) | Full | Segment flags, parity, offset, pixel position, Y values |
 | | | Reserved / user-defined `data_unit_id` | Typed-opaque | `Opaque` payload, round-trips verbatim |
-| ETSI EN 300 706, Enhanced Teletext | V1.2.1 (transcription `private/specs-verified/dvb/timed-metadata/teletext-subtitles.md`) | §7.1 packet structure, §8.1/§8.2 FEC, §9.3.1 page header, §12.2 spacing attributes, §15.1/§15.2 national options, Table 35/36 Latin G0 | Partial (feature `teletext`) | Level-1 page composition (header + rows 1-24), Start/End Box; no X/26 enhancement packets, no styling, sub-code ignored for page matching |
+| ETSI EN 300 706, Enhanced Teletext | V1.2.1 (transcription `private/specs-verified/dvb/timed-metadata/teletext-subtitles.md`) | §7.1 packet structure, §7.2.1 page termination, §8.1/§8.2 FEC, §9.3.1 page header, §12.2 spacing attributes (Table 26), §15.1/§15.2 national options, Table 35/36 Latin G0 | Partial (feature `teletext`) | Level-1 page composition (header + rows 1-24), Start/End Box, Table 26 styled rows (`styled_rows`) and completed-page reporting (`push`); no X/26 enhancement packets, ESC (1/B) has no effect, sub-code ignored for page matching |
 | ETSI EN 300 472 (EBU Teletext in DVB), EN 300 231 (VPS), EN 300 294 (WSS), EIA-608 | referenced by EN 301 775 | Underlying analogue-service codings | Not implemented | Only the DVB carriage is parsed (Teletext pages by EN 300 706 above) |
 
 Spec ambiguity: Table 1's parse branch routes `data_unit_id` `0xC1` to
@@ -54,7 +54,7 @@ follows Table 3, so `0xC1` decodes as `DataUnitId::Reserved`.
 | Feature | Default | Effect |
 |---|---|---|
 | `std` | yes | Links `std`. Without it the crate is `#![no_std]` + `alloc`. |
-| `teletext` | yes | The EN 300 706 page decode (`teletext::PageAssembler`, `teletext::PageHeader`, `teletext::decode_hamming_8_4`, `teletext::latin_g0_char`, `teletext::NationalOption`). |
+| `teletext` | yes | The EN 300 706 page decode (`teletext::PageAssembler`, `teletext::PageHeader`, `teletext::decode_hamming_8_4`, `teletext::latin_g0_char`, `teletext::NationalOption`, the styled-row types). |
 | `serde` | no | `serde::Serialize` derives on public types. |
 
 ## Quick start
@@ -89,9 +89,13 @@ Runnable examples: `cargo run -p dvb-vbi --example build_data_field`,
   `ClosedCaptioningDataField`, `MonochromeDataField`.
 - `teletext`: the EN 300 706 decode of a `TeletextDataField`'s block —
   `PageAssembler` (one `(magazine, page)` composed into display text, with
-  `display_text()`/`push`/`unrendered_attributes()`), `PageHeader` (`parse`), `decode_hamming_8_4` /
+  `display_text()`/`push`/`unrendered_attributes()` and `styled_rows()`;
+  `push` returns the `CompletedPage` when a header ends a page transmission),
+  `PageHeader` (`parse`), `decode_hamming_8_4` /
   `encode_hamming_8_4`, `decode_packet_address` / `PacketAddress`,
-  `NationalOption`, `latin_g0_char`.
+  `NationalOption`, `latin_g0_char`, and the styled-row types `StyledRow`,
+  `StyledSpan`, `StyledCell`, `TeletextStyle`, `TeletextColour`,
+  `MosaicBlocks`, `MosaicLayout`.
 - `Error` (`#[non_exhaustive]`): `BufferTooShort`, `OutputBufferTooSmall`,
   `InvalidDataUnitLength`, `FieldOverflow`, `InvalidField`, `DataUnitIdPayloadMismatch`.
 
