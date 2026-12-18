@@ -12,6 +12,8 @@
 //!   time, and the RTSP push spreads its output over the PCR span instead of
 //!   one burst.
 
+use std::net::SocketAddr;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use broadcast_core::Parse as _;
@@ -34,25 +36,34 @@ const GUARD: Duration = Duration::from_secs(20);
 /// One datagram received on loopback, with its arrival instant.
 type Datagram = (Vec<u8>, tokio::time::Instant);
 
-/// A loopback UDP receiver collecting every datagram and its arrival instant.
-async fn receiver(
-    port: u16,
+/// The source address a receiver expects datagrams from: the sender's local
+/// address, set once that is known; a datagram from any other source is
+/// dropped.
+type ExpectedSource = Arc<OnceLock<SocketAddr>>;
+
+/// Spawn a loopback UDP receiver on `socket`, collecting every datagram it
+/// accepts with its arrival instant. `reserved` (the RTCP socket of an
+/// `rtp://` port pair) is held for the task's life so its port stays bound.
+/// A datagram is accepted only from `expected_source` (when set), and an
+/// `rtp://` receiver accepts payload type 33 only.
+fn spawn_receiver(
+    socket: UdpSocket,
+    reserved: Option<std::net::UdpSocket>,
     carriage: Carriage,
-) -> (std::net::SocketAddr, mpsc::Receiver<Datagram>) {
-    let socket = match UdpSocket::bind(("127.0.0.1", port)).await {
-        Ok(socket) => socket,
-        Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => {
-            return Box::pin(receiver(test_fixtures::process::free_udp_port(), carriage)).await;
-        }
-        Err(error) => panic!("bind receiver: {error}"),
-    };
-    let addr = socket.local_addr().expect("local addr");
+    expected_source: ExpectedSource,
+) -> mpsc::Receiver<Datagram> {
     let (tx, rx) = mpsc::channel(4096);
     tokio::spawn(async move {
+        let _reserved = reserved;
         let mut buf = vec![0u8; 65_536];
         loop {
             match socket.recv_from(&mut buf).await {
-                Ok((n, _)) => {
+                Ok((n, src)) => {
+                    if let Some(expected) = expected_source.get()
+                        && src != *expected
+                    {
+                        continue;
+                    }
                     let datagram = buf[..n].to_vec();
                     if carriage == Carriage::Rtp
                         && !RtpPacket::parse(&datagram)
@@ -74,7 +85,50 @@ async fn receiver(
             }
         }
     });
-    (addr, rx)
+    rx
+}
+
+/// A raw-TS loopback receiver: binds a free loopback port and returns its
+/// address, the collected datagrams, and the expected-source cell to fill in
+/// with the sender's local address before the push starts.
+async fn raw_ts_receiver() -> (SocketAddr, mpsc::Receiver<Datagram>, ExpectedSource) {
+    let socket = loop {
+        let port = test_fixtures::process::free_udp_port();
+        match UdpSocket::bind(("127.0.0.1", port)).await {
+            Ok(socket) => break socket,
+            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
+            Err(error) => panic!("bind receiver: {error}"),
+        }
+    };
+    let addr = socket.local_addr().expect("local addr");
+    let expected = ExpectedSource::default();
+    let rx = spawn_receiver(socket, None, Carriage::RawTs, Arc::clone(&expected));
+    (addr, rx, expected)
+}
+
+/// The source address of datagrams a loopback push transport sends to
+/// `dest`: its local port on the destination's address.
+fn sender_source(transport: &UdpTransport, dest: SocketAddr) -> SocketAddr {
+    let local = transport.local_addr().expect("local addr");
+    SocketAddr::new(dest.ip(), local.port())
+}
+
+/// An `rtp://` loopback receiver from a free port pair: the data socket on
+/// the even port, the RTCP socket (`port + 1`) held bound for the task's
+/// life so no other test can take it. Returns the data address, the collected
+/// datagrams and the pair guard (the RTCP port stays reserved while it lives).
+async fn rtp_receiver() -> (
+    SocketAddr,
+    mpsc::Receiver<Datagram>,
+    test_fixtures::process::UdpPortPair,
+) {
+    let mut pair = test_fixtures::process::free_udp_port_pair();
+    let data = pair.take_data().expect("the bound data socket");
+    let rtcp = pair.take_rtcp().expect("the bound RTCP socket");
+    let socket = UdpSocket::from_std(data).expect("tokio socket");
+    let addr = socket.local_addr().expect("local addr");
+    let rx = spawn_receiver(socket, Some(rtcp), Carriage::Rtp, ExpectedSource::default());
+    (addr, rx, pair)
 }
 
 /// The datagram framing a receiver expects.
@@ -134,29 +188,72 @@ async fn push_all<T: PushTransport>(
     egress.transport_mut().close();
 }
 
-/// Drain everything a receiver collected until it has `expected` bytes, or
-/// the guard expires.
+/// How many empty `try_recv` polls in a row mean "the receiver has nothing
+/// more": the receiver task is offered the scheduler between polls, so this
+/// waits without a timer (under a paused clock a timeout can fire before the
+/// socket's readiness reaches the receiver task).
+const IDLE_POLLS: usize = 2_000;
+
+/// Drain what a receiver collected until it has `expected` bytes, or the
+/// receiver stays empty for [`IDLE_POLLS`] polls.
 async fn collect_n(rx: &mut mpsc::Receiver<Datagram>, expected: usize) -> Vec<Datagram> {
     let mut out = Vec::new();
     let mut bytes = 0usize;
-    let deadline = tokio::time::Instant::now() + GUARD;
-    while bytes < expected {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        let Ok(Some((datagram, at))) = tokio::time::timeout(remaining, rx.recv()).await else {
-            break;
-        };
-        bytes += datagram.len();
-        out.push((datagram, at));
+    let mut idle = 0usize;
+    while bytes < expected && idle < IDLE_POLLS {
+        match rx.try_recv() {
+            Ok((datagram, at)) => {
+                bytes += datagram.len();
+                out.push((datagram, at));
+                idle = 0;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {
+                idle += 1;
+                tokio::task::yield_now().await;
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+        }
     }
     out
 }
 
-/// Drain until the receiver has been quiet for `IDLE` (paused time).
+/// Drain until the receiver has stayed empty for [`IDLE_POLLS`] polls.
 async fn collect_until_idle(rx: &mut mpsc::Receiver<Datagram>) -> Vec<Datagram> {
-    const IDLE: Duration = Duration::from_millis(50);
     let mut out = Vec::new();
-    while let Ok(Some(item)) = tokio::time::timeout(IDLE, rx.recv()).await {
-        out.push(item);
+    let mut idle = 0usize;
+    while idle < IDLE_POLLS {
+        match rx.try_recv() {
+            Ok(item) => {
+                out.push(item);
+                idle = 0;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {
+                idle += 1;
+                tokio::task::yield_now().await;
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+        }
+    }
+    out
+}
+
+/// Drain every datagram a plain `mpsc::Receiver` holds, waiting with
+/// [`IDLE_POLLS`] empty polls.
+async fn drain_all<T>(rx: &mut mpsc::Receiver<T>) -> Vec<T> {
+    let mut out = Vec::new();
+    let mut idle = 0usize;
+    while idle < IDLE_POLLS {
+        match rx.try_recv() {
+            Ok(item) => {
+                out.push(item);
+                idle = 0;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {
+                idle += 1;
+                tokio::task::yield_now().await;
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+        }
     }
     out
 }
@@ -165,12 +262,14 @@ async fn collect_until_idle(rx: &mut mpsc::Receiver<Datagram>) -> Vec<Datagram> 
 async fn udp_push_reassembles_the_muxed_fixture_byte_identical_in_order() {
     let (specs, chunks) = muxed_fixture();
     let muxed: Vec<u8> = chunks.iter().flat_map(|c| c.iter().copied()).collect();
-    let port = test_fixtures::process::free_udp_port();
-    let (addr, mut rx) = receiver(port, Carriage::RawTs).await;
+    let (addr, mut rx, expected) = raw_ts_receiver().await;
     let url = format!("udp://{addr}");
     let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
         .await
         .expect("connect udp");
+    expected
+        .set(sender_source(&transport, addr))
+        .expect("the expected source is set once");
     let egress = PushTransportEgress::new(transport);
     tokio::select! {
         () = push_all(egress, &specs, &chunks) => {}
@@ -213,8 +312,7 @@ async fn udp_push_reassembles_the_muxed_fixture_byte_identical_in_order() {
 async fn rtp_push_is_gapless_payload_type_33_and_paced_by_pcr() {
     let (specs, chunks) = muxed_fixture();
     let muxed: Vec<u8> = chunks.iter().flat_map(|c| c.iter().copied()).collect();
-    let port = test_fixtures::process::free_udp_port();
-    let (addr, mut rx) = receiver(port, Carriage::Rtp).await;
+    let (addr, mut rx, _reserved) = rtp_receiver().await;
     let url = format!("rtp://{addr}");
     let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
         .await
@@ -491,6 +589,8 @@ async fn rtsp_push_output_is_spread_over_the_pcr_span() {
     let mut first = None;
     let mut last = None;
     let mut frames = 0usize;
+    // Real time (not a paused test): the peer task is still reading frames
+    // off the socket, so wait for them with a short quiet timeout.
     while let Ok(Some((at, _len))) =
         tokio::time::timeout(Duration::from_millis(200), frame_rx.recv()).await
     {
@@ -534,7 +634,24 @@ async fn ffprobe_reads_the_pushed_udp_and_rtp_streams() {
         ),
     ] {
         let (specs, chunks) = muxed_fixture();
-        let port = test_fixtures::process::free_udp_port();
+        // An rtp:// probe sends its RTCP sender reports to port + 1: take a
+        // port pair and keep the RTCP socket bound (ffprobe binds the data
+        // port itself), so no other test's receiver can claim port + 1.
+        let port = if scheme == "rtp" {
+            // ffprobe's rtp demuxer binds both port and port + 1, so the
+            // probe takes a port pair: both reserved sockets are closed right
+            // here and ffprobe owns the pair while it listens (no other test
+            // in this process can be handed these ports again).
+            let pair = test_fixtures::process::free_udp_port_pair();
+            let port = pair.port();
+            let (data, rtcp) = pair.into_sockets();
+            drop(data);
+            drop(rtcp);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            port
+        } else {
+            test_fixtures::process::free_udp_port()
+        };
         let url = format!("{scheme}://127.0.0.1:{port}");
         let probe_for_url = url.clone();
         let probe = tokio::spawn(async move {
@@ -665,12 +782,14 @@ async fn udp_push_paces_a_40s_capture_over_its_whole_pcr_span() {
         "{max_interval:?}"
     );
 
-    let port = test_fixtures::process::free_udp_port();
-    let (addr, mut rx) = receiver(port, Carriage::RawTs).await;
+    let (addr, mut rx, expected) = raw_ts_receiver().await;
     let url = format!("udp://{addr}");
     let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
         .await
         .expect("connect udp");
+    expected
+        .set(sender_source(&transport, addr))
+        .expect("the expected source is set once");
     let egress = PushTransportEgress::new(transport);
     let started = tokio::time::Instant::now();
     tokio::select! {
@@ -699,12 +818,14 @@ async fn a_source_stall_causes_no_extra_hold() {
     let (specs, chunks) = muxed_fixture();
     let muxed: Vec<u8> = chunks.iter().flat_map(|c| c.iter().copied()).collect();
     let span = pcr_span(&muxed);
-    let port = test_fixtures::process::free_udp_port();
-    let (addr, _rx) = receiver(port, Carriage::RawTs).await;
+    let (addr, _rx, expected) = raw_ts_receiver().await;
     let url = format!("udp://{addr}");
     let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
         .await
         .expect("connect udp");
+    expected
+        .set(sender_source(&transport, addr))
+        .expect("the expected source is set once");
     let mut egress = PushTransportEgress::new(transport);
     assert!(matches!(
         egress.negotiate(&specs),
@@ -859,37 +980,32 @@ fn hand_time_at(anchors: &[RawAnchor], pos: u64) -> Option<i128> {
 #[tokio::test(start_paused = true)]
 async fn rtp_push_sends_rtcp_sender_reports_to_port_plus_one() {
     use rtp_packet::rtcp::SenderReport;
-    let (data_addr, mut data_rx, mut rtcp_rx) = loop {
-        let port = test_fixtures::process::free_udp_port();
-        if port == u16::MAX {
-            continue;
-        }
-        let Ok(data) = UdpSocket::bind(("127.0.0.1", port)).await else {
-            continue;
-        };
-        let Ok(rtcp) = UdpSocket::bind(("127.0.0.1", port + 1)).await else {
-            continue;
-        };
-        let addr = data.local_addr().expect("addr");
-        let collect = |socket: UdpSocket| {
-            let (tx, rx) = mpsc::channel::<Vec<u8>>(4096);
-            tokio::spawn(async move {
-                let mut buf = vec![0u8; 65_536];
-                loop {
-                    match socket.recv_from(&mut buf).await {
-                        Ok((n, _)) => {
-                            if tx.send(buf[..n].to_vec()).await.is_err() {
-                                return;
-                            }
+    let mut pair = test_fixtures::process::free_udp_port_pair();
+    let data = UdpSocket::from_std(pair.take_data().expect("the bound data socket"))
+        .expect("tokio data socket");
+    let rtcp = UdpSocket::from_std(pair.take_rtcp().expect("the bound RTCP socket"))
+        .expect("tokio RTCP socket");
+    let _reserved = pair;
+    let data_addr = data.local_addr().expect("addr");
+    let collect = |socket: UdpSocket| {
+        let (tx, rx) = mpsc::channel::<Vec<u8>>(4096);
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 65_536];
+            loop {
+                match socket.recv_from(&mut buf).await {
+                    Ok((n, _)) => {
+                        if tx.send(buf[..n].to_vec()).await.is_err() {
+                            return;
                         }
-                        Err(_) => return,
                     }
+                    Err(_) => return,
                 }
-            });
-            rx
-        };
-        break (addr, collect(data), collect(rtcp));
+            }
+        });
+        rx
     };
+    let mut data_rx = collect(data);
+    let mut rtcp_rx = collect(rtcp);
     let (specs, chunks) = muxed_fixture();
     let url = format!("rtp://{data_addr}");
     let transport = UdpTransport::connect(&url, &UdpTransportConfig::default())
@@ -902,19 +1018,18 @@ async fn rtp_push_sends_rtcp_sender_reports_to_port_plus_one() {
     }
     // The data port carries RTP payload type 33 only.
     let mut data_packets = 0usize;
-    while let Ok(Some(datagram)) =
-        tokio::time::timeout(Duration::from_millis(50), data_rx.recv()).await
-    {
+    for datagram in drain_all(&mut data_rx).await {
         let packet = RtpPacket::parse(&datagram).expect("an RTP packet on the data port");
         assert_eq!(packet.payload_type, PAYLOAD_TYPE, "payload type 33 only");
         data_packets += 1;
     }
     assert!(data_packets > 0, "RTP datagrams reached the data port");
     // The RTCP port (port + 1) carries a valid sender report.
-    let report = tokio::time::timeout(Duration::from_millis(100), rtcp_rx.recv())
+    let report = drain_all(&mut rtcp_rx)
         .await
-        .expect("an RTCP sender report on port + 1")
-        .expect("the rtcp channel is open");
+        .into_iter()
+        .next()
+        .expect("an RTCP sender report on port + 1");
     let report = <SenderReport as broadcast_core::Parse>::parse(&report)
         .expect("a valid RTCP sender report on port + 1");
     assert!(

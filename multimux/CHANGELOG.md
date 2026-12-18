@@ -9,6 +9,7 @@
 
 ### Added
 
+- `UdpTransport::local_addr`: the local address its sending socket is bound to (the source its datagrams carry).
 - `udp_push` output (issue #5018): pushes the route's MPEG-2 TS to a `udp://host:port` (raw TS, 1 to 7 whole TS packets per datagram, default 7) or `rtp://host:port` (RFC 2250 §2 through `rtp_packet::payload::mp2t::Packetiser`, payload type 33, 90 kHz, timestamps from the transmission-time PCR clock) destination. Config keys over `socket` (receive buffer, reuse flags, `send_ttl` = the IPv4 multicast TTL / IPv6 hop limit, `send_interface`), `datagram_packets` and `pacer` overrides (live-edge preset from `multimux::push::pacer_defaults`); the socket is opened through `broadcast_net::udp_bind::bind_udp` with the route's `UdpOptions`. The CLI gains `--udp-push <URL>`. `OutputKind::RtspPush` gains `pacer`.
 - `push::WriteOutcome` (the outcome of one bounded message write: `Written`, `TimedOut`, `Failed`) and `PushTransport::write_message_within(message, limit)`, which bounds each individual wire write of a message by `limit` without counting the transport's own pacing waits; the default bounds `write_message`. `UdpTransport` and `RtspTransport` override it, and `WriteOutcome` derives `Debug`.
 

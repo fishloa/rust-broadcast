@@ -17,6 +17,9 @@ use transmux::ir::{Sample, TrackSpec};
 use crate::defaults::PUSH_FLUSH_TIMEOUT;
 use crate::push::egress::FlushOutcome;
 
+/// Empty receiver polls in a row that mean "nothing more arrived".
+const IDLE_POLLS: usize = 2_000;
+
 /// The samples `PushTransportEgress::send` admits, in decode-time order from
 /// the first video sync sample.
 fn admitted_samples(
@@ -58,17 +61,14 @@ async fn push_and_collect(
     samples: Vec<(broadcast_core::ids::TrackId, Sample)>,
     cancel_second_flush: bool,
 ) -> Vec<(u16, Vec<u8>)> {
-    let socket = loop {
-        let port = test_fixtures::process::free_udp_port();
-        match UdpSocket::bind(("127.0.0.1", port)).await {
-            Ok(socket) => break socket,
-            Err(error) if error.kind() == std::io::ErrorKind::AddrInUse => continue,
-            Err(error) => panic!("bind receiver: {error}"),
-        }
-    };
+    let mut pair = test_fixtures::process::free_udp_port_pair();
+    let data = pair.take_data().expect("the bound data socket");
+    let rtcp_reserved = pair.take_rtcp().expect("the bound RTCP socket");
+    let socket = UdpSocket::from_std(data).expect("tokio socket");
     let addr = socket.local_addr().expect("local addr");
     let (tx, mut rx) = mpsc::channel::<Vec<u8>>(4096);
     tokio::spawn(async move {
+        let _rtcp_reserved = rtcp_reserved;
         let mut buf = vec![0u8; 65_536];
         loop {
             match socket.recv_from(&mut buf).await {
@@ -144,13 +144,30 @@ async fn push_and_collect(
     }
     egress.transport_mut().close();
 
-    let mut out = Vec::new();
-    while let Ok(Some(datagram)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await
-    {
-        let packet = RtpPacket::parse(&datagram).expect("RTP packet");
-        out.push((packet.sequence_number.get(), packet.payload.to_vec()));
+    // Drain without a timer: under a paused clock a timeout can fire before
+    // the socket's readiness reaches the receiver task.
+    let mut datagrams = Vec::new();
+    let mut idle = 0usize;
+    while idle < IDLE_POLLS {
+        match rx.try_recv() {
+            Ok(datagram) => {
+                datagrams.push(datagram);
+                idle = 0;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {
+                idle += 1;
+                tokio::task::yield_now().await;
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+        }
     }
-    out
+    datagrams
+        .iter()
+        .map(|datagram| {
+            let packet = RtpPacket::parse(datagram).expect("RTP packet");
+            (packet.sequence_number.get(), packet.payload.to_vec())
+        })
+        .collect()
 }
 
 /// A cancel or timeout while the paced flush waits keeps the queued message

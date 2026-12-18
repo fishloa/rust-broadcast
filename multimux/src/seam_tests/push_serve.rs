@@ -314,11 +314,24 @@ async fn a_udp_push_output_sends_ts_to_its_destination() {
         .expect("the origin never served the playlist");
     let mut buf = vec![0u8; 65_536];
     let mut datagrams = 0usize;
+    // The raw-TS receiver accepts only datagrams from the push transport's
+    // own source address: the first datagram names it (a loopback source),
+    // and every later one must come from the same address and port.
+    let mut source: Option<SocketAddr> = None;
     while datagrams < 3 {
-        let n = tokio::time::timeout(GUARD, receiver.recv(&mut buf))
+        let (n, from) = tokio::time::timeout(GUARD, receiver.recv_from(&mut buf))
             .await
             .expect("no UDP datagram reached the receiver")
             .expect("recv");
+        match source {
+            None => {
+                assert!(from.ip().is_loopback(), "source is loopback: {from}");
+                source = Some(from);
+            }
+            Some(expected) => {
+                assert_eq!(from, expected, "datagram from the push transport's source")
+            }
+        }
         assert_eq!(n, mpeg_ts::ts::TS_PACKET_SIZE, "one TS packet per datagram");
         assert_eq!(buf[0], 0x47, "TS sync byte");
         datagrams += 1;

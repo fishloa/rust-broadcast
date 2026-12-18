@@ -211,6 +211,20 @@ impl std::fmt::Debug for UdpTransport {
 }
 
 impl UdpTransport {
+    /// The local address the sending socket is bound to: the source address
+    /// its datagrams carry. The OS picks the port; the host is unspecified
+    /// (`0.0.0.0` or `::`) unless the destination's family requires it, so a
+    /// datagram's source is this port on the destination's address.
+    ///
+    /// # Errors
+    ///
+    /// [`UdpPushError::Closed`] once the transport is closed, or the socket's
+    /// address could not be read.
+    pub fn local_addr(&self) -> Result<SocketAddr, UdpPushError> {
+        let socket = self.socket.as_ref().ok_or(UdpPushError::Closed)?;
+        socket.local_addr().map_err(UdpPushError::Socket)
+    }
+
     /// Parse a `udp://host:port` or `rtp://host:port` URL into its address
     /// and carriage.
     ///

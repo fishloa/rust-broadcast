@@ -17,6 +17,9 @@ use transmux::ir::{Sample, TrackSpec};
 use crate::defaults::PUSH_FLUSH_TIMEOUT;
 use crate::push::egress::FlushOutcome;
 
+/// Empty receiver polls in a row that mean "nothing more arrived".
+const IDLE_POLLS: usize = 2_000;
+
 /// The samples `PushTransportEgress::send` admits, in decode-time order from
 /// the first video sync sample, up to `span` of media time.
 fn admitted_samples(
@@ -64,17 +67,16 @@ fn admitted_samples(
         .collect()
 }
 
-fn bind_receiver() -> (UdpSocket, std::net::SocketAddr) {
-    loop {
-        let port = test_fixtures::process::free_udp_port();
-        if let Ok(socket) = std::net::UdpSocket::bind(("127.0.0.1", port)) {
-            socket.set_nonblocking(true).expect("nonblocking");
-            return (
-                UdpSocket::from_std(socket).expect("tokio"),
-                ([127, 0, 0, 1], port).into(),
-            );
-        }
-    }
+/// An `rtp://` loopback receiver from a free port pair: the data socket on
+/// the even port and the RTCP socket (`port + 1`) held bound by the
+/// receiver task for its life, so no other test can claim `port + 1`.
+fn bind_receiver() -> (UdpSocket, std::net::SocketAddr, std::net::UdpSocket) {
+    let mut pair = test_fixtures::process::free_udp_port_pair();
+    let data = pair.take_data().expect("the bound data socket");
+    let rtcp = pair.take_rtcp().expect("the bound RTCP socket");
+    data.set_nonblocking(true).expect("nonblocking");
+    let addr = data.local_addr().expect("local addr");
+    (UdpSocket::from_std(data).expect("tokio"), addr, rtcp)
 }
 
 /// 15 s of `h264-aac-40s.ts` queued in one egress is delivered paced over its
@@ -89,9 +91,10 @@ async fn udp_push_flushes_15s_of_paced_media_without_timing_out() {
     let samples = admitted_samples(&media, span);
     assert!(!samples.is_empty(), "samples in the span");
 
-    let (socket, addr) = bind_receiver();
+    let (socket, addr, rtcp_reserved) = bind_receiver();
     let (tx, mut rx) = mpsc::channel::<usize>(16384);
     tokio::spawn(async move {
+        let _rtcp_reserved = rtcp_reserved;
         let mut buf = vec![0u8; 65_536];
         loop {
             match socket.recv_from(&mut buf).await {
@@ -148,9 +151,22 @@ async fn udp_push_flushes_15s_of_paced_media_without_timing_out() {
     );
     egress.transport_mut().close();
 
+    // Drain without a timer: under a paused clock a timeout can fire before
+    // the socket's readiness reaches the receiver task.
     let mut datagrams = 0usize;
-    while let Ok(Some(_)) = tokio::time::timeout(Duration::from_millis(50), rx.recv()).await {
-        datagrams += 1;
+    let mut idle = 0usize;
+    while idle < IDLE_POLLS {
+        match rx.try_recv() {
+            Ok(_) => {
+                datagrams += 1;
+                idle = 0;
+            }
+            Err(mpsc::error::TryRecvError::Empty) => {
+                idle += 1;
+                tokio::task::yield_now().await;
+            }
+            Err(mpsc::error::TryRecvError::Disconnected) => break,
+        }
     }
     assert!(datagrams > 0, "datagrams reached the receiver");
 }
