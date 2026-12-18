@@ -1189,6 +1189,7 @@ dependencies = [
  "rtmp-runtime",
  "rtp-packet",
  "serde",
+ "st291",
  "subtle",
  "thiserror",
  "zeroize",
