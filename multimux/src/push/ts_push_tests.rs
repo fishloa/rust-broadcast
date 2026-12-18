@@ -1317,3 +1317,167 @@ async fn a_paced_udp_push_graceful_close_delivers_the_interleave_tail_within_the
         "the graceful close took {closed_after:?}, over the close bound"
     );
 }
+
+/// What a [`SenderReportStall`] sender saw.
+#[cfg(all(feature = "whip", feature = "whep"))]
+#[derive(Default)]
+struct StallRecord {
+    /// Every RTP payload sent to the data port, in order.
+    data: Vec<Vec<u8>>,
+    /// Sender reports delivered to the RTCP port.
+    reports: usize,
+    /// Whether the first sender report send is blocked right now.
+    blocked: bool,
+}
+
+/// A datagram sender whose first send to the RTCP port never completes (the
+/// RTCP sender report stalls once); everything else is recorded.
+#[cfg(all(feature = "whip", feature = "whep"))]
+struct SenderReportStall {
+    record: Arc<std::sync::Mutex<StallRecord>>,
+    stalled_once: bool,
+}
+
+#[cfg(all(feature = "whip", feature = "whep"))]
+#[async_trait::async_trait]
+impl udp::TestSend for SenderReportStall {
+    async fn send_to(
+        &mut self,
+        datagram: &[u8],
+        dst: std::net::SocketAddr,
+    ) -> std::io::Result<usize> {
+        let rtcp = dst.port() % 2 == 1;
+        if rtcp && !self.stalled_once {
+            self.stalled_once = true;
+            if let Ok(mut record) = self.record.lock() {
+                record.blocked = true;
+            }
+            std::future::pending::<()>().await;
+        }
+        if let Ok(mut record) = self.record.lock() {
+            if rtcp {
+                record.reports += 1;
+            } else if let Ok(packet) =
+                <rtp_packet::RtpPacket as broadcast_core::Parse>::parse(datagram)
+            {
+                record.data.push(packet.payload.to_vec());
+            }
+        }
+        Ok(datagram.len())
+    }
+}
+
+/// An `rtp://` push whose RTCP sender report stalls once.
+#[cfg(all(feature = "whip", feature = "whep"))]
+struct StallingReportTransport {
+    inner: UdpTransport,
+}
+
+#[cfg(all(feature = "whip", feature = "whep"))]
+#[async_trait::async_trait]
+impl PushTransport for StallingReportTransport {
+    type Config = Arc<std::sync::Mutex<StallRecord>>;
+    type Error = UdpPushError;
+
+    async fn connect(url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+        let mut inner = UdpTransport::connect(url, &UdpTransportConfig::default()).await?;
+        inner.set_test_sender(Box::new(SenderReportStall {
+            record: Arc::clone(config),
+            stalled_once: false,
+        }));
+        Ok(Self { inner })
+    }
+
+    async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        self.inner.send(data).await
+    }
+
+    async fn write_message_within(
+        &mut self,
+        message: &[u8],
+        limit: Duration,
+    ) -> WriteOutcome<Self::Error> {
+        self.inner.write_message_within(message, limit).await
+    }
+
+    fn resumes_interrupted_writes(&self) -> bool {
+        self.inner.resumes_interrupted_writes()
+    }
+
+    fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
+        self.inner.media_muxer()
+    }
+
+    fn close(&mut self) {
+        self.inner.close();
+    }
+}
+
+/// A UDP/RTP push cancelled while a sender report send is stalled, after the
+/// message's data has left, closes gracefully: the message is not sent again
+/// (no duplicate TS), and the decode-order interleave's held tail follows it
+/// (every sample delivered once). A transport that could not resume its cut-off
+/// write would drop that tail instead.
+#[cfg(all(feature = "whip", feature = "whep"))]
+#[tokio::test(start_paused = true)]
+async fn a_udp_push_cancelled_in_a_sender_report_closes_with_no_duplicate_and_its_tail() {
+    let (video, audio) = fixture_specs();
+    let trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
+    let writer = trunk.writer().expect("the writer is free");
+    writer.set_tracks(vec![video.clone(), audio.clone()]);
+    let record = Arc::new(std::sync::Mutex::new(StallRecord::default()));
+    let cancel = CancellationToken::new();
+    let push = drive_push::<StallingReportTransport>(
+        Arc::clone(&trunk),
+        "rtp://127.0.0.1:9600".to_string(),
+        Arc::clone(&record),
+        PushFormat::Ts,
+        crate::config::default_push_reconnect(),
+        cancel.clone(),
+    );
+    let publish = async {
+        tokio::time::sleep(SETTLE).await;
+        for frame in 0..HELD_FRAMES {
+            let frame_ms = frame * FRAME_MS;
+            let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
+            writer.publish(
+                video.track_id,
+                media_plane::trunk::RetentionClass::Timed,
+                video_frame(ticks),
+            );
+            for step in 0..AUDIO_PER_FRAME {
+                let audio_ms = frame_ms + step * AUDIO_MS;
+                let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+                writer.publish(
+                    audio.track_id,
+                    media_plane::trunk::RetentionClass::Timed,
+                    audio_frame(ticks),
+                );
+            }
+        }
+        tokio::time::sleep(SETTLE).await;
+        assert!(
+            record.lock().map(|r| r.blocked).unwrap_or(false),
+            "the push is stalled in its first sender report"
+        );
+        cancel.cancel();
+    };
+    let (metrics, ()) = tokio::join!(push, publish);
+    let published = usize::try_from(HELD_FRAMES * (1 + AUDIO_PER_FRAME)).expect("small");
+    assert_eq!(
+        metrics.samples_sent(),
+        published as u64,
+        "the push took every sample"
+    );
+    let record = record.lock().expect("the record");
+    let stream: Vec<u8> = record.data.concat();
+    assert_eq!(
+        pes_starts(&stream),
+        published,
+        "every sample delivered exactly once: no resent message, the held tail written"
+    );
+    assert!(
+        record.reports >= 1,
+        "the stalled sender report is delivered at the close"
+    );
+}

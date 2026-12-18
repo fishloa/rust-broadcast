@@ -393,3 +393,66 @@ async fn raw_udp_connect_on_port_65535_succeeds() {
         .expect("a raw udp:// push on port 65535 connects");
     drop(transport);
 }
+
+/// A cancel while the RTCP sender report is being sent, after every data
+/// datagram of the message has left: the message counts as written, so the
+/// retry sends no data again (no duplicate TS) and delivers the report.
+#[tokio::test(start_paused = true)]
+async fn a_cancel_during_the_sender_report_never_resends_the_message_data() {
+    const PORT: u16 = 9505;
+    let (mut transport, sent, calls, pid) = transport_with_sender(
+        PORT,
+        vec![Step::Send, Step::Send, Step::Send, Step::Send, Step::Block],
+    )
+    .await;
+    let mut chunk = Vec::new();
+    chunk.extend(pcr_packet(pid, ms(1_000)));
+    chunk.extend(plain_packet(pid));
+    chunk.extend(plain_packet(pid));
+    chunk.extend(plain_packet(pid));
+
+    {
+        let mut write = Box::pin(transport.write_message_within(&chunk, Duration::from_secs(60)));
+        tokio::select! {
+            outcome = &mut write => panic!("the write finished too early: {outcome:?}"),
+            () = tokio::time::sleep(Duration::from_millis(500)) => {}
+        }
+    }
+    assert_eq!(
+        calls.lock().await.last().map(SocketAddr::port),
+        Some(PORT + 1),
+        "the write was cut off in the sender report send"
+    );
+    let outcome = transport
+        .write_message_within(&chunk, Duration::from_secs(60))
+        .await;
+    assert!(matches!(outcome, WriteOutcome::Written), "{outcome:?}");
+
+    let sent = sent.lock().await;
+    let data: Vec<Vec<u8>> = sent
+        .iter()
+        .filter(|(_, dst)| dst.port() == PORT)
+        .map(|(datagram, _)| {
+            RtpPacket::parse(datagram)
+                .expect("RTP packet")
+                .payload
+                .to_vec()
+        })
+        .collect();
+    assert_eq!(data.len(), 4, "every data datagram sent exactly once");
+    let packets: Vec<Vec<u8>> = chunk
+        .chunks(mpeg_ts::ts::TS_PACKET_SIZE)
+        .map(<[u8]>::to_vec)
+        .collect();
+    assert_eq!(
+        data, packets,
+        "the message's TS packets, each once, in order"
+    );
+    assert_eq!(
+        sent.iter()
+            .filter(|(_, dst)| dst.port() == PORT + 1)
+            .count(),
+        1,
+        "the cut-off sender report is delivered on the retry"
+    );
+}

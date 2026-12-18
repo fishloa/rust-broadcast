@@ -536,7 +536,10 @@ impl UdpTransport {
                 }
             }
         }
-        self.pending = None;
+        // Every data datagram has left: the pending message, with none left
+        // to send, now stands for the sender report step alone. A cancel or
+        // stall during that send leaves it so, and the retry of the message
+        // sends the report, never the data again.
         if self.carriage == Carriage::Rtp {
             let now = Instant::now();
             if self.rtcp.last_report().is_some() && self.rtcp.periodic_due(now) {
@@ -544,6 +547,7 @@ impl UdpTransport {
             }
             self.maybe_send_report(limit).await?;
         }
+        self.pending = None;
         Ok(())
     }
 
