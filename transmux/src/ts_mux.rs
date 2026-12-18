@@ -1025,12 +1025,14 @@ impl TsMuxStage {
             track.plan = Some(plan);
         }
         let pcr_pid = Self::choose_pcr_pid(&self.tracks);
-        if pcr_pid != self.pcr_pid {
-            // A PCR-only gap is filled on one PID at a time: a carrier change
-            // starts a fresh gap on the new PID.
-            self.last_pcr_at = None;
-            self.next_fill_at = None;
-            self.last_pcr_emitted = None;
+        if pcr_pid != self.pcr_pid
+            && let Some(pid) = pcr_pid
+        {
+            // The programme clock is one timeline whichever PID carries it:
+            // the fills keep their schedule on the new carrier, each carrying
+            // that PID's last continuity counter (an adaptation-only packet
+            // does not advance it, §2.4.3.3).
+            self.pcr_cc = self.continuity.next_for(pid).wrapping_sub(1) & CC_MASK;
         }
         self.pcr_pid = pcr_pid;
         self.pat = None;
@@ -1089,7 +1091,10 @@ impl TsMuxStage {
     /// and forget the old timeline's ordering keys, running decode times and
     /// PCR fill state, so the new time base's samples order among themselves
     /// and no PCR-only fill carries an old-timeline PCR after the break
-    /// (§2.4.3.5).
+    /// (§2.4.3.5). A break of every track also re-anchors the time origin on
+    /// the next sample's `dts` (a new time base that starts at the origin
+    /// again, wherever the source's timestamps went) and makes the PAT/PMT
+    /// due at the seam, from where they repeat on the new base.
     fn restart_timeline(&mut self, track: Option<TrackId>) -> Result<()> {
         self.release_all()?;
         self.mark_discontinuity(track);
@@ -1105,7 +1110,12 @@ impl TsMuxStage {
             }
         }
         self.last_fed_at = match track {
-            None => None,
+            None => {
+                self.origin = None;
+                self.psi_due = self.psi_interval_ticks.map(|_| 0);
+                self.prev_at = None;
+                None
+            }
             Some(_) => self.tracks.iter().map(|held| held.last_order).max(),
         };
         if pcr_track_restarts {
