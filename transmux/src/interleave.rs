@@ -78,6 +78,7 @@ struct HeldTrack {
     running: i64,
     seen_timed: bool,
     watermark: Option<i64>,
+    last_dts: Option<i64>,
     media: bool,
     untimed: bool,
     stalled: bool,
@@ -95,6 +96,7 @@ impl HeldTrack {
             running: 0,
             seen_timed: false,
             watermark: None,
+            last_dts: None,
             media,
             untimed: !media,
             stalled: false,
@@ -162,6 +164,7 @@ impl HeldTrack {
             }
             self.running = dts.saturating_add(duration);
             self.watermark = Some(self.running);
+            self.last_dts = Some(dts);
             self.enqueue(order, dts, sample);
         } else if sample.timing.is_none() {
             let key = self.running;
@@ -231,7 +234,6 @@ pub struct InterleaveStage {
     held_samples: usize,
     held_bytes: usize,
     ready: VecDeque<MuxInput>,
-    latest: Option<(i64, Timescale)>,
     degraded: u64,
     stalls: u64,
     damage: Option<Damage>,
@@ -249,7 +251,6 @@ impl InterleaveStage {
             held_samples: 0,
             held_bytes: 0,
             ready: VecDeque::new(),
-            latest: None,
             degraded: 0,
             stalls: 0,
             damage: None,
@@ -427,25 +428,26 @@ impl InterleaveStage {
         }
     }
 
-    fn note_latest(&mut self, index: usize, sample: &Sample) {
-        let held = &self.tracks[index];
-        let Some(dts) = sample.timing.and_then(|timing| timing.dts()) else {
-            return;
-        };
-        if !held.media {
-            return;
+    /// The latest decode time any media track has sent since its last
+    /// discontinuity, from timed samples only.
+    fn latest(&self) -> Option<(i64, Timescale)> {
+        let mut latest: Option<(i64, Timescale)> = None;
+        for held in self.tracks.iter().filter(|held| held.media) {
+            let Some(dts) = held.last_dts else {
+                continue;
+            };
+            let later = latest
+                .is_none_or(|(best, scale)| cmp_ticks(dts, held.timescale, best, scale).is_gt());
+            if later {
+                latest = Some((dts, held.timescale));
+            }
         }
-        let later = self
-            .latest
-            .is_none_or(|(latest, scale)| cmp_ticks(dts, held.timescale, latest, scale).is_gt());
-        if later {
-            self.latest = Some((dts, held.timescale));
-        }
+        latest
     }
 
     fn trails_past_lead(&self, candidate: usize) -> bool {
         let (Some(key), Some((latest, latest_scale))) =
-            (self.tracks[candidate].front_key(), self.latest)
+            (self.tracks[candidate].front_key(), self.latest())
         else {
             return false;
         };
@@ -498,7 +500,6 @@ impl InterleaveStage {
             .index_of(track)
             .ok_or(Error::UnannouncedTrack { track })?;
         self.account(&sample, true);
-        self.note_latest(index, &sample);
         let order = self.order;
         self.tracks[index].push(order, sample);
         self.release_ready();
@@ -532,6 +533,7 @@ impl Stage for InterleaveStage {
                 for held in &mut self.tracks {
                     if track.is_none_or(|named| named == held.track) {
                         held.watermark = None;
+                        held.last_dts = None;
                     }
                 }
                 self.ready.push_back(MuxInput::Discontinuity { track });

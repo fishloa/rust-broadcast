@@ -507,3 +507,63 @@ fn a_media_track_is_reevaluated_when_it_sends_timed_samples() {
         .expect("feed");
     assert_eq!(stage.held_samples(), 1, "the timed track holds again");
 }
+
+/// Media seconds the first timeline of the restart scenario starts at.
+const BEFORE_BREAK_MS: i64 = 3_600_000;
+/// Samples each track sends on either side of the break.
+const RESTART_SAMPLES: i64 = 250;
+/// How far track 2 runs ahead of track 1 in the feed, in milliseconds.
+const RESTART_SKEW_MS: i64 = 20;
+/// The step between one track's samples, in milliseconds.
+const RESTART_STEP_MS: i64 = 10;
+
+/// Feed both tracks from `origin` ms, track 2 `RESTART_SKEW_MS` ahead, and
+/// collect the released `(track, dts)` pairs.
+fn feed_restart_timeline(stage: &mut InterleaveStage, origin: i64, out: &mut Vec<(u32, i64)>) {
+    for step in 0..RESTART_SAMPLES {
+        let at = origin + step * RESTART_STEP_MS;
+        for (track, dts) in [(2, at + RESTART_SKEW_MS), (1, at)] {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: TrackId::new(track),
+                        sample: sample(dts, 10, 4),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("feed");
+            drain(stage, out);
+        }
+    }
+}
+
+/// A source restart (a backward `Discontinuity`) starts the lead comparison
+/// afresh: the new timeline keeps decode order and is never reported as
+/// trailing the old one.
+#[test]
+fn a_backward_discontinuity_resets_the_lead_reference() {
+    let mut stage = stage(
+        InterleaveOrder::Arrival,
+        limits(10_000, 1 << 20).with_max_lead(core::time::Duration::from_secs(1)),
+        &[(1, 1000), (2, 1000)],
+    );
+    let mut before = Vec::new();
+    feed_restart_timeline(&mut stage, BEFORE_BREAK_MS, &mut before);
+    while stage.take_damage().is_some() {}
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("break");
+    drain(&mut stage, &mut before);
+    let mut after = Vec::new();
+    feed_restart_timeline(&mut stage, 0, &mut after);
+    let inversions = after.windows(2).filter(|pair| pair[1].1 < pair[0].1).count();
+    let mut damage = 0;
+    while stage.take_damage().is_some() {
+        damage += 1;
+    }
+    assert_eq!(
+        (inversions, damage),
+        (0, 0),
+        "inversions and damage after the restart"
+    );
+}
