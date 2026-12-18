@@ -78,7 +78,9 @@ use transmux::ir::{Sample, TrackSpec};
 use transmux::mux_stage::{InterleaveOrder, InterleaveStage, MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
-use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP, push_interleave_limits};
+use crate::defaults::{
+    PUSH_CLOSE_FLUSH_TIMEOUT, PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP, push_interleave_limits,
+};
 
 pub use rtmp::{DroppedTrack, RtmpPushError, RtmpTransport, RtmpTransportConfig};
 pub use rtsp::{RtspPushError, RtspTransport, RtspTransportConfig};
@@ -614,7 +616,7 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 }
 
 /// Close a live egress gracefully: release everything its muxer still holds
-/// ([`PushTransportEgress::finish`]), write it within [`PUSH_FLUSH_TIMEOUT`],
+/// ([`PushTransportEgress::finish`]), write it within [`PUSH_CLOSE_FLUSH_TIMEOUT`],
 /// then close the transport. A reconnect or failure retires its egress
 /// without this, because that transport is dead: the samples its muxer held
 /// are discarded with it. So is the tail of an egress whose last write was cut
@@ -634,11 +636,13 @@ pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTranspor
 
 async fn write_held_tail<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
     match egress.finish() {
-        Ok(()) => match tokio::time::timeout(PUSH_FLUSH_TIMEOUT, egress.flush_transmit()).await {
+        Ok(()) => match tokio::time::timeout(PUSH_CLOSE_FLUSH_TIMEOUT, egress.flush_transmit())
+            .await
+        {
             Ok(Ok(())) => {}
             Ok(Err(error)) => tracing::warn!(%error, "push close could not write the held tail"),
             Err(_) => tracing::warn!(
-                timeout = ?PUSH_FLUSH_TIMEOUT,
+                timeout = ?PUSH_CLOSE_FLUSH_TIMEOUT,
                 "push close timed out writing the held tail"
             ),
         },

@@ -1005,3 +1005,97 @@ async fn a_cancelled_partial_write_gets_no_tail() {
         "the receiver sees a continuity error after the cut-off message"
     );
 }
+
+/// A TS push transport whose peer dies when the test says so: every write
+/// after that blocks for ever, and the graceful close (the SRT shutdown)
+/// records that it ran.
+struct DyingPeerTransport {
+    mux: TsPushMux,
+    state: Arc<DyingPeer>,
+}
+
+/// What the test and a [`DyingPeerTransport`] share.
+#[derive(Default)]
+struct DyingPeer {
+    dead: std::sync::atomic::AtomicBool,
+    shutdown_sent: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl PushTransport for DyingPeerTransport {
+    type Config = Arc<DyingPeer>;
+    type Error = CapturingError;
+
+    async fn connect(_url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+        Ok(Self {
+            mux: TsPushMux::new(),
+            state: Arc::clone(config),
+        })
+    }
+
+    async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
+        if self.state.dead.load(Ordering::Relaxed) {
+            std::future::pending::<()>().await;
+        }
+        Ok(())
+    }
+
+    fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
+        Some(&mut self.mux)
+    }
+
+    fn close(&mut self) {}
+
+    async fn close_gracefully(&mut self) -> Result<(), Self::Error> {
+        self.state.shutdown_sent.store(true, Ordering::Relaxed);
+        Ok(())
+    }
+}
+
+/// A push cancelled while its peer is dead still closes gracefully (sends
+/// the SRT shutdown) within the egress rebind grace: the held tail's write is
+/// bounded shorter than that grace.
+#[tokio::test(start_paused = true)]
+async fn a_close_to_a_dead_peer_shuts_down_within_the_rebind_grace() {
+    let (video, audio) = fixture_specs();
+    let mut silent = audio.clone();
+    silent.track_id = other_id(&[&video, &audio]);
+    let trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
+    let writer = trunk.writer().expect("the writer is free");
+    writer.set_tracks(vec![video.clone(), audio.clone(), silent]);
+    let peer = Arc::new(DyingPeer::default());
+    let cancel = CancellationToken::new();
+    let push = drive_push::<DyingPeerTransport>(
+        Arc::clone(&trunk),
+        "push://receiver/live".to_string(),
+        Arc::clone(&peer),
+        PushFormat::Ts,
+        crate::config::default_push_reconnect(),
+        cancel.clone(),
+    );
+    let mut push = std::pin::pin!(push);
+    let publish = async {
+        tokio::time::sleep(SETTLE).await;
+        for frame in 0..HELD_FRAMES {
+            let ticks = frame * FRAME_MS * i64::from(video.timescale.get()) / 1_000;
+            writer.publish(
+                video.track_id,
+                media_plane::trunk::RetentionClass::Timed,
+                video_frame(ticks),
+            );
+        }
+        tokio::time::sleep(SETTLE).await;
+        peer.dead.store(true, Ordering::Relaxed);
+        cancel.cancel();
+    };
+    tokio::select! {
+        _ = &mut push => panic!("the push ended before its cancel"),
+        () = publish => {}
+    }
+    let closed = tokio::time::timeout(crate::defaults::EGRESS_REBIND_GRACE, &mut push).await;
+    assert!(closed.is_ok(), "the close outlived the rebind grace");
+    assert!(
+        peer.shutdown_sent.load(Ordering::Relaxed),
+        "the graceful close (SRT shutdown) ran"
+    );
+}

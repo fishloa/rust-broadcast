@@ -23,6 +23,22 @@ pub(crate) const CMAF_PUSH_MAX_FILL: Duration = Duration::from_secs(10);
 /// which must neither wedge the task nor outlive a cancel.
 pub(crate) const PUSH_FLUSH_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// How long a route's egress supervisor waits for an egress task to wind down
+/// after its `Trunk` is replaced or the route is cancelled, before it drops
+/// the task.
+pub(crate) const EGRESS_REBIND_GRACE: Duration = Duration::from_secs(5);
+
+/// The longest a graceful push close spends writing the muxer's held tail:
+/// 4 s, shorter than [`EGRESS_REBIND_GRACE`], so the transport's own graceful
+/// close (the SRT shutdown) still runs before the supervisor drops the task,
+/// even when the peer has stopped consuming.
+pub(crate) const PUSH_CLOSE_FLUSH_TIMEOUT: Duration = Duration::from_secs(4);
+
+const _: () = assert!(
+    PUSH_CLOSE_FLUSH_TIMEOUT.as_nanos() < EGRESS_REBIND_GRACE.as_nanos(),
+    "the close flush must end inside the egress rebind grace"
+);
+
 /// The largest unflagged PCR-to-PCR step the RTSP push's RTP clock follows
 /// as one time base; a larger step, either way, re-anchors the clock so the
 /// RTP timestamps continue instead of jumping. ETSI TR 101 290 v1.4.1
