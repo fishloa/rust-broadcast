@@ -88,8 +88,10 @@ pub(crate) const PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
 /// The most media time a push's decode-order interleave waits for a track
 /// that has fallen silent or ended: 1 s, the most coded audio and video meant
 /// to be presented together may lie apart in a Transport Stream (Rec. ITU-T
-/// H.222.0 | ISO/IEC 13818-1 §2.4.2.7, the one-second T-STD buffer delay), so
-/// a live track further behind than that is not coming.
+/// H.222.0 | ISO/IEC 13818-1 §2.4.2.7, the one-second T-STD buffer delay).
+/// A track that keeps sending is waited for however far behind it runs: that
+/// hold is bounded only by the interleave's sample and byte limits, and a
+/// limit that trips is reported as damage.
 ///
 /// A source that pauses one track for longer than this while another goes on
 /// (outside that §2.4.2.7 bound) is given up on for the pause: its samples

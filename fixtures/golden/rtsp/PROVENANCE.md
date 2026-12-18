@@ -202,7 +202,7 @@ that move: never regenerate it.
   fields are masked as above, so the diff is the moved sender report and its live counts.
 - Re-blessed for #5022: the first second of `h264-aac.ts` starts with audio, so the TS muxer now
   opens the programme clock with a PCR-only packet on the PCR PID ahead of the first PES (no PES
-  precedes the first PCR, ISO/IEC 13818-1 §2.4.3.5) and fills it until the video's first PCR;
+  precedes the first PCR, ISO/IEC 13818-1 §2.4.2 and §2.7.2) and fills it until the video's first PCR;
   the push interleave also feeds the muxer in decode order. The RTP payloads change accordingly.
 
 Pinned by `multimux/src/seam_tests/push_rtsp_wire.rs`:

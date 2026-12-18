@@ -1325,9 +1325,10 @@ impl TsMuxStage {
     /// of any of its packets, so no PES of the base precedes its clock; the
     /// fill schedule starts from it. A new base after a full-stream break is
     /// `flagged` discontinuous and consumes the PCR PID's pending mark
-    /// (§2.4.3.5); the stream's first base opens unflagged, here only when its
-    /// first sample is not on the PCR PID (a PCR-carrying sample opens the
-    /// clock itself).
+    /// (§2.4.3.5); the stream's first base opens unflagged (T-STD timing,
+    /// §2.4.2, with the PCR interval of §2.7.2), here only when its first
+    /// sample is not on the PCR PID (a PCR-carrying sample opens the clock
+    /// itself).
     fn emit_clock_pcr(&mut self, key: u64, flagged: bool) {
         let Some(pid) = self.pcr_pid else {
             return;

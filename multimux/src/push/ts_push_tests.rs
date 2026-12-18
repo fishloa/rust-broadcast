@@ -44,7 +44,7 @@ struct MainReplay {
     tail_fills: usize,
     /// PCR-only packets the branch writes ahead of the PCR track's first
     /// sample: a stream whose first sample is not on the PCR PID opens its
-    /// clock there, so no PES precedes the first PCR (§2.4.3.5), and the
+    /// clock there, so no PES precedes the first PCR (T-STD timing, §2.4.2), and the
     /// clock is filled every maximum PCR interval until the PCR track starts
     /// (§2.7.2); `main` wrote those PES with no PCR at all.
     opening_fills: usize,
