@@ -257,22 +257,6 @@ impl PushTransport for CapturingTsTransport {
     fn close(&mut self) {}
 }
 
-/// Every `discontinuity_indicator` set in `stream`'s adaptation fields.
-fn discontinuity_flags(stream: &[u8]) -> usize {
-    stream
-        .chunks_exact(PKT)
-        .filter_map(|raw| TsPacket::parse(raw).ok())
-        .filter_map(|packet| packet.adaptation_field().and_then(Result::ok))
-        .filter(|field| field.discontinuity_indicator)
-        .count()
-}
-
-/// What one replay through the production egress sequence produced.
-struct EgressReplay {
-    stream: Vec<u8>,
-    max_held: usize,
-}
-
 /// `StreamingTsDemux`'s emission order of `rel`, as the tracks announced before
 /// the first sample and the samples in emission order.
 fn emission_order(rel: &str) -> (Vec<TrackSpec>, Vec<(TrackId, Sample)>) {
@@ -305,71 +289,6 @@ fn emission_order(rel: &str) -> (Vec<TrackSpec>, Vec<(TrackId, Sample)>) {
     (specs, samples)
 }
 
-/// Replay `rel` through a `PushTransportEgress` over the real `TsPushMux`,
-/// one sample per driving-loop iteration, calling the egress exactly as
-/// `drive_push` does on each iteration and closing it as a graceful close
-/// does.
-async fn replay_through_the_egress(rel: &str) -> EgressReplay {
-    let (specs, samples) = emission_order(rel);
-    let transport = CapturingTsTransport::connect("", &())
-        .await
-        .expect("connect");
-    let mut egress = egress::PushTransportEgress::new(transport);
-    assert!(
-        matches!(
-            media_plane::egress::PushEgress::negotiate(&mut egress, &specs),
-            media_plane::egress::NegotiationOutcome::Accepted(_)
-        ),
-        "{rel}: negotiate"
-    );
-    let cancel = CancellationToken::new();
-    let mut max_held = 0;
-    for (track_id, sample) in samples {
-        media_plane::egress::PushEgress::send(
-            &mut egress,
-            &SampleCursorItem::Timed { track_id, sample },
-        )
-        .expect("send");
-        let outcome = egress
-            .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
-            .await;
-        assert!(
-            matches!(outcome, egress::FlushOutcome::Flushed),
-            "{rel}: flush"
-        );
-        let held = egress
-            .transport_mut()
-            .mux
-            .as_ref()
-            .map_or(0, |mux| mux.interleave.held_samples());
-        max_held = max_held.max(held);
-    }
-    finish_and_close(&mut egress).await;
-    let stream = core::mem::take(&mut egress.transport_mut().written);
-    EgressReplay { stream, max_held }
-}
-
-/// The production per-iteration egress sequence over `StreamingTsDemux`'s
-/// emission order: the interleave holds samples between iterations, so no PCR
-/// steps backwards and no PCR is flagged discontinuous.
-#[tokio::test]
-async fn the_drive_push_sequence_keeps_the_interleave_and_the_pcr_order() {
-    for rel in REPLAYED {
-        let replay = replay_through_the_egress(rel).await;
-        let (backward, _) = pcr_order(&replay.stream);
-        assert_eq!(backward, 0, "{rel}: PCR steps backwards");
-        assert_eq!(
-            discontinuity_flags(&replay.stream),
-            0,
-            "{rel}: discontinuity flags"
-        );
-        assert!(
-            replay.max_held > 0,
-            "{rel}: the interleave never held a sample"
-        );
-    }
-}
-
 /// `(fill packets after the last PCR-carrying sample packet, PAT and PMT
 /// packets)` in `stream`.
 fn tail_fills_and_psi(stream: &[u8]) -> (usize, usize) {
@@ -397,10 +316,13 @@ fn tail_fills_and_psi(stream: &[u8]) -> (usize, usize) {
 /// The replay ended with the interleave finished writes every media packet
 /// `main` wrote; the only additions are the audio-tail fills and the PSI
 /// repetitions `main` skipped, each an exact count.
+///
+/// One lap: `main`'s measured baseline has no discontinuity to compare with;
+/// the lapped replays below carry the breaks.
 #[tokio::test]
 async fn the_finished_replay_matches_main_but_for_the_audio_tail_and_psi() {
     for main in MAIN_REPLAYS {
-        let replay = replay_through_the_egress(main.rel).await;
+        let replay = replay_laps(main.rel, 1, false).await;
         let rel = main.rel;
         let (_, fills) = pcr_order(&replay.stream);
         let (tail_fills, psi) = tail_fills_and_psi(&replay.stream);
@@ -747,4 +669,202 @@ async fn a_drain_error_is_reported_not_flushed() {
         !matches!(flush_result(&outcome), FlushResult::Flushed),
         "the session is not told the flush succeeded"
     );
+}
+
+/// Laps the discontinuity replays run, each one a fresh timeline after a
+/// `Discontinuity` that restarts the timestamps.
+const LAPS: usize = 5;
+/// SCTE-35 `stream_type` (ANSI/SCTE 35 §8.1, user private 0x86).
+const SCTE35_STREAM_TYPE: u8 = 0x86;
+/// Media samples between two SCTE-35 cues in the cue replays.
+const CUE_EVERY: usize = 50;
+
+/// An SCTE-35 track: `splice_info_section`s carried on their own PID.
+fn scte35_spec(track_id: TrackId) -> TrackSpec {
+    TrackSpec::new(
+        track_id,
+        test_harness::values::timescale(90_000),
+        transmux::CodecConfig::Data {
+            identity: transmux::ir::DataIdentity::Ts {
+                stream_type: SCTE35_STREAM_TYPE,
+                descriptors: Vec::new(),
+                carriage: transmux::ir::DataCarriage::Sections,
+            },
+        },
+    )
+}
+
+/// One untimed SCTE-35 `splice_null` cue.
+fn scte35_cue() -> Sample {
+    let section = scte35_splice::SpliceInfoSection::new_clear(
+        scte35_splice::commands::AnyCommand::SpliceNull(scte35_splice::commands::SpliceNull),
+        scte35_splice::descriptor_loop::SpliceDescriptorLoop::new(&[]),
+    );
+    let bytes = broadcast_core::Serialize::try_to_bytes(&section).expect("a splice_null section");
+    Sample::new(bytes, None, None, None, true).expect("an untimed cue")
+}
+
+/// What one lapped replay produced, and the units the receiver must see.
+struct LappedReplay {
+    stream: Vec<u8>,
+    delivered_units: usize,
+    max_held: usize,
+}
+
+/// Replay `rel` `laps` times through the production egress sequence (one
+/// sample per driving-loop iteration, calling the egress exactly as
+/// `drive_push` does), a
+/// `Discontinuity` between laps with each lap's timestamps restarting, with an
+/// SCTE-35 cue every `CUE_EVERY` samples when `cues` is set, then close it as
+/// a graceful close does.
+async fn replay_laps(rel: &str, laps: usize, cues: bool) -> LappedReplay {
+    let (mut specs, samples) = emission_order(rel);
+    let cue_track = other_id(&specs.iter().collect::<Vec<_>>());
+    if cues {
+        specs.push(scte35_spec(cue_track));
+    }
+    let video_tracks: Vec<TrackId> = specs
+        .iter()
+        .filter(|s| s.config.is_video())
+        .map(|s| s.track_id)
+        .collect();
+    let transport = CapturingTsTransport::connect("", &())
+        .await
+        .expect("connect");
+    let mut egress = egress::PushTransportEgress::new(transport);
+    assert!(
+        matches!(
+            media_plane::egress::PushEgress::negotiate(&mut egress, &specs),
+            media_plane::egress::NegotiationOutcome::Accepted(_)
+        ),
+        "{rel}: negotiate"
+    );
+    let cancel = CancellationToken::new();
+    let mut gate_open = false;
+    let mut delivered_units = 0;
+    let mut max_held = 0;
+    let mut lap_items: Vec<(TrackId, Sample)> = Vec::new();
+    for (index, (track_id, sample)) in samples.into_iter().enumerate() {
+        if cues && index % CUE_EVERY == 0 {
+            lap_items.push((cue_track, scte35_cue()));
+        }
+        lap_items.push((track_id, sample));
+    }
+    for lap in 0..laps {
+        if lap > 0 {
+            media_plane::egress::PushEgress::send(&mut egress, &SampleCursorItem::Discontinuity)
+                .expect("discontinuity");
+        }
+        for (track_id, sample) in &lap_items {
+            let video = video_tracks.contains(track_id);
+            gate_open = gate_open || (video && sample.flags.is_sync);
+            if gate_open {
+                delivered_units += 1;
+            }
+            media_plane::egress::PushEgress::send(
+                &mut egress,
+                &SampleCursorItem::Timed {
+                    track_id: *track_id,
+                    sample: sample.clone(),
+                },
+            )
+            .expect("send");
+            let outcome = egress
+                .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
+                .await;
+            assert!(
+                matches!(outcome, egress::FlushOutcome::Flushed),
+                "{rel}: flush"
+            );
+            let held = egress
+                .transport_mut()
+                .mux
+                .as_ref()
+                .map_or(0, |mux| mux.interleave.held_samples());
+            max_held = max_held.max(held);
+        }
+    }
+    finish_and_close(&mut egress).await;
+    let stream = core::mem::take(&mut egress.transport_mut().written);
+    LappedReplay {
+        stream,
+        delivered_units,
+        max_held,
+    }
+}
+
+/// `(discontinuity flags per PID, backward PCR steps, flagged backward PCR
+/// steps)`: a backward step is flagged when the packet carrying the later PCR
+/// sets `discontinuity_indicator`.
+fn break_marks(stream: &[u8]) -> (std::collections::BTreeMap<u16, usize>, usize, usize) {
+    let mut flags = std::collections::BTreeMap::new();
+    for packet in stream
+        .chunks_exact(PKT)
+        .filter_map(|raw| TsPacket::parse(raw).ok())
+    {
+        if let Some(Ok(field)) = packet.adaptation_field()
+            && field.discontinuity_indicator
+        {
+            *flags.entry(packet.header.pid.value()).or_insert(0) += 1;
+        }
+    }
+    let anchors = pcr_anchors(stream);
+    let pcr_pid = anchors.first().expect("a first PCR").0;
+    let pcrs: Vec<(u64, bool)> = anchors
+        .into_iter()
+        .filter(|a| a.0 == pcr_pid)
+        .map(|a| (a.1, a.2))
+        .collect();
+    let backward: Vec<bool> = pcrs
+        .windows(2)
+        .filter(|pair| pcr_signed_distance(pair[0].0, pair[1].0) < 0)
+        .map(|pair| pair[1].1)
+        .collect();
+    let flagged = backward.iter().filter(|flagged| **flagged).count();
+    (flags, backward.len(), flagged)
+}
+
+/// Assert one lapped replay: one flagged PCR step and one mark per PID per
+/// break, no PCR of the old timeline after a break, every unit delivered.
+fn assert_laps(rel: &str, replay: &LappedReplay) {
+    let breaks = LAPS - 1;
+    let (flags, backward, flagged) = break_marks(&replay.stream);
+    assert_eq!(
+        (backward, flagged),
+        (breaks, breaks),
+        "{rel}: (backward PCR steps, flagged ones) over {LAPS} laps"
+    );
+    assert!(
+        flags.values().all(|count| *count == breaks),
+        "{rel}: discontinuity marks per PID {flags:?}, expected {breaks} each"
+    );
+    assert_eq!(
+        pes_starts(&replay.stream),
+        replay.delivered_units,
+        "{rel}: units delivered"
+    );
+    assert!(
+        replay.max_held > 0,
+        "{rel}: the interleave never held a sample"
+    );
+}
+
+/// Five laps of each capture in `StreamingTsDemux`'s emission order with a
+/// `Discontinuity` between them, through the production egress sequence: the
+/// interleave holds samples between iterations, each break is one flagged PCR
+/// step and one mark per PID, no other PCR steps backwards, and the fills never
+/// carry the old timeline's PCR after a break.
+#[tokio::test]
+async fn laps_with_discontinuities_flag_each_break_once() {
+    for rel in REPLAYED {
+        assert_laps(rel, &replay_laps(rel, LAPS, false).await);
+    }
+}
+
+/// The same laps with SCTE-35 cues in the stream.
+#[tokio::test]
+async fn laps_with_discontinuities_and_scte35_cues_flag_each_break_once() {
+    for rel in REPLAYED {
+        assert_laps(rel, &replay_laps(rel, LAPS, true).await);
+    }
 }

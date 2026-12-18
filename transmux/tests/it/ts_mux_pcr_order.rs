@@ -354,3 +354,65 @@ fn a_backward_pcr_and_a_gap_are_both_reported() {
         "the gap is reported: {kinds:?}"
     );
 }
+
+/// Video frames per lap of the restart scenario.
+const LAP_FRAMES: i64 = 25;
+
+/// A `Discontinuity` before a lap that restarts the timestamps is a new time
+/// base, not a backward PCR or a PCR gap: nothing is reported as damage, and
+/// no PCR after the break belongs to the old timeline.
+#[test]
+fn a_restart_after_a_discontinuity_is_not_damage() {
+    let (mut stage, video, audio) = stage_with(CAP);
+    let mut out = Vec::new();
+    let lap = |stage: &mut TsMuxStage, out: &mut Vec<u8>| {
+        for frame in 0..LAP_FRAMES {
+            let frame_ms = frame * FRAME_MS;
+            feed_and_drain(
+                stage,
+                MuxInput::Sample {
+                    track: video.track_id,
+                    sample: video_sample(frame_ms * TICKS_PER_MS_90K),
+                },
+                out,
+            );
+            feed_and_drain(
+                stage,
+                MuxInput::Sample {
+                    track: audio.track_id,
+                    sample: audio_sample(frame_ms * TICKS_PER_MS_48K),
+                },
+                out,
+            );
+        }
+    };
+    lap(&mut stage, &mut out);
+    feed_and_drain(
+        &mut stage,
+        MuxInput::Discontinuity { track: None },
+        &mut out,
+    );
+    let first_lap = out.len();
+    lap(&mut stage, &mut out);
+    Stage::finish(&mut stage).expect("finish");
+    drain(&mut stage, &mut out);
+    let mut damage = Vec::new();
+    while let Some(report) = stage.take_damage() {
+        damage.push(report.what());
+    }
+    assert!(
+        damage.is_empty(),
+        "a signalled restart is not damage: {damage:?}"
+    );
+    let (_, after) = pcr_anchors(&out[first_lap..]);
+    assert!(
+        after.first().is_some_and(|anchor| anchor.discontinuity),
+        "the first PCR after the break is the new time base's, flagged"
+    );
+    assert!(
+        after
+            .windows(2)
+            .all(|pair| pcr_signed_distance(pair[0].ticks, pair[1].ticks) > 0),
+        "no PCR after the break steps back to the old timeline"
+    );
+}

@@ -1084,6 +1084,36 @@ impl TsMuxStage {
         }
     }
 
+    /// A timeline break before the next sample of `track` (every track when
+    /// `None`): release the packets held on the old timeline, arm the marks,
+    /// and forget the old timeline's ordering keys and PCR fill state, so the
+    /// new time base's samples order among themselves and no PCR-only fill
+    /// carries an old-timeline PCR after the break (§2.4.3.5).
+    fn restart_timeline(&mut self, track: Option<TrackId>) -> Result<()> {
+        self.release_all()?;
+        self.mark_discontinuity(track);
+        let mut pcr_track_restarts = false;
+        for held in &mut self.tracks {
+            if track.is_none_or(|named| named == held.spec.track_id) {
+                held.last_order = 0;
+                pcr_track_restarts |= held
+                    .plan
+                    .as_ref()
+                    .is_some_and(|plan| self.pcr_pid == Some(plan.pid));
+            }
+        }
+        self.last_fed_at = match track {
+            None => None,
+            Some(_) => self.tracks.iter().map(|held| held.last_order).max(),
+        };
+        if pcr_track_restarts {
+            self.last_pcr_at = None;
+            self.next_fill_at = None;
+            self.last_pcr_emitted = None;
+        }
+        Ok(())
+    }
+
     /// Take `pid`'s pending discontinuity mark, if it has one.
     fn take_discontinuity_mark(&mut self, pid: Pid) -> bool {
         match self
@@ -1410,10 +1440,7 @@ impl Stage for TsMuxStage {
         match input {
             MuxInput::Track(spec) => self.announce(*spec),
             MuxInput::Sample { track, sample } => self.push_sample(track, sample),
-            MuxInput::Discontinuity { track } => {
-                self.mark_discontinuity(track);
-                Ok(())
-            }
+            MuxInput::Discontinuity { track } => self.restart_timeline(track),
             MuxInput::TrackRemoved { track } => self.remove_track(track),
             MuxInput::Flush => self.release_all(),
         }
