@@ -99,7 +99,11 @@ fn pts_33bit_wrap_through_session_playout() {
     while let Some(e) = session.next_event() {
         evs.push(e);
     }
-    // Sample PTS monotone (video track).
+    // Sample PTS monotone (video track), and the 33-bit boundary crossed:
+    // the demux unwraps every PID against the first one delivered (a bounded
+    // audio PES completes before the first unbounded video PES, so its PTS
+    // 9 000 anchors the program), and the video PTS then run from -1 000 past
+    // zero — the same instant modulo 2^33 as `WRAP - 1 000` past `WRAP`.
     let mut last: Option<i64> = None;
     let mut saw_wrap = false;
     for e in &evs {
@@ -110,6 +114,9 @@ fn pts_33bit_wrap_through_session_playout() {
             if let Some(p) = sample.timing.and_then(|t| t.pts()) {
                 if let Some(l) = last {
                     assert!(p >= l, "non-monotone sample pts: {l} -> {p}");
+                    if l.rem_euclid(WRAP) > p.rem_euclid(WRAP) {
+                        saw_wrap = true;
+                    }
                 }
                 if p >= WRAP {
                     saw_wrap = true;

@@ -49,6 +49,31 @@ fn baseline(ts: &[u8]) -> Vec<SampleRec> {
     .samples()
 }
 
+/// The lossy live capture (`LIVE_CAPTURE`) lost transport packets throughout, so
+/// nearly every PES crosses a continuity gap: under the default `Drop` policy
+/// `PesAssembler` discards them (ISO/IEC 13818-1 §2.4.3.3) and no track
+/// resolves from the 1.5 MB prefix, whereas the transport is what is under
+/// test here. `DeliverFlagged` is the policy for a capture that lost packets:
+/// the damaged units are handed on flagged, so both the HTTP baseline and the
+/// SRT caller see the same samples.
+fn delivering(mut config: broadcast_client::Config) -> broadcast_client::Config {
+    config.ts_http = config.ts_http.with_ts_demux(
+        test_harness::client::DEFAULT_TS_DEMUX
+            .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged),
+    );
+    config
+}
+
+fn delivering_baseline(ts: &[u8]) -> Vec<SampleRec> {
+    replay_paced(
+        ts,
+        delivering(test_harness::client::config()),
+        PAYLOAD_PACKETS * TS_PACKET,
+        FAST_BPS,
+    )
+    .samples()
+}
+
 #[test]
 fn the_caller_plays_a_srt_runtime_listener_stream_exactly() {
     let ts = test_fixtures::read(SMALL);
@@ -107,7 +132,7 @@ fn libsrt_stream_is_intact(passphrase: Option<&str>, key_length: SrtKeyLength, t
         return;
     };
     let ts = &ts[..LIVE_PREFIX_BYTES / TS_PACKET * TS_PACKET];
-    let want: BTreeMap<(String, Option<i64>), u64> = baseline(ts)
+    let want: BTreeMap<(String, Option<i64>), u64> = delivering_baseline(ts)
         .into_iter()
         .map(|s| ((s.track, s.dts), s.hash))
         .collect();
@@ -133,7 +158,7 @@ fn libsrt_stream_is_intact(passphrase: Option<&str>, key_length: SrtKeyLength, t
             .spawn()
             .expect("spawn srt-live-transmit"),
     );
-    let mut config = config_with_seed(test_harness::client::config());
+    let mut config = config_with_seed(delivering(test_harness::client::config()));
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));
     if let Some(p) = passphrase {
         config.srt.encryption = Some(SrtEncryption::new(p, key_length));
@@ -327,7 +352,7 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
         return;
     };
     let ts = &ts[..LIVE_PREFIX_BYTES / TS_PACKET * TS_PACKET];
-    let want: BTreeMap<(String, Option<i64>), u64> = baseline(ts)
+    let want: BTreeMap<(String, Option<i64>), u64> = delivering_baseline(ts)
         .into_iter()
         .map(|s| ((s.track, s.dts), s.hash))
         .collect();
@@ -347,7 +372,7 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
             .expect("spawn srt-live-transmit"),
     );
     let proxy = LossyProxy::start(srt_port);
-    let mut config = config_with_seed(test_harness::client::config());
+    let mut config = config_with_seed(delivering(test_harness::client::config()));
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));
     let mut host = WireHost::open(&format!("srt://127.0.0.1:{}", proxy.port), config);
     let datagrams = ts_datagrams(ts, PAYLOAD_PACKETS);
