@@ -18,9 +18,9 @@
 use broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok;
 use std::collections::BTreeMap;
 use test_harness::ac3::eac3_bsi;
+use transmux::UnitLossPolicy;
 use transmux::pipeline::CodecConfig;
 use transmux::ts_demux::{DemuxEvent, StreamingTsDemux};
-use transmux::UnitLossPolicy;
 
 const WHO: &str = "transmux/tests/it/ac3_syncframe_salvage.rs";
 
@@ -28,9 +28,8 @@ const WHO: &str = "transmux/tests/it/ac3_syncframe_salvage.rs";
 type Shape = BTreeMap<u16, (usize, usize, usize)>;
 
 fn run_ts(bytes: &[u8], policy: UnitLossPolicy) -> (Shape, Vec<Vec<u8>>, usize, usize) {
-    let mut demux = StreamingTsDemux::new(
-        test_harness::collect::ts_limits().with_damaged_units(policy),
-    );
+    let mut demux =
+        StreamingTsDemux::new(test_harness::collect::ts_limits().with_damaged_units(policy));
     for chunk in bytes.chunks(64 * 1024) {
         demux.feed(chunk).expect("valid timing");
     }
@@ -90,8 +89,7 @@ fn rows(shape: &Shape) -> Vec<(u16, usize, usize, usize)> {
 /// syncframes and 0x84 (no CRC-valid frame) is not announced.
 #[test]
 fn m6_zenith_eac3_tracks_deliver_their_crc_valid_syncframes_under_both_policies() {
-    let Some(bytes) = test_fixtures::require_bytes("ts/france-tnt-m6-eac3-zenith.ts", WHO)
-    else {
+    let Some(bytes) = test_fixtures::require_bytes("ts/france-tnt-m6-eac3-zenith.ts", WHO) else {
         return;
     };
     let (drop_shape, _, drop_bad, _) = run_ts(&bytes, UnitLossPolicy::Drop);
@@ -108,12 +106,19 @@ fn m6_zenith_eac3_tracks_deliver_their_crc_valid_syncframes_under_both_policies(
         vec![(130, 1, 0, 1), (131, 2, 0, 2)],
         "DeliverFlagged: CRC-valid syncframes salvaged from damaged PES"
     );
-    assert_eq!(drop_bad, 0, "every delivered syncframe passes the CRC check");
+    assert_eq!(
+        drop_bad, 0,
+        "every delivered syncframe passes the CRC check"
+    );
     assert_eq!(df_bad, 0, "every delivered syncframe passes the CRC check");
     // The CRC-valid count delivered now beats the head (0 under both).
     let drop_total: usize = drop_shape.values().map(|s| s.2).sum();
     let df_total: usize = df_shape.values().map(|s| s.2).sum();
-    assert_eq!((drop_total, df_total), (2, 3), "CRC-valid frames delivered (head: 0/0)");
+    assert_eq!(
+        (drop_total, df_total),
+        (2, 3),
+        "CRC-valid frames delivered (head: 0/0)"
+    );
 }
 
 /// `ts/live-channels/tf-1-8-mb.ts`: a live lossy capture with healthy E-AC-3
@@ -124,8 +129,7 @@ fn m6_zenith_eac3_tracks_deliver_their_crc_valid_syncframes_under_both_policies(
 /// frames of damaged units: Drop 271/279/285; DeliverFlagged 299/312/346.
 #[test]
 fn tf1_eac3_tracks_deliver_only_crc_valid_syncframes_and_salvage_more() {
-    let Some(bytes) = test_fixtures::require_bytes("ts/live-channels/tf-1-8-mb.ts", WHO)
-    else {
+    let Some(bytes) = test_fixtures::require_bytes("ts/live-channels/tf-1-8-mb.ts", WHO) else {
         return;
     };
     let (drop_shape, _, drop_bad, _drop_drops) = run_ts(&bytes, UnitLossPolicy::Drop);
@@ -143,12 +147,18 @@ fn tf1_eac3_tracks_deliver_only_crc_valid_syncframes_and_salvage_more() {
         vec![(130, 299), (131, 312), (132, 346)],
         "DeliverFlagged: head had 277/280/279"
     );
-    assert_eq!(drop_bad, 0, "every delivered syncframe passes the CRC check");
+    assert_eq!(
+        drop_bad, 0,
+        "every delivered syncframe passes the CRC check"
+    );
     assert_eq!(df_bad, 0, "every delivered syncframe passes the CRC check");
     // Before: CRC-valid delivered under DeliverFlagged 243/245/250 = 738;
     // now 299+312+346 = 957, all of them valid.
     let df_total: usize = df_shape.values().map(|s| s.2).sum();
-    assert!(df_total > 738, "more CRC-valid frames than the head: {df_total}");
+    assert!(
+        df_total > 738,
+        "more CRC-valid frames than the head: {df_total}"
+    );
     // Under DeliverFlagged the damaged units carry syncframes that fail the
     // CRC: each is dropped and reported. Under Drop the units the salvage
     // reaches hold only CRC-valid frames in this capture, so nothing is
@@ -188,7 +198,10 @@ fn a_flipped_byte_in_one_syncframe_of_a_damaged_unit_is_delivered_only_through_i
     pes.extend_from_slice(&[0x80, 0x80, 0x05]);
     pes.extend_from_slice(&[0x21, 0x00, 0x01, 0x00, 0x01]);
     pes.extend_from_slice(&payload);
-    assert!(pes.len() > 2 * (188 - 4), "the unit spans several TS packets");
+    assert!(
+        pes.len() > 2 * (188 - 4),
+        "the unit spans several TS packets"
+    );
     let mut ts = ts_head();
     ts.extend_from_slice(&pes_packets(ES_PID, 0, &pes));
     // A second, intact PES after it so the track has a later access unit.
@@ -205,16 +218,31 @@ fn a_flipped_byte_in_one_syncframe_of_a_damaged_unit_is_delivered_only_through_i
         let (shape, delivered, bad, drops) = run_ts(&ts, policy);
         assert_eq!(bad, 0, "{policy:?}: no CRC-invalid frame is delivered");
         let (samples, _, ok) = shape.get(&ES_PID).copied().unwrap_or_default();
-        assert_eq!(ok, samples, "{policy:?}: every delivered frame verifies: {shape:?}");
-        assert_eq!(samples, 4, "{policy:?}: 3 salvaged + the good unit: {shape:?}");
-        assert_eq!(drops, 1, "{policy:?}: the one dropped syncframe is reported");
+        assert_eq!(
+            ok, samples,
+            "{policy:?}: every delivered frame verifies: {shape:?}"
+        );
+        assert_eq!(
+            samples, 4,
+            "{policy:?}: 3 salvaged + the good unit: {shape:?}"
+        );
+        assert_eq!(
+            drops, 1,
+            "{policy:?}: the one dropped syncframe is reported"
+        );
         // The three CRC-valid syncframes of the damaged unit and the later
         // good unit are delivered, byte-exact; the flipped one is not.
         assert!(delivered.iter().any(|d| d[..] == f0[..]), "{policy:?}: f0");
         assert!(delivered.iter().any(|d| d[..] == f1[..]), "{policy:?}: f1");
         assert!(delivered.iter().any(|d| d[..] == f3[..]), "{policy:?}: f3");
-        assert!(delivered.iter().any(|d| d[..] == good[..]), "{policy:?}: good");
-        assert!(!delivered.iter().any(|d| d[..] == f2[..]), "{policy:?}: the flipped f2");
+        assert!(
+            delivered.iter().any(|d| d[..] == good[..]),
+            "{policy:?}: good"
+        );
+        assert!(
+            !delivered.iter().any(|d| d[..] == f2[..]),
+            "{policy:?}: the flipped f2"
+        );
     }
 }
 
@@ -246,7 +274,11 @@ fn pmt_section() -> Vec<u8> {
 
 fn section_bytes(table_id: u8, extension: u16, body: &[u8]) -> Vec<u8> {
     let section_length = 5 + body.len() + 4;
-    let mut s = vec![table_id, 0xB0 | ((section_length >> 8) as u8), section_length as u8];
+    let mut s = vec![
+        table_id,
+        0xB0 | ((section_length >> 8) as u8),
+        section_length as u8,
+    ];
     s.extend_from_slice(&extension.to_be_bytes());
     s.push(0xC1);
     s.push(0x00);

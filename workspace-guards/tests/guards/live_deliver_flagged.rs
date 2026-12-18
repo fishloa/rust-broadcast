@@ -37,9 +37,11 @@ fn check(c: &Crate, files: &[(String, String)]) -> Vec<String> {
             let Some(needle) = banned_in_line(line) else {
                 continue;
             };
-            if let Some(slot) = c.allow.iter().position(|a| {
-                path.ends_with(a.0) && a.1 == index + 1 && a.2 == needle
-            }) {
+            if let Some(slot) = c
+                .allow
+                .iter()
+                .position(|a| path.ends_with(a.0) && a.1 == index + 1 && a.2 == needle)
+            {
                 used[slot] = true;
                 continue;
             }
@@ -88,7 +90,9 @@ fn live_applications_never_select_drop() {
 fn table_names_are_workspace_members() {
     for c in crate::live_deliver_flagged_data::TABLE {
         assert!(
-            workspace_guards::workspace_members().iter().any(|m| m == c.name),
+            workspace_guards::workspace_members()
+                .iter()
+                .any(|m| m == c.name),
             "{} is not a workspace member",
             c.name
         );

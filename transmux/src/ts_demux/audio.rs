@@ -301,7 +301,9 @@ fn filter_crc_frames(
         if ok {
             kept.push(frame);
         } else {
-            findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(frame.start));
+            findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(
+                frame.start,
+            ));
             dropped_ticks = dropped_ticks.saturating_add(u64::from(frame.duration));
         }
     }
@@ -431,7 +433,8 @@ pub(super) fn emit_audio_au(
     if fresh_anchor
         && loss_gap_90k > 0
         && let Some(expected) = expected_dts_uw
-        && (dts_uw - (expected + loss_gap_90k)).abs() <= audio_discontinuity_threshold_90k(sample_rate)
+        && (dts_uw - (expected + loss_gap_90k)).abs()
+            <= audio_discontinuity_threshold_90k(sample_rate)
     {
         loss_gap = loss_gap_90k as i64;
         expected_dts_uw = None;

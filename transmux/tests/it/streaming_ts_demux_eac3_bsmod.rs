@@ -275,7 +275,11 @@ fn check_capture(name: &str, rel: &str) {
     let got = demuxed_bsmod(&ts);
     for (pid, want) in TRUTH {
         if pid == 0x84 {
-            assert_eq!(got.get(&pid), None, "{name} PID {pid:#x}: no CRC-valid frame");
+            assert_eq!(
+                got.get(&pid),
+                None,
+                "{name} PID {pid:#x}: no CRC-valid frame"
+            );
             continue;
         }
         assert_eq!(

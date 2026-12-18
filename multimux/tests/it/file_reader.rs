@@ -1100,10 +1100,9 @@ async fn a_ts_file_that_grows_between_passes_plays_the_longer_file_on_the_next_p
 /// carry flagged samples (16/17/16 of them) beside the demuxer's own reports.
 #[tokio::test]
 async fn damaged_flag_survives_the_file_reader_to_the_trunk() {
-    let Some(path) = test_fixtures::require(
-        "ts/live-channels/tf-1-8-mb.ts",
-        "file_reader damaged flag",
-    ) else {
+    let Some(path) =
+        test_fixtures::require("ts/live-channels/tf-1-8-mb.ts", "file_reader damaged flag")
+    else {
         return;
     };
     let trunk = trunk_sized(TIMED_RING);

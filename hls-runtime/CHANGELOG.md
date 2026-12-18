@@ -7,6 +7,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Changed
+
+- The server engine's segment probe demuxes with `UnitLossPolicy::DeliverFlagged` (#5053): a damaged TS unit in a pulled segment is delivered flagged, the live default.
+
 ## [0.18.1] - 2026-12-17
 ### Changed
 

@@ -89,7 +89,10 @@ fn real_tnt_eac3_capture_promotes_video_three_eac3_and_data() {
             "PID {pid:#x} not E-AC-3: {tracks:?}"
         );
     }
-    assert!(!pids.contains(&0x84), "0x84 has no CRC-valid frame: {tracks:?}");
+    assert!(
+        !pids.contains(&0x84),
+        "0x84 has no CRC-valid frame: {tracks:?}"
+    );
     assert!(tracks.contains(&(0x8C, "data".to_string())), "{tracks:?}");
     // 0.26.0 (and every build since) abandons two unrelated PIDs at finish();
     // pinned so a change in that count is noticed, not because it is desired.

@@ -19,7 +19,7 @@ path = "src/main.rs"
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 dvb-si    = { path = "../dvb-si",    version = "17.3.0", features = ["ts", "serde", "jiff"] }
 dvb-t2mi  = { path = "../dvb-t2mi",  version = "17.3.0", features = ["ts"] }
-mpeg-ts   = { path = "../mpeg-ts",   version = "0.12.1", default-features = false, features = ["std"] }
+mpeg-ts   = { path = "../mpeg-ts",   version = "0.13.0", default-features = false, features = ["std"] }
 serde_json = { workspace = true }
 clap       = { workspace = true, features = ["derive"] }
 

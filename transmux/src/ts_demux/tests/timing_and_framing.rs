@@ -1138,7 +1138,17 @@ fn the_pes_cap_is_exclusive_and_names_the_live_track() {
     let mut events = VecDeque::new();
     let mut epoch = ProgramEpoch::default();
     let at_cap = alloc::vec![0u8; TEST_PES_CAP];
-    feed_pes_bounded(stream, pid, true, &at_cap, None, cap, &mut epoch, &mut events).expect("feed at cap");
+    feed_pes_bounded(
+        stream,
+        pid,
+        true,
+        &at_cap,
+        None,
+        cap,
+        &mut epoch,
+        &mut events,
+    )
+    .expect("feed at cap");
     assert!(
         !events
             .iter()
@@ -1147,7 +1157,17 @@ fn the_pes_cap_is_exclusive_and_names_the_live_track() {
     );
 
     let over_cap = alloc::vec![0u8; TEST_PES_CAP + 1];
-    feed_pes_bounded(stream, pid, true, &over_cap, None, cap, &mut epoch, &mut events).expect("feed over cap");
+    feed_pes_bounded(
+        stream,
+        pid,
+        true,
+        &over_cap,
+        None,
+        cap,
+        &mut epoch,
+        &mut events,
+    )
+    .expect("feed over cap");
     let track = events.iter().find_map(|e| match e {
         DemuxEvent::Discontinuity { track, .. } => Some(*track),
         _ => None,
@@ -1161,16 +1181,46 @@ fn the_pes_cap_is_exclusive_and_names_the_live_track() {
     // The continuation path (`prev_len + payload`) has the same boundary.
     let mut events = VecDeque::new();
     let start = alloc::vec![0u8; 100];
-    feed_pes_bounded(stream, pid, true, &start, None, cap, &mut epoch, &mut events).expect("start");
+    feed_pes_bounded(
+        stream,
+        pid,
+        true,
+        &start,
+        None,
+        cap,
+        &mut epoch,
+        &mut events,
+    )
+    .expect("start");
     let rest = alloc::vec![0u8; TEST_PES_CAP - 100];
-    feed_pes_bounded(stream, pid, false, &rest, None, cap, &mut epoch, &mut events).expect("fill");
+    feed_pes_bounded(
+        stream,
+        pid,
+        false,
+        &rest,
+        None,
+        cap,
+        &mut epoch,
+        &mut events,
+    )
+    .expect("fill");
     assert!(
         !events
             .iter()
             .any(|e| matches!(e, DemuxEvent::Discontinuity { .. })),
         "prev_len + payload == TEST_PES_CAP is accepted"
     );
-    feed_pes_bounded(stream, pid, false, &[0u8], None, cap, &mut epoch, &mut events).expect("one more");
+    feed_pes_bounded(
+        stream,
+        pid,
+        false,
+        &[0u8],
+        None,
+        cap,
+        &mut epoch,
+        &mut events,
+    )
+    .expect("one more");
     assert!(
         events
             .iter()

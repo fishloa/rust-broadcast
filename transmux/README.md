@@ -93,7 +93,7 @@ Where a caller inserts a stage between the demuxer and a muxer:
 `serde` is opt-in and off by default; enable it explicitly:
 
 ```toml
-transmux = { version = "0.36", features = ["serde"] }
+transmux = { version = "0.37", features = ["serde"] }
 ```
 
 ## Quick start

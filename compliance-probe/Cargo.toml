@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 broadcast-common = { path = "../broadcast-common", version = "15.3.0",     default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 dvb-conformance  = { path = "../dvb-conformance",  version = "17.3.0",     default-features = false }
-mpeg-ts          = { path = "../mpeg-ts",          version = "0.12.1", default-features = false }
+mpeg-ts          = { path = "../mpeg-ts",          version = "0.13.0", default-features = false }
 scte35-splice    = { path = "../scte35-splice",    version = "9.2.0",     default-features = false }
 timed-metadata   = { path = "../timed-metadata",   version = "0.14.0", default-features = false }
 media-doctor     = { path = "../media-doctor",     version = "0.21.0",   default-features = false }

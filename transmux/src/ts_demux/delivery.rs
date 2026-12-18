@@ -145,7 +145,8 @@ pub(super) fn flush_stream_pes_tail(
             // policy (#5053): its CRC-verified syncframes are delivered, the
             // broken ones dropped and reported.
             let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
-            let salvaged = deliver_salvaged_unit(stream, pid, unit_start, &completed, epoch, events)?;
+            let salvaged =
+                deliver_salvaged_unit(stream, pid, unit_start, &completed, epoch, events)?;
             if !salvaged {
                 let range = ByteRange::new(
                     stream.pes_start_offset,

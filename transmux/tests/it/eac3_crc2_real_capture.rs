@@ -145,7 +145,10 @@ fn the_real_eac3_frame_after_a_false_header_is_recovered() {
                     && matches!(t.spec.config, CodecConfig::Eac3 { .. })
             })
             .unwrap_or_else(|| panic!("{name}: E-AC-3 track on PID {PID:#x}"));
-        assert!(!track.samples.is_empty(), "{name}: a CRC-valid frame is delivered");
+        assert!(
+            !track.samples.is_empty(),
+            "{name}: a CRC-valid frame is delivered"
+        );
         for sample in &track.samples {
             assert!(
                 broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok(&sample.data),
@@ -169,6 +172,9 @@ fn the_real_eac3_frame_after_a_false_header_is_recovered() {
         // And a CRC-verified frame after the false header is still found in
         // the payload: the false header did not make the rest unwalkable.
         let real = first_crc_verified_frame_after(&es, FALSE_HEADER_OFFSETS[0]);
-        assert!(real.is_some(), "{name}: a verified frame follows the false header");
+        assert!(
+            real.is_some(),
+            "{name}: a verified frame follows the false header"
+        );
     }
 }

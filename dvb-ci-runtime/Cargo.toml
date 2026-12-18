@@ -23,7 +23,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 [dependencies]
 dvb-ci     = { path = "../dvb-ci", version = "0.16.0" }
 dvb-si     = { path = "../dvb-si", version = "17.3.0", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts", version = "0.12.1", default-features = false, features = ["std"] }
+mpeg-ts    = { path = "../mpeg-ts", version = "0.13.0", default-features = false, features = ["std"] }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["jiff"] }
 jiff       = { version = "1", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
