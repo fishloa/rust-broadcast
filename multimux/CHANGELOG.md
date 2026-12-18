@@ -3,7 +3,8 @@
 ## [Unreleased]
 ### Fixed
 
-- RTMP push's graceful close ends the publish before dropping the TCP connection: `RtmpTransport::close_gracefully` sends the closing command sequence through `rtmp-runtime`'s session engine (`FCUnpublish`, then `deleteStream`), bounded by `PUSH_CLOSE_FLUSH_TIMEOUT`, after the FLV tail (#5028). Before, a graceful stop wrote the tail and closed the socket without either command.
+- RTMP push's graceful close ends the publish before dropping the TCP connection: `RtmpTransport` sends the closing command sequence through `rtmp-runtime`'s session engine (`FCUnpublish`, then `deleteStream`), after the FLV tail (#5028). Before, a graceful stop wrote the tail and closed the socket without either command.
+- A graceful push close has one deadline: the held tail's write and the transport's graceful close (`PushTransport::close_gracefully_within`, the share of `PUSH_CLOSE_FLUSH_TIMEOUT` left after the tail) share it from the start of the close, so the close ends inside `EGRESS_REBIND_GRACE`. Once a write was cut off mid-message (`PushTransportEgress::write_cut_off`), the transport is closed synchronously and no closing command is sent (#5028).
 
 ### Changed
 
