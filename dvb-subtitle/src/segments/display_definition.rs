@@ -44,6 +44,21 @@ const WINDOW_FIELD_LEN: usize = 2;
 /// Optional display window fields: 4 × u16 = 8 bytes.
 pub const WINDOW_LEN: usize = 8;
 
+/// The display window of a [`DisplayDefinitionSegment`] (Table 8: present
+/// iff `display_window_flag == 1`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct DisplayWindow {
+    /// Left-most pixel of the display window.
+    pub horizontal_position_minimum: u16,
+    /// Right-most pixel of the display window.
+    pub horizontal_position_maximum: u16,
+    /// Upper-most line of the display window.
+    pub vertical_position_minimum: u16,
+    /// Bottom line of the display window.
+    pub vertical_position_maximum: u16,
+}
+
 /// Display Definition Segment (DDS).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -52,22 +67,14 @@ pub struct DisplayDefinitionSegment {
     pub page_id: u16,
     /// Version of this DDS (modulo 16).
     pub dds_version_number: u8,
-    /// Whether a window is defined (`true`) or the display set fills the full resolution (`false`).
-    pub display_window_flag: bool,
     /// Reserved bits in body byte 0 (bits `[2:0]`).
     pub reserved: u8,
     /// Maximum horizontal width in pixels minus 1 (0..4095).
     pub display_width: u16,
     /// Maximum vertical height in lines minus 1 (0..4095).
     pub display_height: u16,
-    /// Left-most pixel of the display window (present iff `display_window_flag`).
-    pub display_window_horizontal_position_minimum: Option<u16>,
-    /// Right-most pixel of the display window (present iff `display_window_flag`).
-    pub display_window_horizontal_position_maximum: Option<u16>,
-    /// Upper-most line of the display window (present iff `display_window_flag`).
-    pub display_window_vertical_position_minimum: Option<u16>,
-    /// Bottom line of the display window (present iff `display_window_flag`).
-    pub display_window_vertical_position_maximum: Option<u16>,
+    /// The display window: `Some` iff `display_window_flag` is 1 (Table 8).
+    pub window: Option<DisplayWindow>,
     /// Bytes `segment_length` counts after the fields above, kept so the
     /// segment serializes back at its own length.
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -110,49 +117,35 @@ impl<'a> Parse<'a> for DisplayDefinitionSegment {
             FIXED_BODY_LEN
         };
         let trailing = body.iter().skip(fields_len).copied().collect();
-        if display_window_flag {
+        let window = if display_window_flag {
             need_in(
                 body,
                 FIXED_BODY_LEN + WINDOW_LEN,
                 "display_definition_segment window",
             )?;
             let dw = &body[FIXED_BODY_LEN..FIXED_BODY_LEN + WINDOW_LEN];
-            Ok(DisplayDefinitionSegment {
-                page_id,
-                dds_version_number,
-                display_window_flag,
-                reserved,
-                display_width,
-                display_height,
-                display_window_horizontal_position_minimum: Some(
-                    Reader::at(dw, WINDOW_HORIZONTAL_MIN_OFFSET).u16("WINDOW_HORIZONTAL_MIN")?,
-                ),
-                display_window_horizontal_position_maximum: Some(
-                    Reader::at(dw, WINDOW_HORIZONTAL_MAX_OFFSET).u16("WINDOW_HORIZONTAL_MAX")?,
-                ),
-                display_window_vertical_position_minimum: Some(
-                    Reader::at(dw, WINDOW_VERTICAL_MIN_OFFSET).u16("WINDOW_VERTICAL_MIN")?,
-                ),
-                display_window_vertical_position_maximum: Some(
-                    Reader::at(dw, WINDOW_VERTICAL_MAX_OFFSET).u16("WINDOW_VERTICAL_MAX")?,
-                ),
-                trailing,
+            Some(DisplayWindow {
+                horizontal_position_minimum: Reader::at(dw, WINDOW_HORIZONTAL_MIN_OFFSET)
+                    .u16("WINDOW_HORIZONTAL_MIN")?,
+                horizontal_position_maximum: Reader::at(dw, WINDOW_HORIZONTAL_MAX_OFFSET)
+                    .u16("WINDOW_HORIZONTAL_MAX")?,
+                vertical_position_minimum: Reader::at(dw, WINDOW_VERTICAL_MIN_OFFSET)
+                    .u16("WINDOW_VERTICAL_MIN")?,
+                vertical_position_maximum: Reader::at(dw, WINDOW_VERTICAL_MAX_OFFSET)
+                    .u16("WINDOW_VERTICAL_MAX")?,
             })
         } else {
-            Ok(DisplayDefinitionSegment {
-                page_id,
-                dds_version_number,
-                display_window_flag,
-                reserved,
-                display_width,
-                display_height,
-                display_window_horizontal_position_minimum: None,
-                display_window_horizontal_position_maximum: None,
-                display_window_vertical_position_minimum: None,
-                display_window_vertical_position_maximum: None,
-                trailing,
-            })
-        }
+            None
+        };
+        Ok(DisplayDefinitionSegment {
+            page_id,
+            dds_version_number,
+            reserved,
+            display_width,
+            display_height,
+            window,
+            trailing,
+        })
     }
 }
 
@@ -162,11 +155,7 @@ impl Serialize for DisplayDefinitionSegment {
     fn serialized_len(&self) -> usize {
         HEADER_LEN
             + FIXED_BODY_LEN
-            + if self.display_window_flag {
-                WINDOW_LEN
-            } else {
-                0
-            }
+            + if self.window.is_some() { WINDOW_LEN } else { 0 }
             + self.trailing.len()
     }
 
@@ -188,7 +177,7 @@ impl Serialize for DisplayDefinitionSegment {
             DDS_VERSION_MASK,
             "dds_version_number",
         )? << DDS_VERSION_SHIFT)
-            | (u8::from(self.display_window_flag) << DISPLAY_WINDOW_FLAG_SHIFT)
+            | (u8::from(self.window.is_some()) << DISPLAY_WINDOW_FLAG_SHIFT)
             | broadcast_core::len::fit_mask(self.reserved, RESERVED_MASK, "reserved")?;
         // Fixed body bytes 1-4: display_width, display_height
         buf[HEADER_LEN + DISPLAY_WIDTH_OFFSET..HEADER_LEN + DISPLAY_HEIGHT_OFFSET]
@@ -197,21 +186,17 @@ impl Serialize for DisplayDefinitionSegment {
             .copy_from_slice(&self.display_height.to_be_bytes());
 
         // Optional window
-        if self.display_window_flag {
-            let wmin = self.display_window_horizontal_position_minimum.unwrap_or(0);
-            let wmax = self.display_window_horizontal_position_maximum.unwrap_or(0);
-            let vmin = self.display_window_vertical_position_minimum.unwrap_or(0);
-            let vmax = self.display_window_vertical_position_maximum.unwrap_or(0);
+        if let Some(window) = self.window {
             let base = HEADER_LEN + FIXED_BODY_LEN;
             buf[base + WINDOW_HORIZONTAL_MIN_OFFSET..base + WINDOW_HORIZONTAL_MAX_OFFSET]
-                .copy_from_slice(&wmin.to_be_bytes());
+                .copy_from_slice(&window.horizontal_position_minimum.to_be_bytes());
             buf[base + WINDOW_HORIZONTAL_MAX_OFFSET..base + WINDOW_VERTICAL_MIN_OFFSET]
-                .copy_from_slice(&wmax.to_be_bytes());
+                .copy_from_slice(&window.horizontal_position_maximum.to_be_bytes());
             buf[base + WINDOW_VERTICAL_MIN_OFFSET..base + WINDOW_VERTICAL_MAX_OFFSET]
-                .copy_from_slice(&vmin.to_be_bytes());
+                .copy_from_slice(&window.vertical_position_minimum.to_be_bytes());
             buf[base + WINDOW_VERTICAL_MAX_OFFSET
                 ..base + WINDOW_VERTICAL_MAX_OFFSET + WINDOW_FIELD_LEN]
-                .copy_from_slice(&vmax.to_be_bytes());
+                .copy_from_slice(&window.vertical_position_maximum.to_be_bytes());
         }
         let trailing_at = len - self.trailing.len();
         buf[trailing_at..len].copy_from_slice(&self.trailing);
@@ -231,7 +216,7 @@ mod tests {
         ];
         let seg = DisplayDefinitionSegment::parse(&bytes).unwrap();
         assert_eq!(seg.dds_version_number, 3);
-        assert!(!seg.display_window_flag);
+        assert!(seg.window.is_none());
         assert_eq!(seg.display_width, 719);
         assert_eq!(seg.display_height, 287);
         let out = seg.try_to_bytes().unwrap();
@@ -269,19 +254,19 @@ mod tests {
         ];
         let seg = DisplayDefinitionSegment::parse(&bytes).unwrap();
         assert_eq!(seg.dds_version_number, 4);
-        assert!(seg.display_window_flag);
-        assert_eq!(seg.display_window_horizontal_position_minimum, Some(50));
-        assert_eq!(seg.display_window_horizontal_position_maximum, Some(670));
+        let window = seg.window.expect("window present");
+        assert_eq!(window.horizontal_position_minimum, 50);
+        assert_eq!(window.horizontal_position_maximum, 670);
         let out = seg.try_to_bytes().unwrap();
         assert_eq!(out, bytes);
 
-        // Biting test: clearing the flag drops window
+        // Biting test: clearing the window clears the flag and drops it
         let mut seg2 = seg.clone();
-        seg2.display_window_flag = false;
+        seg2.window = None;
         let out2 = seg2.try_to_bytes().unwrap();
         assert_ne!(out2.len(), out.len());
         let reparse = DisplayDefinitionSegment::parse(&out2).unwrap();
-        assert!(!reparse.display_window_flag);
+        assert!(reparse.window.is_none());
     }
 
     /// R12-12: bytes the segment length counts beyond the fields are kept.

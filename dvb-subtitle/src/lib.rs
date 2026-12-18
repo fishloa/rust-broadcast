@@ -117,9 +117,9 @@ pub use segments::alternative_clut::{
 pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
 pub use segments::disparity_signalling::{
     DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,
-    DisparitySignallingSegment, Subregion,
+    DisparitySignallingSegment, Subregion, SubregionPosition,
 };
-pub use segments::display_definition::DisplayDefinitionSegment;
+pub use segments::display_definition::{DisplayDefinitionSegment, DisplayWindow};
 pub use segments::end_of_display_set::EndOfDisplaySetSegment;
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,

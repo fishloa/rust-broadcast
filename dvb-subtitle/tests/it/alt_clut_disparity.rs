@@ -8,7 +8,7 @@ use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
     AlternativeClutEntry, AlternativeClutSegment, ClutParameters, DisparityRegion,
     DisparityShiftInterval, DisparityShiftUpdateSequence, DisparitySignallingSegment,
-    DynamicRangeColourGamut, OutputBitDepth, Subregion,
+    DynamicRangeColourGamut, OutputBitDepth, Subregion, SubregionPosition,
 };
 
 fn alt_segment(body: &[u8]) -> Vec<u8> {
@@ -181,8 +181,10 @@ fn disparity_segment_round_trips_byte_exact() {
     assert_eq!(
         r0.subregions[0],
         Subregion {
-            subregion_horizontal_position: Some(0x0102),
-            subregion_width: Some(0x0304),
+            position: Some(SubregionPosition {
+                horizontal_position: 0x0102,
+                width: 0x0304,
+            }),
             subregion_disparity_shift_integer: -2,
             subregion_disparity_shift_fractional: 3,
             reserved: 5,
@@ -205,8 +207,10 @@ fn disparity_segment_round_trips_byte_exact() {
     assert_eq!(
         r0.subregions[1],
         Subregion {
-            subregion_horizontal_position: Some(0x0506),
-            subregion_width: Some(0x0708),
+            position: Some(SubregionPosition {
+                horizontal_position: 0x0506,
+                width: 0x0708,
+            }),
             subregion_disparity_shift_integer: 127,
             subregion_disparity_shift_fractional: 0xA,
             reserved: 0xB,
@@ -231,8 +235,7 @@ fn disparity_segment_round_trips_byte_exact() {
     assert!(!r1.update_sequence_region_flag);
     assert_eq!(r1.reserved_flags, 0x08);
     assert_eq!(r1.subregions.len(), 1);
-    assert_eq!(r1.subregions[0].subregion_horizontal_position, None);
-    assert_eq!(r1.subregions[0].subregion_width, None);
+    assert_eq!(r1.subregions[0].position, None);
     assert_eq!(r1.subregions[0].subregion_disparity_shift_integer, -128);
     assert_eq!(r1.subregions[0].subregion_disparity_shift_fractional, 0xF);
     assert_eq!(r1.subregions[0].reserved, 1);
@@ -286,8 +289,7 @@ fn disparity_rejects_short_and_truncated_input() {
 #[test]
 fn disparity_serialize_limits_and_position_mismatch() {
     let subregion = Subregion {
-        subregion_horizontal_position: None,
-        subregion_width: None,
+        position: None,
         subregion_disparity_shift_integer: 0,
         subregion_disparity_shift_fractional: 0,
         reserved: 0,
@@ -310,23 +312,31 @@ fn disparity_serialize_limits_and_position_mismatch() {
         reserved_flags: 0,
         subregions: vec![
             Subregion {
-                subregion_horizontal_position: Some(0x0010),
-                subregion_width: Some(0x0020),
+                position: Some(SubregionPosition {
+                    horizontal_position: 0x0010,
+                    width: 0x0020,
+                }),
                 ..subregion.clone()
             },
             Subregion {
-                subregion_horizontal_position: Some(0x0030),
-                subregion_width: Some(0x0040),
+                position: Some(SubregionPosition {
+                    horizontal_position: 0x0030,
+                    width: 0x0040,
+                }),
                 ..subregion.clone()
             },
             Subregion {
-                subregion_horizontal_position: Some(0x0050),
-                subregion_width: Some(0x0060),
+                position: Some(SubregionPosition {
+                    horizontal_position: 0x0050,
+                    width: 0x0060,
+                }),
                 ..subregion.clone()
             },
             Subregion {
-                subregion_horizontal_position: Some(0x0070),
-                subregion_width: Some(0x0080),
+                position: Some(SubregionPosition {
+                    horizontal_position: 0x0070,
+                    width: 0x0080,
+                }),
                 ..subregion.clone()
             },
         ],
@@ -350,8 +360,10 @@ fn disparity_serialize_limits_and_position_mismatch() {
         reserved_flags: 0,
         subregions: vec![
             Subregion {
-                subregion_horizontal_position: Some(0x0010),
-                subregion_width: Some(0x0020),
+                position: Some(SubregionPosition {
+                    horizontal_position: 0x0010,
+                    width: 0x0020,
+                }),
                 ..subregion.clone()
             };
             5
@@ -359,27 +371,95 @@ fn disparity_serialize_limits_and_position_mismatch() {
     }];
     assert!(five.try_to_bytes().is_err());
 
-    // One stored coordinate without the other disagrees with the region's
-    // has-positions flag.
+    // A positioned subregion in a one-subregion region disagrees with
+    // `number_of_subregions_minus_1 == 0`.
     let mut mismatch = base;
     mismatch.regions = vec![DisparityRegion {
         region_id: 1,
         update_sequence_region_flag: false,
         reserved_flags: 0,
-        subregions: vec![
-            Subregion {
-                subregion_horizontal_position: Some(0x0010),
-                subregion_width: Some(0x0020),
-                ..subregion.clone()
-            },
-            Subregion {
-                subregion_horizontal_position: None,
-                subregion_width: Some(0x0020),
-                ..subregion.clone()
-            },
-        ],
+        subregions: vec![Subregion {
+            position: Some(SubregionPosition {
+                horizontal_position: 0x0010,
+                width: 0x0020,
+            }),
+            ..subregion.clone()
+        }],
     }];
-    assert!(mismatch.try_to_bytes().is_err());
+    assert_eq!(
+        mismatch.try_to_bytes(),
+        Err(dvb_subtitle::Error::presence_mismatch("subregion position"))
+    );
+}
+
+#[test]
+fn dss_two_subregions_need_positions() {
+    let positioned = Subregion {
+        position: Some(SubregionPosition {
+            horizontal_position: 0x0010,
+            width: 0x0020,
+        }),
+        subregion_disparity_shift_integer: 0,
+        subregion_disparity_shift_fractional: 0,
+        reserved: 0,
+        update_sequence: None,
+    };
+    let unpositioned = Subregion {
+        position: None,
+        ..positioned.clone()
+    };
+    let mut seg = DisparitySignallingSegment {
+        page_id: 1,
+        dss_version_number: 0,
+        update_sequence_page_flag: false,
+        reserved: 0,
+        page_default_disparity_shift: 0,
+        page_update_sequence: None,
+        regions: vec![],
+    };
+    seg.regions = vec![DisparityRegion {
+        region_id: 1,
+        update_sequence_region_flag: false,
+        reserved_flags: 0,
+        subregions: vec![positioned, unpositioned],
+    }];
+    assert_eq!(
+        seg.try_to_bytes(),
+        Err(dvb_subtitle::Error::presence_mismatch("subregion position"))
+    );
+}
+
+#[test]
+fn dss_single_subregion_with_position_is_refused() {
+    let mut seg = DisparitySignallingSegment {
+        page_id: 1,
+        dss_version_number: 0,
+        update_sequence_page_flag: false,
+        reserved: 0,
+        page_default_disparity_shift: 0,
+        page_update_sequence: None,
+        regions: vec![DisparityRegion {
+            region_id: 1,
+            update_sequence_region_flag: false,
+            reserved_flags: 0,
+            subregions: vec![Subregion {
+                position: Some(SubregionPosition {
+                    horizontal_position: 0x0010,
+                    width: 0x0020,
+                }),
+                subregion_disparity_shift_integer: 0,
+                subregion_disparity_shift_fractional: 0,
+                reserved: 0,
+                update_sequence: None,
+            }],
+        }],
+    };
+    assert_eq!(
+        seg.try_to_bytes(),
+        Err(dvb_subtitle::Error::presence_mismatch("subregion position"))
+    );
+    seg.regions.clear();
+    assert!(seg.try_to_bytes().is_ok());
 }
 
 #[test]

@@ -4,8 +4,8 @@
 
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
-    CharacterPixelCodes, ClutDefinitionSegment, ClutEntry, DisplayDefinitionSegment, Error,
-    ObjectProviderFlag, ObjectType, PageCompositionSegment, PageRegionEntry, PageState,
+    CharacterPixelCodes, ClutDefinitionSegment, ClutEntry, DisplayDefinitionSegment, DisplayWindow,
+    Error, ObjectProviderFlag, ObjectType, PageCompositionSegment, PageRegionEntry, PageState,
     PesDataField, RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility,
     RegionObjectEntry,
 };
@@ -296,16 +296,55 @@ fn display_definition_window_fields() {
     let seg = DisplayDefinitionSegment::parse(&bytes).unwrap();
     assert_eq!(seg.page_id, 1);
     assert_eq!(seg.dds_version_number, 0xB);
-    assert!(seg.display_window_flag);
+    assert_eq!(
+        seg.window,
+        Some(DisplayWindow {
+            horizontal_position_minimum: 0x0010,
+            horizontal_position_maximum: 0x02CF,
+            vertical_position_minimum: 0x0005,
+            vertical_position_maximum: 0x01DF,
+        })
+    );
     assert_eq!(seg.reserved, 3);
     assert_eq!(seg.display_width, 719);
     assert_eq!(seg.display_height, 479);
-    assert_eq!(seg.display_window_horizontal_position_minimum, Some(0x0010));
-    assert_eq!(seg.display_window_horizontal_position_maximum, Some(0x02CF));
-    assert_eq!(seg.display_window_vertical_position_minimum, Some(0x0005));
-    assert_eq!(seg.display_window_vertical_position_maximum, Some(0x01DF));
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     assert!(DisplayDefinitionSegment::parse(&[0x0F]).is_err());
+}
+
+fn dds(window: Option<DisplayWindow>) -> DisplayDefinitionSegment {
+    DisplayDefinitionSegment {
+        page_id: 1,
+        dds_version_number: 0,
+        reserved: 0,
+        display_width: 719,
+        display_height: 575,
+        window,
+        trailing: vec![],
+    }
+}
+
+#[test]
+fn dds_window_none_writes_flag_zero_and_no_window() {
+    let bytes = dds(None).try_to_bytes().unwrap();
+    assert_eq!(bytes.len(), 6 + 5);
+    assert_eq!(bytes[6] & 0x08, 0, "display_window_flag must be 0");
+    assert_eq!(DisplayDefinitionSegment::parse(&bytes).unwrap(), dds(None));
+}
+
+#[test]
+fn dds_window_some_round_trips() {
+    let window = DisplayWindow {
+        horizontal_position_minimum: 0,
+        horizontal_position_maximum: 719,
+        vertical_position_minimum: 0,
+        vertical_position_maximum: 575,
+    };
+    let seg = dds(Some(window));
+    let bytes = seg.try_to_bytes().unwrap();
+    assert_eq!(bytes.len(), 6 + 5 + 8);
+    assert_ne!(bytes[6] & 0x08, 0, "display_window_flag must be 1");
+    assert_eq!(DisplayDefinitionSegment::parse(&bytes).unwrap(), seg);
 }
 
 #[test]

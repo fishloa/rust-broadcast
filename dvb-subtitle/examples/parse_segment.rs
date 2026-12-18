@@ -33,7 +33,7 @@ fn main() {
             println!("Display width      : {}", dds.display_width + 1);
             println!("Display height     : {}", dds.display_height + 1);
             println!("Version            : {}", dds.dds_version_number);
-            println!("Window flag        : {}", dds.display_window_flag);
+            println!("Window             : {}", dds.window.is_some());
         }
         seg => println!("Unexpected segment: {}", seg.name()),
     }

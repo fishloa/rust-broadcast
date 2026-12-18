@@ -9,7 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Breaking
 
 - `RegionObjectEntry::character_pixel_codes: Option<CharacterPixelCodes>` replaces the independent `foreground_pixel_code` and `background_pixel_code`; the codes are present iff `object_type` is `BasicCharacter` or `CompositeString` (EN 300 743 Table 11), and the serializer refuses a mismatch with `Error::PresenceMismatch { what }`.
-- `Error::PresenceMismatch { what }` replaces `Error::SubregionPositionMismatch`.
+- `Error::PresenceMismatch { what }` (built with `Error::presence_mismatch`) replaces `Error::SubregionPositionMismatch`.
+- `DisplayDefinitionSegment::window: Option<DisplayWindow>` replaces `display_window_flag` and the four window `Option<u16>` fields; the flag is written as `window.is_some()` (Table 8).
+- `Subregion::position: Option<SubregionPosition>` replaces `subregion_horizontal_position` and `subregion_width`; the serializer requires `position.is_some() == (subregions.len() > 1)` (Table 29) and refuses a mismatch with `Error::PresenceMismatch { what: "subregion position" }`.
 
 ### Changed
 

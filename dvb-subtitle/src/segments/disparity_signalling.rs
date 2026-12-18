@@ -179,14 +179,24 @@ impl DisparityShiftUpdateSequence {
     }
 }
 
+/// The position of a subregion within its region, relative to the page:
+/// present iff the region has more than one subregion (Table 29's
+/// `number_of_subregions_minus_1 > 0`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub struct SubregionPosition {
+    /// Horizontal position relative to the page.
+    pub horizontal_position: u16,
+    /// Width in pixels.
+    pub width: u16,
+}
+
 /// A subregion within a region for disparity signalling.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct Subregion {
-    /// Horizontal position relative to page (only if multiple subregions).
-    pub subregion_horizontal_position: Option<u16>,
-    /// Width in pixels (only if multiple subregions).
-    pub subregion_width: Option<u16>,
+    /// Position, present iff the region has more than one subregion.
+    pub position: Option<SubregionPosition>,
     /// Disparity shift integer part (signed).
     pub subregion_disparity_shift_integer: i8,
     /// Disparity shift fractional part (unsigned, in 1/16 pixel).
@@ -199,7 +209,7 @@ pub struct Subregion {
 
 impl Subregion {
     fn serialized_len(&self) -> usize {
-        let base = if self.subregion_horizontal_position.is_some() {
+        let base = if self.position.is_some() {
             SUBREGION_POSITION_LEN + SUBREGION_BASE_LEN
         } else {
             SUBREGION_BASE_LEN
@@ -213,22 +223,19 @@ impl Subregion {
     /// `has_pos` comes from the *region*, not this subregion (Table 29: the
     /// position fields are present for every subregion in a region, or none
     /// of them, per `number_of_subregions_minus_1`) — see DisparityRegion::
-    /// serialize_into. Errors if this subregion's stored `Option`s disagree
+    /// serialize_into. Errors if this subregion's stored `Option` disagrees
     /// with that (#1108/DS-W3): writing this subregion's own state instead
     /// could silently misframe the following subregions/regions.
     fn serialize_into(&self, buf: &mut [u8], has_pos: bool) -> Result<()> {
-        let stored_has_pos =
-            self.subregion_horizontal_position.is_some() && self.subregion_width.is_some();
-        if stored_has_pos != has_pos {
-            return Err(Error::PresenceMismatch {
-                what: "subregion position",
-            });
+        if self.position.is_some() != has_pos {
+            return Err(Error::presence_mismatch("subregion position"));
         }
         let mut off = 0;
-        if let (Some(h), Some(w)) = (self.subregion_horizontal_position, self.subregion_width) {
+        if let Some(pos) = self.position {
             buf[SUBREGION_HORIZONTAL_OFFSET..SUBREGION_WIDTH_OFFSET]
-                .copy_from_slice(&h.to_be_bytes());
-            buf[SUBREGION_WIDTH_OFFSET..SUBREGION_POSITION_LEN].copy_from_slice(&w.to_be_bytes());
+                .copy_from_slice(&pos.horizontal_position.to_be_bytes());
+            buf[SUBREGION_WIDTH_OFFSET..SUBREGION_POSITION_LEN]
+                .copy_from_slice(&pos.width.to_be_bytes());
             off = SUBREGION_POSITION_LEN;
         }
         buf[off] = self.subregion_disparity_shift_integer as u8;
@@ -388,14 +395,17 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 };
                 need_in(body, pos + entry_len, "subregion entry")?;
 
-                let (hpos, width) = if has_pos {
-                    let h = Reader::at(body, pos).u16("pos")?;
-                    let w =
+                let position = if has_pos {
+                    let horizontal_position = Reader::at(body, pos).u16("pos")?;
+                    let width =
                         Reader::at(body, pos + SUBREGION_WIDTH_OFFSET).u16("SUBREGION_WIDTH")?;
                     pos += SUBREGION_POSITION_LEN;
-                    (Some(h), Some(w))
+                    Some(SubregionPosition {
+                        horizontal_position,
+                        width,
+                    })
                 } else {
-                    (None, None)
+                    None
                 };
 
                 let shift_int = body[pos] as i8;
@@ -412,8 +422,7 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 };
 
                 subregions.push(Subregion {
-                    subregion_horizontal_position: hpos,
-                    subregion_width: width,
+                    position,
                     subregion_disparity_shift_integer: shift_int,
                     subregion_disparity_shift_fractional: shift_frac,
                     reserved,
@@ -667,8 +676,7 @@ mod tests {
         ));
 
         let sub = Subregion {
-            subregion_horizontal_position: None,
-            subregion_width: None,
+            position: None,
             subregion_disparity_shift_integer: 0,
             subregion_disparity_shift_fractional: 0,
             reserved: 0,
@@ -693,20 +701,18 @@ mod tests {
     #[test]
     fn rejects_inconsistent_subregion_position() {
         let with_pos = Subregion {
-            subregion_horizontal_position: Some(10),
-            subregion_width: Some(20),
+            position: Some(SubregionPosition {
+                horizontal_position: 10,
+                width: 20,
+            }),
             subregion_disparity_shift_integer: 0,
             subregion_disparity_shift_fractional: 0,
             reserved: 0,
             update_sequence: None,
         };
         let without_pos = Subregion {
-            subregion_horizontal_position: None,
-            subregion_width: None,
-            subregion_disparity_shift_integer: 0,
-            subregion_disparity_shift_fractional: 0,
-            reserved: 0,
-            update_sequence: None,
+            position: None,
+            ..with_pos.clone()
         };
         let region = DisparityRegion {
             region_id: 1,
