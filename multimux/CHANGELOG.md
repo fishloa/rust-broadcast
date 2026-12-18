@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- RTMP push's graceful close ends the publish before dropping the TCP connection: `RtmpTransport` sends the closing command sequence through `rtmp-runtime`'s session engine (`FCUnpublish`, then `deleteStream`), after the FLV tail (#5028). Before, a graceful stop wrote the tail and closed the socket without either command.
+- A graceful push close has one deadline: the held tail's write and the transport's graceful close (`PushTransport::close_gracefully_within`, the share of `PUSH_CLOSE_FLUSH_TIMEOUT` left after the tail) share it from the start of the close, so the close ends inside `EGRESS_REBIND_GRACE`. Once a write was cut off mid-message (`PushTransportEgress::write_cut_off`), a byte-stream transport (`PushTransport::cut_off_cancels_closing_command`: RTMP, RTSP interleaved over TCP) is closed synchronously and no closing command is sent; a message transport (SRT, UDP/RTP) still sends its graceful close within the remaining deadline (#5028).
+
 ### Changed
 
 - The RTSP server ffmpeg oracle tests' TCP proxy now propagates a client EOF to the server (and a server EOF to the client) by shutting down the opposite write half before it drops its halves. Without that the server side of the connection never ended when ffmpeg closed, so the test's wait for every connection to end sat out its entire bound (and with a longer bound, hung); `ffmpeg_with_the_wrong_password_is_refused` now passes in under a second instead of after the 10 s connection-settle bound. The tests' hard hang guards (connection settle, SDP warm-up, ffmpeg client) are one 600 s `HANG_GUARD` instead of 10 s / 20 s / 60 s, so load on the machine never turns a slow but correct run into a timeout (#5033).
