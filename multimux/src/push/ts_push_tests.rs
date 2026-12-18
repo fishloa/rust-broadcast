@@ -1091,7 +1091,8 @@ impl PushTransport for DyingPeerTransport {
 
 /// A push cancelled while its peer is dead still closes gracefully (sends
 /// the SRT shutdown) within the egress rebind grace: the held tail's write is
-/// bounded shorter than that grace.
+/// bounded shorter than that grace, and a message transport's graceful close
+/// runs after the cut-off.
 #[tokio::test(start_paused = true)]
 async fn a_close_to_a_dead_peer_shuts_down_within_the_rebind_grace() {
     let (video, audio) = fixture_specs();

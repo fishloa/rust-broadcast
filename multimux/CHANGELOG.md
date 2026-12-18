@@ -1,6 +1,11 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- RTMP push's graceful close ends the publish before dropping the TCP connection: `RtmpTransport` sends the closing command sequence through `rtmp-runtime`'s session engine (`FCUnpublish`, then `deleteStream`), after the FLV tail (#5028). Before, a graceful stop wrote the tail and closed the socket without either command.
+- A graceful push close has one deadline: the held tail's write and the transport's graceful close (`PushTransport::close_gracefully_within`, the share of `PUSH_CLOSE_FLUSH_TIMEOUT` left after the tail) share it from the start of the close, so the close ends inside `EGRESS_REBIND_GRACE`. Once a write was cut off mid-message (`PushTransportEgress::write_cut_off`), a byte-stream transport (`PushTransport::cut_off_cancels_closing_command`: RTMP, RTSP interleaved over TCP) is closed synchronously and no closing command is sent; a message transport (SRT, UDP/RTP) still sends its graceful close within the remaining deadline (#5028).
+
 ### Changed
 
 - The push flush timeout (`PUSH_FLUSH_TIMEOUT`) now bounds each individual datagram or RTP packet write, never the whole paced flush and never the pacer's waits: a paced push of more than 10 s of media no longer reconnects every 10 s, while a genuinely blocked send still times out and reconnects. A message interrupted part-way through (a cancel or timeout) resumes at its first unsent datagram. `udp_push` config validation matches the bind: `send_interface` is checked against the destination URL's address family and `send_ttl` above 255 is refused.
