@@ -4,9 +4,15 @@
 
 use broadcast_core::Serialize;
 use dvb_subtitle::{
-    AnySegment, ClutEntry, DATA_IDENTIFIER, END_OF_PES_MARKER, EndOfDisplaySetSegment, MapTable,
-    PageCompositionSegment, PageRegionEntry, PageState, PixelDepth, PixelRun,
-    RegionCompositionSegment, RegionDepth, RegionLevelOfCompatibility,
+    AnySegment, ClutEntry, DATA_IDENTIFIER, DisplayDefinitionSegment, DisplayWindow,
+    END_OF_PES_MARKER, EndOfDisplaySetSegment, MapTable, PageCompositionSegment, PageRegionEntry,
+    PageState, PixelDepth, PixelRun, RegionCompositionSegment, RegionDepth,
+    RegionLevelOfCompatibility,
+};
+use dvb_vbi::teletext::encode_hamming_8_4;
+use dvb_vbi::{
+    DataField, DataUnit, DataUnitId, FRAMING_CODE_EBU, ID_EBU_TELETEXT_SUBTITLE, LineHeader,
+    TXT_DATA_BLOCK_LEN, TeletextDataField,
 };
 
 /// The composition page of the test service.
@@ -240,4 +246,188 @@ pub fn object_bytes(
     body.push(u8::from(non_modifying_colour) << 1);
     body.extend_from_slice(&payload);
     raw_segment(0x13, COMPOSITION, &body)
+}
+
+/// Full-range BT.601 studio values of the primaries (Table 16).
+pub const RED: (u8, u8, u8) = (81, 240, 90);
+/// Green primary (Table 16).
+pub const GREEN: (u8, u8, u8) = (145, 54, 34);
+/// Blue primary (Table 16).
+pub const BLUE: (u8, u8, u8) = (41, 110, 240);
+
+/// A full-range CLUT entry with the given T value (alpha = 255 - T).
+pub fn opaque(id: u8, d: PixelDepth, rgb: (u8, u8, u8)) -> ClutEntry {
+    entry(id, d, rgb.0, rgb.1, rgb.2, 0)
+}
+
+/// The DDS of the test display: 1920x1080 (Table 8: size = max + 1) with
+/// the window at `(10, 20)`, so a region's absolute position is its PCS
+/// address plus the window minimum (§5.1.3).
+pub const DISPLAY_WIDTH: u16 = 1920;
+/// See [`DISPLAY_WIDTH`].
+pub const DISPLAY_HEIGHT: u16 = 1080;
+/// Display window minimum, horizontal (§5.1.3).
+pub const WINDOW_X: u16 = 10;
+/// Display window minimum, vertical (§5.1.3).
+pub const WINDOW_Y: u16 = 20;
+
+/// The DDS of the test display (1920x1080 with the window at (10, 20)).
+pub fn dds() -> AnySegment<'static> {
+    AnySegment::DisplayDefinition(DisplayDefinitionSegment {
+        page_id: COMPOSITION,
+        dds_version_number: 0,
+        reserved: 0,
+        display_width: DISPLAY_WIDTH - 1,
+        display_height: DISPLAY_HEIGHT - 1,
+        window: Some(DisplayWindow {
+            horizontal_position_minimum: WINDOW_X,
+            horizontal_position_maximum: DISPLAY_WIDTH - 1,
+            vertical_position_minimum: WINDOW_Y,
+            vertical_position_maximum: DISPLAY_HEIGHT - 1,
+        }),
+        trailing: Vec::new(),
+    })
+}
+
+/// A complete acquisition display set: the DDS, a PCS listing one region at
+/// `(x, y)` relative to the display window, an RCS with a fill and one
+/// object at the region's `(obj_x, obj_y)`, a CLUT and EDS. The interlaced
+/// object's top field lines land on region rows 0, 2, 4, ... and its bottom
+/// field lines on rows 1, 3, 5, ... (Table 17), so a one-row region is
+/// filled by the object's top field alone.
+pub fn acquired_set_in(
+    entries: &[ClutEntry],
+    x: u16,
+    y: u16,
+    obj_x: u16,
+    obj_y: u16,
+    time_out: u8,
+) -> Vec<u8> {
+    let typed = [
+        dds(),
+        pc(
+            COMPOSITION,
+            time_out,
+            PageState::AcquisitionPoint,
+            &[(0, x, y)],
+        ),
+        region(
+            COMPOSITION,
+            0,
+            2,
+            1,
+            PixelDepth::Four,
+            0,
+            Some(0),
+            vec![object_ref(1, obj_x, obj_y)],
+        ),
+        eds(COMPOSITION),
+    ];
+    let clut = clut_bytes(COMPOSITION, 0, entries);
+    let object = object_bytes(
+        1,
+        PixelDepth::Four,
+        &[],
+        &[&[run(0, 1), run(1, 1)]],
+        &[],
+        false,
+    );
+    pes_bytes(&typed, &[&clut, &object])
+}
+
+/// [`acquired_set_in`] with the object at the region's origin.
+pub fn acquired_set(entries: &[ClutEntry], x: u16, y: u16, time_out: u8) -> Vec<u8> {
+    acquired_set_in(entries, x, y, 0, 0, time_out)
+}
+
+/// A display set whose page composition lists no region (a clear).
+pub fn clear_set(time_out: u8) -> Vec<u8> {
+    pes_bytes(
+        &[
+            pc(COMPOSITION, time_out, PageState::Normal, &[]),
+            eds(COMPOSITION),
+        ],
+        &[],
+    )
+}
+
+/// The 42-byte logical page header block for `(magazine, page)` with C4
+/// erase, C6 subtitle and optional C10 inhibit (EN 300 706 §9.3.1, Table 2).
+pub fn header_block(
+    magazine: u8,
+    page: u8,
+    erase: bool,
+    inhibit: bool,
+) -> [u8; TXT_DATA_BLOCK_LEN] {
+    let mut b = [0u8; TXT_DATA_BLOCK_LEN];
+    let mag_field = if magazine == 8 { 0 } else { magazine };
+    b[0] = encode_hamming_8_4(mag_field);
+    b[1] = encode_hamming_8_4(0);
+    b[2] = encode_hamming_8_4(page & 0xF);
+    b[3] = encode_hamming_8_4((page >> 4) & 0xF);
+    b[4] = encode_hamming_8_4(0);
+    b[5] = encode_hamming_8_4(u8::from(erase) << 3);
+    b[6] = encode_hamming_8_4(0);
+    b[7] = encode_hamming_8_4(1 << 3);
+    b[8] = encode_hamming_8_4(u8::from(inhibit) << 3);
+    b[9] = encode_hamming_8_4(0);
+    for byte in b.iter_mut().skip(10) {
+        *byte = broadcast_common::parity::set_odd_parity(b' ');
+    }
+    b
+}
+
+/// The 40 seven-bit codes of a "boxed" subtitle row: two Start Box codes,
+/// `text`, two End Box codes (the doubled pair a subtitle page carries, EN
+/// 300 706 §12.2 Table 26: Start Box 0/11, End Box 0/10).
+pub fn boxed(text: &str) -> Vec<u8> {
+    let mut codes = vec![0x0B, 0x0B];
+    codes.extend_from_slice(text.as_bytes());
+    codes.extend_from_slice(&[0x0A, 0x0A]);
+    codes
+}
+
+/// A 42-byte logical display-row block (EN 300 706 §9.3.1) from raw 7-bit
+/// codes, each written with odd parity (§8.1).
+pub fn row_block(magazine: u8, row: u8, codes: &[u8]) -> [u8; TXT_DATA_BLOCK_LEN] {
+    assert!((1..=24).contains(&row));
+    let mut b = [0u8; TXT_DATA_BLOCK_LEN];
+    let mag_field = if magazine == 8 { 0 } else { magazine };
+    b[0] = encode_hamming_8_4(mag_field | ((row & 1) << 3));
+    b[1] = encode_hamming_8_4(row >> 1);
+    for i in 0..40usize {
+        let code = codes.get(i).copied().unwrap_or(b' ');
+        b[2 + i] = broadcast_common::parity::set_odd_parity(code & 0x7F);
+    }
+    b
+}
+
+/// A teletext data field block wrapped as the wire field (LSB-first bytes,
+/// EBU framing code, line header).
+pub fn wire_field(block: [u8; TXT_DATA_BLOCK_LEN], line: u8) -> TeletextDataField {
+    TeletextDataField {
+        header: LineHeader::new(true, line % 24),
+        framing_code: FRAMING_CODE_EBU,
+        txt_data_block: block.map(u8::reverse_bits),
+    }
+}
+
+/// A PES data field (EN 301 775 §4.4.1, `data_identifier` 0x10) carrying one
+/// teletext data unit (`data_unit_id` 0x03 EBU teletext subtitle, padded to
+/// the 0x2C data unit length §4.4.2 requires for the 0x10-0x1F identifier).
+pub fn teletext_pes(block: [u8; TXT_DATA_BLOCK_LEN], line: u8) -> Vec<u8> {
+    let mut field = DataField::new(
+        0x10,
+        vec![DataUnit::teletext(
+            DataUnitId::from_u8(ID_EBU_TELETEXT_SUBTITLE),
+            wire_field(block, line),
+        )],
+    );
+    for unit in &mut field.data_units {
+        *unit = unit
+            .clone()
+            .padded_to(dvb_vbi::TELETEXT_DATA_UNIT_LENGTH)
+            .expect("pads");
+    }
+    field.try_to_bytes().expect("teletext field serializes")
 }

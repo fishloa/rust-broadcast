@@ -18,3 +18,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   magazine 0 -> 8); anything else is `Error::NotSubtitles`.
 - `SubtitleLimits`: caller-supplied bounds with a `for_profile` preset and
   `with_*` setters, no `Default`.
+- `SubtitleDecoder` (`new`, `push_pes`, `poll`, `finish`, `take_damage`) over
+  one service: DVB display sets through `dvb-subtitle` (`Show` with
+  `timeout = Some(page_time_out)`, every region premultiplied; `Clear` for a
+  page composition with no region) and teletext pages through `dvb-vbi`
+  (`Show` of styled rows at the PTS of the PES that completed the page, an
+  inhibited page nothing, an empty page `Clear`). A `data_identifier` that is
+  not the source's format, a field the parser refuses and a DVB PTS step
+  backwards are `Damage`, never a silent skip. `push_pes` returns
+  `Error::Full` when `max_pending_events` is reached, with the state
+  unchanged (back-pressure, never a drop).
+- `SubtitleEvent::{Show, Clear}`, `Item::{Bitmap, TextRow}`, `DisplaySize`
+  and the teletext `Span` (`dvb-vbi`'s `StyledSpan`, re-exported).
+- Real-capture goldens: France TNT 0x0096 (19 events, straight hashes equal
+  to `dvb-subtitle`'s pinned ones), TSDuck `test-012.ts` teletext page 889
+  (nine cues equal to TSDuck's reference SRT text), Hot Bird page 770
+  (1473 Shows) and page 774 (8 Shows, one per MHP carousel rotation).
+  Fuzz target `subtitle_decoder`; examples `dump_events` and
+  `first_show_pam`.

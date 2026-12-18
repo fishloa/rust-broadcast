@@ -28,6 +28,10 @@ thiserror        = { version = "2", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
 mpeg-ts  = { path = "../mpeg-ts", version = "0.12.1" }
 mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
+# PMT subtitling descriptors in the capture golden tests.
+dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
+# CLI parsing for the `dump_events` and `first_show_pam` examples.
+clap = { workspace = true, features = ["derive"] }
 test-alloc = { path = "../test-alloc" }
 
 [features]

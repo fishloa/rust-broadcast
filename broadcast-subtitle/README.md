@@ -54,7 +54,7 @@ silently.
 
 ```rust
 use broadcast_core::Profile;
-use broadcast_subtitle::{SubtitleLimits, SubtitleSource};
+use broadcast_subtitle::{SubtitleDecoder, SubtitleLimits, SubtitleSource};
 
 // A DVB bitmap service from its PMT subtitling descriptor entry (page ids).
 let source = SubtitleSource::Dvb {
@@ -62,8 +62,32 @@ let source = SubtitleSource::Dvb {
     ancillary_page_id: 0x0001,
 };
 let limits = SubtitleLimits::for_profile(Profile::Device);
-assert_eq!(source, SubtitleSource::Dvb { composition_page_id: 1, ancillary_page_id: 1 });
-# let _ = limits;
+let mut decoder = SubtitleDecoder::new(source, &limits);
+// Each PES data field with its 90 kHz PTS (the bytes `StreamingTsDemux`
+// emits as a Data sample on the subtitle PID):
+let pes_data_field: &[u8] = &[0x20, 0x00, 0xFF];
+decoder.push_pes(90_000, pes_data_field).expect("not full");
+while let Some(event) = decoder.poll() {
+    let _pts = event.pts();
+}
+let _damage = decoder.take_damage();
+# let _ = source;
+```
+
+`SubtitleDecoder::poll` returns whole page states: `SubtitleEvent::Show { pts,
+timeout, display, items }` (DVB `Item::Bitmap` rectangles at absolute
+positions with premultiplied RGBA8 pixels `r' = round(r * a / 255)`; teletext
+`Item::TextRow` styled rows at 720x576 with `timeout: None`) and
+`SubtitleEvent::Clear { pts }`. A `Show` is emitted when a DVB display set
+completes (its `end_of_display_set_segment` or the next different PTS) or a
+teletext page transmission is terminated by the next header; the PTS is the
+PES that completed it.
+
+Run the examples against a real capture:
+
+```text
+cargo run -p broadcast-subtitle --example dump_events -- --input fixtures/ts/m6-single.ts --pid 0x008C
+cargo run -p broadcast-subtitle --example first_show_pam -- --input fixtures/ts/tnt-5w-12732v-isi6-10s.ts --pid 0x0096 --output page.pam
 ```
 
 `SubtitleSource::from_subtitling_descriptor_entry` and

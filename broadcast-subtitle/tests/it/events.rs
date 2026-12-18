@@ -10,22 +10,16 @@
 use std::time::Duration;
 
 use super::decoder_support::{
-    ANCILLARY, COMPOSITION, clut_bytes, eds, entry, object_bytes, object_ref, pc, pes_bytes,
-    region, run,
+    ANCILLARY, BLUE, COMPOSITION, GREEN, RED, WINDOW_X, WINDOW_Y, acquired_set, boxed, clear_set,
+    clut_bytes, dds, entry, header_block, opaque, pc, pes_bytes, region, row_block, teletext_pes,
 };
+use broadcast_core::Profile;
 use broadcast_core::damage::DamageKind;
-use broadcast_core::{Profile, Serialize};
 use broadcast_subtitle::{
     Error, Item, Span, SubtitleDecoder, SubtitleEvent, SubtitleLimits, SubtitleSource,
 };
-use dvb_subtitle::{
-    AnySegment, ClutEntry, DisplayDefinitionSegment, DisplayWindow, PageState, PixelDepth,
-};
+use dvb_subtitle::{ClutEntry, PageState, PixelDepth};
 use dvb_vbi::teletext::{NationalOption, PageAssembler, TeletextColour, encode_hamming_8_4};
-use dvb_vbi::{
-    DataField, DataUnit, DataUnitId, FRAMING_CODE_EBU, ID_EBU_TELETEXT_SUBTITLE, LineHeader,
-    TXT_DATA_BLOCK_LEN, TeletextDataField,
-};
 
 fn limits() -> SubtitleLimits {
     SubtitleLimits::for_profile(Profile::Device)
@@ -49,16 +43,6 @@ fn drain(decoder: &mut SubtitleDecoder) -> Vec<SubtitleEvent> {
     out
 }
 
-/// Full-range BT.601 studio values of the primaries (Table 16; the same
-/// values `dvb-subtitle`'s decoder tests use).
-const RED: (u8, u8, u8) = (81, 240, 90);
-const GREEN: (u8, u8, u8) = (145, 54, 34);
-const BLUE: (u8, u8, u8) = (41, 110, 240);
-
-fn opaque(id: u8, d: PixelDepth, rgb: (u8, u8, u8)) -> ClutEntry {
-    entry(id, d, rgb.0, rgb.1, rgb.2, 0)
-}
-
 /// A translucent red: T_value 127 gives alpha 255 - 127 = 128, i.e. half
 /// opaque (Table 16: `T_value` is the inverse of alpha, the maximum value
 /// plus one is fully transparent).
@@ -72,308 +56,6 @@ fn four_bit_entries() -> Vec<ClutEntry> {
         opaque(2, PixelDepth::Four, GREEN),
         opaque(3, PixelDepth::Four, BLUE),
     ]
-}
-
-/// The DDS of the test display: 1920x1080 (Table 8: size = max + 1) with
-/// the window at `(10, 20)`, so a region's absolute position is its PCS
-/// address plus the window minimum (§5.1.3).
-const DISPLAY_WIDTH: u16 = 1920;
-const DISPLAY_HEIGHT: u16 = 1080;
-const WINDOW_X: u16 = 10;
-const WINDOW_Y: u16 = 20;
-
-fn dds() -> AnySegment<'static> {
-    AnySegment::DisplayDefinition(DisplayDefinitionSegment {
-        page_id: COMPOSITION,
-        dds_version_number: 0,
-        reserved: 0,
-        display_width: DISPLAY_WIDTH - 1,
-        display_height: DISPLAY_HEIGHT - 1,
-        window: Some(DisplayWindow {
-            horizontal_position_minimum: WINDOW_X,
-            horizontal_position_maximum: DISPLAY_WIDTH - 1,
-            vertical_position_minimum: WINDOW_Y,
-            vertical_position_maximum: DISPLAY_HEIGHT - 1,
-        }),
-        trailing: Vec::new(),
-    })
-}
-
-/// A complete acquisition display set: the DDS, a PCS listing one region at
-/// `(x, y)` relative to the display window, an RCS with a fill and one
-/// object at the region's `(obj_x, obj_y)`, a CLUT and EDS. The interlaced
-/// object's top field lines land on region rows 0, 2, 4, ... and its bottom
-/// field lines on rows 1, 3, 5, ... (Table 17), so a one-row region is
-/// filled by the object's top field alone.
-fn acquired_set_in(
-    entries: &[ClutEntry],
-    x: u16,
-    y: u16,
-    obj_x: u16,
-    obj_y: u16,
-    time_out: u8,
-) -> Vec<u8> {
-    let typed = [
-        dds(),
-        pc(
-            COMPOSITION,
-            time_out,
-            PageState::AcquisitionPoint,
-            &[(0, x, y)],
-        ),
-        region(
-            COMPOSITION,
-            0,
-            2,
-            1,
-            PixelDepth::Four,
-            0,
-            Some(0),
-            vec![object_ref(1, obj_x, obj_y)],
-        ),
-        eds(COMPOSITION),
-    ];
-    let clut = clut_bytes(COMPOSITION, 0, entries);
-    let object = object_bytes(
-        1,
-        PixelDepth::Four,
-        &[],
-        &[&[run(0, 1), run(1, 1)]],
-        &[],
-        false,
-    );
-    pes_bytes(&typed, &[&clut, &object])
-}
-
-/// [`acquired_set_in`] with the object at the region's origin.
-fn acquired_set(entries: &[ClutEntry], x: u16, y: u16, time_out: u8) -> Vec<u8> {
-    acquired_set_in(entries, x, y, 0, 0, time_out)
-}
-
-/// A display set whose region (id 0) is filled with pixel code `fill` over
-/// two cells: the page composition (acquisition point), region composition,
-/// CLUT and EDS. The region has no object, so the fill code is every pixel.
-fn filled_set(entries: &[ClutEntry], x: u16, y: u16, fill: u8, time_out: u8) -> Vec<u8> {
-    let typed = [
-        dds(),
-        pc(
-            COMPOSITION,
-            time_out,
-            PageState::AcquisitionPoint,
-            &[(0, x, y)],
-        ),
-        region(
-            COMPOSITION,
-            0,
-            2,
-            1,
-            PixelDepth::Four,
-            0,
-            Some(fill),
-            vec![],
-        ),
-        eds(COMPOSITION),
-    ];
-    let clut = clut_bytes(COMPOSITION, 0, entries);
-    pes_bytes(&typed, &[&clut])
-}
-
-/// A display set whose page composition lists no region (a clear).
-fn clear_set(time_out: u8) -> Vec<u8> {
-    pes_bytes(
-        &[
-            pc(COMPOSITION, time_out, PageState::Normal, &[]),
-            eds(COMPOSITION),
-        ],
-        &[],
-    )
-}
-
-#[test]
-fn dvb_page_with_region_is_show_with_timeout_and_premultiplied_pixels() {
-    let entries = four_bit_entries();
-    let mut decoder = SubtitleDecoder::new(dvb_source(), &limits());
-    let pts = 12_600u64;
-    decoder
-        .push_pes(pts, &filled_set(&entries, 100, 200, 1, 7))
-        .expect("push accepted");
-    let events = drain(&mut decoder);
-    assert_eq!(
-        events.len(),
-        1,
-        "one page for the acquisition set: {events:?}"
-    );
-    let SubtitleEvent::Show {
-        pts: got_pts,
-        timeout,
-        display,
-        items,
-    } = &events[0]
-    else {
-        panic!("expected Show, got {:?}", events[0]);
-    };
-    assert_eq!(*got_pts, pts);
-    assert_eq!(
-        *timeout,
-        Some(Duration::from_secs(7)),
-        "page_time_out seconds"
-    );
-    assert_eq!(
-        (display.width, display.height),
-        (DISPLAY_WIDTH, DISPLAY_HEIGHT),
-        "the DDS display size (EN 300 743 Table 8 max + 1)"
-    );
-    assert_eq!(items.len(), 1);
-    let Item::Bitmap {
-        x,
-        y,
-        width,
-        height,
-        rgba,
-    } = &items[0]
-    else {
-        panic!("expected Bitmap, got {:?}", items[0]);
-    };
-    assert_eq!(
-        (*x, *y, *width, *height),
-        (100 + WINDOW_X, 200 + WINDOW_Y, 2, 1),
-        "the region's PCS address plus the display window minimum (§5.1.3)"
-    );
-    assert_eq!(rgba.len(), 8, "two RGBA pixels");
-    // Every pixel is code 1: half-opaque red (255, 0, 0, 128) premultiplied
-    // to (round(255 * 128 / 255), 0, 0, 128) = (128, 0, 0, 128).
-    assert_eq!(&rgba[..4], &[128, 0, 0, 128], "alpha 128 over red");
-    assert_eq!(
-        &rgba[4..],
-        &[128, 0, 0, 128],
-        "every pixel is the fill code"
-    );
-    assert!(
-        decoder.take_damage().is_empty(),
-        "a clean page reports no damage"
-    );
-}
-
-#[test]
-fn dvb_page_with_no_regions_is_clear() {
-    let mut decoder = SubtitleDecoder::new(dvb_source(), &limits());
-    // Acquisition first so the service is acquired (§5.1.1), then a page
-    // composition that lists no region.
-    let entries = four_bit_entries();
-    decoder
-        .push_pes(9_000, &acquired_set(&entries, 0, 0, 10))
-        .expect("push accepted");
-    assert!(matches!(decoder.poll(), Some(SubtitleEvent::Show { .. })));
-    decoder
-        .push_pes(18_000, &clear_set(10))
-        .expect("push accepted");
-    let events = drain(&mut decoder);
-    assert_eq!(events, vec![SubtitleEvent::Clear { pts: 18_000 }]);
-    assert!(decoder.take_damage().is_empty());
-}
-
-#[test]
-fn dvb_show_premultiplies_every_channel_half_up() {
-    // A pixel of (255, 255, 255) at alpha 128 stays 128; alpha 128 over
-    // (255, 0, 0) is the plan's pinned check. Build a half-opaque white entry
-    // to check the two non-zero channels: round(255 * 128 / 255) = 128.
-    let white_half = entry(1, PixelDepth::Four, 235, 128, 128, 127);
-    let entries = vec![white_half.clone()];
-    let mut decoder = SubtitleDecoder::new(dvb_source(), &limits());
-    decoder
-        .push_pes(9_000, &filled_set(&entries, 10, 20, 1, 10))
-        .expect("push accepted");
-    let Some(SubtitleEvent::Show { items, .. }) = decoder.poll() else {
-        panic!("expected Show");
-    };
-    let Item::Bitmap { rgba, .. } = &items[0] else {
-        panic!("expected Bitmap");
-    };
-    let straight = white_half.rgba();
-    assert_eq!(straight[3], 128, "T_value 127 gives alpha 128");
-    let a = u32::from(straight[3]);
-    let want: Vec<u8> = straight[..3]
-        .iter()
-        .map(|&c| ((u32::from(c) * a + 127) / 255) as u8)
-        .chain([straight[3]])
-        .collect();
-    assert_eq!(&rgba[..4], &want[..], "round(c * a / 255), half up");
-}
-
-/// The 42-byte logical page header block for `(magazine, page)` with C4
-/// erase, C6 subtitle and optional C10 inhibit (EN 300 706 §9.3.1, Table 2).
-fn header_block(magazine: u8, page: u8, erase: bool, inhibit: bool) -> [u8; TXT_DATA_BLOCK_LEN] {
-    let mut b = [0u8; TXT_DATA_BLOCK_LEN];
-    let mag_field = if magazine == 8 { 0 } else { magazine };
-    b[0] = encode_hamming_8_4(mag_field);
-    b[1] = encode_hamming_8_4(0);
-    b[2] = encode_hamming_8_4(page & 0xF);
-    b[3] = encode_hamming_8_4((page >> 4) & 0xF);
-    b[4] = encode_hamming_8_4(0);
-    b[5] = encode_hamming_8_4(u8::from(erase) << 3);
-    b[6] = encode_hamming_8_4(0);
-    b[7] = encode_hamming_8_4(1 << 3);
-    b[8] = encode_hamming_8_4(u8::from(inhibit) << 3);
-    b[9] = encode_hamming_8_4(0);
-    for byte in b.iter_mut().skip(10) {
-        *byte = broadcast_common::parity::set_odd_parity(b' ');
-    }
-    b
-}
-
-/// The 40 seven-bit codes of a "boxed" subtitle row: two Start Box codes,
-/// `text`, two End Box codes, right-padded with spaces (the doubled pair a
-/// subtitle page carries, EN 300 706 §12.2 Table 26). Start Box is 0/11, End
-/// Box 0/10.
-fn boxed(text: &str) -> Vec<u8> {
-    let mut codes = vec![0x0B, 0x0B];
-    codes.extend_from_slice(text.as_bytes());
-    codes.extend_from_slice(&[0x0A, 0x0A]);
-    codes
-}
-
-/// A 42-byte logical display-row block (EN 300 706 §9.3.1) from raw 7-bit
-/// codes, each written with odd parity (§8.1).
-fn row_block(magazine: u8, row: u8, codes: &[u8]) -> [u8; TXT_DATA_BLOCK_LEN] {
-    assert!((1..=24).contains(&row));
-    let mut b = [0u8; TXT_DATA_BLOCK_LEN];
-    let mag_field = if magazine == 8 { 0 } else { magazine };
-    b[0] = encode_hamming_8_4(mag_field | ((row & 1) << 3));
-    b[1] = encode_hamming_8_4(row >> 1);
-    for i in 0..40usize {
-        let code = codes.get(i).copied().unwrap_or(b' ');
-        b[2 + i] = broadcast_common::parity::set_odd_parity(code & 0x7F);
-    }
-    b
-}
-
-fn wire_field(block: [u8; TXT_DATA_BLOCK_LEN], line: u8) -> TeletextDataField {
-    TeletextDataField {
-        header: LineHeader::new(true, line % 24),
-        framing_code: FRAMING_CODE_EBU,
-        txt_data_block: block.map(u8::reverse_bits),
-    }
-}
-
-/// A PES data field (EN 301 775 §4.4.1, `data_identifier` 0x10) carrying one
-/// teletext data unit (`data_unit_id` 0x03 EBU teletext subtitle).
-fn teletext_pes(block: [u8; TXT_DATA_BLOCK_LEN], line: u8) -> Vec<u8> {
-    let mut field = DataField::new(
-        0x10,
-        vec![DataUnit::teletext(
-            DataUnitId::from_u8(ID_EBU_TELETEXT_SUBTITLE),
-            wire_field(block, line),
-        )],
-    );
-    // Pad to the 0x2C data unit length EN 301 775 §4.4.2 requires for the
-    // 0x10-0x1F identifier.
-    for unit in &mut field.data_units {
-        *unit = unit
-            .clone()
-            .padded_to(dvb_vbi::TELETEXT_DATA_UNIT_LENGTH)
-            .expect("pads");
-    }
-    field.try_to_bytes().expect("teletext field serializes")
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -708,10 +390,12 @@ fn malformed_dvb_field_reports_damage_and_changes_nothing() {
     assert_eq!(damage[0].kind(), DamageKind::MetadataUninterpreted);
     assert!(drain(&mut decoder).is_empty());
 
-    // Malformed teletext field: data_identifier 0x10 and a data unit whose
-    // length exceeds the buffer.
+    // Malformed teletext field: data_identifier 0x10, then a data unit whose
+    // body is shorter than its data_unit_length (EN 301 775 §4.4.1: a unit of
+    // 0x2C bytes, `DataField::parse` refuses a truncated body).
     let mut teletext = teletext_decoder();
-    let bad_teletext = [0x10, 0x03, 0x40, 0x00];
+    let mut bad_teletext = teletext_pes(header_block(7, 0x70, true, false), 0);
+    bad_teletext.pop();
     teletext.push_pes(1_000, &bad_teletext).expect("accepted");
     let damage = teletext.take_damage();
     assert_eq!(damage.len(), 1, "one damage for the malformed field");
@@ -863,7 +547,7 @@ fn teletext_page_assembler_ignores_header_only_traffic_without_a_target() {
     let mut asm = PageAssembler::new(7, 0x70);
     let mut completed = 0;
     for bytes in &fields {
-        let field = DataField::parse(bytes).expect("field parses");
+        let field = dvb_vbi::DataField::parse(bytes).expect("field parses");
         for unit in &field.data_units {
             if let dvb_vbi::DataUnitPayload::Teletext(teletext) = &unit.payload
                 && asm.push(teletext).is_some()
