@@ -38,7 +38,7 @@ const DDS_WINDOW_BOUNDS_RULE: &str =
 const DDS_TRAILING_RULE: &str =
     "display_definition: extra bytes after the fixed fields, kept verbatim (Table 8)";
 const PCS_REGION_ADDRESS_RULE: &str =
-    "page_composition: region address shall lie inside the display (Table 9)";
+    "page_composition: region address shall lie inside the display (§7.2.2, Table 9)";
 const PCS_REGION_ID_RULE: &str =
     "page_composition: region_id shall be unique within the page (Table 9)";
 const PCS_TRAILING_RULE: &str =
@@ -76,7 +76,8 @@ const DSS_DIVISION_PERIOD_RULE: &str =
     "disparity_signalling: division_period_count shall be at least 1 (Table 30)";
 const DSS_INTERVAL_COUNT_RULE: &str =
     "disparity_signalling: interval_count shall be at least 1 (Table 30)";
-const DSS_INTERVAL_DURATION_RULE: &str = "disparity_signalling: interval_duration shall be an exact multiple of a frame period (Table 30)";
+const DSS_INTERVAL_DURATION_RULE: &str =
+    "disparity_signalling: interval_duration shall be at least 1 (Table 30)";
 const DSS_TRAILING_RULE: &str =
     "disparity_signalling: trailing partial region, kept verbatim (Table 29)";
 const ACS_TRAILING_RULE: &str =
@@ -205,9 +206,16 @@ fn clean_fixture_pes_report_nothing_or_only_listed_rules() {
     let mut fields = 0usize;
     for &(path, pids) in CAPTURES {
         for &pid in pids {
-            for (_, payload) in subtitle_pes_of(path, pid) {
+            for (index, (_, payload)) in subtitle_pes_of(path, pid).into_iter().enumerate() {
                 fields += 1;
                 let field = PesDataField::parse(&payload).unwrap();
+                if field.end_of_pes_data_field_marker != Some(0xFF) {
+                    let tail = &payload[payload.len().saturating_sub(4)..];
+                    eprintln!(
+                        "end marker: {path} pid {pid:#06X} PES {index}: marker {:?}, tail {:02X?}",
+                        field.end_of_pes_data_field_marker, tail
+                    );
+                }
                 for d in whats(&field) {
                     total += 1;
                     assert!(LISTED.contains(&d.what()), "unlisted rule: {}", d.what());
@@ -368,13 +376,79 @@ fn reports_dds_trailing() {
     );
 }
 
+/// A PES data field holding `segments`, prefixed by an optional DDS giving a
+/// display of `width+1 x height+1` (Table 8: the fields are size minus one).
+fn field_with_pcs(dds: Option<(u16, u16)>, pcs: &[u8]) -> PesDataField<'static> {
+    let mut f = vec![0x20, 0x00];
+    if let Some((w, h)) = dds {
+        f.extend_from_slice(&[0x0F, DDS, 0x00, 0x01, 0x00, 0x05, 0x00]);
+        f.extend_from_slice(&w.to_be_bytes());
+        f.extend_from_slice(&h.to_be_bytes());
+    }
+    f.extend_from_slice(pcs);
+    f.push(0xFF);
+    let leaked: &'static [u8] = Box::leak(f.into_boxed_slice());
+    PesDataField::parse(leaked).unwrap()
+}
+
+fn pcs_with_one_region(x: u16, y: u16) -> Vec<u8> {
+    let mut body = vec![0x07, 0x00, 0x01, 0x00];
+    body.extend_from_slice(&x.to_be_bytes());
+    body.extend_from_slice(&y.to_be_bytes());
+    let mut raw = vec![0x0F, PCS, 0x00, 0x01];
+    raw.extend_from_slice(&(body.len() as u16).to_be_bytes());
+    raw.extend_from_slice(&body);
+    raw
+}
+
+fn has_address_finding(field: &PesDataField<'_>) -> bool {
+    whats(field)
+        .iter()
+        .any(|d| d.what() == PCS_REGION_ADDRESS_RULE)
+}
+
 #[test]
-fn reports_pcs_region_address() {
-    let (clean, changed) = mutate::<PageCompositionSegment>(PCS, |p| {
-        p.regions[0].region_horizontal_address = 720;
-    });
-    assert_clean_of(&clean, PCS_REGION_ADDRESS_RULE);
-    assert_reports(&changed, PCS_REGION_ADDRESS_RULE, Severity::Degraded);
+fn reports_pcs_region_address_with_dds() {
+    // HD display 1920x1080 (signalled as 1919x1079, Table 8).
+    let hd = Some((1919, 1079));
+    // Inside HD: 1500, 900 exceeds SD 720x576 but is inside the DDS display.
+    let inside = field_with_pcs(hd, &pcs_with_one_region(1500, 900));
+    assert!(!has_address_finding(&inside), "{:?}", whats(&inside));
+    // The maximum coordinate equals display_width/display_height: inside.
+    let edge = field_with_pcs(hd, &pcs_with_one_region(1919, 1079));
+    assert!(!has_address_finding(&edge), "{:?}", whats(&edge));
+    // Outside the DDS display.
+    let outside = field_with_pcs(hd, &pcs_with_one_region(1920, 0));
+    let ds: Vec<_> = whats(&outside)
+        .into_iter()
+        .filter(|d| d.what() == PCS_REGION_ADDRESS_RULE)
+        .collect();
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].severity(), Severity::Degraded);
+    let outside_y = field_with_pcs(hd, &pcs_with_one_region(0, 1080));
+    assert!(has_address_finding(&outside_y));
+}
+
+#[test]
+fn reports_pcs_region_address_without_dds() {
+    // §5.1.3: without a DDS the screen is 720x576, so the maximum coordinate
+    // is 719x575.
+    let inside = field_with_pcs(None, &pcs_with_one_region(719, 575));
+    assert!(!has_address_finding(&inside), "{:?}", whats(&inside));
+    let inside_hd_like = field_with_pcs(None, &pcs_with_one_region(1500, 900));
+    let ds: Vec<_> = whats(&inside_hd_like)
+        .into_iter()
+        .filter(|d| d.what() == PCS_REGION_ADDRESS_RULE)
+        .collect();
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].severity(), Severity::Degraded);
+    let x_720 = field_with_pcs(None, &pcs_with_one_region(720, 0));
+    assert!(has_address_finding(&x_720));
+    let y_576 = field_with_pcs(None, &pcs_with_one_region(0, 576));
+    assert!(has_address_finding(&y_576));
+    // The PCS segment alone cannot know the display: no finding on it.
+    let pcs = parse_segment(&pcs_with_one_region(1500, 900));
+    assert_clean_of(&pcs, PCS_REGION_ADDRESS_RULE);
 }
 
 #[test]
@@ -563,6 +637,52 @@ fn reports_cds_4bit_id_range() {
 }
 
 #[test]
+fn cds_id_range_applies_only_to_a_set_flag() {
+    // Entry id 16 is out of the 2-bit range, but its entry sets only the
+    // 8-bit flag: no 2-bit id-range finding, and no 4-bit one either.
+    let mut c = cds_clean();
+    c.entries[2].clut_entry_id = 16;
+    c.entries[2].flag_8bit = true;
+    let any = cds_bytes(&c);
+    assert_clean_of(&any, CDS_2BIT_ID_RANGE_RULE);
+    assert_clean_of(&any, CDS_4BIT_ID_RANGE_RULE);
+    // Entry id 16 with only the 4-bit flag: 4-bit finding, not the 2-bit one.
+    let mut c = cds_clean();
+    c.entries[1].clut_entry_id = 16;
+    let any = cds_bytes(&c);
+    assert_reports(&any, CDS_4BIT_ID_RANGE_RULE, Severity::Informational);
+    assert_clean_of(&any, CDS_2BIT_ID_RANGE_RULE);
+}
+
+#[test]
+fn cds_none_and_multiple_flag_rules_are_exclusive() {
+    // T16: "Only one N-bit/entry_CLUT_flag shall be set": an entry with no
+    // flag and one with several flags each report exactly one of the two
+    // rules, never both.
+    let mut none = cds_clean();
+    none.entries[0].flag_2bit = false;
+    let any = cds_bytes(&none);
+    assert_eq!(
+        findings(&any)
+            .iter()
+            .filter(|d| d.what() == CDS_ENTRY_NONE_FLAG_RULE || d.what() == CDS_ENTRY_FLAG_RULE)
+            .count(),
+        1
+    );
+    let mut many = cds_clean();
+    many.entries[0].flag_4bit = true;
+    many.entries[0].flag_8bit = true;
+    let any = cds_bytes(&many);
+    assert_eq!(
+        findings(&any)
+            .iter()
+            .filter(|d| d.what() == CDS_ENTRY_NONE_FLAG_RULE || d.what() == CDS_ENTRY_FLAG_RULE)
+            .count(),
+        1
+    );
+}
+
+#[test]
 fn reports_cds_trailing() {
     let raw = fixture_segment(CDS).unwrap();
     let mut with_extra = raw.clone();
@@ -747,19 +867,26 @@ fn reports_dss_interval_count() {
 
 #[test]
 fn reports_dss_interval_duration() {
-    let clean = dss_with_sequence(
-        3000,
-        vec![DisparityShiftInterval {
-            interval_count: 1,
-            disparity_shift_integer: 0,
-        }],
-    );
-    assert_clean_of(
-        &parse_segment(&clean.try_to_bytes().unwrap()),
-        DSS_INTERVAL_DURATION_RULE,
-    );
+    // Only interval_duration >= 1 is checked: the frame rate is not carried
+    // in the subtitle stream, so a valid duration (3001 ticks) is not reported.
+    for duration in [1, 3001, 3600, 0x00FF_FFFF] {
+        let d = dss_with_sequence(
+            duration,
+            vec![DisparityShiftInterval {
+                interval_count: 1,
+                disparity_shift_integer: 0,
+            }],
+        );
+        let any = parse_segment(&d.try_to_bytes().unwrap());
+        assert_clean_of(&any, DSS_INTERVAL_DURATION_RULE);
+        assert!(
+            findings(&any).is_empty(),
+            "{duration}: {:?}",
+            findings(&any)
+        );
+    }
     let d = dss_with_sequence(
-        3001,
+        0,
         vec![DisparityShiftInterval {
             interval_count: 1,
             disparity_shift_integer: 0,

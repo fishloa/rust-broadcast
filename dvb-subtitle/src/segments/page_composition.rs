@@ -152,10 +152,6 @@ pub struct PageCompositionSegment {
     pub trailing: alloc::vec::Vec<u8>,
 }
 
-/// `what` of the rule that each region address lies inside the display
-/// (Table 9: addresses are relative to the display or its window).
-const PCS_REGION_ADDRESS_RULE: &str =
-    "page_composition: region address shall lie inside the display (Table 9)";
 /// `what` of the rule that region ids are unique within the page (§8.1, Table 9).
 const PCS_REGION_ID_RULE: &str =
     "page_composition: region_id shall be unique within the page (Table 9)";
@@ -164,27 +160,16 @@ const PCS_TRAILING_RULE: &str =
     "page_composition: trailing partial region entry, kept verbatim (Table 9)";
 /// `what` of a reserved `page_state` (Table 10).
 const PCS_PAGE_STATE_RULE: &str = "page_composition: reserved page_state (Table 10)";
-/// Largest region coordinate on the display without a DDS (Table 9).
-const DEFAULT_DISPLAY_WIDTH: u16 = 720;
-const DEFAULT_DISPLAY_HEIGHT: u16 = 576;
-
 impl PageCompositionSegment {
     /// Report EN 300 743 shall rules this segment breaks, as
-    /// `broadcast_core::damage::Damage` pushed to `out`: each region address
-    /// within the display (720x576 without a DDS), unique region ids, a
-    /// reserved page state, and trailing bytes.
+    /// `broadcast_core::damage::Damage` pushed to `out`: unique region ids,
+    /// a reserved page state, and trailing bytes. Region addresses are
+    /// checked by [`crate::PesDataField::conformance`], which knows the
+    /// display from the DDS in the same data field.
     pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
         use broadcast_core::damage::Severity;
         if matches!(self.page_state, PageState::Reserved(_)) {
             super::report(out, Severity::Informational, PCS_PAGE_STATE_RULE);
-        }
-        for region in &self.regions {
-            if region.region_horizontal_address >= DEFAULT_DISPLAY_WIDTH
-                || region.region_vertical_address >= DEFAULT_DISPLAY_HEIGHT
-            {
-                super::report(out, Severity::Degraded, PCS_REGION_ADDRESS_RULE);
-                break;
-            }
         }
         let mut seen = alloc::vec::Vec::with_capacity(self.regions.len());
         for region in &self.regions {

@@ -339,9 +339,11 @@ const DSS_DIVISION_PERIOD_RULE: &str =
 /// `what` of the rule that `interval_count` shall be at least 1 (Table 30).
 const DSS_INTERVAL_COUNT_RULE: &str =
     "disparity_signalling: interval_count shall be at least 1 (Table 30)";
-/// `what` of the rule that `interval_duration` shall be a multiple of at
-/// least one frame period (Table 30).
-const DSS_INTERVAL_DURATION_RULE: &str = "disparity_signalling: interval_duration shall be an exact multiple of a frame period (Table 30)";
+/// `what` of the rule that `interval_duration` shall be at least 1 (Table 30:
+/// "an exact multiple (>= 1) of frame periods"). Only the `>= 1` part is
+/// checked: the frame rate is not carried in the subtitle stream.
+const DSS_INTERVAL_DURATION_RULE: &str =
+    "disparity_signalling: interval_duration shall be at least 1 (Table 30)";
 /// `what` of non-empty bytes kept past the last whole region (Table 29).
 const DSS_TRAILING_RULE: &str =
     "disparity_signalling: trailing partial region, kept verbatim (Table 29)";
@@ -350,9 +352,9 @@ const DSS_TRAILING_RULE: &str =
 const MIN_DIVISION_PERIOD_COUNT: usize = 1;
 /// Minimum `interval_count` (Table 30: "interval count >= 1").
 const MIN_INTERVAL_COUNT: u8 = 1;
-/// One 90 kHz frame period, the unit `interval_duration` is measured in
-/// (Table 30: a multiple of frame periods).
-const FRAME_PERIOD_90KHZ: u32 = 3000;
+/// Minimum `interval_duration` (Table 30: "an exact multiple (>= 1) of frame
+/// periods").
+const MIN_INTERVAL_DURATION: u32 = 1;
 
 impl DisparityShiftUpdateSequence {
     fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
@@ -367,8 +369,7 @@ impl DisparityShiftUpdateSequence {
         {
             super::report(out, Severity::Informational, DSS_INTERVAL_COUNT_RULE);
         }
-        if self.interval_duration == 0 || !self.interval_duration.is_multiple_of(FRAME_PERIOD_90KHZ)
-        {
+        if self.interval_duration < MIN_INTERVAL_DURATION {
             super::report(out, Severity::Informational, DSS_INTERVAL_DURATION_RULE);
         }
     }

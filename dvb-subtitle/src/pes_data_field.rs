@@ -56,6 +56,15 @@ const STREAM_ID_RULE: &str = "pes_data_field: subtitle_stream_id shall be 0x00 (
 /// `what` of the rule that the end marker shall be present and `0xFF` (Table 3).
 const END_MARKER_RULE: &str =
     "pes_data_field: end_of_PES_data_field_marker shall be 0xFF (Table 3)";
+/// `what` of the rule that each PCS region address lies inside the display
+/// (§5.1.3, §7.2.2: the display is the DDS's `display_width x display_height`
+/// plus one, or 720x576 without a DDS).
+const REGION_ADDRESS_RULE: &str =
+    "page_composition: region address shall lie inside the display (§7.2.2, Table 9)";
+/// Screen resolution assumed when a display set has no DDS (§5.1.3: "the
+/// decoder shall assume a screen resolution of 720 by 576 pixels").
+const NO_DDS_DISPLAY_WIDTH: u16 = 720;
+const NO_DDS_DISPLAY_HEIGHT: u16 = 576;
 
 impl<'a> Parse<'a> for PesDataField<'a> {
     type Error = Error;
@@ -185,8 +194,28 @@ impl PesDataField<'_> {
         if self.end_of_pes_data_field_marker != Some(END_OF_PES_MARKER) {
             crate::segments::report(out, Severity::Informational, END_MARKER_RULE);
         }
+        // The display the PCS region addresses are relative to: the DDS in
+        // this data field when there is one (`display_width`/`display_height`
+        // are the maximum coordinate, i.e. size minus one, Table 8), else the
+        // 720x576 screen of a display set without a DDS (§5.1.3).
+        let (display_width, display_height) = self
+            .segments
+            .iter()
+            .find_map(|seg| match seg {
+                AnySegment::DisplayDefinition(dds) => Some((dds.display_width, dds.display_height)),
+                _ => None,
+            })
+            .unwrap_or((NO_DDS_DISPLAY_WIDTH - 1, NO_DDS_DISPLAY_HEIGHT - 1));
         for seg in &self.segments {
             seg.conformance(out);
+            if let AnySegment::PageComposition(pcs) = seg
+                && pcs.regions.iter().any(|r| {
+                    r.region_horizontal_address > display_width
+                        || r.region_vertical_address > display_height
+                })
+            {
+                crate::segments::report(out, Severity::Degraded, REGION_ADDRESS_RULE);
+            }
         }
     }
 }
