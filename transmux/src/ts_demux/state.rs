@@ -190,6 +190,7 @@ pub(super) enum VideoCodec {
 /// Split-frame family for a [`LiveKind::Audio`] track — a PES access unit may
 /// carry more than one coded frame (issue #556); each is emitted immediately
 /// with its intrinsic duration (no lookahead needed, unlike video/data).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AudioKind {
     Aac,
     Ac3,
@@ -250,6 +251,13 @@ pub(super) struct AudioAnchor {
     /// The wire stamps of the PES that last set `carry`, for a held access
     /// unit emitted by `finish()` (no later PES supplies one).
     pub(super) carry_provenance: Option<Provenance>,
+    /// 90 kHz ticks of the silent gap left by a damaged PES unit on this
+    /// audio track (a dropped one, or syncframes lost with the bytes they
+    /// took): the span between the frame-exact cursor and the wire stamp
+    /// the next access unit carries. The cursor resumes at that wire stamp —
+    /// the loss is not a timeline break — so the span is measured against
+    /// the cursor, not the anchor; the next access unit consumes it.
+    pub(super) loss_ticks_90k: i64,
 }
 
 #[derive(Clone, Copy)]

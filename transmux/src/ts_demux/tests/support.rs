@@ -1324,6 +1324,9 @@ pub(super) fn ac3_frame(n: usize) -> Vec<u8> {
     let hdr = f.len();
     f.extend_from_slice(&body_bytes(n, 128 - hdr));
     assert_eq!(f.len(), 128);
+    // Every real frame carries a valid `crc2` (ETSI TS 102 366 §4.4.5.2),
+    // and the demux delivers a syncframe only when it checks out.
+    test_harness::ac3::stamp_crc2(&mut f);
     assert_eq!(
         Ac3SyncframeInfo::parse_at(&f, 0).unwrap().frame_len_bytes(),
         Some(128)
@@ -1353,6 +1356,9 @@ pub(super) fn eac3_frame(n: usize) -> Vec<u8> {
     let hdr = f.len();
     f.extend_from_slice(&body_bytes(n, 128 - hdr));
     assert_eq!(f.len(), 128);
+    // Every real frame carries a valid `crc2` (ETSI TS 102 366 §E.2.2), and
+    // the demux delivers a syncframe only when it checks out.
+    test_harness::ac3::stamp_crc2(&mut f);
     let info = Ec3SyncframeInfo::parse_at(&f, 0).unwrap();
     assert_eq!((info.frmsiz() as usize + 1) * 2, 128);
     assert_eq!(info.samples_per_frame(), 1536);

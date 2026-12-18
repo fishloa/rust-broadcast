@@ -141,19 +141,26 @@ pub(super) fn flush_stream_pes_tail(
             stream.unit_damaged = false;
             delivered?;
         } else {
-            let range = ByteRange::new(
-                stream.pes_start_offset,
-                u64::try_from(completed.len()).unwrap_or(u64::MAX),
-            );
-            events.push_back(DemuxEvent::damage(stream.damage(
-                DamageKind::MediaUnitDropped,
-                Severity::Degraded,
-                "PES packet",
-                Some(range),
-            )));
-            stream.note_unit_dropped();
-            if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
-                harvest_damaged_au(stream, pid, &completed, events);
+            // An AC-3 / E-AC-3 unit is salvaged frame by frame under either
+            // policy (#5053): its CRC-verified syncframes are delivered, the
+            // broken ones dropped and reported.
+            let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
+            let salvaged = deliver_salvaged_unit(stream, pid, unit_start, &completed, epoch, events)?;
+            if !salvaged {
+                let range = ByteRange::new(
+                    stream.pes_start_offset,
+                    u64::try_from(completed.len()).unwrap_or(u64::MAX),
+                );
+                events.push_back(DemuxEvent::damage(stream.damage(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Degraded,
+                    "PES packet",
+                    Some(range),
+                )));
+                stream.note_unit_dropped();
+                if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
+                    harvest_damaged_au(stream, pid, &completed, events);
+                }
             }
         }
     }

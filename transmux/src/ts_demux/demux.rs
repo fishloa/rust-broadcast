@@ -954,6 +954,7 @@ impl StreamingTsDemux {
                     payload,
                     if deliver { None } else { continuity },
                     self.limits.max_pes_unit_bytes,
+                    epoch,
                     &mut self.events,
                 )?;
             } else if let Carrier::Section(reasm) = &mut stream.carrier {
@@ -985,18 +986,35 @@ impl StreamingTsDemux {
                 );
                 if !completed_intact {
                     // `completed_intact` false means dropped, not delivered (r04-W49).
-                    events_dropped_unit(stream, unit_start, &completed, &mut self.events);
-                    stream.note_unit_dropped();
-                    // A dropped unit loses its bytes, so an audio frame tail
-                    // held from the previous unit can no longer be joined to
-                    // what follows (issue #1160).
-                    clear_audio_carry(stream, &mut self.events)?;
-                    // The dropped unit's parameter sets still seed a probing
-                    // H.264/HEVC track (issue G1).
-                    if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
-                        harvest_damaged_au(stream, pid, &completed, &mut self.events);
+                    // An AC-3 / E-AC-3 unit is salvaged frame by frame under
+                    // either policy (#5053): its CRC-verified syncframes are
+                    // delivered, the broken ones dropped and reported.
+                    let salvaged = deliver_salvaged_unit(
+                        stream,
+                        pid,
+                        unit_start,
+                        &completed,
+                        epoch,
+                        &mut self.events,
+                    )?;
+                    if !salvaged {
+                        events_dropped_unit(stream, unit_start, &completed, &mut self.events);
+                        stream.note_unit_dropped();
+                        // A dropped unit loses its bytes, so an audio frame tail
+                        // held from the previous unit can no longer be joined to
+                        // what follows (issue #1160).
+                        clear_audio_carry(stream, &mut self.events)?;
+                        // The dropped unit's parameter sets still seed a probing
+                        // H.264/HEVC track (issue G1).
+                        if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
+                            harvest_damaged_au(stream, pid, &completed, &mut self.events);
+                        }
                     }
                 } else {
+                    // A damaged AC-3 / E-AC-3 unit delivered flagged under
+                    // DeliverFlagged goes through the ordinary path: its frames
+                    // are emitted through `emit_audio_au`, which keeps only the
+                    // CRC-valid syncframes (#5053).
                     on_completed_pes(
                         stream,
                         pid,
@@ -2381,7 +2399,7 @@ impl StreamingTsDemux {
             let Some(TrackState::Probing { probe, backlog }) = stream.track.take() else {
                 continue;
             };
-            let resolved = eac3_probe_result(&stream.probe_tail, Eac3Accept::Anything);
+            let resolved = eac3_probe_result(&stream.probe_tail, Eac3Accept::VerifiedOpen);
             stream.probe_tail = Vec::new();
             stream.track = Some(match resolved {
                 Some((config, timescale, kind)) => TrackState::Parked(Box::new(ParkedTrack {

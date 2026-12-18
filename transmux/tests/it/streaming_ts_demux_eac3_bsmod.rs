@@ -266,9 +266,18 @@ fn check_capture(name: &str, rel: &str) {
         );
     }
 
-    // 3. The demuxer's dec3 equals it, per track.
+    // 3. The demuxer's dec3 equals it, per track it announces. Since #5053 a
+    //    track is announced only from a CRC-verified syncframe (a frame that
+    //    fails its CRC is never delivered): PID 0x84 has no CRC-valid frame in
+    //    the units the demux assembles on these lossy cuts, so it has no
+    //    track (under `DeliverFlagged`; under `Drop` no audio track is
+    //    announced from a damaged-only PID either).
     let got = demuxed_bsmod(&ts);
     for (pid, want) in TRUTH {
+        if pid == 0x84 {
+            assert_eq!(got.get(&pid), None, "{name} PID {pid:#x}: no CRC-valid frame");
+            continue;
+        }
         assert_eq!(
             got.get(&pid),
             Some(&want),
@@ -348,8 +357,15 @@ fn check_programs(name: &str, rel: &str) {
         !announced.contains(&0x8D),
         "{name}: silent PID not announced"
     );
+    // The two E-AC-3 PIDs with a CRC-verified syncframe are announced; 0x84
+    // has none in these cuts (#5053).
     for pid in AUDIO_PIDS {
-        assert!(announced.contains(&pid), "{name}: {pid:#x} announced");
+        let expected = pid != 0x84;
+        assert_eq!(
+            announced.contains(&pid),
+            expected,
+            "{name}: {pid:#x} announced = {expected}"
+        );
     }
 }
 

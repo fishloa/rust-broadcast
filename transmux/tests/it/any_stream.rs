@@ -355,21 +355,36 @@ fn demux_completeness_every_live_pmt_stream_becomes_a_track() {
         6,
         "m6-single.ts must have exactly 6 live PMT-listed PIDs"
     );
+    // Since #5053 an E-AC-3 track is announced only from a syncframe whose
+    // `crc2` verifies (a corrupt syncframe is never delivered), and 0x84 has
+    // no CRC-valid frame in these units: the other five live PMT streams each
+    // become exactly one track, and 0x84 does not.
     assert_eq!(
         media.tracks.len(),
-        6,
-        "every live PMT stream must become exactly one track, got {:?}",
+        5,
+        "every live PMT stream with deliverable content becomes one track, got {:?}",
         media
             .tracks
             .iter()
             .map(|t| &t.spec.config)
             .collect::<Vec<_>>()
     );
+    assert!(
+        !media
+            .tracks
+            .iter()
+            .any(|t| t.spec.source_pid == Some(Pid::from_wire_masked(0x84))),
+        "0x84 has no CRC-valid frame"
+    );
 
     let mut n_pes = 0usize;
     let mut n_sections = 0usize;
     let mut n_dolby = 0usize;
     for es in &live {
+        if es.pid == 0x84 {
+            // No CRC-valid E-AC-3 frame: not announced, checked above.
+            continue;
+        }
         let track = find_track_by_pid(&media, es.pid);
 
         // Independent second opinion (not the crate's classifier): does ANY
@@ -432,9 +447,10 @@ fn demux_completeness_every_live_pmt_stream_becomes_a_track() {
          section in this excerpt, see module docs)"
     );
     assert_eq!(
-        n_dolby, 3,
-        "expected 3 E-AC-3 tracks (0x82/0x83/0x84: main, audio-description, and a \
-         third variant, all carrying a real enhanced_AC3_descriptor -- issue #641)"
+        n_dolby, 2,
+        "expected 2 E-AC-3 tracks (0x82/0x83: main and audio-description, both \
+         carrying a real enhanced_AC3_descriptor -- issue #641); 0x84 has no \
+         CRC-valid syncframe in these units (#5053)"
     );
 }
 

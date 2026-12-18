@@ -69,27 +69,32 @@ fn real_tnt_eac3_capture_promotes_video_three_eac3_and_data() {
         "tracks={tracks:?} counts={counts:?} abandoned={abandoned} live_before_finish={live}"
     );
     assert!(
-        live >= 5,
+        live >= 3,
         "only {live} TrackAdded before finish(): live promotion is stuck"
     );
     let pids: Vec<u16> = tracks.iter().map(|t| t.0).collect();
-    for want in [0x78u16, 0x82, 0x83, 0x84, 0x8C] {
+    for want in [0x78u16, 0x82, 0x83, 0x8C] {
         assert!(
             pids.contains(&want),
             "PID {want:#x} never promoted: {tracks:?}"
         );
     }
-    for pid in [0x82u16, 0x83, 0x84] {
+    // Since #5053 an E-AC-3 track is announced only from a syncframe whose
+    // `crc2` verifies (a frame that fails it is never delivered), and 0x84 has
+    // no CRC-valid frame in this lossy capture: 0x82 and 0x83 are E-AC-3
+    // tracks, 0x84 is not announced.
+    for pid in [0x82u16, 0x83] {
         assert!(
             tracks.contains(&(pid, "eac3".to_string())),
             "PID {pid:#x} not E-AC-3: {tracks:?}"
         );
     }
+    assert!(!pids.contains(&0x84), "0x84 has no CRC-valid frame: {tracks:?}");
     assert!(tracks.contains(&(0x8C, "data".to_string())), "{tracks:?}");
     // 0.26.0 (and every build since) abandons two unrelated PIDs at finish();
     // pinned so a change in that count is noticed, not because it is desired.
-    assert_eq!(abandoned, 2, "abandoned-PID count changed");
-    for (pid, min) in [(0x78u16, 45usize), (0x82, 7), (0x83, 6), (0x84, 3)] {
+    assert_eq!(abandoned, 3, "abandoned-PID count changed");
+    for (pid, min) in [(0x78u16, 45usize), (0x82, 1), (0x83, 2)] {
         assert!(
             counts.get(&pid).copied().unwrap_or(0) >= min,
             "PID {pid:#x}: {counts:?}"
