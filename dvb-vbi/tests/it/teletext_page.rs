@@ -159,3 +159,27 @@ fn ts_carried_page_matches_the_tsduck_oracle_text() {
     let got: Vec<&str> = last.lines().collect();
     assert_eq!(got, want, "assembler text must agree with TSDuck's demux");
 }
+
+#[test]
+fn boxed_fixture_styled_rows_text_matches_display_text() {
+    let fields = ts_fields();
+    let mut asm = PageAssembler::new(8, 0x88);
+    let mut checked = false;
+    for field in &fields {
+        asm.push(field);
+        let want = asm.display_text();
+        if want.is_empty() {
+            continue;
+        }
+        let rows = asm.styled_rows();
+        assert!(!rows.is_empty(), "displayed text implies displayed rows");
+        let got: Vec<String> = rows
+            .iter()
+            .map(|r| String::from(r.text().trim()))
+            .filter(|t| !t.is_empty())
+            .collect();
+        assert_eq!(got, want.lines().collect::<Vec<_>>());
+        checked = true;
+    }
+    assert!(checked, "the fixture displays a page at some point");
+}

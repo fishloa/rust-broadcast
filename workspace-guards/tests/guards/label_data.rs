@@ -1059,7 +1059,9 @@ pub const TABLE: &[Crate] = &[
         // - `Error` — structured error type, not a spec value label.
         // - `DataUnitPayload` — data-carrying dispatch ADT (carries typed payload
         // structs, not a flat spec value); not a spec/field label enum.
-        skip: &["Error", "DataUnitPayload"],
+        // - `StyledCell` — data-carrying ADT (a G0 character or a typed G1
+        // mosaics cell), not a flat spec value.
+        skip: &["Error", "DataUnitPayload", "StyledCell"],
         expected: None,
         min_enums: None,
     },

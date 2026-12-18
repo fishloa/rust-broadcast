@@ -22,7 +22,12 @@ fuzz_target!(|data: &[u8]| {
             txt_data_block: block,
         };
         let _ = assembler.display_text();
-        assembler.push(&field);
+        let _ = assembler.styled_rows();
+        if let Some(page) = assembler.push(&field) {
+            let _ = page.rows();
+            let _ = page.header();
+        }
     }
     let _ = assembler.display_text();
+    let _ = assembler.styled_rows();
 });
