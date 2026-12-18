@@ -15,6 +15,30 @@ pub mod segment_type;
 pub mod stuffing;
 
 use crate::error::Error;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+
+/// Push one conformance finding: `what` is the fixed `"<segment>: <rule>"`
+/// text of the rule (see each segment's `conformance`).
+pub(crate) fn report(out: &mut alloc::vec::Vec<Damage>, severity: Severity, what: &'static str) {
+    out.push(Damage::new(
+        DamageKind::MetadataUninterpreted,
+        severity,
+        what,
+    ));
+}
+
+/// Report non-empty `trailing` bytes kept verbatim after the last whole field
+/// or entry (every segment; `rule` is the segment's fixed `what` text).
+pub(crate) fn report_trailing(
+    out: &mut alloc::vec::Vec<Damage>,
+    trailing: usize,
+    severity: Severity,
+    what: &'static str,
+) {
+    if trailing != 0 {
+        report(out, severity, what);
+    }
+}
 
 /// Bytes of the generic subtitling_segment header (EN 300 743 §7.2.0, Table 6).
 pub(crate) const HEADER_LEN: usize = 6;

@@ -10,8 +10,11 @@ use broadcast_core::{Parse, Serialize};
 
 /// The end_of_display_set_segment segment_type.
 pub const SEGMENT_TYPE: u8 = 0x80;
-/// Header: sync_byte(1) + segment_type(1) + page_id(2) + segment_length(2) = 6 bytes. segment_length must be 0.
+/// Header: sync_byte(1) + segment_type(1) + page_id(2) + segment_length(2) = 6 bytes. segment_length is 0 (Table 28).
 pub const HEADER_LEN: usize = 6;
+
+/// `what` of the rule that `segment_length` shall be zero (Table 28).
+const EDS_LENGTH_RULE: &str = "end_of_display_set: segment_length shall be zero (Table 28)";
 
 /// End of Display Set Segment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,6 +22,24 @@ pub const HEADER_LEN: usize = 6;
 pub struct EndOfDisplaySetSegment {
     /// The page_id (from generic segment header).
     pub page_id: u16,
+    /// Bytes `segment_length` counts past the header, kept so the segment
+    /// serializes back at its own length (Table 28: `segment_length` shall be
+    /// zero).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
+impl EndOfDisplaySetSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// [`broadcast_core::damage::Damage`] pushed to `out`.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            broadcast_core::damage::Severity::Informational,
+            EDS_LENGTH_RULE,
+        );
+    }
 }
 
 impl<'a> Parse<'a> for EndOfDisplaySetSegment {
@@ -37,11 +58,17 @@ impl<'a> Parse<'a> for EndOfDisplaySetSegment {
             return Err(Error::UnknownSegmentType(bytes[SEGMENT_TYPE_OFFSET]));
         }
         let page_id = Reader::at(bytes, PAGE_ID_OFFSET).u16("PAGE_ID")?;
-        let segment_length = Reader::at(bytes, SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")?;
-        if segment_length != 0 {
-            return Err(Error::SegmentTooLarge);
-        }
-        Ok(EndOfDisplaySetSegment { page_id })
+        let segment_length =
+            Reader::at(bytes, SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
+        need_in(
+            bytes,
+            HEADER_LEN + segment_length,
+            "end_of_display_set_segment data",
+        )?;
+        Ok(EndOfDisplaySetSegment {
+            page_id,
+            trailing: bytes[HEADER_LEN..HEADER_LEN + segment_length].to_vec(),
+        })
     }
 }
 
@@ -49,7 +76,7 @@ impl Serialize for EndOfDisplaySetSegment {
     type Error = Error;
 
     fn serialized_len(&self) -> usize {
-        HEADER_LEN
+        HEADER_LEN + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
@@ -59,8 +86,10 @@ impl Serialize for EndOfDisplaySetSegment {
         buf[SEGMENT_TYPE_OFFSET] = SEGMENT_TYPE;
         buf[PAGE_ID_OFFSET..PAGE_ID_OFFSET + PAGE_ID_LEN]
             .copy_from_slice(&self.page_id.to_be_bytes());
+        let seg_len = crate::segments::check_segment_length(self.trailing.len())?;
         buf[SEGMENT_LENGTH_OFFSET..SEGMENT_LENGTH_OFFSET + SEGMENT_LENGTH_LEN]
-            .copy_from_slice(&0u16.to_be_bytes()); // segment_length = 0
+            .copy_from_slice(&seg_len.to_be_bytes());
+        buf[HEADER_LEN..len].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }

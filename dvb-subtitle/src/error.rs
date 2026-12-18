@@ -15,15 +15,15 @@ pub enum Error {
     #[error(transparent)]
     OutputBufferTooSmall(#[from] broadcast_core::error::OutputBufferTooSmall),
 
-    /// The `data_identifier` was not the required `0x20`.
+    /// The `data_identifier` was not the required `0x20` (Table 3). A
+    /// different value means another payload format (EN 300 743 §6.2), not a
+    /// damaged subtitle field, so the bytes are not a subtitle data field to
+    /// keep and report.
     #[error("bad data_identifier: {0:#04X} (expected 0x20)")]
     BadDataIdentifier(u8),
     /// A fixed marker did not match (`sync_byte`, expected `0x0F`).
     #[error(transparent)]
     InvalidSync(#[from] broadcast_core::error::InvalidSync),
-    /// The `end_of_PES_data_field_marker` was not `0xFF`.
-    #[error("bad end_of_PES_data_field_marker: {0:#04X} (expected 0xFF)")]
-    BadEndOfPesMarker(u8),
     /// An unrecognised or invalid segment_type was encountered.
     #[error("unknown segment_type: {0:#04X}")]
     UnknownSegmentType(u8),
@@ -52,19 +52,6 @@ pub enum Error {
     PresenceMismatch {
         /// Which gated field was inconsistent.
         what: &'static str,
-    },
-    /// A repeating-entry loop (Table 31's CLUT entry loop; Table 9's page
-    /// composition region loop) had leftover bytes that don't form a whole
-    /// entry, where the spec's own loop condition never leaves a remainder.
-    #[error("{extra} trailing byte(s) in {what}: not a whole entry ({entry_len} bytes each)")]
-    #[non_exhaustive]
-    TrailingEntryBytes {
-        /// What loop this was (e.g. `"alternative_CLUT_segment entries"`).
-        what: &'static str,
-        /// The fixed size of one entry.
-        entry_len: usize,
-        /// How many bytes were left over.
-        extra: usize,
     },
     /// A field value does not fit the bits the wire format gives it (e.g. a
     /// reduced-range CLUT colour component wider than its 6/4/2-bit slot).

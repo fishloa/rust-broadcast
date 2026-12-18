@@ -41,11 +41,21 @@ pub struct PesDataField<'a> {
     /// The parsed subtitling segments.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub segments: alloc::vec::Vec<AnySegment<'a>>,
-    /// Raw bytes after the last parsed segment up to and including the end marker.
-    /// Preserved for byte-exact round-trip on data with trailing stuff or truncated segments.
+    /// The byte after the last segment: `None` when absent, the byte
+    /// verbatim when present (Table 3: `0xFF`).
+    pub end_of_pes_data_field_marker: Option<u8>,
+    /// Raw bytes after the last parsed segment, after the marker (or after
+    /// the segments when the marker is absent, or a trailing truncated
+    /// segment), kept for byte-exact round-trip.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) suffix: &'a [u8],
 }
+
+/// `what` of the rule that `subtitle_stream_id` shall be `0x00` (Table 3).
+const STREAM_ID_RULE: &str = "pes_data_field: subtitle_stream_id shall be 0x00 (Table 3)";
+/// `what` of the rule that the end marker shall be present and `0xFF` (Table 3).
+const END_MARKER_RULE: &str =
+    "pes_data_field: end_of_PES_data_field_marker shall be 0xFF (Table 3)";
 
 impl<'a> Parse<'a> for PesDataField<'a> {
     type Error = Error;
@@ -113,17 +123,16 @@ impl<'a> Parse<'a> for PesDataField<'a> {
             pos = segment_end;
         }
 
-        // Preserve trailing bytes (including end marker) for byte-exact round-trip
-        let suffix = &bytes[pos..];
-        if let [marker] = suffix
-            && *marker != END_OF_PES_MARKER
-        {
-            return Err(Error::BadEndOfPesMarker(*marker));
-        }
+        let rest = &bytes[pos..];
+        let (end_of_pes_data_field_marker, suffix) = match rest.split_first() {
+            Some((&marker, suffix)) => (Some(marker), suffix),
+            None => (None, rest),
+        };
 
         Ok(PesDataField {
             subtitle_stream_id,
             segments,
+            end_of_pes_data_field_marker,
             suffix,
         })
     }
@@ -135,6 +144,7 @@ impl Serialize for PesDataField<'_> {
     fn serialized_len(&self) -> usize {
         PES_HEADER_LEN
             + self.suffix.len()
+            + usize::from(self.end_of_pes_data_field_marker.is_some())
             + self
                 .segments
                 .iter()
@@ -153,8 +163,31 @@ impl Serialize for PesDataField<'_> {
             seg.serialize_into(&mut buf[off..off + seg_len])?;
             off += seg_len;
         }
+        if let Some(marker) = self.end_of_pes_data_field_marker {
+            buf[off] = marker;
+            off += 1;
+        }
         buf[off..off + self.suffix.len()].copy_from_slice(self.suffix);
         Ok(len)
+    }
+}
+
+impl PesDataField<'_> {
+    /// Report EN 300 743 shall rules this field breaks, as
+    /// [`broadcast_core::damage::Damage`] pushed to `out`: `subtitle_stream_id`
+    /// shall be `0x00` and the end marker shall be present and `0xFF` (Table
+    /// 3), plus each segment's own findings.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if self.subtitle_stream_id != SUBTITLE_STREAM_ID {
+            crate::segments::report(out, Severity::Informational, STREAM_ID_RULE);
+        }
+        if self.end_of_pes_data_field_marker != Some(END_OF_PES_MARKER) {
+            crate::segments::report(out, Severity::Informational, END_MARKER_RULE);
+        }
+        for seg in &self.segments {
+            seg.conformance(out);
+        }
     }
 }
 
@@ -210,18 +243,13 @@ mod tests {
 
     #[test]
     fn malformed_typed_segment_distinct_from_unknown() {
-        // segment_type 0x80 (END_OF_DISPLAY_SET) is a recognised type, but its
-        // typed parser requires segment_length == 0 (Table 28); a
-        // full-length, well-framed body with segment_length = 2 is a typed
-        // parse failure, not an unrecognised segment_type. DS-W1 (#1108):
-        // pre-fix this fell back to the SAME `AnySegment::Unknown` a truly
-        // unimplemented segment_type gets, so a broken typed parser for a
-        // real segment type could hide behind a passing byte-exact
-        // round-trip forever.
+        // segment_type 0x13 (OBJECT_DATA) is a recognised type, but a
+        // well-framed body shorter than its fixed fields (Table 17) is a
+        // typed parse failure, not an unrecognised segment_type. DS-W1
+        // (#1108): it must be `Malformed`, distinct from `Unknown`.
         let bytes = [
             0x20, 0x00, // data_identifier + subtitle_stream_id
-            0x0F, 0x80, 0x00, 0x01, 0x00, 0x02, 0xCA,
-            0xFE, // end_of_display_set, len=2 (invalid)
+            0x0F, 0x13, 0x00, 0x01, 0x00, 0x01, 0xCA, // object_data, len=1 (too short)
             0xFF,
         ];
         let field = PesDataField::parse(&bytes).unwrap();
@@ -231,7 +259,7 @@ mod tests {
         assert!(matches!(
             field.segments[0],
             AnySegment::Malformed {
-                segment_type: 0x80,
+                segment_type: 0x13,
                 ..
             }
         ));
@@ -248,24 +276,24 @@ mod tests {
     }
 
     #[test]
-    fn wrong_end_marker_after_the_last_segment_is_rejected() {
+    fn wrong_end_marker_after_the_last_segment_is_kept_verbatim() {
         let bytes = [
             0x20, 0x00, // data_identifier + subtitle_stream_id
             0x0F, 0x80, 0x00, 0x01, 0x00, 0x00, // end of display set
             0xFE, // end_of_PES_data_field_marker must be 0xFF
         ];
-        assert_eq!(
-            PesDataField::parse(&bytes).unwrap_err(),
-            Error::BadEndOfPesMarker(0xFE)
-        );
+        let field = PesDataField::parse(&bytes).unwrap();
+        assert_eq!(field.end_of_pes_data_field_marker, Some(0xFE));
+        assert!(field.suffix.is_empty());
+        assert_eq!(field.try_to_bytes().unwrap(), bytes);
     }
 
     #[test]
-    fn wrong_end_marker_with_no_segments_is_rejected() {
-        assert_eq!(
-            PesDataField::parse(&[0x20, 0x00, 0x00]).unwrap_err(),
-            Error::BadEndOfPesMarker(0x00)
-        );
+    fn absent_end_marker_is_kept_verbatim() {
+        let bytes = [0x20, 0x00, 0x0F, 0x80, 0x00, 0x01, 0x00, 0x00];
+        let field = PesDataField::parse(&bytes).unwrap();
+        assert_eq!(field.end_of_pes_data_field_marker, None);
+        assert_eq!(field.try_to_bytes().unwrap(), bytes);
     }
 
     #[test]

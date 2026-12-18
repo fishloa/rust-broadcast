@@ -118,7 +118,7 @@ fn any_segment_exposes_its_segment_type() {
         assert_eq!(segment_type_of(code), t, "code {code:#04X}");
     }
     // A recognised type whose body fails its typed parse is Malformed.
-    let bad = [0x20, 0x00, 0x0F, 0x80, 0x00, 0x01, 0x00, 0x01, 0xAA, 0xFF];
+    let bad = [0x20, 0x00, 0x0F, 0x13, 0x00, 0x01, 0x00, 0x01, 0xAA, 0xFF];
     let malformed = PesDataField::parse(&bad).unwrap();
     assert!(matches!(
         malformed.segments[0],
@@ -126,6 +126,6 @@ fn any_segment_exposes_its_segment_type() {
     ));
     assert_eq!(
         malformed.segments[0].segment_type(),
-        SegmentType::EndOfDisplaySet
+        SegmentType::ObjectData
     );
 }

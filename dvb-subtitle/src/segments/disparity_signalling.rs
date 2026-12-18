@@ -325,6 +325,78 @@ pub struct DisparitySignallingSegment {
     pub page_update_sequence: Option<DisparityShiftUpdateSequence>,
     /// Region entries.
     pub regions: alloc::vec::Vec<DisparityRegion>,
+    /// Bytes past the last whole region (or subregion), kept verbatim so the
+    /// segment serializes back at its own length (Table 29's region loop has
+    /// no stuffing provision; a remainder is reported).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
+/// `what` of the rule that `division_period_count` shall be at least 1
+/// (Table 30).
+const DSS_DIVISION_PERIOD_RULE: &str =
+    "disparity_signalling: division_period_count shall be at least 1 (Table 30)";
+/// `what` of the rule that `interval_count` shall be at least 1 (Table 30).
+const DSS_INTERVAL_COUNT_RULE: &str =
+    "disparity_signalling: interval_count shall be at least 1 (Table 30)";
+/// `what` of the rule that `interval_duration` shall be a multiple of at
+/// least one frame period (Table 30).
+const DSS_INTERVAL_DURATION_RULE: &str = "disparity_signalling: interval_duration shall be an exact multiple of a frame period (Table 30)";
+/// `what` of non-empty bytes kept past the last whole region (Table 29).
+const DSS_TRAILING_RULE: &str =
+    "disparity_signalling: trailing partial region, kept verbatim (Table 29)";
+/// Minimum `division_period_count` (Table 30: "number of unique disparity
+/// values (>= 1)").
+const MIN_DIVISION_PERIOD_COUNT: usize = 1;
+/// Minimum `interval_count` (Table 30: "interval count >= 1").
+const MIN_INTERVAL_COUNT: u8 = 1;
+/// One 90 kHz frame period, the unit `interval_duration` is measured in
+/// (Table 30: a multiple of frame periods).
+const FRAME_PERIOD_90KHZ: u32 = 3000;
+
+impl DisparityShiftUpdateSequence {
+    fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if self.intervals.len() < MIN_DIVISION_PERIOD_COUNT {
+            super::report(out, Severity::Informational, DSS_DIVISION_PERIOD_RULE);
+        }
+        if self
+            .intervals
+            .iter()
+            .any(|i| i.interval_count < MIN_INTERVAL_COUNT)
+        {
+            super::report(out, Severity::Informational, DSS_INTERVAL_COUNT_RULE);
+        }
+        if self.interval_duration == 0 || !self.interval_duration.is_multiple_of(FRAME_PERIOD_90KHZ)
+        {
+            super::report(out, Severity::Informational, DSS_INTERVAL_DURATION_RULE);
+        }
+    }
+}
+
+impl DisparitySignallingSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: the update
+    /// sequences' counts and duration limits (Table 30) and trailing bytes.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if let Some(seq) = &self.page_update_sequence {
+            seq.conformance(out);
+        }
+        for region in &self.regions {
+            for sub in &region.subregions {
+                if let Some(seq) = &sub.update_sequence {
+                    seq.conformance(out);
+                }
+            }
+        }
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            Severity::Degraded,
+            DSS_TRAILING_RULE,
+        );
+    }
 }
 
 impl<'a> Parse<'a> for DisparitySignallingSegment {
@@ -368,16 +440,13 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
         };
 
         let mut regions = alloc::vec::Vec::new();
+        let mut trailing = alloc::vec::Vec::new();
         while pos < body.len() {
-            // Table 29's region loop is `while (processed_length <
-            // segment_length)` with no stuffing provision, so 1 leftover
-            // byte means the segment is malformed, not that it should be
-            // silently dropped (#1108/DS-W6: this used to just `break`).
-            need_in(
-                body,
-                pos + REGION_HEADER_LEN,
-                "disparity_signalling_segment region header",
-            )?;
+            if body.len() - pos < REGION_HEADER_LEN {
+                trailing = body[pos..].to_vec();
+                break;
+            }
+            let region_start = pos;
             let region_id = body[pos];
             pos += 1;
             let update_flag = (body[pos] & REGION_FLAG_MASK) != 0;
@@ -393,7 +462,10 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 } else {
                     SUBREGION_BASE_LEN
                 };
-                need_in(body, pos + entry_len, "subregion entry")?;
+                if body.len() - pos < entry_len {
+                    trailing = body[region_start..].to_vec();
+                    break;
+                }
 
                 let position = if has_pos {
                     let horizontal_position = Reader::at(body, pos).u16("pos")?;
@@ -430,6 +502,10 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
                 });
             }
 
+            let complete = subregions.len() == usize::from(num_subregions_minus_1) + 1;
+            if !complete {
+                break;
+            }
             regions.push(DisparityRegion {
                 region_id,
                 update_sequence_region_flag: update_flag,
@@ -446,6 +522,7 @@ impl<'a> Parse<'a> for DisparitySignallingSegment {
             page_default_disparity_shift,
             page_update_sequence,
             regions,
+            trailing,
         })
     }
 }
@@ -465,6 +542,7 @@ impl Serialize for DisparitySignallingSegment {
                 .iter()
                 .map(|r| r.serialized_len())
                 .sum::<usize>()
+            + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
@@ -496,6 +574,7 @@ impl Serialize for DisparitySignallingSegment {
             region.serialize_into(&mut buf[off..])?;
             off += region.serialized_len();
         }
+        buf[off..off + self.trailing.len()].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }
@@ -565,14 +644,17 @@ mod tests {
     /// single leftover byte after the last complete region is now rejected,
     /// not silently dropped via a bare `break`.
     #[test]
-    fn rejects_trailing_partial_region() {
+    fn keeps_trailing_partial_region() {
         let bytes = [
             0x0F, 0x15, 0x00, 0x01, 0x00, 0x07, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0xFF,
         ];
-        assert!(matches!(
-            DisparitySignallingSegment::parse(&bytes),
-            Err(Error::BufferTooShort(..))
-        ));
+        let seg = DisparitySignallingSegment::parse(&bytes).unwrap();
+        assert_eq!(seg.regions.len(), 1);
+        assert_eq!(seg.trailing, [0xFF]);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+        let mut out = alloc::vec::Vec::new();
+        seg.conformance(&mut out);
+        assert!(out.iter().any(|d| d.what() == DSS_TRAILING_RULE));
     }
 
     #[test]

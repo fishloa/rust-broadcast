@@ -119,14 +119,18 @@ fn alternative_clut_10bit_entries_pack_exactly() {
 }
 
 #[test]
-fn alternative_clut_rejects_short_input_and_trailing_entry_bytes() {
+fn alternative_clut_rejects_short_input_and_keeps_a_partial_entry() {
     assert!(AlternativeClutSegment::parse(&[0x0F]).is_err());
     assert!(AlternativeClutSegment::parse(&[0x0F, 0x16]).is_err());
-    let mut body = [0u8; 6];
+    let mut body = [0u8; 8];
     body[2] = 0x10; // 8-bit depth
     let mut bytes = alt_segment(&body);
-    bytes.push(0xAA); // one stray byte after whole 4-byte entries? none yet
-    assert!(AlternativeClutSegment::parse(&bytes).is_err());
+    bytes.push(0xAA); // one stray byte after the whole 4-byte entry
+    bytes[5] += 1; // segment_length counts the stray byte
+    let seg = AlternativeClutSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.entries.len(), 1);
+    assert_eq!(seg.trailing, [0xAA]);
+    assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 }
 
 fn disparity_segment(body: &[u8]) -> Vec<u8> {
@@ -283,11 +287,14 @@ fn disparity_rejects_short_and_truncated_input() {
     body.extend_from_slice(&[0x0A, 0x00, 0x00, 0x00, 0x05, 1, 2, 3, 4, 5]);
     let bytes = disparity_segment(&body);
     assert!(DisparitySignallingSegment::parse(&bytes).is_err());
-    // A single leftover byte after the regions is malformed.
+    // A single leftover byte after the regions is kept and round-trips.
     let mut body = vec![0x50, 0x00, 0x09, 0x00, 0x00, 0x00];
     body.push(0xEE);
     let bytes = disparity_segment(&body);
-    assert!(DisparitySignallingSegment::parse(&bytes).is_err());
+    let seg = DisparitySignallingSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.regions.len(), 1);
+    assert_eq!(seg.trailing, [0xEE]);
+    assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 }
 
 #[test]
@@ -307,6 +314,7 @@ fn disparity_serialize_limits_and_position_mismatch() {
         page_default_disparity_shift: 0,
         page_update_sequence: None,
         regions: vec![],
+        trailing: vec![],
     };
 
     let mut four = base.clone();
@@ -420,6 +428,7 @@ fn dss_two_subregions_need_positions() {
         page_default_disparity_shift: 0,
         page_update_sequence: None,
         regions: vec![],
+        trailing: vec![],
     };
     seg.regions = vec![DisparityRegion {
         region_id: 1,
@@ -442,6 +451,7 @@ fn dss_single_subregion_with_position_is_refused() {
         reserved: 0,
         page_default_disparity_shift: 0,
         page_update_sequence: None,
+        trailing: vec![],
         regions: vec![DisparityRegion {
             region_id: 1,
             update_sequence_region_flag: false,
@@ -600,11 +610,14 @@ fn truncated_interval_list_is_rejected_with_exact_bounds() {
 }
 
 #[test]
-fn truncated_positioned_subregion_is_rejected() {
+fn truncated_positioned_subregion_is_kept_as_trailing() {
     let mut body = vec![0x50, 0x00]; // no page sequence, shift 0
     body.extend_from_slice(&[0x01, 0x01]); // region 1, two subregions
     body.extend_from_slice(&[0x00, 0x10, 0x00, 0x20, 0x02, 0x10]); // first
     body.extend_from_slice(&[0x02, 0x10]); // second starts but is cut short
     let bytes = disparity_segment(&body);
-    assert!(DisparitySignallingSegment::parse(&bytes).is_err());
+    let seg = DisparitySignallingSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.regions.len(), 0);
+    assert_eq!(seg.trailing, &body[2..]);
+    assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 }

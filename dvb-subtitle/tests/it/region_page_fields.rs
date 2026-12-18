@@ -119,6 +119,7 @@ fn rcs_with_object(entry: RegionObjectEntry) -> RegionCompositionSegment {
         region_2bit_pixel_code: 0,
         reserved_byte9: 0,
         objects: vec![entry],
+        trailing: vec![],
     }
 }
 
@@ -218,13 +219,10 @@ fn page_composition_region_loop_remainder() {
     ];
     body.push(0xEE); // one leftover byte
     let bytes = segment(0x10, &body);
-    match PageCompositionSegment::parse(&bytes) {
-        Err(Error::BufferTooShort(e)) => {
-            assert_eq!(e.need, 24);
-            assert_eq!(e.have, 19);
-        }
-        other => panic!("expected BufferTooShort, got {other:?}"),
-    }
+    let seg = PageCompositionSegment::parse(&bytes).unwrap();
+    assert_eq!(seg.regions.len(), 3);
+    assert_eq!(seg.trailing, [0xEE]);
+    assert_eq!(seg.try_to_bytes().unwrap(), bytes);
     assert!(PageCompositionSegment::parse(&[0x0F]).is_err());
 }
 
@@ -367,11 +365,10 @@ fn pes_data_field_header_and_boundaries() {
         Err(Error::BadDataIdentifier(0x21))
     ));
 
-    // A lone trailing byte must be the end marker.
-    assert!(matches!(
-        PesDataField::parse(&[0x20, 0x00, 0xFE]),
-        Err(Error::BadEndOfPesMarker(0xFE))
-    ));
+    // A lone trailing byte is kept as a non-0xFF end marker.
+    let field = PesDataField::parse(&[0x20, 0x00, 0xFE]).unwrap();
+    assert_eq!(field.end_of_pes_data_field_marker, Some(0xFE));
+    assert_eq!(field.try_to_bytes().unwrap(), [0x20, 0x00, 0xFE]);
 }
 
 #[test]

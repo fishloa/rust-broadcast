@@ -81,6 +81,55 @@ pub struct DisplayDefinitionSegment {
     pub trailing: alloc::vec::Vec<u8>,
 }
 
+/// `what` of the rule that `display_width` and `display_height` shall be in
+/// `0..4095` (Table 8).
+const DDS_DIMENSION_RULE: &str =
+    "display_definition: display_width and display_height shall be in 0..4095 (Table 8)";
+/// `what` of the rule that the window minimum shall not exceed its maximum
+/// (Table 8: minimum is the left-most/upper-most, maximum the right-most/
+/// bottom).
+const DDS_WINDOW_ORDER_RULE: &str =
+    "display_definition: display window minimum shall not exceed its maximum (Table 8)";
+/// `what` of the rule that the window lies inside the display (Table 8:
+/// "a window within the display resolution defined by display_width and
+/// display_height").
+const DDS_WINDOW_BOUNDS_RULE: &str =
+    "display_definition: display window shall lie inside the display (Table 8)";
+/// `what` of non-empty bytes kept past the fixed fields (Table 8).
+const DDS_TRAILING_RULE: &str =
+    "display_definition: extra bytes after the fixed fields, kept verbatim (Table 8)";
+/// Largest `display_width` / `display_height` value (Table 8: `0..4095`).
+const DISPLAY_DIMENSION_MAX: u16 = 4095;
+
+impl DisplayDefinitionSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// [`broadcast_core::damage::Damage`] pushed to `out`.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if self.display_width > DISPLAY_DIMENSION_MAX || self.display_height > DISPLAY_DIMENSION_MAX
+        {
+            super::report(out, Severity::Informational, DDS_DIMENSION_RULE);
+        }
+        if let Some(w) = self.window {
+            if w.horizontal_position_minimum > w.horizontal_position_maximum
+                || w.vertical_position_minimum > w.vertical_position_maximum
+            {
+                super::report(out, Severity::Informational, DDS_WINDOW_ORDER_RULE);
+            } else if w.horizontal_position_maximum > self.display_width
+                || w.vertical_position_maximum > self.display_height
+            {
+                super::report(out, Severity::Informational, DDS_WINDOW_BOUNDS_RULE);
+            }
+        }
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            Severity::Informational,
+            DDS_TRAILING_RULE,
+        );
+    }
+}
+
 impl<'a> Parse<'a> for DisplayDefinitionSegment {
     type Error = Error;
 

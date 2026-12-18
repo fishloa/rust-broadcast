@@ -44,6 +44,8 @@
 //! - Read page regions and character strings: [`PageCompositionSegment`],
 //!   [`ObjectDataSegment`], `examples/parse_full_pes.rs`.
 //! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], no example yet.
+//! - Report EN 300 743 shall rules a damaged input breaks:
+//!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
 //!
 //! # Modules
@@ -71,6 +73,27 @@
 //!
 //! - `std` (default): links `std` and the `std::error::Error` impls.
 //! - `serde`: serialize-only `serde::Serialize` on segments.
+//!
+//! # Damaged input
+//!
+//! The policy is refuse-or-report:
+//!
+//! - **Refuse** (return `Err`) only when framing is lost: a bad `sync_byte`;
+//!   a `segment_length` past the buffer; a sub-block whose length cannot be
+//!   determined; a reserved `output_bit_depth`, because the entry width is
+//!   then unknown; or a `data_identifier` other than `0x20`, which means
+//!   another payload format (EN 300 743 §6.2), not a damaged subtitle field.
+//! - **Keep and report** everything else: a partial trailing entry or extra
+//!   bytes stay verbatim in the segment's `trailing` field (or `suffix`), so
+//!   `serialize(parse(x)) == x`; reserved enum values are kept as
+//!   `Reserved(v)`; and every "shall" rule the input breaks is reported by
+//!   [`PesDataField::conformance`] (and each segment's own `conformance`) as
+//!   `broadcast_core::damage::Damage` with kind
+//!   `DamageKind::MetadataUninterpreted`. Severity is
+//!   `Severity::Degraded` when the violation changes what is drawn (a
+//!   region or object outside its display or region, a reserved
+//!   `object_coding_method`, a non-zero `reserved_runs`, a trailing partial
+//!   entry) and `Severity::Informational` otherwise.
 //!
 //! # Spec citations
 //!

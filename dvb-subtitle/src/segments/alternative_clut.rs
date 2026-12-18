@@ -410,6 +410,42 @@ pub struct AlternativeClutSegment {
     pub clut_parameters: ClutParameters,
     /// CLUT entries.
     pub entries: alloc::vec::Vec<AlternativeClutEntry>,
+    /// Bytes past the last whole entry, kept verbatim so the segment
+    /// serializes back at its own length (Table 31's entry loop has no
+    /// stuffing provision; a remainder is reported).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
+/// `what` of non-empty bytes kept past the last whole entry (Table 31).
+const ACS_TRAILING_RULE: &str =
+    "alternative_clut: trailing partial entry, kept verbatim (Table 31)";
+/// `what` of a reserved colour component type or dynamic range/gamut
+/// (Tables 32, 34).
+const ACS_RESERVED_VALUE_RULE: &str = "alternative_clut: reserved colour_component_type or dynamic_range_and_colour_gamut (Tables 32, 34)";
+
+impl AlternativeClutSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: trailing bytes
+    /// (Table 31) and reserved parameter values (Tables 32, 34).
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if matches!(
+            self.clut_parameters.colour_component_type,
+            ColourComponentType::Reserved(_)
+        ) || matches!(
+            self.clut_parameters.dynamic_range_and_colour_gamut,
+            DynamicRangeAndColourGamut::Reserved(_)
+        ) {
+            super::report(out, Severity::Informational, ACS_RESERVED_VALUE_RULE);
+        }
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            Severity::Degraded,
+            ACS_TRAILING_RULE,
+        );
+    }
 }
 
 impl<'a> Parse<'a> for AlternativeClutSegment {
@@ -444,17 +480,6 @@ impl<'a> Parse<'a> for AlternativeClutSegment {
         let entry_len = AlternativeClutEntry::serialized_len(output_bit_depth)?;
 
         let entry_data = &body[FIXED_LEN..];
-        // Table 31's entry loop is `while (processed_length < segment_length)`
-        // over whole fixed-size entries — a remainder means the segment is
-        // malformed (#1108/DS-W6: pre-fix, integer division silently dropped
-        // it instead).
-        if !entry_data.len().is_multiple_of(entry_len) {
-            return Err(Error::TrailingEntryBytes {
-                what: "alternative_CLUT_segment entries",
-                entry_len,
-                extra: entry_data.len() % entry_len,
-            });
-        }
         let num_entries = entry_data.len() / entry_len;
         let mut entries = alloc::vec::Vec::with_capacity(num_entries);
         for i in 0..num_entries {
@@ -464,6 +489,7 @@ impl<'a> Parse<'a> for AlternativeClutSegment {
                 output_bit_depth,
             )?);
         }
+        let trailing = entry_data[num_entries * entry_len..].to_vec();
 
         Ok(AlternativeClutSegment {
             page_id,
@@ -472,6 +498,7 @@ impl<'a> Parse<'a> for AlternativeClutSegment {
             reserved,
             clut_parameters,
             entries,
+            trailing,
         })
     }
 }
@@ -488,11 +515,12 @@ impl Serialize for AlternativeClutSegment {
                     .output_bit_depth
                     .entry_len()
                     .unwrap_or(0)
+            + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
         let entry_len = self.clut_parameters.output_bit_depth.entry_len()?;
-        let len = HEADER_LEN + FIXED_LEN + self.entries.len() * entry_len;
+        let len = HEADER_LEN + FIXED_LEN + self.entries.len() * entry_len + self.trailing.len();
         need_out(buf, len, "AlternativeClutSegment")?;
         buf[0] = crate::pes_data_field::SYNC_BYTE;
         buf[SEGMENT_TYPE_OFFSET] = SEGMENT_TYPE;
@@ -521,6 +549,8 @@ impl Serialize for AlternativeClutSegment {
                 self.clut_parameters.output_bit_depth,
             )?;
         }
+        let trailing_at = HEADER_LEN + FIXED_LEN + self.entries.len() * entry_len;
+        buf[trailing_at..len].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }
@@ -587,22 +617,22 @@ mod tests {
         ));
     }
 
-    /// DS-W6 (#1108): Table 31's entry loop has no stuffing provision, so a
-    /// trailing remainder that isn't a whole entry is now rejected, not
-    /// silently dropped by integer-dividing `entry_data.len() / entry_len`.
+    /// Table 31's entry loop has no stuffing provision: a trailing
+    /// remainder is kept verbatim (so the segment round-trips) and reported
+    /// by `conformance()`.
     #[test]
-    fn rejects_trailing_partial_entry() {
+    fn trailing_partial_entry_round_trips() {
         let bytes = [
             0x0F, 0x16, 0x00, 0x01, 0x00, 0x0A, 0x03, 0x10, 0x00, 0x00, 0x80, 0x80, 0x80, 0x80,
             0xAA, 0xBB,
         ];
-        assert!(matches!(
-            AlternativeClutSegment::parse(&bytes),
-            Err(Error::TrailingEntryBytes {
-                entry_len: 4,
-                extra: 2,
-                ..
-            })
-        ));
+        let seg = AlternativeClutSegment::parse(&bytes).unwrap();
+        assert_eq!(seg.entries.len(), 1);
+        assert_eq!(seg.trailing, [0xAA, 0xBB]);
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+        let mut out = alloc::vec::Vec::new();
+        seg.conformance(&mut out);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].what(), ACS_TRAILING_RULE);
     }
 }

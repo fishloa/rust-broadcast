@@ -324,3 +324,30 @@ fn parses_real_subtitle_pes_from_m6() {
         "fixture_subtitle: {fields} PES data fields, {total_segments} segments ({known_segments} typed, {clut_segments} CLUT)"
     );
 }
+
+/// A real segment of `segment_type` from the captures: the first one found in
+/// m6, else in any capture that is loaded. Raw segment bytes.
+pub(crate) fn fixture_segment(segment_type: u8) -> Option<Vec<u8>> {
+    for &(path, pids) in CAPTURES {
+        if capture_bytes(path).is_none() {
+            continue;
+        }
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let mut pos = 2;
+                while pos + 6 <= payload.len() && payload[pos] == 0x0F {
+                    let len = u16::from_be_bytes([payload[pos + 4], payload[pos + 5]]) as usize;
+                    let end = pos + 6 + len;
+                    if end > payload.len() {
+                        break;
+                    }
+                    if payload[pos + 1] == segment_type {
+                        return Some(payload[pos..end].to_vec());
+                    }
+                    pos = end;
+                }
+            }
+        }
+    }
+    None
+}

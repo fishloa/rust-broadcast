@@ -384,6 +384,83 @@ pub struct RegionCompositionSegment {
     pub reserved_byte9: u8,
     /// Object entries.
     pub objects: alloc::vec::Vec<RegionObjectEntry>,
+    /// Bytes past the last whole object entry, kept verbatim so the segment
+    /// serializes back at its own length (Table 11's object loop has no
+    /// stuffing provision; a remainder is reported).
+    #[cfg_attr(feature = "serde", serde(skip))]
+    pub trailing: alloc::vec::Vec<u8>,
+}
+
+/// `what` of the rule that `region_width` and `region_height` shall be at
+/// least 1 (Table 11: range 1 to 720 / 1 to 576, or to the display size).
+const RCS_REGION_SIZE_RULE: &str =
+    "region_composition: region_width and region_height shall be at least 1 (Table 11)";
+/// `what` of the rule that each object position lies inside its region
+/// (Table 11: position shall be in 0..=region_width-1 / region_height-1).
+const RCS_OBJECT_POSITION_RULE: &str =
+    "region_composition: object position shall lie inside the region (Table 11)";
+/// `what` of the rule that a region's level of compatibility shall not exceed
+/// its depth (Tables 12, 13: the region is decoded at its depth, so the
+/// minimum CLUT type it requires cannot be deeper than that depth).
+const RCS_COMPATIBILITY_RULE: &str =
+    "region_composition: region_level_of_compatibility shall not exceed region_depth (Table 12)";
+/// `what` of a reserved level of compatibility or region depth (Tables 12, 13).
+const RCS_RESERVED_VALUE_RULE: &str =
+    "region_composition: reserved region_level_of_compatibility or region_depth (Tables 12, 13)";
+/// `what` of a reserved object type or object provider flag (Tables 14, 15).
+const RCS_RESERVED_OBJECT_RULE: &str =
+    "region_composition: reserved object_type or object_provider_flag (Tables 14, 15)";
+/// `what` of non-empty bytes kept past the last whole object entry (Table 11).
+const RCS_TRAILING_RULE: &str =
+    "region_composition: trailing partial object entry, kept verbatim (Table 11)";
+
+impl RegionCompositionSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: region size at
+    /// least 1, object positions inside the region, compatibility no deeper
+    /// than the depth, reserved enum values, and trailing bytes.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if self.region_width == 0 || self.region_height == 0 {
+            super::report(out, Severity::Informational, RCS_REGION_SIZE_RULE);
+        }
+        for object in &self.objects {
+            if object.object_horizontal_position >= self.region_width
+                || object.object_vertical_position >= self.region_height
+            {
+                super::report(out, Severity::Degraded, RCS_OBJECT_POSITION_RULE);
+                break;
+            }
+        }
+        let rloc = self.region_level_of_compatibility.to_bits();
+        let depth = self.region_depth.to_bits();
+        if rloc > depth {
+            super::report(out, Severity::Informational, RCS_COMPATIBILITY_RULE);
+        }
+        if matches!(
+            self.region_level_of_compatibility,
+            RegionLevelOfCompatibility::Reserved0 | RegionLevelOfCompatibility::Reserved(_)
+        ) || matches!(
+            self.region_depth,
+            RegionDepth::Reserved0 | RegionDepth::Reserved(_)
+        ) {
+            super::report(out, Severity::Informational, RCS_RESERVED_VALUE_RULE);
+        }
+        for object in &self.objects {
+            if matches!(object.object_type, ObjectType::Reserved(_))
+                || matches!(object.object_provider_flag, ObjectProviderFlag::Reserved(_))
+            {
+                super::report(out, Severity::Informational, RCS_RESERVED_OBJECT_RULE);
+                break;
+            }
+        }
+        super::report_trailing(
+            out,
+            self.trailing.len(),
+            Severity::Degraded,
+            RCS_TRAILING_RULE,
+        );
+    }
 }
 
 fn parse_object_entry(bytes: &[u8]) -> Result<(RegionObjectEntry, usize)> {
@@ -509,10 +586,15 @@ impl<'a> Parse<'a> for RegionCompositionSegment {
         let mut objects = alloc::vec::Vec::new();
         let mut pos: usize = 0;
         while pos < obj_data.len() {
-            let (entry, entry_len) = parse_object_entry(&obj_data[pos..])?;
-            objects.push(entry);
-            pos += entry_len;
+            match parse_object_entry(&obj_data[pos..]) {
+                Ok((entry, entry_len)) => {
+                    objects.push(entry);
+                    pos += entry_len;
+                }
+                Err(_) => break,
+            }
         }
+        let trailing = obj_data[pos..].to_vec();
 
         Ok(RegionCompositionSegment {
             page_id,
@@ -531,6 +613,7 @@ impl<'a> Parse<'a> for RegionCompositionSegment {
             region_2bit_pixel_code,
             reserved_byte9,
             objects,
+            trailing,
         })
     }
 }
@@ -546,6 +629,7 @@ impl Serialize for RegionCompositionSegment {
                 .iter()
                 .map(|o| o.serialized_len())
                 .sum::<usize>()
+            + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> core::result::Result<usize, Self::Error> {
@@ -605,6 +689,7 @@ impl Serialize for RegionCompositionSegment {
             obj.serialize_into(&mut buf[off..])?;
             off += obj.serialized_len();
         }
+        buf[off..off + self.trailing.len()].copy_from_slice(&self.trailing);
         Ok(len)
     }
 }

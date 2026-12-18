@@ -940,6 +940,46 @@ fn parse_pixel_sub_blocks<'a>(
     Ok(blocks)
 }
 
+/// `what` of a reserved `object_coding_method` (Table 18).
+const ODS_CODING_METHOD_RULE: &str =
+    "object_data: reserved object_coding_method, raw payload kept (Table 18)";
+/// `what` of an 8-bit coloured run shorter than 3 (Table 26).
+const ODS_RESERVED_RUN_RULE: &str =
+    "object_data: 8-bit coloured run_length shall not be less than three (Table 26)";
+/// `what` of non-empty `stuffing` past the recommended 0 or 1 byte (Table 18).
+const ODS_STUFFING_RULE: &str =
+    "object_data: stuffing_length should be zero or one, extra bytes kept verbatim (Table 18)";
+/// Largest `stuffing_length` the spec recommends (Table 18).
+const RECOMMENDED_STUFFING_MAX: usize = 1;
+
+impl ObjectDataSegment<'_> {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: a reserved
+    /// `object_coding_method`, 8-bit coloured runs below 3, and extra
+    /// stuffing bytes.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        if matches!(self.object_coding_method, ObjectCodingMethod::Reserved(_)) {
+            super::report(out, Severity::Degraded, ODS_CODING_METHOD_RULE);
+        }
+        if let ObjectDataPayload::InterlacedPixels(ip) = &self.payload {
+            let mut reserved: u32 = 0;
+            for sub in ip.top_sub_blocks.iter().chain(ip.bottom_sub_blocks.iter()) {
+                if let Some(mut runs) = sub.runs() {
+                    while runs.next().is_some() {}
+                    reserved += runs.reserved_runs();
+                }
+            }
+            if reserved != 0 {
+                super::report(out, Severity::Degraded, ODS_RESERVED_RUN_RULE);
+            }
+            if ip.stuffing.len() > RECOMMENDED_STUFFING_MAX {
+                super::report(out, Severity::Informational, ODS_STUFFING_RULE);
+            }
+        }
+    }
+}
+
 impl<'a> Parse<'a> for ObjectDataSegment<'a> {
     type Error = Error;
 

@@ -324,7 +324,62 @@ pub struct ClutDefinitionSegment {
     pub(crate) suffix: alloc::vec::Vec<u8>,
 }
 
+/// `what` of the rule that each CLUT entry flags one of the 2/4/8-bit entry
+/// CLUTs (Table 16: "Only one N-bit/entry_CLUT_flag shall be set to 1").
+const CDS_ENTRY_FLAG_RULE: &str =
+    "clut_definition: CLUT entry shall set exactly one of the 2/4/8-bit flags (Table 16)";
+/// `what` of the rule that each entry also sets one of the 2/4/8-bit entry
+/// CLUTs (Table 16, same rule worded from the "at least one" side).
+const CDS_ENTRY_NONE_FLAG_RULE: &str =
+    "clut_definition: CLUT entry shall set at least one of the 2/4/8-bit flags (Table 16)";
+/// `what` of the rule that a 2-bit entry id lies within the 2-bit code range
+/// (Table 16: the 2-bit CLUT has entries 0..=3).
+const CDS_2BIT_ID_RANGE_RULE: &str =
+    "clut_definition: 2-bit entry id shall be within the 2-bit code range 0..=3 (Table 16)";
+/// `what` of the rule that a 4-bit entry id lies within the 4-bit code range
+/// (Table 16: the 4-bit CLUT has entries 0..=15).
+const CDS_4BIT_ID_RANGE_RULE: &str =
+    "clut_definition: 4-bit entry id shall be within the 4-bit code range 0..=15 (Table 16)";
+/// `what` of non-empty bytes kept after the last whole entry (Table 16).
+const CDS_TRAILING_RULE: &str =
+    "clut_definition: trailing bytes after the last whole entry, kept verbatim (Table 16)";
+/// Entry count of a CLUT addressed by a narrow (2-bit) pixel code: the
+/// code's range is 0..=3 (Table 16).
+const NARROW_CLUT_ENTRIES: u16 = 0x04;
+/// Entry count of a CLUT addressed by a wide (4-bit) pixel code: the
+/// code's range is 0..=15 (Table 16).
+const WIDE_CLUT_ENTRIES: u16 = 0x10;
+
 impl ClutDefinitionSegment {
+    /// Report EN 300 743 shall rules this segment breaks, as
+    /// `broadcast_core::damage::Damage` pushed to `out`: each entry sets
+    /// exactly one of the 2/4/8-bit flags; 2-bit and 4-bit entry ids lie in
+    /// the code range of that depth; and any trailing bytes.
+    pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+        use broadcast_core::damage::Severity;
+        for entry in &self.entries {
+            let flags =
+                u8::from(entry.flag_2bit) + u8::from(entry.flag_4bit) + u8::from(entry.flag_8bit);
+            if flags > 1 {
+                super::report(out, Severity::Informational, CDS_ENTRY_FLAG_RULE);
+            }
+            if flags == 0 {
+                super::report(out, Severity::Informational, CDS_ENTRY_NONE_FLAG_RULE);
+            }
+            if entry.flag_2bit && u16::from(entry.clut_entry_id) >= NARROW_CLUT_ENTRIES {
+                super::report(out, Severity::Informational, CDS_2BIT_ID_RANGE_RULE);
+            }
+            if entry.flag_4bit && u16::from(entry.clut_entry_id) >= WIDE_CLUT_ENTRIES {
+                super::report(out, Severity::Informational, CDS_4BIT_ID_RANGE_RULE);
+            }
+        }
+        super::report_trailing(
+            out,
+            self.suffix.len(),
+            Severity::Informational,
+            CDS_TRAILING_RULE,
+        );
+    }
     /// The RGBA8 colour of pixel code `index` for pixels of `depth`: the first
     /// entry with that `CLUT_entry_id` that loads into the CLUT of that depth.
     /// A code no entry defines is fully transparent rather than a guessed

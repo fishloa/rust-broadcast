@@ -16,6 +16,12 @@ use broadcast_core::{Parse, Serialize};
 /// Offset of `sync_byte` within a segment header.
 const SYNC_BYTE_OFFSET: usize = 0;
 
+/// `what` of an unsupported segment type (Table 7 private data or reserved).
+const UNKNOWN_SEGMENT_RULE: &str = "segment: segment type not supported, kept verbatim (Table 7)";
+/// `what` of a recognised segment type whose typed parse failed.
+const MALFORMED_SEGMENT_RULE: &str =
+    "segment: recognised segment type failed its typed parse, kept verbatim";
+
 /// Declares [`AnySegment`] + its dispatcher from one segment type list.
 ///
 /// Each line is `Variant = 0xSEGMENT_TYPE => module::Type[<'a>]`.
@@ -127,6 +133,36 @@ macro_rules! declare_segments {
                     }
                 )+
                 parsed
+            }
+
+            /// Report EN 300 743 shall rules the contained segment breaks, as
+            /// [`broadcast_core::damage::Damage`] pushed to `out`: the
+            /// segment's own findings, a reserved segment type, or bytes kept
+            /// as [`Self::Unknown`] whose type this crate does not support.
+            pub fn conformance(&self, out: &mut alloc::vec::Vec<broadcast_core::damage::Damage>) {
+                match self {
+                    $(
+                        Self::$variant(s) => s.conformance(out),
+                    )+
+                    Self::Unknown { segment_type, .. } => {
+                        let severity = if matches!(
+                            crate::segments::segment_type::SegmentType::from_u8(*segment_type),
+                            crate::segments::segment_type::SegmentType::Reserved(_)
+                        ) {
+                            broadcast_core::damage::Severity::Informational
+                        } else {
+                            broadcast_core::damage::Severity::Degraded
+                        };
+                        crate::segments::report(out, severity, UNKNOWN_SEGMENT_RULE);
+                    }
+                    Self::Malformed { .. } => {
+                        crate::segments::report(
+                            out,
+                            broadcast_core::damage::Severity::Degraded,
+                            MALFORMED_SEGMENT_RULE,
+                        );
+                    }
+                }
             }
 
             pub(crate) fn serialized_len(&self) -> usize {

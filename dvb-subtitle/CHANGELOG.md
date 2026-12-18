@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SegmentType` (Table 7: typed code plus `PrivateData(u8)` and `Reserved(u8)` ranges), `AnySegment::segment_type()`, and the dispatcher works on `SegmentType`; `PageState` is `Normal`/`AcquisitionPoint`/`ModeChange`/`Reserved(u8)` with `from_bits`/`to_bits` (Table 10, names per the table); `DataType::from_u8`/`to_u8` (Table 21).
 
+- One refuse-or-report policy (crate-root `Damaged input` section): partial trailing entries and extra bytes are kept in each segment's `trailing` (and `PesDataField::end_of_pes_data_field_marker: Option<u8>` replaces the `Error::BadEndOfPesMarker` refusal); `Error::TrailingEntryBytes` and `Error::BadEndOfPesMarker` are removed.
+- `conformance(&self, out: &mut Vec<Damage>)` on every segment, on `AnySegment` and on `PesDataField` reports EN 300 743 shall rules as `broadcast_core::damage::Damage` (`DamageKind::MetadataUninterpreted`).
+- `PageCompositionSegment::trailing`, `RegionCompositionSegment::trailing`, `DisparitySignallingSegment::trailing`, `AlternativeClutSegment::trailing` and `EndOfDisplaySetSegment::trailing` are new public fields.
+
 ### Changed
 
 - `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).
