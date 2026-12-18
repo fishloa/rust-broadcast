@@ -382,14 +382,18 @@ impl ClutDefinitionSegment {
     }
     /// The RGBA8 colour of pixel code `index` for pixels of `depth`: the first
     /// entry with that `CLUT_entry_id` that loads into the CLUT of that depth.
-    /// A code no entry defines is fully transparent rather than a guessed
-    /// colour.
+    /// A code no entry defines keeps its §10 default for that depth (Tables
+    /// 36-38; EN 300 743 §10.0: "Entries that have not been redefined shall
+    /// retain their default contents"), never transparent.
     #[must_use]
     pub fn rgba(&self, index: u8, depth: PixelDepth) -> Rgba {
         self.entries
             .iter()
             .find(|e| e.clut_entry_id == index && e.applies_to(depth))
-            .map_or(TRANSPARENT, ClutEntry::rgba)
+            .map_or_else(
+                || crate::segments::default_clut::default_clut_rgba(depth, index),
+                ClutEntry::rgba,
+            )
     }
 }
 

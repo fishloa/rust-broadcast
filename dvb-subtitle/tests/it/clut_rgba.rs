@@ -73,7 +73,7 @@ fn full_t_max_is_alpha_zero_and_t100_is_155() {
 }
 
 #[test]
-fn a_missing_code_or_wrong_depth_is_transparent() {
+fn an_undefined_code_returns_the_section_10_default() {
     let mut clut = real_clut();
     let first = clut.entries[0].clone();
     clut.entries.truncate(1);
@@ -82,15 +82,47 @@ fn a_missing_code_or_wrong_depth_is_transparent() {
         .find(|d| first.applies_to(*d))
         .expect("entry loads into some CLUT");
     assert_eq!(clut.rgba(first.clut_entry_id, depth), first.rgba());
+    let missing = first.clut_entry_id.wrapping_add(1);
     assert_eq!(
-        clut.rgba(first.clut_entry_id.wrapping_add(1), depth),
-        [0, 0, 0, 0]
+        clut.rgba(missing, depth),
+        dvb_subtitle::default_clut_rgba(depth, missing)
     );
     let other = [PixelDepth::Two, PixelDepth::Four, PixelDepth::Eight]
         .into_iter()
         .find(|d| !first.applies_to(*d))
         .expect("entry does not load into every CLUT");
-    assert_eq!(clut.rgba(first.clut_entry_id, other), [0, 0, 0, 0]);
+    assert_eq!(
+        clut.rgba(first.clut_entry_id, other),
+        dvb_subtitle::default_clut_rgba(other, first.clut_entry_id)
+    );
+}
+
+#[test]
+fn an_undefined_entry_at_each_depth_returns_the_table_36_37_38_value() {
+    use dvb_subtitle::{default_clut_4_rgba, default_clut_16_rgba, default_clut_256_rgba};
+    // A CLUT with only one 8-bit entry defined at id 0.
+    let mut clut = real_clut();
+    clut.entries.clear();
+    let mut defined = entry(0, true, 81, 240, 90, 0); // BT.601 red
+    defined.flag_2bit = false;
+    defined.flag_4bit = false;
+    defined.flag_8bit = true;
+    clut.entries.push(defined.clone());
+    assert_eq!(clut.rgba(0, PixelDepth::Eight), [255, 0, 0, 255]);
+    // Undefined 8-bit code 0x11: default is red, opaque (not transparent).
+    assert_eq!(
+        clut.rgba(0x11, PixelDepth::Eight),
+        default_clut_256_rgba(0x11)
+    );
+    assert_eq!(clut.rgba(0x11, PixelDepth::Eight), [255, 0, 0, 255]);
+    // Undefined 4-bit code 1: default is red, opaque.
+    assert_eq!(clut.rgba(1, PixelDepth::Four), default_clut_16_rgba(1));
+    assert_eq!(clut.rgba(1, PixelDepth::Four), [255, 0, 0, 255]);
+    // Undefined 2-bit code 3: default is mid grey, opaque.
+    assert_eq!(clut.rgba(3, PixelDepth::Two), default_clut_4_rgba(3));
+    assert_eq!(clut.rgba(3, PixelDepth::Two), [128, 128, 128, 255]);
+    // A defined entry at its depth still returns its own colour.
+    assert_eq!(clut.rgba(0, PixelDepth::Eight), defined.rgba());
 }
 
 fn real_clut() -> ClutDefinitionSegment {
