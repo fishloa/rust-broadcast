@@ -5,11 +5,14 @@
 
 pub mod alternative_clut;
 pub mod clut_definition;
+pub mod default_clut;
 pub mod disparity_signalling;
 pub mod display_definition;
 pub mod end_of_display_set;
+pub mod map_table;
 pub mod object_data;
 pub mod page_composition;
+pub mod pixel_encode;
 pub mod region_composition;
 pub mod segment_type;
 pub mod stuffing;
