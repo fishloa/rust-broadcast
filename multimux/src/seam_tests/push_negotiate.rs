@@ -274,8 +274,7 @@ async fn a_graceful_rtmp_push_stop_sends_fcunpublish_then_delete_stream_before_e
         ));
         let mut handshake_bytes_left = tap_handshake_bytes();
         let mut saw_eof = false;
-        let mut commands: Vec<String> = Vec::new();
-        let mut media_after_close = 0usize;
+        let mut messages: Vec<WireMessage> = Vec::new();
         let mut buf = vec![0u8; 65536];
         loop {
             let n = match tokio::time::timeout(GUARD, sock.read(&mut buf)).await {
@@ -292,7 +291,6 @@ async fn a_graceful_rtmp_push_stop_sends_fcunpublish_then_delete_stream_before_e
             for ev in events {
                 match ev {
                     ServerEvent::Eof => saw_eof = true,
-                    ServerEvent::Media { .. } if saw_eof => media_after_close += 1,
                     ServerEvent::Media { .. } => {
                         let _ = saw_media_tx.try_send(());
                     }
@@ -316,22 +314,26 @@ async fn a_graceful_rtmp_push_stop_sends_fcunpublish_then_delete_stream_before_e
                 {
                     tap.adopt_peer_chunk_size(size).expect("tap chunk size");
                 }
-                if msg.message_type_id == rtmp_runtime::message::MessageTypeId::CommandAmf0 {
-                    let cmd = Command::parse_with(
-                        &msg.payload,
-                        &rtmp_runtime::amf0::Amf0Limits::for_profile(
-                            broadcast_core::Profile::Server,
-                        ),
-                    )
-                    .expect("amf0 command");
-                    commands.push(cmd.name);
+                match msg.message_type_id {
+                    rtmp_runtime::message::MessageTypeId::CommandAmf0 => {
+                        let cmd = Command::parse_with(
+                            &msg.payload,
+                            &rtmp_runtime::amf0::Amf0Limits::for_profile(
+                                broadcast_core::Profile::Server,
+                            ),
+                        )
+                        .expect("amf0 command");
+                        messages.push(WireMessage::Command(cmd.name));
+                    }
+                    rtmp_runtime::message::MessageTypeId::Audio
+                    | rtmp_runtime::message::MessageTypeId::Video => {
+                        messages.push(WireMessage::Media);
+                    }
+                    _ => {}
                 }
             }
-            if saw_eof {
-                break;
-            }
         }
-        (commands, saw_eof, media_after_close)
+        (messages, saw_eof)
     });
 
     let url = format!("rtmp://{addr}/live/test");
@@ -379,22 +381,38 @@ async fn a_graceful_rtmp_push_stop_sends_fcunpublish_then_delete_stream_before_e
         .expect("the push task must end on cancel");
     publish_task.abort();
 
-    let (commands, saw_eof, media_after_close) = tokio::time::timeout(GUARD, server)
+    let (messages, saw_eof) = tokio::time::timeout(GUARD, server)
         .await
         .expect("server task must not hang")
         .expect("server task panicked");
     assert!(saw_eof, "the server must see the stream end");
-    let position = |name: &str| commands.iter().position(|c| c == name);
+    let position = |name: &str| {
+        messages
+            .iter()
+            .position(|m| matches!(m, WireMessage::Command(c) if c == name))
+    };
     let delete = position("deleteStream").expect("deleteStream must be sent before the close");
     let unpublish = position("FCUnpublish").expect("FCUnpublish must be sent before deleteStream");
     assert!(
         unpublish < delete,
-        "FCUnpublish must precede deleteStream: {commands:?}"
+        "FCUnpublish must precede deleteStream: {messages:?}"
     );
-    assert_eq!(
-        media_after_close, 0,
-        "no media may follow the closing commands"
+    assert!(
+        !messages[delete + 1..]
+            .iter()
+            .any(|m| matches!(m, WireMessage::Media)),
+        "no media may follow the closing commands on the wire: {messages:?}"
     );
+}
+
+/// One message the server decoded from the push's wire bytes, in arrival
+/// order.
+#[derive(Debug, PartialEq, Eq)]
+enum WireMessage {
+    /// An AMF0 command, by name.
+    Command(String),
+    /// An audio or video message.
+    Media,
 }
 
 /// Bytes of the client's C0+C1+C2 simple handshake before its first RTMP
