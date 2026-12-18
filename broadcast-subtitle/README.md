@@ -1,0 +1,84 @@
+# broadcast-subtitle
+
+[![crates.io](https://img.shields.io/crates/v/broadcast-subtitle.svg)](https://crates.io/crates/broadcast-subtitle)
+[![docs.rs](https://docs.rs/broadcast-subtitle/badge.svg)](https://docs.rs/broadcast-subtitle)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/License-MIT%20OR%20Apache--2.0-blue.svg)](#msrv-and-licence)
+
+Timed subtitle events for a player: DVB bitmap subtitles (ETSI EN 300 743
+V1.6.1) and teletext subtitles (ETSI EN 300 706 V1.2.1 pages carried per ETSI
+EN 301 775 V1.2.1) through one vocabulary of `Show` and `Clear` events. The
+signal decoding stays in `dvb-subtitle` and `dvb-vbi`; this crate picks one
+service from the PMT descriptors, feeds each PES data field with its PTS to
+that decoder, and returns whole page states. The
+[crate-root guide](https://docs.rs/broadcast-subtitle) has the quickstart, the
+event types and the spec citations.
+
+## What it does / what it does not
+
+**Does.** Takes the PES data field and its 90 kHz PTS (the bytes
+`StreamingTsDemux` emits as a `Data` sample), for one subtitle service chosen
+from a PMT subtitling or teletext descriptor entry, and returns
+`SubtitleDecoder::poll` events: `Show { pts, timeout, display, items }` with
+straight-alpha DVB regions premultiplied to RGBA8, or teletext styled rows
+(`dvb-vbi`'s spans); or `Clear { pts }` when a page composition lists no
+region or a teletext page is empty. Best-effort: everything a decoder leaves
+out is returned by `take_damage` as `broadcast_core::damage::Damage`, never
+silently.
+
+**Does not.**
+
+- No I/O, no clock read, no demuxing: the caller hands over the PES data field
+  and the PTS.
+- No rendering: text layout, scaling and fonts belong to the player.
+- Teletext beyond Level 1 (no X/26-X/28 enhancement packets, no DRCS, no
+  navigation).
+- DVB disparity (the disparity signalling segment is parsed by `dvb-subtitle`
+  but not applied) and character-coded DVB objects (reported as damage).
+
+## Standards supported
+
+| Standard | Edition | Scope | Status | Notes |
+|---|---|---|---|---|
+| ETSI EN 300 743 — DVB subtitling systems | V1.6.1 | §5 decoder model (page state, epoch, regions, cumulative construction), §6.2 Table 3 PES data field, §7.2.2 `page_time_out`, §7.2.5 object data, §8.3 order of delivery, §9 depth reductions, §10 default CLUTs and map tables | Full | Through `dvb-subtitle`'s `decoder` module (`private/specs-verified/dvb/dvb-subtitle/tables/en_300_743/`); progressive pixel blocks inflate with `std` (`flate2`), without `std` they are reported as damage |
+| ETSI EN 301 775 — Carriage of VBI data in DVB | V1.2.1 | §4.4.1 Table 1 PES data field, §4.5 EBU teletext data units | Full | Through `dvb-vbi` |
+| ETSI EN 300 706 — Enhanced Teletext | V1.2.1 | §7.2.1 page termination, §9.3.1 page header, §12.2 Table 26 spacing attributes, §15 national options | Level 1 subtitles | Through `dvb-vbi`'s `PageAssembler`/`StyledRow` (`private/specs-verified/dvb/timed-metadata/teletext-subtitles.md`, `teletext-spacing-attributes.md`) |
+| ETSI EN 300 468 — SI in DVB systems | V1.20.1 | §6.2.41 Table 26 subtitling_descriptor, §6.2.43 Table 102 teletext_descriptor, magazine 0 = 8 | Full (selection) | The descriptor types are `dvb-si`'s |
+
+## Features
+
+| Feature | Default | Effect |
+|---|---|---|
+| `std` | yes | Links `std` and forwards `dvb-subtitle/std` (DVB progressive pixel blocks inflate through `flate2`). Off gives `no_std` + `alloc`. |
+
+## Quick start
+
+```rust
+use broadcast_core::Profile;
+use broadcast_subtitle::{SubtitleLimits, SubtitleSource};
+
+// A DVB bitmap service from its PMT subtitling descriptor entry (page ids).
+let source = SubtitleSource::Dvb {
+    composition_page_id: 0x0001,
+    ancillary_page_id: 0x0001,
+};
+let limits = SubtitleLimits::for_profile(Profile::Device);
+assert_eq!(source, SubtitleSource::Dvb { composition_page_id: 1, ancillary_page_id: 1 });
+# let _ = limits;
+```
+
+`SubtitleSource::from_subtitling_descriptor_entry` and
+`SubtitleSource::from_teletext_descriptor_entry` build the source from a
+`dvb_si` descriptor entry and refuse entries that are not subtitles with
+`Error::NotSubtitles`.
+
+## Limits
+
+`SubtitleLimits` has no `Default`: every bound is the caller's. Start from
+`SubtitleLimits::for_profile(Profile)` and replace any value with its `with_*`
+setter (`max_region_bytes`, `max_regions`, `max_cluts`, `max_pending_events`).
+A full pending-event queue is back-pressure: `push_pes` returns `Error::Full`
+and the state is unchanged.
+
+## MSRV and licence
+
+MSRV 1.95.0. Licensed under MIT OR Apache-2.0.

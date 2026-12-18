@@ -80,7 +80,7 @@ builds (see the table above against the in-tree versions below).
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**76 workspace members.** 61 are on crates.io; 49 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**77 workspace members.** 61 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -108,6 +108,7 @@ builds (see the table above against the in-tree versions below).
 | [`dvb-subtitle`](#dvb-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
 | [`dvb-vbi`](#dvb-vbi) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
 | [`ttml-subtitle`](#ttml-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/ttml-subtitle.svg)](https://crates.io/crates/ttml-subtitle) | yes | 2 | on crates.io |
+| [`broadcast-subtitle`](#broadcast-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.1.0 | — | yes | 4 | not on crates.io |
 | [`st291`](#st291) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/st291.svg)](https://crates.io/crates/st291) | yes | 4 | on crates.io |
 | [`caption-convert`](#caption-convert) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/caption-convert.svg)](https://crates.io/crates/caption-convert) | yes | 5 | on crates.io |
 | [`scte104`](#scte104) | Metadata and ad-insertion signalling | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/scte104.svg)](https://crates.io/crates/scte104) | yes | 1 | on crates.io |
@@ -175,7 +176,7 @@ The stable floor every wire crate builds on: the symmetric `Parse<'a>` / `ParseP
 - **Cargo description:** Frozen wire-format contract for the rust-broadcast crates: symmetric Parse/Serialize traits, checked field-width helpers, MSB-first bit I/O, reserved-bit fields, media timescales, the shared error kinds and the CENC scheme identity. no_std + alloc.
 - **Version (in-tree):** 0.1.2 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 0
 - **Depends on (workspace):** none
-- **Used by (workspace):** 67 workspace crates
+- **Used by (workspace):** 68 workspace crates
 - **Links:** [README](../broadcast-core/README.md) · [CHANGELOG](../broadcast-core/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-core) · [docs.rs](https://docs.rs/broadcast-core)
 
 #### broadcast-codec
@@ -304,7 +305,7 @@ The largest crate: parse and build every allocated EN 300 468 table and descript
 - **Cargo description:** ETSI EN 300 468 DVB Service Information parser + builder. MPEG-2 PSI included.
 - **Version (in-tree):** 17.3.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 3
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`mpeg-ts`](#mpeg-ts)
-- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dvb-ci`](#dvb-ci), [`dvb-ci-runtime`](#dvb-ci-runtime), [`dvb-conformance`](#dvb-conformance), [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools), [`dvr-runtime`](#dvr-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux), [`ts-fix`](#ts-fix), [`ts-remux`](#ts-remux)
+- **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`broadcast-subtitle`](#broadcast-subtitle), [`dvb-ci`](#dvb-ci), [`dvb-ci-runtime`](#dvb-ci-runtime), [`dvb-conformance`](#dvb-conformance), [`dvb-stream`](#dvb-stream), [`dvb-tools`](#dvb-tools), [`dvr-runtime`](#dvr-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`test-harness`](#test-harness), [`transmux`](#transmux), [`ts-fix`](#ts-fix), [`ts-remux`](#ts-remux)
 - **Links:** [README](../dvb-si/README.md) · [CHANGELOG](../dvb-si/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-si) · [docs.rs](https://docs.rs/dvb-si)
 
 #### dvb-t2mi
@@ -400,7 +401,7 @@ Parses and builds the subtitling segments of a DVB subtitle PES data field, incl
 - **Cargo description:** DVB subtitling (bitmap) segment parser — ETSI EN 300 743, the segments carried in subtitle PES.
 - **Version (in-tree):** 0.12.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** none
+- **Used by (workspace):** [`broadcast-subtitle`](#broadcast-subtitle)
 - **Links:** [README](../dvb-subtitle/README.md) · [CHANGELOG](../dvb-subtitle/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-subtitle) · [docs.rs](https://docs.rs/dvb-subtitle)
 
 #### dvb-vbi
@@ -411,7 +412,7 @@ Decodes the VBI PES data field: the data identifier and the data-unit loop for V
 - **Cargo description:** VBI data carriage in DVB (ETSI EN 301 775) — the PES data field: VPS, WSS, Closed Captioning, EBU/Inverted Teletext, and monochrome 4:2:2 luminance sample data units.
 - **Version (in-tree):** 0.11.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** [`caption-convert`](#caption-convert)
+- **Used by (workspace):** [`broadcast-subtitle`](#broadcast-subtitle), [`caption-convert`](#caption-convert)
 - **Links:** [README](../dvb-vbi/README.md) · [CHANGELOG](../dvb-vbi/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-vbi) · [docs.rs](https://docs.rs/dvb-vbi)
 
 #### ttml-subtitle
@@ -424,6 +425,17 @@ Parses TTML2 documents into typed structures and validates them, as a separate p
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`caption-convert`](#caption-convert)
 - **Links:** [README](../ttml-subtitle/README.md) · [CHANGELOG](../ttml-subtitle/CHANGELOG.md) · [crates.io](https://crates.io/crates/ttml-subtitle) · [docs.rs](https://docs.rs/ttml-subtitle)
+
+#### broadcast-subtitle
+
+One event API over the format decoders: `SubtitleSource` picks one subtitle service from a PMT subtitling or teletext descriptor entry, the decoder is fed each PES data field with its 90 kHz PTS, and `poll` returns `Show` (straight-alpha DVB regions premultiplied to RGBA8, or teletext styled rows) or `Clear`. No I/O, no clock read, no rendering; caller-supplied limits with back-pressure.
+
+- **Standards:** ETSI EN 300 743 V1.6.1 (DVB subtitles, through dvb-subtitle); ETSI EN 300 706 V1.2.1 via ETSI EN 301 775 V1.2.1 (teletext, through dvb-vbi); ETSI EN 300 468 V1.20.1 Tables 26 and 102 (descriptor selection)
+- **Cargo description:** Timed subtitle events for a player: DVB bitmap (ETSI EN 300 743) and teletext (ETSI EN 300 706 / EN 301 775) subtitles as Show/Clear display events.
+- **Version (in-tree):** 0.1.0 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
+- **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-subtitle`](#dvb-subtitle), [`dvb-vbi`](#dvb-vbi)
+- **Used by (workspace):** none
+- **Links:** [README](../broadcast-subtitle/README.md) · [CHANGELOG](../broadcast-subtitle/CHANGELOG.md)
 
 #### st291
 
@@ -1060,7 +1072,7 @@ layer 0: broadcast-core, mp4-emsg, rtcp-packet, test-alloc, tshttp-runtime, work
 layer 1: broadcast-codec, broadcast-common, broadcast-loudness, broadcast-matroska, cc-data, dvb-simulcrypt, isobmff, rdd29, rmt-flute, scte104, st337, test-fixtures
 layer 2: atsc3-route, broadcast-bitstream, broadcast-cpix, broadcast-dash, broadcast-hls, broadcast-smooth, buffering-runtime, dvb-bbframe, dvb-mabr, dvb-subtitle, dvb-vbi, isobmff-private-format, isobmff-tokio, mpeg-ts, st12-1, st377-1, ttml-subtitle
 layer 3: broadcast-net, container-probe, dvb-csa, dvb-si, dvb-t2mi, mpeg-pes, rtp-packet, scte35-splice, ssai-runtime, ule
-layer 4: broadcast-auth, dvb-ci, dvb-conformance, dvb-stream, dvb-tools, mpeg-ps, playout-runtime, rist-runtime, rtmp-runtime, srt-runtime, st2022, st291, timed-metadata, ts-remux
+layer 4: broadcast-auth, broadcast-subtitle, dvb-ci, dvb-conformance, dvb-stream, dvb-tools, mpeg-ps, playout-runtime, rist-runtime, rtmp-runtime, srt-runtime, st2022, st291, timed-metadata, ts-remux
 layer 5: caption-convert, dvb-ci-runtime, rtsp-runtime, transmux, ts-fix, webrtc-runtime
 layer 6: media-doctor, media-plane
 layer 7: compliance-probe, dash-runtime, dvr-runtime, hls-runtime, smooth-runtime
@@ -1124,6 +1136,7 @@ flowchart BT
   end
   subgraph L4["layer 4"]
     broadcast_auth["broadcast-auth"]
+    broadcast_subtitle["broadcast-subtitle"]
     dvb_ci["dvb-ci"]
     dvb_conformance["dvb-conformance"]
     dvb_stream["dvb-stream"]
@@ -1183,6 +1196,9 @@ flowchart BT
   broadcast_matroska --> broadcast_core
   broadcast_net --> broadcast_dash
   broadcast_smooth --> broadcast_common
+  broadcast_subtitle --> dvb_si
+  broadcast_subtitle --> dvb_subtitle
+  broadcast_subtitle --> dvb_vbi
   buffering_runtime --> broadcast_common
   caption_convert --> cc_data
   caption_convert --> dvb_vbi

@@ -592,6 +592,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "broadcast-subtitle"
+version = "0.1.0"
+dependencies = [
+ "broadcast-core",
+ "dvb-si",
+ "dvb-subtitle",
+ "mpeg-pes",
+ "mpeg-ts",
+ "test-alloc",
+ "test-fixtures",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

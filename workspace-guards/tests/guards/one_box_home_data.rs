@@ -122,6 +122,7 @@ pub const TABLE: &[Crate] = &[
     plain("dvb-simulcrypt"),
     plain("dvb-stream"),
     plain("dvb-subtitle"),
+    plain("broadcast-subtitle"),
     plain("dvb-t2mi"),
     plain("dvb-tools"),
     plain("dvb-vbi"),

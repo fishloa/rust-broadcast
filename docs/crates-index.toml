@@ -273,6 +273,14 @@ what = "Parses TTML2 documents into typed structures and validates them, as a se
 crates_io = true
 lifecycle = "active"
 
+[crate.broadcast-subtitle]
+domain = "captions"
+summary = "Timed subtitle events for a player: DVB bitmap and teletext subtitles as Show/Clear events."
+standards = "ETSI EN 300 743 V1.6.1 (DVB subtitles, through dvb-subtitle); ETSI EN 300 706 V1.2.1 via ETSI EN 301 775 V1.2.1 (teletext, through dvb-vbi); ETSI EN 300 468 V1.20.1 Tables 26 and 102 (descriptor selection)"
+what = "One event API over the format decoders: `SubtitleSource` picks one subtitle service from a PMT subtitling or teletext descriptor entry, the decoder is fed each PES data field with its 90 kHz PTS, and `poll` returns `Show` (straight-alpha DVB regions premultiplied to RGBA8, or teletext styled rows) or `Clear`. No I/O, no clock read, no rendering; caller-supplied limits with back-pressure."
+crates_io = false
+lifecycle = "active"
+
 [crate.caption-convert]
 domain = "captions"
 summary = "Caption conversion: CEA-608/708 and EBU Teletext to WebVTT/SRT, WebVTT<->SRT."
