@@ -14,8 +14,8 @@ use test_harness::ts_timeline::{Tracks, check, stream};
 use transmux::mux_stage::MuxOutput;
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
-/// Streams generated, one per seed.
-const SEEDS: u64 = 200;
+/// Two disjoint seed ranges, 200 streams each.
+const SEED_RANGES: [core::ops::Range<u64>; 2] = [0..200, 1_000_000..1_000_200];
 /// The PCR fill bound: longer than any generated stall, so no gap is left.
 const MAX_PCR_FILL: Duration = Duration::from_secs(10);
 
@@ -52,9 +52,18 @@ fn run(seed: u64, tracks: &Tracks) -> Result<(), String> {
         return Err(format!("damage: {}", damage.what()));
     }
     let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
-    let units = check(&bytes, psi_ms)?;
-    if units != generated.units {
-        return Err(format!("{units} units delivered of {}", generated.units));
+    let report = check(&bytes, psi_ms)?;
+    if report.units != generated.units {
+        return Err(format!(
+            "{} units delivered of {}",
+            report.units, generated.units
+        ));
+    }
+    if report.flagged_pcrs != generated.breaks {
+        return Err(format!(
+            "{} flagged PCRs for {} breaks",
+            report.flagged_pcrs, generated.breaks
+        ));
     }
     Ok(())
 }
@@ -62,7 +71,7 @@ fn run(seed: u64, tracks: &Tracks) -> Result<(), String> {
 #[test]
 fn every_seeded_multi_timeline_stream_keeps_the_ts_invariants() {
     let tracks = Tracks::from_fixture(splice_null());
-    for seed in 0..SEEDS {
+    for seed in SEED_RANGES.into_iter().flatten() {
         if let Err(violation) = run(seed, &tracks) {
             let generated = stream(seed, &tracks, true);
             panic!(

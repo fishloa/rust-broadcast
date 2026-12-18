@@ -848,8 +848,9 @@ fn assert_laps(rel: &str, replay: &LappedReplay) {
         "{rel}: the interleave never held a sample"
     );
     let psi_ms = u64::try_from(transmux::DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
-    if let Err(violation) = test_harness::ts_timeline::check_reordered(&replay.stream, psi_ms) {
-        panic!("{rel}: {violation}");
+    match test_harness::ts_timeline::check_reordered(&replay.stream, psi_ms) {
+        Ok(report) => assert_eq!(report.flagged_pcrs, breaks, "{rel}: flagged PCRs"),
+        Err(violation) => panic!("{rel}: {violation}"),
     }
 }
 
@@ -1105,7 +1106,7 @@ async fn a_close_to_a_dead_peer_shuts_down_within_the_rebind_grace() {
 }
 
 /// Seeds of the multi-timeline streams replayed through the push egress.
-const EGRESS_SEEDS: u64 = 30;
+const EGRESS_SEEDS: u64 = 50;
 
 /// Seeded multi-timeline streams (no PCR PID change: the egress fixes the
 /// track set at negotiation) through the production egress sequence and the
@@ -1142,18 +1143,27 @@ async fn seeded_multi_timeline_streams_through_the_push_egress_keep_the_ts_invar
         let cancel = CancellationToken::new();
         let mut gate_open = false;
         let mut admitted = 0;
+        let mut break_pending = false;
+        let mut breaks = 0;
         for input in generated.inputs {
             let item = match input {
                 MuxInput::Sample { track, sample } => {
                     gate_open =
                         gate_open || (track == tracks.video.track_id && sample.flags.is_sync);
                     admitted += usize::from(gate_open);
+                    if gate_open && break_pending {
+                        breaks += 1;
+                        break_pending = false;
+                    }
                     SampleCursorItem::Timed {
                         track_id: track,
                         sample,
                     }
                 }
-                MuxInput::Discontinuity { .. } => SampleCursorItem::Discontinuity,
+                MuxInput::Discontinuity { .. } => {
+                    break_pending = true;
+                    SampleCursorItem::Discontinuity
+                }
                 _ => continue,
             };
             media_plane::egress::PushEgress::send(&mut egress, &item).expect("send");
@@ -1168,7 +1178,11 @@ async fn seeded_multi_timeline_streams_through_the_push_egress_keep_the_ts_invar
         finish_and_close(&mut egress).await;
         let bytes = core::mem::take(&mut egress.transport_mut().written);
         match check(&bytes, psi_ms) {
-            Ok(units) => assert_eq!(units, admitted, "seed {seed}: units delivered"),
+            Ok(report) => assert_eq!(
+                (report.units, report.flagged_pcrs),
+                (admitted, breaks),
+                "seed {seed}: (units delivered, flagged PCRs)"
+            ),
             Err(violation) => panic!(
                 "seed {seed} (bases {:?} ms): {violation}",
                 generated.bases_ms
