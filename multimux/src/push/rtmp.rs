@@ -29,7 +29,7 @@ use transmux::flv_track_kind;
 use transmux::ir::DataIdentity;
 use transmux::ir::TrackSpec;
 use transmux::mux_stage::{
-    InterleaveLimits, InterleaveOrder, InterleaveStage, MuxInput, MuxOutput,
+    InterleaveOrder, InterleaveStage, MuxInput, MuxOutput,
 };
 
 /// Per-connection configuration for the RTMP push transport.
@@ -171,6 +171,33 @@ struct RtmpPushMux {
 }
 
 impl RtmpPushMux {
+    /// A muxer carrying `tracks`, behind the push decode-order interleave.
+    fn new(tracks: &[TrackSpec]) -> Result<Self, RtmpProtocolError> {
+        let mut stage = RtmpMuxStage::with_chunk_size(
+            publish_chunk_size(),
+            rtmp_runtime::chunk::ChunkLimits::for_profile(broadcast_core::Profile::Server),
+        )
+        .frames_only();
+        let mut interleave = InterleaveStage::new(
+            crate::defaults::push_interleave_limits(),
+            InterleaveOrder::Arrival,
+        );
+        for spec in tracks {
+            stage
+                .feed(MuxInput::Track(Box::new(spec.clone())), StageTimestamp::ZERO)
+                .map_err(RtmpProtocolError::Mux)?;
+            interleave
+                .feed(MuxInput::Track(Box::new(spec.clone())), StageTimestamp::ZERO)
+                .map_err(RtmpProtocolError::Interleave)?;
+        }
+        while interleave.poll().is_some() {}
+        Ok(Self {
+            interleave,
+            stage,
+            carried: tracks.iter().map(|t| t.track_id).collect(),
+        })
+    }
+
     fn feed(&mut self, input: MuxInput) -> Result<Vec<bytes::Bytes>, SendMediaError> {
         if let MuxInput::Sample { track, .. } = &input
             && !self.carried.contains(track)
@@ -180,13 +207,7 @@ impl RtmpPushMux {
         self.interleave
             .feed(input, StageTimestamp::ZERO)
             .map_err(|e| SendMediaError::Mux(MuxError::Package(e)))?;
-        if let Some(damage) = self.interleave.take_damage() {
-            tracing::warn!(
-                what = damage.what(),
-                releases = self.interleave.degraded_releases(),
-                "RTMP push interleave reached its limit"
-            );
-        }
+        crate::push::report_interleave_damage(&mut self.interleave);
         while let Some(ordered) = self.interleave.poll() {
             if matches!(ordered, MuxInput::Track(_)) {
                 continue;
@@ -393,35 +414,9 @@ impl PushTransport for RtmpTransport {
             self.write_message(&bytes).await?;
         }
 
-        let mut muxer = RtmpMuxStage::with_chunk_size(
-            publish_chunk_size(),
-            rtmp_runtime::chunk::ChunkLimits::for_profile(broadcast_core::Profile::Server),
-        )
-        .frames_only();
-        let mut interleave = InterleaveStage::new(
-            InterleaveLimits::for_profile(broadcast_core::Profile::Server),
-            InterleaveOrder::Arrival,
+        self.muxer = Some(
+            RtmpPushMux::new(&flv_tracks).map_err(RtmpPushError::Protocol)?,
         );
-        for spec in &flv_tracks {
-            muxer
-                .feed(
-                    MuxInput::Track(Box::new(spec.clone())),
-                    StageTimestamp::ZERO,
-                )
-                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Mux(e)))?;
-            interleave
-                .feed(
-                    MuxInput::Track(Box::new(spec.clone())),
-                    StageTimestamp::ZERO,
-                )
-                .map_err(|e| RtmpPushError::Protocol(RtmpProtocolError::Interleave(e)))?;
-        }
-        while interleave.poll().is_some() {}
-        self.muxer = Some(RtmpPushMux {
-            interleave,
-            stage: muxer,
-            carried: flv_tracks.iter().map(|t| t.track_id).collect(),
-        });
         Ok(())
     }
 
@@ -508,6 +503,78 @@ pub(crate) fn tc_url_for_test(url: &str) -> Result<String, String> {
     RtmpTarget::parse(url)
         .map(|target| target.tc_url().to_owned())
         .map_err(|err| err.to_string())
+}
+
+#[cfg(test)]
+mod interleave_tests {
+    use super::*;
+    use crate::push::MediaMuxer;
+
+    /// 90 kHz ticks in one 40 ms video frame.
+    const FRAME_TICKS: i64 = 3_600;
+    /// Video frames fed while the audio track stays silent.
+    const FRAMES: i64 = 250;
+    /// The most frames the push lead bound (1 s of 40 ms frames) may hold
+    /// before the first message goes out, plus the frame that releases them.
+    const LEAD_FRAMES: i64 = 26;
+
+    /// The video and audio track specs of the committed `h264-aac.ts` capture.
+    fn fixture_specs() -> (TrackSpec, TrackSpec) {
+        let media = test_harness::collect::media_from_ts(&test_fixtures::read("ts/h264-aac.ts"))
+            .expect("demux h264-aac.ts");
+        let pick = |video: bool| {
+            media
+                .tracks
+                .iter()
+                .find(|t| t.spec.config.is_video() == video)
+                .expect("a track")
+                .spec
+                .clone()
+        };
+        (pick(true), pick(false))
+    }
+
+    /// An RTMP push whose audio track never sends starts writing video within
+    /// the push lead bound, not the interleave's whole sample limit, and the
+    /// track given up on is counted in the push interleave damage metric.
+    #[test]
+    fn a_silent_rtmp_track_delays_output_by_at_most_the_lead() {
+        const METRIC: &str = "multimux_push_interleave_damage_total";
+        let counter = || {
+            crate::prometheus::install()
+                .render()
+                .lines()
+                .find(|line| line.starts_with(METRIC))
+                .and_then(|line| line.rsplit(' ').next())
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.0)
+        };
+        let before = counter();
+        let (video, audio) = fixture_specs();
+        let mut mux = RtmpPushMux::new(&[video.clone(), audio]).expect("muxer");
+        let first_output = (0..FRAMES).find(|frame| {
+            let ticks = frame * FRAME_TICKS * i64::from(video.timescale.get()) / 90_000;
+            let sample = transmux::ir::Sample::new(
+                vec![0, 0, 0, 2, 0x65, 0xAA],
+                Some(ticks),
+                Some(ticks),
+                u32::try_from(FRAME_TICKS).ok(),
+                true,
+            )
+            .expect("valid timing");
+            let mut out = mux.encode_sample(video.track_id, &sample).expect("encode");
+            out.extend(mux.drain_ready().expect("drain"));
+            !out.is_empty()
+        });
+        assert!(
+            first_output.is_some_and(|frame| frame <= LEAD_FRAMES),
+            "the first RTMP message went out at frame {first_output:?}"
+        );
+        assert!(
+            counter() >= before + 1.0,
+            "the silent RTMP track given up on is counted"
+        );
+    }
 }
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]

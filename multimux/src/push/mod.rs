@@ -78,7 +78,7 @@ use transmux::ir::{Sample, TrackSpec};
 use transmux::mux_stage::{InterleaveOrder, InterleaveStage, MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
-use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP, ts_push_interleave_limits};
+use crate::defaults::{PUSH_FLUSH_TIMEOUT, TRUNK_WAKE_CAP, push_interleave_limits};
 
 pub use rtmp::{DroppedTrack, RtmpPushError, RtmpTransport, RtmpTransportConfig};
 pub use rtsp::{RtspPushError, RtspTransport, RtspTransportConfig};
@@ -196,6 +196,20 @@ pub trait MediaMuxer {
     fn discontinuity(&mut self) -> Result<Vec<bytes::Bytes>, SendMediaError>;
 }
 
+/// Count and log every damage report a push's decode-order interleave made
+/// since the last call: samples released out of order at its count limit, or
+/// a silent track given up on past [`PUSH_INTERLEAVE_MAX_LEAD`](crate::defaults::PUSH_INTERLEAVE_MAX_LEAD).
+pub(crate) fn report_interleave_damage(interleave: &mut InterleaveStage) {
+    while let Some(damage) = interleave.take_damage() {
+        metrics::counter!(crate::prometheus::PUSH_INTERLEAVE_DAMAGE_TOTAL).increment(1);
+        tracing::warn!(
+            what = damage.what(),
+            releases = interleave.degraded_releases(),
+            "push interleave reached its limit"
+        );
+    }
+}
+
 /// The per-connection MPEG-2 TS muxer a TS push transport feeds one sample at
 /// a time (issue #1024, Phase 4): a decode-order [`InterleaveStage`] in front
 /// of one [`TsMuxStage`] carrying continuity counters, the PCR and the PSI
@@ -215,7 +229,7 @@ pub(crate) struct TsPushMux {
 impl TsPushMux {
     fn new() -> Self {
         Self {
-            interleave: InterleaveStage::new(ts_push_interleave_limits(), InterleaveOrder::Arrival),
+            interleave: InterleaveStage::new(push_interleave_limits(), InterleaveOrder::Arrival),
             stage: TsMuxStage::new(
                 Some(DEFAULT_PSI_INTERVAL),
                 TS_MUX_HELD_LIMIT_BYTES,
@@ -241,14 +255,7 @@ impl TsPushMux {
         self.interleave
             .feed(input, stage::Instant::ZERO)
             .map_err(MuxError::Package)?;
-        while let Some(damage) = self.interleave.take_damage() {
-            metrics::counter!(crate::prometheus::PUSH_INTERLEAVE_DAMAGE_TOTAL).increment(1);
-            tracing::warn!(
-                what = damage.what(),
-                releases = self.interleave.degraded_releases(),
-                "TS push interleave reached its limit"
-            );
-        }
+        report_interleave_damage(&mut self.interleave);
         while let Some(ordered) = self.interleave.poll() {
             self.stage
                 .feed(ordered, stage::Instant::ZERO)

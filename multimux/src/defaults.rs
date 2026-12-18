@@ -53,37 +53,43 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The most samples a TS push's decode-order interleave holds while waiting
+/// The most samples a push's decode-order interleave holds while waiting
 /// for an earlier sample of another track: 512, `InterleaveLimits::for_profile`
 /// of the server profile (the origin's push interleave depth).
-pub(crate) const TS_PUSH_INTERLEAVE_HELD_SAMPLES: NonZeroUsize = match NonZeroUsize::new(512) {
+pub(crate) const PUSH_INTERLEAVE_HELD_SAMPLES: NonZeroUsize = match NonZeroUsize::new(512) {
     Some(value) => value,
     None => NonZeroUsize::MIN,
 };
 
-/// The most sample bytes a TS push's decode-order interleave holds: 64 MiB,
+/// The most sample bytes a push's decode-order interleave holds: 64 MiB,
 /// `InterleaveLimits::for_profile`'s shared 4K unit ceiling.
-pub(crate) const TS_PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
-    match NonZeroUsize::new(64 * 1024 * 1024) {
-        Some(value) => value,
-        None => NonZeroUsize::MIN,
-    };
+pub(crate) const PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize = match NonZeroUsize::new(64 * 1024 * 1024)
+{
+    Some(value) => value,
+    None => NonZeroUsize::MIN,
+};
 
-/// The most media time a TS push's decode-order interleave waits for a track
+/// The most media time a push's decode-order interleave waits for a track
 /// that has fallen silent or ended: 1 s, the most coded audio and video meant
 /// to be presented together may lie apart in a Transport Stream (Rec. ITU-T
 /// H.222.0 | ISO/IEC 13818-1 §2.4.2.7, the one-second T-STD buffer delay), so
 /// a live track further behind than that is not coming.
-pub(crate) const TS_PUSH_INTERLEAVE_MAX_LEAD: Duration = Duration::from_secs(1);
+///
+/// A source that pauses one track for longer than this while another goes on
+/// (outside that §2.4.2.7 bound) is given up on for the pause: its samples
+/// after it leave behind the others' rather than in decode order, and each
+/// such event is reported as damage and counted in
+/// `multimux_push_interleave_damage_total`.
+pub(crate) const PUSH_INTERLEAVE_MAX_LEAD: Duration = Duration::from_secs(1);
 
-/// The caller's bounds for a TS push's decode-order interleave: every push
-/// transport that carries MPEG-2 TS (SRT and RTSP) hands its muxer these
-/// values, so the order the transport sees is the media's decode order rather
-/// than the order samples arrived in.
+/// The caller's bounds for a push's decode-order interleave: every push
+/// transport (SRT, RTSP and RTMP) hands its muxer these values, so the order
+/// the transport sees is the media's decode order rather than the order
+/// samples arrived in.
 #[must_use]
-pub(crate) fn ts_push_interleave_limits() -> transmux::mux_stage::InterleaveLimits {
+pub(crate) fn push_interleave_limits() -> transmux::mux_stage::InterleaveLimits {
     transmux::mux_stage::InterleaveLimits::for_profile(broadcast_core::Profile::Server)
-        .with_max_held_samples(TS_PUSH_INTERLEAVE_HELD_SAMPLES)
-        .with_max_held_bytes(TS_PUSH_INTERLEAVE_HELD_BYTES)
-        .with_max_lead(TS_PUSH_INTERLEAVE_MAX_LEAD)
+        .with_max_held_samples(PUSH_INTERLEAVE_HELD_SAMPLES)
+        .with_max_held_bytes(PUSH_INTERLEAVE_HELD_BYTES)
+        .with_max_lead(PUSH_INTERLEAVE_MAX_LEAD)
 }
