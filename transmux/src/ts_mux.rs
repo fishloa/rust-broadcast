@@ -787,6 +787,12 @@ pub struct TsMuxStage {
     ids: IdAllocator,
     /// The PAT/PMT were written since the last packet left the muxer.
     psi_fresh: bool,
+    /// A full-stream break waits for its first sample: a PCR-only packet,
+    /// flagged discontinuous, goes out ahead of every packet of the new time
+    /// base (§2.4.3.5). See [`Self::emit_clock_pcr`].
+    seam_pcr_due: bool,
+    /// A PCR has been emitted: the stream's clock is open.
+    clock_opened: bool,
     out: VecDeque<MuxOutput>,
 }
 
@@ -891,6 +897,8 @@ impl TsMuxStage {
             clamp_damage: None,
             ids: IdAllocator::retaining(),
             psi_fresh: false,
+            seam_pcr_due: false,
+            clock_opened: false,
             out: VecDeque::new(),
         }
     }
@@ -1111,6 +1119,7 @@ impl TsMuxStage {
         }
         self.last_fed_at = match track {
             None => {
+                self.seam_pcr_due = true;
                 self.origin = None;
                 self.psi_due = self.psi_interval_ticks.map(|_| 0);
                 self.prev_at = None;
@@ -1141,6 +1150,14 @@ impl TsMuxStage {
         }
     }
 
+    /// The stream's current position on the PCR timeline (the latest fed
+    /// key), in `timescale`: where a sample with no timing at all is stamped,
+    /// so its PTS lies beside the clock rather than back at the origin.
+    fn running_time(&self, timescale: Timescale) -> i64 {
+        let fed = i64::try_from(self.last_fed_at.unwrap_or(0)).unwrap_or(i64::MAX);
+        rescale_i64(fed, TS_CLOCK, timescale, Rounding::Floor)
+    }
+
     /// Feed one coded sample.
     fn push_sample(&mut self, track_id: TrackId, sample: Sample) -> Result<()> {
         sample.require_no_key_group(track_id, "the TS muxer")?;
@@ -1169,6 +1186,7 @@ impl TsMuxStage {
             Some(dts) => dts.checked_sub(base).ok_or(Error::InvalidInput(
                 "sample decode time is more than i64 ticks from the timeline origin",
             ))?,
+            None if sample.timing.is_none() => self.running_time(timescale),
             None => self.tracks[index].next,
         };
         let duration = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
@@ -1184,6 +1202,14 @@ impl TsMuxStage {
             rescale_for_ordering(dts_local, timescale).max(self.tracks[index].last_order);
         self.tracks[index].last_order = sort_key;
         self.last_fed_at = Some(self.last_fed_at.map_or(sort_key, |fed| fed.max(sort_key)));
+        let opens_the_clock = !self.clock_opened
+            && self.pcr_pid.is_some()
+            && self.pcr_pid != self.tracks[index].plan.as_ref().map(|plan| plan.pid);
+        if core::mem::take(&mut self.seam_pcr_due) {
+            self.emit_clock_pcr(sort_key, true);
+        } else if opens_the_clock {
+            self.emit_clock_pcr(sort_key, false);
+        }
         if core::mem::take(&mut self.tracks[index].awaiting_psi)
             && !self
                 .pending
@@ -1253,7 +1279,10 @@ impl TsMuxStage {
             // stuffed final packet: an exact reserve keeps the per-sample
             // packetisation from doubling its way up.
             tagged.reserve(es_payload.len() / TS_PAYLOAD_CAPACITY + PACKETS_PER_SAMPLE_SLACK);
-            let carry_pcr = self.pcr_pid == Some(plan.pid);
+            // The seam PCR already stamped this key: a second PCR of the same
+            // value would not advance the clock.
+            let carry_pcr = self.pcr_pid == Some(plan.pid)
+                && (marked || self.last_pcr_emitted != Some(sort_key));
             build_pes_bytes(plan, &es_payload, pts90, dts90, pes_buf)?;
             packetise_pes(
                 pes_buf,
@@ -1277,6 +1306,7 @@ impl TsMuxStage {
             if !marked {
                 self.emit_pcr_fills_before(sort_key);
             }
+            self.clock_opened = true;
             self.last_pcr_at = Some(sort_key);
             self.next_fill_at = Some(sort_key.saturating_add(MAX_PCR_INTERVAL_TICKS));
             self.last_pcr_emitted = Some(sort_key);
@@ -1289,6 +1319,35 @@ impl TsMuxStage {
         }
         self.scratch = tagged;
         self.release_ready()
+    }
+
+    /// The first PCR of a time base, keyed at `key` (its first sample) ahead
+    /// of any of its packets, so no PES of the base precedes its clock; the
+    /// fill schedule starts from it. A new base after a full-stream break is
+    /// `flagged` discontinuous and consumes the PCR PID's pending mark
+    /// (§2.4.3.5); the stream's first base opens unflagged, here only when its
+    /// first sample is not on the PCR PID (a PCR-carrying sample opens the
+    /// clock itself).
+    fn emit_clock_pcr(&mut self, key: u64, flagged: bool) {
+        let Some(pid) = self.pcr_pid else {
+            return;
+        };
+        if flagged {
+            self.take_discontinuity_mark(pid);
+        }
+        let mut packet = [STUFFING_BYTE; TS_PACKET_SIZE];
+        write_pcr_only_packet(
+            &mut packet,
+            pid,
+            ContinuityCounter::from_wire_masked(self.pcr_cc),
+            pcr_for(key + PCR_LEAD_TICKS),
+            flagged,
+        );
+        insert_packet(&mut self.pending, key, 0, packet);
+        self.clock_opened = true;
+        self.last_pcr_at = Some(key);
+        self.next_fill_at = Some(key.saturating_add(MAX_PCR_INTERVAL_TICKS));
+        self.last_pcr_emitted = Some(key);
     }
 
     /// Emit the PCR-only fill packets due before `before`: one every maximum

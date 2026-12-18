@@ -727,6 +727,7 @@ fn discontinuity_marks_the_next_packet_of_each_elementary_pid() {
     struct Seen {
         pid: u16,
         pusi: bool,
+        payload: bool,
         cc: u8,
         discontinuity: bool,
     }
@@ -805,6 +806,7 @@ fn discontinuity_marks_the_next_packet_of_each_elementary_pid() {
                 Seen {
                     pid: packet.header.pid.value(),
                     pusi: packet.header.pusi,
+                    payload: packet.payload.is_some(),
                     cc: packet.header.continuity_counter.value(),
                     discontinuity: field.is_some_and(|field| field.discontinuity_indicator),
                 }
@@ -827,9 +829,11 @@ fn discontinuity_marks_the_next_packet_of_each_elementary_pid() {
         pids
     }
 
-    /// The PID's third sample packet is its first after the break: it and
-    /// only it carries the indicator, and its continuity counter carries on
-    /// from the packet before it rather than restarting.
+    /// The PID's first packet after the break carries the indicator and no
+    /// other packet does: its third sample's first packet, or on the PCR PID
+    /// of a full-stream break the PCR-only packet that opens the new time
+    /// base just ahead of it (§2.4.3.5). The continuity counter carries on
+    /// rather than restarting, an adaptation-only packet repeating it.
     fn assert_first_after_break(seen: &[Seen], pid: u16) {
         let run = packets_on(seen, pid);
         let starts: Vec<usize> = run
@@ -842,7 +846,13 @@ fn discontinuity_marks_the_next_packet_of_each_elementary_pid() {
             starts.len() >= SAMPLES,
             "{pid:#06x}: one PUSI packet per sample, got {starts:?}"
         );
-        let marked = starts[SAMPLES_BEFORE_BREAK];
+        let first_pes = starts[SAMPLES_BEFORE_BREAK];
+        let seam = first_pes - 1;
+        let marked = if !run[seam].payload && run[seam].discontinuity {
+            seam
+        } else {
+            first_pes
+        };
         let flagged: Vec<usize> = run
             .iter()
             .enumerate()
@@ -854,9 +864,10 @@ fn discontinuity_marks_the_next_packet_of_each_elementary_pid() {
             alloc::vec![marked],
             "{pid:#06x}: only the first post-break packet is marked"
         );
+        let step = u8::from(run[marked].payload);
         assert_eq!(
             run[marked].cc,
-            (run[marked - 1].cc + 1) & CC_MASK,
+            (run[marked - 1].cc + step) & CC_MASK,
             "{pid:#06x}: the continuity counter keeps counting across the break"
         );
     }

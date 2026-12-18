@@ -409,7 +409,9 @@ pub struct Report {
 /// - Continuity counters advance by one on each payload packet of a PID and
 ///   stay put on an adaptation-only one, unless the packet sets
 ///   `discontinuity_indicator` (§2.4.3.3).
-/// - PCRs appear only on the PMT's `PCR_PID`, strictly increase and are at
+/// - PCRs appear only on the PMT's `PCR_PID` (the PID a PMT update just moved
+///   them from stays accepted until the first PCR on the new one: the update
+///   can precede the old carrier's last packets, #5029), strictly increase and are at
 ///   most 100 ms apart (§2.7.2) except at a PCR flagged discontinuous
 ///   (§2.4.3.5); and, flagged or not, no run of PES between two PCRs spans
 ///   more than 100 ms of decode time, so a timeline without a PCR fails.
@@ -420,8 +422,9 @@ pub struct Report {
 /// - PAT and PMT repeat at most `psi_interval_ms` plus one packet slot apart,
 ///   on a clock that advances with the PCR and stands still across a flagged
 ///   discontinuity, checked at every PCR and at the end of the stream.
-/// - With `pts_order`, each PID's PES `PTS` strictly increases except at its
-///   flagged packet.
+/// - With `pts_order`, no PID's PES `PTS` steps back except at the first PES
+///   after a packet of that PID flagged discontinuous (two data units may
+///   share an instant).
 pub fn check(stream: &[u8], psi_interval_ms: u64) -> Result<Report, String> {
     check_with(stream, psi_interval_ms, true)
 }
@@ -467,8 +470,10 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
     const TS_TO_27MHZ: u64 = 300;
     let mut cc: std::collections::BTreeMap<u16, u8> = std::collections::BTreeMap::new();
     let mut pts: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
+    let mut flagged_pids: std::collections::BTreeSet<u16> = std::collections::BTreeSet::new();
     let mut last_pcr: Option<u64> = None;
     let mut pcr_pid: Option<u16> = None;
+    let mut outgoing_pcr_pid: Option<u16> = None;
     let mut span: Option<(u64, u64)> = None;
     let mut elapsed = 0u64;
     let mut last_psi: std::collections::BTreeMap<u16, u64> = std::collections::BTreeMap::new();
@@ -483,11 +488,15 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
         if packet.pid == PMT_PID
             && packet.pusi
             && let Some(pid) = packet.payload.and_then(pmt_pcr_pid)
+            && pcr_pid != Some(pid)
         {
+            outgoing_pcr_pid = pcr_pid;
             pcr_pid = Some(pid);
         }
         if let Some(pcr) = packet.pcr {
-            if pcr_pid != Some(packet.pid) {
+            if pcr_pid == Some(packet.pid) {
+                outgoing_pcr_pid = None;
+            } else if outgoing_pcr_pid != Some(packet.pid) {
                 return Err(format!(
                     "packet {index}: PCR on PID {:#x}, the PMT's PCR_PID is {pcr_pid:?}",
                     packet.pid
@@ -527,6 +536,9 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
                 ));
             }
         }
+        if packet.discontinuity {
+            flagged_pids.insert(packet.pid);
+        }
         if packet.pid == 0 || packet.pid == PMT_PID {
             if let Some(previous) = last_psi.insert(packet.pid, elapsed)
                 && elapsed - previous > psi_bound
@@ -559,13 +571,14 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
                 (low.min(decode), high.max(decode))
             }));
         }
+        let new_base = flagged_pids.remove(&packet.pid);
         if let Some(stamp) = pes_pts(payload).filter(|_| pts_order)
             && let Some(previous) = pts.insert(packet.pid, stamp)
-            && !packet.discontinuity
-            && stamp <= previous
+            && !new_base
+            && stamp < previous
         {
             return Err(format!(
-                "packet {index}: PID {:#x} PTS {stamp} not after {previous}",
+                "packet {index}: PID {:#x} PTS {stamp} before {previous}",
                 packet.pid
             ));
         }
