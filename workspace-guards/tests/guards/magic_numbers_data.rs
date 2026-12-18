@@ -689,18 +689,7 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "dvb-subtitle",
-        allow: &[
-            (
-                "src/segments/default_clut.rs",
-                "const THIRD_TWO_TERM: u32 = 667;",
-                "EN 300 743 §10.1 Table 36's 66,7 % term in per-mille, private constant in the default-CLUT module (#5045)",
-            ),
-            (
-                "src/segments/default_clut.rs",
-                "const TWO_BIT_ENTRY: u32 = 2;",
-                "EN 300 743 §10.3 Table 38's 2-bit entry-code width, private constant in the default-CLUT module (#5045)",
-            ),
-        ],
+        allow: &[],
     },
     Crate {
         name: "mpeg-ps",

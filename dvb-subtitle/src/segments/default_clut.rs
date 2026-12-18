@@ -16,20 +16,19 @@
 //! transparent entry (transparency 100 %) has no colour components and is
 //! `[0, 0, 0, 0]`.
 //!
-//! Table 36's pseudocode (256 entries) is taken as written:
+//! Table 36's 256 entries fall into six sections (§10.1):
 //!
-//! - `b1 == 0 && b5 == 0`: 8 low-chroma entries (1 at 100 % transparency,
-//!   7 at 75 %), the other 56 at reduced intensity 0 to 50 %;
-//! - `b1 == 0 && b5 == 1`: 64 at 50 % transparency;
-//! - `b1 == 1 && b5 == 0`: 64 with `50 %` white added to the colour;
-//! - `b1 == 1 && b5 == 1`: 64 with no white added.
-//!
-//! The clause's list of six section sizes is 64, 56, 7, 1, 64, 64. Read as the
-//! pseudocode's branches, the `b1 == 1` pair comes out 56 and 64 only when
-//! the `b2 = b3 = b4 = 0` entries of the `b5 == 0` branch (8 entries) are left
-//! out of its 64-entry branch, which the pseudocode does not do. The default
-//! colours here are the pseudocode's arithmetic; the table's section list is
-//! not revised to match.
+//! - 56 colours of higher intensity 0 % to 100 %: `b1 == 0 && b5 == 0` with
+//!   `b2`, `b3`, `b4` not all zero (the 33,3 % / 66,7 % terms);
+//! - 7 colours at 75 % transparency: `b1 == 0 && b5 == 0`, `b2 = b3 = b4 = 0`,
+//!   and `b6..b8` not all zero;
+//! - 1 colour at 100 % transparency: `b1 == 0 && b5 == 0`, `b2..b4 = 0`,
+//!   `b6..b8 = 0`;
+//! - 64 colours at 50 % transparency: `b1 == 0 && b5 == 1`;
+//! - 64 light colours (50 % white + colour 0 % to 50 %): `b1 == 1 && b5 == 0`
+//!   (the 16,7 % / 33,3 % terms plus 50 %);
+//! - 64 colours of reduced intensity 0 to 50 %: `b1 == 1 && b5 == 1` (the
+//!   16,7 % / 33,3 % terms).
 
 use crate::segments::clut_definition::{RGBA_CHANNELS, Rgba};
 use crate::segments::object_data::PixelDepth;
@@ -44,9 +43,10 @@ const SIXTEENTH_TERM: u32 = 167;
 const THIRD_TERM: u32 = 333;
 /// Per-mille of the 50 % terms of Tables 36 and 37.
 const MID_TERM: u32 = 500;
-/// Per-mille of the 66,7 % term Table 36 uses: the scale less its 33,3 %
-/// term (the exact two thirds 666,66... rounded half up).
-const THIRD_TWO_TERM: u32 = 667;
+/// The larger per-mille term of Table 36's colour formulas (the 66,7 % one):
+/// the scale less its 33,3 % term (the exact two thirds 666,66... rounded
+/// half up).
+const LARGER_COLOUR_TERM: u32 = 667;
 /// Per-mille of the 75 % transparency of Table 36.
 const TRANSLUCENT_TERM: u32 = 750;
 /// Full 8-bit scale of an RGBA8 channel.
@@ -62,9 +62,9 @@ pub const CLUT_16_ENTRIES: usize = 16;
 /// (§10.1 Table 36).
 pub const CLUT_256_ENTRIES: usize = 256;
 
-/// Entry code width of the 2-bit CLUT (Table 38): the width both 2-bit entry
-/// bits lie below.
-const TWO_BIT_ENTRY: u32 = 2;
+/// Entry code width of the CLUT addressed by a 2-bit pixel code (Table 38),
+/// whose 4 entries are the 2-bit entry numbers 0..=3.
+const NARROW_ENTRY_WIDTH: u32 = 2;
 /// Entry code width of the 4-bit CLUT (Table 37).
 const CODE_4_BITS: u32 = 4;
 /// Entry code width of the 8-bit CLUT (Table 36).
@@ -126,8 +126,8 @@ const fn entry_bit(code: u32, width: u32, b_index: u32) -> u32 {
 /// significant bit, `b2` the least) — EN 300 743 §10.3, Table 38.
 #[must_use]
 pub const fn default_clut_4_rgba(code: u32) -> Rgba {
-    let b1 = entry_bit(code, TWO_BIT_ENTRY, FIRST_BIT);
-    let b2 = entry_bit(code, TWO_BIT_ENTRY, SECOND_BIT);
+    let b1 = entry_bit(code, NARROW_ENTRY_WIDTH, FIRST_BIT);
+    let b2 = entry_bit(code, NARROW_ENTRY_WIDTH, SECOND_BIT);
     match (b1, b2) {
         (0, 0) => rgba_from_per_mille(0, 0, 0, WHOLE_SCALE),
         (0, _) => rgba_from_per_mille(WHOLE_SCALE, WHOLE_SCALE, WHOLE_SCALE, 0),
@@ -168,9 +168,9 @@ pub const fn default_clut_256_rgba(code: u32) -> Rgba {
     let box_red = THIRD_TERM * b8;
     let box_green = THIRD_TERM * b7;
     let box_blue = THIRD_TERM * b6;
-    let high_red = THIRD_TWO_TERM * b4;
-    let high_green = THIRD_TWO_TERM * b3;
-    let high_blue = THIRD_TWO_TERM * b2;
+    let high_red = LARGER_COLOUR_TERM * b4;
+    let high_green = LARGER_COLOUR_TERM * b3;
+    let high_blue = LARGER_COLOUR_TERM * b2;
     let low_red = SIXTEENTH_TERM * b8;
     let low_green = SIXTEENTH_TERM * b7;
     let low_blue = SIXTEENTH_TERM * b6;
@@ -424,23 +424,16 @@ mod tests {
         assert_eq!(default_clut_256_rgba(0xFF), [128, 128, 128, 255]);
     }
 
-    /// The §10.1 pseudocode (Table 36) branch `code` takes, as one of the
-    /// clause's six sections.
-    ///
-    /// The branches count 64 reduced-intensity entries (56 colour + 7 at 75 %
-    /// transparency + 1 at 100 %), 64 at 50 % transparency and 64 light
-    /// (`b1 == 1 && b5 == 0`); the `b1 == 1 && b5 == 1` branch's 64 entries
-    /// are the 56 higher-intensity colours the clause names plus its 8
-    /// low-chroma entries (`b2 = b3 = b4 = 0`), which the pseudocode does not
-    /// exclude from it.
+    /// The §10.1 section `code` falls in (Table 36), classified by its
+    /// pseudocode branch.
     #[derive(Debug, PartialEq, Eq)]
     enum Section {
-        ReducedIntensity,
         HigherIntensity,
         TransparentSeventyFive,
         TransparentHundred,
         TransparentFifty,
         Light,
+        ReducedIntensity,
     }
 
     fn section(code: u8) -> Section {
@@ -454,14 +447,14 @@ mod tests {
                     Section::TransparentSeventyFive
                 }
             } else {
-                Section::ReducedIntensity
+                Section::HigherIntensity
             }
         } else if b1 == 0 {
             Section::TransparentFifty
         } else if b5 == 0 {
             Section::Light
         } else {
-            Section::HigherIntensity
+            Section::ReducedIntensity
         }
     }
 
@@ -483,14 +476,11 @@ mod tests {
                 Section::Light => light += 1,
             }
         }
+        assert_eq!(reduced, 64, "64 colours of reduced intensity 0 to 50 %");
+        assert_eq!(higher, 56, "56 colours of higher intensity 0 % to 100 %");
         assert_eq!(t75, 7, "7 colours with 75 % transparency");
         assert_eq!(t100, 1, "1 colour with 100 % transparency");
-        assert_eq!(reduced + t75 + t100, 64, "64 colours of reduced intensity");
         assert_eq!(t50, 64, "64 colours with 50 % transparency");
         assert_eq!(light, 64, "64 light colours");
-        assert_eq!(
-            higher, 64,
-            "the b1 == 1 && b5 == 1 branch: 56 higher intensity + 8 low-chroma"
-        );
     }
 }
