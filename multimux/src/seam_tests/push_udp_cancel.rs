@@ -14,6 +14,7 @@ use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use transmux::ir::{Sample, TrackSpec};
 
+use crate::defaults::PUSH_FLUSH_TIMEOUT;
 use crate::push::egress::FlushOutcome;
 
 /// The samples `PushTransportEgress::send` admits, in decode-time order from
@@ -123,15 +124,21 @@ async fn push_and_collect(
         egress.flush_mux().await.expect("flush mux");
         batches += 1;
         if cancel_second_flush && batches == 2 {
+            // Cancel while the flush is waiting for the pacer: the message is
+            // still queued (and the transport resumes it) when the next
+            // flush runs.
+            let token = cancel.clone();
+            tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                token.cancel();
+            });
             let outcome = egress
-                .flush_transmit_bounded(&cancel, Duration::from_millis(5))
+                .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
                 .await;
             assert!(
-                matches!(outcome, FlushOutcome::TimedOut | FlushOutcome::Cancelled),
-                "the flush must be cut off while the pacer waits: {outcome:?}"
+                matches!(outcome, FlushOutcome::Cancelled),
+                "the flush must be cut off by the cancellation while the pacer waits: {outcome:?}"
             );
-            // Nothing was popped: the message is still at the front of the
-            // queue and the next flush sends it.
         }
         egress.flush_transmit().await.expect("flush");
     }

@@ -45,6 +45,7 @@ pub(crate) mod cmaf;
 pub(crate) mod dashif;
 pub(crate) mod egress;
 pub(crate) mod pacer;
+pub(crate) mod rtcp;
 pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
@@ -125,6 +126,17 @@ impl PushErrorKind for SendMediaError {
             SendMediaError::Transport(_) => PushErrorClass::Reconnect,
         }
     }
+}
+
+/// How one bounded message write ended ([`PushTransport::write_message_within`]).
+#[non_exhaustive]
+pub enum WriteOutcome<E> {
+    /// Every wire write of the message completed.
+    Written,
+    /// One individual wire write did not complete within its limit.
+    TimedOut,
+    /// The transport reported a failure.
+    Failed(E),
 }
 
 /// Why framing a sample failed: the muxer's own error, or a track/codec the
@@ -339,6 +351,25 @@ pub trait PushTransport: Send + 'static {
     /// produced (RTMP overrides this instead).
     async fn write_message(&mut self, message: &[u8]) -> Result<(), Self::Error> {
         self.send(message).await
+    }
+
+    /// [`write_message`](Self::write_message) with each individual wire write
+    /// (one datagram, one RTP packet, one protocol write) bounded by `limit`:
+    /// a stalled peer times out after `limit`, while a wait the transport's
+    /// own schedule asks for (PCR pacing) is never counted against it, and
+    /// never cut by `limit`. A message interrupted part-way through resumes
+    /// from its first unsent write on the next call. The default bounds the
+    /// whole `write_message` call.
+    async fn write_message_within(
+        &mut self,
+        message: &[u8],
+        limit: Duration,
+    ) -> WriteOutcome<Self::Error> {
+        match tokio::time::timeout(limit, self.write_message(message)).await {
+            Ok(Ok(())) => WriteOutcome::Written,
+            Ok(Err(error)) => WriteOutcome::Failed(error),
+            Err(_) => WriteOutcome::TimedOut,
+        }
     }
 
     /// Optional session setup before the first `send` — e.g.

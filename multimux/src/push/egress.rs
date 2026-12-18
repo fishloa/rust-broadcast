@@ -85,7 +85,7 @@ use media_plane::egress::{NegotiationOutcome, PushEgress, TrackSelection};
 use media_plane::trunk::SampleCursorItem;
 use transmux::ir::TrackSpec;
 
-use crate::push::{MuxError, PushTransport, SendMediaError};
+use crate::push::{MuxError, PushTransport, SendMediaError, WriteOutcome};
 
 /// [`PushEgress`] over an owned `T: PushTransport` — see the module doc.
 pub struct PushTransportEgress<T: PushTransport> {
@@ -223,18 +223,28 @@ impl<T: PushTransport> PushTransportEgress<T> {
         cancel: &tokio_util::sync::CancellationToken,
         limit: std::time::Duration,
     ) -> FlushOutcome {
-        tokio::select! {
-            () = cancel.cancelled() => FlushOutcome::Cancelled,
-            r = tokio::time::timeout(limit, self.flush_transmit()) => match r {
-                Err(_) => FlushOutcome::TimedOut,
-                Ok(Ok(())) => FlushOutcome::Flushed,
-                Ok(Err(SendMediaError::Transport(err))) => {
-                    FlushOutcome::Failed(MuxError::Transport(err))
+        // A muxer failure is not a transport failure (`flush_transmit` reports
+        // it as a non-transport error too): the driver logs `flush_mux` on
+        // its own call and the queued messages are still written.
+        let _ = self.flush_mux().await;
+        while let Some(message) = self.outbound.front() {
+            let message = message.clone();
+            let outcome = tokio::select! {
+                () = cancel.cancelled() => return FlushOutcome::Cancelled,
+                outcome = self.transport.write_message_within(&message, limit) => outcome,
+            };
+            match outcome {
+                WriteOutcome::Written => {
+                    self.outbound.pop_front();
+                    self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
                 }
-                // Only transport failures end a connection (as before).
-                Ok(Err(_)) => FlushOutcome::Flushed,
-            },
+                WriteOutcome::TimedOut => return FlushOutcome::TimedOut,
+                WriteOutcome::Failed(error) => {
+                    return FlushOutcome::Failed(MuxError::Transport(Box::new(error)));
+                }
+            }
         }
+        FlushOutcome::Flushed
     }
 
     /// `tracks` filtered to what `self.transport` can carry — the one
