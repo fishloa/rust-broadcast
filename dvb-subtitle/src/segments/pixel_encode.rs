@@ -113,17 +113,17 @@ const RUN_8BIT_FLAT_FORM_BITS: usize = CODE_8_BIT + SWITCH_BIT + RUN_8BIT_BITS;
 /// Total bits of an 8-bit coloured run: code 8 + switch 1 + length 7 + code 8.
 const RUN_8BIT_COLOURED_FORM_BITS: usize = CODE_8_BIT + SWITCH_BIT + RUN_8BIT_BITS + CODE_8_BIT;
 
-/// Maximum length of the 2-bit short run (`run_length_3-10`, Table 22).
+/// Maximum length of the 2-bit short run (`run_length_3-10`, §7.2.5.2.1 Table 22).
 const RUN_2BIT_SHORT_MAX: u32 = 10;
 /// Length of the shortest 2-bit coloured short run.
 const RUN_2BIT_SHORT_MIN: u32 = 3;
 /// Length of the shortest 2-bit medium run (`run_length_12-27`, Table 23).
 const RUN_2BIT_MEDIUM_MIN: u32 = 12;
-/// Maximum length of the 2-bit medium run (Table 23).
+/// Maximum length of the 2-bit medium run (§7.2.5.2.1 Table 23).
 const RUN_2BIT_MEDIUM_MAX: u32 = 27;
 /// Length of the shortest 2-bit long run (`run_length_29-284`, Table 23).
 const RUN_2BIT_LONG_MIN: u32 = 29;
-/// Maximum length of the 2-bit long run (Table 23).
+/// Maximum length of the 2-bit long run (§7.2.5.2.1 Table 23).
 const RUN_2BIT_LONG_MAX: u32 = 284;
 /// Length of the 2-bit two-pixel zero run (`switch_3` = 01, Table 23).
 const RUN_2BIT_PAIR_LENGTH: u32 = CODE_2_BIT as u32;
@@ -140,17 +140,17 @@ const RUN_4BIT_NARROW_BIAS: u32 = CODE_4_BIT as u32;
 /// Length of the shortest 4-bit narrow coloured run (`run_length_4-7`,
 /// Table 24).
 const RUN_4BIT_NARROW_MIN: u32 = RUN_4BIT_NARROW_BIAS;
-/// Maximum length of the 4-bit narrow coloured run (Table 24).
+/// Maximum length of the 4-bit narrow coloured run (§7.2.5.2.2 Table 24).
 const RUN_4BIT_NARROW_MAX: u32 = RUN_4BIT_NARROW_BIAS + 3;
 /// Length of the shortest 4-bit medium coloured run (`run_length_9-24`,
 /// Table 25).
 const RUN_4BIT_MEDIUM_MIN: u32 = 9;
-/// Maximum length of the 4-bit medium coloured run (Table 25).
+/// Maximum length of the 4-bit medium coloured run (§7.2.5.2.2 Table 25).
 const RUN_4BIT_MEDIUM_MAX: u32 = 24;
 /// Length of the shortest 4-bit long coloured run (`run_length_25-280`,
 /// Table 26).
 const RUN_4BIT_LONG_MIN: u32 = 25;
-/// Maximum length of the 4-bit long coloured run (Table 25).
+/// Maximum length of the 4-bit long coloured run (§7.2.5.2.2 Table 25).
 const RUN_4BIT_LONG_MAX: u32 = 280;
 /// Maximum length of an 8-bit zero run (Table 26: `run_length_1-127`): the
 /// 7-bit field all ones.
@@ -421,19 +421,21 @@ fn emit_form(out: &mut BitOut, depth: PixelDepth, code: u8, length: u32) -> bool
 /// is least.
 fn emit_run(out: &mut BitOut, depth: PixelDepth, code: u8, length: u32) {
     let n = length as usize;
-    let mut costs = alloc::vec![usize::MAX; n + 1];
+    let mut costs = alloc::vec![None; n + 1];
     let mut picks = alloc::vec![0u32; n + 1];
-    costs[0] = 0;
+    costs[0] = Some(0usize);
     for total in 1..=n {
-        let mut best = usize::MAX;
+        let mut best: Option<usize> = None;
         let mut best_take = 0;
         for take in 1..=total as u32 {
             let Some(bits) = form_bits(depth, code, take) else {
                 continue;
             };
-            let prev = costs[total - take as usize];
-            if prev != usize::MAX && prev + bits < best {
-                best = prev + bits;
+            let Some(prev) = costs[total - take as usize] else {
+                continue;
+            };
+            if best.is_none_or(|b| prev + bits < b) {
+                best = Some(prev + bits);
                 best_take = take;
             }
         }
@@ -562,19 +564,25 @@ pub const fn recommended_stuffing_len(field_bytes: usize) -> usize {
 /// `bottom_field_data_block_length`, the top sub-block bytes, the bottom
 /// sub-block bytes and the Table 19 `8_stuff_bits` (one `0x00` byte when the
 /// two lengths sum to an even number, none when odd).
-#[must_use]
-pub fn interlaced_payload(top: &[u8], bottom: &[u8]) -> Vec<u8> {
+///
+/// # Errors
+/// [`Error::FieldOverflow`] when either field length exceeds its 16-bit
+/// `top_field_data_block_length` / `bottom_field_data_block_length` (Table
+/// 17).
+pub fn interlaced_payload(top: &[u8], bottom: &[u8]) -> Result<Vec<u8>> {
+    let top_len = broadcast_core::len::fit_u16(top.len(), "top_field_data_block_length")?;
+    let bottom_len = broadcast_core::len::fit_u16(bottom.len(), "bottom_field_data_block_length")?;
     let field_bytes = top.len() + bottom.len();
     let stuffing = recommended_stuffing_len(field_bytes);
     let mut payload = Vec::with_capacity(INTERLACE_LEN_LEN + field_bytes + stuffing);
-    payload.extend_from_slice(&(top.len() as u16).to_be_bytes());
-    payload.extend_from_slice(&(bottom.len() as u16).to_be_bytes());
+    payload.extend_from_slice(&top_len.to_be_bytes());
+    payload.extend_from_slice(&bottom_len.to_be_bytes());
     payload.extend_from_slice(top);
     payload.extend_from_slice(bottom);
     if stuffing != 0 {
         payload.push(0);
     }
-    payload
+    Ok(payload)
 }
 
 #[cfg(test)]
@@ -745,7 +753,7 @@ mod tests {
         assert_eq!(field[0], 0x20);
         assert_eq!(field[3], 0x11);
         assert_eq!(field[4 + code.len()], 0xF0);
-        let payload = interlaced_payload(&field, &[]);
+        let payload = interlaced_payload(&field, &[]).unwrap();
         let total = crate::segments::object_data::FIXED_LEN + payload.len();
         let mut seg = Vec::with_capacity(crate::segments::object_data::HEADER_LEN + total);
         seg.extend_from_slice(&[0x0F, 0x13, 0x00, 0x01]);
@@ -771,10 +779,10 @@ mod tests {
         assert_eq!(recommended_stuffing_len(0), 1);
         assert_eq!(recommended_stuffing_len(1), 0);
         assert_eq!(recommended_stuffing_len(2), 1);
-        let even = interlaced_payload(&[0xF0], &[0xF0]);
+        let even = interlaced_payload(&[0xF0], &[0xF0]).unwrap();
         assert_eq!(even.len(), INTERLACE_LEN_LEN + 2 + 1);
         assert_eq!(even[INTERLACE_LEN_LEN + 2], 0x00);
-        let odd = interlaced_payload(&[0xF0], &[]);
+        let odd = interlaced_payload(&[0xF0], &[]).unwrap();
         assert_eq!(odd.len(), INTERLACE_LEN_LEN + 1);
     }
 }

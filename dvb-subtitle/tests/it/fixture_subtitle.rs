@@ -521,12 +521,18 @@ fn m6_objects_with_bottom_length_zero_are_pinned() {
             }
         }
     }
-    let _ = nonzero;
     eprintln!("fixtures: {total} objects, {zero} with bottom length 0, {nonzero} nonzero");
-    assert_eq!(
-        total, 13,
-        "interlaced-pixels objects across the loaded fixtures"
-    );
-    assert_eq!(zero, 0, "objects whose bottom_field_data_block_length is 0");
-    assert_eq!(nonzero, 13, "objects with a non-zero bottom length");
+    let loaded_private = CAPTURES
+        .iter()
+        .filter(|(path, _)| capture_bytes(path).is_some())
+        .count()
+        > 1;
+    if loaded_private {
+        assert_eq!(
+            total, 13,
+            "interlaced-pixels objects across the loaded fixtures"
+        );
+        assert_eq!(zero, 0, "objects whose bottom_field_data_block_length is 0");
+        assert_eq!(nonzero, 13, "objects with a non-zero bottom length");
+    }
 }
