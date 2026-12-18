@@ -26,7 +26,7 @@ pub(super) fn insertion_point(pending: &VecDeque<TaggedPacket>, key: (u64, u32))
     while low < high {
         let middle = low + (high - low) / INSERTION_SEARCH_DENOMINATOR;
         let held = &pending[middle];
-        if held.seam || (held.order, held.track_index) <= key {
+        if (held.order, held.track_index) <= key {
             low = middle + 1;
         } else {
             high = middle;
@@ -52,32 +52,6 @@ pub(super) fn insert_packet(
             track_index,
             packet,
             psi: None,
-            seam: false,
-        },
-    );
-}
-
-/// Queue a new time base's flagged first PCR packet at `sort_key`, ahead of
-/// every packet queued after it (see `TaggedPacket::seam`). Each seam
-/// releases what the base before still held first, so only an earlier seam
-/// packet can stand ahead of it.
-pub(super) fn insert_seam_packet(
-    pending: &mut VecDeque<TaggedPacket>,
-    sort_key: u64,
-    packet: [u8; TS_PACKET_SIZE],
-) {
-    let at = pending
-        .iter()
-        .rposition(|held| held.seam)
-        .map_or(0, |at| at + 1);
-    pending.insert(
-        at,
-        TaggedPacket {
-            order: sort_key,
-            track_index: 0,
-            packet,
-            psi: None,
-            seam: true,
         },
     );
 }
@@ -98,7 +72,6 @@ pub(super) fn insert_psi_marker(
             track_index,
             packet: [STUFFING_BYTE; TS_PACKET_SIZE],
             psi: Some(set),
-            seam: false,
         },
     );
 }
@@ -876,7 +849,6 @@ pub(super) fn mux_tracks_timed_with_cc(
                         track_index: track_idx as u32,
                         packet: pkt,
                         psi: None,
-                        seam: false,
                     });
                 }
             } else {

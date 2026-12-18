@@ -281,3 +281,82 @@ fn a_dts_less_sample_after_a_backward_break_takes_the_new_running_time() {
     let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
     check(&bytes, psi_ms).expect("the stream keeps the TS invariants");
 }
+
+/// The PCR track's first sample of a new base carries the base's flagged
+/// PCR; an untimed sample fed right after it, on a track announced before
+/// the video (a lower tie-break index) whose carriage keeps a PTS (teletext,
+/// ETSI EN 301 775 §4.3), is stamped at that same key. The flagged PCR must
+/// still go out first, or the teletext PES is read against the old base's
+/// clock, two seconds behind (#5029 review).
+#[test]
+fn an_untimed_sample_at_the_seam_key_follows_the_flagged_pcr() {
+    use transmux::mux_stage::MuxInput;
+    const TELETEXT_TAG: u8 = 0x56;
+    const FRAMES: i64 = 10;
+    const JUMP_TICKS: i64 = 2 * CLOCK_HZ;
+    let tracks = Tracks::from_fixture(splice_null());
+    let mut teletext = data_spec(tracks.video.track_id.value() + 10);
+    if let transmux::CodecConfig::Data {
+        identity: transmux::ir::DataIdentity::Ts { descriptors, .. },
+    } = &mut teletext.config
+    {
+        *descriptors = vec![TELETEXT_TAG, 5, b'e', b'n', b'g', 0x09, 0x00];
+    }
+    let video = |dts: i64| {
+        transmux::Sample::new(
+            vec![0, 0, 0, 2, 0x65, 0xAA],
+            Some(dts),
+            Some(dts),
+            u32::try_from(FRAME_TICKS).ok(),
+            true,
+        )
+        .expect("video timing")
+    };
+    let mut inputs = vec![
+        MuxInput::Track(Box::new(teletext.clone())),
+        MuxInput::Track(Box::new(tracks.video.clone())),
+    ];
+    let start = OLD_TIMELINE_S * CLOCK_HZ;
+    for frame in 0..FRAMES {
+        inputs.push(MuxInput::Sample {
+            track: tracks.video.track_id,
+            sample: video(start + frame * FRAME_TICKS),
+        });
+    }
+    inputs.push(MuxInput::Discontinuity {
+        track: Some(tracks.video.track_id),
+    });
+    let resumed = start + FRAMES * FRAME_TICKS + JUMP_TICKS;
+    for frame in 0..FRAMES {
+        inputs.push(MuxInput::Sample {
+            track: tracks.video.track_id,
+            sample: video(resumed + frame * FRAME_TICKS),
+        });
+        if frame == 0 {
+            inputs.push(MuxInput::Sample {
+                track: teletext.track_id,
+                sample: transmux::Sample::new(vec![0xAB; 46], None, None, None, true)
+                    .expect("untimed"),
+            });
+        }
+    }
+    let mut stage = TsMuxStage::new(Some(DEFAULT_PSI_INTERVAL), u64::MAX, MAX_PCR_FILL);
+    let mut bytes = Vec::new();
+    for input in inputs {
+        Stage::feed(&mut stage, input, Instant::ZERO).expect("feed");
+        while let Some(output) = Stage::poll(&mut stage) {
+            if let MuxOutput::Bytes(chunk) = output {
+                bytes.extend_from_slice(&chunk);
+            }
+        }
+    }
+    Stage::finish(&mut stage).expect("finish");
+    while let Some(output) = Stage::poll(&mut stage) {
+        if let MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    let psi_ms = u64::try_from(DEFAULT_PSI_INTERVAL.as_millis()).expect("small");
+    let report = check(&bytes, psi_ms).expect("the stream keeps the TS invariants");
+    assert_eq!(report.flagged_pcrs, 1, "one flagged PCR opens the new base");
+}
