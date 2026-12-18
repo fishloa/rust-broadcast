@@ -858,22 +858,22 @@ mod config_tests {
         cfg.validate().unwrap();
     }
 
-    /// A config without `damaged_units` drops damaged TS units, as every TS
-    /// input did before the key existed; the key states the other choice.
+    /// A config without `damaged_units` delivers a damaged TS unit flagged
+    /// (the live-origin default, #5053); the key states `"drop"` for the
+    /// strict choice.
     #[test]
-    fn damaged_units_defaults_to_drop_and_parses_deliver_flagged() {
+    fn damaged_units_defaults_to_deliver_flagged_and_parses_drop() {
         let omitted: Config = serde_json::from_str("{}").unwrap();
-        assert_eq!(omitted.damaged_units, transmux::UnitLossPolicy::Drop);
         assert_eq!(
-            Config::default().damaged_units,
-            transmux::UnitLossPolicy::Drop
-        );
-        let delivered: Config =
-            serde_json::from_str(r#"{"damaged_units": "deliver-flagged"}"#).unwrap();
-        assert_eq!(
-            delivered.damaged_units,
+            omitted.damaged_units,
             transmux::UnitLossPolicy::DeliverFlagged
         );
+        assert_eq!(
+            Config::default().damaged_units,
+            transmux::UnitLossPolicy::DeliverFlagged
+        );
+        let dropped: Config = serde_json::from_str(r#"{"damaged_units": "drop"}"#).unwrap();
+        assert_eq!(dropped.damaged_units, transmux::UnitLossPolicy::Drop);
         assert!(serde_json::from_str::<Config>(r#"{"damaged_units": "keep"}"#).is_err());
     }
 

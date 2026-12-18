@@ -86,7 +86,7 @@ fn limits() -> FileStreamLimits {
                 .with_max_programs(512)
                 .with_max_es_pids(2048)
                 .with_max_pes_total_bytes(64 * MIB)
-                .with_damaged_units(transmux::UnitLossPolicy::Drop),
+                .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged),
         )
         .with_ps(
             transmux::PsDemuxLimits::for_profile(broadcast_core::Profile::Headend)

@@ -124,18 +124,15 @@ pub(super) fn salvage_damaged_unit(
     for frame in &frames {
         unit.extend_from_slice(frame);
     }
-    // A bounded `PES_packet_length` (ISO/IEC 13818-1 §2.4.3.7, at offset 4)
-    // states the bytes after its own field: rewrite it to the new payload
+    // A bounded `PES_packet_length` (ISO/IEC 13818-1 §2.4.3.7) states the
+    // bytes after its own two-byte field: rewrite it to the new payload
     // length so the rebuilt unit parses whole. The unbounded `0` stays 0.
-    let declared = u16::from_be_bytes([
-        unit[PES_LENGTH_FIELD_END - 2],
-        unit[PES_LENGTH_FIELD_END - 1],
-    ]);
+    let field = PES_LENGTH_FIELD_START..PES_LENGTH_FIELD_END;
+    let declared = u16::from_be_bytes([unit[field.start], unit[field.start + 1]]);
     if declared != 0 {
         let body = unit.len() - PES_LENGTH_FIELD_END;
         let body = u16::try_from(body).unwrap_or(u16::MAX);
-        unit[PES_LENGTH_FIELD_END - 2..PES_LENGTH_FIELD_END]
-            .copy_from_slice(&body.to_be_bytes());
+        unit[field].copy_from_slice(&body.to_be_bytes());
     }
     Some(unit)
 }

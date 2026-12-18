@@ -3238,10 +3238,11 @@ pub struct Config {
     pub max_ingest_pes_unit_bytes: Option<std::num::NonZeroUsize>,
     /// What the MPEG-TS demuxer of every TS-carrying input (`ts_udp`, `ts_http`,
     /// `srt`, `hls_pull` segments) does with an access unit that lost packets
-    /// or ended short of its declared length: `"drop"` (the default) drops it
-    /// and reports it, `"deliver-flagged"` delivers it with its sample marked
-    /// damaged. A config without the key behaves as it did before it existed.
-    #[serde(default)]
+    /// or ended short of its declared length: `"deliver-flagged"` (the
+    /// default for a live origin: the sample is marked damaged and each loss
+    /// is a typed `Damage` report) or `"drop"` (the unit is dropped and
+    /// reported; the strict choice).
+    #[serde(default = "default_damaged_units")]
     pub damaged_units: transmux::UnitLossPolicy,
     /// Largest resource or manifest response body one pull input (`hls_pull`,
     /// `dash_pull`, `smooth_pull`) reads into memory, in bytes; a larger or
@@ -3559,6 +3560,12 @@ pub const DEFAULT_MAX_INGEST_PES_UNIT_BYTES: usize = 4 * BYTES_PER_MIB;
 
 /// Default [`Config::max_ingest_pes_unit_bytes`] in the demux's limit
 /// representation.
+/// A live origin delivers a damaged TS unit flagged (#5053), so a config
+/// without the key keeps every unit a decoder could conceal.
+fn default_damaged_units() -> transmux::UnitLossPolicy {
+    transmux::UnitLossPolicy::DeliverFlagged
+}
+
 fn default_max_ingest_pes_unit_bytes() -> Option<std::num::NonZeroUsize> {
     std::num::NonZeroUsize::new(DEFAULT_MAX_INGEST_PES_UNIT_BYTES)
 }
@@ -3707,7 +3714,7 @@ impl Default for Config {
             whep_media_sockets_per_ip: default_whep_media_sockets_per_ip(),
             max_request_body_bytes: crate::origin::DEFAULT_MAX_REQUEST_BODY_BYTES,
             max_ingest_pes_unit_bytes: default_max_ingest_pes_unit_bytes(),
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: default_damaged_units(),
             max_http_body_bytes: default_max_http_body_bytes(),
             max_inflight_fetches: default_max_inflight_fetches(),
             live_event_queue_bytes: default_live_event_queue_bytes(),

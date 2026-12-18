@@ -84,7 +84,7 @@ let limits = transmux::TsDemuxLimits::for_profile(broadcast_core::Profile::Heade
     .with_max_programs(512)
     .with_max_es_pids(2048)
     .with_max_pes_total_bytes(64 << 20)
-    .with_damaged_units(transmux::UnitLossPolicy::Drop);
+    .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 let mut demux = StreamingTsDemux::new(limits);
 for chunk in ts.chunks(188 * 64) {
     demux.feed(chunk);

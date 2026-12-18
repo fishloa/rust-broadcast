@@ -263,7 +263,9 @@ async fn ts_with_a_silent_declared_pid_publishes_everything_at_end_of_input() {
         return;
     };
     let bytes = std::fs::read(&path).unwrap();
-    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    // The file reader delivers a damaged TS unit flagged (the live origin's
+    // default, #5053): the reference demux takes the same policy.
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits_delivering());
     demux.feed(&bytes).expect("valid timing");
     demux.finish().expect("valid timing");
     let mut expected: std::collections::BTreeMap<TrackId, usize> = Default::default();
@@ -1088,5 +1090,41 @@ async fn a_ts_file_that_grows_between_passes_plays_the_longer_file_on_the_next_p
         published > 2 * prefix_samples as u64,
         "the longer file must play: {published} samples vs {} for two passes of the original prefix",
         2 * prefix_samples
+    );
+}
+
+/// `SampleFlags::damaged` survives from the demux into the samples the file
+/// reader hands on (#5053): the live default delivers a damaged TS unit
+/// flagged, and the trunk publishes that `transmux::Sample` unchanged. On the
+/// real lossy capture `ts/live-channels/tf-1-8-mb.ts` the three E-AC-3 tracks
+/// carry flagged samples (16/17/16 of them) beside the demuxer's own reports.
+#[tokio::test]
+async fn damaged_flag_survives_the_file_reader_to_the_trunk() {
+    let Some(path) = test_fixtures::require(
+        "ts/live-channels/tf-1-8-mb.ts",
+        "file_reader damaged flag",
+    ) else {
+        return;
+    };
+    let trunk = trunk_sized(TIMED_RING);
+    let t = trunk.clone();
+    let handle = tokio::spawn(async move { reader(path, false, false, None, t).run().await });
+    handle.await.unwrap().expect("reader must finish cleanly");
+    let mut cursor = trunk.subscribe_from_backlog();
+    let mut damaged = 0usize;
+    let mut total = 0usize;
+    trunk_drain::drain_now(&mut cursor, |_track_id, sample| {
+        total += 1;
+        if sample.flags.damaged {
+            damaged += 1;
+        }
+    })
+    .assert_lossless("the lossy capture's timeline");
+    assert_eq!(total, 1433, "the capture delivers every sample: {total}");
+    // 234 damaged video samples + 16/17/16 E-AC-3: the demux flags each unit
+    // it delivers despite lost bytes, and the flag reaches the trunk.
+    assert_eq!(
+        damaged, 283,
+        "a damaged unit delivered flagged keeps SampleFlags::damaged: {total} samples, {damaged} damaged"
     );
 }
