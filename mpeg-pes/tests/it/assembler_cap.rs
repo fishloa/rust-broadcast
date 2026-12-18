@@ -61,7 +61,14 @@ fn the_next_pusi_hands_back_the_completed_capped_unit() {
     assert_eq!(pop_all(&mut accumulator), vec![unbounded(4, 3)]);
     assert_eq!(accumulator.len(), 4);
     assert!(accumulator.is_started());
-    assert_eq!(accumulator.flush(), Some(b"next".to_vec()));
+    // `b"next"` is four bytes: not even the fixed PES header (`packet_start_code_prefix`
+    // + stream_id + PES_packet_length), so at end of stream it is no complete
+    // PES: dropped and reported as a short unit with the bytes it held.
+    assert_eq!(accumulator.flush(), None);
+    let damage = accumulator.take_damage();
+    assert_eq!(damage.len(), 1);
+    assert_eq!(damage[0].what(), "PES packet: short unit");
+    assert_eq!(damage[0].location().count(), Some(4));
 }
 
 #[test]

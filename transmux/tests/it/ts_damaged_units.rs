@@ -29,11 +29,14 @@ const EXPECTED_DROP: [(u16, usize, usize); 3] = [(140, 6, 0), (170, 1, 0), (171,
 /// PID 140 (0x8C) samples 8 -> 6 (flagged 7 -> 4) and the E-AC-3 PIDs
 /// 42/45/50 -> 20/23/25: a bounded PES now closes at its stated length, and a
 /// unit that cannot reach that length is discarded (the assembler's gap and
-/// short-unit drops) instead of being spliced up to the next PUSI.
+/// short-unit drops) instead of being spliced up to the next PUSI. A bounded
+/// PES that is still short at end of stream is dropped too (`PesAssembler::flush`
+/// hands out only an unbounded unit), so the last unit of PID 130 and PID 132
+/// adds no frame: 20/25 -> 19/24.
 const EXPECTED_DELIVER_FLAGGED: [(u16, usize, usize); 6] = [
-    (130, 20, 20),
+    (130, 19, 19),
     (131, 23, 23),
-    (132, 25, 25),
+    (132, 24, 24),
     (140, 6, 4),
     (170, 1, 0),
     (171, 2, 0),

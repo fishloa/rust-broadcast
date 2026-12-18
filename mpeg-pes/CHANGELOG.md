@@ -9,6 +9,7 @@
   - `feed(payload_unit_start, payload, continuity)` returns `()` and takes the packet's `Option<mpeg_ts::unit::Continuity>` (`continuity_counter` + adaptation-field `discontinuity_indicator`); completed PES packets are taken with the new `pop()` loop;
   - a continuity gap drops the PES in progress (`OnGap::Discard`), a legal duplicate packet is discarded (both §2.4.3.3), and a bounded PES (`PES_packet_length` non-zero) is handed out as soon as `6 + PES_packet_length` bytes are in;
   - payload bytes past a completed bounded PES and before the next PUSI are dropped (§2.4.3.6: PES over TS stuffs in the adaptation field, not the payload); a PUSI arriving while a bounded PES is short drops the short unit;
+  - `flush()` at end of stream hands out only an unbounded PES (`PES_packet_length` 0, closed by end of stream); a bounded PES still short of its stated length (or a truncated fixed header) is dropped and reported as a short unit with the buffered byte count;
   - `take_damage()` returns the `broadcast_core::damage::Damage` report of each loss (gap, short unit, trailing bytes, cap), never silent.
   - `PesAssembler` now depends on `mpeg-ts` (still `no_std` + `alloc`).
 

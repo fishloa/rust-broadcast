@@ -182,18 +182,27 @@ impl PesAssembler {
         self.damage.drain(..).collect()
     }
 
-    /// Take the final buffered PES at end of stream, if any, and reset: the
-    /// unit still in progress is handed out (an unbounded one has no other
-    /// closer; a bounded one the stream ended short of is returned as
-    /// received, for [`PesPacket::parse_unit`](crate::PesPacket::parse_unit)
-    /// to report its shortfall).
+    /// Take the final buffered PES at end of stream, if any, and reset. Only
+    /// an unbounded unit (`PES_packet_length` 0, ISO/IEC 13818-1 §2.4.3.7) is
+    /// legitimately complete at end of stream, so only it is handed out. A
+    /// bounded unit the stream ended short of its stated length (or a
+    /// truncated fixed header) is dropped and reported through
+    /// [`take_damage`](Self::take_damage) as a short unit with the bytes it
+    /// held; a bounded unit that reached its length was already handed out by
+    /// [`pop`](Self::pop), so nothing of it is buffered here.
     pub fn flush(&mut self) -> Option<Vec<u8>> {
         let unit = self.inner.take_buffered();
         self.inner.reset();
         if unit.is_empty() {
-            None
-        } else {
-            Some(unit.to_vec())
+            return None;
+        }
+        match PesFraming.length(&unit) {
+            UnitLength::OpenEnded => Some(unit.to_vec()),
+            UnitLength::Total(total) if unit.len() >= total => Some(unit.to_vec()),
+            _ => {
+                self.damage.push_back(report(Loss::ShortUnit(unit.len())));
+                None
+            }
         }
     }
 }
@@ -439,6 +448,54 @@ mod tests {
         let damage = a.take_damage();
         assert_eq!(damage.len(), 1);
         assert_eq!(damage[0].kind(), DamageKind::LimitReached);
+    }
+
+    #[test]
+    fn a_bounded_pes_short_at_flush_is_dropped_and_reported() {
+        // PES_packet_length 33 states 39 bytes in all; the stream ends after
+        // 20: only an unbounded unit is complete at end of stream
+        // (ISO/IEC 13818-1 §2.4.3.7), so the short bounded unit is dropped
+        // and reported with the bytes it held.
+        let raw = pes(0xE0, &[0x11; 30]);
+        assert_eq!(raw.len(), 39);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &raw[..20], cc(0));
+        assert_eq!(a.len(), 20);
+        assert!(
+            a.flush().is_none(),
+            "a short bounded unit is not handed out"
+        );
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert_eq!(damage[0].kind(), DamageKind::MediaUnitDropped);
+        assert_eq!(damage[0].what(), "PES packet: short unit");
+        assert_eq!(damage[0].location().count(), Some(20));
+        assert!(a.flush().is_none());
+        assert!(a.take_damage().is_empty());
+    }
+
+    #[test]
+    fn an_unbounded_pes_at_flush_is_returned_with_no_damage() {
+        let unbounded = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00, 0x42];
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &unbounded[..4], cc(0));
+        a.feed(false, &unbounded[4..], cc(1));
+        assert_eq!(a.flush().as_deref(), Some(&unbounded[..]));
+        assert!(a.take_damage().is_empty());
+        assert!(a.flush().is_none());
+    }
+
+    #[test]
+    fn a_bounded_pes_exactly_complete_is_not_buffered_at_flush() {
+        // The whole bounded PES arrives: it is handed out at its stated
+        // length as soon as it is complete, so nothing is buffered for flush.
+        let raw = pes(0xE0, &[0x11; 30]);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &raw, cc(0));
+        assert_eq!(a.pop().as_deref(), Some(&raw[..]));
+        assert!(a.is_empty());
+        assert!(a.flush().is_none());
+        assert!(a.take_damage().is_empty());
     }
 
     #[test]

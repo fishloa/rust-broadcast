@@ -422,7 +422,10 @@ fn real_capture_eac3_recovers_straddling_syncframes() {
     // bounded PES at its stated `PES_packet_length` and discards a unit that
     // cannot reach it (instead of running each PES up to the next PUSI and
     // splicing across lost packets), fewer units complete: 42/45/50 -> 20/23/25.
-    assert_eq!(counts, [20, 23, 25]);
+    // A bounded unit still short at end of stream is dropped as well (only an
+    // unbounded unit closes at `flush`), so the 20 and 25 lose their last
+    // frame: [19, 23, 24].
+    assert_eq!(counts, [19, 23, 24]);
 }
 
 /// Drop the first PES of `pid` (from its first start packet up to, but not

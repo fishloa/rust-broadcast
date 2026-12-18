@@ -123,9 +123,14 @@ fn a_stream_that_later_configures_is_not_reported() {
 }
 #[test]
 fn delivering_damaged_units_reports_no_stream_as_never_intact() {
+    // One packet lost from the first PES only: its bounded unit never reaches
+    // its stated `PES_packet_length` and is dropped (under either policy);
+    // the later PES arrive whole, so the stream yields samples and is not
+    // reported as never intact.
     let events = capture(Arrival::AfterPmt, UnitLossPolicy::DeliverFlagged, |i, _| {
-        i % EVERY_FIFTH_PACKET != 1
+        i != SECOND_PACKET_OF_FIRST_FRAME
     });
+    assert!(samples(&events) > 0, "the later whole PES are delivered");
     assert_eq!(never_intact(&events), vec![]);
 }
 #[test]

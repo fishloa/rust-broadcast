@@ -44,9 +44,10 @@ fn an_m6_pid_emits_no_spliced_unit_across_a_continuity_gap() {
 
 #[test]
 fn an_m6_unit_shorter_than_its_declared_length_is_a_truncated_packet() {
-    // A unit that runs to the end of the stream before its declared
-    // `PES_packet_length` is reached is what `flush` hands out; `parse`
-    // refuses it as short and `parse_unit` names the shortfall.
+    // A unit received short of its declared `PES_packet_length` (a capture
+    // that joined mid-PES): `parse` refuses it and `parse_unit` names the
+    // shortfall (`PesAssembler` does not hand such a unit out at all, at a
+    // PUSI or at end of stream).
     let mut raw = vec![0x00, 0x00, 0x01, 0xBD, 0x00, 0x50, 0x80, 0x00, 0x00];
     raw.extend_from_slice(&[0xAA; 4]);
     let declared = usize::from(u16::from_be_bytes([raw[4], raw[5]]));
