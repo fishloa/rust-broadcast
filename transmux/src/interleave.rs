@@ -555,6 +555,7 @@ impl Stage for InterleaveStage {
                     if track.is_none_or(|named| named == held.track) {
                         held.watermark = None;
                         held.last_dts = None;
+                        held.running = 0;
                     }
                 }
                 self.ready.push_back(MuxInput::Discontinuity { track });

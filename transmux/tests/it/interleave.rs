@@ -642,3 +642,68 @@ fn an_untimed_sample_never_takes_part_in_the_lead() {
     );
     assert!(stage.take_damage().is_none(), "no damage after the break");
 }
+
+/// An untimed cue on a track whose last timed sample was on the old
+/// timeline, sent after a backward `Discontinuity`, takes the new timeline's
+/// start, not the old track's running time: it is not held behind the new
+/// media.
+#[test]
+fn an_untimed_cue_after_a_backward_break_is_not_held() {
+    let mut stage = InterleaveStage::new(limits(10_000, 1 << 20), InterleaveOrder::Arrival);
+    for spec in [spec(1, 1000), spec(2, 1000), data_spec(3, 1000)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("announce");
+    }
+    for (track, dts) in [
+        (3, BEFORE_BREAK_MS),
+        (1, BEFORE_BREAK_MS),
+        (2, BEFORE_BREAK_MS),
+    ] {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(track),
+                    sample: sample(dts, 10, 4),
+                },
+                Instant::ZERO,
+            )
+            .expect("old timeline");
+    }
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("break");
+    while stage.poll().is_some() {}
+    stage
+        .feed(
+            MuxInput::Sample {
+                track: TrackId::new(3),
+                sample: untimed_sample(4),
+            },
+            Instant::ZERO,
+        )
+        .expect("cue");
+    let mut cue_released = false;
+    for step in 0..RESTART_SAMPLES {
+        for track in [1, 2] {
+            stage
+                .feed(
+                    MuxInput::Sample {
+                        track: TrackId::new(track),
+                        sample: sample(step * RESTART_STEP_MS, 10, 4),
+                    },
+                    Instant::ZERO,
+                )
+                .expect("new timeline");
+        }
+        while let Some(item) = stage.poll() {
+            if let MuxInput::Sample { track, .. } = item {
+                cue_released |= track == TrackId::new(3);
+            }
+        }
+    }
+    assert!(
+        cue_released,
+        "the cue is held behind the whole new timeline"
+    );
+}
