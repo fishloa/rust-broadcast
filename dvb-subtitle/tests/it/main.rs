@@ -4,6 +4,7 @@ mod conformance;
 mod error_variants;
 mod fixture_subtitle;
 mod hostility;
+mod map_tables;
 mod pixel_runs;
 mod region_page_fields;
 mod segment_type_codes;

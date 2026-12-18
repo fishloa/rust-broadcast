@@ -6,7 +6,7 @@
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
     DataType, Error, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment, PixelDataSubBlock,
-    PixelRun,
+    PixelDepth, PixelRun,
 };
 
 struct Bits {
@@ -356,23 +356,36 @@ fn top_and_bottom_field_offsets_are_independent() {
     assert_eq!(ip.bottom_sub_blocks.len(), 1 + 69);
     assert_eq!(ip.bottom_sub_blocks[1].data(), &[0xAA, 0xBB]);
     assert_eq!(ip.bottom_sub_blocks[69].data(), &[0xAA, 0xBB]);
-    assert!(ip.stuffing.is_empty());
+    assert!(ip.stuffing.bytes().is_empty());
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 }
 
 #[test]
-fn stuffing_byte_is_preserved_and_validated() {
+fn stuffing_byte_is_modelled_and_preserved() {
     let top = [0xF0u8];
     let bytes = interlaced(&top, &top, &[0x00]);
     let seg = ObjectDataSegment::parse(&bytes).unwrap();
     let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
         panic!("expected interlaced payload");
     };
-    assert_eq!(ip.stuffing, &[0x00]);
+    assert_eq!(ip.stuffing, dvb_subtitle::Stuffing::Recommended);
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 
-    let bad = interlaced(&top, &top, &[0x01]);
-    assert!(ObjectDataSegment::parse(&bad).is_err());
+    let bare = interlaced(&top, &top, &[]);
+    let seg = ObjectDataSegment::parse(&bare).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, dvb_subtitle::Stuffing::Absent);
+    assert_eq!(seg.try_to_bytes().unwrap(), bare);
+
+    let odd = interlaced(&top, &top, &[0x55]);
+    let seg = ObjectDataSegment::parse(&odd).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, dvb_subtitle::Stuffing::Other(vec![0x55]));
+    assert_eq!(seg.try_to_bytes().unwrap(), odd);
 }
 
 #[test]
@@ -768,4 +781,299 @@ fn data_field_and_accessors() {
     let block = PixelDataSubBlock::new(DataType::CodeString8Bit, &data).expect("valid sub-block");
     assert_eq!(block.data_type(), DataType::CodeString8Bit);
     assert_eq!(block.data(), &data);
+}
+
+/// Decode one interlaced field's sub-blocks into per-line run lists and
+/// count the lines. Non-code-string sub-blocks (map tables) are returned
+/// separately so the rebuild can put them back first.
+type FieldLines = (Vec<Vec<PixelRun>>, Vec<(DataType, Vec<u8>)>);
+
+fn field_lines(blocks: &[PixelDataSubBlock<'_>]) -> FieldLines {
+    let mut lines = Vec::new();
+    let mut tables = Vec::new();
+    let mut current: Option<Vec<PixelRun>> = None;
+    for block in blocks {
+        match block.data_type() {
+            DataType::EndOfLine => {
+                if let Some(line) = current.take() {
+                    lines.push(line);
+                }
+            }
+            DataType::CodeString2Bit | DataType::CodeString4Bit | DataType::CodeString8Bit => {
+                let mut runs = current.take().unwrap_or_default();
+                runs.extend(block.runs().expect("code string"));
+                current = Some(runs);
+            }
+            other => tables.push((other, block.data().to_vec())),
+        }
+    }
+    if let Some(line) = current {
+        lines.push(line);
+    }
+    (lines, tables)
+}
+
+/// Every coding-method-0 object in the committed subtitle fixtures: decode
+/// each field's lines to pixel runs, rebuild the field with the encoder, parse
+/// the rebuilt segment back, and assert the per-line pixels are identical.
+#[test]
+fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
+    use dvb_subtitle::PixelRun as Run;
+    use dvb_subtitle::{
+        PixelDepth, code_string_data_type, encode_code_string, encode_field, interlaced_payload,
+        recommended_stuffing_len,
+    };
+
+    let mut objects = 0usize;
+    let mut lines_total = 0usize;
+    let mut segments = Vec::new();
+    for &(path, pids) in super::fixture_subtitle::CAPTURES {
+        if super::fixture_subtitle::capture_bytes(path).is_none() {
+            continue;
+        }
+        for &pid in pids {
+            for (_, payload) in super::fixture_subtitle::subtitle_pes_of(path, pid) {
+                let Ok(field) = dvb_subtitle::PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in field.segments {
+                    let dvb_subtitle::AnySegment::ObjectData(ods) = seg else {
+                        continue;
+                    };
+                    let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload else {
+                        continue;
+                    };
+                    let mut rebuilt_top = Vec::new();
+                    let mut rebuilt_bottom = Vec::new();
+                    for (blocks, out) in [
+                        (&ip.top_sub_blocks, &mut rebuilt_top),
+                        (&ip.bottom_sub_blocks, &mut rebuilt_bottom),
+                    ] {
+                        let (lines, tables) = field_lines(blocks);
+                        // Map tables in this fixture set: none; a rebuild with
+                        // the default tables would drop custom ones, so keep
+                        // the parsed bytes as typed sub-block bytes.
+                        for (dt, data) in &tables {
+                            out.push(dt.to_u8());
+                            out.extend_from_slice(data);
+                        }
+                        let depth = blocks
+                            .iter()
+                            .find_map(PixelDataSubBlock::depth)
+                            .unwrap_or(PixelDepth::Four);
+                        for line in &lines {
+                            out.push(code_string_data_type(depth).to_u8());
+                            out.extend_from_slice(&encode_code_string(depth, line).unwrap());
+                            out.push(0xF0);
+                            lines_total += 1;
+                        }
+                    }
+                    if rebuilt_top.is_empty() && rebuilt_bottom.is_empty() {
+                        continue;
+                    }
+                    let payload_bytes = interlaced_payload(&rebuilt_top, &rebuilt_bottom).unwrap();
+                    let seg_len = (3 + payload_bytes.len()) as u16;
+                    let mut raw = vec![0x0F, 0x13, 0x00, 0x01];
+                    raw.extend_from_slice(&seg_len.to_be_bytes());
+                    raw.extend_from_slice(&[
+                        ods.object_id.to_be_bytes()[0],
+                        ods.object_id.to_be_bytes()[1],
+                        0x00,
+                    ]);
+                    raw.extend_from_slice(&payload_bytes);
+                    let raw: &'static [u8] = Box::leak(raw.into_boxed_slice());
+                    let rebuilt = ObjectDataSegment::parse(raw).expect("rebuilt segment parses");
+                    let ObjectDataPayload::InterlacedPixels(new_ip) = &rebuilt.payload else {
+                        panic!("rebuilt object is interlaced pixels");
+                    };
+                    assert_eq!(
+                        new_ip.stuffing.bytes().len(),
+                        recommended_stuffing_len(rebuilt_top.len() + rebuilt_bottom.len())
+                    );
+                    for (before, after) in [
+                        (&ip.top_sub_blocks, &new_ip.top_sub_blocks),
+                        (&ip.bottom_sub_blocks, &new_ip.bottom_sub_blocks),
+                    ] {
+                        let (a_lines, _) = field_lines(before);
+                        let (b_lines, _) = field_lines(after);
+                        assert_eq!(a_lines.len(), b_lines.len(), "line count");
+                        for (a, b) in a_lines.iter().zip(&b_lines) {
+                            let mut merged_a: Vec<Run> = Vec::new();
+                            for r in a {
+                                if let Some(last) = merged_a.last_mut()
+                                    && last.pixel_code == r.pixel_code
+                                {
+                                    last.run_length += r.run_length;
+                                    continue;
+                                }
+                                merged_a.push(*r);
+                            }
+                            let mut merged_b: Vec<Run> = Vec::new();
+                            for r in b {
+                                if let Some(last) = merged_b.last_mut()
+                                    && last.pixel_code == r.pixel_code
+                                {
+                                    last.run_length += r.run_length;
+                                    continue;
+                                }
+                                merged_b.push(*r);
+                            }
+                            assert_eq!(merged_a, merged_b, "per-line pixels");
+                        }
+                    }
+                    assert!(rebuilt.try_to_bytes().is_ok());
+                    segments.push(rebuilt);
+                    objects += 1;
+                }
+            }
+        }
+    }
+    eprintln!("encoder fixture run: {objects} objects, {lines_total} lines");
+    if objects == 0 {
+        eprintln!(
+            "no interlaced-pixels object in the loaded fixtures (private checkout absent); skipped"
+        );
+    }
+    let _ = encode_field;
+}
+
+#[test]
+fn built_payload_stuffing_follows_table_19_parity() {
+    use dvb_subtitle::{Stuffing, interlaced_payload, recommended_stuffing_len};
+    // Top and bottom lengths both 1 byte (sum 2, even): one 0x00 stuffing byte.
+    let even = interlaced_payload(&[0xF0], &[0xF0]).unwrap();
+    assert_eq!(recommended_stuffing_len(2), 1);
+    assert_eq!(even, vec![0x00, 0x01, 0x00, 0x01, 0xF0, 0xF0, 0x00]);
+    // segment_length = 7 + 1 + 1 + 1 = 10 (even).
+    let seg_even = interlaced(&[0xF0], &[0xF0], &[0x00]);
+    assert_eq!(u16::from_be_bytes([seg_even[4], seg_even[5]]), 10);
+    let parsed = ObjectDataSegment::parse(&seg_even).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, Stuffing::Recommended);
+    assert!(seg_even.len().is_multiple_of(2));
+
+    // Top 1 byte, bottom none (sum 1, odd): no stuffing byte.
+    let odd = interlaced_payload(&[0xF0], &[]).unwrap();
+    assert_eq!(recommended_stuffing_len(1), 0);
+    assert_eq!(odd, vec![0x00, 0x01, 0x00, 0x00, 0xF0]);
+    // segment_length = 7 + 1 = 8 (even).
+    let seg_odd = interlaced(&[0xF0], &[], &[]);
+    assert_eq!(u16::from_be_bytes([seg_odd[4], seg_odd[5]]), 8);
+    let parsed = ObjectDataSegment::parse(&seg_odd).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, Stuffing::Absent);
+    assert!(seg_odd.len().is_multiple_of(2));
+
+    // A built payload with a sub-block (encode_field output) computes the
+    // stuffing from its length: three bytes is odd -> no stuffing.
+    let line = [PixelRun {
+        pixel_code: 1,
+        run_length: 1,
+    }];
+    let field = dvb_subtitle::encode_field(PixelDepth::Four, &[&line], &[]).unwrap();
+    let payload = interlaced_payload(&field, &[]).unwrap();
+    assert_eq!(
+        payload.len() % 2,
+        usize::from(field.len().is_multiple_of(2))
+    );
+}
+
+#[test]
+fn bottom_field_accessors_handle_zero_and_nonzero_bottom_length() {
+    let top = [0xF0u8];
+    let bottom_blocks = [PixelDataSubBlock::new(DataType::EndOfLine, &[]).unwrap()];
+    let top_blocks = [PixelDataSubBlock::new(DataType::EndOfLine, &[]).unwrap()];
+    let repeated = dvb_subtitle::InterlacedPixelsData::new(top_blocks.to_vec(), Vec::new());
+    assert!(repeated.bottom_repeats_top());
+    assert_eq!(repeated.bottom_field_sub_blocks().len(), 1);
+    assert_eq!(
+        repeated.bottom_field_sub_blocks()[0].data_type(),
+        DataType::EndOfLine
+    );
+    assert!(repeated.bottom_field_sub_blocks().as_ptr() == repeated.top_sub_blocks.as_ptr());
+
+    let own = dvb_subtitle::InterlacedPixelsData::new(top_blocks.to_vec(), bottom_blocks.to_vec());
+    assert!(!own.bottom_repeats_top());
+    assert_eq!(own.bottom_field_sub_blocks().len(), 1);
+    assert!(own.bottom_field_sub_blocks().as_ptr() == own.bottom_sub_blocks.as_ptr());
+
+    // Wire: bottom length 0 parses to the repeated form; non-zero to its own.
+    let seg_zero = interlaced(&top, &[], &[]);
+    let parsed = ObjectDataSegment::parse(&seg_zero).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert!(ip.bottom_repeats_top());
+    assert_eq!(ip.bottom_field_sub_blocks().len(), ip.top_sub_blocks.len());
+
+    let seg_own = interlaced(&top, &[0xF0], &[0x00]);
+    let parsed = ObjectDataSegment::parse(&seg_own).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert!(!ip.bottom_repeats_top());
+    assert_eq!(ip.bottom_field_sub_blocks().len(), 1);
+}
+
+#[test]
+fn progressive_block_validates_length_and_trailing_bytes() {
+    let flags = 0x08; // coding method 2
+    let data = [0xDEu8, 0xAD, 0xBE];
+    let mut payload = vec![0x12u8, 0x34, 0x05, 0x67, 0x00, 0x03];
+    payload.extend_from_slice(&data);
+    let exact = segment(flags, &payload);
+    let seg = ObjectDataSegment::parse(&exact).unwrap();
+    let ObjectDataPayload::ProgressivePixels(pp) = &seg.payload else {
+        panic!("expected progressive pixels");
+    };
+    assert_eq!(pp.compressed_data.len(), 3);
+    assert!(pp.trailing.is_empty());
+    assert_eq!(seg.try_to_bytes().unwrap(), exact);
+    let mut out = Vec::new();
+    dvb_subtitle::AnySegment::ObjectData(seg.clone()).conformance(&mut out);
+    assert!(out.iter().all(|d| d.what() != "object_data: trailing bytes after the progressive pixel block, kept verbatim (Table 27)"));
+
+    // Length too long: declared 4 with 3 bytes present -> error.
+    let too_long = segment(
+        flags,
+        &[0x00, 0x01, 0x00, 0x01, 0x00, 0x04, 0xDE, 0xAD, 0xBE],
+    );
+    assert!(ObjectDataSegment::parse(&too_long).is_err());
+
+    // Extra trailing bytes: parses, round-trips byte-identically, reports.
+    let mut extra_payload = payload.clone();
+    extra_payload.extend_from_slice(&[0x11, 0x22]);
+    let extra = segment(flags, &extra_payload);
+    let seg = ObjectDataSegment::parse(&extra).unwrap();
+    let ObjectDataPayload::ProgressivePixels(pp) = &seg.payload else {
+        panic!("expected progressive pixels");
+    };
+    assert_eq!(pp.trailing, &[0x11, 0x22]);
+    assert_eq!(seg.try_to_bytes().unwrap(), extra);
+    let mut out = Vec::new();
+    dvb_subtitle::AnySegment::ObjectData(seg).conformance(&mut out);
+    assert!(out.iter().any(|d| d.what() == "object_data: trailing bytes after the progressive pixel block, kept verbatim (Table 27)"));
+
+    // Serializer: an over-u16 compressed slice is a length error.
+    let big = vec![0u8; usize::from(u16::MAX) + 1];
+    let overflow = dvb_subtitle::ProgressivePixelBlock {
+        bitmap_width: 1,
+        bitmap_height: 1,
+        compressed_data: &big,
+        trailing: &[],
+    };
+    let seg = ObjectDataSegment {
+        page_id: 1,
+        object_id: 1,
+        object_version_number: 0,
+        object_coding_method: ObjectCodingMethod::ProgressivePixels,
+        non_modifying_colour_flag: false,
+        reserved: 0,
+        payload: ObjectDataPayload::ProgressivePixels(overflow),
+    };
+    assert!(seg.try_to_bytes().is_err());
 }

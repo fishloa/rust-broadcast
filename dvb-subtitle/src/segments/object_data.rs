@@ -231,9 +231,9 @@ fn expected_data_len(data_type: DataType, data: &[u8]) -> Option<usize> {
         return Some(len);
     }
     match data_type {
-        DataType::CodeString2Bit if !data.is_empty() => Some(scan_2bit_code_string(data)),
-        DataType::CodeString4Bit if !data.is_empty() => Some(scan_4bit_code_string(data)),
-        DataType::CodeString8Bit if !data.is_empty() => Some(scan_8bit_code_string(data)),
+        DataType::CodeString2Bit if !data.is_empty() => Some(scan_2bit_code_string(data).0),
+        DataType::CodeString4Bit if !data.is_empty() => Some(scan_4bit_code_string(data).0),
+        DataType::CodeString8Bit if !data.is_empty() => Some(scan_8bit_code_string(data).0),
         DataType::CodeString2Bit | DataType::CodeString4Bit | DataType::CodeString8Bit => Some(0),
         _ => None,
     }
@@ -251,6 +251,12 @@ pub struct PixelDataSubBlock<'a> {
     /// For map tables this is the fixed-size table data.
     #[cfg_attr(feature = "serde", serde(skip))]
     data: &'a [u8],
+    /// Whether a code string ran to the end of its field without its
+    /// `end_of_string_signal` (Table 22/24/26); the decoder can still use its
+    /// runs, and conformance() reports it. Always false for non-code-string
+    /// sub-blocks and for sub-blocks built with `new`.
+    #[cfg_attr(feature = "serde", serde(skip))]
+    unterminated: bool,
 }
 
 impl<'a> PixelDataSubBlock<'a> {
@@ -278,7 +284,26 @@ impl<'a> PixelDataSubBlock<'a> {
                 actual: data.len(),
             });
         }
-        Ok(Self { data_type, data })
+        Ok(Self {
+            data_type,
+            data,
+            unterminated: false,
+        })
+    }
+
+    /// Whether this code-string sub-block reached the end of its field
+    /// without an `end_of_string_signal` (Tables 22, 24, 26): the scan
+    /// clamped to the field length, and `conformance()` reports it as a
+    /// shall-rule breach. False for a sub-block built by [`Self::new`] and
+    /// for non-code-string sub-blocks.
+    #[must_use]
+    pub fn is_unterminated(&self) -> bool {
+        self.unterminated
+    }
+
+    fn with_unterminated(mut self, unterminated: bool) -> Self {
+        self.unterminated = unterminated;
+        self
     }
 
     /// The `data_type` (Table 21).
@@ -335,6 +360,64 @@ impl<'a> PixelDataSubBlock<'a> {
     }
 }
 
+/// The Table 19 `8_stuff_bits` after an interlaced-pixels object's field
+/// data blocks (EN 300 743 §7.2.5.1, Table 18/19): absent (`stuffing_length`
+/// 0), the recommended one byte `0000 0000`, or anything else a legacy encoder
+/// wrote, kept verbatim for a byte-exact round trip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum Stuffing {
+    /// No stuffing byte (`stuffing_length` 0, Table 19: odd block-length sum).
+    Absent,
+    /// The recommended one `8_stuff_bits` byte, `0000 0000` (Table 19:
+    /// `stuffing_length` 1, even block-length sum).
+    Recommended,
+    /// Bytes that are neither absent nor the recommended single zero byte:
+    /// a non-zero `8_stuff_bits`, or more than one byte (Table 18: legacy
+    /// encoders may operate differently); kept verbatim.
+    Other(alloc::vec::Vec<u8>),
+}
+
+impl Stuffing {
+    /// Human-readable name for the stuffing form.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Recommended => "recommended",
+            Self::Other(_) => "other",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Stuffing);
+
+impl Stuffing {
+    /// The stuffing the recommended encoder writes for field data blocks
+    /// whose lengths sum to `field_bytes` (Table 19): `Recommended` (one
+    /// `0x00` byte) when the sum is even, `Absent` when odd, so the segment's
+    /// `segment_length` stays even.
+    #[must_use]
+    pub const fn recommended(field_bytes: usize) -> Self {
+        if field_bytes.is_multiple_of(2) {
+            Self::Recommended
+        } else {
+            Self::Absent
+        }
+    }
+
+    /// The stuffing bytes this variant writes after the field data blocks.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Absent => &[],
+            Self::Recommended => &[0],
+            Self::Other(bytes) => bytes,
+        }
+    }
+}
+
 /// An interlaced-pixels object data payload (coding method 0x00).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -345,13 +428,53 @@ pub struct InterlacedPixelsData<'a> {
     /// Bottom-field pixel-data sub-blocks.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub bottom_sub_blocks: alloc::vec::Vec<PixelDataSubBlock<'a>>,
-    /// Trailing `8_stuff_bits` (Table 17/19): normally 0 or 1 byte per the
-    /// spec's own `stuffing_length` formula, but kept as a slice rather than
-    /// `Option<u8>` because the spec itself notes some legacy encoders don't
-    /// follow that (#1108/DS-W6) — 2+ trailing bytes are preserved for a
-    /// byte-exact round-trip instead of being silently dropped.
+    /// The Table 19 `8_stuff_bits` after the field data blocks.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub stuffing: &'a [u8],
+    pub stuffing: Stuffing,
+}
+
+impl<'a> InterlacedPixelsData<'a> {
+    /// Whether the bottom field repeats the top field: true when
+    /// `bottom_field_data_block_length` is 0, in which case the top field's
+    /// data is also the bottom field's (EN 300 743 §7.2.5.1, Table 18:
+    /// `bottom_field_data_block_length` "0x0000").
+    #[must_use]
+    pub fn bottom_repeats_top(&self) -> bool {
+        self.bottom_sub_blocks.is_empty()
+    }
+
+    /// The sub-blocks to use for the bottom field: the bottom field's own
+    /// when `bottom_field_data_block_length` is non-zero, else the top
+    /// field's (EN 300 743 §7.2.5.1: a bottom length of 0 means the top
+    /// field's data applies to the bottom field too).
+    #[must_use]
+    pub fn bottom_field_sub_blocks(&self) -> &[PixelDataSubBlock<'a>] {
+        if self.bottom_repeats_top() {
+            &self.top_sub_blocks
+        } else {
+            &self.bottom_sub_blocks
+        }
+    }
+
+    /// A payload built from its sub-blocks, with the Table 19 stuffing the
+    /// recommended encoder writes for their byte lengths (one `0x00` byte
+    /// when the two block lengths sum to an even number, none when odd).
+    #[must_use]
+    pub fn new(
+        top_sub_blocks: alloc::vec::Vec<PixelDataSubBlock<'a>>,
+        bottom_sub_blocks: alloc::vec::Vec<PixelDataSubBlock<'a>>,
+    ) -> Self {
+        let field_bytes: usize = top_sub_blocks
+            .iter()
+            .chain(bottom_sub_blocks.iter())
+            .map(|s| s.serialized_len())
+            .sum();
+        Self {
+            top_sub_blocks,
+            bottom_sub_blocks,
+            stuffing: Stuffing::recommended(field_bytes),
+        }
+    }
 }
 
 /// A progressive pixel block (Table 27, coding method 0x02).
@@ -719,10 +842,11 @@ impl Iterator for PixelRunIter<'_> {
     }
 }
 
-/// Scan a 2-bit/pixel_code_string to find its end marker and total byte length.
-/// Returns the number of bytes consumed INCLUDING any trailing 2-bit stuffing.
-/// Table 22, 23.
-fn scan_2bit_code_string(data: &[u8]) -> usize {
+/// Scan a 2-bit/pixel_code_string to find its end marker and total byte
+/// length. Returns the number of bytes consumed INCLUDING any trailing 2-bit
+/// stuffing, and whether the `end_of_string_signal` (`switch_3` = 00) was
+/// seen before the data ended. Table 22, 23.
+fn scan_2bit_code_string(data: &[u8]) -> (usize, bool) {
     let mut bitpos: usize = 0;
     let bits = |bp: usize, n: usize| -> u8 {
         let byte_idx = bp / u8::BITS as usize;
@@ -743,30 +867,49 @@ fn scan_2bit_code_string(data: &[u8]) -> usize {
             (v1 | v2) as u8
         }
     };
+    let mut terminated = false;
     loop {
         let b2 = bits(bitpos, NARROW_CODE_BITS);
         bitpos += NARROW_CODE_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         if b2 != 0 {
             continue;
         }
         // 2-bit_zero, check switch_1
         let s1 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         if s1 == 1 {
             // run_length_3-10 (3 bits) + 2-bitpixel-code (2 bits)
             bitpos += RUN_COUNT_NARROW_BITS + NARROW_CODE_BITS;
+            if bitpos > data.len() * u8::BITS as usize {
+                break;
+            }
             continue;
         }
         let s2 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         if s2 == 1 {
             // 1 pixel in colour 0
             continue;
         }
         let s3 = bits(bitpos, NARROW_CODE_BITS);
         bitpos += NARROW_CODE_BITS;
+        if bitpos > data.len() * u8::BITS as usize {
+            break;
+        }
         match s3 {
-            0b00 => break,    // end of string
+            0b00 => {
+                terminated = true;
+                break;
+            }
             0b01 => continue, // 2 pixels in colour 0
             0b10 => {
                 bitpos += WIDE_CODE_BITS + NARROW_CODE_BITS; // run_length_12-27 + pixel-code
@@ -779,13 +922,13 @@ fn scan_2bit_code_string(data: &[u8]) -> usize {
     }
     // Byte-align: the sub-block includes 2_stuff_bits if not byte-aligned
     let byte_len = bitpos.div_ceil(u8::BITS as usize);
-    byte_len.min(data.len())
+    (byte_len.min(data.len()), terminated)
 }
 
-/// Scan a 4-bit/pixel_code_string to find its end marker and total byte length.
-/// Returns number of bytes consumed INCLUDING any trailing 4-bit stuffing.
-/// Table 24, 25.
-fn scan_4bit_code_string(data: &[u8]) -> usize {
+/// Scan a 4-bit/pixel_code_string: total byte length including any trailing
+/// 4-bit stuffing, and whether the end_of_string_signal was seen. Table 24,
+/// 25.
+fn scan_4bit_code_string(data: &[u8]) -> (usize, bool) {
     let mut bitpos: usize = 0;
     let bits = |bp: usize, n: usize| -> u8 {
         let byte_idx = bp / u8::BITS as usize;
@@ -806,20 +949,32 @@ fn scan_4bit_code_string(data: &[u8]) -> usize {
             (v1 | v2) as u8
         }
     };
+    let total_bits = data.len() * u8::BITS as usize;
+    let mut terminated = false;
     loop {
         let b4 = bits(bitpos, WIDE_CODE_BITS);
         bitpos += WIDE_CODE_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         if b4 != 0 {
             continue;
         }
         // 4-bit_zero
         let s1 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         if s1 == 0 {
             let n3 = bits(bitpos, RUN_COUNT_NARROW_BITS);
             bitpos += RUN_COUNT_NARROW_BITS;
+            if bitpos > total_bits {
+                break;
+            }
             if n3 == 0 {
                 // end_of_string_signal
+                terminated = true;
                 break;
             }
             // run_length_3-9 in colour 0
@@ -827,33 +982,49 @@ fn scan_4bit_code_string(data: &[u8]) -> usize {
         }
         let s2 = bits(bitpos, SWITCH_BITS);
         bitpos += SWITCH_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         if s2 == 0 {
             // run_length_4-7 (2 bits) + 4-bit_pixel-code
             bitpos += NARROW_CODE_BITS + WIDE_CODE_BITS;
+            if bitpos > total_bits {
+                break;
+            }
             continue;
         }
         let s3 = bits(bitpos, NARROW_CODE_BITS);
         bitpos += NARROW_CODE_BITS;
+        if bitpos > total_bits {
+            break;
+        }
         match s3 {
             0b00 | 0b01 => continue, // 1 or 2 pixels in colour 0
             0b10 => {
                 bitpos += WIDE_CODE_BITS + WIDE_CODE_BITS; // run_length_9-24 + pixel-code
+                if bitpos > total_bits {
+                    break;
+                }
             }
             0b11 => {
                 bitpos += BYTE_CODE_BITS + WIDE_CODE_BITS; // run_length_25-280 + pixel-code
+                if bitpos > total_bits {
+                    break;
+                }
             }
             _ => {}
         }
     }
     // Byte-align: if not byte-aligned, 4_stuff_bits are implied
     let byte_len = bitpos.div_ceil(u8::BITS as usize);
-    byte_len.min(data.len())
+    (byte_len.min(data.len()), terminated)
 }
 
-/// Scan an 8-bit/pixel_code_string to find its end marker and total byte length.
-/// Table 26.
-fn scan_8bit_code_string(data: &[u8]) -> usize {
+/// Scan an 8-bit/pixel_code_string: total byte length and whether the
+/// end_of_string_signal was seen before the data ended. Table 26.
+fn scan_8bit_code_string(data: &[u8]) -> (usize, bool) {
     let mut pos: usize = 0;
+    let mut terminated = false;
     loop {
         if pos >= data.len() {
             break;
@@ -873,6 +1044,7 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
             if rl == 0 {
                 // end_of_string_signal
                 pos += RUN_HEADER_BYTES;
+                terminated = true;
                 break;
             }
             // run_length_1-127 in colour 0
@@ -882,7 +1054,7 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
             pos += COLOURED_RUN_BYTES;
         }
     }
-    pos.min(data.len())
+    (pos.min(data.len()), terminated)
 }
 
 /// Parse pixel-data sub-blocks from raw bytes, bounded by the given field length.
@@ -893,7 +1065,6 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
 fn parse_pixel_sub_blocks<'a>(
     bytes: &'a [u8],
     field_len: usize,
-    what: &'static str,
 ) -> Result<alloc::vec::Vec<PixelDataSubBlock<'a>>> {
     let end = field_len.min(bytes.len());
     let field = &bytes[..end];
@@ -903,14 +1074,23 @@ fn parse_pixel_sub_blocks<'a>(
         let data_type = DataType::from_u8(field[pos]);
         pos += 1; // consume data_type byte
 
-        let data_len = match data_type {
-            DataType::CodeString2Bit => scan_2bit_code_string(&field[pos..]),
-            DataType::CodeString4Bit => scan_4bit_code_string(&field[pos..]),
-            DataType::CodeString8Bit => scan_8bit_code_string(&field[pos..]),
-            DataType::MapTable2To4 | DataType::MapTable2To8 | DataType::MapTable4To8 => {
-                fixed_data_len(data_type).unwrap_or_default()
+        let (data_len, terminated) = match data_type {
+            DataType::CodeString2Bit => {
+                let (len, done) = scan_2bit_code_string(&field[pos..]);
+                (len, done)
             }
-            DataType::EndOfLine => 0,
+            DataType::CodeString4Bit => {
+                let (len, done) = scan_4bit_code_string(&field[pos..]);
+                (len, done)
+            }
+            DataType::CodeString8Bit => {
+                let (len, done) = scan_8bit_code_string(&field[pos..]);
+                (len, done)
+            }
+            DataType::MapTable2To4 | DataType::MapTable2To8 | DataType::MapTable4To8 => {
+                (fixed_data_len(data_type).unwrap_or_default(), true)
+            }
+            DataType::EndOfLine => (0, true),
             DataType::Reserved(_) => {
                 return Err(Error::SubBlockLength {
                     data_type,
@@ -929,13 +1109,8 @@ fn parse_pixel_sub_blocks<'a>(
             });
         }
         let block_data = &field[pos..block_end];
-        blocks.push(PixelDataSubBlock::new(data_type, block_data)?);
+        blocks.push(PixelDataSubBlock::new(data_type, block_data)?.with_unterminated(!terminated));
         pos = block_end;
-    }
-    if pos != end {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(end, pos, what),
-        ));
     }
     Ok(blocks)
 }
@@ -946,11 +1121,17 @@ const ODS_CODING_METHOD_RULE: &str =
 /// `what` of an 8-bit coloured run shorter than 3 (Table 26).
 const ODS_RESERVED_RUN_RULE: &str =
     "object_data: 8-bit coloured run_length shall not be less than three (Table 26)";
-/// `what` of non-empty `stuffing` past the recommended 0 or 1 byte (Table 18).
+/// `what` of bytes after a progressive pixel block's compressed data
+/// (Table 27: `compressed_data_block_length` should reach the segment's end).
+const ODS_PROGRESSIVE_TRAILING_RULE: &str =
+    "object_data: trailing bytes after the progressive pixel block, kept verbatim (Table 27)";
+/// `what` of a code-string sub-block whose `end_of_string_signal` is missing
+/// before the end of its field (Tables 22, 24, 26).
+const ODS_UNTERMINATED_RULE: &str = "object_data: code string has no end_of_string_signal before the end of its field (Tables 22, 24, 26)";
+/// `what` of stuffing that is neither absent nor the recommended single
+/// `0000 0000` byte (Tables 18, 19).
 const ODS_STUFFING_RULE: &str =
     "object_data: stuffing_length should be zero or one, extra bytes kept verbatim (Table 18)";
-/// Largest `stuffing_length` the spec recommends (Table 18).
-const RECOMMENDED_STUFFING_MAX: usize = 1;
 
 impl ObjectDataSegment<'_> {
     /// Report EN 300 743 shall rules this segment breaks, as
@@ -973,9 +1154,23 @@ impl ObjectDataSegment<'_> {
             if reserved != 0 {
                 super::report(out, Severity::Degraded, ODS_RESERVED_RUN_RULE);
             }
-            if ip.stuffing.len() > RECOMMENDED_STUFFING_MAX {
+            let mut unterminated = false;
+            for sub in ip.top_sub_blocks.iter().chain(ip.bottom_sub_blocks.iter()) {
+                if sub.is_unterminated() {
+                    unterminated = true;
+                }
+            }
+            if unterminated {
+                super::report(out, Severity::Degraded, ODS_UNTERMINATED_RULE);
+            }
+            if matches!(ip.stuffing, Stuffing::Other(_)) {
                 super::report(out, Severity::Informational, ODS_STUFFING_RULE);
             }
+        }
+        if let ObjectDataPayload::ProgressivePixels(pp) = &self.payload
+            && !pp.trailing.is_empty()
+        {
+            super::report(out, Severity::Informational, ODS_PROGRESSIVE_TRAILING_RULE);
         }
     }
 }
@@ -1042,28 +1237,22 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                 // bottom_len (7 = FIXED_LEN + INTERLACE_LEN_LEN); this is
                 // exactly `payload_data.len() - bottom_end`, since
                 // `payload_data` was already sliced to `segment_length -
-                // FIXED_LEN`. The spec says "shall be either zero or one",
-                // but notes some legacy encoders don't follow that — so
-                // whatever trailing bytes remain are captured (not just the
-                // first one) to keep the round-trip byte-exact (#1108/DS-W6).
-                let stuffing = &payload_data[bottom_end..];
-                if let Some(&b) = stuffing.first()
-                    && b != 0
-                {
-                    return Err(Error::BadStuffingByte(b));
-                }
+                // FIXED_LEN`. Table 19 recommends one `0000 0000` byte when
+                // the block lengths sum to an even number and none when odd;
+                // legacy encoders may write otherwise (Table 18), so a
+                // non-zero or multi-byte stuffing is kept verbatim and
+                // reported by conformance().
+                let stuffing_bytes = &payload_data[bottom_end..];
+                let stuffing = match stuffing_bytes {
+                    [] => Stuffing::Absent,
+                    [0] => Stuffing::Recommended,
+                    other => Stuffing::Other(other.to_vec()),
+                };
 
-                let top_sub_blocks = parse_pixel_sub_blocks(
-                    &payload_data[top_start..top_end],
-                    top_len,
-                    "top pixel sub-blocks",
-                )?;
+                let top_sub_blocks =
+                    parse_pixel_sub_blocks(&payload_data[top_start..top_end], top_len)?;
                 let bottom_sub_blocks = if bottom_len > 0 {
-                    parse_pixel_sub_blocks(
-                        &payload_data[bottom_start..bottom_end],
-                        bottom_len,
-                        "bottom pixel sub-blocks",
-                    )?
+                    parse_pixel_sub_blocks(&payload_data[bottom_start..bottom_end], bottom_len)?
                 } else {
                     alloc::vec::Vec::new()
                 };
@@ -1101,6 +1290,10 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                     Reader::at(payload_data, BITMAP_HEIGHT_OFFSET).u16("BITMAP_HEIGHT")?;
                 let compressed_len =
                     Reader::at(payload_data, COMPRESSED_LEN_OFFSET).u16("COMPRESSED_LEN")? as usize;
+                // Table 27: compressed_data_block_length counts the bytes
+                // following it; a length past the segment's end is refused
+                // because the block cannot be read. Bytes after the block
+                // are kept verbatim and reported by conformance().
                 need_in(
                     payload_data,
                     PROGRESSIVE_HEADER_LEN + compressed_len,
@@ -1145,7 +1338,7 @@ impl Serialize for ObjectDataSegment<'_> {
                         .iter()
                         .map(|s| s.serialized_len())
                         .sum();
-                    INTERLACE_LEN_LEN + top_len + bottom_len + ip.stuffing.len()
+                    INTERLACE_LEN_LEN + top_len + bottom_len + ip.stuffing.bytes().len()
                 }
                 ObjectDataPayload::Characters {
                     character_codes,
@@ -1214,8 +1407,9 @@ impl Serialize for ObjectDataSegment<'_> {
                     sub.serialize_into(&mut buf[off..]);
                     off += sub.serialized_len();
                 }
-                buf[off..off + ip.stuffing.len()].copy_from_slice(ip.stuffing);
-                off += ip.stuffing.len();
+                let stuffing = ip.stuffing.bytes();
+                buf[off..off + stuffing.len()].copy_from_slice(stuffing);
+                off += stuffing.len();
             }
             ObjectDataPayload::Characters {
                 character_codes,
@@ -1307,7 +1501,7 @@ mod tests {
         let seg = ObjectDataSegment::parse(&bytes).unwrap();
         match &seg.payload {
             ObjectDataPayload::InterlacedPixels(ip) => {
-                assert_eq!(ip.stuffing, &[0x00, 0x00]);
+                assert_eq!(ip.stuffing, Stuffing::Other(alloc::vec![0x00, 0x00]));
             }
             _ => panic!("expected InterlacedPixels"),
         }
@@ -1316,17 +1510,22 @@ mod tests {
     }
 
     #[test]
-    fn nonzero_first_stuffing_byte_is_rejected_with_its_value() {
+    fn nonzero_stuffing_byte_is_kept_verbatim() {
         let bytes = [
             0x0F, 0x13, 0x00, 0x01, 0x00, 0x08, // header, segment_length=8
             0x00, 0x0A, 0x00, // object_id=10, version/method/flags=0 (Pixels)
             0x00, 0x00, 0x00, 0x00, // top_len=0, bottom_len=0
-            0x5A, // stuffing_byte must be 0x00
+            0x5A, // stuffing byte, not 0000 0000
         ];
-        assert_eq!(
-            ObjectDataSegment::parse(&bytes).unwrap_err(),
-            Error::BadStuffingByte(0x5A)
-        );
+        let seg = ObjectDataSegment::parse(&bytes).unwrap();
+        let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
+            panic!("expected InterlacedPixels");
+        };
+        assert_eq!(ip.stuffing, Stuffing::Other(alloc::vec![0x5A]));
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+        let mut out = alloc::vec::Vec::new();
+        seg.conformance(&mut out);
+        assert!(out.iter().any(|d| d.what() == ODS_STUFFING_RULE));
     }
 
     /// DS-W2 (#1108): sync_byte wasn't checked by any typed segment parser.
@@ -1384,7 +1583,7 @@ mod tests {
                 // fixture bytes: the two must never disagree about where the
                 // code string ends.
                 let sub = &ip.top_sub_blocks[2];
-                let scanned_len = scan_4bit_code_string(sub.data());
+                let (scanned_len, _) = scan_4bit_code_string(sub.data());
                 let mut it = sub.runs().expect("code string sub-block has runs()");
                 let mut iterations = 0;
                 while it.next().is_some() {
@@ -1472,7 +1671,7 @@ mod tests {
         );
         assert_eq!(it.next(), None);
         // scan_8bit_code_string must agree on the consumed length.
-        assert_eq!(scan_8bit_code_string(&data), it.bitpos.div_ceil(8));
+        assert_eq!(scan_8bit_code_string(&data).0, it.bitpos.div_ceil(8));
     }
 
     #[test]

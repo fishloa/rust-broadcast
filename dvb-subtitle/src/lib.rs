@@ -47,6 +47,8 @@
 //! - Report EN 300 743 shall rules a damaged input breaks:
 //!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
+//! - Encode pixel-data code strings and a field: [`encode_code_string`],
+//!   [`encode_field`].
 //!
 //! # Modules
 //!
@@ -60,10 +62,14 @@
 //! [`DisplayDefinitionSegment`], [`EndOfDisplaySetSegment`],
 //! [`StuffingSegment`].
 //!
-//! Colour: [`ClutDefinitionSegment`], [`AlternativeClutSegment`].
+//! Colour: [`ClutDefinitionSegment`], [`AlternativeClutSegment`],
+//! [`ResolvedClut`] (a CLUT family from its §10 defaults).
 //!
 //! Objects: [`ObjectDataSegment`] with [`ObjectDataPayload`],
-//! [`PixelDataSubBlock`] and [`PixelRun`].
+//! [`PixelDataSubBlock`] and [`PixelRun`]; map tables [`MapTable2To4`],
+//! [`MapTable2To8`], [`MapTable4To8`] (Table 20's data_type 0x20-0x22
+//! sub-blocks) and the §9 depth reductions [`reduce_4_to_2`],
+//! [`reduce_8_to_2`], [`reduce_8_to_4`].
 //!
 //! 3D: [`DisparitySignallingSegment`].
 //!
@@ -143,17 +149,31 @@ pub use segments::alternative_clut::{
     DynamicRangeAndColourGamut, OutputBitDepth,
 };
 pub use segments::clut_definition::{ClutDefinitionSegment, ClutEntry, RGBA_CHANNELS, Rgba};
+pub use segments::default_clut::{
+    CLUT_4_ENTRIES, CLUT_16_ENTRIES, CLUT_256_ENTRIES, ResolvedClut, default_clut_4_rgba,
+    default_clut_16_rgba, default_clut_256_rgba, default_clut_rgba,
+};
 pub use segments::disparity_signalling::{
     DisparityRegion, DisparityShiftInterval, DisparityShiftUpdateSequence,
     DisparitySignallingSegment, Subregion, SubregionPosition,
 };
 pub use segments::display_definition::{DisplayDefinitionSegment, DisplayWindow};
 pub use segments::end_of_display_set::EndOfDisplaySetSegment;
+pub use segments::map_table::{
+    MAP_TABLE_2_TO_4_BYTES, MAP_TABLE_2_TO_4_ENTRIES, MAP_TABLE_2_TO_8_BYTES,
+    MAP_TABLE_2_TO_8_ENTRIES, MAP_TABLE_4_TO_8_BYTES, MAP_TABLE_4_TO_8_ENTRIES, MapTable,
+    MapTable2To4, MapTable2To8, MapTable4To8, parse_2_to_4, parse_2_to_8, parse_4_to_8,
+    reduce_4_to_2, reduce_8_to_2, reduce_8_to_4,
+};
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,
-    PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock,
+    PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock, Stuffing,
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
+pub use segments::pixel_encode::{
+    END_OF_LINE_CODE, code_string_data_type, encode_code_string, encode_field, interlaced_payload,
+    recommended_stuffing_len,
+};
 pub use segments::region_composition::{
     CharacterPixelCodes, ObjectProviderFlag, ObjectType, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility, RegionObjectEntry,

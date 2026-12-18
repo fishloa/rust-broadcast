@@ -21,7 +21,7 @@ broadcast-common = { path = "../broadcast-common", version = "15.3.0",   default
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 timed-metadata    = { path = "../timed-metadata",   version = "0.14.0", default-features = false }
 cc-data           = { path = "../cc-data",          version = "0.12.1", default-features = false, optional = true }
-dvb-vbi           = { path = "../dvb-vbi",          version = "0.10.0", default-features = false, optional = true, features = ["teletext"] }
+dvb-vbi           = { path = "../dvb-vbi",          version = "0.11.0", default-features = false, optional = true, features = ["teletext"] }
 ttml-subtitle     = { path = "../ttml-subtitle",    version = "0.11.1", optional = true }
 thiserror         = { version = "2", default-features = false }
 serde             = { version = "1", default-features = false, features = ["derive", "alloc"], optional = true }
