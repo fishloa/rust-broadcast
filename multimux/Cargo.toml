@@ -192,6 +192,9 @@ dvr-runtime       = { path = "../dvr-runtime", version = "0.3.1", features = ["f
 # (dvr-runtime itself does not enable it). Also used by the
 # `source::split_subtitle` and `source::segment` tests.
 dvb-si            = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["std", "ts", "jiff", "legacy-charsets"] }
+# PCR pacer of the TS push targets (issue #5018): `pacer::PcrPacer` placed
+# between the muxer and the socket.
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.0" }
 # TS packet framing: the datagram and packet sizes the push transports and the
 # TS-carrying sources chunk by.
 mpeg-ts           = { path = "../mpeg-ts", version = "0.12.1" }

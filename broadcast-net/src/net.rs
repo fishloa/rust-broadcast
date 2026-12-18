@@ -29,6 +29,21 @@ pub struct UdpOptions {
     /// Join a multicast group after the bind; `None` leaves the socket
     /// unicast-only.
     pub join: Option<MulticastJoin>,
+    /// Requested multicast time to live of sent datagrams (the IPv4
+    /// multicast TTL, RFC 1112 section 6.1; the IPv6 multicast hop limit,
+    /// RFC 3493 section 5.2); `None` keeps the OS default. The IPv6 unicast
+    /// hop limit is never changed. Applies to a socket that sends.
+    pub send_ttl: Option<NonZeroU32>,
+    /// Interface sent datagrams leave by (`IP_MULTICAST_IF` /
+    /// `IPV6_MULTICAST_IF`, RFC 1112 section 6.1, RFC 3493 section 5.2);
+    /// `None` leaves the OS route's choice. Applies to a socket that sends.
+    ///
+    /// The kind must match the socket's address family: an IPv4 socket takes
+    /// the interface's IPv4 address ([`MulticastInterface::V4`]), an IPv6
+    /// socket takes its interface index ([`MulticastInterface::V6Index`]),
+    /// and [`MulticastInterface::Any`] leaves the OS choice. A name or the
+    /// other family is refused with [`SendInterfaceError`] by the bind.
+    pub send_interface: Option<MulticastInterface>,
 }
 
 impl UdpOptions {
@@ -40,6 +55,8 @@ impl UdpOptions {
             reuse_address: false,
             reuse_port: false,
             join: None,
+            send_ttl: None,
+            send_interface: None,
         }
     }
 
@@ -71,6 +88,49 @@ impl UdpOptions {
         self
     }
 
+    /// Request the multicast time to live (IPv4) or multicast hop limit
+    /// (IPv6) of `ttl` on sent datagrams: `IP_MULTICAST_TTL` (RFC 1112
+    /// section 6.1) or `IPV6_MULTICAST_HOPS` (RFC 3493 section 5.2). The
+    /// unicast IPv6 hop limit is never changed.
+    #[must_use]
+    pub const fn with_send_ttl(mut self, ttl: NonZeroU32) -> Self {
+        self.send_ttl = Some(ttl);
+        self
+    }
+
+    /// Send datagrams out of `interface`: its IPv4 address for an IPv4
+    /// socket, its interface index for an IPv6 socket (see
+    /// [`Self::send_interface`]).
+    #[must_use]
+    pub fn with_send_interface(mut self, interface: MulticastInterface) -> Self {
+        self.send_interface = Some(interface);
+        self
+    }
+
+    /// Check [`Self::send_interface`] against a socket of the given address
+    /// family (`ipv4`): an IPv4 socket takes an IPv4 address, an IPv6 socket
+    /// an interface index; a system interface name is refused (give the IPv4
+    /// address or the IPv6 index instead, from the host's interface table).
+    ///
+    /// # Errors
+    ///
+    /// [`SendInterfaceError::Name`] for a system interface name,
+    /// [`SendInterfaceError::Family`] for the other family's kind.
+    pub fn validate_send_interface(&self, ipv4: bool) -> Result<(), SendInterfaceError> {
+        let Some(interface) = &self.send_interface else {
+            return Ok(());
+        };
+        match interface {
+            MulticastInterface::Any => Ok(()),
+            MulticastInterface::V4(_) if ipv4 => Ok(()),
+            MulticastInterface::V6Index(_) if !ipv4 => Ok(()),
+            MulticastInterface::V4(_) | MulticastInterface::V6Index(_) => {
+                Err(SendInterfaceError::Family)
+            }
+            MulticastInterface::Name(name) => Err(SendInterfaceError::Name(name.clone())),
+        }
+    }
+
     /// The join interface is one value (`Any`, an IPv4 address, an IPv6 index,
     /// or a name the host resolves), so the former "interface address and
     /// interface index never set together" rule holds by construction. A name
@@ -80,9 +140,10 @@ impl UdpOptions {
     /// # Errors
     ///
     /// [`JoinMismatch::Group`] when the joined address is neither a multicast
-    /// group nor the unspecified address, [`JoinMismatch::Family`] when the interface kind cannot join the
-    /// group's address family, or [`JoinMismatch::SourceFamily`] when the
-    /// source-specific source is of the other family or is itself a group.
+    /// group nor the unspecified address, [`JoinMismatch::Family`] when the
+    /// interface kind cannot join the group's address family, or
+    /// [`JoinMismatch::SourceFamily`] when the source-specific source is of
+    /// the other family or is itself a group.
     pub fn validate(&self) -> Result<(), JoinMismatch> {
         let Some(join) = &self.join else {
             return Ok(());
@@ -263,6 +324,37 @@ impl InterfaceError {
     }
 }
 
+/// Why a [`UdpOptions::send_interface`] cannot be applied to a socket: the
+/// kind must match the socket's address family ([`MulticastInterface::V4`]
+/// for IPv4, [`MulticastInterface::V6Index`] for IPv6), and a system interface
+/// name is never resolved here.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum SendInterfaceError {
+    /// A system interface name was given: name the interface by its IPv4
+    /// address (an IPv4 socket) or its interface index (an IPv6 socket).
+    #[error(
+        "system interface names are not resolved for sending; give the interface's IPv4 address for an IPv4 socket or its index for an IPv6 socket: {0}"
+    )]
+    Name(alloc::string::String),
+    /// The interface kind does not match the socket's address family.
+    #[error(
+        "send interface kind does not match the socket's address family (give an IPv4 address for an IPv4 socket, an index for an IPv6 socket)"
+    )]
+    Family,
+}
+
+impl SendInterfaceError {
+    /// The reason in words, without the offending text.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Name(_) => "system interface names are not resolved for sending",
+            Self::Family => "send interface kind does not match the socket's address family",
+        }
+    }
+}
+
 /// Why a [`UdpOptions`] multicast join cannot be performed for its group.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -308,6 +400,18 @@ mod tests {
         assert!(!options.reuse_address);
         assert!(!options.reuse_port);
         assert_eq!(options.join, None);
+        assert_eq!(options.send_ttl, None);
+        assert_eq!(options.send_interface, None);
+    }
+
+    #[test]
+    fn the_send_setters_carry_ttl_and_interface() {
+        let interface = MulticastInterface::V4(Ipv4Addr::new(10, 0, 0, 2));
+        let options = UdpOptions::new()
+            .with_send_ttl(NonZeroU32::new(16).unwrap())
+            .with_send_interface(interface.clone());
+        assert_eq!(options.send_ttl, NonZeroU32::new(16));
+        assert_eq!(options.send_interface, Some(interface));
     }
 
     #[test]

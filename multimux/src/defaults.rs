@@ -69,6 +69,19 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// Whole 188-byte TS packets one `udp_push` datagram carries by default:
+/// seven, the RFC 2250 §2 maximum.
+pub(crate) const PUSH_DATAGRAM_PACKETS: u8 = 7;
+
+/// The range of `datagram_packets` a `udp_push` output accepts: one whole
+/// packet up to the RFC 2250 §2 maximum of seven.
+pub(crate) const PUSH_DATAGRAM_PACKETS_RANGE: (u8, u8) = (1, PUSH_DATAGRAM_PACKETS);
+
+/// Default `send_ttl` of a `udp_push` socket (both `udp://` and `rtp://`
+/// destinations): one hop, the RFC 1112 default an operator raises to cross
+/// routers.
+pub(crate) const PUSH_SEND_TTL: u32 = 1;
+
 /// The most samples a push's decode-order interleave holds while waiting
 /// for an earlier sample of another track: 512, `InterleaveLimits::for_profile`
 /// of the server profile (the origin's push interleave depth).
@@ -101,7 +114,7 @@ pub(crate) const PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
 pub(crate) const PUSH_INTERLEAVE_MAX_LEAD: Duration = Duration::from_secs(1);
 
 /// The caller's bounds for a push's decode-order interleave: every push
-/// transport (SRT, RTSP and RTMP) hands its muxer these values, so the order
+/// transport (SRT, RTSP, RTMP and UDP/RTP) hands its muxer these values, so the order
 /// the transport sees is the media's decode order rather than the order
 /// samples arrived in.
 #[must_use]

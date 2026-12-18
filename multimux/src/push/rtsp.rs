@@ -37,42 +37,25 @@
 //! [`transmux::rtp::Mp2tTransmissionClock`] — and nothing else.
 
 use crate::push::PushTransport;
+use crate::push::pacer::TsPacer;
 use broadcast_auth::Credentials;
 use broadcast_common::sdp::{SdpMedia, SdpMediaType};
-use broadcast_core::Serialize as _;
 use rtsp_runtime::client::{ClientEvent, ClientSession};
 use rtsp_runtime::sdp::session_description;
 
-use rtp_packet::Ssrc;
 use rtp_packet::payload::mp2t::PAYLOAD_TYPE as MP2T_PT;
-use rtp_packet::rtcp::{Error as RtcpError, SenderReport};
-use std::time::Instant;
+use rtp_packet::rtcp::Error as RtcpError;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use transmux::ir::TrackSpec;
 
-/// The sequence number the first RTP packet of a connection carries
-/// (RFC 3550 §5.1 leaves the start to the sender).
+use crate::push::WriteOutcome;
+pub use crate::push::rtcp::RTCP_SENDER_REPORT_INTERVAL;
+use crate::push::rtcp::SenderState;
+
+/// The sequence number the tests' recorded golden connection starts at.
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 const INITIAL_SEQ: u16 = 0;
-
-/// How often the push sends an RTCP sender report on interleaved channel 1
-/// (RFC 3550 §6.2; `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
-pub const RTCP_SENDER_REPORT_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
-
-/// NTP seconds between the Unix and NTP epochs (RFC 3550 §6.4.1;
-/// `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
-const NTP_UNIX_EPOCH_OFFSET_SECS: u64 = 2_208_988_800;
-
-/// Bits in the fractional word of an NTP timestamp (RFC 3550 §6.4.1;
-/// `private/specs-verified/rtp/rtcp-packet/rtcp.md`).
-const NTP_FRACTION_BITS: u32 = 32;
-
-/// The 90 kHz MP2T RTP clock (RFC 2250 §2) as a [`Timescale`].
-const RTP_CLOCK: broadcast_core::timescale::Timescale =
-    broadcast_core::timescale!(rtp_packet::payload::mp2t::CLOCK_RATE);
-
-/// The 32-bit space an RTP timestamp wraps in (RFC 3550 §5.1).
-const RTP_TIMESTAMP_SPACE: broadcast_common::modular::Modulus =
-    broadcast_common::modular::Modulus::new::<32>();
 
 /// The session name (`s=`) the push's SDP carries.
 const SESSION_NAME: &str = "multimux push";
@@ -90,6 +73,9 @@ pub struct RtspTransportConfig {
     /// Bounds on every awaited IO the push performs (SP6.1, defect 4): the
     /// OPTIONS/ANNOUNCE/SETUP/RECORD exchanges and each interleaved write.
     pub timeouts: broadcast_net::timeouts::Timeouts,
+    /// Limits of the PCR pacer that schedule the release of each RTP row
+    /// (live-edge preset unless overridden; the route's `pacer` keys win).
+    pub pacer: crate::push::pacer::PacerSpec,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
     /// wire output. `None` (production) draws both per connection.
     #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -118,6 +104,7 @@ impl Default for RtspTransportConfig {
         Self {
             credentials: None,
             timeouts: crate::source::default_timeouts(),
+            pacer: crate::push::pacer::PacerSpec::live_edge(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
             test_wire: None,
         }
@@ -133,6 +120,7 @@ impl std::fmt::Debug for RtspTransportConfig {
                 &self.credentials.as_ref().map(|_| "<redacted>"),
             )
             .field("timeouts", &self.timeouts)
+            .field("pacer", &self.pacer)
             .finish()
     }
 }
@@ -144,6 +132,13 @@ impl RtspTransportConfig {
     #[must_use]
     pub fn with_timeouts(mut self, timeouts: broadcast_net::timeouts::Timeouts) -> Self {
         self.timeouts = timeouts;
+        self
+    }
+
+    /// Set the PCR pacer limits.
+    #[must_use]
+    pub fn with_pacer(mut self, pacer: crate::push::pacer::PacerSpec) -> Self {
+        self.pacer = pacer;
         self
     }
 
@@ -163,31 +158,39 @@ impl RtspTransportConfig {
     }
 }
 
-/// The cumulative RTP counts an RTCP sender report carries.
-struct RtcpSenderState {
-    last_report: Option<Instant>,
-    packet_count: u32,
-    octet_count: u32,
+/// One RTP packet of a message being written: the RFC 2250 §2 wire bytes,
+/// the row's transmission-time timestamp, the row's TS octets and the instant
+/// the pacer releases it.
+struct PendingPacket {
+    bytes: Vec<u8>,
+    timestamp: u32,
+    octets: usize,
+    release: Option<broadcast_core::stage::Instant>,
 }
 
-impl RtcpSenderState {
-    fn new() -> Self {
-        Self {
-            last_report: None,
-            packet_count: 0,
-            octet_count: 0,
-        }
-    }
+/// The RTP packets of one message being written and the index of the first
+/// one not yet handed to the socket.
+struct PendingWrite {
+    packets: Vec<PendingPacket>,
+    next: usize,
+}
 
-    fn count_packet(&mut self) {
-        self.packet_count = self.packet_count.wrapping_add(1);
-    }
+/// The next pending RTP packet to write: its index in the pending list and
+/// the packet's wire bytes, row timestamp, TS octets and release instant.
+struct PendingStep {
+    index: usize,
+    bytes: Vec<u8>,
+    timestamp: u32,
+    octets: usize,
+    release: Option<broadcast_core::stage::Instant>,
+}
 
-    fn count_octets(&mut self, len: usize) {
-        self.octet_count = self
-            .octet_count
-            .wrapping_add(u32::try_from(len).unwrap_or(u32::MAX));
-    }
+/// Why a bounded message write stopped.
+enum WriteStop {
+    /// An individual write did not finish within its limit.
+    TimedOut,
+    /// The transport reported an error.
+    Error(RtspPushError),
 }
 
 /// The RTSP push transport: the rtsp-runtime async client adapter over an
@@ -224,9 +227,16 @@ pub struct RtspTransport {
     /// been written yet).
     record_report_owed: bool,
     /// Cumulative RTP counts and the last sender-report time (RFC 3550 §6.4.1).
-    rtcp: RtcpSenderState,
+    rtcp: SenderState,
     /// The connection's long-lived TS muxer (issue #1024).
     ts_mux: crate::push::TsPushMux,
+    /// Release schedule of the outgoing TS packets: each packet is held until
+    /// the moment its PCR assigns it (ISO/IEC 13818-1 §2.4.2.3).
+    pacer: TsPacer,
+    /// The message being written: its RTP packets, each one's release instant
+    /// and how many have left on the wire. It survives a cancelled or stalled
+    /// write so the next call resumes at the first unsent packet.
+    pending: Option<PendingWrite>,
     /// The bounded best-effort `TEARDOWN` task spawned by [`Self::close`],
     /// kept so the task is owned (its `JoinHandle` is not dropped
     /// fire-and-forget) and so a later `close` can abort a superseded one. It
@@ -310,23 +320,39 @@ impl PushTransport for RtspTransport {
         }
 
         #[cfg(all(test, feature = "whip", feature = "whep"))]
-        let wire = config.test_wire.unwrap_or_else(per_connection_wire);
+        let (wire, initial_seq) = match config.test_wire {
+            Some(wire) => (wire, INITIAL_SEQ),
+            None => (per_connection_wire(), crate::push::rtp_initial_seq()),
+        };
         #[cfg(not(all(test, feature = "whip", feature = "whep")))]
-        let wire = per_connection_wire();
+        let (wire, initial_seq) = (per_connection_wire(), crate::push::rtp_initial_seq());
         Ok(Self {
             client: Some(client),
             channel: 0,
             url: clean_url,
             publish_url: parsed,
-            stream: rtp_packet::payload::mp2t::Packetiser::new(wire.ssrc, INITIAL_SEQ),
+            stream: rtp_packet::payload::mp2t::Packetiser::new(wire.ssrc, initial_seq),
             wire,
             initial_offset: initial_rtp_timestamp(),
             clock: None,
             last_packet: None,
             first_row: None,
             record_report_owed: false,
-            rtcp: RtcpSenderState::new(),
+            rtcp: SenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: match TsPacer::new(
+                config.pacer.resolve().map_err(|key| {
+                    RtspPushError::Connect(RtspConnectError::Pacer(key.to_string()))
+                })?,
+            ) {
+                Ok(pacer) => pacer,
+                Err(error) => {
+                    return Err(RtspPushError::Connect(RtspConnectError::Pacer(
+                        error.to_string(),
+                    )));
+                }
+            },
+            pending: None,
             teardown: None,
         })
     }
@@ -358,16 +384,23 @@ impl PushTransport for RtspTransport {
     }
 
     async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
-        let rows = self.rows_from_payload(data)?;
-        self.send_rows(&rows).await?;
-        let due = self
-            .rtcp
-            .last_report
-            .is_none_or(|at| at.elapsed() >= RTCP_SENDER_REPORT_INTERVAL);
-        if due {
-            self.send_sender_report().await?;
+        match self.write_inner(data, None).await {
+            Ok(()) => Ok(()),
+            Err(WriteStop::Error(error)) => Err(error),
+            Err(WriteStop::TimedOut) => Ok(()),
         }
-        Ok(())
+    }
+
+    async fn write_message_within(
+        &mut self,
+        message: &[u8],
+        limit: Duration,
+    ) -> WriteOutcome<Self::Error> {
+        match self.write_inner(message, Some(limit)).await {
+            Ok(()) => WriteOutcome::Written,
+            Err(WriteStop::TimedOut) => WriteOutcome::TimedOut,
+            Err(WriteStop::Error(error)) => WriteOutcome::Failed(error),
+        }
     }
 
     /// Drop the connection, first sending a bounded, best-effort `TEARDOWN`
@@ -428,6 +461,106 @@ fn map_rtsp_error(e: rtsp_runtime::Error) -> RtspPushError {
 }
 
 impl RtspTransport {
+    /// The next packet of the message being written.
+    fn next_pending(&self) -> Option<PendingStep> {
+        let pending = self.pending.as_ref()?;
+        let packet = pending.packets.get(pending.next)?;
+        Some(PendingStep {
+            index: pending.next,
+            bytes: packet.bytes.clone(),
+            timestamp: packet.timestamp,
+            octets: packet.octets,
+            release: packet.release,
+        })
+    }
+
+    /// Write one message's RTP packets, each at the instant the pacer gives
+    /// its row, with every individual socket write bounded by `limit` (a
+    /// pacer wait is never bounded nor counted). A cancelled or stalled write
+    /// leaves the unsent packets pending so the next call resumes at the
+    /// first unsent one; once every packet has left, the periodic sender
+    /// report is written if due.
+    async fn write_inner(&mut self, data: &[u8], limit: Option<Duration>) -> Result<(), WriteStop> {
+        if !data.len().is_multiple_of(mpeg_ts::ts::TS_PACKET_SIZE) {
+            return Err(WriteStop::Error(RtspPushError::Protocol(
+                RtspProtocolError::NotTsAligned,
+            )));
+        }
+        if self.pending.is_none() {
+            let rows = self.rows_from_payload(data).map_err(WriteStop::Error)?;
+            let pcr_pid = self.ts_mux.pcr_pid().map(|pid| pid.value());
+            let releases = self.pacer.observe(
+                data,
+                pcr_pid,
+                rtp_packet::payload::mp2t::TS_PACKETS_PER_PACKET,
+            );
+            let mut packets = Vec::new();
+            for (row_index, row) in rows.iter().enumerate() {
+                let release = releases.get(row_index).copied();
+                let row_packets = self
+                    .stream
+                    .packetise(&row.payload, row.timestamp)
+                    .map_err(|error| WriteStop::Error(RtspPushError::Protocol(error.into())))?;
+                for bytes in row_packets {
+                    packets.push(PendingPacket {
+                        bytes,
+                        timestamp: row.timestamp,
+                        octets: row.payload.len(),
+                        release,
+                    });
+                }
+            }
+            self.pending = Some(PendingWrite { packets, next: 0 });
+        }
+        let channel = self.channel;
+        while let Some(PendingStep {
+            index,
+            bytes,
+            timestamp,
+            octets,
+            release,
+        }) = self.next_pending()
+        {
+            if let Some(at) = release {
+                self.pacer.wait_until(at).await;
+            }
+            let client = self.client.as_mut().ok_or_else(|| {
+                WriteStop::Error(RtspPushError::Connect(RtspConnectError::NotConnected))
+            })?;
+            let write = client.send_interleaved(channel, &bytes);
+            let result = match limit {
+                Some(limit) => match tokio::time::timeout(limit, write).await {
+                    Ok(result) => result.map_err(map_rtsp_error),
+                    Err(_) => return Err(WriteStop::TimedOut),
+                },
+                None => write.await.map_err(map_rtsp_error),
+            };
+            result.map_err(WriteStop::Error)?;
+            if let Some(pending) = self.pending.as_mut() {
+                pending.next = index + 1;
+            }
+            self.rtcp.count_packet(octets);
+            let first_packet = self.first_row.is_none();
+            if first_packet {
+                self.first_row = Some(timestamp);
+            }
+            if first_packet && self.record_report_owed {
+                self.record_report_owed = false;
+                self.write_sender_report(timestamp)
+                    .await
+                    .map_err(WriteStop::Error)?;
+            }
+            self.last_packet = Some((timestamp, Instant::now()));
+        }
+        self.pending = None;
+        let now = Instant::now();
+        let due = self.rtcp.last_report().is_none() || self.rtcp.periodic_due(now);
+        if due {
+            self.send_sender_report().await.map_err(WriteStop::Error)?;
+        }
+        Ok(())
+    }
+
     /// Send the periodic RFC 3550 §6.4.1 sender report, at
     /// [`RTCP_SENDER_REPORT_INTERVAL`] after the previous one.
     ///
@@ -435,21 +568,8 @@ impl RtspTransport {
     /// instant: the RTP timestamp is the last packet's timestamp plus the
     /// wall time elapsed since that packet was sent, on the 90 kHz clock.
     async fn send_sender_report(&mut self) -> Result<(), RtspPushError> {
-        let now = Instant::now();
-        let (base, elapsed_ticks) = match self.last_packet {
-            Some((stamp, at)) => {
-                let elapsed = now.saturating_duration_since(at);
-                let ticks = broadcast_core::timescale::from_duration(
-                    elapsed,
-                    RTP_CLOCK,
-                    broadcast_core::timescale::Rounding::Floor,
-                );
-                (stamp, ticks)
-            }
-            None => (self.initial_offset, 0),
-        };
         let rtp_timestamp =
-            u32::try_from(RTP_TIMESTAMP_SPACE.add(u64::from(base), elapsed_ticks)).unwrap_or(base);
+            SenderState::report_timestamp(Instant::now(), self.last_packet, self.initial_offset);
         self.write_sender_report(rtp_timestamp).await
     }
 
@@ -458,26 +578,10 @@ impl RtspTransport {
     /// interleaved channel.
     async fn write_sender_report(&mut self, rtp_timestamp: u32) -> Result<(), RtspPushError> {
         let now = Instant::now();
-        let wall = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default();
-        let ntp_msw = wall.as_secs().wrapping_add(NTP_UNIX_EPOCH_OFFSET_SECS) as u32;
-        let ntp_lsw = ((wall.subsec_nanos() as u64) << NTP_FRACTION_BITS)
-            / broadcast_core::units::NANOS_PER_SEC;
-        let report = SenderReport::new(
-            Ssrc::new(self.wire.ssrc),
-            ntp_msw,
-            ntp_lsw as u32,
-            rtp_timestamp,
-            self.rtcp.packet_count,
-            self.rtcp.octet_count,
-            Vec::new(),
-        );
-        let mut bytes = vec![0u8; report.serialized_len()];
-        let written = report
-            .serialize_into(&mut bytes)
-            .map_err(|e| RtspPushError::Protocol(RtspProtocolError::SenderReport(e)))?;
-        bytes.truncate(written);
+        let bytes = self
+            .rtcp
+            .report_bytes(self.wire.ssrc, rtp_timestamp)
+            .map_err(|error| RtspPushError::Protocol(RtspProtocolError::SenderReport(error)))?;
         let channel = self.channel + 1;
         let client = self
             .client
@@ -487,7 +591,7 @@ impl RtspTransport {
             .send_interleaved(channel, &bytes)
             .await
             .map_err(map_rtsp_error)?;
-        self.rtcp.last_report = Some(now);
+        self.rtcp.reported(now);
         Ok(())
     }
 
@@ -495,7 +599,8 @@ impl RtspTransport {
     /// return its RTP rows, every one stamped at once; not-whole-TS-packets
     /// are refused. Before the muxer knows its PCR PID (no track announced)
     /// there is no PCR timeline: rows take the connection's initial timestamp.
-    /// When the muxer moves its PCR to another PID, the clock follows it.
+    /// When the muxer moves its PCR to another PID, the clock and the pacer
+    /// follow it.
     fn rows_from_payload(
         &mut self,
         data: &[u8],
@@ -527,49 +632,6 @@ impl RtspTransport {
                 })
                 .collect(),
         })
-    }
-
-    /// Write each ready row as one RTP packet (RFC 2250 §2: at most seven TS
-    /// packets), stamped with the row's transmission-time timestamp.
-    async fn send_rows(&mut self, rows: &[transmux::rtp::Mp2tRtpRow]) -> Result<(), RtspPushError> {
-        let channel = self.channel;
-        let mut packets = Vec::with_capacity(rows.len());
-        for row in rows {
-            let mut row_packets = self
-                .stream
-                .packetise(&row.payload, row.timestamp)
-                .map_err(|e| RtspPushError::Protocol(e.into()))?;
-            for packet in row_packets.drain(..) {
-                packets.push((packet, row.timestamp, row.payload.len()));
-            }
-        }
-        if packets.is_empty() {
-            return Ok(());
-        }
-        for (index, (packet, timestamp, octets)) in packets.iter().enumerate() {
-            let client = self
-                .client
-                .as_mut()
-                .ok_or_else(|| RtspPushError::Connect(RtspConnectError::NotConnected))?;
-            client
-                .send_interleaved(channel, packet)
-                .await
-                .map_err(map_rtsp_error)?;
-            self.rtcp.count_packet();
-            self.rtcp.count_octets(*octets);
-            self.last_packet = Some((*timestamp, Instant::now()));
-            if self.first_row.is_none() {
-                self.first_row = Some(*timestamp);
-            }
-            if index == 0
-                && self.record_report_owed
-                && let Some(first) = self.first_row
-            {
-                self.record_report_owed = false;
-                self.write_sender_report(first).await?;
-            }
-        }
-        Ok(())
     }
 }
 
@@ -663,6 +725,10 @@ pub enum RtspConnectError {
     /// The client has not connected (or was closed) when a send was attempted.
     #[error("not connected")]
     NotConnected,
+    /// The configured PCR pacer limits were refused: the key or the
+    /// pacer's own message.
+    #[error("invalid pacer configuration: {0}")]
+    Pacer(String),
 }
 
 /// Why an RTSP push failed at the protocol layer.
@@ -698,17 +764,6 @@ mod tests {
     use super::*;
     use rtp_packet::payload::mp2t::MAX_PAYLOAD as MP2T_MAX_PAYLOAD;
 
-    #[test]
-    fn rtcp_counters_wrap_at_the_32_bit_boundary() {
-        let mut state = RtcpSenderState::new();
-        state.packet_count = u32::MAX;
-        state.octet_count = u32::MAX - 1;
-        state.count_packet();
-        state.count_octets(3);
-        assert_eq!(state.packet_count, 0);
-        assert_eq!(state.octet_count, 1);
-    }
-
     /// A fixed SSRC and a fresh clock origin, so a test can assert the exact
     /// bytes (the timestamp itself is the one field a wall clock sets).
     fn test_wire() -> RtpWireState {
@@ -731,8 +786,10 @@ mod tests {
             last_packet: None,
             first_row: None,
             record_report_owed: false,
-            rtcp: RtcpSenderState::new(),
+            rtcp: SenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
+            pending: None,
             teardown: None,
         }
     }
@@ -787,8 +844,10 @@ mod tests {
             last_packet: None,
             first_row: None,
             record_report_owed: false,
-            rtcp: RtcpSenderState::new(),
+            rtcp: SenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
+            pending: None,
             teardown: None,
         };
         let shown = format!("{transport:?}");
@@ -896,8 +955,10 @@ mod tests {
             last_packet: None,
             first_row: None,
             record_report_owed: false,
-            rtcp: RtcpSenderState::new(),
+            rtcp: SenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
+            pending: None,
             teardown: None,
         };
         assert!(matches!(
@@ -928,8 +989,10 @@ mod tests {
             last_packet: None,
             first_row: None,
             record_report_owed: false,
-            rtcp: RtcpSenderState::new(),
+            rtcp: SenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
+            pending: None,
             teardown: None,
         };
         let debug = format!("{transport:?}");
@@ -985,8 +1048,10 @@ mod tests {
             last_packet: None,
             first_row: None,
             record_report_owed: false,
-            rtcp: RtcpSenderState::new(),
+            rtcp: SenderState::new(),
             ts_mux: crate::push::TsPushMux::new(),
+            pacer: TsPacer::live_edge_at(tokio::time::Instant::now()),
+            pending: None,
             teardown: None,
         };
         // No runtime is active here; close() must not panic. (A `None` client

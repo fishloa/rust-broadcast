@@ -44,9 +44,22 @@
 pub(crate) mod cmaf;
 pub(crate) mod dashif;
 pub(crate) mod egress;
+pub(crate) mod pacer;
+pub(crate) mod rtcp;
 pub mod rtmp;
 pub mod rtsp;
 pub mod srt;
+pub mod udp;
+
+pub use pacer::{PacerSpec, pacer_defaults};
+pub use udp::{UdpPushError, UdpTransport, UdpTransportConfig};
+
+/// A connection's initial RTP sequence number (RFC 3550 §5.1 leaves it to
+/// the sender; drawn from the OS random source like the SSRC).
+pub(crate) fn rtp_initial_seq() -> u16 {
+    let space = broadcast_common::modular::Modulus::new::<{ u16::BITS }>();
+    u16::try_from(space.reduce(u64::from(crate::secure_random::ssrc()))).unwrap_or(0)
+}
 
 /// What a push session's TS muxer holds back while the PCR track is silent:
 /// 64 MiB, multimux's own default.
@@ -115,6 +128,18 @@ impl PushErrorKind for SendMediaError {
             SendMediaError::Transport(_) => PushErrorClass::Reconnect,
         }
     }
+}
+
+/// How one bounded message write ended ([`PushTransport::write_message_within`]).
+#[non_exhaustive]
+#[derive(Debug)]
+pub enum WriteOutcome<E> {
+    /// Every wire write of the message completed.
+    Written,
+    /// One individual wire write did not complete within its limit.
+    TimedOut,
+    /// The transport reported a failure.
+    Failed(E),
 }
 
 /// Why framing a sample failed: the muxer's own error, or a track/codec the
@@ -364,6 +389,34 @@ pub trait PushTransport: Send + 'static {
     /// produced (RTMP overrides this instead).
     async fn write_message(&mut self, message: &[u8]) -> Result<(), Self::Error> {
         self.send(message).await
+    }
+
+    /// [`write_message`](Self::write_message) with each individual wire write
+    /// (one datagram, one RTP packet, one protocol write) bounded by `limit`:
+    /// a stalled peer times out after `limit`, while a wait the transport's
+    /// own schedule asks for (PCR pacing) is never counted against it, and
+    /// never cut by `limit`. A message interrupted part-way through resumes
+    /// from its first unsent write on the next call. The default bounds the
+    /// whole `write_message` call.
+    async fn write_message_within(
+        &mut self,
+        message: &[u8],
+        limit: Duration,
+    ) -> WriteOutcome<Self::Error> {
+        match tokio::time::timeout(limit, self.write_message(message)).await {
+            Ok(Ok(())) => WriteOutcome::Written,
+            Ok(Err(error)) => WriteOutcome::Failed(error),
+            Err(_) => WriteOutcome::TimedOut,
+        }
+    }
+
+    /// Whether a message write cut off part-way (its future dropped by a
+    /// cancel or a timeout) can be resumed: the next write of the same message
+    /// continues from its first unsent wire write, so the peer never sees a
+    /// partial unit. Default `false`: the peer's view of the stream may end
+    /// mid-message, and nothing may be written after it.
+    fn resumes_interrupted_writes(&self) -> bool {
+        false
     }
 
     /// Optional session setup before the first `send` — e.g.
@@ -623,6 +676,16 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// off mid-message ([`PushTransportEgress::write_cut_off`]): a tail written
 /// after a partial message would reach the peer as a corrupt stream, so the
 /// transport is closed without it.
+///
+/// A paced transport (UDP/RTP) keeps pacing the tail on its PCR schedule:
+/// [`PUSH_CLOSE_FLUSH_TIMEOUT`] bounds the whole tail write, its pacing waits
+/// included (unlike a driving-loop flush, where only each wire write is
+/// bounded), so a tail longer than the bound is cut there and the close still
+/// ends inside the egress rebind grace. The decode-order interleave can hold
+/// more than its lead of media: a track that keeps sending is waited for
+/// however far behind it runs, and only the interleave's sample and byte
+/// limits bound that hold, so a tail can be longer than the bound and is cut
+/// at it, on a whole datagram.
 pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
     if egress.write_cut_off() {
         tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
@@ -965,6 +1028,20 @@ async fn drive_push_counted<T: PushTransport>(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod initial_seq_tests {
+    use super::*;
+
+    #[test]
+    fn the_rtp_initial_sequence_is_drawn_from_the_os_random_source() {
+        let values: std::collections::BTreeSet<u16> = (0..64).map(|_| rtp_initial_seq()).collect();
+        assert!(
+            values.len() > 1,
+            "the initial sequence number must vary: {values:?}"
+        );
     }
 }
 

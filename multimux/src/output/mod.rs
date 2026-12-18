@@ -136,6 +136,39 @@ pub enum OutputKind {
         #[serde(default)]
         /// Reconnect timing for a dropped RTSP push; omitted uses the route's policy.
         reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// Overrides over the live-edge PCR pacer preset; omitted uses the preset.
+        pacer: Option<crate::config::PacerSpec>,
+    },
+    /// Push raw MPEG-2 TS in UDP datagrams (`udp://host:port`) or RFC 2250
+    /// RTP (`rtp://host:port`). Issue #5018.
+    ///
+    /// For an `rtp://` destination the RTP data goes to `port` and the RTCP
+    /// sender reports go to `port + 1` (RFC 3550 §11); there is no RTCP-mux
+    /// option, so the destination must keep `port + 1` free for RTCP, port
+    /// 65535 is refused at config validation, and an odd port is accepted
+    /// though §11 recommends an even one (RTCP on `port + 2` then). A raw
+    /// `udp://` destination needs no RTCP port.
+    #[serde(rename = "udp_push")]
+    UdpPush {
+        /// Destination URL: `udp://host:port` (raw TS) or `rtp://host:port`
+        /// (RFC 2250 RTP; RTCP sender reports go to `port + 1`, RFC 3550 §11).
+        url: String,
+        #[serde(default)]
+        /// Container format to push; omitted means the route's default push format.
+        format: Option<crate::config::PushFormat>,
+        #[serde(default)]
+        /// Reconnect timing for a dropped push; omitted uses the route's policy.
+        reconnect: Option<broadcast_net::backoff::ReconnectPolicy>,
+        /// Socket options of the sending socket, as sibling keys.
+        #[serde(default, flatten)]
+        socket: crate::config::UdpSocketSpec,
+        /// Whole 188-byte TS packets per datagram, 1 to 7 (default 7).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        datagram_packets: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        /// Overrides over the live-edge PCR pacer preset; omitted uses the preset.
+        pacer: Option<crate::config::PacerSpec>,
     },
     /// Push the route as an HLS presentation of its fMP4 segments to a
     /// DASH-IF Live Media Ingest Interface-2 receiving entity (#4538), driven
@@ -223,11 +256,29 @@ impl std::fmt::Debug for OutputKind {
                 url,
                 format,
                 reconnect,
+                pacer,
             } => f
                 .debug_struct("RtspPush")
                 .field("url", &crate::redact::redact_destination(url))
                 .field("format", format)
                 .field("reconnect", reconnect)
+                .field("pacer", pacer)
+                .finish(),
+            OutputKind::UdpPush {
+                url,
+                format,
+                reconnect,
+                socket,
+                datagram_packets,
+                pacer,
+            } => f
+                .debug_struct("UdpPush")
+                .field("url", &crate::redact::redact_destination(url))
+                .field("format", format)
+                .field("reconnect", reconnect)
+                .field("socket", socket)
+                .field("datagram_packets", datagram_packets)
+                .field("pacer", pacer)
                 .finish(),
             OutputKind::DashifPush(spec) => f.debug_tuple("DashifPush").field(spec).finish(),
             OutputKind::DashifCmafPush(spec) => {
@@ -262,6 +313,7 @@ impl OutputKind {
             OutputKind::SrtPush { .. } => "srt_push",
             OutputKind::RtmpPush { .. } => "rtmp_push",
             OutputKind::RtspPush { .. } => "rtsp_push",
+            OutputKind::UdpPush { .. } => "udp_push",
             OutputKind::DashifPush(_) => "dashif_push",
             OutputKind::DashifCmafPush(_) => "dashif_cmaf_push",
             OutputKind::Custom { type_tag, .. } => type_tag,
@@ -279,6 +331,7 @@ impl OutputKind {
             OutputKind::SrtPush { .. }
                 | OutputKind::RtmpPush { .. }
                 | OutputKind::RtspPush { .. }
+                | OutputKind::UdpPush { .. }
                 | OutputKind::DashifPush(_)
                 | OutputKind::DashifCmafPush(_)
         )
@@ -336,6 +389,7 @@ impl OutputKind {
             OutputKind::SrtPush { .. }
             | OutputKind::RtmpPush { .. }
             | OutputKind::RtspPush { .. }
+            | OutputKind::UdpPush { .. }
             | OutputKind::DashifPush(_)
             | OutputKind::DashifCmafPush(_) => Err(crate::MultimuxError::OutputNotBuildable {
                 kind: self.name().to_string(),
@@ -410,7 +464,16 @@ mod tests {
         assert!(push(|url| OutputKind::RtspPush {
             url,
             format: None,
-            reconnect: None
+            reconnect: None,
+            pacer: None,
+        }));
+        assert!(push(|url| OutputKind::UdpPush {
+            socket: crate::config::UdpSocketSpec::default(),
+            url,
+            format: None,
+            reconnect: None,
+            datagram_packets: None,
+            pacer: None,
         }));
         for http in [
             OutputKind::LlHls,
@@ -443,12 +506,21 @@ mod tests {
             url: "rtsp://u:p4ss@cam.example/ingest/KEY".to_string(),
             format: None,
             reconnect: None,
+            pacer: None,
+        };
+        let udp = OutputKind::UdpPush {
+            socket: crate::config::UdpSocketSpec::default(),
+            url: "udp://u:p4ss@239.0.0.1:5000/KEY".to_string(),
+            format: None,
+            reconnect: None,
+            datagram_packets: None,
+            pacer: None,
         };
         let custom = OutputKind::Custom {
             type_tag: "plugin".to_string(),
             params: serde_json::json!({"api_key": "k-123456"}),
         };
-        let all = format!("{rtmp:?} {srt:?} {rtsp:?} {custom:?}");
+        let all = format!("{rtmp:?} {srt:?} {rtsp:?} {udp:?} {custom:?}");
         for secret in [
             "hunter2",
             "admin",
@@ -500,6 +572,15 @@ mod tests {
             url: "rtsp://h/x".into(),
             format: None,
             reconnect: None,
+            pacer: None,
+        };
+        let udp = OutputKind::UdpPush {
+            socket: crate::config::UdpSocketSpec::default(),
+            url: "udp://239.0.0.1:5000".into(),
+            format: None,
+            reconnect: None,
+            datagram_packets: None,
+            pacer: None,
         };
         let whep = OutputKind::Whep {
             listen: "127.0.0.1:0".into(),
@@ -508,6 +589,7 @@ mod tests {
             (&srt, "srt_push"),
             (&rtmp, "rtmp_push"),
             (&rtsp, "rtsp_push"),
+            (&udp, "udp_push"),
             (&whep, "whep"),
         ] {
             assert_eq!(kind.name(), label);

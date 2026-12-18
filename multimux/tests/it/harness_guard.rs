@@ -74,6 +74,11 @@ const SLEEP_ALLOW: &[&str] = &[
     // The shared hang-guard wait and its poll pacing, extracted from these
     // same allowlisted pollers.
     "shared_it.rs",
+    // The paced UDP/RTP push tests: a hang guard on the paced push and the
+    // ffprobe oracle, an idle-drain window after the last datagram, and a
+    // head start for ffprobe to bind its UDP receiver before the push starts
+    // (no bind event to await from a child process).
+    "push_udp_rtp.rs",
     // The paced HTTP origin that delivers a capture at a real-time-ish rate, hang-guard
     // polls on the playlist and admin status, and one fixed 1 s dwell proving a strict
     // route stays empty after it has reported.

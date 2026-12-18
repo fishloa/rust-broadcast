@@ -439,6 +439,14 @@ pub enum ConfigField {
     RoutesOutputsReconnectBackoffSteps,
     /// The config field `routes.outputs[].url` failed validation.
     RoutesOutputsUrl,
+    /// The config field `routes.outputs[].datagram_packets` failed validation.
+    RoutesOutputsDatagramPackets,
+    /// The config field `routes.outputs[].send_ttl` failed validation.
+    RoutesOutputsSendTtl,
+    /// The config field `routes.outputs[].send_interface` failed validation.
+    RoutesOutputsSendInterface,
+    /// The config field `routes.outputs[].pacer` failed validation.
+    RoutesOutputsPacer,
     /// The config field `routes.outputs[].client_certificate` failed validation.
     RoutesOutputsClientCertificate,
     /// The config field `routes.outputs[].delete_after_secs` failed validation.
@@ -527,6 +535,10 @@ impl ConfigField {
             Self::RoutesOutputsReconnectBackoffCap => "routes.outputs[].reconnect.backoff.cap",
             Self::RoutesOutputsReconnectBackoffSteps => "routes.outputs[].reconnect.backoff.steps",
             Self::RoutesOutputsUrl => "routes.outputs[].url",
+            Self::RoutesOutputsDatagramPackets => "routes.outputs[].datagram_packets",
+            Self::RoutesOutputsSendTtl => "routes.outputs[].send_ttl",
+            Self::RoutesOutputsSendInterface => "routes.outputs[].send_interface",
+            Self::RoutesOutputsPacer => "routes.outputs[].pacer",
             Self::RoutesOutputsClientCertificate => "routes.outputs[].client_certificate",
             Self::RoutesOutputsDeleteAfterSecs => "routes.outputs[].delete_after_secs",
             Self::RoutesOutputsPlaylistName => "routes.outputs[].playlist_name",

@@ -575,6 +575,118 @@ pub fn free_udp_port() -> u16 {
     panic!("no free UDP port in {UDP_RANGE_START}..+{UDP_RANGE_LEN}");
 }
 
+/// The first port of the range [`free_udp_port_pair`] hands out: the even
+/// ports of [`free_udp_port`]'s range, each with the odd port after it.
+const UDP_PAIR_START: u16 = UDP_RANGE_START;
+/// How many even/odd port pairs the range holds.
+const UDP_PAIR_COUNT: u16 = UDP_RANGE_LEN / 2;
+
+static UDP_PAIR_NEXT: AtomicU32 = AtomicU32::new(0);
+static UDP_PAIR_SEED: OnceLock<u32> = OnceLock::new();
+
+/// A loopback port pair for an RTP test: `port` (even) and `rtcp_port`
+/// (`port + 1`), both bound on `127.0.0.1` and held by this guard until it is
+/// dropped, so no sibling test — nor another process's bind on a port
+/// [`free_udp_port`] handed out — can take either while the test lives. An
+/// `rtp://` push sends its RTCP sender reports to `port + 1` (RFC 3550 §11),
+/// so a receiver that binds only `port` would otherwise leave `port + 1` free
+/// for another test's raw `udp://` receiver to claim and misread the reports.
+///
+/// # Panics
+/// If no pair of the range can be bound on both ports.
+#[must_use]
+pub fn free_udp_port_pair() -> UdpPortPair {
+    let span = u32::from(UDP_PAIR_COUNT);
+    let seed = *UDP_PAIR_SEED.get_or_init(|| {
+        u32::try_from(RandomState::new().build_hasher().finish() % u64::from(span))
+            .expect("below span")
+    });
+    for _ in 0..span {
+        let step = UDP_PAIR_NEXT.fetch_add(1, Ordering::Relaxed);
+        let index = u16::try_from((seed + step) % span).expect("below span");
+        let port = UDP_PAIR_START + index * 2;
+        let Some(rtcp_port) = port.checked_add(1) else {
+            continue;
+        };
+        let Ok(data) = UdpSocket::bind(("127.0.0.1", port)) else {
+            continue;
+        };
+        let Ok(rtcp) = UdpSocket::bind(("127.0.0.1", rtcp_port)) else {
+            continue;
+        };
+        // Non-blocking, as tokio's `UdpSocket::from_std` requires.
+        if data.set_nonblocking(true).is_err() || rtcp.set_nonblocking(true).is_err() {
+            continue;
+        }
+        return UdpPortPair {
+            port,
+            rtcp_port,
+            data: Some(data),
+            rtcp: Some(rtcp),
+        };
+    }
+    panic!(
+        "no free UDP port pair in {UDP_PAIR_START}..+{}",
+        u32::from(UDP_PAIR_COUNT) * 2
+    );
+}
+
+/// A loopback RTP/RTCP port pair: an even UDP port and the next one, both
+/// bound on `127.0.0.1` and held until dropped (see [`free_udp_port_pair`]).
+#[derive(Debug)]
+pub struct UdpPortPair {
+    port: u16,
+    rtcp_port: u16,
+    data: Option<UdpSocket>,
+    rtcp: Option<UdpSocket>,
+}
+
+impl UdpPortPair {
+    /// The even data port.
+    #[must_use]
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// The RTCP port, `port + 1`.
+    #[must_use]
+    pub fn rtcp_port(&self) -> u16 {
+        self.rtcp_port
+    }
+
+    /// Hand the data socket over, keeping the RTCP port bound until the pair
+    /// is dropped. `None` after the data socket was taken.
+    #[must_use]
+    pub fn take_data(&mut self) -> Option<UdpSocket> {
+        self.data.take()
+    }
+
+    /// Hand the RTCP socket over, keeping the data port bound until the pair
+    /// is dropped. `None` after the RTCP socket was taken.
+    #[must_use]
+    pub fn take_rtcp(&mut self) -> Option<UdpSocket> {
+        self.rtcp.take()
+    }
+
+    /// Take both bound sockets: the data socket on `port` and the RTCP socket
+    /// on `port + 1`.
+    #[must_use]
+    pub fn into_sockets(self) -> (UdpSocket, UdpSocket) {
+        (
+            self.data.expect("the data socket was already taken"),
+            self.rtcp.expect("the RTCP socket was already taken"),
+        )
+    }
+
+    /// Drop the data socket so another process (a tool binding `port`) can
+    /// take it, keeping `port + 1` bound; returns the port.
+    #[must_use]
+    pub fn release_data(mut self) -> (u16, Self) {
+        self.data = None;
+        (self.port, self)
+    }
+}
+
 /// A TCP port that was free on loopback a moment ago.
 ///
 /// # Panics

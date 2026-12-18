@@ -16,7 +16,7 @@ the runtime crates this one builds on.
 **It does:** ingest over `rtsp`, `rtp`, `ts_udp`, `ts_http`, `srt`, `hls_pull`,
 `dash_pull`, `smooth_pull`, `rtmp`, `dashif_ingest`, `whip` (feature) and
 `file`; serve `llhls`, `dash`, `ll_dash`, `smooth`, `ts_hls`, `catchup` and
-push re-egress (`srt_push`/`rtmp_push`/`rtsp_push`) plus `whep` (feature);
+push re-egress (`srt_push`/`rtmp_push`/`rtsp_push`/`udp_push` for `udp://` and `rtp://` targets) plus `whep` (feature);
 one shared output credential across every route; a runtime admin API;
 durable DVR segments; a plugin registry for third-party schemes.
 

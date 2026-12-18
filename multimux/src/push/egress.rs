@@ -85,7 +85,7 @@ use media_plane::egress::{NegotiationOutcome, PushEgress, TrackSelection};
 use media_plane::trunk::SampleCursorItem;
 use transmux::ir::TrackSpec;
 
-use crate::push::{MuxError, PushTransport, SendMediaError};
+use crate::push::{MuxError, PushTransport, SendMediaError, WriteOutcome};
 
 /// [`PushEgress`] over an owned `T: PushTransport` — see the module doc.
 pub struct PushTransportEgress<T: PushTransport> {
@@ -195,21 +195,26 @@ impl<T: PushTransport> PushTransportEgress<T> {
     /// hold still keeps.
     pub async fn flush_transmit(&mut self) -> Result<(), SendMediaError> {
         self.drain_ready()?;
-        while let Some(message) = self.outbound.pop_front() {
-            self.write_cut_off = true;
+        while let Some(message) = self.outbound.front() {
+            let message = message.clone();
+            self.write_cut_off = !self.transport.resumes_interrupted_writes();
             self.transport
                 .write_message(&message)
                 .await
                 .map_err(|e| SendMediaError::Transport(Box::new(e)))?;
             self.write_cut_off = false;
+            self.outbound.pop_front();
             self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
         }
         Ok(())
     }
 
     /// Whether a write began and never finished (its future was cancelled or
-    /// timed out, or the transport failed part-way): the peer's view of the
-    /// stream ends mid-message, so nothing more may be written after it.
+    /// timed out, or the transport failed part-way) on a transport that cannot
+    /// resume it ([`PushTransport::resumes_interrupted_writes`]): the peer's
+    /// view of the stream ends mid-message, so nothing more may be written
+    /// after it. A resumable write (UDP/RTP: whole datagrams, the unsent ones
+    /// kept pending) never cuts the stream off.
     pub fn write_cut_off(&self) -> bool {
         self.write_cut_off
     }
@@ -246,17 +251,33 @@ impl<T: PushTransport> PushTransportEgress<T> {
         cancel: &tokio_util::sync::CancellationToken,
         limit: std::time::Duration,
     ) -> FlushOutcome {
-        tokio::select! {
-            () = cancel.cancelled() => FlushOutcome::Cancelled,
-            r = tokio::time::timeout(limit, self.flush_transmit()) => match r {
-                Err(_) => FlushOutcome::TimedOut,
-                Ok(Ok(())) => FlushOutcome::Flushed,
-                Ok(Err(SendMediaError::Transport(err))) => {
-                    FlushOutcome::Failed(MuxError::Transport(err))
-                }
-                Ok(Err(err)) => FlushOutcome::MuxFailed(err),
-            },
+        match self.drain_ready() {
+            Ok(()) => {}
+            Err(SendMediaError::Transport(err)) => {
+                return FlushOutcome::Failed(MuxError::Transport(err));
+            }
+            Err(err) => return FlushOutcome::MuxFailed(err),
         }
+        while let Some(message) = self.outbound.front() {
+            let message = message.clone();
+            self.write_cut_off = !self.transport.resumes_interrupted_writes();
+            let outcome = tokio::select! {
+                () = cancel.cancelled() => return FlushOutcome::Cancelled,
+                outcome = self.transport.write_message_within(&message, limit) => outcome,
+            };
+            match outcome {
+                WriteOutcome::Written => {
+                    self.write_cut_off = false;
+                    self.outbound.pop_front();
+                    self.bytes_sent = self.bytes_sent.saturating_add(message.len() as u64);
+                }
+                WriteOutcome::TimedOut => return FlushOutcome::TimedOut,
+                WriteOutcome::Failed(error) => {
+                    return FlushOutcome::Failed(MuxError::Transport(Box::new(error)));
+                }
+            }
+        }
+        FlushOutcome::Flushed
     }
 
     /// `tracks` filtered to what `self.transport` can carry — the one

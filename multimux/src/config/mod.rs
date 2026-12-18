@@ -463,6 +463,16 @@ pub struct UdpSocketSpec {
     /// `source::udp`'s per-OS multicast-sharing note. Defaults to `false`.
     #[serde(default)]
     pub reuse_port: bool,
+    /// Send TTL (IPv4 multicast TTL / IPv6 hop limit) of a `udp_push` or
+    /// `rtp_push` socket; `None` keeps the OS default (1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_ttl: Option<u32>,
+    /// Interface a `udp_push` socket sends datagrams from: the interface's
+    /// IPv4 address for an IPv4 destination or its interface index (a
+    /// decimal number) for an IPv6 destination; `None` leaves the OS route's
+    /// choice. A system interface name is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_interface: Option<String>,
 }
 
 impl std::fmt::Debug for UdpSocketSpec {
@@ -472,6 +482,8 @@ impl std::fmt::Debug for UdpSocketSpec {
             .field("reuse_address", &self.reuse_address)
             .field("multicast_interface", &self.multicast_interface)
             .field("reuse_port", &self.reuse_port)
+            .field("send_ttl", &self.send_ttl)
+            .field("send_interface", &self.send_interface)
             .finish()
     }
 }
@@ -502,6 +514,21 @@ impl UdpSocketSpec {
     #[must_use]
     pub fn with_reuse_port(mut self, reuse_port: bool) -> Self {
         self.reuse_port = reuse_port;
+        self
+    }
+
+    /// Set the send TTL (IPv4 multicast TTL / IPv6 hop limit) of a UDP/RTP
+    /// push socket.
+    #[must_use]
+    pub fn with_send_ttl(mut self, send_ttl: u32) -> Self {
+        self.send_ttl = Some(send_ttl);
+        self
+    }
+
+    /// Set the interface a UDP/RTP push socket sends from.
+    #[must_use]
+    pub fn with_send_interface(mut self, send_interface: String) -> Self {
+        self.send_interface = Some(send_interface);
         self
     }
 }
@@ -538,7 +565,23 @@ impl UdpSocketSpec {
                 reason: "an SRT socket does not join a multicast group".into(),
             });
         }
+        if self.send_ttl.is_some() || self.send_interface.is_some() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendTtl,
+                reason: "an SRT socket has no datagram send TTL or send interface".into(),
+            });
+        }
         self.to_options(field)
+    }
+
+    /// The socket options of a UDP/RTP push's sending socket: the receive
+    /// buffer and reuse flags.
+    ///
+    /// # Errors
+    ///
+    /// [`MultimuxError::ConfigInvalid`] for an unusable receive buffer.
+    pub(crate) fn to_send_options(&self) -> Result<broadcast_net::net::UdpOptions> {
+        self.to_options(ConfigField::RoutesOutputsRecvBufferBytes)
     }
 
     fn to_options(&self, field: ConfigField) -> Result<broadcast_net::net::UdpOptions> {
@@ -573,10 +616,45 @@ impl UdpSocketSpec {
         Ok(options)
     }
 
+    /// Validate the send keys of a `udp_push` output the way the bind applies
+    /// them: a `send_ttl` of 1 to 255, and a `send_interface` matching the
+    /// destination's address family (`ipv4` from the destination URL) —
+    /// [`broadcast_net::net::UdpOptions::validate_send_interface`] — over the
+    /// socket options [`Self::to_send_options`] applies.
+    fn validate_send(&self, ipv4: bool) -> Result<()> {
+        if self.multicast_interface.is_some() {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesInputMulticastInterface,
+                reason: "a UDP push output does not join a multicast group".into(),
+            });
+        }
+        let options = push_udp_options(self, self.send_ttl, self.send_interface.as_deref())?;
+        options
+            .validate_send_interface(ipv4)
+            .map_err(|error| MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendInterface,
+                reason: error.to_string(),
+            })
+    }
+
     /// Reject a zero receive buffer (a request for a zero-length buffer is
     /// never what an operator means) and a `multicast_interface` that is
     /// written like an address or an index but is neither.
     fn validate(&self) -> Result<()> {
+        if self.send_ttl == Some(0) {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendTtl,
+                reason: "must be greater than zero".into(),
+            });
+        }
+        if self.send_ttl.is_some() || self.send_interface.is_some() {
+            // An ingest bind or an SRT socket has no send TTL or send
+            // interface: only a UDP/RTP push uses them.
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendTtl,
+                reason: "send_ttl and send_interface belong to a udp_push output".into(),
+            });
+        }
         if self.recv_buffer_bytes == Some(0) {
             return Err(MultimuxError::ConfigInvalid {
                 field: ConfigField::RoutesInputRecvBufferBytes,
@@ -585,6 +663,112 @@ impl UdpSocketSpec {
         }
         self.to_bind_options()?;
         Ok(())
+    }
+}
+
+/// Optional `pacer` keys on a `udp_push`/`rtp_push` output (and the
+/// `pacer` key of `rtsp_push`): overrides over the live-edge PCR preset
+/// [`crate::push::pacer_defaults`]. Absent keys keep the preset's value.
+#[non_exhaustive]
+#[derive(Clone, Deserialize, serde::Serialize, PartialEq, Default, Debug)]
+pub struct PacerSpec {
+    /// `max_anchor_offset` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_anchor_offset_secs: Option<f64>,
+    /// `drift_rebase_interval` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift_rebase_interval_secs: Option<f64>,
+    /// `drift_rebase_tolerance` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub drift_rebase_tolerance_secs: Option<f64>,
+    /// `pcr_step_max` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pcr_step_max_secs: Option<f64>,
+    /// `behind_threshold` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub behind_threshold_secs: Option<f64>,
+    /// `offset_settle` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub offset_settle_secs: Option<f64>,
+    /// `latency_budget` in seconds; zero is the live edge.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_budget_secs: Option<f64>,
+    /// `latency_decay_windows`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub latency_decay_windows: Option<u32>,
+    /// `max_slew_rate` in seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_slew_rate_secs: Option<f64>,
+}
+
+fn seconds_option(value: f64, field: &'static str) -> Result<Duration> {
+    if !value.is_finite() || value < 0.0 {
+        return Err(MultimuxError::ConfigInvalid {
+            field: ConfigField::RoutesOutputsPacer,
+            reason: format!("pacer {field} must be a non-negative number of seconds"),
+        });
+    }
+    Ok(Duration::from_secs_f64(value))
+}
+
+impl PacerSpec {
+    /// Resolve the keys over the live-edge preset and check the pacer's
+    /// policy rules.
+    ///
+    /// # Errors
+    ///
+    /// [`MultimuxError::ConfigInvalid`] naming the offending key.
+    pub(crate) fn resolve(&self) -> Result<crate::push::PacerSpec> {
+        let secs = |value: Option<f64>, field: &'static str| match value {
+            Some(value) => seconds_option(value, field).map(Some),
+            None => Ok(None),
+        };
+        let mut config = crate::push::pacer_defaults();
+        let set = |value: Option<Duration>, current: Duration| value.unwrap_or(current);
+        let refs = (
+            secs(self.max_anchor_offset_secs, "max_anchor_offset")?,
+            secs(self.drift_rebase_interval_secs, "drift_rebase_interval")?,
+            secs(self.drift_rebase_tolerance_secs, "drift_rebase_tolerance")?,
+            secs(self.pcr_step_max_secs, "pcr_step_max")?,
+            secs(self.behind_threshold_secs, "behind_threshold")?,
+            secs(self.offset_settle_secs, "offset_settle")?,
+            secs(self.latency_budget_secs, "latency_budget")?,
+            secs(self.max_slew_rate_secs, "max_slew_rate")?,
+        );
+        let bad = |key: &str| MultimuxError::ConfigInvalid {
+            field: ConfigField::RoutesOutputsPacer,
+            reason: format!("pacer {key} is outside the pacer's accepted range"),
+        };
+        config = config
+            .with_max_anchor_offset(set(refs.0, config.max_anchor_offset))
+            .map_err(|_| bad("max_anchor_offset"))?;
+        config = config
+            .with_drift_rebase_interval(set(refs.1, config.drift_rebase_interval))
+            .map_err(|_| bad("drift_rebase_interval"))?;
+        config = config
+            .with_drift_rebase_tolerance(set(refs.2, config.drift_rebase_tolerance))
+            .map_err(|_| bad("drift_rebase_tolerance"))?;
+        config = config
+            .with_pcr_step_max(set(refs.3, config.pcr_step_max))
+            .map_err(|_| bad("pcr_step_max"))?;
+        config = config
+            .with_behind_threshold(set(refs.4, config.behind_threshold))
+            .map_err(|_| bad("behind_threshold"))?;
+        config = config
+            .with_offset_settle(set(refs.5, config.offset_settle))
+            .map_err(|_| bad("offset_settle"))?;
+        config = config
+            .with_latency_budget(set(refs.6, config.latency_budget))
+            .map_err(|_| bad("latency_budget"))?;
+        if let Some(windows) = self.latency_decay_windows {
+            config = config
+                .with_latency_decay_windows(windows)
+                .map_err(|_| bad("latency_decay_windows"))?;
+        }
+        config = config
+            .with_max_slew_rate(set(refs.7, config.max_slew_rate))
+            .map_err(|_| bad("max_slew_rate"))?;
+        Ok(crate::push::PacerSpec::from_config(config))
     }
 }
 
@@ -870,6 +1054,42 @@ pub fn default_push_reconnect() -> ReconnectPolicy {
         DEFAULT_PUSH_BACKOFF_CAP,
         broadcast_net::backoff::RetryLimit::Forever,
     )
+}
+
+/// The socket a UDP/RTP push output sends from: the route's
+/// [`UdpSocketSpec`] (receive buffer and reuse flags) plus the send TTL
+/// (IPv4 multicast TTL / IPv6 hop limit) and send interface, applied by
+/// [`broadcast_net::udp_bind::bind_udp`].
+pub(crate) fn push_udp_options(
+    socket: &UdpSocketSpec,
+    send_ttl: Option<u32>,
+    send_interface: Option<&str>,
+) -> Result<broadcast_net::net::UdpOptions> {
+    let mut options = socket.to_send_options()?;
+    if let Some(ttl) = send_ttl {
+        let ttl = NonZeroU32::new(ttl).ok_or_else(|| MultimuxError::ConfigInvalid {
+            field: ConfigField::RoutesOutputsSendTtl,
+            reason: "must be greater than zero".into(),
+        })?;
+        let max = u32::from(u8::MAX);
+        if ttl.get() > max {
+            return Err(MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendTtl,
+                reason: format!("must be between 1 and {max}"),
+            });
+        }
+        options = options.with_send_ttl(ttl);
+    }
+    if let Some(text) = send_interface {
+        let interface = broadcast_net::net::MulticastInterface::parse(text).map_err(|e| {
+            MultimuxError::ConfigInvalid {
+                field: ConfigField::RoutesOutputsSendInterface,
+                reason: e.to_string(),
+            }
+        })?;
+        options = options.with_send_interface(interface);
+    }
+    Ok(options)
 }
 
 /// Validate a push output's [`ReconnectPolicy`] (audit run 7, W19): a zero step
@@ -2606,7 +2826,8 @@ impl Route {
             let format = match kind {
                 OutputKind::SrtPush { format, .. }
                 | OutputKind::RtmpPush { format, .. }
-                | OutputKind::RtspPush { format, .. } => *format,
+                | OutputKind::RtspPush { format, .. }
+                | OutputKind::UdpPush { format, .. } => *format,
                 _ => None,
             };
             if let Some(bad @ (PushFormat::Mp4 | PushFormat::Mkv)) = format {
@@ -2614,7 +2835,7 @@ impl Route {
                     field: ConfigField::RoutesOutputsFormat,
                     reason: format!(
                         "push output format {:?} is not implemented — only \"ts\" is \
-                         currently supported for push outputs (srt_push/rtmp_push/rtsp_push)",
+                         currently supported for push outputs (srt_push/rtmp_push/rtsp_push/udp_push)",
                         bad.name()
                     ),
                 });
@@ -2627,7 +2848,8 @@ impl Route {
             let reconnect = match kind {
                 OutputKind::SrtPush { reconnect, .. }
                 | OutputKind::RtmpPush { reconnect, .. }
-                | OutputKind::RtspPush { reconnect, .. } => reconnect.as_ref(),
+                | OutputKind::RtspPush { reconnect, .. }
+                | OutputKind::UdpPush { reconnect, .. } => reconnect.as_ref(),
                 _ => None,
             };
             if let Some(policy) = reconnect {
@@ -2682,11 +2904,46 @@ impl Route {
         // host) surfaces as a config error, not a panic when the push task
         // first builds its control URL.
         for kind in &self.outputs {
-            if let OutputKind::RtspPush { url, .. } = kind {
-                validate_rtsp_push_url(url).map_err(|reason| MultimuxError::ConfigInvalid {
-                    field: ConfigField::RoutesOutputsUrl,
-                    reason,
-                })?;
+            match kind {
+                OutputKind::RtspPush { url, pacer, .. } => {
+                    validate_rtsp_push_url(url).map_err(|reason| MultimuxError::ConfigInvalid {
+                        field: ConfigField::RoutesOutputsUrl,
+                        reason,
+                    })?;
+                    if let Some(spec) = pacer {
+                        spec.resolve()?;
+                    }
+                }
+                OutputKind::UdpPush {
+                    url,
+                    socket,
+                    datagram_packets,
+                    pacer,
+                    ..
+                } => {
+                    let (addr, _) =
+                        crate::push::UdpTransport::parse_url(url).map_err(|reason| {
+                            MultimuxError::ConfigInvalid {
+                                field: ConfigField::RoutesOutputsUrl,
+                                reason: reason.to_string(),
+                            }
+                        })?;
+                    socket.validate_send(addr.is_ipv4())?;
+                    if let Some(packets) = datagram_packets
+                        && !(crate::defaults::PUSH_DATAGRAM_PACKETS_RANGE.0
+                            ..=crate::defaults::PUSH_DATAGRAM_PACKETS_RANGE.1)
+                            .contains(packets)
+                    {
+                        return Err(MultimuxError::ConfigInvalid {
+                            field: ConfigField::RoutesOutputsDatagramPackets,
+                            reason: "must be between 1 and 7".into(),
+                        });
+                    }
+                    if let Some(spec) = pacer {
+                        spec.resolve()?;
+                    }
+                }
+                _ => {}
             }
         }
         // Issue #743: `OutputKind::Whep`'s `listen` field needs the same

@@ -71,10 +71,10 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     // each packet's transmission-time timestamp tracks the wall clock.
     let (specs, samples) = paced_second();
     let mut last_send_window = (tokio::time::Instant::now(), tokio::time::Instant::now());
-    // The pacing time at which the first media message was sent: the push
-    // muxer interleaves its input in decode order, so it holds the first rows
-    // until every track has a sample and sends them at the pacing time of the
-    // sample that releases them, later than the first sample's own time.
+    // The instant the first media message started going out: the push muxer
+    // interleaves its input in decode order, so it holds the first rows until
+    // every track has a sample, and the transport's PCR pacer then decides
+    // when each later row leaves. The first row leaves at once.
     let mut first_sent_at = None;
     let start = tokio::time::Instant::now();
     transport
@@ -97,7 +97,7 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
                 .expect("send");
             if !message.is_empty() {
                 last_send_window = (before, tokio::time::Instant::now());
-                first_sent_at.get_or_insert(*at);
+                first_sent_at.get_or_insert(before);
             }
         }
     }
@@ -205,17 +205,35 @@ async fn pushed_sender_reports_carry_the_rtp_identity_and_live_counts() {
     .unwrap_or(i128::MAX)
         * RTP_CLOCK_HZ
         / 1_000_000_000;
-    // The first media message went out at the pacing time of the sample that
-    // released it through the muxer's decode-order interleave, not at the
-    // pacing time of the first sample: the first report's wall clock is that
-    // hold later than its media time, so the NTP delta falls short of the RTP
-    // delta by exactly the measured hold.
-    let first_hold = first_sent_at.map_or(0, |at| {
-        i128::try_from(at.as_nanos()).unwrap_or(i128::MAX) * RTP_CLOCK_HZ / 1_000_000_000
+    // The first report is paired with the first row (sent at
+    // `first_sent_at`), the last one extrapolates from the last row (sent at
+    // the end of `last_send_window`) by the wall time since. So the NTP delta
+    // differs from the RTP delta by exactly how far the rows' sending drifted
+    // from their RTP timestamps: the wall span from the first row to the last
+    // minus their RTP span. That drift is measured, not modelled: the
+    // decode-order interleave's initial hold and the transport's PCR pacing
+    // both enter it.
+    let wall_span = first_sent_at.map_or(0, |first| {
+        i128::try_from(
+            last_send_window
+                .1
+                .saturating_duration_since(first)
+                .as_nanos(),
+        )
+        .unwrap_or(i128::MAX)
+            * RTP_CLOCK_HZ
+            / 1_000_000_000
     });
+    let rtp_span = match (rtp_timestamps.first(), rtp_timestamps.last()) {
+        (Some(first_packet), Some(last_packet)) => {
+            i128::from(last_packet.wrapping_sub(*first_packet))
+        }
+        _ => 0,
+    };
+    let drift = wall_span - rtp_span;
     assert!(
-        (ntp_ticks + first_hold - rtp_delta).abs() <= packet_interval + send_window,
-        "NTP/RTP deltas disagree: {ntp_ticks} plus the first hold {first_hold} vs {rtp_delta} (one packet interval is {packet_interval} ticks, send window {send_window})"
+        (ntp_ticks - rtp_delta - drift).abs() <= packet_interval + send_window,
+        "NTP/RTP deltas disagree: {ntp_ticks} vs {rtp_delta}, the rows' send drift {drift} (one packet interval is {packet_interval} ticks, send window {send_window})"
     );
 }
 
