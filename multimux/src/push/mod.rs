@@ -681,8 +681,11 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// [`PUSH_CLOSE_FLUSH_TIMEOUT`] bounds the whole tail write, its pacing waits
 /// included (unlike a driving-loop flush, where only each wire write is
 /// bounded), so a tail longer than the bound is cut there and the close still
-/// ends inside the egress rebind grace. The decode-order interleave holds at
-/// most its lead of media, well inside the bound.
+/// ends inside the egress rebind grace. The decode-order interleave can hold
+/// more than its lead of media: a track that keeps sending is waited for
+/// however far behind it runs, and only the interleave's sample and byte
+/// limits bound that hold, so a tail can be longer than the bound and is cut
+/// at it, on a whole datagram.
 pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
     if egress.write_cut_off() {
         tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
