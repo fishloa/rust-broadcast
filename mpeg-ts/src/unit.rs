@@ -1,21 +1,26 @@
 //! One reassembler for a payload unit carried across TS packets: a PSI
-//! section (ISO/IEC 13818-1 §2.4.4), a T2-MI packet (ETSI TS 102 773 §6.1.1)
-//! or a ULE SNDU (RFC 4326 §3, §6, §7) all travel as a byte stream cut into
-//! TS payloads, with `payload_unit_start_indicator` and a one-byte pointer
-//! naming where the first unit of the packet starts.
+//! section (ISO/IEC 13818-1 §2.4.4), a T2-MI packet (ETSI TS 102 773 §6.1.1),
+//! a ULE SNDU (RFC 4326 §3, §6, §7) or a PES packet (§2.4.3.6) all travel as
+//! a byte stream cut into TS payloads. A PSI, T2-MI or ULE packet with
+//! `payload_unit_start_indicator` opens with a one-byte pointer naming where
+//! the first unit of the packet starts ([`UnitStart::Pointer`]); a PES packet
+//! carrier has no pointer (§2.4.3.2: with `payload_unit_start_indicator` set,
+//! the payload commences with the first byte of the unit) and uses
+//! [`UnitStart::Direct`].
 //!
-//! [`UnitReassembler`] is that shared core: PUSI plus `pointer_field`, the
-//! legal-duplicate discard of ISO/IEC 13818-1 §2.4.3.3, a synced flag (nothing
-//! is accepted before the first PUSI) and a caller-supplied maximum unit
-//! size. What differs per format is a [`Framing`] (how long the unit that
-//! starts at the front of the buffer is, and when the rest of a payload is
-//! stuffing) and three typed options: [`AfterContinuation`], [`PointerCheck`]
-//! and the maximum size.
+//! [`UnitReassembler`] is that shared core: PUSI, the pointer field where the
+//! format has one, the legal-duplicate discard of ISO/IEC 13818-1 §2.4.3.3, a
+//! synced flag (nothing is accepted before the first PUSI), continuity-gap
+//! handling and a caller-supplied maximum unit size. What differs per format
+//! is a [`Framing`] (how long the unit that starts at the front of the buffer
+//! is, and when the rest of a payload is stuffing) and the typed options
+//! [`UnitOptions`] carries: where a unit starts, [`AfterContinuation`],
+//! [`PointerCheck`], [`Duplicates`], [`OnGap`] and the maximum size.
 //!
 //! The rules each format's specification states, and which option follows
 //! (T2-MI: `private/specs-verified/dvb/dvb-t2mi/ts-102-773-6-1-1-ts-carriage.md`, which
 //! also records that the duplicate discard is ISO/IEC 13818-1's, not clause
-//! 6.1.1's):
+//! 6.1.1's; PES: ISO/IEC 13818-1 §2.4.3.2, §2.4.3.6, §2.4.3.7):
 //! - *Duplicate packets* (ISO/IEC 13818-1 §2.4.3.3: exactly two consecutive
 //!   packets of one PID with the same counter and the same bytes): a legal
 //!   repeat carries nothing new, so all three discard it. ULE had no such rule
@@ -28,11 +33,24 @@
 //! - *Where a unit may start*: only at the pointer of a PUSI packet for PSI
 //!   and ULE ([`AfterContinuation::DiscardRest`]); T2-MI packets are packed
 //!   back to back and a lenient receiver keeps parsing after one ends inside
-//!   a continuation ([`AfterContinuation::ParseRest`]).
+//!   a continuation ([`AfterContinuation::ParseRest`]); a PES packet starts at
+//!   the first byte of a PUSI payload and never in a continuation (§2.4.3.2,
+//!   [`UnitStart::Direct`]).
 //! - *Pointer consistency*: RFC 4326 §7.2.1 requires the pointer to equal the
 //!   bytes the unit in progress still needs ([`PointerCheck::MatchRemaining`]);
 //!   PSI and T2-MI treat the pointer as authoritative and the bytes before it
 //!   as the tail of the unit in progress ([`PointerCheck::Authoritative`]).
+//! - *A length that is open until the next unit start*: the [`Framing`]'s
+//!   [`UnitLength::OpenEnded`] (PES with `PES_packet_length` 0, §2.4.3.7) is
+//!   closed by the next PUSI ([`UnitReassembler::close_open_unit`]) or
+//!   [`UnitReassembler::flush`].
+//! - *Bytes dropped after a unit ended*: a PES payload carries no stuffing
+//!   (§2.4.3.6: the adaptation field pads a PES over TS), so payload bytes
+//!   past a finished bounded unit and before the next PUSI are dropped and
+//!   reported under [`UnitStart::Direct`].
+//!
+//! Every loss is retained as a [`Loss`] report until the caller takes it
+//! ([`UnitReassembler::take_loss`]).
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -75,6 +93,10 @@ pub enum UnitLength {
     /// The buffer starts with stuffing: the rest of the payload carries no
     /// unit.
     Stuffing,
+    /// The unit's length is not announced: it runs on until the next unit
+    /// start closes it (a PES packet with `PES_packet_length` 0, ISO/IEC
+    /// 13818-1 §2.4.3.7), or until it passes the maximum unit size.
+    OpenEnded,
 }
 
 impl UnitLength {
@@ -85,16 +107,108 @@ impl UnitLength {
             Self::Total(_) => "total",
             Self::NeedMore => "need_more",
             Self::Stuffing => "stuffing",
+            Self::OpenEnded => "open_ended",
         }
     }
 }
 broadcast_core::impl_spec_display!(UnitLength);
 
+/// Where a unit starts in a PUSI packet's payload.
+///
+/// ISO/IEC 13818-1 §2.4.3.2 gives `payload_unit_start_indicator` two meanings:
+/// for transport-stream section data (PSI, T2-MI, ULE) the first byte of the
+/// payload is a `pointer_field` (§2.4.4); for PES packet data it is not, and
+/// the payload commences with the first byte of the PES packet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum UnitStart {
+    /// The payload opens with a one-byte `pointer_field`: the number of bytes
+    /// after it that still belong to the unit in progress (§2.4.4.2), and the
+    /// first unit of the packet starts right after them.
+    Pointer,
+    /// No pointer field: the payload commences with the first byte of a unit
+    /// (§2.4.3.2).
+    Direct,
+}
+
+impl UnitStart {
+    /// The option's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Pointer => "pointer",
+            Self::Direct => "direct",
+        }
+    }
+}
+broadcast_core::impl_spec_display!(UnitStart);
+
 /// How one format delimits its units.
 pub trait Framing {
     /// The unit that starts at `buf[0]`; `buf` is never empty.
     fn length(&self, buf: &[u8]) -> UnitLength;
+
+    /// Whether a payload carrier that declares a complete unit also says that
+    /// the payload's remaining bytes, after a unit ended and before the next
+    /// PUSI, are padding rather than garbage. `false` (the default) is the
+    /// section and datagram world: PSI sections and ULE SNDUs are followed by
+    /// `0xFF` stuffing the [`Framing`] reports as [`UnitLength::Stuffing`],
+    /// and T2-MI packets are packed back to back. Under
+    /// [`UnitStart::Direct`] with `false`, bytes the reassembler cannot
+    /// assign to any unit are dropped and reported as [`Loss::TrailingBytes`].
+    fn stuffs_payload(&self) -> bool {
+        true
+    }
 }
+
+/// What a [`UnitReassembler`] dropped and reported, one report per event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Loss {
+    /// A continuity gap (a `continuity_counter` that skipped at least one
+    /// value with no `discontinuity_indicator`, ISO/IEC 13818-1 §2.4.3.3)
+    /// caught a unit in progress; its bytes were discarded, so no unit is
+    /// spliced across the lost packets. Carries the bytes discarded.
+    GapDiscardedUnit(usize),
+    /// A PUSI arrived while a bounded unit was still short of its length; the
+    /// bytes received so far were discarded. Carries the bytes received.
+    ShortUnit(usize),
+    /// Payload bytes after a unit ended (or after the last unit of a payload)
+    /// that belong to no unit, under a framing that does not stuff the
+    /// payload ([`Framing::stuffs_payload`] `false`). Carries the byte count.
+    TrailingBytes(usize),
+    /// A unit passed the maximum unit size and was discarded. Carries the
+    /// byte count it had reached. With [`AfterContinuation::DiscardRest`] the
+    /// rest of that payload is dropped as trailing bytes; with
+    /// [`AfterContinuation::ParseRest`] it is parsed for units, which is what
+    /// a unit that declares its length elsewhere needs.
+    OverCap(usize),
+}
+
+impl Loss {
+    /// The report's name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::GapDiscardedUnit(_) => "gap_discarded_unit",
+            Self::ShortUnit(_) => "short_unit",
+            Self::TrailingBytes(_) => "trailing_bytes",
+            Self::OverCap(_) => "over_cap",
+        }
+    }
+
+    /// The bytes the report carries.
+    #[must_use]
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::GapDiscardedUnit(bytes)
+            | Self::ShortUnit(bytes)
+            | Self::TrailingBytes(bytes)
+            | Self::OverCap(bytes) => *bytes,
+        }
+    }
+}
+broadcast_core::impl_spec_display!(Loss);
 
 /// Whether a continuation (non-PUSI) packet may start a unit: the bytes left
 /// after the unit in progress completes, or the whole payload when none is in
@@ -222,6 +336,7 @@ const LOST_PACKET_DISTANCE: u8 = 1;
 /// The reassembler's per-format settings.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UnitOptions {
+    unit_start: UnitStart,
     after_continuation: AfterContinuation,
     pointer_check: PointerCheck,
     duplicates: Duplicates,
@@ -230,7 +345,8 @@ pub struct UnitOptions {
 }
 
 impl UnitOptions {
-    /// Settings for a format; `max_unit_size` is the largest unit (header
+    /// Settings for a format whose carrier opens a PUSI payload with a
+    /// `pointer_field`; `max_unit_size` is the largest unit (header
     /// included) the format can carry, so the buffer is bounded by it.
     #[must_use]
     pub const fn new(
@@ -240,6 +356,7 @@ impl UnitOptions {
         max_unit_size: NonZeroUsize,
     ) -> Self {
         Self {
+            unit_start: UnitStart::Pointer,
             after_continuation,
             pointer_check,
             duplicates,
@@ -253,6 +370,14 @@ impl UnitOptions {
     #[must_use]
     pub const fn with_on_gap(mut self, on_gap: OnGap) -> Self {
         self.on_gap = on_gap;
+        self
+    }
+
+    /// These settings with a unit starting where `unit_start` says (the
+    /// default is [`UnitStart::Pointer`]).
+    #[must_use]
+    pub const fn with_unit_start(mut self, unit_start: UnitStart) -> Self {
+        self.unit_start = unit_start;
         self
     }
 }
@@ -309,6 +434,7 @@ pub struct UnitReassembler<F> {
     options: UnitOptions,
     buf: BytesMut,
     ready: VecDeque<Bytes>,
+    losses: VecDeque<Loss>,
     synced: bool,
     last: Option<LastPayload>,
     discarded_partials: u64,
@@ -323,6 +449,7 @@ impl<F: Framing> UnitReassembler<F> {
             options,
             buf: BytesMut::new(),
             ready: VecDeque::new(),
+            losses: VecDeque::new(),
             synced: false,
             last: None,
             discarded_partials: 0,
@@ -348,11 +475,7 @@ impl<F: Framing> UnitReassembler<F> {
                     });
                 self.last = Some(LastPayload::new(c.counter, payload));
                 if gap && self.options.on_gap == OnGap::Discard {
-                    if self.synced && !self.buf.is_empty() {
-                        self.discarded_partials = self.discarded_partials.saturating_add(1);
-                    }
-                    self.buf.clear();
-                    self.synced = false;
+                    self.discard_for_gap();
                 }
                 if duplicate && (!pusi || self.options.duplicates == Duplicates::Any) {
                     return Fed::Duplicate;
@@ -369,7 +492,122 @@ impl<F: Framing> UnitReassembler<F> {
         Fed::Accepted
     }
 
+    /// A continuity gap with [`OnGap::Discard`]: the unit in progress is
+    /// discarded and reported, and nothing is accepted until the next PUSI.
+    fn discard_for_gap(&mut self) {
+        if self.synced && !self.buf.is_empty() {
+            self.discarded_partials = self.discarded_partials.saturating_add(1);
+            self.losses
+                .push_back(Loss::GapDiscardedUnit(self.buf.len()));
+        }
+        self.buf.clear();
+        self.synced = false;
+    }
+
     fn feed_start(&mut self, payload: &[u8]) {
+        match self.options.unit_start {
+            UnitStart::Pointer => self.feed_start_with_pointer(payload),
+            UnitStart::Direct => self.feed_start_direct(payload),
+        }
+    }
+
+    /// A PUSI payload without a pointer field (ISO/IEC 13818-1 §2.4.3.2): the
+    /// payload commences with the first byte of a unit. A unit in progress is
+    /// closed first: an open-ended one is handed out, a bounded one still
+    /// short of its length is discarded and reported.
+    fn feed_start_direct(&mut self, payload: &[u8]) {
+        self.close_for_start();
+        self.begin_and_push(payload);
+    }
+
+    /// Close the unit in progress, as a unit start does: an open-ended unit
+    /// is handed out and a bounded unit short of its length is discarded and
+    /// reported.
+    fn close_for_start(&mut self) {
+        if self.synced && !self.buf.is_empty() {
+            match self.framing.length(&self.buf) {
+                UnitLength::OpenEnded => {
+                    let unit = self.buf.split().freeze();
+                    self.ready.push_back(unit);
+                }
+                UnitLength::Total(total) if total > 0 && total <= self.buf.len() => {
+                    self.drain();
+                }
+                _ => {
+                    let buffered = self.buf.len();
+                    self.buf.clear();
+                    self.losses.push_back(Loss::ShortUnit(buffered));
+                }
+            }
+        }
+        self.buf.clear();
+    }
+
+    /// Sync on a fresh unit with `payload` as its first bytes.
+    fn begin_and_push(&mut self, payload: &[u8]) {
+        let max = self.options.max_unit_size.get();
+        if payload.len() > max {
+            self.synced = false;
+            self.losses.push_back(Loss::OverCap(payload.len()));
+            return;
+        }
+        self.synced = true;
+        self.buf.extend_from_slice(payload);
+        let leftover = self.drain();
+        self.discard_leftover(leftover);
+    }
+
+    /// The bytes left in the buffer after a unit finished: reported as
+    /// trailing bytes where the carrier stuffs its payload nowhere
+    /// ([`Framing::stuffs_payload`] false), dropped; under
+    /// [`AfterContinuation::ParseRest`] they are parsed as further units.
+    fn discard_leftover(&mut self, leftover: Bytes) {
+        if leftover.is_empty() {
+            return;
+        }
+        if self.options.after_continuation == AfterContinuation::ParseRest && self.synced {
+            let max = self.options.max_unit_size.get();
+            let mut rest = leftover;
+            while !rest.is_empty() && self.synced {
+                let UnitLength::Total(total) = self.framing.length(&rest) else {
+                    break;
+                };
+                if total == 0 || total > max {
+                    break;
+                }
+                if total > rest.len() {
+                    self.buf.extend_from_slice(&rest);
+                    let skipped = self.drain();
+                    self.report_trailing(skipped.len());
+                    return;
+                }
+                let unit = rest.split_to(total);
+                self.ready.push_back(unit);
+            }
+            if !rest.is_empty() {
+                self.buf.extend_from_slice(&rest);
+                let skipped = self.drain();
+                self.report_trailing(skipped.len());
+            }
+            return;
+        }
+        self.report_trailing(leftover.len());
+    }
+
+    /// Bytes after a unit ended inside a payload (or a payload that carries
+    /// no unit) and before the next PUSI, on a carrier that stuffs no
+    /// payload bytes: they belong to no unit and are reported.
+    fn report_trailing(&mut self, bytes: usize) {
+        if bytes > 0
+            && self.options.unit_start == UnitStart::Direct
+            && self.options.after_continuation == AfterContinuation::DiscardRest
+            && !self.framing.stuffs_payload()
+        {
+            self.losses.push_back(Loss::TrailingBytes(bytes));
+        }
+    }
+
+    fn feed_start_with_pointer(&mut self, payload: &[u8]) {
         let Some((&pointer, rest)) = payload.split_first() else {
             self.buf.clear();
             self.synced = false;
@@ -392,10 +630,12 @@ impl<F: Framing> UnitReassembler<F> {
             } else {
                 let tail = pointer.min(rest.len());
                 if self.buf.len() + tail > self.options.max_unit_size.get() {
+                    self.losses.push_back(Loss::OverCap(self.buf.len() + tail));
                     self.buf.clear();
                 } else {
                     self.buf.extend_from_slice(&rest[..tail]);
-                    self.drain();
+                    let leftover = self.drain();
+                    self.discard_leftover(leftover);
                 }
             }
         }
@@ -404,14 +644,7 @@ impl<F: Framing> UnitReassembler<F> {
             self.synced = false;
             return;
         }
-        self.synced = true;
-        let fresh = &rest[pointer..];
-        if fresh.len() > self.options.max_unit_size.get() {
-            self.synced = false;
-            return;
-        }
-        self.buf.extend_from_slice(fresh);
-        self.drain();
+        self.begin_and_push(&rest[pointer..]);
     }
 
     fn feed_continuation(&mut self, payload: &[u8]) {
@@ -419,39 +652,75 @@ impl<F: Framing> UnitReassembler<F> {
             || (self.buf.is_empty()
                 && self.options.after_continuation == AfterContinuation::DiscardRest)
         {
+            self.report_trailing(payload.len());
+            return;
+        }
+        if self.options.after_continuation == AfterContinuation::ParseRest {
+            self.append_parse_rest(payload);
             return;
         }
         let max = self.options.max_unit_size.get();
-        let take = match self.options.after_continuation {
-            AfterContinuation::ParseRest => payload.len(),
-            AfterContinuation::DiscardRest => match self.framing.length(&self.buf) {
-                UnitLength::Total(total) => total.saturating_sub(self.buf.len()),
-                _ => max.saturating_sub(self.buf.len()),
-            }
-            .min(payload.len()),
-        };
+        let take = match self.framing.length(&self.buf) {
+            UnitLength::Total(total) => total.saturating_sub(self.buf.len()),
+            UnitLength::NeedMore | UnitLength::Stuffing => max.saturating_sub(self.buf.len()),
+            UnitLength::OpenEnded => payload.len(),
+        }
+        .min(payload.len());
         if self.buf.len() + take > max {
+            let buffered = self.buf.len() + take;
             self.buf.clear();
             self.synced = false;
+            self.losses.push_back(Loss::OverCap(buffered));
             return;
         }
         self.buf.extend_from_slice(&payload[..take]);
-        self.drain();
+        let leftover = self.drain();
+        if !self.synced {
+            self.report_trailing(payload.len());
+        } else {
+            self.discard_leftover(leftover);
+            self.report_trailing(payload.len() - take);
+        }
     }
 
-    fn drain(&mut self) {
+    /// Parse the payload back to back after the unit in progress (a T2-MI or
+    /// ULE carrier): complete units are handed out, the rest stays buffered.
+    fn append_parse_rest(&mut self, payload: &[u8]) {
         let max = self.options.max_unit_size.get();
+        if self.buf.len() + payload.len() > max {
+            self.over_cap();
+            self.buf.extend_from_slice(payload);
+            let leftover = self.drain();
+            self.discard_leftover(leftover);
+            return;
+        }
+        self.buf.extend_from_slice(payload);
+        let leftover = self.drain();
+        self.discard_leftover(leftover);
+    }
+
+    /// Hand out every complete unit in the buffer and return how many bytes
+    /// were left over after the last unit that finished (they have been
+    /// removed from the buffer, ready to be dealt with by the caller).
+    /// Under the pointer world a unit is followed by the framing's stuffing,
+    /// which the [`Framing`] reads itself, so leftovers stay put there: the
+    /// caller decides what they mean.
+    fn drain(&mut self) -> Bytes {
+        let max = self.options.max_unit_size.get();
+        let mut leftover = Bytes::new();
         while !self.buf.is_empty() {
             match self.framing.length(&self.buf) {
-                UnitLength::NeedMore => break,
+                UnitLength::NeedMore | UnitLength::OpenEnded => break,
                 UnitLength::Stuffing => {
                     self.buf.clear();
                     break;
                 }
                 UnitLength::Total(total) => {
                     if total == 0 || total > max {
+                        let buffered = self.buf.len();
                         self.buf.clear();
                         self.synced = false;
+                        self.losses.push_back(Loss::OverCap(buffered.max(total)));
                         break;
                     }
                     if self.buf.len() < total {
@@ -459,8 +728,53 @@ impl<F: Framing> UnitReassembler<F> {
                     }
                     let unit = self.buf.split_to(total).freeze();
                     self.ready.push_back(unit);
+                    if self.unit_ends_payload() && !self.buf.is_empty() {
+                        leftover = self.buf.split().freeze();
+                        break;
+                    }
                 }
             }
+        }
+        leftover
+    }
+
+    /// Whether the payload bytes after a unit that finished are garbage
+    /// rather than a next unit or stuffing: only a stuffless carrier that
+    /// parses nothing after a unit ([`UnitStart::Direct`] with
+    /// [`AfterContinuation::DiscardRest`]).
+    fn unit_ends_payload(&self) -> bool {
+        self.options.unit_start == UnitStart::Direct
+            && self.options.after_continuation == AfterContinuation::DiscardRest
+            && !self.framing.stuffs_payload()
+    }
+
+    fn over_cap(&mut self) {
+        let buffered = self.buf.len();
+        self.losses.push_back(Loss::OverCap(buffered));
+        match self.options.after_continuation {
+            AfterContinuation::DiscardRest => {
+                self.buf.clear();
+                self.synced = false;
+            }
+            AfterContinuation::ParseRest => {
+                self.buf.clear();
+                let leftover = self.drain();
+                self.discard_leftover(leftover);
+            }
+        }
+    }
+
+    /// Hand out the open-ended unit in progress as complete: called when a
+    /// unit start arrives (a bounded framing declares a complete unit itself,
+    /// so nothing is handed out). Does nothing when the unit in progress is
+    /// empty or its framing has a length.
+    pub fn close_open_unit(&mut self) {
+        if self.synced
+            && !self.buf.is_empty()
+            && self.framing.length(&self.buf) == UnitLength::OpenEnded
+        {
+            let unit = self.buf.split().freeze();
+            self.ready.push_back(unit);
         }
     }
 
@@ -469,10 +783,38 @@ impl<F: Framing> UnitReassembler<F> {
         self.ready.pop_front()
     }
 
+    /// The next loss report, in the order the losses happened.
+    pub fn take_loss(&mut self) -> Option<Loss> {
+        self.losses.pop_front()
+    }
+
+    /// The open-ended unit in progress, if any, at end of stream: it is handed
+    /// out as complete and the framing state is kept (as a unit start does,
+    /// which leaves the unit that follows not started). `None` when no unit
+    /// is in progress or the unit's framing has a length, since a bounded
+    /// unit short of its length is not a complete unit.
+    pub fn flush(&mut self) -> Option<Bytes> {
+        if self.synced
+            && !self.buf.is_empty()
+            && self.framing.length(&self.buf) == UnitLength::OpenEnded
+        {
+            Some(self.buf.split().freeze())
+        } else {
+            None
+        }
+    }
+
     /// Bytes buffered for the unit in progress.
     #[must_use]
     pub fn len(&self) -> usize {
         self.buf.len()
+    }
+
+    /// Bytes allocated for the unit in progress: what the buffer holds in
+    /// memory, which may exceed [`len`](Self::len).
+    #[must_use]
+    pub fn capacity(&self) -> usize {
+        self.buf.capacity()
     }
 
     /// Whether no unit is in progress.
@@ -510,6 +852,19 @@ impl<F: Framing> UnitReassembler<F> {
     /// alone.
     pub fn drop_buffered(&mut self) {
         self.buf.clear();
+    }
+
+    /// Append bytes to the unit in progress and hand out any unit they
+    /// complete, as a continuation packet would; nothing is accepted while
+    /// the reassembler is not synced.
+    pub fn push_buffered(&mut self, bytes: &[u8]) {
+        self.buf.extend_from_slice(bytes);
+        if self.buf.len() > self.options.max_unit_size.get() {
+            self.over_cap();
+        } else {
+            let leftover = self.drain();
+            self.discard_leftover(leftover);
+        }
     }
 }
 
@@ -798,5 +1153,195 @@ mod tests {
                 "{fixture}: {duplicates} duplicates"
             );
         }
+    }
+
+    /// Units of `n + 1` bytes: the first byte `n` says how many bytes follow;
+    /// `0` opens an open-ended unit.
+    struct Sized;
+
+    impl Framing for Sized {
+        fn length(&self, buf: &[u8]) -> UnitLength {
+            match buf[0] {
+                0 => UnitLength::OpenEnded,
+                n => UnitLength::Total(usize::from(n) + 1),
+            }
+        }
+
+        fn stuffs_payload(&self) -> bool {
+            false
+        }
+    }
+
+    fn direct(max: usize) -> UnitReassembler<Sized> {
+        UnitReassembler::new(
+            Sized,
+            UnitOptions::new(
+                AfterContinuation::DiscardRest,
+                PointerCheck::Authoritative,
+                Duplicates::Any,
+                NonZeroUsize::MIN.saturating_add(max - 1),
+            )
+            .with_on_gap(OnGap::Discard)
+            .with_unit_start(UnitStart::Direct),
+        )
+    }
+
+    fn drain_sized(r: &mut UnitReassembler<Sized>) -> Vec<Vec<u8>> {
+        core::iter::from_fn(|| r.pop())
+            .map(|b| b.to_vec())
+            .collect()
+    }
+
+    fn take_losses(r: &mut UnitReassembler<Sized>) -> Vec<Loss> {
+        core::iter::from_fn(|| r.take_loss()).collect()
+    }
+
+    #[test]
+    fn direct_start_begins_a_unit_at_the_first_payload_byte() {
+        let mut r = direct(64);
+        r.feed(&[2, 0xAA, 0xBB, 0xCC], true, cc(0));
+        assert_eq!(drain_sized(&mut r), vec![vec![2, 0xAA, 0xBB]]);
+        assert!(r.is_empty());
+        assert_eq!(
+            take_losses(&mut r),
+            [Loss::TrailingBytes(1)],
+            "the byte after a complete unit belongs to no unit"
+        );
+        r.feed(&[1, 0xDD], true, cc(1));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xDD]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn a_continuation_before_the_first_start_is_dropped_and_reported() {
+        let mut r = direct(64);
+        r.feed(&[1, 1], false, cc(0));
+        assert!(drain_sized(&mut r).is_empty());
+        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(2)]);
+        r.feed(&[1, 9], true, cc(1));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 9]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn bytes_after_a_complete_unit_before_the_next_start_are_dropped_and_reported() {
+        let mut r = direct(64);
+        r.feed(&[1, 7, 0xEE, 0xEF, 0xF0], true, cc(0));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 7]]);
+        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(3)]);
+        r.feed(&[0xDD, 0xDE], false, cc(1));
+        assert!(drain_sized(&mut r).is_empty());
+        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(2)]);
+        r.feed(&[1, 8], true, cc(2));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 8]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn a_duplicate_packet_is_discarded_with_no_loss() {
+        let mut r = direct(64);
+        r.feed(&[4, 1, 2], true, cc(0));
+        assert_eq!(r.feed(&[4, 1, 2], true, cc(0)), Fed::Duplicate);
+        assert_eq!(r.len(), 3);
+        assert_eq!(r.feed(&[3, 4], false, cc(1)), Fed::Accepted);
+        assert_eq!(r.feed(&[3, 4], false, cc(1)), Fed::Duplicate);
+        assert_eq!(
+            drain_sized(&mut r),
+            vec![vec![4, 1, 2, 3, 4]],
+            "the unit completes at the byte its first byte declares"
+        );
+        r.feed(&[1, 5], true, cc(2));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 5]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn a_gap_mid_unit_discards_it_and_reports_once() {
+        let mut r = direct(64);
+        r.feed(&[9, 1, 2, 3], true, cc(0));
+        assert_eq!(r.len(), 4);
+        r.feed(&[4, 5], false, cc(2));
+        assert!(r.is_empty());
+        assert_eq!(
+            take_losses(&mut r),
+            [Loss::GapDiscardedUnit(4), Loss::TrailingBytes(2)],
+            "the unit in progress is dropped; the continuation belongs to no unit"
+        );
+        r.feed(&[6, 7, 8, 9], false, cc(3));
+        assert!(drain_sized(&mut r).is_empty());
+        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(4)]);
+        r.feed(&[1, 0xAA], true, cc(4));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn an_open_ended_unit_ends_at_the_next_start() {
+        let mut r = direct(64);
+        r.feed(&[0, 1, 2], true, cc(0));
+        r.feed(&[3, 4], false, cc(1));
+        assert!(drain_sized(&mut r).is_empty());
+        assert_eq!(r.len(), 5);
+        r.feed(&[1, 9], true, cc(2));
+        assert_eq!(drain_sized(&mut r), vec![vec![0, 1, 2, 3, 4], vec![1, 9]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn an_open_ended_unit_flushes_at_end_of_stream() {
+        let mut r = direct(64);
+        r.feed(&[0, 1, 2], true, cc(0));
+        r.feed(&[3, 4], false, cc(1));
+        assert_eq!(r.flush().as_deref(), Some(&[0, 1, 2, 3, 4][..]));
+        assert!(r.is_empty());
+        assert!(r.flush().is_none());
+    }
+
+    #[test]
+    fn a_start_while_a_bounded_unit_is_short_discards_it_and_reports_it() {
+        let mut r = direct(64);
+        r.feed(&[9, 1, 2], true, cc(0));
+        r.feed(&[1, 0xAA], true, cc(1));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
+        assert_eq!(take_losses(&mut r), [Loss::ShortUnit(3)]);
+    }
+
+    #[test]
+    fn a_declared_unit_over_the_cap_is_discarded_and_reported() {
+        let mut r = direct(8);
+        r.feed(&[8, 1, 2, 3], true, cc(0));
+        assert!(r.is_empty());
+        assert_eq!(
+            take_losses(&mut r),
+            [Loss::OverCap(9)],
+            "the declared length of 9 exceeds the cap of 8"
+        );
+        r.feed(&[4, 5, 6, 7], false, cc(1));
+        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(4)]);
+        r.feed(&[1, 0xAA], true, cc(2));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn a_unit_of_exactly_the_cap_is_kept() {
+        let mut r = direct(8);
+        r.feed(&[7, 1, 2, 3], true, cc(0));
+        r.feed(&[4, 5, 6, 7], false, cc(1));
+        assert_eq!(drain_sized(&mut r), vec![vec![7, 1, 2, 3, 4, 5, 6, 7]]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+    }
+
+    #[test]
+    fn an_open_ended_unit_over_the_cap_is_discarded_and_reported() {
+        let mut r = direct(8);
+        r.feed(&[0, 1, 2, 3, 4], true, cc(0));
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
+        assert_eq!(r.len(), 5);
+        r.feed(&[5, 6, 7, 8], false, cc(1));
+        assert_eq!(take_losses(&mut r), [Loss::OverCap(9)]);
+        assert!(r.is_empty());
+        r.feed(&[1, 0xAA], true, cc(2));
+        assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
     }
 }
