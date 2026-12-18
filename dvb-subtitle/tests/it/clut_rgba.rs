@@ -142,16 +142,23 @@ fn every_entry_of_a_real_clut_resolves_through_its_segment() {
 #[test]
 fn sub_block_depth_follows_its_code_string_type() {
     use dvb_subtitle::{DataType, PixelDataSubBlock};
-    let depth = |data_type| {
-        PixelDataSubBlock {
-            data_type,
-            data: &[],
-        }
-        .depth()
+    let depth = |data_type, data: &[u8]| {
+        PixelDataSubBlock::new(data_type, data)
+            .expect("valid sub-block")
+            .depth()
     };
-    assert_eq!(depth(DataType::CodeString2Bit), Some(PixelDepth::Two));
-    assert_eq!(depth(DataType::CodeString4Bit), Some(PixelDepth::Four));
-    assert_eq!(depth(DataType::CodeString8Bit), Some(PixelDepth::Eight));
-    assert_eq!(depth(DataType::EndOfLine), None);
-    assert_eq!(depth(DataType::MapTable2To4), None);
+    assert_eq!(
+        depth(DataType::CodeString2Bit, &[0x00]),
+        Some(PixelDepth::Two)
+    );
+    assert_eq!(
+        depth(DataType::CodeString4Bit, &[0x00]),
+        Some(PixelDepth::Four)
+    );
+    assert_eq!(
+        depth(DataType::CodeString8Bit, &[0x00, 0x00]),
+        Some(PixelDepth::Eight)
+    );
+    assert_eq!(depth(DataType::EndOfLine, &[]), None);
+    assert_eq!(depth(DataType::MapTable2To4, &[0x00, 0x00]), None);
 }

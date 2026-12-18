@@ -169,6 +169,21 @@ impl DataType {
     }
 }
 
+impl DataType {
+    fn to_bits(self) -> u8 {
+        match self {
+            Self::CodeString2Bit => 0x10,
+            Self::CodeString4Bit => 0x11,
+            Self::CodeString8Bit => 0x12,
+            Self::MapTable2To4 => 0x20,
+            Self::MapTable2To8 => 0x21,
+            Self::MapTable4To8 => 0x22,
+            Self::EndOfLine => 0xF0,
+            Self::Reserved(v) => v,
+        }
+    }
+}
+
 broadcast_core::impl_spec_display!(DataType, Reserved);
 
 /// Size of a 2-to-4 bit map table in bytes.
@@ -178,21 +193,89 @@ const MAP_TABLE_2TO8_BYTES: usize = 4;
 /// Size of a 4-to-8 bit map table in bytes.
 const MAP_TABLE_4TO8_BYTES: usize = 16;
 
+/// Length of a `data_type`'s data, or `None` where it is not fixed by the
+/// type alone (code strings, reserved types).
+fn fixed_data_len(data_type: DataType) -> Option<usize> {
+    match data_type {
+        DataType::MapTable2To4 => Some(MAP_TABLE_2TO4_BYTES),
+        DataType::MapTable2To8 => Some(MAP_TABLE_2TO8_BYTES),
+        DataType::MapTable4To8 => Some(MAP_TABLE_4TO8_BYTES),
+        DataType::EndOfLine => Some(0),
+        _ => None,
+    }
+}
+
+/// The length the `data_type` defines for `data` (Table 20): a map table's or
+/// end-of-line code's fixed size, or a code string's scanned length up to and
+/// including its end-of-string signal (Tables 22-26). `None` for a reserved
+/// type, whose length is unknown.
+fn expected_data_len(data_type: DataType, data: &[u8]) -> Option<usize> {
+    if let Some(len) = fixed_data_len(data_type) {
+        return Some(len);
+    }
+    match data_type {
+        DataType::CodeString2Bit if !data.is_empty() => Some(scan_2bit_code_string(data)),
+        DataType::CodeString4Bit if !data.is_empty() => Some(scan_4bit_code_string(data)),
+        DataType::CodeString8Bit if !data.is_empty() => Some(scan_8bit_code_string(data)),
+        DataType::CodeString2Bit | DataType::CodeString4Bit | DataType::CodeString8Bit => Some(0),
+        _ => None,
+    }
+}
+
 /// A pixel-data sub-block (Table 20).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct PixelDataSubBlock<'a> {
     /// The data_type.
-    pub data_type: DataType,
+    data_type: DataType,
     /// The payload data following the data_type byte.
     /// For code strings this is the entire RLE token stream including
     /// the end-of-string marker and byte-alignment stuffing.
     /// For map tables this is the fixed-size table data.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub data: &'a [u8],
+    data: &'a [u8],
 }
 
 impl<'a> PixelDataSubBlock<'a> {
+    /// A sub-block of `data_type` carrying `data`, checked against the length
+    /// Table 20 gives that type: a map table is 2, 4 or 16 bytes, an
+    /// end-of-line code carries no data, a code string runs to its
+    /// end-of-string signal, and a reserved type is refused because its
+    /// length is unknown.
+    ///
+    /// # Errors
+    /// [`Error::SubBlockLength`] when `data` is not the length `data_type`
+    /// defines.
+    pub fn new(data_type: DataType, data: &'a [u8]) -> Result<Self> {
+        let Some(expected) = expected_data_len(data_type, data) else {
+            return Err(Error::SubBlockLength {
+                data_type,
+                expected: 0,
+                actual: data.len(),
+            });
+        };
+        if data.len() != expected {
+            return Err(Error::SubBlockLength {
+                data_type,
+                expected,
+                actual: data.len(),
+            });
+        }
+        Ok(Self { data_type, data })
+    }
+
+    /// The `data_type` (Table 21).
+    #[must_use]
+    pub fn data_type(&self) -> DataType {
+        self.data_type
+    }
+
+    /// The payload bytes following the `data_type` byte.
+    #[must_use]
+    pub fn data(&self) -> &'a [u8] {
+        self.data
+    }
+
     /// Decode this sub-block's pixel runs (Tables 22-26), if it is a
     /// 2/4/8-bit pixel-data code string — `None` for a map-table or
     /// end-of-line sub-block, neither of which is an RLE token stream.
@@ -210,6 +293,7 @@ impl<'a> PixelDataSubBlock<'a> {
             bitpos: 0,
             depth,
             done: false,
+            reserved_runs: 0,
         })
     }
 
@@ -229,16 +313,7 @@ impl<'a> PixelDataSubBlock<'a> {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) {
-        buf[0] = match self.data_type {
-            DataType::CodeString2Bit => 0x10,
-            DataType::CodeString4Bit => 0x11,
-            DataType::CodeString8Bit => 0x12,
-            DataType::MapTable2To4 => 0x20,
-            DataType::MapTable2To8 => 0x21,
-            DataType::MapTable4To8 => 0x22,
-            DataType::EndOfLine => 0xF0,
-            DataType::Reserved(v) => v,
-        };
+        buf[0] = self.data_type.to_bits();
         buf[1..1 + self.data.len()].copy_from_slice(self.data);
     }
 }
@@ -383,9 +458,23 @@ pub struct PixelRunIter<'a> {
     bitpos: usize,
     depth: PixelDepth,
     done: bool,
+    reserved_runs: u32,
 }
 
+/// Fewest pixels an 8-bit code string's coloured run may carry (Table 26:
+/// `run_length_3-127`, "shall not have a value of less than three").
+const RUN_LENGTH_8BIT_COLOURED_MIN: u32 = 3;
+
 impl PixelRunIter<'_> {
+    /// How many runs the iterator has decoded that the spec forbids: an
+    /// 8-bit code string coloured run (`switch_1 = 1`) whose `run_length` is
+    /// below 3 (Table 26). A run of 1 or 2 is still painted (best effort);
+    /// a run of 0 paints nothing and stops the string.
+    #[must_use]
+    pub fn reserved_runs(&self) -> u32 {
+        self.reserved_runs
+    }
+
     /// Read `n` (<= 8) bits starting at bit offset `bp`, big-endian,
     /// zero-padded past the end of `data` (never panics/reads out of bounds).
     fn bits(&self, bp: usize, n: usize) -> u8 {
@@ -582,12 +671,18 @@ impl PixelRunIter<'_> {
             self.done = true;
             return None;
         }
-        let rl = b1 & RUN_LENGTH_7BIT_MASK;
+        let rl = u32::from(b1 & RUN_LENGTH_7BIT_MASK);
         let code = self.data[pos + RUN_HEADER_BYTES];
         self.bitpos += COLOURED_RUN_BYTES * u8::BITS as usize;
+        if rl < RUN_LENGTH_8BIT_COLOURED_MIN {
+            self.reserved_runs += 1;
+            if rl == 0 {
+                return None;
+            }
+        }
         Some(PixelRun {
             pixel_code: code,
-            run_length: u32::from(rl),
+            run_length: rl,
         })
     }
 }
@@ -777,6 +872,7 @@ fn scan_8bit_code_string(data: &[u8]) -> usize {
 ///
 /// Walks data_type-delimited sub-blocks: code strings are scanned to their
 /// terminator, map tables have fixed sizes, 0xF0 (end-of-line) has no data.
+/// Every sub-block is checked by [`PixelDataSubBlock::new`].
 fn parse_pixel_sub_blocks<'a>(
     bytes: &'a [u8],
     field_len: usize,
@@ -787,9 +883,6 @@ fn parse_pixel_sub_blocks<'a>(
     let mut blocks = alloc::vec::Vec::new();
     let mut pos: usize = 0;
     while pos < field.len() {
-        if pos >= field.len() {
-            break;
-        }
         let data_type_byte = field[pos];
         let data_type = match data_type_byte {
             0x10 => DataType::CodeString2Bit,
@@ -803,27 +896,33 @@ fn parse_pixel_sub_blocks<'a>(
         };
         pos += 1; // consume data_type byte
 
-        let data_len = match data_type_byte {
-            0x10 => scan_2bit_code_string(&field[pos..]),
-            0x11 => scan_4bit_code_string(&field[pos..]),
-            0x12 => scan_8bit_code_string(&field[pos..]),
-            0x20 => MAP_TABLE_2TO4_BYTES,
-            0x21 => MAP_TABLE_2TO8_BYTES,
-            0x22 => MAP_TABLE_4TO8_BYTES,
-            0xF0 => 0,
-            _ => {
-                // Unknown: consume rest of field
-                field.len() - pos
+        let data_len = match data_type {
+            DataType::CodeString2Bit => scan_2bit_code_string(&field[pos..]),
+            DataType::CodeString4Bit => scan_4bit_code_string(&field[pos..]),
+            DataType::CodeString8Bit => scan_8bit_code_string(&field[pos..]),
+            DataType::MapTable2To4 | DataType::MapTable2To8 | DataType::MapTable4To8 => {
+                fixed_data_len(data_type).unwrap_or_default()
+            }
+            DataType::EndOfLine => 0,
+            DataType::Reserved(_) => {
+                return Err(Error::SubBlockLength {
+                    data_type,
+                    expected: 0,
+                    actual: field.len() - pos,
+                });
             }
         };
 
-        let block_end = (pos + data_len).min(field.len());
+        let block_end = pos + data_len;
+        if block_end > field.len() {
+            return Err(Error::SubBlockLength {
+                data_type,
+                expected: data_len,
+                actual: field.len() - pos,
+            });
+        }
         let block_data = &field[pos..block_end];
-
-        blocks.push(PixelDataSubBlock {
-            data_type,
-            data: block_data,
-        });
+        blocks.push(PixelDataSubBlock::new(data_type, block_data)?);
         pos = block_end;
     }
     if pos != end {
@@ -1128,8 +1227,8 @@ mod tests {
         match &seg.payload {
             ObjectDataPayload::InterlacedPixels(ip) => {
                 assert_eq!(ip.top_sub_blocks.len(), 2);
-                assert_eq!(ip.top_sub_blocks[0].data_type, DataType::EndOfLine);
-                assert_eq!(ip.top_sub_blocks[1].data_type, DataType::CodeString2Bit);
+                assert_eq!(ip.top_sub_blocks[0].data_type(), DataType::EndOfLine);
+                assert_eq!(ip.top_sub_blocks[1].data_type(), DataType::CodeString2Bit);
             }
             _ => panic!("expected InterlacedPixels"),
         }
@@ -1226,11 +1325,11 @@ mod tests {
         match &seg.payload {
             ObjectDataPayload::InterlacedPixels(ip) => {
                 assert_eq!(ip.top_sub_blocks.len(), 3, "expected 3 sub-blocks");
-                assert_eq!(ip.top_sub_blocks[0].data_type, DataType::MapTable2To4);
-                assert_eq!(ip.top_sub_blocks[0].data.len(), 2);
-                assert_eq!(ip.top_sub_blocks[1].data_type, DataType::EndOfLine);
-                assert_eq!(ip.top_sub_blocks[2].data_type, DataType::CodeString4Bit);
-                assert_eq!(ip.top_sub_blocks[2].data.len(), 4);
+                assert_eq!(ip.top_sub_blocks[0].data_type(), DataType::MapTable2To4);
+                assert_eq!(ip.top_sub_blocks[0].data().len(), 2);
+                assert_eq!(ip.top_sub_blocks[1].data_type(), DataType::EndOfLine);
+                assert_eq!(ip.top_sub_blocks[2].data_type(), DataType::CodeString4Bit);
+                assert_eq!(ip.top_sub_blocks[2].data().len(), 4);
                 // DS-W5 (#1108): the pixel data is also available as typed
                 // runs, not just the raw RLE bytes. Cross-check that the
                 // decoder consumes exactly as many bits as the (separately
@@ -1238,7 +1337,7 @@ mod tests {
                 // fixture bytes: the two must never disagree about where the
                 // code string ends.
                 let sub = &ip.top_sub_blocks[2];
-                let scanned_len = scan_4bit_code_string(sub.data);
+                let scanned_len = scan_4bit_code_string(sub.data());
                 let mut it = sub.runs().expect("code string sub-block has runs()");
                 let mut iterations = 0;
                 while it.next().is_some() {
@@ -1258,15 +1357,9 @@ mod tests {
     /// table bytes as a code string.
     #[test]
     fn runs_is_none_for_non_code_string_data_types() {
-        let map = PixelDataSubBlock {
-            data_type: DataType::MapTable2To4,
-            data: &[0x00, 0x00],
-        };
+        let map = PixelDataSubBlock::new(DataType::MapTable2To4, &[0x00, 0x00]).unwrap();
         assert!(map.runs().is_none());
-        let eol = PixelDataSubBlock {
-            data_type: DataType::EndOfLine,
-            data: &[],
-        };
+        let eol = PixelDataSubBlock::new(DataType::EndOfLine, &[]).unwrap();
         assert!(eol.runs().is_none());
     }
 
@@ -1277,10 +1370,7 @@ mod tests {
     fn pixel_run_iter_2bit_exact() {
         // "10" (direct code 2, run 1) then "00 0 0 00" (2-bit_zero, s1=0,
         // s2=0, s3=00 -> end_of_string): 0b1000_0000 = 0x80.
-        let direct = PixelDataSubBlock {
-            data_type: DataType::CodeString2Bit,
-            data: &[0x80],
-        };
+        let direct = PixelDataSubBlock::new(DataType::CodeString2Bit, &[0x80]).unwrap();
         let mut it = direct.runs().unwrap();
         assert_eq!(
             it.next(),
@@ -1293,10 +1383,7 @@ mod tests {
 
         // "00" (2-bit_zero) "1" (s1=1) "101" (run_length field = 5 -> 5+3=8)
         // "11" (pixel_code=3): 0b0011_0111 = 0x37.
-        let run = PixelDataSubBlock {
-            data_type: DataType::CodeString2Bit,
-            data: &[0x37],
-        };
+        let run = PixelDataSubBlock::new(DataType::CodeString2Bit, &[0x37]).unwrap();
         let mut it = run.runs().unwrap();
         assert_eq!(
             it.next(),
@@ -1313,10 +1400,7 @@ mod tests {
     #[test]
     fn pixel_run_iter_8bit_exact() {
         let data = [0x05, 0x00, 0x03, 0x2A, 0x00, 0x00];
-        let sub = PixelDataSubBlock {
-            data_type: DataType::CodeString8Bit,
-            data: &data,
-        };
+        let sub = PixelDataSubBlock::new(DataType::CodeString8Bit, &data).unwrap();
         let mut it = sub.runs().unwrap();
         assert_eq!(
             it.next(),

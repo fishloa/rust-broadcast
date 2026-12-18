@@ -70,9 +70,39 @@ pub enum Error {
     /// reduced-range CLUT colour component wider than its 6/4/2-bit slot).
     #[error(transparent)]
     InvalidValue(#[from] broadcast_core::error::InvalidValue),
+    /// A pixel-data sub-block's data length does not match what its
+    /// `data_type` defines (Table 20): a map table is 2, 4 or 16 bytes, an
+    /// end-of-line code carries none, a code string runs exactly to its
+    /// end-of-string signal (Tables 22-26), and a reserved type's length is
+    /// unknown (Table 21).
+    #[error("pixel-data sub-block: {data_type} data must be {expected} bytes, got {actual}")]
+    #[non_exhaustive]
+    SubBlockLength {
+        /// The sub-block's `data_type` (Table 21).
+        data_type: crate::segments::object_data::DataType,
+        /// The length that `data_type` defines, in bytes.
+        expected: usize,
+        /// The length of the data supplied or present.
+        actual: usize,
+    },
 }
 
 impl Error {
+    /// A pixel-data sub-block's data length does not match its `data_type`
+    /// (Table 20).
+    #[must_use]
+    pub const fn sub_block_length(
+        data_type: crate::segments::object_data::DataType,
+        expected: usize,
+        actual: usize,
+    ) -> Self {
+        Self::SubBlockLength {
+            data_type,
+            expected,
+            actual,
+        }
+    }
+
     /// A gated field's presence does not match the field that gates it:
     /// `what` names the field (e.g. `"subregion position"`,
     /// `"character_pixel_codes"`).

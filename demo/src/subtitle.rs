@@ -358,9 +358,8 @@ mod tests {
     use dvb_subtitle::DataType;
 
     fn row_indices(data_type: DataType, data: &[u8]) -> Vec<u8> {
-        decode_row(&PixelDataSubBlock { data_type, data })
-            .expect("code string")
-            .indices
+        let block = PixelDataSubBlock::new(data_type, data).expect("valid sub-block");
+        decode_row(&block).expect("code string").indices
     }
 
     fn decode_2bit_row(data: &[u8]) -> Vec<u8> {

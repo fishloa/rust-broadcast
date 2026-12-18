@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `DisplayDefinitionSegment::window: Option<DisplayWindow>` replaces `display_window_flag` and the four window `Option<u16>` fields; the flag is written as `window.is_some()` (Table 8).
 - `Subregion::position: Option<SubregionPosition>` replaces `subregion_horizontal_position` and `subregion_width`; the serializer requires `position.is_some() == (subregions.len() > 1)` (Table 29) and refuses a mismatch with `Error::PresenceMismatch { what: "subregion position" }`.
 
+- `PixelDataSubBlock` fields are private; `PixelDataSubBlock::new(data_type, data)` checks the length Table 20 gives the type (`Error::SubBlockLength`, built with `Error::sub_block_length`; reserved types are refused) and `data_type()`/`data()` read them.
+- `PixelRunIter::reserved_runs()` counts 8-bit coloured runs with a `run_length` below 3 (Table 26); runs of 1 or 2 are still painted, a run of 0 paints nothing.
+
 ### Changed
 
 - `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).

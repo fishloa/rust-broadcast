@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 use std::fs;
 
 use broadcast_core::{Parse, Serialize};
-use dvb_subtitle::{AnySegment, PesDataField};
+use dvb_subtitle::{AnySegment, ObjectDataPayload, PesDataField};
 use mpeg_pes::{PesAssembler, PesPacket, Pts, StreamId};
 
 pub(crate) fn m6_bytes() -> Vec<u8> {
@@ -127,6 +127,26 @@ const SUBTITLE_FIELD_COUNTS: &[(&str, usize, u16)] = &[
     (TF1_HEAD, 1, 0x0096),
 ];
 
+/// Runs the spec forbids (Table 26: an 8-bit coloured run shorter than 3)
+/// across every code-string sub-block of `field`. Real encoders follow T26.
+fn reserved_runs(field: &PesDataField<'_>) -> u32 {
+    let mut total = 0;
+    for seg in &field.segments {
+        let AnySegment::ObjectData(ods) = seg else {
+            continue;
+        };
+        let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload else {
+            continue;
+        };
+        for sub in ip.top_sub_blocks.iter().chain(ip.bottom_sub_blocks.iter()) {
+            if let Some(runs) = sub.runs() {
+                total += runs.reserved_runs();
+            }
+        }
+    }
+    total
+}
+
 /// `PesDataField::parse` and its round trip over every subtitle PES data field
 /// of every capture PID, and each capture's exact subtitle data-field count.
 #[test]
@@ -145,6 +165,11 @@ fn every_capture_pid_parses_and_round_trips() {
                     .try_to_bytes()
                     .unwrap_or_else(|e| panic!("{at}: serialize failed: {e:?}"));
                 assert_eq!(bytes, payload, "{at}: round-trip differs");
+                assert_eq!(
+                    reserved_runs(&field),
+                    0,
+                    "{at}: T26 violated by the encoder"
+                );
                 fields += 1;
             }
         }
@@ -193,7 +218,7 @@ fn segment_census() {
                                 for sub in
                                     ip.top_sub_blocks.iter().chain(ip.bottom_sub_blocks.iter())
                                 {
-                                    *data_types.entry(sub.data_type.name()).or_default() += 1;
+                                    *data_types.entry(sub.data_type().name()).or_default() += 1;
                                 }
                             }
                         }
