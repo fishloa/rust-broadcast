@@ -1527,13 +1527,17 @@ impl TsMuxStage {
             // value would not advance the clock.
             let carry_pcr = self.pcr_pid == Some(plan.pid)
                 && (marked || self.last_pcr_emitted != Some(sort_key));
-            // An untimed sample of an opaque data stream is written as the
-            // source gave it, with no PTS (`PTS_DTS_flags` '00', ISO/IEC
-            // 13818-1 §2.4.3.7): the PTS spacing rule of §2.7.4 binds audio
-            // and video only (`private/specs-verified/rules/h222_0-rules.md`),
-            // so no stamp is invented for it. Its packets still order at the
-            // running time.
-            let untimed_data = sample.timing.is_none() && matches!(plan.kind, EsKind::Data { .. });
+            // An untimed sample of a generic private data stream is written
+            // as the source gave it, with no PTS (`PTS_DTS_flags` '00',
+            // ISO/IEC 13818-1 §2.4.3.7): the PTS spacing rule of §2.7.4 binds
+            // audio and video only (`private/specs-verified/rules/h222_0-rules.md`),
+            // so no stamp is invented for it. A data stream whose carriage
+            // puts a PTS on every PES keeps the running-time stamp
+            // ([`data_requires_pts`]). Its packets order at the running time
+            // either way.
+            let untimed_data = sample.timing.is_none()
+                && matches!(plan.kind, EsKind::Data { .. })
+                && !data_requires_pts(&plan.descriptors);
             let stamps = (!untimed_data).then_some((pts90, dts90));
             build_pes_bytes(plan, &es_payload, stamps, pes_buf)?;
             packetise_pes(

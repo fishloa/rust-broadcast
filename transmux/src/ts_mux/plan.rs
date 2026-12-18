@@ -490,6 +490,39 @@ pub(super) fn merge_es_info_descriptors(
     Ok((out, dropped))
 }
 
+/// `anc_data_descriptor` tag of SMPTE ST 2038 ANC data in a TS
+/// (`private/specs-verified/smpte/st291/st_2038.md` §4.1.2, Table 1).
+const ANC_DATA_DESCRIPTOR_TAG: u8 = 0xC4;
+
+/// Whether a private data stream's carriage puts a PTS on every PES, judged
+/// from its ES_info descriptors: VBI and teletext (`VBI_data_descriptor`,
+/// `VBI_teletext_descriptor`, `teletext_descriptor`; ETSI EN 301 775 §4.3,
+/// `private/specs-verified/dvb/dvb-vbi/vbi.md`: a VBI PES "always carries a
+/// PTS"), SMPTE ST 2038 ANC data (`anc_data_descriptor`; the PES header has
+/// `PTS_DTS_flags` '10', `private/specs-verified/smpte/st291/st_2038.md`),
+/// DVB-TTML subtitles (`TTML_subtitling_descriptor`; ETSI EN 303 560 §5.2.2.2.1 Table 15,
+/// `private/specs-verified/dvb/dvb-si/descriptors/en_303_560/15-pes-header-constraints-for-carriage-of-dvb-ttml-subtitles-in-a-pes.md`)
+/// and a Dolby Vision stream (`DOVI_video_stream_descriptor`; §4.3 "A PTS
+/// value shall be present in every PES header",
+/// `private/specs-verified/dolby/vision/dolby-vision-streams-in-mpeg2-ts-v1.2.md`).
+pub(super) fn data_requires_pts(descriptors: &[u8]) -> bool {
+    use dvb_si::descriptors::extension::{ExtensionBodyDef, TtmlSubtitling};
+    RawDescriptorLoop::new(descriptors)
+        .entries()
+        .map_while(core::result::Result::ok)
+        .any(|entry| match entry.tag {
+            dvb_si::descriptors::vbi_data::TAG
+            | dvb_si::descriptors::vbi_teletext::TAG
+            | dvb_si::descriptors::teletext::TAG
+            | dvb_si::descriptors::dovi_video_stream::TAG
+            | ANC_DATA_DESCRIPTOR_TAG => true,
+            dvb_si::descriptors::extension::TAG => {
+                entry.body.first() == Some(&<TtmlSubtitling as ExtensionBodyDef>::TAG_EXTENSION)
+            }
+            _ => false,
+        })
+}
+
 /// The dedup key [`merge_es_info_descriptors`] compares an inherited
 /// descriptor's tag against a synthesized one's (issue #775 follow-up, R4).
 ///
