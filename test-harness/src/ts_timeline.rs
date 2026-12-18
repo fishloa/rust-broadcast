@@ -663,8 +663,8 @@ pub struct Report {
 ///   on a clock that advances with the PCR and stands still across a flagged
 ///   discontinuity, checked at every PCR and at the end of the stream.
 /// - With `pts_order`, no PID's PES `PTS` steps back except at the first PES
-///   after a packet of that PID flagged discontinuous (two data units may
-///   share an instant).
+///   with a `PTS` after a packet of that PID flagged discontinuous (two data
+///   units may share an instant; a data PES may carry no `PTS` at all).
 pub fn check(stream: &[u8], psi_interval_ms: u64) -> Result<Report, String> {
     check_with(stream, psi_interval_ms, true)
 }
@@ -825,8 +825,11 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<Re
                 (low.min(decode), high.max(decode))
             }));
         }
-        let new_base = flagged_pids.remove(&packet.pid);
-        if let Some(stamp) = pes_pts(payload).filter(|_| pts_order)
+        let stamped = pes_pts(payload);
+        // A PES with no PTS has no time on either base: the first stamped
+        // PES after the flag is the one that may step back.
+        let new_base = stamped.is_some() && flagged_pids.remove(&packet.pid);
+        if let Some(stamp) = stamped.filter(|_| pts_order)
             && let Some(previous) = pts.insert(packet.pid, stamp)
             && !new_base
             && stamp < previous

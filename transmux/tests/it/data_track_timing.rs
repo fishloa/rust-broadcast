@@ -172,3 +172,37 @@ fn data_samples_carry_their_own_pes_pts_or_none() {
     assert!(stamped > 0, "the capture carries stamped subtitle PES");
     assert!(untimed > 0, "the capture carries unstamped subtitle PES");
 }
+
+/// #5022 carry-over: `TsMuxStage` writes an untimed data sample as a PES
+/// with no PTS (`PTS_DTS_flags = '00'`, ISO/IEC 13818-1 §2.4.3.7; the PTS
+/// spacing rule of §2.7.4 binds audio and video only), so france2's unstamped
+/// subtitle PES come back out of a TS to TS remux unstamped, and every
+/// stamped one keeps its stamp.
+#[test]
+fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
+    let data = test_fixtures::read("ts/france2.ts");
+    let source = test_harness::collect::media_from_ts(&data).expect("demux france2.ts");
+    let remuxed = crate::ts_mux_stage::mux(&source);
+    let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
+    let data_tracks = |media: &test_harness::collect::Collected| -> Vec<(usize, usize)> {
+        media
+            .tracks
+            .iter()
+            .filter(|t| matches!(t.spec.config, CodecConfig::Data { .. }))
+            .map(|t| {
+                let untimed = t.samples.iter().filter(|s| s.timing.is_none()).count();
+                (untimed, t.samples.len() - untimed)
+            })
+            .collect()
+    };
+    let before = data_tracks(&source);
+    assert!(
+        before.iter().any(|&(untimed, _)| untimed > 0),
+        "the source carries untimed data samples"
+    );
+    assert_eq!(
+        data_tracks(&output),
+        before,
+        "each data track keeps its (untimed, timed) sample counts through the remux"
+    );
+}

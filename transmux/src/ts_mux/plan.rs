@@ -862,7 +862,7 @@ pub(super) fn mux_tracks_timed_with_cc(
                         sort_key.saturating_sub(previous) > max_pcr_fill_ticks
                     });
                 pcr_gap_breaks += u64::from(gap_over);
-                build_pes_bytes(plan, &es_payload, pts90, dts90, &mut pes)?;
+                build_pes_bytes(plan, &es_payload, Some((pts90, dts90)), &mut pes)?;
                 packetise_pes(
                     &pes,
                     &PesPacketing {
