@@ -13,6 +13,19 @@ use mpeg_ts::ts::TsPacket;
 
 const TS_PACKET_SIZE: usize = 188;
 
+/// The packet's continuity for `PesAssembler`: `continuity_counter` and the
+/// adaptation-field `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3).
+fn continuity(ts: &TsPacket<'_>) -> Option<mpeg_ts::unit::Continuity> {
+    let discontinuity = ts
+        .adaptation_field()
+        .and_then(Result::ok)
+        .is_some_and(|af| af.discontinuity_indicator);
+    Some(mpeg_ts::unit::Continuity::new(
+        ts.header.continuity_counter,
+        discontinuity,
+    ))
+}
+
 fn first_idr_access_unit(file: &[u8], codec: NalCodec) -> Vec<u8> {
     let mut assemblers: BTreeMap<u16, PesAssembler> = BTreeMap::new();
     for packet in file.chunks_exact(TS_PACKET_SIZE) {
@@ -25,12 +38,13 @@ fn first_idr_access_unit(file: &[u8], codec: NalCodec) -> Vec<u8> {
         let assembler = assemblers
             .entry(ts.header.pid.value())
             .or_insert_with(|| PesAssembler::new(1 << 24));
-        let Some(pes) = assembler.feed(ts.header.pusi, payload) else {
-            continue;
-        };
-        if iter_annexb_nals(&pes).any(|nal| is_idr_nal(codec, nal)) {
-            return pes.to_vec();
+        assembler.feed(ts.header.pusi, payload, continuity(&ts));
+        while let Some(pes) = assembler.pop() {
+            if iter_annexb_nals(&pes).any(|nal| is_idr_nal(codec, nal)) {
+                return pes;
+            }
         }
+        let _ = assembler.take_damage();
     }
     panic!("the capture carries no IDR access unit");
 }

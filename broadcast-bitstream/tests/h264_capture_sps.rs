@@ -19,6 +19,19 @@ use std::collections::BTreeMap;
 /// One TS packet is 188 bytes (ISO/IEC 13818-1 §2.4.3.2).
 const TS_PACKET_SIZE: usize = 188;
 
+/// The packet's continuity for `PesAssembler`: `continuity_counter` and the
+/// adaptation-field `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3).
+fn continuity(ts: &TsPacket<'_>) -> Option<mpeg_ts::unit::Continuity> {
+    let discontinuity = ts
+        .adaptation_field()
+        .and_then(Result::ok)
+        .is_some_and(|af| af.discontinuity_indicator);
+    Some(mpeg_ts::unit::Continuity::new(
+        ts.header.continuity_counter,
+        discontinuity,
+    ))
+}
+
 /// First SPS NAL unit carried by the file's video PES payloads, in file order.
 fn first_sps(file: &[u8]) -> Option<Vec<u8>> {
     let mut assemblers: BTreeMap<u16, PesAssembler> = BTreeMap::new();
@@ -32,14 +45,15 @@ fn first_sps(file: &[u8]) -> Option<Vec<u8>> {
         let assembler = assemblers
             .entry(ts.header.pid.value())
             .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
-        let Some(pes) = assembler.feed(ts.header.pusi, payload) else {
-            continue;
-        };
-        for nal in iter_annexb_nals(&pes) {
-            if is_avc_sps(nal) {
-                return Some(nal.to_vec());
+        assembler.feed(ts.header.pusi, payload, continuity(&ts));
+        while let Some(pes) = assembler.pop() {
+            for nal in iter_annexb_nals(&pes) {
+                if is_avc_sps(nal) {
+                    return Some(nal.to_vec());
+                }
             }
         }
+        let _ = assembler.take_damage();
     }
     None
 }

@@ -33,7 +33,7 @@ jiff = { version = "1", default-features = false, features = ["std"] }
 url = "2"
 media-plane = { path = "../media-plane", version = "0.16.1", features = ["std"] }
 isobmff = { path = "../isobmff", version = "0.2.1", default-features = false }
-transmux = { path = "../transmux", version = "0.35.1", features = ["cli"] }
+transmux = { path = "../transmux", version = "0.36.0", features = ["cli"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1" }
 mpeg-ps = { path = "../mpeg-ps", version = "0.12.1" }
 mpeg-pes = { path = "../mpeg-pes", version = "0.12.0", default-features = false }

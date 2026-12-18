@@ -25,6 +25,19 @@ use std::collections::BTreeMap;
 /// One TS packet is 188 bytes (ISO/IEC 13818-1 §2.4.3.2).
 const TS_PACKET_SIZE: usize = 188;
 
+/// The packet's continuity for `PesAssembler`: `continuity_counter` and the
+/// adaptation-field `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3).
+fn continuity(ts: &TsPacket<'_>) -> Option<mpeg_ts::unit::Continuity> {
+    let discontinuity = ts
+        .adaptation_field()
+        .and_then(Result::ok)
+        .is_some_and(|af| af.discontinuity_indicator);
+    Some(mpeg_ts::unit::Continuity::new(
+        ts.header.continuity_counter,
+        discontinuity,
+    ))
+}
+
 /// One coded picture as the capture carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Picture {
@@ -46,17 +59,19 @@ fn video_pid(file: &[u8]) -> Option<u16> {
         let Some(payload) = ts.payload else {
             continue;
         };
-        let Some(pes) = assemblers
+        let assembler = assemblers
             .entry(ts.header.pid.value())
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(ts.header.pusi, payload)
-        else {
-            continue;
-        };
-        if es_of(&pes).is_some_and(|es| {
-            iter_annexb_nals(es).any(|nal| nal_unit_type(NalCodec::Avc, nal) == Some(AVC_NAL_SPS))
-        }) {
-            return Some(ts.header.pid.value());
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
+        assembler.feed(ts.header.pusi, payload, continuity(&ts));
+        let units: Vec<Vec<u8>> = core::iter::from_fn(|| assembler.pop()).collect();
+        let _ = assembler.take_damage();
+        for pes in units {
+            if es_of(&pes).is_some_and(|es| {
+                iter_annexb_nals(es)
+                    .any(|nal| nal_unit_type(NalCodec::Avc, nal) == Some(AVC_NAL_SPS))
+            }) {
+                return Some(ts.header.pid.value());
+            }
         }
     }
     None
@@ -88,21 +103,22 @@ fn pictures(file: &[u8]) -> (Vec<Picture>, usize) {
         let Some(payload) = ts.payload else {
             continue;
         };
-        let Some(pes) = assemblers
+        let assembler = assemblers
             .entry(pid)
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(ts.header.pusi, payload)
-        else {
-            continue;
-        };
-        let Some(es) = es_of(&pes) else {
-            continue;
-        };
-        if splitter.push(es).is_err() {
-            break;
-        }
-        while let Some(au) = splitter.pop() {
-            take(au, &mut params, &mut out);
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
+        assembler.feed(ts.header.pusi, payload, continuity(&ts));
+        let units: Vec<Vec<u8>> = core::iter::from_fn(|| assembler.pop()).collect();
+        let _ = assembler.take_damage();
+        for pes in units {
+            let Some(es) = es_of(&pes) else {
+                continue;
+            };
+            if splitter.push(es).is_err() {
+                break;
+            }
+            while let Some(au) = splitter.pop() {
+                take(au, &mut params, &mut out);
+            }
         }
     }
     // The last PES is only returned at end of stream.
@@ -201,17 +217,18 @@ fn the_picture_classifier_agrees_with_the_slice_headers() {
         let Some(payload) = ts.payload else {
             continue;
         };
-        let Some(pes) = assemblers
+        let assembler = assemblers
             .entry(pid)
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(ts.header.pusi, payload)
-        else {
-            continue;
-        };
-        let Some(es) = es_of(&pes) else {
-            continue;
-        };
-        accumulated.extend_from_slice(es);
+            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24));
+        assembler.feed(ts.header.pusi, payload, continuity(&ts));
+        let units: Vec<Vec<u8>> = core::iter::from_fn(|| assembler.pop()).collect();
+        let _ = assembler.take_damage();
+        for pes in units {
+            let Some(es) = es_of(&pes) else {
+                continue;
+            };
+            accumulated.extend_from_slice(es);
+        }
     }
     if let Some(pes) = assemblers.get_mut(&pid).and_then(PesAssembler::flush)
         && let Some(es) = es_of(&pes)

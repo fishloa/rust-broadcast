@@ -149,14 +149,23 @@ impl SubtitleState {
             .insert(pid, PesAssembler::new(PES_UNIT_BYTES));
     }
 
-    /// Feed one TS packet's payload. A no-op for any PID that wasn't
-    /// discovered via [`Self::note_pid`].
-    pub fn feed(&mut self, pid: Pid, pusi: bool, payload: &[u8]) {
+    /// Feed one TS packet's payload and its continuity. A no-op for any PID
+    /// that wasn't discovered via [`Self::note_pid`].
+    pub fn feed(
+        &mut self,
+        pid: Pid,
+        pusi: bool,
+        payload: &[u8],
+        continuity: Option<mpeg_ts::unit::Continuity>,
+    ) {
         let Some(asm) = self.assemblers.get_mut(&pid) else {
             return;
         };
-        if let Some(completed) = asm.feed(pusi, payload) {
-            self.process_pes(pid, &completed);
+        asm.feed(pusi, payload, continuity);
+        let completed: Vec<Vec<u8>> = std::iter::from_fn(|| asm.pop()).collect();
+        let _ = asm.take_damage();
+        for unit in completed {
+            self.process_pes(pid, &unit);
         }
     }
 
