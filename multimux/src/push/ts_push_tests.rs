@@ -307,7 +307,8 @@ fn emission_order(rel: &str) -> (Vec<TrackSpec>, Vec<(TrackId, Sample)>) {
 
 /// Replay `rel` through a `PushTransportEgress` over the real `TsPushMux`,
 /// one sample per driving-loop iteration, calling the egress exactly as
-/// `drive_push` does on each iteration.
+/// `drive_push` does on each iteration and closing it as a graceful close
+/// does.
 async fn replay_through_the_egress(rel: &str) -> EgressReplay {
     let (specs, samples) = emission_order(rel);
     let transport = CapturingTsTransport::connect("", &())
@@ -343,11 +344,7 @@ async fn replay_through_the_egress(rel: &str) -> EgressReplay {
             .map_or(0, |mux| mux.interleave.held_samples());
         max_held = max_held.max(held);
     }
-    egress.finish().expect("finish");
-    egress
-        .flush_transmit()
-        .await
-        .expect("flush the finished tail");
+    finish_and_close(&mut egress).await;
     let stream = core::mem::take(&mut egress.transport_mut().written);
     EgressReplay { stream, max_held }
 }
@@ -567,5 +564,111 @@ fn interleave_damage_is_counted() {
     assert!(
         counter_value(METRIC) >= before + 1.0,
         "the silent track given up on is not counted"
+    );
+}
+
+/// A TS push transport whose written bytes outlive it, for `drive_push`.
+struct SharedTsTransport {
+    mux: TsPushMux,
+    written: Arc<std::sync::Mutex<Vec<u8>>>,
+}
+
+#[async_trait::async_trait]
+impl PushTransport for SharedTsTransport {
+    type Config = Arc<std::sync::Mutex<Vec<u8>>>;
+    type Error = CapturingError;
+
+    async fn connect(_url: &str, config: &Self::Config) -> Result<Self, Self::Error> {
+        Ok(Self {
+            mux: TsPushMux::new(),
+            written: Arc::clone(config),
+        })
+    }
+
+    async fn send(&mut self, data: &[u8]) -> Result<(), Self::Error> {
+        self.written
+            .lock()
+            .map_err(|_| CapturingError)?
+            .extend_from_slice(data);
+        Ok(())
+    }
+
+    fn media_muxer(&mut self) -> Option<&mut dyn MediaMuxer> {
+        Some(&mut self.mux)
+    }
+
+    fn close(&mut self) {}
+}
+
+/// PES starts (one per sample) on every PID but the PAT and PMT.
+fn pes_starts(stream: &[u8]) -> usize {
+    stream
+        .chunks_exact(PKT)
+        .filter_map(|raw| TsPacket::parse(raw).ok())
+        .filter(|packet| {
+            let pid = packet.header.pid.value();
+            packet.header.pusi && pid != 0 && pid != PMT_PID
+        })
+        .count()
+}
+
+/// Video frames the graceful-close scenario publishes (all held: a third
+/// announced track never sends, and they span less than the lead).
+const HELD_FRAMES: i64 = 10;
+/// Audio samples published per video frame.
+const AUDIO_PER_FRAME: i64 = FRAME_MS / AUDIO_MS;
+/// How long the scenario waits for `drive_push` to connect, then to take the
+/// published samples.
+const SETTLE: Duration = Duration::from_millis(600);
+
+/// A push cancelled gracefully finishes its interleave first: every sample
+/// it still held reaches the receiver.
+#[tokio::test]
+async fn a_graceful_close_delivers_every_held_sample() {
+    let (video, audio) = fixture_specs();
+    let mut silent = audio.clone();
+    silent.track_id = other_id(&[&video, &audio]);
+    let trunk = media_plane::trunk::Trunk::new(crate::source::base_trunk_config());
+    let writer = trunk.writer().expect("the writer is free");
+    writer.set_tracks(vec![video.clone(), audio.clone(), silent]);
+    let written = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let cancel = CancellationToken::new();
+    let push = tokio::spawn(drive_push::<SharedTsTransport>(
+        Arc::clone(&trunk),
+        "push://receiver/live".to_string(),
+        Arc::clone(&written),
+        PushFormat::Ts,
+        crate::config::default_push_reconnect(),
+        cancel.clone(),
+    ));
+    tokio::time::sleep(SETTLE).await;
+    for frame in 0..HELD_FRAMES {
+        let frame_ms = frame * FRAME_MS;
+        let ticks = frame_ms * i64::from(video.timescale.get()) / 1_000;
+        writer.publish(
+            video.track_id,
+            media_plane::trunk::RetentionClass::Timed,
+            video_frame(ticks),
+        );
+        for step in 0..AUDIO_PER_FRAME {
+            let audio_ms = frame_ms + step * AUDIO_MS;
+            let ticks = audio_ms * i64::from(audio.timescale.get()) / 1_000;
+            writer.publish(
+                audio.track_id,
+                media_plane::trunk::RetentionClass::Timed,
+                audio_frame(ticks),
+            );
+        }
+    }
+    tokio::time::sleep(SETTLE).await;
+    cancel.cancel();
+    let metrics = push.await.expect("push task");
+    let published = usize::try_from(HELD_FRAMES * (1 + AUDIO_PER_FRAME)).expect("small");
+    assert_eq!(metrics.samples_sent(), published as u64, "the push took every sample");
+    let stream = written.lock().expect("written").clone();
+    assert_eq!(
+        pes_starts(&stream),
+        published,
+        "every held sample reaches the receiver at a graceful close"
     );
 }

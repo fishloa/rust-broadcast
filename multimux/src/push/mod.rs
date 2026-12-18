@@ -606,11 +606,31 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
     }
 }
 
-async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
-    if let Some(egress) = session.egress_mut()
-        && let Err(error) = egress.transport_mut().close_gracefully().await
-    {
+/// Close a live egress gracefully: release everything its muxer still holds
+/// ([`PushTransportEgress::finish`]), write it within [`PUSH_FLUSH_TIMEOUT`],
+/// then close the transport. A reconnect or failure retires its egress
+/// without this, because that transport is dead: the samples its muxer held
+/// are discarded with it.
+pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+    match egress.finish() {
+        Ok(()) => match tokio::time::timeout(PUSH_FLUSH_TIMEOUT, egress.flush_transmit()).await {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => tracing::warn!(%error, "push close could not write the held tail"),
+            Err(_) => tracing::warn!(
+                timeout = ?PUSH_FLUSH_TIMEOUT,
+                "push close timed out writing the held tail"
+            ),
+        },
+        Err(error) => tracing::error!(%error, "push mux finish failed; closing"),
+    }
+    if let Err(error) = egress.transport_mut().close_gracefully().await {
         tracing::warn!(%error, "push close failed");
+    }
+}
+
+async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
+    if let Some(egress) = session.egress_mut() {
+        finish_and_close(egress).await;
     }
 }
 
@@ -619,16 +639,12 @@ async fn retire_egress<T: PushTransport>(
     written: &mut u64,
     graceful: bool,
 ) {
-    *written = written.saturating_add(egress.bytes_sent());
-    let result = if graceful {
-        egress.transport_mut().close_gracefully().await
+    if graceful {
+        finish_and_close(&mut egress).await;
     } else {
         egress.transport_mut().close();
-        Ok(())
-    };
-    if let Err(error) = result {
-        tracing::warn!(%error, "push close failed");
     }
+    *written = written.saturating_add(egress.bytes_sent());
 }
 
 fn flush_result(outcome: &FlushOutcome) -> FlushResult {
