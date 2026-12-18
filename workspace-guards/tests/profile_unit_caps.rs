@@ -256,6 +256,50 @@ fn check_wire_and_manifest_crates(run: &mut Run) {
         &matroska,
         |l| l.max_master_bytes(),
     );
+
+    // Recorded exception (#5047): DVB subtitle region buffers are a display
+    // canvas bound, not a media unit cap: the spec's own figures are 80
+    // kbytes for an Embedded legacy decoder that cannot handle a display
+    // definition segment and 320 kbytes (one 720x576 8-bit frame) for a
+    // decoder that handles one (EN 300 743 §5.2.1), and both are below the
+    // 4K unit ceiling by design. The counts grow with the profile.
+    let subtitle = run.all(dvb_subtitle::decoder::state::DecoderLimits::for_profile);
+    run.non_decreasing(
+        "dvb-subtitle DecoderLimits::max_region_bytes",
+        &subtitle,
+        |l| l.max_region_bytes,
+    );
+    run.non_decreasing("dvb-subtitle DecoderLimits::max_regions", &subtitle, |l| {
+        l.max_regions
+    });
+    run.non_decreasing("dvb-subtitle DecoderLimits::max_cluts", &subtitle, |l| {
+        l.max_cluts
+    });
+
+    // `SubtitleLimits` carries the same three DVB bounds (from
+    // `DecoderLimits::for_profile`) plus the pending-event count, which grows
+    // with the profile.
+    let events = run.all(broadcast_subtitle::SubtitleLimits::for_profile);
+    run.non_decreasing(
+        "broadcast-subtitle SubtitleLimits::max_region_bytes",
+        &events,
+        |l| l.max_region_bytes,
+    );
+    run.non_decreasing(
+        "broadcast-subtitle SubtitleLimits::max_regions",
+        &events,
+        |l| l.max_regions,
+    );
+    run.non_decreasing(
+        "broadcast-subtitle SubtitleLimits::max_cluts",
+        &events,
+        |l| l.max_cluts,
+    );
+    run.non_decreasing(
+        "broadcast-subtitle SubtitleLimits::max_pending_events",
+        &events,
+        |l| l.max_pending_events,
+    );
 }
 
 fn check_transmux(run: &mut Run) {

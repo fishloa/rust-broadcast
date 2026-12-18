@@ -131,6 +131,7 @@ TARGETS: dict[str, dict] = {
     "st2022": {"recipes": (("udp", "rtp_payload"),)},
     "st377_1": {"recipes": (("mxf_klv", ""),)},
     "subtitle": {"recipes": (("ts_pes_private1", "20-20"),)},
+    "subtitle_decoder": {"recipes": (("ts_pes_private1", "20-20"), ("ts_pes_private1", "10-1f"), ("ts_pes_private1", "99-9b"),), **SMALL_CAP},
     "t2mi_pump": {"recipes": TS_RECIPES},
     "timed_metadata_convert": {"recipes": (("bin", "emsg"), ("m3u8_lines", "#EXT-X-DATERANGE"))},
     "transmux_cpix": {"recipes": (("text", "cpix"),), **FILE_CAP},

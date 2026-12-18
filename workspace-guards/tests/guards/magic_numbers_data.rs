@@ -692,6 +692,10 @@ pub const TABLE: &[Crate] = &[
         allow: &[],
     },
     Crate {
+        name: "broadcast-subtitle",
+        allow: &[],
+    },
+    Crate {
         name: "mpeg-ps",
         allow: &[],
     },

@@ -10,8 +10,8 @@ use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
     AnySegment, ClutDefinitionSegment, ClutEntry, DisparityShiftInterval,
     DisparityShiftUpdateSequence, DisparitySignallingSegment, DisplayDefinitionSegment,
-    DisplayWindow, ObjectDataPayload, ObjectDataSegment, PageCompositionSegment, PageRegionEntry,
-    PageState, PesDataField, PixelDataSubBlock, RegionCompositionSegment, RegionDepth,
+    DisplayWindow, ObjectDataPayload, PageCompositionSegment, PageRegionEntry, PageState,
+    PesDataField, PixelDataSubBlock, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility,
 };
 
@@ -88,9 +88,27 @@ const ACS_RESERVED_VALUE_RULE: &str = "alternative_clut: reserved colour_compone
 const EDS_LENGTH_RULE: &str = "end_of_display_set: segment_length shall be zero (Table 28)";
 const UNKNOWN_SEGMENT_RULE: &str = "segment: segment type not supported, kept verbatim (Table 7)";
 
-fn findings(seg: &AnySegment<'_>) -> Vec<Damage> {
+/// A value that yields a segment view: an `AnySegment` itself, or an
+/// [`Owned`] PES field that parses its segment on each call.
+trait Seg {
+    fn seg(&self) -> AnySegment<'_>;
+}
+
+impl Seg for AnySegment<'_> {
+    fn seg(&self) -> AnySegment<'_> {
+        self.clone()
+    }
+}
+
+impl Seg for Owned {
+    fn seg(&self) -> AnySegment<'_> {
+        self.segment()
+    }
+}
+
+fn findings(seg: &impl Seg) -> Vec<Damage> {
     let mut out = Vec::new();
-    seg.conformance(&mut out);
+    seg.seg().conformance(&mut out);
     out
 }
 
@@ -107,21 +125,42 @@ fn pes_of(raw: &[u8]) -> Vec<u8> {
     f
 }
 
-fn parse_segment(raw: &[u8]) -> AnySegment<'static> {
-    let leaked: &'static [u8] = Box::leak(pes_of(raw).into_boxed_slice());
-    let parsed = PesDataField::parse(leaked).unwrap();
-    let seg = parsed.segments.into_iter().next().unwrap();
-    assert!(
-        !matches!(
-            seg,
-            AnySegment::Malformed { .. } | AnySegment::Unknown { .. }
-        ),
-        "segment must parse: {seg:?}"
-    );
-    seg
+/// One parsed segment, owning the PES field bytes it was parsed from.
+struct Owned {
+    pes: Vec<u8>,
 }
 
-fn assert_reports(seg: &AnySegment<'_>, what: &str, severity: Severity) {
+impl Owned {
+    /// The serialized bytes of the one segment this field carries.
+    fn segment_bytes(&self) -> Vec<u8> {
+        match self.segment() {
+            AnySegment::ClutDefinition(c) => c.try_to_bytes().unwrap(),
+            AnySegment::ObjectData(o) => o.try_to_bytes().unwrap(),
+            AnySegment::DisplayDefinition(d) => d.try_to_bytes().unwrap(),
+            AnySegment::DisparitySignalling(d) => d.try_to_bytes().unwrap(),
+            other => panic!("no serializer selected for {}", other.name()),
+        }
+    }
+
+    fn segment(&self) -> AnySegment<'_> {
+        let parsed = PesDataField::parse(&self.pes).unwrap();
+        let seg = parsed.segments.into_iter().next().unwrap();
+        assert!(
+            !matches!(
+                seg,
+                AnySegment::Malformed { .. } | AnySegment::Unknown { .. }
+            ),
+            "segment must parse: {seg:?}"
+        );
+        seg
+    }
+}
+
+fn parse_segment(raw: &[u8]) -> Owned {
+    Owned { pes: pes_of(raw) }
+}
+
+fn assert_reports(seg: &impl Seg, what: &str, severity: Severity) {
     let found: Vec<_> = findings(seg)
         .into_iter()
         .filter(|d| d.what() == what)
@@ -134,7 +173,7 @@ fn assert_reports(seg: &AnySegment<'_>, what: &str, severity: Severity) {
     assert_eq!(found[0].severity(), severity, "{what}");
 }
 
-fn assert_clean_of(seg: &AnySegment<'_>, what: &str) {
+fn assert_clean_of(seg: &impl Seg, what: &str) {
     assert!(
         findings(seg).iter().all(|d| d.what() != what),
         "unmutated segment must not report {what:?}: {:?}",
@@ -156,7 +195,7 @@ fn mutate<
 >(
     segment_type: u8,
     f: impl FnOnce(&mut T),
-) -> (AnySegment<'static>, AnySegment<'static>) {
+) -> (Owned, Owned) {
     let raw = fixture_segment(segment_type).expect("fixture segment");
     let clean: T = T::parse(&raw).expect("fixture segment parses");
     let clean_any = parse_segment(&raw);
@@ -443,7 +482,18 @@ fn reports_dds_trailing() {
 
 /// A PES data field holding `segments`, prefixed by an optional DDS giving a
 /// display of `width+1 x height+1` (Table 8: the fields are size minus one).
-fn field_with_pcs(dds: Option<(u16, u16)>, pcs: &[u8]) -> PesDataField<'static> {
+/// A PES data field holding the DDS (when given) and a PCS, owned.
+struct Field {
+    bytes: Vec<u8>,
+}
+
+impl Field {
+    fn parse(&self) -> PesDataField<'_> {
+        PesDataField::parse(&self.bytes).unwrap()
+    }
+}
+
+fn field_with_pcs(dds: Option<(u16, u16)>, pcs: &[u8]) -> Field {
     let mut f = vec![0x20, 0x00];
     if let Some((w, h)) = dds {
         f.extend_from_slice(&[0x0F, DDS, 0x00, 0x01, 0x00, 0x05, 0x00]);
@@ -452,8 +502,7 @@ fn field_with_pcs(dds: Option<(u16, u16)>, pcs: &[u8]) -> PesDataField<'static> 
     }
     f.extend_from_slice(pcs);
     f.push(0xFF);
-    let leaked: &'static [u8] = Box::leak(f.into_boxed_slice());
-    PesDataField::parse(leaked).unwrap()
+    Field { bytes: f }
 }
 
 fn pcs_with_one_region(x: u16, y: u16) -> Vec<u8> {
@@ -478,20 +527,28 @@ fn reports_pcs_region_address_with_dds() {
     let hd = Some((1919, 1079));
     // Inside HD: 1500, 900 exceeds SD 720x576 but is inside the DDS display.
     let inside = field_with_pcs(hd, &pcs_with_one_region(1500, 900));
-    assert!(!has_address_finding(&inside), "{:?}", whats(&inside));
+    assert!(
+        !has_address_finding(&inside.parse()),
+        "{:?}",
+        whats(&inside.parse())
+    );
     // The maximum coordinate equals display_width/display_height: inside.
     let edge = field_with_pcs(hd, &pcs_with_one_region(1919, 1079));
-    assert!(!has_address_finding(&edge), "{:?}", whats(&edge));
+    assert!(
+        !has_address_finding(&edge.parse()),
+        "{:?}",
+        whats(&edge.parse())
+    );
     // Outside the DDS display.
     let outside = field_with_pcs(hd, &pcs_with_one_region(1920, 0));
-    let ds: Vec<_> = whats(&outside)
+    let ds: Vec<_> = whats(&outside.parse())
         .into_iter()
         .filter(|d| d.what() == PCS_REGION_ADDRESS_RULE)
         .collect();
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].severity(), Severity::Degraded);
     let outside_y = field_with_pcs(hd, &pcs_with_one_region(0, 1080));
-    assert!(has_address_finding(&outside_y));
+    assert!(has_address_finding(&outside_y.parse()));
 }
 
 #[test]
@@ -499,18 +556,22 @@ fn reports_pcs_region_address_without_dds() {
     // §5.1.3: without a DDS the screen is 720x576, so the maximum coordinate
     // is 719x575.
     let inside = field_with_pcs(None, &pcs_with_one_region(719, 575));
-    assert!(!has_address_finding(&inside), "{:?}", whats(&inside));
+    assert!(
+        !has_address_finding(&inside.parse()),
+        "{:?}",
+        whats(&inside.parse())
+    );
     let inside_hd_like = field_with_pcs(None, &pcs_with_one_region(1500, 900));
-    let ds: Vec<_> = whats(&inside_hd_like)
+    let ds: Vec<_> = whats(&inside_hd_like.parse())
         .into_iter()
         .filter(|d| d.what() == PCS_REGION_ADDRESS_RULE)
         .collect();
     assert_eq!(ds.len(), 1, "{ds:?}");
     assert_eq!(ds[0].severity(), Severity::Degraded);
     let x_720 = field_with_pcs(None, &pcs_with_one_region(720, 0));
-    assert!(has_address_finding(&x_720));
+    assert!(has_address_finding(&x_720.parse()));
     let y_576 = field_with_pcs(None, &pcs_with_one_region(0, 576));
-    assert!(has_address_finding(&y_576));
+    assert!(has_address_finding(&y_576.parse()));
     // The PCS segment alone cannot know the display: no finding on it.
     let pcs = parse_segment(&pcs_with_one_region(1500, 900));
     assert_clean_of(&pcs, PCS_REGION_ADDRESS_RULE);
@@ -609,7 +670,7 @@ fn reports_rcs_trailing() {
 
 /// A synthetic clean CDS with one 2-bit entry (id 1), one 4-bit entry
 /// (id 2, outside the 2-bit range) and one 8-bit entry (id 16).
-fn cds_clean() -> ClutDefinitionSegment {
+fn cds_clean() -> Owned {
     let entry = |id: u8, depth: u8| {
         let mut e = ClutEntry {
             clut_entry_id: id,
@@ -649,19 +710,24 @@ fn cds_clean() -> ClutDefinitionSegment {
     let mut raw = vec![0x0F, CDS, 0x00, 0x01];
     raw.extend_from_slice(&(body.len() as u16).to_be_bytes());
     raw.extend_from_slice(&body);
-    let AnySegment::ClutDefinition(c) = parse_segment(&raw) else {
-        panic!("expected CDS");
-    };
-    c
+    parse_segment(&raw)
 }
 
-fn cds_bytes(c: &ClutDefinitionSegment) -> AnySegment<'static> {
+fn cds_segment(owned: &Owned) -> ClutDefinitionSegment {
+    match owned.segment() {
+        AnySegment::ClutDefinition(c) => c,
+        _ => panic!("expected CDS"),
+    }
+}
+
+fn cds_bytes(c: &ClutDefinitionSegment) -> Owned {
     parse_segment(&c.try_to_bytes().unwrap())
 }
 
 #[test]
 fn reports_cds_entry_none_flag() {
-    let c = cds_clean();
+    let owned = cds_clean();
+    let c = cds_segment(&owned);
     assert_clean_of(&cds_bytes(&c), CDS_ENTRY_NONE_FLAG_RULE);
     assert_clean_of(&cds_bytes(&c), CDS_ENTRY_FLAG_RULE);
     let mut bad = c;
@@ -673,7 +739,8 @@ fn reports_cds_entry_none_flag() {
 
 #[test]
 fn reports_cds_entry_multiple_flags() {
-    let mut bad = cds_clean();
+    let owned_bad = cds_clean();
+    let mut bad = cds_segment(&owned_bad);
     assert_clean_of(&cds_bytes(&bad), CDS_ENTRY_FLAG_RULE);
     bad.entries[0].flag_4bit = true;
     let any = cds_bytes(&bad);
@@ -683,7 +750,8 @@ fn reports_cds_entry_multiple_flags() {
 
 #[test]
 fn reports_cds_2bit_id_range() {
-    let c = cds_clean();
+    let owned = cds_clean();
+    let c = cds_segment(&owned);
     assert_clean_of(&cds_bytes(&c), CDS_2BIT_ID_RANGE_RULE);
     let mut bad = c;
     bad.entries[0].clut_entry_id = 4;
@@ -693,7 +761,8 @@ fn reports_cds_2bit_id_range() {
 
 #[test]
 fn reports_cds_4bit_id_range() {
-    let c = cds_clean();
+    let owned = cds_clean();
+    let c = cds_segment(&owned);
     assert_clean_of(&cds_bytes(&c), CDS_4BIT_ID_RANGE_RULE);
     let mut bad = c;
     bad.entries[1].clut_entry_id = 16;
@@ -705,14 +774,16 @@ fn reports_cds_4bit_id_range() {
 fn cds_id_range_applies_only_to_a_set_flag() {
     // Entry id 16 is out of the 2-bit range, but its entry sets only the
     // 8-bit flag: no 2-bit id-range finding, and no 4-bit one either.
-    let mut c = cds_clean();
+    let owned = cds_clean();
+    let mut c = cds_segment(&owned);
     c.entries[2].clut_entry_id = 16;
     c.entries[2].flag_8bit = true;
     let any = cds_bytes(&c);
     assert_clean_of(&any, CDS_2BIT_ID_RANGE_RULE);
     assert_clean_of(&any, CDS_4BIT_ID_RANGE_RULE);
     // Entry id 16 with only the 4-bit flag: 4-bit finding, not the 2-bit one.
-    let mut c = cds_clean();
+    let owned = cds_clean();
+    let mut c = cds_segment(&owned);
     c.entries[1].clut_entry_id = 16;
     let any = cds_bytes(&c);
     assert_reports(&any, CDS_4BIT_ID_RANGE_RULE, Severity::Informational);
@@ -724,7 +795,8 @@ fn cds_none_and_multiple_flag_rules_are_exclusive() {
     // T16: "Only one N-bit/entry_CLUT_flag shall be set": an entry with no
     // flag and one with several flags each report exactly one of the two
     // rules, never both.
-    let mut none = cds_clean();
+    let owned_none = cds_clean();
+    let mut none = cds_segment(&owned_none);
     none.entries[0].flag_2bit = false;
     let any = cds_bytes(&none);
     assert_eq!(
@@ -734,7 +806,8 @@ fn cds_none_and_multiple_flag_rules_are_exclusive() {
             .count(),
         1
     );
-    let mut many = cds_clean();
+    let owned_many = cds_clean();
+    let mut many = cds_segment(&owned_many);
     many.entries[0].flag_4bit = true;
     many.entries[0].flag_8bit = true;
     let any = cds_bytes(&many);
@@ -766,7 +839,7 @@ fn reports_cds_trailing() {
 
 /// A clean ODS with interlaced coding whose top field holds one 8-bit code
 /// string: run of 3 of code 7, then the end signal.
-fn ods_clean() -> ObjectDataSegment<'static> {
+fn ods_clean() -> Owned {
     let sub = PixelDataSubBlock::new(
         dvb_subtitle::DataType::CodeString8Bit,
         &[0x00, 0x83, 0x07, 0x00, 0x00],
@@ -781,16 +854,13 @@ fn ods_clean() -> ObjectDataSegment<'static> {
     let mut raw = vec![0x0F, ODS, 0x00, 0x01];
     raw.extend_from_slice(&(body.len() as u16).to_be_bytes());
     raw.extend_from_slice(&body);
-    let AnySegment::ObjectData(o) = parse_segment(&raw) else {
-        panic!("expected ODS");
-    };
-    o
+    parse_segment(&raw)
 }
 
 #[test]
 fn reports_ods_reserved_runs() {
     let o = ods_clean();
-    let clean_any = parse_segment(&o.try_to_bytes().unwrap());
+    let clean_any = parse_segment(&o.segment_bytes());
     assert_clean_of(&clean_any, ODS_RESERVED_RUN_RULE);
     // Same shape, with the coloured run length set to 2 (Table 26 forbids
     // anything below 3).
@@ -839,7 +909,7 @@ fn reports_ods_reserved_data_type() {
 #[test]
 fn reports_ods_stuffing() {
     let o = ods_clean();
-    let raw = o.try_to_bytes().unwrap();
+    let raw = o.segment_bytes();
     let clean_any = parse_segment(&raw);
     assert_clean_of(&clean_any, ODS_STUFFING_RULE);
     let mut with_stuffing = raw.clone();
@@ -1041,7 +1111,8 @@ fn a_mutated_stuffing_byte_parses_round_trips_and_reports() {
                     let last = mutated.len() - 1;
                     mutated[last] = 0x55;
                     let any = parse_segment(&mutated);
-                    let AnySegment::ObjectData(m) = &any else {
+                    let seg = any.segment();
+                    let AnySegment::ObjectData(m) = &seg else {
                         panic!("expected ODS");
                     };
                     let ObjectDataPayload::InterlacedPixels(mip) = &m.payload else {
@@ -1118,7 +1189,8 @@ fn truncating_a_fixture_code_string_reports_unterminated() {
                         s.extend_from_slice(&raw[6..9]);
                         s.extend_from_slice(&payload);
                         let any = parse_segment(&s);
-                        let AnySegment::ObjectData(m) = &any else {
+                        let seg = any.segment();
+                        let AnySegment::ObjectData(m) = &seg else {
                             panic!("expected ODS");
                         };
                         let ObjectDataPayload::InterlacedPixels(mip) = &m.payload else {

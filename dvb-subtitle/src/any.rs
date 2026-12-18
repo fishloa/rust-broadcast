@@ -243,3 +243,24 @@ declare_segments! {'a;
     EndOfDisplaySet = 0x80 => crate::segments::end_of_display_set::EndOfDisplaySetSegment,
     Stuffing = 0xFF => crate::segments::stuffing::StuffingSegment<'a>,
 }
+
+impl AnySegment<'_> {
+    /// The `page_id` of the segment's generic header (§7.2.0, Table 6), `None`
+    /// only for an [`AnySegment::Malformed`] segment.
+    #[must_use]
+    pub fn page_id(&self) -> Option<u16> {
+        match self {
+            Self::PageComposition(s) => Some(s.page_id),
+            Self::RegionComposition(s) => Some(s.page_id),
+            Self::ClutDefinition(s) => Some(s.page_id),
+            Self::ObjectData(s) => Some(s.page_id),
+            Self::DisplayDefinition(s) => Some(s.page_id),
+            Self::DisparitySignalling(s) => Some(s.page_id),
+            Self::AlternativeClut(s) => Some(s.page_id),
+            Self::EndOfDisplaySet(s) => Some(s.page_id),
+            Self::Stuffing(s) => Some(s.page_id),
+            Self::Unknown { page_id, .. } => Some(*page_id),
+            Self::Malformed { .. } => None,
+        }
+    }
+}

@@ -20,12 +20,11 @@ serializes back to the same bytes. Typical users are subtitle extractors,
 stream analysers and head-end tooling.
 
 **Does not.**
-- It does not render. It decodes 2/4/8-bit pixel-data run codes into runs
-  (`PixelDataSubBlock::runs`) and exposes CLUT entries as RGBA values, but
-  never composes a page, paints pixels with a CLUT, or draws text from character
-  codes.
-- It does not inflate the zlib data of a progressive pixel block
-  (`ProgressivePixelBlock::compressed_data` stays opaque).
+- It is not a player. The `decoder` module groups a service's segments into
+  display sets and composes a page into straight RGBA8 region bitmaps (with
+  the `std` feature it also inflates a progressive pixel block); it draws no
+  text from character codes (they are reported as damage and omitted), applies
+  no disparity, and reads no clock.
 - It does not convert DVB bitmap subtitles to text or WebVTT/SRT (no OCR);
   `caption-convert` documents that as a gap.
 - It does not demultiplex TS or reassemble PES; use `mpeg-ts` and `mpeg-pes`.
@@ -39,7 +38,7 @@ stream analysers and head-end tooling.
 | | | §7.2.0 generic segment, Table 7 `SegmentType`; §7.2.1 display definition (0x14) with `DisplayWindow`; §7.2.2 page composition (0x10) with `PageState`; §7.2.3 region composition (0x11) with `CharacterPixelCodes`; §7.2.4 CLUT definition (0x12) (Y/Cr/Cb per ITU-R BT.601 studio range, T max + 1 transparent); §7.2.6 end of display set (0x80); stuffing (0xFF) | Full | `conformance()` reports the EN 300 743 shall rules as `broadcast_core::damage::Damage` |
 | | | §7.2.5 object data (0x13): 2/4/8-bit pixel-data sub-blocks, map tables, character strings, progressive pixel block header | Partial | Progressive pixel data is typed-opaque (compressed bytes); pixel runs are decoded on request, no rendering |
 | | | §7.2.7 disparity signalling (0x15), §7.2.8 alternative CLUT (0x16) with typed `ClutParameters` | Full | |
-| | | Rendering model (§8, §9 decoder behaviour), PMT subtitling descriptor | Not implemented | Descriptor is in `dvb-si` |
+| | | §5 decoder model (§5.1 page state machine, §5.2 memory, §5.3 cumulative, §5.4 rendering), §9 depth reductions, §10 defaults, §7.2.5 progressive pixel block | Partial | `decoder` module: display-set collection, epoch state machine and RGBA region output; progressive blocks inflate behind `std`; disparity signalling is parsed but not applied. PMT subtitling descriptor is in `dvb-si` |
 
 Segment types with no typed implementation parse as `AnySegment::Unknown`;
 a recognised type whose typed parse fails becomes `AnySegment::Malformed`.

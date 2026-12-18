@@ -152,6 +152,7 @@ pub const TABLE: &[Crate] = &[
     plain("dvb-si"),
     plain("dvb-simulcrypt"),
     plain("dvb-subtitle"),
+    plain("broadcast-subtitle"),
     // `ResyncStats` is a stats struct (grows); the crate has no public enums.
     runtime("dvb-stream", &[], &[]),
     plain("dvb-t2mi"),

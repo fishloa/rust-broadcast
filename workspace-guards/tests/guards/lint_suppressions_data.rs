@@ -26,6 +26,7 @@ pub const TABLE: &[Crate] = &[
     plain("dvb-stream"),
     plain("mpeg-pes"),
     plain("dvb-subtitle"),
+    plain("broadcast-subtitle"),
     plain("mpeg-ps"),
     plain("scte104"),
     plain("cc-data"),

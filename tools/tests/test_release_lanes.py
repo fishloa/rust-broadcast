@@ -28,7 +28,7 @@ ABSORBED: dict[str, str] = {
 }
 # An absorbing crate that is itself new and has no release lane yet.
 UNLANED_ABSORBERS: set[str] = set()
-UNRELEASED: set[str] = {"broadcast-cpix"}  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
+UNRELEASED: set[str] = {"broadcast-cpix", "broadcast-subtitle"}  # lanes staged ahead of owner sign-off; leaves this set when a pairs file plans them
 
 
 def _crate_dir(name: str) -> pathlib.Path:
@@ -142,7 +142,7 @@ def _planned():
 
 
 def test_lane_set_is_not_vacuous():
-    assert len(LANES) == 66, [p.name for p in LANES]
+    assert len(LANES) == 67, [p.name for p in LANES]
 
 
 REUSABLE = WF / "publish-crate.yml"

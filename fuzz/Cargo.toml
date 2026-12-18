@@ -32,6 +32,7 @@ dvb-bbframe  = { path = "../dvb-bbframe" }
 mpeg-ts      = { path = "../mpeg-ts" }
 mpeg-pes     = { path = "../mpeg-pes" }
 dvb-subtitle = { path = "../dvb-subtitle" }
+broadcast-subtitle = { path = "../broadcast-subtitle" }
 mpeg-ps      = { path = "../mpeg-ps" }
 scte104      = { path = "../scte104" }
 cc-data      = { path = "../cc-data" }
@@ -168,6 +169,12 @@ doc  = false
 [[bin]]
 name = "subtitle"
 path = "fuzz_targets/subtitle.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "subtitle_decoder"
+path = "fuzz_targets/subtitle_decoder.rs"
 test = false
 doc  = false
 

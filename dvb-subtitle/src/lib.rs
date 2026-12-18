@@ -6,8 +6,9 @@
 //! reassembled PES payload from `mpeg-ts` and `mpeg-pes`, and depends only on
 //! `broadcast-core`.
 //!
-//! The crate decodes; it does not render. Pixel-data run codes decode on
-//! request and CLUT entries read as RGBA, but no page is composed. It is
+//! The `decoder` module groups a service's segments into display sets and
+//! composes a page into RGBA region bitmaps (EN 300 743 §5); it is not a
+//! player: no clock is read and disparity is not applied. It is
 //! `no_std` + `alloc`, and a segment it cannot type is kept verbatim as
 //! [`AnySegment::Unknown`] or [`AnySegment::Malformed`] so a capture still
 //! round-trips.
@@ -43,16 +44,19 @@
 //!   `examples/parse_segment.rs`.
 //! - Read page regions and character strings: [`PageCompositionSegment`],
 //!   [`ObjectDataSegment`], `examples/parse_full_pes.rs`.
-//! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], no example yet.
+//! - Decode 2/4/8-bit pixel runs: [`PixelDataSubBlock::runs`], `examples/object_runs.rs`.
 //! - Report EN 300 743 shall rules a damaged input breaks:
 //!   [`PesDataField::conformance`], no example yet.
 //! - Read CLUT colours as RGBA: [`ClutDefinitionSegment`], no example yet.
+//! - Group one service's segments into display sets: [`decoder::DisplaySetCollector`].
+//! - Decode a page to RGBA regions: [`decoder::state::Decoder`], `examples/decode_display_set.rs`.
 //! - Encode pixel-data code strings and a field: [`encode_code_string`],
 //!   [`encode_field`].
 //!
 //! # Modules
 //!
-//! The crate has no public modules; everything is re-exported at the root.
+//! The segments are re-exported at the root; the decoder lives in the public
+//! module `decoder`.
 //!
 //! Container: [`PesDataField`], [`AnySegment`], [`SegmentDef`] and the wire
 //! constants [`DATA_IDENTIFIER`], [`SUBTITLE_STREAM_ID`], [`SYNC_BYTE`],
@@ -122,8 +126,11 @@
 struct ReadmeDoctests;
 
 extern crate alloc;
+#[cfg(feature = "std")]
+extern crate std;
 
 mod any;
+pub mod decoder;
 mod error;
 mod pes_data_field;
 mod segments;

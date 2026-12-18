@@ -1,0 +1,45 @@
+[package]
+name    = "broadcast-subtitle"
+version = "0.1.0"
+edition = "2024"
+description = "Timed subtitle events for a player: DVB bitmap (ETSI EN 300 743) and teletext (ETSI EN 300 706 / EN 301 775) subtitles as Show/Clear display events."
+license      = "MIT OR Apache-2.0"
+authors      = ["Alex Fishlock <alex.fishlock@racingjag.com>"]
+keywords = ["subtitle", "dvb", "teletext", "captions", "broadcast"]
+categories = ["parser-implementations", "multimedia", "no-std"]
+repository   = "https://github.com/fishloa/rust-broadcast"
+readme       = "README.md"
+rust-version.workspace = true
+exclude = ["docs/**"]
+
+[package.metadata.docs.rs]
+all-features = true
+rustdoc-args = ["--cfg", "docsrs"]
+
+[dependencies]
+broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
+broadcast-core   = { path = "../broadcast-core", version = "0.1.2", default-features = false }
+dvb-subtitle     = { path = "../dvb-subtitle", version = "0.12.0", default-features = false }
+dvb-vbi          = { path = "../dvb-vbi", version = "0.11.0", default-features = false, features = ["teletext"] }
+dvb-si           = { path = "../dvb-si", version = "17.3.0", default-features = false }
+thiserror        = { version = "2", default-features = false }
+
+[dev-dependencies]
+test-fixtures = { path = "../test-fixtures" }
+mpeg-ts  = { path = "../mpeg-ts", version = "0.12.1" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
+# PMT subtitling descriptors in the capture golden tests.
+dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
+# CLI parsing for the `dump_events` and `first_show_pam` examples.
+clap = { workspace = true, features = ["derive"] }
+test-alloc = { path = "../test-alloc" }
+
+[features]
+default = ["std"]
+# `std` links the standard library. Without it the crate is `#![no_std]` and
+# needs only `alloc`; progressive DVB pixel blocks then need the caller's own
+# `dvb-subtitle/std` feature to inflate.
+std = ["broadcast-common/std", "broadcast-core/std", "dvb-subtitle/std", "dvb-vbi/std", "dvb-si/std", "thiserror/std"]
+
+[lints]
+workspace = true

@@ -715,6 +715,9 @@ impl PixelRunIter<'_> {
         let s1 = self.bits(self.bitpos, SWITCH_BITS);
         self.bitpos += SWITCH_BITS;
         if s1 == 0 {
+            // Table 24: `if (next_bits(3) != '000') run_length_3-9 else
+            // end_of_string_signal`. The 3-bit field is read first; 000 ends
+            // the string (not a run of 2), 001..111 is the length minus 2.
             let n3 = self.bits(self.bitpos, RUN_COUNT_NARROW_BITS);
             self.bitpos += RUN_COUNT_NARROW_BITS;
             if n3 == 0 {
@@ -729,6 +732,7 @@ impl PixelRunIter<'_> {
         let s2 = self.bits(self.bitpos, SWITCH_BITS);
         self.bitpos += SWITCH_BITS;
         if s2 == 0 {
+            // run_length_4-7 (2 bits, value + 4) + 4-bit pixel code.
             let n2 = self.bits(self.bitpos, NARROW_CODE_BITS);
             self.bitpos += NARROW_CODE_BITS;
             let code = self.bits(self.bitpos, WIDE_CODE_BITS);
@@ -760,7 +764,6 @@ impl PixelRunIter<'_> {
                 })
             }
             _ => {
-                // 0b11
                 let n = self.bits(self.bitpos, BYTE_CODE_BITS);
                 self.bitpos += BYTE_CODE_BITS;
                 let code = self.bits(self.bitpos, WIDE_CODE_BITS);

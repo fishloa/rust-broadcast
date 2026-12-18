@@ -107,6 +107,14 @@ example_args() {
             echo "fixtures/ts/aac-5-1-640k.ts" ;;
         dvr-runtime/record_ts_file)
             echo "fixtures/ts/h264-aac.ts" ;;
+        dvb-subtitle/decode_display_set)
+            echo "--input fixtures/ts/m6-single.ts --pid 0x008C --output $WORKDIR/bsub-page.pam" ;;
+        dvb-subtitle/object_runs)
+            echo "--input fixtures/ts/m6-single.ts --pid 0x008C" ;;
+        broadcast-subtitle/dump_events)
+            echo "--input fixtures/ts/m6-single.ts --pid 0x008C" ;;
+        broadcast-subtitle/first_show_pam)
+            echo "--input fixtures/ts/tnt-5w-12732v-isi6-10s.ts --pid 0x0096 --output $WORKDIR/bsub-first.pam" ;;
         isobmff/parse_boxes)  echo "fixtures/mp4/progressive/av-faststart.mp4" ;;
         isobmff/parse_emsg)   echo "fixtures/scte35/scte35-emsg-v0.bin" ;;
         isobmff/list_samples) echo "fixtures/mp4/progressive/av-prog.mp4" ;;
