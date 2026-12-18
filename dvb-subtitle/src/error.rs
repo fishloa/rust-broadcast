@@ -49,7 +49,7 @@ pub enum Error {
     /// more than one).
     #[error("subregion position presence inconsistent with subregion count")]
     SubregionPositionMismatch,
-    /// A repeating-entry loop (Table 31's CLUT entry loop; Table 21's page
+    /// A repeating-entry loop (Table 31's CLUT entry loop; Table 9's page
     /// composition region loop) had leftover bytes that don't form a whole
     /// entry, where the spec's own loop condition never leaves a remainder.
     #[error("{extra} trailing byte(s) in {what}: not a whole entry ({entry_len} bytes each)")]

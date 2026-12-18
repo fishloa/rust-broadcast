@@ -77,7 +77,7 @@
 //! ETSI EN 300 743 V1.6.1: §6.2 Table 3 (PES data field), §7.2.1 (display
 //! definition), §7.2.2 (page composition), §7.2.3 (region composition),
 //! §7.2.4 (CLUT definition), §7.2.5 (object data), §7.2.6 (end of display set),
-//! §7.2.7 (disparity signalling), §7.2.8 (alternative CLUT), Table 7
+//! §7.2.7 (disparity signalling), §7.2.8 (alternative CLUT), §7.2.0 Table 7
 //! (stuffing).
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]

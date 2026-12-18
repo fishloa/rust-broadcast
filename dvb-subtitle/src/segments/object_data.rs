@@ -22,7 +22,7 @@ pub const INTERLACE_LEN_LEN: usize = 4;
 /// Progressive pixel block header: bitmap_width(2) + bitmap_height(2) + compressed_len(2).
 pub const PROGRESSIVE_HEADER_LEN: usize = 6;
 /// 7-bit `run_length` field mask in the 8-bit pixel-data run codes
-/// (EN 300 743 §7.2.5.2.3, Table 22).
+/// (EN 300 743 §7.2.5.2.3, Table 26).
 const RUN_LENGTH_7BIT_MASK: u8 = 0x7F;
 
 /// Bit width of the 2-bit depth's pixel code.
@@ -287,7 +287,7 @@ pub enum ObjectDataPayload<'a> {
     /// Interlaced/bitmap pixel data.
     #[cfg_attr(feature = "serde", serde(borrow))]
     InterlacedPixels(InterlacedPixelsData<'a>),
-    /// Character string. `number_of_codes` (Table 20) is derived from
+    /// Character string. `number_of_codes` (Table 17) is derived from
     /// `character_codes.len()` on serialize, rather than stored — a stored
     /// count could diverge from the data it's supposed to describe (#1108/
     /// DS-W3).
