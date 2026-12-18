@@ -330,6 +330,13 @@ const VVC_AUD_PIC_TYPE_ANY: u8 = 2;
 /// `aud_pic_type` 0: I slices only (Table 7) — what an IRAP/GDR AU holds.
 const VVC_AUD_PIC_TYPE_I_ONLY: u8 = 0;
 
+/// The continuity counter before `cc`: a 4-bit counter decrements modulo 16
+/// (ISO/IEC 13818-1 §2.4.3.3), so an adaptation-only packet repeats the
+/// PID's last counter.
+const fn previous_cc(cc: u8) -> u8 {
+    cc.wrapping_sub(1) & CC_MASK
+}
+
 // ── TS adaptation-field constants (ISO/IEC 13818-1 §2.4.3.4/§2.4.3.5) ───────
 
 /// `adaptation_field_control` bit: adaptation field present.
@@ -1040,7 +1047,7 @@ impl TsMuxStage {
             // the fills keep their schedule on the new carrier, each carrying
             // that PID's last continuity counter (an adaptation-only packet
             // does not advance it, §2.4.3.3).
-            self.pcr_cc = self.continuity.next_for(pid).wrapping_sub(1) & CC_MASK;
+            self.pcr_cc = previous_cc(self.continuity.next_for(pid));
         }
         self.pcr_pid = pcr_pid;
         self.pat = None;
@@ -1310,7 +1317,7 @@ impl TsMuxStage {
             self.last_pcr_at = Some(sort_key);
             self.next_fill_at = Some(sort_key.saturating_add(MAX_PCR_INTERVAL_TICKS));
             self.last_pcr_emitted = Some(sort_key);
-            self.pcr_cc = cc.wrapping_sub(1) & CC_MASK;
+            self.pcr_cc = previous_cc(cc);
         } else if let Some(fed) = self.last_fed_at {
             self.emit_pcr_fills_before(fed);
         }
