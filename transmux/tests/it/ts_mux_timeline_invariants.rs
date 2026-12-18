@@ -16,6 +16,14 @@ use transmux::{DEFAULT_PSI_INTERVAL, TsMuxStage};
 
 /// Two disjoint seed ranges, 200 streams each.
 const SEED_RANGES: [core::ops::Range<u64>; 2] = [0..200, 1_000_000..1_000_200];
+/// The per-track-break variant's seed ranges: wider, since its failures were
+/// sparse (#5029).
+const PER_TRACK_SEED_RANGES: [core::ops::Range<u64>; 3] =
+    [0..1_500, 1_000_000..1_000_200, 7_000_000..7_001_500];
+/// Seeds that once failed the per-track-break variant: an untimed sample on a
+/// lower-index track fed right after the PCR track's first new-base sample
+/// went out ahead of the flagged PCR (#5029 review).
+const PER_TRACK_REGRESSION_SEEDS: [u64; 5] = [253, 938, 1_144, 7_000_785, 7_000_916];
 /// The PCR fill bound: longer than any generated stall, so no gap is left.
 const MAX_PCR_FILL: Duration = Duration::from_secs(10);
 
@@ -95,9 +103,22 @@ fn run_generated(generated: Stream, reanchors: usize) -> Result<(), String> {
 /// sample to the origin.
 #[test]
 fn every_seeded_per_track_break_stream_keeps_the_ts_invariants() {
+    per_track_seeds(PER_TRACK_SEED_RANGES.into_iter().flatten());
+}
+
+#[test]
+fn per_track_break_regression_seeds_keep_the_ts_invariants() {
+    per_track_seeds(PER_TRACK_REGRESSION_SEEDS.into_iter());
+}
+
+/// Run each seed's per-track-break stream; fail naming how many broke and
+/// the first.
+fn per_track_seeds(seeds: impl Iterator<Item = u64>) {
     let tracks = Tracks::from_fixture(splice_null());
     let mut failed = Vec::new();
-    for seed in SEED_RANGES.into_iter().flatten() {
+    let mut total = 0usize;
+    for seed in seeds {
+        total += 1;
         let generated = stream_per_track(seed, &tracks, true);
         let reanchors = generated.below_origin;
         if let Err(violation) = run_generated(generated, reanchors) {
@@ -106,10 +127,10 @@ fn every_seeded_per_track_break_stream_keeps_the_ts_invariants() {
     }
     if let Some((seed, violation)) = failed.first() {
         let generated = stream_per_track(*seed, &tracks, true);
+        let seeds: Vec<u64> = failed.iter().map(|(seed, _)| *seed).collect();
         panic!(
-            "{} of {} seeds fail; seed {seed} (bases {:?} ms, PCR PID change {}): {violation}",
+            "{} of {total} seeds fail ({seeds:?}); seed {seed} (bases {:?} ms, PCR PID change {}): {violation}",
             failed.len(),
-            SEED_RANGES.iter().map(|r| r.end - r.start).sum::<u64>(),
             generated.bases_ms,
             generated.pcr_pid_change
         );

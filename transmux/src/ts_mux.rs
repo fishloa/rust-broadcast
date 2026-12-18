@@ -703,6 +703,10 @@ struct TaggedPacket {
     /// A placeholder, not a packet: the PAT/PMT of the current track set are
     /// written where it stands (a track change signalled in stream order).
     psi: bool,
+    /// The flagged first PCR of a new time base (§2.4.3.5): it precedes every
+    /// packet queued after it, whatever that packet's key or track index, so
+    /// no packet of the base goes out ahead of the base's clock.
+    seam: bool,
 }
 
 /// Tie-break index of a packet that belongs to no track (a PCR-only packet).
@@ -1523,8 +1527,15 @@ impl TsMuxStage {
         } else if let Some(fed) = self.last_fed_at {
             self.emit_pcr_fills_before(fed);
         }
-        for held in &tagged {
-            insert_packet(&mut self.pending, sort_key, index as u32, held.packet);
+        for (at, held) in tagged.iter().enumerate() {
+            // The PCR track's own first sample of a new base carries the
+            // base's flagged PCR in its first packet: that packet opens the
+            // base ahead of everything queued after it.
+            if own_seam && at == 0 {
+                insert_seam_packet(&mut self.pending, sort_key, held.packet);
+            } else {
+                insert_packet(&mut self.pending, sort_key, index as u32, held.packet);
+            }
         }
         self.scratch = tagged;
         self.release_ready()
@@ -1553,7 +1564,11 @@ impl TsMuxStage {
             pcr_for(key + PCR_LEAD_TICKS),
             flagged,
         );
-        insert_packet(&mut self.pending, key, 0, packet);
+        if flagged {
+            insert_seam_packet(&mut self.pending, key, packet);
+        } else {
+            insert_packet(&mut self.pending, key, 0, packet);
+        }
         self.clock_opened = true;
         self.last_pcr_at = Some(key);
         self.next_fill_at = Some(key.saturating_add(MAX_PCR_INTERVAL_TICKS));
@@ -1776,8 +1791,8 @@ pub(crate) use plan::mux_tracks_at_continuing;
 pub(crate) use plan::plan_elementary_streams;
 pub use plan::*;
 use plan::{
-    DroppedDescriptor, IdAllocator, insert_packet, insert_psi_marker, insertion_point,
-    plan_plans_with,
+    DroppedDescriptor, IdAllocator, insert_packet, insert_psi_marker, insert_seam_packet,
+    insertion_point, plan_plans_with,
 };
 
 #[cfg(test)]

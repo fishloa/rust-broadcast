@@ -88,6 +88,7 @@ pub(super) fn emit_pcr_only_packets(
             track_index: TIELESS,
             packet: pkt,
             psi: false,
+            seam: false,
         });
     }
 }
@@ -533,6 +534,7 @@ pub(super) fn packetise_pes(
             track_index: TIELESS,
             packet: pkt,
             psi: false,
+            seam: false,
         });
         first = false;
     }
