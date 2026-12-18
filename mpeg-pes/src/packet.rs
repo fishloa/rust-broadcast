@@ -9,7 +9,6 @@ use broadcast_core::len::{need_in, need_out};
 use broadcast_core::reserved::FieldValue;
 use broadcast_core::wire::Reader;
 
-const MIN_LEN: usize = 6; // start_code(3) + stream_id(1) + PES_packet_length(2)
 const HEADER_FIXED: usize = 3; // 2 flag bytes + PES_header_data_length
 
 // ── PES header flag bits (ISO/IEC 13818-1 §2.4.3.7, Table 2-21) ──────────────
@@ -110,18 +109,22 @@ const ES_RATE_TOP_BIT_SHIFT: u32 = 7;
 /// Bit shift of one whole byte within a multi-byte value.
 const BYTE_SHIFT: u32 = 8;
 
-/// The whole length a PES packet announces from the start of `leading` (its
-/// first bytes), or `0` when the header is not yet whole there or the length
-/// is `0` (unbounded, video only). It is a hint for sizing a buffer, never a
-/// bound: a stream is free to send less or more.
-pub(crate) fn announced_len(leading: &[u8]) -> usize {
+/// The whole length of the PES packet that starts at `leading`: `Some(total)`
+/// when `PES_packet_length` is non-zero (`6 + PES_packet_length` bytes, the
+/// length field's end plus its value), `None` when the fixed header is not
+/// yet whole or the length is `0` (unbounded, ISO/IEC 13818-1 §2.4.3.7).
+pub(crate) fn framed_total(leading: &[u8]) -> Option<usize> {
     match Reader::at(leading, PES_PACKET_LENGTH_OFFSET).u16("PES_packet_length") {
-        Ok(0) | Err(_) => 0,
-        Ok(length) => MIN_LEN + usize::from(length),
+        Ok(0) | Err(_) => None,
+        Ok(length) => Some(MIN_LEN + usize::from(length)),
     }
 }
 
 /// Byte offsets within the fixed PES packet header (Table 2-21).
+/// Bytes of the fixed PES header up to and including `PES_packet_length`:
+/// `packet_start_code_prefix` (3) + `stream_id` (1) + `PES_packet_length` (2),
+/// ISO/IEC 13818-1 §2.4.3.6 Table 2-21.
+pub(crate) const MIN_LEN: usize = 6; // start_code(3) + stream_id(1) + PES_packet_length(2)
 const STREAM_ID_OFFSET: usize = crate::PACKET_START_CODE_PREFIX.len();
 const PES_PACKET_LENGTH_OFFSET: usize = STREAM_ID_OFFSET + 1;
 const FLAGS1_OFFSET: usize = MIN_LEN;

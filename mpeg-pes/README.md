@@ -36,12 +36,12 @@ consumer's job), does not do TS framing (see `mpeg-ts`) or network transport
 | `std` | yes | Links `std` (`std::error::Error`); off gives `#![no_std]` + `alloc` |
 | `serde` | no | `serde::Serialize` on the public types |
 
-Depends on `broadcast-common`, `broadcast-core` and `thiserror` (optional
-`serde`); WASM-clean.
+Depends on `broadcast-common`, `broadcast-core`, `mpeg-ts` and `thiserror`
+(optional `serde`); WASM-clean.
 
 ```toml
 [dependencies]
-mpeg-pes = "0.11"
+mpeg-pes = "0.12"
 ```
 
 ## Quick start
@@ -66,13 +66,15 @@ let mut out = vec![0u8; pkt.serialized_len()];
 pkt.serialize_into(&mut out)?;
 assert_eq!(out, bytes);
 
-// Reassemble from TS payload chunks: `true` marks a payload_unit_start packet.
+// Reassemble from TS payload chunks: `true` marks a payload_unit_start packet,
+// `None` is a packet with no continuity information to check.
 // The cap on one buffered PES is the caller's; there is no default.
 let mut asm = PesAssembler::new(1 << 20);
-assert!(asm.feed(true, &bytes[..8]).is_none());
-assert!(asm.feed(false, &bytes[8..]).is_none());
-let unit = asm.flush().expect("buffered PES packet");
+asm.feed(true, &bytes[..8], None);
+asm.feed(false, &bytes[8..], None);
+let unit = asm.pop().expect("bounded PES completes at its stated length");
 assert_eq!(unit, bytes);
+assert!(asm.take_damage().is_empty());
 # Ok::<(), mpeg_pes::Error>(())
 ```
 
@@ -88,7 +90,7 @@ Examples (`cargo run -p mpeg-pes --example <name>`): `parse_pes_packet`,
 | Header fields | `Escr` (`ESCR_FIELD_LEN`), `TrickMode`, `AdditionalCopyInfo`, `ProgramPacketSequenceCounter`, `PStdBuffer`, `PesExtension<'a>`, `PesExtensionField<'a>`, `EsRate`, `ScramblingControl`, `Truncation`, `FREEZE_FRAME_RESERVED_VALUE` |
 | Timestamps | `Pts`, `Dts` (33-bit @ 90 kHz; `ticks()`, `seconds()`, `to_field_bytes`/`from_field_bytes`) |
 | Stream ids | `StreamId` (`PROGRAM_STREAM_MAP`, `PADDING_STREAM`, `PRIVATE_STREAM_1`, `PRIVATE_STREAM_2`, `EXTENDED_STREAM_ID`, `has_optional_header`, `is_audio`, `is_video`, `unbounded_length_allowed`), `STREAM_ID_EXTENSION_AVS3_VIDEO`, `STREAM_ID_EXTENSION_AVS3_AUDIO` |
-| Reassembly | `PesAssembler` (`new(max_unit_size)`, `feed`, `flush`, `capacity`, `len`, `is_empty`, `is_started`, `max_unit_size`): PUSI-delimited accumulation under the caller's size cap, no default. `PesPacket::announces_pts(bytes)` answers on a first transport packet whose header runs past it. |
+| Reassembly | `PesAssembler` (`new(max_unit_size)`, `feed(pusi, payload, continuity)`, `pop`, `flush`, `take_damage`, `capacity`, `len`, `is_empty`, `is_started`, `max_unit_size`): PES packets from TS payloads with continuity-gap discard, legal-duplicate discard, bounded close at `6 + PES_packet_length`, unbounded close at the next PUSI or flush, and every loss as a `broadcast_core::damage::Damage`; the caller's size cap, no default. `PesPacket::announces_pts(bytes)` answers on a first transport packet whose header runs past it. |
 | Length form | `PesLength` (`Exact`/`Unbounded`), `PesPacket::length` and `set_unbounded_length`: the form the wire field carries, read from a parsed packet and written back unchanged |
 | Errors | `Error`, `Result` |
 
@@ -116,6 +118,6 @@ Examples (`cargo run -p mpeg-pes --example <name>`): `parse_pes_packet`,
 
 ## Related crates and licence
 
-Depends on `broadcast-common`, `broadcast-core` and `thiserror`. Used with `mpeg-ts` (TS payloads in) and
+Depends on `broadcast-common`, `broadcast-core`, `mpeg-ts` and `thiserror`. Used with `mpeg-ts` (TS payloads in) and
 `mpeg-ps` (program-stream PES), and consumed by `transmux`, `ts-fix`, `media-doctor`, `caption-convert` and `dvb-subtitle`.
 MSRV 1.95.0. Licensed under MIT OR Apache-2.0.

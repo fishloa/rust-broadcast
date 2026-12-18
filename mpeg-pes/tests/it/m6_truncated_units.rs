@@ -1,84 +1,75 @@
-//! The committed `m6-single.ts` capture joins the stream mid-PES: its
-//! `private_stream_1` units declare a `PES_packet_length` longer than the bytes
-//! captured. [`PesPacket::parse`] reports that as a truncated packet; the
-//! lenient [`PesPacket::parse_unit`] returns the unit's bytes as received with
-//! the same shortfall typed. (Deleting every
-//! `PES_packet_length != 0 && len < 6 + length` filter from the two m6-driven
-//! suites below — `fixture_pes.rs` and `dvb-subtitle`'s `support::data_fields` —
-//! turns them red on this capture.)
+//! The committed `m6-single.ts` capture joins the stream mid-PES and loses
+//! TS packets throughout: every PES on PID 0x0082 hits a continuity gap before
+//! its declared `PES_packet_length` is reached. Under ISO/IEC 13818-1 §2.4.3.3
+//! a gap makes the packets that follow invalid for the unit in progress, so
+//! `PesAssembler` discards every unit on that PID and reports each gap; a
+//! spliced, truncated unit is never emitted (previously the assembler ran from
+//! one PUSI to the next and emitted the short mix).
+//!
+//! The strict [`PesPacket::parse`] / lenient [`PesPacket::parse_unit`] pair on
+//! a short unit is still pinned below — on the bytes the assembler would hand
+//! out if a capture ended mid-PES (an end-of-stream flush), not on a splice.
 
 use mpeg_pes::{Error, PesAssembler, PesPacket, Truncation};
 
-const PKT: usize = 188;
 const PES_PID: u16 = 0x0082;
 
-fn units() -> Vec<Vec<u8>> {
+#[test]
+fn an_m6_pid_emits_no_spliced_unit_across_a_continuity_gap() {
     let ts = test_fixtures::read("ts/m6-single.ts");
     let mut asm = PesAssembler::new(1 << 24);
-    let mut out = Vec::new();
-    for p in ts.chunks(PKT) {
-        if p.len() != PKT || p[0] != 0x47 {
-            continue;
-        }
-        let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-        if pid != PES_PID {
-            continue;
-        }
-        let start = match (p[3] >> 4) & 0x03 {
-            1 => 4,
-            3 => 5 + usize::from(p[4]),
-            _ => continue,
-        };
-        if start >= PKT {
-            continue;
-        }
-        if let Some(v) = asm.feed(p[1] & 0x40 != 0, &p[start..]) {
-            out.push(v);
+    let mut units = 0usize;
+    let mut damage = 0usize;
+    for p in ts.chunks(crate::support::PKT) {
+        if let Some((pid, pusi, payload, continuity)) = crate::support::packet_feed(p)
+            && pid == PES_PID
+        {
+            asm.feed(pusi, payload, continuity);
+            while asm.pop().is_some() {
+                units += 1;
+            }
+            damage += asm.take_damage().len();
         }
     }
-    if let Some(v) = asm.flush() {
-        out.push(v);
+    if asm.flush().is_some() {
+        units += 1;
     }
-    out
+    damage += asm.take_damage().len();
+    assert_eq!(
+        units, 0,
+        "every PES on this PID crosses a lost packet; none is emitted (ISO/IEC 13818-1 §2.4.3.3)"
+    );
+    assert!(damage > 0, "each gap is reported");
 }
 
 #[test]
 fn an_m6_unit_shorter_than_its_declared_length_is_a_truncated_packet() {
-    let mut truncated = 0;
-    for raw in units() {
-        if raw.len() < 6 {
-            continue;
-        }
-        let declared = usize::from(u16::from_be_bytes([raw[4], raw[5]]));
-        if declared == 0 || raw.len() >= 6 + declared {
-            continue;
-        }
-        truncated += 1;
-        assert_eq!(
-            PesPacket::parse(&raw).unwrap_err(),
-            Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
-                6 + declared,
-                raw.len(),
-                "PES_packet_length"
-            )),
-            "the strict parse reports a truncated unit, never returns it short"
-        );
-        // The lenient entry returns the same unit's bytes, reported short.
-        let (packet, short) = PesPacket::parse_unit(&raw)
-            .unwrap_or_else(|e| panic!("parse_unit must accept a joined unit: {e:?}"));
-        assert_eq!(
-            short,
-            Some(Truncation {
-                declared,
-                available: raw.len() - 6,
-            }),
-            "parse_unit names the declared shortfall"
-        );
-        // The payload is every byte after the header, never padded.
-        let hdr_len = 9 + usize::from(raw[8]);
-        assert_eq!(packet.payload, &raw[hdr_len..], "payload is as received");
-    }
-    assert!(truncated > 0, "the capture's units are truncated");
+    // A unit that runs to the end of the stream before its declared
+    // `PES_packet_length` is reached is what `flush` hands out; `parse`
+    // refuses it as short and `parse_unit` names the shortfall.
+    let mut raw = vec![0x00, 0x00, 0x01, 0xBD, 0x00, 0x50, 0x80, 0x00, 0x00];
+    raw.extend_from_slice(&[0xAA; 4]);
+    let declared = usize::from(u16::from_be_bytes([raw[4], raw[5]]));
+    assert_eq!(
+        PesPacket::parse(&raw).unwrap_err(),
+        Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(
+            6 + declared,
+            raw.len(),
+            "PES_packet_length"
+        )),
+        "the strict parse reports a truncated unit, never returns it short"
+    );
+    let (packet, short) = PesPacket::parse_unit(&raw).expect("parse_unit takes a short unit");
+    assert_eq!(
+        short,
+        Some(Truncation {
+            declared,
+            available: raw.len() - 6,
+        }),
+        "parse_unit names the declared shortfall"
+    );
+    let hdr_len = 9 + usize::from(raw[8]);
+    assert_eq!(packet.payload, &raw[hdr_len..], "payload is as received");
 }
 
 #[test]

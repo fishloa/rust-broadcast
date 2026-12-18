@@ -21,8 +21,7 @@
 //! real-data gate: every PES packet reassembled from every committed `.ts`
 //! fixture must re-serialize byte-identically.
 
-use mpeg_pes::{PesAssembler, PesPacket};
-use std::collections::BTreeMap;
+use mpeg_pes::PesPacket;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -94,36 +93,7 @@ fn ts_files(include_archive: bool) -> Vec<(PathBuf, Vec<u8>)> {
 /// Reassemble every PES packet in a TS buffer, per PID (skipping packets whose
 /// sync byte is damaged or whose adaptation field is invalid).
 fn pes_packets(ts: &[u8]) -> Vec<Vec<u8>> {
-    let mut asms: BTreeMap<u16, PesAssembler> = BTreeMap::new();
-    let mut out = Vec::new();
-    for p in ts.chunks_exact(PKT) {
-        if p[0] != 0x47 {
-            continue; // lost sync
-        }
-        let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-        let pusi = p[1] & 0x40 != 0;
-        let start = match (p[3] >> 4) & 3 {
-            1 => 4,
-            3 => 5 + usize::from(p[4]),
-            _ => continue,
-        };
-        if start >= PKT {
-            continue;
-        }
-        if let Some(v) = asms
-            .entry(pid)
-            .or_insert_with(|| mpeg_pes::PesAssembler::new(1 << 24))
-            .feed(pusi, &p[start..])
-        {
-            out.push(v);
-        }
-    }
-    for (_, mut a) in asms {
-        if let Some(v) = a.flush() {
-            out.push(v);
-        }
-    }
-    out
+    crate::support::pes_packets_per_pid(ts, 1 << 24)
 }
 
 fn round_trip(b: &[u8]) {

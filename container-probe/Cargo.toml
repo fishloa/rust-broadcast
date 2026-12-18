@@ -28,7 +28,7 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", defa
 # already validate them against real fixtures.
 [dev-dependencies]
 mpeg-ts  = { path = "../mpeg-ts",  version = "0.12.1" }
-mpeg-pes = { path = "../mpeg-pes", version = "0.11.0" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
 st377-1  = { path = "../st377-1",  version = "0.10.0" }
 isobmff  = { path = "../isobmff",  version = "0.2.1", default-features = false }
 test-alloc = { path = "../test-alloc" }

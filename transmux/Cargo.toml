@@ -36,7 +36,7 @@ broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1", defaul
 # thiserror only), so a box-only consumer need not pull in the muxing hub.
 isobmff    = { path = "../isobmff", version = "0.2.1", default-features = false }
 mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.1", default-features = false }
-mpeg-pes   = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
+mpeg-pes   = { path = "../mpeg-pes", version = "0.12.0", default-features = false }
 mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.1", default-features = false, optional = true }
 # SMPTE ST 2038 ANC data in a TS: the `anc_data_descriptor` tag and the "VANC"
 # registration the TS muxer recognises a PTS-bearing ANC stream by. st291 does

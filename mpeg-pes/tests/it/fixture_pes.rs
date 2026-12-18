@@ -1,51 +1,30 @@
-//! Validate `mpeg-pes` against a real broadcast capture (the committed
-//! `m6-single.ts` DVB fixture). Extracts the PES PID's PES packets with a
-//! minimal inline TS depacketizer (no dvb-si dependency) and asserts the PTS
-//! values are present, 33-bit-bounded, and monotonically non-decreasing.
-
-use std::fs;
+//! Validate `mpeg-pes` against a real broadcast capture: the committed
+//! `ts/h264-aac.ts` fixture (a TSDuck-built stream with an intact
+//! `PES_packet_length = 0` video PID and exact-length audio PID). Asserts
+//! every reassembled PES with a PTS carries a 33-bit-bounded value.
+//!
+//! (`ts/m6-single.ts` was the original target, but every PES on its PES PIDs
+//! crosses a lost packet and is discarded on the continuity gap — ISO/IEC
+//! 13818-1 §2.4.3.3 — so it holds no intact PES to check.)
 
 use mpeg_pes::{PesAssembler, PesPacket};
 
-fn m6_bytes() -> Vec<u8> {
-    let path = test_fixtures::path("ts/m6-single.ts");
-    fs::read(path).expect("fixture m6-single.ts must be present")
-}
-
-const PKT: usize = 188;
-const PES_PID: u16 = 0x0082; // an ES PID carrying PES (private_stream_1) with PTS
-
-/// (pid, payload_unit_start, payload) for a TS packet, if it carries payload.
-fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
-    if p.len() != PKT || p[0] != 0x47 {
-        return None;
-    }
-    let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-    let pusi = p[1] & 0x40 != 0;
-    let afc = (p[3] >> 4) & 0x03;
-    let start = match afc {
-        1 => 4,                     // payload only
-        3 => 5 + usize::from(p[4]), // adaptation field then payload
-        _ => return None,           // 0 reserved / 2 adaptation only
-    };
-    if start >= PKT {
-        return None;
-    }
-    Some((pid, pusi, &p[start..]))
+fn capture() -> Vec<u8> {
+    test_fixtures::read("ts/h264-aac.ts")
 }
 
 #[test]
-fn extracts_video_pts_from_m6_fixture() {
-    let ts = m6_bytes();
+fn extracts_pts_from_the_intact_capture() {
+    let ts = capture();
     let mut asm = PesAssembler::new(1 << 24);
     let mut pes_bytes: Vec<Vec<u8>> = Vec::new();
 
-    for pkt in ts.chunks(PKT) {
-        if let Some((pid, pusi, payload)) = ts_payload(pkt)
-            && pid == PES_PID
-            && let Some(v) = asm.feed(pusi, payload)
-        {
-            pes_bytes.push(v);
+    for pkt in ts.chunks(crate::support::PKT) {
+        if let Some((_pid, pusi, payload, continuity)) = crate::support::packet_feed(pkt) {
+            asm.feed(pusi, payload, continuity);
+            while let Some(v) = asm.pop() {
+                pes_bytes.push(v);
+            }
         }
     }
     if let Some(v) = asm.flush() {
@@ -54,19 +33,15 @@ fn extracts_video_pts_from_m6_fixture() {
 
     let mut pts_list = Vec::new();
     for raw in &pes_bytes {
-        if raw.len() < 6 {
+        if raw.len() < 6 || raw[..3] != mpeg_pes::PACKET_START_CODE_PREFIX {
             continue;
         }
-        // This capture joins mid-PES and interleaves several subtitle
-        // `private_stream_1` substreams, so the assembler splits units whose
-        // declared `PES_packet_length` runs past the captured bytes — a
-        // truncated packet, which `parse` reports (#2746). Only complete
-        // units are asserted here.
+        let pkt = PesPacket::parse(raw).expect("a reassembled PES parses whole");
         let declared = usize::from(u16::from_be_bytes([raw[4], raw[5]]));
-        if declared != 0 && raw.len() < 6 + declared {
-            continue;
-        }
-        let pkt = PesPacket::parse(raw).expect("PES must parse without error");
+        assert!(
+            declared == 0 || raw.len() == 6 + declared,
+            "a bounded PES is emitted at exactly 6 + PES_packet_length"
+        );
         if let Some(h) = &pkt.header
             && let Some(pts) = h.pts
         {
@@ -80,12 +55,8 @@ fn extracts_video_pts_from_m6_fixture() {
         "expected multiple PES with PTS, got {}",
         pts_list.len()
     );
-    // The solid cross-validation: real captured PES parse without error and
-    // yield 33-bit-bounded PTS (asserted in the loop above). Stream-semantic
-    // properties (monotonicity, span) are not constrained — they depend on the
-    // PID's content, which this test does not control.
-    let min = *pts_list.iter().min().unwrap();
-    let max = *pts_list.iter().max().unwrap();
+    let min = *pts_list.iter().min().expect("non-empty");
+    let max = *pts_list.iter().max().expect("non-empty");
     eprintln!(
         "fixture_pes: {} PES, {} with PTS, range {min}..={max}",
         pes_bytes.len(),

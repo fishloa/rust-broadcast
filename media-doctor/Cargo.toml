@@ -37,7 +37,7 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", defa
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-mpeg-pes         = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
+mpeg-pes         = { path = "../mpeg-pes", version = "0.12.0", default-features = false }
 mpeg-ts          = { path = "../mpeg-ts", version = "0.12.1", default-features = false }
 dvb-si           = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
 dvb-conformance  = { path = "../dvb-conformance", version = "17.3.0", default-features = false }

@@ -1,37 +1,96 @@
 //! Per-PID PES reassembly from TS payloads.
 //!
-//! In PES-over-TS there is no `pointer_field`: a TS packet with
-//! `payload_unit_start_indicator = 1` *begins* a PES packet, and continuation
-//! packets (`PUSI = 0`) append to it. A PES therefore runs from one PUSI to the
-//! next (the unbounded-video case, `PES_packet_length = 0`, is handled the same
-//! way — flushed when the next unit starts or at end of stream).
+//! In PES-over-TS there is no `pointer_field` (ISO/IEC 13818-1 §2.4.3.2): a TS
+//! packet with `payload_unit_start_indicator = 1` commences with the first
+//! byte of a PES packet, and continuation packets (`PUSI = 0`) carry the next
+//! bytes. A PES packet is delimited two ways (§2.4.3.6, §2.4.3.7):
+//! - a non-zero `PES_packet_length` states the bytes after the length field,
+//!   so the unit is complete at `6 + PES_packet_length` bytes, as soon as
+//!   those bytes are in;
+//! - `PES_packet_length = 0` (video only) leaves the length open: the packet
+//!   runs until the next PUSI or the end of stream.
+//!
+//! Every payload-bearing packet carries a `continuity_counter`
+//! (§2.4.3.3): a legal duplicate (the same counter and the same bytes as the
+//! previous packet) is discarded, and a skipped counter is a gap in which
+//! packets were lost: the PES in progress is discarded, never spliced with
+//! what follows, and the next PUSI starts a fresh packet.
+//!
+//! The reassembly is [`mpeg_ts::unit::UnitReassembler`] with the PES framing
+//! ([`PesFraming`]: `packet_start_code_prefix`, `stream_id`, `PES_packet_length`
+//! over this crate's own constants), pointer-less unit starts and
+//! [`OnGap::Discard`]. Everything it drops is reported as a
+//! [`broadcast_core::damage::Damage`] through [`PesAssembler::take_damage`].
 
+use alloc::collections::VecDeque;
 use alloc::vec::Vec;
+use core::num::NonZeroUsize;
+
+use broadcast_core::damage::{Damage, DamageKind, Severity};
+use mpeg_ts::unit::{
+    AfterContinuation, Continuity, Duplicates, Fed, Framing, Loss, OnGap, PointerCheck, UnitLength,
+    UnitOptions, UnitReassembler, UnitStart,
+};
+
+/// What a reported loss is about, in the format's own terms.
+const WHAT: &str = "PES packet";
+
+/// PES packet framing for [`UnitReassembler`].
+#[derive(Debug)]
+struct PesFraming;
+
+impl Framing for PesFraming {
+    fn length(&self, buf: &[u8]) -> UnitLength {
+        if buf.len() < crate::packet::MIN_LEN {
+            return UnitLength::NeedMore;
+        }
+        match crate::packet::framed_total(buf) {
+            Some(total) => UnitLength::Total(total),
+            None => UnitLength::OpenEnded,
+        }
+    }
+
+    /// PES over TS stuffs in the adaptation field, never in the payload
+    /// (§2.4.3.6): bytes past a finished PES belong to no packet.
+    fn stuffs_payload(&self) -> bool {
+        false
+    }
+}
 
 /// Reassembles PES packets for a single PID from successive TS payloads.
 ///
-/// Feed each TS packet's payload with its `payload_unit_start_indicator`;
-/// [`feed`](Self::feed) returns the **previous** completed PES's bytes when a new
-/// unit starts. Call [`flush`](Self::flush) at end of stream for the last one.
-/// The returned `Vec<u8>` is ready for [`crate::PesPacket::parse`].
+/// Feed each TS packet's payload with its `payload_unit_start_indicator` and
+/// the packet's [`Continuity`]; completed PES packets are taken with
+/// [`pop`](Self::pop) (one packet can complete a bounded PES and start the
+/// next). Call [`flush`](Self::flush) at end of stream for an unbounded one.
+/// The returned bytes are ready for [`crate::PesPacket::parse`].
 ///
-/// Rules (ISO/IEC 13818-1 §2.4.3.2, all literal, all tested):
-/// - payload before the first PUSI is ignored (a mid-stream join must not
-///   prepend unrelated bytes to the first unit);
-/// - a PUSI packet closes the in-progress unit (returned if non-empty) and
-///   starts a new one with its own payload;
-/// - a unit that would exceed the caller's `max_unit_size` is discarded and
-///   nothing accumulates until the next PUSI restarts it. A PES with
-///   `PES_packet_length == 0` is unbounded by design (§2.4.3.7, video only),
-///   so the cap is what stops a stream that never sends another PUSI from
-///   exhausting memory; it is the caller's, with no library default;
-/// - [`flush`](Self::flush) returns the final unit, which has no following
-///   PUSI to close it.
-#[derive(Debug, Clone)]
+/// Rules (ISO/IEC 13818-1 §2.4.3.2, §2.4.3.3, §2.4.3.6, §2.4.3.7, each
+/// tested):
+/// - payload before the first PUSI is ignored;
+/// - a bounded PES (`PES_packet_length` non-zero) is handed out as soon as
+///   `6 + PES_packet_length` bytes are in;
+/// - payload bytes after a completed bounded PES and before the next PUSI
+///   are dropped and reported: PES over TS stuffs in the adaptation field,
+///   not in the payload;
+/// - a PUSI that arrives while a bounded PES is still short of its stated
+///   length drops the short unit and reports it;
+/// - an unbounded PES (`PES_packet_length = 0`) is handed out at the next
+///   PUSI or at [`flush`](Self::flush);
+/// - a continuity gap drops the PES in progress and reports it; a legal
+///   duplicate packet (same counter, same bytes, no `discontinuity_indicator`)
+///   is discarded silently;
+/// - a unit that would pass the caller's `max_unit_size` is discarded and
+///   reported, and nothing accumulates until the next PUSI restarts it. The
+///   cap is the caller's, with no library default.
+///
+/// Every drop is a [`Damage`] of [`DamageKind::MediaUnitDropped`] at
+/// [`Severity::Degraded`], drained with [`take_damage`](Self::take_damage).
+#[derive(Debug)]
 pub struct PesAssembler {
-    buf: Vec<u8>,
-    started: bool,
+    inner: UnitReassembler<PesFraming>,
     max_unit_size: usize,
+    damage: VecDeque<Damage>,
 }
 
 impl PesAssembler {
@@ -39,10 +98,21 @@ impl PesAssembler {
     /// `max_unit_size` bytes.
     #[must_use]
     pub fn new(max_unit_size: usize) -> Self {
+        let max = NonZeroUsize::new(max_unit_size).unwrap_or(NonZeroUsize::MIN);
         Self {
-            buf: Vec::new(),
-            started: false,
-            max_unit_size,
+            inner: UnitReassembler::new(
+                PesFraming,
+                UnitOptions::new(
+                    AfterContinuation::DiscardRest,
+                    PointerCheck::Authoritative,
+                    Duplicates::Any,
+                    max,
+                )
+                .with_on_gap(OnGap::Discard)
+                .with_unit_start(UnitStart::Direct),
+            ),
+            max_unit_size: max.get(),
+            damage: VecDeque::new(),
         }
     }
 
@@ -55,145 +125,308 @@ impl PesAssembler {
     /// Bytes currently buffered in the in-progress unit.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.buf.len()
+        self.inner.len()
     }
 
     /// Bytes allocated for the in-progress unit: what the buffer holds in
-    /// memory, which exceeds [`len`](Self::len) by what a declared
-    /// `PES_packet_length` reserved ahead of the bytes arriving.
+    /// memory, which may exceed [`len`](Self::len) after a unit was handed
+    /// out.
     #[must_use]
     pub fn capacity(&self) -> usize {
-        self.buf.capacity()
+        self.inner.capacity()
     }
 
     /// Whether the in-progress unit buffer is empty.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.buf.is_empty()
+        self.inner.is_empty()
     }
 
     /// Whether a unit is currently in progress (started by a PUSI).
     #[must_use]
     pub fn is_started(&self) -> bool {
-        self.started
+        self.inner.is_synced()
     }
 
     /// Feed one TS packet's payload for this PID.
     ///
-    /// `payload_unit_start` is the packet's `payload_unit_start_indicator`.
-    /// Returns the bytes of the now-complete previous PES packet, if any.
-    #[must_use]
-    pub fn feed(&mut self, payload_unit_start: bool, payload: &[u8]) -> Option<Vec<u8>> {
-        if payload_unit_start {
-            let completed = if self.started && !self.buf.is_empty() {
-                Some(core::mem::take(&mut self.buf))
-            } else {
-                self.buf.clear();
-                None
-            };
-            if payload.len() > self.max_unit_size {
-                self.started = false;
-            } else {
-                self.started = true;
-                let announced = crate::packet::announced_len(payload).min(self.max_unit_size);
-                self.buf.reserve_exact(announced.max(payload.len()));
-                self.buf.extend_from_slice(payload);
-            }
-            return completed;
+    /// `payload_unit_start` is the packet's `payload_unit_start_indicator`;
+    /// `continuity` is its `continuity_counter` and adaptation-field
+    /// `discontinuity_indicator` (§2.4.3.3), `None` when the caller has none
+    /// (no duplicate discard and no gap detection then). Completed PES
+    /// packets are taken with [`pop`](Self::pop), not returned here.
+    pub fn feed(
+        &mut self,
+        payload_unit_start: bool,
+        payload: &[u8],
+        continuity: Option<Continuity>,
+    ) {
+        let fed = self.inner.feed(payload, payload_unit_start, continuity);
+        if fed == Fed::Duplicate {
+            return;
         }
-        if !self.started {
-            return None;
+        while let Some(loss) = self.inner.take_loss() {
+            self.damage.push_back(report(loss));
         }
-        if self.buf.len().saturating_add(payload.len()) > self.max_unit_size {
-            self.buf.clear();
-            self.started = false;
-            return None;
-        }
-        self.buf.extend_from_slice(payload);
-        None
     }
 
-    /// Take the final buffered PES at end of stream, if any, and reset.
-    #[must_use]
+    /// The next complete PES packet, if any.
+    pub fn pop(&mut self) -> Option<Vec<u8>> {
+        self.inner.pop().map(|unit| unit.to_vec())
+    }
+
+    /// Take the reports of everything dropped since the last call, in order.
+    pub fn take_damage(&mut self) -> Vec<Damage> {
+        self.damage.drain(..).collect()
+    }
+
+    /// Take the final buffered PES at end of stream, if any, and reset: the
+    /// unit still in progress is handed out (an unbounded one has no other
+    /// closer; a bounded one the stream ended short of is returned as
+    /// received, for [`PesPacket::parse_unit`](crate::PesPacket::parse_unit)
+    /// to report its shortfall).
     pub fn flush(&mut self) -> Option<Vec<u8>> {
-        self.started = false;
-        if self.buf.is_empty() {
+        let unit = self.inner.take_buffered();
+        self.inner.reset();
+        if unit.is_empty() {
             None
         } else {
-            Some(core::mem::take(&mut self.buf))
+            Some(unit.to_vec())
         }
     }
+}
+
+/// One loss report for a PES packet dropped by the reassembly: a continuity
+/// gap, a short bounded unit, trailing bytes past a completed bounded unit,
+/// or the caller's cap.
+fn report(loss: Loss) -> Damage {
+    let (kind, what) = match loss {
+        Loss::OverCap(_) => (DamageKind::LimitReached, "PES packet: cap"),
+        Loss::GapDiscardedUnit(_) => (DamageKind::MediaUnitDropped, "PES packet: continuity gap"),
+        Loss::ShortUnit(_) => (DamageKind::MediaUnitDropped, "PES packet: short unit"),
+        Loss::TrailingBytes(_) => (DamageKind::MediaUnitDropped, "PES packet: trailing bytes"),
+        _ => (DamageKind::MediaUnitDropped, WHAT),
+    };
+    Damage::new(kind, Severity::Degraded, what).with_count(1)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PesPacket;
+    use crate::{PACKET_START_CODE_PREFIX, PesPacket};
 
     const TEST_CAP: usize = 1 << 24;
 
-    #[test]
-    fn reassembles_across_packets_and_flushes() {
-        let mut a = PesAssembler::new(TEST_CAP);
-        // PES #1 split over 2 TS payloads.
-        assert_eq!(
-            a.feed(true, &[0x00, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80]),
-            None
-        );
-        assert_eq!(
-            a.feed(false, &[0x80, 0x05, 0x21, 0x00, 0x01, 0x00, 0x01]),
-            None
-        );
-        assert_eq!(a.feed(false, &[0xAA, 0xBB]), None);
-        // PES #2 starts → #1 emitted.
-        let first = a
-            .feed(
-                true,
-                &[0x00, 0x00, 0x01, 0xC0, 0x00, 0x00, 0x80, 0x00, 0x00, 0x11],
-            )
-            .expect("first PES emitted on next unit start");
-        let p1 = PesPacket::parse(&first).unwrap();
-        assert!(p1.stream_id.is_video());
-        assert_eq!(p1.payload, &[0xAA, 0xBB]);
-        // flush → #2.
-        let second = a.flush().expect("second PES flushed");
-        let p2 = PesPacket::parse(&second).unwrap();
-        assert!(p2.stream_id.is_audio());
-        assert!(a.flush().is_none());
+    fn cc(value: u8) -> Option<Continuity> {
+        mpeg_ts::ContinuityCounter::try_new(value)
+            .ok()
+            .map(|counter| Continuity::new(counter, false))
     }
 
-    /// A PES with no following PUSI (e.g. `PES_packet_length == 0` video) must
-    /// not grow past the cap (audit r01-W13): the oversized PES is dropped and
-    /// the next PUSI restarts cleanly.
+    fn pes(stream_id: u8, payload: &[u8]) -> Vec<u8> {
+        let length = u16::try_from(payload.len() + 3).expect("test payload fits");
+        let mut out = Vec::with_capacity(6 + usize::from(length));
+        out.extend_from_slice(&PACKET_START_CODE_PREFIX);
+        out.push(stream_id);
+        out.extend_from_slice(&length.to_be_bytes());
+        out.extend_from_slice(&[0x80, 0x00, 0x00]);
+        out.extend_from_slice(payload);
+        out
+    }
+
     #[test]
-    fn oversized_pes_is_discarded_not_buffered_forever() {
-        let mut a = PesAssembler::new(100);
-        assert_eq!(a.feed(true, &[0xAA; 60]), None);
-        assert_eq!(a.feed(false, &[0xBB; 60]), None); // 120 > 100: discarded
-        assert_eq!(a.feed(false, &[0xCC; 10]), None); // ignored, not re-started
-        assert_eq!(
-            a.feed(true, &[0xDD; 3]),
-            None,
-            "nothing to emit: the PES was dropped"
-        );
-        assert_eq!(a.flush().as_deref(), Some([0xDD; 3].as_slice()));
+    fn reassembles_across_packets_and_flushes() {
+        let first = pes(0xE0, &[0xAA, 0xBB]);
+        let second = pes(0xC0, &[0x11]);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &first[..7], cc(0));
+        a.feed(false, &first[7..9], cc(1));
+        a.feed(false, &first[9..], cc(2));
+        assert_eq!(a.pop().as_deref(), Some(&first[..]));
+        a.feed(true, &second, cc(3));
+        assert_eq!(a.pop().as_deref(), Some(&second[..]));
+        assert!(a.pop().is_none());
+        assert!(a.flush().is_none());
     }
 
     #[test]
     fn ignores_continuation_before_first_start() {
         let mut a = PesAssembler::new(TEST_CAP);
-        assert_eq!(a.feed(false, &[0xDE, 0xAD]), None); // mid-stream join
+        a.feed(false, &[0xDE, 0xAD], cc(0));
+        assert!(a.pop().is_none());
         assert!(a.flush().is_none());
     }
 
-    /// The assembler never reads `PES_packet_length`, so a header declaring the
-    /// 16-bit maximum buffers only the bytes actually supplied.
     #[test]
-    fn a_header_declaring_the_maximum_length_buffers_only_the_bytes_fed() {
+    fn unbounded_unit_closes_at_next_start_and_at_flush() {
+        let unbounded = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00, 0x42];
+        let next = pes(0xC0, &[0x01]);
         let mut a = PesAssembler::new(TEST_CAP);
-        let header = [0x00u8, 0x00, 0x01, 0xE0, 0xFF, 0xFF, 0x80, 0x00, 0x00];
-        assert_eq!(a.feed(true, &header), None);
-        assert_eq!(a.len(), header.len());
-        assert!(a.is_started());
+        a.feed(true, &unbounded[..4], cc(0));
+        a.feed(false, &unbounded[4..], cc(1));
+        assert!(a.pop().is_none());
+        a.feed(true, &next, cc(2));
+        assert_eq!(a.pop().as_deref(), Some(&unbounded[..]));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+
+        a.feed(true, &unbounded[..4], cc(3));
+        a.feed(false, &unbounded[4..], cc(4));
+        assert_eq!(a.flush().as_deref(), Some(&unbounded[..]));
+        assert!(a.flush().is_none());
+    }
+
+    #[test]
+    fn a_unit_over_the_cap_is_discarded_and_reported() {
+        let mut a = PesAssembler::new(9);
+        a.feed(true, &[0x00, 0x00, 0x01, 0xE0, 0x00, 0x00], cc(0));
+        a.feed(false, &[0x80, 0x00, 0x00, 0x42], cc(1));
+        assert!(a.is_empty());
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert_eq!(damage[0].kind(), DamageKind::LimitReached);
+        assert!(a.pop().is_none());
+    }
+
+    #[test]
+    fn a_gap_mid_pes_drops_the_unit_and_reports_it_once() {
+        // A 100-byte bounded PES whose packets skip a continuity_counter
+        // value: ISO/IEC 13818-1 §2.4.3.3 makes the packets after a gap
+        // invalid for the unit in progress.
+        let raw = pes(0xE0, &[0x11; 97]);
+        assert_eq!(raw.len(), 106);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &raw[..50], cc(0));
+        assert_eq!(a.len(), 50);
+        // cc 0 -> cc 2: one packet lost; the unit in progress is dropped and
+        // reported, and the lost packet's payload belongs to no unit.
+        a.feed(false, &raw[50..100], cc(2));
+        assert!(a.is_empty());
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 2, "the gap and the bytes it dropped");
+        assert!(damage[0].what().contains("gap"));
+        assert!(damage[1].what().contains("trailing"));
+        assert!(a.pop().is_none());
+        // A continuation after the gap is ignored (until the next PUSI).
+        a.feed(false, &raw[100..], cc(3));
+        assert!(a.pop().is_none());
+        assert!(a.is_empty());
+        assert_eq!(
+            a.take_damage().len(),
+            1,
+            "more trailing bytes, still no unit"
+        );
+        // The next PUSI starts a clean unit.
+        let next = pes(0xC0, &[0x01]);
+        a.feed(true, &next, cc(4));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+    }
+
+    #[test]
+    fn a_legal_duplicate_packet_is_discarded_without_a_report() {
+        let raw = pes(0xE0, &[0x22; 40]);
+        assert_eq!(raw.len(), 49);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &raw[..30], cc(0));
+        a.feed(false, &raw[30..45], cc(1));
+        // The same counter and the same bytes: a legal duplicate (§2.4.3.3).
+        a.feed(false, &raw[30..45], cc(1));
+        assert_eq!(a.len(), 45, "the duplicate was not appended");
+        assert!(a.take_damage().is_empty(), "a duplicate is not a loss");
+        a.feed(false, &raw[45..], cc(2));
+        assert_eq!(a.pop().as_deref(), Some(&raw[..]));
+    }
+
+    #[test]
+    fn a_bounded_pes_ends_mid_packet_and_trailing_bytes_are_reported() {
+        // PES_packet_length covers only the PES (9-byte fixed header + 8 bytes
+        // = 17 declared after the prefix: length 11).
+        let bounded = pes(0xBD, &[0x55; 5]);
+        assert_eq!(bounded.len(), 14);
+        let mut a = PesAssembler::new(TEST_CAP);
+        // One PUSI payload: the PES, then 4 bytes that belong to no unit.
+        let mut payload = bounded.clone();
+        payload.extend_from_slice(&[0xEE; 4]);
+        a.feed(true, &payload, cc(0));
+        assert_eq!(
+            a.pop().as_deref(),
+            Some(&bounded[..]),
+            "emitted at its length"
+        );
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert!(damage[0].what().contains("trailing"));
+        // A continuation before the next PUSI is trailing too.
+        a.feed(false, &[0xDD; 10], cc(1));
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert!(damage[0].what().contains("trailing"));
+        // The next PUSI starts the next unit.
+        let next = pes(0xC0, &[0x66; 4]);
+        a.feed(true, &next, cc(2));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+    }
+
+    #[test]
+    fn two_small_bounded_pes_in_consecutive_packets_are_each_emitted() {
+        let first = pes(0xBD, &[0x01; 6]);
+        let second = pes(0xBD, &[0x02; 3]);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &first, cc(0));
+        assert_eq!(a.pop().as_deref(), Some(&first[..]));
+        a.feed(true, &second, cc(1));
+        assert_eq!(a.pop().as_deref(), Some(&second[..]));
+        assert_eq!(a.take_damage().len(), 0, "nothing lost");
+    }
+
+    #[test]
+    fn a_pusi_while_a_bounded_pes_is_short_drops_and_reports_it() {
+        let bounded = pes(0xE0, &[0x11; 30]);
+        let next = pes(0xC0, &[0x01, 0x02]);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &bounded[..15], cc(0));
+        a.feed(false, &bounded[15..25], cc(1));
+        // PUSI arrives before the 6 + PES_packet_length bytes are in.
+        a.feed(true, &next, cc(2));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert!(damage[0].what().contains("short"));
+    }
+
+    #[test]
+    fn an_unbounded_pes_is_handed_out_on_the_next_pusi_and_on_flush() {
+        let unbounded = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00, 0x42];
+        let next = pes(0xC0, &[0x01]);
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &unbounded[..4], cc(0));
+        a.feed(false, &unbounded[4..], cc(1));
+        assert!(a.pop().is_none());
+        a.feed(true, &next, cc(2));
+        assert_eq!(a.pop().as_deref(), Some(&unbounded[..]));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+
+        a.feed(true, &unbounded[..4], cc(3));
+        a.feed(false, &unbounded[4..], cc(4));
+        assert_eq!(a.flush().as_deref(), Some(&unbounded[..]));
+        assert!(a.flush().is_none());
+    }
+
+    #[test]
+    fn the_cap_drops_and_reports_a_unit_past_it() {
+        let mut a = PesAssembler::new(12);
+        let unbounded = [0x00u8, 0x00, 0x01, 0xE0, 0x00, 0x00, 0x80, 0x00, 0x00];
+        a.feed(true, &unbounded, cc(0));
+        a.feed(false, &[0x55; 4], cc(1));
+        assert!(a.is_empty());
+        let damage = a.take_damage();
+        assert_eq!(damage.len(), 1);
+        assert_eq!(damage[0].kind(), DamageKind::LimitReached);
+    }
+
+    #[test]
+    fn damaged_pes_byte_codec_round_trips() {
+        let raw = pes(0xBD, &[0x20, 0x00, 0x01, 0x02, 0x03]);
+        let parsed = PesPacket::parse(&raw).expect("valid PES");
+        assert_eq!(parsed.payload, &[0x20, 0x00, 0x01, 0x02, 0x03]);
     }
 }
