@@ -10,6 +10,7 @@ All notable changes to this private workspace helper are documented here.
 
 ### Changed
 
+- `ts_timeline::check` and `ts_timeline::check_reordered` now also check per-PID decode-time order within one timeline: each PID's PES decode time (`DTS`, else `PTS`) is non-decreasing until a flagged break or the PID's own flagged packet, and a PID the PMT declares a video stream (`StreamType::is_video`) must strictly increase, so a duplicated or backward video DTS is caught (#5031).
 - The unused `headers` dependency is gone; no source, example or test names a `headers` type (#4566).
 
 ### Added
