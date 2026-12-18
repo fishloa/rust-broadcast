@@ -567,3 +567,71 @@ fn a_backward_discontinuity_resets_the_lead_reference() {
         "inversions and damage after the restart"
     );
 }
+
+/// An SCTE-35-style untimed sample on a data track, sent before the first
+/// media sample at startup and again after a restart, is never compared with
+/// the lead: no damage, and it leaves ahead of the media that follows it.
+#[test]
+fn an_untimed_sample_never_takes_part_in_the_lead() {
+    let mut stage = InterleaveStage::new(
+        limits(10_000, 1 << 20).with_max_lead(core::time::Duration::from_secs(1)),
+        InterleaveOrder::Arrival,
+    );
+    for spec in [spec(1, 1000), spec(2, 1000), data_spec(3, 90_000)] {
+        stage
+            .feed(MuxInput::Track(Box::new(spec)), Instant::ZERO)
+            .expect("announce");
+    }
+    while stage.poll().is_some() {}
+    let mut out: Vec<(u32, Option<i64>)> = Vec::new();
+    let run = |stage: &mut InterleaveStage, out: &mut Vec<(u32, Option<i64>)>, origin: i64| {
+        stage
+            .feed(
+                MuxInput::Sample {
+                    track: TrackId::new(3),
+                    sample: untimed_sample(4),
+                },
+                Instant::ZERO,
+            )
+            .expect("cue");
+        for step in 0..RESTART_SAMPLES {
+            let at = origin + step * RESTART_STEP_MS;
+            for (track, dts) in [(2, at + RESTART_SKEW_MS), (1, at)] {
+                stage
+                    .feed(
+                        MuxInput::Sample {
+                            track: TrackId::new(track),
+                            sample: sample(dts, 10, 4),
+                        },
+                        Instant::ZERO,
+                    )
+                    .expect("feed");
+            }
+        }
+        stage.finish().expect("finish");
+        while let Some(item) = stage.poll() {
+            if let MuxInput::Sample { track, sample } = item {
+                out.push((track.value(), sample.timing.and_then(|t| t.dts())));
+            }
+        }
+    };
+    run(&mut stage, &mut out, BEFORE_BREAK_MS);
+    assert_eq!(out.first(), Some(&(3, None)), "the cue leaves first at startup");
+    assert!(stage.take_damage().is_none(), "no damage at startup");
+    stage
+        .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
+        .expect("break");
+    while stage.poll().is_some() {}
+    out.clear();
+    run(&mut stage, &mut out, 0);
+    let cue = out
+        .iter()
+        .position(|entry| *entry == (3, None))
+        .expect("the cue after the break");
+    assert!(
+        out[..cue].iter().all(|(_, dts)| *dts == Some(0)),
+        "only media at the cue's own time leave before it: {:?}",
+        &out[..=cue]
+    );
+    assert!(stage.take_damage().is_none(), "no damage after the break");
+}

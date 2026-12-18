@@ -127,6 +127,14 @@ impl HeldTrack {
         self.queue.pop_front().map(|(_, sample)| sample)
     }
 
+    fn front_is_timed(&self) -> bool {
+        let front = match self.sorted.first_key_value() {
+            Some((_, sample)) => Some(sample),
+            None => self.queue.front().map(|(_, sample)| sample),
+        };
+        front.is_some_and(|sample| sample.timing.is_some())
+    }
+
     fn is_queued(&self) -> bool {
         self.front_key().is_some()
     }
@@ -325,8 +333,21 @@ impl InterleaveStage {
     }
 
     fn earliest(&self) -> Option<usize> {
+        self.earliest_where(|_| true)
+    }
+
+    /// The track whose front sample is the earliest one with timing: an
+    /// untimed sample is never compared with the lead.
+    fn earliest_timed(&self) -> Option<usize> {
+        self.earliest_where(HeldTrack::front_is_timed)
+    }
+
+    fn earliest_where(&self, eligible: impl Fn(&HeldTrack) -> bool) -> Option<usize> {
         let mut best: Option<(usize, i64, Timescale)> = None;
         for (index, held) in self.tracks.iter().enumerate() {
+            if !eligible(held) {
+                continue;
+            }
             let Some(key) = held.front_key() else {
                 continue;
             };
@@ -458,7 +479,7 @@ impl InterleaveStage {
     }
 
     fn enforce_lead(&mut self) {
-        while let Some(candidate) = self.earliest() {
+        while let Some(candidate) = self.earliest_timed() {
             if self.safe_to_release(candidate) || !self.trails_past_lead(candidate) {
                 return;
             }
