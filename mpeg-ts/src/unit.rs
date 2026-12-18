@@ -474,7 +474,17 @@ impl<F: Framing> UnitReassembler<F> {
                         c.counter.forward_distance_from(last.counter) > LOST_PACKET_DISTANCE
                     });
                 self.last = Some(LastPayload::new(c.counter, payload));
-                if gap && self.options.on_gap == OnGap::Discard {
+                // Under `UnitStart::Direct` a PUSI payload opens with the first
+                // byte of a unit (§2.4.3.2), so a PUSI closes the unit in
+                // progress itself (`feed_start_direct` hands out an open-ended
+                // unit, reports a short bounded one); a counter jump before it
+                // is a seam between units, not truncation of the previous one.
+                // Under `UnitStart::Pointer` the pointer tail belongs to the
+                // unit in progress, so a gap there really did lose its bytes.
+                let gap_truncates = gap
+                    && self.options.on_gap == OnGap::Discard
+                    && !(pusi && self.options.unit_start == UnitStart::Direct);
+                if gap_truncates {
                     self.discard_for_gap();
                 }
                 if duplicate && (!pusi || self.options.duplicates == Duplicates::Any) {
@@ -648,9 +658,10 @@ impl<F: Framing> UnitReassembler<F> {
     }
 
     fn feed_continuation(&mut self, payload: &[u8]) {
-        if !self.synced
-            || (self.buf.is_empty()
-                && self.options.after_continuation == AfterContinuation::DiscardRest)
+        if !self.synced {
+            return;
+        }
+        if self.buf.is_empty() && self.options.after_continuation == AfterContinuation::DiscardRest
         {
             self.report_trailing(payload.len());
             return;
@@ -724,6 +735,11 @@ impl<F: Framing> UnitReassembler<F> {
                         break;
                     }
                     if self.buf.len() < total {
+                        // Reserve the announced unit length once it is known
+                        // (a bounded PES states `PES_packet_length` in its
+                        // first bytes), so the unit is assembled without
+                        // regrowing the buffer.
+                        self.buf.reserve(total - self.buf.len());
                         break;
                     }
                     let unit = self.buf.split_to(total).freeze();
@@ -845,7 +861,7 @@ impl<F: Framing> UnitReassembler<F> {
 
     /// Take the bytes of the unit in progress, leaving the sync state alone.
     pub fn take_buffered(&mut self) -> Bytes {
-        self.buf.split().freeze()
+        core::mem::take(&mut self.buf).freeze()
     }
 
     /// Discard the bytes of the unit in progress, leaving the sync state
@@ -1213,11 +1229,15 @@ mod tests {
     }
 
     #[test]
-    fn a_continuation_before_the_first_start_is_dropped_and_reported() {
+    fn a_continuation_before_the_first_start_is_ignored_silently() {
         let mut r = direct(64);
         r.feed(&[1, 1], false, cc(0));
         assert!(drain_sized(&mut r).is_empty());
-        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(2)]);
+        assert_eq!(
+            take_losses(&mut r),
+            Vec::<Loss>::new(),
+            "before the first PUSI nothing is accepted and nothing is reported"
+        );
         r.feed(&[1, 9], true, cc(1));
         assert_eq!(drain_sized(&mut r), vec![vec![1, 9]]);
         assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
@@ -1264,12 +1284,16 @@ mod tests {
         assert!(r.is_empty());
         assert_eq!(
             take_losses(&mut r),
-            [Loss::GapDiscardedUnit(4), Loss::TrailingBytes(2)],
-            "the unit in progress is dropped; the continuation belongs to no unit"
+            [Loss::GapDiscardedUnit(4)],
+            "the unit in progress is dropped; the packets until the next PUSI are ignored"
         );
         r.feed(&[6, 7, 8, 9], false, cc(3));
         assert!(drain_sized(&mut r).is_empty());
-        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(4)]);
+        assert_eq!(
+            take_losses(&mut r),
+            Vec::<Loss>::new(),
+            "a continuation while not synced is ignored silently"
+        );
         r.feed(&[1, 0xAA], true, cc(4));
         assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
         assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
@@ -1317,7 +1341,7 @@ mod tests {
             "the declared length of 9 exceeds the cap of 8"
         );
         r.feed(&[4, 5, 6, 7], false, cc(1));
-        assert_eq!(take_losses(&mut r), [Loss::TrailingBytes(4)]);
+        assert_eq!(take_losses(&mut r), Vec::<Loss>::new());
         r.feed(&[1, 0xAA], true, cc(2));
         assert_eq!(drain_sized(&mut r), vec![vec![1, 0xAA]]);
         assert_eq!(take_losses(&mut r), Vec::<Loss>::new());

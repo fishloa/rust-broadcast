@@ -84,8 +84,10 @@ impl Framing for PesFraming {
 ///   reported, and nothing accumulates until the next PUSI restarts it. The
 ///   cap is the caller's, with no library default.
 ///
-/// Every drop is a [`Damage`] of [`DamageKind::MediaUnitDropped`] at
-/// [`Severity::Degraded`], drained with [`take_damage`](Self::take_damage).
+/// Every loss is a [`Damage`] of [`Severity::Degraded`], drained with
+/// [`take_damage`](Self::take_damage): a dropped unit as
+/// [`DamageKind::MediaUnitDropped`], trailing bytes skipped as
+/// [`DamageKind::Resynchronised`], the cap as [`DamageKind::LimitReached`].
 #[derive(Debug)]
 pub struct PesAssembler {
     inner: UnitReassembler<PesFraming>,
@@ -197,17 +199,19 @@ impl PesAssembler {
 }
 
 /// One loss report for a PES packet dropped by the reassembly: a continuity
-/// gap, a short bounded unit, trailing bytes past a completed bounded unit,
-/// or the caller's cap.
+/// gap, a short bounded unit, trailing bytes past a completed bounded unit
+/// (skipped bytes, [`DamageKind::Resynchronised`]), or the caller's cap, its
+/// `count` the bytes dropped.
 fn report(loss: Loss) -> Damage {
     let (kind, what) = match loss {
         Loss::OverCap(_) => (DamageKind::LimitReached, "PES packet: cap"),
         Loss::GapDiscardedUnit(_) => (DamageKind::MediaUnitDropped, "PES packet: continuity gap"),
         Loss::ShortUnit(_) => (DamageKind::MediaUnitDropped, "PES packet: short unit"),
-        Loss::TrailingBytes(_) => (DamageKind::MediaUnitDropped, "PES packet: trailing bytes"),
+        Loss::TrailingBytes(_) => (DamageKind::Resynchronised, "PES packet: trailing bytes"),
         _ => (DamageKind::MediaUnitDropped, WHAT),
     };
-    Damage::new(kind, Severity::Degraded, what).with_count(1)
+    Damage::new(kind, Severity::Degraded, what)
+        .with_count(u64::try_from(loss.bytes()).unwrap_or(u64::MAX))
 }
 
 #[cfg(test)]
@@ -288,6 +292,21 @@ mod tests {
     }
 
     #[test]
+    fn a_unit_without_a_start_code_is_open_ended_not_bounded_by_its_bytes() {
+        // 0xFFFF in the length field of a non-PES payload must not close the
+        // unit 65541 bytes in: it is not a PES header (ISO/IEC 13818-1
+        // §2.4.3.6), so the unit runs until the next PUSI.
+        let mut a = PesAssembler::new(TEST_CAP);
+        a.feed(true, &[0xFF; 16], cc(0));
+        assert!(a.pop().is_none());
+        assert_eq!(a.len(), 16);
+        let next = pes(0xC0, &[0x01]);
+        a.feed(true, &next, cc(1));
+        assert_eq!(a.pop().as_deref(), Some(&[0xFF; 16][..]));
+        assert_eq!(a.pop().as_deref(), Some(&next[..]));
+    }
+
+    #[test]
     fn a_gap_mid_pes_drops_the_unit_and_reports_it_once() {
         // A 100-byte bounded PES whose packets skip a continuity_counter
         // value: ISO/IEC 13818-1 §2.4.3.3 makes the packets after a gap
@@ -298,22 +317,21 @@ mod tests {
         a.feed(true, &raw[..50], cc(0));
         assert_eq!(a.len(), 50);
         // cc 0 -> cc 2: one packet lost; the unit in progress is dropped and
-        // reported, and the lost packet's payload belongs to no unit.
+        // reported, and the packets until the next PUSI are ignored.
         a.feed(false, &raw[50..100], cc(2));
         assert!(a.is_empty());
         let damage = a.take_damage();
-        assert_eq!(damage.len(), 2, "the gap and the bytes it dropped");
+        assert_eq!(damage.len(), 1, "one report for the dropped unit");
         assert!(damage[0].what().contains("gap"));
-        assert!(damage[1].what().contains("trailing"));
         assert!(a.pop().is_none());
-        // A continuation after the gap is ignored (until the next PUSI).
+        // A continuation after the gap is ignored silently (until the next PUSI).
         a.feed(false, &raw[100..], cc(3));
         assert!(a.pop().is_none());
         assert!(a.is_empty());
         assert_eq!(
             a.take_damage().len(),
-            1,
-            "more trailing bytes, still no unit"
+            0,
+            "a continuation while not synced is ignored, not reported"
         );
         // The next PUSI starts a clean unit.
         let next = pes(0xC0, &[0x01]);

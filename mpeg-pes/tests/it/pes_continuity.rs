@@ -94,10 +94,10 @@ fn m6_subtitle_pid_drops_gap_spliced_pes_and_closes_the_42_byte_unit() {
     assert_eq!(r.emitted, 6, "the two gap-spliced PES are not emitted");
     assert_eq!(r.gaps, 2, "each of the two gap-spliced PES is reported");
     assert_eq!(
-        r.trailing, 90,
-        "payload bytes after a completed bounded PES and before the next PUSI are dropped and reported"
+        r.trailing, 0,
+        "no payload follows a completed bounded PES while synced; the other dropped packets arrive while not synced and are ignored"
     );
-    assert_eq!(r.damage, 92);
+    assert_eq!(r.damage, 2, "the two gap reports");
     for &(len, declared) in &r.lengths {
         if declared != 0 {
             assert_eq!(len, 6 + declared, "bounded PES emitted at its length");
@@ -127,13 +127,10 @@ fn private_subtitle_pid_drops_its_two_gap_spliced_pes() {
     );
     assert_eq!(r.gaps, 2, "each gap-spliced PES is reported");
     assert_eq!(
-        r.trailing, 43,
-        "padding_stream PES past their stated length leave trailing bytes, each reported"
+        r.trailing, 0,
+        "no payload follows a completed bounded PES while synced"
     );
-    assert_eq!(
-        r.damage, 45,
-        "the 2 gap reports and the 43 trailing reports"
-    );
+    assert_eq!(r.damage, 2, "the two gap reports");
     for &(len, declared) in &r.lengths {
         if declared != 0 {
             assert_eq!(len, 6 + declared, "bounded PES emitted at its length");

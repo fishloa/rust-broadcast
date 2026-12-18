@@ -112,8 +112,15 @@ const BYTE_SHIFT: u32 = 8;
 /// The whole length of the PES packet that starts at `leading`: `Some(total)`
 /// when `PES_packet_length` is non-zero (`6 + PES_packet_length` bytes, the
 /// length field's end plus its value), `None` when the fixed header is not
-/// yet whole or the length is `0` (unbounded, ISO/IEC 13818-1 §2.4.3.7).
+/// yet whole, the bytes before the length do not open with the
+/// `packet_start_code_prefix` (§2.4.3.6) — not a PES header, so its length
+/// field says nothing — or the length is `0` (unbounded, §2.4.3.7).
 pub(crate) fn framed_total(leading: &[u8]) -> Option<usize> {
+    if leading.len() >= PACKET_START_CODE_PREFIX.len()
+        && leading[..PACKET_START_CODE_PREFIX.len()] != PACKET_START_CODE_PREFIX
+    {
+        return None;
+    }
     match Reader::at(leading, PES_PACKET_LENGTH_OFFSET).u16("PES_packet_length") {
         Ok(0) | Err(_) => None,
         Ok(length) => Some(MIN_LEN + usize::from(length)),
