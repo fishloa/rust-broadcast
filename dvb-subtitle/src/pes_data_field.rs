@@ -41,14 +41,20 @@ pub struct PesDataField<'a> {
     /// The parsed subtitling segments.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub segments: alloc::vec::Vec<AnySegment<'a>>,
-    /// The byte after the last segment: `None` when absent, the byte
-    /// verbatim when present (Table 3: `0xFF`).
+    /// The byte after the last whole segment: `None` when there is none, or
+    /// when the last segment is truncated (its `segment_length` runs past the
+    /// field, so the byte where a marker would be is the truncated segment's
+    /// own bytes); otherwise the byte verbatim (Table 3: `0xFF`).
     pub end_of_pes_data_field_marker: Option<u8>,
-    /// Raw bytes after the last parsed segment, after the marker (or after
-    /// the segments when the marker is absent, or a trailing truncated
-    /// segment), kept for byte-exact round-trip.
+    /// Raw bytes after the last whole segment, from the truncated segment's
+    /// sync byte when one is present, else after the marker (or the whole
+    /// rest when the marker is absent), kept for byte-exact round-trip.
     #[cfg_attr(feature = "serde", serde(skip))]
     pub(crate) suffix: &'a [u8],
+    /// Whether the segment loop stopped because the next segment's
+    /// `segment_length` runs past the end of the field (or its header is
+    /// cut short); its bytes are in `suffix`.
+    pub truncated_segment: bool,
 }
 
 /// `what` of the rule that `subtitle_stream_id` shall be `0x00` (Table 3).
@@ -56,6 +62,10 @@ const STREAM_ID_RULE: &str = "pes_data_field: subtitle_stream_id shall be 0x00 (
 /// `what` of the rule that the end marker shall be present and `0xFF` (Table 3).
 const END_MARKER_RULE: &str =
     "pes_data_field: end_of_PES_data_field_marker shall be 0xFF (Table 3)";
+/// `what` of a segment whose `segment_length` runs past the end of the field
+/// (Table 3).
+const TRUNCATED_SEGMENT_RULE: &str =
+    "pes_data_field: segment_length runs past the end of the field (Table 3)";
 /// `what` of the rule that each PCS region address lies inside the display
 /// (§5.1.3, §7.2.2: the display is the DDS's `display_width x display_height`
 /// plus one, or 720x576 without a DDS).
@@ -81,19 +91,23 @@ impl<'a> Parse<'a> for PesDataField<'a> {
 
         let mut pos: usize = PES_HEADER_LEN;
         let mut segments = alloc::vec::Vec::new();
+        let mut truncated_segment = false;
 
         // Read segments: each starts with sync_byte 0x0F
         while pos < bytes.len() && bytes[pos] == SYNC_BYTE {
             if pos + HEADER_LEN > bytes.len() {
-                // Truncated segment header — stop and let suffix capture
+                // A sync byte with a cut-short segment header: a truncated
+                // segment, kept verbatim in `suffix`.
+                truncated_segment = true;
                 break;
             }
             let segment_length =
                 Reader::at(bytes, pos + SEGMENT_LENGTH_OFFSET).u16("SEGMENT_LENGTH")? as usize;
             let segment_end = pos + HEADER_LEN + segment_length;
             if segment_end > bytes.len() {
-                // Segment data exceeds available bytes (truncated PES) —
-                // stop the loop and let suffix capture the remainder verbatim
+                // Segment data exceeds available bytes (truncated PES): stop
+                // and keep everything from the sync byte on in `suffix`.
+                truncated_segment = true;
                 break;
             }
 
@@ -133,9 +147,13 @@ impl<'a> Parse<'a> for PesDataField<'a> {
         }
 
         let rest = &bytes[pos..];
-        let (end_of_pes_data_field_marker, suffix) = match rest.split_first() {
-            Some((&marker, suffix)) => (Some(marker), suffix),
-            None => (None, rest),
+        let (end_of_pes_data_field_marker, suffix) = if truncated_segment {
+            (None, rest)
+        } else {
+            match rest.split_first() {
+                Some((&marker, suffix)) => (Some(marker), suffix),
+                None => (None, rest),
+            }
         };
 
         Ok(PesDataField {
@@ -143,6 +161,7 @@ impl<'a> Parse<'a> for PesDataField<'a> {
             segments,
             end_of_pes_data_field_marker,
             suffix,
+            truncated_segment,
         })
     }
 }
@@ -191,7 +210,9 @@ impl PesDataField<'_> {
         if self.subtitle_stream_id != SUBTITLE_STREAM_ID {
             crate::segments::report(out, Severity::Informational, STREAM_ID_RULE);
         }
-        if self.end_of_pes_data_field_marker != Some(END_OF_PES_MARKER) {
+        if self.truncated_segment {
+            crate::segments::report(out, Severity::Degraded, TRUNCATED_SEGMENT_RULE);
+        } else if self.end_of_pes_data_field_marker != Some(END_OF_PES_MARKER) {
             crate::segments::report(out, Severity::Informational, END_MARKER_RULE);
         }
         // The display the PCS region addresses are relative to: the DDS in
@@ -333,6 +354,15 @@ mod tests {
         ];
         let field = PesDataField::parse(&bytes).unwrap();
         assert_eq!(field.segments.len(), 0);
+        assert!(field.truncated_segment);
+        // The byte where a marker would be is the truncated segment's own
+        // body, not a marker.
+        assert_eq!(field.end_of_pes_data_field_marker, None);
+        assert_eq!(field.suffix, &bytes[2..]);
         assert_eq!(field.try_to_bytes().unwrap(), bytes);
+        let mut out = alloc::vec::Vec::new();
+        field.conformance(&mut out);
+        let whats: alloc::vec::Vec<_> = out.iter().map(|d| d.what()).collect();
+        assert_eq!(whats, alloc::vec![TRUNCATED_SEGMENT_RULE]);
     }
 }

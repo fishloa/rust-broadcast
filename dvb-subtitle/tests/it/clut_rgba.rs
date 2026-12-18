@@ -1,10 +1,10 @@
 //! CLUT to RGBA conversion (EN 300 743 §7.2.4, Table 16), on hand-built
-//! entries and on the CLUT definitions of the real m6 capture.
+//! entries and on the CLUT definitions of the real captures.
 
 use broadcast_core::Parse;
 use dvb_subtitle::{AnySegment, ClutDefinitionSegment, ClutEntry, PesDataField, PixelDepth};
 
-use super::fixture_subtitle::{SUBTITLE_PID, m6_bytes, subtitle_payload, subtitle_pes};
+use super::fixture_subtitle::{CAPTURES, TNT_5W, subtitle_pes_of};
 
 fn entry(id: u8, full: bool, y: u8, cr: u8, cb: u8, t: u8) -> ClutEntry {
     ClutEntry {
@@ -94,22 +94,23 @@ fn a_missing_code_or_wrong_depth_is_transparent() {
 }
 
 fn real_clut() -> ClutDefinitionSegment {
-    for raw in subtitle_pes(&m6_bytes(), SUBTITLE_PID) {
-        let Some(payload) = subtitle_payload(&raw) else {
-            continue;
-        };
-        let Ok(field) = PesDataField::parse(payload) else {
-            continue;
-        };
-        for seg in field.segments {
-            if let AnySegment::ClutDefinition(clut) = seg
-                && !clut.entries.is_empty()
-            {
-                return clut;
+    for (path, pids) in CAPTURES.iter().copied().chain([TNT_5W]) {
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let Ok(field) = PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in field.segments {
+                    if let AnySegment::ClutDefinition(clut) = seg
+                        && !clut.entries.is_empty()
+                    {
+                        return clut;
+                    }
+                }
             }
         }
     }
-    panic!("m6-single.ts carries no CLUT definition");
+    panic!("no capture carries a CLUT definition");
 }
 
 #[test]

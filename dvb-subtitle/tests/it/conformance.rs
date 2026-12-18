@@ -29,6 +29,8 @@ const ACS: u8 = 0x16;
 const PES_STREAM_ID_RULE: &str = "pes_data_field: subtitle_stream_id shall be 0x00 (Table 3)";
 const PES_END_MARKER_RULE: &str =
     "pes_data_field: end_of_PES_data_field_marker shall be 0xFF (Table 3)";
+const PES_TRUNCATED_SEGMENT_RULE: &str =
+    "pes_data_field: segment_length runs past the end of the field (Table 3)";
 const DDS_DIMENSION_RULE: &str =
     "display_definition: display_width and display_height shall be in 0..4095 (Table 8)";
 const DDS_WINDOW_ORDER_RULE: &str =
@@ -169,6 +171,7 @@ fn clean_fixture_pes_report_nothing_or_only_listed_rules() {
     const LISTED: &[&str] = &[
         PES_STREAM_ID_RULE,
         PES_END_MARKER_RULE,
+        PES_TRUNCATED_SEGMENT_RULE,
         DDS_DIMENSION_RULE,
         DDS_WINDOW_ORDER_RULE,
         DDS_WINDOW_BOUNDS_RULE,
@@ -212,8 +215,8 @@ fn clean_fixture_pes_report_nothing_or_only_listed_rules() {
                 if field.end_of_pes_data_field_marker != Some(0xFF) {
                     let tail = &payload[payload.len().saturating_sub(4)..];
                     eprintln!(
-                        "end marker: {path} pid {pid:#06X} PES {index}: marker {:?}, tail {:02X?}",
-                        field.end_of_pes_data_field_marker, tail
+                        "end marker: {path} pid {pid:#06X} PES {index}: marker {:?}, truncated {}, tail {:02X?}",
+                        field.end_of_pes_data_field_marker, field.truncated_segment, tail
                     );
                 }
                 for d in whats(&field) {
@@ -294,6 +297,68 @@ fn missing_end_marker_round_trips_and_reports() {
     g.push(0xFF);
     let parsed = PesDataField::parse(&g).unwrap();
     assert!(whats(&parsed).is_empty(), "{:?}", whats(&parsed));
+}
+
+#[test]
+fn reports_truncated_segment() {
+    // A clean fixture PES field: its last segment's segment_length is
+    // increased by 1 (the end marker dropped) so it runs one byte past the
+    // end of the field.
+    let payload = super::fixture_subtitle::TNT_5W_PES
+        .get_or_init(|| {
+            let (path, pids) = super::fixture_subtitle::TNT_5W;
+            pids.iter()
+                .flat_map(|&pid| subtitle_pes_of(path, pid))
+                .map(|(_, p)| p)
+                .next()
+                .expect("public tnt-5w capture has intact subtitle fields")
+        })
+        .clone();
+    let clean = PesDataField::parse(&payload).unwrap();
+    assert!(whats(&clean).is_empty(), "{:?}", whats(&clean));
+    let mut bytes = payload.clone();
+    assert_eq!(bytes.pop(), Some(0xFF), "drop the end marker");
+    // Find the last whole segment in the field and bump its segment_length.
+    let mut pos = 2;
+    let mut last = None;
+    while pos + 6 <= bytes.len() && bytes[pos] == 0x0F {
+        let len = u16::from_be_bytes([bytes[pos + 4], bytes[pos + 5]]) as usize;
+        if pos + 6 + len > bytes.len() {
+            break;
+        }
+        last = Some(pos);
+        pos += 6 + len;
+    }
+    let last = last.expect("field has at least one segment");
+    assert_eq!(
+        pos,
+        bytes.len(),
+        "field is whole segments only after marker drop"
+    );
+    let len = u16::from_be_bytes([bytes[last + 4], bytes[last + 5]]);
+    bytes[last + 4..last + 6].copy_from_slice(&(len + 1).to_be_bytes());
+    let parsed = PesDataField::parse(&bytes).unwrap();
+    assert!(parsed.truncated_segment);
+    assert_eq!(parsed.end_of_pes_data_field_marker, None);
+    assert_eq!(parsed.segments.len(), {
+        let mut n = 0;
+        let mut p = 2;
+        while p < last {
+            let l = u16::from_be_bytes([bytes[p + 4], bytes[p + 5]]) as usize;
+            n += 1;
+            p += 6 + l;
+        }
+        n
+    });
+    assert_eq!(
+        parsed.try_to_bytes().unwrap(),
+        bytes,
+        "round-trips byte-exact"
+    );
+    let ds = whats(&parsed);
+    assert_eq!(ds.len(), 1, "{ds:?}");
+    assert_eq!(ds[0].what(), PES_TRUNCATED_SEGMENT_RULE);
+    assert_eq!(ds[0].severity(), Severity::Degraded);
 }
 
 #[test]

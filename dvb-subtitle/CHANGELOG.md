@@ -24,6 +24,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `conformance(&self, out: &mut Vec<Damage>)` on every segment, on `AnySegment` and on `PesDataField` reports EN 300 743 shall rules as `broadcast_core::damage::Damage` (`DamageKind::MetadataUninterpreted`).
 - `PageCompositionSegment::trailing`, `RegionCompositionSegment::trailing`, `DisparitySignallingSegment::trailing`, `AlternativeClutSegment::trailing` and `EndOfDisplaySetSegment::trailing` are new public fields.
 
+- `PesDataField::truncated_segment` marks a field whose segment loop stopped because a segment's `segment_length` runs past the end (or its header is cut short): the whole segments before it are typed, everything from its sync byte on stays in `suffix`, `end_of_pes_data_field_marker` is `None`, and `conformance()` reports `"pes_data_field: segment_length runs past the end of the field (Table 3)"` (`Severity::Degraded`) instead of the end-marker rule.
+
 ### Changed
 
 - `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).
