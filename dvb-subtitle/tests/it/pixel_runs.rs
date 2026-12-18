@@ -980,3 +980,40 @@ fn built_payload_stuffing_follows_table_19_parity() {
         usize::from(field.len().is_multiple_of(2))
     );
 }
+
+#[test]
+fn bottom_field_accessors_handle_zero_and_nonzero_bottom_length() {
+    let top = [0xF0u8];
+    let bottom_blocks = [PixelDataSubBlock::new(DataType::EndOfLine, &[]).unwrap()];
+    let top_blocks = [PixelDataSubBlock::new(DataType::EndOfLine, &[]).unwrap()];
+    let repeated = dvb_subtitle::InterlacedPixelsData::new(top_blocks.to_vec(), Vec::new());
+    assert!(repeated.bottom_repeats_top());
+    assert_eq!(repeated.bottom_field_sub_blocks().len(), 1);
+    assert_eq!(
+        repeated.bottom_field_sub_blocks()[0].data_type(),
+        DataType::EndOfLine
+    );
+    assert!(repeated.bottom_field_sub_blocks().as_ptr() == repeated.top_sub_blocks.as_ptr());
+
+    let own = dvb_subtitle::InterlacedPixelsData::new(top_blocks.to_vec(), bottom_blocks.to_vec());
+    assert!(!own.bottom_repeats_top());
+    assert_eq!(own.bottom_field_sub_blocks().len(), 1);
+    assert!(own.bottom_field_sub_blocks().as_ptr() == own.bottom_sub_blocks.as_ptr());
+
+    // Wire: bottom length 0 parses to the repeated form; non-zero to its own.
+    let seg_zero = interlaced(&top, &[], &[]);
+    let parsed = ObjectDataSegment::parse(&seg_zero).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert!(ip.bottom_repeats_top());
+    assert_eq!(ip.bottom_field_sub_blocks().len(), ip.top_sub_blocks.len());
+
+    let seg_own = interlaced(&top, &[0xF0], &[0x00]);
+    let parsed = ObjectDataSegment::parse(&seg_own).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert!(!ip.bottom_repeats_top());
+    assert_eq!(ip.bottom_field_sub_blocks().len(), 1);
+}

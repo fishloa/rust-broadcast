@@ -409,6 +409,28 @@ pub struct InterlacedPixelsData<'a> {
 }
 
 impl<'a> InterlacedPixelsData<'a> {
+    /// Whether the bottom field repeats the top field: true when
+    /// `bottom_field_data_block_length` is 0, in which case the top field's
+    /// data is also the bottom field's (EN 300 743 §7.2.5.1, Table 18:
+    /// `bottom_field_data_block_length` "0x0000").
+    #[must_use]
+    pub fn bottom_repeats_top(&self) -> bool {
+        self.bottom_sub_blocks.is_empty()
+    }
+
+    /// The sub-blocks to use for the bottom field: the bottom field's own
+    /// when `bottom_field_data_block_length` is non-zero, else the top
+    /// field's (EN 300 743 §7.2.5.1: a bottom length of 0 means the top
+    /// field's data applies to the bottom field too).
+    #[must_use]
+    pub fn bottom_field_sub_blocks(&self) -> &[PixelDataSubBlock<'a>] {
+        if self.bottom_repeats_top() {
+            &self.top_sub_blocks
+        } else {
+            &self.bottom_sub_blocks
+        }
+    }
+
     /// A payload built from its sub-blocks, with the Table 19 stuffing the
     /// recommended encoder writes for their byte lengths (one `0x00` byte
     /// when the two block lengths sum to an even number, none when odd).

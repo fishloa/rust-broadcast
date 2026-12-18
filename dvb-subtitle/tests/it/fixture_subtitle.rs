@@ -474,3 +474,59 @@ pub(crate) fn fixture_segment(segment_type: u8) -> Option<Vec<u8>> {
     }
     None
 }
+
+#[test]
+fn m6_objects_with_bottom_length_zero_are_pinned() {
+    use dvb_subtitle::{ObjectDataPayload, PesDataField};
+    let mut zero = 0usize;
+    let mut nonzero = 0usize;
+    let mut total = 0usize;
+    for &(path, _) in &[(M6, &[SUBTITLE_PID][..]), (TNT_5W.0, TNT_5W.1)] {
+        if capture_bytes(path).is_none() {
+            continue;
+        }
+        for &pid in CAPTURES
+            .iter()
+            .chain([TNT_5W].iter())
+            .find(|(p, _)| *p == path)
+            .map(|(_, pids)| *pids)
+            .unwrap_or(&[])
+        {
+            let _ = pid;
+        }
+    }
+    for &(path, pids) in CAPTURES {
+        if capture_bytes(path).is_none() {
+            continue;
+        }
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let Ok(field) = PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in field.segments {
+                    let AnySegment::ObjectData(ods) = seg else {
+                        continue;
+                    };
+                    let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload else {
+                        continue;
+                    };
+                    total += 1;
+                    if ip.bottom_repeats_top() {
+                        zero += 1;
+                    } else {
+                        nonzero += 1;
+                    }
+                }
+            }
+        }
+    }
+    let _ = nonzero;
+    eprintln!("fixtures: {total} objects, {zero} with bottom length 0, {nonzero} nonzero");
+    assert_eq!(
+        total, 13,
+        "interlaced-pixels objects across the loaded fixtures"
+    );
+    assert_eq!(zero, 0, "objects whose bottom_field_data_block_length is 0");
+    assert_eq!(nonzero, 13, "objects with a non-zero bottom length");
+}
