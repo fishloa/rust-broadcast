@@ -118,37 +118,52 @@ pub(crate) fn subtitle_pes_of(path: &str, pid: u16) -> Vec<(Option<u64>, Vec<u8>
     out
 }
 
-/// `PesDataField::parse` and its round trip over every PES data field of every capture PID.
+/// Subtitle `PES_data_field`s in each capture, and the PID that carries them:
+/// `(path, subtitle data fields, pid)`. Every one must parse and round-trip;
+/// losing any is a failure.
+const SUBTITLE_FIELD_COUNTS: &[(&str, usize, u16)] = &[
+    (M6, 3, SUBTITLE_PID),
+    (FRANCE_TNT, 21, 0x0096),
+    (TF1_HEAD, 1, 0x0096),
+];
+
+/// `PesDataField::parse` and its round trip over every subtitle PES data field
+/// of every capture PID, and each capture's exact subtitle data-field count.
 #[test]
 fn every_capture_pid_parses_and_round_trips() {
-    let mut french_tnt = 0usize;
     for &(path, pids) in CAPTURES {
+        if capture_bytes(path).is_none() {
+            continue;
+        }
+        let mut fields = 0usize;
         for &pid in pids {
-            let ts = capture_bytes(path).expect("capture present");
-            if path == FRANCE_TNT {
-                french_tnt += subtitle_pes(&ts, pid).len();
-            }
-            let pes = subtitle_pes_of(path, pid);
-            for (index, (pts, payload)) in pes.iter().enumerate() {
+            for (index, (pts, payload)) in subtitle_pes_of(path, pid).into_iter().enumerate() {
                 let at = format!("{path} pid {pid:#06X} PES {index} (pts {pts:?})");
-                let field = PesDataField::parse(payload)
+                let field = PesDataField::parse(&payload)
                     .unwrap_or_else(|e| panic!("{at}: parse failed: {e:?}"));
                 let bytes = field
                     .try_to_bytes()
                     .unwrap_or_else(|e| panic!("{at}: serialize failed: {e:?}"));
-                assert_eq!(bytes, *payload, "{at}: round-trip differs");
+                assert_eq!(bytes, payload, "{at}: round-trip differs");
+                fields += 1;
             }
         }
+        let &(_, expected, carry_pid) = SUBTITLE_FIELD_COUNTS
+            .iter()
+            .find(|(p, _, _)| *p == path)
+            .expect("every capture has a pinned count");
+        assert_eq!(
+            fields, expected,
+            "{path}: subtitle PES data fields (carried on pid {carry_pid:#06X})"
+        );
     }
-    assert!(
-        french_tnt >= 1000,
-        "france-tnt-uhf32-si-audio.ts carries {french_tnt} PES units, expected >= 1000"
-    );
 }
 
 /// Count segment types, object coding methods, sub-block data types and region
-/// depths over every capture. Printed with `--nocapture`; PCS, RCS, CDS, ODS
-/// and EDS must each appear at least once.
+/// depths over every loaded capture. Printed with `--nocapture`; PCS, RCS,
+/// CDS, ODS and EDS must each appear at least once over the captures actually
+/// loaded (m6 alone has no ODS; the private captures that are skipped without
+/// a private checkout supply it).
 #[test]
 fn segment_census() {
     use dvb_subtitle::ObjectDataPayload;
@@ -157,8 +172,13 @@ fn segment_census() {
     let mut coding_methods: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut data_types: BTreeMap<&'static str, usize> = BTreeMap::new();
     let mut region_depths: BTreeMap<&'static str, usize> = BTreeMap::new();
+    let mut loaded = 0usize;
 
     for &(path, pids) in CAPTURES {
+        if capture_bytes(path).is_none() {
+            continue;
+        }
+        loaded += 1;
         for &pid in pids {
             for (_, payload) in subtitle_pes_of(path, pid) {
                 let field = PesDataField::parse(&payload).expect("PES_data_field parses");
@@ -190,6 +210,9 @@ fn segment_census() {
     eprintln!("object coding methods: {coding_methods:?}");
     eprintln!("sub-block data types: {data_types:?}");
     eprintln!("region depths: {region_depths:?}");
+    if loaded < 2 {
+        return;
+    }
     for required in [
         "PAGE_COMPOSITION",
         "REGION_COMPOSITION",
