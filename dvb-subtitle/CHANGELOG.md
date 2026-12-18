@@ -23,6 +23,10 @@ fields, exact CLUT colour and conformance reporting.
 - Partial trailing entries and extra bytes are now kept in each segment's `trailing` (new public fields on `PageCompositionSegment`, `RegionCompositionSegment`, `DisparitySignallingSegment`, `AlternativeClutSegment` and `EndOfDisplaySetSegment`, so struct literals need `trailing: vec![]` or `..`); `Error::TrailingEntryBytes` is removed, and `PesDataField::end_of_pes_data_field_marker: Option<u8>` plus `PesDataField::truncated_segment: bool` replace the `Error::BadEndOfPesMarker` refusal.
 - `conformance(&self, out: &mut Vec<broadcast_core::damage::Damage>)` is added on every segment, on `AnySegment` and on `PesDataField`; EN 300 743 shall-rule breaks are reported as `Damage` (`MetadataUninterpreted`) instead of being ignored or refused.
 
+### Added
+
+- Default CLUT contents (EN 300 743 §10.1-§10.3, Tables 36-38) as straight RGBA8 computed from each entry's bits: `default_clut_4_rgba`, `default_clut_16_rgba`, `default_clut_256_rgba`, `default_clut_rgba(depth, code)` and the entry counts `CLUT_4_ENTRIES`/`CLUT_16_ENTRIES`/`CLUT_256_ENTRIES` (#5045).
+
 ### Changed
 
 - `ClutEntry::rgba` converts Y/Cr/Cb as ITU-R BT.601 studio range, takes reduced-range components as the most significant bits (left shift, not scaling) and maps `T_value` max + 1 to full transparency (EN 300 743 Table 16).

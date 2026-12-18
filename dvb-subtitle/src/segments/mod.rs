@@ -5,6 +5,7 @@
 
 pub mod alternative_clut;
 pub mod clut_definition;
+pub mod default_clut;
 pub mod disparity_signalling;
 pub mod display_definition;
 pub mod end_of_display_set;
