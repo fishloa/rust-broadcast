@@ -36,7 +36,7 @@ impl Rng {
     }
 
     /// The next 64 random bits.
-    pub fn next(&mut self) -> u64 {
+    pub fn next_u64(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
         self.0 ^= self.0 >> 27;
@@ -46,12 +46,12 @@ impl Rng {
     /// A value in `low..=high`.
     pub fn range(&mut self, low: i64, high: i64) -> i64 {
         let span = u64::try_from(high - low + 1).expect("a non-empty range");
-        low + i64::try_from(self.next() % span).expect("in range")
+        low + i64::try_from(self.next_u64() % span).expect("in range")
     }
 
     /// `true` with probability `percent` / 100.
     pub fn chance(&mut self, percent: u64) -> bool {
-        self.next() % 100 < percent
+        self.next_u64() % 100 < percent
     }
 }
 
@@ -353,16 +353,15 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<us
             }
             last_pcr = Some(pcr);
         }
-        if packet.payload.is_some() {
-            if let Some(previous) = cc.insert(packet.pid, packet.cc)
-                && !packet.discontinuity
-                && packet.cc != (previous + 1) & 0x0F
-            {
-                return Err(format!(
-                    "packet {index}: PID {:#x} continuity {} after {previous}",
-                    packet.pid, packet.cc
-                ));
-            }
+        if packet.payload.is_some()
+            && let Some(previous) = cc.insert(packet.pid, packet.cc)
+            && !packet.discontinuity
+            && packet.cc != (previous + 1) & 0x0F
+        {
+            return Err(format!(
+                "packet {index}: PID {:#x} continuity {} after {previous}",
+                packet.pid, packet.cc
+            ));
         }
         if packet.pid == 0 || packet.pid == PMT_PID {
             if let Some(previous) = last_psi.insert(packet.pid, elapsed)
@@ -380,16 +379,15 @@ fn check_with(stream: &[u8], psi_interval_ms: u64, pts_order: bool) -> Result<us
             && let Some(payload) = packet.payload
         {
             units += 1;
-            if let Some(stamp) = pes_pts(payload).filter(|_| pts_order) {
-                if let Some(previous) = pts.insert(packet.pid, stamp)
-                    && !packet.discontinuity
-                    && stamp <= previous
-                {
-                    return Err(format!(
-                        "packet {index}: PID {:#x} PTS {stamp} not after {previous}",
-                        packet.pid
-                    ));
-                }
+            if let Some(stamp) = pes_pts(payload).filter(|_| pts_order)
+                && let Some(previous) = pts.insert(packet.pid, stamp)
+                && !packet.discontinuity
+                && stamp <= previous
+            {
+                return Err(format!(
+                    "packet {index}: PID {:#x} PTS {stamp} not after {previous}",
+                    packet.pid
+                ));
             }
         }
     }
