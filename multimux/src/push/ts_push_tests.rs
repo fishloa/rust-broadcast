@@ -310,7 +310,9 @@ fn emission_order(rel: &str) -> (Vec<TrackSpec>, Vec<(TrackId, Sample)>) {
 /// `drive_push` does on each iteration.
 async fn replay_through_the_egress(rel: &str) -> EgressReplay {
     let (specs, samples) = emission_order(rel);
-    let transport = CapturingTsTransport::connect("", &()).await.expect("connect");
+    let transport = CapturingTsTransport::connect("", &())
+        .await
+        .expect("connect");
     let mut egress = egress::PushTransportEgress::new(transport);
     assert!(
         matches!(
@@ -330,7 +332,10 @@ async fn replay_through_the_egress(rel: &str) -> EgressReplay {
         let outcome = egress
             .flush_transmit_bounded(&cancel, PUSH_FLUSH_TIMEOUT)
             .await;
-        assert!(matches!(outcome, egress::FlushOutcome::Flushed), "{rel}: flush");
+        assert!(
+            matches!(outcome, egress::FlushOutcome::Flushed),
+            "{rel}: flush"
+        );
         let held = egress
             .transport_mut()
             .mux
@@ -339,7 +344,10 @@ async fn replay_through_the_egress(rel: &str) -> EgressReplay {
         max_held = max_held.max(held);
     }
     egress.finish().expect("finish");
-    egress.flush_transmit().await.expect("flush the finished tail");
+    egress
+        .flush_transmit()
+        .await
+        .expect("flush the finished tail");
     let stream = core::mem::take(&mut egress.transport_mut().written);
     EgressReplay { stream, max_held }
 }
@@ -358,7 +366,10 @@ async fn the_drive_push_sequence_keeps_the_interleave_and_the_pcr_order() {
             0,
             "{rel}: discontinuity flags"
         );
-        assert!(replay.max_held > 0, "{rel}: the interleave never held a sample");
+        assert!(
+            replay.max_held > 0,
+            "{rel}: the interleave never held a sample"
+        );
     }
 }
 
@@ -493,7 +504,10 @@ fn a_third_track_that_never_sends_holds_at_most_the_lead() {
         max_held <= LEAD_HELD_BOUND,
         "a silent third track held {max_held} samples (bound {LEAD_HELD_BOUND})"
     );
-    assert!(held <= 1, "{held} samples still held once the silent track was given up");
+    assert!(
+        held <= 1,
+        "{held} samples still held once the silent track was given up"
+    );
 }
 
 /// Audio that ends after a second does not leave video in a steady hold.

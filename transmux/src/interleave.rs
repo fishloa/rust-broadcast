@@ -435,9 +435,9 @@ impl InterleaveStage {
         if !held.media {
             return;
         }
-        let later = self.latest.is_none_or(|(latest, scale)| {
-            cmp_ticks(dts, held.timescale, latest, scale).is_gt()
-        });
+        let later = self
+            .latest
+            .is_none_or(|(latest, scale)| cmp_ticks(dts, held.timescale, latest, scale).is_gt());
         if later {
             self.latest = Some((dts, held.timescale));
         }
