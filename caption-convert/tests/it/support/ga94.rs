@@ -37,9 +37,19 @@ pub fn ga94_from_ts(ts: &[u8]) -> Vec<(u64, Vec<u8>)> {
             continue;
         }
         let Some(payload) = pkt.payload else { continue };
-        if let Some(done) = asm.feed(pkt.header.pusi, payload) {
+        let discontinuity = pkt
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|af| af.discontinuity_indicator);
+        let continuity = Some(mpeg_ts::unit::Continuity::new(
+            pkt.header.continuity_counter,
+            discontinuity,
+        ));
+        asm.feed(pkt.header.pusi, payload, continuity);
+        while let Some(done) = asm.pop() {
             collect(&done, &mut out);
         }
+        let _ = asm.take_damage();
     }
     if let Some(done) = asm.flush() {
         collect(&done, &mut out);

@@ -34,8 +34,11 @@ fn reassemble_emsg_from_ts() {
     assert_eq!(expected.len(), EMSG_LEN);
 
     let mut reassembler = PesAssembler::new(UNIT_CAP);
-    assert!(reassembler.feed(true, payload).is_none());
-    let reassembled = reassembler.flush().expect("the unit");
+    reassembler.feed(true, payload, crate::common::continuity_of(pkt.raw()));
+    let reassembled = reassembler
+        .pop()
+        .or_else(|| reassembler.flush())
+        .expect("the unit");
     assert_eq!(reassembled, expected);
 
     let emsg = isobmff::emsg::EmsgBox::parse(&reassembled).expect("emsg box");

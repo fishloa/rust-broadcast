@@ -76,21 +76,33 @@ impl DiagnosticScan for InterlaceScan {
             reported,
             assembler,
         } = self;
+        let index = assembler.packets_seen();
         let mut wanted = |pid: Pid| avc_pids.contains(&pid);
-        assembler.feed(packet, &mut wanted, &mut |payload, packet_index, pid| {
+        let mut damages = Report::with_cap(report.cap());
+        let found = assembler.feed(packet, &mut wanted, &mut |payload, packet_index, pid| {
             scan_payload(reported, payload, packet_index, pid, report)
         });
+        for (pid, damage) in &found {
+            super::codec_common::report_pes_damage(&mut damages, index, *pid, damage);
+        }
+        report.append(damages);
     }
 
     fn finish(&mut self, report: &mut Report) {
+        let index = self.assembler.packets_seen();
         let Self {
             reported,
             assembler,
             ..
         } = self;
-        assembler.finish(&mut |payload, packet_index, pid| {
+        let mut damages = Report::with_cap(report.cap());
+        let found = assembler.finish(&mut |payload, packet_index, pid| {
             scan_payload(reported, payload, packet_index, pid, report)
         });
+        for (pid, damage) in &found {
+            super::codec_common::report_pes_damage(&mut damages, index, *pid, damage);
+        }
+        report.append(damages);
     }
 }
 

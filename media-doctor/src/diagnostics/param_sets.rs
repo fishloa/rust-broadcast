@@ -107,22 +107,34 @@ impl DiagnosticScan for ParamSetsScan {
             hevc_state,
             assembler,
         } = self;
+        let index = assembler.packets_seen();
         let mut wanted = |pid: Pid| avc_pids.contains(&pid) || hevc_pids.contains(&pid);
-        assembler.feed(packet, &mut wanted, &mut |payload, index, pid| {
+        let mut damages = Report::with_cap(report.cap());
+        let found = assembler.feed(packet, &mut wanted, &mut |payload, index, pid| {
             dispatch(avc_state, hevc_state, payload, index, pid, report)
         });
+        for (pid, damage) in &found {
+            super::codec_common::report_pes_damage(&mut damages, index, *pid, damage);
+        }
+        report.append(damages);
     }
 
     fn finish(&mut self, report: &mut Report) {
+        let index = self.assembler.packets_seen();
         let Self {
             avc_state,
             hevc_state,
             assembler,
             ..
         } = self;
-        assembler.finish(&mut |payload, index, pid| {
+        let mut damages = Report::with_cap(report.cap());
+        let found = assembler.finish(&mut |payload, index, pid| {
             dispatch(avc_state, hevc_state, payload, index, pid, report)
         });
+        for (pid, damage) in &found {
+            super::codec_common::report_pes_damage(&mut damages, index, *pid, damage);
+        }
+        report.append(damages);
     }
 }
 

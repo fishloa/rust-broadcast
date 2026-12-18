@@ -13,6 +13,14 @@
 //! Revert-verified: with the `crc2` check in `Ec3SyncframeInfo::
 //! from_ac3_independent` disabled, both tests fail (the false headers parse
 //! and the demuxed track loses its eighth frame).
+//!
+//! `the_real_eac3_frame_after_a_false_header_is_recovered` was re-pinned when
+//! `PesAssembler` began closing a bounded PES at its stated
+//! `PES_packet_length` (#5048): the reassembled E-AC-3 units are no longer
+//! the raw payload concatenation `payload_of` splices across lost packets, so
+//! the frame after the false header is now looked up in the *reassembled*
+//! track (the first frame starting at or after the false header's position
+//! within the delivered samples).
 use broadcast_bitstream::ac3_syncframe::{Ac3SyncframeInfo, Ec3SyncframeInfo};
 use broadcast_core::error::InvalidValue;
 use transmux::pipeline::CodecConfig;
@@ -127,7 +135,15 @@ fn the_real_eac3_frame_after_a_false_header_is_recovered() {
             })
             .unwrap_or_else(|| panic!("{name}: E-AC-3 track on PID {PID:#x}"));
         let first_false = FALSE_HEADER_OFFSETS[0];
-        let real = first_frame_after(&payload_of(&ts, PID), first_false)
+        // The reassembled payload bytes the track exposes, concatenated, with
+        // the offset of each sample within it. The delivered units still match
+        // the raw concatenation up to the first lost stretch, so the false
+        // header at `first_false` falls inside one delivered sample.
+        let mut es = Vec::new();
+        for s in &track.samples {
+            es.extend_from_slice(&s.data);
+        }
+        let real = first_frame_after(&es, first_false)
             .unwrap_or_else(|| panic!("{name}: a frame after the false header"));
         assert!(
             track.samples.iter().any(|s| s.data[..] == real[..]),

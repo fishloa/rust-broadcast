@@ -16,7 +16,12 @@ const STEP_US: u64 = 20_000;
 const TS_PACKET: usize = 188;
 const PID_MASK: u16 = 0x1fff;
 const LAST_FRANCE2_PID: u16 = 142;
-const HOLD_START_CHUNKS: usize = 8;
+/// Chunks fed before the wall deadline is checked: 4 (80 ms, 256 KiB) is short
+/// of the chunk where PID 0x8C resolves (its first bounded PES closes at its
+/// stated `PES_packet_length`, and the track resolves in the sixth chunk), so
+/// the hold is still waiting on that stream and only the wall limit releases
+/// it.
+const HOLD_START_CHUNKS: usize = 4;
 const SHORT_WALL: Duration = Duration::from_millis(500);
 
 fn without_pid(bytes: &[u8], pid: u16) -> Vec<u8> {

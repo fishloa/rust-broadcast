@@ -434,3 +434,23 @@ fn a_packet_without_payload_between_two_payload_packets_does_not_hide_a_gap() {
     assert!(r.pop_section().is_none());
     assert_eq!(r.discarded_partials(), 1);
 }
+
+#[test]
+fn a_gap_counts_when_the_lost_packet_arrives_and_not_again_at_the_next_pusi() {
+    let lost = section(300, 0x50, 0x11);
+    let next = section(40, 0x51, 0x22);
+    let mut r = SectionReassembler::default();
+    r.feed_with_continuity(&start_payload(&lost, 100), true, cc(3), false);
+    assert_eq!(r.discarded_partials(), 0);
+    r.feed_with_continuity(&lost[200..], false, cc(5), false);
+    assert_eq!(
+        r.discarded_partials(),
+        1,
+        "counted when the packet after the gap is fed"
+    );
+    assert!(r.pop_section().is_none());
+    assert!(r.is_empty());
+    r.feed_with_continuity(&start_payload(&next, next.len()), true, cc(6), false);
+    assert_eq!(r.discarded_partials(), 1);
+    assert_eq!(drain(&mut r), [next]);
+}

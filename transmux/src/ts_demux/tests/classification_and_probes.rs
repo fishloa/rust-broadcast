@@ -713,13 +713,14 @@ fn eac3_probe_that_never_completes_resolves_after_the_bound() {
         v.extend((1..pes_count).map(|_| dep_only.clone()));
         eac3_pes_ts(&v)
     };
-    // A PES is only delivered when the next one starts, so `k` access units
-    // reach the probe from `k + 1` PES; the first access unit holds two
-    // frames and every later one a dependent, so `k` of them are `k + 1`
-    // chained frames, i.e. as many frames as PES sent.
+    // A bounded PES is delivered as soon as its stated length is complete
+    // (ISO/IEC 13818-1 §2.4.3.7; `PesAssembler` closes it there, not at the
+    // next PUSI), so `n` PES reach the probe as `n` access units; the first
+    // holds two frames and every later one a dependent, so `n` of them are
+    // `n + 1` chained frames.
     let bound = EAC3_PROBE_MAX_FRAMES;
-    assert_eq!(live_eac3_tracks(&build(bound - 1)), 0, "one frame short");
-    assert_eq!(live_eac3_tracks(&build(bound)), 1, "bound reached");
+    assert_eq!(live_eac3_tracks(&build(bound - 2)), 0, "one frame short");
+    assert_eq!(live_eac3_tracks(&build(bound - 1)), 1, "bound reached");
 }
 /// A lossy capture: every PES is an access unit followed by bytes that are
 /// not a syncword, so a chain-verified access unit never appears. The probe
@@ -733,14 +734,17 @@ fn eac3_probe_on_lossy_capture_settles_for_a_broken_chain() {
     let clean = seven_one_eac3_es();
     let mut lossy = clean.clone();
     lossy.extend_from_slice(&[0x43, 0x8B, 0x88, 0xBC, 0xA9, 0xB4, 0x00, 0x15]);
-    // A PES is only delivered when the next one starts: two PES, one payload.
+    // A bounded PES is delivered as soon as its stated length is complete
+    // (not with the next PES, as before `PesAssembler` closed at its stated
+    // length), so one PES is one access unit at the probe. A single PES is
+    // under the resynchroniser's lock confirmations, so pad the stream.
     assert_eq!(
-        live_eac3_tracks(&eac3_pes_ts(&[lossy.clone(), lossy])),
+        live_eac3_tracks(&padded(eac3_pes_ts(&[lossy]))),
         1,
         "broken chain"
     );
     assert_eq!(
-        live_eac3_tracks(&eac3_pes_ts(&[clean.clone(), clean])),
+        live_eac3_tracks(&padded(eac3_pes_ts(&[clean]))),
         0,
         "the access unit merely ends"
     );

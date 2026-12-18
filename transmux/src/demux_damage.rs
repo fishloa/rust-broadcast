@@ -43,6 +43,18 @@ pub(crate) fn admit_new<E: From<DamageError>>(
 /// fail): this decides what becomes of the *unit*. One value governs live
 /// packets and packets held from before their PMT alike. A scrambled packet is
 /// dropped and reported under both.
+///
+/// Under the default [`UnitLossPolicy::Drop`] the packet's continuity is
+/// handed to [`mpeg_pes::PesAssembler`], which discards the unit a continuity
+/// gap caught (ISO/IEC 13818-1 §2.4.3.3) and the unit a later
+/// `payload_unit_start` found short of its `PES_packet_length`; neither is
+/// ever delivered. [`UnitLossPolicy::DeliverFlagged`] opts out of the gap
+/// discard so a unit whose bytes can still complete is delivered with its
+/// damage flagged, and delivers the unit the reassembler hands out with its
+/// damage known (an unbounded PES closed by a gap'd `payload_unit_start`
+/// after a full payload packet) with
+/// [`SampleFlags::damaged`](crate::SampleFlags::damaged) set, beside a
+/// `MediaUnitDamaged` report.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "kebab-case"))]

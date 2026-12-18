@@ -539,7 +539,15 @@ const TS_FIXTURES: &[(&str, u64)] = &[
     // Re-pinned again (0x424e322fec26c74c before): the Data track whose only
     // access unit is unstamped is now untimed instead of stamped 0; the bytes
     // and every other track are unchanged (`fixtures/ts/demux-baseline.txt`).
-    ("ts/m6-single.ts", 0x71e402a43adf0a93),
+    // Re-pinned for #5048 (0x71e402a43adf0a93 before): `PesAssembler` now
+    // closes a bounded PES at its stated `PES_packet_length` and discards a
+    // unit a continuity gap caught. The Data track on PID 140 (0x8C) goes from
+    // 1 sample to 6: each of its bounded PES completes at its stated length as
+    // a whole unit instead of being spliced to the next PUSI and cut by a gap
+    // (five `padding_stream` units of 1, 1, 8, 1, 8 payload bytes beside the
+    // 28-byte subtitle PES); the two E-AC-3 tracks and the other Data track are
+    // unchanged.
+    ("ts/m6-single.ts", 0xe8e4bb3b504f8d05),
     // 0x322faa14c5c28795 before #1161: the capture is field-coded (PAFF), and
     // is now one sample per field pair (293 fields -> 147 samples) instead of
     // one per field. Every other fixture is unchanged.

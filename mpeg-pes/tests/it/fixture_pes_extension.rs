@@ -28,38 +28,17 @@ fn fixture_bytes() -> Vec<u8> {
     test_fixtures::read("pes/dirac-vc2-extended-stream-id.ts")
 }
 
-const PKT: usize = 188;
-
-/// (pid, payload_unit_start, payload) for a TS packet, handling both
-/// payload-only and adaptation-field+payload packets.
-fn ts_payload(p: &[u8]) -> Option<(u16, bool, &[u8])> {
-    if p.len() != PKT || p[0] != 0x47 {
-        return None;
-    }
-    let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-    let pusi = p[1] & 0x40 != 0;
-    let afc = (p[3] >> 4) & 0x03;
-    let start = match afc {
-        1 => 4,
-        3 => 5 + usize::from(p[4]),
-        _ => return None,
-    };
-    if start > PKT {
-        return None;
-    }
-    Some((pid, pusi, &p[start..PKT]))
-}
-
 fn extract_pes_packets() -> Vec<Vec<u8>> {
     let ts = fixture_bytes();
-    assert_eq!(ts.len() % PKT, 0);
+    assert_eq!(ts.len() % crate::support::PKT, 0);
     let mut asm = PesAssembler::new(1 << 24);
     let mut out = Vec::new();
-    for pkt in ts.chunks(PKT) {
-        if let Some((_pid, pusi, payload)) = ts_payload(pkt)
-            && let Some(v) = asm.feed(pusi, payload)
-        {
-            out.push(v);
+    for pkt in ts.chunks(crate::support::PKT) {
+        if let Some((_pid, pusi, payload, continuity)) = crate::support::packet_feed(pkt) {
+            asm.feed(pusi, payload, continuity);
+            while let Some(v) = asm.pop() {
+                out.push(v);
+            }
         }
     }
     if let Some(v) = asm.flush() {

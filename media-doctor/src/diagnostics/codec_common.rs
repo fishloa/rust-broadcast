@@ -19,11 +19,50 @@ use alloc::vec::Vec;
 use mpeg_ts::pid::Pid;
 
 use broadcast_core::Parse;
+use broadcast_core::damage::Damage;
 use dvb_si::tables::pat::{self, PatSection};
 use dvb_si::tables::pmt::{PmtSection, StreamType};
 use mpeg_pes::PesAssembler;
 use mpeg_ts::section::Section;
 use mpeg_ts::ts::{ScramblingControl, SectionReassembler, TsPacket};
+use mpeg_ts::unit::Continuity;
+
+use crate::report::{Finding, Location, Report, Severity};
+
+/// Rule id of a finding that reports a PES unit `PesAssembler` dropped.
+const PES_DAMAGE_RULE: &str = "pes-damage";
+
+/// Report one PES-assembly loss (a continuity gap, a short bounded unit,
+/// trailing bytes or the unit cap) as a finding at `packet_index` on `pid`,
+/// the same way the checks report what they saw on this PID.
+pub(crate) fn report_pes_damage(
+    report: &mut Report,
+    packet_index: usize,
+    pid: Pid,
+    damage: &Damage,
+) {
+    let bytes = damage.location().count().unwrap_or(0);
+    report.push(Finding::new(
+        Severity::Warning,
+        Location::at_pid(packet_index, pid),
+        PES_DAMAGE_RULE,
+        alloc::format!(
+            "PES reassembly dropped {bytes} bytes on PID 0x{:04X}: {} (ISO/IEC 13818-1 §2.4.3.3, §2.4.3.6)",
+            pid.value(),
+            damage.what(),
+        ),
+    ));
+}
+
+/// The packet's `continuity_counter` and adaptation-field
+/// `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3), for `PesAssembler`.
+pub(crate) fn packet_continuity(pkt: &TsPacket<'_>) -> Continuity {
+    let discontinuity = pkt
+        .adaptation_field()
+        .and_then(Result::ok)
+        .is_some_and(|af| af.discontinuity_indicator);
+    Continuity::new(pkt.header.continuity_counter, discontinuity)
+}
 
 /// A PAT section that passed every gate: typed-parseable, CRC-valid, current
 /// (not a next-generation section), and not from a reserved PID.
@@ -272,45 +311,65 @@ impl AccessUnitScanner {
         Self::default()
     }
 
-    /// Feed one TS packet.
+    /// The number of packets fed so far (the 0-based index of the next one).
+    #[must_use]
+    pub fn packets_seen(&self) -> usize {
+        self.index
+    }
+
+    /// Feed one TS packet. Every loss the PES assembler takes on the packet
+    /// (a continuity gap that discarded the unit in progress, a bounded unit
+    /// short of its `PES_packet_length`, trailing bytes past a finished unit,
+    /// or the unit cap) is returned for the caller to report.
     pub fn feed(
         &mut self,
         packet: &[u8],
         wanted: &mut impl FnMut(Pid) -> bool,
         on_payload: &mut impl FnMut(&[u8], usize, Pid),
-    ) {
+    ) -> Vec<(Pid, Damage)> {
         let index = self.index;
         self.index += 1;
+        let mut damages = Vec::new();
         let Ok(pkt) = TsPacket::parse(packet) else {
-            return;
+            return damages;
         };
         let pid = pkt.header.pid;
         if !wanted(pid) {
-            return;
+            return damages;
         }
         if pkt.header.scrambling != ScramblingControl::NotScrambled {
-            return;
+            return damages;
         }
         let Some(payload) = pkt.payload else {
-            return;
+            return damages;
         };
         if payload.is_empty() {
-            return;
+            return damages;
         }
         let pusi = pkt.header.pusi;
+        let continuity = Some(packet_continuity(&pkt));
         let assembler = self
             .assemblers
             .entry(pid)
             .or_insert_with(|| PesAssembler::new(crate::PES_UNIT_BYTES));
-        if let Some(pes_bytes) = assembler.feed(pusi, payload)
-            && let Ok(pes) = mpeg_pes::PesPacket::parse(&pes_bytes)
-        {
-            on_payload(pes.payload, index, pid);
+        assembler.feed(pusi, payload, continuity);
+        while let Some(pes_bytes) = assembler.pop() {
+            if let Ok(pes) = mpeg_pes::PesPacket::parse(&pes_bytes) {
+                on_payload(pes.payload, index, pid);
+            }
         }
+        damages.extend(
+            assembler
+                .take_damage()
+                .into_iter()
+                .map(|damage| (pid, damage)),
+        );
+        damages
     }
 
     /// Flush every partially-assembled unit, attributed to the last packet fed.
-    pub fn finish(&mut self, on_payload: &mut impl FnMut(&[u8], usize, Pid)) {
+    pub fn finish(&mut self, on_payload: &mut impl FnMut(&[u8], usize, Pid)) -> Vec<(Pid, Damage)> {
+        let mut damages = Vec::new();
         let last = self.index.saturating_sub(1);
         for (&pid, assembler) in self.assemblers.iter_mut() {
             if let Some(pes_bytes) = assembler.flush()
@@ -318,7 +377,14 @@ impl AccessUnitScanner {
             {
                 on_payload(pes.payload, last, pid);
             }
+            damages.extend(
+                assembler
+                    .take_damage()
+                    .into_iter()
+                    .map(|damage| (pid, damage)),
+            );
         }
+        damages
     }
 }
 
@@ -467,19 +533,35 @@ pub(crate) mod tests {
         pes
     }
 
-    /// Wrap PES bytes in a single 188-byte TS packet (payload-only, no
-    /// adaptation field) — the same pattern `pts_check`'s tests use: any bytes
-    /// of `pes_bytes` past the 184-byte payload capacity are silently dropped
-    /// (fine for these tests since every crafted PES here fits in one
-    /// packet), and unused trailing packet bytes are left `0x47`-filled
-    /// (harmless — the assembler stops at the PES's own declared length).
+    /// Wrap PES bytes in a single 188-byte TS packet — the same pattern
+    /// `pts_check`'s tests use: any bytes of `pes_bytes` past the 184-byte
+    /// payload capacity are silently dropped (fine for these tests since every
+    /// crafted PES here fits in one packet). A PES shorter than the packet
+    /// payload is padded in the adaptation field (ISO/IEC 13818-1 §2.4.3.4:
+    /// PES over TS stuffs the adaptation field, never the payload), so the
+    /// payload ends exactly at the PES's stated length.
     pub(crate) fn make_pes_packet(pid: Pid, cc: u8, pes_bytes: &[u8]) -> Vec<u8> {
-        let mut pkt = alloc::vec![0x47u8; TS_PACKET_SIZE];
+        let mut pkt = alloc::vec![0xFFu8; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
         pkt[1] = 0x40 | (((pid.value() >> 8) as u8) & 0x1F); // PUSI=1
         pkt[2] = (pid.value() & 0xFF) as u8;
-        pkt[3] = 0x10 | (cc & 0x0F); // AFC=01 (payload only)
         let len = pes_bytes.len().min(TS_PACKET_SIZE - 4);
-        pkt[4..4 + len].copy_from_slice(&pes_bytes[..len]);
+        if len == TS_PACKET_SIZE - 4 {
+            pkt[3] = 0x10 | (cc & 0x0F); // AFC=01 (payload only)
+            pkt[4..4 + len].copy_from_slice(&pes_bytes[..len]);
+            return pkt;
+        }
+        // 4-byte header + adaptation_field_length byte + adaptation field +
+        // payload = 188: the adaptation field (length byte + stuffing) fills
+        // the rest after `len` payload bytes.
+        let af_len = (TS_PACKET_SIZE - 4 - 1 - len) as u8;
+        pkt[3] = 0x30 | (cc & 0x0F); // AFC=11 (adaptation + payload)
+        pkt[4] = af_len;
+        if af_len > 0 {
+            pkt[5] = 0x00; // flags: no fields
+        }
+        let start = TS_PACKET_SIZE - len;
+        pkt[start..start + len].copy_from_slice(&pes_bytes[..len]);
         pkt
     }
 

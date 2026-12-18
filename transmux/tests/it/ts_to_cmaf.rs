@@ -127,10 +127,12 @@ fn ts_to_cmaf_end_to_end() {
             None => continue,
         };
 
+        let continuity = crate::common::continuity_of(pkt.raw());
         match pkt.pid().value() {
             0x0100 => {
                 // Video PID
-                if let Some(completed) = vid_assembler.feed(pkt.pusi(), payload) {
+                vid_assembler.feed(pkt.pusi(), payload, continuity);
+                while let Some(completed) = vid_assembler.pop() {
                     // Parse PTS/DTS from the PES header
                     if let Ok(pes) = mpeg_pes::PesPacket::parse(&completed) {
                         let pts = pes.header.as_ref().and_then(|h| h.pts.map(|p| p.ticks()));
@@ -149,7 +151,8 @@ fn ts_to_cmaf_end_to_end() {
             }
             0x0101 => {
                 // Audio PID
-                if let Some(completed) = aud_assembler.feed(pkt.pusi(), payload) {
+                aud_assembler.feed(pkt.pusi(), payload, continuity);
+                while let Some(completed) = aud_assembler.pop() {
                     if let Ok(pes) = mpeg_pes::PesPacket::parse(&completed) {
                         aud_pes_bufs.push(pes.payload.to_vec());
                     } else {

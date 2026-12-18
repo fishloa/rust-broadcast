@@ -38,7 +38,7 @@ name = "list_programmes"
 required-features = ["fs"]
 
 [dev-dependencies]
-transmux         = { path = "../transmux",         version = "0.35.1", default-features = false, features = ["std"] }
+transmux         = { path = "../transmux",         version = "0.36.0", default-features = false, features = ["std"] }
 test-fixtures    = { path = "../test-fixtures" }
 test-harness     = { path = "../test-harness" }
 test-alloc       = { path = "../test-alloc" }

@@ -138,10 +138,15 @@ impl DiagnosticScan for PtsScan {
         }
 
         let pus = pkt.header.pusi;
+        let continuity = Some(super::codec_common::packet_continuity(&pkt));
 
         let state = self.pid_states.entry(pid).or_default();
-        if let Some(pes_bytes) = state.assembler.feed(pus, payload) {
+        state.assembler.feed(pus, payload, continuity);
+        while let Some(pes_bytes) = state.assembler.pop() {
             check_pes(&pes_bytes, i, pid, report, &mut state.prev_decode);
+        }
+        for damage in &state.assembler.take_damage() {
+            super::codec_common::report_pes_damage(report, i, pid, damage);
         }
     }
 
@@ -150,6 +155,9 @@ impl DiagnosticScan for PtsScan {
         for (&pid, state) in self.pid_states.iter_mut() {
             if let Some(pes_bytes) = state.assembler.flush() {
                 check_pes(&pes_bytes, last, pid, report, &mut state.prev_decode);
+            }
+            for damage in &state.assembler.take_damage() {
+                super::codec_common::report_pes_damage(report, last, pid, damage);
             }
         }
     }

@@ -1627,6 +1627,10 @@ impl crate::unit::Framing for SectionFraming {
 /// [`crate::unit::UnitReassembler`] with the PSI framing and options.
 pub struct SectionReassembler {
     inner: alloc::boxed::Box<crate::unit::UnitReassembler<SectionFraming>>,
+    pending_gap: bool,
+    sync_dropped: bool,
+    discarded: u64,
+    kept: alloc::collections::VecDeque<bytes::Bytes>,
 }
 
 impl Default for SectionReassembler {
@@ -1642,6 +1646,10 @@ impl Default for SectionReassembler {
                 )
                 .with_on_gap(crate::unit::OnGap::Discard),
             )),
+            pending_gap: false,
+            sync_dropped: false,
+            discarded: 0,
+            kept: alloc::collections::VecDeque::new(),
         }
     }
 }
@@ -1655,7 +1663,7 @@ impl SectionReassembler {
     /// (EN 300 468 §5.1.4; common on EMM PIDs). Drain with a
     /// `while let Some(s) = r.pop_section()` loop, not a single `if let`.
     pub fn feed(&mut self, payload: &[u8], pusi: bool) {
-        let _ = self.inner.feed(payload, pusi, None);
+        self.feed_inner(payload, pusi, None);
     }
 
     /// Like [`feed`](Self::feed), additionally taking the packet's
@@ -1679,7 +1687,7 @@ impl SectionReassembler {
         continuity_counter: ContinuityCounter,
         discontinuity: bool,
     ) {
-        let _ = self.inner.feed(
+        self.feed_inner(
             payload,
             pusi,
             Some(crate::unit::Continuity::new(
@@ -1689,8 +1697,56 @@ impl SectionReassembler {
         );
     }
 
+    fn feed_inner(
+        &mut self,
+        payload: &[u8],
+        pusi: bool,
+        continuity: Option<crate::unit::Continuity>,
+    ) {
+        if pusi {
+            self.settle_start(payload);
+        }
+        let _ = self.inner.feed(payload, pusi, continuity);
+        self.settle_continuation(continuity.is_some());
+    }
+
+    /// A unit start closes the section in progress inside the reassembler: an
+    /// open-ended one is handed out and a bounded one still short of its
+    /// length is reported. That report is moved to the PUSI itself only when
+    /// the continuity reference was kept (the first PUSI after a gap gets a
+    /// fresh reference).
+    fn settle_start(&mut self, payload: &[u8]) {
+        let dropped = self.sync_dropped;
+        self.sync_dropped = false;
+        if !dropped || self.pending_gap {
+            return;
+        }
+        let hidden = usize::from(payload.first().copied().unwrap_or_default()).min(payload.len());
+        while let Some(unit) = self.inner.pop() {
+            self.kept.push_back(unit);
+        }
+        if hidden < payload.len() {
+            self.inner.push_buffered(&payload[..hidden]);
+            while let Some(unit) = self.inner.pop() {
+                self.kept.push_back(unit);
+            }
+        }
+    }
+
+    fn settle_continuation(&mut self, continuity: bool) {
+        while self.inner.take_loss().is_some() {}
+        if continuity && self.inner.discarded_partials() != self.discarded {
+            self.discarded = self.inner.discarded_partials();
+            self.pending_gap = true;
+            self.sync_dropped = true;
+        }
+    }
+
     /// Pop one complete section. Returns `None` when the queue is empty.
     pub fn pop_section(&mut self) -> Option<bytes::Bytes> {
+        if let Some(unit) = self.kept.pop_front() {
+            return Some(unit);
+        }
         self.inner.pop()
     }
 

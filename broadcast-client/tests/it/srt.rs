@@ -898,7 +898,11 @@ fn a_peer_clock_far_from_zero_still_releases_its_first_packet_after_the_latency(
         .iter()
         .find(|t| matches!(t.event, Event::Sample { .. }))
         .map(|t| t.at_us);
-    assert_eq!(first_sample_at, Some(242_000));
+    // The hold releases when the audio track resolves from its first PES: a
+    // bounded PES (`PES_packet_length` non-zero) is complete as soon as its
+    // stated bytes are in (ISO/IEC 13818-1 §2.4.3.7), which is 3 datagrams
+    // (6 ms) before the next audio PUSI that used to close it (242 000).
+    assert_eq!(first_sample_at, Some(236_000));
 }
 
 const SLOW_HANDSHAKE_US: u64 = 800_000;

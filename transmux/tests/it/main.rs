@@ -146,6 +146,7 @@ mod ll_hls;
 #[cfg(feature = "std")]
 #[path = "support/ll_packager.rs"]
 mod ll_packager;
+mod lossy_capture_track;
 #[cfg(feature = "matroska")]
 mod matroska_demux_ac3;
 #[cfg(feature = "matroska")]
@@ -348,6 +349,7 @@ mod ts_mux_stage;
 mod ts_mux_streaming;
 mod ts_mux_timeline_invariants;
 mod ts_mux_track_changes;
+mod ts_pes_continuity_gap;
 #[path = "support/ts_psi.rs"]
 mod ts_psi;
 mod ts_sync_loss_degraded;

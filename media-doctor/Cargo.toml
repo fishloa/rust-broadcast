@@ -1,6 +1,6 @@
 [package]
 name         = "media-doctor"
-version      = "0.20.1"
+version      = "0.21.0"
 edition      = "2024"
 description  = "Streaming DVB/MPEG-TS, fMP4/CMAF, HLS and DASH diagnostics harness with pluggable checks, a CLI and a live UDP watch mode exporting Prometheus metrics."
 license      = "MIT OR Apache-2.0"
@@ -37,12 +37,12 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", defa
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
 broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-mpeg-pes         = { path = "../mpeg-pes", version = "0.11.0", default-features = false }
+mpeg-pes         = { path = "../mpeg-pes", version = "0.12.0", default-features = false }
 mpeg-ts          = { path = "../mpeg-ts", version = "0.12.1", default-features = false }
 dvb-si           = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
 dvb-conformance  = { path = "../dvb-conformance", version = "17.3.0", default-features = false }
 scte35-splice    = { path = "../scte35-splice", version = "9.2.0", default-features = false }
-transmux         = { path = "../transmux", version = "0.35.1", default-features = false }
+transmux         = { path = "../transmux", version = "0.36.0", default-features = false }
 isobmff          = { path = "../isobmff", version = "0.2.1", default-features = false }
 # The typed ST 0601 packet and item values the plug-in maps onto its own
 # read-out (`src/st0601.rs`); reached through transmux's `Sample::misb`.
@@ -119,7 +119,7 @@ test-alloc = { path = "../test-alloc" }
 # the library dependency above stays `default-features = false` (no `cli`,
 # no `clap`); Cargo unifies the two requirements for test builds only, same
 # pattern as `rtmp-runtime`'s dev-dependency on `transmux`.
-transmux = { path = "../transmux", version = "0.35.1", default-features = false, features = ["cli"] }
+transmux = { path = "../transmux", version = "0.36.0", default-features = false, features = ["cli"] }
 # Real SSAI Interstitial `EXT-X-DATERANGE` rendering (issue #1140): the
 # oracle test renders through `ssai-runtime`'s own
 # `InterstitialDateRange::to_tag_line`, not a hand-typed approximation of
