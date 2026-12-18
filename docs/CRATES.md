@@ -198,7 +198,7 @@ Shared foundations above the frozen `broadcast-core` contract: the MPEG-2 CRC-32
 - **Cargo description:** Foundation for the rust-broadcast crates: CRC-32/MPEG-2, BCD + MJD time codecs, hex and base64 codecs, 33-bit/PCR clock arithmetic, wrap-safe modular counters, SDP media sections and the bounded XML reader. no_std + alloc.
 - **Version (in-tree):** 15.3.0 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
-- **Used by (workspace):** 47 workspace crates
+- **Used by (workspace):** 48 workspace crates
 - **Links:** [README](../broadcast-common/README.md) · [CHANGELOG](../broadcast-common/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-common) · [docs.rs](https://docs.rs/broadcast-common)
 
 #### broadcast-bitstream
@@ -433,7 +433,7 @@ One event API over the format decoders: `SubtitleSource` picks one subtitle serv
 - **Standards:** ETSI EN 300 743 V1.6.1 (DVB subtitles, through dvb-subtitle); ETSI EN 300 706 V1.2.1 via ETSI EN 301 775 V1.2.1 (teletext, through dvb-vbi); ETSI EN 300 468 V1.20.1 Tables 26 and 102 (descriptor selection)
 - **Cargo description:** Timed subtitle events for a player: DVB bitmap (ETSI EN 300 743) and teletext (ETSI EN 300 706 / EN 301 775) subtitles as Show/Clear display events.
 - **Version (in-tree):** 0.1.0 · **Status:** not on crates.io · **`no_std` proven in CI:** yes · **Layer:** 4
-- **Depends on (workspace):** [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-subtitle`](#dvb-subtitle), [`dvb-vbi`](#dvb-vbi)
+- **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-si`](#dvb-si), [`dvb-subtitle`](#dvb-subtitle), [`dvb-vbi`](#dvb-vbi)
 - **Used by (workspace):** none
 - **Links:** [README](../broadcast-subtitle/README.md) · [CHANGELOG](../broadcast-subtitle/CHANGELOG.md)
 
