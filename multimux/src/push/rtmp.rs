@@ -28,9 +28,7 @@ use transmux::flv_track_kind;
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 use transmux::ir::DataIdentity;
 use transmux::ir::TrackSpec;
-use transmux::mux_stage::{
-    InterleaveOrder, InterleaveStage, MuxInput, MuxOutput,
-};
+use transmux::mux_stage::{InterleaveOrder, InterleaveStage, MuxInput, MuxOutput};
 
 /// Per-connection configuration for the RTMP push transport.
 ///
@@ -184,10 +182,16 @@ impl RtmpPushMux {
         );
         for spec in tracks {
             stage
-                .feed(MuxInput::Track(Box::new(spec.clone())), StageTimestamp::ZERO)
+                .feed(
+                    MuxInput::Track(Box::new(spec.clone())),
+                    StageTimestamp::ZERO,
+                )
                 .map_err(RtmpProtocolError::Mux)?;
             interleave
-                .feed(MuxInput::Track(Box::new(spec.clone())), StageTimestamp::ZERO)
+                .feed(
+                    MuxInput::Track(Box::new(spec.clone())),
+                    StageTimestamp::ZERO,
+                )
                 .map_err(RtmpProtocolError::Interleave)?;
         }
         while interleave.poll().is_some() {}
@@ -414,9 +418,7 @@ impl PushTransport for RtmpTransport {
             self.write_message(&bytes).await?;
         }
 
-        self.muxer = Some(
-            RtmpPushMux::new(&flv_tracks).map_err(RtmpPushError::Protocol)?,
-        );
+        self.muxer = Some(RtmpPushMux::new(&flv_tracks).map_err(RtmpPushError::Protocol)?);
         Ok(())
     }
 

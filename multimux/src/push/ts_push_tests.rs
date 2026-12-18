@@ -664,7 +664,11 @@ async fn a_graceful_close_delivers_every_held_sample() {
     cancel.cancel();
     let metrics = push.await.expect("push task");
     let published = usize::try_from(HELD_FRAMES * (1 + AUDIO_PER_FRAME)).expect("small");
-    assert_eq!(metrics.samples_sent(), published as u64, "the push took every sample");
+    assert_eq!(
+        metrics.samples_sent(),
+        published as u64,
+        "the push took every sample"
+    );
     let stream = written.lock().expect("written").clone();
     assert_eq!(
         pes_starts(&stream),

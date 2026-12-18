@@ -63,11 +63,11 @@ pub(crate) const PUSH_INTERLEAVE_HELD_SAMPLES: NonZeroUsize = match NonZeroUsize
 
 /// The most sample bytes a push's decode-order interleave holds: 64 MiB,
 /// `InterleaveLimits::for_profile`'s shared 4K unit ceiling.
-pub(crate) const PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize = match NonZeroUsize::new(64 * 1024 * 1024)
-{
-    Some(value) => value,
-    None => NonZeroUsize::MIN,
-};
+pub(crate) const PUSH_INTERLEAVE_HELD_BYTES: NonZeroUsize =
+    match NonZeroUsize::new(64 * 1024 * 1024) {
+        Some(value) => value,
+        None => NonZeroUsize::MIN,
+    };
 
 /// The most media time a push's decode-order interleave waits for a track
 /// that has fallen silent or ended: 1 s, the most coded audio and video meant

@@ -556,7 +556,10 @@ fn a_backward_discontinuity_resets_the_lead_reference() {
     drain(&mut stage, &mut before);
     let mut after = Vec::new();
     feed_restart_timeline(&mut stage, 0, &mut after);
-    let inversions = after.windows(2).filter(|pair| pair[1].1 < pair[0].1).count();
+    let inversions = after
+        .windows(2)
+        .filter(|pair| pair[1].1 < pair[0].1)
+        .count();
     let mut damage = 0;
     while stage.take_damage().is_some() {
         damage += 1;
@@ -616,7 +619,11 @@ fn an_untimed_sample_never_takes_part_in_the_lead() {
         }
     };
     run(&mut stage, &mut out, BEFORE_BREAK_MS);
-    assert_eq!(out.first(), Some(&(3, None)), "the cue leaves first at startup");
+    assert_eq!(
+        out.first(),
+        Some(&(3, None)),
+        "the cue leaves first at startup"
+    );
     assert!(stage.take_damage().is_none(), "no damage at startup");
     stage
         .feed(MuxInput::Discontinuity { track: None }, Instant::ZERO)
