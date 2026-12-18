@@ -274,8 +274,12 @@ fn syncframes_crc_ok(kind: &AudioKind, bytes: &[u8]) -> bool {
 
 /// Drop every AC-3 / E-AC-3 syncframe of `plan` whose own CRC fails
 /// (ETSI TS 102 366 §4.4.5.2 / §E.2.2, algorithm §6.10.1), recording one
-/// [`ParseFinding::audio_frame_header`] at its offset for each and returning
-/// the track ticks the dropped frames' durations sum to (for the cursor).
+/// [`ParseFinding::audio_frame_header`] at its offset for each.
+///
+/// A dropped frame keeps its place in `plan.frames` with no payload
+/// ([`PlannedFrame::data`] `None`): emission then advances the frame-exact
+/// cursor over its duration and emits nothing, so the frames after it stay
+/// at their own times. Returns whether any frame was dropped.
 ///
 /// Only the two frame-CRC families are filtered; another codec's plan is
 /// left alone. `data` is the buffer the plan was cut from (the carried bytes
@@ -285,30 +289,27 @@ fn filter_crc_frames(
     data: &[u8],
     plan: &mut Option<AudioPlan<'_>>,
     findings: &mut broadcast_bitstream::Findings,
-) -> u64 {
+) -> bool {
     if !matches!(kind, AudioKind::Ac3 | AudioKind::Eac3) {
-        return 0;
+        return false;
     }
     let Some(p) = plan else {
-        return 0;
+        return false;
     };
-    let mut dropped_ticks = 0u64;
-    let mut kept: Vec<PlannedFrame<'_>> = Vec::with_capacity(p.frames.len());
-    for frame in p.frames.drain(..) {
+    let mut dropped = false;
+    for frame in &mut p.frames {
         let ok = data
             .get(frame.start..frame.end)
             .is_some_and(|bytes| syncframes_crc_ok(kind, bytes));
-        if ok {
-            kept.push(frame);
-        } else {
+        if !ok {
             findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(
                 frame.start,
             ));
-            dropped_ticks = dropped_ticks.saturating_add(u64::from(frame.duration));
+            frame.data = None;
+            dropped = true;
         }
     }
-    p.frames = kept;
-    dropped_ticks
+    dropped
 }
 
 pub(super) fn emit_audio_au(
@@ -346,7 +347,7 @@ pub(super) fn emit_audio_au(
     // continue (a genuine splice: the new payload does not follow the held
     // tail with a valid header) is rejected by `plan_with`, never emitted.
     let carry = core::mem::take(&mut anchor.carry);
-    let (shared, mut carry_len): (bytes::Bytes, usize) = if carry.is_empty() {
+    let (shared, carry_len): (bytes::Bytes, usize) = if carry.is_empty() {
         (au_data.clone(), 0)
     } else {
         (
@@ -366,19 +367,10 @@ pub(super) fn emit_audio_au(
     // §4.4.5.2 / §E.2.2, algorithm §6.10.1): a frame that fails it is corrupt
     // (or a false syncword inside coded data) and is never delivered, under
     // either unit-loss policy — a decoder cannot conceal a corrupt audio
-    // frame the way it conceals a damaged video slice. It is dropped and
-    // reported, and the cursor advances over its span like a lost unit's
-    // (a loss is not a timeline break).
-    let mut dropped_ticks = filter_crc_frames(kind, data, &mut plan, &mut findings);
-    // A carried frame that failed its CRC check (or a unit whose frames are
-    // all corrupt) is no reliable join: plan this payload alone, so a
-    // corrupt tail of the previous unit cannot swallow a verified frame of
-    // this one.
-    if dropped_ticks > 0 && carry_len > 0 && matches!(kind, AudioKind::Ac3 | AudioKind::Eac3) {
-        plan = plan_audio_frames(kind, au_data, 0, &mut findings);
-        dropped_ticks = filter_crc_frames(kind, au_data, &mut plan, &mut findings);
-        carry_len = 0;
-    }
+    // frame the way it conceals a damaged video slice. The frame is reported
+    // once here and keeps its slot on the frame-exact cursor with no payload
+    // (`data: None`), so the frames after it are stamped at their own times.
+    let dropped = filter_crc_frames(kind, data, &mut plan, &mut findings);
     report_parse_findings(
         events,
         findings,
@@ -389,14 +381,6 @@ pub(super) fn emit_audio_au(
         Some(track_id),
         Some(MediaTimeRange::at(VIDEO_TIMESCALE, to_ticks(dts_uw))),
     );
-    if dropped_ticks > 0 {
-        let dropped = dropped_ticks.saturating_mul(u64::from(anchor.duration_scale.max(1)));
-        let gap = (i128::from(dropped) * i128::from(VIDEO_TIMESCALE.get()))
-            / i128::from(sample_rate.get());
-        anchor.loss_ticks_90k = anchor
-            .loss_ticks_90k
-            .saturating_add(i64::try_from(gap).unwrap_or(i64::MAX));
-    }
     scale_plan_durations(&mut plan, anchor.duration_scale);
     let lead_ticks: i64 = plan.as_ref().map_or(0, |p| {
         p.frames
@@ -406,14 +390,6 @@ pub(super) fn emit_audio_au(
             .sum()
     });
     let seed = anchor.seed;
-    // One damaged PES unit (dropped whole, or a syncframe lost with the bytes
-    // it took) leaves a silent gap in the audio timeline: the track keeps its
-    // frame-exact cursor across it, and the next access unit's wire stamp
-    // sits ahead of the cursor by the gap's span. That is a loss, not a
-    // timeline break: the cursor resumes at the wire stamp (so the following
-    // frames stay on the wire timeline) without a `TimelineRepaired` report
-    // (the loss already has its own `Damage` report).
-    let loss_gap_90k = i128::from(anchor.loss_ticks_90k);
     let mut expected_dts_uw = None;
     let mut fresh_anchor = match &seed {
         None => true,
@@ -426,29 +402,12 @@ pub(super) fn emit_audio_au(
             (dts_uw - expected).abs() > audio_discontinuity_threshold_90k(sample_rate)
         }
     };
-    // A damaged unit may have left a silent gap: if the wire stamp sits
-    // exactly one such gap past where this access unit would have been,
-    // that is the loss, not a timeline break.
-    let mut loss_gap = 0i64;
-    if fresh_anchor
-        && loss_gap_90k > 0
-        && let Some(expected) = expected_dts_uw
-        && (dts_uw - (expected + loss_gap_90k)).abs()
-            <= audio_discontinuity_threshold_90k(sample_rate)
-    {
-        loss_gap = loss_gap_90k as i64;
-        expected_dts_uw = None;
-    }
-    anchor.loss_ticks_90k = 0;
     // No frame commences in this payload (it only finishes the carried one):
     // its wire stamp, if any, does not describe a frame boundary, so it is
     // no evidence of a discontinuity.
     if seed.is_some() && plan.as_ref().is_some_and(|p| !p.commences) {
         fresh_anchor = false;
     }
-    // The cursor resumes at the wire stamp for a loss gap, like a re-anchor,
-    // with the carried frame(s) still placed `lead` before it.
-    let resume_at_wire = fresh_anchor || loss_gap > 0;
     // A COMPLETE access unit held back from the previous PES (E-AC-3
     // dependent-substream hold-back, #1186) belongs to the OLD timeline: it was
     // received whole in that PES and only held for a possible dependent frame.
@@ -492,7 +451,7 @@ pub(super) fn emit_audio_au(
     if fresh_anchor && let Some(expected) = expected_dts_uw {
         report_timeline_break(track_id, expected, dts_uw, provenance, events);
     }
-    let (dts0, pts0) = match (resume_at_wire, &seed) {
+    let (dts0, pts0) = match (fresh_anchor, &seed) {
         (false, Some(seed)) => (seed.next_dts, seed.next_pts),
         // (Re-)anchoring on the wire stamp: it describes the first frame that
         // commences in this PES, which is `lead_ticks` after a carried frame.
@@ -598,7 +557,7 @@ pub(super) fn emit_audio_au(
     // (re-)established (this AU's own values, on a fresh anchor; carried
     // forward otherwise) — they exist purely to predict the *next* AU's
     // expected wire position for drift detection, never to derive a dts/pts.
-    let (anchor_dts_uw, anchor_pts_uw, ticks_since_anchor) = match (resume_at_wire, &seed) {
+    let (anchor_dts_uw, anchor_pts_uw, ticks_since_anchor) = match (fresh_anchor, &seed) {
         (false, Some(seed)) => (
             seed.anchor_dts_uw,
             seed.anchor_pts_uw,
@@ -621,7 +580,7 @@ pub(super) fn emit_audio_au(
         anchor.carry = data[from..].to_vec();
         anchor.carry_provenance = Some(au_provenance);
     } else if let Some(plan) = &plan
-        && dropped_ticks == 0
+        && !dropped
     {
         // A unit that lost a frame to its CRC check carries nothing forward:
         // its tail is the corrupt frame's own (or a partial) and cannot be

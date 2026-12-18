@@ -512,7 +512,6 @@ fn flush_audio_carry_emits_at_the_cursor_and_advances_the_seed() {
         carry: au.clone(),
         hold_final_au: true,
         carry_provenance: None,
-        loss_ticks_90k: 0,
     };
     let mut events = VecDeque::new();
     flush_audio_carry(&AudioKind::Eac3, &mut anchor, TrackId::new(1), &mut events)

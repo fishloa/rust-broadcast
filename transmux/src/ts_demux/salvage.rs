@@ -1,53 +1,40 @@
 use super::*;
 /// Cut an AC-3 / E-AC-3 PES payload that lost TS packets into its whole
-/// syncframes and keep only the ones whose own CRC verifies — AC-3 `crc2`
-/// (ETSI TS 102 366 §4.4.5.2: "The 16-bit CRC applies to the entire
-/// syncframe"), checked by [`broadcast_bitstream::ac3_syncframe::ac3_frame_crc_ok`],
-/// or the single E-AC-3 CRC (§E.2.2: "covers the entire syncframe"; algorithm
-/// §6.10.1).
+/// syncframes — the frames the demuxer's one frame walker
+/// ([`broadcast_bitstream::frame::split_frames_with_tail`]) finds on the
+/// track's own framing ([`Ac3Sync`] or [`Eac3Sync`]), resynchronising past
+/// broken bytes so the frames after them are still found, with a dependent
+/// E-AC-3 substream folded into the access unit before it.
 ///
-/// A frame that fails the check is not delivered: its bytes are corrupt (or
-/// a false syncword inside coded data) and a decoder cannot conceal a
-/// corrupt audio frame the way it conceals a damaged video slice. The walk
-/// goes through the demuxer's one frame walker
-/// ([`broadcast_bitstream::frame::split_frames_with_tail`]) on the track's
-/// own framing ([`Ac3Sync`] or [`Eac3Sync`]), resynchronising past a broken
-/// frame so the frames after it are still found. Each frame dropped (a
-/// failed CRC) and any skipped bytes are reported as one
-/// [`ParseFinding::audio_frame_header`] at their offset in the payload, so
-/// every loss is a [`Damage`] report.
+/// This does NOT check any CRC: the syncframe CRC check (AC-3 `crc2`,
+/// ETSI TS 102 366 §4.4.5.2; the single E-AC-3 CRC, §E.2.2; algorithm
+/// §6.10.1) is the one filter on the normal audio path
+/// ([`emit_audio_au`]), so each dropped frame is reported there once. A
+/// frame whose CRC fails keeps its place on the frame-exact cursor (its
+/// time passes, nothing is emitted) — which is why the rebuilt unit must
+/// carry every whole syncframe, not only the verified ones, or the frames
+/// after a dropped one would be stamped early.
 ///
-/// Returns the verified syncframes in stream order (an E-AC-3 dependent
-/// substream folded into the access unit before it by the walk).
+/// Returns the whole syncframes in stream order; `findings` holds one
+/// [`ParseFinding::audio_frame_header`] for each run of skipped bytes.
 pub(super) fn salvage_syncframes<'a>(
     kind: &AudioKind,
     payload: &'a [u8],
     findings: &mut broadcast_bitstream::Findings,
 ) -> Vec<&'a [u8]> {
-    let mut frames = Vec::new();
-    match kind {
-        AudioKind::Ac3 => {
-            for &(start, frame, _) in split_frames_with_tail::<Ac3Sync>(payload, findings).frames()
-            {
-                if ac3_frame_crc_ok(frame) {
-                    frames.push(frame);
-                } else {
-                    findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(start));
-                }
-            }
-        }
-        AudioKind::Eac3 => {
-            for &(start, frame, _) in split_frames_with_tail::<Eac3Sync>(payload, findings).frames()
-            {
-                if eac3_frame_crc_ok(frame) {
-                    frames.push(frame);
-                } else {
-                    findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(start));
-                }
-            }
-        }
-        _ => {}
-    }
+    let frames: Vec<&'a [u8]> = match kind {
+        AudioKind::Ac3 => split_frames_with_tail::<Ac3Sync>(payload, findings)
+            .frames()
+            .iter()
+            .map(|&(_, frame, _)| frame)
+            .collect(),
+        AudioKind::Eac3 => split_frames_with_tail::<Eac3Sync>(payload, findings)
+            .frames()
+            .iter()
+            .map(|&(_, frame, _)| frame)
+            .collect(),
+        _ => return Vec::new(),
+    };
     frames
 }
 
@@ -67,21 +54,24 @@ pub(super) fn ac3_audio_kind(codec: Codec) -> AudioKind {
 }
 
 /// Salvage a damaged AC-3 / E-AC-3 PES unit frame by frame, under EITHER
-/// [`UnitLossPolicy`] (owner decision 2026-12-18, #5053): every syncframe
-/// whose own CRC verifies is kept, only the broken ones are dropped.
+/// [`UnitLossPolicy`] (owner decision 2026-12-18, #5053): the bytes the unit
+/// carries are cut down to its whole syncframes, and the rebuilt unit goes
+/// through the normal audio path, whose CRC filter (ETSI TS 102 366
+/// §4.4.5.2 / §E.2.2) drops each broken syncframe (reported once there as a
+/// [`DemuxEvent::Damage`] of `"audio frame"`), keeping its place on the
+/// frame-exact cursor.
 ///
-/// Each dropped frame (a failed CRC) is reported: one
+/// Bytes the frame walk skipped (garbage a lost packet left, or a partial
+/// frame) are reported here: one
 /// [`DemuxEvent::Damage`] of [`DamageKind::MediaUnitDropped`] `"audio frame"`
-/// at its offset in the unit, so a frame that fails the CRC is never dropped
-/// silently — and is never delivered, under either policy (a decoder cannot
-/// conceal a corrupt audio frame the way it conceals a damaged video slice).
+/// per `ParseFinding::audio_frame_header`, so nothing is dropped silently.
 ///
 /// Returns the rebuilt PES unit — the original header bytes followed by the
-/// verified syncframes concatenated, a bounded `PES_packet_length`
+/// whole syncframes concatenated, a bounded `PES_packet_length`
 /// (ISO/IEC 13818-1 §2.4.3.7) rewritten to the new payload length — or
-/// `None` when no frame verified (the unit is lost whole). The caller feeds
-/// the rebuilt unit through [`on_completed_pes`], which seeds the probe from
-/// a verified frame, announces the track, and emits the frames with the
+/// `None` when the payload holds no whole syncframe (the unit is lost
+/// whole). The caller feeds the rebuilt unit through [`on_completed_pes`],
+/// which seeds the probe, announces the track, and emits the frames with the
 /// unit's own wire stamp, exactly as an intact unit's are.
 pub(super) fn salvage_damaged_unit(
     stream: &StreamState,
