@@ -6,7 +6,7 @@
 use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
     DataType, Error, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment, PixelDataSubBlock,
-    PixelRun,
+    PixelDepth, PixelRun,
 };
 
 struct Bits {
@@ -356,23 +356,36 @@ fn top_and_bottom_field_offsets_are_independent() {
     assert_eq!(ip.bottom_sub_blocks.len(), 1 + 69);
     assert_eq!(ip.bottom_sub_blocks[1].data(), &[0xAA, 0xBB]);
     assert_eq!(ip.bottom_sub_blocks[69].data(), &[0xAA, 0xBB]);
-    assert!(ip.stuffing.is_empty());
+    assert!(ip.stuffing.bytes().is_empty());
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 }
 
 #[test]
-fn stuffing_byte_is_preserved_and_validated() {
+fn stuffing_byte_is_modelled_and_preserved() {
     let top = [0xF0u8];
     let bytes = interlaced(&top, &top, &[0x00]);
     let seg = ObjectDataSegment::parse(&bytes).unwrap();
     let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
         panic!("expected interlaced payload");
     };
-    assert_eq!(ip.stuffing, &[0x00]);
+    assert_eq!(ip.stuffing, dvb_subtitle::Stuffing::Recommended);
     assert_eq!(seg.try_to_bytes().unwrap(), bytes);
 
-    let bad = interlaced(&top, &top, &[0x01]);
-    assert!(ObjectDataSegment::parse(&bad).is_err());
+    let bare = interlaced(&top, &top, &[]);
+    let seg = ObjectDataSegment::parse(&bare).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, dvb_subtitle::Stuffing::Absent);
+    assert_eq!(seg.try_to_bytes().unwrap(), bare);
+
+    let odd = interlaced(&top, &top, &[0x55]);
+    let seg = ObjectDataSegment::parse(&odd).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, dvb_subtitle::Stuffing::Other(vec![0x55]));
+    assert_eq!(seg.try_to_bytes().unwrap(), odd);
 }
 
 #[test]
@@ -874,7 +887,7 @@ fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
                         panic!("rebuilt object is interlaced pixels");
                     };
                     assert_eq!(
-                        new_ip.stuffing.len(),
+                        new_ip.stuffing.bytes().len(),
                         recommended_stuffing_len(rebuilt_top.len() + rebuilt_bottom.len())
                     );
                     for (before, after) in [
@@ -921,4 +934,49 @@ fn fixture_objects_rebuild_through_the_encoder_with_identical_pixels() {
         "no interlaced-pixels object in the loaded fixtures"
     );
     let _ = encode_field;
+}
+
+#[test]
+fn built_payload_stuffing_follows_table_19_parity() {
+    use dvb_subtitle::{Stuffing, interlaced_payload, recommended_stuffing_len};
+    // Top and bottom lengths both 1 byte (sum 2, even): one 0x00 stuffing byte.
+    let even = interlaced_payload(&[0xF0], &[0xF0]);
+    assert_eq!(recommended_stuffing_len(2), 1);
+    assert_eq!(even, vec![0x00, 0x01, 0x00, 0x01, 0xF0, 0xF0, 0x00]);
+    // segment_length = 7 + 1 + 1 + 1 = 10 (even).
+    let seg_even = interlaced(&[0xF0], &[0xF0], &[0x00]);
+    assert_eq!(u16::from_be_bytes([seg_even[4], seg_even[5]]), 10);
+    let parsed = ObjectDataSegment::parse(&seg_even).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, Stuffing::Recommended);
+    assert!(seg_even.len().is_multiple_of(2));
+
+    // Top 1 byte, bottom none (sum 1, odd): no stuffing byte.
+    let odd = interlaced_payload(&[0xF0], &[]);
+    assert_eq!(recommended_stuffing_len(1), 0);
+    assert_eq!(odd, vec![0x00, 0x01, 0x00, 0x00, 0xF0]);
+    // segment_length = 7 + 1 = 8 (even).
+    let seg_odd = interlaced(&[0xF0], &[], &[]);
+    assert_eq!(u16::from_be_bytes([seg_odd[4], seg_odd[5]]), 8);
+    let parsed = ObjectDataSegment::parse(&seg_odd).unwrap();
+    let ObjectDataPayload::InterlacedPixels(ip) = &parsed.payload else {
+        panic!("expected interlaced payload");
+    };
+    assert_eq!(ip.stuffing, Stuffing::Absent);
+    assert!(seg_odd.len().is_multiple_of(2));
+
+    // A built payload with a sub-block (encode_field output) computes the
+    // stuffing from its length: three bytes is odd -> no stuffing.
+    let line = [PixelRun {
+        pixel_code: 1,
+        run_length: 1,
+    }];
+    let field = dvb_subtitle::encode_field(PixelDepth::Four, &[&line], &[]).unwrap();
+    let payload = interlaced_payload(&field, &[]);
+    assert_eq!(
+        payload.len() % 2,
+        usize::from(field.len().is_multiple_of(2))
+    );
 }

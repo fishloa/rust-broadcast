@@ -167,7 +167,7 @@ pub use segments::map_table::{
 };
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,
-    PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock,
+    PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock, Stuffing,
 };
 pub use segments::page_composition::{PageCompositionSegment, PageRegionEntry, PageState};
 pub use segments::pixel_encode::{

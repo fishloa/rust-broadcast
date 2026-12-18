@@ -335,6 +335,64 @@ impl<'a> PixelDataSubBlock<'a> {
     }
 }
 
+/// The Table 19 `8_stuff_bits` after an interlaced-pixels object's field
+/// data blocks (EN 300 743 §7.2.5.1, Table 18/19): absent (`stuffing_length`
+/// 0), the recommended one byte `0000 0000`, or anything else a legacy encoder
+/// wrote, kept verbatim for a byte-exact round trip.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum Stuffing {
+    /// No stuffing byte (`stuffing_length` 0, Table 19: odd block-length sum).
+    Absent,
+    /// The recommended one `8_stuff_bits` byte, `0000 0000` (Table 19:
+    /// `stuffing_length` 1, even block-length sum).
+    Recommended,
+    /// Bytes that are neither absent nor the recommended single zero byte:
+    /// a non-zero `8_stuff_bits`, or more than one byte (Table 18: legacy
+    /// encoders may operate differently); kept verbatim.
+    Other(alloc::vec::Vec<u8>),
+}
+
+impl Stuffing {
+    /// Human-readable name for the stuffing form.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Absent => "absent",
+            Self::Recommended => "recommended",
+            Self::Other(_) => "other",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Stuffing);
+
+impl Stuffing {
+    /// The stuffing the recommended encoder writes for field data blocks
+    /// whose lengths sum to `field_bytes` (Table 19): `Recommended` (one
+    /// `0x00` byte) when the sum is even, `Absent` when odd, so the segment's
+    /// `segment_length` stays even.
+    #[must_use]
+    pub const fn recommended(field_bytes: usize) -> Self {
+        if field_bytes.is_multiple_of(2) {
+            Self::Recommended
+        } else {
+            Self::Absent
+        }
+    }
+
+    /// The stuffing bytes this variant writes after the field data blocks.
+    #[must_use]
+    pub fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Absent => &[],
+            Self::Recommended => &[0],
+            Self::Other(bytes) => bytes,
+        }
+    }
+}
+
 /// An interlaced-pixels object data payload (coding method 0x00).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -345,13 +403,31 @@ pub struct InterlacedPixelsData<'a> {
     /// Bottom-field pixel-data sub-blocks.
     #[cfg_attr(feature = "serde", serde(borrow))]
     pub bottom_sub_blocks: alloc::vec::Vec<PixelDataSubBlock<'a>>,
-    /// Trailing `8_stuff_bits` (Table 17/19): normally 0 or 1 byte per the
-    /// spec's own `stuffing_length` formula, but kept as a slice rather than
-    /// `Option<u8>` because the spec itself notes some legacy encoders don't
-    /// follow that (#1108/DS-W6) — 2+ trailing bytes are preserved for a
-    /// byte-exact round-trip instead of being silently dropped.
+    /// The Table 19 `8_stuff_bits` after the field data blocks.
     #[cfg_attr(feature = "serde", serde(skip))]
-    pub stuffing: &'a [u8],
+    pub stuffing: Stuffing,
+}
+
+impl<'a> InterlacedPixelsData<'a> {
+    /// A payload built from its sub-blocks, with the Table 19 stuffing the
+    /// recommended encoder writes for their byte lengths (one `0x00` byte
+    /// when the two block lengths sum to an even number, none when odd).
+    #[must_use]
+    pub fn new(
+        top_sub_blocks: alloc::vec::Vec<PixelDataSubBlock<'a>>,
+        bottom_sub_blocks: alloc::vec::Vec<PixelDataSubBlock<'a>>,
+    ) -> Self {
+        let field_bytes: usize = top_sub_blocks
+            .iter()
+            .chain(bottom_sub_blocks.iter())
+            .map(|s| s.serialized_len())
+            .sum();
+        Self {
+            top_sub_blocks,
+            bottom_sub_blocks,
+            stuffing: Stuffing::recommended(field_bytes),
+        }
+    }
 }
 
 /// A progressive pixel block (Table 27, coding method 0x02).
@@ -946,11 +1022,10 @@ const ODS_CODING_METHOD_RULE: &str =
 /// `what` of an 8-bit coloured run shorter than 3 (Table 26).
 const ODS_RESERVED_RUN_RULE: &str =
     "object_data: 8-bit coloured run_length shall not be less than three (Table 26)";
-/// `what` of non-empty `stuffing` past the recommended 0 or 1 byte (Table 18).
+/// `what` of stuffing that is neither absent nor the recommended single
+/// `0000 0000` byte (Tables 18, 19).
 const ODS_STUFFING_RULE: &str =
     "object_data: stuffing_length should be zero or one, extra bytes kept verbatim (Table 18)";
-/// Largest `stuffing_length` the spec recommends (Table 18).
-const RECOMMENDED_STUFFING_MAX: usize = 1;
 
 impl ObjectDataSegment<'_> {
     /// Report EN 300 743 shall rules this segment breaks, as
@@ -973,7 +1048,7 @@ impl ObjectDataSegment<'_> {
             if reserved != 0 {
                 super::report(out, Severity::Degraded, ODS_RESERVED_RUN_RULE);
             }
-            if ip.stuffing.len() > RECOMMENDED_STUFFING_MAX {
+            if matches!(ip.stuffing, Stuffing::Other(_)) {
                 super::report(out, Severity::Informational, ODS_STUFFING_RULE);
             }
         }
@@ -1042,16 +1117,17 @@ impl<'a> Parse<'a> for ObjectDataSegment<'a> {
                 // bottom_len (7 = FIXED_LEN + INTERLACE_LEN_LEN); this is
                 // exactly `payload_data.len() - bottom_end`, since
                 // `payload_data` was already sliced to `segment_length -
-                // FIXED_LEN`. The spec says "shall be either zero or one",
-                // but notes some legacy encoders don't follow that — so
-                // whatever trailing bytes remain are captured (not just the
-                // first one) to keep the round-trip byte-exact (#1108/DS-W6).
-                let stuffing = &payload_data[bottom_end..];
-                if let Some(&b) = stuffing.first()
-                    && b != 0
-                {
-                    return Err(Error::BadStuffingByte(b));
-                }
+                // FIXED_LEN`. Table 19 recommends one `0000 0000` byte when
+                // the block lengths sum to an even number and none when odd;
+                // legacy encoders may write otherwise (Table 18), so a
+                // non-zero or multi-byte stuffing is kept verbatim and
+                // reported by conformance().
+                let stuffing_bytes = &payload_data[bottom_end..];
+                let stuffing = match stuffing_bytes {
+                    [] => Stuffing::Absent,
+                    [0] => Stuffing::Recommended,
+                    other => Stuffing::Other(other.to_vec()),
+                };
 
                 let top_sub_blocks = parse_pixel_sub_blocks(
                     &payload_data[top_start..top_end],
@@ -1145,7 +1221,7 @@ impl Serialize for ObjectDataSegment<'_> {
                         .iter()
                         .map(|s| s.serialized_len())
                         .sum();
-                    INTERLACE_LEN_LEN + top_len + bottom_len + ip.stuffing.len()
+                    INTERLACE_LEN_LEN + top_len + bottom_len + ip.stuffing.bytes().len()
                 }
                 ObjectDataPayload::Characters {
                     character_codes,
@@ -1214,8 +1290,9 @@ impl Serialize for ObjectDataSegment<'_> {
                     sub.serialize_into(&mut buf[off..]);
                     off += sub.serialized_len();
                 }
-                buf[off..off + ip.stuffing.len()].copy_from_slice(ip.stuffing);
-                off += ip.stuffing.len();
+                let stuffing = ip.stuffing.bytes();
+                buf[off..off + stuffing.len()].copy_from_slice(stuffing);
+                off += stuffing.len();
             }
             ObjectDataPayload::Characters {
                 character_codes,
@@ -1307,7 +1384,7 @@ mod tests {
         let seg = ObjectDataSegment::parse(&bytes).unwrap();
         match &seg.payload {
             ObjectDataPayload::InterlacedPixels(ip) => {
-                assert_eq!(ip.stuffing, &[0x00, 0x00]);
+                assert_eq!(ip.stuffing, Stuffing::Other(alloc::vec![0x00, 0x00]));
             }
             _ => panic!("expected InterlacedPixels"),
         }
@@ -1316,17 +1393,22 @@ mod tests {
     }
 
     #[test]
-    fn nonzero_first_stuffing_byte_is_rejected_with_its_value() {
+    fn nonzero_stuffing_byte_is_kept_verbatim() {
         let bytes = [
             0x0F, 0x13, 0x00, 0x01, 0x00, 0x08, // header, segment_length=8
             0x00, 0x0A, 0x00, // object_id=10, version/method/flags=0 (Pixels)
             0x00, 0x00, 0x00, 0x00, // top_len=0, bottom_len=0
-            0x5A, // stuffing_byte must be 0x00
+            0x5A, // stuffing byte, not 0000 0000
         ];
-        assert_eq!(
-            ObjectDataSegment::parse(&bytes).unwrap_err(),
-            Error::BadStuffingByte(0x5A)
-        );
+        let seg = ObjectDataSegment::parse(&bytes).unwrap();
+        let ObjectDataPayload::InterlacedPixels(ip) = &seg.payload else {
+            panic!("expected InterlacedPixels");
+        };
+        assert_eq!(ip.stuffing, Stuffing::Other(alloc::vec![0x5A]));
+        assert_eq!(seg.try_to_bytes().unwrap(), bytes);
+        let mut out = alloc::vec::Vec::new();
+        seg.conformance(&mut out);
+        assert!(out.iter().any(|d| d.what() == ODS_STUFFING_RULE));
     }
 
     /// DS-W2 (#1108): sync_byte wasn't checked by any typed segment parser.

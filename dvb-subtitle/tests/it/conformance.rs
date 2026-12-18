@@ -10,8 +10,8 @@ use broadcast_core::{Parse, Serialize};
 use dvb_subtitle::{
     AnySegment, ClutDefinitionSegment, ClutEntry, DisparityShiftInterval,
     DisparityShiftUpdateSequence, DisparitySignallingSegment, DisplayDefinitionSegment,
-    DisplayWindow, ObjectDataSegment, PageCompositionSegment, PageRegionEntry, PageState,
-    PesDataField, PixelDataSubBlock, RegionCompositionSegment, RegionDepth,
+    DisplayWindow, ObjectDataPayload, ObjectDataSegment, PageCompositionSegment, PageRegionEntry,
+    PageState, PesDataField, PixelDataSubBlock, RegionCompositionSegment, RegionDepth,
     RegionLevelOfCompatibility,
 };
 
@@ -1007,4 +1007,65 @@ fn reports_unknown_segment_type() {
         UNKNOWN_SEGMENT_RULE,
         Severity::Degraded,
     );
+}
+
+const ODS_STUFFING_VERBATIM_RULE: &str =
+    "object_data: stuffing_length should be zero or one, extra bytes kept verbatim (Table 18)";
+
+#[test]
+fn a_mutated_stuffing_byte_parses_round_trips_and_reports() {
+    // A real fixture interlaced object whose stuffing is the recommended
+    // 0x00 byte, mutated to 0x55: parses, round-trips byte-identically and
+    // reports the Table 19 stuffing rule.
+    let mut found = false;
+    for &(path, pids) in CAPTURES {
+        for &pid in pids {
+            for (_, payload) in subtitle_pes_of(path, pid) {
+                let Ok(field) = PesDataField::parse(&payload) else {
+                    continue;
+                };
+                for seg in &field.segments {
+                    let AnySegment::ObjectData(ods) = seg else {
+                        continue;
+                    };
+                    let ObjectDataPayload::InterlacedPixels(ip) = &ods.payload else {
+                        continue;
+                    };
+                    if ip.stuffing != dvb_subtitle::Stuffing::Recommended {
+                        continue;
+                    }
+                    let raw = ods.try_to_bytes().unwrap();
+                    let clean_any = parse_segment(&raw);
+                    assert_clean_of(&clean_any, ODS_STUFFING_VERBATIM_RULE);
+                    let mut mutated = raw.clone();
+                    let last = mutated.len() - 1;
+                    mutated[last] = 0x55;
+                    let any = parse_segment(&mutated);
+                    let AnySegment::ObjectData(m) = &any else {
+                        panic!("expected ODS");
+                    };
+                    let ObjectDataPayload::InterlacedPixels(mip) = &m.payload else {
+                        panic!("expected interlaced pixels");
+                    };
+                    assert_eq!(mip.stuffing, dvb_subtitle::Stuffing::Other(vec![0x55]));
+                    assert_eq!(m.try_to_bytes().unwrap(), mutated);
+                    assert_reports(&any, ODS_STUFFING_VERBATIM_RULE, Severity::Informational);
+                    found = true;
+                    break;
+                }
+                if found {
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        if found {
+            break;
+        }
+    }
+    if !found {
+        eprintln!("no fixture object with the recommended stuffing byte loaded; skipped");
+    }
 }
