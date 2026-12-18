@@ -39,6 +39,10 @@
 //!   `examples/parse_data_field.rs`.
 //! - Compose a Teletext subtitle page into text: [`teletext::PageAssembler`],
 //!   `examples/teletext_page.rs`.
+//! - Composed styled rows for one page transmission:
+//!   [`teletext::PageAssembler::styled_rows`] and
+//!   [`teletext::PageAssembler::push`] returning a [`teletext::CompletedPage`],
+//!   no example yet.
 //! - Read a Teletext page header: [`teletext::PageHeader`], no example yet.
 //! - Decode Hamming 8/4 bytes: [`teletext::decode_hamming_8_4`], no example
 //!   yet.
@@ -65,9 +69,11 @@
 //! ETSI EN 301 775 V1.2.1: §4.4.1 (PES data field, Tables 1 to 3), §4.5
 //! (EBU and Inverted Teletext), §4.6 (VPS), §4.7 (WSS), §4.8 (Closed
 //! Captioning), §4.9 (monochrome 4:2:2 samples). ETSI EN 300 706 V1.2.1: §7.1
-//! (packet structure), §8.1 and §8.2 (FEC), §9.3.1 (page header), §15.1 and
-//! §15.2 (national options). Transcriptions are under
-//! `private/specs-verified/dvb/timed-metadata/teletext-subtitles.md`.
+//! (packet structure), §7.2.1 (page termination), §8.1 and §8.2 (FEC), §9.3.1
+//! (page header), §12.2 Table 26 (spacing attributes), §15.1 and §15.2
+//! (national options). Transcriptions are under
+//! `private/specs-verified/dvb/timed-metadata/teletext-subtitles.md` and
+//! `private/specs-verified/dvb/timed-metadata/teletext-spacing-attributes.md`.
 #![no_std]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
@@ -102,6 +108,7 @@ pub use payload::{
 #[cfg(feature = "teletext")]
 #[cfg_attr(docsrs, doc(cfg(feature = "teletext")))]
 pub use teletext::{
-    NationalOption, PacketAddress, PageAssembler, PageHeader, decode_hamming_8_4,
+    MosaicBlocks, MosaicLayout, NationalOption, PacketAddress, PageAssembler, PageHeader,
+    StyledCell, StyledRow, StyledSpan, TeletextColour, TeletextStyle, decode_hamming_8_4,
     decode_packet_address, encode_hamming_8_4, latin_g0_char,
 };
