@@ -1792,7 +1792,7 @@ mod close_deadline_tests {
         });
         let spec = video_spec();
         assert!(matches!(
-            egress.negotiate(&[spec.clone()]),
+            egress.negotiate(std::slice::from_ref(&spec)),
             media_plane::egress::NegotiationOutcome::Accepted(_)
         ));
         let sample = transmux::ir::Sample::new(

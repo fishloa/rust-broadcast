@@ -140,7 +140,10 @@ async fn a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grac
         crate::source::default_timeouts(),
     );
     let mut transport = RtmpTransport::connect(&url, &cfg).await.expect("connect");
-    transport.setup(&[video.clone()]).await.expect("setup");
+    transport
+        .setup(std::slice::from_ref(&video))
+        .await
+        .expect("setup");
 
     let mut egress = PushTransportEgress::new(transport);
     let specs = vec![video.clone()];
