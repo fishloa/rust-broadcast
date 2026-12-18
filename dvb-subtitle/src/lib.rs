@@ -64,7 +64,10 @@
 //! [`ResolvedClut`] (a CLUT family from its §10 defaults).
 //!
 //! Objects: [`ObjectDataSegment`] with [`ObjectDataPayload`],
-//! [`PixelDataSubBlock`] and [`PixelRun`].
+//! [`PixelDataSubBlock`] and [`PixelRun`]; map tables [`MapTable2To4`],
+//! [`MapTable2To8`], [`MapTable4To8`] (Table 20's data_type 0x20-0x22
+//! sub-blocks) and the §9 depth reductions [`reduce_4_to_2`],
+//! [`reduce_8_to_2`], [`reduce_8_to_4`].
 //!
 //! 3D: [`DisparitySignallingSegment`].
 //!
@@ -154,6 +157,12 @@ pub use segments::disparity_signalling::{
 };
 pub use segments::display_definition::{DisplayDefinitionSegment, DisplayWindow};
 pub use segments::end_of_display_set::EndOfDisplaySetSegment;
+pub use segments::map_table::{
+    MAP_TABLE_2_TO_4_BYTES, MAP_TABLE_2_TO_4_ENTRIES, MAP_TABLE_2_TO_8_BYTES,
+    MAP_TABLE_2_TO_8_ENTRIES, MAP_TABLE_4_TO_8_BYTES, MAP_TABLE_4_TO_8_ENTRIES, MapTable,
+    MapTable2To4, MapTable2To8, MapTable4To8, parse_2_to_4, parse_2_to_8, parse_4_to_8,
+    reduce_4_to_2, reduce_8_to_2, reduce_8_to_4,
+};
 pub use segments::object_data::{
     DataType, InterlacedPixelsData, ObjectCodingMethod, ObjectDataPayload, ObjectDataSegment,
     PixelDataSubBlock, PixelDepth, PixelRun, PixelRunIter, ProgressivePixelBlock,

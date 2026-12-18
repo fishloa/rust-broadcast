@@ -9,6 +9,7 @@ pub mod default_clut;
 pub mod disparity_signalling;
 pub mod display_definition;
 pub mod end_of_display_set;
+pub mod map_table;
 pub mod object_data;
 pub mod page_composition;
 pub mod region_composition;
