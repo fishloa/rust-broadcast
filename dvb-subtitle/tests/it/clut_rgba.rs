@@ -35,21 +35,41 @@ fn full_range_white_is_opaque_and_near_white() {
 }
 
 #[test]
-fn reduced_range_components_scale_to_eight_bits() {
-    let [r, g, b, a] = entry(1, false, 0x3F, 0x08, 0x08, 0x03).rgba();
-    assert_eq!([r, g, b], [255, 247, 255]);
-    assert_eq!(a, 0, "T_value at its maximum is fully transparent");
+fn studio_white_is_opaque_white() {
+    assert_eq!(
+        entry(1, true, 235, 128, 128, 0).rgba(),
+        [255, 255, 255, 255]
+    );
 }
 
 #[test]
-fn chroma_drives_the_colour_and_t_value_the_alpha() {
-    let red = entry(1, true, 128, 255, 128, 0).rgba();
-    assert!(
-        red[0] > red[1] && red[0] > red[2],
-        "Cr high must be red-ish: {red:?}"
+fn studio_black_is_opaque_black() {
+    assert_eq!(entry(1, true, 16, 128, 128, 0).rgba(), [0, 0, 0, 255]);
+}
+
+#[test]
+fn bt601_red() {
+    assert_eq!(entry(1, true, 81, 240, 90, 0).rgba(), [255, 0, 0, 255]);
+}
+
+#[test]
+fn reduced_range_components_are_msbs() {
+    assert_eq!(
+        entry(1, false, 0x3F, 0x08, 0x08, 0x03).rgba(),
+        [255, 255, 255, 63]
     );
-    let half = entry(2, true, 128, 128, 128, 100).rgba();
-    assert_eq!(half[3], 155);
+}
+
+#[test]
+fn reduced_range_chroma_centre_is_neutral() {
+    let [r, g, b, _] = entry(1, false, 0x20, 0x08, 0x08, 0).rgba();
+    assert!(r == g && g == b, "{r},{g},{b}");
+}
+
+#[test]
+fn full_t_max_is_alpha_zero_and_t100_is_155() {
+    assert_eq!(entry(1, true, 128, 128, 128, 255).rgba()[3], 0);
+    assert_eq!(entry(1, true, 128, 128, 128, 100).rgba()[3], 155);
 }
 
 #[test]
