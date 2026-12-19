@@ -4107,6 +4107,13 @@ impl HlsOrigin {
         if self.part_target.is_none() {
             return Vec::new();
         }
+        self.sibling_rendition_reports(&self.playlist_uri)
+    }
+
+    /// One `#EXT-X-RENDITION-REPORT` per sibling rendition other than this
+    /// origin's own, each URI relative to `from_uri` and each live edge read
+    /// under that sibling's own lock.
+    fn sibling_rendition_reports(&self, from_uri: &str) -> Vec<broadcast_hls::RenditionReport> {
         let siblings = locked(&self.rendition_siblings).clone();
         let mut reports = Vec::with_capacity(siblings.len());
         for sibling in siblings {
@@ -4116,17 +4123,12 @@ impl HlsOrigin {
             if sibling.playlist_uri == self.playlist_uri {
                 continue;
             }
-            let uri = relative_playlist_uri(&self.playlist_uri, &sibling.playlist_uri);
             let (last_msn, last_part) = origin.current_live_edge();
-            let report = broadcast_hls::RenditionReport::new(
-                uri,
-                broadcast_hls::MediaSequence::new(last_msn),
-            );
-            reports.push(if let Some(lp) = last_part {
-                report.with_last_part(lp)
-            } else {
-                report
-            });
+            reports.push(rendition_report(
+                relative_playlist_uri(from_uri, &sibling.playlist_uri),
+                last_msn,
+                last_part,
+            ));
         }
         reports
     }
@@ -4309,9 +4311,7 @@ impl HlsOrigin {
             return Err(PlaylistRenderError::NoIframeEntry);
         };
 
-        // RFC 8216 §4.3.3.1: `EXT-X-TARGETDURATION` is frozen once published.
-        let target_duration = self.published_target_duration_secs(&window);
-        let target_duration = target_duration.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
+        let target_duration = self.published_target_duration_u32(&window);
 
         let first_entry_seq = entries[0].0.sequence_number;
         let media_sequence = self.public_msn(first_entry_seq);
@@ -4336,21 +4336,12 @@ impl HlsOrigin {
             })
             .collect();
 
-        let low_latency = if let Some((part_target, part_hold_back)) = self.part_timing() {
-            let mut cfg = broadcast_hls::LowLatencyConfig::default()
-                .with_part_target(part_target)
-                .with_part_hold_back(part_hold_back)
-                .with_can_skip_until(
-                    DecimalSeconds::new(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER).ok(),
-                )
-                .with_can_skip_dateranges(true)
-                .with_can_block_reload(true);
-            cfg.hold_back =
-                DecimalSeconds::new(f64::from(target_duration) * HOLD_BACK_MULTIPLIER).ok();
-            Some(cfg)
-        } else {
-            None
-        };
+        // The I-frame playlist carries no preload hint: it has no parts.
+        let low_latency = self.low_latency_config(
+            target_duration,
+            None,
+            Some(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER),
+        );
 
         // RFC 8216bis Appendix B.1: "Each Media Playlist MUST contain one
         // EXT-X-RENDITION-REPORT tag for each Media Playlist (Rendition) in the
@@ -4366,41 +4357,15 @@ impl HlsOrigin {
         // rendition report" (issue #1595).
         let rendition_reports = if self.part_target.is_some() {
             let (last_msn, last_part) = self.current_live_edge();
-            let first = broadcast_hls::RenditionReport::new(
+            let mut reports = vec![rendition_report(
                 media_playlist_name.to_string(),
-                broadcast_hls::MediaSequence::new(last_msn),
-            );
-            let mut reports = vec![if let Some(lp) = last_part {
-                first.with_last_part(lp)
-            } else {
-                first
-            }];
+                last_msn,
+                last_part,
+            )];
             // Split-audio routes: report each audio sibling rendition as well
-            // (RFC 8216bis §4.4.5.4), keeping the existing iframe->media
-            // report above unchanged.
-            let siblings = locked(&self.rendition_siblings).clone();
-            for sibling in siblings {
-                let Some(origin) = sibling.origin.upgrade() else {
-                    continue;
-                };
-                if sibling.playlist_uri == self.playlist_uri {
-                    continue;
-                }
-                let uri = relative_playlist_uri(
-                    &self.iframe_playlist_name(track_id),
-                    &sibling.playlist_uri,
-                );
-                let (last_msn, last_part) = origin.current_live_edge();
-                let report = broadcast_hls::RenditionReport::new(
-                    uri,
-                    broadcast_hls::MediaSequence::new(last_msn),
-                );
-                reports.push(if let Some(lp) = last_part {
-                    report.with_last_part(lp)
-                } else {
-                    report
-                });
-            }
+            // (RFC 8216bis §4.4.5.4), keeping the iframe->media report above
+            // unchanged.
+            reports.extend(self.sibling_rendition_reports(&self.iframe_playlist_name(track_id)));
             reports
         } else {
             Vec::new()
@@ -4591,6 +4556,21 @@ impl ServedEgress for HlsOrigin {
 /// computed over slash-separated path segments. The carrying playlist's own
 /// filename is dropped before differencing, so two playlists in the same
 /// directory resolve to a bare filename.
+/// A `#EXT-X-RENDITION-REPORT` for `uri`, carrying `LAST-PART` only when the
+/// rendition has a Partial Segment (RFC 8216bis §4.4.5.4).
+fn rendition_report(
+    uri: String,
+    last_msn: u64,
+    last_part: Option<broadcast_hls::PartIndex>,
+) -> broadcast_hls::RenditionReport {
+    let report =
+        broadcast_hls::RenditionReport::new(uri, broadcast_hls::MediaSequence::new(last_msn));
+    match last_part {
+        Some(lp) => report.with_last_part(lp),
+        None => report,
+    }
+}
+
 fn relative_playlist_uri(from: &str, to: &str) -> String {
     let from_dir: Vec<&str> = match from.rfind('/') {
         Some(i) => from[..i].split('/').filter(|s| !s.is_empty()).collect(),
