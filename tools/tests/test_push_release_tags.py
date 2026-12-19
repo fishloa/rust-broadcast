@@ -245,7 +245,7 @@ def test_dry_run_still_refuses_lockstep_arg(env):
 
 def test_plan_dry_run_prints_the_release_order_from_the_pair_list(tmp_path):
     """The real repo, the real plan: broadcast-common first, the lockstep slot
-    after mpeg-ts and flagged MANUAL, every pair exactly once."""
+    after mpeg-ts, every pair exactly once."""
     absorbed = ("rtcp-packet=", "tshttp-runtime=", "mp4-emsg=")  # merged away since the wave shipped; no manifest to plan from
     pairs = [t for t in (REPO / "docs" / "history" / "release-plan-2026-10.pairs").read_text().split() if not t.startswith(absorbed)]
     plan = tmp_path / "plan.pairs"
@@ -257,7 +257,7 @@ def test_plan_dry_run_prints_the_release_order_from_the_pair_list(tmp_path):
     assert len(tags) == len(set(tags)) == len(pairs) - 4  # the lockstep five share one slot
     assert tags.index("mpeg-ts-v0.6.0") < tags.index("v12.0.0") < tags.index("transmux-v0.27.0")
     assert tags[-1] == "multimux-cli-v0.11.0"
-    assert "v12.0.0  MANUAL" in r.stdout
+    assert "v12.0.0  (lockstep: " in r.stdout
 
 
 # ---- round 3: dependency liveness, tagged-tree preflight, remote pre-check ----------
@@ -367,8 +367,25 @@ def test_lockstep_slot_checks_all_five_crates_external_deps(env):
     # the lane-internal edge dvb-tools -> dvb-si is NOT demanded from the index
     assert "dvb-si 12.0" not in r.stdout
     env.index("extdep", "1.0.3")
+    env.gh("v12.0.0", "in_progress \n")
+    r = env.run("--plan", pairs, MAX_POLLS="1", ACTIVE_POLLS="0", **extra)
+    assert "v12.0.0" in env.remote_tags(), "the lockstep tag is pushed by the plan, not by hand"
+    assert "dvb-tools: " in r.stdout, r.stdout
+    env.index("dvb-tools", "12.0.0")
     r = env.run("--plan", pairs, **extra)
-    assert r.returncode == 2 and "Push it BY HAND" in r.stdout
+    assert r.returncode == 0 and "lockstep already live" in r.stdout, r.stdout
+
+
+def test_lockstep_run_still_working_is_waited_on_not_failed(env):
+    """The lockstep release run gates on the whole test suite before publishing:
+    while it is queued or running the script keeps waiting past MAX_POLLS."""
+    extra, pairs = _stub_plan(env, ["cratea-v1.0.0", "v12.0.0"])
+    env.gh("cratea-v1.0.0", "completed success\n")
+    env.index("extdep", "1.0.3")
+    env.gh("v12.0.0", "in_progress \n")
+    r = env.run("--plan", pairs, MAX_POLLS="2", ACTIVE_POLLS="3", **extra)
+    assert r.returncode == 1 and "TIMED OUT" in r.stdout, r.stdout
+    assert r.stdout.count(".") >= 5, "an active run extends the wait by ACTIVE_POLLS"
 
 
 def test_local_tag_must_point_at_head(env):

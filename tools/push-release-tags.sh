@@ -228,7 +228,12 @@ n=0
 for tag in "${TAGS[@]}"; do
     n=$((n + 1))
     if is_lockstep_tag "$tag"; then
-        echo "  $n. $tag  (lockstep: ${LOCKSTEP_CRATES[*]})"
+        if [ -z "$PLAN" ]; then
+            echo "  $n. $tag  REFUSED: the lockstep tag is pushed from a --plan, which checks the dependencies of all five crates"
+            errors=$((errors + 1))
+        else
+            echo "  $n. $tag  (lockstep: ${LOCKSTEP_CRATES[*]})"
+        fi
         continue
     fi
     crate="${tag%-v*}"
