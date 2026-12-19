@@ -163,7 +163,7 @@ suite multimux-ertmp -p multimux "${common[@]}" --test it -- "${nocap[@]}" push_
 suite_env=()
 suite isobmff -p isobmff "${common[@]}" --test it -- "${nocap[@]}" \
   ffprobe_agreement quicktime_write writer_fragmented container_child_order \
-  nal_video_evidence schm_tenc_and_senc_fields
+  nal_video_evidence schm_tenc_and_senc_fields subtitle_evidence mpegh_evidence
 suite broadcast-bitstream -p broadcast-bitstream "${common[@]}" --test config_builders_vs_tools -- "${nocap[@]}"
 # The AV1 header oracle reads FFmpeg's trace_headers log, whose format is the
 # FFmpeg 8.1 one it was written against: run it with the pinned 8.1 build the

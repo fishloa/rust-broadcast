@@ -1,17 +1,19 @@
-//! ISO/IEC 14496-30 subtitle sample entries — `stpp` (TTML/IMSC) and `wvtt` (WebVTT).
+//! Subtitle sample entries — `stpp` (TTML/IMSC) and `wvtt` (WebVTT) — and the WebVTT cue boxes.
 //!
 //! Clause numbers are those of the published second edition (ISO/IEC 14496-30:2018: TTML is clause 5,
-//! WebVTT clause 6), read from the publisher's table of contents
-//! (`private/specs/publisher-previews/iso_iec_14496-30_2018_ed2_preview.pdf`). The standard's text is not held, so the field
-//! layouts rest on a real `stpp` file and a spec vector for `wvtt`
-//! (`private/specs-verified/mpeg/transmux/codec/captions-14496-30.md`).
+//! WebVTT clause 6), read from the publisher's previews
+//! (`private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-30_2018_preview.md`, and the complete
+//! Amd 1:2022 transcription beside it, which restates the `wvtt` entry class). The layouts are grounded on
+//! evidence, not on the standard's text: MPEG's file-format conformance files (`16_vtt.mp4`, `19_ttml.mp4` and
+//! their GPAC box descriptions), GPAC 26.07 output and dumps, and Bento4 `mp4dump`. The field table and
+//! per-field verdicts are `private/specs-verified/de-facto/isobmff/stpp-wvtt.md`.
 //!
 //! # Sample entry types
 //!
 //! | Box type | Spec class                  | Handler | Doc              |
 //! |----------|-----------------------------|---------|------------------|
-//! | `stpp`   | XMLSubtitleSampleEntry      | `subt`  | ISO/IEC 14496-30 §5.5 |
-//! | `wvtt`   | WVTTSampleEntry             | `text`  | ISO/IEC 14496-30 §6.5 |
+//! | `stpp`   | XMLSubtitleSampleEntry      | `subt`  | ISO/IEC 14496-30:2018 5.5 (number held; layout evidence-grounded) |
+//! | `wvtt`   | WVTTSampleEntry             | `text`  | ISO/IEC 14496-30:2018 6.5 + Amd 1:2022 (number held; layout evidence-grounded) |
 //! | `c608`   | ClosedCaptionSampleEntry    | `clcp`  | QuickTime File Format |
 //!
 //! Both follow the `SampleEntry` base (6 reserved bytes + `data_reference_index` u16,
@@ -78,14 +80,15 @@ fn cstring_len(s: &str) -> usize {
 // XmlSubtitleSampleEntry — 'stpp' (ISO/IEC 14496-30 §5.5)
 // ---------------------------------------------------------------------------
 
-/// XML subtitle sample entry (`stpp`) — ISO/IEC 14496-30 §5.5.
+/// XML subtitle sample entry (`stpp`) — ISO/IEC 14496-30:2018 5.5, layout evidence-grounded
+/// (`private/specs-verified/de-facto/isobmff/stpp-wvtt.md`).
 ///
 /// Carries TTML/IMSC subtitle tracks. Samples are whole XML documents.
 /// The sample entry follows `SampleEntry` (reserved `[6]` + `data_reference_index`)
 /// then three null-terminated strings identifying the XML namespace family,
 /// followed by optional boxes (`btrt`, etc.) preserved verbatim.
 ///
-/// Wire layout (ISO/IEC 14496-30 §5.5):
+/// Wire layout (verified against the conformance file and GPAC; see the de-facto note):
 /// ```text
 /// class XMLSubtitleSampleEntry extends SampleEntry('stpp') {
 ///     string namespace;             // null-terminated
@@ -309,7 +312,7 @@ macro_rules! utf8_text_box {
 }
 
 utf8_text_box! {
-    /// WebVTT Configuration Box (`vttC`) — ISO/IEC 14496-30 §6.5.
+    /// WebVTT Configuration Box (`vttC`) — ISO/IEC 14496-30:2018 6.5 (layout evidence-grounded; `stpp-wvtt.md`).
     ///
     /// Contains the WebVTT file header block (e.g. `"WEBVTT"`), stored as a raw
     /// byte string (no NUL terminator on wire).
@@ -317,28 +320,28 @@ utf8_text_box! {
 }
 
 utf8_text_box! {
-    /// WebVTT Cue Payload Box (`payl`) — ISO/IEC 14496-30 §6.6.
+    /// WebVTT Cue Payload Box (`payl`) — ISO/IEC 14496-30:2018 6.6 (layout evidence-grounded; `stpp-wvtt.md`).
     ///
     /// The cue text payload, stored without NUL terminator.
     CuePayloadBox, "payl", b"payl", cue_text, "The cue text."
 }
 
 utf8_text_box! {
-    /// WebVTT Cue Settings Box (`sttg`) — ISO/IEC 14496-30 §6.6.
+    /// WebVTT Cue Settings Box (`sttg`) — ISO/IEC 14496-30:2018 6.6 (layout evidence-grounded; `stpp-wvtt.md`).
     ///
     /// WebVTT cue settings string (position, alignment, etc.).
     CueSettingsBox, "sttg", b"sttg", settings, "The cue settings string."
 }
 
 utf8_text_box! {
-    /// WebVTT Cue ID Box (`iden`) — ISO/IEC 14496-30 §6.6.
+    /// WebVTT Cue ID Box (`iden`) — ISO/IEC 14496-30:2018 6.6 (layout evidence-grounded; `stpp-wvtt.md`).
     ///
     /// Optional cue identifier string.
     CueIdBox, "iden", b"iden", cue_id, "The cue identifier."
 }
 
 utf8_text_box! {
-    /// WebVTT Additional Text Box (`vtta`) — ISO/IEC 14496-30 §6.6.
+    /// WebVTT Additional Text Box (`vtta`) — ISO/IEC 14496-30:2018 6.6 (layout evidence-grounded; `stpp-wvtt.md`).
     ///
     /// A sample-level box carrying WebVTT text that is not a cue, such as a
     /// `NOTE` comment block, as one UTF-8 string with no terminator. MP4Box and
@@ -357,7 +360,7 @@ enum CueChild {
     Extra(usize),
 }
 
-/// WebVTT Cue Box (`vttc`) — ISO/IEC 14496-30 §6.6.
+/// WebVTT Cue Box (`vttc`) — ISO/IEC 14496-30:2018 6.6 (layout evidence-grounded; `stpp-wvtt.md`).
 ///
 /// A single presented cue. Contains a mandatory `payl` (payload) and
 /// optional `sttg` (settings) and `iden` (identifier) children, plus any child
@@ -574,7 +577,7 @@ impl Serialize for VttCueBox {
     }
 }
 
-/// WebVTT Empty Cue Box (`vtte`) — ISO/IEC 14496-30 §6.6.
+/// WebVTT Empty Cue Box (`vtte`) — ISO/IEC 14496-30:2018 6.6 (layout evidence-grounded; `stpp-wvtt.md`).
 ///
 /// A gap sample with no active cue. Wire: 8-byte header only (size=8, type=`vtte`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -616,7 +619,7 @@ impl Serialize for VttEmptyCueBox {
 // WebVTT sample payloads — a sequence of vttc / vtte / vtta boxes
 // ---------------------------------------------------------------------------
 
-/// One box of a `wvtt` media sample (ISO/IEC 14496-30 §6.6).
+/// One box of a `wvtt` media sample (ISO/IEC 14496-30:2018 6.6; layout evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -704,9 +707,10 @@ impl Serialize for WvttSampleBox {
 // WVTTSampleEntry — 'wvtt' (ISO/IEC 14496-30 §6.5)
 // ---------------------------------------------------------------------------
 
-/// WebVTT sample entry (`wvtt`) — ISO/IEC 14496-30:2018 §6.5 as amended by
+/// WebVTT sample entry (`wvtt`) — ISO/IEC 14496-30:2018 6.5 as amended by
 /// Amd 1:2022 (a published final amendment; the amended class is held in
-/// `private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-30_2018_amd1_2022_preview.md`).
+/// `private/specs-verified/mpeg/isobmff/previews/iso_iec_14496-30_2018_amd1_2022_preview.md`;
+/// the layout is evidence-grounded in `private/specs-verified/de-facto/isobmff/stpp-wvtt.md`).
 ///
 /// Carries WebVTT subtitle tracks. Samples contain `vttc` or `vtte` boxes.
 /// The amended class derives from `PlainTextSampleEntry`, whose wire form is the

@@ -158,6 +158,20 @@ commands and dumps, and the walk of all 252 committed MP4-family files.
 No registry type is outside a box, so there is no `NOT_A_BOX` list: all 167
 registry entries are boxes and all 167 are typed.
 
+## Subtitle boxes (ISO/IEC 14496-30:2018, evidence-grounded)
+
+The text of ISO/IEC 14496-30 is not held (publisher previews only: clause numbers 5.5, 6.5, 6.6 and the
+Amd 1:2022 `WVTTTSampleEntry` class). The layouts are verified against the MPEG conformance suite's own files and
+syntax (`16_vtt.mp4`, `19_ttml.mp4`, `data/standard_features/14496-30/boxes.json`) and GPAC 26.07 output and
+`MP4Box -diso`; field table and verdicts in `private/specs-verified/de-facto/isobmff/stpp-wvtt.md`.
+
+| Box / entry | Evidence | Files |
+|---|---|---|
+| `stpp` (`namespace`, `schema_location`, `auxiliary_mime_types`) | conformance `19_ttml.mp4` + GPAC 26.07 `-diso` + Bento4 `mp4dump` | `mp4/stpp.mp4`, `subtitles/mp4box/stpp_progressive.mp4`, `subtitles/gpac/stpp_progressive.mp4` |
+| `wvtt` + `vttC` | conformance `16_vtt.mp4` + GPAC 26.07 `-diso` | `subtitles/mp4box/wvtt_progressive.mp4`, `subtitles/gpac/wvtt_progressive.mp4` |
+| `vttc`, `vtte`, `vtta`, `payl`, `sttg`, `iden` | conformance `16_vtt.mp4` samples + GPAC 26.07 + `MP4Box -raw` VTT export | same, `subtitles/oracle/` |
+| `vlab` | single source (conformance syntax only); no installed tool writes or reads it; carried opaque | — |
+
 ## Registered codes (MP4RA)
 
 The MP4 Registration Authority lists every registered four-character code with the
