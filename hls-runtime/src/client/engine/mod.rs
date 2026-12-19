@@ -682,6 +682,15 @@ enum InitFetch {
     Ready,
 }
 
+/// What one fragment's events left for the client to emit.
+struct DrainedFragment {
+    specs: Vec<TrackSpec>,
+    damaged: usize,
+    abandoned: Vec<(Option<TrackId>, AbandonReason)>,
+    samples: BTreeMap<TrackId, Vec<Sample>>,
+    damage_reports: Vec<broadcast_core::damage::Damage>,
+}
+
 /// One Media Initialization Section: the `EXT-X-MAP` of one map-run
 /// (RFC 8216bis §4.4.4.5 — a map applies to every following segment until the
 /// next map).
@@ -710,6 +719,70 @@ struct InitSlot {
     /// Whether the stage has announced any track (added or abandoned) for this
     /// init.
     tracks_known: bool,
+}
+
+impl InitSlot {
+    /// Fold this slot's held init events and one fragment's events into what
+    /// the client emits: the track set, the samples kept for tracks that
+    /// survived, and everything that was damaged or abandoned.
+    fn drain_fragment(&mut self, segment_events: SegmentEvents) -> DrainedFragment {
+        let init_events = core::mem::take(&mut self.init_events);
+        let mut samples: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
+        let mut damaged = 0usize;
+        let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
+        let mut abandoned: Vec<(Option<TrackId>, AbandonReason)> = Vec::new();
+        for events in [init_events, segment_events] {
+            for change in events.changes {
+                match change {
+                    TrackChange::Added(spec) | TrackChange::Updated(spec) => {
+                        self.tracks_known = true;
+                        if let Some(reason) = encrypted_data_track(&spec) {
+                            self.specs
+                                .retain(|existing| existing.track_id != spec.track_id);
+                            abandoned.push((Some(spec.track_id), reason));
+                            continue;
+                        }
+                        match self
+                            .specs
+                            .iter_mut()
+                            .find(|existing| existing.track_id == spec.track_id)
+                        {
+                            Some(existing) => *existing = spec,
+                            None => self.specs.push(spec),
+                        }
+                    }
+                    TrackChange::Abandoned { track_id, reason } => {
+                        self.tracks_known = true;
+                        abandoned.push((track_id, reason));
+                    }
+                    _ => {}
+                }
+            }
+            for (track_id, track_samples) in events.samples {
+                let held = samples.entry(track_id).or_default();
+                if held.is_empty() {
+                    *held = track_samples;
+                } else {
+                    held.extend(track_samples);
+                }
+            }
+            damaged = damaged.saturating_add(events.damaged);
+            damage_reports.extend(events.damage);
+        }
+        let mut specs = self.specs.clone();
+        specs.sort_by_key(|spec| spec.track_id);
+        samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
+        let mut specs = self.specs.clone();
+        specs.sort_by_key(|spec| spec.track_id);
+        samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
+        DrainedFragment {
+            specs,
+            damaged,
+            abandoned,
+            samples,
+            damage_reports,
+        }
+    }
 }
 
 /// An `EXT-X-MAP` of the playlist being processed, with the key that encrypts
@@ -3629,6 +3702,16 @@ impl HlsClient {
     /// Feed one Part/Segment body to `slot`'s stage and close the unit: the
     /// body goes in [`ClientBounds::demux_feed_bytes`] pieces, so the stage's buffer holds a
     /// piece plus the one fragment it is resolving, never the whole body.
+    /// One `Output::Samples` per track that has any, in track order.
+    fn emit_samples(&mut self, samples: BTreeMap<TrackId, Vec<Sample>>) {
+        for (track_id, samples) in samples {
+            if !samples.is_empty() {
+                self.pending_outputs
+                    .push_back(Output::Samples { track_id, samples });
+            }
+        }
+    }
+
     fn feed_segment(
         &mut self,
         slot: InitId,
@@ -3667,60 +3750,20 @@ impl HlsClient {
                 return Err(Error::Demux { id, source });
             }
         };
-        let (specs, damaged, abandoned, samples, damage_reports) = {
+        let drained = {
             let state = self
                 .inits
                 .get_mut(&slot)
                 .ok_or(Error::InitNotYetAvailable { id })?;
-            let init_events = core::mem::take(&mut state.init_events);
-            let mut samples: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
-            let mut damaged = 0usize;
-            let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
-            let mut abandoned: Vec<(Option<TrackId>, AbandonReason)> = Vec::new();
-            for events in [init_events, segment_events] {
-                for change in events.changes {
-                    match change {
-                        TrackChange::Added(spec) | TrackChange::Updated(spec) => {
-                            state.tracks_known = true;
-                            if let Some(reason) = encrypted_data_track(&spec) {
-                                state
-                                    .specs
-                                    .retain(|existing| existing.track_id != spec.track_id);
-                                abandoned.push((Some(spec.track_id), reason));
-                                continue;
-                            }
-                            match state
-                                .specs
-                                .iter_mut()
-                                .find(|existing| existing.track_id == spec.track_id)
-                            {
-                                Some(existing) => *existing = spec,
-                                None => state.specs.push(spec),
-                            }
-                        }
-                        TrackChange::Abandoned { track_id, reason } => {
-                            state.tracks_known = true;
-                            abandoned.push((track_id, reason));
-                        }
-                        _ => {}
-                    }
-                }
-                for (track_id, track_samples) in events.samples {
-                    let held = samples.entry(track_id).or_default();
-                    if held.is_empty() {
-                        *held = track_samples;
-                    } else {
-                        held.extend(track_samples);
-                    }
-                }
-                damaged = damaged.saturating_add(events.damaged);
-                damage_reports.extend(events.damage);
-            }
-            let mut specs = state.specs.clone();
-            specs.sort_by_key(|spec| spec.track_id);
-            samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
-            (specs, damaged, abandoned, samples, damage_reports)
+            state.drain_fragment(segment_events)
         };
+        let DrainedFragment {
+            specs,
+            damaged,
+            abandoned,
+            samples,
+            damage_reports,
+        } = drained;
         self.note_durations(&samples, &specs);
         for damage in damage_reports {
             self.publish_damage(damage)?;
@@ -3754,12 +3797,7 @@ impl HlsClient {
                 .push_back(Output::Tracks(specs.clone()));
             self.last_fmp4_specs = Some(specs);
         }
-        for (track_id, samples) in samples {
-            if !samples.is_empty() {
-                self.pending_outputs
-                    .push_back(Output::Samples { track_id, samples });
-            }
-        }
+        self.emit_samples(samples);
         Ok(())
     }
 
@@ -3883,63 +3921,32 @@ impl HlsClient {
 
     /// Turn the TS demuxer's pending events into [`Output`]s: the track set
     /// (re-synthesizing the init when it changed), then the samples per track.
-    fn drain_ts_demux(&mut self, id: ResourceId) -> Result<()> {
-        let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+    /// Build the TS movie's init segment from the tracks seen so far and
+    /// announce it when it differs from the last one published.
+    fn publish_ts_init(&mut self, id: ResourceId) -> Result<()> {
+        if self.ts_specs.is_empty() {
             return Ok(());
-        };
-        let mut per_track: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
-        let mut events: Vec<DemuxEvent> = Vec::new();
-        let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
-        while let Some(event) = demux.poll_event() {
-            match event {
-                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                    if spec.config.is_muxable_in_bmff() {
-                        self.ts_specs.insert(spec.track_id, spec);
-                    } else {
-                        self.ts_specs.remove(&spec.track_id);
-                        let stream_type = match &spec.config {
-                            transmux::CodecConfig::Data {
-                                identity: transmux::ir::DataIdentity::Ts { stream_type, .. },
-                            } => Some(*stream_type),
-                            _ => None,
-                        };
-                        self.pending_outputs.push_back(Output::TrackDropped {
-                            track_id: spec.track_id,
-                            stream_type,
-                        });
-                    }
-                }
-                DemuxEvent::TrackRemoved { track_id, .. } => {
-                    self.ts_specs.remove(&track_id);
-                }
-                DemuxEvent::Sample { track_id, .. }
-                | DemuxEvent::DisplayChanged { track_id, .. }
-                    if self.ts_specs.contains_key(&track_id) =>
-                {
-                    events.push(event);
-                }
-                DemuxEvent::InputDegraded { .. } => {}
-                // The TS reader's own report: a resynchronisation, a dropped
-                // PES unit, a truncated tail, a continuity gap.
-                DemuxEvent::Damage(damage) => damage_reports.push(damage),
-                _ => {}
-            }
         }
-        for damage in damage_reports {
-            self.publish_damage(damage)?;
+        let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
+        let init_bytes = transmux::build_init_segment(&specs, TS_MOVIE_TIMESCALE)
+            .map_err(|source| Error::Demux { id, source })?;
+        if self.last_ts_init.as_deref() != Some(init_bytes.as_slice()) {
+            self.pending_outputs
+                .push_back(Output::Tracks(specs.clone()));
+            self.pending_outputs
+                .push_back(Output::Init(init_bytes.clone()));
+            self.last_ts_init = Some(init_bytes);
         }
-        if !self.ts_specs.is_empty() {
-            let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
-            let init_bytes = transmux::build_init_segment(&specs, TS_MOVIE_TIMESCALE)
-                .map_err(|source| Error::Demux { id, source })?;
-            if self.last_ts_init.as_deref() != Some(init_bytes.as_slice()) {
-                self.pending_outputs
-                    .push_back(Output::Tracks(specs.clone()));
-                self.pending_outputs
-                    .push_back(Output::Init(init_bytes.clone()));
-                self.last_ts_init = Some(init_bytes);
-            }
-        }
+        Ok(())
+    }
+
+    /// Gather the TS demuxer's samples per track, flushing a track's run
+    /// before the display change that follows it so the two stay ordered.
+    fn emit_ts_events(
+        &mut self,
+        events: Vec<DemuxEvent>,
+        per_track: &mut BTreeMap<TrackId, Vec<Sample>>,
+    ) {
         for event in events {
             match event {
                 DemuxEvent::Sample {
@@ -3968,16 +3975,44 @@ impl HlsClient {
                 _ => {}
             }
         }
-        {
-            let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
-            self.note_durations(&per_track, &specs);
-        }
-        for (track_id, samples) in per_track {
-            if !samples.is_empty() {
-                self.pending_outputs
-                    .push_back(Output::Samples { track_id, samples });
+    }
+
+    fn drain_ts_demux(&mut self, id: ResourceId) -> Result<()> {
+        let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+            return Ok(());
+        };
+        let mut per_track: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
+        let mut events: Vec<DemuxEvent> = Vec::new();
+        let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                    accept_ts_spec(&mut self.ts_specs, &mut self.pending_outputs, spec);
+                }
+                DemuxEvent::TrackRemoved { track_id, .. } => {
+                    self.ts_specs.remove(&track_id);
+                }
+                DemuxEvent::Sample { track_id, .. }
+                | DemuxEvent::DisplayChanged { track_id, .. }
+                    if self.ts_specs.contains_key(&track_id) =>
+                {
+                    events.push(event);
+                }
+                DemuxEvent::InputDegraded { .. } => {}
+                // The TS reader's own report: a resynchronisation, a dropped
+                // PES unit, a truncated tail, a continuity gap.
+                DemuxEvent::Damage(damage) => damage_reports.push(damage),
+                _ => {}
             }
         }
+        for damage in damage_reports {
+            self.publish_damage(damage)?;
+        }
+        self.publish_ts_init(id)?;
+        self.emit_ts_events(events, &mut per_track);
+        let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
+        self.note_durations(&per_track, &specs);
+        self.emit_samples(per_track);
         Ok(())
     }
 
@@ -4452,3 +4487,27 @@ impl HlsClient {
 
 #[cfg(test)]
 mod tests;
+
+/// Keep a TS track the ISOBMFF output can carry, or report the one it cannot
+/// (with the `stream_type` that named it, when the PMT gave one).
+fn accept_ts_spec(
+    ts_specs: &mut BTreeMap<TrackId, TrackSpec>,
+    pending_outputs: &mut WeightedQueue<Output>,
+    spec: TrackSpec,
+) {
+    if spec.config.is_muxable_in_bmff() {
+        ts_specs.insert(spec.track_id, spec);
+        return;
+    }
+    ts_specs.remove(&spec.track_id);
+    let stream_type = match &spec.config {
+        transmux::CodecConfig::Data {
+            identity: transmux::ir::DataIdentity::Ts { stream_type, .. },
+        } => Some(*stream_type),
+        _ => None,
+    };
+    pending_outputs.push_back(Output::TrackDropped {
+        track_id: spec.track_id,
+        stream_type,
+    });
+}
