@@ -23,10 +23,14 @@
 //! - **CAT/EMM**: the slot carries ONE synthesised CAT on PID 0x0001
 //!   (ISO/IEC 13818-1 §2.4.4.6), the union of every source's `CA_descriptor`s
 //!   with the `CA_PID`s rewritten to slot PIDs, version-incremented on each
-//!   content change ([`CiSlotMux::slot_cat_packets`]). Source CAT packets are
-//!   never passed through. EMM PIDs flow under the `(source, PID)` rule, so
-//!   two networks' EMM PIDs do not merge. The CAT and EMM packets are the
-//!   CAM's own input and are not delivered to services on read-back.
+//!   content change. It repeats at the sources' own cadence:
+//!   [`CiSlotMux::write_packet`] on a source's CAT PID returns the current
+//!   synthesised CAT packet(s) in place of that source packet, with a
+//!   continuity counter of its own on 0x0001 that runs continuously across
+//!   version bumps and sources. Source CAT content is never passed through.
+//!   EMM PIDs flow under the `(source, PID)` rule, so two networks' EMM PIDs
+//!   do not merge. The CAT and EMM packets are the CAM's own input and are
+//!   not delivered to services on read-back.
 //! - **Filtering**: `required_pids` per source — the source's selected
 //!   services' ES PIDs, ECM PIDs, EMM PIDs and dedicated PCR PIDs, plus the
 //!   source's CAT PID — mirroring
@@ -117,14 +121,15 @@
 //! wraps a single TS: select services with [`SlotMuxIo::add_service`] (the
 //! `ca_pmt` goes out on the driver), feed packets with
 //! [`SlotMuxIo::feed_packet`], which returns the descrambled packets
-//! delivered per service as [`ServiceDelivery`] values. A changed slot CAT
-//! is written to the data device by `SlotMuxIo` itself.
+//! delivered per service as [`ServiceDelivery`] values. A source CAT packet
+//! fed to `feed_packet` writes the slot's synthesised CAT to the data device.
 //!
 //! A host that only drives the control plane with its own [`Driver`] uses
 //! [`CiSlotMux`] directly, writes the packets returned by
-//! [`CiSlotMux::write_packet`] and [`CiSlotMux::slot_cat_packets`] to its own
-//! data device, and calls [`CiSlotMux::release_drained`] once it has read
-//! back everything written before a removal.
+//! [`CiSlotMux::write_packet`] (which include the synthesised CAT in place of
+//! a source CAT packet) to its own data device, and calls
+//! [`CiSlotMux::release_drained`] once it has read back every packet written
+//! to the slot before a removal.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
@@ -642,8 +647,8 @@ pub enum SlotMuxError {
 #[non_exhaustive]
 pub enum WriteOutcome {
     /// The packet's `(source, PID)` is not in the source's `required_pids`
-    /// (or it is a CAT packet, which the slot's synthesised CAT replaces)
-    /// and was filtered out.
+    /// (or the source has no CAT to emit the synthesised CAT for) and was
+    /// filtered out.
     Filtered,
     /// The packet was written to the slot, its header PID rewritten to this
     /// slot PID.
@@ -657,11 +662,11 @@ pub enum WriteOutcome {
 /// The CI-slot multiplexer: services from several sources through one slot.
 ///
 /// Sans-IO: the caller feeds packets ([`write_packet`](Self::write_packet)),
-/// passes the `ca_pmt`s to the CAM control plane, writes
-/// [`slot_cat_packets`](Self::slot_cat_packets) to the slot when they change,
-/// and feeds the read-back packets ([`read_back`](Self::read_back)).
-/// [`write_packet`](Self::write_packet) and [`read_back`](Self::read_back)
-/// take `&self`; the control calls take `&mut self`. See the module docs.
+/// passes the `ca_pmt`s to the CAM control plane and feeds the read-back
+/// packets ([`read_back`](Self::read_back)). [`write_packet`](Self::write_packet)
+/// and [`read_back`](Self::read_back) take `&self` (the CAT continuity
+/// counter is interior-mutable); the control calls take `&mut self`. See the
+/// module docs.
 #[derive(Debug, Default)]
 pub struct CiSlotMux {
     pid_map: SlotPidMap,
@@ -672,8 +677,8 @@ pub struct CiSlotMux {
     required_cache: BTreeMap<SourceId, BTreeSet<Pid>>,
     slot_cat_loop: Vec<u8>,
     slot_cat_version: Option<u8>,
-    slot_cat_packets: Vec<u8>,
-    cat_cc: u8,
+    slot_cat_section: Vec<u8>,
+    cat_cc: std::sync::Mutex<u8>,
     slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
 }
 
@@ -862,25 +867,66 @@ impl CiSlotMux {
         Ok(bytes)
     }
 
-    /// The host's confirmation that the slot has drained: every packet
-    /// written before a removal has been read back. Quarantined slot PIDs
-    /// and slot programme numbers become available again to a different
+    /// The host's confirmation that the slot has drained: quarantined slot
+    /// PIDs and slot programme numbers become available again to a different
     /// `(source, PID)` / `(source, programme number)`.
+    ///
+    /// "Drained" means every packet the host wrote to the slot *before* the
+    /// removal that released the entry has been read back through
+    /// [`read_back`](Self::read_back) (or otherwise consumed). A host that
+    /// drives its own [`Driver`] and slot-data threads without [`SlotMuxIo`]
+    /// calls it only after the last read-back of the pre-removal slot output
+    /// has completed; calling it earlier lets a packet still in flight under
+    /// the old slot PID be read back under the new holder's mapping.
+    /// [`SlotMuxIo`] calls it itself once a `feed_packet` has drained the
+    /// device with nothing outstanding.
     pub fn release_drained(&mut self) {
         self.pid_map.release_drained();
         self.program_map.release_drained();
     }
 
     /// The slot's synthesised CAT as whole 188-byte TS packets on PID 0x0001
-    /// (ISO/IEC 13818-1 §2.4.4.6): the union of every registered source's
-    /// `CA_descriptor`s with their `CA_PID`s rewritten to slot PIDs,
+    /// (ISO/IEC 13818-1 §2.4.4.6) as they would be emitted next, with the
+    /// next continuity counter on 0x0001: the union of every registered
+    /// source's `CA_descriptor`s with their `CA_PID`s rewritten to slot PIDs,
     /// deduplicated by `(CA_system_id, slot CA_PID)`. Empty when no source
     /// has a CAT. Its `version_number` increments on each content change; a
     /// single source whose CAT needs no remap gets the same
     /// `CA_descriptor`s as its own (the section is regenerated, not copied).
+    ///
+    /// This is an inspection/build helper: the emission path is
+    /// [`write_packet`](Self::write_packet) on a source's CAT PID, which
+    /// returns the CAT packet(s) in place of that source packet and advances
+    /// the counter.
     #[must_use]
-    pub fn slot_cat_packets(&self) -> &[u8] {
-        &self.slot_cat_packets
+    pub fn slot_cat_packets(&self) -> Vec<u8> {
+        match self.cat_packetiser() {
+            Some(mut packetiser) => packetise_cat(&mut packetiser, &self.slot_cat_section),
+            None => Vec::new(),
+        }
+    }
+
+    /// A packetiser on 0x0001 carrying the current continuity counter, or
+    /// `None` when no source has a CAT.
+    fn cat_packetiser(&self) -> Option<SectionPacketiser> {
+        if self.slot_cat_section.is_empty() {
+            return None;
+        }
+        let cc = *self.cat_cc.lock().unwrap_or_else(|e| e.into_inner());
+        Some(SectionPacketiser::with_continuity(
+            CAT_PID,
+            mpeg_ts::ts::ContinuityCounter::from_wire_masked(cc),
+        ))
+    }
+
+    /// Packetise the current slot CAT and advance the 0x0001 continuity
+    /// counter past the emitted packets. `None` when no source has a CAT.
+    fn emit_slot_cat(&self) -> Option<Vec<u8>> {
+        let mut packetiser = self.cat_packetiser()?;
+        let bytes = packetise_cat(&mut packetiser, &self.slot_cat_section);
+        let next = packetiser.continuity_counter().value();
+        *self.cat_cc.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        Some(bytes)
     }
 
     /// Build and select: bind the PMT's PIDs and programme number, record the
@@ -1029,8 +1075,9 @@ impl CiSlotMux {
         pids
     }
 
-    /// Rebuild the slot's synthesised CAT when its content changed; its
-    /// `version_number` increments on each change.
+    /// Rebuild the slot's synthesised CAT section when its content changed;
+    /// its `version_number` increments on each change. The 0x0001 continuity
+    /// counter is untouched: it runs continuously across version changes.
     fn rebuild_slot_cat(&mut self) -> Result<(), SlotMuxError> {
         let mut seen: BTreeSet<(u16, Pid)> = BTreeSet::new();
         let mut loop_bytes: Vec<u8> = Vec::new();
@@ -1052,7 +1099,7 @@ impl CiSlotMux {
         }
         self.slot_cat_loop = loop_bytes;
         if self.slot_cat_loop.is_empty() {
-            self.slot_cat_packets.clear();
+            self.slot_cat_section.clear();
             return Ok(());
         }
         let version = match self.slot_cat_version {
@@ -1068,15 +1115,7 @@ impl CiSlotMux {
             DescriptorLoop::new(&self.slot_cat_loop),
         );
         let section_bytes = section.try_to_bytes().map_err(SlotMuxError::CatSerialize)?;
-        let cc = mpeg_ts::ts::ContinuityCounter::from_wire_masked(self.cat_cc);
-        let mut packetiser = SectionPacketiser::with_continuity(CAT_PID, cc);
-        let packets = packetiser.packetise(&[section_bytes.as_slice()]);
-        self.cat_cc = packetiser.continuity_counter().value();
-        let mut bytes = Vec::with_capacity(packets.len() * TS_PACKET_SIZE);
-        for packet in packets {
-            bytes.extend_from_slice(&packet);
-        }
-        self.slot_cat_packets = bytes;
+        self.slot_cat_section = section_bytes;
         Ok(())
     }
 
@@ -1125,13 +1164,20 @@ impl CiSlotMux {
 
     /// Write one packet from `source` for the CAM: the source's PID must be
     /// in its [`required_pids`](Self::required_pids), else the packet is
-    /// filtered out (a source CAT packet is always filtered: the slot's
-    /// synthesised CAT replaced it); otherwise the header PID is rewritten to
-    /// the slot PID (ISO/IEC 13818-1 §2.4.3.2 Table 2-2; §2.4.3.3) and the
-    /// whole packet is returned for the caller to write to the slot exactly
-    /// once.
+    /// filtered out; the header PID is rewritten to the slot PID
+    /// (ISO/IEC 13818-1 §2.4.3.2 Table 2-2; §2.4.3.3) and the whole packet is
+    /// returned for the caller to write to the slot exactly once.
     ///
-    /// Takes `&self`: the data path never mutates the multiplexer.
+    /// A source CAT packet (PID 0x0001) of a source with a registered CAT is
+    /// replaced by the slot's current synthesised CAT packet(s) on PID
+    /// 0x0001 (`WriteOutcome::Written { slot_pid: 0x0001 }`), so the CAT
+    /// repeats at the sources' own cadence. The synthesised CAT keeps its own
+    /// `continuity_counter` on 0x0001, continuous across version bumps and
+    /// across sources; that counter is behind interior mutability so this
+    /// takes `&self`.
+    ///
+    /// Takes `&self`: apart from the CAT continuity counter the data path
+    /// never mutates the multiplexer.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`],
@@ -1151,7 +1197,16 @@ impl CiSlotMux {
             return Ok((Vec::new(), WriteOutcome::Filtered));
         };
         let pid = header.pid;
-        if pid == CAT_PID || !required.contains(&pid) {
+        if pid == CAT_PID {
+            if !required.contains(&CAT_PID) {
+                return Ok((Vec::new(), WriteOutcome::Filtered));
+            }
+            return match self.emit_slot_cat() {
+                Some(cat) => Ok((cat, WriteOutcome::Written { slot_pid: CAT_PID })),
+                None => Ok((Vec::new(), WriteOutcome::Filtered)),
+            };
+        }
+        if !required.contains(&pid) {
             return Ok((Vec::new(), WriteOutcome::Filtered));
         }
         let slot_pid = self
@@ -1245,6 +1300,16 @@ fn service_slot_pids(es_pids: &[Pid], ca_pids: &[Pid], pcr_pid: Pid) -> Vec<Pid>
     }
     out
 }
+/// Packetise one CAT section into whole 188-byte TS packets.
+fn packetise_cat(packetiser: &mut SectionPacketiser, section: &[u8]) -> Vec<u8> {
+    let packets = packetiser.packetise(&[section]);
+    let mut bytes = Vec::with_capacity(packets.len() * TS_PACKET_SIZE);
+    for packet in packets {
+        bytes.extend_from_slice(&packet);
+    }
+    bytes
+}
+
 /// Copy `packet` with its transport header PID replaced by `pid`.
 fn rewrite_pid(packet: &[u8], header: TsHeader, pid: Pid) -> Vec<u8> {
     let mut out = packet.to_vec();
@@ -1428,10 +1493,10 @@ fn ca_pids_in_pmt(pmt: &PmtSection<'_>) -> Vec<Pid> {
 /// (control plane, `caM`) and a [`CiDataDevice`] (data plane, `ciM`), the same
 /// pair [`CaDescrambler`](crate::descrambler::CaDescrambler) wraps.
 ///
-/// The control-plane `ca_pmt`s go out on the driver; the slot's synthesised
-/// CAT ([`CiSlotMux::slot_cat_packets`]) is written to the data device
-/// whenever it changes; each packet fed with [`feed_packet`](Self::feed_packet)
-/// goes to the data device once and the descrambled packets are read back and
+/// The control-plane `ca_pmt`s go out on the driver; each packet fed with
+/// [`feed_packet`](Self::feed_packet) goes to the data device once (a source
+/// CAT packet is replaced by the slot's synthesised CAT packets, see
+/// [`CiSlotMux::write_packet`]) and the descrambled packets are read back and
 /// delivered per service. A successful `feed_packet` leaves nothing
 /// outstanding, so it also calls [`CiSlotMux::release_drained`].
 pub struct SlotMuxIo<D: CaDevice, C: CiDataDevice> {
@@ -1440,7 +1505,6 @@ pub struct SlotMuxIo<D: CaDevice, C: CiDataDevice> {
     ci: C,
     max_stalled_writes: u32,
     undelivered: Vec<u8>,
-    cat_written: Vec<u8>,
 }
 
 impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
@@ -1454,7 +1518,6 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
             ci,
             max_stalled_writes,
             undelivered: Vec::new(),
-            cat_written: Vec::new(),
         }
     }
 
@@ -1491,23 +1554,22 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         &mut self.ci
     }
 
-    /// Register a source's CAT with the multiplexer and write the slot's
-    /// synthesised CAT to the data device when it changed.
+    /// Register a source's CAT with the multiplexer. The synthesised slot
+    /// CAT goes to the data device each time a source CAT packet is fed
+    /// ([`feed_packet`](Self::feed_packet) returns it, never the source CAT).
     ///
     /// # Errors
-    /// See [`CiSlotMux::set_cat`], plus data device I/O.
+    /// See [`CiSlotMux::set_cat`].
     pub fn set_cat(&mut self, source: SourceId, cat: &CatSection<'_>) -> Result<(), SlotMuxError> {
-        self.mux.set_cat(source, cat)?;
-        self.write_slot_cat_if_changed()
+        self.mux.set_cat(source, cat)
     }
 
-    /// Drop a source and its CAT and write the changed slot CAT.
+    /// Drop a source and its CAT.
     ///
     /// # Errors
-    /// See [`CiSlotMux::remove_source`], plus data device I/O.
+    /// See [`CiSlotMux::remove_source`].
     pub fn remove_source(&mut self, source: SourceId) -> Result<(), SlotMuxError> {
-        self.mux.remove_source(source)?;
-        self.write_slot_cat_if_changed()
+        self.mux.remove_source(source)
     }
 
     /// Select a service and send its `ca_pmt` to the CAM.
@@ -1566,22 +1628,6 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     /// device before its error.
     pub fn take_undelivered(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.undelivered)
-    }
-
-    /// Write the slot's synthesised CAT to the data device when it changed
-    /// since the last write.
-    fn write_slot_cat_if_changed(&mut self) -> Result<(), SlotMuxError> {
-        let cat = self.mux.slot_cat_packets();
-        if cat.is_empty() || cat == self.cat_written.as_slice() {
-            return Ok(());
-        }
-        let cat = cat.to_vec();
-        let mut out = Vec::new();
-        write_and_drain(&mut self.ci, &cat, &mut out, self.max_stalled_writes)
-            .map_err(SlotMuxError::Io)?;
-        self.cat_written = cat;
-        self.undelivered.extend_from_slice(&out);
-        Ok(())
     }
 
     /// Write one packet from `source` to the CAM data device and return the
@@ -1785,21 +1831,31 @@ mod tests {
         let _ = CaPmt::parse(&expected).unwrap();
         let _ = feed;
 
-        // A changed slot CAT is written to the data device by SlotMuxIo.
+        // Registering the CAT alone writes nothing; feeding a source CAT
+        // packet writes the synthesised slot CAT to the data device in place
+        // of the source packet, and its read-back delivers nothing.
         let cat_bytes = super::tests::build_cat(&[(0x183D, Pid::from_const(0x0A28))]);
         let cat = CatSection::parse(&cat_bytes).unwrap();
-        io.set_cat(src, &cat).unwrap();
-        assert!(
-            io.ci()
-                .written
-                .windows(io.mux().slot_cat_packets().len())
-                .any(|w| w == io.mux().slot_cat_packets()),
-            "the synthesised slot CAT went to the data device"
-        );
-        // Re-setting the same CAT does not write it again.
         let before = io.ci().written.len();
         io.set_cat(src, &cat).unwrap();
-        assert_eq!(io.ci().written.len(), before);
+        assert_eq!(io.ci().written.len(), before, "set_cat writes no TS packet");
+        let source_cat = packet(CAT_PID, 0, 0x01);
+        let delivered = io.feed_packet(src, &source_cat).unwrap();
+        assert!(
+            delivered.is_empty(),
+            "a CAT read-back delivers no service packet"
+        );
+        let after = &io.ci().written[before..];
+        assert!(
+            after.len() >= TS_PACKET_SIZE && after.len() % TS_PACKET_SIZE == 0,
+            "a whole number of CAT packets went to the data device"
+        );
+        assert!(
+            after
+                .chunks_exact(TS_PACKET_SIZE)
+                .all(|p| TsHeader::parse(&p[..4]).unwrap().pid == CAT_PID),
+            "the synthesised slot CAT went to the data device on 0x0001"
+        );
     }
 
     /// A CAT section carrying the given (CAID, EMM PID) descriptors.

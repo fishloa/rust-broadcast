@@ -153,24 +153,29 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `ca_pmt` per selected programme with its programme number, `elementary_PID`s
   and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
   `write_packet(&self, source, packet)` filters to the source's `required_pids`
-  (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT; a source CAT packet is filtered, the
-  slot has its own synthesised CAT) and rewrites the header PID to the slot PID
-  once per `(source, PID)`; `read_back(&self, packet)` restores the original
-  PID and delivers the packet once to every selected service of its source that
-  lists it (a shared ARC allocation; CAT and EMM packets are never delivered).
-  The slot carries ONE synthesised CAT on `0x0001`
-  (`slot_cat_packets()`), the union of every source's `CA_descriptor`s with
-  slot `CA_PID`s, version-incremented on each content change. `(source, PID) ->
+  (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites the header PID to the
+  slot PID once per `(source, PID)`; a source CAT packet is replaced by the
+  slot's synthesised CAT on `0x0001` (see below); `read_back(&self, packet)`
+  restores the original PID and delivers the packet once to every selected
+  service of its source that lists it (a shared ARC allocation; CAT and EMM
+  packets are never delivered). The slot carries ONE synthesised CAT on
+  `0x0001`, the union of every source's `CA_descriptor`s with slot `CA_PID`s,
+  version-incremented on each content change; it repeats at the sources' own
+  cadence (every source CAT packet is answered with it), with its own
+  continuous `continuity_counter` on `0x0001` across version bumps and
+  sources (`slot_cat_packets()` gives the next packet bytes). `(source, PID) ->
   slot PID` and `(source, programme number) -> ca_pmt programme number` are
   identity when free, otherwise allocated from the user PID range
   (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
   while a selection holds them. A released slot PID or programme number is
-  quarantined until the host calls `release_drained()` (nothing in flight
-  under the old identity); the same `(source, x)` may re-take its own entry at
-  once. `SlotMuxIo` binds one `CiSlotMux` to a `Driver` and a `CiDataDevice`
-  (`add_service` sends the `ca_pmt`, a changed slot CAT is written to the data
-  device, `feed_packet` writes one packet, returns the descrambled
-  `ServiceDelivery`s and calls `release_drained` once drained).
+  quarantined until the host calls `release_drained()` (only after reading
+  back every packet written to the slot before the release; `CiSlotMux` is
+  `Send + Sync`, shared through a lock with `&self` data paths); the same
+  `(source, x)` may re-take its own entry at once. `SlotMuxIo` binds one
+  `CiSlotMux` to a `Driver` and a `CiDataDevice` (`add_service` sends the
+  `ca_pmt`, `feed_packet` writes one packet -- the synthesised CAT for a
+  source CAT packet -- returns the descrambled `ServiceDelivery`s and calls
+  `release_drained` once drained).
 - **Hot-plug**: `Notification::HotPlug(HotPlug)` with `CamPresent` / `CamRemoved`
   (real DVB-CA slot-status edges; the driver re-drives the handshake on insert
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`

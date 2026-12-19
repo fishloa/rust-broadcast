@@ -186,12 +186,21 @@ fn hotbird_two_sources_slot_mux_loopback() {
     for pkt in &source_packets {
         let orig = pid_of(pkt);
         if orig == CAT_PID {
-            // Source CAT packets are never passed through: the slot has its
-            // own synthesised CAT.
-            assert!(matches!(
-                mux.write_packet(src_a, pkt).unwrap().1,
-                WriteOutcome::Filtered
-            ));
+            // A source CAT packet is replaced by the slot's synthesised CAT
+            // on 0x0001, whichever source sent it; its read-back delivers
+            // nothing to a service.
+            for src in [src_a, src_b] {
+                let (out, outcome) = mux.write_packet(src, pkt).unwrap();
+                assert!(
+                    matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID),
+                    "a source CAT packet emits the synthesised CAT on 0x0001"
+                );
+                assert!(
+                    out.chunks_exact(TS_PACKET_SIZE)
+                        .all(|p| pid_of(p) == CAT_PID)
+                );
+                assert!(mux.read_back(&out).unwrap().is_empty());
+            }
             continue;
         }
         for src in [src_a, src_b] {

@@ -522,7 +522,7 @@ fn emm_pids_from_two_cats_follow_the_source_pid_rule() {
 
     // The slot's one synthesised CAT carries both sources' CA descriptors,
     // each with its slot EMM PID, deduplicated by (CA_system_id, slot CA_PID).
-    let slots = slot_cat_sections(mux.slot_cat_packets());
+    let slots = slot_cat_sections(&mux.slot_cat_packets());
     assert_eq!(slots.len(), 1);
     let entries = cat_section(&slots[0]).ca_descriptors().unwrap();
     let named: Vec<(u16, Pid)> = entries.iter().map(|e| (e.ca_system_id, e.ca_pid)).collect();
@@ -585,6 +585,9 @@ fn slot_mux_types_are_send() {
     assert_send::<SourceId>();
     assert_send::<ProgramNumber>();
     assert_send::<ServiceKey>();
+    fn assert_sync<T: Sync>() {}
+    assert_sync::<CiSlotMux>();
+    assert_sync::<SlotPidMap>();
     assert_send::<
         dvb_ci_runtime::slot_mux::SlotMuxIo<
             dvb_ci_runtime::MockCaDevice,
@@ -788,7 +791,7 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
     assert!(mux.slot_cat_packets().is_empty());
 
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
-    let (v1, pids1, _) = slot_cat(mux.slot_cat_packets());
+    let (v1, pids1, _) = slot_cat(&mux.slot_cat_packets());
     assert_eq!(
         pids1,
         vec![(CA_SYSTEM, emm_a)],
@@ -799,7 +802,7 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
     // B's CAT collides on the EMM PID: its slot CA_PID is remapped; one CAT
     // carries both sources' descriptors.
     mux.set_cat(B, &cat_section(&cat_a)).unwrap();
-    let (v2, pids2, _) = slot_cat(mux.slot_cat_packets());
+    let (v2, pids2, _) = slot_cat(&mux.slot_cat_packets());
     let slot_emm_a = mux.slot_pid(A, emm_a).unwrap();
     let slot_emm_b = mux.slot_pid(B, emm_a).unwrap();
     assert_ne!(slot_emm_a, slot_emm_b);
@@ -812,14 +815,14 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
 
     // Re-setting the same CAT changes nothing: no version bump.
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
-    let (v3, _, _) = slot_cat(mux.slot_cat_packets());
+    let (v3, _, _) = slot_cat(&mux.slot_cat_packets());
     assert_eq!(v3, v2, "unchanged content does not bump the version");
 
     // Changing source B's CAT to a different EMM PID bumps the version and
     // rewrites the descriptor.
     let cat_b2 = cat(&[(CA_SYSTEM, emm_b)]);
     mux.set_cat(B, &cat_section(&cat_b2)).unwrap();
-    let (v4, pids4, _) = slot_cat(mux.slot_cat_packets());
+    let (v4, pids4, _) = slot_cat(&mux.slot_cat_packets());
     assert_ne!(v4, v2);
     let slot_emm_b2 = mux.slot_pid(B, emm_b).unwrap();
     assert_eq!(
@@ -827,19 +830,32 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
         vec![(CA_SYSTEM, slot_emm_a), (CA_SYSTEM, slot_emm_b2)]
     );
 
-    // The source CAT PID is never passed through: write_packet filters it.
+    // A source CAT packet is replaced by the slot's current synthesised CAT
+    // packet(s) on PID 0x0001, not passed through.
     let cat_pkt = packet(CAT_PID, 0, 0x01);
-    assert_eq!(
-        mux.write_packet(A, &cat_pkt).unwrap().1,
-        WriteOutcome::Filtered,
-        "source CAT packets are replaced by the slot's synthesised CAT"
+    let (emitted, outcome) = mux.write_packet(A, &cat_pkt).unwrap();
+    assert!(
+        matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID),
+        "a source CAT packet is emitted as the synthesised CAT on 0x0001"
+    );
+    assert_ne!(
+        emitted, cat_pkt,
+        "the source CAT bytes are not passed through"
+    );
+    let (ev, eids, _) = slot_cat(&emitted);
+    assert_eq!(ev, v4, "the emitted CAT carries the current version");
+    assert_eq!(eids, pids4);
+    // Read-back of the synthesised CAT yields no service delivery.
+    assert!(
+        mux.read_back(&emitted).unwrap().is_empty(),
+        "a read-back CAT packet is never delivered to a service"
     );
 
     // Dropping source B re-emits the slot CAT without B's descriptor.
     mux.remove_service(ServiceKey::new(A, ProgramNumber::new(1)))
         .unwrap();
     mux.remove_source(B).unwrap();
-    let (v5, pids5, _) = slot_cat(mux.slot_cat_packets());
+    let (v5, pids5, _) = slot_cat(&mux.slot_cat_packets());
     assert_ne!(v5, v4);
     assert_eq!(pids5, vec![(CA_SYSTEM, slot_emm_a)]);
 }
@@ -857,7 +873,7 @@ fn pure_slot_cat_is_deduplicated_by_ca_system_and_slot_pid() {
     let mut mux = CiSlotMux::new();
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
-    let (_, pids, _) = slot_cat(mux.slot_cat_packets());
+    let (_, pids, _) = slot_cat(&mux.slot_cat_packets());
     let sa = mux.slot_pid(A, emm).unwrap();
     let sb = mux.slot_pid(B, emm).unwrap();
     assert_eq!(pids, vec![(CA_SYSTEM, sa), (CA_SYSTEM, sb)]);
@@ -890,10 +906,25 @@ fn quarantine_holds_released_identities_until_release_drained() {
     let a_num = mux.slot_program_number(ka).unwrap();
     assert_eq!(a_es, Pid::from_const(0x0100));
     assert_ne!(a_ecm, Pid::from_const(0x0010), "0x0010 is a signalling PID");
+
+    // Host-driven slot data path (CiSlotMux directly, no SlotMuxIo): a packet
+    // written to the slot before A is removed, read straight back while A is
+    // still selected.
+    let in_flight = packet(Pid::from_const(0x0100), 0, 0x55);
+    let (slot_pkt, outcome) = mux.write_packet(A, &in_flight).unwrap();
+    assert!(matches!(outcome, WriteOutcome::Written { .. }));
+    let before = mux.read_back(&slot_pkt).unwrap();
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].service, ka);
+
     mux.remove_service(ka).unwrap();
     // The released slot PID and programme number are quarantined.
     assert!(mux.is_pid_quarantined(a_es));
     assert_eq!(mux.slot_pid(A, Pid::from_const(0x0100)), None);
+    // The host has not yet confirmed the slot drained: reading back the
+    // pre-removal slot packet yields nothing (A's mapping is gone, no one
+    // else's was bound yet).
+    assert!(mux.read_back(&slot_pkt).unwrap().is_empty());
 
     // B would take the same identity PID and programme number; while A's are
     // quarantined B gets different ones.
@@ -910,8 +941,9 @@ fn quarantine_holds_released_identities_until_release_drained() {
     );
     assert!(mux.is_pid_quarantined(a_es), "still quarantined");
 
-    // A packet still in flight under A's old slot PID reads back to A's
-    // (now removed) mapping or nothing, never to B.
+    // A packet still in flight under A's old slot PID (the host read back
+    // the pre-removal packet before release_drained) reads back to A's (now
+    // removed) mapping or nothing, never to B, while it is quarantined.
     let stale = packet(a_es, 0, 0x99);
     let delivered = mux.read_back(&stale).unwrap();
     assert!(
@@ -928,9 +960,10 @@ fn quarantine_holds_released_identities_until_release_drained() {
     assert_eq!(mux.slot_pid(B, Pid::from_const(0x0100)), Some(b_es));
     assert_eq!(mux.slot_program_number(kb), Some(b_num));
 
-    // After the host confirms the slot drained (nothing outstanding), the
-    // identities are reusable by another source: A's old slot PID and
-    // programme number come back to A, and after that to B.
+    // The host has now read back every packet written to the slot before the
+    // release (the pre-removal slot output above) and calls release_drained
+    // itself on this host-driven path: the identities become reusable by
+    // another source; A's old slot PID and programme number come back.
     mux.remove_service(kb).unwrap();
     mux.release_drained();
     assert!(!mux.is_pid_quarantined(a_es));
@@ -982,6 +1015,7 @@ fn emm_and_cat_read_back_produce_no_service_delivery() {
 #[test]
 fn slot_mux_shared_through_rwlock_across_two_threads() {
     use std::sync::RwLock;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     const SRC: SourceId = SourceId::new(1);
     const SHARED: Pid = Pid::from_const(0x0100);
@@ -1001,59 +1035,197 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
     );
     let mut mux = CiSlotMux::new();
     mux.add_service(SRC, &pmt_section(&pa)).unwrap();
-    let lock = Arc::new(RwLock::new(mux));
     let ka = ServiceKey::new(SRC, ProgramNumber::new(1));
+    let kb = ServiceKey::new(SRC, ProgramNumber::new(2));
+    let lock = Arc::new(RwLock::new(mux));
+    // `phase` changes only under the write lock, together with the selection,
+    // so a reader holding a read lock sees one consistent (selection, phase).
+    // 0: {A}, 1: {A, B}, 2: {B}.
+    let phase = Arc::new(AtomicUsize::new(0));
+    let stop = Arc::new(AtomicBool::new(false));
+    let iterations = Arc::new(AtomicUsize::new(0));
 
-    // Write path: read lock held for the packet mapping.
-    let writer = {
+    let worker = |tag: u8| {
         let lock = Arc::clone(&lock);
+        let phase = Arc::clone(&phase);
+        let stop = Arc::clone(&stop);
+        let iterations = Arc::clone(&iterations);
         std::thread::spawn(move || {
-            for i in 0..10u8 {
-                let pkt = packet(SHARED, i, 0x11);
+            let mut i = 0u8;
+            loop {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
                 let guard = lock.read().unwrap();
+                let p = phase.load(Ordering::SeqCst);
+                let selected: std::collections::BTreeSet<ServiceKey> = guard.services().collect();
+                let expected: std::collections::BTreeSet<ServiceKey> = match p {
+                    0 => [ka].into_iter().collect(),
+                    1 => [ka, kb].into_iter().collect(),
+                    2 => [kb].into_iter().collect(),
+                    _ => unreachable!(),
+                };
+                assert_eq!(
+                    selected, expected,
+                    "phase {p} selection is the one the phase states"
+                );
+                // Write path: write_packet under the same read lock.
+                let pkt = packet(SHARED, i, 0x10 + tag);
                 let (out, outcome) = guard.write_packet(SRC, &pkt).unwrap();
                 assert!(matches!(outcome, WriteOutcome::Written { .. }));
-                drop(guard);
-                let deliveries = lock.read().unwrap().read_back(&out).unwrap();
-                assert!(!deliveries.is_empty());
-                assert!(deliveries.iter().all(|d| d.pid == SHARED));
-            }
-        })
-    };
-
-    // Read path: read lock held for the read-back demux.
-    let reader = {
-        let lock = Arc::clone(&lock);
-        std::thread::spawn(move || {
-            for i in 0..10u8 {
-                let pkt = packet(SHARED, i, 0x22);
-                let guard = lock.read().unwrap();
-                let (out, _) = guard.write_packet(SRC, &pkt).unwrap();
+                // Read-back under the same read lock: a packet is delivered
+                // to the selected services of its source that list the PID,
+                // never to one that was not selected at this read-back.
                 let deliveries = guard.read_back(&out).unwrap();
-                assert!(!deliveries.is_empty());
-                assert!(deliveries.iter().all(|d| d.pid == SHARED));
+                let got: std::collections::BTreeSet<ServiceKey> =
+                    deliveries.iter().map(|d| d.service).collect();
+                assert_eq!(
+                    got, selected,
+                    "phase {p}: both selected services share PID 0x0100, no other service gets it"
+                );
+                assert!(
+                    deliveries
+                        .iter()
+                        .all(|d| d.pid == SHARED && d.packet.as_ref() == pkt.as_slice())
+                );
+                drop(guard);
+                i = i.wrapping_add(1);
+                iterations.fetch_add(1, Ordering::SeqCst);
             }
         })
     };
+    let writer = worker(1);
+    let reader = worker(2);
 
-    // Control change in between: write lock to add a second service.
+    let wait_for = |target: usize| {
+        let mut spins = 0u32;
+        while iterations.load(Ordering::SeqCst) < target {
+            std::hint::spin_loop();
+            spins += 1;
+            assert!(
+                spins < 1_000_000_000,
+                "worker threads stopped making progress (a worker panicked?)"
+            );
+        }
+    };
+    wait_for(40);
+
+    // Main thread adds B under the write lock; phase moves 0 -> 1 atomically
+    // with the selection.
     {
         let mut guard = lock.write().unwrap();
+        phase.store(1, Ordering::SeqCst);
         let ca_pmt = guard.add_service(SRC, &pmt_section(&pb)).unwrap();
         let parsed = CaPmt::parse(&ca_pmt).unwrap();
         assert_eq!(parsed.list_management, CaPmtListManagement::Add);
         assert_eq!(parsed.program_number, 2);
     }
+    wait_for(80);
 
+    // Main thread removes A under the write lock; phase moves 1 -> 2.
+    {
+        let mut guard = lock.write().unwrap();
+        phase.store(2, Ordering::SeqCst);
+        let ca_pmt = guard.remove_service(ka).unwrap();
+        let parsed = CaPmt::parse(&ca_pmt).unwrap();
+        assert_eq!(parsed.list_management, CaPmtListManagement::Update);
+        assert_eq!(parsed.cmd_id, Some(CaPmtCmdId::NotSelected));
+    }
+    wait_for(120);
+    stop.store(true, Ordering::SeqCst);
     writer.join().unwrap();
     reader.join().unwrap();
 
-    // After the control change both services receive the shared PID.
-    let pkt = packet(SHARED, 0, 0x33);
+    // After both phases: only B is selected and receives the shared PID.
     let guard = lock.read().unwrap();
+    let pkt = packet(SHARED, 0, 0x33);
     let (out, _) = guard.write_packet(SRC, &pkt).unwrap();
     let delivered = guard.read_back(&out).unwrap();
-    let kb = ServiceKey::new(SRC, ProgramNumber::new(2));
-    assert!(delivered.iter().any(|d| d.service == ka));
-    assert!(delivered.iter().any(|d| d.service == kb));
+    assert_eq!(delivered.len(), 1);
+    assert_eq!(delivered[0].service, kb);
+}
+
+#[test]
+fn slot_cat_cc_is_continuous_across_version_bumps_and_sources() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let emm_a = Pid::from_const(0x0A28);
+    let emm_b = Pid::from_const(0x0A29);
+    let cat_a = cat(&[(CA_SYSTEM, emm_a)]);
+    let cat_b = cat(&[(CA_SYSTEM, emm_b)]);
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let mut mux = CiSlotMux::new();
+    let source_cat = packet(CAT_PID, 0, 0x01);
+
+    // An unknown source is its own error.
+    assert!(matches!(
+        mux.write_packet(A, &source_cat).unwrap_err(),
+        dvb_ci_runtime::slot_mux::SlotMuxError::UnknownSource { .. }
+    ));
+    mux.set_cat(A, &cat_section(&cat_a)).unwrap();
+    mux.set_cat(B, &cat_section(&cat_b)).unwrap();
+    mux.add_service(A, &pmt_section(&pa)).unwrap();
+
+    fn emit(mux: &CiSlotMux, src: SourceId, source_cat: &[u8]) -> (u8, Vec<(u16, Pid)>, Vec<u8>) {
+        let (out, outcome) = mux.write_packet(src, source_cat).unwrap();
+        assert!(matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID));
+        let mut ccs = Vec::new();
+        for pkt in out.chunks_exact(TS_PACKET_SIZE) {
+            assert_eq!(pid_of(pkt), CAT_PID, "the CAT is always on 0x0001");
+            ccs.push(cc_of(pkt));
+        }
+        let (v, pids, _) = slot_cat(&out);
+        (v, pids, ccs)
+    }
+
+    let mut ccs = Vec::new();
+    let mut versions = Vec::new();
+    let mut do_emit = |mux: &CiSlotMux, src: SourceId, versions: &mut Vec<u8>| {
+        let (v, pids, c) = emit(mux, src, &source_cat);
+        versions.push(v);
+        ccs.extend(c);
+        pids
+    };
+
+    // Source A sends its CAT, then source B: the same synthesised CAT content.
+    let pids_a = do_emit(&mux, A, &mut versions);
+    let pids_b = do_emit(&mux, B, &mut versions);
+    assert_eq!(
+        pids_a, pids_b,
+        "same synthesised CAT for either source CAT packet"
+    );
+    assert_eq!(versions[0], versions[1], "no content change, same version");
+
+    // A content change bumps the version; the CAT is still emitted on the
+    // same 0x0001 continuity sequence.
+    let cat_a2 = cat(&[(CA_SYSTEM, Pid::from_const(0x0A2A))]);
+    mux.set_cat(A, &cat_section(&cat_a2)).unwrap();
+    let pids_a2 = do_emit(&mux, A, &mut versions);
+    let pids_b2 = do_emit(&mux, B, &mut versions);
+    assert_eq!(pids_a2, pids_b2);
+    assert_ne!(
+        versions[2], versions[1],
+        "version_number bumps on the content change: {versions:?}"
+    );
+    assert_ne!(pids_a2, pids_a, "the new CAT names the new slot EMM PID");
+
+    // One CC sequence on 0x0001 across all four emissions, continuous across
+    // the version bump and across both sources.
+    assert!(
+        ccs.len() >= 4,
+        "one CAT packet per emission at least: {ccs:?}"
+    );
+    for w in ccs.windows(2) {
+        assert_eq!(
+            w[1],
+            (w[0] + 1) & 0x0F,
+            "0x0001 continuity_counter is continuous across bumps and sources: {ccs:?}"
+        );
+    }
 }
