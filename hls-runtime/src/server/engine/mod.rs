@@ -2280,85 +2280,68 @@ impl HlsOrigin {
         ordered.sort_by_key(|spec| spec.track_id);
         let stored_track_specs: Vec<transmux::TrackSpec> =
             ordered.iter().map(|s| (*s).clone()).collect();
-        *locked(&self.video_track_id) = ordered
-            .iter()
-            .find(|spec| spec.config.is_video())
-            .map(|spec| spec.track_id);
-        let mut codecs: Vec<String> = Vec::new();
-        // Video-only codec string for the I-frame variant: the first video
-        // track by track_id (RFC 8216bis §4.4.6.3 / Apple 9.3).
-        let mut video_codecs: Option<String> = None;
-        let mut video_codecs_decided = false;
-        // VIDEO-RANGE is derived from the first video track (in track-id
+
+        // Video-only codec string for the I-frame variant, VIDEO-RANGE and
+        // SUPPLEMENTAL-CODECS all come from the first video track by track_id
+        // (RFC 8216bis §4.4.6.3 / Apple 9.3). Dolby Vision on that track names
+        // the range itself and wins over any colour description.
+        let first_video = ordered.iter().copied().find(|s| s.config.is_video());
+        *locked(&self.video_track_id) = first_video.map(|spec| spec.track_id);
+        let dolby_vision = first_video.and_then(dolby_vision_hls);
+        let video_codecs = match first_video.map(rfc6381_or_skip).transpose()? {
+            Some(codec) => codec.map(|c| dolby_vision.as_ref().map_or(c, |dv| dv.codecs.clone())),
+            None => None,
+        };
+        let supplemental_codecs = match (&dolby_vision, first_video) {
+            (Some(dv), _) => dv.supplemental_codecs.clone(),
+            (None, Some(spec)) => hdr10plus_supplemental_codecs(spec),
+            (None, None) => None,
+        };
+        // VIDEO-RANGE is otherwise derived from the first track (in track-id
         // order) whose display carries a colour description (RFC 8216bis
-        // §4.4.6.2). `None` when no such track exists OR its transfer code
-        // has no defined mapping (attribute omitted).
-        let mut video_range: Option<VideoRange> = None;
-        let mut video_range_decided = false;
-        let mut resolution: Option<(u32, u32)> = None;
-        let mut resolution_decided = false;
-        let mut frame_rate: Option<FrameRate> = None;
-        let mut supplemental_codecs: Option<String> = None;
-        for spec in ordered {
-            let dolby_vision = if !video_codecs_decided && spec.config.is_video() {
-                dolby_vision_hls(spec)
-            } else {
-                None
+        // §4.4.6.2). `None` when no such track exists OR its transfer code has
+        // no defined mapping (attribute omitted).
+        let video_range = match &dolby_vision {
+            Some(dv) => Some(dv.video_range),
+            // The first track carrying a colour description decides, even
+            // when its transfer code has no mapping: an unmapped code omits
+            // the attribute rather than deferring to a later track.
+            None => ordered
+                .iter()
+                .find_map(|spec| spec.display.as_ref()?.video_signal.as_ref()?.colour())
+                .and_then(|colour| {
+                    VideoRange::from_transfer_characteristics(colour.transfer().code())
+                }),
+        };
+        let resolution = ordered.iter().find_map(|spec| {
+            let (w, h) = match &spec.config {
+                transmux::CodecConfig::Avc { width, height, .. }
+                | transmux::CodecConfig::Hevc { width, height, .. } => (*width, *height),
+                _ => return None,
             };
-            match transmux::rfc6381_codec_string(&spec.config) {
-                Ok(codec) => {
-                    codecs.push(dolby_vision.as_ref().map_or(codec, |dv| dv.codecs.clone()))
-                }
-                Err(transmux::Error::UnsupportedCodec { .. }) => {}
-                Err(other) => return Err(other),
-            }
-            if !video_codecs_decided && spec.config.is_video() {
-                match transmux::rfc6381_codec_string(&spec.config) {
-                    Ok(codec) => {
-                        video_codecs =
-                            Some(dolby_vision.as_ref().map_or(codec, |dv| dv.codecs.clone()))
-                    }
-                    Err(transmux::Error::UnsupportedCodec { .. }) => {}
-                    Err(other) => return Err(other),
-                }
-                video_codecs_decided = true;
-                if let Some(dv) = dolby_vision {
-                    supplemental_codecs = dv.supplemental_codecs;
-                    video_range = Some(dv.video_range);
-                    video_range_decided = true;
-                } else {
-                    supplemental_codecs = hdr10plus_supplemental_codecs(spec);
-                }
-            }
-            if !video_range_decided
-                && let Some(display) = &spec.display
-                && let Some(signal) = &display.video_signal
-                && let Some(colour) = &signal.colour()
-            {
-                video_range = VideoRange::from_transfer_characteristics(colour.transfer().code());
-                video_range_decided = true;
-            }
-            if !resolution_decided
-                && let Some((w, h)) = match &spec.config {
-                    transmux::CodecConfig::Avc { width, height, .. } => Some((*width, *height)),
-                    transmux::CodecConfig::Hevc { width, height, .. } => Some((*width, *height)),
-                    _ => None,
-                }
-            {
-                resolution = Some(transmux::presentation_size(spec.display.as_ref(), w, h));
-                resolution_decided = true;
-            }
-            // FRAME-RATE is the maximum across all video tracks (RFC 8216bis
-            // §4.4.6.2). Source is H.264 SPS VUI timing only; HEVC and other
-            // codecs yield None and never contribute.
-            if let Some(mh) = transmux::nominal_frame_rate_millihertz(&spec.config) {
-                let candidate = FrameRate::from_millihertz(mh);
-                frame_rate = Some(match frame_rate {
-                    Some(existing) if existing.millihertz() >= mh => existing,
-                    _ => candidate,
-                });
-            }
+            Some(transmux::presentation_size(spec.display.as_ref(), w, h))
+        });
+        // FRAME-RATE is the maximum across all video tracks (RFC 8216bis
+        // §4.4.6.2). Source is H.264 SPS VUI timing only; HEVC and other
+        // codecs yield None and never contribute.
+        let frame_rate = ordered
+            .iter()
+            .filter_map(|spec| transmux::nominal_frame_rate_millihertz(&spec.config))
+            .max()
+            .map(FrameRate::from_millihertz);
+
+        let mut codecs: Vec<String> = Vec::new();
+        for spec in &ordered {
+            let Some(codec) = rfc6381_or_skip(spec)? else {
+                continue;
+            };
+            let is_first_video = first_video.is_some_and(|v| v.track_id == spec.track_id);
+            codecs.push(match (&dolby_vision, is_first_video) {
+                (Some(dv), true) => dv.codecs.clone(),
+                _ => codec,
+            });
         }
+
         *locked(&self.codecs) = (!codecs.is_empty()).then(|| codecs.join(","));
         *locked(&self.video_codecs) = video_codecs;
         *locked(&self.video_range) = video_range;
@@ -4565,6 +4548,16 @@ impl ServedEgress for HlsOrigin {
 /// computed over slash-separated path segments. The carrying playlist's own
 /// filename is dropped before differencing, so two playlists in the same
 /// directory resolve to a bare filename.
+/// `spec`'s RFC 6381 codec string, or `None` for a codec with no HLS
+/// spelling (which is left out of the attribute rather than refused).
+fn rfc6381_or_skip(spec: &transmux::TrackSpec) -> Result<Option<String>, transmux::Error> {
+    match transmux::rfc6381_codec_string(&spec.config) {
+        Ok(codec) => Ok(Some(codec)),
+        Err(transmux::Error::UnsupportedCodec { .. }) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
 /// A generation, treating the "no init stored yet" zero as the first one: a
 /// playlist always names a real generation.
 fn generation_or_first(generation: Generation) -> Generation {
