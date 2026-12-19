@@ -1036,7 +1036,8 @@ fn pending_release_follows_decode_key_then_track_index() {
 fn vvc_hdr_wcg_and_video_properties_follow_tables_2_134_to_2_138() {
     use broadcast_bitstream::sps::VvcColourDescription as C;
     use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
-    let cases: &[(Option<(u8, u8, u8)>, Option<u8>, HdrWcgIdc, u8)] = &[
+    type Case = (Option<(u8, u8, u8)>, Option<u8>, HdrWcgIdc, u8);
+    let cases: &[Case] = &[
         // Table 2-135 SDR
         (Some((1, 1, 1)), Some(0), HdrWcgIdc::Sdr, 1), // BT709_YCC
         (Some((1, 1, 0)), Some(0), HdrWcgIdc::Sdr, 2), // BT709_RGB
