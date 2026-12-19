@@ -276,7 +276,7 @@ use broadcast_bitstream::aac_asc::{
 };
 use broadcast_bitstream::ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, Ac3SyncframeInfo, EAC3_STRMTYP_DEPENDENT, Ec3SyncframeInfo,
-    ac3_frame_crc_ok, eac3_frame_crc_ok,
+    frame_crc_ok,
 };
 use broadcast_bitstream::ac4_syncframe::Ac4FrameTiming;
 use broadcast_bitstream::annexb::{
