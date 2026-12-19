@@ -1970,73 +1970,85 @@ impl DashClient {
         (!pinned_elsewhere).then_some(parsed)
     }
 
+    /// The URL and headers one request goes out with: the resolved candidate,
+    /// the representation's URL query/header parameters when they apply to
+    /// this request kind, and the CMCD keys. `None` means the addressing is
+    /// unusable and the client has gone fatal.
+    fn request_url(
+        &mut self,
+        id: ResourceId,
+        rep_id: RepId,
+        reference: &str,
+        kind: ReqKind,
+    ) -> Option<(Url, Vec<(String, String)>)> {
+        let rep = self.rep(rep_id)?;
+        let request_kind = match kind {
+            ReqKind::Init => "init",
+            ReqKind::Index => "index",
+            ReqKind::Segment => "segment",
+        };
+        let applies = rep.params.includes(request_kind);
+        let mut url = match self.resolve_with(
+            &rep.candidates,
+            rep.cand,
+            None,
+            reference,
+            kind == ReqKind::Segment,
+        ) {
+            Ok(u) => u,
+            Err(cause) => {
+                let reason = match cause {
+                    DropCause::CrossOrigin => "cross_origin",
+                    DropCause::Unsupported(u) => u.name(),
+                    _ => "unusable_url",
+                };
+                self.go_fatal(FatalKind::UnsupportedAddressing { reason });
+                return None;
+            }
+        };
+        let mut headers = Vec::new();
+        if applies && let Some(document) = self.doc_url.as_ref() {
+            let params = rep.params.for_request(request_kind, &url, document);
+            if let Some(q) = params.query().as_deref().filter(|q| !q.is_empty()) {
+                let text = append_query(url.as_str(), q);
+                if let Ok(joined) = url::Url::parse(&text) {
+                    url = joined;
+                }
+            }
+            headers = params.headers();
+        }
+        let segment = self.reqs.get(&id).and_then(|r| r.segment);
+        let next = segment.and_then(|(index, _)| {
+            let next = rep.plan.as_ref()?.get(index + 1).ok()??;
+            self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
+                .ok()
+        });
+        let set = self
+            .mpd
+            .as_ref()
+            .and_then(|m| rep.at.resolve(m))
+            .map(|(_, set, r)| (set, r.bandwidth));
+        let req = super::cmcd::CmcdRequest {
+            kind: request_kind,
+            set: set.map(|(s, _)| s),
+            bandwidth: set.map(|(_, b)| b),
+            service_location: rep
+                .candidates
+                .get(rep.cand)
+                .and_then(|c| c.service_location.as_deref()),
+            duration: segment.map(|(_, d)| d),
+            next,
+        };
+        self.cmcd_decorate(&req, &mut url, &mut headers);
+        Some((url, headers))
+    }
+
     fn emit(&mut self, id: ResourceId) -> Option<Action> {
         let (rep_id, reference, range, kind) = {
             let info = self.reqs.get(&id)?;
             (info.rep, info.reference.clone(), info.range, info.kind)
         };
-        let (url, param_headers) = {
-            let rep = self.rep(rep_id)?;
-            let request_kind = match kind {
-                ReqKind::Init => "init",
-                ReqKind::Index => "index",
-                ReqKind::Segment => "segment",
-            };
-            let applies = rep.params.includes(request_kind);
-            let mut url = match self.resolve_with(
-                &rep.candidates,
-                rep.cand,
-                None,
-                &reference,
-                kind == ReqKind::Segment,
-            ) {
-                Ok(u) => u,
-                Err(cause) => {
-                    let reason = match cause {
-                        DropCause::CrossOrigin => "cross_origin",
-                        DropCause::Unsupported(u) => u.name(),
-                        _ => "unusable_url",
-                    };
-                    self.go_fatal(FatalKind::UnsupportedAddressing { reason });
-                    return None;
-                }
-            };
-            let mut headers = Vec::new();
-            if applies && let Some(document) = self.doc_url.as_ref() {
-                let params = rep.params.for_request(request_kind, &url, document);
-                if let Some(q) = params.query().as_deref().filter(|q| !q.is_empty()) {
-                    let text = append_query(url.as_str(), q);
-                    if let Ok(joined) = url::Url::parse(&text) {
-                        url = joined;
-                    }
-                }
-                headers = params.headers();
-            }
-            let segment = self.reqs.get(&id).and_then(|r| r.segment);
-            let next = segment.and_then(|(index, _)| {
-                let next = rep.plan.as_ref()?.get(index + 1).ok()??;
-                self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
-                    .ok()
-            });
-            let set = self
-                .mpd
-                .as_ref()
-                .and_then(|m| rep.at.resolve(m))
-                .map(|(_, set, r)| (set, r.bandwidth));
-            let req = super::cmcd::CmcdRequest {
-                kind: request_kind,
-                set: set.map(|(s, _)| s),
-                bandwidth: set.map(|(_, b)| b),
-                service_location: rep
-                    .candidates
-                    .get(rep.cand)
-                    .and_then(|c| c.service_location.as_deref()),
-                duration: segment.map(|(_, d)| d),
-                next,
-            };
-            self.cmcd_decorate(&req, &mut url, &mut headers);
-            (url, headers)
-        };
+        let (url, param_headers) = self.request_url(id, rep_id, &reference, kind)?;
         self.parked.remove(&id);
         self.inflight.insert(id);
         match kind {
