@@ -55,7 +55,16 @@ use rustix::io::Errno;
 /// test process holds open - and at end-of-file (the test process is gone)
 /// kills every group still listed. `kill -9 -<pgid>` is the group form: a
 /// group leader's pid is its pgid (the child ran `setpgid(0, 0)`).
-const WATCHER_SCRIPT: &str = r#"live=''
+///
+/// The loop runs in a `( ... ) <&0 &` subshell of a shell that exits at
+/// once: the watcher is then re-parented to `init`, not a descendant of the
+/// test binary, so a test runner's leak check (nextest LEAK: a descendant
+/// still alive after the test process exits) cannot mistake the long-lived
+/// watcher for a leaked tool. The explicit `<&0` keeps the pipe as the
+/// background subshell's stdin (an unredirected background command of a
+/// non-interactive shell gets `/dev/null`); stdout/stderr are the `/dev/null`
+/// given to the outer shell, inherited by the subshell.
+const WATCHER_SCRIPT: &str = r#"(live=''
 while IFS=' ' read -r op pid; do
   case "$op" in
     A) live="$live $pid" ;;
@@ -71,6 +80,7 @@ done
 for p in $live; do
   kill -9 "-$p" 2>/dev/null
 done
+) <&0 &
 "#;
 
 /// The child writes this byte on the exec pipe from its `pre_exec` hook once
@@ -149,10 +159,10 @@ fn watcher() -> Option<&'static OwnedFd> {
                 .stdin(Stdio::from(read))
                 .stdout(Stdio::null())
                 .stderr(Stdio::null());
-            // Never waited on: the watcher exits by itself at EOF and is not
-            // a process this test owns.
-            let child = command.spawn().ok()?;
-            std::mem::forget(child);
+            // The outer shell exits as soon as it has started the background
+            // subshell; waiting for it reaps it at once and leaves no zombie.
+            let mut child = command.spawn().ok()?;
+            let _ = child.wait();
             Some(write)
         })
         .as_ref()
