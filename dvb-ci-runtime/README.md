@@ -185,7 +185,10 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `CiSlotMux` to a `Driver` and a `CiDataDevice` (`add_service` sends the
   `ca_pmt`, `feed_packet` writes one packet -- the synthesised CAT for a
   source CAT packet -- returns the descrambled `ServiceDelivery`s and calls
-  `release_drained` once drained).
+  `release_drained` once drained; its control calls send through
+  `Driver::send_ca_pmt_checked`, so a refused `ca_pmt` surfaces as
+  `CaError::NotSent` and the driver's `Entitlement` notifications still reach
+  `take_notifications`, while the driver's managed service set stays untouched).
 - **Hot-plug**: `Notification::HotPlug(HotPlug)` with `CamPresent` / `CamRemoved`
   (real DVB-CA slot-status edges; the driver re-drives the handshake on insert
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`

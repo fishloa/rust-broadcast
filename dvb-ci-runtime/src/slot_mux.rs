@@ -21,7 +21,9 @@
 //!   [`CiSlotMux::set_module_caids`] non-empty, every `ca_pmt` keeps only the
 //!   programme- and ES-level `CA_descriptor`s of those `CA_system_id`s (#5090);
 //!   the synthesised slot CAT is never filtered (it is the sources' union).
-//!   [`SlotMuxIo`] applies [`Driver::cam_caids`] before each build.
+//!   [`SlotMuxIo`] applies [`Driver::cam_caids`] before each build and sends
+//!   through [`Driver::send_ca_pmt_checked`], so the module's `ca_info` filter
+//!   and the refusal detection of the managed path apply.
 //! - **Read path** ([`CiSlotMux::read_back_with`], or the collecting
 //!   [`CiSlotMux::read_back`]): every descrambled packet is
 //!   restored to its original PID through the inverse map and delivered once
@@ -1893,7 +1895,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     ) -> Result<(), SlotMuxError> {
         self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.add_service(source, pmt)?;
-        self.driver.send_ca_pmt(&ca_pmt)?;
+        self.driver.send_ca_pmt_checked(&ca_pmt)?;
         Ok(())
     }
 
@@ -1908,7 +1910,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     ) -> Result<(), SlotMuxError> {
         self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.update_service(source, pmt)?;
-        self.driver.send_ca_pmt(&ca_pmt)?;
+        self.driver.send_ca_pmt_checked(&ca_pmt)?;
         Ok(())
     }
 
@@ -1919,7 +1921,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     pub fn remove_service(&mut self, key: ServiceKey) -> Result<(), SlotMuxError> {
         self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.remove_service(key)?;
-        self.driver.send_ca_pmt(&ca_pmt)?;
+        self.driver.send_ca_pmt_checked(&ca_pmt)?;
         Ok(())
     }
 
@@ -2274,6 +2276,86 @@ mod tests {
         assert!(
             !apdu_sent(io.driver(), &unfiltered_add),
             "the un-filtered ca_pmt of the unsupported system is not sent"
+        );
+    }
+
+    #[test]
+    fn slot_mux_io_surfaces_a_refused_ca_pmt_as_the_typed_error() {
+        use crate::driver::{Driver, DriverBounds};
+        use crate::stack::StackBounds;
+        let bounds =
+            DriverBounds::en50221_host().with_stack(StackBounds::en50221_host().with_transport(
+                crate::transport::TransportBounds::en50221_host().with_max_outbound_queue(0),
+            ));
+        let driver = Driver::new(MockCaDevice::new([]), bounds, Arc::new(|| None));
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let pa = pmt_with_system(
+            10,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        let section = PmtSection::parse(&pa).unwrap();
+        let err = io
+            .add_service(SourceId::new(1), &section)
+            .expect_err("a refused ca_pmt must surface, not be ignored");
+        assert!(
+            matches!(err, SlotMuxError::Ca(CaError::NotSent { .. })),
+            "expected CaError::NotSent, got {err:?}"
+        );
+        assert!(io.driver().managed_ca().services().is_empty());
+    }
+
+    #[test]
+    fn slot_mux_io_keeps_entitlement_notifications_and_leaves_the_managed_set_empty() {
+        use crate::driver::tests::ca_pmt_reply_for;
+        use dvb_ci::objects::ca_pmt_reply::CaEnable;
+        let mut driver = driver_with_sessions();
+        driver.take_notifications();
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let mux_pmt = pmt_with_system(
+            20,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        io.add_service(SourceId::new(1), &PmtSection::parse(&mux_pmt).unwrap())
+            .unwrap();
+        assert!(
+            io.driver().managed_ca().services().is_empty(),
+            "the mux owns its selection; the driver's managed set stays empty"
+        );
+
+        let driver_pmt = pmt_with_system(
+            10,
+            Pid::from_const(0x0200),
+            Pid::from_const(0x0164),
+            MODULE_SYSTEM,
+        );
+        io.driver_mut()
+            .add_service(&PmtSection::parse(&driver_pmt).unwrap())
+            .unwrap();
+        assert_eq!(io.driver().managed_ca().services().len(), 1);
+        assert!(!io.driver().managed_ca().services().contains_key(&20));
+
+        for ca_enable in [CaEnable::NotPossibleNoEntitlement, CaEnable::Possible] {
+            let reply = ca_pmt_reply_for(10, Some(ca_enable));
+            let mut body = vec![0u8; reply.serialized_len()];
+            let n = reply.serialize_into(&mut body).unwrap();
+            body.truncate(n);
+            feed(io.driver_mut(), r_apdu(CA_SESSION, &body));
+        }
+        let notes = io.take_notifications();
+        assert!(
+            notes.iter().any(|n| matches!(
+                n,
+                Notification::Entitlement {
+                    program_number: 10,
+                    ca_enable: CaEnable::Possible,
+                    descrambling_ok: true,
+                }
+            )),
+            "the reply edge surfaces on the mux's driver: {notes:?}"
         );
     }
 
