@@ -1211,7 +1211,11 @@ fn vvc_video_descriptor_carries_vui_flags_and_hdr_wcg_tag() {
         max_picture_width: 0,
         max_picture_height: 0,
         avg_frame_rate: 0,
-        arrays: alloc::vec![VvcNalArray::new(true, VvcNalUnitType::SPS, alloc::vec![sps])],
+        arrays: alloc::vec![VvcNalArray::new(
+            true,
+            VvcNalUnitType::SPS,
+            alloc::vec![sps]
+        )],
     };
     let bytes = super::vvc_video_descriptor(&record).expect("descriptor");
     let d = VvcVideoDescriptor::parse(&bytes).expect("parses");

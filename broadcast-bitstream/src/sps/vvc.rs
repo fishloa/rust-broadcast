@@ -90,7 +90,11 @@ impl VvcColourDescription {
     /// Build from the three H.273 wire values (`colour_primaries`,
     /// `transfer_characteristics`, `matrix_coeffs`), keeping every code point
     /// losslessly.
-    pub fn from_wire(colour_primaries: u8, transfer_characteristics: u8, matrix_coeffs: u8) -> Self {
+    pub fn from_wire(
+        colour_primaries: u8,
+        transfer_characteristics: u8,
+        matrix_coeffs: u8,
+    ) -> Self {
         Self {
             colour_primaries,
             transfer_characteristics,
@@ -719,7 +723,11 @@ fn skip_vvc_coding_tools(r: &mut BitReader, ctx: &VvcSpsTailContext) -> Result<(
     };
     let _ = r.read_flag("sps_idr_rpl_present_flag")?;
     let rpl1_same_as_rpl0 = r.read_flag("sps_rpl1_same_as_rpl0_flag")?;
-    let list_loops = if rpl1_same_as_rpl0 { 1 } else { VVC_RPL_LIST_LOOPS };
+    let list_loops = if rpl1_same_as_rpl0 {
+        1
+    } else {
+        VVC_RPL_LIST_LOOPS
+    };
     for _ in 0..list_loops {
         let count = bounded(
             r.read_ue("sps_num_ref_pic_lists")?,
