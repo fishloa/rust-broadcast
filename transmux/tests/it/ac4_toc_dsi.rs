@@ -53,10 +53,10 @@ fn gpac_ac4_ts_without_dsi_is_typed_ac4_with_the_dac4_built_from_the_toc() {
     let built = dsi_from_es();
     assert_eq!(config.ac4_dsi, built, "dac4 equals the TOC-built DSI");
     assert_eq!(ac4_dsi(ds), built);
-    // The header through presentation_key_id (the first 20 bytes) is GPAC's
-    // `dac4`; the tail differs on the two documented GPAC deviations
-    // (`broadcast-bitstream/tests/ac4_dsi_fixture.rs`): channel groups without
-    // the LFE group and b_presentation_core_differs.
+    // The header and presentation fields (the first 25 bytes, including both
+    // channel-group fields) match GPAC's `dac4`; the tail differs on the two
+    // documented GPAC deviations (`broadcast-bitstream/tests/ac4_dsi_fixture.rs`):
+    // `b_presentation_core_differs` and `de_indicator`.
     let gpac = test_fixtures::hex_bytes(GPAC_DAC4);
     assert_eq!(
         built[..20],
