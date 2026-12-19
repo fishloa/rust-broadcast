@@ -22,6 +22,7 @@ use super::ids::ProgramNumber;
 use super::sample::Sample;
 use super::track::TrackSpec;
 use alloc::sync::Arc;
+use alloc::vec::Vec;
 use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::error::WireError;
 use broadcast_core::ids::TrackId;
