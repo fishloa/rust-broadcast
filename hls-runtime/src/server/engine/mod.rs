@@ -2434,28 +2434,15 @@ impl HlsOrigin {
         iframe_playlist_name: Option<&str>,
     ) -> Result<String, HlsMasterError> {
         self.drain();
-        let (video_peak, video_bytes, video_duration) = {
-            let window = locked(&self.window);
-            (
-                window.peak_bandwidth_bps,
-                window.total_bytes,
-                window.total_duration_nanos,
-            )
-        };
+        let (video_peak, video_bytes, video_duration) = self.master_window_snapshot();
         let declared = self.declared_bandwidth_bps.unwrap_or(0);
         let video_part_peak = video_peak.max(declared);
         if video_part_peak == 0 {
             return Err(HlsMasterError::BandwidthUnknown);
         }
         let video_avg = average_bandwidth_bps(video_bytes, video_duration);
-        let has_siblings = !self.audio_sibling_origins.is_empty();
         let primary_codecs = locked(&self.codecs).clone();
-        let mut extra_attrs: Vec<(String, broadcast_hls::AttrValue)> = Vec::new();
-        if let Some(range) = *locked(&self.video_range)
-            && matches!(range, VideoRange::Hlg | VideoRange::Pq)
-        {
-            extra_attrs.push(range.attr());
-        }
+        let mut extra_attrs = self.master_hdr_extra_attrs();
         if let Some(supplemental) = locked(&self.supplemental_codecs).clone() {
             extra_attrs.push((
                 String::from(SUPPLEMENTAL_CODECS_ATTR),
@@ -2470,102 +2457,57 @@ impl HlsOrigin {
             }
         }
 
-        let media: Vec<MediaRendition> = self
-            .audio_renditions
-            .iter()
-            .enumerate()
-            .map(|(i, decl)| {
-                let sibling = self.audio_sibling_origins.get(i);
-                let audio_spec = sibling.and_then(|s| {
-                    locked(&s.track_specs)
-                        .iter()
-                        .find(|t| !t.config.is_video())
-                        .cloned()
-                });
-                let meta = audio_spec.as_ref().map(|t| t.audio_metadata());
-                let role = meta
-                    .as_ref()
-                    .map(|m| m.role)
-                    .unwrap_or(transmux::AudioRole::Unknown);
-                let derived_iso = meta
-                    .as_ref()
-                    .and_then(|m| m.languages.first().map(|l| l.language.clone()))
-                    .unwrap_or_else(|| "und".to_string());
-                // LANGUAGE must be a BCP 47 tag: canonicalise the ISO 639-2
-                // code from the PMT. NAME keeps the source code as before.
-                let derived_lang =
-                    bcp47_language(&derived_iso).unwrap_or_else(|| "und".to_string());
-                let language = if decl.language.is_empty() {
-                    derived_lang.clone()
-                } else {
-                    decl.language.clone()
-                };
-                let name_source = if decl.language.is_empty() {
-                    derived_iso.clone()
-                } else {
-                    decl.language.clone()
-                };
-                let name = if decl.name.is_empty() {
-                    if role == transmux::AudioRole::AudioDescription {
-                        format!("{} (AD)", name_source)
-                    } else {
-                        name_source.clone()
-                    }
-                } else {
-                    decl.name.clone()
-                };
-                let characteristics = if decl.characteristics.is_empty() {
-                    if role == transmux::AudioRole::AudioDescription {
-                        vec!["public.accessibility.describes-video".to_string()]
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    decl.characteristics.clone()
-                };
-                let channels = decl.channels.clone().or_else(|| {
-                    audio_spec
-                        .as_ref()
-                        .and_then(|t| channel_count_string(&t.config))
-                });
-                let mut m = MediaRendition::default();
-                m.media_type = MediaType::Audio;
-                m.uri = Some(decl.uri.clone());
-                m.group_id = decl.group_id.clone();
-                m.language = Some(language);
-                m.name = name;
-                m.default = decl.default;
-                m.autoselect = decl.autoselect;
-                m.channels = channels;
-                m.characteristics = characteristics;
-                m
-            })
-            .collect();
-        let mut media = dedupe_rendition_names(media);
-        media.extend(self.subtitle_media_renditions());
+        let (media, closed_captions) = self.master_media();
         let subtitles_group =
             (!locked(&self.subtitle_renditions).is_empty()).then(|| SUBTITLES_GROUP_ID.to_string());
         let with_wvtt = |codecs: Option<String>| match (&subtitles_group, codecs) {
             (Some(_), Some(c)) => Some(format!("{c},{WEBVTT_CODEC}")),
             (_, c) => c,
         };
+        let audio_groups = self.audio_groups();
+
+        let variants = self.master_variants(
+            media_playlist_name,
+            &audio_groups,
+            video_part_peak,
+            video_avg,
+            &primary_codecs,
+            &with_wvtt,
+            &subtitles_group,
+            closed_captions,
+            &extra_attrs,
+        )?;
+
+        // I-frame variant, only when the I-frame playlist is available.
+        let iframe_variants: Vec<broadcast_hls::IFrameVariant> = self
+            .iframe_master_variant(iframe_playlist_name)?
+            .into_iter()
+            .collect();
+
+        let master = MasterPlaylist {
+            media,
+            variants,
+            iframe_variants,
+            ..Default::default()
+        };
+        master.to_m3u8().map_err(HlsMasterError::Render)
+    }
+
+    fn master_media(&self) -> (Vec<MediaRendition>, Option<ClosedCaptionsRef>) {
+        let audio: Vec<MediaRendition> = self
+            .audio_renditions
+            .iter()
+            .enumerate()
+            .map(|(i, decl)| self.audio_media_rendition(i, decl))
+            .collect();
+        let mut media = dedupe_rendition_names(audio);
+        media.extend(self.subtitle_media_renditions());
         let detected_captions = locked(&self.detected_closed_captions).clone();
         let scanned_without_captions = detected_captions.as_ref().is_some_and(Vec::is_empty);
         let caption_media =
             self.closed_caption_renditions(detected_captions.as_deref().unwrap_or_default());
         let captions_advertised = !caption_media.is_empty();
         media.extend(caption_media);
-
-        let audio_groups: Vec<String> = {
-            let mut g: Vec<String> = Vec::new();
-            for decl in &self.audio_renditions {
-                if !g.contains(&decl.group_id) {
-                    g.push(decl.group_id.clone());
-                }
-            }
-            g
-        };
-
         let closed_captions = if captions_advertised {
             Some(ClosedCaptionsRef::Group(
                 CLOSED_CAPTIONS_GROUP_ID.to_string(),
@@ -2575,93 +2517,203 @@ impl HlsOrigin {
         } else {
             None
         };
+        (media, closed_captions)
+    }
 
-        let mut variants: Vec<Variant> = Vec::new();
-        if audio_groups.is_empty() {
-            let bw = video_part_peak;
-            let bw = u32::try_from(bw)
-                .map_err(|_| HlsMasterError::BandwidthOverflow { bandwidth: bw })?;
-            let avg = video_avg.map(|a| a.min(bw));
+    fn master_window_snapshot(&self) -> (u64, u64, u128) {
+        let window = locked(&self.window);
+        (
+            window.peak_bandwidth_bps,
+            window.total_bytes,
+            window.total_duration_nanos,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn master_variants(
+        &self,
+        media_playlist_name: &str,
+        audio_groups: &[String],
+        video_part_peak: u64,
+        video_avg: Option<u32>,
+        primary_codecs: &Option<String>,
+        with_wvtt: &impl Fn(Option<String>) -> Option<String>,
+        subtitles_group: &Option<String>,
+        closed_captions: Option<ClosedCaptionsRef>,
+        extra_attrs: &[(String, broadcast_hls::AttrValue)],
+    ) -> Result<Vec<Variant>, HlsMasterError> {
+        let groups: Vec<Option<String>> = if audio_groups.is_empty() {
+            vec![None]
+        } else {
+            audio_groups.iter().cloned().map(Some).collect()
+        };
+        let has_siblings = !self.audio_sibling_origins.is_empty();
+        let mut variants: Vec<Variant> = Vec::with_capacity(groups.len());
+        for audio in groups {
+            let (audio_peak_max, audio_avg_max, audio_codecs) = match &audio {
+                Some(group) => self.audio_group_totals(group),
+                None => (0, 0, Vec::new()),
+            };
+            let group_peak = video_part_peak.saturating_add(audio_peak_max);
+            let bandwidth =
+                u32::try_from(group_peak).map_err(|_| HlsMasterError::BandwidthOverflow {
+                    bandwidth: group_peak,
+                })?;
+            let average_bandwidth = match &audio {
+                Some(_) => {
+                    let candidate = video_avg.unwrap_or(0) as u64 + u64::from(audio_avg_max);
+                    if candidate == 0 {
+                        None
+                    } else {
+                        Some(
+                            u32::try_from(candidate.min(u64::from(bandwidth))).unwrap_or(bandwidth),
+                        )
+                    }
+                }
+                None => video_avg.map(|a| a.min(bandwidth)),
+            };
+            let group_codecs = if has_siblings && audio.is_some() {
+                let mut all: Vec<String> = primary_codecs.iter().cloned().collect();
+                all.extend(audio_codecs);
+                if all.is_empty() {
+                    None
+                } else {
+                    Some(all.join(","))
+                }
+            } else {
+                primary_codecs.clone()
+            };
             variants.push(Variant {
-                bandwidth: bw,
-                average_bandwidth: avg,
-                codecs: with_wvtt(primary_codecs.clone()),
+                bandwidth,
+                average_bandwidth,
+                codecs: with_wvtt(group_codecs),
                 uri: media_playlist_name.to_string(),
-                audio: None,
+                audio,
                 video: None,
                 subtitles: subtitles_group.clone(),
-                closed_captions,
-                extra_attrs: extra_attrs.clone(),
+                closed_captions: closed_captions.clone(),
+                extra_attrs: extra_attrs.to_vec(),
                 resolution: *locked(&self.resolution),
                 frame_rate: self.effective_frame_rate(),
             });
+        }
+        Ok(variants)
+    }
+
+    fn master_hdr_extra_attrs(&self) -> Vec<(String, broadcast_hls::AttrValue)> {
+        match *locked(&self.video_range) {
+            Some(range) if matches!(range, VideoRange::Hlg | VideoRange::Pq) => vec![range.attr()],
+            _ => Vec::new(),
+        }
+    }
+
+    fn audio_media_rendition(&self, index: usize, decl: &AudioRenditionDecl) -> MediaRendition {
+        let sibling = self.audio_sibling_origins.get(index);
+        let audio_spec = sibling.and_then(|s| {
+            locked(&s.track_specs)
+                .iter()
+                .find(|t| !t.config.is_video())
+                .cloned()
+        });
+        let meta = audio_spec.as_ref().map(|t| t.audio_metadata());
+        let role = meta
+            .as_ref()
+            .map(|m| m.role)
+            .unwrap_or(transmux::AudioRole::Unknown);
+        let derived_iso = meta
+            .as_ref()
+            .and_then(|m| m.languages.first().map(|l| l.language.clone()))
+            .unwrap_or_else(|| "und".to_string());
+        // LANGUAGE must be a BCP 47 tag: canonicalise the ISO 639-2
+        // code from the PMT. NAME keeps the source code as before.
+        let derived_lang = bcp47_language(&derived_iso).unwrap_or_else(|| "und".to_string());
+        let language = if decl.language.is_empty() {
+            derived_lang.clone()
         } else {
-            for group in &audio_groups {
-                // Audio peak/average max over this group's sibling origins.
-                let mut audio_peak_max = 0u64;
-                let mut audio_avg_max = 0u32;
-                let mut audio_codecs: Vec<String> = Vec::new();
-                for (i, decl) in self.audio_renditions.iter().enumerate() {
-                    if decl.group_id != *group {
-                        continue;
-                    }
-                    if let Some(sib) = self.audio_sibling_origins.get(i) {
-                        sib.drain();
-                        let (peak, tb, td) = sib.window_snapshot();
-                        audio_peak_max = audio_peak_max.max(peak);
-                        if let Some(avg) = average_bandwidth_bps(tb, td) {
-                            audio_avg_max = audio_avg_max.max(avg);
-                        }
-                        if let Some(codec) = locked(&sib.codecs).clone()
-                            && !audio_codecs.contains(&codec)
-                        {
-                            audio_codecs.push(codec);
-                        }
-                    }
-                }
-                let group_peak = video_part_peak.saturating_add(audio_peak_max);
-                let group_bw =
-                    u32::try_from(group_peak).map_err(|_| HlsMasterError::BandwidthOverflow {
-                        bandwidth: group_peak,
-                    })?;
-                let group_avg_candidate = video_avg.unwrap_or(0) as u64 + u64::from(audio_avg_max);
-                let group_avg = if group_avg_candidate == 0 {
-                    None
-                } else {
-                    Some(
-                        u32::try_from(group_avg_candidate.min(u64::from(group_bw)))
-                            .unwrap_or(group_bw),
-                    )
-                };
-                let group_codecs = if has_siblings {
-                    let mut all: Vec<String> = primary_codecs.iter().cloned().collect();
-                    all.extend(audio_codecs);
-                    if all.is_empty() {
-                        None
-                    } else {
-                        Some(all.join(","))
-                    }
-                } else {
-                    primary_codecs.clone()
-                };
-                variants.push(Variant {
-                    bandwidth: group_bw,
-                    average_bandwidth: group_avg,
-                    codecs: with_wvtt(group_codecs),
-                    uri: media_playlist_name.to_string(),
-                    audio: Some(group.clone()),
-                    video: None,
-                    subtitles: subtitles_group.clone(),
-                    closed_captions: closed_captions.clone(),
-                    extra_attrs: extra_attrs.clone(),
-                    resolution: *locked(&self.resolution),
-                    frame_rate: self.effective_frame_rate(),
-                });
+            decl.language.clone()
+        };
+        let name_source = if decl.language.is_empty() {
+            derived_iso.clone()
+        } else {
+            decl.language.clone()
+        };
+        let name = if decl.name.is_empty() {
+            if role == transmux::AudioRole::AudioDescription {
+                format!("{} (AD)", name_source)
+            } else {
+                name_source.clone()
+            }
+        } else {
+            decl.name.clone()
+        };
+        let characteristics = if decl.characteristics.is_empty() {
+            if role == transmux::AudioRole::AudioDescription {
+                vec!["public.accessibility.describes-video".to_string()]
+            } else {
+                Vec::new()
+            }
+        } else {
+            decl.characteristics.clone()
+        };
+        let channels = decl.channels.clone().or_else(|| {
+            audio_spec
+                .as_ref()
+                .and_then(|t| channel_count_string(&t.config))
+        });
+        let mut m = MediaRendition::default();
+        m.media_type = MediaType::Audio;
+        m.uri = Some(decl.uri.clone());
+        m.group_id = decl.group_id.clone();
+        m.language = Some(language);
+        m.name = name;
+        m.default = decl.default;
+        m.autoselect = decl.autoselect;
+        m.channels = channels;
+        m.characteristics = characteristics;
+        m
+    }
+
+    fn audio_groups(&self) -> Vec<String> {
+        let mut g: Vec<String> = Vec::new();
+        for decl in &self.audio_renditions {
+            if !g.contains(&decl.group_id) {
+                g.push(decl.group_id.clone());
             }
         }
+        g
+    }
 
-        // I-frame variant, only when the I-frame playlist is available.
-        let mut iframe_variants: Vec<broadcast_hls::IFrameVariant> = Vec::new();
+    /// Peak and average bits/sec maxima over `group`'s sibling origins, plus
+    /// their distinct codec strings.
+    fn audio_group_totals(&self, group: &str) -> (u64, u32, Vec<String>) {
+        let mut audio_peak_max = 0u64;
+        let mut audio_avg_max = 0u32;
+        let mut audio_codecs: Vec<String> = Vec::new();
+        for (i, decl) in self.audio_renditions.iter().enumerate() {
+            if decl.group_id != group {
+                continue;
+            }
+            if let Some(sib) = self.audio_sibling_origins.get(i) {
+                sib.drain();
+                let (peak, tb, td) = sib.window_snapshot();
+                audio_peak_max = audio_peak_max.max(peak);
+                if let Some(avg) = average_bandwidth_bps(tb, td) {
+                    audio_avg_max = audio_avg_max.max(avg);
+                }
+                if let Some(codec) = locked(&sib.codecs).clone()
+                    && !audio_codecs.contains(&codec)
+                {
+                    audio_codecs.push(codec);
+                }
+            }
+        }
+        (audio_peak_max, audio_avg_max, audio_codecs)
+    }
+
+    fn iframe_master_variant(
+        &self,
+        iframe_playlist_name: Option<&str>,
+    ) -> Result<Option<broadcast_hls::IFrameVariant>, HlsMasterError> {
         if let Some(iframe_name) = iframe_playlist_name
             && self.iframe_playlist_available()
         {
@@ -2682,30 +2734,17 @@ impl HlsOrigin {
                 let iframe_average =
                     average_bandwidth_bps(iframe_total_bytes, iframe_total_duration_nanos)
                         .map(|avg| avg.min(iframe_bandwidth));
-                let mut iframe_extra: Vec<(String, broadcast_hls::AttrValue)> = Vec::new();
-                if let Some(range) = *locked(&self.video_range)
-                    && matches!(range, VideoRange::Hlg | VideoRange::Pq)
-                {
-                    iframe_extra.push(range.attr());
-                }
-                iframe_variants.push(broadcast_hls::IFrameVariant {
+                return Ok(Some(broadcast_hls::IFrameVariant {
                     bandwidth: iframe_bandwidth,
                     average_bandwidth: iframe_average,
                     codecs: locked(&self.video_codecs).clone(),
                     resolution: *locked(&self.resolution),
                     uri: iframe_name.to_string(),
-                    extra_attrs: iframe_extra,
-                });
+                    extra_attrs: self.master_hdr_extra_attrs(),
+                }));
             }
         }
-
-        let master = MasterPlaylist {
-            media,
-            variants,
-            iframe_variants,
-            ..Default::default()
-        };
-        master.to_m3u8().map_err(HlsMasterError::Render)
+        Ok(None)
     }
 
     fn subtitle_media_renditions(&self) -> Vec<MediaRendition> {
