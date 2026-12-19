@@ -3,6 +3,8 @@
 All notable changes to `multimux-cli` will be documented in this file.
 
 ## [Unreleased]
+
+## [0.21.2] - 2026-12-19
 ### Added
 
 - `--udp-push <URL>` quick-start flag: pushes the route's MPEG-2 TS to `udp://host:port` (raw TS) or `rtp://host:port` (RFC 2250 RTP) as a `udp_push` output (issue #5018).

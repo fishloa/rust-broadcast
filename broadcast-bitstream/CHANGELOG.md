@@ -7,6 +7,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-19
 ### Added
 
 - `ac3_syncframe::frame_crc_ok`: whether a whole AC-3 or E-AC-3 syncframe's `crc2` checks out (ATSC A/52-2018 / ETSI TS 102 366 §4.4.5.2, §E.2.2; the CRC after the 16-bit syncword drives the register to zero) — the predicate a demuxer uses to keep a CRC-valid syncframe from a damaged PES unit (#5053, #5057). It is reached through the module path only, not re-exported at the crate root.

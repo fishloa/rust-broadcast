@@ -1,6 +1,6 @@
 [package]
 name         = "multimux"
-version      = "0.23.1"
+version      = "0.23.2"
 edition      = "2024"
 rust-version.workspace = true
 license      = "MIT OR Apache-2.0"
@@ -19,13 +19,13 @@ rustdoc-args = ["--cfg", "docsrs"]
 # `flv_sequence_header_payloads` / `flv_frame_payloads`, which do not
 # exist in 0.23.0 (verified at the tag). Published multimux 0.8.0 shipped
 # with the understated `"0.23"` bound.
-transmux          = { path = "../transmux",     version = "0.36.0", features = ["serde"] }
+transmux          = { path = "../transmux",     version = "0.35.2", features = ["serde"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1" }
 isobmff           = { path = "../isobmff",       version = "0.2.1", default-features = false }
 isobmff-tokio     = { path = "../isobmff-tokio", version = "0.2.0" }
 # Smooth manifest rendering (`output::smooth`) and the Smooth-pull encryption
 # probe: the single XML dependency of the crates that read or write XML.
-container-probe   = { path = "../container-probe", version = "0.8.1" }
+container-probe   = { path = "../container-probe", version = "0.8.2" }
 # HLS (M3U8) playlist syntax (issue #878): `source::hls_pull` builds/parses
 # playlists via this crate directly rather than through `transmux`.
 broadcast-hls     = { path = "../broadcast-hls", version = "0.11.1" }
@@ -35,12 +35,12 @@ broadcast-hls     = { path = "../broadcast-hls", version = "0.11.1" }
 # of per-run `DashPackager` documents.
 broadcast-dash    = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-smooth  = { path = "../broadcast-smooth", version = "0.5.1" }
-smooth-runtime    = { path = "../smooth-runtime", version = "0.6.1", features = ["server"] }
-rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.16.0", features = ["tokio"] }
+smooth-runtime    = { path = "../smooth-runtime", version = "0.6.2", features = ["server"] }
+rtsp-runtime      = { path = "../rtsp-runtime",  version = "0.16.1", features = ["tokio"] }
 # RTMP push ingest (`source::rtmp`, issue #738): the `tokio` feature pulls
 # `rtmp_runtime::io::AsyncRtmpServer`/`RtmpConnection`, the real-socket
 # adapter over the sans-IO `ServerSession`.
-rtmp-runtime      = { path = "../rtmp-runtime",  version = "0.14.1", features = ["tokio"] }
+rtmp-runtime      = { path = "../rtmp-runtime",  version = "0.14.2", features = ["tokio"] }
 # SRT push/pull ingest (`source::srt`, issue #739): the `tokio` feature
 # pulls `srt_runtime::io::{SrtListener, SrtSocket}`, the real-socket adapter
 # over the sans-IO ARQ/TSBPD/handshake engines.
@@ -56,15 +56,15 @@ srt-runtime       = { path = "../srt-runtime",   version = "0.14.1", features = 
 # `HlsOrigin::closed_segments()`, which do not exist in the published
 # 0.5.0 (verified: 0 hits at the hls-runtime-v0.5.0 tag). hls-runtime
 # must publish 0.6.0 before multimux can publish.
-hls-runtime       = { path = "../hls-runtime",   version = "0.18.1", features = ["std", "serde", "server"] }
+hls-runtime       = { path = "../hls-runtime",   version = "0.18.2", features = ["std", "serde", "server"] }
 # DASH-pull policy core (`source::dash_pull`): MPD parsing, segment addressing
 # for every Period and selected AdaptationSet, the UTC clock ladder, live
 # refresh/join/availability and failure classification. `dash_pull` keeps the
 # tokio loop and the media-plane mapping; the core is sans-IO.
-dash-runtime      = { path = "../dash-runtime", version = "0.9.1", features = ["server"] }
+dash-runtime      = { path = "../dash-runtime", version = "0.9.2", features = ["server"] }
 # TS-over-HTTP pull policy core (`source::ts_http`): finite/VOD detection and
 # the post-establishment stall decision; the demuxer stays `ts_program`.
-broadcast-client  = { path = "../broadcast-client", version = "0.10.2" }
+broadcast-client  = { path = "../broadcast-client", version = "0.10.3" }
 # Needed directly (not just via hls-runtime/transmux) by `source::hls_pull`
 # to recover `TrackSpec`s from a pulled stream's init segment via
 # `Mp4Demux::unpackage` (the `Unpackage` trait) — issue #663 P3c.
@@ -75,12 +75,12 @@ broadcast-client  = { path = "../broadcast-client", version = "0.10.2" }
 # that floor, tracking the current published line; same caret bucket, so it
 # is not an epoch change.
 broadcast-common  = { path = "../broadcast-common", version = "15.3.0", features = ["lang", "base64"] }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", features = ["socket2"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", features = ["socket2"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2" }
 # The media-plane ingress traits this crate's sources port onto (plan step
 # 5a): `Dialer`/`Listener`/`IngestSession`/`IngestDriver`/`ListenDriver`, and
 # the `Trunk` every ported session publishes into.
-media-plane       = { path = "../media-plane", version = "0.16.1", features = ["std"] }
+media-plane       = { path = "../media-plane", version = "0.16.2", features = ["std"] }
 bytes             = "1"
 # Shared Basic/Digest/Bearer auth model + challenge/response helper
 # (`source::http_auth`, issue #663 P3b/P3c) — the same crate `rtsp-runtime`
@@ -184,21 +184,21 @@ rtp-packet        = { path = "../rtp-packet", version = "0.11.1", default-featur
 # The DVR archive (format, writer roll/retention state machine, catch-up read
 # planning) and its blocking `fs` adapter: `route` records through
 # `FsRecorder`, `output::catchup` reads through `FsArchive`.
-dvr-runtime       = { path = "../dvr-runtime", version = "0.3.1", features = ["fs"] }
+dvr-runtime       = { path = "../dvr-runtime", version = "0.3.2", features = ["fs"] }
 # The EIT present/following tracker (`epg`, behind `jiff`) a program runs
 # while its DVR recorder waits to be created, and the EIT event names
 # `dvr-runtime` records into the archive's `EXT-X-DATERANGE` titles:
 # `legacy-charsets` keeps KS X 1001 / GB-2312 / Big5 names decoding
 # (dvr-runtime itself does not enable it). Also used by the
 # `source::split_subtitle` and `source::segment` tests.
-dvb-si            = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["std", "ts", "jiff", "legacy-charsets"] }
+dvb-si            = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["std", "ts", "jiff", "legacy-charsets"] }
 # PCR pacer of the TS push targets (issue #5018): `pacer::PcrPacer` placed
 # between the muxer and the socket.
-buffering-runtime = { path = "../buffering-runtime", version = "0.7.0" }
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.1" }
 # TS packet framing: the datagram and packet sizes the push transports and the
 # TS-carrying sources chunk by.
-mpeg-ts           = { path = "../mpeg-ts", version = "0.12.1" }
-mpeg-ps           = { path = "../mpeg-ps", version = "0.12.1" }
+mpeg-ts           = { path = "../mpeg-ts", version = "0.12.2" }
+mpeg-ps           = { path = "../mpeg-ps", version = "0.12.2" }
 # Canonical timed-metadata event types (issue #969): `source::scte35` /
 # `route` ingest `timed_metadata::TimedEvent` values into the trunk's event
 # log, and `origin::resource::inject_segment_events` pattern-matches on
@@ -249,7 +249,7 @@ name = "custom_scheme"
 
 [dev-dependencies]
 rcgen            = { version = "0.14", default-features = false, features = ["ring", "pem"] }
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "isobmff"] }
 quick-xml         = { workspace = true }
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
@@ -258,7 +258,7 @@ workspace-guards = { path = "../workspace-guards" }
 # test time (it cannot be committed) and `test-alloc` reports the peak.
 test-harness = { path = "../test-harness" }
 test-alloc   = { path = "../test-alloc" }
-transmux = { path = "../transmux", version = "0.36.0", features = ["sample-aes"] }
+transmux = { path = "../transmux", version = "0.35.2", features = ["sample-aes"] }
 # webrtc-runtime's fault-injection hooks for this crate's unit tests (inert
 # without `media`, so this pulls nothing extra into builds without whip/whep).
 webrtc-runtime   = { path = "../webrtc-runtime", version = "0.12.1", default-features = false, features = ["test-seams"] }
@@ -296,9 +296,9 @@ rtc-dtls         = "0.21"
 # The independent DASH MPD validator `multimux/tests/it/dash_sliding_window.rs` runs over
 # every MPD the origin emits as the window slides (#1058). Dev-only;
 # media-doctor does not depend on multimux (no cycle).
-media-doctor     = { path = "../media-doctor", version = "0.21.0", default-features = false, features = ["std"] }
+media-doctor     = { path = "../media-doctor", version = "0.20.2", default-features = false, features = ["std"] }
 
-dvb-conformance  = { path = "../dvb-conformance", version = "17.3.0", default-features = false, features = ["std"] }
+dvb-conformance  = { path = "../dvb-conformance", version = "17.4.0", default-features = false, features = ["std"] }
 # `socket2` sockets in the test hosts (`SockRef::recv_buffer_size` so
 # `udp_bind.rs` can prove the requested `SO_RCVBUF` was APPLIED, `SockRef` for
 # the rtmp read-failure harness, `Socket::new` for the RTSP push bounds).
@@ -307,7 +307,7 @@ dvb-conformance  = { path = "../dvb-conformance", version = "17.3.0", default-fe
 socket2          = { workspace = true, features = ["all"] }
 # `ProgramId` for the SPTS program in `multimux/tests/it/origin_gzip.rs` (already a
 # dependency of the library, so no new lock entry).
-media-plane         = { path = "../media-plane", version = "0.16.1", default-features = false, features = ["std", "test-support"] }
+media-plane         = { path = "../media-plane", version = "0.16.2", default-features = false, features = ["std", "test-support"] }
 # `parking_lot::Mutex` so a test can prove the no-poison
 # property directly (the library uses it internally but does not re-export it).
 parking_lot      = "0.13"

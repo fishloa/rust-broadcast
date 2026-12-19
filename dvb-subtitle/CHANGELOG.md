@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.1] - 2026-12-19
 Targets 0.12.0 (breaking; the date is stamped at release sign-off). EN 300 743
 V1.6.1 correctness: one refuse-or-report policy, typed options for gated
 fields, exact CLUT colour and conformance reporting.

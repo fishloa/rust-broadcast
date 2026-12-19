@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.12.2] - 2026-12-19
 ### Added
 
 - `pcr::PcrTimeline::new_confirming` and `pcr::Placement::Unconfirmed`: a timeline that holds an unflagged PCR step outside `0..=max_step` back instead of re-anchoring on it; the next PCR either confirms the jump (a forward step within `max_step` from the held-back value re-anchors and reports `PcrEvent::Jump` at the held-back packet's position) or is back on the old time base (an ordinary forward step: the held-back PCR was a lone outlier). A flagged PCR and a `PCR_PID` change still re-anchor at once. `new` keeps its immediate re-anchor, so every existing caller is unchanged (#5021).

@@ -9,39 +9,39 @@ publish = false
 description = "Shared test harnesses for workspace integration tests (unpublished)."
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc", "ac3"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "ac3"] }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std"] }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["std"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-broadcast-client = { path = "../broadcast-client", version = "0.10.2" }
-buffering-runtime = { path = "../buffering-runtime", version = "0.7.0" }
-hls-runtime = { path = "../hls-runtime", version = "0.18.1" }
+broadcast-client = { path = "../broadcast-client", version = "0.10.3" }
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.1" }
+hls-runtime = { path = "../hls-runtime", version = "0.18.2" }
 srt-runtime = { path = "../srt-runtime", version = "0.14.1", features = ["link"] }
-rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.0" }
+rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.1" }
 broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
 broadcast-hls = { path = "../broadcast-hls", version = "0.11.1" }
-container-probe = { path = "../container-probe", version = "0.8.1" }
-dash-runtime = { path = "../dash-runtime", version = "0.9.1" }
-dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["std", "ts"] }
-smooth-runtime = { path = "../smooth-runtime", version = "0.6.1" }
+container-probe = { path = "../container-probe", version = "0.8.2" }
+dash-runtime = { path = "../dash-runtime", version = "0.9.2" }
+dvb-si = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["std", "ts"] }
+smooth-runtime = { path = "../smooth-runtime", version = "0.6.2" }
 broadcast-dash = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.1" }
-rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.1", features = ["target"] }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.2", features = ["target"] }
 test-fixtures = { path = "../test-fixtures" }
 bytes = { version = "1", default-features = false }
 jiff = { version = "1", default-features = false, features = ["std"] }
 url = "2"
-media-plane = { path = "../media-plane", version = "0.16.1", features = ["std"] }
+media-plane = { path = "../media-plane", version = "0.16.2", features = ["std"] }
 isobmff = { path = "../isobmff", version = "0.2.1", default-features = false }
-transmux = { path = "../transmux", version = "0.36.0", features = ["cli"] }
+transmux = { path = "../transmux", version = "0.35.2", features = ["cli"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1" }
-mpeg-ps = { path = "../mpeg-ps", version = "0.12.1" }
-mpeg-pes = { path = "../mpeg-pes", version = "0.12.0", default-features = false }
+mpeg-ps = { path = "../mpeg-ps", version = "0.12.2" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.11.1", default-features = false }
 
 [dev-dependencies]
 test-alloc = { path = "../test-alloc" }
 # `Pcr`/`Pid` for the collector equality test's PCR field.
-mpeg-ts = { path = "../mpeg-ts", version = "0.12.1", default-features = false }
+mpeg-ts = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
 
 [lints]
 workspace = true

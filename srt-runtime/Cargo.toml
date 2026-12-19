@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 thiserror = { version = "2", default-features = false }
 # Seed-derived identifiers: the sans-IO link turns a host's entropy seed into a per-attempt SRT

@@ -1,6 +1,6 @@
 [package]
 name         = "transmux"
-version      = "0.36.0"
+version      = "0.35.2"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -16,7 +16,7 @@ readme       = "README.md"
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["base64"] }
 # The bitstream parsers that used to be private modules here (the bit reader,
 # NAL classification, Annex B conversion, access-unit splitting).
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc", "vvc", "av1", "vp9", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "vvc", "av1", "vp9", "aac", "ac3", "ac4", "dts", "mpegh", "mpeg2", "mpeg-audio", "isobmff"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 thiserror  = { version = "2", default-features = false }
 # Calendar and duration handling (SP5): CLI availabilityStartTime, xs:duration parse/build. `std`-only, so the no_std core is unaffected.
@@ -35,13 +35,13 @@ broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1", defaul
 # set, sample tables, CENC boxes). It sits below transmux (broadcast-common +
 # thiserror only), so a box-only consumer need not pull in the muxing hub.
 isobmff    = { path = "../isobmff", version = "0.2.1", default-features = false }
-mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.1", default-features = false }
-mpeg-pes   = { path = "../mpeg-pes", version = "0.12.0", default-features = false }
-mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.1", default-features = false, optional = true }
+mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.2", default-features = false }
+mpeg-pes   = { path = "../mpeg-pes", version = "0.11.1", default-features = false }
+mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.2", default-features = false, optional = true }
 # SMPTE ST 2038 ANC data in a TS: the `anc_data_descriptor` tag and the "VANC"
 # registration the TS muxer recognises a PTS-bearing ANC stream by. st291 does
 # not depend on transmux (no cycle).
-st291      = { path = "../st291",    version = "0.11.0", default-features = false, features = ["ts"] }
+st291      = { path = "../st291",    version = "0.11.1", default-features = false, features = ["ts"] }
 rtp-packet = { path = "../rtp-packet", version = "0.11.1", default-features = false, optional = true }
 bytes      = { version = "1", default-features = false }
 # Caption presence detection (`caption_detect`): `cc_data()` triplets and the 708 service decoder.
@@ -50,7 +50,7 @@ cc-data    = { path = "../cc-data", version = "0.12.1", default-features = false
 # reuses dvb-si's `iso_639_language_descriptor` + `supplementary_audio_descriptor`
 # parsers instead of re-parsing. dvb-si does not depend on transmux (no cycle);
 # `no_std`+`alloc` with default features off.
-dvb-si     = { path = "../dvb-si", version = "17.3.0", default-features = false }
+dvb-si     = { path = "../dvb-si", version = "17.4.0", default-features = false }
 # XML codec for the DASH MPD / Smooth Streaming / PlayReady WRMHEADER paths: the
 # only XML dependency of the crates that read or write XML (transmux,
 # dvb-mabr, ttml-subtitle, multimux). std-only (quick-xml needs std).
@@ -72,12 +72,12 @@ clap       = { workspace = true, optional = true, features = ["derive"] }
 # handshake, chunk stream, protocol control messages and AMF0 commands live in
 # rtmp-runtime, whose core is no_std + alloc. rtmp-runtime does not depend on
 # transmux, so there is no cycle.
-rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.1", default-features = false, optional = true }
+rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.2", default-features = false, optional = true }
 # `cli` container detection (issue #960 / audit r05-W29): the CLI's
 # `detect_container` used a fixed-offset TS check that missed M2TS (192-byte
 # stride) and mid-packet captures; `container-probe` is the crate built to
 # replace exactly that. Optional so the `no_std` library build stays free of it.
-container-probe = { path = "../container-probe", version = "0.8.1", default-features = false, optional = true }
+container-probe = { path = "../container-probe", version = "0.8.2", default-features = false, optional = true }
 # Typed MISB ST 0601 packets (`Sample::misb`): the framing, the checksum
 # verdict, the items in wire order and the telemetry getters live in that
 # crate; this one only hands it the bytes. `no_std` + alloc.
@@ -168,7 +168,7 @@ test-harness = { path = "../test-harness" }
 # RTP send pacing gate (`tests/it/rtp_pacing_fixture.rs`, #5019): the pacer
 # lives in buffering-runtime beside the PCR pacer; dev-only.
 buffering-runtime = { path = "../buffering-runtime" }
-container-probe = { path = "../container-probe", version = "0.8.1" }
+container-probe = { path = "../container-probe", version = "0.8.2" }
 # `tests/it/rtp.rs` / `golden_wire.rs` render the session description over
 # `rtp_run::RtpOutput::medias` with the one workspace builder (`rtsp-runtime::sdp`).
 # Dev-only: transmux itself never depends on the RTSP crate.

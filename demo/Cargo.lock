@@ -58,7 +58,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-bitstream"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "broadcast-core",
  "isobmff",
@@ -123,7 +123,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-net"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "broadcast-core",
  "thiserror",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "container-probe"
-version = "0.8.1"
+version = "0.8.2"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-core",
@@ -272,7 +272,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-conformance"
-version = "17.3.0"
+version = "17.4.0"
 dependencies = [
  "broadcast-bitstream",
  "broadcast-common",
@@ -307,7 +307,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-si"
-version = "17.3.0"
+version = "17.4.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -321,7 +321,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-subtitle"
-version = "0.12.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -558,7 +558,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-pes"
-version = "0.12.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -569,7 +569,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ps"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -582,7 +582,7 @@ dependencies = [
 
 [[package]]
 name = "mpeg-ts"
-version = "0.12.1"
+version = "0.12.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -648,7 +648,7 @@ dependencies = [
 
 [[package]]
 name = "rtmp-runtime"
-version = "0.14.1"
+version = "0.14.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "st291"
-version = "0.11.0"
+version = "0.11.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -859,7 +859,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.36.0"
+version = "0.35.2"
 dependencies = [
  "aes",
  "broadcast-bitstream",

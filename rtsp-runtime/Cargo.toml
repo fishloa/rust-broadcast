@@ -1,6 +1,6 @@
 [package]
 name    = "rtsp-runtime"
-version = "0.16.0"
+version = "0.16.1"
 edition = "2024"
 description = "Sans-IO RTSP 1.0 (RFC 2326) session engine — driveable client + server state machines, interleaved RTP/RTCP framing, Basic/Digest/Bearer auth (via broadcast-auth), over the rtsp-types codec; optional tokio (+ rustls) socket adapter."
 license      = "MIT OR Apache-2.0"
@@ -20,7 +20,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 rtsp-types = "0.2"
 broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["url"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["url"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 thiserror  = "2"
 memchr     = "2"
@@ -50,7 +50,7 @@ futures-util  = { workspace = true, optional = true, features = ["sink", "std"] 
 bytes         = { version = "1", default-features = false, features = ["std"] }
 # Send pacing for interleaved RTP in the tokio adapter (#5019): the sans-IO
 # pacer sits beside the PCR pacer in buffering-runtime; the core needs none.
-buffering-runtime = { path = "../buffering-runtime", version = "0.7.0", default-features = false, optional = true }
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.1", default-features = false, optional = true }
 
 [features]
 default = []

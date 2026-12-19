@@ -26,7 +26,7 @@ ignored = ["md-5"]
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 # The shared time-unit ratios (`units`).
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["base64"] }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["url"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["url"] }
 # Wall-clock type of `Verifier::digest` / `Verifier::signed_url` and the signed-URL expiry gate.
 jiff = { version = "1", default-features = false, features = ["std"] }
 http-auth = { version = "0.1", default-features = false, features = ["basic-scheme", "digest-scheme"] }

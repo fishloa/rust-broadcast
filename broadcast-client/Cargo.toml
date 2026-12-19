@@ -1,6 +1,6 @@
 [package]
 name    = "broadcast-client"
-version = "0.10.2"
+version = "0.10.3"
 edition = "2024"
 description = "Generic sans-IO client session: auth, redirects, and TS-over-HTTP, HLS, DASH, Smooth, RTMP, RTSP, UDP/RTP and SRT sources."
 license      = "MIT OR Apache-2.0"
@@ -17,26 +17,26 @@ features = ["serde"]
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc", "isobmff"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc", "isobmff"] }
 broadcast-common  = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std", "jiff", "lang"] }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["jiff", "http-date", "url", "std"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["jiff", "http-date", "url", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 broadcast-dash     = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-auth     = { path = "../broadcast-auth", version = "0.11.0" }
-transmux           = { path = "../transmux", version = "0.36.0", default-features = false, features = ["std", "flv", "rtp"] }
-dvb-si             = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts", "std"] }
-mpeg-ts            = { path = "../mpeg-ts", version = "0.12.1", default-features = false, features = ["std"] }
-buffering-runtime  = { path = "../buffering-runtime", version = "0.7.0", default-features = false, features = ["std"] }
-hls-runtime        = { path = "../hls-runtime", version = "0.18.1" }
+transmux           = { path = "../transmux", version = "0.35.2", default-features = false, features = ["std", "flv", "rtp"] }
+dvb-si             = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts", "std"] }
+mpeg-ts            = { path = "../mpeg-ts", version = "0.12.2", default-features = false, features = ["std"] }
+buffering-runtime  = { path = "../buffering-runtime", version = "0.7.1", default-features = false, features = ["std"] }
+hls-runtime        = { path = "../hls-runtime", version = "0.18.2" }
 isobmff           = { path = "../isobmff", version = "0.2.1", features = ["std"] }
 
-dash-runtime       = { path = "../dash-runtime", version = "0.9.1" }
+dash-runtime       = { path = "../dash-runtime", version = "0.9.2" }
 broadcast-hls      = { path = "../broadcast-hls", version = "0.11.1" }
-smooth-runtime     = { path = "../smooth-runtime", version = "0.6.1" }
-rtsp-runtime       = { path = "../rtsp-runtime", version = "0.16.0", default-features = false }
+smooth-runtime     = { path = "../smooth-runtime", version = "0.6.2" }
+rtsp-runtime       = { path = "../rtsp-runtime", version = "0.16.1", default-features = false }
 rtp-packet         = { path = "../rtp-packet", version = "0.11.1", default-features = false, features = ["std"] }
 srt-runtime        = { path = "../srt-runtime", version = "0.14.1", default-features = false, features = ["std", "crypto", "link"] }
-rtmp-runtime       = { path = "../rtmp-runtime", version = "0.14.1", default-features = false, features = ["target"] }
+rtmp-runtime       = { path = "../rtmp-runtime", version = "0.14.2", default-features = false, features = ["target"] }
 rustls-pki-types  = { version = "1", default-features = false, features = ["alloc"] }
 zeroize            = { version = "1", default-features = false, features = ["alloc"] }
 url                = "2"
@@ -55,10 +55,10 @@ srt-runtime = { path = "../srt-runtime", version = "0.14.1", features = ["tokio"
 test-fixtures = { path = "../test-fixtures" }
 test-harness = { path = "../test-harness" }
 test-alloc = { path = "../test-alloc" }
-buffering-runtime = { path = "../buffering-runtime", version = "0.7.0" }
-transmux = { path = "../transmux", version = "0.36.0" }
+buffering-runtime = { path = "../buffering-runtime", version = "0.7.1" }
+transmux = { path = "../transmux", version = "0.35.2" }
 broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
-rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.0", default-features = false }
+rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.1", default-features = false }
 sdp-types = { workspace = true }
 rtsp-types = "0.2"
 url = "2"

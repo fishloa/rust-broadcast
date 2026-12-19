@@ -4,6 +4,11 @@ All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
 
+## [0.9.2] - 2026-12-19
+
+### Changed
+- Dependency/epoch bump only (follows broadcast-net, container-probe, media-plane, transmux); no functional change.
+
 ## [0.9.1] - 2026-12-17
 ### Changed
 

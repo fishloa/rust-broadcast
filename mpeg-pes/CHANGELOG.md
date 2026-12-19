@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.11.1] - 2026-12-19
 ### Added
 
 - `StreamId::is_padding_stream`: true for `padding_stream` (0xBE, ISO/IEC 13818-1 Table 2-22), the PES of stuffing bytes that carries no elementary-stream data (§2.4.3.7) (#5037).

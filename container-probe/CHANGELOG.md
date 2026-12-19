@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.2] - 2026-12-19
+
+### Changed
+- Dependency/epoch bump only (follows broadcast-bitstream, mpeg-pes, mpeg-ts); no functional change.
+
 ## [0.8.1] - 2026-12-17
 ### Changed
 
