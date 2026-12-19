@@ -4,8 +4,6 @@
 //! `private/specs-verified/etsi/ac4/ts-103-190-2-v1.3.1-annex-e-ac4-dsi-v1.md`
 //! §E.11.1–§E.11.2.
 
-#[allow(unused_imports)]
-use super::Ac4SubstreamChannelDsi as _Unused;
 use super::bitrate::{Reader, Writer};
 use super::sf::Ac4DsiSfMultiplier;
 use crate::error::{Error, Result};
@@ -16,13 +14,16 @@ const FLAG_BITS: u32 = 1;
 const N_SUBSTREAMS_BITS: u32 = 8;
 const DSI_SF_MULTIPLIER_BITS: u32 = 2;
 const BITRATE_INDICATOR_BITS: u32 = 5;
-const RESERVED_ZERO_BITS: u32 = 6;
+const RESERVED_BITS: u32 = 6;
+/// Byte width of a `language_tag_bytes` entry / `language_tag_bytes` byte.
+const LANGUAGE_TAG_BYTE_BITS: u32 = 8;
 const CHANNEL_GROUP_BITS: u32 = 18;
 const N_DMX_BITS: u32 = 4;
 const N_UMX_BITS: u32 = 6;
 const CONTENT_CLASSIFIER_BITS: u32 = 3;
 const LANGUAGE_TAG_BYTES_BITS: u32 = 6;
-const LANGUAGE_TAG_MAX: usize = 63;
+/// `n_language_tag_bytes` is a 6-bit field: at most `(1 << 6) - 1` bytes.
+const LANGUAGE_TAG_RANGE_BASE: usize = 1;
 
 /// One substream inside an `ac4_substream_group_dsi()` (§E.11.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -185,10 +186,10 @@ impl Ac4SubstreamDsi {
             None
         };
         let (channel, objects) = if b_channel_coded {
-            let _reserved = r.bits(RESERVED_ZERO_BITS, "reserved_zero")?;
-            let channel_groups =
-                u32::try_from(r.bits(CHANNEL_GROUP_BITS, "dsi_substream_channel_groups")?)
-                    .map_err(|_| super::overflow("dsi_substream_channel_groups"))?;
+            let _reserved = r.bits(RESERVED_BITS, "reserved_zero")?;
+            let channel_groups_raw = r.bits(CHANNEL_GROUP_BITS, "dsi_substream_channel_groups")?;
+            let channel_groups = u32::try_from(channel_groups_raw)
+                .map_err(|_| super::overflow("dsi_substream_channel_groups", channel_groups_raw))?;
             (Some(Ac4SubstreamChannelDsi { channel_groups }), None)
         } else {
             let b_ajoc = r.flag("b_ajoc")?;
@@ -252,7 +253,7 @@ impl Ac4SubstreamDsi {
             let channel = self.channel.as_ref().ok_or(Error::InvalidInput(
                 "ac4_substream_group_dsi: b_channel_coded set without channel fields",
             ))?;
-            w.write_bits(0, RESERVED_ZERO_BITS, "reserved_zero")?;
+            w.write_bits(0, RESERVED_BITS, "reserved_zero")?;
             w.write_bits(
                 u64::from(channel.channel_groups),
                 CHANNEL_GROUP_BITS,
@@ -369,7 +370,7 @@ fn parse_content_type(r: &mut Reader<'_>) -> Result<Option<Ac4SubstreamContentTy
     if r.flag("b_language_indicator")? {
         let n = usize::from(r.u8(LANGUAGE_TAG_BYTES_BITS, "n_language_tag_bytes")?);
         for _ in 0..n {
-            language_tag.push(r.u8(8, "language_tag_bytes")?);
+            language_tag.push(r.u8(LANGUAGE_TAG_BYTE_BITS, "language_tag_bytes")?);
         }
     }
     Ok(Some(Ac4SubstreamContentTypeDsi {
@@ -391,7 +392,9 @@ fn write_content_type(w: &mut Writer, section: Option<&Ac4SubstreamContentTypeDs
     if section.language_tag.is_empty() {
         return w.write_bool(false, "b_language_indicator");
     }
-    if section.language_tag.len() > LANGUAGE_TAG_MAX {
+    let language_tag_max =
+        (LANGUAGE_TAG_RANGE_BASE << LANGUAGE_TAG_BYTES_BITS) - LANGUAGE_TAG_RANGE_BASE;
+    if section.language_tag.len() > language_tag_max {
         return Err(Error::InvalidInput(
             "ac4_substream_group_dsi: language tag longer than 63 bytes",
         ));
@@ -403,7 +406,7 @@ fn write_content_type(w: &mut Writer, section: Option<&Ac4SubstreamContentTypeDs
         "n_language_tag_bytes",
     )?;
     for &b in &section.language_tag {
-        w.write_bits(u64::from(b), 8, "language_tag_bytes")?;
+        w.write_bits(u64::from(b), LANGUAGE_TAG_BYTE_BITS, "language_tag_bytes")?;
     }
     Ok(())
 }

@@ -30,7 +30,7 @@ const PAYLOAD_BASE_EXT_BITS: u32 = 3;
 const SHORT_PROGRAM_ID_BITS: u32 = 16;
 const PROGRAM_UUID_BYTES: usize = 16;
 /// Width of one `variable_bits(2)` extension group.
-const VAR_BITS_2: u32 = 2;
+const VAR_EXTENSION_WIDTH: u32 = 2;
 /// `emdf_payloads_substream_info` substream_index width (§4.2.3.10).
 const SUBSTREAM_INDEX_BITS: u32 = 2;
 /// `emdf_info` `emdf_version` (2 bits) and `key_id` (3 bits) — §4.2.3.5.
@@ -44,6 +44,10 @@ const KEY_ID_EXT_BITS: u32 = 3;
 /// `1 << (2 * (n - 1))` whole reserved bytes (§4.2.14.15, Table 80).
 const EMDF_LENGTH_BITS: u32 = 2;
 const EMDF_LENGTH_SHIFT: u32 = 2;
+/// `n_presentations = variable_bits(2) + 2` (§6.2.1.1).
+const N_PRESENTATIONS_BASE: u64 = 2;
+/// `substream_index` value `3` adds `variable_bits(2)` (§4.2.3.10).
+const SUBSTREAM_INDEX_EXTENDED: u8 = 3;
 
 /// `sequence_counter`, `wait_frames`, `br_code`, `fs_index`, `frame_rate_index`,
 /// `b_iframe_global`, `b_single_presentation`, `n_presentations`,
@@ -85,7 +89,7 @@ impl Ac4TocHeader {
     pub(super) fn parse(c: &mut Cursor<'_>) -> Result<Self> {
         let mut bitstream_version = c.u8(BITSTREAM_VERSION_BITS, "bitstream_version")?;
         if bitstream_version == BITSTREAM_VERSION_EXTENDED {
-            let extra = c.variable_bits(VAR_BITS_2, "bitstream_version")?;
+            let extra = c.variable_bits(VAR_EXTENSION_WIDTH, "bitstream_version")?;
             bitstream_version =
                 u8::try_from(u64::from(bitstream_version) + extra).map_err(|_| {
                     crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
@@ -114,7 +118,7 @@ impl Ac4TocHeader {
         let n_presentations = if b_single_presentation {
             1
         } else if c.flag("b_more_presentations")? {
-            let n = c.variable_bits(VAR_BITS_2, "n_presentations")? + 2;
+            let n = c.variable_bits(VAR_EXTENSION_WIDTH, "n_presentations")? + N_PRESENTATIONS_BASE;
             u16::try_from(n).map_err(|_| {
                 crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
                     "n_presentations",
@@ -216,7 +220,7 @@ impl Ac4EmdfInfo {
     pub(super) fn parse(c: &mut Cursor<'_>, what: &'static str) -> Result<Self> {
         let mut emdf_version = c.u8(EMDF_VERSION_BITS, "emdf_version")?;
         if emdf_version == EMDF_VERSION_EXTENDED {
-            let extra = c.variable_bits(VAR_BITS_2, "emdf_version")?;
+            let extra = c.variable_bits(VAR_EXTENSION_WIDTH, "emdf_version")?;
             emdf_version = u8::try_from(u64::from(emdf_version) + extra)
                 .map_err(|_| emdf_version_overflow(u64::from(emdf_version) + extra))?;
         }
@@ -272,8 +276,8 @@ fn key_id_overflow(value: u64) -> crate::error::Error {
 /// only; the substream a TOC references by index is not modelled here.
 fn emdf_payloads_substream_info(c: &mut Cursor<'_>) -> Result<()> {
     let index = c.u8(SUBSTREAM_INDEX_BITS, "emdf substream_index")?;
-    if u64::from(index) == 3 {
-        let _ = c.variable_bits(VAR_BITS_2, "emdf substream_index")?;
+    if index == SUBSTREAM_INDEX_EXTENDED {
+        let _ = c.variable_bits(VAR_EXTENSION_WIDTH, "emdf substream_index")?;
     }
     Ok(())
 }

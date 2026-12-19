@@ -13,32 +13,62 @@ use crate::error::Result;
 /// `ac4_substream_info_chan()` (§6.2.1.8).
 const B4_BACK_CHANNELS_FIRST: u64 = 0b11111100;
 const B4_BACK_CHANNELS_LAST: u64 = 0b111111101;
-/// `channel_mode` codes carrying `add_ch_base` (§6.2.1.8).
-const ADD_CH_BASE_FIRST: u64 = 0b1111010;
-const ADD_CH_BASE_LAST: u64 = 0b1111101;
 const FLAG_BITS: u32 = 1;
 
 /// The per-substream `bitrate_indicator` width (Table 90: 3 or 5 bits; the
 /// first 3-bit code's low bit 1 selects the 5-bit form — TS 103 190-1 §4.3.3.7.5).
 const BITRATE_INDICATOR_FIRST_BITS: u32 = 3;
 const BITRATE_INDICATOR_NARROW_BITS: u32 = 2;
+/// Widths of the per-substream syntax elements (§6.2.1.8–§6.2.1.11).
+const CHANNEL_MODE_WIDE_BITS: u32 = 2;
+const CHANNEL_MODE_LONG_BITS: u32 = 3;
+const TOP_CHANNELS_PRESENT_BITS: u32 = 2;
+const SUBSTREAM_INDEX_BITS: u32 = 2;
+const N_FULLBAND_DMX_MINUS1_BITS: u32 = 4;
+const N_FULLBAND_UMX_MINUS1_BITS: u32 = 4;
+const N_OBJECTS_CODE_BITS: u32 = 3;
+const BED_CHAN_ASSIGN_CODE_BITS: u32 = 3;
+const NONSTD_BED_FLAGS_BITS: u32 = 17;
+const STD_BED_FLAGS_BITS: u32 = 10;
+const ISF_CONFIG_BITS: u32 = 3;
+const RES_BYTES_BITS: u32 = 4;
+/// `substream_index` value `3` adds `variable_bits(2)` (§6.2.1.8).
+const SUBSTREAM_INDEX_EXTENDED: u64 = 3;
+/// `n_lf_substreams_minus2` + 2 (§6.2.1.6); the value `5` adds
+/// `variable_bits(2)`.
+const N_LF_SUBSTREAMS_BASE: u32 = 2;
+/// `channel_mode` VLC values of the `ac4_substream_info_chan()` extra fields
+/// (§6.2.1.8): the 4-bit and 7-bit prefixes.
+const CHANNEL_MODE_MONO: u64 = 0b0;
+const CHANNEL_MODE_STEREO: u64 = 0b10;
+const N_LF_SUBSTREAMS_MINUS2_BITS: u32 = 2;
+/// `n_lf_substreams == 5` adds `variable_bits(2)` (§6.2.1.6).
+const N_LF_SUBSTREAMS_VAR: u32 = 5;
+const CHANNEL_MODE_SHORT_PREFIX: u64 = 0b1100;
+const CHANNEL_MODE_SHORT_CEILING: u64 = 0b1111;
+const CHANNEL_MODE_LONG_PREFIX: u64 = 0b1111000;
+const CHANNEL_MODE_EXTENDED: u64 = 0b1111111;
+/// `channel_mode` values of Table 56 (`ac4_substream_info_chan()` extra
+/// fields, §6.2.1.8).
+const ADD_CH_BASE_FIRST: u64 = 0b1111010;
+const ADD_CH_BASE_LAST: u64 = 0b1111101;
 
 /// Read `channel_mode` (TS 103 190-2 Table 56 / TS 103 190-1 Table 88 VLC).
 fn read_channel_mode(c: &mut Cursor<'_>) -> Result<u64> {
     let mut mode: u64 = if !c.flag("channel_mode")? {
-        0b0
+        CHANNEL_MODE_MONO
     } else if !c.flag("channel_mode")? {
-        0b10
+        CHANNEL_MODE_STEREO
     } else {
-        let four = 0b1100 | c.bits(2, "channel_mode")?;
-        if four != 0b1111 {
+        let four = CHANNEL_MODE_SHORT_PREFIX | c.bits(CHANNEL_MODE_WIDE_BITS, "channel_mode")?;
+        if four != CHANNEL_MODE_SHORT_CEILING {
             four
         } else {
-            0b1111000 | c.bits(3, "channel_mode")?
+            CHANNEL_MODE_LONG_PREFIX | c.bits(CHANNEL_MODE_LONG_BITS, "channel_mode")?
         }
     };
-    if mode == 0b1111111 {
-        mode += c.variable_bits(super::VAR_BITS_2, "channel_mode")?;
+    if mode == CHANNEL_MODE_EXTENDED {
+        mode += c.variable_bits(super::VAR_EXTENSION_WIDTH, "channel_mode")?;
     }
     Ok(mode)
 }
@@ -49,13 +79,15 @@ fn read_bitrate_indicator(c: &mut Cursor<'_>) -> Result<u8> {
     let first = c.u8(BITRATE_INDICATOR_FIRST_BITS, "bitrate_indicator")?;
     if first & 1 == 1 {
         let rest = c.u8(BITRATE_INDICATOR_NARROW_BITS, "bitrate_indicator")?;
-        u8::try_from((u32::from(first) << 2) | u32::from(rest)).map_err(|_| {
-            crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
-                "bitrate_indicator",
-                u64::from(first),
-                "5-bit indicator exceeds u8",
-            ))
-        })
+        u8::try_from((u32::from(first) << BITRATE_INDICATOR_NARROW_BITS) | u32::from(rest)).map_err(
+            |_| {
+                crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                    "bitrate_indicator",
+                    u64::from(first),
+                    "5-bit indicator exceeds u8",
+                ))
+            },
+        )
     } else {
         Ok(first)
     }
@@ -64,9 +96,9 @@ fn read_bitrate_indicator(c: &mut Cursor<'_>) -> Result<u8> {
 /// `substream_index` read form (§6.2.1.8): 2 bits, extended by
 /// `variable_bits(2)` at 3.
 fn read_substream_index(c: &mut Cursor<'_>) -> Result<u64> {
-    let si = c.bits(2, "substream_index")?;
-    if si == 3 {
-        return Ok(si + c.variable_bits(super::VAR_BITS_2, "substream_index")?);
+    let si = c.bits(SUBSTREAM_INDEX_BITS, "substream_index")?;
+    if si == SUBSTREAM_INDEX_EXTENDED {
+        return Ok(si + c.variable_bits(super::VAR_EXTENSION_WIDTH, "substream_index")?);
     }
     Ok(si)
 }
@@ -128,7 +160,7 @@ impl Ac4SubstreamInfoChan {
                 (
                     Some(c.flag("b_4_back_channels_present")?),
                     Some(c.flag("b_centre_present")?),
-                    Some(c.u8(2, "top_channels_present")?),
+                    Some(c.u8(TOP_CHANNELS_PRESENT_BITS, "top_channels_present")?),
                 )
             } else {
                 (None, None, None)
@@ -199,16 +231,20 @@ impl Ac4SubstreamInfoAjoc {
         let n_fullband_dmx_signals = if b_static_dmx {
             super::ajoc::N_STATIC_DMX_SIGNALS
         } else {
-            let n = c.u8(4, "n_fullband_dmx_signals_minus1")? + 1;
+            let n = c.u8(N_FULLBAND_DMX_MINUS1_BITS, "n_fullband_dmx_signals_minus1")? + 1;
             super::ajoc::bed_dyn_obj_assignment(c, u64::from(n))?;
             n
         };
         if c.flag("b_oamd_common_data_present")? {
             super::ajoc::oamd_common_data(c)?;
         }
-        let mut n_up = u32::from(c.u8(4, "n_fullband_upmix_signals_minus1")?) + 1;
+        let mut n_up = u32::from(c.u8(
+            N_FULLBAND_UMX_MINUS1_BITS,
+            "n_fullband_upmix_signals_minus1",
+        )?) + 1;
         if n_up == super::ajoc::N_UPMAX {
-            n_up += c.variable_bits(super::VAR_BITS_3, "n_fullband_upmix_signals")? as u32;
+            n_up += c.variable_bits(super::VAR_WIDE_EXTENSION_WIDTH, "n_fullband_upmix_signals")?
+                as u32;
         }
         let n_fullband_upmix_signals = u16::try_from(n_up).map_err(|_| {
             crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
@@ -270,25 +306,25 @@ impl Ac4SubstreamInfoObj {
         fs_index: u8,
         frame_rate_factor: u8,
     ) -> Result<Self> {
-        let _n_objects_code = c.bits(3, "n_objects_code")?;
+        let _n_objects_code = c.bits(N_OBJECTS_CODE_BITS, "n_objects_code")?;
         if c.flag("b_dynamic_objects")? {
             let _ = c.flag("b_lfe")?;
         } else if c.flag("b_bed_objects")? {
             if c.flag("b_bed_start")? {
                 if c.flag("b_ch_assign_code")? {
-                    let _ = c.bits(3, "bed_chan_assign_code")?;
+                    let _ = c.bits(BED_CHAN_ASSIGN_CODE_BITS, "bed_chan_assign_code")?;
                 } else if c.flag("b_nonstd_bed_channel_assignment_flags_present")? {
-                    let _ = c.bits(17, "nonstd_bed_channel_assignment_flag")?;
+                    let _ = c.bits(NONSTD_BED_FLAGS_BITS, "nonstd_bed_channel_assignment_flag")?;
                 } else {
-                    let _ = c.bits(10, "std_bed_channel_assignment_flag")?;
+                    let _ = c.bits(STD_BED_FLAGS_BITS, "std_bed_channel_assignment_flag")?;
                 }
             }
         } else if c.flag("b_isf")? {
             if c.flag("b_isf_start")? {
-                let _ = c.bits(3, "isf_config")?;
+                let _ = c.bits(ISF_CONFIG_BITS, "isf_config")?;
             }
         } else {
-            let res_bytes = c.u8(4, "res_bytes")?;
+            let res_bytes = c.u8(RES_BYTES_BITS, "res_bytes")?;
             c.skip_bytes(u64::from(res_bytes), "reserved_data")?;
         }
         let sf_multiplier = if fs_index == super::FS_INDEX_48K {
@@ -356,9 +392,10 @@ impl Ac4SubstreamGroupInfo {
         let n_lf_substreams = if b_single_substream {
             1u16
         } else {
-            let mut n = u32::from(c.u8(2, "n_lf_substreams_minus2")?) + 2;
+            let mut n = u32::from(c.u8(N_LF_SUBSTREAMS_MINUS2_BITS, "n_lf_substreams_minus2")?)
+                + N_LF_SUBSTREAMS_BASE;
             if n == super::substreams::N_LF_SUBSTREAMS_VAR {
-                n += c.variable_bits(super::VAR_BITS_2, "n_lf_substreams")? as u32;
+                n += c.variable_bits(super::VAR_EXTENSION_WIDTH, "n_lf_substreams")? as u32;
             }
             u16::try_from(n).map_err(|_| {
                 crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
@@ -437,7 +474,6 @@ fn hsf_ext_substream_info(c: &mut Cursor<'_>, b_substreams_present: bool) -> Res
 
 /// The `n_lf_substreams == 5` condition that adds `variable_bits(2)`
 /// (§6.2.1.6).
-const N_LF_SUBSTREAMS_VAR: u32 = 5;
 
 impl Ac4SubstreamInfoChan {
     /// Classified `channel_mode` (Table 56).

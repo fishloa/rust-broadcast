@@ -123,17 +123,8 @@ impl Ac4BitrateDsi {
 
     pub(super) fn parse(r: &mut Reader<'_>) -> Result<Self> {
         let mode = Ac4BitRateMode::from_raw(r.u8(BIT_RATE_MODE_BITS, "bit_rate_mode")?);
-        let bit_rate = u32::try_from(r.bits(BIT_RATE_BITS, "bit_rate")?).map_err(|_| {
-            Error::InvalidValue(InvalidValue::new("bit_rate", u64::MAX, "exceeds u32"))
-        })?;
-        let bit_rate_precision = u32::try_from(r.bits(BIT_RATE_BITS, "bit_rate_precision")?)
-            .map_err(|_| {
-                Error::InvalidValue(InvalidValue::new(
-                    "bit_rate_precision",
-                    u64::MAX,
-                    "exceeds u32",
-                ))
-            })?;
+        let bit_rate = r.u32(BIT_RATE_BITS, "bit_rate")?;
+        let bit_rate_precision = r.u32(BIT_RATE_BITS, "bit_rate_precision")?;
         Ok(Self {
             mode,
             bit_rate,
@@ -177,13 +168,22 @@ impl<'a> Reader<'a> {
     }
 
     pub(super) fn u8(&mut self, n: u32, what: &'static str) -> Result<u8> {
-        u8::try_from(self.bits(n, what)?)
-            .map_err(|_| Error::InvalidValue(InvalidValue::new(what, u64::MAX, "exceeds u8")))
+        let value = self.bits(n, what)?;
+        u8::try_from(value)
+            .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "exceeds u8")))
     }
 
     pub(super) fn u16(&mut self, n: u32, what: &'static str) -> Result<u16> {
-        u16::try_from(self.bits(n, what)?)
-            .map_err(|_| Error::InvalidValue(InvalidValue::new(what, u64::MAX, "exceeds u16")))
+        let value = self.bits(n, what)?;
+        u16::try_from(value)
+            .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "exceeds u16")))
+    }
+
+    /// Read a 32-bit field (or narrower) as `u32`.
+    pub(super) fn u32(&mut self, n: u32, what: &'static str) -> Result<u32> {
+        let value = self.bits(n, what)?;
+        u32::try_from(value)
+            .map_err(|_| Error::InvalidValue(InvalidValue::new(what, value, "exceeds u32")))
     }
 
     pub(super) fn flag(&mut self, what: &'static str) -> Result<bool> {

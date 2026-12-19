@@ -124,7 +124,11 @@ fn frame_rate_multiply_info(
                         b_multiplier,
                         multiplier_bit,
                     },
-                    if multiplier_bit { 4 } else { 2 },
+                    if multiplier_bit {
+                        FRAME_RATE_FACTOR_MULTIPLIED_FULL
+                    } else {
+                        FRAME_RATE_FACTOR_MULTIPLIED
+                    },
                 ))
             } else {
                 Ok((
@@ -143,7 +147,11 @@ fn frame_rate_multiply_info(
                     b_multiplier,
                     multiplier_bit: false,
                 },
-                if b_multiplier { 2 } else { 1 },
+                if b_multiplier {
+                    FRAME_RATE_FACTOR_MULTIPLIED
+                } else {
+                    FRAME_RATE_FACTOR_BASE
+                },
             ))
         }
         _ => Ok((
@@ -168,10 +176,12 @@ fn frame_rate_fractions_info(
         b_frame_rate_fraction: false,
         b_frame_rate_fraction_is_4: false,
     };
-    if matches!(frame_rate_index, 5..=9) && frame_rate_factor == 1 {
+    if matches!(frame_rate_index, FRACTION_RATE_FIRST..=FRACTION_RATE_LAST)
+        && frame_rate_factor == FRAME_RATE_FACTOR_BASE
+    {
         frac.b_frame_rate_fraction = c.flag("b_frame_rate_fraction")?;
     }
-    if matches!(frame_rate_index, 10..=12) {
+    if matches!(frame_rate_index, QUARTER_RATE_FIRST..=QUARTER_RATE_LAST) {
         frac.b_frame_rate_fraction = c.flag("b_frame_rate_fraction")?;
         if frac.b_frame_rate_fraction {
             frac.b_frame_rate_fraction_is_4 = c.flag("b_frame_rate_fraction_is_4")?;
@@ -183,9 +193,9 @@ fn frame_rate_fractions_info(
 /// `ac4_sgi_specifier()` (§6.2.1.7): `group_index` plus `variable_bits(2)`
 /// at 7.
 fn sgi_specifier(c: &mut Cursor<'_>) -> Result<u64> {
-    let mut gi = c.bits(3, "group_index")?;
+    let mut gi = c.bits(GROUP_INDEX_BITS, "group_index")?;
     if gi == CONFIG_EXTENDED_FIRST as u64 {
-        gi += c.variable_bits(super::VAR_BITS_2, "group_index")?;
+        gi += c.variable_bits(super::VAR_EXTENSION_WIDTH, "group_index")?;
     }
     Ok(gi)
 }
@@ -195,9 +205,10 @@ fn sgi_specifier(c: &mut Cursor<'_>) -> Result<u64> {
 /// bytes. The `bitstream_version == 1 && presentation_config == 7` nested
 /// presentation is not reachable here (only called for `bitstream_version >= 2`).
 fn presentation_config_ext_info(c: &mut Cursor<'_>) -> Result<()> {
-    let mut n_skip_bytes = u64::from(c.u8(5, "n_skip_bytes")?);
+    let mut n_skip_bytes = u64::from(c.u8(N_SKIP_BYTES_BITS, "n_skip_bytes")?);
     if c.flag("b_more_skip_bytes")? {
-        n_skip_bytes += c.variable_bits(super::VAR_BITS_2, "n_skip_bytes")? << 5;
+        n_skip_bytes +=
+            c.variable_bits(super::VAR_EXTENSION_WIDTH, "n_skip_bytes")? << N_SKIP_BYTES_BITS;
     }
     c.skip_bytes(n_skip_bytes, "presentation_config_ext_info reserved")
 }
@@ -206,9 +217,9 @@ fn presentation_config_ext_info(c: &mut Cursor<'_>) -> Result<()> {
 fn presentation_substream_info(c: &mut Cursor<'_>) -> Result<(bool, bool)> {
     let b_alternative = c.flag("b_alternative")?;
     let b_pres_ndot = c.flag("b_pres_ndot")?;
-    let si = c.bits(2, "substream_index")?;
-    if si == 3 {
-        let _ = c.variable_bits(super::VAR_BITS_2, "substream_index")?;
+    let si = c.bits(SUBSTREAM_INDEX_BITS, "substream_index")?;
+    if si == SUBSTREAM_INDEX_EXTENDED {
+        let _ = c.variable_bits(super::VAR_EXTENSION_WIDTH, "substream_index")?;
     }
     Ok((b_alternative, b_pres_ndot))
 }
@@ -221,9 +232,10 @@ fn group_count_for_config(c: &mut Cursor<'_>, presentation_config: u16) -> Resul
         3 => 3,
         4 => 2,
         CONFIG_ARBITRARY => {
-            let mut n = u32::from(c.u8(GROUPS_MINUS2_BITS, "n_substream_groups_minus2")?) + 2;
+            let mut n =
+                u32::from(c.u8(GROUPS_MINUS2_BITS, "n_substream_groups_minus2")?) + GROUPS_BASE;
             if n == u32::from(ARBITRARY_GROUPS_VAR) {
-                n += c.variable_bits(super::VAR_BITS_2, "n_substream_groups")? as u32;
+                n += c.variable_bits(super::VAR_EXTENSION_WIDTH, "n_substream_groups")? as u32;
             }
             u16::try_from(n).map_err(|_| {
                 Error::InvalidValue(InvalidValue::new(
@@ -258,7 +270,8 @@ impl Ac4PresentationV1Info {
             let mut pc = u16::from(c.u8(CONFIG_BITS, "presentation_config")?);
             if pc == CONFIG_EXTENDED_FIRST {
                 pc = u16::try_from(
-                    u64::from(pc) + c.variable_bits(super::VAR_BITS_2, "presentation_config")?,
+                    u64::from(pc)
+                        + c.variable_bits(super::VAR_EXTENSION_WIDTH, "presentation_config")?,
                 )
                 .map_err(|_| {
                     Error::InvalidValue(InvalidValue::new(
@@ -316,17 +329,14 @@ impl Ac4PresentationV1Info {
         }
         info.b_presentation_id = c.flag("b_presentation_id")?;
         if info.b_presentation_id {
-            info.presentation_id = Some(
-                u32::try_from(c.variable_bits(super::VAR_BITS_2, "presentation_id")?).map_err(
-                    |_| {
-                        Error::InvalidValue(InvalidValue::new(
-                            "presentation_id",
-                            u64::MAX,
-                            "presentation_id exceeds u32",
-                        ))
-                    },
-                )?,
-            );
+            let raw = c.variable_bits(super::VAR_EXTENSION_WIDTH, "presentation_id")?;
+            info.presentation_id = Some(u32::try_from(raw).map_err(|_| {
+                Error::InvalidValue(InvalidValue::new(
+                    "presentation_id",
+                    raw,
+                    "presentation_id exceeds u32",
+                ))
+            })?);
         }
         let (frm, factor) = frame_rate_multiply_info(c, frame_rate_index)?;
         info.frame_rate_multiply = frm;
@@ -369,7 +379,7 @@ fn read_emdf_tail(c: &mut Cursor<'_>, info: &mut Ac4PresentationV1Info) -> Resul
     if info.b_add_emdf_substreams {
         let n = u64::from(c.u8(N_ADD_EMDF_BITS, "n_add_emdf_substreams")?);
         let n = if n == 0 {
-            c.variable_bits(super::VAR_BITS_2, "n_add_emdf_substreams")? + N_ADD_EMDF_BASE
+            c.variable_bits(super::VAR_EXTENSION_WIDTH, "n_add_emdf_substreams")? + N_ADD_EMDF_BASE
         } else {
             n
         };
@@ -418,21 +428,38 @@ impl Ac4FrameRateFraction {
         if !self.b_frame_rate_fraction {
             DSI_FRACTION_NONE
         } else if self.b_frame_rate_fraction_is_4 {
-            DSI_FRACTION_FOUR
+            DSI_FRACTION_SCALE_REDUCED
         } else {
-            DSI_FRACTION_TWO
+            DSI_FRACTION_SCALE_FRACTIONAL
         }
     }
 }
 
 /// Table E.12 values of `dsi_frame_rate_multiply_info`.
-const DSI_MULTIPLY_NONE: u8 = 0b00;
-const DSI_MULTIPLY_ONE: u8 = 0b01;
-const DSI_MULTIPLY_TWO: u8 = 0b10;
+const DSI_MULTIPLY_NONE: u8 = 0;
+const DSI_MULTIPLY_FLAG_ONLY: u8 = 0b01;
+const DSI_MULTIPLY_FLAG_AND_BIT: u8 = 0b10;
 /// Table E.13 values of `dsi_frame_rate_fraction_info`.
-const DSI_FRACTION_NONE: u8 = 0b00;
-const DSI_FRACTION_TWO: u8 = 0b01;
-const DSI_FRACTION_FOUR: u8 = 0b10;
+const DSI_FRACTION_NONE: u8 = 0;
+const DSI_FRACTION_SCALE_FRACTIONAL: u8 = 0b01;
+const DSI_FRACTION_SCALE_REDUCED: u8 = 0b10;
+/// `frame_rate_factor` values of Table 87 (TS 103 190-1 §4.3.3.5).
+const FRAME_RATE_FACTOR_BASE: u8 = 1;
+const FRAME_RATE_FACTOR_MULTIPLIED: u8 = 2;
+const FRAME_RATE_FACTOR_MULTIPLIED_FULL: u8 = 4;
+/// `frame_rate_index` ranges with `frame_rate_fraction` (§6.2.1.4).
+const FRACTION_RATE_FIRST: u8 = 5;
+const FRACTION_RATE_LAST: u8 = 9;
+const QUARTER_RATE_FIRST: u8 = 10;
+const QUARTER_RATE_LAST: u8 = 12;
+/// Widths of the presentation syntax elements (§6.2.1.3–§6.2.1.7).
+const GROUP_INDEX_BITS: u32 = 3;
+const N_SKIP_BYTES_BITS: u32 = 5;
+const SUBSTREAM_INDEX_BITS: u32 = 2;
+/// `substream_index` value `3` adds `variable_bits(2)` (§6.2.1.12).
+const SUBSTREAM_INDEX_EXTENDED: u64 = 3;
+/// `n_substream_groups = n_substream_groups_minus2 + 2` (§6.2.1.3).
+const GROUPS_BASE: u32 = 2;
 /// `frame_rate_index` ranges of Table E.12 / E.13.
 const RATE_MULTIPLIER_BIT_FIRST: u8 = 2;
 const RATE_MULTIPLIER_BIT_LAST: u8 = 4;
@@ -455,9 +482,9 @@ impl Ac4FrameRateMultiply {
             return DSI_MULTIPLY_NONE;
         }
         if bit_form && self.multiplier_bit {
-            DSI_MULTIPLY_TWO
+            DSI_MULTIPLY_FLAG_AND_BIT
         } else {
-            DSI_MULTIPLY_ONE
+            DSI_MULTIPLY_FLAG_ONLY
         }
     }
 }

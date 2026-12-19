@@ -90,6 +90,11 @@ pub const TABLE: &[Crate] = &[
                 "AV1 spec 4.10.3: uvlc() escape value (1 << 32) - 1, a coded constant",
             ),
             (
+                "src/ac4_dsi.rs",
+                "pub const UNKNOWN_BITRATE_PRECISION: u32 = u32::MAX;",
+                "ETSI TS 103 190-2 §E.7.1 Table E.7: the special value 0xFFFFFFFF of bit_rate_precision means the precision is unknown, a coded constant",
+            ),
+            (
                 "src/aac_asc.rs",
                 "const STACK_ASC_MAX: usize = 64;",
                 ALGORITHMIC_BOUND,

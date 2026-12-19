@@ -35,9 +35,9 @@ use broadcast_core::error::InvalidValue;
 /// `fs_index == 1`: 48 kHz base sampling frequency (TS 103 190-1 §4.3.3.2.5).
 pub(super) const FS_INDEX_48K: u8 = 1;
 /// Width of one `variable_bits(2)` extension group.
-const VAR_BITS_2: u32 = 2;
+const VAR_EXTENSION_WIDTH: u32 = 2;
 /// Width of one `variable_bits(3)` extension group.
-const VAR_BITS_3: u32 = 3;
+const VAR_WIDE_EXTENSION_WIDTH: u32 = 3;
 
 /// `ac4_toc()` (TS 103 190-2 V1.3.1 §6.2.1.1): the table of contents of one
 /// AC-4 frame.
@@ -126,7 +126,7 @@ fn substream_index_table(c: &mut Cursor<'_>) -> Result<(u16, alloc::vec::Vec<u64
     const SIZE_BITS: u32 = 10;
     let mut n = u64::from(c.u8(N_BITS, "n_substreams")?);
     if n == 0 {
-        n = c.variable_bits(VAR_BITS_2, "n_substreams")? + BASE;
+        n = c.variable_bits(VAR_EXTENSION_WIDTH, "n_substreams")? + BASE;
     }
     let n_substreams = u16::try_from(n).map_err(|_| {
         Error::InvalidValue(InvalidValue::new(
@@ -147,7 +147,7 @@ fn substream_index_table(c: &mut Cursor<'_>) -> Result<(u16, alloc::vec::Vec<u64
             let b_more_bits = c.flag("b_more_bits")?;
             let mut size = c.bits(SIZE_BITS, "substream_size")?;
             if b_more_bits {
-                size += c.variable_bits(VAR_BITS_2, "substream_size")? << SIZE_BITS;
+                size += c.variable_bits(VAR_EXTENSION_WIDTH, "substream_size")? << SIZE_BITS;
             }
             sizes.push(size);
         }

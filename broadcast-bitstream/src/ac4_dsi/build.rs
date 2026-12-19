@@ -16,6 +16,7 @@ use crate::ac4_toc::{
     Ac4PresentationV1Info, Ac4SubstreamGroupInfo, Ac4SubstreamKind, Ac4Toc, ChannelMode,
 };
 use alloc::vec::Vec;
+use broadcast_core::len::{fit_bits, fit_u8};
 
 /// `presentation_config_v1` for a single substream group (Table E.11).
 const CONFIG_V1_SINGLE_GROUP: u8 = 0x1f;
@@ -38,19 +39,39 @@ const GROUP_LW_RW: u32 = 17;
 /// `ch_mode` values compared in pseudocode E.3 / Table 72.
 const CH_MODE_MONO: u8 = 0;
 const CH_MODE_STEREO: u8 = 1;
-const CH_MODE_THREE_ZERO: u8 = 2;
-const CH_MODE_FIVE_ZERO: u8 = 3;
-const CH_MODE_SEVEN_ZERO: u8 = 5;
-const CH_MODE_SEVEN_ONE: u8 = 6;
-const CH_MODE_SEVEN_ZERO_WIDE: u8 = 7;
-const CH_MODE_SEVEN_ONE_WIDE: u8 = 8;
-const CH_MODE_SEVEN_ZERO_TOP: u8 = 9;
-const CH_MODE_SEVEN_ONE_TOP: u8 = 10;
+const CH_MODE_SURROUND: u8 = 2;
+const CH_MODE_SURROUND_LFE: u8 = 3;
+const CH_MODE_BACK: u8 = 5;
+const CH_MODE_BACK_LFE: u8 = 6;
+const CH_MODE_BACK_WIDE: u8 = 7;
+const CH_MODE_BACK_WIDE_LFE: u8 = 8;
+const CH_MODE_BACK_TOP: u8 = 9;
+const CH_MODE_BACK_TOP_LFE: u8 = 10;
 const CH_MODE_IMMERSIVE_FIRST: u8 = 11;
-const CH_MODE_TWENTYTWO_TWO: u8 = 15;
+const CH_MODE_TWENTYTWO: u8 = 15;
+/// Table 71 `ch_mode_core` values: 5.0 (3), 5.1 (4), 5.0.2 core (5),
+/// 5.1.2 core (6).
+const CH_MODE_CORE_SURROUND: u8 = 3;
+const CH_MODE_CORE_SURROUND_LFE: u8 = 4;
+const CH_MODE_CORE_ADAPTIVE_A: u8 = 5;
+const CH_MODE_CORE_ADAPTIVE_B: u8 = 6;
+/// `ch_mode_core` inputs of Table 71 for channel-coded substreams:
+/// [11, 13] -> 5.0.2 core, [12, 14] -> 5.1.2 core.
+const CH_MODE_CORE_INPUT_A_LO: u8 = 11;
+const CH_MODE_CORE_INPUT_A_HI: u8 = 13;
+const CH_MODE_CORE_INPUT_B_LO: u8 = 12;
+const CH_MODE_CORE_INPUT_B_HI: u8 = 14;
 /// `top_channels_present` values of Table 59.
-const TOP_PAIRS_SIDE: u8 = 1;
-const TOP_PAIRS_FRONT_AND_BACK: u8 = 3;
+const TOP_PAIRS_SIDE_ONLY: u8 = 1;
+const TOP_PAIRS_ALL: u8 = 3;
+/// Table 72 `pres_top_channel_pairs` values: 1 when a substream carries
+/// `top_channels_present` 1 or 2, 2 when one carries 3.
+const TOP_PAIRS_PAIRS_ONLY: u8 = 1;
+const TOP_PAIRS_BACK: u8 = 2;
+/// `presentation_id` is 5 bits in the DSI (§E.10.1).
+const PRESENTATION_ID_MAX: u32 = 31;
+/// `n_umx_objects_minus1` is a 6-bit DSI field (§E.11.1).
+const N_UMX_OBJECTS_BITS: u32 = 6;
 
 /// Pseudocode E.3's `presentation_v1_channel_groups[0...17]` value (§E.10.3):
 /// bit `i` of the returned 18-bit integer is array element `i` (the first
@@ -63,7 +84,7 @@ pub const fn presentation_channel_groups(
     b_pres_4_back_channels_present: bool,
 ) -> u32 {
     let mut groups: u32 = 0;
-    if pres_ch_mode == CH_MODE_TWENTYTWO_TWO {
+    if pres_ch_mode == CH_MODE_TWENTYTWO {
         groups |= (1 << GROUP_LW_RW)
             | (1 << GROUP_CB)
             | (1 << GROUP_BFC)
@@ -74,10 +95,10 @@ pub const fn presentation_channel_groups(
             | (1 << GROUP_TFC);
     }
     if pres_ch_mode >= CH_MODE_IMMERSIVE_FIRST {
-        if pres_top_channel_pairs == TOP_PAIRS_SIDE {
+        if pres_top_channel_pairs == TOP_PAIRS_SIDE_ONLY {
             groups |= 1 << GROUP_TSL_TSR;
         }
-        if pres_top_channel_pairs == TOP_PAIRS_FRONT_AND_BACK {
+        if pres_top_channel_pairs == TOP_PAIRS_ALL {
             groups |= (1 << GROUP_TFL_TFR) | (1 << GROUP_TBL_TBR);
         }
         if b_pres_4_back_channels_present {
@@ -87,17 +108,17 @@ pub const fn presentation_channel_groups(
             groups |= 1 << GROUP_C;
         }
     }
-    if pres_ch_mode >= CH_MODE_THREE_ZERO && pres_ch_mode <= CH_MODE_SEVEN_ONE_TOP {
-        if pres_ch_mode >= CH_MODE_FIVE_ZERO {
+    if pres_ch_mode >= CH_MODE_SURROUND && pres_ch_mode <= CH_MODE_BACK_TOP_LFE {
+        if pres_ch_mode >= CH_MODE_SURROUND_LFE {
             groups |= 1 << GROUP_LS_RS;
         }
-        if pres_ch_mode == CH_MODE_SEVEN_ZERO || pres_ch_mode == CH_MODE_SEVEN_ONE {
+        if pres_ch_mode == CH_MODE_BACK || pres_ch_mode == CH_MODE_BACK_LFE {
             groups |= 1 << GROUP_LB_RB;
         }
-        if pres_ch_mode == CH_MODE_SEVEN_ZERO_WIDE || pres_ch_mode == CH_MODE_SEVEN_ONE_WIDE {
+        if pres_ch_mode == CH_MODE_BACK_WIDE || pres_ch_mode == CH_MODE_BACK_WIDE_LFE {
             groups |= 1 << GROUP_LW_RW;
         }
-        if pres_ch_mode == CH_MODE_SEVEN_ZERO_TOP || pres_ch_mode == CH_MODE_SEVEN_ONE_TOP {
+        if pres_ch_mode == CH_MODE_BACK_TOP || pres_ch_mode == CH_MODE_BACK_TOP_LFE {
             groups |= 1 << GROUP_TFL_TFR;
         }
         groups |= (1 << GROUP_LR) | (1 << GROUP_C);
@@ -176,7 +197,7 @@ impl Ac4DsiV1 {
             .map(|p| (p.short_program_id(), p.program_uuid()));
         let mut presentations = Vec::with_capacity(toc.presentations().len());
         for pres in toc.presentations() {
-            if let Some(dsi) = presentation_v1(pres, toc) {
+            if let Ok(Some(dsi)) = presentation_v1(pres, toc) {
                 presentations.push(Ac4DsiPresentation::V1(dsi));
             }
         }
@@ -258,7 +279,11 @@ impl PresentationHelpers {
                     Ac4SubstreamKind::Ajoc(ajoc) => {
                         helpers.has_obj_or_ajoc = true;
                         if ajoc.b_static_dmx() {
-                            let ch_core = if ajoc.b_lfe() { 4 } else { 3 };
+                            let ch_core = if ajoc.b_lfe() {
+                                CH_MODE_CORE_SURROUND_LFE
+                            } else {
+                                CH_MODE_CORE_SURROUND
+                            };
                             mode_core = Some(mode_core.map_or(ch_core, |prev| prev.max(ch_core)));
                         } else {
                             adaptive = true;
@@ -288,8 +313,12 @@ impl PresentationHelpers {
 /// the spec's -1: "all other cases N/A -1").
 fn core_ch_mode(mode: ChannelMode) -> Option<u8> {
     match mode.ch_mode() {
-        Some(c) if matches!(c, 11 | 13) => Some(5),
-        Some(c) if matches!(c, 12 | 14) => Some(6),
+        Some(c) if c == CH_MODE_CORE_INPUT_A_LO || c == CH_MODE_CORE_INPUT_A_HI => {
+            Some(CH_MODE_CORE_ADAPTIVE_A)
+        }
+        Some(c) if c == CH_MODE_CORE_INPUT_B_LO || c == CH_MODE_CORE_INPUT_B_HI => {
+            Some(CH_MODE_CORE_ADAPTIVE_B)
+        }
         _ => None,
     }
 }
@@ -297,11 +326,11 @@ fn core_ch_mode(mode: ChannelMode) -> Option<u8> {
 /// Table 72 `pres_top_channel_pairs` accumulation: at least one 3 → 2; else
 /// at least one 1 or 2 → 1; else 0.
 fn top_pair_class(current: u8, top_channels_present: u8) -> u8 {
-    if top_channels_present == TOP_PAIRS_FRONT_AND_BACK {
-        return 2;
+    if top_channels_present == TOP_PAIRS_ALL {
+        return TOP_PAIRS_BACK;
     }
-    if top_channels_present == TOP_PAIRS_SIDE || top_channels_present == 2 {
-        return current.max(1);
+    if top_channels_present == TOP_PAIRS_SIDE_ONLY || top_channels_present == TOP_PAIRS_BACK {
+        return current.max(TOP_PAIRS_PAIRS_ONLY);
     }
     current
 }
@@ -310,19 +339,24 @@ fn top_pair_class(current: u8, top_channels_present: u8) -> u8 {
 /// Tables E.11–E.14). Returns `None` for a presentation that has no DSI
 /// (presentation_version other than 1: only version 1 is built here; the
 /// v0 body is TS 103 190-1's own).
-fn presentation_v1(pres: &Ac4PresentationV1Info, toc: &Ac4Toc) -> Option<Ac4PresentationV1Dsi> {
+fn presentation_v1(
+    pres: &Ac4PresentationV1Info,
+    toc: &Ac4Toc,
+) -> crate::error::Result<Option<Ac4PresentationV1Dsi>> {
     if pres.presentation_version() != 1 {
-        return None;
+        return Ok(None);
     }
     let helpers = PresentationHelpers::compute(pres, toc);
     let presentation_config_v1 = match pres.presentation_config() {
-        Some(pc) if !pres.b_single_substream_group() => u8::try_from(pc).ok()?,
+        Some(pc) if !pres.b_single_substream_group() => {
+            fit_u8(usize::from(pc), "presentation_config_v1")?
+        }
         _ => CONFIG_V1_SINGLE_GROUP,
     };
     let md_compat = pres.md_compat().unwrap_or(0);
     let presentation_id = pres
         .presentation_id()
-        .map(|id| u8::try_from(id.min(31)).unwrap_or(0));
+        .map(|id| u8::try_from(id.min(PRESENTATION_ID_MAX)).unwrap_or(0));
     let frame_rate_index = toc.header().frame_rate_index();
     let dsi_frame_rate_multiply_info = pres.frame_rate_multiply().dsi_info(frame_rate_index);
     let dsi_frame_rate_fraction_info = pres.frame_rate_fraction().dsi_info();
@@ -358,7 +392,7 @@ fn presentation_v1(pres: &Ac4PresentationV1Info, toc: &Ac4Toc) -> Option<Ac4Pres
         if let Ok(idx) = usize::try_from(gi)
             && let Some(group) = toc.substream_groups().get(idx)
         {
-            substream_groups.push(substream_group_dsi(group, pres_ch_mode, &helpers));
+            substream_groups.push(substream_group_dsi(group, pres_ch_mode, &helpers)?);
         }
     }
     let (b_multi_pid, n_substream_groups_minus2) =
@@ -367,7 +401,7 @@ fn presentation_v1(pres: &Ac4PresentationV1Info, toc: &Ac4Toc) -> Option<Ac4Pres
         } else {
             (Some(pres.b_multi_pid()), None)
         };
-    Some(Ac4PresentationV1Dsi {
+    Ok(Some(Ac4PresentationV1Dsi {
         presentation_config_v1,
         md_compat,
         presentation_id,
@@ -398,7 +432,7 @@ fn presentation_v1(pres: &Ac4PresentationV1Info, toc: &Ac4Toc) -> Option<Ac4Pres
         de_indicator: Some(false),
         immersive_audio_indicator: Some(false),
         extended_presentation_id: None,
-    })
+    }))
 }
 
 /// `b_presentation_channel_coded`, `dsi_presentation_ch_mode`,
@@ -441,7 +475,7 @@ fn substream_group_dsi(
     group: &Ac4SubstreamGroupInfo,
     pres_ch_mode: Option<u8>,
     helpers: &PresentationHelpers,
-) -> Ac4SubstreamGroupDsi {
+) -> crate::error::Result<Ac4SubstreamGroupDsi> {
     let b_channel_coded = group.b_channel_coded();
     let group_content_type = group
         .content_type()
@@ -457,15 +491,15 @@ fn substream_group_dsi(
             pres_ch_mode,
             helpers,
             group_content_type.clone(),
-        ));
+        )?);
     }
-    Ac4SubstreamGroupDsi {
+    Ok(Ac4SubstreamGroupDsi {
         b_substreams_present: group.b_substreams_present(),
         b_hsf_ext: group.b_hsf_ext(),
         b_channel_coded,
-        n_substreams: u8::try_from(group.n_lf_substreams()).unwrap_or(u8::MAX),
+        n_substreams: fit_u8(usize::from(group.n_lf_substreams()), "n_substreams")?,
         substreams,
-    }
+    })
 }
 
 /// One `ac4_substream_dsi()` (§E.11.1) from a TOC substream.
@@ -475,7 +509,7 @@ fn substream_dsi(
     _pres_ch_mode: Option<u8>,
     _helpers: &PresentationHelpers,
     content_type: Option<super::Ac4SubstreamContentTypeDsi>,
-) -> Ac4SubstreamDsi {
+) -> crate::error::Result<Ac4SubstreamDsi> {
     let sf_multiplier = dsi_sf_multiplier(sub.sf_multiplier());
     let bitrate_indicator = sub.bitrate_indicator();
     let (channel, objects) = if b_channel_coded {
@@ -514,10 +548,11 @@ fn substream_dsi(
                 b_static_dmx: Some(ajoc.b_static_dmx()),
                 n_dmx_objects_minus1: (!ajoc.b_static_dmx())
                     .then(|| ajoc.n_fullband_dmx_signals().saturating_sub(1)),
-                n_umx_objects_minus1: Some(
-                    u8::try_from(ajoc.n_fullband_upmix_signals().saturating_sub(1))
-                        .unwrap_or(u8::MAX),
-                ),
+                n_umx_objects_minus1: Some(fit_bits(
+                    u64::from(ajoc.n_fullband_upmix_signals().saturating_sub(1)),
+                    N_UMX_OBJECTS_BITS,
+                    "n_umx_objects_minus1",
+                )? as u8),
                 b_bed_objects: false,
                 b_dynamic_objects: false,
                 b_isf_objects: false,
@@ -534,11 +569,11 @@ fn substream_dsi(
         };
         (None, Some(objects))
     };
-    Ac4SubstreamDsi {
+    Ok(Ac4SubstreamDsi {
         sf_multiplier,
         bitrate_indicator,
         channel,
         objects,
         content_type,
-    }
+    })
 }

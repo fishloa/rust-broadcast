@@ -52,6 +52,14 @@ pub const UNKNOWN_BITRATE_PRECISION: u32 = u32::MAX;
 const PROGRAM_UUID_BYTES: usize = 16;
 /// `pres_bytes == 255` escape of §E.6.1.
 const PRES_BYTES_ESCAPE: u8 = 255;
+/// Field widths of `ac4_dsi_v1()` (§E.6.1 syntax).
+const DSI_VERSION_BITS: u32 = 3;
+const BITSTREAM_VERSION_BITS: u32 = 7;
+const FS_INDEX_BITS: u32 = 1;
+const FRAME_RATE_INDEX_BITS: u32 = 4;
+const N_PRESENTATIONS_BITS: u32 = 9;
+const SHORT_PROGRAM_ID_BITS: u32 = 16;
+const PROGRAM_UUID_BYTE_BITS: u32 = 8;
 
 /// The `ac4_dsi_v1()` record (ETSI TS 103 190-2 V1.3.1 §E.6.1) — the body of
 /// an ISOBMFF `dac4` box.
@@ -97,14 +105,15 @@ impl Ac4DsiV1 {
     /// record, or a field overflows its width.
     pub fn parse(bytes: &[u8]) -> Result<Self> {
         let mut r = Reader::new(bytes);
-        let ac4_dsi_version = r.u8(3, "ac4_dsi_version")?;
-        let bitstream_version = r.u8(7, "bitstream_version")?;
-        let fs_index = r.u8(1, "fs_index")?;
-        let frame_rate_index = r.u8(4, "frame_rate_index")?;
-        let n_presentations = u16::try_from(r.bits(9, "n_presentations")?)
-            .map_err(|_| overflow("n_presentations"))?;
+        let ac4_dsi_version = r.u8(DSI_VERSION_BITS, "ac4_dsi_version")?;
+        let bitstream_version = r.u8(BITSTREAM_VERSION_BITS, "bitstream_version")?;
+        let fs_index = r.u8(FS_INDEX_BITS, "fs_index")?;
+        let frame_rate_index = r.u8(FRAME_RATE_INDEX_BITS, "frame_rate_index")?;
+        let n_presentations_raw = r.bits(N_PRESENTATIONS_BITS, "n_presentations")?;
+        let n_presentations = u16::try_from(n_presentations_raw)
+            .map_err(|_| overflow("n_presentations", n_presentations_raw))?;
         let program_id = if bitstream_version > 1 && r.flag("b_program_id")? {
-            let short_program_id = r.u16(16, "short_program_id")?;
+            let short_program_id = r.u16(SHORT_PROGRAM_ID_BITS, "short_program_id")?;
             let uuid = if r.flag("b_uuid")? {
                 Some(r.uuid("program_uuid")?)
             } else {
@@ -138,20 +147,40 @@ impl Ac4DsiV1 {
     /// A field overflows its width (never for a value this module built).
     pub fn to_bytes(&self) -> Result<Vec<u8>> {
         let mut w = Writer::new();
-        w.write_bits(u64::from(self.ac4_dsi_version), 3, "ac4_dsi_version")?;
-        w.write_bits(u64::from(self.bitstream_version), 7, "bitstream_version")?;
-        w.write_bits(u64::from(self.fs_index), 1, "fs_index")?;
-        w.write_bits(u64::from(self.frame_rate_index), 4, "frame_rate_index")?;
-        w.write_bits(u64::from(self.n_presentations), 9, "n_presentations")?;
+        w.write_bits(
+            u64::from(self.ac4_dsi_version),
+            DSI_VERSION_BITS,
+            "ac4_dsi_version",
+        )?;
+        w.write_bits(
+            u64::from(self.bitstream_version),
+            BITSTREAM_VERSION_BITS,
+            "bitstream_version",
+        )?;
+        w.write_bits(u64::from(self.fs_index), FS_INDEX_BITS, "fs_index")?;
+        w.write_bits(
+            u64::from(self.frame_rate_index),
+            FRAME_RATE_INDEX_BITS,
+            "frame_rate_index",
+        )?;
+        w.write_bits(
+            u64::from(self.n_presentations),
+            N_PRESENTATIONS_BITS,
+            "n_presentations",
+        )?;
         if self.bitstream_version > 1 {
             if let Some((short_program_id, uuid)) = &self.program_id {
                 w.write_bool(true, "b_program_id")?;
-                w.write_bits(u64::from(*short_program_id), 16, "short_program_id")?;
+                w.write_bits(
+                    u64::from(*short_program_id),
+                    SHORT_PROGRAM_ID_BITS,
+                    "short_program_id",
+                )?;
                 match uuid {
                     Some(uuid) => {
                         w.write_bool(true, "b_uuid")?;
                         for &b in uuid {
-                            w.write_bits(u64::from(b), 8, "program_uuid")?;
+                            w.write_bits(u64::from(b), PROGRAM_UUID_BYTE_BITS, "program_uuid")?;
                         }
                     }
                     None => w.write_bool(false, "b_uuid")?,
@@ -222,12 +251,12 @@ impl Reader<'_> {
     pub(super) fn uuid(&mut self, what: &'static str) -> Result<[u8; PROGRAM_UUID_BYTES]> {
         let mut uuid = [0u8; PROGRAM_UUID_BYTES];
         for slot in &mut uuid {
-            *slot = self.u8(8, what)?;
+            *slot = self.u8(PROGRAM_UUID_BYTE_BITS, what)?;
         }
         Ok(uuid)
     }
 }
 
-fn overflow(what: &'static str) -> Error {
-    Error::InvalidValue(InvalidValue::new(what, u64::MAX, "exceeds the field width"))
+fn overflow(what: &'static str, value: u64) -> Error {
+    Error::InvalidValue(InvalidValue::new(what, value, "exceeds the field width"))
 }

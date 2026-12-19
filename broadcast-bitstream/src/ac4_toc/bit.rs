@@ -69,14 +69,16 @@ impl<'a> Cursor<'a> {
         let mut value: u64 = 0;
         for _ in 0..VARIABLE_BITS_MAX_GROUPS {
             let chunk = self.bits(n_bits, what)?;
-            let headroom = value.checked_add(chunk).ok_or_else(|| overflow(what))?;
+            let headroom = value
+                .checked_add(chunk)
+                .ok_or_else(|| overflow(what, value))?;
             if !self.flag(what)? {
                 return Ok(headroom);
             }
             let shifted = headroom
                 .checked_shl(n_bits)
                 .and_then(|v| v.checked_add(1u64 << n_bits))
-                .ok_or_else(|| overflow(what))?;
+                .ok_or_else(|| overflow(what, value))?;
             value = shifted;
         }
         Err(Error::InvalidValue(InvalidValue::new(
@@ -122,10 +124,10 @@ impl<'a> Cursor<'a> {
     }
 }
 
-fn overflow(what: &'static str) -> Error {
+fn overflow(what: &'static str, value: u64) -> Error {
     Error::InvalidValue(InvalidValue::new(
         what,
-        u64::MAX,
+        value,
         "variable_bits value exceeds 64 bits",
     ))
 }

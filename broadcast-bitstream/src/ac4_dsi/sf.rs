@@ -3,6 +3,8 @@
 //!
 //! `private/specs-md/etsi_ts_103_190_1_v01.04.01_ac4_part1.md` Table E.5d.
 
+/// `dsi_sf_multiplier` is a 2-bit field: four values (§E.11.1).
+const SF_MULTIPLIER_VALUES: u8 = 4;
 /// `dsi_sf_multiplier` (2-bit, TS 103 190-1 Table E.5d) — the substream's
 /// `sf_multiplier` (`b_sf_multiplier == 0` gives 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -34,7 +36,7 @@ impl Ac4DsiSfMultiplier {
     /// From the raw 2-bit code.
     #[must_use]
     pub fn from_raw(raw: u8) -> Self {
-        match raw & 3 {
+        match raw % SF_MULTIPLIER_VALUES {
             0 => Self::X1,
             1 => Self::X2,
             2 => Self::X4,
