@@ -658,36 +658,24 @@ struct MasterExtra {
     extra_attrs: Vec<(String, broadcast_hls::AttrValue)>,
 }
 
-/// What `media_segments` reads from the origin's current render.
-struct MediaSegmentsCtx<'a> {
-    window: &'a WindowView,
-    open_parts: &'a [PartEntry],
-    open_seq: SegmentSeq,
-    has_open_parts: bool,
-    low_latency_enabled: bool,
-    target_duration: u32,
-    omitted: usize,
-    ext: &'static str,
-}
-
-/// The closed segments, the open segment and its preload hint.
-struct MediaSegments {
-    segments: Vec<MediaSegment>,
-    open_segment: Option<OpenSegment>,
-    next_part_hint: Option<String>,
-}
-
-/// Everything `render_playlist_uncached` fills into the [`MediaPlaylist`].
-struct MediaPlayLayout {
-    window: WindowView,
-    target_duration: u32,
-    media_sequence: broadcast_hls::MediaSequence,
-    segments: Vec<MediaSegment>,
-    open_segment: Option<OpenSegment>,
-    extra_tags: Vec<String>,
-    low_latency: Option<LowLatencyConfig>,
-    skip_info: Option<broadcast_hls::SkipInfo>,
-    rendition_reports: Vec<broadcast_hls::RenditionReport>,
+/// The live edge as one render sees it: the open segment's sequence number
+/// and the live parts the `Trunk` holds for it.
+struct LiveEdge {
+    seq: SegmentSeq,
+    parts: Vec<PartEntry>,
+    /// Whether the open segment and its preload hint may be advertised.
+    ///
+    /// Only once the live edge is genuinely a not-yet-closed segment with at
+    /// least one live part -- never an already-closed segment's lingering
+    /// parts (the `Trunk`'s live-part log deliberately does not evict them on
+    /// close; see `trunk`'s own module doc). Classic HLS (no
+    /// `.low_latency(...)` call, issue #873) never advertises an in-progress
+    /// segment at all: RFC 8216bis section 4.4.4.9's trailing-`#EXT-X-PART`-only
+    /// representation is itself an LL-HLS directive, so it is gated on low
+    /// latency being enabled, not merely on the Trunk happening to have live
+    /// parts.
+    open: bool,
+    low_latency: bool,
 }
 
 /// One drained segment, ready to be pushed into the window.
@@ -3199,7 +3187,11 @@ impl HlsOrigin {
     /// so callers never hold another origin's lock.
     pub fn current_live_edge(&self) -> (u64, Option<broadcast_hls::PartIndex>) {
         self.drain();
-        let (seq, open_parts) = self.live_edge();
+        let LiveEdge {
+            seq,
+            parts: open_parts,
+            ..
+        } = self.live_edge();
         if !open_parts.is_empty() {
             let msn = self.public_msn(seq);
             let last_part = open_parts
@@ -3581,14 +3573,21 @@ impl HlsOrigin {
     /// successor's first part lands), the answer falls back to
     /// `last_closed_segment` itself, with an empty part list — exactly the
     /// degenerate state `MediaStore::latest_progress` also returned right after `add_segment` cleared `live_parts`.
-    fn live_edge(&self) -> (SegmentSeq, Vec<PartEntry>) {
+    fn live_edge(&self) -> LiveEdge {
         let last_closed = self
             .trunk
             .last_closed_segment()
             .unwrap_or(SegmentSeq::new(0));
-        match self.trunk.open_segment() {
+        let (seq, parts) = match self.trunk.open_segment() {
             Some(open) => (open, self.trunk.parts_in_segment(open)),
             None => (last_closed, Vec::new()),
+        };
+        let low_latency = self.part_target.is_some();
+        LiveEdge {
+            seq,
+            open: low_latency && !parts.is_empty(),
+            parts,
+            low_latency,
         }
     }
 
@@ -3725,13 +3724,12 @@ impl HlsOrigin {
     fn next_part_hint(
         &self,
         track_id: TrackId,
-        open_parts: &[PartEntry],
-        open_seq: SegmentSeq,
-        has_open_parts: bool,
-        low_latency_enabled: bool,
+        edge: &LiveEdge,
         any_closed_parts: bool,
-        ext: &'static str,
     ) -> Option<String> {
+        let ext = self.container.segment_extension();
+        let (open_parts, open_seq) = (&edge.parts[..], edge.seq);
+        let (has_open_parts, low_latency_enabled) = (edge.open, edge.low_latency);
         // RFC 8216bis Appendix B.1: "A Playlist that contains an EXT-X-PART
         // tag but no EXT-X-ENDLIST tag will also contain an
         // EXT-X-PRELOAD-HINT tag that specifies the next Partial Segment that
@@ -3758,11 +3756,11 @@ impl HlsOrigin {
         &self,
         track_id: TrackId,
         window: &WindowView,
-        open_parts: &[PartEntry],
-        low_latency_enabled: bool,
+        edge: &LiveEdge,
         target_duration: u32,
-        ext: &'static str,
     ) -> Vec<Vec<PartSpec>> {
+        let ext = self.container.segment_extension();
+        let (open_parts, low_latency_enabled) = (&edge.parts[..], edge.low_latency);
         // RFC 8216bis §6.2.2: EXT-X-PART tags stay in the Playlist until they
         // are more than three Target Durations from its end — so a closed
         // segment keeps its parts while the media after it (later closed
@@ -3840,75 +3838,30 @@ impl HlsOrigin {
         #[cfg(test)]
         self.renders
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let play = self.media_play_layout(track_id, skip);
-        let playlist = MediaPlaylist {
-            // No explicit floor: `broadcast_hls::MediaPlaylist::to_m3u8`
-            // computes `EXT-X-VERSION` from the content actually emitted
-            // (RFC 8216bis §8) rather than this origin choosing a value
-            // ahead of time (issue #871) — none of the LL-HLS directives
-            // below (`EXT-X-PART`/`EXT-X-PART-INF`/`EXT-X-PRELOAD-HINT`/
-            // `EXT-X-SERVER-CONTROL`) carry any version requirement at all.
-            target_duration: play.target_duration,
-            msn: play.media_sequence,
-            discontinuity_sequence: play.window.discontinuity_sequence,
-            always_emit_discontinuity_sequence: true,
-            segments: play.segments,
-            open_segment: play.open_segment,
-            endlist: false,
-            extra_tags: play.extra_tags,
-            low_latency: play.low_latency,
-            iframes_only: false,
-            skip: play.skip_info,
-            rendition_reports: play.rendition_reports,
-            ..Default::default()
-        };
-        playlist.to_m3u8().map_err(PlaylistRenderError::from)
-    }
-
-    fn media_play_layout(&self, track_id: TrackId, skip: Option<SkipDirective>) -> MediaPlayLayout {
         // Snapshot the window and release its lock before any `Trunk` call:
         // `live_edge`, the part lookups and the event lookups below take the
         // `Trunk`'s own lock, which must not nest inside this origin's
         // (audit r09-O4).
         let window = self.window_view();
-        let (open_seq, open_parts) = self.live_edge();
-        // Only render an open segment/preload-hint once the live edge is
-        // genuinely a not-yet-closed segment with at least one live part —
-        // never re-render an already-closed segment's lingering parts (the
-        // `Trunk`'s live-part log deliberately does not evict them on close;
-        // see `trunk`'s own module doc) as if they were still open.
-        // Classic HLS (no `.low_latency(...)` call, issue #873) never
-        // advertises an in-progress segment at all — RFC 8216bis §4.4.4.9's
-        // trailing-`#EXT-X-PART`-only representation is itself an LL-HLS
-        // directive, so it is gated on low latency being enabled, not merely
-        // on the Trunk happening to have live parts.
-        let low_latency_enabled = self.part_target.is_some();
-        let has_open_parts = low_latency_enabled && !open_parts.is_empty();
-        let ext = self.container.segment_extension();
+        let edge = self.live_edge();
 
         let media_sequence = window
             .segments
             .front()
             .map(|s| self.public_msn(s.sequence_number))
-            .or_else(|| has_open_parts.then(|| self.public_msn(open_seq)))
+            .or_else(|| edge.open.then(|| self.public_msn(edge.seq)))
             .unwrap_or_else(|| self.public_msn(SegmentSeq::new(1)));
         let target_duration = self.published_target_duration_u32(&window);
         let (skip_boundary, omitted) =
-            Self::skip_boundary_and_omitted(&window, low_latency_enabled, target_duration, skip);
+            Self::skip_boundary_and_omitted(&window, edge.low_latency, target_duration, skip);
         let skip_accepted = skip.is_some() && skip_boundary.is_some();
-        let parts = self.media_segments(
-            track_id,
-            &MediaSegmentsCtx {
-                window: &window,
-                open_parts: &open_parts,
-                open_seq,
-                has_open_parts,
-                low_latency_enabled,
-                target_duration,
-                omitted,
-                ext,
-            },
-        );
+
+        let closed_parts = self.closed_segment_parts(track_id, &window, &edge, target_duration);
+        let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
+        let segments = self.closed_media_segments(track_id, &window, closed_parts, omitted);
+        let open_segment = self.open_media_segment(track_id, &window, &edge);
+        let next_part_hint = self.next_part_hint(track_id, &edge, any_closed_parts);
+
         // Date-range tags, collected per segment so a Playlist Delta
         // Update can drop the ones belonging to skipped segments (and, for
         // `_HLS_skip=v2`, report their ids in RECENTLY-REMOVED-DATERANGES).
@@ -3916,68 +3869,40 @@ impl HlsOrigin {
             self.collect_dateranges(&window, omitted, skip_accepted, skip);
         let extra_tags = self.media_extra_tags(
             track_id,
-            &parts.segments,
-            parts.open_segment.is_some(),
+            &segments,
+            open_segment.is_some(),
             &segment_dateranges,
             omitted,
             skip,
         );
-        let low_latency =
-            self.low_latency_config(target_duration, parts.next_part_hint, skip_boundary);
-        let skip_info = if skip_accepted {
+        let skip_info = skip_accepted.then(|| {
             let mut info = broadcast_hls::SkipInfo::new(omitted as u64);
             info.recently_removed_daterange_ids = recently_removed_daterange_ids;
-            Some(info)
-        } else {
-            None
-        };
-        MediaPlayLayout {
-            window,
-            target_duration,
-            media_sequence,
-            segments: parts.segments,
-            open_segment: parts.open_segment,
-            extra_tags,
-            low_latency,
-            skip_info,
-            rendition_reports: self.rendition_reports(),
-        }
-    }
+            info
+        });
 
-    fn media_segments(&self, track_id: TrackId, ctx: &MediaSegmentsCtx<'_>) -> MediaSegments {
-        let closed_parts = self.closed_segment_parts(
-            track_id,
-            ctx.window,
-            ctx.open_parts,
-            ctx.low_latency_enabled,
-            ctx.target_duration,
-            ctx.ext,
-        );
-        let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
-        let segments =
-            self.closed_media_segments(track_id, ctx.window, closed_parts, ctx.omitted, ctx.ext);
-        let open_segment = self.open_media_segment(
-            track_id,
-            ctx.window,
-            ctx.open_seq,
-            ctx.open_parts,
-            ctx.has_open_parts,
-            ctx.ext,
-        );
-        let next_part_hint = self.next_part_hint(
-            track_id,
-            ctx.open_parts,
-            ctx.open_seq,
-            ctx.has_open_parts,
-            ctx.low_latency_enabled,
-            any_closed_parts,
-            ctx.ext,
-        );
-        MediaSegments {
+        let playlist = MediaPlaylist {
+            // No explicit floor: `broadcast_hls::MediaPlaylist::to_m3u8`
+            // computes `EXT-X-VERSION` from the content actually emitted
+            // (RFC 8216bis §8) rather than this origin choosing a value
+            // ahead of time (issue #871) — none of the LL-HLS directives
+            // below (`EXT-X-PART`/`EXT-X-PART-INF`/`EXT-X-PRELOAD-HINT`/
+            // `EXT-X-SERVER-CONTROL`) carry any version requirement at all.
+            target_duration,
+            msn: media_sequence,
+            discontinuity_sequence: window.discontinuity_sequence,
+            always_emit_discontinuity_sequence: true,
             segments,
             open_segment,
-            next_part_hint,
-        }
+            endlist: false,
+            extra_tags,
+            low_latency: self.low_latency_config(target_duration, next_part_hint, skip_boundary),
+            iframes_only: false,
+            skip: skip_info,
+            rendition_reports: self.rendition_reports(),
+            ..Default::default()
+        };
+        playlist.to_m3u8().map_err(PlaylistRenderError::from)
     }
 
     fn published_target_duration_u32(&self, window: &WindowView) -> u32 {
@@ -4039,8 +3964,8 @@ impl HlsOrigin {
         window: &WindowView,
         closed_parts: Vec<Vec<PartSpec>>,
         omitted: usize,
-        ext: &'static str,
     ) -> Vec<MediaSegment> {
+        let ext = self.container.segment_extension();
         // PDT per segment: explicit trunk time anchor (B1) wins, else the
         // arrival wall-clock source (B2a), else none. One private helper
         // keeps the media, open-segment and I-frame renderers in agreement.
@@ -4080,11 +4005,10 @@ impl HlsOrigin {
         &self,
         track_id: TrackId,
         window: &WindowView,
-        open_seq: SegmentSeq,
-        open_parts: &[PartEntry],
-        has_open_parts: bool,
-        ext: &'static str,
+        edge: &LiveEdge,
     ) -> Option<OpenSegment> {
+        let ext = self.container.segment_extension();
+        let (open_seq, open_parts, has_open_parts) = (edge.seq, &edge.parts[..], edge.open);
         has_open_parts.then(|| {
             // The open segment is cut against the init generation that covers its
             // sequence number (`#EXT-X-MAP` carries forward, so this repeats the
@@ -4234,7 +4158,11 @@ impl HlsOrigin {
         now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
-        let (in_progress_seg, live_parts) = self.live_edge();
+        let LiveEdge {
+            seq: in_progress_seg,
+            parts: live_parts,
+            ..
+        } = self.live_edge();
         let in_progress = self.public_msn(in_progress_seg);
         if let Some(response) = self.check_blocking_query(&query, in_progress) {
             return response;
