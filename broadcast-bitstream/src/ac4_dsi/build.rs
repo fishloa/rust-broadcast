@@ -20,6 +20,9 @@ use broadcast_core::len::{fit_bits, fit_u8};
 
 /// `presentation_config_v1` for a single substream group (Table E.11).
 const CONFIG_V1_SINGLE_GROUP: u8 = 0x1f;
+/// `presentation_config_v1 == 0x06`: `b_add_emdf_substreams = 1` and nothing
+/// else in the body (§E.10.1).
+const CONFIG_V1_EMDF: u8 = 0x06;
 /// `channel_groups` array indices of pseudocode E.3 (0..=17).
 const GROUP_LR: u32 = 0;
 const GROUP_C: u32 = 1;
@@ -201,13 +204,18 @@ impl Ac4DsiV1 {
                 presentations.push(Ac4DsiPresentation::V1(dsi));
             }
         }
+        // Only presentation_version 1 is modelled (TS 103 190-1 v0 bodies are
+        // not built here): n_presentations counts the records written, so
+        // the record is self-consistent. On the committed stream this equals
+        // ac4_toc/n_presentations (all presentations are v1).
+        let n_presentations = u16::try_from(presentations.len()).unwrap_or(u16::MAX);
         Ac4DsiBuild {
             dsi: Ac4DsiV1 {
                 ac4_dsi_version: AC4_DSI_VERSION,
                 bitstream_version: header.bitstream_version(),
                 fs_index: header.fs_index(),
                 frame_rate_index: header.frame_rate_index(),
-                n_presentations: header.n_presentations(),
+                n_presentations,
                 program_id,
                 bitrate,
                 presentations,
@@ -353,6 +361,41 @@ fn presentation_v1(
         }
         _ => CONFIG_V1_SINGLE_GROUP,
     };
+    // §E.10.1: for presentation_config_v1 == 0x06 the body carries only
+    // b_add_emdf_substreams = 1 and the emdf substream list (no md_compat,
+    // core, filter or substream group fields).
+    if presentation_config_v1 == CONFIG_V1_EMDF {
+        return Ok(Some(Ac4PresentationV1Dsi {
+            presentation_config_v1,
+            md_compat: 0,
+            presentation_id: None,
+            dsi_frame_rate_multiply_info: 0,
+            dsi_frame_rate_fraction_info: 0,
+            presentation_emdf_version: 0,
+            presentation_key_id: 0,
+            channel: None,
+            b_presentation_core_differs: false,
+            core: None,
+            filter: None,
+            substream_groups: Vec::new(),
+            b_multi_pid: None,
+            n_substream_groups_minus2: None,
+            b_pre_virtualized: false,
+            emdf_substreams: pres
+                .add_emdf_info()
+                .iter()
+                .map(|e| super::Ac4EmdfSubstreamDsi {
+                    substream_emdf_version: e.emdf_version(),
+                    substream_key_id: e.key_id(),
+                })
+                .collect(),
+            bitrate: None,
+            alternative: None,
+            de_indicator: Some(false),
+            immersive_audio_indicator: Some(false),
+            extended_presentation_id: None,
+        }));
+    }
     let md_compat = pres.md_compat().unwrap_or(0);
     let presentation_id = pres
         .presentation_id()

@@ -99,15 +99,18 @@ impl<'a> Cursor<'a> {
         let byte_bits = u8::BITS as usize;
         let rem = self.bits_read() % byte_bits;
         if rem != 0 {
-            self.reader.align_to_byte();
-            let remaining = self.reader.bits_remaining();
-            if remaining == 0 {
-                return Err(Error::InvalidValue(InvalidValue::new(
-                    what,
-                    self.bits_read() as u64,
-                    "byte_align pad reaches past the frame end",
-                )));
+            let pad = byte_bits - rem;
+            let have = self.reader.bits_remaining();
+            if pad > have {
+                return Err(Error::BufferTooShort(
+                    broadcast_core::error::BufferTooShort::new(
+                        (self.bits_read() + pad) / byte_bits,
+                        self.bits_read() / byte_bits,
+                        what,
+                    ),
+                ));
             }
+            self.reader.align_to_byte();
         }
         Ok(())
     }

@@ -82,3 +82,37 @@ fn real_ac4_toc_builds_the_gpac_dsi_up_to_gpacs_two_deviations() {
     assert!(!build.unsourced_fields().is_empty());
     assert!(UNSOURCED_DSI_FIELDS.contains(&"de_indicator"));
 }
+
+#[test]
+fn built_dsi_round_trips_through_parse_and_serialize() {
+    let es = test_fixtures::read("ts/ac4/ac4-channel.ac4");
+    let frames = split_syncframes(&es);
+    let toc = Ac4Toc::parse(frames[0].raw_frame()).expect("first TOC");
+    let built = Ac4DsiV1::from_toc(&toc).into_dsi();
+    let bytes = built.to_bytes().unwrap();
+    let parsed = Ac4DsiV1::parse(&bytes).expect("built DSI parses back");
+    assert_eq!(parsed, built);
+    assert_eq!(parsed.to_bytes().unwrap(), bytes);
+}
+
+#[test]
+fn a_toc_presentation_that_is_not_version_1_is_not_emitted() {
+    // A `presentation_config == 6` (EMDF-only) TOC presentation with
+    // presentation_version 0 (TS 103 190-1's syntax): the DSI builder writes
+    // no record for it, and `n_presentations` counts what is written.
+    // bitstream_version 2, sequence_counter 0, b_wait_frames 0, fs_index 0,
+    // frame_rate_index 13, b_iframe_global 1, b_single_presentation 1,
+    // b_payload_base 0, b_program_id 0; presentation_config 6 with
+    // presentation_version 0 (b_add_emdf_substreams = 1 forced), one
+    // emdf_info, substream_index_table n_substreams 1, byte_align.
+    let raw = [0x80u8, 0x03, 0x71, 0x88, 0x00, 0x80];
+    let toc = Ac4Toc::parse(&raw).expect("a tiny EMDF-only TOC");
+    assert_eq!(toc.presentations()[0].presentation_version(), 0);
+    let build = Ac4DsiV1::from_toc(&toc);
+    let dsi = build.dsi();
+    assert_eq!(dsi.n_presentations(), 0);
+    assert!(dsi.presentations().is_empty());
+    let bytes = dsi.to_bytes().unwrap();
+    let again = Ac4DsiV1::parse(&bytes).expect("the built DSI parses back");
+    assert_eq!(again, *dsi);
+}

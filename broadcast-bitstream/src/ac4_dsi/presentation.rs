@@ -704,6 +704,9 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
     )?;
     let b_add_emdf_substreams;
     if p.presentation_config_v1 == CONFIG_V1_EMDF {
+        // §E.10.1: `b_add_emdf_substreams = 1`; the body has no
+        // md_compat/b_multi_pid/de_interleaved fields here (the parser
+        // branches on the same config and reads none).
         b_add_emdf_substreams = true;
     } else {
         w.write_bits(u64::from(p.md_compat), MD_COMPAT_BITS, "md_compat")?;
