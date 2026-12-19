@@ -19,6 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Documentation
 
+- CI-slot multiplexer (`slot_mux`, #5090): `set_module_caids` states what a set naming none of a source's `CA_system_id`s does -- every `CA_descriptor` dropped, so the module is sent a programme with no CA (as `Driver` does under the same filter), with that source's ECM PIDs still in `required_pids` and its EMM PIDs still in the synthesised CAT: wasted slot bandwidth, not an error. It also states that `SlotMuxIo` applies the driver's CAIDs at its next control call and never reselects on its own.
 - CI-slot multiplexer (`slot_mux`, #5091): `write_packet_into`, `write_packet` and `write_source_cat` (and the module doc) state that the write path is exactly once per source packet with no deduplication: writing a packet twice forwards it twice, and writing a source CAT packet twice emits the synthesised slot CAT set twice.
 
 ## [0.25.0] - 2026-12-19
