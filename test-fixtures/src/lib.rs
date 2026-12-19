@@ -271,13 +271,13 @@ pub fn find(rel: &str) -> Option<(PathBuf, Source)> {
 
 /// The single entry point for tests that need a non-redistributable fixture
 /// (a real broadcast capture etc.): `Some(path)` when found, `None` after a
-/// loud `SKIPPED` line when the private repo is **not checked out**
-/// (public / CI clones).
+/// loud `SKIPPED` line when the private tier is **not available** (the private
+/// repo is not checked out: public / CI clones, or `SKIP_PRIVATE_FIXTURES=1`).
 ///
 /// # Panics
-/// If the private repo *is* checked out (or the entry is otherwise expected)
-/// but `rel` is in none of the three locations: a missing private fixture in a
-/// checkout that has the private repo is a repository error, never a skip.
+/// If the private tier *is* available (or `REQUIRE_PRIVATE_FIXTURES=1`) but
+/// `rel` is in none of the tiers: a missing fixture with the private tier
+/// available is a repository error, never a skip.
 #[must_use]
 pub fn require(rel: &str, who: &str) -> Option<PathBuf> {
     if let Some((p, _)) = find(rel) {
@@ -338,6 +338,41 @@ pub fn spec(rel: &str, who: &str) -> Option<PathBuf> {
 pub fn spec_string(rel: &str, who: &str) -> Option<String> {
     let p = spec(rel, who)?;
     Some(std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{who}: read {}: {e}", p.display())))
+}
+
+/// Whether the private tier is available and `rel` exists in it, without
+/// printing: the shape a test uses to decide between the full check and a
+/// loud skip when only part of its inputs is private.
+///
+/// # Panics
+/// If the private tier is available (or `REQUIRE_PRIVATE_FIXTURES=1`) and
+/// `rel` is in neither tier: the same rule as [`require`].
+#[must_use]
+pub fn private_available(rel: &str, who: &str) -> bool {
+    require(rel, who).is_some()
+}
+
+/// Print `who`'s loud skip line once per test process: for a test that walks a
+/// corpus and skips every private row, so the reason is named without one line
+/// per row.
+pub fn note_private_skipped(who: &str, why: &str) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        eprintln!("{who}: SKIPPED private fixtures - {why}");
+    });
+}
+
+/// The loud skip line for a test whose private inputs are unavailable: prints
+/// why and returns `true` otherwise, so a caller writes
+/// `if !private_tier_available(who, why) { return; }`. Equivalent to
+/// `private_root().is_some()` with the reason named when it is not.
+#[must_use]
+pub fn private_tier_available(who: &str, why: &str) -> bool {
+    if private_root().is_some() {
+        return true;
+    }
+    eprintln!("{who}: SKIPPED - {why}");
+    false
 }
 
 /// Parse the `[[entry]]` records of a spec enum mirror (`value = 0xNN` or
