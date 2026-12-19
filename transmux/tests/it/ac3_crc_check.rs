@@ -2,7 +2,7 @@
 //! ETSI TS 102 366 §E.2.2 — a syncframe carries a `crc2` word that drives the
 //! CRC register to zero, and two bytes cannot hold one.
 
-use broadcast_bitstream::ac3_syncframe::{AC3_SYNCWORD, eac3_frame_crc_ok};
+use broadcast_bitstream::ac3_syncframe::{AC3_SYNCWORD, frame_crc_ok};
 use transmux::pipeline::CodecConfig;
 
 /// The first sample of the committed Dolby E-AC-3 capture: a real syncframe
@@ -23,12 +23,9 @@ fn first_real_eac3_frame() -> Vec<u8> {
 /// must not verify.
 #[test]
 fn crc_check_rejects_a_syncword_only_frame() {
-    assert!(!eac3_frame_crc_ok(&[]));
-    assert!(!eac3_frame_crc_ok(&AC3_SYNCWORD.to_be_bytes()));
+    assert!(!frame_crc_ok(&[]));
+    assert!(!frame_crc_ok(&AC3_SYNCWORD.to_be_bytes()));
     let frame = first_real_eac3_frame();
     assert_eq!(&frame[..2], &AC3_SYNCWORD.to_be_bytes());
-    assert!(
-        eac3_frame_crc_ok(&frame),
-        "the capture's first frame verifies"
-    );
+    assert!(frame_crc_ok(&frame), "the capture's first frame verifies");
 }

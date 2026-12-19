@@ -251,7 +251,7 @@ pub(super) fn shared_frame(
 /// §4.4.5.2 / §E.2.2).
 fn syncframes_crc_ok(kind: &AudioKind, bytes: &[u8]) -> bool {
     match kind {
-        AudioKind::Ac3 => ac3_frame_crc_ok(bytes),
+        AudioKind::Ac3 => frame_crc_ok(bytes),
         AudioKind::Eac3 => {
             let mut rest = bytes;
             if rest.is_empty() {
@@ -261,7 +261,7 @@ fn syncframes_crc_ok(kind: &AudioKind, bytes: &[u8]) -> bool {
                 let SyncParse::Frame(_, len) = Eac3Sync::parse(rest) else {
                     return false;
                 };
-                if len == 0 || len > rest.len() || !eac3_frame_crc_ok(&rest[..len]) {
+                if len == 0 || len > rest.len() || !frame_crc_ok(&rest[..len]) {
                     return false;
                 }
                 rest = &rest[len..];
