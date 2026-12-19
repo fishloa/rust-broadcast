@@ -12,12 +12,29 @@ use broadcast_dash::error::MpdError;
 
 const GOLDEN: &str = "golden/dash/mpd-parse.golden";
 const PUBLIC_PREFIX: &str = "fixtures/";
-const PRIVATE_PREFIX: &str = "private/";
 const REGENERATE: &str = "REGENERATE_MPD_PARSE_GOLDEN";
 
 fn recorded(name: &str, text: &[u8]) -> String {
     let parsed: Result<Mpd, MpdError> = Mpd::parse_with(text, &crate::support::limits());
     format!("{name}\n{parsed:#?}\n")
+}
+
+/// The golden's lines for the rows a run can compare: every row when the
+/// private tier is available, else only the rows whose name starts with
+/// `fixtures/`. A row is its unindented name line followed by its rendered
+/// body lines.
+fn kept_rows<'a>(text: &'a str, have_private: bool) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    let mut keep = true;
+    for line in text.lines() {
+        if !line.starts_with(' ') {
+            keep = have_private || line.starts_with(PUBLIC_PREFIX);
+        }
+        if keep {
+            out.push(line);
+        }
+    }
+    out
 }
 
 fn goldens() -> String {
@@ -42,10 +59,14 @@ fn every_fixture_parses_to_the_recorded_model() {
     }
     let want = test_fixtures::read_to_string(GOLDEN);
     let have_private = test_fixtures::private_root().is_some();
-    let keep =
-        |l: &&str| have_private || l.starts_with(PUBLIC_PREFIX) || !l.starts_with(PRIVATE_PREFIX);
-    let want: Vec<&str> = want.lines().filter(keep).collect();
-    let got: Vec<&str> = got.lines().filter(keep).collect();
+    if !have_private {
+        eprintln!(
+            "mpd_parse_golden: SKIPPED private rows - the private MPD corpus is not available; \
+             comparing the public rows only"
+        );
+    }
+    let want: Vec<&str> = kept_rows(&want, have_private);
+    let got: Vec<&str> = kept_rows(&got, have_private);
     assert!(
         !want.is_empty(),
         "golden is empty; regenerate it with {REGENERATE}=1"
