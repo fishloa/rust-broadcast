@@ -1546,37 +1546,7 @@ impl DashClient {
             if !self.window_open() {
                 return;
             }
-            let utc = self.utc_now(now);
-            let mut pick: Option<(usize, i128)> = None;
-            let gate = self.alt_gate_us(pi);
-            let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
-            for li in 0..self.periods[pi].lanes.len() {
-                match self.lane_candidate(pi, li, utc, now) {
-                    Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
-                    Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
-                        self.stop_reached = true;
-                    }
-                    Candidate::Ready(start_us) => {
-                        if pick.is_none_or(|(_, best)| start_us < best) {
-                            pick = Some((li, start_us));
-                        }
-                    }
-                    Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
-                    Candidate::Idle => {}
-                    Candidate::Unaddressable(reason) => {
-                        self.rep_segment_error(pi, li, reason);
-                        if self.stopped() {
-                            return;
-                        }
-                        match self.lane_candidate(pi, li, utc, now) {
-                            Candidate::Ready(start_us) => pick = Some((li, start_us)),
-                            Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
-                            Candidate::Idle | Candidate::Unaddressable(_) => {}
-                        }
-                    }
-                }
-            }
-            let Some((li, _)) = pick else {
+            let Some(li) = self.pick_lane(pi, now) else {
                 return;
             };
             if !self.issue_segment(pi, li) {
@@ -1586,6 +1556,44 @@ impl DashClient {
                 continue;
             }
         }
+    }
+
+    /// The lane of period `pi` whose next segment starts earliest, among those
+    /// ready before the alternative-MPD gate and the stop point. `None` means
+    /// there is nothing to issue this pass, including because the client
+    /// stopped while reporting an unaddressable segment.
+    fn pick_lane(&mut self, pi: usize, now: Instant) -> Option<usize> {
+        let utc = self.utc_now(now);
+        let mut pick: Option<(usize, i128)> = None;
+        let gate = self.alt_gate_us(pi);
+        let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
+        for li in 0..self.periods[pi].lanes.len() {
+            match self.lane_candidate(pi, li, utc, now) {
+                Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
+                Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
+                    self.stop_reached = true;
+                }
+                Candidate::Ready(start_us) => {
+                    if pick.is_none_or(|(_, best)| start_us < best) {
+                        pick = Some((li, start_us));
+                    }
+                }
+                Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
+                Candidate::Idle => {}
+                Candidate::Unaddressable(reason) => {
+                    self.rep_segment_error(pi, li, reason);
+                    if self.stopped() {
+                        return None;
+                    }
+                    match self.lane_candidate(pi, li, utc, now) {
+                        Candidate::Ready(start_us) => pick = Some((li, start_us)),
+                        Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
+                        Candidate::Idle | Candidate::Unaddressable(_) => {}
+                    }
+                }
+            }
+        }
+        pick.map(|(li, _)| li)
     }
 
     fn lane_candidate(
