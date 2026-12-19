@@ -150,3 +150,15 @@ never collide.
 The `scratch` family of `workspace-guards` fails on any of the banned forms in every
 member's `src/`, `tests/`, `benches/` and `examples/` and in `demo/`, `fuzz/` and
 `tools/differential-sweep/`; the one allowed site is `test-fixtures/src/scratch.rs`.
+
+## External tools
+
+An external tool a test runs (`ffmpeg`, `ffprobe`, `mediamtx`, `srt-live-transmit`) is
+started only through `test_fixtures::process`: `output_bounded` for a one-shot run,
+`spawn_group` for a process that outlives a statement, and `spawn_tied_to_parent` for a
+server tied to stdin. Each puts the tool in its own process group, so a kill (including
+`KillOnDrop::drop`) reaches shell grandchildren, and arms a parent-death watchdog:
+`PR_SET_PDEATHSIG(SIGKILL)` on Linux, and on macOS a watcher process that kills every
+still-live group when the test process's pipe closes - so nextest's SIGKILL on a timeout
+leaves nothing behind (#4874). The `oracle_tool_runner` guard in `workspace-guards`
+fails on any other spawn of those tools.
