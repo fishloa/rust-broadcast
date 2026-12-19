@@ -1888,14 +1888,14 @@ impl InputSpec {
             } => {
                 socket.to_srt_options(ConfigField::RoutesInputRecvBufferBytes)?;
                 match (listen, remote) {
-                    (Some(_), Some(_)) => Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputListen,
-                        reason: "exactly one of listen/remote must be set, got both".into(),
-                    }),
-                    (None, None) => Err(MultimuxError::ConfigInvalid {
-                        field: ConfigField::RoutesInputListen,
-                        reason: "exactly one of listen/remote must be set, got neither".into(),
-                    }),
+                    (Some(_), Some(_)) => Err(invalid(
+                        ConfigField::RoutesInputListen,
+                        "exactly one of listen/remote must be set, got both",
+                    )),
+                    (None, None) => Err(invalid(
+                        ConfigField::RoutesInputListen,
+                        "exactly one of listen/remote must be set, got neither",
+                    )),
                     (Some(listen), None) => validate_listen_addr(listen),
                     (None, Some(remote)) => validate_host_port(remote),
                 }
@@ -2128,10 +2128,10 @@ fn validate_dashif_listener(
     if let Some(t) = body_timeout_secs
         && (t <= 0.0 || Duration::try_from_secs_f64(t).is_err())
     {
-        return Err(MultimuxError::ConfigInvalid {
-            field: ConfigField::RoutesInputBodyTimeoutSecs,
-            reason: "must be finite, greater than zero and within range".into(),
-        });
+        return Err(invalid(
+            ConfigField::RoutesInputBodyTimeoutSecs,
+            "must be finite, greater than zero and within range",
+        ));
     }
     Ok(())
 }
@@ -4225,30 +4225,16 @@ impl Config {
                 "must be a finite factor of at least 1",
             ));
         }
-        if self.concurrency_queue.is_zero() || self.concurrency_queue > max_timeout() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::ConcurrencyQueueTimeoutSecs,
-                reason: "must be a finite, positive number of seconds".into(),
-            });
-        }
-        if self.idle_write_timeout.is_zero() || self.idle_write_timeout > max_timeout() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::IdleWriteTimeoutSecs,
-                reason: "must be a finite, positive number of seconds".into(),
-            });
-        }
-        if self.h2_idle_timeout.is_zero() || self.h2_idle_timeout > max_timeout() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::H2IdleTimeoutSecs,
-                reason: "must be a finite, positive number of seconds".into(),
-            });
-        }
-        if self.signalling_read_timeout.is_zero() || self.signalling_read_timeout > max_timeout() {
-            return Err(MultimuxError::ConfigInvalid {
-                field: ConfigField::SignallingReadTimeoutSecs,
-                reason: "must be a finite, positive number of seconds".into(),
-            });
-        }
+        validate_timeout(
+            ConfigField::ConcurrencyQueueTimeoutSecs,
+            self.concurrency_queue,
+        )?;
+        validate_timeout(ConfigField::IdleWriteTimeoutSecs, self.idle_write_timeout)?;
+        validate_timeout(ConfigField::H2IdleTimeoutSecs, self.h2_idle_timeout)?;
+        validate_timeout(
+            ConfigField::SignallingReadTimeoutSecs,
+            self.signalling_read_timeout,
+        )?;
         Ok(())
     }
 
