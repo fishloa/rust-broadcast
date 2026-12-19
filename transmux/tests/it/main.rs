@@ -264,6 +264,8 @@ mod segmenter_progress_bounds;
 mod segmenter_stage;
 #[cfg(feature = "captions")]
 mod sei_caption_real_capture;
+#[cfg(all(feature = "std", feature = "matroska"))]
+mod sequential_pin_bound;
 mod serializer_length_truncation;
 mod shared_timeline;
 mod silent_head_step_over;
