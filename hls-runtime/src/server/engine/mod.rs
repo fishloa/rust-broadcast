@@ -955,6 +955,25 @@ fn init_track_specs(plain: &[u8], limits: isobmff::Limits) -> Option<Vec<transmu
     Some(demux.init_tracks().cloned().collect())
 }
 
+/// The `segment`'s video sample ranges, resolved against its first `moof`
+/// and its `mdat`s under `limits`. `None` when it will not parse.
+fn video_sample_ranges(
+    segment: &[u8],
+    video_track_id: TrackId,
+    limits: &isobmff::Limits,
+) -> Option<Vec<isobmff::frag_offsets::FragmentSampleRange>> {
+    let (moof_off, moof) = first_moof(segment, limits)?;
+    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
+    isobmff::frag_offsets::sample_ranges_in(
+        moof_off,
+        &moof,
+        video_track_id,
+        &mdats,
+        isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
+    )
+    .ok()
+}
+
 /// Mean video frame rate of an fMP4 `segment` from its `trun` durations, or
 /// `None` when the segment cannot be parsed or holds no video samples.
 fn fmp4_video_rate(
@@ -964,16 +983,7 @@ fn fmp4_video_rate(
     max_millihertz: u32,
     limits: &isobmff::Limits,
 ) -> Option<u32> {
-    let (moof_off, moof) = first_moof(segment, limits)?;
-    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
-    let samples = isobmff::frag_offsets::sample_ranges_in(
-        moof_off,
-        &moof,
-        video_track_id,
-        &mdats,
-        isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
-    )
-    .ok()?;
+    let samples = video_sample_ranges(segment, video_track_id, limits)?;
     let ticks: u64 = samples.iter().map(|r| u64::from(r.duration)).sum();
     segment_frame_rate_millihertz(
         u64::try_from(samples.len()).ok()?,
@@ -1043,16 +1053,7 @@ fn compute_iframe_len(
     video_track_id: TrackId,
     limits: &isobmff::Limits,
 ) -> Option<u64> {
-    let (moof_off, moof) = first_moof(segment, limits)?;
-    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
-    let samples = isobmff::frag_offsets::sample_ranges_in(
-        moof_off,
-        &moof,
-        video_track_id,
-        &mdats,
-        isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
-    )
-    .ok()?;
+    let samples = video_sample_ranges(segment, video_track_id, limits)?;
     if samples.is_empty() {
         return None;
     }
@@ -2923,8 +2924,18 @@ impl HlsOrigin {
     }
 
     fn segment_name(&self, track_id: TrackId, seq: SegmentSeq, ext: &str) -> String {
+        self.prefixed_segment_name(SEGMENT_PREFIX, track_id, seq, ext)
+    }
+
+    fn prefixed_segment_name(
+        &self,
+        prefix: &str,
+        track_id: TrackId,
+        seq: SegmentSeq,
+        ext: &str,
+    ) -> String {
         SegmentFile::name(
-            SEGMENT_PREFIX,
+            prefix,
             track_id,
             self.instance,
             self.public_msn(seq).value(),
@@ -2938,13 +2949,7 @@ impl HlsOrigin {
     /// [`IFRAME_SEGMENT_PREFIX`] prefix, so the bytes it resolves to are
     /// always the stored segment bytes and never the `emsg`-spliced ones.
     pub fn iframe_segment_name(&self, track_id: TrackId, seq: SegmentSeq, ext: &str) -> String {
-        SegmentFile::name(
-            IFRAME_SEGMENT_PREFIX,
-            track_id,
-            self.instance,
-            self.public_msn(seq).value(),
-            ext,
-        )
+        self.prefixed_segment_name(IFRAME_SEGMENT_PREFIX, track_id, seq, ext)
     }
 
     fn part_name(&self, track_id: TrackId, seq: SegmentSeq, idx: PartIndex, ext: &str) -> String {
@@ -3544,21 +3549,13 @@ impl HlsOrigin {
             return g;
         }
         let g = locked(&self.init).generation_for(seq);
-        if g.value() == 0 {
-            Generation::new(1)
-        } else {
-            g
-        }
+        generation_or_first(g)
     }
 
     /// The current init-segment generation.
     pub fn current_init_generation(&self) -> Generation {
         let g = locked(&self.init).generation;
-        if g.value() == 0 {
-            Generation::new(1)
-        } else {
-            g
-        }
+        generation_or_first(g)
     }
 
     /// `(in-progress-or-last-active segment sequence number, its currently
@@ -4568,6 +4565,16 @@ impl ServedEgress for HlsOrigin {
 /// computed over slash-separated path segments. The carrying playlist's own
 /// filename is dropped before differencing, so two playlists in the same
 /// directory resolve to a bare filename.
+/// A generation, treating the "no init stored yet" zero as the first one: a
+/// playlist always names a real generation.
+fn generation_or_first(generation: Generation) -> Generation {
+    if generation.value() == 0 {
+        Generation::new(1)
+    } else {
+        generation
+    }
+}
+
 /// A `#EXT-X-RENDITION-REPORT` for `uri`, carrying `LAST-PART` only when the
 /// rendition has a Partial Segment (RFC 8216bis §4.4.5.4).
 fn rendition_report(
