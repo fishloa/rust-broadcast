@@ -216,6 +216,8 @@ pub mod aac_asc;
 pub mod ac3_syncframe;
 #[cfg(feature = "ac4")]
 pub mod ac4_syncframe;
+#[cfg(feature = "ac4")]
+pub mod ac4_toc;
 pub mod annexb;
 pub mod au;
 #[cfg(feature = "av1")]
