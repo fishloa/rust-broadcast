@@ -21,8 +21,8 @@
 //! **No capture anywhere in the fixture set carries** a 2-bit or 8-bit code
 //! string, a map table (Table 21 data types 0x20-0x22), a character or
 //! progressive object (coding methods 1 and 2), a disparity signalling segment
-//! (0x15), or an alternative CLUT segment (0x16). Those four features are
-//! covered by `spec_features.rs`, built from the spec tables.
+//! (0x15), or an alternative CLUT segment (0x16). Those are covered by
+//! `spec_features.rs`, built from the spec tables.
 //!
 //! Expected counts are pinned per capture PID from the scan, so a capture that
 //! loses (or gains) a segment fails here.
