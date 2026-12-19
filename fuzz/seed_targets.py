@@ -41,6 +41,7 @@ TARGETS: dict[str, dict] = {
     "broadcast_bitstream_aac_asc": {"recipes": (("mp4_asc", ""),)},
     "broadcast_bitstream_ac3": {"recipes": (("es", "ac3"), ("es", "eac3"), ("frames", "ac3"))},
     "broadcast_bitstream_ac4_syncframe": {"recipes": (("es", "ac4"), ("frames", "ac4"))},
+    "broadcast_bitstream_ac4_toc": {"recipes": (("es", "ac4"), ("frames", "ac4"))},
     "broadcast_bitstream_adts": {"recipes": (("frames", "adts"), ("es", "adts"))},
     "broadcast_bitstream_av1": {"recipes": (("file_head", ""),)},
     "broadcast_bitstream_vp9": {"recipes": (("file_head", ""),)},

@@ -139,7 +139,10 @@ pub(super) enum ConfigProbe {
     /// [`broadcast_bitstream::mhas::find_mpegh3da_config`].
     MpegH,
     /// AC-4: the configuration is the `ac4_dsi` the PMT's AC-4 descriptor
-    /// carries, so it resolves on the first access unit.
+    /// carries (resolves on the first access unit), else built from the first
+    /// sync frame's `ac4_toc()`; a probe that reads no TOC within the probe
+    /// budget or at end of input resolves to the opaque `Data` track
+    /// (`ac4_data_fallback`, issue #5061).
     Ac4,
     /// Opaque PES data (#557): the config (`stream_type` + descriptors) is
     /// already fully known from the PMT, so this probe finalizes on the very

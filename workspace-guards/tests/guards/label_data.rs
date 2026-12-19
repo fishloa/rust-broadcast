@@ -191,9 +191,18 @@ pub const TABLE: &[Crate] = &[
             "SyncParse",
             "PictureMessage",
             "AnnexBConfig",
+            // Data-carrying DSI record sum: `ac4_presentation_v1_dsi()` vs
+            // an opaque other-version body (Annex E §E.6.1), not a spec label.
+            "Ac4DsiPresentation",
+            // Data-carrying ADT: one substream's channel-coded, A-JOC or
+            // object syntax (TS 103 190-2 §6.2.1.6), not a spec label.
+            "Ac4SubstreamKind",
         ],
         expected: Some(&[
+            "Ac4BitRateMode",
+            "Ac4DsiSfMultiplier",
             "ActiveFormatDescription",
+            "ChannelMode",
             "FrameType",
             "InterpolationFilter",
             "MetadataType",
