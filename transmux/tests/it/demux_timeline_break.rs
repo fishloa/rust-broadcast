@@ -278,14 +278,15 @@ fn a_continuous_capture_reports_no_timeline_break() {
     );
 }
 
-/// This real capture's DVB subtitle track (PES PID `0x96`) carries `0xBE`
-/// padding PES between its sparse stamped access units. Each unstamped one
-/// was once interpolated forward by one measured frame period
-/// (ISO/IEC 13818-1 §2.4.2.6), overshooting the next wire stamp, so the
-/// samples stepped back when the wire value took over again, and before the
-/// wire-stamped rule the demux reported two breaks on a capture where nothing
-/// broke. Since #5035 an unstamped data unit is delivered untimed, so no
-/// sample steps back at all, and still no break or repair is reported.
+/// TF1's data PIDs (PES PIDs `0x96`/`0x97`) carry `0xBE` padding PES beside
+/// their stamped `private_stream_1` access units. A padding PES is stuffing,
+/// dropped at demux (issue #5037): it is no data sample at all, so none is
+/// delivered for it and no sample steps back. (Before #5037 the padding PES
+/// came out as data units; each was once interpolated forward by one
+/// measured frame period, ISO/IEC 13818-1 §2.4.2.6, overshooting the next
+/// wire stamp and stepping back — since #5035 an unstamped data unit was
+/// delivered untimed, so nothing stepped back at all.) The capture still
+/// neither steps back nor reports a break or repair.
 #[test]
 fn unstamped_data_units_on_a_real_capture_neither_step_back_nor_break() {
     let Some(bytes) =
@@ -293,10 +294,54 @@ fn unstamped_data_units_on_a_real_capture_neither_step_back_nor_break() {
     else {
         return;
     };
+    /// `stream_id` of `padding_stream` (ISO/IEC 13818-1 Table 2-22).
+    const PADDING_STREAM_ID: u8 = 0xBE;
+    /// The capture's two data PIDs.
+    const DATA_PIDS: [u16; 2] = [0x96, 0x97];
+    let padding = bytes
+        .chunks_exact(TS_PACKET_LEN)
+        .filter_map(|chunk| mpeg_ts::ts::TsPacket::parse(chunk).ok())
+        .filter(|pkt| pkt.header.pusi && DATA_PIDS.contains(&pkt.header.pid.value()))
+        .filter_map(|pkt| pkt.payload)
+        .filter(|payload| payload.starts_with(&[0x00, 0x00, 0x01, PADDING_STREAM_ID]))
+        .count();
+    assert!(
+        padding > 0,
+        "the capture's data PIDs carry padding_stream PES"
+    );
+    // The stamped private_stream_1 PES on the data PIDs: every data sample
+    // delivered must be one of them.
+    let private_starts = bytes
+        .chunks_exact(TS_PACKET_LEN)
+        .filter_map(|chunk| mpeg_ts::ts::TsPacket::parse(chunk).ok())
+        .filter(|pkt| pkt.header.pusi && DATA_PIDS.contains(&pkt.header.pid.value()))
+        .filter_map(|pkt| pkt.payload)
+        .filter(|payload| payload.starts_with(&[0x00, 0x00, 0x01, 0xBD]))
+        .count();
+
     let events = demux(&bytes);
+    let data_tracks: std::collections::BTreeSet<TrackId> = events
+        .iter()
+        .filter_map(|event| match event {
+            DemuxEvent::TrackAdded(spec)
+                if spec
+                    .source_pid
+                    .is_some_and(|pid| DATA_PIDS.contains(&pid.value())) =>
+            {
+                Some(spec.track_id)
+            }
+            _ => None,
+        })
+        .collect();
+    assert!(
+        !data_tracks.is_empty(),
+        "the capture announces data tracks on PIDs 0x96/0x97"
+    );
 
     let mut stepped: Vec<(TrackId, i64, i64)> = Vec::new();
     let mut last: BTreeMap<TrackId, i64> = BTreeMap::new();
+    let mut data_samples = 0usize;
+    let mut untimed_data = 0usize;
     for event in &events {
         let DemuxEvent::Sample {
             track_id, sample, ..
@@ -304,6 +349,12 @@ fn unstamped_data_units_on_a_real_capture_neither_step_back_nor_break() {
         else {
             continue;
         };
+        if data_tracks.contains(track_id) {
+            data_samples += 1;
+            if sample.timing.is_none() {
+                untimed_data += 1;
+            }
+        }
         let Some(dts) = sample.timing.and_then(|t| match t {
             SampleTiming::Timed { dts, .. } => Some(dts),
             _ => None,
@@ -320,12 +371,13 @@ fn unstamped_data_units_on_a_real_capture_neither_step_back_nor_break() {
         stepped.is_empty(),
         "no stamp is invented for an unstamped data unit, so nothing steps back: {stepped:?}"
     );
+    assert_eq!(
+        untimed_data, 0,
+        "the capture's padding PES are dropped at demux (issue #5037), not delivered untimed"
+    );
     assert!(
-        events.iter().any(|event| matches!(
-            event,
-            DemuxEvent::Sample { sample, .. } if sample.timing.is_none()
-        )),
-        "the capture's unstamped padding PES are delivered, untimed"
+        data_samples <= private_starts,
+        "every data sample is one of the capture's stamped private_stream_1 PES          ({data_samples} samples, {private_starts} PES, {padding} padding PES dropped)"
     );
     let found = breaks(&events);
     assert!(
