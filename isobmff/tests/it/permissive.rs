@@ -67,9 +67,11 @@ fn permissive(data: &[u8]) -> Drive {
     )
 }
 
-fn fixture(rel: &str) -> Vec<u8> {
-    let path = test_fixtures::require(&format!("mp4/{rel}"), "permissive").expect("fixture");
-    std::fs::read(&path).expect("fixture bytes")
+/// `Some(bytes)` for a fixture in either tier, `None` after the loud skip
+/// line when only the private tier holds it and that tier is unavailable.
+fn fixture(rel: &str) -> Option<Vec<u8>> {
+    let path = test_fixtures::require(&format!("mp4/{rel}"), "permissive")?;
+    Some(std::fs::read(&path).expect("fixture bytes"))
 }
 
 fn top_boxes(data: &[u8]) -> Vec<(usize, usize, [u8; 4])> {
@@ -258,7 +260,9 @@ fn assert_prefix(permissive: &[SampleRef], undamaged: &[SampleRef], before: u64)
 
 #[test]
 fn a_moov_child_overrun_is_clamped_with_a_warning() {
-    let data = fixture("quicktime/lavf-aac-tmcd.mov");
+    let Some(data) = fixture("quicktime/lavf-aac-tmcd.mov") else {
+        return;
+    };
     let damaged = damage_moov_child_overrun(&data);
     assert!(strict(&damaged).error.is_some(), "strict refuses");
     let good = strict(&data);
@@ -281,7 +285,9 @@ fn a_moov_child_overrun_is_clamped_with_a_warning() {
 
 #[test]
 fn an_unparseable_sample_entry_is_kept_raw_with_a_warning() {
-    let data = fixture("camera/gopro-karma.mp4");
+    let Some(data) = fixture("camera/gopro-karma.mp4") else {
+        return;
+    };
     let damaged = damage_avc_config(&data);
     assert!(strict(&damaged).error.is_some(), "strict refuses");
     let good = strict(&data);
@@ -294,7 +300,9 @@ fn an_unparseable_sample_entry_is_kept_raw_with_a_warning() {
 
 #[test]
 fn a_wave_atom_without_esds_is_kept_with_a_warning() {
-    let data = fixture("quicktime/lavf-aac-tmcd.mov");
+    let Some(data) = fixture("quicktime/lavf-aac-tmcd.mov") else {
+        return;
+    };
     let damaged = damage_wave_esds(&data);
     assert!(strict(&damaged).error.is_some(), "strict refuses");
     let good = strict(&data);
@@ -311,7 +319,9 @@ fn a_wave_atom_without_esds_is_kept_with_a_warning() {
 
 #[test]
 fn a_zero_movie_timescale_is_reported_with_a_warning() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let damaged = damage_mvhd_timescale(&data);
     assert!(strict(&damaged).error.is_some(), "strict refuses");
     let good = strict(&data);
@@ -336,7 +346,9 @@ fn a_zero_movie_timescale_is_reported_with_a_warning() {
 /// but the plan's movie shell keeps the wire zero, so a rewrite writes it back.
 #[test]
 fn a_zero_movie_timescale_stays_zero_in_the_plan() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let damaged = damage_mvhd_timescale(&data);
     let mut reader = Reader::new(
         ReaderConfig::new(test_harness::isobmff_limits())
@@ -407,7 +419,9 @@ fn damage_mdhd_timescales(data: &[u8], mdhds: &[usize]) -> Vec<u8> {
 /// dropped track at its `trak`), never the movie: the other track plays.
 #[test]
 fn a_zero_media_timescale_drops_that_track_only() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let mdhds = mdhd_offsets(&data);
     assert_eq!(mdhds.len(), 2, "two tracks");
     let damaged = damage_mdhd_timescales(&data, &mdhds[..1]);
@@ -441,7 +455,9 @@ fn a_zero_media_timescale_drops_that_track_only() {
 /// reports each dropped track and finishes; only strict mode fails.
 #[test]
 fn a_movie_whose_every_track_has_a_zero_media_timescale_finishes_with_damage() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let damaged = damage_mdhd_timescales(&data, &mdhd_offsets(&data));
     assert!(strict(&damaged).error.is_some(), "strict refuses");
     let lenient = permissive(&damaged);
@@ -464,7 +480,9 @@ fn a_movie_whose_every_track_has_a_zero_media_timescale_finishes_with_damage() {
 /// fails, and only a `moov` that states no `trak` is the no-track error.
 #[test]
 fn a_movie_whose_every_trak_is_unreadable_finishes_with_damage() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let (moov, moov_size) = top(&data, b"moov");
     let mut damaged = data.clone();
     let mut renamed = 0;
@@ -493,7 +511,9 @@ fn a_movie_whose_every_trak_is_unreadable_finishes_with_damage() {
 
 #[test]
 fn a_truncated_final_mdat_emits_the_samples_inside_it() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let truncated = &data[..data.len() - 256];
     let strict_drive = strict(truncated);
     assert!(strict_drive.error.is_some());
@@ -518,7 +538,9 @@ fn a_truncated_final_mdat_emits_the_samples_inside_it() {
 
 #[test]
 fn a_truncated_final_moof_is_reported_after_the_complete_fragments() {
-    let data = fixture("h264-aac-frag.mp4");
+    let Some(data) = fixture("h264-aac-frag.mp4") else {
+        return;
+    };
     let cut = last_moof(&data) + 12;
     let truncated = &data[..cut];
     assert!(strict(truncated).error.is_some());
@@ -538,7 +560,9 @@ fn a_truncated_final_moof_is_reported_after_the_complete_fragments() {
 
 #[test]
 fn a_malformed_middle_moof_is_skipped_with_a_warning() {
-    let data = fixture("h264-aac-frag.mp4");
+    let Some(data) = fixture("h264-aac-frag.mp4") else {
+        return;
+    };
     let damaged = damage_middle_moof(&data);
     assert!(strict(&damaged).error.is_some(), "strict refuses");
     let good = strict(&data);
@@ -560,7 +584,9 @@ fn a_malformed_middle_moof_is_skipped_with_a_warning() {
 
 #[test]
 fn a_limits_violation_fails_identically_in_both_modes() {
-    let data = fixture("quicktime/lavf-aac-tmcd.mov");
+    let Some(data) = fixture("quicktime/lavf-aac-tmcd.mov") else {
+        return;
+    };
     let limits = test_harness::isobmff_limits().with_max_moov_bytes(64);
     for mode in [Mode::Strict, Mode::Permissive] {
         let drive = drive(
@@ -582,7 +608,9 @@ fn a_limits_violation_fails_identically_in_both_modes() {
 
 #[test]
 fn both_drivers_pass_a_warning_through() {
-    let data = fixture("progressive/av-faststart.mp4");
+    let Some(data) = fixture("progressive/av-faststart.mp4") else {
+        return;
+    };
     let damaged = damage_mvhd_timescale(&data);
     let config = ReaderConfig::new(test_harness::isobmff_limits());
     let mut file = FileReader::new(Cursor::new(damaged.clone()), config.clone()).expect("file");
@@ -621,7 +649,9 @@ fn assert_warning_forward<R: std::io::Read>(reader: &mut ForwardReader<R>) {
 
 #[test]
 fn a_cut_final_mdat_emits_its_complete_prefix() {
-    let data = fixture("h264-aac-frag.mp4");
+    let Some(data) = fixture("h264-aac-frag.mp4") else {
+        return;
+    };
     let (mdat, size) = top_boxes(&data)
         .into_iter()
         .filter(|(_, _, fourcc)| fourcc == b"mdat")

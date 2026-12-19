@@ -68,11 +68,12 @@ fn held_profile(
 
 #[test]
 fn held_mp4_samples_pin_only_their_own_bytes() {
-    let bytes = test_fixtures::require_bytes(
+    let Some(bytes) = test_fixtures::require_bytes(
         "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4",
         "mp4_sample_retention",
-    )
-    .expect("fixture must be present");
+    ) else {
+        return;
+    };
     for window in [None, NonZeroUsize::new(WINDOW)] {
         for &hold_every in HOLD_EVERY {
             let (profile, held, held_bytes, count) = held_profile(&bytes, window, hold_every);

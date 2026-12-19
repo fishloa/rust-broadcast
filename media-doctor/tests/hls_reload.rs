@@ -22,6 +22,13 @@ fn fixture(rel: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {rel}: {e}"))
 }
 
+/// `fixtures/<rel>` or `private/fixtures/<rel>`, `None` (after a loud skip
+/// line) when only the private tier holds it and that tier is unavailable.
+fn private_fixture(rel: &str) -> Option<String> {
+    test_fixtures::require(rel, "hls_reload")
+        .map(|path| std::fs::read_to_string(path).unwrap_or_else(|e| panic!("read {rel}: {e}")))
+}
+
 fn parse(text: &str) -> MediaPlaylist {
     MediaPlaylist::parse(text, &test_harness::limits::hls())
         .unwrap_or_else(|e| panic!("parse fixture text: {e}"))
@@ -36,16 +43,16 @@ fn with_type(text: &str, kind: &str) -> String {
     )
 }
 
-fn base() -> MediaPlaylist {
-    parse(&fixture("hls/spec/9.2-live-media-playlist-https.m3u8"))
+fn base() -> Option<MediaPlaylist> {
+    private_fixture("hls/spec/9.2-live-media-playlist-https.m3u8").map(|text| parse(&text))
 }
 
-fn two_windows() -> (MediaPlaylist, MediaPlaylist) {
-    let first = base();
+fn two_windows() -> Option<(MediaPlaylist, MediaPlaylist)> {
+    let first = base()?;
     let mut second = first.clone();
     second.msn = MediaSequence::new(first.msn.value() + 1);
     second.segments = first.segments[1..].to_vec();
-    (first, second)
+    Some((first, second))
 }
 
 fn rules(first: &MediaPlaylist, second: &MediaPlaylist) -> Vec<String> {
@@ -78,7 +85,9 @@ fn rule_ids(findings: &[media_doctor::Finding]) -> Vec<String> {
 
 #[test]
 fn unedited_sliding_windows_have_no_findings() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut state = HlsReloadState::new(limits());
     assert!(state.observe(&first).is_empty());
     assert!(
@@ -90,7 +99,9 @@ fn unedited_sliding_windows_have_no_findings() {
 
 #[test]
 fn decreasing_media_sequence_is_flagged() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.msn = MediaSequence::new(first.msn.value() - 1);
     assert!(rules(&first, &bad).contains(&"hls-reload-media-sequence".to_string()));
@@ -98,7 +109,9 @@ fn decreasing_media_sequence_is_flagged() {
 
 #[test]
 fn decreasing_discontinuity_sequence_is_flagged() {
-    let (mut first, mut second) = two_windows();
+    let Some((mut first, mut second)) = two_windows() else {
+        return;
+    };
     first.discontinuity_sequence = 1;
     second.discontinuity_sequence = 0;
     assert!(rules(&first, &second).contains(&"hls-reload-discontinuity-sequence".to_string()));
@@ -106,14 +119,18 @@ fn decreasing_discontinuity_sequence_is_flagged() {
 
 #[test]
 fn discontinuity_sequence_increase_without_a_leaving_tag_is_flagged() {
-    let (first, mut second) = two_windows();
+    let Some((first, mut second)) = two_windows() else {
+        return;
+    };
     second.discontinuity_sequence = first.discontinuity_sequence + 1;
     assert!(rules(&first, &second).contains(&"hls-reload-discontinuity-sequence".to_string()));
 }
 
 #[test]
 fn discontinuity_sequence_tracks_a_leaving_discontinuity() {
-    let (mut first, mut second) = two_windows();
+    let Some((mut first, mut second)) = two_windows() else {
+        return;
+    };
     first.segments[0].discontinuous = true;
     second.discontinuity_sequence = first.discontinuity_sequence + 1;
     let mut state = HlsReloadState::new(limits());
@@ -127,7 +144,9 @@ fn discontinuity_sequence_tracks_a_leaving_discontinuity() {
 
 #[test]
 fn changed_segment_identity_is_flagged() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.segments.first_mut().expect("segment").uri = "changed.ts".into();
     let findings = rules(&first, &bad);
@@ -137,14 +156,18 @@ fn changed_segment_identity_is_flagged() {
 
 #[test]
 fn changed_target_duration_is_flagged() {
-    let (first, mut second) = two_windows();
+    let Some((first, mut second)) = two_windows() else {
+        return;
+    };
     second.target_duration = first.target_duration + 1;
     assert!(rules(&first, &second).contains(&"hls-reload-target-duration".to_string()));
 }
 
 #[test]
 fn removal_out_of_order_is_flagged() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.msn = first.msn;
     assert!(rules(&first, &bad).contains(&"hls-reload-removal-order".to_string()));
@@ -152,7 +175,9 @@ fn removal_out_of_order_is_flagged() {
 
 #[test]
 fn endlist_removal_is_flagged() {
-    let (first, mut second) = two_windows();
+    let Some((first, mut second)) = two_windows() else {
+        return;
+    };
     let mut first = first;
     first.endlist = true;
     second.endlist = false;
@@ -161,7 +186,9 @@ fn endlist_removal_is_flagged() {
 
 #[test]
 fn event_playlist_may_only_append() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut first = first;
     first.playlist_type = Some(PlaylistType::Event);
     let mut second = second;
@@ -171,7 +198,9 @@ fn event_playlist_may_only_append() {
 
 #[test]
 fn vod_playlist_may_not_change() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut first = first;
     first.playlist_type = Some(PlaylistType::Vod);
     let mut second = second;
@@ -182,7 +211,9 @@ fn vod_playlist_may_not_change() {
 #[cfg(feature = "metrics")]
 #[test]
 fn watch_state_reports_reload_findings_through_the_metrics_snapshot() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.target_duration = first.target_duration + 1;
     let limits = media_doctor::WatchLimits::for_profile(broadcast_core::Profile::Embedded);
@@ -213,7 +244,9 @@ fn watch_state_reports_reload_findings_through_the_metrics_snapshot() {
 
 #[test]
 fn caller_tracking_limit_is_reported() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let small = limits().with_max_tracked_segments(1);
     let mut state = HlsReloadState::new(small);
     let _ = state.observe(&first);
@@ -548,7 +581,9 @@ fn delta_violation_uses_the_skipped_media_sequence_base() {
 
 #[test]
 fn tracking_bound_caps_the_stored_window() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let small = limits().with_max_tracked_segments(1);
     let mut state = HlsReloadState::new(small);
     let _ = state.observe(&first);
@@ -562,7 +597,9 @@ fn tracking_bound_caps_the_stored_window() {
 
 #[test]
 fn zero_finding_cap_still_reports_truncation() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.target_duration = first.target_duration + 1;
     let state = HlsReloadState::new(limits().with_max_findings_per_reload(0));
@@ -575,7 +612,7 @@ fn zero_finding_cap_still_reports_truncation() {
 
 #[test]
 fn capped_window_does_not_compare_against_never_tracked_segments() {
-    let mut full = base();
+    let Some(mut full) = base() else { return };
     let original = full.segments.clone();
     for i in 1..5 {
         let mut segment = original[i % original.len()].clone();
@@ -610,7 +647,9 @@ fn truncation_reserves_the_last_slot_and_keeps_the_limit_finding() {
     let small = limits()
         .with_max_findings_per_reload(2)
         .with_max_tracked_segments(1);
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut state = HlsReloadState::new(small);
     let _ = state.observe(&first);
     let mut bad = second.clone();
@@ -646,7 +685,9 @@ fn truncation_reserves_the_last_slot_and_keeps_the_limit_finding() {
 fn legal_dsn_jump_without_window_overlap_is_not_flagged() {
     // A missed reload advanced MSN beyond the whole previous window. The DSN
     // jump is legal because the discontinuity tags left with that window.
-    let (first, _second) = two_windows();
+    let Some((first, _second)) = two_windows() else {
+        return;
+    };
     let mut later = first.clone();
     later.msn = MediaSequence::new(first.msn.value() + first.segments.len() as u64);
     later.segments.clear();
@@ -660,7 +701,9 @@ fn legal_dsn_jump_without_window_overlap_is_not_flagged() {
 
 #[test]
 fn dsn_rise_with_overlap_without_a_leaving_tag_is_flagged() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.discontinuity_sequence = first.discontinuity_sequence + 1;
     let findings = rules(&first, &bad);
@@ -669,7 +712,9 @@ fn dsn_rise_with_overlap_without_a_leaving_tag_is_flagged() {
 
 #[test]
 fn msn_decrease_does_not_add_a_dsn_side_effect() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut bad = second.clone();
     bad.msn = MediaSequence::new(first.msn.value() - 1);
     let findings = rules(&first, &bad);
@@ -682,7 +727,9 @@ fn msn_decrease_does_not_add_a_dsn_side_effect() {
 
 #[test]
 fn discontinuity_tag_removed_from_start_with_unchanged_dsn_is_flagged() {
-    let (mut first, second) = two_windows();
+    let Some((mut first, second)) = two_windows() else {
+        return;
+    };
     first.segments[0].discontinuous = true;
     // DSN stays unchanged despite the tagged segment leaving the window.
     assert_eq!(first.discontinuity_sequence, second.discontinuity_sequence);
@@ -708,7 +755,9 @@ fn skipped_but_present_discontinuity_is_not_a_removal() {
 
 #[test]
 fn disjoint_windows_only_judge_msn_monotonicity() {
-    let (first, _second) = two_windows();
+    let Some((first, _second)) = two_windows() else {
+        return;
+    };
     let mut later = first.clone();
     later.msn = MediaSequence::new(first.msn.value() + 100);
     later.segments = first.segments.iter().skip(100).cloned().collect();
@@ -742,7 +791,9 @@ fn msn_must_rise_by_the_number_of_segments_removed() {
 
 #[test]
 fn appended_segment_after_endlist_is_flagged_even_without_a_type() {
-    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let Some(text) = private_fixture("hls/spec/9.2-live-media-playlist-https.m3u8") else {
+        return;
+    };
     let closed = format!("{text}#EXT-X-ENDLIST\n");
     let changed = format!("{text}#EXTINF:8.0,\nafter-endlist.ts\n#EXT-X-ENDLIST\n");
     let first = parse(&closed);
@@ -771,7 +822,9 @@ fn changed_segment_after_endlist_is_flagged_for_event_playlist() {
 
 #[test]
 fn endlist_findings_cite_the_endlist_clause() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut first = first;
     first.endlist = true;
     let mut state = HlsReloadState::new(limits());
@@ -787,7 +840,9 @@ fn endlist_findings_cite_the_endlist_clause() {
 
 #[test]
 fn playlist_type_may_neither_appear_nor_disappear() {
-    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let Some(text) = private_fixture("hls/spec/9.2-live-media-playlist-https.m3u8") else {
+        return;
+    };
     let untyped = parse(&text);
     let event = parse(&with_type(&text, "EVENT"));
     assert!(rules(&untyped, &event).contains(&"hls-reload-playlist-type".to_string()));
@@ -811,7 +866,9 @@ fn event_playlist_may_append_without_findings() {
 
 #[test]
 fn event_playlist_slide_plus_append_is_a_violation() {
-    let (first, second) = two_windows();
+    let Some((first, second)) = two_windows() else {
+        return;
+    };
     let mut first = first;
     first.playlist_type = Some(PlaylistType::Event);
     let mut current = second;
@@ -827,7 +884,9 @@ fn event_playlist_slide_plus_append_is_a_violation() {
 
 #[test]
 fn vod_playlist_may_not_change_but_an_unchanged_reload_is_clean() {
-    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let Some(text) = private_fixture("hls/spec/9.2-live-media-playlist-https.m3u8") else {
+        return;
+    };
     let first = parse(&format!("{}#EXT-X-ENDLIST\n", with_type(&text, "VOD")));
     let second = first.clone();
     assert!(rules(&first, &second).is_empty());
@@ -844,7 +903,9 @@ fn watch_reloads_are_paced_by_the_ingest_clock() {
 
     let scratch = test_fixtures::scratch::scratch_dir("hls-reload-pacing");
     let path = scratch.path().join("playlist.m3u8");
-    let text = fixture("hls/spec/9.2-live-media-playlist-https.m3u8");
+    let Some(text) = private_fixture("hls/spec/9.2-live-media-playlist-https.m3u8") else {
+        return;
+    };
     std::fs::write(&path, &text).expect("write initial playlist");
     let interval = Duration::from_secs(10);
     let watch_limits = media_doctor::WatchLimits::for_profile(broadcast_core::Profile::Embedded)
@@ -921,7 +982,9 @@ fn zero_reload_interval_disables_reloads() {
                 .with_report_cap(8);
         let mut state = media_doctor::WatchState::new(watch_limits);
         let packet = [0u8; 188];
-        let (first, _second) = two_windows();
+        let Some((first, _second)) = two_windows() else {
+            return;
+        };
         let _ = state.observe_hls_reload_at(&first, Duration::ZERO);
         for tick in 1..10 {
             let clock = Duration::from_secs(tick);

@@ -42,14 +42,15 @@ fn xml_limits() -> broadcast_common::xml_chars::XmlLimits {
     limits().xml
 }
 
-fn vector(name: &str) -> String {
-    let path = test_fixtures::private(&format!("cpix/test-vectors/{name}"))
-        .unwrap_or_else(|| panic!("private CPIX vector {name} must be present"));
-    std::fs::read_to_string(path).expect("read CPIX vector")
+/// `Some(text)` for a private CPIX vector, `None` after the loud skip line
+/// when the private tier is unavailable.
+fn vector(name: &str) -> Option<String> {
+    let path = test_fixtures::require(&format!("cpix/test-vectors/{name}"), "transmux cpix")?;
+    Some(std::fs::read_to_string(path).expect("read CPIX vector"))
 }
 
-fn complex() -> broadcast_cpix::CpixDocument {
-    parse_str(&vector("Complex.xml"), &limits()).expect("parse Complex.xml")
+fn complex() -> Option<broadcast_cpix::CpixDocument> {
+    Some(parse_str(&vector("Complex.xml")?, &limits()).expect("parse Complex.xml"))
 }
 
 fn fake_keys(doc: &broadcast_cpix::CpixDocument) -> Vec<broadcast_cpix::DecryptedKey> {
@@ -93,7 +94,7 @@ fn published_clear_keys(doc: &broadcast_cpix::CpixDocument) -> Vec<broadcast_cpi
 
 #[test]
 fn complex_usage_rules_select_video_at_both_bitrates_and_audio() {
-    let doc = complex();
+    let Some(doc) = complex() else { return };
     let keys = fake_keys(&doc);
     let expected_video = broadcast_cpix::KeyId::try_from(VIDEO_KEY).unwrap();
     let expected_audio = broadcast_cpix::KeyId::try_from(AUDIO_KEY).unwrap();
@@ -138,7 +139,7 @@ fn complex_usage_rules_select_video_at_both_bitrates_and_audio() {
 
 #[test]
 fn complex_pssh_is_parsed_from_content_protection_data() {
-    let doc = complex();
+    let Some(doc) = complex() else { return };
     let keys = fake_keys(&doc);
     let facts = TrackFacts::new(false)
         .with_channels(2)
@@ -184,11 +185,14 @@ fn nested_cenc_pssh_in_protection_data_matches_published_complex_bytes() {
         .replace("<pssh ", "<wrapper xmlns=\"urn:example:wrapper\"><pssh ")
         .replace("</pssh>", "</pssh></wrapper>");
     assert_ne!(original, nested);
-    let text = vector("Complex.xml").replace(
+    let Some(complex_text) = vector("Complex.xml") else {
+        return;
+    };
+    let text = complex_text.replace(
         WRAPPER,
         &broadcast_common::base64::base64_encode(nested.as_bytes()),
     );
-    assert_ne!(text, vector("Complex.xml"));
+    assert_ne!(text, complex_text);
     let doc = parse_str(&text, &limits()).expect("parse edited Complex.xml");
     let keys = fake_keys(&doc);
     let facts = TrackFacts::new(false)
@@ -217,7 +221,9 @@ fn nested_cenc_pssh_in_protection_data_matches_published_complex_bytes() {
 
 #[test]
 fn real_labels_vector_ors_rules_naming_the_same_kid() {
-    let text = vector("UsageRulesBasedOnLabels.xml");
+    let Some(text) = vector("UsageRulesBasedOnLabels.xml") else {
+        return;
+    };
     let doc = parse_str(&text, &limits()).expect("parse published labels vector");
     let keys = fake_keys(&doc);
     // The two real rules for ba6c62d6 name `Audio` and `Commentary` among
@@ -238,7 +244,9 @@ fn real_labels_vector_ors_rules_naming_the_same_kid() {
 
 #[test]
 fn ambiguity_test_from_mutated_real_labels_vector_names_track_and_kids() {
-    let mut text = vector("UsageRulesBasedOnLabels.xml");
+    let Some(mut text) = vector("UsageRulesBasedOnLabels.xml") else {
+        return;
+    };
     // Mutation of the real vector: add a second, DIFFERENT kid matching the
     // same `Audio` label. Reverting same-kid OR in `select_kid` makes
     // `real_labels_vector_ors_rules_naming_the_same_kid` fail, while this test
@@ -285,7 +293,9 @@ const UNKNOWN_FILTERS: [(&str, &str); 2] = [
 #[test]
 fn unknown_filter_from_mutated_real_labels_vector_is_unusable() {
     for (filter, uri) in UNKNOWN_FILTERS {
-        let mut text = vector("UsageRulesBasedOnLabels.xml");
+        let Some(mut text) = vector("UsageRulesBasedOnLabels.xml") else {
+            return;
+        };
         // Mutation: add an unrecognised filter child to a rule for a DIFFERENT
         // kid. Per CPIX 2.3 §5.2.13.1 the rule is unusable: it must neither map
         // that key nor broaden matching for the real `Audio` rule.
@@ -389,7 +399,9 @@ fn missing_key_and_unevaluable_constraint_are_typed_errors() {
 
 #[test]
 fn encrypted_document_without_real_keys_is_a_typed_error() {
-    let text = vector("EncryptedContentKeys.xml");
+    let Some(text) = vector("EncryptedContentKeys.xml") else {
+        return;
+    };
     let document = parse_str(&text, &limits()).expect("parse encrypted CPIX");
     assert!(!document.delivery_data().is_empty());
     assert!(document.content_keys().iter().any(|key| matches!(
@@ -478,7 +490,8 @@ fn published_key_rotation_vectors_are_refused_and_keep_every_published_key() {
         ("KeyRotationMultiKeySinglePeriod.xml", &SINGLE[..]),
         ("KeyRotationMultiKeyMulitPeriod.xml", &MULTI[..]),
     ] {
-        let doc = parse_str(&vector(name), &limits()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let Some(text) = vector(name) else { return };
+        let doc = parse_str(&text, &limits()).unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert_eq!(doc.content_keys().len(), published.len());
         let keys = published_clear_keys(&doc);
         for (kid, value_b64) in published {
@@ -627,8 +640,8 @@ fn mp4box_and_bento4_present() -> bool {
 }
 
 /// Unwrap Cert1's real document and MAC keys with openssl *outside* our crate.
-fn cert1_delivery_keys(doc: &broadcast_cpix::CpixDocument) -> DeliveryKeys {
-    let cert = test_fixtures::private("cpix/test-vectors/Cert1.pfx").expect("Cert1.pfx");
+fn cert1_delivery_keys(doc: &broadcast_cpix::CpixDocument) -> Option<DeliveryKeys> {
+    let cert = test_fixtures::require("cpix/test-vectors/Cert1.pfx", "transmux cpix")?;
     let mut cmd = Command::new(tool("openssl"));
     cmd.args(["pkcs12", "-in"])
         .arg(&cert)
@@ -651,7 +664,7 @@ fn cert1_delivery_keys(doc: &broadcast_cpix::CpixDocument) -> DeliveryKeys {
         other => panic!("Cert1 must have an RSA-encrypted MAC key, got {other:?}"),
     };
     let mac_key = rsa_unwrap(&pem, mac_cipher, "openssl unwrap MAC key");
-    DeliveryKeys::new(document_key, mac_key)
+    Some(DeliveryKeys::new(document_key, mac_key))
 }
 
 /// Non-circular external oracle: `EncryptedContentKeys.xml` (published by
@@ -675,7 +688,9 @@ fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
         // `require_tool` above already printed the loud skip, or panicked.
         return;
     }
-    let text = vector("EncryptedContentKeys.xml");
+    let Some(text) = vector("EncryptedContentKeys.xml") else {
+        return;
+    };
     let rule = format!(
         "<ContentKeyUsageRuleList><ContentKeyUsageRule kid=\"{ORACLE_KID}\"><AudioFilter minChannels=\"1\" maxChannels=\"2\"/></ContentKeyUsageRule></ContentKeyUsageRuleList>"
     );
@@ -686,7 +701,9 @@ fn cpix_selected_key_and_pssh_decrypt_with_bento4_and_gpac() {
         &format!("</ContentKeyList>{rule}</CPIX>"),
     );
     let doc = parse_str(&text, &limits()).expect("parse EncryptedContentKeys.xml with added rule");
-    let delivery_keys = cert1_delivery_keys(&doc);
+    let Some(delivery_keys) = cert1_delivery_keys(&doc) else {
+        return;
+    };
     let facts = [TrackFacts::new(false).with_channels(2)];
     let plan = plan(
         &doc,

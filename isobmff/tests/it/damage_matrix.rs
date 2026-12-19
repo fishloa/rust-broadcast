@@ -413,9 +413,9 @@ const FIXTURES: [&str; 7] = [
     "hls/cmaf-fmp4/init.mp4",
 ];
 
-fn fixture(rel: &str) -> Vec<u8> {
-    let path = test_fixtures::require(rel, "damage_matrix").expect("fixture");
-    std::fs::read(&path).expect("fixture bytes")
+fn fixture(rel: &str) -> Option<Vec<u8>> {
+    let path = test_fixtures::require(rel, "damage_matrix")?;
+    Some(std::fs::read(&path).expect("fixture bytes"))
 }
 
 fn is_still(rel: &str) -> bool {
@@ -504,7 +504,9 @@ fn monotonic(drive: &Drive) -> bool {
 fn a_damaged_fixture_plays_what_is_addressable_and_reports_the_rest() {
     let mut failures = Vec::new();
     for name in FIXTURES {
-        let original = fixture(name);
+        let Some(original) = fixture(name) else {
+            continue;
+        };
         let still = is_still(name);
         let clean = if still {
             Drive::default()
@@ -653,7 +655,9 @@ fn a_damaged_fixture_plays_what_is_addressable_and_reports_the_rest() {
 
 #[test]
 fn a_zero_timescale_track_with_samples_is_dropped_and_reported() {
-    let original = fixture("mp4/progressive/av-faststart.mp4");
+    let Some(original) = fixture("mp4/progressive/av-faststart.mp4") else {
+        return;
+    };
     let mdhd = boxes(&original)
         .into_iter()
         .find(|item| item.fourcc == *b"mdhd")

@@ -14,10 +14,15 @@ fn limits() -> Av1Limits {
     Av1Limits::for_profile(broadcast_core::Profile::Headend)
 }
 
-fn fixture(rel: &str) -> Vec<u8> {
-    let path = test_fixtures::private(rel)
-        .unwrap_or_else(|| panic!("private/av1 fixture {rel} must be checked out"));
-    std::fs::read(&path).unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display()))
+/// `Some(bytes)` for a private libaom vector, `None` after the loud skip line
+/// when the private tier is unavailable; a missing entry in a present
+/// checkout still panics (the `require` contract).
+fn fixture(rel: &str) -> Option<Vec<u8>> {
+    let path = test_fixtures::require(rel, "av1_fixtures")?;
+    Some(
+        std::fs::read(&path)
+            .unwrap_or_else(|error| panic!("cannot read {}: {error}", path.display())),
+    )
 }
 
 fn ivf_frames(bytes: &[u8]) -> Vec<&[u8]> {
@@ -87,7 +92,7 @@ fn ivf_walk_and_sequence_header_facts() {
         ("video/av1/av1-1-b8-24-monochrome.ivf", 320, 180, 8, true),
     ];
     for (name, width, height, depth, monochrome) in vectors {
-        let bytes = fixture(name);
+        let Some(bytes) = fixture(name) else { return };
         let stream = ivf_payload(&bytes);
         let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
         assert!(!obus.is_empty(), "{name}: no OBUs");
@@ -133,8 +138,12 @@ fn svc_extension_ids_and_annex_b_equality() {
         "video/av1/av1-1-b8-22-svc-L1T2",
         "video/av1/av1-1-b8-23-film_grain-50",
     ] {
-        let ivf = fixture(&format!("{name}.ivf"));
-        let annexb = fixture(&format!("{name}.annexb"));
+        let Some(ivf) = fixture(&format!("{name}.ivf")) else {
+            return;
+        };
+        let Some(annexb) = fixture(&format!("{name}.annexb")) else {
+            return;
+        };
         let ivf_payload = ivf_payload(&ivf);
         let from_ivf = walk_low_overhead(&ivf_payload, &limits(), &mut Default::default());
         let from_annexb = walk_annex_b(&annexb, &limits(), &mut Default::default());
@@ -170,7 +179,9 @@ fn svc_extension_ids_and_annex_b_equality() {
             );
         }
     }
-    let ivf = fixture("video/av1/av1-1-b8-22-svc-L2T2.ivf");
+    let Some(ivf) = fixture("video/av1/av1-1-b8-22-svc-L2T2.ivf") else {
+        return;
+    };
     let payload = ivf_payload(&ivf);
     let obus = walk_low_overhead(&payload, &limits(), &mut Default::default());
     let extensions: Vec<_> = obus
@@ -193,7 +204,7 @@ fn every_ivf_frame_walks_and_headers_reparse() {
         "video/av1/av1-1-b8-22-svc-L2T2.ivf",
         "video/av1/av1-1-b8-23-film_grain-50.ivf",
     ] {
-        let bytes = fixture(name);
+        let Some(bytes) = fixture(name) else { return };
         for frame in ivf_frames(&bytes) {
             let mut findings = Default::default();
             let obus = walk_low_overhead(frame, &limits(), &mut findings);
@@ -210,7 +221,9 @@ fn every_ivf_frame_walks_and_headers_reparse() {
 
 #[test]
 fn frame_headers_thread_state_and_lay_out_tiles() {
-    let bytes = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf");
+    let Some(bytes) = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf") else {
+        return;
+    };
     let stream = ivf_payload(&bytes);
     let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let seq = sequence(&obus);
@@ -268,7 +281,9 @@ fn frame_headers_thread_state_and_lay_out_tiles() {
 
 #[test]
 fn unknown_reference_state_is_none_not_guessed() {
-    let bytes = fixture("video/av1/av1-1-b8-05-mv.ivf");
+    let Some(bytes) = fixture("video/av1/av1-1-b8-05-mv.ivf") else {
+        return;
+    };
     let stream = ivf_payload(&bytes);
     let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let seq = sequence(&obus);
@@ -380,7 +395,9 @@ fn leb128_spec_vectors_including_non_canonical_encodings() {
 #[test]
 fn tile_group_conformance_breaks_are_findings() {
     use broadcast_bitstream::findings::ParseFinding;
-    let bytes = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf");
+    let Some(bytes) = fixture("video/av1/av1-1-b8-22-svc-L1T2.ivf") else {
+        return;
+    };
     let stream = ivf_payload(&bytes);
     let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let mut clean = Default::default();
@@ -418,7 +435,7 @@ fn payload_offset_locates_the_payload_in_the_walked_bytes() {
         ("video/av1/av1-1-b8-22-svc-L1T2.ivf", false),
         ("video/av1/av1-1-b8-22-svc-L1T2.annexb", true),
     ] {
-        let bytes = fixture(name);
+        let Some(bytes) = fixture(name) else { return };
         let stream = if annex_b { bytes } else { ivf_payload(&bytes) };
         let obus = if annex_b {
             walk_annex_b(&stream, &limits(), &mut Default::default())
@@ -545,7 +562,7 @@ fn mid_stream_start_reports_none_never_a_guess() {
         "video/av1/av1-1-b8-23-film_grain-50.ivf",
         "video/av1/av1-1-b8-24-monochrome.ivf",
     ] {
-        let bytes = fixture(name);
+        let Some(bytes) = fixture(name) else { return };
         let stream = ivf_payload(&bytes);
         let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
         let seq_obu = obus
@@ -596,7 +613,9 @@ fn mid_stream_start_reports_none_never_a_guess() {
 /// state is forgotten and the remaining temporal units are still classified.
 #[test]
 fn malformed_headers_are_findings_not_a_failed_walk() {
-    let bytes = fixture("video/av1/av1-1-b8-01-size-16x16.ivf");
+    let Some(bytes) = fixture("video/av1/av1-1-b8-01-size-16x16.ivf") else {
+        return;
+    };
     let stream = ivf_payload(&bytes);
     let obus = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let second_unit = obus
@@ -642,7 +661,9 @@ fn malformed_headers_are_findings_not_a_failed_walk() {
 
 #[test]
 fn obu_byte_limit_is_compared_without_truncation() {
-    let annexb = fixture("video/av1/av1-1-b8-22-svc-L1T2.annexb");
+    let Some(annexb) = fixture("video/av1/av1-1-b8-22-svc-L1T2.annexb") else {
+        return;
+    };
     let reference = walk_annex_b(&annexb, &limits(), &mut Default::default());
     if let Ok(wide) = usize::try_from(1u64 << 32) {
         let mut findings = Default::default();
@@ -654,7 +675,9 @@ fn obu_byte_limit_is_compared_without_truncation() {
 
 #[test]
 fn temporal_unit_limit_keeps_whole_units_numbered_from_zero() {
-    let bytes = fixture("video/av1/av1-1-b8-01-size-16x16.ivf");
+    let Some(bytes) = fixture("video/av1/av1-1-b8-01-size-16x16.ivf") else {
+        return;
+    };
     let stream = ivf_payload(&bytes);
     let all = walk_low_overhead(&stream, &limits(), &mut Default::default());
     let first_unit = all

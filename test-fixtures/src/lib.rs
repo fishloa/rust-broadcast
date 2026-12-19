@@ -271,13 +271,13 @@ pub fn find(rel: &str) -> Option<(PathBuf, Source)> {
 
 /// The single entry point for tests that need a non-redistributable fixture
 /// (a real broadcast capture etc.): `Some(path)` when found, `None` after a
-/// loud `SKIPPED` line when the private repo is **not checked out**
-/// (public / CI clones).
+/// loud `SKIPPED` line when the private tier is **not available** (the private
+/// repo is not checked out: public / CI clones, or `SKIP_PRIVATE_FIXTURES=1`).
 ///
 /// # Panics
-/// If the private repo *is* checked out (or the entry is otherwise expected)
-/// but `rel` is in none of the three locations: a missing private fixture in a
-/// checkout that has the private repo is a repository error, never a skip.
+/// If the private tier *is* available (or `REQUIRE_PRIVATE_FIXTURES=1`) but
+/// `rel` is in none of the tiers: a missing fixture with the private tier
+/// available is a repository error, never a skip.
 #[must_use]
 pub fn require(rel: &str, who: &str) -> Option<PathBuf> {
     if let Some((p, _)) = find(rel) {

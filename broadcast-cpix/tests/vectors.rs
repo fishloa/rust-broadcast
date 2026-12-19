@@ -18,30 +18,40 @@ use broadcast_cpix::parse::NS_DS;
 use broadcast_cpix::{DeliveryKeys, TrustedTransport};
 use broadcast_cpix::{Error, Limits, Profile, parse};
 
-fn fixtures() -> Vec<(&'static str, Vec<u8>)> {
-    const NAMES: [&str; 13] = [
-        "ClearContentKeysOnly.xml",
-        "Complex.xml",
-        "EmptyDocument.xml",
-        "EncryptedContentKeys.xml",
-        "EncryptedContentKeysWithMultipleRecipients.xml",
-        "EvenMoreComplex.xml",
-        "Invalid_BadContentKeysSignature.xml",
-        "Invalid_BadDocumentSignature.xml",
-        "Invalid_WrongMac.xml",
-        "KeyRotationMultiKeyMulitPeriod.xml",
-        "KeyRotationMultiKeySinglePeriod.xml",
-        "RecipientsWithoutContentKeys.xml",
-        "UsageRulesBasedOnLabels.xml",
-    ];
-    NAMES
-        .into_iter()
-        .map(|name| {
-            let path = test_fixtures::private(&format!("cpix/test-vectors/{name}"))
-                .unwrap_or_else(|| panic!("private CPIX vector {name} must be present"));
-            (name, std::fs::read(&path).expect("read CPIX vector"))
-        })
-        .collect()
+const VECTOR_NAMES: [&str; 13] = [
+    "ClearContentKeysOnly.xml",
+    "Complex.xml",
+    "EmptyDocument.xml",
+    "EncryptedContentKeys.xml",
+    "EncryptedContentKeysWithMultipleRecipients.xml",
+    "EvenMoreComplex.xml",
+    "Invalid_BadContentKeysSignature.xml",
+    "Invalid_BadDocumentSignature.xml",
+    "Invalid_WrongMac.xml",
+    "KeyRotationMultiKeyMulitPeriod.xml",
+    "KeyRotationMultiKeySinglePeriod.xml",
+    "RecipientsWithoutContentKeys.xml",
+    "UsageRulesBasedOnLabels.xml",
+];
+
+/// The published DASH-IF vectors are private fixtures: `None` (after a loud
+/// `SKIPPED` line) when the private tier is unavailable.
+fn fixtures() -> Option<Vec<(&'static str, Vec<u8>)>> {
+    let mut out = Vec::new();
+    for name in VECTOR_NAMES {
+        let (_, bytes) = vector(name)?;
+        out.push((name, bytes));
+    }
+    Some(out)
+}
+
+fn vector(name: &'static str) -> Option<(&'static str, Vec<u8>)> {
+    let path = test_fixtures::require(&format!("cpix/test-vectors/{name}"), "broadcast-cpix")
+        .or_else(|| {
+            eprintln!("broadcast-cpix: SKIPPED - private CPIX vector {name} unavailable");
+            None
+        })?;
+    Some((name, std::fs::read(&path).expect("read CPIX vector")))
 }
 
 fn limits() -> Limits {
@@ -55,10 +65,11 @@ fn limits() -> Limits {
         .with_max_update_history(256)
 }
 
-fn doc(name: &str) -> CpixDocument {
-    let path = test_fixtures::private(&format!("cpix/test-vectors/{name}"))
-        .unwrap_or_else(|| panic!("private CPIX vector {name} must be present"));
-    parse(&std::fs::read(&path).expect("read vector"), &limits()).expect("parse vector")
+/// `Some(doc)` for a private CPIX vector, `None` on a loud skip when the
+/// private tier is unavailable.
+fn doc(name: &'static str) -> Option<CpixDocument> {
+    let (_, bytes) = vector(name)?;
+    Some(parse(&bytes, &limits()).expect("parse vector"))
 }
 
 fn kid(s: &str) -> KeyId {
@@ -80,7 +91,8 @@ fn plain_b64(doc: &CpixDocument) -> Vec<(String, String)> {
 
 #[test]
 fn every_vector_parses_and_round_trips_to_an_equal_model() {
-    for (name, bytes) in fixtures() {
+    let Some(fixtures) = fixtures() else { return };
+    for (name, bytes) in fixtures {
         let mut first =
             parse(&bytes, &limits()).unwrap_or_else(|e| panic!("{name} must parse: {e}"));
         let legacy_flags: Vec<_> = first
@@ -109,18 +121,27 @@ fn every_vector_parses_and_round_trips_to_an_equal_model() {
 
 #[test]
 fn oracle_counts_and_system_ids_match_provenance() {
-    let encrypted = doc("EncryptedContentKeys.xml");
+    let Some(encrypted) = doc("EncryptedContentKeys.xml") else {
+        return;
+    };
     assert_eq!(encrypted.delivery_data().len(), 1);
     assert_eq!(encrypted.content_keys().len(), 4);
-    let multi = doc("EncryptedContentKeysWithMultipleRecipients.xml");
+    let Some(multi) = doc("EncryptedContentKeysWithMultipleRecipients.xml") else {
+        return;
+    };
     assert_eq!(multi.delivery_data().len(), 4);
     assert_eq!(multi.content_keys().len(), 4);
-    assert_eq!(doc("EmptyDocument.xml").content_keys().len(), 0);
-    assert_eq!(
-        doc("RecipientsWithoutContentKeys.xml").content_keys().len(),
-        0
-    );
-    let complex = doc("Complex.xml");
+    let Some(empty) = doc("EmptyDocument.xml") else {
+        return;
+    };
+    assert_eq!(empty.content_keys().len(), 0);
+    let Some(recipients) = doc("RecipientsWithoutContentKeys.xml") else {
+        return;
+    };
+    assert_eq!(recipients.content_keys().len(), 0);
+    let Some(complex) = doc("Complex.xml") else {
+        return;
+    };
     assert_eq!(complex.content_keys().len(), 4);
     assert_eq!(complex.drm_systems().len(), 12);
     for id in [
@@ -133,7 +154,9 @@ fn oracle_counts_and_system_ids_match_provenance() {
     assert_eq!(complex.signatures().len(), 9);
     assert_eq!(complex.content_key_periods().len(), 0);
     assert_eq!(complex.update_history().len(), 0);
-    let even = doc("EvenMoreComplex.xml");
+    let Some(even) = doc("EvenMoreComplex.xml") else {
+        return;
+    };
     assert_eq!(even.content_keys().len(), complex.content_keys().len());
     assert_eq!(even.drm_systems().len(), complex.drm_systems().len());
     assert_eq!(even.usage_rules().len(), complex.usage_rules().len());
@@ -149,7 +172,9 @@ fn oracle_counts_and_system_ids_match_provenance() {
 fn utf16_and_utf8_boms_are_transcoded() {
     // `EvenMoreComplex.xml` is UTF-16LE with a BOM; the typed facts come from
     // the published provenance, not from this crate's writer.
-    let path = fixture_path("EvenMoreComplex.xml");
+    let Some(path) = fixture_path("EvenMoreComplex.xml") else {
+        return;
+    };
     let bytes = std::fs::read(&path).expect("read UTF-16LE vector");
     assert_eq!(&bytes[..2], &[0xFF, 0xFE], "fixture must be UTF-16LE");
     let mut utf16 = parse(&bytes, &limits()).expect("parse UTF-16LE vector");
@@ -160,9 +185,15 @@ fn utf16_and_utf8_boms_are_transcoded() {
     let round_trip = parse(&utf16.to_xml().unwrap(), &limits()).unwrap();
     assert_eq!(utf16, round_trip);
 
-    let utf8 = std::fs::read(fixture_path("Complex.xml")).unwrap();
+    let Some(complex_path) = fixture_path("Complex.xml") else {
+        return;
+    };
+    let utf8 = std::fs::read(complex_path).unwrap();
     assert_eq!(&utf8[..3], &[0xEF, 0xBB, 0xBF]);
-    assert!(!doc("Complex.xml").content_keys().is_empty());
+    let Some(complex) = doc("Complex.xml") else {
+        return;
+    };
+    assert!(!complex.content_keys().is_empty());
 }
 
 #[test]
@@ -182,7 +213,9 @@ fn utf16be_bom_inline_document_is_transcoded() {
 
 #[test]
 fn multiple_mac_methods_and_mac_key_reference_are_typed() {
-    let multi = doc("EncryptedContentKeysWithMultipleRecipients.xml");
+    let Some(multi) = doc("EncryptedContentKeysWithMultipleRecipients.xml") else {
+        return;
+    };
     assert_eq!(multi.delivery_data().len(), 4);
     assert!(
         multi
@@ -219,7 +252,9 @@ fn offset_datetime_lexical_form_is_preserved() {
 
 #[test]
 fn clear_keys_are_returned_through_the_decrypt_api() {
-    let d = doc("ClearContentKeysOnly.xml");
+    let Some(d) = doc("ClearContentKeysOnly.xml") else {
+        return;
+    };
     let keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
         .expect("plain keys need no delivery data");
     assert_eq!(keys.len(), d.content_keys().len());
@@ -239,9 +274,13 @@ fn invalid_wrong_mac_loads_but_decryption_reports_the_key_id() {
     }
     // Use the published, untouched vector with the real Cert1 document and
     // MAC keys unwrapped by openssl; never overwrite the published MAC.
-    let d = doc("Invalid_WrongMac.xml");
+    let Some(d) = doc("Invalid_WrongMac.xml") else {
+        return;
+    };
     assert_eq!(d.content_keys().len(), 1);
-    let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
+    let Some(keys) = cert1_delivery_keys("Invalid_WrongMac.xml") else {
+        return;
+    };
     let err = decrypt_content_key(&d, 0, Some(&keys), TrustedTransport::attested())
         .expect_err("published MAC must fail");
     match err {
@@ -262,7 +301,7 @@ fn invalid_signature_vectors_load_and_signatures_are_recorded() {
         "Invalid_BadContentKeysSignature.xml",
         "Invalid_BadDocumentSignature.xml",
     ] {
-        let d = doc(name);
+        let Some(d) = doc(name) else { return };
         assert!(!d.signatures().is_empty(), "{name} must record signatures");
         assert!(!d.content_keys().is_empty(), "{name} must still parse");
         assert!(d.to_xml().unwrap().windows(9).all(|w| w != b"ds:Signature"));
@@ -271,7 +310,9 @@ fn invalid_signature_vectors_load_and_signatures_are_recorded() {
 
 #[test]
 fn writer_never_emits_signatures_and_mutation_changes_output() {
-    let mut d = doc("Complex.xml");
+    let Some(mut d) = doc("Complex.xml") else {
+        return;
+    };
     let with_signatures = d.to_xml().unwrap();
     assert!(!String::from_utf8_lossy(&with_signatures).contains("<ds:Signature"));
     let before = d.content_keys().len();
@@ -282,12 +323,16 @@ fn writer_never_emits_signatures_and_mutation_changes_output() {
 
 #[test]
 fn key_rotation_and_filters_are_typed() {
-    let d = doc("KeyRotationMultiKeySinglePeriod.xml");
+    let Some(d) = doc("KeyRotationMultiKeySinglePeriod.xml") else {
+        return;
+    };
     assert_eq!(d.content_key_periods().len(), 1);
     assert_eq!(d.content_key_periods()[0].index, Some(1));
     assert!(d.content_keys().iter().all(|k| k.explicit_iv.is_some()));
     assert!(!d.usage_rules().is_empty());
-    let labels = doc("UsageRulesBasedOnLabels.xml");
+    let Some(labels) = doc("UsageRulesBasedOnLabels.xml") else {
+        return;
+    };
     assert!(
         labels
             .usage_rules()
@@ -298,7 +343,9 @@ fn key_rotation_and_filters_are_typed() {
 
 #[test]
 fn limits_are_enforced_before_allocation() {
-    let path = test_fixtures::private("cpix/test-vectors/EncryptedContentKeys.xml").unwrap();
+    let Some(path) = fixture_path("EncryptedContentKeys.xml") else {
+        return;
+    };
     let bytes = std::fs::read(path).unwrap();
     let tight = Limits::for_profile(Profile::Embedded).with_max_keys(1);
     match parse(&bytes, &tight) {
@@ -359,9 +406,17 @@ fn openssl(cmd: &mut std::process::Command) -> Vec<u8> {
     out.stdout
 }
 
-fn fixture_path(name: &str) -> PathBuf {
-    test_fixtures::private(&format!("cpix/test-vectors/{name}"))
-        .unwrap_or_else(|| panic!("private CPIX fixture {name} must be present"))
+/// `Some(path)` for a private CPIX companion file, `None` after a loud skip
+/// line when the private tier is unavailable.
+fn fixture_path(name: &str) -> Option<PathBuf> {
+    let rel = format!("cpix/test-vectors/{name}");
+    match test_fixtures::require(&rel, "broadcast-cpix") {
+        Some(path) => Some(path),
+        None => {
+            eprintln!("broadcast-cpix: SKIPPED - private CPIX fixture {name} unavailable");
+            None
+        }
+    }
 }
 
 fn rsa_unwrap(pem_path: &std::path::Path, blob: &[u8], label: &str) -> Vec<u8> {
@@ -414,14 +469,16 @@ const PUBLISHED_KEYS: [(&str, &str); 4] = [
     ),
 ];
 
-fn prove_published_keys(vector: &str, recipient: usize, cert: &str) {
+fn prove_published_keys(vector: &'static str, recipient: usize, cert: &str) {
     if !openssl_present() {
         return;
     }
-    let d = doc(vector);
+    let Some(d) = doc(vector) else { return };
     let recipient_index = recipient;
     let recipient = &d.delivery_data()[recipient_index];
-    let cert_path = fixture_path(&format!("{cert}.pfx"));
+    let Some(cert_path) = fixture_path(&format!("{cert}.pfx")) else {
+        return;
+    };
     let mut key_cmd = std::process::Command::new(tool("openssl"));
     key_cmd.args(["pkcs12", "-in"]).arg(&cert_path).args([
         "-passin",
@@ -518,7 +575,9 @@ fn openssl_second_recipient_proves_published_decrypted_values() {
 fn unknown_usage_rule_filters_are_recorded_and_round_trip() {
     // Edit a real published vector: §5.2.13.1's xs:any child must make the
     // rule unusable, but its URI, local name, attributes and content survive.
-    let path = fixture_path("UsageRulesBasedOnLabels.xml");
+    let Some(path) = fixture_path("UsageRulesBasedOnLabels.xml") else {
+        return;
+    };
     let xml = String::from_utf8(std::fs::read(path).unwrap()).unwrap();
     let needle = "<ContentKeyUsageRule";
     let start = xml.find(needle).expect("fixture has a usage rule");
@@ -570,9 +629,9 @@ fn unknown_usage_rule_filters_are_recorded_and_round_trip() {
     assert_eq!(again.children()[0].attributes()[0].value(), "y");
 }
 
-fn with_filter_in_first_rule(filter: &str) -> String {
+fn with_filter_in_first_rule(filter: &str) -> Option<String> {
     let xml =
-        String::from_utf8(std::fs::read(fixture_path("UsageRulesBasedOnLabels.xml")).unwrap())
+        String::from_utf8(std::fs::read(fixture_path("UsageRulesBasedOnLabels.xml")?).unwrap())
             .unwrap();
     let start = xml
         .find("<ContentKeyUsageRule")
@@ -581,7 +640,7 @@ fn with_filter_in_first_rule(filter: &str) -> String {
         .find("</ContentKeyUsageRule>")
         .expect("rule end")
         + start;
-    format!("{}{filter}{}", &xml[..end], &xml[end..])
+    Some(format!("{}{filter}{}", &xml[..end], &xml[end..]))
 }
 
 fn assert_stable_round_trip(edited: &str) -> broadcast_cpix::CpixDocument {
@@ -608,7 +667,10 @@ fn cpix_and_no_namespace_unknown_filters_are_recorded_and_round_trip() {
             Some("urn:example:other"),
         ),
     ] {
-        let doc = assert_stable_round_trip(&with_filter_in_first_rule(filter));
+        let Some(edited) = with_filter_in_first_rule(filter) else {
+            return;
+        };
+        let doc = assert_stable_round_trip(&edited);
         let rule = &doc.usage_rules()[0];
         assert_eq!(rule.unknown_filters.len(), 1, "{filter}");
         assert_eq!(rule.unknown_filters[0].namespace_uri(), uri, "{filter}");
@@ -621,9 +683,11 @@ fn cpix_and_no_namespace_unknown_filters_are_recorded_and_round_trip() {
 
 #[test]
 fn unknown_filter_values_are_unescaped_and_written_back_escaped_once() {
-    let edited = with_filter_in_first_rule(
+    let Some(edited) = with_filter_in_first_rule(
         r#"<x:CustomFilter xmlns:x="urn:example:cpix:filter" xmlns:y="urn:example:y" mode="a&amp;b" y:q="&lt;&#65;&gt;" xml:lang="en">t&amp;u&#65;</x:CustomFilter>"#,
-    );
+    ) else {
+        return;
+    };
     let doc = assert_stable_round_trip(&edited);
     let filter = &doc.usage_rules()[0].unknown_filters[0];
     assert_eq!(filter.attributes()[0].value(), "a&b");
@@ -647,9 +711,11 @@ fn unknown_filter_values_are_unescaped_and_written_back_escaped_once() {
 fn unknown_filter_namespace_uri_is_unescaped_once() {
     // Fuzz regression (transmux_cpix crash-392b4134): the namespace URI kept
     // its declaration's escaped text, so the writer escaped it a second time.
-    let edited = with_filter_in_first_rule(
+    let Some(edited) = with_filter_in_first_rule(
         r#"<x:F xmlns:x="urn:a&lt;b&#13;&#9;c&amp;d" a="&#9;&#10;&#13;"/>"#,
-    );
+    ) else {
+        return;
+    };
     let doc = assert_stable_round_trip(&edited);
     let filter = &doc.usage_rules()[0].unknown_filters[0];
     assert_eq!(filter.namespace_uri(), Some("urn:a<b\r\tc&d"));
@@ -658,9 +724,11 @@ fn unknown_filter_namespace_uri_is_unescaped_once() {
 
 #[test]
 fn unknown_filter_mixed_content_round_trips() {
-    let edited = with_filter_in_first_rule(
+    let Some(edited) = with_filter_in_first_rule(
         "<x:F xmlns:x=\"urn:example:f\">\n  lead <x:G a=\"1\">inner</x:G>\n  <H xmlns=\"\"/>\n</x:F>",
-    );
+    ) else {
+        return;
+    };
     let doc = assert_stable_round_trip(&edited);
     let filter = &doc.usage_rules()[0].unknown_filters[0];
     assert_eq!(filter.children().len(), 2);
@@ -703,7 +771,8 @@ fn writer_output_preserves_element_and_attribute_sets() {
         read_tree::<()>(&utf8, "CPIX", &limits.xml).unwrap()
     }
 
-    for (name, bytes) in fixtures() {
+    let Some(fixtures) = fixtures() else { return };
+    for (name, bytes) in fixtures {
         let written = parse(&bytes, &limits())
             .unwrap_or_else(|e| panic!("{name}: {e}"))
             .to_xml()
@@ -725,7 +794,8 @@ fn writer_output_validates_against_cpix_xsd_when_xmllint_is_available() {
     else {
         return;
     };
-    for (name, bytes) in fixtures() {
+    let Some(fixtures) = fixtures() else { return };
+    for (name, bytes) in fixtures {
         let written = parse(&bytes, &limits()).unwrap().to_xml().unwrap();
         let scratch = scratch_file(&format!("cpix-{name}"), "xml");
         std::fs::write(&scratch, &written).unwrap();
@@ -746,10 +816,10 @@ fn writer_output_validates_against_cpix_xsd_when_xmllint_is_available() {
     }
 }
 
-fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
-    let d = doc(vector);
+fn cert1_delivery_keys(vector: &'static str) -> Option<DeliveryKeys> {
+    let d = doc(vector)?;
     let recipient = &d.delivery_data()[0];
-    let cert_path = fixture_path("Cert1.pfx");
+    let cert_path = fixture_path("Cert1.pfx")?;
     let mut key_cmd = std::process::Command::new(tool("openssl"));
     key_cmd.args(["pkcs12", "-in"]).arg(&cert_path).args([
         "-passin",
@@ -771,7 +841,10 @@ fn cert1_delivery_keys(vector: &str) -> DeliveryKeys {
         MacMethod::EncryptedKey { encrypted_key, .. } => &encrypted_key.cipher_value,
         _ => panic!("fixture must carry an encrypted MAC key"),
     };
-    DeliveryKeys::new(document_key, rsa_unwrap(&pem_path, mac_cipher, "MAC key"))
+    Some(DeliveryKeys::new(
+        document_key,
+        rsa_unwrap(&pem_path, mac_cipher, "MAC key"),
+    ))
 }
 
 #[test]
@@ -779,8 +852,12 @@ fn bad_mac_key_is_isolated_from_good_keys_with_real_cert1_keys() {
     if !openssl_present() {
         return;
     }
-    let d = doc("Invalid_WrongMac.xml");
-    let keys = cert1_delivery_keys("Invalid_WrongMac.xml");
+    let Some(d) = doc("Invalid_WrongMac.xml") else {
+        return;
+    };
+    let Some(keys) = cert1_delivery_keys("Invalid_WrongMac.xml") else {
+        return;
+    };
     let bad_kid = d.content_keys()[0].kid;
     assert_eq!(bad_kid.to_string(), "5ad2b739-4f46-48df-9a44-aab8c35abf71");
     let cipher_value = match d.content_keys()[0].data.secret.as_ref().unwrap() {
@@ -843,7 +920,7 @@ fn key_rotation_vectors_keep_every_clear_key_available() {
         ("KeyRotationMultiKeySinglePeriod.xml", 2),
         ("KeyRotationMultiKeyMulitPeriod.xml", 4),
     ] {
-        let d = doc(name);
+        let Some(d) = doc(name) else { return };
         assert_eq!(d.content_keys().len(), expected, "{name} key count");
         assert_eq!(d.usage_rules().len(), expected, "{name} rule count");
         let kids: BTreeSet<String> = d.content_keys().iter().map(|k| k.kid.to_string()).collect();
@@ -873,13 +950,10 @@ fn absent_document_key_algorithm_is_not_invented_by_the_writer() {
     // Fuzz regression (transmux_cpix crash-e05bccd5): a recipient whose
     // DocumentKey has no Algorithm attribute was written back with the
     // nested EncryptionMethod's algorithm, so the re-parsed model differed.
-    let xml = String::from_utf8(
-        std::fs::read(fixture_path(
-            "EncryptedContentKeysWithMultipleRecipients.xml",
-        ))
-        .unwrap(),
-    )
-    .unwrap();
+    let Some(path) = fixture_path("EncryptedContentKeysWithMultipleRecipients.xml") else {
+        return;
+    };
+    let xml = String::from_utf8(std::fs::read(path).unwrap()).unwrap();
     let needle = "<DocumentKey Algorithm=\"";
     let second = xml
         .match_indices(needle)
@@ -906,7 +980,9 @@ fn absent_document_key_algorithm_is_not_invented_by_the_writer() {
 
 #[test]
 fn legacy_explicit_iv_text_is_written_back_as_uuid_text() {
-    let d = doc("KeyRotationMultiKeySinglePeriod.xml");
+    let Some(d) = doc("KeyRotationMultiKeySinglePeriod.xml") else {
+        return;
+    };
     let out = String::from_utf8(d.to_xml().unwrap()).unwrap();
     assert!(
         out.contains(r#"explicitIV="f45bcebb-f0df-4a34-bf4e-c24edfcf6289""#),
@@ -949,7 +1025,9 @@ fn decrypt_requires_a_mandatory_transport_attestation() {
         TrustedTransport,
     ) -> Result<Vec<DecryptedKey>, Error>;
     let signature: DecryptFn = decrypt_content_key;
-    let d = doc("ClearContentKeysOnly.xml");
+    let Some(d) = doc("ClearContentKeysOnly.xml") else {
+        return;
+    };
     let keys = signature(&d, 0, None, TrustedTransport::attested())
         .expect("attested transport admits clear keys");
     assert_eq!(keys.len(), d.content_keys().len());
@@ -957,7 +1035,10 @@ fn decrypt_requires_a_mandatory_transport_attestation() {
 
 #[test]
 fn bogus_signature_does_not_replace_transport_attestation() {
-    let text = std::fs::read_to_string(fixture_path("ClearContentKeysOnly.xml"))
+    let Some(path) = fixture_path("ClearContentKeysOnly.xml") else {
+        return;
+    };
+    let text = std::fs::read_to_string(path)
         .expect("read clear fixture")
         .replace(
             "</CPIX>",
@@ -967,7 +1048,9 @@ fn bogus_signature_does_not_replace_transport_attestation() {
     assert_eq!(d.signatures().len(), 1);
     let signed_keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
         .expect("attested transport admits the signed document");
-    let unsigned = doc("ClearContentKeysOnly.xml");
+    let Some(unsigned) = doc("ClearContentKeysOnly.xml") else {
+        return;
+    };
     assert!(unsigned.signatures().is_empty());
     let unsigned_keys = decrypt_content_key(&unsigned, 0, None, TrustedTransport::attested())
         .expect("attested transport admits the unsigned document");
@@ -990,7 +1073,9 @@ fn explicit_iv_legacy_flag_is_part_of_content_key_equality() {
 
 #[test]
 fn an_attested_unsigned_document_decrypts() {
-    let d = doc("ClearContentKeysOnly.xml");
+    let Some(d) = doc("ClearContentKeysOnly.xml") else {
+        return;
+    };
     assert!(d.signatures().is_empty(), "fixture must be unsigned");
     let keys = decrypt_content_key(&d, 0, None, TrustedTransport::attested())
         .expect("explicit trusted transport admits the document");

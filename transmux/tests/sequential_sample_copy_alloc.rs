@@ -17,9 +17,8 @@ const CHUNK: usize = 64 * 1024;
 /// One copy of every sample (100) plus the buffer's own growth.
 const ONE_COPY_X100: usize = 115;
 
-fn allocated_x100(name: &str) -> usize {
-    let bytes = test_fixtures::require_bytes(name, "sequential_sample_copy_alloc")
-        .expect("fixture must be present");
+fn allocated_x100(name: &str) -> Option<usize> {
+    let bytes = test_fixtures::require_bytes(name, "sequential_sample_copy_alloc")?;
     let total_len = u64::try_from(bytes.len()).expect("length fits");
     let (delivered, snapshot) = ThreadCounting::measure(|| {
         let config = Mp4DemuxConfig::new(test_harness::collect::isobmff_limits())
@@ -60,11 +59,14 @@ fn allocated_x100(name: &str) -> usize {
         snapshot.bytes,
         bytes.len()
     );
-    x100
+    Some(x100)
 }
 
 #[test]
 fn sequential_mp4_demux_copies_each_sample_once() {
-    let x100 = allocated_x100("video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4");
+    let Some(x100) = allocated_x100("video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4")
+    else {
+        return;
+    };
     assert!(x100 <= ONE_COPY_X100, "{x100}/100 x input");
 }

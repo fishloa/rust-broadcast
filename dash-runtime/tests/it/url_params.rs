@@ -39,14 +39,14 @@ fn play_urlparam(
     mpd_bytes: &[u8],
     rounds: u64,
     final_url: impl Fn(&url::Url) -> Option<String>,
-) -> Played {
+) -> Option<Played> {
     let text = String::from_utf8(mpd_bytes.to_vec()).unwrap();
     let audio = text.find(r#"<AdaptationSet id="2""#).unwrap();
     let audio_end =
         audio + text[audio..].find("</AdaptationSet>").unwrap() + "</AdaptationSet>".len();
     let video_only = format!("{}{}", &text[..audio], &text[audio_end..]);
     let mpd_bytes = video_only.as_bytes();
-    let loaded = common::load_any(URLPARAM_2014).expect("private fixture");
+    let loaded = common::load_any(URLPARAM_2014)?;
     let root = loaded.url.to_file_path().unwrap();
     let root = root.parent().unwrap().to_owned();
     let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
@@ -119,7 +119,7 @@ fn play_urlparam(
             }
         }
     }
-    played
+    Some(played)
 }
 
 #[test]
@@ -131,10 +131,13 @@ fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
     // Join (DASH-IF IOP 4.3.3.2.2): delay max(4 s, 3 * 2.006 s) = 6.018 s,
     // T_join = 832.5 - 6.018 = 826.482 s, inside Number 413 (826..828 s
     // with @duration=2, startNumber=0, 5.3.9.5.3).
-    let mpd_bytes =
-        std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
-            .expect("MPD bytes");
-    let played = play_urlparam(&mpd_bytes, 16, |_| None);
+    let Some(path) = test_fixtures::require(URLPARAM_2014, "dash url params") else {
+        return;
+    };
+    let mpd_bytes = std::fs::read(path).expect("MPD bytes");
+    let Some(played) = play_urlparam(&mpd_bytes, 16, |_| None) else {
+        return;
+    };
     let base = "http://dash.test/dash/url-params/urlparam-2014-urlqueryinfo/V300/";
     assert_eq!(
         played.video[..3],
@@ -149,14 +152,17 @@ fn livesim2_urlqueryinfo_copies_the_mpd_query_into_segment_requests() {
     assert!(played.samples > 0, "the committed segments play");
 }
 
-fn with_mpd_params() -> String {
-    let mpd_bytes =
-        std::fs::read(test_fixtures::require(URLPARAM_2014, "dash url params").unwrap())
-            .expect("MPD bytes");
-    String::from_utf8(mpd_bytes).unwrap().replacen(
+fn with_mpd_params() -> Option<String> {
+    let path = test_fixtures::require(URLPARAM_2014, "dash url params")?;
+    let mpd_bytes = std::fs::read(path).expect("MPD bytes");
+    Some(
+        String::from_utf8(mpd_bytes)
+            .unwrap()
+            .replacen(
         "<Period ",
         r#"<RequestParam queryString="a=1" includeInRequests="mpd"/><RequestParam queryString="h=2&amp;i=3" header="X-Param" includeInRequests="mpd"/><Period "#,
-        1,
+            1,
+        ),
     )
 }
 
@@ -169,9 +175,10 @@ fn mpd_request_parameters_reach_every_mpd_fetch_without_growing() {
     // "h=2, i=3" (I.3.5.3). Every response reports the URL it was fetched
     // from (the URL sent, parameters included); the refresh after
     // minimumUpdatePeriod (2 s) still carries the parameters once.
-    let played = play_urlparam(with_mpd_params().as_bytes(), 16, |url| {
-        Some(url.to_string())
-    });
+    let Some(mpd) = with_mpd_params() else { return };
+    let Some(played) = play_urlparam(mpd.as_bytes(), 16, |url| Some(url.to_string())) else {
+        return;
+    };
     assert!(played.mpd_urls.len() >= 3, "{:?}", played.mpd_urls);
     assert_eq!(
         played.mpd_urls[0].0, URLPARAM_DOC,
@@ -194,11 +201,14 @@ fn a_redirect_keeping_the_query_does_not_absorb_the_mpd_parameters() {
     // later refreshes carry "a=1" once and the MPD query that Segment URLs
     // copy (useMPDUrlQuery) stays "foo=bar&tok=1" (I.2.3.2).
     let moved = URLPARAM_DOC.replace("/Manifest.mpd?", "/moved/Manifest.mpd?");
-    let played = play_urlparam(with_mpd_params().as_bytes(), 16, |url| {
+    let Some(mpd) = with_mpd_params() else { return };
+    let Some(played) = play_urlparam(mpd.as_bytes(), 16, |url| {
         let text = url.to_string();
         (text.contains("a=1") && !text.contains("/moved/"))
             .then(|| text.replace("/Manifest.mpd?", "/moved/Manifest.mpd?"))
-    });
+    }) else {
+        return;
+    };
     assert!(played.mpd_urls.len() >= 4, "{:?}", played.mpd_urls);
     assert_eq!(played.mpd_urls[1].0, format!("{URLPARAM_DOC}&a=1"));
     for (url, _) in &played.mpd_urls[2..] {

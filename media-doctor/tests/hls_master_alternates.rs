@@ -16,10 +16,9 @@ struct Edit {
     replace: &'static str,
 }
 
-fn base() -> String {
-    let path = test_fixtures::require(FIXTURE, "hls_master_alternates")
-        .unwrap_or_else(|| panic!("missing real Multivariant fixture {FIXTURE}"));
-    std::fs::read_to_string(path).expect("read real Multivariant fixture")
+fn base() -> Option<String> {
+    test_fixtures::require(FIXTURE, "hls_master_alternates")
+        .map(|path| std::fs::read_to_string(path).expect("read real Multivariant fixture"))
 }
 
 fn report_for(text: &str) -> Report {
@@ -52,7 +51,8 @@ fn assert_no_parse_error(name: &str, text: &str) {
 
 #[test]
 fn unedited_spec_multivariant_playlist_has_no_alternate_findings() {
-    let report = report_for(&base());
+    let Some(original) = base() else { return };
+    let report = report_for(&original);
     assert!(
         report.findings().is_empty(),
         "the RFC's own §9.6 example must be clean: {:?}",
@@ -64,7 +64,7 @@ fn unedited_spec_multivariant_playlist_has_no_alternate_findings() {
 /// A group is (TYPE,GROUP-ID); this is legal and must yield no finding.
 #[test]
 fn same_group_id_with_different_type_and_name_is_clean() {
-    let original = base();
+    let Some(original) = base() else { return };
     let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
     assert!(original.contains(marker));
     let edited = original.replacen(
@@ -187,7 +187,7 @@ fn changes() -> Vec<Edit> {
 #[test]
 fn each_edited_spec_multivariant_playlist_is_flagged() {
     for edit in changes() {
-        let original = base();
+        let Some(original) = base() else { return };
         assert!(
             original.contains(edit.find),
             "fixture changed: {}",
@@ -269,7 +269,7 @@ fn inserted_changes() -> Vec<Insert> {
 fn each_inserted_alternate_violation_is_flagged() {
     let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
     for edit in inserted_changes() {
-        let original = base();
+        let Some(original) = base() else { return };
         assert!(original.contains(marker), "fixture changed: {}", edit.name);
         let edited = original.replacen(marker, &format!("{}\n{marker}", edit.line), 1);
         assert_flags(edit.name, &edited, edit.rule);
@@ -281,7 +281,7 @@ fn each_inserted_alternate_violation_is_flagged() {
 /// against a SUBTITLES rendition with the required characteristics.
 #[test]
 fn apple_subtitle_rules_are_flagged() {
-    let original = base();
+    let Some(original) = base() else { return };
     let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
     let cases = [
         (
@@ -305,7 +305,8 @@ fn apple_subtitle_rules_are_flagged() {
 /// Absent AUTOSELECT is NO; DEFAULT=YES alone must not infer AUTOSELECT=YES.
 #[test]
 fn absent_autoselect_is_not_inferred_yes() {
-    let edited = base().replace("DEFAULT=YES,AUTOSELECT=YES", "DEFAULT=YES");
+    let Some(base_text) = base() else { return };
+    let edited = base_text.replace("DEFAULT=YES,AUTOSELECT=YES", "DEFAULT=YES");
     let report = report_for(&edited);
     assert!(
         !has(&report, "hls-media-forced-not-autoselect"),
@@ -323,7 +324,9 @@ fn absent_autoselect_is_not_inferred_yes() {
     // DEFAULT=YES with explicit AUTOSELECT=NO is still a violation.
     assert_flags(
         "explicit_no",
-        &base().replace("AUTOSELECT=YES", "AUTOSELECT=NO"),
+        &base()
+            .expect("real Multivariant fixture")
+            .replace("AUTOSELECT=YES", "AUTOSELECT=NO"),
         "hls-media-default-without-autoselect",
     );
 }
@@ -333,7 +336,8 @@ fn absent_autoselect_is_not_inferred_yes() {
 /// form is a dangling group reference.
 #[test]
 fn quoted_cc_none_is_a_group_reference() {
-    let edited = base().replace(
+    let Some(base_text) = base() else { return };
+    let edited = base_text.replace(
         "BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac\"",
         "BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac\",CLOSED-CAPTIONS=\"NONE\"",
     );
@@ -345,7 +349,8 @@ fn findings_use_source_lines_not_media_sequence_numbers() {
     // The inserted invalid rendition is the second line of the playlist.
     let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
     let line = "#EXT-X-MEDIA:TYPE=CLOSED-CAPTIONS,GROUP-ID=\"cc\",LANGUAGE=\"en\",NAME=\"English\",DEFAULT=YES,AUTOSELECT=YES";
-    let edited = base().replacen(marker, &format!("{line}\n{marker}"), 1);
+    let Some(base_text) = base() else { return };
+    let edited = base_text.replacen(marker, &format!("{line}\n{marker}"), 1);
     let expected = edited.lines().position(|l| l == line).unwrap() + 1;
     let report = report_for(&edited);
     let finding = report
@@ -363,7 +368,8 @@ fn findings_use_source_lines_not_media_sequence_numbers() {
 /// carries a different non-exempt attribute (§4.4.6.1.1).
 #[test]
 fn corresponding_members_must_have_identical_attributes() {
-    let edited = base().replace(
+    let Some(base_text) = base() else { return };
+    let edited = base_text.replace(
         "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
         concat!(
             "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aac2\",NAME=\"English\",DEFAULT=YES,",
@@ -386,7 +392,8 @@ fn corresponding_members_must_have_identical_attributes() {
 /// BCP 47 private-use and grandfathered tags are accepted.
 #[test]
 fn private_use_and_grandfathered_languages_are_valid() {
-    let edited = base()
+    let Some(base_text) = base() else { return };
+    let edited = base_text
         .replace("LANGUAGE=\"en\"", "LANGUAGE=\"x-private\"")
         .replace("LANGUAGE=\"de\"", "LANGUAGE=\"i-klingon\"");
     let report = report_for(&edited);
@@ -401,7 +408,8 @@ fn private_use_and_grandfathered_languages_are_valid() {
 /// specific findings; a failure of both emits hls-parse-error.
 #[test]
 fn parse_error_emission_is_not_duplicated() {
-    let edited = base().replace("DEFAULT=YES,AUTOSELECT=YES", "DEFAULT=YES,AUTOSELECT=NO");
+    let Some(base_text) = base() else { return };
+    let edited = base_text.replace("DEFAULT=YES,AUTOSELECT=YES", "DEFAULT=YES,AUTOSELECT=NO");
     let report = report_for(&edited);
     assert!(has(&report, "hls-media-default-without-autoselect"));
     assert!(
@@ -411,7 +419,8 @@ fn parse_error_emission_is_not_duplicated() {
     );
 
     // A STREAM-INF with no following URI line is unreadable in both modes.
-    let broken = base().replace("low/video-only.m3u8\n", "");
+    let Some(base_text) = base() else { return };
+    let broken = base_text.replace("low/video-only.m3u8\n", "");
     let report = report_for(&broken);
     assert!(
         has(&report, "hls-parse-error"),
@@ -420,17 +429,19 @@ fn parse_error_emission_is_not_duplicated() {
     );
 }
 
-fn spec_fixture(name: &str) -> String {
-    let path = test_fixtures::require(&format!("hls/spec/{name}"), "hls_master_alternates")
-        .unwrap_or_else(|| panic!("missing real spec fixture {name}"));
-    std::fs::read_to_string(path).expect("read real spec fixture")
+fn spec_fixture(name: &str) -> Option<String> {
+    test_fixtures::require(&format!("hls/spec/{name}"), "hls_master_alternates")
+        .map(|path| std::fs::read_to_string(path).expect("read real spec fixture"))
 }
 
 // Regression for false `hls-media-group-members-differ` findings: the RFC's
 // own §9.7 example has three same-TYPE video groups with different members.
 #[test]
 fn unedited_spec_9_7_multiple_video_groups_are_clean() {
-    let report = report_for(&spec_fixture("9.7-multivariant-alternative-video.m3u8"));
+    let Some(text) = spec_fixture("9.7-multivariant-alternative-video.m3u8") else {
+        return;
+    };
+    let report = report_for(&text);
     assert!(
         report.findings().is_empty(),
         "the RFC's own §9.7 example must be clean: {:?}",
@@ -440,7 +451,8 @@ fn unedited_spec_9_7_multiple_video_groups_are_clean() {
 
 #[test]
 fn two_audio_groups_with_the_same_members_are_clean() {
-    let text = base()
+    let Some(base_text) = base() else { return };
+    let text = base_text
         .replace("GROUP-ID=\"aac\"", "GROUP-ID=\"aac-lo\"")
         .replace(
             "#EXT-X-STREAM-INF:BANDWIDTH=1280000,CODECS=\"...\",AUDIO=\"aac-lo\"",
@@ -457,11 +469,12 @@ fn two_audio_groups_with_the_same_members_are_clean() {
 
 #[test]
 fn non_closed_caption_instream_id_is_allowed() {
-    let text = base().replace(
+    let Some(base_text) = base() else { return };
+    let text = base_text.replace(
         "TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\"",
         "TYPE=AUDIO,GROUP-ID=\"aac\",NAME=\"English\",INSTREAM-ID=\"1\"",
     );
-    assert_ne!(text, base());
+    assert_ne!(text, base().expect("real Multivariant fixture"));
     let report = report_for(&text);
     assert!(
         report.findings().is_empty(),
@@ -477,8 +490,9 @@ fn uncovered_strict_parse_errors_survive_other_findings() {
     // Put the unrelated finding *after* the malformed variant: strict parse
     // stops at the first error, so an earlier strict failure would be the
     // only one it could report.
-    let with_other_finding = base().replacen("AUDIO=\"aac\"", "AUDIO=\"missing\"", 4);
-    assert_ne!(with_other_finding, base());
+    let Some(base_text) = base() else { return };
+    let with_other_finding = base_text.replacen("AUDIO=\"aac\"", "AUDIO=\"missing\"", 4);
+    assert_ne!(with_other_finding, base_text);
 
     let cases = [
         (
@@ -544,8 +558,9 @@ fn strict_media_violations_are_reported_with_typed_kinds() {
         ),
     ];
     for (name, find, replace, expected_kind) in cases {
-        let text = base().replacen(find, replace, 1);
-        assert_ne!(text, base(), "{name}: fixture edit did not apply");
+        let Some(base_text) = base() else { return };
+        let text = base_text.replacen(find, replace, 1);
+        assert_ne!(text, base_text, "{name}: fixture edit did not apply");
         let strict = match broadcast_hls::MasterPlaylist::parse(&text, &test_harness::limits::hls())
         {
             Err(err) => err,
@@ -585,7 +600,8 @@ fn strict_media_violations_are_reported_with_typed_kinds() {
 /// the tolerant read also emitted unrelated findings (issue #4878 round 3).
 #[test]
 fn typed_violation_does_not_hide_uncovered_parse_error() {
-    let text = base()
+    let Some(base_text) = base() else { return };
+    let text = base_text
         .replacen("AUDIO=\"aac\"", "AUDIO=\"missing\"", 4)
         .replace(
             "#EXT-X-STREAM-INF:BANDWIDTH=1280000",
@@ -617,7 +633,7 @@ fn typed_violation_does_not_hide_uncovered_parse_error() {
 #[test]
 fn same_line_language_finding_covers_strict_failure() {
     let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
-    let original = base();
+    let Some(original) = base() else { return };
     let before = original.find(marker).expect("variant marker");
     let line_a = original[..before].lines().count() + 1;
     let line_b = line_a + 1;
@@ -667,7 +683,7 @@ fn same_line_language_finding_covers_strict_failure() {
 #[test]
 fn unrelated_missing_language_does_not_cover_a_different_media_line() {
     let marker = "#EXT-X-STREAM-INF:BANDWIDTH=1280000";
-    let original = base();
+    let Some(original) = base() else { return };
     let before = original.find(marker).expect("variant marker");
     let line_a = original[..before].lines().count() + 1;
     let line_b = line_a + 1;

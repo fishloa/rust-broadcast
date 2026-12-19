@@ -20,14 +20,17 @@ const BOUNDS: dash_runtime::limits::AddressBounds =
         .with_max_timeline_segments(1_000_000)
         .with_max_base_candidates(64);
 
-fn loaded(rel: &str) -> common::Loaded {
-    common::load_any(rel).unwrap_or_else(|| panic!("missing fixture {rel}"))
+fn loaded(rel: &str) -> Option<common::Loaded> {
+    common::load_any(rel)
 }
 
-fn mpd(rel: &str) -> Mpd {
-    let bytes = std::fs::read(test_fixtures::require(rel, "dash segment sequences").unwrap())
-        .unwrap_or_else(|e| panic!("{rel}: {e}"));
-    Mpd::parse_with(&bytes, &test_harness::limits::dash()).unwrap_or_else(|e| panic!("{rel}: {e}"))
+fn mpd(rel: &str) -> Option<Mpd> {
+    let path = test_fixtures::require(rel, "dash segment sequences")?;
+    let bytes = std::fs::read(path).unwrap_or_else(|e| panic!("{rel}: {e}"));
+    Some(
+        Mpd::parse_with(&bytes, &test_harness::limits::dash())
+            .unwrap_or_else(|e| panic!("{rel}: {e}")),
+    )
 }
 
 #[test]
@@ -39,7 +42,9 @@ fn k_subnumber_number_plans_every_committed_partial_segment() {
     // default plan (no caller numbering) puts Partial s of Number N at index
     // (N - 0) * 4 + s. The committed Sequences are 898 453 402 and 898 453 403
     // (898 453 402 * 2 s = 1 796 906 804 s after AST).
-    let m = mpd("dash/segment-sequences/k-subnumber-number/Manifest.mpd");
+    let Some(m) = mpd("dash/segment-sequences/k-subnumber-number/Manifest.mpd") else {
+        return;
+    };
     assert_eq!(m.publish_time.unwrap(), Timestamp::UNIX_EPOCH);
     let horizon = Timestamp::from_second(1_796_906_820).unwrap();
     for (set, id, d) in [(0, "A48", 96_000u64), (1, "V300", 180_000u64)] {
@@ -51,7 +56,9 @@ fn k_subnumber_number_plans_every_committed_partial_segment() {
         .unwrap_or_else(|e| panic!("{id}: {e}"));
         let plan = &planned.plan;
         assert_eq!(plan.len(), None, "{id}: live template with no Period end");
-        let fixture = loaded("dash/segment-sequences/k-subnumber-number/Manifest.mpd");
+        let Some(fixture) = loaded("dash/segment-sequences/k-subnumber-number/Manifest.mpd") else {
+            return;
+        };
         let first = 898_453_402u64 * 4;
         for number in [898_453_402u64, 898_453_403] {
             for sub in 0..4u64 {
@@ -96,7 +103,9 @@ fn k_subnumber_timeline_plans_every_partial_of_every_sequence() {
     // k=4; d/4 is exact for all three durations (24064, 23808, 45000).
     // 5.3.9.7.2: $Time$ is the Sequence start for all its Partials; Table 24:
     // a Sequence starts where the previous one ended.
-    let m = mpd("dash/segment-sequences/k-subnumber-timeline/Manifest.mpd");
+    let Some(m) = mpd("dash/segment-sequences/k-subnumber-timeline/Manifest.mpd") else {
+        return;
+    };
     let publish = m.publish_time.unwrap();
     let mut audio_runs = Vec::new();
     for _ in 0..7 {
@@ -104,7 +113,9 @@ fn k_subnumber_timeline_plans_every_partial_of_every_sequence() {
         audio_runs.push((95_232, 1));
     }
     audio_runs.push((96_256, 3));
-    let fixture = loaded("dash/segment-sequences/k-subnumber-timeline/Manifest.mpd");
+    let Some(fixture) = loaded("dash/segment-sequences/k-subnumber-timeline/Manifest.mpd") else {
+        return;
+    };
     for (set, id, t0, runs) in [
         (0, "A48", 86_251_525_630_976u64, audio_runs),
         (1, "V300", 161_721_610_560_000, vec![(180_000, 31)]),
@@ -163,7 +174,7 @@ fn demuxed_samples(
     planned: &dash_runtime::address::PlannedRepresentation,
     indices: std::ops::Range<u64>,
 ) -> Vec<test_harness::collect::CollectedTrack> {
-    let loaded = loaded(rel);
+    let loaded = loaded(rel).expect("demuxed_samples is gated by its caller");
     let mut demux = transmux::mp4_demux::Mp4Demux::sequential(
         transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits()),
     );
@@ -283,9 +294,11 @@ fn the_live_client_joins_the_number_snapshot_at_the_live_edge() {
     // client must ask for 898453402_0 .. 898453403_3 in order on both
     // Representations, with the committed bytes, and play samples.
     let rel = "dash/segment-sequences/k-subnumber-number/Manifest.mpd";
-    let fixture = loaded(rel);
-    let mpd_bytes = std::fs::read(test_fixtures::require(rel, "dash segment sequences").unwrap())
-        .expect("MPD bytes");
+    let Some(fixture) = loaded(rel) else { return };
+    let Some(path) = test_fixtures::require(rel, "dash segment sequences") else {
+        return;
+    };
+    let mpd_bytes = std::fs::read(path).expect("MPD bytes");
     let root = fixture.url.to_file_path().unwrap();
     let root = root.parent().unwrap().to_owned();
     let doc = url::Url::parse("http://dash.test/segment-sequences/k-subnumber-number/Manifest.mpd")
