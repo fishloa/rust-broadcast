@@ -122,7 +122,7 @@ impl Timeline {
     /// unflagged step above `max_step` as a new time base.
     pub(crate) fn set_master(&mut self, pid: Pid, max_step: Duration) {
         if self.master != Some(pid) {
-            self.clock = PcrTimeline::new(pid, max_step);
+            self.clock = PcrTimeline::new_confirming(pid, max_step);
             self.master = Some(pid);
         }
         self.origin = 0;
@@ -185,6 +185,7 @@ impl Timeline {
                 let ideal = self.anchor_at(anchor_tick, time, stamp);
                 Step::Reanchored { ideal, old_ideal }
             }
+            Placement::Unconfirmed { .. } => Step::Ignored,
             _ => Step::Ignored,
         }
     }
@@ -317,43 +318,78 @@ mod tests {
     }
 
     #[test]
-    fn an_unflagged_jump_wider_than_the_limit_reanchors_at_the_next_pcr() {
-        let mut t = timeline(MASTER);
-        t.master_pcr(
-            &pcr_packet(MASTER, 1000, false),
-            MASTER,
-            0,
-            0,
-            &mut |_, _| {},
-        );
-        let jumped = 1000 + LIMIT + 1;
+    fn an_unflagged_jump_waits_for_confirmation_and_a_flagged_one_reanchors() {
+        let fresh = || {
+            let mut t = timeline(MASTER);
+            t.master_pcr(&pcr_packet(MASTER, 0, false), MASTER, 0, 0, &mut |_, _| {});
+            t.master_pcr(
+                &pcr_packet(MASTER, 100_000, false),
+                MASTER,
+                1,
+                0,
+                &mut |_, _| {},
+            );
+            t
+        };
+        let mut t = fresh();
         assert_eq!(
             t.master_pcr(
-                &pcr_packet(MASTER, jumped, false),
+                &pcr_packet(MASTER, 100_000 + LIMIT + 1, false),
                 MASTER,
-                5,
+                2,
+                0,
+                &mut |_, _| {}
+            ),
+            Step::Ignored
+        );
+        assert!(matches!(
+            t.master_pcr(
+                &pcr_packet(MASTER, 100_000 + LIMIT + 2_000, false),
+                MASTER,
+                3,
                 0,
                 &mut |_, _| {}
             ),
             Step::Reanchored {
-                ideal: 0,
-                old_ideal: 0
+                old_ideal: 100_000,
+                ..
             }
-        );
+        ));
+        let mut t = fresh();
         assert_eq!(
             t.master_pcr(
-                &pcr_packet(MASTER, jumped + 270_000, false),
+                &pcr_packet(MASTER, 100_000 + LIMIT + 1, false),
                 MASTER,
-                9,
+                2,
                 0,
                 &mut |_, _| {}
             ),
-            Step::Advanced {
-                ideal: 270_000,
-                prev_idx: 5,
-                prev_ideal: 0
-            }
+            Step::Ignored
         );
+        assert!(matches!(
+            t.master_pcr(
+                &pcr_packet(MASTER, 200_000, false),
+                MASTER,
+                3,
+                0,
+                &mut |_, _| {}
+            ),
+            Step::Advanced { .. }
+        ));
+        let mut t = fresh();
+        assert!(matches!(
+            t.master_pcr(
+                &pcr_packet(MASTER, 50_000_000, true),
+                MASTER,
+                2,
+                0,
+                &mut |_, _| {}
+            ),
+            Step::Reanchored {
+                old_ideal: 100_000,
+                ..
+            }
+        ));
     }
 
     #[test]
