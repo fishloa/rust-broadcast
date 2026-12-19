@@ -23,7 +23,7 @@ fn recorded(name: &str, text: &[u8]) -> String {
 /// private tier is available, else only the rows whose name starts with
 /// `fixtures/`. A row is its unindented name line followed by its rendered
 /// body lines.
-fn kept_rows<'a>(text: &'a str, have_private: bool) -> Vec<&'a str> {
+fn kept_rows(text: &str, have_private: bool) -> Vec<&str> {
     let mut out = Vec::new();
     let mut keep = true;
     for line in text.lines() {

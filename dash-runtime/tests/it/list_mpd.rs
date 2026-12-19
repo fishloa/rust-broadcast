@@ -40,9 +40,7 @@ fn ad_mpd() -> Option<String> {
 }
 
 fn ad_dir() -> Option<std::path::PathBuf> {
-    let Some(loaded) = common::load_any(AD) else {
-        return None;
-    };
+    let loaded = common::load_any(AD)?;
     Some(
         loaded
             .url
