@@ -1,17 +1,17 @@
 //! #5080 gate 2: real-capture test over the scrambled Hot Bird capture fed
 //! as two sources (same capture twice, so every PID and programme number
-//! collides). Private fixture `private/fixtures/ts/hotbird-mhp-si.ts`; skips loudly
-//! when the private checkout is absent, hard-fails under
+//! collides). Private fixture `private/fixtures/ts/hotbird-mhp-si.ts`; skips
+//! loudly when the private checkout is absent, hard-fails under
 //! `REQUIRE_PRIVATE_FIXTURES=1`.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use broadcast_core::{Parse, Serialize};
-use dvb_ci::builder::build_ca_pmt;
-use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtCmdId, CaPmtListManagement};
+use broadcast_core::Parse;
+use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{CiSlotMux, ProgramNumber, ServiceKey, SourceId, WriteOutcome};
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
-use dvb_si::descriptors::ca::CaDescriptor;
+use dvb_si::descriptors::DescriptorLoop;
+use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
@@ -21,7 +21,8 @@ const FIXTURE: &str = "ts/hotbird-mhp-si.ts";
 const WHO: &str = "slot_mux_hotbird";
 
 /// The first PMT section per programme number and the first CAT in the
-/// capture, parsed with the dvb-si demux (PAT-following).
+/// capture, scanned with the dvb-si demux (PAT-following). The returned bytes
+/// are the raw sections; the caller parses them in a scope that owns them.
 fn scan_tables(bytes: &[u8]) -> (BTreeMap<u16, Vec<u8>>, Option<Vec<u8>>) {
     let mut demux = SiDemux::new(SiDemuxConfig::for_profile(broadcast_core::Profile::Server));
     let mut pmts: BTreeMap<u16, Vec<u8>> = BTreeMap::new();
@@ -42,30 +43,60 @@ fn scan_tables(bytes: &[u8]) -> (BTreeMap<u16, Vec<u8>>, Option<Vec<u8>>) {
 }
 
 /// Pick the first programme whose PMT carries an ES-level `CA_descriptor`
-/// (a scrambled service).
-fn pick_scrambled(pmts: &BTreeMap<u16, Vec<u8>>) -> Option<(u16, PmtSection<'static>)> {
+/// (a scrambled service). Returns its programme number and the raw PMT bytes.
+fn pick_scrambled(pmts: &BTreeMap<u16, Vec<u8>>) -> Option<(u16, Vec<u8>)> {
     for (&pn, raw) in pmts {
-        let leaked: &'static [u8] = Box::leak(raw.clone().into_boxed_slice());
-        let Ok(p) = PmtSection::parse(leaked) else {
+        let Ok(p) = PmtSection::parse(raw) else {
             continue;
         };
         let has_ca = p.streams.iter().any(|s| {
-            s.es_info
-                .raw_tags()
-                .any(|(tag, body)| tag == 0x09 && CaDescriptor::from_body(body).is_ok())
+            s.es_info.raw_tags().any(|(tag, body)| {
+                tag == CA_DESCRIPTOR_TAG && CaDescriptor::from_body(body).is_ok()
+            })
         });
         if has_ca {
-            return Some((pn, p));
+            return Some((pn, raw.clone()));
         }
     }
     None
 }
 
-fn pmt_to_raw(p: &PmtSection<'_>) -> Vec<u8> {
-    let mut raw = vec![0u8; p.serialized_len()];
-    let n = p.serialize_into(&mut raw).unwrap();
-    raw.truncate(n);
-    raw
+/// Every PID a parsed `ca_pmt` names: each elementary stream's PID and every
+/// `CA_descriptor` `CA_PID` at programme and ES level.
+fn ca_pmt_pids(ca_pmt: &CaPmt<'_>) -> BTreeSet<Pid> {
+    let mut pids: BTreeSet<Pid> = ca_pmt.streams.iter().map(|s| s.elementary_pid).collect();
+    let ca_pids = |loop_bytes: &[u8]| -> Vec<Pid> {
+        DescriptorLoop::new(loop_bytes)
+            .raw_tags()
+            .filter(|(tag, _)| *tag == CA_DESCRIPTOR_TAG)
+            .filter_map(|(_, body)| CaDescriptor::from_body(body).ok())
+            .map(|ca| ca.ca_pid)
+            .collect()
+    };
+    pids.extend(ca_pids(ca_pmt.program_ca_descriptors));
+    for stream in &ca_pmt.streams {
+        pids.extend(ca_pids(stream.ca_descriptors));
+    }
+    pids
+}
+
+/// Every source PID a PMT names: its streams' PIDs and every `CA_descriptor`
+/// `CA_PID` at programme and ES level.
+fn pmt_pids(pmt: &PmtSection<'_>) -> BTreeSet<Pid> {
+    let mut pids: BTreeSet<Pid> = pmt.streams.iter().map(|s| s.elementary_pid).collect();
+    let ca_pids = |loop_: &DescriptorLoop<'_>| -> Vec<Pid> {
+        loop_
+            .raw_tags()
+            .filter(|(tag, _)| *tag == CA_DESCRIPTOR_TAG)
+            .filter_map(|(_, body)| CaDescriptor::from_body(body).ok())
+            .map(|ca| ca.ca_pid)
+            .collect()
+    };
+    pids.extend(ca_pids(&pmt.program_info));
+    for stream in &pmt.streams {
+        pids.extend(ca_pids(&stream.es_info));
+    }
+    pids
 }
 
 #[test]
@@ -74,11 +105,10 @@ fn hotbird_two_sources_slot_mux_loopback() {
         return;
     };
     assert_eq!(bytes.len() % TS_PACKET_SIZE, 0, "capture is packet-aligned");
-    let (pmts, cat) = scan_tables(&bytes);
-    let (pn, pmt) = pick_scrambled(&pmts).expect("capture has a scrambled programme");
-    let pmt_raw = pmt_to_raw(&pmt);
+    let (pmts, cat_raw) = scan_tables(&bytes);
+    let (pn, pmt_raw) = pick_scrambled(&pmts).expect("capture has a scrambled programme");
+    let cat_raw = cat_raw.expect("capture has a CAT");
     let pmt = PmtSection::parse(&pmt_raw).unwrap();
-    let cat_raw = cat.expect("capture has a CAT");
     let cat = CatSection::parse(&cat_raw).unwrap();
 
     let src_a = SourceId::new(1);
@@ -93,36 +123,42 @@ fn hotbird_two_sources_slot_mux_loopback() {
     let key_b = ServiceKey::new(src_b, ProgramNumber::new(pn));
     let num_a = mux.slot_program_number(key_a).unwrap();
     let num_b = mux.slot_program_number(key_b).unwrap();
-    assert_eq!(num_a, pn);
+    assert_eq!(num_a, ProgramNumber::new(pn));
     assert_ne!(
         num_a, num_b,
         "colliding programme numbers get distinct slot numbers"
     );
 
     // Every `ca_pmt` parses back (dvb-ci) with PIDs that are exactly the slot
-    // PIDs carried: re-parse both and collect the ES + ECM + programme
-    // numbers.
+    // PIDs carried.
     let parsed_a = CaPmt::parse(&ca_a).unwrap();
     let parsed_b = CaPmt::parse(&ca_b).unwrap();
-    assert_eq!(parsed_a.program_number, num_a);
-    assert_eq!(parsed_b.program_number, num_b);
+    assert_eq!(parsed_a.program_number, num_a.value());
+    assert_eq!(parsed_b.program_number, num_b.value());
     assert_eq!(parsed_a.list_management, CaPmtListManagement::Only);
     assert_eq!(parsed_b.list_management, CaPmtListManagement::Add);
 
-    let slot_es_a: Vec<Pid> = parsed_a.streams.iter().map(|s| s.elementary_pid).collect();
-    let slot_es_b: Vec<Pid> = parsed_b.streams.iter().map(|s| s.elementary_pid).collect();
-    for (orig, slot) in pmt.streams.iter().zip(&slot_es_a) {
-        assert_eq!(mux.slot_pid(src_a, orig.elementary_pid), Some(*slot));
-    }
-    for (orig, slot) in pmt.streams.iter().zip(&slot_es_b) {
-        assert_eq!(mux.slot_pid(src_b, orig.elementary_pid), Some(*slot));
-    }
-    // Every ES/ECM PID of source B's PMT is remapped, none collides with A's.
-    let set_a: BTreeSet<Pid> = slot_es_a.iter().copied().collect();
-    let set_b: BTreeSet<Pid> = slot_es_b.iter().copied().collect();
+    let named_a = ca_pmt_pids(&parsed_a);
+    let named_b = ca_pmt_pids(&parsed_b);
     assert!(
-        set_a.is_disjoint(&set_b),
-        "the two sources' ES PIDs are disjoint on the slot"
+        named_a.is_disjoint(&named_b),
+        "the two ca_pmts name disjoint slot PID sets"
+    );
+    let expected_a: BTreeSet<Pid> = pmt_pids(&pmt)
+        .into_iter()
+        .map(|orig| mux.slot_pid(src_a, orig).expect("bound slot PID"))
+        .collect();
+    let expected_b: BTreeSet<Pid> = pmt_pids(&pmt)
+        .into_iter()
+        .map(|orig| mux.slot_pid(src_b, orig).expect("bound slot PID"))
+        .collect();
+    assert_eq!(
+        named_a, expected_a,
+        "A's ca_pmt names exactly A's slot PIDs"
+    );
+    assert_eq!(
+        named_b, expected_b,
+        "B's ca_pmt names exactly B's slot PIDs"
     );
 
     // The capture's packets: walk it once and collect each required PID's
@@ -216,8 +252,6 @@ fn hotbird_two_sources_slot_mux_loopback() {
         assert_eq!(inv_src, *src);
         assert_eq!(Some(*slot), mux.slot_pid(inv_src, orig));
     }
-    let _ = build_ca_pmt;
-    let _ = CaPmtCmdId::OkDescrambling;
 }
 
 fn pid_of(packet: &[u8]) -> Pid {

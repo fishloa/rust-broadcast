@@ -20,22 +20,28 @@ pub(crate) fn ser<S: Serialize>(s: &S) -> Vec<u8> {
 /// `pump` call (rather than actually sleeping) advances this by that
 /// same `N` immediately before the call.
 #[derive(Clone)]
-pub(crate) struct TestClock(std::rc::Rc<std::cell::Cell<Instant>>);
+pub(crate) struct TestClock(std::sync::Arc<std::sync::Mutex<Instant>>);
 
 impl TestClock {
     pub(crate) fn new() -> Self {
-        Self(std::rc::Rc::new(std::cell::Cell::new(Instant::now())))
+        Self(std::sync::Arc::new(std::sync::Mutex::new(Instant::now())))
+    }
+
+    /// The current simulated instant.
+    pub(crate) fn get(&self) -> Instant {
+        *self.0.lock().expect("test clock")
     }
 
     /// Advance the simulated clock by `d`.
     pub(crate) fn advance(&self, d: Duration) {
-        self.0.set(self.0.get() + d);
+        let mut now = self.0.lock().expect("test clock");
+        *now += d;
     }
 
     /// The `Fn() -> Instant` closure to pass to [`Driver::with_clock`].
-    pub(crate) fn as_fn(&self) -> impl Fn() -> Instant + 'static {
+    pub(crate) fn as_fn(&self) -> impl Fn() -> Instant + Send + 'static {
         let cell = self.0.clone();
-        move || cell.get()
+        move || *cell.lock().expect("test clock")
     }
 }
 

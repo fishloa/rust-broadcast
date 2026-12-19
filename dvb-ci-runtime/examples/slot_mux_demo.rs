@@ -75,10 +75,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!(
         "ca_pmt A programme {}, {} bytes; B programme {}, {} bytes",
         mux.slot_program_number(ServiceKey::new(a, ProgramNumber::new(7)))
-            .unwrap_or(0),
+            .map_or(0, ProgramNumber::value),
         ca_a.len(),
         mux.slot_program_number(ServiceKey::new(b, ProgramNumber::new(7)))
-            .unwrap_or(0),
+            .map_or(0, ProgramNumber::value),
         ca_b.len()
     );
 

@@ -27,6 +27,14 @@
 //!   source's CAT PID — mirroring
 //!   [`CaDescrambler::required_pids`](crate::descrambler::CaDescrambler::required_pids).
 //!
+//! # Typed identifiers
+//!
+//! [`SourceId`], [`ProgramNumber`] and [`ServiceKey`] are the module's own
+//! newtypes: none of the workspace crates this crate already depends on
+//! (`dvb-si`, `dvb-ci`, `mpeg-ts`, `broadcast-core`) defines a programme-number
+//! or source-id type (`PmtSection::program_number` and `CaPmt::program_number`
+//! are bare `u16`); `Pid` is `mpeg_ts::pid::Pid`.
+//!
 //! # Identity when free
 //!
 //! A slot PID is the source's own PID while that PID is free in the slot; a
@@ -47,6 +55,13 @@
 //! it to every selected service listing it, in order, with its continuity
 //! counter untouched — one copy on the slot, so the counter stays continuous
 //! as long as the source's own stream is.
+//!
+//! # Threading
+//!
+//! [`CiSlotMux`] is `Send`, and [`SlotMuxIo<D, C>`] is `Send` when `D` and
+//! `C` are: a host may move the slot to a driver thread and bind or unbind
+//! services one at a time while the packet path streams. Binding or unbinding
+//! one service never re-sends another selected service's `ca_pmt`.
 //!
 //! # Usage
 //!
@@ -119,7 +134,7 @@ use mpeg_ts::pid::Pid;
 use mpeg_ts::pid::well_known::{CAT as CAT_PID, NULL as NULL_PID};
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
 
-use crate::dataplane::{CiDataDevice, partial_write_progress};
+use crate::dataplane::{CiDataDevice, write_and_drain};
 use crate::device::CaDevice;
 use crate::driver::Driver;
 use crate::event::Notification;
@@ -136,9 +151,6 @@ const USER_PID_LAST: u16 = 0x1FFE;
 const PROGRAM_NUMBER_FIRST: u16 = 1;
 /// Last programme number a `ca_pmt` rename may allocate.
 const PROGRAM_NUMBER_LAST: u16 = 0xFFFE;
-/// Whole packets drained from the data device per `read` call in
-/// [`SlotMuxIo::feed_packet`]: a batch buffer size, not a wire value.
-const READ_BATCH_PACKETS: usize = 32;
 
 /// Caller-defined identity of one input transport stream ("source").
 ///
@@ -557,7 +569,7 @@ pub struct CiSlotMux {
     services: BTreeMap<ServiceKey, SelectedService>,
     source_cat_pid: BTreeMap<SourceId, Pid>,
     source_emm_pids: BTreeMap<SourceId, BTreeSet<Pid>>,
-    slot_program_numbers: BTreeMap<ServiceKey, u16>,
+    slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
 }
 
 impl CiSlotMux {
@@ -687,8 +699,8 @@ impl CiSlotMux {
             .slot_program_numbers
             .get(&key)
             .copied()
-            .unwrap_or(pmt.program_number);
-        let mapped = MappedPmt::new(&pmt, key.source, slot_number, &self.pid_map);
+            .unwrap_or(ProgramNumber::new(pmt.program_number));
+        let mapped = MappedPmt::new(&pmt, key.source, slot_number.value(), &self.pid_map);
         let built = build_ca_pmt(
             &mapped.view(),
             CaPmtListManagement::Update,
@@ -747,7 +759,8 @@ impl CiSlotMux {
             pcr_pid: pmt.pcr_pid,
         };
         let previous = self.services.insert(key, service);
-        self.slot_program_numbers.insert(key, slot_number);
+        self.slot_program_numbers
+            .insert(key, ProgramNumber::new(slot_number));
         if let Some(previous) = previous {
             self.release_service_pids(source, &previous.es_pids, &previous.ca_pids);
         }
@@ -850,7 +863,7 @@ impl CiSlotMux {
 
     /// The `ca_pmt` programme number a selected service is sent under.
     #[must_use]
-    pub fn slot_program_number(&self, key: ServiceKey) -> Option<u16> {
+    pub fn slot_program_number(&self, key: ServiceKey) -> Option<ProgramNumber> {
         self.slot_program_numbers.get(&key).copied()
     }
 
@@ -1264,7 +1277,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
             self.undelivered = out;
             return Ok(Vec::new());
         };
-        match self.write_and_drain(&mapped, &mut out) {
+        match write_and_drain(&mut self.ci, &mapped, &mut out, self.max_stalled_writes) {
             Ok(()) => self.deliver_into(out),
             Err(e) => {
                 self.undelivered = out;
@@ -1293,40 +1306,6 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
             self.undelivered = bytes[pos..].to_vec();
         }
         Ok(out)
-    }
-
-    fn write_and_drain(&mut self, kept: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
-        let mut pending: &[u8] = kept;
-        let mut stalled = 0;
-        while !pending.is_empty() {
-            match self.ci.write(pending) {
-                Ok(()) => break,
-                Err(e) => {
-                    let Some(written) = partial_write_progress(&e) else {
-                        return Err(e);
-                    };
-                    let written = written.min(pending.len()) / TS_PACKET_SIZE * TS_PACKET_SIZE;
-                    pending = &pending[written..];
-                    stalled = if written == 0 { stalled + 1 } else { 0 };
-                    if stalled > self.max_stalled_writes {
-                        return Err(e);
-                    }
-                    self.drain_into(out)?;
-                }
-            }
-        }
-        self.drain_into(out)
-    }
-
-    fn drain_into(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
-        let mut buf = [0u8; READ_BATCH_PACKETS * TS_PACKET_SIZE];
-        loop {
-            let n = self.ci.read(&mut buf)?;
-            if n == 0 {
-                return Ok(());
-            }
-            out.extend_from_slice(&buf[..n]);
-        }
     }
 }
 

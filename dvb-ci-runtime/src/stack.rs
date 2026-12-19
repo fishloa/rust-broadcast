@@ -81,7 +81,7 @@ pub struct CiStack {
     transport: Transport,
     session: SessionLayer,
     /// Application-layer resource handlers, dispatched by `ResourceId`.
-    resources: Vec<Box<dyn Resource>>,
+    resources: Vec<Box<dyn Resource + Send>>,
     /// Resources the host **provides** — the module opens sessions to these, so
     /// the host accepts an incoming `open_session_request` for them
     /// (resource_manager, date_time). Module-provided resources are opened the
@@ -141,8 +141,10 @@ impl CiStack {
         }
     }
 
-    /// Register an additional resource handler.
-    pub fn register(&mut self, resource: Box<dyn Resource>) -> &mut Self {
+    /// Register an additional resource handler. The handler is `Send` so a
+    /// [`CiStack`](Self) (and a [`Driver`](crate::Driver)) can be moved to a
+    /// driver thread.
+    pub fn register(&mut self, resource: Box<dyn Resource + Send>) -> &mut Self {
         self.resources.push(resource);
         self
     }

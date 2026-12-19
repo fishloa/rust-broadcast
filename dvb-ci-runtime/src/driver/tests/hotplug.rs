@@ -165,7 +165,7 @@ fn post_reset_einval_is_retried_until_the_slot_is_running() {
 fn post_reset_einval_is_reported_once_the_grace_window_has_passed() {
     let clock = TestClock::new();
     let mut d = not_running_driver(&clock, u32::MAX);
-    let start = clock.0.get();
+    let start = clock.get();
     d.init().unwrap();
     clock.advance(SETTLE + Duration::from_millis(100));
     let mut failure = None;
@@ -181,7 +181,7 @@ fn post_reset_einval_is_reported_once_the_grace_window_has_passed() {
     let e = failure.expect("a slot that never runs must eventually be reported");
     assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
     assert!(
-        clock.0.get() >= start + SETTLE + SLOT_READY_GRACE,
+        clock.get() >= start + SETTLE + SLOT_READY_GRACE,
         "reported before the grace window ended"
     );
     assert_eq!(create_tc_count(&d), 0);

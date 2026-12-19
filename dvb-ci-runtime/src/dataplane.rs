@@ -71,6 +71,58 @@ pub fn partial_write_progress(err: &io::Error) -> Option<usize> {
         .map(|p| p.written)
 }
 
+/// Whole packets drained from the data device per `read` call: a batch
+/// buffer size, not a wire value.
+const READ_BATCH_PACKETS: usize = 32;
+
+/// Write `kept` to the device, draining descrambled output into `out`.
+/// Shared by [`CaDescrambler`](crate::descrambler::CaDescrambler) and
+/// [`SlotMuxIo`](crate::slot_mux::SlotMuxIo).
+///
+/// A full device buffer is not fatal: the device reports the whole packets it
+/// took ([`PartialWrite`]), and draining the descrambled output is what makes
+/// room, so drain and retry the unsent tail. Give up only after
+/// `max_stalled_writes` consecutive rounds that moved nothing.
+pub(crate) fn write_and_drain<C: CiDataDevice>(
+    ci: &mut C,
+    kept: &[u8],
+    out: &mut Vec<u8>,
+    max_stalled_writes: u32,
+) -> io::Result<()> {
+    let mut pending: &[u8] = kept;
+    let mut stalled = 0;
+    while !pending.is_empty() {
+        match ci.write(pending) {
+            Ok(()) => break,
+            Err(e) => {
+                let Some(written) = partial_write_progress(&e) else {
+                    return Err(e);
+                };
+                let written = written.min(pending.len()) / TS_PACKET_SIZE * TS_PACKET_SIZE;
+                pending = &pending[written..];
+                stalled = if written == 0 { stalled + 1 } else { 0 };
+                if stalled > max_stalled_writes {
+                    return Err(e);
+                }
+                drain_into(ci, out)?;
+            }
+        }
+    }
+    drain_into(ci, out)
+}
+
+/// Read everything the module has descrambled so far into `out`.
+pub(crate) fn drain_into<C: CiDataDevice>(ci: &mut C, out: &mut Vec<u8>) -> io::Result<()> {
+    let mut buf = [0u8; READ_BATCH_PACKETS * TS_PACKET_SIZE];
+    loop {
+        let n = ci.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        out.extend_from_slice(&buf[..n]);
+    }
+}
+
 /// Reject a buffer that is not a whole number of TS packets.
 fn check_aligned(len: usize, what: &'static str) -> io::Result<()> {
     if len.is_multiple_of(TS_PACKET_SIZE) {

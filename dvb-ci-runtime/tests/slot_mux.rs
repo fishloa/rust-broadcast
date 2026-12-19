@@ -323,11 +323,11 @@ fn ca_pmt_for_remapped_programme_has_mapped_number_es_and_ecm_ca_pid() {
     let num_b = mux
         .slot_program_number(ServiceKey::new(B, ProgramNumber::new(7)))
         .unwrap();
-    assert_eq!(num_a, 7);
-    assert_ne!(num_b, 7);
+    assert_eq!(num_a, ProgramNumber::new(7));
+    assert_ne!(num_b, ProgramNumber::new(7));
 
     let ca_b = parse_ca_pmt(&ca_b_bytes);
-    assert_eq!(ca_b.program_number, num_b);
+    assert_eq!(ca_b.program_number, num_b.value());
     assert_eq!(ca_b.list_management, CaPmtListManagement::Add);
     assert_eq!(ca_b.cmd_id, Some(CaPmtCmdId::OkDescrambling));
     let es_pids: Vec<Pid> = ca_b.streams.iter().map(|s| s.elementary_pid).collect();
@@ -463,4 +463,160 @@ fn slot_pid_map_identity_and_allocation() {
     // signalling PID is never identity-mapped
     let cat = map.bind(b, CAT_PID).unwrap();
     assert_ne!(cat, CAT_PID);
+}
+
+// ---------- Consumer requirement: Send + bind/unbind from a separate thread ----------
+
+#[test]
+fn slot_mux_types_are_send() {
+    fn assert_send<T: Send>() {}
+    assert_send::<CiSlotMux>();
+    assert_send::<SlotPidMap>();
+    assert_send::<SourceId>();
+    assert_send::<ProgramNumber>();
+    assert_send::<ServiceKey>();
+    assert_send::<
+        dvb_ci_runtime::slot_mux::SlotMuxIo<
+            dvb_ci_runtime::MockCaDevice,
+            dvb_ci_runtime::MockCiDataDevice,
+        >,
+    >();
+}
+
+#[test]
+fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
+    const SRC: SourceId = SourceId::new(1);
+    const SHARED: Pid = Pid::from_const(0x0101);
+    // A: video 0x0100, shared audio/carousel 0x0101, ECM 0x0064.
+    // B: video 0x0200, shared audio/carousel 0x0101, ECM 0x0065.
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        SHARED,
+        Pid::from_const(0x0064),
+    );
+    let pb = pmt(
+        2,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0200),
+        SHARED,
+        Pid::from_const(0x0065),
+    );
+    let ka = ServiceKey::new(SRC, ProgramNumber::new(1));
+    let kb = ServiceKey::new(SRC, ProgramNumber::new(2));
+    let mut mux = CiSlotMux::new();
+
+    // Phase 1: A alone.
+    let ca_a1 = parse_ca_pmt_owned(&mux.add_service(SRC, &pmt_section(&pa)).unwrap());
+    assert_named_only(
+        ca_a1.program_number,
+        &[ka],
+        mux.slot_program_number(ka).unwrap().value(),
+    );
+    let slot_shared = mux.slot_pid(SRC, SHARED).unwrap();
+    assert_eq!(
+        slot_shared, SHARED,
+        "identity when free: the slot PID is the source's"
+    );
+
+    let mut b_seen: Vec<(u8, Vec<u8>)> = Vec::new();
+    let mut cc = 0u8;
+    for _ in 0..3 {
+        let pkt = packet(SHARED, cc, 0x11);
+        let (out, _) = mux.write_packet(SRC, &pkt).unwrap();
+        for d in mux.read_back(&out).unwrap() {
+            assert_eq!(d.service, ka, "phase 1: only A is selected");
+            assert_eq!(d.packet, pkt);
+        }
+        cc += 1;
+    }
+
+    // Phase 2: add B; B shares the PID with A. Its ca_pmt names only B.
+    let ca_b = parse_ca_pmt_owned(&mux.add_service(SRC, &pmt_section(&pb)).unwrap());
+    assert_named_only(
+        ca_b.program_number,
+        &[kb],
+        mux.slot_program_number(kb).unwrap().value(),
+    );
+    assert_eq!(
+        mux.slot_pid(SRC, SHARED),
+        Some(slot_shared),
+        "the shared PID keeps its slot PID when B is added"
+    );
+    for _ in 0..3 {
+        let pkt = packet(SHARED, cc, 0x22);
+        let (out, _) = mux.write_packet(SRC, &pkt).unwrap();
+        let mut got_a = 0usize;
+        for d in mux.read_back(&out).unwrap() {
+            assert_eq!(d.packet, pkt);
+            if d.service == ka {
+                got_a += 1;
+            } else if d.service == kb {
+                b_seen.push((cc_of(&d.packet), d.packet));
+            }
+        }
+        assert_eq!(got_a, 1, "A receives each shared-PID packet once");
+        cc += 1;
+    }
+
+    // Phase 3: remove A; the not_selected ca_pmt names only A; B keeps the PID.
+    let ca_a_remove = parse_ca_pmt_owned(&mux.remove_service(ka).unwrap());
+    assert_eq!(ca_a_remove.list_management, CaPmtListManagement::Update);
+    assert_eq!(ca_a_remove.cmd_id, Some(CaPmtCmdId::NotSelected));
+    assert_eq!(
+        ca_a_remove.program_number, ca_a1.program_number,
+        "removing A names A's programme number"
+    );
+    assert_eq!(
+        mux.slot_pid(SRC, SHARED),
+        Some(slot_shared),
+        "the shared PID keeps its slot PID after A leaves (B still holds it)"
+    );
+    for _ in 0..3 {
+        let pkt = packet(SHARED, cc, 0x33);
+        let (out, _) = mux.write_packet(SRC, &pkt).unwrap();
+        for d in mux.read_back(&out).unwrap() {
+            assert_eq!(d.service, kb, "phase 3: only B is selected");
+            assert_eq!(d.packet, pkt);
+            b_seen.push((cc_of(&d.packet), d.packet));
+        }
+        cc += 1;
+    }
+
+    // B received every packet of the shared PID exactly once, in order, with
+    // a continuous CC (0..9) across all three phases.
+    assert_eq!(b_seen.len(), 6, "B receives phases 2 and 3, once each");
+    let ccs: Vec<u8> = b_seen.iter().map(|(c, _)| *c).collect();
+    assert_eq!(
+        ccs,
+        vec![3, 4, 5, 6, 7, 8],
+        "continuous CC, no gap, no duplicate"
+    );
+    for (i, (_, p)) in b_seen.iter().enumerate() {
+        assert_eq!(cc_of(p), (3 + i) as u8);
+        assert_eq!(pid_of(p), SHARED);
+    }
+}
+
+/// Owned projection of a parsed `ca_pmt` (the bytes are dropped with the
+/// round-trip guard).
+struct CaPmtOwned {
+    program_number: u16,
+    list_management: CaPmtListManagement,
+    cmd_id: Option<CaPmtCmdId>,
+}
+
+fn parse_ca_pmt_owned(bytes: &[u8]) -> CaPmtOwned {
+    let parsed = CaPmt::parse(bytes).unwrap();
+    CaPmtOwned {
+        program_number: parsed.program_number,
+        list_management: parsed.list_management,
+        cmd_id: parsed.cmd_id,
+    }
+}
+
+fn assert_named_only(program_number: u16, keys: &[ServiceKey], expected: u16) {
+    assert_eq!(program_number, expected);
+    assert_eq!(keys.len(), 1, "one programme per ca_pmt");
 }
