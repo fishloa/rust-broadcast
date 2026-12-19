@@ -6,8 +6,11 @@
 //! - the `dac4-oracle.md` bytes (a real Dolby stream's `dac4`, a different
 //!   stream) parse and re-serialize byte-exact;
 //! - the DSI built from `ac4-channel.ac4`'s first sync frame's `ac4_toc()`
-//!   equals GPAC's `dac4` in `gpac-ac4.mp4` except for the two fields
-//!   documented below.
+//!   equals GPAC's `dac4` in `gpac-ac4.mp4` up to the differences documented
+//!   in the test: GPAC sets the LFE channel group pseudo-code E.3 omits and
+//!   writes `b_presentation_core_differs = 0` where Table E.11 requires 1;
+//!   `de_indicator` has no TOC source and is written false here where GPAC
+//!   writes 1 unconditionally.
 
 use broadcast_bitstream::ac4_dsi::{Ac4DsiPresentation, Ac4DsiV1, UNSOURCED_DSI_FIELDS};
 use broadcast_bitstream::ac4_syncframe::split_syncframes;
@@ -27,7 +30,7 @@ fn oracle_dac4_parses_and_re_serializes_byte_exact() {
 }
 
 #[test]
-fn real_ac4_toc_builds_the_gpac_dsi_up_to_gpacs_two_deviations() {
+fn real_ac4_toc_builds_the_gpac_dsi_up_to_the_documented_deviations() {
     let es = test_fixtures::read("ts/ac4/ac4-channel.ac4");
     let frames = split_syncframes(&es);
     let toc = Ac4Toc::parse(frames[0].raw_frame()).expect("first TOC");
@@ -47,7 +50,7 @@ fn real_ac4_toc_builds_the_gpac_dsi_up_to_gpacs_two_deviations() {
     assert_eq!(
         diffs,
         vec![20, 21, 22, 25, 26, 27],
-        "the tail of the presentation differs (channel groups, core_differs)"
+        "the presentation tail differs: channel groups, core_differs, de_indicator"
     );
     // Field-by-field (the header through `presentation_key_id` is identical):
     //  - presentation_v1_channel_groups / dsi_substream_channel_groups:
