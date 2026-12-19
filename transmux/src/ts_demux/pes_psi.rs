@@ -1,4 +1,8 @@
 use super::*;
+/// The `what` of the [`DemuxEvent::Damage`] report for a `padding_stream` PES
+/// (ISO/IEC 13818-1 Table 2-22, `stream_id` 0xBE) dropped by the demuxer: it
+/// carries stuffing, not elementary-stream data (issue #5037).
+pub(super) const PADDING_STREAM_PES: &str = "padding_stream PES";
 /// Feeds one TS payload to a PID's `Carrier::Pes` assembler with the
 /// caller-supplied `max_pes_unit_bytes` enforced (issue #663 P5.2; the bound
 /// moved from a library constant to a caller field in #4146). The assembler
@@ -193,6 +197,28 @@ pub(super) fn on_completed_pes(
         )));
         return Ok(());
     };
+    // A `padding_stream` PES (ISO/IEC 13818-1 §2.4.3.7, Table 2-22,
+    // stream_id 0xBE) carries stuffing bytes, not elementary-stream data: it
+    // is dropped here, ahead of the timeline arithmetic and the sample path,
+    // so it is never delivered (issue #5037). The bytes after its length field
+    // are `PES_packet_data_byte` stuffing, not a payload and not lost content:
+    // reported once as `MetadataSkipped` (informational), not as dropped
+    // media.
+    if pes.stream_id.is_padding_stream() {
+        let range = unit_start.map(|start| {
+            ByteRange::new(
+                start.offset(),
+                u64::try_from(pes_bytes.len()).unwrap_or(u64::MAX),
+            )
+        });
+        events.push_back(DemuxEvent::damage(stream.damage(
+            DamageKind::MetadataSkipped,
+            Severity::Informational,
+            PADDING_STREAM_PES,
+            range,
+        )));
+        return Ok(());
+    }
     // A unit that ended before its declared `PES_packet_length` is a normal
     // stream join, not lost data: report it so a consumer notices, but keep
     // the samples exactly as received.

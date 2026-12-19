@@ -184,6 +184,7 @@ mod opus_isobmff;
 #[cfg(feature = "std")]
 #[path = "support/packagers.rs"]
 mod packagers;
+mod padding_pes_dropped;
 mod paff_pairing;
 mod pcr_off_clock_extension;
 mod pipeline;

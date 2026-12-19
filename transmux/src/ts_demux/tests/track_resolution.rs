@@ -1824,3 +1824,140 @@ fn codec_change_reregistration_preserves_declaration_order_slot() {
     );
     assert_eq!(demux.streams.get(&PID_X).unwrap().codec, Codec::Data(0x08));
 }
+/// A `padding_stream` PES (ISO/IEC 13818-1 §2.4.3.7, Table 2-22, `stream_id`
+/// 0xBE) carries stuffing and no elementary-stream data (issue #5037): between
+/// two real data PES on one PID it is dropped — nothing is emitted for it, and
+/// each drop is reported as a `MetadataSkipped` damage naming the padding PES —
+/// while the real samples on either side are delivered unchanged with their
+/// own timestamps. A second padding PES after the last real one is dropped too.
+#[test]
+fn padding_stream_pes_between_real_units_is_dropped_and_leaves_them_unchanged() {
+    use mpeg_pes::StreamId;
+    /// `padding_stream` `stream_id` (ISO/IEC 13818-1 Table 2-22).
+    const PADDING_STREAM_ID: u8 = StreamId::PADDING_STREAM.get();
+    /// The 8-byte `0xFF` stuffing run france2's subtitle PIDs carry.
+    const STUFFING: [u8; 8] = [0xFF; 8];
+    /// A padding PES header before its stuffing: start code + stream_id +
+    /// the 16-bit `PES_packet_length`.
+    const PADDING_PES_HEADER_LEN: usize = 6;
+    /// The first access unit's PTS (90 kHz ticks).
+    const PTS_FIRST: i64 = 9_000;
+    /// The second access unit's PTS, one second later.
+    const PTS_SECOND: i64 = 99_000;
+    let padding_pes = || -> Vec<u8> {
+        let mut out = vec![0x00, 0x00, 0x01, PADDING_STREAM_ID];
+        out.extend_from_slice(&(STUFFING.len() as u16).to_be_bytes());
+        out.extend_from_slice(&STUFFING);
+        out
+    };
+
+    let au1 = data_au(0);
+    let au2 = data_au(0x55);
+    let payloads = [
+        pes_packet(ES_STREAM_ID_PRIVATE_DATA, PTS_FIRST, None, &au1),
+        padding_pes(),
+        pes_packet(ES_STREAM_ID_PRIVATE_DATA, PTS_SECOND, None, &au2),
+        padding_pes(),
+    ];
+
+    let mut input = Vec::new();
+    for _ in 0..mpeg_ts::resync::LOCK_CONFIRMATIONS + 1 {
+        input.extend_from_slice(&null_packet());
+    }
+    input.extend_from_slice(&psi_section_packets(
+        PAT_PID_UNDER_TEST,
+        0,
+        TABLE_ID_PAT,
+        &pat_body(),
+    ));
+    input.extend_from_slice(&psi_section_packets(
+        PMT_PID_UNDER_TEST,
+        0,
+        TABLE_ID_PMT,
+        &pmt_body(ES_PID_UNDER_TEST, STREAM_TYPE_PES_PRIVATE),
+    ));
+    let mut cc = 0u8;
+    let mut expected_padding_at = Vec::new();
+    for (i, payload) in payloads.iter().enumerate() {
+        // Adaptation-field stuffed, the way a real muxer ends a PES: the last
+        // packet is padded outside the payload.
+        let packets = pes_packets_af_stuffed(ES_PID_UNDER_TEST, cc, payload);
+        let last_packet = input.len() / TS_PACKET_SIZE + packets.len() / TS_PACKET_SIZE - 1;
+        if i % 2 == 1 {
+            expected_padding_at.push((
+                last_packet as u64,
+                payload.len(),
+                PADDING_PES_HEADER_LEN + STUFFING.len(),
+            ));
+        }
+        cc = cc.wrapping_add((packets.len() / TS_PACKET_SIZE) as u8);
+        input.extend_from_slice(&packets);
+    }
+
+    // Fed one packet at a time, as a live demux would be: each report arrives
+    // with the packet that completes the padding PES.
+    let mut demux = StreamingTsDemux::new(test_limits());
+    let mut events: Vec<(u64, DemuxEvent)> = Vec::new();
+    for (index, packet) in input.chunks(TS_PACKET_SIZE).enumerate() {
+        demux.feed(packet).expect("valid input");
+        while let Some(event) = demux.poll_event() {
+            events.push((index as u64, event));
+        }
+    }
+    demux.finish().expect("valid finish");
+    while let Some(event) = demux.poll_event() {
+        events.push((u64::MAX, event));
+    }
+
+    let samples: Vec<(Vec<u8>, Option<i64>)> = events
+        .iter()
+        .filter_map(|(_, event)| match event {
+            DemuxEvent::Sample { sample, .. } => {
+                Some((sample.data.to_vec(), sample.timing.and_then(|t| t.pts())))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        samples,
+        vec![
+            (au1.clone(), Some(PTS_FIRST)),
+            (au2.clone(), Some(PTS_SECOND)),
+        ],
+        "the two real PES are delivered unchanged with their own PTS, and nothing else"
+    );
+    let reported: Vec<(u64, &broadcast_core::damage::Damage)> = events
+        .iter()
+        .filter_map(|(index, event)| match event {
+            DemuxEvent::Damage(damage) => Some((*index, damage)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        reported.len(),
+        2,
+        "one damage report per dropped padding PES and nothing else: {reported:?}"
+    );
+    let got: Vec<(u64, Option<u64>)> = reported
+        .iter()
+        .map(|(index, damage)| {
+            assert_eq!(damage.kind(), DamageKind::MetadataSkipped);
+            assert_eq!(damage.severity(), Severity::Informational);
+            assert_eq!(damage.what(), PADDING_STREAM_PES);
+            assert!(
+                damage.location().track().is_some(),
+                "the report carries the data track: {damage:?}"
+            );
+            let range = damage.location().byte_range().expect("a byte range");
+            (*index, Some(range.len()))
+        })
+        .collect();
+    let want: Vec<(u64, Option<u64>)> = expected_padding_at
+        .iter()
+        .map(|&(packet, _, len)| (packet, Some(len as u64)))
+        .collect();
+    assert_eq!(
+        got, want,
+        "each report arrives with the padding PES's last packet and names its bytes"
+    );
+}
