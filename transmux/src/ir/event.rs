@@ -529,11 +529,6 @@ impl DeclaredComponent {
     pub fn languages(&self) -> &[AudioLanguage] {
         self.metadata.languages()
     }
-
-    /// Whether the loop carries a descriptor with `tag`.
-    pub fn has_descriptor(&self, tag: u8) -> bool {
-        self.metadata.has_descriptor(tag)
-    }
 }
 
 /// A demux event, drained incrementally from a streaming demuxer (issue #555:
@@ -767,6 +762,9 @@ pub enum DemuxEvent {
     /// the PMT). An idle elementary stream (a DVB subtitle, teletext or VBI
     /// PID that has not sent an access unit yet) appears here, in PMT order,
     /// before any [`DemuxEvent::TrackAdded`] for it.
+    ///
+    /// When a program leaves the PAT, or its PMT stops listing elementary
+    /// streams, the event fires with an empty `components` list.
     ///
     /// This event creates no track and does not advance the
     /// [`DemuxEvent::TracksResolved`] `generation`: a consumer that only

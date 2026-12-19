@@ -373,13 +373,6 @@ fn languages_from_es_info(es_info: &[u8]) -> Vec<AudioLanguage> {
         .collect()
 }
 
-fn loop_has_tag(es_info: &[u8], tag: u8) -> bool {
-    mpeg_ts::descriptor_loop::RawDescriptorLoop::new(es_info)
-        .entries()
-        .filter_map(core::result::Result::ok)
-        .any(|entry| entry.tag == tag)
-}
-
 fn subtitling_from_es_info(es_info: &[u8]) -> Vec<SubtitlingEntry> {
     parse_loop(es_info)
         .flatten()
@@ -460,7 +453,6 @@ pub struct ComponentMetadata {
     subtitling: Vec<SubtitlingEntry>,
     teletext: Vec<TeletextEntry>,
     languages: Vec<AudioLanguage>,
-    es_info: Vec<u8>,
 }
 
 impl ComponentMetadata {
@@ -472,7 +464,6 @@ impl ComponentMetadata {
             subtitling: subtitling_from_es_info(es_info),
             teletext: teletext_from_es_info(es_info),
             languages: languages_from_es_info(es_info),
-            es_info: es_info.to_vec(),
         }
     }
 
@@ -492,10 +483,5 @@ impl ComponentMetadata {
     /// a language code and `audio_type` pair, in loop order.
     pub fn languages(&self) -> &[AudioLanguage] {
         &self.languages
-    }
-
-    /// Whether the loop carries a descriptor with `tag`.
-    pub fn has_descriptor(&self, tag: u8) -> bool {
-        loop_has_tag(&self.es_info, tag)
     }
 }
