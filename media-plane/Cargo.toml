@@ -18,9 +18,9 @@ broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-featur
 bytes            = { version = "1", default-features = false }
 st2022           = { path = "../st2022", version = "0.7.1", default-features = false }
 thiserror        = { version = "2", default-features = false }
-transmux         = { path = "../transmux", version = "0.35.2", default-features = false, optional = true }
+transmux         = { path = "../transmux", version = "0.35.3", default-features = false, optional = true }
 rtmp-runtime     = { path = "../rtmp-runtime", version = "0.14.2", default-features = false, optional = true }
-isobmff          = { path = "../isobmff", version = "0.2.1", default-features = false, optional = true }
+isobmff          = { path = "../isobmff", version = "0.2.2", default-features = false, optional = true }
 timed-metadata   = { path = "../timed-metadata", version = "0.14.0", default-features = false, optional = true }
 # Only pulled in by the `std` feature: `Trunk`'s reader-wake primitive
 # (step 3b-iv) needs a runtime-agnostic wakeup a `ServedEgress` can wait on

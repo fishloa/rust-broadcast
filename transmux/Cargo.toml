@@ -1,6 +1,6 @@
 [package]
 name         = "transmux"
-version      = "0.35.2"
+version      = "0.35.3"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -34,7 +34,7 @@ broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1", defaul
 # ISO/IEC 14496-12:2026 box syntax (box headers, the top-level/movie-fragment box
 # set, sample tables, CENC boxes). It sits below transmux (broadcast-common +
 # thiserror only), so a box-only consumer need not pull in the muxing hub.
-isobmff    = { path = "../isobmff", version = "0.2.1", default-features = false }
+isobmff    = { path = "../isobmff", version = "0.2.2", default-features = false }
 mpeg-ts    = { path = "../mpeg-ts",  version = "0.12.2", default-features = false }
 mpeg-pes   = { path = "../mpeg-pes", version = "0.11.1", default-features = false }
 mpeg-ps    = { path = "../mpeg-ps",  version = "0.12.2", default-features = false, optional = true }
@@ -186,7 +186,7 @@ serde_json   = { workspace = true }
 # Test instrumentation only: `tests/it/isobmff_bridge.rs` asserts the fMP4 demux
 # scans a file's `mdat`s once, which needs isobmff's `scan-counters` feature.
 # Enabled on the dev edge only, never in a normal build.
-isobmff      = { path = "../isobmff", version = "0.2.1", features = ["scan-counters"] }
+isobmff      = { path = "../isobmff", version = "0.2.2", features = ["scan-counters"] }
 # ssai_ad_stitch.rs (issue #664) wires transmux's splice/HLS/DASH machinery to
 # the SCTE-35 cue parser and the SCTE-35<->HLS-DATERANGE/DASH-emsg conversion
 # crate. Dev-dependency only: transmux itself stays free of a SCTE-35

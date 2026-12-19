@@ -16,7 +16,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 scte35-splice = { path = "../scte35-splice", version = "9.2.0", default-features = false }
-isobmff       = { path = "../isobmff",       version = "0.2.1", default-features = false }
+isobmff       = { path = "../isobmff",       version = "0.2.2", default-features = false }
 broadcast-common    = { path = "../broadcast-common",    version = "15.3.0", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 # The shared HLS attribute-list tokenizer/renderer (issue #1140 T12):

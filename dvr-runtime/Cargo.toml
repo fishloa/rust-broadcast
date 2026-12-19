@@ -24,7 +24,7 @@ broadcast-hls    = { path = "../broadcast-hls",    version = "0.11.1",  default-
 media-plane      = { path = "../media-plane",      version = "0.16.2", default-features = false, features = ["std"] }
 mpeg-ts          = { path = "../mpeg-ts", version = "0.12.2" }
 dvb-si           = { path = "../dvb-si",           version = "17.4.0", default-features = false, features = ["std", "jiff", "ts"] }
-isobmff          = { path = "../isobmff",          version = "0.2.1", default-features = false }
+isobmff          = { path = "../isobmff",          version = "0.2.2", default-features = false }
 bytes            = "1"
 jiff             = "1"
 thiserror        = "2"
@@ -38,7 +38,7 @@ name = "list_programmes"
 required-features = ["fs"]
 
 [dev-dependencies]
-transmux         = { path = "../transmux",         version = "0.35.2", default-features = false, features = ["std"] }
+transmux         = { path = "../transmux",         version = "0.35.3", default-features = false, features = ["std"] }
 test-fixtures    = { path = "../test-fixtures" }
 test-harness     = { path = "../test-harness" }
 test-alloc       = { path = "../test-alloc" }
