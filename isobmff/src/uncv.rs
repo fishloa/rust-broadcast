@@ -1,30 +1,15 @@
-//! Uncompressed video and images — ISO/IEC 23001-17:2024 (first edition, 2024-02).
+//! Uncompressed video and images — `uncv` sample entry, `cmpd`, `uncC`, `cpal`, `cpat`, `sbpm`, `cloc`, `fpac`.
 //!
-//! The published text is not held, only the publisher's preview (cover and table of contents,
-//! `private/specs/publisher-previews/iso_iec_23001-17_2024_ed1_preview.pdf`), whose clause numbering agrees with the
-//! clauses cited below. What the boxes rest on is the Draft International Standard w22011 (2022-12-05) and its
-//! improvement text WG03 N00802 (2023-01-20), which are drafts, cross-checked against real files (below).
+//! The published text (ISO/IEC 23001-17:2024, first edition) is not held; the publisher's preview
+//! (`private/specs/publisher-previews/iso_iec_23001-17_2024_ed1_preview.txt`) gives the clause map only (5.1
+//! `cmpd`, 5.2 `uncC`, 6.1.2 `cpal`, 6.1.3 `cpat`, 6.1.7 `sbpm`, 6.1.8 `cloc`, 6.1.9 `fpac`), and the MP4RA
+//! tables plus HEIF 23008-12:2025 Amd 1 Table 5 name a few `uncC` fields. The layouts are grounded on ONE
+//! implementation: GPAC 26.07's `uncvg` filter writes these boxes and `MP4Box -diso` reads them back; no second
+//! tool or conformance file exists for them, so every field is single-source and nothing here is
+//! spec-verified. The field table and per-field verdicts are
+//! `private/specs-verified/de-facto/isobmff/uncv.md`.
 //!
-//! The component definition `cmpd` (5.1), the uncompressed frame
-//! configuration `uncC` (5.2), the component palette `cpal` (6.1.2), the
-//! component pattern `cpat` (6.1.3), the sensor bad pixels map `sbpm`
-//! (6.1.7), the chroma location `cloc` (6.1.8), the frame packing information
-//! `fpac` (6.1.9) and the `uncv` sample entry (4.2).
-//!
-//! Sources: `private/specs/mp4-registered/uncv/Draft text of ISOIEC DIS 23001-17.txt`
-//! and `private/specs/mp4-registered/uncv/Potential Improvement to Text of ISOIEC 23001-17 DIS.txt`.
-//! Every structure here was cross-checked against files GPAC 26.07's `uncvg`
-//! filter writes (`fixtures/mp4/uncv/`). The DIS gives `component_count` in
-//! `cmpd`, `uncC` and `sbpm`, `pixel_size` in `uncC` and `component_index` in
-//! `cpal` and `cpat` as 16 or 8 bits; the improvement text's editor's notes
-//! say 32, and the files agree with the notes, so those fields are 32 bits.
-//! `uncC`'s `component_index`, which a note also flags, stays 16 bits in the
-//! files and is read as the DIS gives it. `uncC` of a version other than 0
-//! keeps everything after `profile` as read. The boxes no file cross-checks
-//! (`clev`, `splz`, `snuc`, `disi`, `ilcp`) are not typed.
-//!
-//! Every reserved bit and trailing byte is carried as read, so a rewritten
-//! box is byte-identical.
+//! Every reserved bit and trailing byte is carried as read, so a rewritten box is byte-identical.
 
 use alloc::vec::Vec;
 
@@ -40,21 +25,21 @@ use crate::box_types::{
 };
 use crate::error::{Error, Result};
 
-/// `cmpd`, the component definition box (5.1).
+/// `cmpd`, the component definition box (23001-17:2024 5.1; evidence-grounded, `de-facto/isobmff/uncv.md`).
 pub const CMPD: [u8; BOX_TYPE_SIZE] = *b"cmpd";
-/// `uncC`, the uncompressed frame configuration box (5.2).
+/// `uncC`, the uncompressed frame configuration box (23001-17:2024 5.2; evidence-grounded).
 pub const UNCC: [u8; BOX_TYPE_SIZE] = *b"uncC";
-/// `cpal`, the component palette box (6.1.2).
+/// `cpal`, the component palette box (23001-17:2024 6.1.2; evidence-grounded).
 pub const CPAL: [u8; BOX_TYPE_SIZE] = *b"cpal";
-/// `cpat`, the component pattern definition box (6.1.3).
+/// `cpat`, the component pattern definition box (23001-17:2024 6.1.3; evidence-grounded).
 pub const CPAT: [u8; BOX_TYPE_SIZE] = *b"cpat";
-/// `sbpm`, the sensor bad pixels map box (6.1.7).
+/// `sbpm`, the sensor bad pixels map box (23001-17:2024 6.1.7; evidence-grounded).
 pub const SBPM: [u8; BOX_TYPE_SIZE] = *b"sbpm";
-/// `cloc`, the chroma location box (6.1.8).
+/// `cloc`, the chroma location box (23001-17:2024 6.1.8; evidence-grounded).
 pub const CLOC: [u8; BOX_TYPE_SIZE] = *b"cloc";
-/// `fpac`, the frame packing information box (6.1.9).
+/// `fpac`, the frame packing information box (23001-17:2024 6.1.9; evidence-grounded).
 pub const FPAC: [u8; BOX_TYPE_SIZE] = *b"fpac";
-/// `uncv`, the uncompressed video sample entry (4.2).
+/// `uncv`, the uncompressed video sample entry (23001-17:2024 4.2; evidence-grounded).
 pub const UNCV: [u8; BOX_TYPE_SIZE] = *b"uncv";
 
 const U8_LEN: usize = 1;
@@ -153,7 +138,7 @@ impl ComponentDefinition {
     }
 }
 
-/// `cmpd`, the component definition box (5.1).
+/// `cmpd`, the component definition box (23001-17:2024 5.1; evidence-grounded, `de-facto/isobmff/uncv.md`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -382,7 +367,7 @@ impl FrameLayout {
     }
 }
 
-/// `uncC`, the uncompressed frame configuration box (5.2).
+/// `uncC`, the uncompressed frame configuration box (23001-17:2024 5.2; evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -587,7 +572,7 @@ impl PaletteComponent {
     }
 }
 
-/// `cpal`, the component palette box (6.1.2).
+/// `cpal`, the component palette box (23001-17:2024 6.1.2; evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -788,7 +773,7 @@ impl PatternCell {
     }
 }
 
-/// `cpat`, the component pattern definition box (6.1.3).
+/// `cpat`, the component pattern definition box (23001-17:2024 6.1.3; evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -907,7 +892,7 @@ impl Serialize for ComponentPatternBox {
 // sbpm — 6.1.7
 // ---------------------------------------------------------------------------
 
-/// `sbpm`, the sensor bad pixels map box (6.1.7).
+/// `sbpm`, the sensor bad pixels map box (23001-17:2024 6.1.7; evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -1086,7 +1071,7 @@ impl Serialize for SensorBadPixelsMapBox {
 // cloc / fpac — 6.1.8, 6.1.9
 // ---------------------------------------------------------------------------
 
-/// `cloc`, the chroma location box (6.1.8).
+/// `cloc`, the chroma location box (23001-17:2024 6.1.8; evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -1155,7 +1140,7 @@ impl Serialize for ChromaLocationBox {
     }
 }
 
-/// `fpac`, the frame packing information box (6.1.9).
+/// `fpac`, the frame packing information box (23001-17:2024 6.1.9; evidence-grounded).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -1405,8 +1390,9 @@ impl Serialize for UncvEntryChild {
     }
 }
 
-/// `uncv`, the uncompressed video sample entry (4.2): a visual sample entry
-/// whose `cmpd` and `uncC` describe the frames.
+/// `uncv`, the uncompressed video sample entry (23001-17:2024 4.2; layout evidence-grounded,
+/// `private/specs-verified/de-facto/isobmff/uncv.md`): a visual sample entry whose `cmpd` and
+/// `uncC` describe the frames.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]

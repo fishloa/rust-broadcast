@@ -56,7 +56,7 @@ pub enum ItemType {
     /// `rgan`: a region item (11.3.2).
     Rgan,
     /// `unci`: an uncompressed image item (ISO/IEC 23001-17 4.3,
-    /// read from the DIS w22011; see `uncv`).
+    /// layout evidence-grounded on GPAC 26.07; see `uncv` and `de-facto/isobmff/uncv.md`).
     Unci,
     /// Any other registered or private type.
     Other([u8; BOX_TYPE_SIZE]),

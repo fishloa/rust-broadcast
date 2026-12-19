@@ -56,9 +56,9 @@ pub enum EntityGroupType {
     Swtk,
     /// `vvcb`: the tracks of one VVC bitstream (named by the MPEG FileFormatConformance suite; body not typed).
     Vvcb,
-    /// `eply`: items played out together (ISO/IEC 23090-10 8.2.6).
+    /// `eply`: items played out together (MP4RA, V3C-SYS; `de-facto/isobmff/miaf-v3c-identifiers.md`).
     Eply,
-    /// `swpc`: user-switchable alternative V3C objects (ISO/IEC 23090-10 6.3.1).
+    /// `swpc`: user-switchable alternative V3C objects (MP4RA, V3C-SYS; `de-facto/isobmff/miaf-v3c-identifiers.md`).
     Swpc,
     /// Any other grouping type.
     Other([u8; BOX_TYPE_SIZE]),

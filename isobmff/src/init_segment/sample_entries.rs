@@ -518,10 +518,11 @@ impl<'a> Parse<'a> for DtsSampleEntry {
 }
 
 // ---------------------------------------------------------------------------
-// MhaSampleEntry (mha1 / mha2 / mhm1 / mhm2) — ISO/IEC 23008-3 §20
+// MhaSampleEntry (mha1 / mha2 / mhm1 / mhm2) — ISO/IEC 23008-3:2022 clause 20.5/20.6, layout evidence-grounded
 // ---------------------------------------------------------------------------
 
-/// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, `mhm2`) — ISO/IEC 23008-3 §20.
+/// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, `mhm2`) — ISO/IEC 23008-3:2022 clause 20.5/20.6
+/// (clause numbers held from the previews; layout evidence-grounded, `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`).
 ///
 /// Same AudioSampleEntry fixed fields as [`Mp4aSampleEntry`], then an `mhaC` box
 /// (mandatory for `mha1`/`mha2`; optional for `mhm1`/`mhm2`).
@@ -983,7 +984,7 @@ pub enum SampleEntryVariant {
     /// cookie directly or inside a QuickTime `wave` atom.
     Alac(Box<crate::alac::AlacSampleEntry>),
     /// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, or `mhm2`) —
-    /// ISO/IEC 23008-3 §20.  The `codec_type` field on [`MhaSampleEntry`]
+    /// ISO/IEC 23008-3:2022 clause 20.5/20.6 (evidence-grounded layout). The `codec_type` field on [`MhaSampleEntry`]
     /// records which FourCC was parsed.
     Mha(Box<MhaSampleEntry>),
     /// DTS audio sample entry (`dtsc`, `dtsh`, `dtsl`, or `dtse`) —
@@ -1055,8 +1056,8 @@ pub enum SampleEntryVariant {
     /// A DVB index track entry (`ixse` or `mlix`) — ETSI TS 102 833 V1.2.1
     /// 5.3.3.2.
     DvbIndex(Box<crate::dvb_file::DvbIndexSampleEntry>),
-    /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17 4.2
-    /// (read from the DIS w22011; see `uncv`).
+    /// An uncompressed video entry (`uncv`) — ISO/IEC 23001-17:2024 4.2, layout single-source
+    /// (GPAC 26.07; see `private/specs-verified/de-facto/isobmff/uncv.md`).
     Uncv(Box<crate::uncv::UncompressedVideoSampleEntry>),
     /// A 3GPP2 speech entry (`sevc`, `secb`, `secw`, `sqcp`, `ssmv`, `svmr`)
     /// — 3GPP2 C.S0050-B §8.4.3 to §8.4.8.

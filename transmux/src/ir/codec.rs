@@ -230,7 +230,8 @@ pub enum CodecConfig {
         /// Sample size in bits (16 per spec).
         sample_size: u16,
     },
-    /// MPEG-H 3D Audio (`mha1` sample entry with an `mhaC` box) — ISO/IEC 23008-3 §20.
+    /// MPEG-H 3D Audio (`mha1` sample entry with an `mhaC` box) — ISO/IEC 23008-3:2022 clause 20 (layout
+    /// evidence-grounded, `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`).
     ///
     /// Use `mha1` for raw MHAS frames (config in `mhaC`).  For in-band MHAS
     /// (`mhm1`) the caller should convert the `codec_type` on the resulting
