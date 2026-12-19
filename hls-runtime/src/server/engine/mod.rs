@@ -639,6 +639,20 @@ impl Window {
     }
 }
 
+enum Prepared {
+    Segment(PreparedSegment),
+    Gap,
+}
+
+/// One drained segment, ready to be pushed into the window.
+struct PreparedSegment {
+    entry: SegmentEntry,
+    init_gen: Generation,
+    iframe_len: Option<u64>,
+    video_rate: Option<u32>,
+    media_start: Option<timed_metadata::MediaTime>,
+}
+
 /// A copy of the window state `render_playlist` reads (see
 /// [`HlsOrigin::window_view`]).
 struct WindowView {
@@ -3199,108 +3213,24 @@ impl HlsOrigin {
         if self.drained_through.load(Ordering::Acquire) == head {
             return;
         }
-        // Poll the cursor first, so the heavy I-frame byte scan below runs
-        // without holding the window lock (and without holding the cursor
-        // lock while the init store is consulted).
-        let mut cursor = locked(&self.cursor);
-        let mut polled = Vec::new();
-        while let Some(item) = cursor.poll() {
-            polled.push(item);
-        }
-        drop(cursor);
-
-        enum Prepared {
-            Segment(
-                SegmentEntry,
-                Generation,
-                Option<u64>,
-                Option<u32>,
-                Option<timed_metadata::MediaTime>,
-            ),
-            Gap,
-        }
-        let video_track_id = *locked(&self.video_track_id);
-        let signalled_rate = locked(&self.frame_rate).is_some();
-        let video_timescale = locked(&self.track_specs)
-            .iter()
-            .find(|spec| spec.config.is_video())
-            .map(|spec| spec.timescale);
-        let mut prepared = Vec::with_capacity(polled.len());
-        for item in polled {
-            match item {
-                SegmentCursorItem::Segment(entry) => {
-                    let iframe_len = video_track_id.and_then(|track_id| {
-                        compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
-                    });
-                    let video_rate = if signalled_rate {
-                        None
-                    } else {
-                        match self.container {
-                            Container::MpegTs => ts_video_rate(
-                                &entry.bytes,
-                                self.max_frame_rate_millihertz,
-                                self.ts_probe,
-                            ),
-                            _ => video_track_id.zip(video_timescale).and_then(
-                                |(track_id, timescale)| {
-                                    fmp4_video_rate(
-                                        &entry.bytes,
-                                        track_id,
-                                        timescale,
-                                        self.max_frame_rate_millihertz,
-                                        &self.isobmff_limits,
-                                    )
-                                },
-                            ),
-                        }
-                    };
-                    let init_gen = locked(&self.init).generation_for(entry.sequence_number);
-                    let media_start = self.trunk.segment_start_time(entry.sequence_number);
-                    prepared.push(Prepared::Segment(
-                        entry,
-                        init_gen,
-                        iframe_len,
-                        video_rate,
-                        media_start,
-                    ));
-                }
-                // `Lagged`/`Gap`/anything newer: segments were lost, so the
-                // next one does not follow the window's contents.
-                _ => prepared.push(Prepared::Gap),
-            }
-        }
+        let polled = self.drain_polled();
+        let prepared = self.prepare_drained(polled);
 
         let mut window = locked(&self.window);
         for item in prepared {
             match item {
-                Prepared::Segment(entry, init_gen, iframe_len, video_rate, media_start) => {
-                    // Record the arrival origin exactly once, the first time a
-                    // segment drains into the window while an arrival clock is
-                    // configured. "this segment ended about now, so it started
-                    // duration ago" (issue #1423 B2a).
-                    if self.arrival_clock.is_some() {
-                        let mut origin = locked(&self.arrival_origin);
-                        if origin.is_none()
-                            && let Some(clock) = &self.arrival_clock
-                            && let Ok(ticks) = u64::try_from(
-                                u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK,
-                            )
-                        {
-                            let now_ms = clock();
-                            let dur_nanos = entry.duration.as_nanos();
-                            let dur_ms = (dur_nanos + MILLI_ROUNDING_NANOS) / NANOS_PER_MILLI;
-                            let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
-                            let epoch_ms = now_ms.saturating_sub(dur_ms);
-                            *origin = Some((
-                                timed_metadata::MediaTime::from_90khz_ticks(ticks),
-                                epoch_ms,
-                            ));
-                        }
-                    }
-                    let seg_duration = entry.duration;
-                    window.push(entry, init_gen, iframe_len, video_rate, media_start);
+                Prepared::Segment(segment) => {
+                    self.record_arrival_origin(&segment.entry);
+                    let reach = segment.entry.duration.as_secs_f64().round();
+                    window.push(
+                        segment.entry,
+                        segment.init_gen,
+                        segment.iframe_len,
+                        segment.video_rate,
+                        segment.media_start,
+                    );
                     if let Some(frozen) = *locked(&self.frozen_target_duration_secs)
-                        && seg_duration.as_secs_f64().round() > frozen.round()
+                        && reach > frozen.round()
                     {
                         self.target_duration_violations
                             .fetch_add(1, Ordering::Relaxed);
@@ -3310,6 +3240,101 @@ impl HlsOrigin {
             }
         }
         self.drained_through.store(head, Ordering::Release);
+    }
+
+    fn prepare_drained(&self, polled: Vec<SegmentCursorItem>) -> Vec<Prepared> {
+        let video_track_id = *locked(&self.video_track_id);
+        let signalled_rate = locked(&self.frame_rate).is_some();
+        let video_timescale = locked(&self.track_specs)
+            .iter()
+            .find(|spec| spec.config.is_video())
+            .map(|spec| spec.timescale);
+        polled
+            .into_iter()
+            .map(|item| match item {
+                SegmentCursorItem::Segment(entry) => Prepared::Segment(PreparedSegment {
+                    init_gen: locked(&self.init).generation_for(entry.sequence_number),
+                    iframe_len: video_track_id.and_then(|track_id| {
+                        compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
+                    }),
+                    video_rate: self.segment_video_rate(
+                        signalled_rate,
+                        &entry,
+                        video_track_id,
+                        video_timescale,
+                    ),
+                    media_start: self.trunk.segment_start_time(entry.sequence_number),
+                    entry,
+                }),
+                // `Lagged`/`Gap`/anything newer: segments were lost, so the
+                // next one does not follow the window's contents.
+                _ => Prepared::Gap,
+            })
+            .collect()
+    }
+
+    fn drain_polled(&self) -> Vec<SegmentCursorItem> {
+        // Poll the cursor first, so the heavy I-frame byte scan below runs
+        // without holding the window lock (and without holding the cursor
+        // lock while the init store is consulted).
+        let mut cursor = locked(&self.cursor);
+        let mut polled = Vec::new();
+        while let Some(item) = cursor.poll() {
+            polled.push(item);
+        }
+        polled
+    }
+
+    fn segment_video_rate(
+        &self,
+        signalled_rate: bool,
+        entry: &SegmentEntry,
+        video_track_id: Option<TrackId>,
+        video_timescale: Option<Timescale>,
+    ) -> Option<u32> {
+        if signalled_rate {
+            None
+        } else {
+            match self.container {
+                Container::MpegTs => {
+                    ts_video_rate(&entry.bytes, self.max_frame_rate_millihertz, self.ts_probe)
+                }
+                _ => video_track_id
+                    .zip(video_timescale)
+                    .and_then(|(track_id, timescale)| {
+                        fmp4_video_rate(
+                            &entry.bytes,
+                            track_id,
+                            timescale,
+                            self.max_frame_rate_millihertz,
+                            &self.isobmff_limits,
+                        )
+                    }),
+            }
+        }
+    }
+
+    fn record_arrival_origin(&self, entry: &SegmentEntry) {
+        // Record the arrival origin exactly once, the first time a
+        // segment drains into the window while an arrival clock is
+        // configured. "this segment ended about now, so it started
+        // duration ago" (issue #1423 B2a).
+        if self.arrival_clock.is_some() {
+            let mut origin = locked(&self.arrival_origin);
+            if origin.is_none()
+                && let Some(clock) = &self.arrival_clock
+                && let Ok(ticks) = u64::try_from(
+                    u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK,
+                )
+            {
+                let now_ms = clock();
+                let dur_nanos = entry.duration.as_nanos();
+                let dur_ms = (dur_nanos + MILLI_ROUNDING_NANOS) / NANOS_PER_MILLI;
+                let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
+                let epoch_ms = now_ms.saturating_sub(dur_ms);
+                *origin = Some((timed_metadata::MediaTime::from_90khz_ticks(ticks), epoch_ms));
+            }
+        }
     }
 
     /// A counter that changes whenever a setter changes what this origin
