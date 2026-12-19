@@ -189,9 +189,6 @@ const ABS_DELTA_RPS_MINUS1_LIMIT: u64 = 1 << 15;
 /// Maximum number of HEVC sub-layers (`MaxNumSubLayersMinus1` + 1).
 #[cfg(feature = "hevc")]
 const HEVC_MAX_SUB_LAYERS: usize = 8;
-/// Maximum number of VVC sub-layers (`MaxNumSubLayersMinus1` + 1).
-#[cfg(feature = "vvc")]
-const VVC_MAX_SUB_LAYERS: usize = 8;
 
 // ---------------------------------------------------------------------------
 // H.264 helpers

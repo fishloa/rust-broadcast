@@ -177,25 +177,30 @@ fn psi_packet(pid: Pid, cc: u8, section: &[u8]) -> [u8; TS_PACKET_SIZE] {
     ts_packet(pid, true, cc, &payload)
 }
 
-/// A minimal PES packet (ISO/IEC 13818-1 §2.4.3.6): `padding_stream` (0xBE)
-/// has no optional header at all (`StreamId::has_optional_header`), so this
-/// is exactly `start_code(3) + stream_id(1) + PES_packet_length(2) +
-/// payload` — the demuxer never reads `stream_id` itself, only whether an
-/// optional header follows it.
+/// A minimal PES packet (ISO/IEC 13818-1 §2.4.3.6 / §2.4.3.7) carrying
+/// `payload` with no PTS: `private_stream_1` (0xBD), which carries the
+/// optional PES header with `PTS_DTS_flags = '00'` and
+/// `PES_header_data_length = 0` — `start_code(3) + stream_id(1) +
+/// PES_packet_length(2)` then `'10' flags(1) + flags(1) + length(1) + payload`.
+/// (A `padding_stream` (0xBE) PES would carry stuffing, not elementary-stream
+/// data, and the demuxer drops it — issue #5037.)
 fn pes_bytes(payload: &[u8]) -> Vec<u8> {
-    let mut b = Vec::with_capacity(6 + payload.len());
-    b.extend_from_slice(&[0x00, 0x00, 0x01, 0xBE]);
-    b.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    /// `'10' flags(1) + PTS_DTS_flags(1) + PES_header_data_length(1)`.
+    const OPTIONAL_HEADER_LEN: usize = 3;
+    let mut b = Vec::with_capacity(6 + OPTIONAL_HEADER_LEN + payload.len());
+    b.extend_from_slice(&[0x00, 0x00, 0x01, 0xBD]);
+    b.extend_from_slice(&((OPTIONAL_HEADER_LEN + payload.len()) as u16).to_be_bytes());
+    b.push(0x80); // '10' marker, no scrambling/priority/copyright
+    b.push(0x00); // PTS_DTS_flags = '00'
+    b.push(0); // PES_header_data_length = 0
     b.extend_from_slice(payload);
     b
 }
 
-/// A PES packet carrying a 33-bit PTS (ISO/IEC 13818-1 §2.4.3.6 / §2.4.3.7).
-///
-/// `private_stream_1` (`0xBD`) *does* carry the optional PES header (unlike
-/// the `padding_stream` [`pes_bytes`] uses), so the layout is
-/// `start_code(3) + stream_id(1) + PES_packet_length(2)` then `'10' flags(1) +
-/// PTS_DTS_flags='10'(1) + PES_header_data_length=5(1)` and the 5-byte
+/// A PES packet carrying a 33-bit PTS (ISO/IEC 13818-1 §2.4.3.6 / §2.4.3.7):
+/// `private_stream_1` (`0xBD`) carries the optional PES header, so the layout
+/// is `start_code(3) + stream_id(1) + PES_packet_length(2)` then `'10' flags(1)
+/// + PTS_DTS_flags='10'(1) + PES_header_data_length=5(1)` and the 5-byte
 /// `'0010' PTS[32:30] marker PTS[29:15] marker PTS[14:0] marker` field.
 fn pes_bytes_with_pts(payload: &[u8], pts: u64) -> Vec<u8> {
     /// `'10' flags(1) + PTS_DTS_flags(1) + PES_header_data_length(1)` + the
@@ -352,9 +357,9 @@ fn bootstrap_yields_exactly_three_tracks_and_only_untimed_samples() {
         vec![Some(PID_V), Some(PID_A), Some(PID_B)],
         "TrackAdded must fire in PMT declaration order"
     );
-    // The bootstrap's PES are `padding_stream` with no PTS, so no access unit
-    // has a time to be given: each is delivered at once, untimed, rather than
-    // held one-behind and stamped 0.
+    // The bootstrap's PES are unstamped `private_stream_1` with no PTS, so no
+    // access unit has a time to be given: each is delivered at once, untimed,
+    // rather than held one-behind and stamped 0.
     let samples: Vec<_> = events
         .iter()
         .filter_map(|e| match e {

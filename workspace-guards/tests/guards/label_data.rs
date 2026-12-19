@@ -1366,6 +1366,8 @@ pub const TABLE: &[Crate] = &[
         // Enums that are intentionally **not** spec/field labels.
         //
         // - `Error`, `ParsePidError` — structured error enums, not spec/field labels.
+        // - `pcr::Placement` — what `PcrTimeline::place` did with a PCR (anchored,
+        //   followed, re-anchored), a result ADT, not a spec/field label.
         //
         // # Coded `u8` fields vs. public enums
         //
@@ -1379,7 +1381,7 @@ pub const TABLE: &[Crate] = &[
         // `ScramblingControl` (covered by guard above)
         // - `TsHeader::continuity_counter` (4-bit) → counter, not a spec label, no enum needed
         // - `TsHeader::pid` (13-bit) → see `pid::Pid`; raw u16 on `TsHeader` by design
-        skip: &["Error", "ParsePidError"],
+        skip: &["Error", "ParsePidError", "Placement"],
         expected: None,
         min_enums: None,
     },

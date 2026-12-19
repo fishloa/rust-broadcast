@@ -125,9 +125,36 @@ fn assert_whole_set_announced_once(rel: &str) {
     );
 }
 
+/// `france2.ts`'s PMT declares six streams; the subtitle PID 0x8E carries only
+/// `padding_stream` PES, dropped at demux (issue #5037), so it never resolves
+/// and no track is announced for it. The other five do: video, three audio
+/// tracks and subtitle PID 0x8C, whose first bounded PES completes after the
+/// first Tracks set, so it is announced as a later TrackUpdated (the same
+/// contract as any late-resolving stream). Every delivered stream is listed
+/// across the announcements, none invented, and every sample is delivered.
 #[test]
 fn a_multi_stream_live_ts_announces_every_track_in_the_first_tracks_event() {
-    assert_whole_set_announced_once("ts/france2.ts");
+    let bytes = test_fixtures::read("ts/france2.ts");
+    let run = live_run(&bytes);
+    let expected = final_track_set(&bytes);
+    assert_eq!(expected.len(), 5, "france2 delivers five tracks");
+    let mut announced: Vec<TrackId> = run.tracks.iter().flatten().copied().collect();
+    announced.sort_unstable();
+    announced.dedup();
+    assert_eq!(
+        announced, expected,
+        "ts/france2.ts: every delivered stream is announced, and no padding-only stream"
+    );
+    assert!(
+        run.tracks.len() <= 2,
+        "ts/france2.ts: one held set plus the late subtitle stream: {:?}",
+        run.tracks
+    );
+    assert_eq!(
+        run.samples,
+        reference_samples(&bytes),
+        "ts/france2.ts: the hold must neither lose nor reorder samples"
+    );
 }
 
 #[test]
@@ -159,7 +186,10 @@ fn a_live_multiplex_announces_a_coalesced_initial_set_then_every_later_track() {
 const TS_PACKET: usize = 188;
 const PID_MASK: u16 = 0x1fff;
 const WALL_LIMIT_US: u64 = 3_000_000;
-const LAST_FRANCE2_PID: u16 = 142;
+/// A subtitle PID of `france2.ts` whose PES are delivered: PID 0x8E carries
+/// only `padding_stream` PES, which the TS demuxer drops (issue #5037), and
+/// announces no track, so it can no longer serve as the unresolved straggler.
+const LAST_FRANCE2_PID: u16 = 140;
 const HOLD_START_CHUNKS: usize = 8;
 const EOF_PREFIX_PACKETS: usize = 50;
 

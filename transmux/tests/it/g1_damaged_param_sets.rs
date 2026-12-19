@@ -169,5 +169,11 @@ fn g1_audio_only_stray_damaged_video_yields_no_video_track() {
     // as a live one does (PIDs 620 and 720, beside the AVC track on 120). Each
     // such unit is a whole bounded PES (closed at its stated length, not
     // spliced across a continuity gap) since #5048.
-    assert_eq!(media.tracks.len(), 28, "phantom video track added");
+    //
+    // 28 -> 20: this excerpt keeps every packet of the audio PIDs and drops
+    // the video PES payload, so the eight data PIDs (0x8C/0x8D/0x8E ...) here
+    // carry only `padding_stream` PES, which are dropped at demux and announce
+    // no track (issue #5037); the video and E-AC-3 tracks are unchanged (the
+    // strays on 620 and 720 are still announced).
+    assert_eq!(media.tracks.len(), 20, "phantom video track added");
 }

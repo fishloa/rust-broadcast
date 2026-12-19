@@ -131,14 +131,34 @@ fn a_zero_media_limit_announces_tracks_as_each_stream_resolves() {
     assert_eq!(sets[0].len(), 1, "{sets:?}");
 }
 
+/// `france2.ts`'s subtitle PID 0x8E carries only `padding_stream` PES, dropped
+/// at demux and never resolved (issue #5037): the default 1 s wall limit
+/// releases the other four tracks at the deadline, and 0x8C's track is
+/// announced as an update once its first bounded PES completes (its first
+/// payload packet comes after the first sample, before its first completed
+/// PES). The video track is first and the announcement is exactly one
+/// coalesced set plus that one late PES.
 #[test]
 fn the_default_config_holds_until_every_stream_resolves() {
     let bytes = test_fixtures::read("ts/france2.ts");
     let (mut s, c) = open_live(test_harness::client::config());
     let (_, events) = feed_chunks(&mut s, c, &bytes, usize::MAX);
     let sets = tracks_sets(&events);
-    assert_eq!(sets.len(), 1, "{sets:?}");
-    assert!(sets[0].len() > 1);
+    assert!(
+        sets.len() <= 2,
+        "the streams that resolve are announced in one held set (the padding-only \
+         PID 0x8E never resolves and no track is fabricated): {sets:?}"
+    );
+    assert!(
+        sets.iter().any(|set| set.len() > 1),
+        "the held set coalesces the tracks that resolved: {sets:?}"
+    );
+    let union: std::collections::BTreeSet<_> = sets.iter().flatten().copied().collect();
+    assert_eq!(
+        union.len(),
+        5,
+        "every delivered stream is announced: {sets:?}"
+    );
 }
 
 #[test]

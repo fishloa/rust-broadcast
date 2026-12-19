@@ -553,7 +553,16 @@ const TS_FIXTURES: &[(&str, u64)] = &[
     // dropped. The E-AC-3 PIDs 0x82 (1 sample) and 0x83 (1 sample) are back
     // (every frame of their damaged units fails the CRC except those two), the
     // Data track on 0x8C and the other Data tracks are unchanged.
-    ("ts/m6-single.ts", 0xb534cef8d6036562),
+    // Re-pinned for #5037 (0xb534cef8d6036562 before): a `padding_stream` PES
+    // (`stream_id` 0xBE) is stuffing and is dropped at demux, never delivered.
+    // ONLY the Data track on PID 0x8C (140) changes: its six samples were the
+    // twenty-eight-byte `private_stream_1` subtitle PES and five 8-byte `0xFF`
+    // `padding_stream` PES (#5048's bounded-PES count); it is now 1 sample,
+    // the subtitle PES alone, timed at its own wire PTS 7418703136 (the
+    // padding units ahead of it used to anchor the track untimed at 0). The
+    // two E-AC-3 tracks (0x82, 0x83) and the Data tracks on 170 and 171 are
+    // byte-identical, and so is every other fixture's hash.
+    ("ts/m6-single.ts", 0x26e6c3fc0e4fe6b7),
     // 0x322faa14c5c28795 before #1161: the capture is field-coded (PAFF), and
     // is now one sample per field pair (293 fields -> 147 samples) instead of
     // one per field. Every other fixture is unchanged.

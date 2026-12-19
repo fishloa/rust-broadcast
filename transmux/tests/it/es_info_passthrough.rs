@@ -18,8 +18,10 @@
 //!
 //! Fixture: `fixtures/ts/france2.ts` — a real DVB capture, one PMT (PID
 //! `0x6E`), H.264 video + 3 E-AC-3 audio tracks (`fre`/`qad`/`qaa` ISO-639
-//! language) + 2 DVB-subtitled tracks (`fra`). See
-//! `fixtures/ts/france2-provenance.md`. Tracks 1/2 below deliberately collect
+//! language) + 2 DVB-subtitled elementary streams (`fra`, PIDs `0x8C`/`0x8E`),
+//! of which only `0x8C` carries a delivered access unit: `0x8E` carries
+//! nothing but `padding_stream` PES, dropped at demux (issue #5037), so it
+//! announces no track. See `fixtures/ts/france2-provenance.md`. Tracks 1/2 below deliberately collect
 //! descriptors across the whole re-muxed `Media` rather than trusting a
 //! specific track's re-assigned PID/position, so the assertion isn't
 //! incidentally tied to `plan_elementary_streams`'s PID/ordering behaviour —
@@ -166,8 +168,9 @@ fn remux_preserves_dvb_subtitling_descriptor() {
     let source_subs = subtitling_descriptors(&media);
     assert_eq!(
         source_subs.len(),
-        2,
-        "sanity: fixture must carry exactly 2 DVB-subtitled tracks"
+        1,
+        "sanity: fixture must carry exactly 1 DVB-subtitled track with samples \
+         (PID 0x8E's padding_stream PES are dropped, issue #5037)"
     );
 
     let remuxed = remux_via_ts(&media);
@@ -176,7 +179,7 @@ fn remux_preserves_dvb_subtitling_descriptor() {
     assert_eq!(
         remuxed_subs, source_subs,
         "subtitling_descriptor bytes (language + subtitling_type + page ids) must survive \
-         a re-mux byte-for-byte, for both subtitle tracks (issue #775)"
+         a re-mux byte-for-byte for the subtitle track (issue #775)"
     );
     for d in &remuxed_subs {
         assert!(

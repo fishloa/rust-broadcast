@@ -8,7 +8,9 @@
 //! Fixture: `fixtures/ts/france2.ts` — one PMT (PID `0x6E`), 6 elementary
 //! streams: H.264 video (`0x78`), 3× audio with ISO-639 + E-AC-3 descriptors
 //! (`0x82`/`0x83`/`0x84`, languages `fre`/`qad`/`qaa`), 2× DVB-subtitled
-//! streams (`0x8C`/`0x8E`). See `fixtures/ts/france2-provenance.md`.
+//! streams (`0x8C`/`0x8E`). Stream `0x8E` carries nothing but `padding_stream`
+//! PES in this capture, dropped at demux (issue #5037), so it announces no
+//! track: 5 tracks, the delivered ones. See `fixtures/ts/france2-provenance.md`.
 //!
 //! This test's PAT/PMT walk is entirely independent of `transmux::ts_demux`'s
 //! internal `parse_pmt` — it re-implements the byte-level walk from scratch so
@@ -33,6 +35,10 @@ const DESC_TAG_DVB_SUBTITLING: u8 = 0x59;
 const EXPECTED_VIDEO_PID: u16 = 0x78;
 const EXPECTED_AUDIO_PIDS: [u16; 3] = [0x82, 0x83, 0x84];
 const EXPECTED_SUBTITLE_PIDS: [u16; 2] = [0x8C, 0x8E];
+/// The PMT-listed elementary streams of `france2.ts` that deliver samples:
+/// stream `0x8E` carries only `padding_stream` PES (issue #5037), so it
+/// announces no track.
+const DELIVERED_PIDS: [u16; 5] = [0x78, 0x82, 0x83, 0x84, 0x8C];
 
 fn fixture_bytes() -> Vec<u8> {
     test_fixtures::read("ts/france2.ts")
@@ -193,10 +199,13 @@ fn every_track_carries_its_pmt_pid_and_es_info() {
     );
 
     let media = test_harness::collect::media_from_ts(&ts).expect("demux france2.ts");
+    let mut delivered_pids = DELIVERED_PIDS;
+    delivered_pids.sort_unstable();
     assert_eq!(
         media.tracks.len(),
-        6,
-        "every PMT-listed ES becomes a track (issue #576), 6 expected"
+        delivered_pids.len(),
+        "every PMT-listed ES that delivers an access unit becomes a track (issue #576); \
+         PID 0x8E carries only padding_stream PES, dropped at demux (issue #5037)"
     );
 
     let mut seen_pids: Vec<u16> = Vec::new();
@@ -217,8 +226,8 @@ fn every_track_carries_its_pmt_pid_and_es_info() {
     }
     seen_pids.sort_unstable();
     assert_eq!(
-        seen_pids, want_pids,
-        "all 6 PIDs must appear as some track's source_pid"
+        seen_pids, delivered_pids,
+        "the 5 delivered PMT PIDs must appear as some track's source_pid"
     );
 }
 
@@ -264,13 +273,23 @@ fn audio_language_and_subtitle_descriptors_recoverable() {
         "the 3 audio tracks' ISO-639 languages must be fre/qad/qaa"
     );
 
-    for &pid in &EXPECTED_SUBTITLE_PIDS {
-        let track = track_for_pid(pid);
-        assert!(
-            find_descriptor(track_es_info(track), DESC_TAG_DVB_SUBTITLING).is_some(),
-            "PID {pid:#06x} es_info_descriptors must carry a DVB subtitling descriptor (tag 0x59)"
-        );
-    }
+    // The subtitle stream whose access unit is delivered keeps its descriptor;
+    // PID 0x8E carries only padding_stream PES (dropped at demux, issue #5037)
+    // and so announces no track.
+    let subtitle_track = track_for_pid(EXPECTED_SUBTITLE_PIDS[0]);
+    assert!(
+        find_descriptor(track_es_info(subtitle_track), DESC_TAG_DVB_SUBTITLING).is_some(),
+        "PID {:#06x} es_info_descriptors must carry a DVB subtitling descriptor (tag 0x59)",
+        EXPECTED_SUBTITLE_PIDS[0]
+    );
+    assert!(
+        media
+            .tracks
+            .iter()
+            .all(|t| t.spec.source_pid != Some(Pid::from_wire_masked(EXPECTED_SUBTITLE_PIDS[1]))),
+        "PID {:#06x} carries only padding_stream PES, so it announces no track",
+        EXPECTED_SUBTITLE_PIDS[1]
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -295,7 +314,11 @@ fn streaming_demux_track_added_matches_batch_provenance() {
             );
         }
     }
-    assert_eq!(streamed.len(), 6, "6 TrackAdded events expected");
+    assert_eq!(
+        streamed.len(),
+        DELIVERED_PIDS.len(),
+        "one TrackAdded per delivered PMT elementary stream expected"
+    );
 
     let batch = test_harness::collect::media_from_ts(&ts).expect("demux france2.ts");
     assert_eq!(batch.tracks.len(), streamed.len());
