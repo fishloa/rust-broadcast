@@ -16,8 +16,9 @@ use dash_runtime::client::{Action, DashClient, Output, ResourceId, ResponseMeta}
 
 const AD: &str = "dash/list-mpd/imported-single-period-ad/manifest.mpd";
 
-fn ad_mpd() -> String {
-    let bytes = std::fs::read(test_fixtures::require(AD, "dash list MPD").unwrap()).unwrap();
+fn ad_mpd() -> Option<String> {
+    let path = test_fixtures::require(AD, "dash list MPD")?;
+    let bytes = std::fs::read(path).unwrap();
     let text = String::from_utf8(bytes).unwrap();
     let mut out = String::new();
     let mut skip = false;
@@ -35,18 +36,22 @@ fn ad_mpd() -> String {
             skip = false;
         }
     }
-    out
+    Some(out)
 }
 
-fn ad_dir() -> std::path::PathBuf {
-    let loaded = common::load_any(AD).expect("private fixture");
-    loaded
-        .url
-        .to_file_path()
-        .unwrap()
-        .parent()
-        .unwrap()
-        .to_owned()
+fn ad_dir() -> Option<std::path::PathBuf> {
+    let Some(loaded) = common::load_any(AD) else {
+        return None;
+    };
+    Some(
+        loaded
+            .url
+            .to_file_path()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned(),
+    )
 }
 
 fn client() -> DashClient {
@@ -72,8 +77,12 @@ struct Run {
 
 /// Drive `client` with `list` against an origin that holds `imports` (path
 /// to MPD text) and, under each media prefix, the ad's committed files.
-fn run(list: &str, imports: &[(&str, String)], media: &[&str]) -> Run {
-    let dir = ad_dir();
+fn run(list: &str, imports: &[(&str, String)], media: &[&str]) -> Option<Run> {
+    let dir = ad_dir()?;
+    Some(run_in(&dir, list, imports, media))
+}
+
+fn run_in(dir: &std::path::Path, list: &str, imports: &[(&str, String)], media: &[&str]) -> Run {
     let mut client = client();
     let now = Instant::ZERO;
     assert!(matches!(client.poll(now), Some(Action::FetchMpd { .. })));
@@ -184,15 +193,17 @@ fn a_list_mpd_with_two_imports_plays_both_in_order() {
  <Period id="ad1" start="PT0S" duration="PT6S"><ImportedMPD>imported/ad1/manifest.mpd</ImportedMPD></Period>
  <Period id="ad2" start="PT6S" duration="PT6S"><ImportedMPD>imported/ad2/manifest.mpd</ImportedMPD></Period>
 </MPD>"#;
-    let ad = ad_mpd();
-    let run = run(
+    let Some(ad) = ad_mpd() else { return };
+    let Some(run) = run(
         list,
         &[
             ("/imported/ad1/manifest.mpd", ad.clone()),
             ("/imported/ad2/manifest.mpd", ad),
         ],
         &["/imported/ad1/", "/imported/ad2/"],
-    );
+    ) else {
+        return;
+    };
     assert!(
         run.missing.is_empty(),
         "requested outside the origin: {:?}",
@@ -255,7 +266,7 @@ fn a_list_mpd_with_two_imports_plays_both_in_order() {
 /// `<Period>` opening tag given: the import must wait for the playhead to
 /// reach 6 - 2 = 4 s.
 fn assert_resolves_at_four_seconds(main: &str, linked: &str) {
-    let ad = ad_mpd();
+    let Some(ad) = ad_mpd() else { return };
     let sets_at = ad.find("<AdaptationSet").unwrap();
     let sets_end = ad.rfind("</AdaptationSet>").unwrap() + "</AdaptationSet>".len();
     let sets = &ad[sets_at..sets_end];
@@ -267,11 +278,13 @@ fn assert_resolves_at_four_seconds(main: &str, linked: &str) {
  {linked}<ImportedMPD earliestResolutionTimeOffset="2">imported/ad/manifest.mpd</ImportedMPD></Period>
 </MPD>"#
     );
-    let run = run(
+    let Some(run) = run(
         &list,
         &[("/imported/ad/manifest.mpd", ad)],
         &["/regular/", "/imported/ad/"],
-    );
+    ) else {
+        return;
+    };
     assert!(run.missing.is_empty(), "{:?}", run.missing);
     let import = run
         .requests
@@ -347,11 +360,14 @@ fn an_infinite_resolution_offset_resolves_at_once_and_is_not_fatal() {
     let list = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S" availabilityStartTime="1970-01-01T00:00:00Z">
       <Period id="p" start="PT0S" duration="PT6S"><ImportedMPD earliestResolutionTimeOffset="INF">imported/ad1/manifest.mpd</ImportedMPD></Period>
      </MPD>"#;
-    let run = run(
+    let Some(ad) = ad_mpd() else { return };
+    let Some(run) = run(
         list,
-        &[("/imported/ad1/manifest.mpd", ad_mpd())],
+        &[("/imported/ad1/manifest.mpd", ad)],
         &["/imported/ad1/"],
-    );
+    ) else {
+        return;
+    };
     assert_eq!(run.requests[0], "import /imported/ad1/manifest.mpd");
     assert!(run.missing.is_empty());
     assert_eq!(run.periods.len(), 1);
@@ -365,11 +381,14 @@ fn a_failed_import_falls_back_to_a_regular_period() {
       <Period id="gone" start="PT0S" duration="PT6S"><ImportedMPD>missing/manifest.mpd</ImportedMPD></Period>
       <Period id="ad" start="PT6S" duration="PT6S"><ImportedMPD>imported/ad1/manifest.mpd</ImportedMPD></Period>
      </MPD>"#;
-    let run = run(
+    let Some(ad) = ad_mpd() else { return };
+    let Some(run) = run(
         list,
-        &[("/imported/ad1/manifest.mpd", ad_mpd())],
+        &[("/imported/ad1/manifest.mpd", ad)],
         &["/imported/ad1/"],
-    );
+    ) else {
+        return;
+    };
     assert_eq!(run.missing, ["/missing/manifest.mpd"]);
     let mut got: Vec<_> = run
         .requests
@@ -549,11 +568,14 @@ fn a_negative_resolution_offset_is_read_as_zero_with_a_notice() {
     let list = r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="list" minBufferTime="PT1S">
       <Period id="p" duration="PT6S"><ImportedMPD earliestResolutionTimeOffset="-5">imported/ad1/manifest.mpd</ImportedMPD></Period>
      </MPD>"#;
-    let run = run(
+    let Some(ad) = ad_mpd() else { return };
+    let Some(run) = run(
         list,
-        &[("/imported/ad1/manifest.mpd", ad_mpd())],
+        &[("/imported/ad1/manifest.mpd", ad)],
         &["/imported/ad1/"],
-    );
+    ) else {
+        return;
+    };
     assert_eq!(run.requests[0], "import /imported/ad1/manifest.mpd");
     assert_eq!(
         run.notices,
