@@ -167,7 +167,7 @@ pub(super) fn first_eac3_independent_offset(data: &[u8], crc: bool) -> Option<us
                 && (!crc
                     || data
                         .get(at..at + len)
-                        .is_some_and(broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok))
+                        .is_some_and(broadcast_bitstream::ac3_syncframe::frame_crc_ok))
         }
         _ => false,
     })
