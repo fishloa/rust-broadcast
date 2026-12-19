@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `ForeignPtsRestamp` (plus `ForeignPtsBounds`, `ForeignPtsEvent`, `PtsRewrite`, `RelearnReason`, `UnrewritableReason` and the `TsFixBuilder::restamp_foreign_pts` op) re-authors subtitle/teletext/VBI/private-data PES PTS that run on an inserter's own clock back onto the programme PCR (#5083). It follows the PAT/PMT for each programme's `PCR_PID` and eligible PIDs, extrapolates the programme's PCR from its last two PCRs, locks `offset = PTS - PCR` once on an implausible PTS and rewrites that PES and every later one to `PTS - offset + lead` in place (marker bits preserved, DTS shifted with it). The lock holds while the rewritten PTS stays within `drift` of its target `PCR + lead` (so `drift` may be smaller than `lead`); `relearn_after` consecutive out-of-drift PES confirm a new offset (the median of their deltas) as `Relearned`, until then they are rewritten with the old offset. A PCR discontinuity/jump releases the lock (`Released`) and the next implausible PES locks again (`Locked`) on a PCR extrapolated at the rate carried across the break. `observe` is the non-mutating hot path (`Some(PtsRewrite)` only for a PES start on a locked PID, no allocation otherwise); `process` is `observe` + `apply`.
 
 ## [0.13.1] - 2026-12-17
 ### Added

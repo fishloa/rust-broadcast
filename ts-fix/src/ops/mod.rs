@@ -21,6 +21,7 @@ use alloc::vec::Vec;
 use broadcast_core::damage::Damage;
 
 pub(crate) mod continuity;
+pub(crate) mod foreign_pts;
 pub(crate) mod pcr_honor;
 pub(crate) mod pcr_restamp;
 pub(crate) mod pid_filter;
@@ -114,6 +115,7 @@ pub(crate) enum OpKind {
     Continuity,
     Stuffing,
     PcrRestamp,
+    ForeignPts,
     PcrHonor,
     Identity,
 }

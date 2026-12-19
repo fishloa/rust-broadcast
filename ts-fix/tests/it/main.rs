@@ -3,6 +3,7 @@ mod cc_repair;
 mod cli_keep_pids;
 #[cfg(feature = "cli")]
 mod cli_resync;
+mod foreign_pts;
 mod identity;
 mod pcr_discontinuity;
 mod pcr_restamp;

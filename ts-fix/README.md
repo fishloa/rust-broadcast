@@ -4,7 +4,7 @@
 [![docs.rs](https://img.shields.io/docsrs/ts-fix)](https://docs.rs/ts-fix)
 [![CI](https://github.com/fishloa/rust-broadcast/actions/workflows/ci.yml/badge.svg)](https://github.com/fishloa/rust-broadcast/actions)
 
-**MPEG-2 Transport Stream conditioning: a streaming engine and CLI that repairs continuity counters, filters PIDs or extracts a service, regenerates the PAT, restamps PCR and handles stuffing.**
+**MPEG-2 Transport Stream conditioning: a streaming engine and CLI that repairs continuity counters, filters PIDs or extracts a service, regenerates the PAT, restamps PCR, re-authors foreign-clock subtitle/teletext PES PTS and handles stuffing.**
 
 ## What it does / what it does not
 
@@ -125,10 +125,11 @@ wrote 450 packets (84600 bytes) to keep.ts
 
 | Item | Purpose |
 |---|---|
-| `TsFix` (`builder`, `push(packet, out)`, `finish(out)`), `TsFixBuilder` (`repair_continuity`, `filter_pids`, `regen_psi`, `restamp_pcr`, `honor_pcr_discontinuity`, `stuffing`, `build`) | The engine |
+| `TsFix` (`builder`, `push(packet, out)`, `finish(out)`), `TsFixBuilder` (`repair_continuity`, `filter_pids`, `regen_psi`, `restamp_pcr`, `honor_pcr_discontinuity`, `restamp_foreign_pts`, `stuffing`, `build`) | The engine |
 | `PidFilter` (`keep(iter of Pid)`, `service(program_number)`) | PID filter or live PAT/PMT service extract (PAT, PMT, PCR, ES, ECM, CAT and EMM PIDs retained) |
 | `PcrRestamp` (`interpolate()`, `from_bitrate(bps)`) | PCR restamp onto one continuous timeline, including across an unflagged break; modular 33-bit/27 MHz arithmetic from `broadcast_common::clock33` |
 | `Stuffing` (`drop_nulls()`, `pad_to(packets_per_input)`) | Drop null packets or pad to a rate; `pad_to` rejects a rate below 1.0 or above `Stuffing::MAX_PACKETS_PER_INPUT` with `Error::InvalidPadRate` |
+| `ForeignPtsRestamp` (`new(ForeignPtsBounds)`, `observe(&packet) -> Option<PtsRewrite>`, `process(&mut packet)`, `take_events()`, `is_locked(pid)`, `locks()`) | Put subtitle/teletext/VBI/private-data PES whose PTS run on an inserter's own clock back onto the programme PCR (#5083). Reads the PAT/PMT itself for each programme's `PCR_PID` and subtitle/teletext PES PIDs, extrapolates that programme's PCR from its last two PCRs, locks `offset = PTS - PCR` once when the PTS is beyond the caller's plausibility bound and rewrites that locking PES and every later one to `PTS - offset + lead` (a DTS shifted with it, marker bits preserved). Holds the lock while the rewritten PTS stays within `drift` of its target `PCR + lead` (so `drift` may be smaller than `lead`); `relearn_after` consecutive out-of-drift PES confirm a new offset (the median of their deltas) as `Relearned`, until then they are rewritten with the old offset. A PCR discontinuity/jump on the programme's PCR PID releases the lock (`Released`) and the next implausible PES locks again (`Locked`, not `Relearned`) on a PCR extrapolated at the rate carried across the break. Plausible PIDs stay untouched. `observe` never copies: it returns `Some(PtsRewrite)` only for a PES start on a locked PID; `process` is `observe` + `apply`. Also `TsFixBuilder::restamp_foreign_pts(bounds)`. |
 | `Error` (`ShortPacket`, `InvalidSync`, `UnalignedInput`, `InvalidPadRate`) | Structured errors |
 
 ## Design notes
