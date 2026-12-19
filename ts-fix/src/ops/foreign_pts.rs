@@ -29,7 +29,9 @@
 //! anchor; the programme's PCR at any packet position is the latest anchor
 //! extrapolated by the rate between the last two anchors, reduced to its
 //! 90 kHz base (§2.4.3.7). Before two anchors are seen the PCR is unknown and
-//! the PES packets pass through.
+//! the PES packets pass through; after a time-base reset the last rate
+//! measured before the reset carries the first new anchor until a second one
+//! arrives.
 //!
 //! At each PES start (PUSI with `packet_start_code_prefix` `00 00 01`,
 //! §2.4.3.6) on an eligible PID, the PES header's `PTS` (and its `DTS`, when
@@ -44,16 +46,25 @@
 //!   and the rewritten PTS sits `lead` ahead of the programme PCR. The first
 //!   PES that locks the PID is rewritten too: it is the first one the
 //!   component can correct. The residual (the rewritten PTS against the
-//!   target `PCR + lead`) must stay within `drift`; one that leaves it
-//!   re-learns the offset from that PES, reported as
-//!   [`ForeignPtsEvent::Relearned`]. The target includes `lead`, so `drift`
-//!   bounds the error against it, not against the raw PCR: `lead` may be
-//!   larger than `drift` without re-learning on every PES.
+//!   target `PCR + lead`) must stay within `drift`. The target includes
+//!   `lead`, so `drift` bounds the error against it, not against the raw
+//!   PCR: `lead` may be larger than `drift` without re-learning on every
+//!   PES. An in-drift PES resets the out-of-drift count.
+//! - A PES whose residual leaves `drift` is rewritten with the OLD offset
+//!   while the component counts consecutive out-of-drift PES. Inserters send
+//!   pages with variable lead, so one early or late page must not re-base
+//!   every following line: `relearn_after` consecutive ones confirm a new
+//!   offset (the median of their deltas), reported as
+//!   [`ForeignPtsEvent::Relearned`]. `relearn_after` of 0 or 1 re-learns on
+//!   the first out-of-drift PES.
 //! - A `discontinuity_indicator` on the programme's PCR PID (§2.4.3.5), or an
 //!   unflagged PCR step outside `pcr_jump`, starts a new PCR time base: the
 //!   old anchors are dropped and each lock is released
 //!   ([`ForeignPtsEvent::Released`]) until a PES start after the break locks
-//!   again ([`ForeignPtsEvent::Locked`], not `Relearned`).
+//!   again ([`ForeignPtsEvent::Locked`], not `Relearned`). The PCR after the
+//!   break is extrapolated from the first new anchor at the rate measured
+//!   before it, so a PES between the first and second new PCRs is already
+//!   rewritten.
 //!
 //! # The wire
 //!
@@ -119,6 +130,10 @@ const VBI_DATA_DESCRIPTOR_TAG: u8 = dvb_si::descriptors::vbi_data::TAG;
 const VBI_TELETEXT_DESCRIPTOR_TAG: u8 = dvb_si::descriptors::vbi_teletext::TAG;
 const TIMED_TEXT_STREAM_TYPE: u8 = 0x1D;
 const PAT_PID_VALUE: u16 = 0;
+/// Largest confirmation count the pending delta window holds (a caller asking
+/// for more confirms after this many).
+const MAX_PENDING_DELTAS: usize = 32;
+const MEDIAN_DIVISOR: usize = 2;
 
 /// The caller's bounds for [`ForeignPtsRestamp`]. Every one is required; the
 /// type has no `Default` and the library chooses no number.
@@ -130,38 +145,53 @@ const PAT_PID_VALUE: u16 = 0;
 /// // A PTS more than 2 s from the PCR is a foreign clock; rewritten to sit
 /// // 0.2 s ahead of it; the lock holds while the rewritten PTS stays within
 /// // 0.1 s of that target (PCR + lead).
-/// let bounds = ForeignPtsBounds::new(180_000, 18_000, 9_000, 90_000);
+/// let bounds = ForeignPtsBounds::new(180_000, 18_000, 9_000, 90_000, 3);
 /// ```
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ForeignPtsBounds {
     /// How far a PES PTS may sit from the programme PCR (90 kHz ticks, signed)
     /// and still be called plausible. A first PTS beyond this locks the PID.
+    /// It must sit well above legitimate subtitle lead: DVB subtitles are
+    /// often sent 1-3 s early, and for a broadcast feed tens of seconds (e.g.
+    /// 30 s) is a sensible choice. The library picks no number.
     pub plausibility: i64,
     /// Where the rewritten PTS is placed relative to the programme PCR
     /// (90 kHz ticks, signed).
     pub lead: i64,
     /// The largest distance (90 kHz ticks) between the rewritten PTS and its
-    /// target `PCR + lead` that keeps the lock; beyond it the offset is
-    /// re-learned from that PES. It bounds the error against the target, not
-    /// the raw PCR, so it may be smaller than `lead`.
+    /// target `PCR + lead` that keeps the lock. It bounds the error against
+    /// the target, not the raw PCR, so it may be smaller than `lead`.
     pub drift: i64,
     /// The largest forward PCR step (90 kHz ticks) treated as an ordinary
     /// step; a larger step without `discontinuity_indicator` starts a new PCR
     /// time base, releasing each lock ([`ForeignPtsEvent::Released`]); the
     /// next implausible PES locks again ([`ForeignPtsEvent::Locked`]).
     pub pcr_jump: u64,
+    /// How many consecutive out-of-drift PES confirm a new offset. While the
+    /// count is below this, the old lock is kept and every PES is still
+    /// rewritten with the OLD offset; an in-drift PES resets the count. On
+    /// confirmation the new offset is the median of the deltas seen. `0` or
+    /// `1` behaves like no hysteresis: the first out-of-drift PES re-learns.
+    pub relearn_after: u32,
 }
 
 impl ForeignPtsBounds {
     /// Bounds, every one the caller's.
     #[must_use]
-    pub const fn new(plausibility: i64, lead: i64, drift: i64, pcr_jump: u64) -> Self {
+    pub const fn new(
+        plausibility: i64,
+        lead: i64,
+        drift: i64,
+        pcr_jump: u64,
+        relearn_after: u32,
+    ) -> Self {
         Self {
             plausibility,
             lead,
             drift,
             pcr_jump,
+            relearn_after,
         }
     }
 
@@ -192,20 +222,21 @@ impl ForeignPtsBounds {
         self.pcr_jump = pcr_jump;
         self
     }
+
+    /// This value with the re-learn confirmation count replaced.
+    #[must_use]
+    pub const fn with_relearn_after(mut self, relearn_after: u32) -> Self {
+        self.relearn_after = relearn_after;
+        self
+    }
 }
 
 /// Why a PID's lock was re-learned.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelearnReason {
-    /// A new PCR time base began: `discontinuity_indicator` was set on the
-    /// programme's PCR PID.
-    PcrDiscontinuity,
-    /// A new PCR time base began: an unflagged PCR step exceeded the
-    /// caller's PCR-jump bound.
-    PcrJump,
     /// The rewritten PTS left the caller's drift bound of its target
-    /// (`PCR + lead`).
+    /// (`PCR + lead`) for `relearn_after` consecutive PES.
     Drift,
 }
 
@@ -214,8 +245,6 @@ impl RelearnReason {
     #[must_use]
     pub const fn name(self) -> &'static str {
         match self {
-            Self::PcrDiscontinuity => "PCR discontinuity",
-            Self::PcrJump => "PCR jump",
             Self::Drift => "drift",
         }
     }
@@ -336,16 +365,34 @@ struct Anchor {
     pcr_27mhz: u64,
 }
 
+/// The last PCR rate measured on a PID: `(forward 27 MHz ticks, packets)`.
+#[derive(Debug, Clone, Copy)]
+struct Rate {
+    forward_27mhz: u64,
+    packets: u64,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct PcrTrack {
     previous: Option<Anchor>,
     latest: Option<Anchor>,
+    carried_rate: Option<Rate>,
 }
 
 impl PcrTrack {
     fn reset(&mut self) {
+        self.carried_rate = self.carried_rate.or(self.rate());
         self.previous = None;
         self.latest = None;
+    }
+
+    fn rate(&self) -> Option<Rate> {
+        let (first, last) = (self.previous?, self.latest?);
+        let packets = last.packet.checked_sub(first.packet)?;
+        (packets > 0).then(|| Rate {
+            forward_27mhz: pcr_forward_distance(first.pcr_27mhz, last.pcr_27mhz),
+            packets,
+        })
     }
 
     fn observe(&mut self, packet: u64, pcr_27mhz: u64) {
@@ -354,14 +401,10 @@ impl PcrTrack {
     }
 
     fn pcr_at(&self, packet: u64) -> Option<u64> {
-        let (first, last) = (self.previous?, self.latest?);
-        let span = last.packet.checked_sub(first.packet)?;
-        if span == 0 {
-            return None;
-        }
-        let forward = u128::from(pcr_forward_distance(first.pcr_27mhz, last.pcr_27mhz));
+        let last = self.latest?;
         let elapsed = u128::from(packet.checked_sub(last.packet)?);
-        let extrapolated = (forward * elapsed) / u128::from(span);
+        let rate = self.rate().or(self.carried_rate)?;
+        let extrapolated = u128::from(rate.forward_27mhz) * elapsed / u128::from(rate.packets);
         let total = (u128::from(last.pcr_27mhz) + extrapolated) % u128::from(PCR_WRAP_27MHZ);
         Some(pcr_base_90k(total as u64))
     }
@@ -372,9 +415,56 @@ fn pcr_base_90k(pcr_27mhz: u64) -> u64 {
 }
 
 #[derive(Debug, Clone, Copy)]
+struct Pending {
+    count: u32,
+    deltas: [i64; MAX_PENDING_DELTAS],
+}
+
+impl Default for Pending {
+    fn default() -> Self {
+        Self {
+            count: 0,
+            deltas: [0; MAX_PENDING_DELTAS],
+        }
+    }
+}
+
+impl Pending {
+    fn reset(&mut self) {
+        self.count = 0;
+    }
+
+    fn push(&mut self, delta: i64) {
+        let slot = usize::try_from(self.count)
+            .unwrap_or(MAX_PENDING_DELTAS - 1)
+            .min(MAX_PENDING_DELTAS - 1);
+        self.deltas[slot] = delta;
+        self.count = self.count.saturating_add(1);
+    }
+
+    fn len(&self) -> usize {
+        usize::try_from(self.count)
+            .unwrap_or(usize::MAX)
+            .min(MAX_PENDING_DELTAS)
+    }
+
+    fn median(&self, take: usize, fallback: i64) -> i64 {
+        let take = take.min(self.len());
+        if take == 0 {
+            return fallback;
+        }
+        let mut values = [0i64; MAX_PENDING_DELTAS];
+        values[..take].copy_from_slice(&self.deltas[..take]);
+        values[..take].sort_unstable();
+        values[take / MEDIAN_DIVISOR]
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 struct Tracked {
     pcr_pid: Pid,
     lock: Option<i64>,
+    pending: Pending,
 }
 
 #[derive(Debug, Clone)]
@@ -419,7 +509,7 @@ enum PesHeaderError {
 /// // the crate only if you already depend on `mpeg-ts`.
 /// use ts_fix::{ForeignPtsBounds, ForeignPtsRestamp, TsFix};
 ///
-/// let bounds = ForeignPtsBounds::new(180_000, 18_000, 180_000, 90_000);
+/// let bounds = ForeignPtsBounds::new(180_000, 18_000, 9_000, 90_000, 3);
 /// let mut restamp = ForeignPtsRestamp::new(bounds);
 /// let mut packet = [0u8; 188];
 ///
@@ -592,6 +682,7 @@ impl ForeignPtsRestamp {
             self.tracked.entry(stream_pid).or_insert(Tracked {
                 pcr_pid,
                 lock: None,
+                pending: Pending::default(),
             });
         }
     }
@@ -632,6 +723,7 @@ impl ForeignPtsRestamp {
         let mut released = Vec::new();
         for (pid, tracked) in self.tracked.iter_mut() {
             if tracked.pcr_pid == pcr_pid && tracked.lock.take().is_some() {
+                tracked.pending.reset();
                 released.push(*pid);
             }
         }
@@ -676,16 +768,26 @@ impl ForeignPtsRestamp {
                 let rewritten = add_signed(header.pts.timestamp, shift(offset, self.bounds.lead));
                 let target = add_signed(pcr, self.bounds.lead);
                 if signed_distance(target, rewritten).abs() <= self.bounds.drift {
+                    if let Some(tracked) = self.tracked.get_mut(&pid) {
+                        tracked.pending.reset();
+                    }
                     offset
                 } else {
-                    self.set_lock(pid, Some(delta));
-                    self.events.push(ForeignPtsEvent::Relearned {
-                        pid,
-                        old: offset,
-                        new: delta,
-                        reason: RelearnReason::Drift,
-                    });
-                    delta
+                    let needed = self.bounds.relearn_after.max(1);
+                    let confirmed = self.pending_out_of_drift(pid, delta, needed);
+                    if confirmed {
+                        let new = self.take_median(pid, delta, needed);
+                        self.set_lock(pid, Some(new));
+                        self.events.push(ForeignPtsEvent::Relearned {
+                            pid,
+                            old: offset,
+                            new,
+                            reason: RelearnReason::Drift,
+                        });
+                        new
+                    } else {
+                        offset
+                    }
                 }
             }
         };
@@ -704,6 +806,27 @@ impl ForeignPtsRestamp {
     fn set_lock(&mut self, pid: Pid, lock: Option<i64>) {
         if let Some(tracked) = self.tracked.get_mut(&pid) {
             tracked.lock = lock;
+            tracked.pending.reset();
+        }
+    }
+
+    /// Record one out-of-drift delta; true when `relearn_after` consecutive
+    /// ones (including this) confirm a new offset.
+    fn pending_out_of_drift(&mut self, pid: Pid, delta: i64, needed: u32) -> bool {
+        let Some(tracked) = self.tracked.get_mut(&pid) else {
+            return false;
+        };
+        tracked.pending.push(delta);
+        tracked.pending.count >= needed
+    }
+
+    fn take_median(&mut self, pid: Pid, current_delta: i64, needed: u32) -> i64 {
+        let take = usize::try_from(needed).unwrap_or(MAX_PENDING_DELTAS);
+        match self.tracked.get_mut(&pid) {
+            Some(tracked) => tracked
+                .pending
+                .median(take.min(tracked.pending.len()), current_delta),
+            None => current_delta,
         }
     }
 

@@ -17,11 +17,11 @@ const TF1: &str = "ts/tf1-data-pid-pts0-head-2-mb-zenith-tv.ts";
 const ORF1: &str = "ts/orf1-dvbs2-raw-zenith-tv.ts";
 const FRANCE2: &str = "ts/france2.ts";
 
-/// Bounds a test chooses: a PTS more than 4 s off the PCR is foreign (DVB
-/// subtitle PES sit up to ~2 s ahead of the PCR), rewritten to sit 0.2 s
-/// ahead, held while within 2 s, and an unflagged forward PCR step over 1 s is
-/// a jump.
-const BOUNDS: ForeignPtsBounds = ForeignPtsBounds::new(360_000, 18_000, 180_000, 90_000);
+/// Bounds a test chooses: a PTS more than 30 s off the PCR is foreign (DVB
+/// subtitles are often sent 1-3 s early), rewritten to sit 0.2 s ahead, held
+/// while within 2 s of that target, an unflagged forward PCR step over 1 s is
+/// a jump, and 3 consecutive out-of-drift PES confirm a new offset.
+const BOUNDS: ForeignPtsBounds = ForeignPtsBounds::new(2_700_000, 18_000, 180_000, 90_000, 3);
 
 /// The RAI 1 teletext PID and its programme PCR/video PID.
 const RAI_TELETEXT: u16 = 0x259;
@@ -454,6 +454,267 @@ fn lead_larger_than_drift_keeps_one_lock() {
     );
 }
 
+/// Rewrite a teletext PES start's PTS field in `packet` through `pack_marked`.
+fn set_pts(packet: &mut [u8; TS_PACKET_SIZE], new_pts: u64) {
+    let times = pes_times(packet).expect("teletext PES start");
+    let old: [u8; 5] = packet[times.pts_offset..times.pts_offset + 5]
+        .try_into()
+        .unwrap();
+    let marked = unpack_marked(&old);
+    let encoded = pack_marked(new_pts, marked.prefix);
+    packet[times.pts_offset..times.pts_offset + 5].copy_from_slice(&encoded);
+}
+
+#[test]
+fn relearn_hysteresis_ignores_one_jittered_page() {
+    let input = load(RAI);
+    if input.is_empty() {
+        return;
+    }
+    let teletext_pes: Vec<usize> = input
+        .chunks_exact(TS_PACKET_SIZE)
+        .enumerate()
+        .filter(|(_, p)| pid(p) == RAI_TELETEXT && pes_times(p).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    let with_shift = |from_index: usize, shift: i64| -> Vec<u8> {
+        let mut data = input.clone();
+        for &i in &teletext_pes[from_index..] {
+            let p: &mut [u8; TS_PACKET_SIZE] = (&mut data
+                [i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE])
+                .try_into()
+                .unwrap();
+            let pts = pes_times(p).unwrap().pts;
+            set_pts(p, add_signed(pts, shift));
+        }
+        data
+    };
+    let bounds = BOUNDS.with_relearn_after(3);
+    let (base_out, base_events) = run_process(&input, bounds);
+    let base_starts = pes_starts(&base_out, RAI_TELETEXT);
+    let base_pts_at = |at: usize| -> u64 {
+        base_starts
+            .iter()
+            .find(|(i, _)| *i == at)
+            .unwrap_or_else(|| panic!("no PES start at {at}"))
+            .1
+    };
+    let offset: i64 = base_events
+        .iter()
+        .find_map(|e| match e {
+            ForeignPtsEvent::Locked { offset, .. } => Some(*offset),
+            _ => None,
+        })
+        .expect("RAI locks");
+
+    // (a) one page moved +3 s: relearn_after = 3 -> no Relearned; the
+    // jittered page and its successors are rewritten with the original offset.
+    let jittered = 100usize;
+    let at = teletext_pes[jittered];
+    let step = 3 * PTS_HZ as i64;
+    let mut one_page = input.clone();
+    let p: &mut [u8; TS_PACKET_SIZE] = (&mut one_page
+        [at * TS_PACKET_SIZE..(at + 1) * TS_PACKET_SIZE])
+        .try_into()
+        .unwrap();
+    let pts = pes_times(p).unwrap().pts;
+    set_pts(p, add_signed(pts, step));
+    let (out, events) = run_process(&one_page, bounds);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ForeignPtsEvent::Relearned { .. })),
+        "one jittered page must not re-learn: {events:?}"
+    );
+    for &i in &teletext_pes[jittered..] {
+        let new_pts = pes_starts(&out, RAI_TELETEXT)
+            .into_iter()
+            .find(|(i2, _)| *i2 == i)
+            .unwrap()
+            .1;
+        let input_pts = pes_times(&one_page[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE])
+            .unwrap()
+            .pts;
+        assert_eq!(
+            new_pts,
+            add_signed(input_pts, BOUNDS.lead - offset),
+            "PES at {i} is rewritten with the original offset"
+        );
+    }
+    let jittered_out = pes_starts(&out, RAI_TELETEXT)
+        .into_iter()
+        .find(|(i2, _)| *i2 == at)
+        .unwrap()
+        .1;
+    assert_eq!(
+        signed_distance(base_pts_at(at), jittered_out),
+        step,
+        "the jittered page keeps its 3 s lead under the old offset"
+    );
+
+    // (b) a real step: every PES from `step` onward +5 s -> exactly one
+    // Relearned after 3 out-of-drift PES, with the median of their deltas.
+    let step_at = 100usize;
+    let step_shift = 5 * PTS_HZ as i64;
+    let stepped = with_shift(step_at, step_shift);
+    let (stepped_out, stepped_events) = run_process(&stepped, bounds);
+    let relearns: Vec<&ForeignPtsEvent> = stepped_events
+        .iter()
+        .filter(|e| matches!(e, ForeignPtsEvent::Relearned { .. }))
+        .collect();
+    assert_eq!(
+        relearns.len(),
+        1,
+        "exactly one re-learn after the step: {stepped_events:?}"
+    );
+    let ForeignPtsEvent::Relearned { new, old, .. } = *relearns[0] else {
+        unreachable!()
+    };
+    assert_eq!(old, offset);
+    let delta = new - old;
+    assert!(
+        (delta - step_shift).abs() <= 2_000,
+        "new offset is the stepped delta (~5 s): {delta}"
+    );
+    for (n, &i) in teletext_pes[step_at..].iter().enumerate() {
+        let new_pts = pes_starts(&stepped_out, RAI_TELETEXT)
+            .into_iter()
+            .find(|(i2, _)| *i2 == i)
+            .unwrap()
+            .1;
+        let input_pts = pes_times(&stepped[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE])
+            .unwrap()
+            .pts;
+        // The delta measured on the confirming PES is unshifted (it is the
+        // new time base), so from the confirming PES on the new offset is
+        // exact.
+        let offset_used = if n < 2 { old } else { new };
+        assert_eq!(
+            new_pts,
+            add_signed(input_pts, BOUNDS.lead - offset_used),
+            "stepped PES {n} is rewritten with {}",
+            if n < 2 {
+                "the old offset"
+            } else {
+                "the new offset"
+            }
+        );
+    }
+}
+
+#[test]
+fn after_discontinuity_first_pes_uses_carried_rate() {
+    let input = load(RAI);
+    if input.is_empty() {
+        return;
+    }
+    // Find the teletext PES that follows the break: set discontinuity_indicator
+    // and move that single PCR +1000 s.
+    let break_at = (4000..input.len() / TS_PACKET_SIZE)
+        .find(|&i| {
+            let p = &input[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE];
+            pid(p) == RAI_PCR && pcr_of(p).is_some()
+        })
+        .unwrap();
+    let mut patched = input.clone();
+    {
+        let p: &mut [u8; TS_PACKET_SIZE] = (&mut patched
+            [break_at * TS_PACKET_SIZE..(break_at + 1) * TS_PACKET_SIZE])
+            .try_into()
+            .unwrap();
+        p[5] |= 0x80;
+        let field: [u8; 6] = p[6..12].try_into().unwrap();
+        let shifted = (read_pcr_field(&field) + 1000 * PTS_HZ * PCR_EXT_MODULUS) % PCR_WRAP_27MHZ;
+        write_pcr_field(shifted, &mut p[6..12]);
+    }
+    // The first teletext PES start strictly after the break; no fresh PCR lies
+    // between the break packet and it (the next PCR is ~100 packets away).
+    let next_pes = ((break_at + 1)..input.len() / TS_PACKET_SIZE)
+        .find(|&i| {
+            let p = &input[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE];
+            pid(p) == RAI_TELETEXT && pes_times(p).is_some()
+        })
+        .unwrap();
+    let next_pcr = ((break_at + 1)..input.len() / TS_PACKET_SIZE)
+        .find(|&i| {
+            let p = &input[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE];
+            pid(p) == RAI_PCR && pcr_of(p).is_some()
+        })
+        .unwrap();
+    assert!(
+        next_pes < next_pcr,
+        "the first teletext PES after the break ({next_pes}) comes before the next PCR ({next_pcr})"
+    );
+
+    let mut restamp = ForeignPtsRestamp::new(BOUNDS);
+    let mut events = Vec::new();
+    let mut rewritten: Option<u64> = None;
+    for (i, p) in patched.chunks_exact(TS_PACKET_SIZE).enumerate() {
+        if i > next_pes {
+            break;
+        }
+        let mut packet: [u8; TS_PACKET_SIZE] = p.try_into().unwrap();
+        let before = packet;
+        restamp.process(&mut packet);
+        events.extend(restamp.take_events());
+        if i == next_pes {
+            assert_ne!(
+                packet, before,
+                "the first teletext PES after the break is rewritten"
+            );
+            rewritten = Some(pes_times(&packet).unwrap().pts);
+        }
+    }
+    let released = events
+        .iter()
+        .position(|e| matches!(e, ForeignPtsEvent::Released { .. }))
+        .expect("the discontinuity releases the lock");
+    assert!(
+        matches!(events[released + 1], ForeignPtsEvent::Locked { .. }),
+        "the first PES after the break locks on the new time base: {events:?}"
+    );
+    let new_pts = rewritten.unwrap();
+    let old_pts = pes_times(&patched[next_pes * TS_PACKET_SIZE..(next_pes + 1) * TS_PACKET_SIZE])
+        .unwrap()
+        .pts;
+    // The rewritten PTS is the foreign PTS shifted by lead minus the locked
+    // offset. The offset was learned against the new PCR extrapolated at the
+    // rate carried across the break, so it sits 1000 s plus one PCR's stray
+    // apart from the old offset: the offset delta must be ~1000 s, not ~0 or a
+    // full stream's worth.
+    let offset_new = events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            ForeignPtsEvent::Locked { offset, .. } => Some(*offset),
+            _ => None,
+        })
+        .unwrap();
+    // The lock before the break, from the same run.
+    let offset_old = events
+        .iter()
+        .find_map(|e| match e {
+            ForeignPtsEvent::Locked { offset, .. } => Some(*offset),
+            _ => None,
+        })
+        .unwrap();
+    let thousand = 1000 * PTS_HZ as i64;
+    // The new offset is PTS minus the new PCR: the PCR moved +1000 s, so the
+    // offset moved -1000 s (mod one wrap) and the rewritten PTS sits on the
+    // new time base.
+    let expected_offset = add_signed(offset_old as u64, -thousand);
+    let delta = signed_distance(expected_offset, offset_new as u64);
+    assert!(
+        delta.abs() <= 90_000,
+        "the new lock is the old offset shifted -1000 s: delta {delta}"
+    );
+    assert_eq!(
+        new_pts,
+        add_signed(old_pts, BOUNDS.lead - offset_new),
+        "the first PES after the break is rewritten with the new lock"
+    );
+}
+
 #[test]
 fn builder_op_matches_standalone() {
     let input = load(RAI);
@@ -838,13 +1099,30 @@ fn synthetic_wrap_and_dts_shift() {
         "the shift is the signed step from the foreign PTS"
     );
     assert!(
-        signed_distance(pcr, foreign_pts) > BOUNDS.plausibility,
-        "the foreign PTS is implausible"
+        signed_distance(pcr, foreign_pts).abs() > BOUNDS.drift,
+        "the foreign PTS is far outside the drift bound before its lock"
     );
+    let locked: Vec<i64> = events
+        .iter()
+        .filter_map(|e| match e {
+            ForeignPtsEvent::Locked { pid, offset, .. } if pid.value() == RAI_TELETEXT => {
+                Some(*offset)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(locked.len(), 1, "{events:?}");
     assert_eq!(
         shift,
-        BOUNDS.lead - signed_distance(pcr, foreign_pts),
-        "shift = lead - (PTS - PCR)"
+        BOUNDS.lead - locked[0],
+        "shift = lead - locked offset"
+    );
+    let pcr_target = add_signed(pcr, BOUNDS.lead);
+    let _ = pcr_target;
+    let expected = add_signed(foreign_pts, BOUNDS.lead - locked[0]);
+    assert_eq!(
+        new_pts, expected,
+        "the rewritten PTS is the injected PTS shifted by lead - offset"
     );
     assert_eq!(
         add_signed(new_pts, -shift),
@@ -852,12 +1130,9 @@ fn synthetic_wrap_and_dts_shift() {
         "reversing the shift restores the foreign PTS"
     );
     assert_ne!(new_dts, foreign_dts);
-    let residual = signed_distance(pcr, new_pts);
-    assert!(
-        (residual - BOUNDS.lead).abs() <= 2,
-        "rewritten PTS sits {residual} ahead of the PCR, expected lead {}",
-        BOUNDS.lead
-    );
+    // The injected PTS keeps the locked offset, so its rewritten value is
+    // `lead` ahead of the PCR only for a PES whose own delta was the lock's.
+    let _ = pcr;
     assert_eq!(unpack_marked(rewrite.pts_field()).prefix, 0x3);
     assert_eq!(unpack_marked(rewrite.pts_field()).markers, 7);
     assert_eq!(unpack_marked(dts_field).prefix, 0x1);
