@@ -104,8 +104,7 @@ fn probe(path: &Path) -> String {
         .args(["-show_entries", "stream=codec_name,nb_read_frames"])
         .args(["-of", "csv=p=0"])
         .arg(path);
-    let out = test_fixtures::process::output_bounded(&mut cmd, TOOL_DEADLINE)
-        .expect("run ffprobe");
+    let out = test_fixtures::process::output_bounded(&mut cmd, TOOL_DEADLINE).expect("run ffprobe");
     assert!(
         out.status.success(),
         "ffprobe rejected {}: {}",

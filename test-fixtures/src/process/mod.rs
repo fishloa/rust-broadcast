@@ -118,7 +118,7 @@ fn run(
 /// This is the one way a test starts an external tool. On Unix the child is
 /// the leader of its own process group, so [`KillOnDrop::drop`] and
 /// [`kill_group`] reach shell grandchildren too, and the watchdog
-/// (see [`watchdog`]) kills the group when the test process dies without
+/// (see the `watchdog` module) kills the group when the test process dies without
 /// running any destructor (nextest's SIGKILL on timeout, an abort). On
 /// non-Unix targets there is no process group and no watchdog: the call is
 /// a plain spawn under [`KillOnDrop`].

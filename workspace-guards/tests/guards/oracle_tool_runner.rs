@@ -20,11 +20,7 @@ const TOOLS: &[&str] = &["ffmpeg", "ffprobe", "mediamtx", "srt-live-transmit"];
 /// The one file allowed to spawn the tools directly.
 const RESOLVER: &str = "test-fixtures/src/process/mod.rs";
 /// The helpers a tool's `Command` may be handed to.
-const WRAPPERS: &[&str] = &[
-    "output_bounded(",
-    "spawn_group(",
-    "spawn_tied_to_parent(",
-];
+const WRAPPERS: &[&str] = &["output_bounded(", "spawn_group(", "spawn_tied_to_parent("];
 
 /// `(file, exact trimmed line, reason)` for exceptions that only shrink.
 const ALLOW: &[(&str, &str, &str)] = &[];
@@ -43,11 +39,7 @@ fn bound_variable(statement: &str) -> Option<String> {
         .chars()
         .take_while(|c| c.is_alphanumeric() || *c == '_')
         .collect();
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
+    if name.is_empty() { None } else { Some(name) }
 }
 
 /// The end of the call expression (or statement) that starts at `from`:
@@ -212,7 +204,10 @@ fn violations(rel: &str, text: &str) -> Vec<String> {
             .unwrap_or_default()
             .trim()
             .to_string();
-        if ALLOW.iter().any(|(f, line, _)| *f == rel && *line == trimmed) {
+        if ALLOW
+            .iter()
+            .any(|(f, line, _)| *f == rel && *line == trimmed)
+        {
             continue;
         }
         out.push(format!("{rel}:{line_no}: {trimmed}"));
@@ -278,7 +273,12 @@ fn oracle_tools_are_spawned_only_through_the_process_helpers() {
 #[test]
 fn the_oracle_spawn_guard_bites() {
     let raw = "fn f() {\n    Command::new(test_fixtures::process::tool(\"ffmpeg\")).arg(\"-i\").status();\n}\n";
-    assert_eq!(violations("x/tests/it/x.rs", raw).len(), 1, "{:?}", violations("x/tests/it/x.rs", raw));
+    assert_eq!(
+        violations("x/tests/it/x.rs", raw).len(),
+        1,
+        "{:?}",
+        violations("x/tests/it/x.rs", raw)
+    );
     let wrapped = "fn f() {\n    let out = output_bounded(Command::new(tool(\"ffprobe\")), D).expect(\"run\");\n}\n";
     assert!(violations("x/tests/it/x.rs", wrapped).is_empty());
     let comment = "// Command::new(tool(\"ffmpeg\")).status();\nfn f() {}\n";
@@ -286,4 +286,3 @@ fn the_oracle_spawn_guard_bites() {
     let other = "fn f() {\n    Command::new(\"rustc\").status();\n}\n";
     assert!(violations("x/tests/it/x.rs", other).is_empty());
 }
-
