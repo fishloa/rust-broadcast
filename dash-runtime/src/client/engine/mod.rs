@@ -2061,6 +2061,30 @@ impl DashClient {
 
     // Period activation ----------------------------------------------------
 
+    /// One period lane: the representation this client will fetch, with the
+    /// track identity the chosen `AdaptationSet` gives it.
+    fn build_lane(&mut self, kind: SetClass, at: RepRef) -> std::result::Result<Lane, DropCause> {
+        let rep = self.build_rep(at)?;
+        if let Some(plan) = &rep.plan {
+            self.report_timeline_boundaries(at, plan);
+        }
+        let resolved = at.resolve(self.mpd.as_ref().expect("mpd present"));
+        Ok(Lane {
+            kind,
+            set_id: resolved.and_then(|(_, s, _)| s.id),
+            identity: track_identity(kind, resolved.map(|(_, s, _)| s)),
+            reps: vec![rep],
+            queue: VecDeque::new(),
+            base: 0,
+            count: 0,
+            announced_rep: None,
+            announced_init: None,
+            expired_run: 0,
+            issued_end_us: 0,
+            resume_us: None,
+        })
+    }
+
     fn activate(&mut self, index: usize) {
         let Some(mpd) = self.mpd.as_ref() else { return };
         let timing = period_timings(mpd).get(index).copied();
@@ -2072,32 +2096,7 @@ impl DashClient {
             self.cfg.preferred_audio_language.as_deref(),
         );
         let period_id = mpd.periods.get(index).and_then(|p| p.id.clone());
-        let mut notices = Vec::new();
-        let mut encryption = false;
-        for d in &selection.dropped {
-            if d.reason == crate::selection::DropReason::UnsupportedEncryption {
-                encryption = true;
-            }
-            notices.push(Output::TrackDropped {
-                period: index,
-                set: d.set,
-                rep: d.rep,
-                cause: DropCause::Selection(d.reason),
-            });
-        }
-        let mut damage = Vec::new();
-        if encryption {
-            notices.push(Output::Notice(Notice::UnsupportedEncryption));
-            damage.push(Notice::UnsupportedEncryption.damage());
-        }
-        if selection
-            .dropped
-            .iter()
-            .any(|d| d.reason == crate::selection::DropReason::UnresolvedXlink)
-        {
-            notices.push(Output::Notice(Notice::XlinkSkipped));
-            damage.push(Notice::XlinkSkipped.damage());
-        }
+        let (notices, damage) = dropped_track_notices(index, &selection);
         let video = selection
             .chosen_variant
             .and_then(|i| selection.variants.get(i).copied());
@@ -2123,48 +2122,8 @@ impl DashClient {
         let pi = self.periods.len();
         for (kind, at) in [(SetClass::Video, video), (SetClass::Audio, audio)] {
             let Some(at) = at else { continue };
-            match self.build_rep(at) {
-                Ok(rep) => {
-                    if let Some(plan) = &rep.plan {
-                        self.report_timeline_boundaries(at, plan);
-                    }
-                    let resolved = at.resolve(self.mpd.as_ref().expect("mpd present"));
-                    let set_id = resolved.and_then(|(_, s, _)| s.id);
-                    let identity = resolved.map_or_else(
-                        || TrackIdentity {
-                            kind,
-                            set_id: None,
-                            group: None,
-                            lang: None,
-                            roles: Vec::new(),
-                        },
-                        |(_, s, _)| TrackIdentity {
-                            kind,
-                            set_id: s.id,
-                            group: s.group,
-                            lang: s.lang.clone(),
-                            roles: s
-                                .roles
-                                .iter()
-                                .map(|d| (d.scheme_id_uri.clone(), d.value.clone()))
-                                .collect(),
-                        },
-                    );
-                    run.lanes.push(Lane {
-                        kind,
-                        set_id,
-                        identity,
-                        reps: vec![rep],
-                        queue: VecDeque::new(),
-                        base: 0,
-                        count: 0,
-                        announced_rep: None,
-                        announced_init: None,
-                        expired_run: 0,
-                        issued_end_us: 0,
-                        resume_us: None,
-                    });
-                }
+            match self.build_lane(kind, at) {
+                Ok(lane) => run.lanes.push(lane),
                 Err(cause) => run.notices.push(Output::TrackDropped {
                     period: index,
                     set: at.set,
@@ -3673,4 +3632,64 @@ fn alt_event_uses_url(event: &broadcast_dash::StreamEvent) -> bool {
         Some(broadcast_dash::EventPayload::ReplacePresentation(r))
             if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
     )
+}
+
+/// The `TrackDropped` outputs for everything selection left out, with the
+/// damage reports the reasons that carry one produce.
+fn dropped_track_notices(
+    index: usize,
+    selection: &crate::selection::Selection,
+) -> (Vec<Output>, Vec<broadcast_core::damage::Damage>) {
+    let mut notices = Vec::new();
+    let mut encryption = false;
+    for d in &selection.dropped {
+        if d.reason == crate::selection::DropReason::UnsupportedEncryption {
+            encryption = true;
+        }
+        notices.push(Output::TrackDropped {
+            period: index,
+            set: d.set,
+            rep: d.rep,
+            cause: DropCause::Selection(d.reason),
+        });
+    }
+    let mut damage = Vec::new();
+    if encryption {
+        notices.push(Output::Notice(Notice::UnsupportedEncryption));
+        damage.push(Notice::UnsupportedEncryption.damage());
+    }
+    if selection
+        .dropped
+        .iter()
+        .any(|d| d.reason == crate::selection::DropReason::UnresolvedXlink)
+    {
+        notices.push(Output::Notice(Notice::XlinkSkipped));
+        damage.push(Notice::XlinkSkipped.damage());
+    }
+    (notices, damage)
+}
+
+/// The identity a lane carries: its kind plus what its `AdaptationSet`
+/// declares, or kind alone when the set no longer resolves.
+fn track_identity(kind: SetClass, set: Option<&broadcast_dash::AdaptationSet>) -> TrackIdentity {
+    let Some(set) = set else {
+        return TrackIdentity {
+            kind,
+            set_id: None,
+            group: None,
+            lang: None,
+            roles: Vec::new(),
+        };
+    };
+    TrackIdentity {
+        kind,
+        set_id: set.id,
+        group: set.group,
+        lang: set.lang.clone(),
+        roles: set
+            .roles
+            .iter()
+            .map(|d| (d.scheme_id_uri.clone(), d.value.clone()))
+            .collect(),
+    }
 }
