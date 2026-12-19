@@ -340,41 +340,6 @@ pub fn spec_string(rel: &str, who: &str) -> Option<String> {
     Some(std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{who}: read {}: {e}", p.display())))
 }
 
-/// Whether the private tier is available and `rel` exists in it, without
-/// printing: the shape a test uses to decide between the full check and a
-/// loud skip when only part of its inputs is private.
-///
-/// # Panics
-/// If the private tier is available (or `REQUIRE_PRIVATE_FIXTURES=1`) and
-/// `rel` is in neither tier: the same rule as [`require`].
-#[must_use]
-pub fn private_available(rel: &str, who: &str) -> bool {
-    require(rel, who).is_some()
-}
-
-/// Print `who`'s loud skip line once per test process: for a test that walks a
-/// corpus and skips every private row, so the reason is named without one line
-/// per row.
-pub fn note_private_skipped(who: &str, why: &str) {
-    static ONCE: std::sync::Once = std::sync::Once::new();
-    ONCE.call_once(|| {
-        eprintln!("{who}: SKIPPED private fixtures - {why}");
-    });
-}
-
-/// The loud skip line for a test whose private inputs are unavailable: prints
-/// why and returns `true` otherwise, so a caller writes
-/// `if !private_tier_available(who, why) { return; }`. Equivalent to
-/// `private_root().is_some()` with the reason named when it is not.
-#[must_use]
-pub fn private_tier_available(who: &str, why: &str) -> bool {
-    if private_root().is_some() {
-        return true;
-    }
-    eprintln!("{who}: SKIPPED - {why}");
-    false
-}
-
 /// Parse the `[[entry]]` records of a spec enum mirror (`value = 0xNN` or
 /// `value = "0xNN"`, `variant = "..."`, `spec = "..."`) into
 /// `(value, variant, spec)`. Blank lines, `#` comments and unknown keys are
