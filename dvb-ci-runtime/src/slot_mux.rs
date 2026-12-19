@@ -66,6 +66,14 @@
 //! on the slot, so the counter stays continuous as long as the source's own
 //! stream is.
 //!
+//! A single source whose PIDs and programme numbers are all free in the slot
+//! is carried unchanged: its ES, ECM, EMM and dedicated PCR packets and its
+//! `ca_pmt` are byte-identical to the one-source path. Its CAT is not: the
+//! slot CAT is always a synthesised section (its own `version_number`,
+//! re-encoded `CA_descriptor`s), see below. The synthesised CAT is one
+//! section, so a union whose descriptor loop exceeds one CAT section fails
+//! `set_cat` with [`SlotMuxError::CatSerialize`].
+//!
 //! An allocation is stable for the life of a selection: it never changes
 //! while a service that holds it is selected, so a `ca_pmt` already sent
 //! keeps naming the PIDs the CAM is receiving.
@@ -880,6 +888,12 @@ impl CiSlotMux {
     /// the old slot PID be read back under the new holder's mapping.
     /// [`SlotMuxIo`] calls it itself once a `feed_packet` has drained the
     /// device with nothing outstanding.
+    ///
+    /// Quarantined entries stay out of the allocator until this call, so a
+    /// host that never makes it eventually sees
+    /// [`SlotMuxError::PidSpaceExhausted`] on `add_service` even with few
+    /// services selected: that error then means "call `release_drained`",
+    /// not "too many services".
     pub fn release_drained(&mut self) {
         self.pid_map.release_drained();
         self.program_map.release_drained();
@@ -1205,7 +1219,7 @@ impl CiSlotMux {
         };
         let pid = header.pid;
         if pid == CAT_PID {
-            if !required.contains(&CAT_PID) {
+            if !required.contains(&CAT_PID) || !header.pusi {
                 return Ok((Vec::new(), WriteOutcome::Filtered));
             }
             return match self.emit_slot_cat() {
