@@ -484,6 +484,50 @@ pub(super) fn seed_probe_parameter_sets(probe: &mut ConfigProbe, sets: &Paramete
     }
 }
 
+/// The opaque `Data` track configuration for `stream_type` and its ES_info
+/// descriptors: the identity a PMT-listed stream that is neither decoded nor
+/// typed carries (issue #557/#576), built into `CodecConfig::Data`.
+pub(super) fn data_track_config(
+    stream_type: u8,
+    descriptors: &[u8],
+) -> (CodecConfig, Timescale, LiveKind) {
+    let carriage = data_carriage(stream_type);
+    let kind = match carriage {
+        DataCarriage::Pes => LiveKind::Data {
+            pending: None,
+            last_duration: 0,
+        },
+        DataCarriage::Sections => LiveKind::Section,
+    };
+    (
+        CodecConfig::Data {
+            identity: crate::ir::DataIdentity::Ts {
+                stream_type,
+                descriptors: descriptors.to_vec(),
+                carriage,
+            },
+        },
+        VIDEO_TIMESCALE,
+        kind,
+    )
+}
+
+/// The `Data` track an AC-4-described stream falls back to when the AC-4
+/// probe could read no `ac4_toc()` (issue #5061): the opaque `stream_type`
+/// 0x06 track with its descriptors it was before the descriptor's DSI became
+/// optional. Never announced as a codec track from a payload that holds no
+/// AC-4 sync frame: best effort, the stream keeps its samples as opaque data.
+pub(super) fn ac4_data_fallback(descriptors: &[u8]) -> (CodecConfig, Timescale, LiveKind) {
+    data_track_config(STREAM_TYPE_PES_PRIVATE, descriptors)
+}
+
+/// Whether an AC-4 probe is the "DSI from the descriptor" kind (the PMT's
+/// AC-4 descriptor carries a usable `ac4_dsi`), which resolves on the first
+/// access unit and never takes the TOC-built `Data` fallback.
+pub(super) fn ac4_probe_uses_descriptor_dsi(descriptors: &[u8]) -> bool {
+    ac4_dsi_from_descriptors(descriptors).is_some()
+}
+
 /// Feed the newest access unit into a probing [`ConfigProbe`], returning the
 /// finished config the moment it becomes recoverable. The caller owns
 /// transferring the PID's backlog into [`TrackState::Parked`].
@@ -531,25 +575,7 @@ pub(super) fn finalize_probe(
                 // at end of input.
                 return None;
             };
-            let carriage = data_carriage(stream_type);
-            let kind = match carriage {
-                DataCarriage::Pes => LiveKind::Data {
-                    pending: None,
-                    last_duration: 0,
-                },
-                DataCarriage::Sections => LiveKind::Section,
-            };
-            Some((
-                CodecConfig::Data {
-                    identity: crate::ir::DataIdentity::Ts {
-                        stream_type,
-                        descriptors: descriptors.to_vec(),
-                        carriage,
-                    },
-                },
-                VIDEO_TIMESCALE,
-                kind,
-            ))
+            Some(data_track_config(stream_type, descriptors))
         }
         ConfigProbe::H264 { sps, pps } => {
             // Accumulate across access units: a parameter set is often split
@@ -702,7 +728,10 @@ pub(super) fn finalize_probe(
             ))
         }
         ConfigProbe::Ac4 => {
-            let dsi = ac4_dsi_from_descriptors(descriptors)?;
+            // The `ac4_dsi` the AC-4 descriptor carries when present; else
+            // built from the first sync frame's `ac4_toc()` (Annex E; TS
+            // 101 154 §6.6/§6.7 makes the descriptor's DSI optional).
+            let dsi = ac4_dsi_from_descriptors(descriptors).or_else(|| ac4_dsi_from_toc(latest))?;
             let timing = Ac4FrameTiming::from_dsi(&dsi).ok()?;
             let timescale = Timescale::try_new(timing.timescale()).ok()?;
             Some((
@@ -1251,7 +1280,24 @@ pub(super) fn advance_track(
                 None if stream.backlog_bytes > stream.max_backlog_bytes => {
                     stream.probe_tail = Vec::new();
                     stream.probe_walked_len = 0;
-                    abandon_backlog(stream, pid, events)
+                    // The AC-4 probe whose DSI would come from the TOC read no
+                    // `ac4_toc()` within the probe budget: fall back to the
+                    // opaque `Data` track the stream was before the
+                    // descriptor's DSI was made optional (#5061), keeping the
+                    // backlog — never drop the stream.
+                    if stream.codec == Codec::Ac4
+                        && !ac4_probe_uses_descriptor_dsi(&stream.descriptors)
+                    {
+                        let (config, timescale, kind) = ac4_data_fallback(&stream.descriptors);
+                        TrackState::Parked(Box::new(ParkedTrack {
+                            config,
+                            timescale,
+                            kind,
+                            backlog,
+                        }))
+                    } else {
+                        abandon_backlog(stream, pid, events)
+                    }
                 }
                 None => TrackState::Probing { probe, backlog },
             }

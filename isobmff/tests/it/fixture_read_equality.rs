@@ -280,16 +280,18 @@ fn totals() -> Totals {
 /// The Enhanced RTMP two-audio source (H.264 + AAC + AC-3, ffmpeg 8.1.2) adds
 /// 1 file, 3 tracks and 311 samples. The four-tile AV1 clip and its two GPAC
 /// encryptions add 3 files, 3 tracks and 75 samples; the pinned private AV1
-/// CENC svc-L1T2 set adds three more clips of 8 samples each.
+/// CENC svc-L1T2 set adds three more clips of 8 samples each. The GPAC AC-4
+/// MP4 (`fixtures/ts/ac4/gpac-ac4.mp4`, #5061) adds 1 file, 1 track and 88
+/// samples.
 const EXPECTED: Totals = Totals {
-    files: 607,
-    movie_reads: 607,
+    files: 608,
+    movie_reads: 608,
     item_reads: 27,
-    tracks: 484,
-    samples: 276_807,
+    tracks: 485,
+    samples: 276_895,
     items: 179,
     properties: 573,
-    digest: 9_228_316_309_141_301_189,
+    digest: 9_550_694_684_728_572_282,
 };
 
 #[test]
