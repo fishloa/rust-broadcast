@@ -566,7 +566,12 @@ mod tests {
     use super::*;
     use crate::collect::Collected as Media;
 
+    use core::time::Duration;
     use isobmff::opus::OpusSpecificBox;
+    use test_fixtures::process::output_bounded;
+
+    /// Hard deadline for one `ffprobe` oracle run.
+    const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
     /// The `Cluster` span the tests give the stage.
     const TEST_CLUSTER_SPAN_MS: u64 = 5_000;
@@ -706,10 +711,11 @@ mod tests {
     /// when `ffprobe` is absent.
     #[test]
     fn negative_timeline_and_backward_jump_are_ffprobe_readable() {
-        if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-            .arg("-version")
-            .output()
-            .is_err()
+        if output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+            TOOL_DEADLINE,
+        )
+        .is_err()
         {
             eprintln!(
                 "SKIP negative_timeline_and_backward_jump_are_ffprobe_readable:                  ffprobe not on PATH"
@@ -762,8 +768,8 @@ mod tests {
             ));
             let path = path_scratch.join("file.mkv");
             std::fs::write(&path, &out).expect("write");
-            let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-                .args([
+            let probe = output_bounded(
+                std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
                     "-v",
                     "error",
                     "-show_packets",
@@ -774,9 +780,10 @@ mod tests {
                     "-of",
                     "csv",
                     path.to_str().expect("utf-8 path"),
-                ])
-                .output()
-                .expect("run ffprobe");
+                ]),
+                TOOL_DEADLINE,
+            )
+            .expect("run ffprobe");
             let stdout = String::from_utf8_lossy(&probe.stdout).into_owned();
             let stderr = String::from_utf8_lossy(&probe.stderr).into_owned();
             let _ = std::fs::remove_file(&path);
@@ -882,8 +889,8 @@ mod tests {
         ));
         let path = path_scratch.join("file.mkv");
         std::fs::write(&path, data).expect("write probe input");
-        let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-            .args([
+        let out = output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
                 "-v",
                 "error",
                 "-show_packets",
@@ -894,9 +901,10 @@ mod tests {
                 "-of",
                 "csv",
                 path.to_str().expect("utf-8 path"),
-            ])
-            .output()
-            .expect("run ffprobe");
+            ]),
+            TOOL_DEADLINE,
+        )
+        .expect("run ffprobe");
         let _ = std::fs::remove_file(&path);
         let mut by_stream: alloc::collections::BTreeMap<usize, alloc::vec::Vec<_>> =
             Default::default();
@@ -926,10 +934,11 @@ mod tests {
     /// property of *that* input, not a general rule).
     #[test]
     fn multiple_backward_steps_are_ffprobe_readable() {
-        if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-            .arg("-version")
-            .output()
-            .is_err()
+        if output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+            TOOL_DEADLINE,
+        )
+        .is_err()
         {
             eprintln!("SKIP multiple_backward_steps_are_ffprobe_readable: ffprobe not on PATH");
             return;

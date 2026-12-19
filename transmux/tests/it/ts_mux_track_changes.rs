@@ -9,9 +9,12 @@ use crate::ts_psi::{parse_pmt, payload_offset, pes_packets, pid_of, pusi_of};
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Instant, Stage};
 use core::time::Duration;
+use test_fixtures::process::output_bounded;
 use transmux::mux_stage::{MuxInput, MuxOutput};
 use transmux::{DEFAULT_PSI_INTERVAL, Sample, TrackSpec, TsMuxStage};
 
+/// Hard deadline for one `tsanalyze` / `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 const PMT_PID: u16 = 0x1000;
 const VIDEO: u32 = 1;
 const AUDIO_ONE: u32 = 101;
@@ -241,10 +244,11 @@ fn tsanalyze_unexpected_packets(ts: &[u8]) -> Option<Vec<String>> {
     let dir = test_fixtures::process::scratch_dir("ts-mux-track-changes");
     let path = dir.join("changes.ts");
     std::fs::write(&path, ts).expect("write scratch stream");
-    let out = std::process::Command::new(test_fixtures::process::tool("tsanalyze"))
-        .arg(&path)
-        .output()
-        .expect("spawn tsanalyze");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("tsanalyze")).arg(&path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn tsanalyze");
     let report = format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -288,18 +292,20 @@ fn ffprobe_counts_every_audio_packet_of_the_changed_stream() {
     let dir = test_fixtures::process::scratch_dir("ts-mux-track-changes-ffprobe");
     let path = dir.join("changes.ts");
     std::fs::write(&path, &scenario.bytes).expect("write scratch stream");
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "packet=stream_index:stream=index,codec_type",
-            "-of",
-            "csv",
-        ])
-        .arg(&path)
-        .output()
-        .expect("spawn ffprobe");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "packet=stream_index:stream=index,codec_type",
+                "-of",
+                "csv",
+            ])
+            .arg(&path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     let listing = String::from_utf8_lossy(&out.stdout);
     let mut per_stream: std::collections::BTreeMap<u32, usize> = std::collections::BTreeMap::new();
     let mut audio_streams: Vec<u32> = Vec::new();

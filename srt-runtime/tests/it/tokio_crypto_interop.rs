@@ -75,7 +75,7 @@ fn spawn_libsrt_listener(
             format!("udp://127.0.0.1:{discard_port}"),
         ]
     });
-    (KillOnDrop(child), port)
+    (child, port)
 }
 
 #[tokio::test]
@@ -204,7 +204,7 @@ async fn libsrt_caller_to_tokio_listener(key_len: usize) {
                 ),
             ]
         });
-        let _caller = KillOnDrop(caller);
+        let _caller = caller;
         let mut receiver = tokio::time::timeout(Duration::from_secs(10), accept_jh)
             .await
             .unwrap()
@@ -297,7 +297,7 @@ async fn tokio_wrong_passphrase_is_refused() {
                 ),
             ]
         });
-        let _caller = KillOnDrop(caller);
+        let _caller = caller;
         // rejected connection never reaches accept
         assert!(
             tokio::time::timeout(Duration::from_secs(5), accept_jh)
@@ -426,7 +426,7 @@ async fn rendezvous_with_libsrt(key_len: usize, seed: u8) {
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
-        let _libsrt = KillOnDrop(libsrt);
+        let _libsrt = libsrt;
 
         let mut ours = tokio::time::timeout(
             Duration::from_secs(25),
@@ -485,7 +485,7 @@ async fn rendezvous_wrong_passphrase_is_refused() {
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
-        let _libsrt = KillOnDrop(libsrt);
+        let _libsrt = libsrt;
 
         let err = tokio::time::timeout(
             Duration::from_secs(15),

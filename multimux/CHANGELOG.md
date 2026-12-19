@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).
 - The live origin delivers a damaged MPEG-TS unit flagged by default (#5053): `Config::damaged_units` defaults to `UnitLossPolicy::DeliverFlagged` (a config without the key now delivers the damaged unit with `SampleFlags::damaged` and a `Damage` report instead of dropping it; `"drop"` states the strict choice), and the TS UDP / SRT / pull / file-reader sources and dialers default to `DeliverFlagged`. `SampleFlags::damaged` survives the file reader into the Trunk.
 ### Fixed
 

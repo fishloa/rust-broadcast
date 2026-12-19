@@ -4298,6 +4298,7 @@ dependencies = [
  "hex",
  "http",
  "jiff",
+ "rustix",
  "serde_json",
  "tokio",
  "wait-timeout",

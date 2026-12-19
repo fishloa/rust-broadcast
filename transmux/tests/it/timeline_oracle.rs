@@ -13,12 +13,15 @@ use broadcast_core::ids::TrackId;
 use core::time::Duration;
 use std::path::PathBuf;
 use std::process::Command;
-use test_fixtures::process::tool_available;
+use test_fixtures::process::{output_bounded, tool_available};
 
 use crate::ts_mux_stage;
 use test_harness::collect::Collected as Media;
 use transmux::SmoothPackager;
 use transmux::pipeline::CodecConfig;
+
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 // ── ffprobe readings of the input fixture (90 kHz ticks) ────────────────────
 
@@ -61,18 +64,20 @@ fn ffprobe_start_times(path: &std::path::Path) -> Option<(f64, f64)> {
         eprintln!("SKIP ffprobe cross-check: ffprobe not on PATH");
         return None;
     }
-    let out = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type,start_time",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
-        .expect("run ffprobe");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,start_time",
+                "-of",
+                "json",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     assert!(out.status.success(), "ffprobe failed on {}", path.display());
     let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("ffprobe json");
     let mut video = None;

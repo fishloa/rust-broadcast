@@ -9,12 +9,16 @@
 //! `Trunk`, read back through the axum router. External tools skip loudly when
 //! absent.
 
+use std::time::Duration;
+
 use crate::support::hdr_route::{
     Source, attribute, joined_mp4, load, master_text, ok, route_app, route_app_from, scratch,
     validator_comments, video_codec,
 };
 use broadcast_hls::MasterPlaylist;
-use test_fixtures::process::tool_available;
+use test_fixtures::process::{output_bounded, tool_available};
+
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 const HDR10PLUS: &str = "video/hdr10plus/tos-256x144-hdr10plus.ts";
 const HDR10: &str = "video/hdr10/meridian-hdr10-60f.ts";
@@ -138,11 +142,13 @@ async fn every_fmp4_sample_of_the_route_keeps_its_hdr10plus_sei_byte_identical()
 }
 
 fn ffprobe_frames(file: &std::path::Path) -> String {
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args(["-v", "error", "-show_frames", "-select_streams", "v"])
-        .arg(file)
-        .output()
-        .expect("ffprobe");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args(["-v", "error", "-show_frames", "-select_streams", "v"])
+            .arg(file),
+        TOOL_DEADLINE,
+    )
+    .expect("ffprobe");
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 

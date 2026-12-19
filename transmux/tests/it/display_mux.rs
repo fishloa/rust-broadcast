@@ -12,9 +12,14 @@ use broadcast_core::Parse;
 use broadcast_core::ids::TrackId;
 use isobmff::{AVCDecoderConfigurationRecord, HEVCDecoderConfigurationRecord};
 use isobmff::{AVCSampleEntry, HEVCSampleEntry};
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use transmux::TrackSpec;
 use transmux::ir::{CodecConfig, DisplayGeometry};
 use transmux::pipeline;
+
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 use test_harness::values::timescale;
 fn find_box_body<'a>(data: &'a [u8], four_cc: &[u8; 4]) -> &'a [u8] {
@@ -510,10 +515,11 @@ fn gulli_colr_no_pasp() {
 }
 #[test]
 fn ffprobe_oracle_real_captures() {
-    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-version")
-        .output()
-        .is_err()
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
     {
         eprintln!("SKIP ffprobe_oracle_real_captures: ffprobe not installed");
         return;
@@ -554,18 +560,18 @@ fn ffprobe_oracle_real_captures() {
             test_fixtures::process::scratch_dir(&format!("{}_oracle", fixture.replace('/', "_")));
         let tmp = tmp_scratch.join("file.mp4");
         std::fs::write(&tmp, &out).expect("write");
-        let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-            .args([
+        let output = output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
                 "-v",
                 "error",
                 "-show_entries",
                 "stream=sample_aspect_ratio,color_range,color_space,color_transfer,color_primaries",
                 "-of",
                 "default=nw=1",
-            ])
-            .arg(&tmp)
-            .output()
-            .expect("ffprobe");
+            ]).arg(&tmp),
+            TOOL_DEADLINE,
+        )
+        .expect("ffprobe");
         let stdout = String::from_utf8_lossy(&output.stdout);
         if let Some(s) = sar {
             assert!(
@@ -624,18 +630,18 @@ fn ffprobe_oracle_real_captures() {
         let tmp_scratch = test_fixtures::process::scratch_dir("gulli_oracle");
         let tmp = tmp_scratch.join("file.mp4");
         std::fs::write(&tmp, &out).expect("write");
-        let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-            .args([
+        let output = output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
                 "-v",
                 "error",
                 "-show_entries",
                 "stream=sample_aspect_ratio,color_range,color_space,color_transfer,color_primaries",
                 "-of",
                 "default=nw=1",
-            ])
-            .arg(&tmp)
-            .output()
-            .expect("ffprobe");
+            ]).arg(&tmp),
+            TOOL_DEADLINE,
+        )
+        .expect("ffprobe");
         let stdout = String::from_utf8_lossy(&output.stdout);
         assert!(
             stdout.contains("sample_aspect_ratio=N/A"),

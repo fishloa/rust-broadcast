@@ -13,7 +13,7 @@ use std::time::Duration;
 
 use broadcast_client::Event;
 use test_fixtures::process::{
-    KillOnDrop, REQUIRE_EXTERNAL_TOOLS, free_tcp_port, require_tool, scratch_dir,
+    REQUIRE_EXTERNAL_TOOLS, free_tcp_port, require_tool, scratch_dir, spawn_group,
     spawn_tied_to_parent,
 };
 
@@ -69,19 +69,17 @@ fn an_rtmp_pull_from_mediamtx_gets_every_enhanced_track() {
         std::thread::sleep(POLL);
     }
     let url = format!("rtmp://127.0.0.1:{port}/live/mt");
-    let _publisher = KillOnDrop(
-        Command::new(test_fixtures::process::tool("ffmpeg"))
-            .args(["-loglevel", "error", "-re", "-stream_loop", "-1", "-i"])
-            .arg(&source)
-            .args(["-map", "0", "-c", "copy", "-f", "flv"])
-            .arg(&url)
-            .stdout(Stdio::null())
-            .stderr(Stdio::from(
-                std::fs::File::create(dir.join("ffmpeg.log")).expect("ffmpeg log"),
-            ))
-            .spawn()
-            .expect("spawn the ffmpeg publisher"),
-    );
+    let mut publisher = Command::new(test_fixtures::process::tool("ffmpeg"));
+    publisher
+        .args(["-loglevel", "error", "-re", "-stream_loop", "-1", "-i"])
+        .arg(&source)
+        .args(["-map", "0", "-c", "copy", "-f", "flv"])
+        .arg(&url)
+        .stdout(Stdio::null())
+        .stderr(Stdio::from(
+            std::fs::File::create(dir.join("ffmpeg.log")).expect("ffmpeg log"),
+        ));
+    let _publisher = spawn_group(&mut publisher).expect("spawn the ffmpeg publisher");
     let deadline = std::time::Instant::now() + READY;
     while !mediamtx_log().contains("3 tracks (H264, MPEG-4 Audio, Opus)") {
         assert!(

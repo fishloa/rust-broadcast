@@ -1043,7 +1043,7 @@ One test binary that walks every crate named in each guard's data table (`non_ex
 
 #### test-fixtures
 
-Resolves `<workspace>/fixtures` once, in one place, so test suites cannot get the relative path wrong. Module `process` holds `output_bounded` (run an external tool with stdout/stderr redirected to files and a hard deadline, so a grandchild holding a pipe cannot hang the test), `KillOnDrop`, `tool_available`, free-port helpers and the `mediastreamvalidator` runner.
+Resolves `<workspace>/fixtures` once, in one place, so test suites cannot get the relative path wrong. Module `process` holds `output_bounded` (run an external tool with stdout/stderr redirected to files and a hard deadline, so a grandchild holding a pipe cannot hang the test), `spawn_group` (own process group plus a parent-death watchdog), `KillOnDrop`, `tool_available`, free-port helpers and the `mediastreamvalidator` runner.
 
 - **Standards:** n/a
 - **Cargo description:** Workspace fixture loader shared by test suites (unpublished).

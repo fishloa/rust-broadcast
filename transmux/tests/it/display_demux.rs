@@ -3,9 +3,14 @@
 
 use crate::ts_mux_stage;
 use broadcast_bitstream::facts::{AspectRatioIdc, ColourDescription, VideoFormat, VideoSignalType};
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use transmux::TrackSpec;
 use transmux::ir::{CodecConfig, DisplayGeometry};
 use transmux::pipeline;
+
+/// Hard deadline for one `ffmpeg` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 use test_harness::values::timescale;
 fn avc_spec(fixture: &str) -> Option<TrackSpec> {
@@ -274,22 +279,25 @@ fn ffmpeg_remux_display(fixture_rel: &str, tag: &str) -> Option<DisplayGeometry>
     }
     let tmp_scratch = test_fixtures::process::scratch_dir(&format!("display_demux_{tag}"));
     let tmp = tmp_scratch.join("file.mp4");
-    let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-v", "error", "-y", "-i"])
-        .arg(&fixture)
-        .args([
-            "-t",
-            "3",
-            "-map",
-            "0:v:0",
-            "-c:v",
-            "copy",
-            "-movflags",
-            "frag_keyframe+empty_moov+default_base_moof+write_colr",
-        ])
-        .arg(&tmp)
-        .status()
-        .expect("ffmpeg");
+    let status = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-v", "error", "-y", "-i"])
+            .arg(&fixture)
+            .args([
+                "-t",
+                "3",
+                "-map",
+                "0:v:0",
+                "-c:v",
+                "copy",
+                "-movflags",
+                "frag_keyframe+empty_moov+default_base_moof+write_colr",
+            ])
+            .arg(&tmp),
+        TOOL_DEADLINE,
+    )
+    .expect("ffmpeg")
+    .status;
     assert!(
         status.success(),
         "{fixture_rel}: ffmpeg could not remux the capture"

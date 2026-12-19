@@ -1250,26 +1250,31 @@ fn scratch(name: &str) -> test_fixtures::process::Scratch {
     test_fixtures::process::scratch_dir(&format!("cli-matrix-tmp-{name}"))
 }
 
+/// Hard deadline for one `ffprobe` oracle run.
+const FFMPEG_ORACLE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
+
 fn ffprobe(path: &Path) -> Result<Value, String> {
     ffprobe_with(&test_fixtures::process::tool("ffprobe"), path)
 }
 
 fn ffprobe_with(program: &std::ffi::OsStr, path: &Path) -> Result<Value, String> {
-    let output = Command::new(program)
-        .args([
-            "-v",
-            "error",
-            "-allowed_extensions",
-            "ALL",
-            "-show_format",
-            "-show_streams",
-            "-show_packets",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
-        .map_err(|error| format!("spawn ffprobe: {error}"))?;
+    let output = test_fixtures::process::output_bounded(
+        Command::new(program)
+            .args([
+                "-v",
+                "error",
+                "-allowed_extensions",
+                "ALL",
+                "-show_format",
+                "-show_streams",
+                "-show_packets",
+                "-of",
+                "json",
+            ])
+            .arg(path),
+        FFMPEG_ORACLE_DEADLINE,
+    )
+    .map_err(|error| format!("spawn ffprobe: {error}"))?;
     if !output.status.success() {
         return Err(format!(
             "ffprobe rejected {}: {}",

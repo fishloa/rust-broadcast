@@ -20,10 +20,14 @@ use broadcast_bitstream::slice_header::{
 };
 use broadcast_bitstream::sps::decode_avc_slice_sps;
 use broadcast_bitstream::{iter_annexb_nals, iter_length_prefixed_nals};
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use test_harness::collect::Collected as Media;
 use transmux::pipeline::CodecConfig;
 use transmux::{DemuxEvent, StreamingTsDemux};
 
+/// Hard deadline for one `ffmpeg` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 const FRAMES: usize = 12;
 const FRAME_PERIOD: i64 = 3600;
 const BASE_PTS: i64 = 90_000;
@@ -372,10 +376,10 @@ fn second_field_after_a_timestamp_jump_is_not_merged() {
 fn ffmpeg_decodes_the_generated_and_demuxed_streams_to_the_expected_frames() {
     // Oracle: the generator's stream is valid (decodes to the woven yuv), and the
     // paired samples re-muxed to TS still decode to exactly the same frames.
-    let Ok(ver) = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-        .arg("-version")
-        .output()
-    else {
+    let Ok(ver) = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg")).arg("-version"),
+        TOOL_DEADLINE,
+    ) else {
         eprintln!("ffmpeg not on PATH: SKIPPED");
         return;
     };
@@ -385,20 +389,22 @@ fn ffmpeg_decodes_the_generated_and_demuxed_streams_to_the_expected_frames() {
     let decode = |name: &str, bytes: &[u8]| -> Vec<u8> {
         let input = dir.join(name);
         std::fs::write(&input, bytes).unwrap();
-        let out = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-            .args(["-v", "error", "-i"])
-            .arg(&input)
-            .args([
-                "-fps_mode",
-                "passthrough",
-                "-f",
-                "rawvideo",
-                "-pix_fmt",
-                "yuv420p",
-                "-",
-            ])
-            .output()
-            .unwrap();
+        let out = output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&input)
+                .args([
+                    "-fps_mode",
+                    "passthrough",
+                    "-f",
+                    "rawvideo",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-",
+                ]),
+            TOOL_DEADLINE,
+        )
+        .unwrap();
         assert!(
             out.status.success(),
             "ffmpeg: {}",

@@ -10,6 +10,7 @@ use std::time::Duration;
 use broadcast_net::timeouts::Timeouts;
 use rtmp_runtime::io::{AsyncRtmpServer, RtmpServerConfig};
 use rtmp_runtime::server::ServerEvent;
+use test_fixtures::process::spawn_group;
 
 fn timeouts() -> Timeouts {
     Timeouts::for_profile(broadcast_core::Profile::Headend)
@@ -43,7 +44,8 @@ async fn ffmpeg_publish_delivers_audio_and_video() {
     .expect("bind");
     let port = server.local_addr().expect("local_addr").port();
 
-    let mut ffmpeg = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
+    let mut ffmpeg_cmd = std::process::Command::new(test_fixtures::process::tool("ffmpeg"));
+    ffmpeg_cmd
         .args([
             "-loglevel",
             "error",
@@ -65,9 +67,8 @@ async fn ffmpeg_publish_delivers_audio_and_video() {
         ])
         .arg(format!("rtmp://127.0.0.1:{port}/app/key"))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn ffmpeg");
+        .stderr(Stdio::null());
+    let mut ffmpeg = spawn_group(&mut ffmpeg_cmd).expect("spawn ffmpeg");
 
     let mut conn = server.accept().await.expect("accept").into_connection();
     let (mut audio, mut video, mut published) = (0usize, 0usize, false);
@@ -98,9 +99,10 @@ async fn ffmpeg_publish_delivers_audio_and_video() {
     // Watchdog on the real condition: a wedged publish fails the test instead of hanging it.
     let outcome = tokio::time::timeout(Duration::from_secs(40), drive).await;
     if outcome.is_err() {
-        let _ = ffmpeg.kill();
+        ffmpeg.kill_group();
+    } else {
+        let _ = ffmpeg.0.wait();
     }
-    let _ = ffmpeg.wait();
     assert!(
         outcome.is_ok(),
         "publish wedged: no end-of-stream within 40 s"

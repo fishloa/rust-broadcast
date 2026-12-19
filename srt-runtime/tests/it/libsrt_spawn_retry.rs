@@ -40,8 +40,7 @@ fn a_taken_port_is_retried_on_another_port_for_both_bind_paths() {
             attempts.borrow_mut().push(used);
             args(used)
         });
-        let _ = child.kill();
-        let _ = child.wait();
+        child.kill_group();
         let attempts = attempts.borrow();
         assert_eq!(
             attempts[0], held_port,

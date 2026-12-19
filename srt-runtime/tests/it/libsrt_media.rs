@@ -26,7 +26,6 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
-use test_fixtures::process::KillOnDrop;
 
 use srt_runtime::io::{SrtListener, SrtSocket, SrtSocketConfig};
 use tokio::net::UdpSocket as TokioUdpSocket;
@@ -35,6 +34,8 @@ include!("support/skip.rs");
 include!("support/libsrt_spawn.rs");
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(90);
+/// Hard deadline for the one-shot `ffmpeg` and `ffprobe` tool runs in this file.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 /// Live-mode SRT payload: seven 188-byte TS packets.
 const CHUNK: usize = 7 * 188;
 /// Chunks in flight before waiting for the far side to deliver them.
@@ -63,8 +64,8 @@ impl WorkDir {
 
 /// Generate the test stream with ffmpeg: MPEG-2 video + MP2 audio, 2 s.
 fn make_ts(path: &Path) -> Vec<u8> {
-    let status = Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-hide_banner", "-loglevel", "error", "-y"])
+    let mut cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
+    cmd.args(["-hide_banner", "-loglevel", "error", "-y"])
         .args([
             "-f",
             "lavfi",
@@ -82,9 +83,10 @@ fn make_ts(path: &Path) -> Vec<u8> {
             "-shortest",
         ])
         .args(["-f", "mpegts"])
-        .arg(path)
-        .status()
-        .expect("run ffmpeg");
+        .arg(path);
+    let status = test_fixtures::process::output_bounded(&mut cmd, TOOL_DEADLINE)
+        .expect("run ffmpeg")
+        .status;
     assert!(
         status.success(),
         "ffmpeg could not generate the test stream"
@@ -97,13 +99,12 @@ fn make_ts(path: &Path) -> Vec<u8> {
 
 /// `ffprobe` the stream codecs and decoded frame counts of `path`.
 fn probe(path: &Path) -> String {
-    let out = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args(["-v", "error", "-count_frames"])
+    let mut cmd = Command::new(test_fixtures::process::tool("ffprobe"));
+    cmd.args(["-v", "error", "-count_frames"])
         .args(["-show_entries", "stream=codec_name,nb_read_frames"])
         .args(["-of", "csv=p=0"])
-        .arg(path)
-        .output()
-        .expect("run ffprobe");
+        .arg(path);
+    let out = test_fixtures::process::output_bounded(&mut cmd, TOOL_DEADLINE).expect("run ffprobe");
     assert!(
         out.status.success(),
         "ffprobe rejected {}: {}",
@@ -150,7 +151,7 @@ async fn our_caller_to_libsrt_listener() {
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
-        let _libsrt = KillOnDrop(libsrt);
+        let _libsrt = libsrt;
         let mut caller = SrtSocket::connect(
             format!("127.0.0.1:{listen_port}")
                 .parse::<SocketAddr>()
@@ -215,7 +216,7 @@ async fn libsrt_caller_to_our_listener() {
                 format!("srt://127.0.0.1:{}?latency={LATENCY_MS}", bound.port()),
             ]
         });
-        let _libsrt = KillOnDrop(libsrt);
+        let _libsrt = libsrt;
         let mut receiver = tokio::time::timeout(Duration::from_secs(10), accept)
             .await
             .expect("accept timed out")

@@ -12,11 +12,15 @@
 
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 
 use test_harness::cli_run::{Output, run_bytes};
 use test_harness::collect::{CollectMode, Collected, media_from_matroska, media_from_ts};
 use transmux::cli::{Opts, OutputFormat};
 
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 const REORDER_DEPTH: usize = 2;
 const FRAME_MS: i64 = 40;
 
@@ -241,20 +245,22 @@ fn every_output_keeps_the_presentation_times_and_a_monotonic_decode_time() {
 }
 
 fn ffprobe_video_dts(path: &PathBuf) -> Vec<(Option<f64>, Option<f64>)> {
-    let output = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-select_streams",
-            "v",
-            "-show_entries",
-            "packet=pts_time,dts_time",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe");
+    let output = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-select_streams",
+                "v",
+                "-show_entries",
+                "packet=pts_time,dts_time",
+                "-of",
+                "json",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     assert!(
         output.status.success(),
         "ffprobe: {}",

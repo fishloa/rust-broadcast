@@ -676,7 +676,7 @@ lifecycle = "internal"
 domain = "internal"
 summary = "Shared loader for the workspace fixtures/ directory, plus deadline-bounded external-tool process helpers."
 standards = "n/a"
-what = "Resolves `<workspace>/fixtures` once, in one place, so test suites cannot get the relative path wrong. Module `process` holds `output_bounded` (run an external tool with stdout/stderr redirected to files and a hard deadline, so a grandchild holding a pipe cannot hang the test), `KillOnDrop`, `tool_available`, free-port helpers and the `mediastreamvalidator` runner."
+what = "Resolves `<workspace>/fixtures` once, in one place, so test suites cannot get the relative path wrong. Module `process` holds `output_bounded` (run an external tool with stdout/stderr redirected to files and a hard deadline, so a grandchild holding a pipe cannot hang the test), `spawn_group` (own process group plus a parent-death watchdog), `KillOnDrop`, `tool_available`, free-port helpers and the `mediastreamvalidator` runner."
 crates_io = false
 lifecycle = "internal"
 
