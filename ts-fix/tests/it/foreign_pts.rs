@@ -603,6 +603,201 @@ fn relearn_hysteresis_ignores_one_jittered_page() {
 }
 
 #[test]
+fn relearn_after_40_confirms_at_40() {
+    let input = load(RAI);
+    if input.is_empty() {
+        return;
+    }
+    let teletext_pes: Vec<usize> = input
+        .chunks_exact(TS_PACKET_SIZE)
+        .enumerate()
+        .filter(|(_, p)| pid(p) == RAI_TELETEXT && pes_times(p).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    let bounds = BOUNDS.with_relearn_after(40);
+    let (base_out, base_events) = run_process(&input, bounds);
+    let old: i64 = base_events
+        .iter()
+        .find_map(|e| match e {
+            ForeignPtsEvent::Locked { offset, .. } => Some(*offset),
+            _ => None,
+        })
+        .expect("RAI locks");
+    let step_at = 100usize;
+    assert!(teletext_pes.len() > step_at + 50);
+    let shift = 5 * PTS_HZ as i64;
+    let mut stepped = input.clone();
+    for &i in &teletext_pes[step_at..] {
+        let p: &mut [u8; TS_PACKET_SIZE] = (&mut stepped
+            [i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE])
+            .try_into()
+            .unwrap();
+        let pts = pes_times(p).unwrap().pts;
+        set_pts(p, add_signed(pts, shift));
+    }
+    // The re-learn confirms on the 40th out-of-drift PES after the step. A
+    // PES is out-of-drift when rewriting its stepped input with the old
+    // offset lands more than `drift` from the locked target (`PCR + lead`,
+    // which is what the unstepped base run's output equals up to its own
+    // in-drift jitter). Count them up to and including the confirming PES.
+    let mut restamp = ForeignPtsRestamp::new(bounds);
+    let mut events = Vec::new();
+    let mut confirm_pkt = None;
+    for (i, p) in stepped.chunks_exact(TS_PACKET_SIZE).enumerate() {
+        let mut q: [u8; TS_PACKET_SIZE] = p.try_into().unwrap();
+        restamp.process(&mut q);
+        events.extend(restamp.take_events());
+        if events
+            .iter()
+            .any(|e| matches!(e, ForeignPtsEvent::Relearned { .. }))
+        {
+            confirm_pkt = Some(i);
+            break;
+        }
+    }
+    let confirm_pkt = confirm_pkt.expect("a re-learn after the step");
+    let mut out_of_drift = 0usize;
+    for &i in &teletext_pes[step_at..] {
+        if i > confirm_pkt {
+            break;
+        }
+        let input = pes_times(&stepped[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE]).unwrap();
+        let Some(base) = pes_times(&base_out[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE]) else {
+            continue;
+        };
+        let rewritten_old = add_signed(input.pts, BOUNDS.lead - old);
+        if signed_distance(base.pts, rewritten_old).abs() > bounds.drift {
+            out_of_drift += 1;
+        }
+    }
+    assert_eq!(
+        out_of_drift, 40,
+        "the confirming PES is the 40th out-of-drift teletext PES"
+    );
+    let relearns: Vec<_> = events
+        .iter()
+        .filter(|e| matches!(e, ForeignPtsEvent::Relearned { .. }))
+        .collect();
+    assert_eq!(relearns.len(), 1, "{events:?}");
+    let ForeignPtsEvent::Relearned { old: o, new, .. } = *relearns[0] else {
+        unreachable!()
+    };
+    assert_eq!(o, old);
+    let delta = new - old;
+    assert!(
+        (delta - shift).abs() <= 2_000,
+        "new offset is the stepped delta: {delta}"
+    );
+}
+
+#[test]
+fn carried_rate_is_the_most_recent() {
+    let input = load(RAI);
+    if input.is_empty() {
+        return;
+    }
+    // Synthetic RAI-shaped stream: the capture's PAT/PMT/teletext packets are
+    // kept; the PCR values are replaced with anchors of our own. Two
+    // discontinuities: segment 1 has rate1 ticks per packet, segment 2 (from
+    // the first flag) rate2, segment 3 (from the second flag) rate3. The
+    // teletext PES after the second flag, before any new PCR arrives, is
+    // rewritten on the new time base extrapolated at the rate measured in
+    // segment 2 (rate2), not at the oldest measured rate (rate1).
+    let mut packets = input.clone();
+    let pcr_positions: Vec<usize> = packets
+        .chunks_exact(TS_PACKET_SIZE)
+        .enumerate()
+        .filter(|(_, p)| pid(p) == RAI_PCR && pcr_of(p).is_some())
+        .map(|(i, _)| i)
+        .collect();
+    let flag1 = 40usize;
+    let flag2 = 80usize;
+    let rate1 = 1_000u64;
+    let rate2 = 2_000u64;
+    let rate3 = 3_000u64;
+    let base = 500_000_000u64 * PCR_EXT_MODULUS;
+    let mut value = base;
+    let mut prev = pcr_positions[0];
+    let mut first_value = base;
+    let mut flag1_value = base;
+    let mut flag2_value = base;
+    for (n, &pos) in pcr_positions.iter().enumerate() {
+        if n > 0 {
+            let rate = if n < flag1 {
+                rate1
+            } else if n < flag2 {
+                rate2
+            } else {
+                rate3
+            };
+            value = (value + rate * (pos - prev) as u64) % PCR_WRAP_27MHZ;
+            prev = pos;
+        }
+        match n {
+            0 => first_value = value,
+            _ if n == flag1 => flag1_value = value,
+            _ if n == flag2 => flag2_value = value,
+            _ => {}
+        }
+        let p: &mut [u8; TS_PACKET_SIZE] = (&mut packets
+            [pos * TS_PACKET_SIZE..(pos + 1) * TS_PACKET_SIZE])
+            .try_into()
+            .unwrap();
+        write_pcr_field(value, &mut p[6..12]);
+        if n == flag1 || n == flag2 {
+            p[5] |= 0x80;
+        }
+    }
+    // Teletext PES after flag2, before the next PCR (flag2 itself is a PCR).
+    let flag2_pos = pcr_positions[flag2];
+    let next_pcr_pos = pcr_positions[flag2 + 1];
+    let next_pes = (flag2_pos + 1..next_pcr_pos)
+        .find(|&i| {
+            let p = &packets[i * TS_PACKET_SIZE..(i + 1) * TS_PACKET_SIZE];
+            pid(p) == RAI_TELETEXT && pes_times(p).is_some()
+        })
+        .expect("a teletext PES between the two PCRs");
+
+    // Plausibility 1 tick so the very first teletext PES after the flag2 PCR
+    // locks on the new time base. The locked offset is PTS minus the PCR the
+    // component extrapolated; its PCR must be the flag2 anchor plus rate2
+    // times the elapsed packets (the rate measured in segment 2, carried
+    // across the break), not the oldest rate1.
+    let mut restamp = ForeignPtsRestamp::new(ForeignPtsBounds::new(1, 0, 1, 90_000, 3));
+    let mut locked_offset = None;
+    for (i, p) in packets.chunks_exact(TS_PACKET_SIZE).enumerate() {
+        if i > next_pes {
+            break;
+        }
+        let mut q: [u8; TS_PACKET_SIZE] = p.try_into().unwrap();
+        restamp.process(&mut q);
+        for e in restamp.take_events() {
+            if let ForeignPtsEvent::Locked { pid, offset, .. } = e
+                && pid.value() == RAI_TELETEXT
+            {
+                locked_offset = Some(offset);
+            }
+        }
+    }
+    let offset = locked_offset.expect("locks at the teletext PES after the second flag");
+    let pts = pes_times(&packets[next_pes * TS_PACKET_SIZE..(next_pes + 1) * TS_PACKET_SIZE])
+        .unwrap()
+        .pts as i64;
+    let pcr_seen = (pts - offset) as u64;
+    let expected_rate2 = (flag2_value + rate2 * (next_pes - flag2_pos) as u64) % PCR_WRAP_27MHZ;
+    let expected_90k = (expected_rate2 / PCR_EXT_MODULUS) as i64;
+    let expected_90k_old = ((flag2_value + rate1 * (next_pes - flag2_pos) as u64) % PCR_WRAP_27MHZ
+        / PCR_EXT_MODULUS) as i64;
+    let diff_new = signed_distance(expected_90k as u64, pcr_seen);
+    let diff_old = signed_distance(expected_90k_old as u64, pcr_seen);
+    let _ = (first_value, flag1_value);
+    assert!(
+        diff_new.abs() < 100,
+        "the PCR after the second flag is extrapolated at the most recent rate (segment 2): seen {pcr_seen}, expected {expected_90k}, diff {diff_new}, old-rate diff {diff_old}"
+    );
+}
+
+#[test]
 fn after_discontinuity_first_pes_uses_carried_rate() {
     let input = load(RAI);
     if input.is_empty() {

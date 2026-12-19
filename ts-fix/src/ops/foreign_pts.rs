@@ -132,7 +132,6 @@ const TIMED_TEXT_STREAM_TYPE: u8 = 0x1D;
 const PAT_PID_VALUE: u16 = 0;
 /// Largest confirmation count the pending delta window holds (a caller asking
 /// for more confirms after this many).
-const MAX_PENDING_DELTAS: usize = 32;
 const MEDIAN_DIVISOR: usize = 2;
 
 /// The caller's bounds for [`ForeignPtsRestamp`]. Every one is required; the
@@ -381,7 +380,7 @@ struct PcrTrack {
 
 impl PcrTrack {
     fn reset(&mut self) {
-        self.carried_rate = self.carried_rate.or(self.rate());
+        self.carried_rate = self.rate().or(self.carried_rate);
         self.previous = None;
         self.latest = None;
     }
@@ -414,53 +413,39 @@ fn pcr_base_90k(pcr_27mhz: u64) -> u64 {
     (pcr_27mhz % PCR_WRAP_27MHZ) / broadcast_common::clock33::PCR_EXT_MODULUS
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Default)]
 struct Pending {
-    count: u32,
-    deltas: [i64; MAX_PENDING_DELTAS],
-}
-
-impl Default for Pending {
-    fn default() -> Self {
-        Self {
-            count: 0,
-            deltas: [0; MAX_PENDING_DELTAS],
-        }
-    }
+    deltas: Vec<i64>,
 }
 
 impl Pending {
     fn reset(&mut self) {
-        self.count = 0;
+        self.deltas.clear();
     }
 
-    fn push(&mut self, delta: i64) {
-        let slot = usize::try_from(self.count)
-            .unwrap_or(MAX_PENDING_DELTAS - 1)
-            .min(MAX_PENDING_DELTAS - 1);
-        self.deltas[slot] = delta;
-        self.count = self.count.saturating_add(1);
+    fn push(&mut self, delta: i64, capacity: usize) {
+        if self.deltas.capacity() < capacity {
+            self.deltas.reserve(capacity - self.deltas.len());
+        }
+        self.deltas.push(delta);
     }
 
     fn len(&self) -> usize {
-        usize::try_from(self.count)
-            .unwrap_or(usize::MAX)
-            .min(MAX_PENDING_DELTAS)
+        self.deltas.len()
     }
 
-    fn median(&self, take: usize, fallback: i64) -> i64 {
-        let take = take.min(self.len());
+    fn median(&mut self, take: usize, fallback: i64) -> i64 {
+        let take = take.min(self.deltas.len());
         if take == 0 {
             return fallback;
         }
-        let mut values = [0i64; MAX_PENDING_DELTAS];
-        values[..take].copy_from_slice(&self.deltas[..take]);
-        values[..take].sort_unstable();
+        let values = &mut self.deltas[..take];
+        values.sort_unstable();
         values[take / MEDIAN_DIVISOR]
     }
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct Tracked {
     pcr_pid: Pid,
     lock: Option<i64>,
@@ -591,10 +576,10 @@ impl ForeignPtsRestamp {
             self.observe_pcr(packet, pid);
             return None;
         }
-        let tracked = *self.tracked.get(&pid)?;
         if !header.pusi {
             return None;
         }
+        let tracked = self.tracked.get(&pid)?.clone();
         self.observe_pes(packet, pid, tracked)
     }
 
@@ -678,11 +663,14 @@ impl ForeignPtsRestamp {
             Some(existing) => *existing = program,
             None => self.tables.programs.push(program),
         }
+        let pending_capacity = usize::try_from(self.bounds.relearn_after).unwrap_or(0);
         for stream_pid in eligible {
             self.tracked.entry(stream_pid).or_insert(Tracked {
                 pcr_pid,
                 lock: None,
-                pending: Pending::default(),
+                pending: Pending {
+                    deltas: Vec::with_capacity(pending_capacity),
+                },
             });
         }
     }
@@ -816,16 +804,15 @@ impl ForeignPtsRestamp {
         let Some(tracked) = self.tracked.get_mut(&pid) else {
             return false;
         };
-        tracked.pending.push(delta);
-        tracked.pending.count >= needed
+        let capacity = usize::try_from(needed).unwrap_or(0);
+        tracked.pending.push(delta, capacity);
+        tracked.pending.len() >= capacity
     }
 
     fn take_median(&mut self, pid: Pid, current_delta: i64, needed: u32) -> i64 {
-        let take = usize::try_from(needed).unwrap_or(MAX_PENDING_DELTAS);
+        let take = usize::try_from(needed).unwrap_or(usize::MAX);
         match self.tracked.get_mut(&pid) {
-            Some(tracked) => tracked
-                .pending
-                .median(take.min(tracked.pending.len()), current_delta),
+            Some(tracked) => tracked.pending.median(take, current_delta),
             None => current_delta,
         }
     }
