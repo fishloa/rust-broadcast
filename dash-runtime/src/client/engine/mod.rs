@@ -2485,26 +2485,9 @@ impl DashClient {
         let from = self.deliver.min(self.periods.len());
         for pi in from..self.periods.len() {
             for li in 0..self.periods[pi].lanes.len() {
-                let n = self.periods[pi].lanes[li].queue.len();
-                for qi in 0..n {
-                    let (id, rep_id, bytes) = {
-                        let lane = &mut self.periods[pi].lanes[li];
-                        let slot = &lane.queue[qi];
-                        let matches = matches!(slot.state, SlotState::Held(_))
-                            && lane.reps.get(slot.rep).is_some_and(|r| &r.init_key == key);
-                        if !matches {
-                            continue;
-                        }
-                        let Some(rep_id) = lane.reps.get(slot.rep).map(|r| r.id) else {
-                            continue;
-                        };
-                        let slot = &mut lane.queue[qi];
-                        let SlotState::Held(bytes) =
-                            std::mem::replace(&mut slot.state, SlotState::Issued)
-                        else {
-                            continue;
-                        };
-                        (slot.id, rep_id, bytes)
+                for qi in 0..self.periods[pi].lanes[li].queue.len() {
+                    let Some((id, rep_id, bytes)) = self.take_held(pi, li, qi, key) else {
+                        continue;
                     };
                     match self.demux_segment(rep_id, &init, &bytes) {
                         Ok(staged) => {
@@ -2525,6 +2508,30 @@ impl DashClient {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    /// Take the bytes of one queue slot that is held on `key`'s init segment,
+    /// marking it issued. `None` means the slot is not held on this init.
+    fn take_held(
+        &mut self,
+        pi: usize,
+        li: usize,
+        qi: usize,
+        key: &InitKey,
+    ) -> Option<(Option<ResourceId>, RepId, Vec<u8>)> {
+        let lane = &mut self.periods[pi].lanes[li];
+        let slot = &lane.queue[qi];
+        if !matches!(slot.state, SlotState::Held(_))
+            || lane.reps.get(slot.rep).is_none_or(|r| &r.init_key != key)
+        {
+            return None;
+        }
+        let rep_id = lane.reps.get(slot.rep).map(|r| r.id)?;
+        let slot = &mut lane.queue[qi];
+        let SlotState::Held(bytes) = std::mem::replace(&mut slot.state, SlotState::Issued) else {
+            return None;
+        };
+        Some((slot.id, rep_id, bytes))
     }
 
     /// Feed the `sidx` of a `SegmentBase` Representation.
