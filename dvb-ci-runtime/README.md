@@ -190,7 +190,9 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `CaError::NotSent` and the driver's `Entitlement` notifications still reach
   `take_notifications`, while the driver's managed service set stays untouched;
   `reselect` re-sends the current selection as `only` + `add` after a CA
-  session reopen, maps unchanged, and `reselect_ca_pmts` returns those bytes).
+  session reopen, maps unchanged, and `reselect_ca_pmts` returns those bytes;
+  `service_for_slot_program` maps a `ca_pmt_reply`'s programme number back to
+  its `ServiceKey`).
 - **Hot-plug**: `Notification::HotPlug(HotPlug)` with `CamPresent` / `CamRemoved`
   (real DVB-CA slot-status edges; the driver re-drives the handshake on insert
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`

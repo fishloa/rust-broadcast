@@ -1301,6 +1301,19 @@ impl CiSlotMux {
         self.slot_program_numbers.get(&key).copied()
     }
 
+    /// The selected service a slot programme number names: the reverse of
+    /// [`slot_program_number`](Self::slot_program_number), for a
+    /// `ca_pmt_reply` (EN 50221 §8.4.3.5), which carries the slot programme
+    /// number and nothing else. `None` for a number no selected service
+    /// holds, including one quarantined after a deselect.
+    #[must_use]
+    pub fn service_for_slot_program(&self, slot_program_number: u16) -> Option<ServiceKey> {
+        self.slot_program_numbers
+            .iter()
+            .find(|(_, n)| n.value() == slot_program_number)
+            .map(|(key, _)| *key)
+    }
+
     /// The selected services, in `ServiceKey` order.
     pub fn services(&self) -> impl Iterator<Item = ServiceKey> + '_ {
         self.services.keys().copied()

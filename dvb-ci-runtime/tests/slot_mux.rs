@@ -1780,3 +1780,52 @@ fn reselect_ca_pmts_of_empty_selection_is_empty() {
     let mux = CiSlotMux::new();
     assert!(mux.reselect_ca_pmts().unwrap().is_empty());
 }
+
+// ---------- #5091.2: reverse programme lookup ----------
+
+#[test]
+fn service_for_slot_program_round_trips_with_colliding_source_numbers() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let pb = pmt(
+        5,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0201),
+        Pid::from_const(0x0022),
+    );
+    let mut mux = CiSlotMux::new();
+    let _ = mux.add_service(A, &pmt_section(&pa)).unwrap();
+    let _ = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let key_a = ServiceKey::new(A, ProgramNumber::new(5));
+    let key_b = ServiceKey::new(B, ProgramNumber::new(5));
+    let num_a = mux.slot_program_number(key_a).unwrap();
+    let num_b = mux.slot_program_number(key_b).unwrap();
+    assert_ne!(
+        num_a, num_b,
+        "colliding source numbers get distinct slot numbers"
+    );
+    assert_eq!(num_a.value(), 5, "first keeps the source number");
+
+    for key in [key_a, key_b] {
+        let slot = mux.slot_program_number(key).unwrap();
+        assert_eq!(mux.service_for_slot_program(slot.value()), Some(key));
+    }
+    assert_eq!(mux.service_for_slot_program(0), None);
+    assert_eq!(mux.service_for_slot_program(0xFFFE), None);
+
+    let _ = mux.remove_service(key_b).unwrap();
+    assert_eq!(
+        mux.service_for_slot_program(num_b.value()),
+        None,
+        "a removed service's number is no longer allocated"
+    );
+    assert_eq!(mux.service_for_slot_program(num_a.value()), Some(key_a));
+}
