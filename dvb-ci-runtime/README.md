@@ -152,18 +152,25 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   source's PMT (`add_service` / `update_service` / `remove_service`), get one
   `ca_pmt` per selected programme with its programme number, `elementary_PID`s
   and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
-  `write_packet(&self, source, packet)` filters to the source's `required_pids`
-  (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites the header PID to the
-  slot PID once per `(source, PID)`; a source CAT packet is replaced by the
-  slot's synthesised CAT on `0x0001` (see below); `read_back(&self, packet)`
-  restores the original PID and delivers the packet once to every selected
-  service of its source that lists it (a shared ARC allocation; CAT and EMM
-  packets are never delivered). The slot carries ONE synthesised CAT on
+  `write_packet_into(&self, source, packet, &mut [u8; 188])` filters to the
+  source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites
+  the header PID to the slot PID once per `(source, PID)` without allocating
+  (`write_packet(&self, source, packet)` is the allocating wrapper returning a
+  `Vec`); a source CAT packet is replaced by the slot's synthesised CAT on
+  `0x0001` (see below) through `write_source_cat(&self, source, packet, &mut
+  Vec<u8>)`, since the set can span several packets;
+  `read_back_with(&self, packet, |delivery| ...)` restores the original PID
+  and calls back once per selected service of its source that lists the PID
+  (a shared `Arc<[u8]>` per read-back; CAT and EMM packets are never
+  delivered), and `read_back(&self, packet)` collects them into a `Vec`. The slot carries one synthesised CAT on
   `0x0001`, the union of every source's `CA_descriptor`s with slot `CA_PID`s,
-  version-incremented on each content change; it repeats at the sources' own
-  cadence (every source CAT packet is answered with it), with its own
-  continuous `continuity_counter` on `0x0001` across version bumps and
-  sources (`slot_cat_packets()` gives the next packet bytes). `(source, PID) ->
+  split across as many sections as the union needs (`section_number` /
+  `last_section_number`, one `version_number` for the set),
+  version-incremented once on each content change; it repeats at the sources'
+  own cadence (every source CAT packet is answered with the whole set), with
+  its own continuous `continuity_counter` on `0x0001` across version bumps,
+  sources and sections (`slot_cat_packets()` gives the next packet bytes).
+  `(source, PID) ->
   slot PID` and `(source, programme number) -> ca_pmt programme number` are
   identity when free, otherwise allocated from the user PID range
   (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
