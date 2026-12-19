@@ -10,6 +10,7 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 ### Added
 
 - `ac3_syncframe::frame_crc_ok`: whether a whole AC-3 or E-AC-3 syncframe's `crc2` checks out (ATSC A/52-2018 / ETSI TS 102 366 §4.4.5.2, §E.2.2; the CRC after the 16-bit syncword drives the register to zero) — the predicate a demuxer uses to keep a CRC-valid syncframe from a damaged PES unit (#5053, #5057). It is reached through the module path only, not re-exported at the crate root.
+- VVC SPS `profile_tier_level()` decode (#5061): `VvcSpsInfo::ptl()` returns the whole `VvcPtl` record of ITU-T H.266 §7.3.3.1 (profile, tier, level, both constraint flags, the `general_constraints_info()` bytes of §7.3.3.2, the sub-layer level flags and levels and the sub profiles), and `VvcSpsInfo` adds the VUI facts of the SPS VUI payload (§7.3.2.21, H.274 `vui_parameters()`): `vui_progressive_source_flag`, `vui_interlaced_source_flag`, `vui_non_packed_constraint_flag`, `colour_description()` (the `VvcColourDescription` H.273 wire triple) and `sps_field_seq_flag()`, plus the conformance-window output size (`display_width()`/`display_height()`). `codec_config_ext::vvc_config_from_parameter_sets` now fills the `VvcPTLRecord` from the SPS PTL and writes a record byte-identical to what FFmpeg writes for the same parameter sets; `vvc_config_from_parameter_sets_with` and `VvcConfigOptions` (`ffmpeg()`/`gpac(length_size_minus_one)`) take the writer's free field choices so GPAC's record is reproduced too.
 
 ### Removed
 

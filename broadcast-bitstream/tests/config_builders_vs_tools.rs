@@ -14,7 +14,7 @@ use broadcast_core::Serialize;
 use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::hevc_config::HEVCConfigurationBox;
 use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT};
-use isobmff::vvc_config::{VvcConfigurationBox, VvcNalUnitType};
+use isobmff::vvc_config::{VvcConfigurationBox, VvcDecoderConfigurationRecord, VvcNalUnitType};
 
 const DIR: &str = "mp4/nal-video";
 const DEADLINE: Duration = Duration::from_secs(60);
@@ -327,4 +327,128 @@ fn the_vvcc_builder_matches_what_gpac_and_ffprobe_read_of_a_muxer_s_record() {
             "numTemporalLayers",
         ],
     );
+}
+
+fn vvcc_body(name: &str) -> Vec<u8> {
+    let data = test_fixtures::read(&format!("{DIR}/{name}"));
+    let box_ = find_box(&data, b"vvcC");
+    box_[HEADER_LEN..].to_vec()
+}
+
+/// Build a vvcC from a file's own parameter sets in FFmpeg's field form and
+/// compare it with the vvcC the file carries.
+fn assert_vvcc_built_matches(
+    name: &str,
+    options: broadcast_bitstream::codec_config_ext::VvcConfigOptions,
+) {
+    let data = test_fixtures::read(&format!("{DIR}/{name}"));
+    let source =
+        VvcConfigurationBox::parse_body(&find_box(&data, b"vvcC")[HEADER_LEN..]).expect("vvcC");
+    let nal = |kind: u8| {
+        source
+            .config
+            .arrays
+            .iter()
+            .find(|a| a.nal_unit_type == kind)
+            .and_then(|a| a.nalus.first().cloned())
+    };
+    let built = broadcast_bitstream::codec_config_ext::vvc_config_from_parameter_sets_with(
+        nal(VvcNalUnitType::VPS),
+        nal(VvcNalUnitType::SPS).expect("sps"),
+        nal(VvcNalUnitType::PPS),
+        options,
+    )
+    .expect("build");
+    let built_body = bytes_of(&built)[HEADER_LEN..].to_vec();
+    let source_body = vvcc_body(name);
+    if built_body != source_body {
+        let first_diff = built_body
+            .iter()
+            .zip(&source_body)
+            .position(|(a, b)| a != b);
+        panic!(
+            "{name}: built vvcC ({} bytes) != tool-written ({} bytes), first diff at {:?}\n  built:  {}\n  source: {}",
+            built_body.len(),
+            source_body.len(),
+            first_diff,
+            built_body
+                .iter()
+                .take(48)
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(""),
+            source_body
+                .iter()
+                .take(48)
+                .map(|b| format!("{b:02x}"))
+                .collect::<Vec<_>>()
+                .join(""),
+        );
+    }
+}
+
+#[test]
+fn the_vvcc_builder_reproduces_the_ffmpeg_record_byte_for_byte() {
+    let name = "ffmpeg-vvc-main10.mp4";
+    let data = test_fixtures::read(&format!("{DIR}/{name}"));
+    let source =
+        VvcConfigurationBox::parse_body(&find_box(&data, b"vvcC")[HEADER_LEN..]).expect("vvcC");
+    let nal = |kind: u8| {
+        source
+            .config
+            .arrays
+            .iter()
+            .find(|a| a.nal_unit_type == kind)
+            .and_then(|a| a.nalus.first().cloned())
+    };
+    let built = vvc_config_from_parameter_sets(
+        nal(VvcNalUnitType::VPS),
+        nal(VvcNalUnitType::SPS).expect("sps"),
+        nal(VvcNalUnitType::PPS),
+    )
+    .expect("build");
+    assert_eq!(
+        bytes_of(&built)[HEADER_LEN..].to_vec(),
+        vvcc_body(name),
+        "{name}: vvcC bytes"
+    );
+}
+
+/// The `vvi1` (in-band parameter sets) file carries the same record as
+/// `ffmpeg-vvc-main10.mp4` except that `array_completeness` is 0 on its SPS
+/// and PPS arrays (a `vvi1` constraint FFmpeg writes; the builder produces the
+/// `vvc1` form with completeness 1). Everything before the arrays is identical.
+#[test]
+fn the_ffmpeg_inband_record_is_the_same_record_with_incomplete_arrays() {
+    use broadcast_core::Parse;
+    let base = vvcc_body("ffmpeg-vvc-main10.mp4");
+    let inband = vvcc_body("ffmpeg-vvc-main10-inband.mp4");
+    let base_record = VvcDecoderConfigurationRecord::parse(&base).expect("base");
+    let inband_record = VvcDecoderConfigurationRecord::parse(&inband).expect("inband");
+    assert_eq!(base_record.arrays.len(), inband_record.arrays.len());
+    for (a, b) in base_record.arrays.iter().zip(&inband_record.arrays) {
+        assert_eq!((a.nal_unit_type, &a.nalus), (b.nal_unit_type, &b.nalus));
+        assert!(a.array_completeness);
+        assert!(!b.array_completeness);
+    }
+    // Same prefix bytes (everything up to num_of_arrays) and same array NALs;
+    // the only difference is the array_completeness bit of each array header.
+    let mut a = base_record.clone();
+    let mut b = inband_record.clone();
+    for (x, y) in a.arrays.iter_mut().zip(b.arrays.iter_mut()) {
+        x.array_completeness = false;
+        y.array_completeness = false;
+    }
+    assert_eq!(a, b, "records equal once array_completeness is ignored");
+}
+
+#[test]
+fn the_vvcc_builder_reproduces_the_gpac_record_byte_for_byte() {
+    use broadcast_bitstream::codec_config_ext::VvcConfigOptions;
+    for (name, length_size_minus_one) in [
+        ("gpac-vvc-main10.mp4", 3u8),
+        ("gpac-vvc-main10-len2.mp4", 1u8),
+    ] {
+        assert_vvcc_built_matches(name, VvcConfigOptions::gpac(length_size_minus_one));
+    }
 }
