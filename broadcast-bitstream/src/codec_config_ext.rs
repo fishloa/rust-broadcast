@@ -286,28 +286,116 @@ pub fn hevc_config_from_sps_pps_vps(
     }))
 }
 
-/// The `num_bytes_constraint_info` the builder writes, with a zero
-/// `general_constraint_info` block: one byte, as FFmpeg and the MPEG
-/// conformance files write (GPAC writes twelve zero bytes); see
-/// `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`.
+/// Hard-coded values a `vvcC` writer puts in the record fields that no
+/// parameter set carries. GPAC and FFmpeg write different values for each
+/// (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`):
+///
+/// - `constant_frame_rate`: FFmpeg and GPAC write 1, the conformance files 0;
+/// - `num_bytes_constraint_info`: FFmpeg 1 (with the zero byte of a
+///   `gci_present_flag == 0` constraint info), GPAC 12, conformance 1;
+/// - `max_picture_height`: FFmpeg keeps the coded `sps_pic_height_max_in_luma_samples`
+///   (184 for a 320x180 4:2:0 stream), GPAC subtracts the conformance window
+///   (180);
+/// - `avg_frame_rate`: 0 from both writers, 60 in the conformance files.
+///
+/// [`vvc_config_from_parameter_sets_with`] takes these choices from the
+/// caller, so a writer can be matched byte for byte; the default of
+/// [`vvc_config_from_parameter_sets`] is FFmpeg's form.
 #[cfg(feature = "vvc")]
-const VVC_PTL_CONSTRAINT_INFO_BYTES: u8 = 1;
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VvcConfigOptions {
+    constant_frame_rate: u8,
+    constraint_info_bytes: u8,
+    coded_picture_height: bool,
+    avg_frame_rate: u16,
+    length_size_minus_one: u8,
+}
 
-/// Build a `vvcC` configuration box from in-band VVC parameter sets.
+#[cfg(feature = "vvc")]
+impl VvcConfigOptions {
+    /// The record FFmpeg writes: `constant_frame_rate` 1, one zero
+    /// constraint-info byte, coded height, `avg_frame_rate` 0, four-byte NAL
+    /// lengths.
+    #[must_use]
+    pub const fn ffmpeg() -> Self {
+        Self {
+            constant_frame_rate: 1,
+            constraint_info_bytes: 1,
+            coded_picture_height: true,
+            avg_frame_rate: 0,
+            length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
+        }
+    }
+
+    /// The record GPAC writes: `constant_frame_rate` 1, twelve zero
+    /// constraint-info bytes, display height, `avg_frame_rate` 0, four-byte
+    /// NAL lengths (one-byte for `rfnalu:nal_length=2`).
+    #[must_use]
+    pub const fn gpac(length_size_minus_one: u8) -> Self {
+        Self {
+            constant_frame_rate: 1,
+            constraint_info_bytes: 12,
+            coded_picture_height: false,
+            avg_frame_rate: 0,
+            length_size_minus_one,
+        }
+    }
+
+    /// `constant_frame_rate` field (2 bits).
+    #[must_use]
+    pub const fn constant_frame_rate(&self) -> u8 {
+        self.constant_frame_rate
+    }
+
+    /// `num_bytes_constraint_info` when the SPS `gci_present_flag` is 0.
+    #[must_use]
+    pub const fn constraint_info_bytes(&self) -> u8 {
+        self.constraint_info_bytes
+    }
+
+    /// Whether `max_picture_height` keeps the coded height (else display).
+    #[must_use]
+    pub const fn coded_picture_height(&self) -> bool {
+        self.coded_picture_height
+    }
+
+    /// `avg_frame_rate` field (16 bits).
+    #[must_use]
+    pub const fn avg_frame_rate(&self) -> u16 {
+        self.avg_frame_rate
+    }
+
+    /// `length_size_minus_one`: 3 (four-byte lengths) or 1 (two-byte).
+    #[must_use]
+    pub const fn length_size_minus_one(&self) -> u8 {
+        self.length_size_minus_one
+    }
+}
+
+/// Build a `vvcC` configuration box from in-band VVC parameter sets, in
+/// FFmpeg's field form ([`VvcConfigOptions::ffmpeg`]).
 ///
 /// The record carries `ptl_present_flag` 1 with a `VvcPTLRecord` read from the
-/// SPS (profile, tier, level, `ptl_frame_only_constraint_flag`,
-/// `ptl_multilayer_enabled_flag`, no sublayer level, no constraint bytes),
-/// `ols_idx` 0, `num_sublayers` from `sps_max_sublayers_minus1`, the chroma
-/// format and bit depth, and the maximum picture size: the same shape GPAC,
-/// FFmpeg and the MPEG conformance files write for a single-layer track, which
-/// is what readers take profile, chroma and bit depth from
-/// (`private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`). The
-/// frame-rate fields stay 0 (unspecified). An SPS whose bit depth lies behind
-/// subpicture information, or that carries no PTL, gives a record with
-/// `ptl_present_flag` 0 instead, holding only the parameter sets. The VPS (when
-/// the stream has one) and PPS join the SPS as complete arrays in access-unit
-/// order.
+/// SPS `profile_tier_level(1, sps_max_sublayers_minus1)` (ITU-T H.266
+/// §7.3.3.1): profile, tier, level, the two constraint flags, the
+/// `general_constraints_info()` block (ITU-T H.266 §7.3.3.2) with its own
+/// byte length and bits, the sub-layer level flags and levels, and the sub
+/// profiles; `ols_idx` 0, `num_sublayers` from `sps_max_sublayers_minus1`, the
+/// chroma format and bit depth, and the maximum picture size. The frame-rate
+/// fields and `ptl_reserved_zero_bit` padding stay 0. An SPS whose bit depth
+/// lies behind subpicture information, or that carries no PTL, gives a record
+/// with `ptl_present_flag` 0 instead, holding only the parameter sets. The
+/// VPS (when the stream has one) and PPS join the SPS as complete arrays in
+/// access-unit order.
+///
+/// The `general_constraint_info` payload is the SPS `general_constraints_info()`
+/// bytes after its leading `gci_present_flag` (the two PTL constraint flags are
+/// the leading bits of the record's block): `gci_present_flag == 1` gives the
+/// 79 constraint flags plus `gci_num_additional_bits` and its bits, padded to
+/// the byte, with `num_bytes_constraint_info` = the GCI byte count; a zero
+/// flag gives the FFmpeg single zero byte. See
+/// `private/specs-verified/de-facto/isobmff/nal-video-isobmff.md`.
 ///
 /// # Errors
 /// The SPS does not decode.
@@ -316,6 +404,22 @@ pub fn vvc_config_from_parameter_sets(
     vps: Option<Vec<u8>>,
     sps: Vec<u8>,
     pps: Option<Vec<u8>>,
+) -> Result<VvcConfigurationBox> {
+    vvc_config_from_parameter_sets_with(vps, sps, pps, VvcConfigOptions::ffmpeg())
+}
+
+/// [`vvc_config_from_parameter_sets`] with the writer's free field choices
+/// taken from the caller ([`VvcConfigOptions`]).
+///
+/// # Errors
+/// The SPS does not decode, `length_size_minus_one` is not 0, 1 or 3, or the
+/// record does not serialize.
+#[cfg(feature = "vvc")]
+pub fn vvc_config_from_parameter_sets_with(
+    vps: Option<Vec<u8>>,
+    sps: Vec<u8>,
+    pps: Option<Vec<u8>>,
+    options: VvcConfigOptions,
 ) -> Result<VvcConfigurationBox> {
     let info = crate::sps::decode_vvc_sps(&sps)?;
     let mut arrays = Vec::new();
@@ -338,31 +442,81 @@ pub fn vvc_config_from_parameter_sets(
             alloc::vec![pps],
         ));
     }
-    let has_ptl = info.general_profile_idc() != 0 || info.general_level_idc() != 0;
-    let (ptl, bit_depth_minus8) = match info.bit_depth_minus8() {
-        Some(depth) if has_ptl => (
-            Some(VvcPtlRecord {
-                num_bytes_constraint_info: VVC_PTL_CONSTRAINT_INFO_BYTES,
-                general_profile_idc: info.general_profile_idc(),
-                general_tier_flag: info.general_tier_flag(),
-                general_level_idc: info.general_level_idc(),
-                ptl_frame_only_constraint_flag: info.ptl_frame_only_constraint_flag(),
-                ptl_multilayer_enabled_flag: info.ptl_multilayer_enabled_flag(),
-                general_constraint_info: alloc::vec![0; usize::from(VVC_PTL_CONSTRAINT_INFO_BYTES)],
-                sublayer_level_present: alloc::vec![
-                    false;
-                    usize::from(info.max_sublayers_minus1())
-                ],
-                sublayer_level_idc: Vec::new(),
-                sub_profile_idc: Vec::new(),
-            }),
-            depth,
-        ),
+    let (ptl, bit_depth_minus8) = match (info.ptl(), info.bit_depth_minus8()) {
+        (Some(source), Some(depth))
+            if source.general_profile_idc() != 0 || source.general_level_idc() != 0 =>
+        {
+            // `general_constraints_info()` is the RBSP from `gci_present_flag`
+            // to its byte alignment: bit 0 is the flag, and the two PTL
+            // constraint flags stand in front of the record's payload; so the
+            // payload bits are the flags followed by the GCI bits after bit 0.
+            // `gci_present_flag == 0`: one byte (the flags + 6 zero bits), the
+            // form FFmpeg writes.
+            let gci = source.general_constraint_info();
+            let (num_bytes_constraint_info, general_constraint_info) = if gci.is_empty() {
+                (
+                    options.constraint_info_bytes,
+                    alloc::vec![0u8; usize::from(options.constraint_info_bytes)],
+                )
+            } else {
+                // The SPS `general_constraints_info()` bytes start with
+                // `gci_present_flag` (1) and run to the byte alignment
+                // (ITU-T H.266 §7.3.3.2). The record's block is
+                // `ptl_frame_only_constraint_flag`, `ptl_multilayer_enabled_flag`,
+                // then `general_constraint_info` of `8*n - 2` bits. With the
+                // present flag 1, the record block is 8n bits:
+                // [fo, ml, 1, <the 79 flags, count, additional bits, alignment>]:
+                // a `1` bit is placed after the two flags and the remaining GCI
+                // bits after bit 0 follow, padded to a byte.
+                let mut bits = alloc::vec::Vec::with_capacity(gci.len() * u8::BITS as usize);
+                bits.push(source.ptl_frame_only_constraint_flag());
+                bits.push(source.ptl_multilayer_enabled_flag());
+                for (byte_idx, byte) in gci.iter().enumerate() {
+                    for bit in (0..u8::BITS as usize).rev() {
+                        if byte_idx == 0 && bit == u8::BITS as usize - 1 {
+                            // `gci_present_flag` = 1 sits right after the two flags.
+                            bits.push(true);
+                        } else {
+                            bits.push((byte >> bit) & 1 != 0);
+                        }
+                    }
+                }
+                while !bits.len().is_multiple_of(u8::BITS as usize) {
+                    bits.push(false);
+                }
+                let mut bytes = alloc::vec![0u8; bits.len() / u8::BITS as usize];
+                for (i, &bit) in bits.iter().enumerate() {
+                    if bit {
+                        bytes[i / u8::BITS as usize] |=
+                            1 << (u8::BITS as usize - 1 - (i % u8::BITS as usize));
+                    }
+                }
+                (
+                    broadcast_core::len::fit_u8(bytes.len(), "num_bytes_constraint_info")?,
+                    bytes,
+                )
+            };
+            (
+                Some(VvcPtlRecord {
+                    num_bytes_constraint_info,
+                    general_profile_idc: source.general_profile_idc(),
+                    general_tier_flag: source.general_tier_flag(),
+                    general_level_idc: source.general_level_idc(),
+                    ptl_frame_only_constraint_flag: source.ptl_frame_only_constraint_flag(),
+                    ptl_multilayer_enabled_flag: source.ptl_multilayer_enabled_flag(),
+                    general_constraint_info,
+                    sublayer_level_present: source.ptl_sublayer_level_present_flag().to_vec(),
+                    sublayer_level_idc: source.sublayer_level_idc().to_vec(),
+                    sub_profile_idc: source.general_sub_profile_idc().to_vec(),
+                }),
+                depth,
+            )
+        }
         _ => (None, 0),
     };
     let ptl_present = ptl.is_some();
     checked(VvcConfigurationBox::new(VvcDecoderConfigurationRecord {
-        length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
+        length_size_minus_one: options.length_size_minus_one,
         ptl_present,
         ols_idx: 0,
         num_sublayers: if ptl_present {
@@ -370,7 +524,11 @@ pub fn vvc_config_from_parameter_sets(
         } else {
             0
         },
-        constant_frame_rate: 0,
+        constant_frame_rate: if ptl_present {
+            options.constant_frame_rate
+        } else {
+            0
+        },
         chroma_format_idc: if ptl_present {
             info.chroma_format_idc()
         } else {
@@ -384,11 +542,19 @@ pub fn vvc_config_from_parameter_sets(
             0
         },
         max_picture_height: if ptl_present {
-            u16::try_from(info.height()).unwrap_or(0)
+            if options.coded_picture_height {
+                u16::try_from(info.height()).unwrap_or(0)
+            } else {
+                u16::try_from(info.display_height()).unwrap_or(0)
+            }
         } else {
             0
         },
-        avg_frame_rate: 0,
+        avg_frame_rate: if ptl_present {
+            options.avg_frame_rate
+        } else {
+            0
+        },
         arrays,
     }))
 }

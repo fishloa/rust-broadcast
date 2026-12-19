@@ -200,6 +200,13 @@ pub(super) fn plan_plans_with(
             CodecConfig::Ac4 { config, .. } => {
                 alloc::vec![ac4_descriptor(&config.ac4_dsi)?]
             }
+            // ETSI TS 101 154 V2.10.1 §4.1.8.33: the VVC_video_descriptor
+            // shall be present in the PMT for stream_type 0x33, derived from
+            // the SPS (H.222.0 §2.6.129–2.6.130).
+            CodecConfig::Vvc { config, .. } => match vvc_video_descriptor(&config.config) {
+                Some(d) => alloc::vec![d],
+                None => Vec::new(),
+            },
             _ => Vec::new(),
         };
         // A mapped data track's descriptor loop is on its identity, so a

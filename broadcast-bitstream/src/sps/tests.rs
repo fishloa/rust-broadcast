@@ -1157,6 +1157,246 @@ mod vvc_tests {
     }
 
     // -------------------------------------------------------------------
+    // VVC SPS PTL / VUI (#5061)
+    // -------------------------------------------------------------------
+
+    /// The `ffmpeg-vvc-main10.mp4` SPS: PTL 1/false/32, GCI absent (flag 0),
+    /// 5 sub-layer flags all 0, no sub profiles, bit depth 2, coded size
+    /// 320x184 with a conformance window giving 320x180, and a VUI payload
+    /// that carries no VUI payload (`sps_vui_parameters_present_flag` 0, so
+    /// the H.274 flags are unknown and the colour description absent).
+    #[test]
+    fn vvc_sps_fixture_ptl_and_vui() {
+        let mp4 = test_fixtures::read("mp4/nal-video/ffmpeg-vvc-main10.mp4");
+        let pos = mp4.windows(4).position(|w| w == b"vvcC").unwrap();
+        let body = &mp4[pos + 8..];
+        let i = body.windows(2).position(|w| w == [0x00, 0x79]).unwrap();
+        let len = usize::from(u16::from_be_bytes([body[i - 2], body[i - 1]]));
+        let info = decode_vvc_sps(&body[i..i + len]).expect("fixture SPS");
+        let ptl = info.ptl().expect("PTL present");
+        assert_eq!(ptl.general_profile_idc(), 1);
+        assert!(!ptl.general_tier_flag());
+        assert_eq!(ptl.general_level_idc(), 32);
+        assert!(ptl.ptl_frame_only_constraint_flag());
+        assert!(!ptl.ptl_multilayer_enabled_flag());
+        assert!(
+            ptl.general_constraint_info().is_empty(),
+            "gci_present_flag 0"
+        );
+        assert_eq!(
+            ptl.ptl_sublayer_level_present_flag(),
+            &[false; 5],
+            "five sub-layers, none with a level"
+        );
+        assert!(ptl.sublayer_level_idc().is_empty());
+        assert!(ptl.general_sub_profile_idc().is_empty());
+        assert_eq!((info.width(), info.height()), (320, 184));
+        assert_eq!((info.display_width(), info.display_height()), (320, 180));
+        assert_eq!(info.bit_depth_minus8(), Some(2));
+        assert_eq!(
+            info.vui_progressive_source_flag(),
+            None,
+            "no VUI payload in this SPS"
+        );
+        assert_eq!(info.vui_interlaced_source_flag(), None);
+        assert_eq!(info.colour_description(), None);
+        assert_eq!(info.sps_field_seq_flag(), Some(false));
+    }
+
+    /// A synthetic SPS whose PTL carries two sub profiles and one present
+    /// sub-layer level, and whose VUI payload carries a colour description:
+    /// the PTL record and the VUI triple come back as written (H.266
+    /// §7.3.3.1, §7.3.2.21).
+    #[test]
+    fn vvc_sps_ptl_sub_profiles_sublayer_level_and_vui_colour() {
+        const GCI_FLAG_BITS: u32 = 3 + 4 + 2 + 16 + 2 + 43;
+        let mut s = BitWriter::new();
+        s.u(8, 0); // sps_seq_parameter_set_id, sps_video_parameter_set_id
+        s.u(3, 3); // sps_max_sublayers_minus1 = 3 (4 sub-layers)
+        s.u(2, 1); // sps_chroma_format_idc
+        s.u(2, 0); // sps_log2_ctu_size_minus5
+        s.bit(true); // sps_ptl_dpb_hrd_params_present_flag
+        s.u(7, 3); // general_profile_idc
+        s.bit(true); // general_tier_flag
+        s.u(8, 64); // general_level_idc
+        s.bit(true); // ptl_frame_only_constraint_flag
+        s.bit(false); // ptl_multilayer_enabled_flag
+        s.bit(true); // gci_present_flag
+        // GCI: gci_no_sao... make 3 general flags + bitdepth idc (4) +
+        // chroma idc (2) + 16 + 2 + 43 flags all zero except the first one.
+        s.bit(true); // gci_intra_only_constraint_flag
+        for _ in 1..GCI_FLAG_BITS {
+            s.bit(false);
+        }
+        s.u(8, 2); // gci_num_additional_bits = 2 (no extra flags, 2 reserved)
+        s.bit(true); // gci_reserved_bit[0]
+        s.bit(false); // gci_reserved_bit[1]
+        while !s.aligned() {
+            s.bit(false);
+        }
+        // ptl_sublayer_level_present_flag[i], i = 2..0: [1, 0, 1]
+        s.bit(true);
+        s.bit(false);
+        s.bit(true);
+        while !s.aligned() {
+            s.bit(false);
+        }
+        // sublayer_level_idc[i] for present i (i = 2, 0): 0x20, 0x1E
+        s.u(8, 0x20);
+        s.u(8, 0x1E);
+        s.u(8, 2); // ptl_num_sub_profiles
+        s.u(32, 0x1234_5678);
+        s.u(32, 0x0000_000A);
+        s.bit(false); // sps_gdr_enabled_flag
+        s.bit(false); // sps_ref_pic_resampling_enabled_flag
+        s.ue(640);
+        s.ue(360);
+        s.bit(true); // sps_conformance_window_flag
+        s.ue(0); // left
+        s.ue(0); // right
+        s.ue(0); // top
+        s.ue(4); // bottom (4 * 2 = 8 luma lines for 4:2:0)
+        s.bit(false); // sps_subpic_info_present_flag
+        s.ue(2); // sps_bitdepth_minus8
+        s.bit(false); // sps_entropy_coding_sync_enabled_flag
+        s.bit(false); // sps_entry_point_offsets_present_flag
+        s.u(4, 0); // sps_log2_max_pic_order_cnt_lsb_minus4
+        s.bit(false); // sps_poc_msb_cycle_flag
+        s.u(2, 0); // sps_num_extra_ph_bytes
+        s.u(2, 0); // sps_num_extra_sh_bytes
+        // sps_ptl_dpb_hrd_params_present_flag: sublayer_dpb_params_flag (max>0)
+        s.bit(false);
+        // dpb_parameters(3, 0): one record, at i = 3
+        s.ue(4);
+        s.ue(2);
+        s.ue(0);
+        // Coding tool flags (§7.3.2.4). Minimal: no partitions.
+        s.ue(0); // sps_log2_min_luma_coding_block_size_minus2
+        s.bit(false); // sps_partition_constraints_override_enabled_flag
+        s.ue(0); // log2_diff_min_qt_min_cb_intra_slice_luma
+        s.ue(0); // max_mtt_hierarchy_depth_intra_slice_luma
+        s.bit(false); // sps_qtbtt_dual_tree_intra_flag (chroma != 0)
+        s.ue(0); // log2_diff_min_qt_min_cb_inter_slice
+        s.ue(0); // max_mtt_hierarchy_depth_inter_slice
+        // CTB size = 1 << (0 + 5) = 32: not > 32, so no max_luma_transform_64
+        s.bit(false); // sps_transform_skip_enabled_flag
+        s.bit(false); // sps_mts_enabled_flag
+        s.bit(false); // sps_lfnst_enabled_flag
+        s.bit(false); // sps_joint_cbcr_enabled_flag
+        s.bit(true); // sps_same_qp_table_for_chroma_flag
+        s.ue(0); // sps_qp_table_start_minus26 (se)
+        s.ue(0); // sps_num_points_in_qp_table_minus1
+        s.ue(0); // sps_delta_qp_in_val_minus1[0][0]
+        s.ue(0); // sps_delta_qp_diff_val[0][0]
+        s.bit(false); // sps_sao_enabled_flag
+        s.bit(false); // sps_alf_enabled_flag
+        s.bit(false); // sps_lmcs_enabled_flag
+        s.bit(false); // sps_weighted_pred_flag
+        s.bit(false); // sps_weighted_bipred_flag
+        s.bit(false); // sps_long_term_ref_pics_flag
+        s.bit(false); // sps_idr_rpl_present_flag
+        s.bit(true); // sps_rpl1_same_as_rpl0_flag
+        s.ue(0); // sps_num_ref_pic_lists[0]
+        s.bit(false); // sps_ref_wraparound_enabled_flag
+        s.bit(false); // sps_temporal_mvp_enabled_flag
+        s.bit(false); // sps_amvr_enabled_flag
+        s.bit(false); // sps_bdof_enabled_flag
+        s.bit(false); // sps_smvd_enabled_flag
+        s.bit(false); // sps_dmvr_enabled_flag
+        s.bit(false); // sps_mmvd_enabled_flag
+        s.ue(0); // sps_six_minus_max_num_merge_cand -> MaxNumMergeCand 6
+        s.bit(false); // sps_sbt_enabled_flag
+        s.bit(false); // sps_affine_enabled_flag
+        s.bit(false); // sps_bcw_enabled_flag
+        s.bit(false); // sps_ciip_enabled_flag
+        s.bit(false); // sps_gpm_enabled_flag (MaxNumMergeCand >= 2)
+        s.ue(0); // sps_log2_parallel_merge_level_minus2
+        s.bit(false); // sps_isp_enabled_flag
+        s.bit(false); // sps_mrl_enabled_flag
+        s.bit(false); // sps_mip_enabled_flag
+        s.bit(false); // sps_cclm_enabled_flag
+        s.bit(false); // sps_chroma_horizontal_collocated_flag
+        s.bit(false); // sps_chroma_vertical_collocated_flag
+        s.bit(false); // sps_palette_enabled_flag
+        s.bit(false); // sps_ibc_enabled_flag
+        s.bit(false); // sps_ladf_enabled_flag
+        s.bit(false); // sps_explicit_scaling_list_enabled_flag
+        s.bit(false); // sps_dep_quant_enabled_flag
+        s.bit(false); // sps_sign_data_hiding_enabled_flag
+        s.bit(false); // sps_virtual_boundaries_enabled_flag
+        // sps_timing_hrd_params_present_flag:
+        s.bit(false);
+        s.bit(false); // sps_field_seq_flag
+        s.bit(true); // sps_vui_parameters_present_flag
+        // VUI payload: progressive=0, interlaced=0, non_packed=1,
+        // non_projected=0, aspect_ratio_present=0, overscan_present=0,
+        // colour_description_present=1, primaries=9, transfer=16, matrix=9,
+        // full_range=0, chroma_loc=0.
+        let mut payload = BitWriter::new();
+        payload.bit(false); // vui_progressive_source_flag
+        payload.bit(false); // vui_interlaced_source_flag
+        payload.bit(true); // vui_non_packed_constraint_flag
+        payload.bit(false); // vui_non_projected_constraint_flag
+        payload.bit(false); // vui_aspect_ratio_info_present_flag
+        payload.bit(false); // vui_overscan_info_present_flag
+        payload.bit(true); // vui_colour_description_present_flag
+        payload.u(8, 9); // vui_colour_primaries
+        payload.u(8, 16); // vui_transfer_characteristics
+        payload.u(8, 9); // vui_matrix_coeffs
+        payload.bit(false); // vui_full_range_flag
+        payload.bit(false); // vui_chroma_loc_info_present_flag
+        while !payload.aligned() {
+            payload.bit(false);
+        }
+        let vui = payload.finish();
+        s.ue(vui.len() as u64 - 1);
+        while !s.aligned() {
+            s.bit(false);
+        }
+        for byte in &vui {
+            s.u(8, u64::from(*byte));
+        }
+        s.bit(false); // sps_extension_flag
+        s.bit(true); // rbsp_stop_one_bit
+        while !s.aligned() {
+            s.bit(false);
+        }
+        let rbsp = s.finish();
+        let mut nal = alloc::vec![0x00, 0x00];
+        nal.extend_from_slice(&rbsp);
+        nal[1] = 15 << 3;
+        let info = decode_vvc_sps(&nal).expect("synthetic SPS");
+        let ptl = info.ptl().expect("PTL");
+        assert_eq!(ptl.general_profile_idc(), 3);
+        assert!(ptl.general_tier_flag());
+        assert_eq!(ptl.general_level_idc(), 64);
+        assert!(ptl.ptl_frame_only_constraint_flag());
+        assert!(!ptl.ptl_multilayer_enabled_flag());
+        // gci_present_flag + the flags block + count + reserved bits + pad.
+        let gci = ptl.general_constraint_info();
+        assert!(!gci.is_empty(), "GCI present");
+        assert_eq!(gci[0] >> 7, 1, "gci_present_flag is the leading bit");
+        assert_eq!(gci[0] & 0x40, 0x40, "gci_intra_only_constraint_flag");
+        assert_eq!(ptl.ptl_sublayer_level_present_flag(), &[true, false, true]);
+        assert_eq!(ptl.sublayer_level_idc(), &[0x20, 0x1E]);
+        assert_eq!(ptl.general_sub_profile_idc(), &[0x1234_5678, 10]);
+        assert_eq!((info.width(), info.height()), (640, 360));
+        assert_eq!((info.display_width(), info.display_height()), (640, 352));
+        let colour = info.colour_description().expect("colour description");
+        assert_eq!(colour.colour_primaries(), 9);
+        assert_eq!(colour.transfer_characteristics(), 16);
+        assert_eq!(colour.matrix_coeffs(), 9);
+        assert_eq!(
+            info.vui_progressive_source_flag(),
+            Some(false),
+            "{:?}",
+            info
+        );
+        assert_eq!(info.vui_interlaced_source_flag(), Some(false));
+        assert_eq!(info.vui_non_packed_constraint_flag(), Some(true));
+    }
+
+    // -------------------------------------------------------------------
     // Hostile SPS field bounds (P0 batch B, item 5)
     // -------------------------------------------------------------------
 }

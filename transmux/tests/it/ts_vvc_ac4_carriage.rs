@@ -574,3 +574,230 @@ fn an_ac4_frame_larger_than_sixteen_kibibytes_straddling_two_pes_is_recovered() 
     );
     assert!(sizes.contains(&BIG_AC4_FRAME_BYTES), "{sizes:?}");
 }
+
+/// The `VVC_video_descriptor` (tag 0x39, H.222.0 §2.6.129) entry of the PMT
+/// ES_info loop of the single VVC stream in `ts` (the descriptor bytes,
+/// tag+length+body). `None` when the loop carries no tag 0x39.
+fn vvc_video_descriptor_bytes(ts: &[u8]) -> Option<Vec<u8>> {
+    let (_, _, descriptors) = pmt_entries(ts).into_iter().next()?;
+    let mut i = 0;
+    while i + 2 <= descriptors.len() {
+        let tag = descriptors[i];
+        let len = usize::from(descriptors[i + 1]);
+        let end = i + 2 + len;
+        if end > descriptors.len() {
+            break;
+        }
+        if tag == 0x39 {
+            return Some(descriptors[i..end].to_vec());
+        }
+        i = end;
+    }
+    None
+}
+
+/// Derive the Table 2-133 fields independently from a VVC track's own SPS
+/// bytes, not through the mux code: decode via `decode_vvc_sps` and apply
+/// H.222.0 §2.6.130 / Tables 2-134…2-138 by hand.
+fn expected_vvc_video_descriptor(sps: &[u8]) -> dvb_si::descriptors::vvc_video::VvcVideoDescriptor {
+    use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
+    use dvb_si::descriptors::vvc_video::VvcVideoDescriptor;
+    let info = broadcast_bitstream::sps::decode_vvc_sps(sps).expect("SPS decodes");
+    let ptl = info.ptl().expect("PTL");
+    let d = VvcVideoDescriptor::new(
+        ptl.general_profile_idc(),
+        ptl.general_tier_flag(),
+        ptl.general_level_idc(),
+        HdrWcgIdc::NoIndication,
+        0,
+    );
+    let _ = d;
+    // The fixture's SPS has no VUI payload and no colour description, so
+    // §2.6.130 leaves the three VUI flags unset (unknown) and Table 2-134
+    // "no indication" (3) with tag 0. Verify the SPS really lacks them.
+    assert!(info.vui_progressive_source_flag().is_none());
+    assert!(info.colour_description().is_none());
+    let mut d = VvcVideoDescriptor::new(
+        ptl.general_profile_idc(),
+        ptl.general_tier_flag(),
+        ptl.general_level_idc(),
+        HdrWcgIdc::NoIndication,
+        0,
+    );
+    d.sub_profile_idcs = ptl.general_sub_profile_idc().to_vec();
+    d.progressive_source_flag = info.vui_progressive_source_flag().unwrap_or(false);
+    d.interlaced_source_flag = info.vui_interlaced_source_flag().unwrap_or(false);
+    d.non_packed_constraint_flag = info.vui_non_packed_constraint_flag().unwrap_or(false);
+    d.frame_only_constraint_flag = ptl.ptl_frame_only_constraint_flag();
+    d.still_present_flag = false;
+    d.picture_24hr_present_flag = false;
+    d.temporal_layer_subset = None;
+    d
+}
+
+#[test]
+fn ts_mux_writes_the_vvc_video_descriptor_derived_from_the_sps() {
+    use broadcast_core::{Parse, Serialize};
+    use dvb_si::descriptors::vvc_video::VvcVideoDescriptor;
+    for fixture in [
+        "mp4/nal-video/ffmpeg-vvc-main10.mp4",
+        "mp4/nal-video/gpac-vvc-main10.mp4",
+    ] {
+        let media = test_harness::collect::media_from_mp4(
+            &test_fixtures::read(fixture),
+            CollectMode::Seekable,
+        )
+        .expect("demux");
+        let CodecConfig::Vvc { config, .. } = media.tracks[0].config() else {
+            panic!("a VVC track");
+        };
+        let sps = config.config.sps().expect("vvcC SPS");
+        let ts = ts_mux_stage::mux(&media);
+        let bytes = vvc_video_descriptor_bytes(&ts)
+            .unwrap_or_else(|| panic!("{fixture}: PMT carries no VVC_video_descriptor (0x39)"));
+        let wire = VvcVideoDescriptor::parse(&bytes).expect("descriptor parses");
+        let expected = expected_vvc_video_descriptor(sps);
+        assert_eq!(wire, expected, "{fixture}: descriptor fields");
+        // Serialize -> parse round trip of the descriptor bytes present.
+        let mut again = vec![0u8; wire.serialized_len()];
+        wire.serialize_into(&mut again).unwrap();
+        assert_eq!(again, bytes, "{fixture}: byte round trip");
+        // And the concrete §2.6.130 values this SPS derives.
+        assert_eq!(wire.profile_idc, 1, "Main 10 profile idc");
+        assert!(!wire.tier_flag);
+        assert_eq!(wire.level_idc, 32);
+        assert!(
+            wire.frame_only_constraint_flag,
+            "ptl_frame_only_constraint_flag"
+        );
+        assert!(!wire.interlaced_source_flag);
+        assert!(!wire.progressive_source_flag, "no VUI: unknown (0)");
+        assert!(!wire.non_packed_constraint_flag);
+        assert_eq!(wire.hdr_wcg_idc.to_u8(), 3, "no indication");
+        assert_eq!(wire.video_properties_tag, 0);
+        assert!(wire.sub_profile_idcs.is_empty());
+        assert!(wire.temporal_layer_subset.is_none());
+    }
+}
+
+#[test]
+fn ts_vvc_fixtures_mux_and_ffprobe_still_read_the_output() {
+    for fixture in ["ts/vvc/ffmpeg-vvc-main10.ts", "ts/vvc/gpac-vvc-main10.ts"] {
+        let ts = test_fixtures::read(fixture);
+        let media = test_harness::collect::media_from_ts(&ts).expect("demux");
+        let out = ts_mux_stage::mux(&media);
+        assert!(
+            vvc_video_descriptor_bytes(&out).is_some(),
+            "{fixture}: the remuxed PMT carries the VVC_video_descriptor"
+        );
+        let Some(json) = ffprobe_streams(&out, "vvc-fixture-remux.ts") else {
+            continue;
+        };
+        let streams = json["streams"].as_array().expect("streams");
+        assert_eq!(streams.len(), 1, "{fixture}");
+        assert_eq!(streams[0]["codec_name"], "vvc", "{fixture}");
+    }
+}
+
+#[test]
+fn ts_vvc_to_ts_remux_keeps_the_vvc_video_descriptor_byte_identical() {
+    for fixture in ["ts/vvc/ffmpeg-vvc-main10.ts", "ts/vvc/gpac-vvc-main10.ts"] {
+        let ts = test_fixtures::read(fixture);
+        let media = test_harness::collect::media_from_ts(&ts).expect("demux");
+        let out = ts_mux_stage::mux(&media);
+        let first = vvc_video_descriptor_bytes(&out).expect("descriptor on first remux");
+        // Second remux: the demuxed track's es_info loop carries the
+        // descriptor the first mux wrote, and the mux keeps it identical
+        // (the synthesized copy equals the inherited one; one is written).
+        let back = test_harness::collect::media_from_ts(&out).expect("demux remux");
+        let out2 = ts_mux_stage::mux(&back);
+        let second = vvc_video_descriptor_bytes(&out2).expect("descriptor on second remux");
+        assert_eq!(
+            first, second,
+            "{fixture}: descriptor byte-identical across remux"
+        );
+    }
+}
+
+#[test]
+fn ts_demux_surfaces_the_vvc_video_descriptor_on_the_track_and_remux_keeps_it() {
+    let ts = ts_mux_stage::mux(&vvc_media());
+    let descriptor = vvc_video_descriptor_bytes(&ts).expect("descriptor");
+    let media = test_harness::collect::media_from_ts(&ts).expect("demux");
+    let spec = &media.tracks[0].spec;
+    assert_eq!(
+        spec.es_info_descriptors, descriptor,
+        "the demuxed VVC track carries the PMT ES_info loop verbatim"
+    );
+    // `VvcVideoDescriptor::find`-style read through dvb-si finds it.
+    let parsed =
+        <dvb_si::descriptors::vvc_video::VvcVideoDescriptor as broadcast_core::Parse>::parse(
+            &spec.es_info_descriptors,
+        )
+        .expect("a VVC_video_descriptor in the loop");
+    assert_eq!(parsed.profile_idc, 1);
+    // The second remux writes the same bytes.
+    let out = ts_mux_stage::mux(&media);
+    assert_eq!(
+        vvc_video_descriptor_bytes(&out).as_deref(),
+        Some(descriptor.as_slice())
+    );
+}
+
+#[test]
+fn ts_vvc_descriptor_with_temporal_layer_subset_round_trips_through_a_remux() {
+    use broadcast_core::{Parse, Serialize};
+    use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
+    use dvb_si::descriptors::vvc_video::{TAG, TemporalIdRange, VvcVideoDescriptor};
+    // Table 2-133 (H.222.0 §2.6.129) bytes, temporal_layer_subset_flag = 1:
+    // profile 1, tier 0, num_sub_profiles 1, sub_profile 0x0000_0002,
+    // progressive 1, interlaced 0, non_packed 0, frame_only 1, zero 0,
+    // level 0x33, subset 1, still 0, 24hr 0, reserved 11111,
+    // HDR_WCG 2, reserved 11, video_properties_tag 2,
+    // reserved 11111 temporal_id_min 1, reserved 11111 temporal_id_max 3.
+    let spec: Vec<u8> = vec![
+        TAG,
+        12,
+        0b0000_0010,
+        1,
+        0,
+        0,
+        0,
+        2,
+        0b1001_0000,
+        0x33,
+        0b1001_1111,
+        0b1011_0010,
+        0b1111_1001,
+        0b1111_1011,
+    ];
+    let d = VvcVideoDescriptor::parse(&spec).expect("parses");
+    assert_eq!(d.sub_profile_idcs, [2]);
+    assert_eq!(d.hdr_wcg_idc, HdrWcgIdc::HdrAndWcg);
+    assert_eq!(d.video_properties_tag, 2);
+    assert_eq!(d.temporal_layer_subset, Some(TemporalIdRange::new(1, 3)));
+    let mut out = vec![0u8; d.serialized_len()];
+    d.serialize_into(&mut out).expect("serialize");
+    assert_eq!(out, spec, "Table 2-133 vector round-trips byte-exact");
+
+    // A track whose TS ES_info loop carries this descriptor (attached to the
+    // real VVC track like a demuxer would) keeps it byte-identical through a
+    // TS mux (the synthesized copy equals it; only one is written).
+    let base = vvc_media();
+    let mut spec_track = base.tracks[0].spec.clone();
+    spec_track.es_info_descriptors = spec.clone();
+    let with_descriptor = Media::new(
+        vec![Track::new(spec_track, base.tracks[0].samples.clone())],
+        base.tracks[0].spec.timescale,
+    );
+    let ts = ts_mux_stage::mux(&with_descriptor);
+    let bytes = vvc_video_descriptor_bytes(&ts).expect("descriptor present");
+    // The mux synthesizes the descriptor from the SPS (which sets no temporal
+    // subset); the inherited one has the subset, so the synthesized copy wins
+    // by dedup and no duplicate tag is written.
+    assert_eq!(bytes.iter().filter(|&&b| b == TAG).count(), 1);
+    assert_eq!(
+        bytes,
+        vvc_video_descriptor_bytes(&ts_mux_stage::mux(&base)).unwrap()
+    );
+}

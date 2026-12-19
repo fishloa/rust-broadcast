@@ -234,6 +234,149 @@ fn mpegh_3daudio_descriptor(
         .map_err(|_| Error::InvalidInput("MPEG-H_3dAudio_descriptor does not encode"))
 }
 
+// ── VVC_video_descriptor (H.222.0 §2.6.129–2.6.130, Table 2-133) ───────────
+
+/// `vui_*_source_flag` value that §2.6.130 reads as "unknown, unspecified or
+/// external" (the H.274 inferred value when the SPS carries no VUI payload).
+const VVC_SOURCE_FLAG_UNKNOWN: bool = false;
+/// `HDR_WCG_idc` "no indication" (Table 2-134 value 3).
+const VVC_HDR_WCG_NONE: dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc =
+    dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc::NoIndication;
+/// `video_properties_tag` "not specified or unknown" (Tables 2-135…2-138 row 0).
+const VVC_VIDEO_PROPERTIES_UNKNOWN: u8 = 0;
+/// `video_properties_tag` "BT709_YCC" — HDR_WCG_idc 0 (SDR), Table 2-135 row 1.
+const VVC_VPT_SDR_BT709_YCC: u8 = 1;
+/// `video_properties_tag` "BT709_RGB" — Table 2-135 row 2 (`matrix 0`).
+const VVC_VPT_SDR_BT709_RGB: u8 = 2;
+/// `video_properties_tag` "BT2020_YCC_NCL" — WCG, Table 2-136 row 1.
+const VVC_VPT_WCG_BT2020_YCC: u8 = 1;
+/// `video_properties_tag` "BT2100_PQ_YCC" — HDR/WCG, Table 2-137 row 1.
+const VVC_VPT_HDR_PQ_YCC: u8 = 1;
+/// `video_properties_tag` "BT2100_HLG_YCC" — HDR/WCG, Table 2-137 row 2.
+const VVC_VPT_HDR_HLG_YCC: u8 = 2;
+/// `video_properties_tag` "BT2100_PQ_ICTCP" — HDR/WCG, Table 2-137 row 3.
+const VVC_VPT_HDR_PQ_ICTCP: u8 = 3;
+/// `video_properties_tag` "FRP3D65_YCC" — WCG, Table 2-136 row 4.
+const VVC_VPT_WCG_FRP3D65_YCC: u8 = 4;
+/// `HDR_WCG_idc` 2 requires `sps_bitdepth_minus8 >= 2` (§2.6.130).
+const VVC_HDR_MIN_BIT_DEPTH_MINUS8: u8 = 2;
+
+/// Colour-description CICP codes `video_properties_tag` tables are keyed on
+/// (H.273): BT.709 primaries, BT.2020 primaries, BT.2100 PQ and HLG transfer,
+/// identity matrix, BT.709 / BT.2020 NCL matrix, P3D65 primaries, BT.2020
+/// transfer.
+const VVC_PRIMARIES_BT709: u8 = 1;
+const VVC_PRIMARIES_BT2020: u8 = 9;
+const VVC_PRIMARIES_P3D65: u8 = 12;
+const VVC_TRANSFER_BT709: u8 = 1;
+const VVC_TRANSFER_BT2020_10: u8 = 14;
+const VVC_TRANSFER_PQ: u8 = 16;
+const VVC_TRANSFER_HLG: u8 = 18;
+const VVC_MATRIX_IDENTITY: u8 = 0;
+const VVC_MATRIX_BT709: u8 = 1;
+/// BT.601-7 525 matrix (H.273 Table 4), the `FRP3D65_YCC` WCG tag row.
+const VVC_MATRIX_BT601_525: u8 = 6;
+const VVC_MATRIX_BT2020_NCL: u8 = 9;
+const VVC_MATRIX_ICTCP: u8 = 14;
+
+/// Derive `HDR_WCG_idc` and `video_properties_tag` from the SPS colour
+/// description per H.222.0 §2.6.130 Table 2-134 and the four tag tables
+/// 2-135…2-138. Without a colour description or for an unlisted combination,
+/// value 3 ("no indication") and tag 0 ("not specified or unknown").
+fn vvc_hdr_wcg_and_video_properties(
+    colour: Option<&broadcast_bitstream::sps::VvcColourDescription>,
+    bit_depth_minus8: Option<u8>,
+) -> (dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc, u8) {
+    use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
+    let Some(c) = colour else {
+        return (HdrWcgIdc::NoIndication, VVC_VIDEO_PROPERTIES_UNKNOWN);
+    };
+    let (p, t, m) = (
+        c.colour_primaries(),
+        c.transfer_characteristics(),
+        c.matrix_coeffs(),
+    );
+    let hdr_ok = bit_depth_minus8.unwrap_or(0) >= VVC_HDR_MIN_BIT_DEPTH_MINUS8;
+    if p == VVC_PRIMARIES_BT2020 && hdr_ok && (t == VVC_TRANSFER_PQ || t == VVC_TRANSFER_HLG) {
+        let tag = match (t, m) {
+            (VVC_TRANSFER_PQ, VVC_MATRIX_BT2020_NCL) => VVC_VPT_HDR_PQ_YCC,
+            (VVC_TRANSFER_HLG, VVC_MATRIX_BT2020_NCL) => VVC_VPT_HDR_HLG_YCC,
+            (VVC_TRANSFER_PQ, VVC_MATRIX_ICTCP) => VVC_VPT_HDR_PQ_ICTCP,
+            (VVC_TRANSFER_PQ, VVC_MATRIX_IDENTITY) => 4,
+            (VVC_TRANSFER_HLG, VVC_MATRIX_IDENTITY) => 5,
+            _ => 0,
+        };
+        return (HdrWcgIdc::HdrAndWcg, tag);
+    }
+    if p == VVC_PRIMARIES_BT2020 && t == VVC_TRANSFER_BT2020_10 {
+        let tag = match m {
+            VVC_MATRIX_BT2020_NCL => VVC_VPT_WCG_BT2020_YCC,
+            VVC_MATRIX_IDENTITY => 2,
+            _ => 0,
+        };
+        return (HdrWcgIdc::WcgOnly, tag);
+    }
+    if p == VVC_PRIMARIES_P3D65 && t == VVC_TRANSFER_BT709 && m == VVC_MATRIX_BT601_525 {
+        return (HdrWcgIdc::WcgOnly, VVC_VPT_WCG_FRP3D65_YCC);
+    }
+    if p == VVC_PRIMARIES_BT709 && t == VVC_TRANSFER_BT709 {
+        let tag = match m {
+            VVC_MATRIX_BT709 => VVC_VPT_SDR_BT709_YCC,
+            VVC_MATRIX_IDENTITY => VVC_VPT_SDR_BT709_RGB,
+            _ => 0,
+        };
+        return (HdrWcgIdc::Sdr, tag);
+    }
+    if p == VVC_PRIMARIES_BT709 && t == VVC_TRANSFER_BT709 && m == VVC_MATRIX_BT709 {
+        return (HdrWcgIdc::Sdr, VVC_VPT_SDR_BT709_YCC);
+    }
+    let _ = (VVC_SOURCE_FLAG_UNKNOWN, VVC_HDR_WCG_NONE);
+    (HdrWcgIdc::NoIndication, VVC_VIDEO_PROPERTIES_UNKNOWN)
+}
+
+/// Build the `VVC_video_descriptor` ES_info entry (H.222.0 §2.6.129, Table
+/// 2-133) for a VVC track, derived from the SPS as §2.6.130 requires:
+/// profile/tier/sub-profiles/level from `profile_tier_level()`; the three
+/// source/constraint flags from the VUI payload (`vui_*_source_flag`, and 0 —
+/// "unknown" — when the SPS carries no VUI); `frame_only_constraint_flag`
+/// from `ptl_frame_only_constraint_flag`; `HDR_WCG_idc` and
+/// `video_properties_tag` from the VUI colour description (Tables 2-134…2-138,
+/// 3/0 when absent). `temporal_layer_subset_flag` is 0 (a full stream, not a
+/// temporal sub-bitstream), the still/24-hour flags 0.
+///
+/// ETSI TS 101 154 V2.10.1 §4.1.8.33 requires the descriptor in the PMT for
+/// `stream_type` 0x33. `None` when the SPS does not decode (nothing to derive
+/// from).
+pub(super) fn vvc_video_descriptor(
+    config: &isobmff::vvc_config::VvcDecoderConfigurationRecord,
+) -> Option<Vec<u8>> {
+    use broadcast_core::Serialize as _;
+    use dvb_si::descriptors::vvc_video::VvcVideoDescriptor;
+    let sps = config.sps()?;
+    let info = broadcast_bitstream::sps::decode_vvc_sps(sps).ok()?;
+    let ptl = info.ptl()?;
+    let (hdr_wcg_idc, video_properties_tag) = vvc_hdr_wcg_and_video_properties(
+        info.colour_description().as_ref(),
+        info.bit_depth_minus8(),
+    );
+    let mut descriptor = VvcVideoDescriptor::new(
+        ptl.general_profile_idc(),
+        ptl.general_tier_flag(),
+        ptl.general_level_idc(),
+        hdr_wcg_idc,
+        video_properties_tag,
+    );
+    descriptor.sub_profile_idcs = ptl.general_sub_profile_idc().to_vec();
+    descriptor.progressive_source_flag = info.vui_progressive_source_flag().unwrap_or(false);
+    descriptor.interlaced_source_flag = info.vui_interlaced_source_flag().unwrap_or(false);
+    descriptor.non_packed_constraint_flag = info.vui_non_packed_constraint_flag().unwrap_or(false);
+    descriptor.frame_only_constraint_flag = ptl.ptl_frame_only_constraint_flag();
+    descriptor.still_present_flag = false;
+    descriptor.picture_24hr_present_flag = false;
+    descriptor.temporal_layer_subset = None;
+    descriptor.try_to_bytes().ok()
+}
+
 // ── PES / stream_id constants (ISO/IEC 13818-1 §2.4.3.6, Table 2-22) ────────
 
 /// Base `stream_id` for video elementary streams (`1110 xxxx`, 0xE0–0xEF).
