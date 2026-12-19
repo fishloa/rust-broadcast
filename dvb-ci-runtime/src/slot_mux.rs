@@ -20,8 +20,13 @@
 //! - **Read path** ([`CiSlotMux::read_back`]): every descrambled packet is
 //!   restored to its original PID through the inverse map and delivered once
 //!   to each selected service of its source that lists that PID.
-//! - **EMM/CAT**: each source's CAT ([`CiSlotMux::set_cat`]) flows under the
-//!   same `(source, PID)` rule, so two networks' EMM PIDs do not merge.
+//! - **CAT/EMM**: the slot carries ONE synthesised CAT on PID 0x0001
+//!   (ISO/IEC 13818-1 §2.4.4.6), the union of every source's `CA_descriptor`s
+//!   with the `CA_PID`s rewritten to slot PIDs, version-incremented on each
+//!   content change ([`CiSlotMux::slot_cat_packets`]). Source CAT packets are
+//!   never passed through. EMM PIDs flow under the `(source, PID)` rule, so
+//!   two networks' EMM PIDs do not merge. The CAT and EMM packets are the
+//!   CAM's own input and are not delivered to services on read-back.
 //! - **Filtering**: `required_pids` per source — the source's selected
 //!   services' ES PIDs, ECM PIDs, EMM PIDs and dedicated PCR PIDs, plus the
 //!   source's CAT PID — mirroring
@@ -39,30 +44,49 @@
 //!
 //! A slot PID is the source's own PID while that PID is free in the slot; a
 //! programme keeps its own number while that number is free. A single-source
-//! caller therefore gets byte-identical packets and `ca_pmt`s to the
-//! [`CaDescrambler`](crate::descrambler::CaDescrambler) path. A collision
-//! allocates from the user PID range (`0x0020..=0x1FFE`, ETSI EN 300 468
-//! §5.1.3: `0x0000..=0x001F` are the signalling PIDs; ISO/IEC 13818-1
-//! §2.4.3.3 Table 2-3) or the programme-number range (`1..=0xFFFE`,
-//! `0x0000` is the NIT), avoiding every PID the slot already uses.
+//! caller therefore gets the same ES/ECM/EMM packets and `ca_pmt`s as the
+//! [`CaDescrambler`](crate::descrambler::CaDescrambler) path; the CAT section
+//! is regenerated ([`CiSlotMux::slot_cat_packets`]) and carries the same
+//! `CA_descriptor`s as the source's own (its packet bytes are not copied from
+//! the source). A collision allocates from the user PID range
+//! (`0x0020..=0x1FFE`, ETSI EN 300 468 §5.1.3: `0x0000..=0x001F` are the
+//! signalling PIDs; ISO/IEC 13818-1 §2.4.3.3 Table 2-3) or the
+//! programme-number range (`1..=0xFFFE`, `0x0000` is the NIT), avoiding every
+//! PID the slot already uses.
+//!
+//! The map is strictly per `(source, PID)`: two sources never share a slot
+//! PID; a colliding `(source, PID)` is remapped. A source's PID that is
+//! already bound is shared by every selected service of *that source* listing
+//! it: the CAM receives it once and the read path demultiplexes it to each
+//! such service, in order, with its continuity counter untouched — one copy
+//! on the slot, so the counter stays continuous as long as the source's own
+//! stream is.
 //!
 //! An allocation is stable for the life of a selection: it never changes
-//! while the service that holds it is selected, so a `ca_pmt` already sent
-//! keeps naming the PIDs the CAM is receiving. A collision-allocated mapping
-//! is released when its last holder is deselected. A PID that is already
-//! carried by an earlier selection (same source or another source) is shared,
-//! not re-mapped: the CAM receives it once and the read path demultiplexes
-//! it to every selected service listing it, in order, with its continuity
-//! counter untouched — one copy on the slot, so the counter stays continuous
-//! as long as the source's own stream is.
+//! while a service that holds it is selected, so a `ca_pmt` already sent
+//! keeps naming the PIDs the CAM is receiving.
+//!
+//! # Quarantine after deselect
+//!
+//! A slot PID or slot programme number released by [`CiSlotMux::remove_service`]
+//! goes to a quarantine set rather than being reused at once, because packets
+//! still in flight on the slot under the old identity must not reach a new
+//! service. The same `(source, x)` may re-take its own quarantined entry
+//! immediately; a different `(source, x)` gets a fresh slot PID / programme
+//! number until the host calls [`CiSlotMux::release_drained`], once it has
+//! read back everything written before the removal. [`SlotMuxIo`] calls it on
+//! its own once a drain cycle leaves nothing outstanding.
 //!
 //! # Threading
 //!
-//! [`CiSlotMux`] is `Send`, and [`SlotMuxIo<D, C>`] is `Send` when `D` and
-//! `C` are: a host may move the slot to a driver thread and bind or unbind
-//! services one at a time while the packet path streams. Binding or unbinding
-//! one service never re-sends another selected service's `ca_pmt`.
-//!
+//! `CiSlotMux` is `Send` and `Sync`, so it can be shared through a lock:
+//! [`write_packet`](CiSlotMux::write_packet) and
+//! [`read_back`](CiSlotMux::read_back) take `&self` (no mutation on the data
+//! paths) while the control calls (`add_service` and friends) take `&mut self`,
+//! so a host can hold an `RwLock` for a read lock on the packet path and a
+//! write lock for a bind/unbind. `SlotMuxIo<D, C>` is `Send` when `D` and `C`
+//! are. Binding or unbinding one service never re-sends another selected
+//! service's `ca_pmt`.
 //! # Usage
 //!
 //! Drive a slot: select one programme from each of two sources, write their
@@ -72,21 +96,6 @@
 //! ```rust
 //! use dvb_ci_runtime::slot_mux::{SlotPidMap, SourceId};
 //! use mpeg_ts::pid::Pid;
-//! use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
-//!
-//! fn packet(pid: Pid, cc: u8, fill: u8) -> [u8; TS_PACKET_SIZE] {
-//!     let mut p = [fill; TS_PACKET_SIZE];
-//!     let header = TsHeader::parse(&[
-//!         TS_SYNC_BYTE,
-//!         0x40 | ((pid.value() >> 8) as u8 & 0x1F),
-//!         pid.value() as u8,
-//!         0x10 | (cc & 0x0F),
-//!     ])
-//!     .expect("four header bytes");
-//!     let bytes = header.to_bytes();
-//!     p[..4].copy_from_slice(&bytes);
-//!     p
-//! }
 //!
 //! let mut map = SlotPidMap::new();
 //! let es = Pid::from_const(0x0100);
@@ -99,7 +108,6 @@
 //! // The inverse map tells whose packet a read-back slot PID is.
 //! assert_eq!(map.source_of(b), Some(SourceId::new(2)));
 //! assert_eq!(map.original_pid(b), Some(es));
-//! # let _ = packet(es, 0, 0);
 //! ```
 //!
 //! # Driving a real slot
@@ -109,14 +117,18 @@
 //! wraps a single TS: select services with [`SlotMuxIo::add_service`] (the
 //! `ca_pmt` goes out on the driver), feed packets with
 //! [`SlotMuxIo::feed_packet`], which returns the descrambled packets
-//! delivered per service as [`ServiceDelivery`] values.
+//! delivered per service as [`ServiceDelivery`] values. A changed slot CAT
+//! is written to the data device by `SlotMuxIo` itself.
 //!
 //! A host that only drives the control plane with its own [`Driver`] uses
-//! [`CiSlotMux`] directly and writes the packets returned by
-//! [`CiSlotMux::write_packet`] to its own data device.
+//! [`CiSlotMux`] directly, writes the packets returned by
+//! [`CiSlotMux::write_packet`] and [`CiSlotMux::slot_cat_packets`] to its own
+//! data device, and calls [`CiSlotMux::release_drained`] once it has read
+//! back everything written before a removal.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::reserved::ReservedOnes;
@@ -125,11 +137,12 @@ use dvb_ci::builder::build_ca_pmt;
 use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
-use dvb_si::tables::cat::CatSection;
+use dvb_si::tables::cat::{CatCaEntry, CatSection};
 use dvb_si::tables::pmt::{
     PMT_RESERVED_LENGTH_BITS, PMT_RESERVED_PID_BITS, PmtSection, PmtStream, StreamType,
 };
 use dvb_si::tables::{SectionBits, SectionVersion};
+use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::pid::well_known::{CAT as CAT_PID, NULL as NULL_PID};
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
@@ -151,6 +164,12 @@ const USER_PID_LAST: u16 = 0x1FFE;
 const PROGRAM_NUMBER_FIRST: u16 = 1;
 /// Last programme number a `ca_pmt` rename may allocate.
 const PROGRAM_NUMBER_LAST: u16 = 0xFFFE;
+/// The first `version_number` a synthesised slot CAT carries (the 5-bit field
+/// of ISO/IEC 13818-1 §2.4.4.6's section header).
+const CAT_VERSION_FIRST: u8 = 0;
+/// The 5-bit `version_number` field mask of the CAT section header
+/// (ISO/IEC 13818-1 §2.4.4.6).
+const CAT_VERSION_MASK: u8 = 0x1F;
 
 /// Caller-defined identity of one input transport stream ("source").
 ///
@@ -228,6 +247,9 @@ impl ServiceKey {
 
 /// One descrambled packet read back from the slot, addressed to the service
 /// whose source carried it.
+///
+/// The restored packet is shared: a PID listed by several services of one
+/// source is one allocation, cloned as an `Arc` to each service.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ServiceDelivery {
@@ -235,8 +257,9 @@ pub struct ServiceDelivery {
     pub service: ServiceKey,
     /// The source's original PID, restored in the packet header.
     pub pid: Pid,
-    /// The whole 188-byte packet with its header PID restored.
-    pub packet: Vec<u8>,
+    /// The whole 188-byte packet with its header PID restored, shared by
+    /// every service of the source that lists the PID.
+    pub packet: Arc<[u8]>,
 }
 
 /// One service selected in the slot.
@@ -249,18 +272,26 @@ struct SelectedService {
     pcr_pid: Pid,
 }
 
-/// The injective `(source, PID) -> slot PID` map: identity when the slot PID
-/// is free, otherwise allocated from the user PID range; stable while any
-/// selection holds the mapping, released when the last holder is deselected.
+/// The injective `(source, PID) -> slot PID` map.
 ///
-/// A mapping is *shared*: several selections of the same source (or of
-/// different sources whose services list a PID the slot already carries) may
-/// hold the same slot PID, and the map keeps one slot PID per
-/// `(source, PID)` until the last holder unbinds it.
+/// A slot PID is a source's own PID while that PID is free in the slot;
+/// otherwise, and whenever another source already holds that PID, it comes
+/// from the user PID range. The map is strictly per `(source, PID)`: no two
+/// `(source, PID)` pairs share a slot PID, so a colliding PID of another
+/// source is always remapped.
+///
+/// A mapping stays in place while any selected service, EMM list or CAT of
+/// the source holds it. When the last holder lets it go it moves to a
+/// quarantine set: it is not handed to a *different* `(source, PID)` until
+/// the host calls [`release_drained`](Self::release_drained), because packets
+/// still in flight on the slot under the old identity must not reach a new
+/// service. The same `(source, PID)` may re-take its own quarantined slot
+/// PID at any time.
 #[derive(Debug, Clone)]
 pub struct SlotPidMap {
     forward: BTreeMap<(SourceId, Pid), Pid>,
     reverse: BTreeMap<Pid, (SourceId, Pid)>,
+    quarantined: BTreeMap<(SourceId, Pid), Pid>,
     next_pid: u16,
 }
 
@@ -277,20 +308,29 @@ impl SlotPidMap {
         Self {
             forward: BTreeMap::new(),
             reverse: BTreeMap::new(),
+            quarantined: BTreeMap::new(),
             next_pid: USER_PID_FIRST,
         }
     }
 
     /// The slot PID for `(source, pid)`: the existing mapping when there is
-    /// one (the slot PID never moves under a sent `ca_pmt`), otherwise the
-    /// source PID itself when that PID is free in the slot, otherwise a fresh
-    /// slot PID from the user range.
+    /// one (the slot PID never moves under a sent `ca_pmt`), else its own
+    /// quarantined slot PID when it is re-taking one, else the source PID
+    /// itself when that PID is free in the slot (bound and not quarantined),
+    /// else a fresh slot PID from the user range (not bound and not
+    /// quarantined).
     ///
     /// # Errors
-    /// [`SlotMuxError::PidSpaceExhausted`] when every user PID is in use.
+    /// [`SlotMuxError::PidSpaceExhausted`] when every user PID is in use or
+    /// quarantined.
     pub fn bind(&mut self, source: SourceId, pid: Pid) -> Result<Pid, SlotMuxError> {
         let key = (source, pid);
         if let Some(&slot) = self.forward.get(&key) {
+            return Ok(slot);
+        }
+        if let Some(slot) = self.quarantined.remove(&key) {
+            self.forward.insert(key, slot);
+            self.reverse.insert(slot, key);
             return Ok(slot);
         }
         let slot = if self.reserve_identity(pid) {
@@ -303,37 +343,56 @@ impl SlotPidMap {
         Ok(slot)
     }
 
-    /// Release the mapping for `(source, pid)` if it is bound, freeing both
-    /// PIDs. Returns the slot PID that was released.
+    /// Release the mapping for `(source, pid)` if it is bound: the slot PID
+    /// moves to the quarantine set and both PIDs are not reused by a
+    /// different `(source, x)` until [`Self::release_drained`]. Returns the
+    /// slot PID that was released.
     pub fn release(&mut self, source: SourceId, pid: Pid) -> Option<Pid> {
         let key = (source, pid);
         let slot = self.forward.remove(&key)?;
         self.reverse.remove(&slot);
+        self.quarantined.insert(key, slot);
         Some(slot)
     }
 
-    /// The slot PID for `(source, pid)`, if bound.
+    /// Free every quarantined mapping: a slot PID or source PID released
+    /// earlier may now be allocated to another `(source, PID)`. Called by
+    /// the host once it has read back everything written before the removal
+    /// ([`CiSlotMux::release_drained`]).
+    pub fn release_drained(&mut self) {
+        self.quarantined.clear();
+    }
+
+    /// The slot PID for `(source, pid)`, if bound (a quarantined mapping is
+    /// not bound).
     #[must_use]
     pub fn lookup(&self, source: SourceId, pid: Pid) -> Option<Pid> {
         self.forward.get(&(source, pid)).copied()
     }
 
-    /// The `(source, pid)` a slot PID was taken from, if bound.
+    /// The `(source, pid)` a bound slot PID was taken from.
     #[must_use]
     pub fn inverse(&self, slot_pid: Pid) -> Option<(SourceId, Pid)> {
         self.reverse.get(&slot_pid).copied()
     }
 
-    /// The source whose packets carry this slot PID.
+    /// The source whose packets carry this bound slot PID.
     #[must_use]
     pub fn source_of(&self, slot_pid: Pid) -> Option<SourceId> {
         self.inverse(slot_pid).map(|(source, _)| source)
     }
 
-    /// The source's original PID a slot PID was taken from.
+    /// The source's original PID a bound slot PID was taken from.
     #[must_use]
     pub fn original_pid(&self, slot_pid: Pid) -> Option<Pid> {
         self.inverse(slot_pid).map(|(_, pid)| pid)
+    }
+
+    /// Whether `slot_pid` is held in quarantine (released, awaiting
+    /// [`Self::release_drained`]).
+    #[must_use]
+    pub fn is_quarantined(&self, slot_pid: Pid) -> bool {
+        self.quarantined.values().any(|&slot| slot == slot_pid)
     }
 
     /// The number of bound `(source, PID)` pairs.
@@ -349,14 +408,14 @@ impl SlotPidMap {
     }
 
     /// Whether `pid` may be the identity slot PID of `(source, pid)`: a user
-    /// PID that no other pair holds. `0x0000..=0x001F` (signalling, CAT, null)
-    /// is excluded.
+    /// PID that no bound pair holds and no quarantined mapping holds.
+    /// `0x0000..=0x001F` (signalling, CAT, null) is excluded.
     fn reserve_identity(&mut self, pid: Pid) -> bool {
         let free_user_pid = (USER_PID_FIRST..=USER_PID_LAST).contains(&pid.value());
         if !free_user_pid {
             return false;
         }
-        if self.reverse.contains_key(&pid) {
+        if self.reverse.contains_key(&pid) || self.is_quarantined(pid) {
             return false;
         }
         self.advance_past(pid.value());
@@ -364,7 +423,8 @@ impl SlotPidMap {
     }
 
     /// Allocate the first free user PID from the rotating cursor; the cursor
-    /// is what keeps successive allocations O(1).
+    /// is what keeps successive allocations O(1). A bound or quarantined
+    /// slot PID is never handed out.
     fn allocate_pid(&mut self) -> Result<Pid, SlotMuxError> {
         let span = usize::from(USER_PID_LAST - USER_PID_FIRST) + 1;
         for _ in 0..span {
@@ -374,8 +434,9 @@ impl SlotPidMap {
             } else {
                 self.next_pid + 1
             };
-            if !self.reverse.contains_key(&Pid::from_const(candidate)) {
-                return Ok(Pid::from_const(candidate));
+            let candidate = Pid::from_const(candidate);
+            if !self.reverse.contains_key(&candidate) && !self.is_quarantined(candidate) {
+                return Ok(candidate);
             }
         }
         Err(SlotMuxError::PidSpaceExhausted)
@@ -394,12 +455,16 @@ impl SlotPidMap {
     }
 }
 
-/// The injective `(source, program_number) -> ca_pmt program_number` map,
-/// identity when the number is free in the slot.
+/// The injective `(source, program_number) -> ca_pmt program_number` map:
+/// identity when the number is free in the slot, otherwise allocated from
+/// `1..=0xFFFE`. A released number is quarantined until
+/// [`release_drained`](Self::release_drained), like [`SlotPidMap`]; the same
+/// `(source, program_number)` may re-take its own quarantined number.
 #[derive(Debug, Clone)]
 struct ProgramNumberMap {
     forward: BTreeMap<(SourceId, ProgramNumber), u16>,
     reverse: BTreeMap<u16, (SourceId, ProgramNumber)>,
+    quarantined: BTreeMap<(SourceId, ProgramNumber), u16>,
     next_number: u16,
 }
 
@@ -408,6 +473,7 @@ impl Default for ProgramNumberMap {
         Self {
             forward: BTreeMap::new(),
             reverse: BTreeMap::new(),
+            quarantined: BTreeMap::new(),
             next_number: PROGRAM_NUMBER_FIRST,
         }
     }
@@ -423,9 +489,17 @@ impl ProgramNumberMap {
         if let Some(&slot) = self.forward.get(&key) {
             return Ok(slot);
         }
+        if let Some(slot) = self.quarantined.remove(&key) {
+            self.forward.insert(key, slot);
+            self.reverse.insert(slot, key);
+            return Ok(slot);
+        }
         let value = program_number.value();
         let identity_allowed = (PROGRAM_NUMBER_FIRST..=PROGRAM_NUMBER_LAST).contains(&value);
-        let slot = if identity_allowed && !self.reverse.contains_key(&value) {
+        let free = |map: &Self, n: u16| {
+            !map.reverse.contains_key(&n) && !map.quarantined.values().any(|&q| q == n)
+        };
+        let slot = if identity_allowed && free(self, value) {
             value
         } else {
             self.allocate()?
@@ -439,7 +513,12 @@ impl ProgramNumberMap {
         let key = (source, program_number);
         let slot = self.forward.remove(&key)?;
         self.reverse.remove(&slot);
+        self.quarantined.insert(key, slot);
         Some(slot)
+    }
+
+    fn release_drained(&mut self) {
+        self.quarantined.clear();
     }
 
     fn allocate(&mut self) -> Result<u16, SlotMuxError> {
@@ -451,7 +530,9 @@ impl ProgramNumberMap {
             } else {
                 self.next_number + 1
             };
-            if !self.reverse.contains_key(&candidate) {
+            if !self.reverse.contains_key(&candidate)
+                && !self.quarantined.values().any(|&q| q == candidate)
+            {
                 return Ok(candidate);
             }
         }
@@ -480,25 +561,38 @@ pub enum SlotMuxError {
         /// The service looked up.
         service: ServiceKey,
     },
-    /// No PMT was ever registered for the source that a packet or CAT came
-    /// from; every source must register before its packets are accepted.
+    /// No PMT was ever registered for the source that a packet came from;
+    /// every source must register before its packets are accepted.
     #[error("source {source_id} is not registered")]
     #[non_exhaustive]
     UnknownSource {
         /// The source looked up.
         source_id: SourceId,
     },
-    /// The source has no CAT registered, so its EMM PIDs are unknown.
-    #[error("source {source_id} has no CAT")]
+    /// The source is a known one and the PID is in its `required_pids`, but
+    /// the `(source, PID)` pair has no slot PID bound — an internal
+    /// invariant break (every required PID is bound when a service is
+    /// selected or a CAT registered), never a caller error.
+    #[error("source {source_id} owns PID {pid} but has no slot PID bound for it")]
     #[non_exhaustive]
-    UnknownCat {
-        /// The source looked up.
+    UnboundPid {
+        /// The source the packet (or read-back) belongs to.
+        source_id: SourceId,
+        /// The source PID in the source's `required_pids` without a mapping.
+        pid: Pid,
+    },
+    /// [`CiSlotMux::remove_source`] was called for a source that still has
+    /// a selected service; deselect its services first.
+    #[error("source {source_id} still has a selected service")]
+    #[non_exhaustive]
+    SourceStillSelected {
+        /// The source that still has a selection.
         source_id: SourceId,
     },
-    /// Every user PID (`0x0020..=0x1FFE`) is in use in the slot.
+    /// Every user PID (`0x0020..=0x1FFE`) is in use or quarantined in the slot.
     #[error("slot PID space exhausted")]
     PidSpaceExhausted,
-    /// Every programme number is in use in the slot.
+    /// Every programme number is in use or quarantined in the slot.
     #[error("slot programme number space exhausted")]
     ProgramNumberSpaceExhausted,
     /// A packet handed to the mux is not a whole 188-byte packet.
@@ -529,6 +623,9 @@ pub enum SlotMuxError {
     /// The CAT's descriptor loop carried a truncated `CA_descriptor`.
     #[error(transparent)]
     Cat(#[from] dvb_si::error::Error),
+    /// The synthesised CAT section could not be serialized.
+    #[error("CAT serialization failed: {0}")]
+    CatSerialize(#[source] dvb_si::error::Error),
     /// The `ca_pmt` has no valid wire encoding.
     #[error(transparent)]
     Serialize(#[from] dvb_ci::Error),
@@ -545,6 +642,7 @@ pub enum SlotMuxError {
 #[non_exhaustive]
 pub enum WriteOutcome {
     /// The packet's `(source, PID)` is not in the source's `required_pids`
+    /// (or it is a CAT packet, which the slot's synthesised CAT replaces)
     /// and was filtered out.
     Filtered,
     /// The packet was written to the slot, its header PID rewritten to this
@@ -559,16 +657,23 @@ pub enum WriteOutcome {
 /// The CI-slot multiplexer: services from several sources through one slot.
 ///
 /// Sans-IO: the caller feeds packets ([`write_packet`](Self::write_packet)),
-/// passes the `ca_pmt`s to the CAM control plane and feeds the read-back
-/// packets ([`read_back`](Self::read_back)). See the module docs.
+/// passes the `ca_pmt`s to the CAM control plane, writes
+/// [`slot_cat_packets`](Self::slot_cat_packets) to the slot when they change,
+/// and feeds the read-back packets ([`read_back`](Self::read_back)).
+/// [`write_packet`](Self::write_packet) and [`read_back`](Self::read_back)
+/// take `&self`; the control calls take `&mut self`. See the module docs.
 #[derive(Debug, Default)]
 pub struct CiSlotMux {
     pid_map: SlotPidMap,
     program_map: ProgramNumberMap,
     sources: BTreeSet<SourceId>,
     services: BTreeMap<ServiceKey, SelectedService>,
-    source_cat_pid: BTreeMap<SourceId, Pid>,
-    source_emm_pids: BTreeMap<SourceId, BTreeSet<Pid>>,
+    source_emms: BTreeMap<SourceId, Vec<CatCaEntry>>,
+    required_cache: BTreeMap<SourceId, BTreeSet<Pid>>,
+    slot_cat_loop: Vec<u8>,
+    slot_cat_version: Option<u8>,
+    slot_cat_packets: Vec<u8>,
+    cat_cc: u8,
     slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
 }
 
@@ -579,19 +684,26 @@ impl CiSlotMux {
         Self::default()
     }
 
-    /// Register a source's CAT (ISO/IEC 13818-1 §2.4.4.7): its PID and the
-    /// EMM PIDs of its `CA_descriptor`s. The CAT PID takes a slot PID under
-    /// the same `(source, PID)` rule as every other PID.
+    /// Register a source's CAT (ISO/IEC 13818-1 §2.4.4.7): its EMM PIDs take
+    /// slot PIDs under the `(source, PID)` rule and its `CA_descriptor`s join
+    /// the slot's one synthesised CAT on PID 0x0001. The CAT PID itself is
+    /// never mapped: source CAT packets are replaced by that synthesised CAT
+    /// ([`Self::slot_cat_packets`]).
     ///
     /// # Errors
     /// [`SlotMuxError::PidSpaceExhausted`] on a full PID space;
-    /// [`SlotMuxError::Ca`] wrapping the CAT parse error when the descriptor
-    /// loop carries a truncated `CA_descriptor`.
+    /// [`SlotMuxError::Cat`] when the descriptor loop carries a truncated
+    /// `CA_descriptor`.
     pub fn set_cat(&mut self, source: SourceId, cat: &CatSection<'_>) -> Result<(), SlotMuxError> {
         let entries = cat.ca_descriptors()?;
         let emms: BTreeSet<Pid> = entries.iter().map(|e| e.ca_pid).collect();
+        let old_emms: BTreeSet<Pid> = self
+            .source_emms
+            .get(&source)
+            .map(|old| old.iter().map(|e| e.ca_pid).collect())
+            .unwrap_or_default();
         let mut bound = Vec::new();
-        for pid in std::iter::once(CAT_PID).chain(emms.iter().copied()) {
+        for pid in emms.difference(&old_emms).copied() {
             match self.pid_map.bind(source, pid) {
                 Ok(_) => bound.push(pid),
                 Err(err) => {
@@ -603,13 +715,42 @@ impl CiSlotMux {
             }
         }
         self.sources.insert(source);
-        self.source_cat_pid.insert(source, CAT_PID);
-        let old = self.source_emm_pids.insert(source, emms.clone());
-        if let Some(old) = old {
-            for pid in old.difference(&emms).copied() {
-                self.release_if_unused(source, pid);
-            }
+        self.source_emms.insert(source, entries);
+        for pid in old_emms.difference(&emms).copied() {
+            self.release_if_unused(source, pid);
         }
+        self.rebuild_required();
+        self.rebuild_slot_cat()?;
+        Ok(())
+    }
+
+    /// Drop a source and its CAT: the source's EMM PIDs and the entries it
+    /// contributed to the slot CAT are released, and the synthesised CAT is
+    /// re-emitted without them. A source that still has a selected service
+    /// must have it deselected first.
+    ///
+    /// # Errors
+    /// [`SlotMuxError::SourceStillSelected`] if a service of `source` is
+    /// still selected; [`SlotMuxError::UnknownSource`] if `source` is not
+    /// registered.
+    pub fn remove_source(&mut self, source: SourceId) -> Result<(), SlotMuxError> {
+        if self.services.values().any(|s| s.identity.source == source) {
+            return Err(SlotMuxError::SourceStillSelected { source_id: source });
+        }
+        if !self.sources.contains(&source) {
+            return Err(SlotMuxError::UnknownSource { source_id: source });
+        }
+        self.sources.remove(&source);
+        let old_emms: BTreeSet<Pid> = self
+            .source_emms
+            .remove(&source)
+            .map(|old| old.iter().map(|e| e.ca_pid).collect())
+            .unwrap_or_default();
+        for pid in old_emms {
+            self.release_if_unused(source, pid);
+        }
+        self.required_cache.remove(&source);
+        self.rebuild_slot_cat()?;
         Ok(())
     }
 
@@ -671,9 +812,6 @@ impl CiSlotMux {
                 program_number: key.program_number,
             });
         }
-        // Re-bind each PID through `bind` before releasing the old record:
-        // `bind` increments the holder count, so every PID the new PMT shares
-        // with the old keeps its slot PID, and a changed PID gets a fresh one.
         self.select(
             source,
             pmt,
@@ -682,11 +820,12 @@ impl CiSlotMux {
         )
     }
 
-    /// Deselect a service: release its slot PIDs and programme number and
+    /// Deselect a service: release its slot PIDs and programme number
+    /// (quarantined until [`release_drained`](Self::release_drained)) and
     /// produce the `not_selected` `ca_pmt` (EN 50221 §8.4.3.4 Table 25,
     /// `list_management = update`, `cmd_id = not_selected`) to send to the
-    /// CAM. A PID shared with a service that stays selected keeps its slot
-    /// PID; the shared mapping is released only when its last holder goes.
+    /// CAM. A PID still listed by another selected service of the source
+    /// keeps its slot PID.
     ///
     /// # Errors
     /// [`SlotMuxError::UnknownService`] if the service is not selected.
@@ -711,10 +850,37 @@ impl CiSlotMux {
             .services
             .remove(&key)
             .ok_or(SlotMuxError::UnknownService { service: key })?;
-        self.release_service_pids(key.source, &service.es_pids, &service.ca_pids);
+        self.release_service_pids(
+            key.source,
+            &service.es_pids,
+            &service.ca_pids,
+            service.pcr_pid,
+        );
         self.slot_program_numbers.remove(&key);
         self.program_map.release(key.source, key.program_number);
+        self.rebuild_required();
         Ok(bytes)
+    }
+
+    /// The host's confirmation that the slot has drained: every packet
+    /// written before a removal has been read back. Quarantined slot PIDs
+    /// and slot programme numbers become available again to a different
+    /// `(source, PID)` / `(source, programme number)`.
+    pub fn release_drained(&mut self) {
+        self.pid_map.release_drained();
+        self.program_map.release_drained();
+    }
+
+    /// The slot's synthesised CAT as whole 188-byte TS packets on PID 0x0001
+    /// (ISO/IEC 13818-1 §2.4.4.6): the union of every registered source's
+    /// `CA_descriptor`s with their `CA_PID`s rewritten to slot PIDs,
+    /// deduplicated by `(CA_system_id, slot CA_PID)`. Empty when no source
+    /// has a CAT. Its `version_number` increments on each content change; a
+    /// single source whose CAT needs no remap gets the same
+    /// `CA_descriptor`s as its own (the section is regenerated, not copied).
+    #[must_use]
+    pub fn slot_cat_packets(&self) -> &[u8] {
+        &self.slot_cat_packets
     }
 
     /// Build and select: bind the PMT's PIDs and programme number, record the
@@ -736,9 +902,10 @@ impl CiSlotMux {
         let ca_pids = ca_pids_in_pmt(pmt);
         let slot_number = self.program_map.bind(source, key.program_number)?;
         let mut bound = Vec::new();
-        for pid in es_pids.iter().chain(ca_pids.iter()).copied() {
-            match self.pid_map.bind(source, pid) {
-                Ok(_) => bound.push(pid),
+        let pids = service_slot_pids(&es_pids, &ca_pids, pmt.pcr_pid);
+        for pid in &pids {
+            match self.pid_map.bind(source, *pid) {
+                Ok(_) => bound.push(*pid),
                 Err(err) => return Err(self.abort_select(source, key, &bound, err)),
             }
         }
@@ -762,9 +929,15 @@ impl CiSlotMux {
         self.slot_program_numbers
             .insert(key, ProgramNumber::new(slot_number));
         if let Some(previous) = previous {
-            self.release_service_pids(source, &previous.es_pids, &previous.ca_pids);
+            self.release_service_pids(
+                source,
+                &previous.es_pids,
+                &previous.ca_pids,
+                previous.pcr_pid,
+            );
         }
         self.sources.insert(source);
+        self.rebuild_required();
         Ok(bytes)
     }
 
@@ -787,47 +960,56 @@ impl CiSlotMux {
         err
     }
 
-    /// Drop one reference to `(source, pid)` from a service being
-    /// deselected/updated or a CAT being replaced: the slot PID is released
-    /// only when nothing else in the slot (another selection, the source's
-    /// CAT PID or its EMM PIDs) still holds it. The caller must have already
-    /// removed the reference it is dropping.
+    /// Release `(source, pid)` when nothing in the slot still holds it: no
+    /// selected service of the source lists it (ES, ECM or dedicated PCR)
+    /// and it is not one of the source's EMM PIDs.
     fn release_if_unused(&mut self, source: SourceId, pid: Pid) {
         let held_elsewhere = self.services.values().any(|s| {
-            s.identity.source == source && (s.es_pids.contains(&pid) || s.ca_pids.contains(&pid))
-        }) || self.is_cat_or_emm(source, pid);
+            s.identity.source == source
+                && (s.es_pids.contains(&pid)
+                    || s.ca_pids.contains(&pid)
+                    || (s.pcr_pid != NULL_PID && s.pcr_pid == pid))
+        }) || self.is_emm(source, pid);
         if !held_elsewhere {
             self.pid_map.release(source, pid);
         }
     }
 
-    fn is_cat_or_emm(&self, source: SourceId, pid: Pid) -> bool {
-        self.source_cat_pid.get(&source) == Some(&pid)
-            || self
-                .source_emm_pids
-                .get(&source)
-                .is_some_and(|s| s.contains(&pid))
+    fn is_emm(&self, source: SourceId, pid: Pid) -> bool {
+        self.source_emms
+            .get(&source)
+            .is_some_and(|entries| entries.iter().any(|e| e.ca_pid == pid))
     }
 
     /// Release every PID a service being removed or updated held a reference
     /// to, after its record was taken out of `services`.
-    fn release_service_pids(&mut self, source: SourceId, es_pids: &[Pid], ca_pids: &[Pid]) {
-        for pid in es_pids.iter().chain(ca_pids.iter()).copied() {
+    fn release_service_pids(
+        &mut self,
+        source: SourceId,
+        es_pids: &[Pid],
+        ca_pids: &[Pid],
+        pcr_pid: Pid,
+    ) {
+        for pid in service_slot_pids(es_pids, ca_pids, pcr_pid) {
             self.release_if_unused(source, pid);
         }
     }
 
-    /// The PIDs a source needs on the slot: its selected services' ES PIDs,
-    /// ECM PIDs (programme and ES level combined) and dedicated PCR PIDs
-    /// (ISO/IEC 13818-1 §2.4.4.9, excluding `0x1FFF`), its EMM PIDs from its
-    /// CAT (ISO/IEC 13818-1 §2.4.4.7) and its CAT PID, sorted. Empty for an
-    /// unknown source.
-    #[must_use]
-    pub fn required_pids(&self, source: SourceId) -> Vec<Pid> {
-        self.required_source_pids(source).into_iter().collect()
+    /// Recompute the per-source `required_pids` cache after a control change.
+    fn rebuild_required(&mut self) {
+        for &source in &self.sources {
+            let pids = self.compute_required(source);
+            if pids.is_empty() {
+                self.required_cache.remove(&source);
+            } else {
+                self.required_cache.insert(source, pids);
+            }
+        }
+        self.required_cache.retain(|s, _| self.sources.contains(s));
     }
 
-    fn required_source_pids(&self, source: SourceId) -> BTreeSet<Pid> {
+    /// `ES ∪ ECM ∪ dedicated PCR ∪ EMM ∪ CAT` for one source.
+    fn compute_required(&self, source: SourceId) -> BTreeSet<Pid> {
         let mut pids = BTreeSet::new();
         for service in self
             .services
@@ -840,13 +1022,75 @@ impl CiSlotMux {
                 pids.insert(service.pcr_pid);
             }
         }
-        if let Some(emm) = self.source_emm_pids.get(&source) {
-            pids.extend(emm.iter().copied());
-        }
-        if self.source_cat_pid.contains_key(&source) {
+        if let Some(emm) = self.source_emms.get(&source) {
+            pids.extend(emm.iter().map(|e| e.ca_pid));
             pids.insert(CAT_PID);
         }
         pids
+    }
+
+    /// Rebuild the slot's synthesised CAT when its content changed; its
+    /// `version_number` increments on each change.
+    fn rebuild_slot_cat(&mut self) -> Result<(), SlotMuxError> {
+        let mut seen: BTreeSet<(u16, Pid)> = BTreeSet::new();
+        let mut loop_bytes: Vec<u8> = Vec::new();
+        for (source, entries) in &self.source_emms {
+            for entry in entries {
+                let Some(slot_pid) = self.pid_map.lookup(*source, entry.ca_pid) else {
+                    continue;
+                };
+                if !seen.insert((entry.ca_system_id, slot_pid)) {
+                    continue;
+                }
+                let ca = CaDescriptor::new(entry.ca_system_id, slot_pid, &entry.private_data);
+                loop_bytes
+                    .extend_from_slice(&ca.try_to_bytes().map_err(SlotMuxError::CatSerialize)?);
+            }
+        }
+        if loop_bytes == self.slot_cat_loop {
+            return Ok(());
+        }
+        self.slot_cat_loop = loop_bytes;
+        if self.slot_cat_loop.is_empty() {
+            self.slot_cat_packets.clear();
+            return Ok(());
+        }
+        let version = match self.slot_cat_version {
+            None => CAT_VERSION_FIRST,
+            Some(v) => (v + 1) & CAT_VERSION_MASK,
+        };
+        self.slot_cat_version = Some(version);
+        let section = CatSection::new(
+            version,
+            true,
+            0,
+            0,
+            DescriptorLoop::new(&self.slot_cat_loop),
+        );
+        let section_bytes = section.try_to_bytes().map_err(SlotMuxError::CatSerialize)?;
+        let cc = mpeg_ts::ts::ContinuityCounter::from_wire_masked(self.cat_cc);
+        let mut packetiser = SectionPacketiser::with_continuity(CAT_PID, cc);
+        let packets = packetiser.packetise(&[section_bytes.as_slice()]);
+        self.cat_cc = packetiser.continuity_counter().value();
+        let mut bytes = Vec::with_capacity(packets.len() * TS_PACKET_SIZE);
+        for packet in packets {
+            bytes.extend_from_slice(&packet);
+        }
+        self.slot_cat_packets = bytes;
+        Ok(())
+    }
+
+    /// The PIDs a source needs on the slot: its selected services' ES PIDs,
+    /// ECM PIDs (programme and ES level combined) and dedicated PCR PIDs
+    /// (ISO/IEC 13818-1 §2.4.4.9, excluding `0x1FFF`), its EMM PIDs from its
+    /// CAT (ISO/IEC 13818-1 §2.4.4.7) and its CAT PID (`0x0001`) when it has
+    /// a CAT, sorted. Empty for an unknown source.
+    #[must_use]
+    pub fn required_pids(&self, source: SourceId) -> Vec<Pid> {
+        self.required_cache
+            .get(&source)
+            .map(|pids| pids.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     /// The slot PID for `(source, pid)`, if bound.
@@ -859,6 +1103,13 @@ impl CiSlotMux {
     #[must_use]
     pub fn inverse_pid(&self, slot_pid: Pid) -> Option<(SourceId, Pid)> {
         self.pid_map.inverse(slot_pid)
+    }
+
+    /// Whether a slot PID is released and waiting for
+    /// [`release_drained`](Self::release_drained).
+    #[must_use]
+    pub fn is_pid_quarantined(&self, slot_pid: Pid) -> bool {
+        self.pid_map.is_quarantined(slot_pid)
     }
 
     /// The `ca_pmt` programme number a selected service is sent under.
@@ -874,32 +1125,42 @@ impl CiSlotMux {
 
     /// Write one packet from `source` for the CAM: the source's PID must be
     /// in its [`required_pids`](Self::required_pids), else the packet is
-    /// filtered out; otherwise the header PID is rewritten to the slot PID
-    /// (ISO/IEC 13818-1 §2.4.3.2 Table 2-2; §2.4.3.3) and the whole packet is
-    /// returned for the caller to write to the slot exactly once.
+    /// filtered out (a source CAT packet is always filtered: the slot's
+    /// synthesised CAT replaced it); otherwise the header PID is rewritten to
+    /// the slot PID (ISO/IEC 13818-1 §2.4.3.2 Table 2-2; §2.4.3.3) and the
+    /// whole packet is returned for the caller to write to the slot exactly
+    /// once.
+    ///
+    /// Takes `&self`: the data path never mutates the multiplexer.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`],
-    /// [`SlotMuxError::UnknownSource`].
+    /// [`SlotMuxError::UnknownSource`], [`SlotMuxError::UnboundPid`].
     pub fn write_packet(
-        &mut self,
+        &self,
         source: SourceId,
         packet: &[u8],
     ) -> Result<(Vec<u8>, WriteOutcome), SlotMuxError> {
         let packet = check_packet(packet)?;
         let header = TsHeader::parse(&packet[..TsHeader::serialized_len()])
             .map_err(|_| SlotMuxError::BadSync { sync: packet[0] })?;
-        if !self.sources.contains(&source) {
-            return Err(SlotMuxError::UnknownSource { source_id: source });
-        }
+        let Some(required) = self.required_cache.get(&source) else {
+            if !self.sources.contains(&source) {
+                return Err(SlotMuxError::UnknownSource { source_id: source });
+            }
+            return Ok((Vec::new(), WriteOutcome::Filtered));
+        };
         let pid = header.pid;
-        if !self.required_source_pids(source).contains(&pid) {
+        if pid == CAT_PID || !required.contains(&pid) {
             return Ok((Vec::new(), WriteOutcome::Filtered));
         }
         let slot_pid = self
             .pid_map
             .lookup(source, pid)
-            .ok_or(SlotMuxError::UnknownSource { source_id: source })?;
+            .ok_or(SlotMuxError::UnboundPid {
+                source_id: source,
+                pid,
+            })?;
         if slot_pid == pid {
             return Ok((packet.to_vec(), WriteOutcome::Written { slot_pid }));
         }
@@ -912,8 +1173,14 @@ impl CiSlotMux {
     /// Read back one descrambled packet from the slot: its slot PID is
     /// resolved through the inverse map, the original PID restored in the
     /// header, and one [`ServiceDelivery`] returned for each selected service
-    /// of that source that lists the PID (its ES, ECM, dedicated PCR, EMM or
-    /// CAT PID). A slot PID no selected service lists yields an empty list.
+    /// of that source that lists the PID (its ES, ECM or dedicated PCR PID).
+    ///
+    /// The CAT and a source's EMM PIDs are the CAM's own input and are never
+    /// delivered to a service: a read-back packet on either produces no
+    /// delivery. A slot PID no selected service lists (or a quarantined one)
+    /// yields an empty list. The restored packet is one shared allocation.
+    ///
+    /// Takes `&self`: the read path never mutates the multiplexer.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`].
@@ -924,36 +1191,60 @@ impl CiSlotMux {
         let Some((source, original_pid)) = self.pid_map.inverse(header.pid) else {
             return Ok(Vec::new());
         };
-        let restored = if original_pid == header.pid {
-            packet.to_vec()
-        } else {
-            rewrite_pid(packet, header, original_pid)
-        };
+        if original_pid == CAT_PID || self.is_emm(source, original_pid) {
+            return Ok(Vec::new());
+        }
         let mut out = Vec::new();
-        for service in self
+        let services: Vec<ServiceKey> = self
             .services
             .values()
-            .filter(|s| s.identity.source == source)
-        {
-            if self.service_lists(service, original_pid) {
-                out.push(ServiceDelivery {
-                    service: service.identity,
-                    pid: original_pid,
-                    packet: restored.clone(),
-                });
-            }
+            .filter(|s| s.identity.source == source && service_lists(s, original_pid))
+            .map(|s| s.identity)
+            .collect();
+        if services.is_empty() {
+            return Ok(out);
+        }
+        let restored: Arc<[u8]> = if original_pid == header.pid {
+            Arc::from(packet)
+        } else {
+            Arc::from(rewrite_pid(packet, header, original_pid))
+        };
+        out.reserve(services.len());
+        for service in services {
+            out.push(ServiceDelivery {
+                service,
+                pid: original_pid,
+                packet: Arc::clone(&restored),
+            });
         }
         Ok(out)
     }
-
-    fn service_lists(&self, service: &SelectedService, pid: Pid) -> bool {
-        service.es_pids.contains(&pid)
-            || service.ca_pids.contains(&pid)
-            || (service.pcr_pid != NULL_PID && service.pcr_pid == pid)
-            || self.is_cat_or_emm(service.identity.source, pid)
-    }
 }
 
+/// Whether a service's own PID list (ES, ECM or dedicated PCR) contains
+/// `pid`.
+fn service_lists(service: &SelectedService, pid: Pid) -> bool {
+    service.es_pids.contains(&pid)
+        || service.ca_pids.contains(&pid)
+        || (service.pcr_pid != NULL_PID && service.pcr_pid == pid)
+}
+
+/// The `(source, PID)` pairs a service holds a slot mapping for: its ES and
+/// ECM PIDs plus its dedicated PCR PID (when not `0x1FFF`), deduplicated and
+/// in a stable order.
+fn service_slot_pids(es_pids: &[Pid], ca_pids: &[Pid], pcr_pid: Pid) -> Vec<Pid> {
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+    for pid in es_pids.iter().chain(ca_pids.iter()).copied() {
+        if seen.insert(pid) {
+            out.push(pid);
+        }
+    }
+    if pcr_pid != NULL_PID && seen.insert(pcr_pid) {
+        out.push(pcr_pid);
+    }
+    out
+}
 /// Copy `packet` with its transport header PID replaced by `pid`.
 fn rewrite_pid(packet: &[u8], header: TsHeader, pid: Pid) -> Vec<u8> {
     let mut out = packet.to_vec();
@@ -1137,15 +1428,19 @@ fn ca_pids_in_pmt(pmt: &PmtSection<'_>) -> Vec<Pid> {
 /// (control plane, `caM`) and a [`CiDataDevice`] (data plane, `ciM`), the same
 /// pair [`CaDescrambler`](crate::descrambler::CaDescrambler) wraps.
 ///
-/// The control-plane `ca_pmt`s go out on the driver; each packet fed with
-/// [`feed_packet`](Self::feed_packet) goes to the data device once and the
-/// descrambled packets are read back and delivered per service.
+/// The control-plane `ca_pmt`s go out on the driver; the slot's synthesised
+/// CAT ([`CiSlotMux::slot_cat_packets`]) is written to the data device
+/// whenever it changes; each packet fed with [`feed_packet`](Self::feed_packet)
+/// goes to the data device once and the descrambled packets are read back and
+/// delivered per service. A successful `feed_packet` leaves nothing
+/// outstanding, so it also calls [`CiSlotMux::release_drained`].
 pub struct SlotMuxIo<D: CaDevice, C: CiDataDevice> {
     mux: CiSlotMux,
     driver: Driver<D>,
     ci: C,
     max_stalled_writes: u32,
     undelivered: Vec<u8>,
+    cat_written: Vec<u8>,
 }
 
 impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
@@ -1159,6 +1454,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
             ci,
             max_stalled_writes,
             undelivered: Vec::new(),
+            cat_written: Vec::new(),
         }
     }
 
@@ -1195,12 +1491,23 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         &mut self.ci
     }
 
-    /// Register a source's CAT with the multiplexer.
+    /// Register a source's CAT with the multiplexer and write the slot's
+    /// synthesised CAT to the data device when it changed.
     ///
     /// # Errors
-    /// See [`CiSlotMux::set_cat`].
+    /// See [`CiSlotMux::set_cat`], plus data device I/O.
     pub fn set_cat(&mut self, source: SourceId, cat: &CatSection<'_>) -> Result<(), SlotMuxError> {
-        self.mux.set_cat(source, cat)
+        self.mux.set_cat(source, cat)?;
+        self.write_slot_cat_if_changed()
+    }
+
+    /// Drop a source and its CAT and write the changed slot CAT.
+    ///
+    /// # Errors
+    /// See [`CiSlotMux::remove_source`], plus data device I/O.
+    pub fn remove_source(&mut self, source: SourceId) -> Result<(), SlotMuxError> {
+        self.mux.remove_source(source)?;
+        self.write_slot_cat_if_changed()
     }
 
     /// Select a service and send its `ca_pmt` to the CAM.
@@ -1261,8 +1568,27 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         std::mem::take(&mut self.undelivered)
     }
 
+    /// Write the slot's synthesised CAT to the data device when it changed
+    /// since the last write.
+    fn write_slot_cat_if_changed(&mut self) -> Result<(), SlotMuxError> {
+        let cat = self.mux.slot_cat_packets();
+        if cat.is_empty() || cat == self.cat_written.as_slice() {
+            return Ok(());
+        }
+        let cat = cat.to_vec();
+        let mut out = Vec::new();
+        write_and_drain(&mut self.ci, &cat, &mut out, self.max_stalled_writes)
+            .map_err(SlotMuxError::Io)?;
+        self.cat_written = cat;
+        self.undelivered.extend_from_slice(&out);
+        Ok(())
+    }
+
     /// Write one packet from `source` to the CAM data device and return the
     /// descrambled packets read back so far, delivered per service.
+    ///
+    /// A successful call has drained everything, so it also calls
+    /// [`CiSlotMux::release_drained`].
     ///
     /// # Errors
     /// See [`CiSlotMux::write_packet`], plus any device I/O error.
@@ -1274,11 +1600,14 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         let (mapped, outcome) = self.mux.write_packet(source, packet)?;
         let mut out = std::mem::take(&mut self.undelivered);
         let WriteOutcome::Written { .. } = outcome else {
-            self.undelivered = out;
-            return Ok(Vec::new());
+            return self.deliver_into(out);
         };
         match write_and_drain(&mut self.ci, &mapped, &mut out, self.max_stalled_writes) {
-            Ok(()) => self.deliver_into(out),
+            Ok(()) => {
+                let delivered = self.deliver_into(out)?;
+                self.mux.release_drained();
+                Ok(delivered)
+            }
             Err(e) => {
                 self.undelivered = out;
                 Err(SlotMuxError::Io(e))
@@ -1308,7 +1637,6 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         Ok(out)
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1398,11 +1726,13 @@ mod tests {
     #[derive(Default)]
     struct LoopbackDevice {
         buf: Vec<u8>,
+        written: Vec<u8>,
     }
 
     impl CiDataDevice for LoopbackDevice {
         fn write(&mut self, ts: &[u8]) -> io::Result<()> {
             self.buf.extend_from_slice(ts);
+            self.written.extend_from_slice(ts);
             Ok(())
         }
         fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
@@ -1450,9 +1780,41 @@ mod tests {
         let pkt = packet(Pid::from_const(0x0100), 0, 0x5A);
         let delivered = io.feed_packet(src, &pkt).unwrap();
         assert_eq!(delivered.len(), 1);
-        assert_eq!(delivered[0].packet, pkt);
+        assert_eq!(delivered[0].packet.as_ref(), pkt.as_slice());
         assert_eq!(delivered[0].pid, Pid::from_const(0x0100));
         let _ = CaPmt::parse(&expected).unwrap();
         let _ = feed;
+
+        // A changed slot CAT is written to the data device by SlotMuxIo.
+        let cat_bytes = super::tests::build_cat(&[(0x183D, Pid::from_const(0x0A28))]);
+        let cat = CatSection::parse(&cat_bytes).unwrap();
+        io.set_cat(src, &cat).unwrap();
+        assert!(
+            io.ci()
+                .written
+                .windows(io.mux().slot_cat_packets().len())
+                .any(|w| w == io.mux().slot_cat_packets()),
+            "the synthesised slot CAT went to the data device"
+        );
+        // Re-setting the same CAT does not write it again.
+        let before = io.ci().written.len();
+        io.set_cat(src, &cat).unwrap();
+        assert_eq!(io.ci().written.len(), before);
+    }
+
+    /// A CAT section carrying the given (CAID, EMM PID) descriptors.
+    pub(super) fn build_cat(entries: &[(u16, Pid)]) -> Vec<u8> {
+        let mut descs = Vec::new();
+        for (caid, pid) in entries {
+            descs.extend_from_slice(&ca_descriptor(*caid, *pid));
+        }
+        let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
+        body.extend_from_slice(&descs);
+        let section_length = body.len() - 3 + 4;
+        body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+        body[2] = (section_length & 0xFF) as u8;
+        let crc = broadcast_common::crc32_mpeg2::compute(&body);
+        body.extend_from_slice(&crc.to_be_bytes());
+        body
     }
 }

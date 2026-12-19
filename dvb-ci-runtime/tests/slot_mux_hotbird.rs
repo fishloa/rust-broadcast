@@ -5,6 +5,7 @@
 //! `REQUIRE_PRIVATE_FIXTURES=1`.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtListManagement};
@@ -15,6 +16,7 @@ use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
+use mpeg_ts::pid::well_known::CAT as CAT_PID;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TsHeader};
 
 const FIXTURE: &str = "ts/hotbird-mhp-si.ts";
@@ -179,10 +181,19 @@ fn hotbird_two_sources_slot_mux_loopback() {
     );
 
     let mut slot_seen: BTreeMap<Pid, SourceId> = BTreeMap::new();
-    let mut got_a: BTreeMap<Pid, Vec<Vec<u8>>> = BTreeMap::new();
-    let mut got_b: BTreeMap<Pid, Vec<Vec<u8>>> = BTreeMap::new();
+    let mut got_a: BTreeMap<Pid, Vec<Arc<[u8]>>> = BTreeMap::new();
+    let mut got_b: BTreeMap<Pid, Vec<Arc<[u8]>>> = BTreeMap::new();
     for pkt in &source_packets {
         let orig = pid_of(pkt);
+        if orig == CAT_PID {
+            // Source CAT packets are never passed through: the slot has its
+            // own synthesised CAT.
+            assert!(matches!(
+                mux.write_packet(src_a, pkt).unwrap().1,
+                WriteOutcome::Filtered
+            ));
+            continue;
+        }
         for src in [src_a, src_b] {
             let (out, outcome) = mux.write_packet(src, pkt).unwrap();
             let WriteOutcome::Written { slot_pid, .. } = outcome else {
@@ -200,7 +211,11 @@ fn hotbird_two_sources_slot_mux_loopback() {
             for d in mux.read_back(&out).unwrap() {
                 assert_eq!(d.service.source, src);
                 assert_eq!(d.pid, orig);
-                assert_eq!(d.packet, *pkt, "byte-identical to its own source's packet");
+                assert_eq!(
+                    d.packet.as_ref(),
+                    pkt.as_slice(),
+                    "byte-identical to its own source's packet"
+                );
                 if d.service == key_a {
                     got_a.entry(d.pid).or_default().push(d.packet);
                 } else if d.service == key_b {
@@ -214,10 +229,12 @@ fn hotbird_two_sources_slot_mux_loopback() {
     // service in order.
     let a_pids: BTreeSet<Pid> = req_a
         .iter()
+        .filter(|p| **p != CAT_PID)
         .map(|p| mux.slot_pid(src_a, *p).unwrap())
         .collect();
     let b_pids: BTreeSet<Pid> = req_b
         .iter()
+        .filter(|p| **p != CAT_PID)
         .map(|p| mux.slot_pid(src_b, *p).unwrap())
         .collect();
     assert!(
@@ -238,9 +255,10 @@ fn hotbird_two_sources_slot_mux_loopback() {
             .iter()
             .filter(|p| pid_of(p) == orig)
             .collect();
+        let got: Vec<&[u8]> = expected.iter().map(|a| a.as_ref()).collect();
+        let want: Vec<&[u8]> = want.iter().map(|v| v.as_slice()).collect();
         assert_eq!(
-            expected.iter().collect::<Vec<_>>(),
-            want,
+            got, want,
             "service A's PID {orig} packets are its own source's, in order"
         );
     }

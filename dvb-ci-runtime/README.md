@@ -148,23 +148,29 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   the descrambled TS. One `CaDescrambler` is one CI slot and one TS path.
 - **CI-slot multiplexer** (`slot_mux`, #5080): services from several input
   transport streams through one CI slot. `CiSlotMux` is sans-IO: register each
-  source's CAT (`set_cat`), select a service from a source's PMT
-  (`add_service` / `update_service` / `remove_service`), get one `ca_pmt` per
-  selected programme with its programme number, `elementary_PID`s and
-  program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
-  `write_packet(source, packet)` filters to the source's `required_pids`
-  (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites the header PID to the slot
-  PID once per `(source, PID)`; `read_back(packet)` restores the original PID
-  and delivers the packet once to every selected service of its source that
-  lists it. `(source, PID) -> slot PID` and `(source, programme number) ->
-  ca_pmt programme number` are identity when free (a single-source caller gets
-  byte-identical packets and `ca_pmt` to the `CaDescrambler` path), otherwise
-  allocated from the user PID range (`0x0020..=0x1FFE`) avoiding signalling,
-  CAT, EMM and in-use PIDs; stable while a selection holds them, released when
-  the last holder is deselected. `SlotMuxIo` binds one `CiSlotMux` to a
-  `Driver` and a `CiDataDevice` (`add_service` sends the `ca_pmt`;
-  `feed_packet` writes one packet and returns the descrambled
-  `ServiceDelivery`s).
+  source's CAT (`set_cat`; `remove_source` drops it), select a service from a
+  source's PMT (`add_service` / `update_service` / `remove_service`), get one
+  `ca_pmt` per selected programme with its programme number, `elementary_PID`s
+  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
+  `write_packet(&self, source, packet)` filters to the source's `required_pids`
+  (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT; a source CAT packet is filtered, the
+  slot has its own synthesised CAT) and rewrites the header PID to the slot PID
+  once per `(source, PID)`; `read_back(&self, packet)` restores the original
+  PID and delivers the packet once to every selected service of its source that
+  lists it (a shared ARC allocation; CAT and EMM packets are never delivered).
+  The slot carries ONE synthesised CAT on `0x0001`
+  (`slot_cat_packets()`), the union of every source's `CA_descriptor`s with
+  slot `CA_PID`s, version-incremented on each content change. `(source, PID) ->
+  slot PID` and `(source, programme number) -> ca_pmt programme number` are
+  identity when free, otherwise allocated from the user PID range
+  (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
+  while a selection holds them. A released slot PID or programme number is
+  quarantined until the host calls `release_drained()` (nothing in flight
+  under the old identity); the same `(source, x)` may re-take its own entry at
+  once. `SlotMuxIo` binds one `CiSlotMux` to a `Driver` and a `CiDataDevice`
+  (`add_service` sends the `ca_pmt`, a changed slot CAT is written to the data
+  device, `feed_packet` writes one packet, returns the descrambled
+  `ServiceDelivery`s and calls `release_drained` once drained).
 - **Hot-plug**: `Notification::HotPlug(HotPlug)` with `CamPresent` / `CamRemoved`
   (real DVB-CA slot-status edges; the driver re-drives the handshake on insert
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`
@@ -244,7 +250,7 @@ let (slot_b, _) = mux.write_packet(b, &pkt).unwrap();
 assert_ne!(slot_a, slot_b);
 for delivery in mux.read_back(&slot_b).unwrap() {
     assert_eq!(delivery.pid, header.pid);
-    assert_eq!(delivery.packet, pkt);
+    assert_eq!(delivery.packet.as_ref(), pkt.as_slice());
 }
 # let _ = (ca_pmt_a, ca_pmt_b);
 ```
