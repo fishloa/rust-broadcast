@@ -128,7 +128,9 @@ def test_refresh_lock_keeps_duplicate_windows_sys_and_passes_locked_metadata(tmp
     assert _changed_lines(before, after) == [('version = "' + old + '"', 'version = "' + new + '"')]
 
     r = subprocess.run(
-        ["cargo", "metadata", "--locked", "--offline", "--format-version", "1"],
+        # not --offline: a CI job without a warm cargo cache (Published-dependency
+        # consistency) cannot resolve offline; --locked still refuses any lock change
+        ["cargo", "metadata", "--locked", "--format-version", "1"],
         cwd=root,
         capture_output=True,
         text=True,

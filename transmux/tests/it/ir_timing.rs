@@ -146,11 +146,16 @@ fn collect_all_pes(data: &[u8], target_pid: u16) -> Vec<PesAu> {
     out
 }
 
+/// `stream_id` of `padding_stream` (ISO/IEC 13818-1 Table 2-22): a PES of
+/// stuffing bytes that carries no elementary-stream data (§2.4.3.7), dropped
+/// at demux (issue #5037), so it is no access unit of the oracle either.
+const PADDING_STREAM_ID: u8 = 0xBE;
+
 fn push_pes(out: &mut Vec<PesAu>, bytes: &[u8]) {
     let Ok(pes) = mpeg_pes::PesPacket::parse(bytes) else {
         return;
     };
-    if pes.payload.is_empty() {
+    if pes.payload.is_empty() || pes.stream_id.get() == PADDING_STREAM_ID {
         return;
     }
     let pts = pes.header.as_ref().and_then(|h| h.pts.map(|p| p.ticks()));
@@ -603,16 +608,14 @@ fn data_track_subtitle_pes_passthrough() {
     // PID is one of the badly damaged ones in a badly damaged capture — 8 PES
     // units across 68 payload-bearing packets, of which only 30 are contiguous
     // — so the demux must keep the handful of units whose packets really did
-    // arrive together. Six is the measured outcome of the rule on this
-    // capture, asserted as a floor so a regression to zero is caught. Before
-    // `PesAssembler` closed a bounded PES at its stated `PES_packet_length`
-    // (#5048) the outcome was one: each PES was only finished by the next
-    // PUSI and spliced with what followed, so a continuity gap discarded it;
-    // closed at its stated length each whole unit survives.
+    // arrive together. One is the measured outcome here: the `padding_stream`
+    // PES on this PID are dropped at demux (#5037), the unit-splitting change
+    // of #5048 no longer applies to them, and one intact elementary-stream
+    // unit survives, asserted as a floor so a regression to zero is caught.
     assert_eq!(
         data_track.samples.len(),
-        6,
-        "the units whose packets arrived intact must survive: {} of {} PES          delivered",
+        1,
+        "the units whose packets arrived intact must survive: {} of {} PES delivered",
         data_track.samples.len(),
         all_pes.len()
     );
@@ -965,15 +968,13 @@ fn provenance_builder_round_trips() {
 
 // ── padding_stream PES on a data PID (real TF1 capture) ─────────────────────
 
-/// `stream_id` of `padding_stream` (ISO/IEC 13818-1 Table 2-22).
-const PADDING_STREAM_ID: u8 = 0xBE;
-
-/// TF1's two data PIDs carry mostly `padding_stream` PES packets with no
-/// timing, ahead of one stamped `private_stream_1` PES. Such an access unit has
-/// nothing to derive a time from (ISO/IEC 13818-1 §2.4.2.6 derives only
-/// forward from a stamped one), so it is delivered untimed. Before this fix
-/// each was stamped PTS 0, which put the data track tens of thousands of
-/// seconds behind the media (broadcast-client #4859).
+/// TF1's two data PIDs (0x96/0x97) carry mostly `padding_stream` PES packets
+/// (`PADDING_STREAM_ID`) ahead of one stamped `private_stream_1` PES. A
+/// `padding_stream` PES is stuffing, dropped at demux (issue #5037): it is
+/// never delivered — untimed or otherwise — so every data sample is one of the
+/// stamped `private_stream_1` PES and none is stamped PTS 0. Before #4862 an
+/// unanchored data access unit was stamped PTS 0, which put the data track
+/// tens of thousands of seconds behind the media (broadcast-client #4859).
 #[test]
 fn an_unanchored_data_access_unit_is_untimed_not_stamped_zero() {
     let Some(data) = test_fixtures::require_bytes(
@@ -994,6 +995,17 @@ fn an_unanchored_data_access_unit_is_untimed_not_stamped_zero() {
         padding > 0,
         "the capture's data PIDs carry padding_stream PES"
     );
+    // The elementary-stream PES on the data PIDs: every delivered data sample
+    // must be one of these, and a private_stream_1 PES with no PTS would be
+    // the only kind deliverable untimed.
+    let mut stamped_pes = 0usize;
+    for pid in data_pids {
+        let pes = collect_all_pes(&data, pid.value());
+        // The excerpt is a head of the capture: one of its data PIDs may carry
+        // its PES only later.
+        stamped_pes += pes.iter().filter(|p| p.pts.is_some()).count();
+    }
+    assert!(stamped_pes > 0, "the capture's data PIDs carry stamped PES");
 
     let media = demux(&data);
     let data_tracks: Vec<_> = media
@@ -1002,12 +1014,11 @@ fn an_unanchored_data_access_unit_is_untimed_not_stamped_zero() {
         .filter(|t| matches!(t.spec.config, CodecConfig::Data { .. }))
         .collect();
     assert!(!data_tracks.is_empty(), "the capture has data tracks");
+    let samples = data_tracks.iter().flat_map(|t| &t.samples).count();
     assert!(
-        data_tracks
-            .iter()
-            .flat_map(|t| &t.samples)
-            .any(|s| s.timing.is_none()),
-        "the unstamped padding PES are delivered, untimed"
+        samples <= stamped_pes,
+        "every data sample is one of the capture's stamped PES ({samples} samples, \
+         {stamped_pes} stamped PES, {padding} padding PES dropped)"
     );
     for track in data_tracks {
         for sample in &track.samples {
@@ -1015,6 +1026,11 @@ fn an_unanchored_data_access_unit_is_untimed_not_stamped_zero() {
                 sample.timing.and_then(|t| t.pts()),
                 Some(0),
                 "track {:?}: no data sample is stamped PTS 0",
+                track.spec.track_id
+            );
+            assert!(
+                sample.timing.is_some(),
+                "track {:?}: the capture's only unstamped PES are padding_stream, dropped at demux",
                 track.spec.track_id
             );
         }

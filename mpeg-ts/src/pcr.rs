@@ -23,7 +23,7 @@ use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 use core::time::Duration;
 
-use broadcast_common::clock33::{Clock27, PCR_HZ};
+use broadcast_common::clock33::{Clock27, PCR_HZ, PCR_WRAP_27MHZ};
 use broadcast_core::units::MICROS_PER_SEC;
 
 use crate::pid::Pid;
@@ -172,6 +172,63 @@ struct Anchor {
     pcr: Clock27,
 }
 
+/// What a [`PcrTimeline::place`] did with the PCR it was given.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Placement {
+    /// The first PCR: it anchors the timeline at its own time.
+    Anchored {
+        /// The time the timeline anchored at: the PCR's unwrapped 27 MHz
+        /// time.
+        time: i128,
+        /// The stream byte position of the packet.
+        pos: u64,
+    },
+    /// A PCR that continues the current time base: it advances the timeline
+    /// by its own delta from the anchor it follows.
+    Followed {
+        /// The timeline's time at this PCR: the anchor it followed plus their
+        /// 27 MHz distance.
+        time: i128,
+        /// The stream byte position of the packet.
+        pos: u64,
+        /// The timeline's time at the anchor it followed.
+        previous_time: i128,
+        /// The anchor's stream byte position.
+        previous_pos: u64,
+    },
+    /// A flagged PCR or one outside `max_step` (or the first on a new
+    /// `PCR_PID`): it starts a new time base at the time the timeline stood at
+    /// at its byte position, the last measured rate carried on from the
+    /// previous anchor. `event` is the [`PcrEvent`] reported for it.
+    Reanchored {
+        /// The timeline's time at this PCR, where the new time base starts;
+        /// the next PCR advances from here by its own delta.
+        time: i128,
+        /// The stream byte position of the packet.
+        pos: u64,
+        /// The timeline's time at the previous anchor.
+        previous_time: i128,
+        /// The previous anchor's stream byte position.
+        previous_pos: u64,
+        /// The report: [`PcrEvent::Discontinuity`], [`PcrEvent::PidChange`]
+        /// or [`PcrEvent::Jump`].
+        event: PcrEvent,
+    },
+    /// An unflagged PCR that stepped outside `max_step` in a confirming
+    /// timeline ([`PcrTimeline::new_confirming`]) and was not adopted: the
+    /// timeline stays at the anchor before it, and the next PCR decides. A
+    /// next PCR carrying on from this value by a forward step within
+    /// `max_step` confirms it: the timeline re-anchors on that PCR and reports
+    /// [`PcrEvent::Jump`] at this packet's position. A next PCR back within
+    /// `max_step` of the old anchor is an ordinary forward step of the old
+    /// time base, and this PCR was a lone outlier.
+    Unconfirmed {
+        /// The stream byte position of the packet.
+        pos: u64,
+    },
+}
+
 /// How the timeline advances past its last PCR anchor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Slope {
@@ -238,6 +295,18 @@ pub struct PcrTimeline {
     slope: Slope,
     /// The PCR PID changed since the last anchor: the next PCR re-anchors.
     pid_changed: bool,
+    /// The event of the last [`next_anchor`](Self::next_anchor), when it
+    /// started a new time base.
+    last_event: Option<PcrEvent>,
+    /// Whether an unflagged step outside `max_step` waits for the next PCR to
+    /// confirm it before it re-anchors (see [`Self::new_confirming`]).
+    confirm_jumps: bool,
+    /// An unflagged PCR that stepped outside `max_step`, waiting for the next
+    /// PCR to confirm it: its packet position and value.
+    candidate: Option<(u64, Clock27)>,
+    /// The position of the held-back candidate the last
+    /// [`next_anchor`](Self::next_anchor) was given, when it adopted nothing.
+    last_unconfirmed: Option<u64>,
     /// The time of the first PCR ingested.
     first_time: Option<i128>,
     /// The leading bytes of a TS packet the last push ended inside of.
@@ -260,9 +329,34 @@ impl PcrTimeline {
             anchors: Vec::new(),
             slope: Slope::Flat,
             pid_changed: false,
+            last_event: None,
+            confirm_jumps: false,
+            candidate: None,
+            last_unconfirmed: None,
             first_time: None,
             partial: [0; TS_PACKET_SIZE],
             partial_len: 0,
+        }
+    }
+
+    /// A timeline like [`PcrTimeline::new`] (`max_step` as there), except
+    /// that an unflagged PCR step outside `0..=max_step` is not adopted on its
+    /// own: the PCR is held back and the timeline stays at the anchor before
+    /// it ([`Placement::Unconfirmed`]). The next PCR on the PID decides:
+    ///
+    /// - a forward step within `max_step` from the held-back value confirms
+    ///   the jump: the timeline re-anchors on that next PCR and reports
+    ///   [`PcrEvent::Jump`] at the held-back packet's position;
+    /// - a value within `max_step` of the old anchor is an ordinary forward
+    ///   step of the old time base: the held-back PCR was a lone outlier.
+    ///
+    /// A PCR with `discontinuity_indicator` set, or the first on a new
+    /// `PCR_PID`, re-anchors at once, as in [`new`](Self::new).
+    #[must_use]
+    pub fn new_confirming(pcr_pid: Pid, max_step: Duration) -> Self {
+        Self {
+            confirm_jumps: true,
+            ..Self::new(pcr_pid, max_step)
         }
     }
 
@@ -357,9 +451,91 @@ impl PcrTimeline {
             on_event(PcrEvent::InvalidPcr { packet: start });
             return;
         };
-        let anchor = self.next_anchor(start, clock, field.discontinuity_indicator, on_event);
+        if let Some(anchor) =
+            self.next_anchor(start, clock, field.discontinuity_indicator, on_event)
+        {
+            self.first_time.get_or_insert(anchor.time);
+            self.anchors.push(anchor);
+        }
+    }
+
+    /// Place one PCR the caller has already read, without pushing the stream
+    /// again: the PCR is read from the packet starting at stream byte index
+    /// `packet` (the packet's first byte), its 27 MHz time is `clock` and its
+    /// `discontinuity_indicator` is `discontinuity`. A caller that parses
+    /// every packet itself knows which PID is its `PCR_PID` and places each
+    /// PCR packet on that PID this way instead of handing the whole stream to
+    /// [`push`](Self::push) a second time.
+    ///
+    /// The placement is the one `push` would make for that packet at that
+    /// byte index: the first PCR anchors, a flagged PCR or a step outside
+    /// `0..=max_step` re-anchors and a step within `max_step` is followed
+    /// ([`Placement`]), and `ingested` advances to the packet's end. Every
+    /// [`PcrEvent`] a [`push`](Self::push) of that packet would report is
+    /// handed to `on_event`. One call is one [`push`](Self::push) of one
+    /// packet for the anchor window too: the anchor of the call before is
+    /// kept, older anchors are dropped, so [`time_at`](Self::time_at) answers
+    /// between it and this PCR. As in `push`, after a re-anchor the anchor
+    /// replaced is still the one a later [`time_at`](Self::time_at) query
+    /// interpolates from until the next PCR.
+    ///
+    /// `None` is a PCR not placed and not reported: a `clock` outside the 27
+    /// MHz clock (an extension of 300 or more, a value at or past
+    /// [`broadcast_common::clock33::PCR_WRAP_27MHZ`]), as a wire PCR with an
+    /// extension of 300 or more is ignored by `push`.
+    pub fn place(
+        &mut self,
+        packet: u64,
+        clock: Clock27,
+        discontinuity: bool,
+        on_event: &mut impl FnMut(PcrEvent),
+    ) -> Option<Placement> {
+        let last = self.anchors.last().copied();
+        self.anchors.clear();
+        self.anchors.extend(last);
+        self.anchors.shrink_to_fit();
+        self.ingested = self
+            .ingested
+            .max(packet.saturating_add(TS_PACKET_SIZE as u64));
+        if clock.ticks() >= PCR_WRAP_27MHZ || !clock.is_valid() {
+            return None;
+        }
+        let pos = packet.saturating_add(PCR_BASE_LAST_BYTE);
+        let Some(anchor) = self.next_anchor(packet, clock, discontinuity, on_event) else {
+            return Some(Placement::Unconfirmed { pos });
+        };
         self.first_time.get_or_insert(anchor.time);
         self.anchors.push(anchor);
+        let Some(previous) = last else {
+            return Some(Placement::Anchored {
+                time: anchor.time,
+                pos: anchor.pos,
+            });
+        };
+        match self.last_event {
+            Some(event) => Some(Placement::Reanchored {
+                time: anchor.time,
+                pos,
+                previous_time: previous.time,
+                previous_pos: previous.pos,
+                event,
+            }),
+            None => Some(Placement::Followed {
+                time: anchor.time,
+                pos,
+                previous_time: previous.time,
+                previous_pos: previous.pos,
+            }),
+        }
+    }
+
+    /// The anchor the timeline is at: its stream byte position and its time on
+    /// the unwrapped 27 MHz clock, or `None` before the first PCR. After a
+    /// re-anchor this is the anchor the new time base starts at: its time is
+    /// the time the old time base reached at its byte position.
+    #[must_use]
+    pub fn anchor(&self) -> Option<(u64, i128)> {
+        self.anchors.last().map(|anchor| (anchor.pos, anchor.time))
     }
 
     /// The arrival time of stream byte `pos`, on the unwrapped 27 MHz clock
@@ -396,35 +572,45 @@ impl PcrTimeline {
     }
 
     /// The anchor for the PCR `pcr` read from the packet starting at stream
-    /// byte `packet`, flagged or not by `discontinuity`.
+    /// byte `packet`, flagged or not by `discontinuity`. Returns `None` when
+    /// the PCR is a held-back candidate ([`Self::new_confirming`]); the
+    /// previous anchor is then the one the timeline stays at.
     fn next_anchor(
         &mut self,
         packet: u64,
         pcr: Clock27,
         discontinuity: bool,
         on_event: &mut impl FnMut(PcrEvent),
-    ) -> Anchor {
+    ) -> Option<Anchor> {
         let pos = packet + PCR_BASE_LAST_BYTE;
+        self.last_event = None;
+        self.last_unconfirmed = None;
         let Some(prev) = self.anchors.last().copied() else {
-            return Anchor {
+            self.candidate = None;
+            return Some(Anchor {
                 pos,
                 time: i128::from(pcr.ticks()),
                 pcr,
-            };
+            });
         };
-        let reanchor = if core::mem::take(&mut self.pid_changed) {
+        let event = if core::mem::take(&mut self.pid_changed) {
             Some(PcrEvent::PidChange { packet })
         } else if discontinuity {
             Some(PcrEvent::Discontinuity { packet })
-        } else if pcr_step_exceeds(prev.pcr, pcr, self.max_step) {
-            Some(PcrEvent::Jump { packet })
         } else {
-            None
+            self.confirmed_jump(packet, prev, pcr)
         };
-        if let Some(event) = reanchor {
+        if let Some(event) = event {
+            self.candidate = None;
             on_event(event);
+            self.last_event = Some(event);
             let time = self.extrapolate(prev, pos);
-            return Anchor { pos, time, pcr };
+            return Some(Anchor { pos, time, pcr });
+        }
+        if self.confirm_jumps && pcr_step_exceeds(prev.pcr, pcr, self.max_step) {
+            self.candidate = Some((packet, pcr));
+            self.last_unconfirmed = Some(packet);
+            return None;
         }
         let time = prev.time + i128::from(prev.pcr.signed_distance_to(pcr));
         if pos > prev.pos {
@@ -433,8 +619,38 @@ impl PcrTimeline {
                 bytes: pos - prev.pos,
             };
         }
-        Anchor { pos, time, pcr }
+        Some(Anchor { pos, time, pcr })
     }
+
+    /// The [`PcrEvent::Jump`] a PCR `pcr` from the packet at stream byte
+    /// `packet` confirms, after `prev`, or `None`.
+    ///
+    /// In confirming mode a held-back candidate is confirmed when `pcr` carries
+    /// on from it: a forward step within `max_step`, whose event names the
+    /// held-back packet. Otherwise an unflagged step outside `max_step` is a
+    /// jump in non-confirming mode and is held back in confirming mode.
+    fn confirmed_jump(&mut self, packet: u64, prev: Anchor, pcr: Clock27) -> Option<PcrEvent> {
+        if self.confirm_jumps {
+            if let Some((held, held_pcr)) = self.candidate {
+                let onward = held_pcr.signed_distance_to(pcr);
+                if onward > 0
+                    && u64::try_from(onward).is_ok_and(|step| step <= step_ticks(self.max_step))
+                {
+                    return Some(PcrEvent::Jump { packet: held });
+                }
+            }
+            None
+        } else if pcr_step_exceeds(prev.pcr, pcr, self.max_step) {
+            Some(PcrEvent::Jump { packet })
+        } else {
+            None
+        }
+    }
+}
+
+/// `duration` in 27 MHz ticks, the bound [`pcr_step_exceeds`] compares against.
+fn step_ticks(duration: Duration) -> u64 {
+    (duration.as_micros() as u64).saturating_mul(PCR_HZ) / MICROS_PER_SEC
 }
 
 #[cfg(test)]
@@ -951,6 +1167,257 @@ mod tests {
             "capacity {} after a small push",
             timeline.anchors.capacity()
         );
+    }
+
+    #[test]
+    fn placing_each_pcr_packet_gives_the_same_times_as_pushing_the_stream() {
+        let data = stream(
+            20,
+            &[
+                (1, 1_000 * 300, false),
+                (5, 1_040 * 300, false),
+                (9, 1_080 * 300, false),
+                (13, 1_120 * 300, false),
+            ],
+        );
+        let mut pushed = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        pushed.push(&data, ignore);
+        let mut placed = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        let clock = |ticks: u64| Clock27::from_27mhz(ticks).expect("in range");
+        for (index, ticks) in [
+            (1, 1_000 * 300),
+            (5, 1_040 * 300),
+            (9, 1_080 * 300),
+            (13, 1_120 * 300),
+        ] {
+            let packet = index as u64 * TS_PACKET_SIZE as u64;
+            let placement = placed
+                .place(packet, clock(ticks), false, &mut ignore)
+                .unwrap_or_else(|| panic!("packet {index} is placed"));
+            let expected = if index == 1 {
+                Placement::Anchored {
+                    time: 1_000 * 300,
+                    pos: anchor_pos(1),
+                }
+            } else {
+                Placement::Followed {
+                    time: i128::from(ticks),
+                    pos: anchor_pos(index),
+                    previous_time: i128::from(ticks - 40 * 300),
+                    previous_pos: anchor_pos(index - 4),
+                }
+            };
+            assert_eq!(placement, expected, "packet {index}");
+        }
+        assert_eq!(
+            placed.ingested(),
+            (13 + 1) * TS_PACKET_SIZE as u64,
+            "place advances ingested past the packet"
+        );
+        for pos in [anchor_pos(9), anchor_pos(9) + 1, anchor_pos(13)] {
+            assert_eq!(
+                placed.time_at(pos),
+                pushed.time_at(pos),
+                "byte {pos}, from the anchor before the last, is the same as a push"
+            );
+        }
+        assert_eq!(
+            placed.time_at(3000),
+            None,
+            "a byte past the packet placed is past the ingested bytes"
+        );
+        for pos in [0, anchor_pos(1), anchor_pos(5), anchor_pos(9) - 1, 1316] {
+            assert_eq!(
+                placed.time_at(pos),
+                None,
+                "byte {pos} is older than the window"
+            );
+        }
+    }
+
+    #[test]
+    fn a_placed_reanchor_reports_its_event_and_continues_from_the_old_time() {
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        let packet = |index: u64| index * TS_PACKET_SIZE as u64;
+        let clock = |ticks: u64| Clock27::from_27mhz(ticks).expect("in range");
+        timeline.place(packet(1), clock(1_000 * 300), false, &mut ignore);
+        timeline.place(packet(5), clock(1_040 * 300), false, &mut ignore);
+        let mut events = Vec::new();
+        let jumped = timeline.place(packet(9), clock(1_040 * 300 + ONE_HOUR), false, &mut |e| {
+            events.push(e)
+        });
+        assert_eq!(
+            jumped,
+            Some(Placement::Reanchored {
+                time: 1_040 * 300 + 12_000,
+                pos: anchor_pos(9),
+                previous_time: 1_040 * 300,
+                previous_pos: anchor_pos(5),
+                event: PcrEvent::Jump { packet: packet(9) },
+            }),
+            "the anchor holds the time the old base stood at, one interval of its rate on"
+        );
+        assert_eq!(events, [PcrEvent::Jump { packet: packet(9) }]);
+        events.clear();
+        let flagged = timeline.place(packet(13), clock(0), true, &mut |e| events.push(e));
+        assert_eq!(
+            flagged,
+            Some(Placement::Reanchored {
+                time: 1_040 * 300 + 2 * 12_000,
+                pos: anchor_pos(13),
+                previous_time: 1_040 * 300 + 12_000,
+                previous_pos: anchor_pos(9),
+                event: PcrEvent::Discontinuity { packet: packet(13) },
+            }),
+            "the flagged PCR continues from the jump anchor at the measured rate"
+        );
+        assert_eq!(events, [PcrEvent::Discontinuity { packet: packet(13) }]);
+        assert_eq!(
+            timeline.place(packet(17), clock(40 * 300), false, &mut ignore),
+            Some(Placement::Followed {
+                time: 40 * 300 + 1_040 * 300 + 2 * 12_000,
+                pos: anchor_pos(17),
+                previous_time: 1_040 * 300 + 2 * 12_000,
+                previous_pos: anchor_pos(13),
+            }),
+            "the next PCR advances from the re-anchor by its own 40 tick delta"
+        );
+    }
+
+    #[test]
+    fn place_after_set_pid_reports_the_pid_change() {
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        let packet = |index: u64| index * TS_PACKET_SIZE as u64;
+        let clock = |ticks: u64| Clock27::from_27mhz(ticks).expect("in range");
+        timeline.place(packet(1), clock(1_000 * 300), false, &mut ignore);
+        timeline.place(packet(5), clock(1_040 * 300), false, &mut ignore);
+        timeline.set_pid(OTHER);
+        let mut events = Vec::new();
+        assert_eq!(
+            timeline.place(packet(9), clock(10 * ONE_HOUR), false, &mut |e| events
+                .push(e)),
+            Some(Placement::Reanchored {
+                time: 1_040 * 300 + 12_000,
+                pos: anchor_pos(9),
+                previous_time: 1_040 * 300,
+                previous_pos: anchor_pos(5),
+                event: PcrEvent::PidChange { packet: packet(9) },
+            }),
+            "the new PID's first PCR re-anchors"
+        );
+        assert_eq!(events, [PcrEvent::PidChange { packet: packet(9) }]);
+    }
+
+    #[test]
+    fn a_placed_clock_off_the_27_mhz_clock_is_not_placed() {
+        let mut timeline = PcrTimeline::new(PROGRAMME, MAX_STEP);
+        let packet = |index: u64| index * TS_PACKET_SIZE as u64;
+        let clock = |ticks: u64| Clock27::from_27mhz(ticks).expect("in range");
+        timeline.place(packet(1), clock(1_000 * 300), false, &mut ignore);
+        let mut events = Vec::new();
+        let off_clock = Clock27::from_wire_parts(1_040, 300);
+        assert_eq!(
+            timeline.place(packet(5), off_clock, false, &mut |e| events.push(e)),
+            None,
+            "a clock with an extension of 300 is not on the 27 MHz clock"
+        );
+        assert_eq!(events, []);
+        assert_eq!(
+            timeline.time_at(anchor_pos(1)),
+            Some(1_000 * 300),
+            "the timeline is unchanged"
+        );
+    }
+
+    #[test]
+    fn a_confirming_timeline_holds_an_unflagged_jump_until_the_next_pcr() {
+        let packet = |index: u64| index * TS_PACKET_SIZE as u64;
+        let clock = |ticks: u64| Clock27::from_27mhz(ticks).expect("in range");
+        let fresh = || {
+            let mut timeline = PcrTimeline::new_confirming(PROGRAMME, MAX_STEP);
+            timeline.place(packet(0), clock(0), false, &mut ignore);
+            timeline.place(packet(1), clock(100_000), false, &mut ignore);
+            timeline
+        };
+        let jumped = 100_000
+            + u64::try_from(MAX_STEP.as_micros()).expect("fits") * PCR_HZ / MICROS_PER_SEC
+            + 1;
+
+        let mut back = fresh();
+        let mut events = Vec::new();
+        assert_eq!(
+            back.place(packet(2), clock(jumped), false, &mut |e| events.push(e)),
+            Some(Placement::Unconfirmed { pos: anchor_pos(2) }),
+            "the outlier is held back"
+        );
+        assert_eq!(events, [], "nothing is reported for a lone outlier");
+        assert_eq!(back.anchor(), Some((anchor_pos(1), 100_000)));
+        assert_eq!(
+            back.place(packet(3), clock(200_000), false, &mut |e| events.push(e)),
+            Some(Placement::Followed {
+                time: 200_000,
+                pos: anchor_pos(3),
+                previous_time: 100_000,
+                previous_pos: anchor_pos(1),
+            }),
+            "the next PCR on the old timeline is an ordinary forward step"
+        );
+        assert_eq!(events, []);
+
+        let mut confirm = fresh();
+        assert_eq!(
+            confirm.place(packet(2), clock(jumped), false, &mut ignore),
+            Some(Placement::Unconfirmed { pos: anchor_pos(2) })
+        );
+        match confirm.place(packet(3), clock(jumped + 2_000), false, &mut ignore) {
+            Some(Placement::Reanchored {
+                event: PcrEvent::Jump { packet: at },
+                ..
+            }) => assert_eq!(
+                at,
+                packet(2),
+                "the jump is reported at the held-back packet"
+            ),
+            other => panic!("the confirming PCR re-anchors: {other:?}"),
+        }
+        assert_eq!(
+            confirm.anchor().map(|(pos, _)| pos),
+            Some(anchor_pos(3)),
+            "the confirming PCR anchors the new time base"
+        );
+
+        let mut flagged = fresh();
+        assert!(matches!(
+            flagged.place(packet(2), clock(50_000_000), true, &mut ignore),
+            Some(Placement::Reanchored {
+                event: PcrEvent::Discontinuity { packet: at },
+                ..
+            }) if at == packet(2)
+        ));
+    }
+
+    #[test]
+    fn a_push_on_a_confirming_timeline_holds_the_jump_until_the_next_pcr() {
+        let data = stream(
+            8,
+            &[
+                (1, 1_000 * 300, false),
+                (5, 1_040 * 300 + ONE_HOUR, false),
+                (7, 1_040 * 300 + ONE_HOUR + 2_000, false),
+            ],
+        );
+        let mut timeline = PcrTimeline::new_confirming(PROGRAMME, MAX_STEP);
+        let mut events = Vec::new();
+        timeline.push(&data, |event| events.push(event));
+        assert_eq!(
+            events,
+            [PcrEvent::Jump {
+                packet: 5 * TS_PACKET_SIZE as u64
+            }],
+            "the jump is reported at the held-back packet, on its confirmation"
+        );
+        assert_eq!(timeline.first_time(), Some(1_000 * 300));
+        assert_eq!(timeline.anchor().map(|(pos, _)| pos), Some(anchor_pos(7)));
     }
 
     #[test]

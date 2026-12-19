@@ -30,12 +30,14 @@ const CHUNK: usize = 64 * 1024;
 /// `(PID, samples, flagged)`: under `Drop` the E-AC-3 PIDs 0x82 and 0x83 each
 /// deliver the one syncframe whose `crc2` verifies out of all their damaged
 /// units (#5053; before, every unit was dropped and neither had a track);
-/// 0x84 has no CRC-valid frame and no track. PID 0x8C (140) yields 6 samples,
-/// the bounded PES closing at their stated length; 170/171 are Data.
+/// 0x84 has no CRC-valid frame and no track. PID 0x8C (140) yields 1 sample:
+/// the bounded PES closing at their stated length since #5048, of which the
+/// five `padding_stream` PES are dropped at demux (#5037) and only the
+/// `private_stream_1` subtitle PES is delivered; 170/171 are Data.
 const EXPECTED_DROP: [(u16, usize, usize); 5] = [
     (130, 1, 0),
     (131, 1, 0),
-    (140, 6, 0),
+    (140, 1, 0),
     (170, 1, 0),
     (171, 2, 0),
 ];
@@ -44,12 +46,13 @@ const EXPECTED_DROP: [(u16, usize, usize); 5] = [
 /// 0x82 delivers 1 and 0x83 delivers 2 syncframes (each verified), none of
 /// them flagged any more (a CRC-valid frame is not damaged); 0x84 has no
 /// CRC-valid frame and no track. (Before: 19/23/24 units delivered whole,
-/// flagged, every one failing its CRC.) PID 140 keeps its 6 samples, 4
-/// flagged.
+/// flagged, every one failing its CRC.) PID 140 keeps its 1 sample,
+/// unflagged: the 4 damaged units it used to add were `padding_stream` PES,
+/// dropped at demux under either policy (#5037).
 const EXPECTED_DELIVER_FLAGGED: [(u16, usize, usize); 5] = [
     (130, 1, 0),
     (131, 2, 0),
-    (140, 6, 4),
+    (140, 1, 0),
     (170, 1, 0),
     (171, 2, 0),
 ];
