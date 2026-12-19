@@ -156,7 +156,10 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `ca_pmt`, unfiltered when empty; the synthesised CAT is never filtered, and
   `SlotMuxIo` applies `Driver::cam_caids()` before each build);
   `write_packet_into(&self, source, packet, &mut [u8; 188])` filters to the
-  source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites
+  source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT), is called
+  exactly once per source packet (no deduplication: writing a packet twice
+  forwards it twice, and a source CAT twice emits the synthesised CAT set
+  twice) and rewrites
   the header PID to the slot PID once per `(source, PID)` without allocating
   (`write_packet(&self, source, packet)` is the allocating wrapper returning a
   `Vec`); a source CAT packet is replaced by the slot's synthesised CAT on

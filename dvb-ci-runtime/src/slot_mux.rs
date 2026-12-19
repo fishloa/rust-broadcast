@@ -11,7 +11,13 @@
 //!   packet is written to the CAM exactly once, whatever the number of
 //!   selected services of that source listing the PID, its transport header
 //!   PID rewritten to the slot PID ([`SlotPidMap`], ISO/IEC 13818-1 §2.4.3.2
-//!   Table 2-2 header; §2.4.3.3).
+//!   Table 2-2 header; §2.4.3.3). The write path does **not** deduplicate:
+//!   write each source packet exactly once (one call per `(source, packet)`
+//!   per slot). Writing the same source packet twice forwards it to the CAM
+//!   twice, and writing the same source CAT packet twice emits the
+//!   synthesised slot CAT set twice (and advances its `0x0001` continuity
+//!   counter twice); a host fanning packets out to several consumers must
+//!   call the write methods only for the slot's own copy.
 //! - **Control path** ([`CiSlotMux::add_service`] and friends): one `ca_pmt`
 //!   per selected programme, built with [`dvb_ci::builder`] (EN 50221
 //!   §8.4.3.4 Table 25) from a PMT whose programme number, elementary stream
@@ -1333,6 +1339,12 @@ impl CiSlotMux {
     /// [`write_source_cat`](Self::write_source_cat) or
     /// [`write_packet`](Self::write_packet) for it.
     ///
+    /// Exactly once per source packet: there is no deduplication. Call it
+    /// once per `(source, packet)`; writing the same packet twice returns
+    /// [`WriteOutcome::Written`] twice and the caller forwards two copies to
+    /// the CAM. A host that fans one source stream out to several consumers
+    /// must call this only for the slot's own copy.
+    ///
     /// Takes `&self`: the write path never mutates the multiplexer.
     ///
     /// # Errors
@@ -1368,6 +1380,13 @@ impl CiSlotMux {
     /// `continuity_counter` on 0x0001, continuous across version bumps and
     /// across sources; that counter is behind interior mutability so this
     /// takes `&self`.
+    ///
+    /// Exactly once per source packet: there is no deduplication. Call it
+    /// once per `(source, packet)`; writing the same source packet twice
+    /// forwards two copies to the CAM, and writing the same source CAT packet
+    /// twice returns the synthesised slot CAT set twice (each call advances
+    /// its `0x0001` continuity counter). A host that fans one source stream
+    /// out to several consumers must call this only for the slot's own copy.
     ///
     /// This is the allocating convenience over
     /// [`write_packet_into`](Self::write_packet_into) and
@@ -1413,6 +1432,14 @@ impl CiSlotMux {
     /// `continuity_counter` on 0x0001 is continuous across version bumps,
     /// sources and sections (behind interior mutability, so this takes
     /// `&self`).
+    ///
+    /// Exactly once per source CAT packet: there is no deduplication. Each
+    /// call extends `out` with the whole current synthesised CAT set and
+    /// advances the `0x0001` continuity counter by the number of packets
+    /// emitted, so writing the same source CAT packet twice emits the CAT set
+    /// twice (with two counter sequences) rather than once. A host that fans
+    /// one source stream out to several consumers must call this only for
+    /// the slot's own copy.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`],

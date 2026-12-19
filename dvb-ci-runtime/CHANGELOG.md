@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - CI-slot multiplexer (`slot_mux`, #5091): `SlotMuxIo` sends its `ca_pmt`s through the now-public `Driver::send_ca_pmt_checked`, so a `ca_pmt` the stack refuses surfaces as `CaError::NotSent` from the mux call and the driver keeps surfacing `Notification::Entitlement` / `Notification::Error`; a mux-selected service is not added to the driver's managed service set (the mux owns its selection, the checked send is the shared send path).
 - CI-slot multiplexer (`slot_mux`, #5090): `CiSlotMux::set_module_caids` (and `module_caids`) applies the module's supported `CA_system_id`s to every `ca_pmt` the mux builds (selection, update, deselect), keeping only the programme- and ES-level `CA_descriptor`s of those systems (`dvb_ci::builder::build_ca_pmt_for_caids`); an empty set is unfiltered, matching the driver before any `ca_info`. The synthesised slot CAT is never filtered. `Driver::cam_caids()` exposes the CAIDs learned from `ca_info`, and `SlotMuxIo` applies them before each build so a `ca_info` that arrives after a selection is picked up.
 
+### Documentation
+
+- CI-slot multiplexer (`slot_mux`, #5091): `write_packet_into`, `write_packet` and `write_source_cat` (and the module doc) state that the write path is exactly once per source packet with no deduplication: writing a packet twice forwards it twice, and writing a source CAT packet twice emits the synthesised slot CAT set twice.
+
 ## [0.25.0] - 2026-12-19
 ### Changed
 
