@@ -11,13 +11,28 @@
 //!   packet is written to the CAM exactly once, whatever the number of
 //!   selected services of that source listing the PID, its transport header
 //!   PID rewritten to the slot PID ([`SlotPidMap`], ISO/IEC 13818-1 §2.4.3.2
-//!   Table 2-2 header; §2.4.3.3).
+//!   Table 2-2 header; §2.4.3.3). The write path does **not** deduplicate:
+//!   write each source packet exactly once (one call per `(source, packet)`
+//!   per slot). Writing the same source packet twice forwards it to the CAM
+//!   twice, and writing the same source CAT packet twice emits the
+//!   synthesised slot CAT set twice (and advances its `0x0001` continuity
+//!   counter twice); a host fanning packets out to several consumers must
+//!   call the write methods only for the slot's own copy.
 //! - **Control path** ([`CiSlotMux::add_service`] and friends): one `ca_pmt`
 //!   per selected programme, built with [`dvb_ci::builder`] (EN 50221
 //!   §8.4.3.4 Table 25) from a PMT whose programme number, elementary stream
 //!   PIDs and `CA_descriptor` `CA_PID`s (ISO/IEC 13818-1 §2.6.16) are
 //!   rewritten to the slot's numbers, sent as `only`/`add`/`update` +
-//!   `ok_descrambling` and, on deselect, `update` + `not_selected`.
+//!   `ok_descrambling` and, on deselect, `update` + `not_selected`. With
+//!   [`CiSlotMux::set_module_caids`] non-empty, every `ca_pmt` keeps only the
+//!   programme- and ES-level `CA_descriptor`s of those `CA_system_id`s (#5090);
+//!   the synthesised slot CAT is never filtered (it is the sources' union).
+//!   [`SlotMuxIo`] applies [`Driver::cam_caids`] before each build and sends
+//!   through [`Driver::send_ca_pmt_checked`], so the module's `ca_info` filter
+//!   and the refusal detection of the managed path apply.
+//!   [`CiSlotMux::reselect_ca_pmts`] / [`SlotMuxIo::reselect`] re-send the
+//!   current selection as `only` + `add` after a CA session reopen, leaving
+//!   every map and quarantine entry untouched.
 //! - **Read path** ([`CiSlotMux::read_back_with`], or the collecting
 //!   [`CiSlotMux::read_back`]): every descrambled packet is
 //!   restored to its original PID through the inverse map and delivered once
@@ -155,7 +170,7 @@ use std::time::Duration;
 
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
-use dvb_ci::builder::build_ca_pmt;
+use dvb_ci::builder::{build_ca_pmt, build_ca_pmt_for_caids};
 use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
@@ -704,6 +719,7 @@ pub struct CiSlotMux {
     slot_cat_sections: Vec<Vec<u8>>,
     cat_cc: std::sync::Mutex<u8>,
     slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
+    module_caids: BTreeSet<u16>,
 }
 
 impl CiSlotMux {
@@ -711,6 +727,48 @@ impl CiSlotMux {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Set the `CA_system_id`s the module supports, e.g. the ones its
+    /// `ca_info` advertised (`Driver::cam_caids`). Every `ca_pmt` the mux
+    /// builds from now on (selection, update, deselect) and
+    /// [`reselect_ca_pmts`](Self::reselect_ca_pmts) keeps only the
+    /// programme-level and ES-level `CA_descriptor`s
+    /// (ISO/IEC 13818-1 §2.6.16) whose `CA_system_id` is in the set, because a
+    /// CICAM rejects a `ca_pmt` carrying a `CA_system_id` it does not support
+    /// (#1067). An empty set (`&[]`) means unfiltered, every descriptor is
+    /// carried, matching the driver before any `ca_info`.
+    ///
+    /// The synthesised slot CAT ([`slot_cat_packets`](Self::slot_cat_packets))
+    /// is not filtered: it is the sources' union by definition, not a
+    /// `ca_pmt`. An already-sent `ca_pmt` is not re-sent by this call; a host
+    /// that changes the set after selection calls
+    /// [`reselect_ca_pmts`](Self::reselect_ca_pmts).
+    pub fn set_module_caids(&mut self, caids: &[u16]) {
+        self.module_caids = caids.iter().copied().collect();
+    }
+
+    /// The `CA_system_id`s [`set_module_caids`](Self::set_module_caids) set,
+    /// sorted; empty when `ca_pmt` building is unfiltered.
+    #[must_use]
+    pub fn module_caids(&self) -> Vec<u16> {
+        self.module_caids.iter().copied().collect()
+    }
+
+    /// Build the `ca_pmt` projection of the mapped slot PMT, CAID-filtered to
+    /// [`module_caids`](Self::module_caids) when that set is non-empty.
+    fn build_slot_ca_pmt(
+        &self,
+        view: &PmtSection<'_>,
+        list_management: CaPmtListManagement,
+        cmd_id: CaPmtCmdId,
+    ) -> dvb_ci::builder::CaPmtBuilt {
+        if self.module_caids.is_empty() {
+            build_ca_pmt(view, list_management, cmd_id)
+        } else {
+            let allowed: Vec<u16> = self.module_caids.iter().copied().collect();
+            build_ca_pmt_for_caids(view, &allowed, list_management, cmd_id)
+        }
     }
 
     /// Register a source's CAT (ISO/IEC 13818-1 §2.4.4.7): its EMM PIDs take
@@ -869,12 +927,13 @@ impl CiSlotMux {
             .copied()
             .unwrap_or(ProgramNumber::new(pmt.program_number));
         let mapped = MappedPmt::new(&pmt, key.source, slot_number.value(), &self.pid_map);
-        let built = build_ca_pmt(
-            &mapped.view(),
-            CaPmtListManagement::Update,
-            CaPmtCmdId::NotSelected,
-        );
-        let bytes = built.to_bytes()?;
+        let bytes = self
+            .build_slot_ca_pmt(
+                &mapped.view(),
+                CaPmtListManagement::Update,
+                CaPmtCmdId::NotSelected,
+            )
+            .to_bytes()?;
         let service = self
             .services
             .remove(&key)
@@ -889,6 +948,44 @@ impl CiSlotMux {
         self.program_map.release(key.source, key.program_number);
         self.rebuild_required();
         Ok(bytes)
+    }
+
+    /// The `ca_pmt`s for the current selection, for a CA session reopened
+    /// with the module's programme list empty: the first selected service
+    /// as `list_management = only` and every later one as `add`, each with
+    /// `ok_descrambling` (EN 50221 §8.4.3.4 Table 25), while every PID,
+    /// programme-number and quarantine mapping is left exactly as it is
+    /// (`update` applies only to a programme already in the module's list,
+    /// §8.4.3.4, so it is invalid after a reopen and remove + re-add would
+    /// churn the maps). In `ServiceKey` order; an empty selection gives an
+    /// empty list. Each `ca_pmt` goes through the same
+    /// [`set_module_caids`](Self::set_module_caids) filter as a selection.
+    ///
+    /// # Errors
+    /// [`SlotMuxError::Ca`] wrapping [`CaError::PmtParse`] or
+    /// [`CaError::Serialize`] if a selected service's stored PMT no longer
+    /// builds.
+    pub fn reselect_ca_pmts(&self) -> Result<Vec<Vec<u8>>, SlotMuxError> {
+        let mut out = Vec::with_capacity(self.services.len());
+        for (i, (key, service)) in self.services.iter().enumerate() {
+            let list_management = if i == 0 {
+                CaPmtListManagement::Only
+            } else {
+                CaPmtListManagement::Add
+            };
+            let pmt = PmtSection::parse(&service.pmt_raw).map_err(CaError::PmtParse)?;
+            let slot_number = self
+                .slot_program_numbers
+                .get(key)
+                .copied()
+                .unwrap_or(ProgramNumber::new(pmt.program_number));
+            let mapped = MappedPmt::new(&pmt, key.source, slot_number.value(), &self.pid_map);
+            let bytes = self
+                .build_slot_ca_pmt(&mapped.view(), list_management, CaPmtCmdId::OkDescrambling)
+                .to_bytes()?;
+            out.push(bytes);
+        }
+        Ok(out)
     }
 
     /// The host's confirmation that the slot has drained: quarantined slot
@@ -1009,7 +1106,7 @@ impl CiSlotMux {
             }
         }
         let mapped = MappedPmt::new(pmt, source, slot_number, &self.pid_map);
-        let built = build_ca_pmt(&mapped.view(), list_management, cmd_id);
+        let built = self.build_slot_ca_pmt(&mapped.view(), list_management, cmd_id);
         let bytes = match built.to_bytes() {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -1210,6 +1307,19 @@ impl CiSlotMux {
         self.slot_program_numbers.get(&key).copied()
     }
 
+    /// The selected service a slot programme number names: the reverse of
+    /// [`slot_program_number`](Self::slot_program_number), for a
+    /// `ca_pmt_reply` (EN 50221 §8.4.3.5), which carries the slot programme
+    /// number and nothing else. `None` for a number no selected service
+    /// holds, including one quarantined after a deselect.
+    #[must_use]
+    pub fn service_for_slot_program(&self, slot_program_number: u16) -> Option<ServiceKey> {
+        self.slot_program_numbers
+            .iter()
+            .find(|(_, n)| n.value() == slot_program_number)
+            .map(|(key, _)| *key)
+    }
+
     /// The selected services, in `ServiceKey` order.
     pub fn services(&self) -> impl Iterator<Item = ServiceKey> + '_ {
         self.services.keys().copied()
@@ -1228,6 +1338,12 @@ impl CiSlotMux {
     /// slot CAT can span several TS packets, so use
     /// [`write_source_cat`](Self::write_source_cat) or
     /// [`write_packet`](Self::write_packet) for it.
+    ///
+    /// Exactly once per source packet: there is no deduplication. Call it
+    /// once per `(source, packet)`; writing the same packet twice returns
+    /// [`WriteOutcome::Written`] twice and the caller forwards two copies to
+    /// the CAM. A host that fans one source stream out to several consumers
+    /// must call this only for the slot's own copy.
     ///
     /// Takes `&self`: the write path never mutates the multiplexer.
     ///
@@ -1264,6 +1380,13 @@ impl CiSlotMux {
     /// `continuity_counter` on 0x0001, continuous across version bumps and
     /// across sources; that counter is behind interior mutability so this
     /// takes `&self`.
+    ///
+    /// Exactly once per source packet: there is no deduplication. Call it
+    /// once per `(source, packet)`; writing the same source packet twice
+    /// forwards two copies to the CAM, and writing the same source CAT packet
+    /// twice returns the synthesised slot CAT set twice (each call advances
+    /// its `0x0001` continuity counter). A host that fans one source stream
+    /// out to several consumers must call this only for the slot's own copy.
     ///
     /// This is the allocating convenience over
     /// [`write_packet_into`](Self::write_packet_into) and
@@ -1309,6 +1432,14 @@ impl CiSlotMux {
     /// `continuity_counter` on 0x0001 is continuous across version bumps,
     /// sources and sections (behind interior mutability, so this takes
     /// `&self`).
+    ///
+    /// Exactly once per source CAT packet: there is no deduplication. Each
+    /// call extends `out` with the whole current synthesised CAT set and
+    /// advances the `0x0001` continuity counter by the number of packets
+    /// emitted, so writing the same source CAT packet twice emits the CAT set
+    /// twice (with two counter sequences) rather than once. A host that fans
+    /// one source stream out to several consumers must call this only for
+    /// the slot's own copy.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`],
@@ -1846,8 +1977,9 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         source: SourceId,
         pmt: &PmtSection<'_>,
     ) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.add_service(source, pmt)?;
-        self.driver.send_ca_pmt(&ca_pmt)?;
+        self.driver.send_ca_pmt_checked(&ca_pmt)?;
         Ok(())
     }
 
@@ -1860,8 +1992,9 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         source: SourceId,
         pmt: &PmtSection<'_>,
     ) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.update_service(source, pmt)?;
-        self.driver.send_ca_pmt(&ca_pmt)?;
+        self.driver.send_ca_pmt_checked(&ca_pmt)?;
         Ok(())
     }
 
@@ -1870,8 +2003,27 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     /// # Errors
     /// See [`CiSlotMux::remove_service`] and [`CaError`].
     pub fn remove_service(&mut self, key: ServiceKey) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.remove_service(key)?;
-        self.driver.send_ca_pmt(&ca_pmt)?;
+        self.driver.send_ca_pmt_checked(&ca_pmt)?;
+        Ok(())
+    }
+
+    /// Re-send a `ca_pmt` for every currently selected service after a CA
+    /// session reopen, when the module's programme list is empty and
+    /// `update` would be invalid (EN 50221 §8.4.3.4): builds
+    /// [`CiSlotMux::reselect_ca_pmts`] with the driver's current `ca_info`
+    /// CAIDs applied and sends each through [`Driver::send_ca_pmt_checked`],
+    /// leaving the mux's PID and programme-number maps and quarantine
+    /// untouched. An empty selection sends nothing.
+    ///
+    /// # Errors
+    /// See [`CiSlotMux::reselect_ca_pmts`] and [`CaError`].
+    pub fn reselect(&mut self) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
+        for ca_pmt in self.mux.reselect_ca_pmts()? {
+            self.driver.send_ca_pmt_checked(&ca_pmt)?;
+        }
         Ok(())
     }
 
@@ -1961,7 +2113,7 @@ mod tests {
     use super::*;
     use crate::dataplane::CiDataDevice;
     use crate::device::MockCaDevice;
-    use crate::driver::tests::{CA_SESSION, driver_with_sessions, feed, sb};
+    use crate::driver::tests::{CA_SESSION, driver_with_sessions, feed, r_apdu, sb};
     use crate::test_support::MAX_STALLED_WRITES;
     use dvb_ci::builder::build_ca_pmt;
     use dvb_ci::objects::ca_pmt::CaPmt;
@@ -2129,6 +2281,220 @@ mod tests {
                 .all(|p| TsHeader::parse(&p[..4]).unwrap().pid == CAT_PID),
             "the synthesised slot CAT went to the data device on 0x0001"
         );
+    }
+
+    fn pmt_with_system(program_number: u16, video: Pid, ecm: Pid, ca_system_id: u16) -> Vec<u8> {
+        let prog_ca = ca_descriptor(ca_system_id, ecm);
+        let es_ca = ca_descriptor(ca_system_id, ecm);
+        let mut body = vec![0x02, 0, 0];
+        body.extend_from_slice(&program_number.to_be_bytes());
+        body.push(0xC1);
+        body.push(0);
+        body.push(0);
+        body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+        body.push(video.value() as u8);
+        body.push(0xF0 | ((prog_ca.len() >> 8) as u8 & 0x0F));
+        body.push(prog_ca.len() as u8);
+        body.extend_from_slice(&prog_ca);
+        body.push(0x1B);
+        body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+        body.push(video.value() as u8);
+        body.push(0xF0 | ((es_ca.len() >> 8) as u8 & 0x0F));
+        body.push(es_ca.len() as u8);
+        body.extend_from_slice(&es_ca);
+        let section_length = body.len() - 3 + 4;
+        body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+        body[2] = (section_length & 0xFF) as u8;
+        let crc = broadcast_common::crc32_mpeg2::compute(&body);
+        body.extend_from_slice(&crc.to_be_bytes());
+        body
+    }
+
+    const MODULE_SYSTEM: u16 = 0x0500;
+    const OTHER_SYSTEM: u16 = 0x0501;
+
+    #[test]
+    fn slot_mux_io_applies_ca_info_that_arrives_after_a_selection() {
+        use dvb_ci::objects::ca_info::CaInfo;
+        let mut driver = driver_with_sessions();
+        driver.take_notifications();
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let src = SourceId::new(1);
+        let pa = pmt_with_system(
+            10,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        let section = PmtSection::parse(&pa).unwrap();
+        let unfiltered = build_ca_pmt(
+            &section,
+            CaPmtListManagement::Only,
+            CaPmtCmdId::OkDescrambling,
+        )
+        .to_bytes()
+        .unwrap();
+        io.add_service(src, &section).unwrap();
+        assert!(
+            apdu_sent(io.driver(), &unfiltered),
+            "before any ca_info the selection is unfiltered"
+        );
+
+        let ca_info = CaInfo {
+            length_form: dvb_ci::length::LengthForm::Minimal,
+            ca_system_ids: vec![MODULE_SYSTEM],
+        };
+        let mut body = vec![0u8; ca_info.serialized_len()];
+        let n = ca_info.serialize_into(&mut body).unwrap();
+        body.truncate(n);
+        feed(io.driver_mut(), r_apdu(CA_SESSION, &body));
+        io.take_notifications();
+
+        let pb = pmt_with_system(
+            20,
+            Pid::from_const(0x0200),
+            Pid::from_const(0x0164),
+            OTHER_SYSTEM,
+        );
+        let other = PmtSection::parse(&pb).unwrap();
+        io.add_service(SourceId::new(2), &other).unwrap();
+        let expected = dvb_ci::builder::build_ca_pmt_for_caids(
+            &other,
+            &[MODULE_SYSTEM],
+            CaPmtListManagement::Add,
+            CaPmtCmdId::OkDescrambling,
+        )
+        .to_bytes()
+        .unwrap();
+        let unfiltered_add =
+            build_ca_pmt(&other, CaPmtListManagement::Add, CaPmtCmdId::OkDescrambling)
+                .to_bytes()
+                .unwrap();
+        assert_ne!(expected, unfiltered_add);
+        assert!(
+            apdu_sent(io.driver(), &expected),
+            "the next build after ca_info is filtered to the module's CAIDs"
+        );
+        assert!(
+            !apdu_sent(io.driver(), &unfiltered_add),
+            "the un-filtered ca_pmt of the unsupported system is not sent"
+        );
+    }
+
+    #[test]
+    fn slot_mux_io_surfaces_a_refused_ca_pmt_as_the_typed_error() {
+        use crate::driver::{Driver, DriverBounds};
+        use crate::stack::StackBounds;
+        let bounds =
+            DriverBounds::en50221_host().with_stack(StackBounds::en50221_host().with_transport(
+                crate::transport::TransportBounds::en50221_host().with_max_outbound_queue(0),
+            ));
+        let driver = Driver::new(MockCaDevice::new([]), bounds, Arc::new(|| None));
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let pa = pmt_with_system(
+            10,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        let section = PmtSection::parse(&pa).unwrap();
+        let err = io
+            .add_service(SourceId::new(1), &section)
+            .expect_err("a refused ca_pmt must surface, not be ignored");
+        assert!(
+            matches!(err, SlotMuxError::Ca(CaError::NotSent { .. })),
+            "expected CaError::NotSent, got {err:?}"
+        );
+        assert!(io.driver().managed_ca().services().is_empty());
+    }
+
+    #[test]
+    fn slot_mux_io_keeps_entitlement_notifications_and_leaves_the_managed_set_empty() {
+        use crate::driver::tests::ca_pmt_reply_for;
+        use dvb_ci::objects::ca_pmt_reply::CaEnable;
+        let mut driver = driver_with_sessions();
+        driver.take_notifications();
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let mux_pmt = pmt_with_system(
+            20,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        io.add_service(SourceId::new(1), &PmtSection::parse(&mux_pmt).unwrap())
+            .unwrap();
+        assert!(
+            io.driver().managed_ca().services().is_empty(),
+            "the mux owns its selection; the driver's managed set stays empty"
+        );
+
+        let driver_pmt = pmt_with_system(
+            10,
+            Pid::from_const(0x0200),
+            Pid::from_const(0x0164),
+            MODULE_SYSTEM,
+        );
+        io.driver_mut()
+            .add_service(&PmtSection::parse(&driver_pmt).unwrap())
+            .unwrap();
+        assert_eq!(io.driver().managed_ca().services().len(), 1);
+        assert!(!io.driver().managed_ca().services().contains_key(&20));
+
+        for ca_enable in [CaEnable::NotPossibleNoEntitlement, CaEnable::Possible] {
+            let reply = ca_pmt_reply_for(10, Some(ca_enable));
+            let mut body = vec![0u8; reply.serialized_len()];
+            let n = reply.serialize_into(&mut body).unwrap();
+            body.truncate(n);
+            feed(io.driver_mut(), r_apdu(CA_SESSION, &body));
+        }
+        let notes = io.take_notifications();
+        assert!(
+            notes.iter().any(|n| matches!(
+                n,
+                Notification::Entitlement {
+                    program_number: 10,
+                    ca_enable: CaEnable::Possible,
+                    descrambling_ok: true,
+                }
+            )),
+            "the reply edge surfaces on the mux's driver: {notes:?}"
+        );
+    }
+
+    #[test]
+    fn slot_mux_io_reselect_sends_only_then_add_and_keeps_maps() {
+        let mut driver = driver_with_sessions();
+        driver.take_notifications();
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let pa = pmt_with_system(
+            10,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        let pb = pmt_with_system(
+            20,
+            Pid::from_const(0x0200),
+            Pid::from_const(0x0164),
+            MODULE_SYSTEM,
+        );
+        io.add_service(SourceId::new(1), &PmtSection::parse(&pa).unwrap())
+            .unwrap();
+        io.add_service(SourceId::new(2), &PmtSection::parse(&pb).unwrap())
+            .unwrap();
+        let expected = io.mux().reselect_ca_pmts().unwrap();
+        assert_eq!(expected.len(), 2);
+        assert_eq!(expected[0][4], 0x03, "only");
+        assert_eq!(expected[1][4], 0x04, "add");
+
+        io.reselect().unwrap();
+        io.driver_mut().device_mut().inbound.push_back(sb());
+        io.driver_mut().device_mut().inbound.push_back(sb());
+        io.pump(Duration::from_millis(10)).unwrap();
+        for ca_pmt in &expected {
+            assert!(apdu_sent(io.driver(), ca_pmt), "reselect sent every ca_pmt");
+        }
+        assert_eq!(io.mux().reselect_ca_pmts().unwrap(), expected);
     }
 
     /// A CAT section carrying the given (CAID, EMM PID) descriptors.

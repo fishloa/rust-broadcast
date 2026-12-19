@@ -292,7 +292,38 @@ impl<D: CaDevice> Driver<D> {
         self.run(actions)
     }
 
-    fn send_ca_pmt_checked(&mut self, ca_pmt: &[u8]) -> Result<(), CaError> {
+    /// The `CA_system_id`s the module advertised in its latest `ca_info`
+    /// (EN 50221 §8.4.3.2), sorted and deduplicated; empty before any
+    /// `ca_info` has been observed and after the module is reset.
+    ///
+    /// This is the set [`add_service`](Self::add_service) filters the
+    /// programme- and ES-level `CA_descriptor`s of a `ca_pmt` to (#1067); a
+    /// host that builds its own `ca_pmt`s applies the same set.
+    #[must_use]
+    pub fn cam_caids(&self) -> Vec<u16> {
+        self.managed.cam_caids().iter().copied().collect()
+    }
+
+    /// Send a prebuilt `ca_pmt` like [`send_ca_pmt`](Self::send_ca_pmt), and
+    /// report a `ca_pmt` the stack could not hand to the module as
+    /// [`CaError::NotSent`] (no open CA session, inactive connection, full
+    /// outbound queue, or a stack refusal recorded during the send). The
+    /// stack's refusal is also left as [`Notification::Error`] for
+    /// [`take_notifications`](Self::take_notifications).
+    ///
+    /// This is the send path [`add_service`](Self::add_service),
+    /// [`update_service`](Self::update_service) and the re-query tick share,
+    /// exposed for a host that builds its own `ca_pmt` (for example with
+    /// [`CiSlotMux`](crate::slot_mux::CiSlotMux)). It does **not** touch the
+    /// driver's managed service set: that set stays the owner of what
+    /// [`Driver::add_service`](Self::add_service) added, and a host-driven
+    /// selection is the host's to track and re-send.
+    ///
+    /// # Errors
+    /// [`CaError::Io`] if the device write fails; [`CaError::NotSent`] if the
+    /// stack refused the `ca_pmt` (see
+    /// [`Notification::Error`] for the detail).
+    pub fn send_ca_pmt_checked(&mut self, ca_pmt: &[u8]) -> Result<(), CaError> {
         let before = self.notifications.len();
         let dropped_before = self.notifications_dropped;
         self.send_ca_pmt(ca_pmt)?;

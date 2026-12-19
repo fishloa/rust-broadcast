@@ -1421,3 +1421,411 @@ fn long_cat_entries(first: Pid, count: u16) -> Vec<(u16, Pid)> {
         .map(|i| (0x0100_u16 + i, Pid::from_const(first.value() + i)))
         .collect()
 }
+
+// ---------- #5090: module CAID filter ----------
+
+/// A PMT with one programme-level and one ES-level `CA_descriptor` of the
+/// given system, on PIDs that differ per source so both services map.
+fn pmt_one_system(program_number: u16, video: Pid, ecm: Pid, ca_system_id: u16) -> Vec<u8> {
+    let prog_ca = ca_descriptor(ca_system_id, ecm);
+    let es_ca = ca_descriptor(ca_system_id, ecm);
+    let mut body = Vec::new();
+    body.push(0x02);
+    body.push(0);
+    body.push(0);
+    body.extend_from_slice(&program_number.to_be_bytes());
+    body.push(0xC1);
+    body.push(0x00);
+    body.push(0x00);
+    body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+    body.push(video.value() as u8);
+    body.push(0xF0 | ((prog_ca.len() >> 8) as u8 & 0x0F));
+    body.push(prog_ca.len() as u8);
+    body.extend_from_slice(&prog_ca);
+    body.push(0x1B);
+    body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+    body.push(video.value() as u8);
+    body.push(0xF0 | ((es_ca.len() >> 8) as u8 & 0x0F));
+    body.push(es_ca.len() as u8);
+    body.extend_from_slice(&es_ca);
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+fn ca_system_ids(loop_bytes: &[u8]) -> Vec<u16> {
+    let loop_ = dvb_si::descriptors::DescriptorLoop::new(loop_bytes);
+    loop_
+        .raw_tags()
+        .filter(|(tag, _)| *tag == 0x09)
+        .map(|(_, body)| CaDescriptor::from_body(body).unwrap().ca_system_id)
+        .collect()
+}
+
+const SYSTEM_A: u16 = 0x183D;
+const SYSTEM_B: u16 = 0x0500;
+
+fn two_system_sources() -> (CiSlotMux, ServiceKey, ServiceKey) {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_A,
+    );
+    let pb = pmt_one_system(
+        20,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0164),
+        SYSTEM_B,
+    );
+    let mut mux = CiSlotMux::new();
+    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let key_a = ServiceKey::new(A, ProgramNumber::new(10));
+    let key_b = ServiceKey::new(B, ProgramNumber::new(20));
+    (mux, key_a, key_b)
+}
+
+/// Assert every programme-level and ES-level descriptor of `ca_pmt` names
+/// `system`, and at least one exists at each level when `expect_both`.
+fn assert_only_system(ca_pmt: &[u8], system: u16, expect_both: bool) {
+    let parsed = parse_ca_pmt(ca_pmt);
+    let prog = ca_system_ids(parsed.program_ca_descriptors);
+    let es: Vec<u16> = parsed
+        .streams
+        .iter()
+        .flat_map(|s| ca_system_ids(s.ca_descriptors))
+        .collect();
+    assert!(
+        prog.iter().all(|&id| id == system),
+        "programme-level CAIDs {prog:04X?} must all be {system:#06X}"
+    );
+    assert!(
+        es.iter().all(|&id| id == system),
+        "ES-level CAIDs {es:04X?} must all be {system:#06X}"
+    );
+    if expect_both {
+        assert!(!prog.is_empty(), "selected system's programme CA kept");
+        assert!(!es.is_empty(), "selected system's ES CA kept");
+    }
+}
+
+#[test]
+fn caid_filter_keeps_only_the_modules_systems_and_still_maps_the_other_source() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let (mut mux, key_a, key_b) = two_system_sources();
+    mux.set_module_caids(&[SYSTEM_A]);
+
+    // Source B's service still maps its PIDs and appears in required_pids
+    // though its CA descriptors are filtered away.
+    let slot_b_video = mux.slot_pid(B, Pid::from_const(0x0200)).unwrap();
+    assert!(mux.required_pids(B).contains(&slot_b_video));
+
+    let updated_a = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_A,
+    );
+    let updated_b = pmt_one_system(
+        20,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0164),
+        SYSTEM_B,
+    );
+    let ca_upd_a = mux.update_service(A, &pmt_section(&updated_a)).unwrap();
+    let ca_upd_b = mux.update_service(B, &pmt_section(&updated_b)).unwrap();
+    assert_only_system(&ca_upd_a, SYSTEM_A, true);
+    assert_only_system(&ca_upd_b, SYSTEM_A, false);
+    let parsed_b = parse_ca_pmt(&ca_upd_b);
+    assert!(parsed_b.program_ca_descriptors.is_empty());
+    assert!(parsed_b.streams.iter().all(|s| s.ca_descriptors.is_empty()));
+    assert_eq!(parsed_b.program_number, 20);
+
+    let ca_rem_b = mux.remove_service(key_b).unwrap();
+    assert_only_system(&ca_rem_b, SYSTEM_A, false);
+    assert!(!mux.remove_service(key_a).unwrap().is_empty());
+}
+
+#[test]
+fn caid_filter_unset_carries_every_descriptor() {
+    let (mut mux, _key_a, key_b) = two_system_sources();
+    assert!(mux.module_caids().is_empty());
+    let ca_b = mux.remove_service(key_b).unwrap();
+    let parsed = parse_ca_pmt(&ca_b);
+    assert_eq!(ca_system_ids(parsed.program_ca_descriptors), vec![SYSTEM_B]);
+    let es: Vec<u16> = parsed
+        .streams
+        .iter()
+        .flat_map(|s| ca_system_ids(s.ca_descriptors))
+        .collect();
+    assert_eq!(es, vec![SYSTEM_B]);
+}
+
+#[test]
+fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
+    let pa = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_A,
+    );
+    let section = pmt_section(&pa);
+
+    let mut plain = CiSlotMux::new();
+    let bytes_plain = plain.add_service(SourceId::new(1), &section).unwrap();
+    assert_eq!(
+        bytes_plain,
+        dvb_ci::builder::build_ca_pmt(
+            &section,
+            CaPmtListManagement::Only,
+            CaPmtCmdId::OkDescrambling
+        )
+        .to_bytes()
+        .unwrap(),
+        "no CAIDs set: today's unfiltered bytes"
+    );
+
+    let mut filtered = CiSlotMux::new();
+    filtered.set_module_caids(&[SYSTEM_A]);
+    let ca = filtered.add_service(SourceId::new(1), &section).unwrap();
+    assert_only_system(&ca, SYSTEM_A, true);
+
+    let ca_b = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_B,
+    );
+    let mut other = CiSlotMux::new();
+    other.set_module_caids(&[SYSTEM_A]);
+    let ca = other
+        .add_service(SourceId::new(1), &pmt_section(&ca_b))
+        .unwrap();
+    assert!(
+        parse_ca_pmt(&ca).program_ca_descriptors.is_empty(),
+        "a service of another system keeps no unsupported descriptor"
+    );
+}
+
+#[test]
+fn slot_cat_is_not_filtered_by_module_caids() {
+    const A: SourceId = SourceId::new(1);
+    let mut mux = CiSlotMux::new();
+    mux.set_module_caids(&[SYSTEM_A]);
+    let c = cat(&[(SYSTEM_B, Pid::from_const(0x0A28))]);
+    mux.set_cat(A, &cat_section(&c)).unwrap();
+    let packets = mux.slot_cat_packets();
+    let sections = slot_cat_packets_to_sections(&packets);
+    let (_, entries, _) = slot_cat(&packets);
+    assert!(
+        entries.iter().any(|(caid, _)| *caid == SYSTEM_B),
+        "the synthesised CAT is the sources' union, unfiltered: {entries:?}"
+    );
+    assert!(!sections.is_empty());
+}
+
+// ---------- #5091.1: reselect after a CA session reopen ----------
+
+/// The list-management byte of a `ca_pmt` wire APDU (`9F 80 32 <len>
+/// <list_management>` — the length form follows the tag).
+fn list_management_byte(ca_pmt: &[u8]) -> u8 {
+    let len_at = 3;
+    let header = match ca_pmt[len_at] {
+        0x80..=0xFE => 2,
+        _ => 1,
+    };
+    ca_pmt[len_at + header]
+}
+
+/// `ca_pmt` bytes with the list-management byte replaced, so two selections
+/// differing only in `only`/`add`/`update` compare equal.
+fn with_list_management(ca_pmt: &[u8], value: u8) -> Vec<u8> {
+    let mut out = ca_pmt.to_vec();
+    let len_at = 3;
+    let header = match ca_pmt[len_at] {
+        0x80..=0xFE => 2,
+        _ => 1,
+    };
+    out[len_at + header] = value;
+    out
+}
+
+#[test]
+fn reselect_ca_pmts_sends_only_then_add_with_the_original_numbers_and_keeps_maps() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let pb = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let mut mux = CiSlotMux::new();
+    let ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
+    let ca_b = mux.add_service(B, &pmt_section(&pb)).unwrap();
+
+    let num_before: Vec<(ServiceKey, Option<ProgramNumber>)> = mux
+        .services()
+        .map(|k| (k, mux.slot_program_number(k)))
+        .collect();
+    let pids_before: Vec<(SourceId, Pid, Option<Pid>)> =
+        [(A, 0x0100u16), (A, 0x0101), (B, 0x0100), (B, 0x0101)]
+            .into_iter()
+            .map(|(s, p)| (s, Pid::from_const(p), mux.slot_pid(s, Pid::from_const(p))))
+            .collect();
+
+    let reselected = mux.reselect_ca_pmts().unwrap();
+    assert_eq!(reselected.len(), 2);
+    assert_eq!(
+        list_management_byte(&reselected[0]),
+        CaPmtListManagement::Only.to_u8(),
+        "first reselected ca_pmt is only"
+    );
+    assert_eq!(
+        list_management_byte(&reselected[1]),
+        CaPmtListManagement::Add.to_u8(),
+        "second reselected ca_pmt is add"
+    );
+    assert_eq!(
+        with_list_management(&reselected[0], 0),
+        with_list_management(&ca_a, 0)
+    );
+    assert_eq!(
+        with_list_management(&reselected[1], 0),
+        with_list_management(&ca_b, 0)
+    );
+
+    let num_after: Vec<(ServiceKey, Option<ProgramNumber>)> = mux
+        .services()
+        .map(|k| (k, mux.slot_program_number(k)))
+        .collect();
+    assert_eq!(num_before, num_after, "programme numbers unchanged");
+    let pids_after: Vec<(SourceId, Pid, Option<Pid>)> = pids_before
+        .iter()
+        .map(|(s, p, _)| (*s, *p, mux.slot_pid(*s, *p)))
+        .collect();
+    assert_eq!(
+        pids_before
+            .iter()
+            .map(|(s, p, sp)| (*s, *p, *sp))
+            .collect::<Vec<_>>(),
+        pids_after,
+        "pid map unchanged"
+    );
+    for slot in [
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    ] {
+        assert!(!mux.is_pid_quarantined(slot));
+        assert!(!mux.is_pid_quarantined(mux.slot_pid(A, slot).unwrap()));
+    }
+    assert!(mux.reselect_ca_pmts().is_ok_and(|r| r == reselected));
+
+    // A deselect leaves a quarantined programme number and PID; reselect
+    // leaves them untouched too.
+    let pc = pmt(
+        7,
+        Pid::from_const(0x0300),
+        Pid::from_const(0x0300),
+        Pid::from_const(0x0301),
+        Pid::from_const(0x0302),
+    );
+    mux.add_service(SourceId::new(3), &pmt_section(&pc))
+        .unwrap();
+    let removed = ServiceKey::new(SourceId::new(3), ProgramNumber::new(7));
+    let removed_number = mux.slot_program_number(removed).unwrap();
+    let removed_video = mux
+        .slot_pid(SourceId::new(3), Pid::from_const(0x0300))
+        .unwrap();
+    let _ = mux.remove_service(removed).unwrap();
+    assert!(mux.is_pid_quarantined(removed_video));
+    let reselected2 = mux.reselect_ca_pmts().unwrap();
+    assert_eq!(reselected2.len(), 2);
+    assert_eq!(
+        with_list_management(&reselected2[0], 0),
+        with_list_management(&ca_a, 0)
+    );
+    assert_eq!(
+        with_list_management(&reselected2[1], 0),
+        with_list_management(&ca_b, 0)
+    );
+    assert!(mux.is_pid_quarantined(removed_video));
+    assert_eq!(mux.slot_program_number(removed), None);
+    assert_ne!(Some(removed_number), num_before[0].1);
+    assert_ne!(Some(removed_number), num_before[1].1);
+    assert_eq!(
+        mux.slot_program_number(ServiceKey::new(A, ProgramNumber::new(5))),
+        num_before[0].1
+    );
+}
+
+#[test]
+fn reselect_ca_pmts_of_empty_selection_is_empty() {
+    let mux = CiSlotMux::new();
+    assert!(mux.reselect_ca_pmts().unwrap().is_empty());
+}
+
+// ---------- #5091.2: reverse programme lookup ----------
+
+#[test]
+fn service_for_slot_program_round_trips_with_colliding_source_numbers() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let pb = pmt(
+        5,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0201),
+        Pid::from_const(0x0022),
+    );
+    let mut mux = CiSlotMux::new();
+    let _ = mux.add_service(A, &pmt_section(&pa)).unwrap();
+    let _ = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let key_a = ServiceKey::new(A, ProgramNumber::new(5));
+    let key_b = ServiceKey::new(B, ProgramNumber::new(5));
+    let num_a = mux.slot_program_number(key_a).unwrap();
+    let num_b = mux.slot_program_number(key_b).unwrap();
+    assert_ne!(
+        num_a, num_b,
+        "colliding source numbers get distinct slot numbers"
+    );
+    assert_eq!(num_a.value(), 5, "first keeps the source number");
+
+    for key in [key_a, key_b] {
+        let slot = mux.slot_program_number(key).unwrap();
+        assert_eq!(mux.service_for_slot_program(slot.value()), Some(key));
+    }
+    assert_eq!(mux.service_for_slot_program(0), None);
+    assert_eq!(mux.service_for_slot_program(0xFFFE), None);
+
+    let _ = mux.remove_service(key_b).unwrap();
+    assert_eq!(
+        mux.service_for_slot_program(num_b.value()),
+        None,
+        "a removed service's number is no longer allocated"
+    );
+    assert_eq!(mux.service_for_slot_program(num_a.value()), Some(key_a));
+}

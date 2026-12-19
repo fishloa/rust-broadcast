@@ -151,9 +151,15 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   source's CAT (`set_cat`; `remove_source` drops it), select a service from a
   source's PMT (`add_service` / `update_service` / `remove_service`), get one
   `ca_pmt` per selected programme with its programme number, `elementary_PID`s
-  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
+  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers
+  (`set_module_caids` keeps only the module's `CA_system_id`s in every built
+  `ca_pmt`, unfiltered when empty; the synthesised CAT is never filtered, and
+  `SlotMuxIo` applies `Driver::cam_caids()` before each build);
   `write_packet_into(&self, source, packet, &mut [u8; 188])` filters to the
-  source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites
+  source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT), is called
+  exactly once per source packet (no deduplication: writing a packet twice
+  forwards it twice, and a source CAT twice emits the synthesised CAT set
+  twice) and rewrites
   the header PID to the slot PID once per `(source, PID)` without allocating
   (`write_packet(&self, source, packet)` is the allocating wrapper returning a
   `Vec`); a source CAT packet is replaced by the slot's synthesised CAT on
@@ -182,7 +188,14 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `CiSlotMux` to a `Driver` and a `CiDataDevice` (`add_service` sends the
   `ca_pmt`, `feed_packet` writes one packet -- the synthesised CAT for a
   source CAT packet -- returns the descrambled `ServiceDelivery`s and calls
-  `release_drained` once drained).
+  `release_drained` once drained; its control calls send through
+  `Driver::send_ca_pmt_checked`, so a refused `ca_pmt` surfaces as
+  `CaError::NotSent` and the driver's `Entitlement` notifications still reach
+  `take_notifications`, while the driver's managed service set stays untouched;
+  `reselect` re-sends the current selection as `only` + `add` after a CA
+  session reopen, maps unchanged, and `reselect_ca_pmts` returns those bytes;
+  `service_for_slot_program` maps a `ca_pmt_reply`'s programme number back to
+  its `ServiceKey`).
 - **Hot-plug**: `Notification::HotPlug(HotPlug)` with `CamPresent` / `CamRemoved`
   (real DVB-CA slot-status edges; the driver re-drives the handshake on insert
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`
