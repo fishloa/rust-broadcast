@@ -6,6 +6,11 @@ All notable changes to this crate are documented here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-19
+
+### Changed
+- Dependency/epoch bump only (follows broadcast-net, media-plane, mpeg-ts, transmux, dvb-si); no functional change.
+
 ## [0.3.1] - 2026-12-17
 ### Changed
 

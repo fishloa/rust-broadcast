@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [17.4.0] - 2026-12-19
+
+### Changed
+- Dependency/epoch bump only (follows mpeg-ts, dvb-bbframe); no functional change.
+
 ## [17.3.0] - 2026-12-17
 ### Documentation
 

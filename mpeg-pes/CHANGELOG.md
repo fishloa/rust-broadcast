@@ -1,19 +1,24 @@
 # Changelog
 
 ## [Unreleased]
+
+## [0.11.1] - 2026-12-19
+
+### Changed
+
+- Technically breaking: `PesAssembler::feed(payload_unit_start, payload)` is now `PesAssembler::feed(payload_unit_start, payload, continuity: Option<mpeg_ts::unit::Continuity>)` and returns `()`: a caller passes the packet's `continuity_counter` and `discontinuity_indicator` when it has them (or `None`: no duplicate discard and no gap detection then), and takes completed packets from the new `pop()` (more than one can complete on one feed); `take_damage()` reports every dropped unit, and `flush()` hands out only an unbounded PES that reached end of stream (#5048). `PesAssembler` is no longer `Clone`. A continuity gap drops the PES in progress and reports it; a bounded PES (`PES_packet_length` non-zero, ISO/IEC 13818-1 §2.4.3.7) completes at its stated length instead of running on to the next `payload_unit_start`, and a bounded unit short at end of stream is dropped and reported (previously `flush()` returned whatever had been buffered).
+
+- `PesAssembler::pop_lost` (under `OnGap::HandOut`) also returns a bounded PES packet that closed short of its stated length — at the next `payload_unit_start` or at `flush` — as received, reported once as its loss like a gap-caught unit; a caller can now salvage a damaged AC-3 / E-AC-3 unit frame by frame (#5053).
+
 ### Added
 
 - `StreamId::is_padding_stream`: true for `padding_stream` (0xBE, ISO/IEC 13818-1 Table 2-22), the PES of stuffing bytes that carries no elementary-stream data (§2.4.3.7) (#5037).
 - `PesAssembler::with_on_gap(max_unit_size, on_gap)` and `PesAssembler::pop_lost`: under `mpeg_ts::unit::OnGap::HandOut` a PES packet a continuity gap caught is still never handed out by `pop()` and is still reported by `take_damage()`, and its bytes as received up to the gap are handed out by `pop_lost()` so a caller can read what the damaged unit carried; `PesAssembler::new` keeps `OnGap::Discard` (#5048).
 
+## [0.12.0] - 2026-12-18
 ### Changed
 
-- `PesAssembler::pop_lost` (under `OnGap::HandOut`) also returns a bounded PES packet that closed short of its stated length — at the next `payload_unit_start` or at `flush` — as received, reported once as its loss like a gap-caught unit; a caller can now salvage a damaged AC-3 / E-AC-3 unit frame by frame (#5053).
-
-## [0.12.0] - 2026-12-18
-### Breaking
-
-- `PesAssembler` is rebuilt on `mpeg_ts::unit::UnitReassembler` with the PES framing (ISO/IEC 13818-1 §2.4.3.2, §2.4.3.3, §2.4.3.6, §2.4.3.7), so it now sees the packets' continuity and closes a bounded PES at its stated length instead of running from one PUSI to the next (#5048):
+- Technically breaking: `PesAssembler` is rebuilt on `mpeg_ts::unit::UnitReassembler` with the PES framing (ISO/IEC 13818-1 §2.4.3.2, §2.4.3.3, §2.4.3.6, §2.4.3.7), so it now sees the packets' continuity and closes a bounded PES at its stated length instead of running from one PUSI to the next (#5048):
   - `feed(payload_unit_start, payload, continuity)` returns `()` and takes the packet's `Option<mpeg_ts::unit::Continuity>` (`continuity_counter` + adaptation-field `discontinuity_indicator`); completed PES packets are taken with the new `pop()` loop;
   - a continuity gap drops the PES in progress (`OnGap::Discard`), a legal duplicate packet is discarded (both §2.4.3.3), and a bounded PES (`PES_packet_length` non-zero) is handed out as soon as `6 + PES_packet_length` bytes are in;
   - payload bytes past a completed bounded PES and before the next PUSI are dropped (§2.4.3.6: PES over TS stuffs in the adaptation field, not the payload); a PUSI arriving while a bounded PES is short drops the short unit;

@@ -1,6 +1,6 @@
 [package]
 name         = "broadcast-net"
-version      = "0.2.0"
+version      = "0.2.1"
 edition      = "2024"
 description  = "Runtime foundation for the rust-broadcast network crates: retry and reconnect schedules, connection timeouts, ABR variant choice, UDP socket options, the HTTP Range header, HTTP range, Date and URL helpers. No wire format."
 license      = "MIT OR Apache-2.0"

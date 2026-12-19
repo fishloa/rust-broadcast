@@ -1,6 +1,6 @@
 [package]
 name         = "dash-runtime"
-version      = "0.9.1"
+version      = "0.9.2"
 edition      = "2024"
 description  = "Sans-IO MPEG-DASH (ISO/IEC 23009-1): MPD model and parser, segment addressing, UTC clock and live-edge arithmetic, a client for static and dynamic presentations (Alternative MPD events, CMCD, MPD lists), and DASH-IF Live Media Ingest. No I/O, no clock reads."
 license      = "MIT OR Apache-2.0"
@@ -18,19 +18,19 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["std", "jiff", "xml", "lang", "base64"] }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false, features = ["jiff", "http-date", "url", "dash", "std"] }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["jiff", "http-date", "url", "dash", "std"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 broadcast-auth   = { path = "../broadcast-auth", version = "0.11.0" }
 broadcast-dash   = { path = "../broadcast-dash", version = "0.5.1" }
 broadcast-hls    = { path = "../broadcast-hls", version = "0.11.1" }
 bytes            = "1"
 percent-encoding = "2"
-transmux         = { path = "../transmux", version = "0.36.0", default-features = false, features = ["std"] }
+transmux         = { path = "../transmux", version = "0.35.2", default-features = false, features = ["std"] }
 isobmff          = { path = "../isobmff", version = "0.2.1", default-features = false }
-media-plane      = { path = "../media-plane", version = "0.16.1", optional = true, default-features = false, features = ["std"] }
+media-plane      = { path = "../media-plane", version = "0.16.2", optional = true, default-features = false, features = ["std"] }
 http             = "1"
 headers          = { workspace = true }
-container-probe  = { path = "../container-probe", version = "0.8.1", default-features = false }
+container-probe  = { path = "../container-probe", version = "0.8.2", default-features = false }
 url              = "2"
 jiff             = { version = "1", default-features = false, features = ["std"] }
 thiserror        = "2"

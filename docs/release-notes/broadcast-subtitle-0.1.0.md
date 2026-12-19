@@ -1,6 +1,6 @@
 # broadcast-subtitle 0.1.0
 
-_Released 2026-12-18._
+_Released 2026-12-19._
 
 First release of `broadcast-subtitle`: timed subtitle events for a player over DVB bitmap subtitles (ETSI EN 300 743 V1.6.1) and teletext subtitles (ETSI EN 300 706 V1.2.1 pages carried per ETSI EN 301 775 V1.2.1), as one vocabulary of `Show` and `Clear` events. The signal decoding stays in `dvb-subtitle` and `dvb-vbi`; this crate picks one service from the PMT descriptors, feeds each PES data field with its 90 kHz PTS to that decoder, and returns whole page states.
 

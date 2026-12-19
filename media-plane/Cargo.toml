@@ -1,6 +1,6 @@
 [package]
 name         = "media-plane"
-version      = "0.16.1"
+version      = "0.16.2"
 edition      = "2024"
 license      = "MIT OR Apache-2.0"
 repository   = "https://github.com/fishloa/rust-broadcast"
@@ -11,15 +11,15 @@ categories   = ["multimedia", "no-std"]
 readme       = "README.md"
 
 [dependencies]
-broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.1", default-features = false, features = ["h264", "hevc"] }
+broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["h264", "hevc"] }
 broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
-broadcast-net = { path = "../broadcast-net", version = "0.2.0", default-features = false }
+broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 bytes            = { version = "1", default-features = false }
 st2022           = { path = "../st2022", version = "0.7.1", default-features = false }
 thiserror        = { version = "2", default-features = false }
-transmux         = { path = "../transmux", version = "0.36.0", default-features = false, optional = true }
-rtmp-runtime     = { path = "../rtmp-runtime", version = "0.14.1", default-features = false, optional = true }
+transmux         = { path = "../transmux", version = "0.35.2", default-features = false, optional = true }
+rtmp-runtime     = { path = "../rtmp-runtime", version = "0.14.2", default-features = false, optional = true }
 isobmff          = { path = "../isobmff", version = "0.2.1", default-features = false, optional = true }
 timed-metadata   = { path = "../timed-metadata", version = "0.14.0", default-features = false, optional = true }
 # Only pulled in by the `std` feature: `Trunk`'s reader-wake primitive
@@ -35,14 +35,14 @@ event-listener   = { version = "5", default-features = false, features = ["std"]
 # `Condvar::wait_until(&mut guard, Instant)`.
 parking_lot      = { version = "0.13", optional = true }
 tracing          = { version = "0.1", optional = true }
-caption-convert  = { path = "../caption-convert", version = "0.11.0", optional = true, default-features = false, features = ["std", "teletext"] }
-dvb-si           = { path = "../dvb-si", version = "17.3.0", optional = true, default-features = false, features = ["std"] }
-container-probe  = { path = "../container-probe", version = "0.8.1", optional = true }
+caption-convert  = { path = "../caption-convert", version = "0.11.1", optional = true, default-features = false, features = ["std", "teletext"] }
+dvb-si           = { path = "../dvb-si", version = "17.4.0", optional = true, default-features = false, features = ["std"] }
+container-probe  = { path = "../container-probe", version = "0.8.2", optional = true }
 broadcast-hls     = { path = "../broadcast-hls", version = "0.11.1", optional = true, default-features = false }
 
 [dev-dependencies]
-mpeg-ts = { path = "../mpeg-ts", version = "0.12.1", default-features = false }
-mpeg-ps = { path = "../mpeg-ps", version = "0.12.1", default-features = false }
+mpeg-ts = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
+mpeg-ps = { path = "../mpeg-ps", version = "0.12.2", default-features = false }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1", default-features = false }
 test-fixtures = { path = "../test-fixtures" }
 # The bounded-memory file-playout tests generate their 256 MiB captures at test

@@ -1,6 +1,6 @@
 [package]
 name    = "dvb-subtitle"
-version = "0.12.0"
+version = "0.11.1"
 edition = "2024"
 description = "DVB subtitling (bitmap) segment parser — ETSI EN 300 743, the segments carried in subtitle PES."
 license      = "MIT OR Apache-2.0"
@@ -26,11 +26,11 @@ flate2     = { version = "1", optional = true, default-features = false, feature
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
 # Reassemble subtitle PES from a real TS capture in the integration fixture test.
-mpeg-pes = { path = "../mpeg-pes", version = "0.12.0" }
+mpeg-pes = { path = "../mpeg-pes", version = "0.11.1" }
 # TS framing for the continuity-carrying PES reassembly in the fixture tests.
-mpeg-ts = { path = "../mpeg-ts", version = "0.12.1" }
+mpeg-ts = { path = "../mpeg-ts", version = "0.12.2" }
 # PMT subtitling descriptors in the capture decoder tests.
-dvb-si = { path = "../dvb-si", version = "17.3.0", default-features = false, features = ["ts"] }
+dvb-si = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts"] }
 # CLI parsing for the `decode_display_set` and `object_runs` examples.
 clap       = { workspace = true, features = ["derive"] }
 test-alloc = { path = "../test-alloc" }

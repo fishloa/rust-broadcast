@@ -1,0 +1,31 @@
+# mpeg-ts 0.12.2
+
+_Released 2026-12-19._
+
+PCR and unit reassembly additions: `pcr::PcrTimeline` is the byte-arrival timeline of one programme's transport stream (interpolating by byte position between PCRs, on a confirming or immediate anchor), `unit::UnitReassembler` now serves pointer-less carriers such as PES over TS and reports every loss as a typed `unit::Loss`, and `OnGap::HandOut` hands a gap-caught unit's bytes to the caller without ever making it a complete unit.
+
+## Highlights
+
+- **`pcr::PcrTimeline`** (#5020, #5021): the PCR timeline a TS muxer or pusher reads to place bytes in time; `new_confirming` holds an unflagged PCR step back until the next PCR confirms or refutes it, `place` puts a caller-parsed PCR on the timeline without a second push, and `anchor` reports the current anchor. `new` keeps its immediate re-anchor.
+- **`unit::UnitReassembler` extensions** (#5048, #5053): `UnitStart::Direct` for payloads with no pointer field, `UnitLength::OpenEnded`, `Loss`/`take_loss`, `close_open_unit`, `push_buffered` and `OnGap::HandOut` with `pop_lost`. Additive: every existing caller compiles and behaves unchanged.
+
+All additive; no API break.
+
+## Changes in detail
+
+### Added
+
+- `pcr::PcrTimeline::new_confirming` and `pcr::Placement::Unconfirmed`: a timeline that holds an unflagged PCR step outside `0..=max_step` back instead of re-anchoring on it; the next PCR either confirms the jump (a forward step within `max_step` from the held-back value re-anchors and reports `PcrEvent::Jump` at the held-back packet's position) or is back on the old time base (an ordinary forward step: the held-back PCR was a lone outlier). A flagged PCR and a `PCR_PID` change still re-anchor at once. `new` keeps its immediate re-anchor, so every existing caller is unchanged (#5021).
+- `pcr::PcrTimeline::anchor`: the stream byte position and unwrapped 27 MHz time of the anchor the timeline is at (after a re-anchor, the re-anchored anchor), `None` before the first PCR (#5021).
+- `pcr::PcrTimeline::place` and `pcr::Placement`: place one PCR the caller already parsed (its stream byte index, 27 MHz clock and `discontinuity_indicator`) on the timeline without pushing the stream again, with the same anchoring, re-anchoring, events and anchor window as a one-packet `push`. `Placement` says what it did (`Anchored`, `Followed` with the anchor it followed and its time, `Reanchored` with its time, the previous anchor and its event, or `Unconfirmed` for a held-back jump on a `new_confirming` timeline); `None` is a clock outside the 27 MHz clock. For a caller that routes each packet itself and needs no second pass over the stream (#5021).
+- `unit::OnGap::HandOut`: like `Discard`, a continuity gap discards the unit in progress and reports it, and the bytes it held are also handed out through the new `UnitReassembler::pop_lost` (never through `pop`) so the caller can read what the damaged unit carried; `OnGap::name` is `hand_out` (#5048). Under `unit::UnitStart::Direct` (PES over TS) a `continuity_counter` repeated with different bytes — a continuity error, not the legal duplicate of ISO/IEC 13818-1 §2.4.3.3 — is a gap too; the pointer world keeps accepting such a packet as data (#5048).
+- `unit::UnitReassembler` serves pointer-less payload carriers too (PES over TS, ISO/IEC 13818-1 §2.4.3.2, §2.4.3.6, §2.4.3.7): `unit::UnitStart` (`Pointer`, the default, or `Direct`, where a PUSI payload begins with the first unit byte and has no pointer field) with `UnitOptions::with_unit_start`; `UnitLength::OpenEnded` for a unit whose length is not announced and that runs until the next unit start or `UnitReassembler::flush`; `UnitReassembler::close_open_unit`, `push_buffered`, `take_loss`, `capacity` and the `unit::Loss` reports (`GapDiscardedUnit`, `ShortUnit`, `TrailingBytes`, `OverCap`) so nothing dropped is silent; and `Framing::stuffs_payload` (default `true`) so a carrier that stuffs no payload bytes reports the bytes past a finished unit. Additive: the existing PSI, T2-MI and ULE callers compile and behave unchanged (#5048).
+- `pcr::PcrTimeline` (with `pcr::PCR_BASE_LAST_BYTE` and `pcr::PcrEvent`): the byte-arrival timeline of one programme's transport stream, from the PCRs on the PID named at construction (ISO/IEC 13818-1 §2.4.2.3, §2.4.3.5, §2.4.4.9; `private/specs-verified/mpeg/mpeg-ts/tables/h222_0/pcr.md`). The byte holding the last bit of `program_clock_reference_base` (byte offset 10 of a packet) is at its PCR's 27 MHz time; the time is interpolated linearly by byte position between successive PCRs at their transport rate and extrapolated at the last measured rate past the latest PCR (one PCR only: that PCR's time). `first_time` gives the first PCR's time. `time_at` is a pure query, `None` before the first PCR, for a byte older than the retained anchors and past the bytes ingested; a caller that needs a non-decreasing clock holds its own last answer. A flagged PCR, or an unflagged step outside `0..=max_step` (the caller's bound, passed to `PcrTimeline::new` and judged by `pcr_step_exceeds`, so any step back), re-anchors so the timeline continues from where it stood, using the old interval's rate; when no interval was ever measured the time holds at the anchor until the next PCR (at most one PCR interval, ISO/IEC 13818-1 §2.7.2), then is interpolated as usual. `set_pid` follows a `PCR_PID` change: the first PCR on the new PID re-anchors the same way. `push` takes the stream in pieces of any size, carrying a TS packet split across pushes so byte positions stay exact, and reports each re-anchor and each unreadable PCR on the PCR PID (an extension of 300 or more, a truncated adaptation field) as a `PcrEvent`. PCRs on any other PID are ignored; PCR dates unwrap through `broadcast_common::clock33`. Nothing waits for a future PCR (#5020).
+
+### Changed
+
+- `UnitReassembler::pop_lost` (under `OnGap::HandOut`) also hands out a bounded unit that closed short of its stated length (`Loss::ShortUnit`), as received — handed out after the loss was reported and never through `pop`, so a caller can salvage what a damaged unit carried; `UnitReassembler::hand_out_lost` puts a unit the caller took out itself into the same queue (mpeg-pes's `flush` uses it for a bounded unit short at end of stream) (#5053).
+
+---
+
+Published from tag `mpeg-ts-v0.12.2`.
