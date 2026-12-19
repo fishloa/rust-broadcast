@@ -158,8 +158,7 @@ impl Timeline {
                 Step::Anchored { ideal }
             }
             Placement::Followed { .. } if self.anchor.is_none() => {
-                let time = i128::from(clock.ticks());
-                let ideal = self.anchor_at(anchor_tick, time, stamp);
+                let ideal = self.anchor_at(anchor_tick, i128::from(clock.ticks()), stamp);
                 Step::Anchored { ideal }
             }
             Placement::Followed {
