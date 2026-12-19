@@ -28,6 +28,7 @@ mod fuzz_regressions;
 mod gpmf;
 mod hevc_array_rules;
 mod hvcc_record_reserved;
+mod identifier_evidence;
 mod init_segment;
 mod init_segment_sweep;
 mod item_layer;
