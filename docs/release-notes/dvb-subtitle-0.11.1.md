@@ -21,7 +21,7 @@ The API changes are all migration-shaped; the CHANGELOG's "Changed" entries name
 - `ClutParameters` fields are typed (`ColourComponentType`, `OutputBitDepth`, `DynamicRangeAndColourGamut`, renamed from `DynamicRangeColourGamut`); `PageState::Acquisition` is renamed `PageState::AcquisitionPoint`; `AnySegment::segment_type()` returns the typed `SegmentType`.
 - Five segment types gain a public `trailing` field (`trailing: vec![]` in a struct literal), `Error::TrailingEntryBytes` and `Error::BadEndOfPesMarker` are removed, `PesDataField` gains `end_of_pes_data_field_marker: Option<u8>` and `truncated_segment: bool`, and `Error::BadStuffingByte` is removed in favour of `Stuffing::Other`.
 
-These are technically breaking and ship as a patch under the workspace's 0.x policy; every earlier item they touch was first published on 2026-12-04 or later and used only in this workspace.
+These are technically breaking and ship as a patch under the workspace's 0.x policy; every earlier item they touch was first published in December 2026 and used only in this workspace.
 
 ## Changes in detail
 
