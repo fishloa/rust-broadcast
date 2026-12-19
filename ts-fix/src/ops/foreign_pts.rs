@@ -579,8 +579,9 @@ impl ForeignPtsRestamp {
         if !header.pusi {
             return None;
         }
-        let tracked = self.tracked.get(&pid)?.clone();
-        self.observe_pes(packet, pid, tracked)
+        let tracked = self.tracked.get(&pid)?;
+        let (pcr_pid, lock) = (tracked.pcr_pid, tracked.lock);
+        self.observe_pes(packet, pid, pcr_pid, lock)
     }
 
     fn is_program_pcr_pid(&self, pid: Pid) -> bool {
@@ -724,14 +725,15 @@ impl ForeignPtsRestamp {
         &mut self,
         packet: &[u8; TS_PACKET_SIZE],
         pid: Pid,
-        tracked: Tracked,
+        pcr_pid: Pid,
+        lock: Option<i64>,
     ) -> Option<PtsRewrite> {
         let start = payload_start(packet)?;
         let header = match parse_pes_header(packet, start) {
             Ok(Some(header)) => header,
             Ok(None) => return None,
             Err(error) => {
-                if tracked.lock.is_some() {
+                if lock.is_some() {
                     let reason = match error {
                         PesHeaderError::Split => UnrewritableReason::PtsFieldSplit,
                         PesHeaderError::Malformed => UnrewritableReason::MalformedHeader,
@@ -742,9 +744,9 @@ impl ForeignPtsRestamp {
                 return None;
             }
         };
-        let pcr = self.pcr.get(&tracked.pcr_pid)?.pcr_at(self.packets)?;
+        let pcr = self.pcr.get(&pcr_pid)?.pcr_at(self.packets)?;
         let delta = signed_distance(pcr, header.pts.timestamp);
-        let offset = match tracked.lock {
+        let offset = match lock {
             None if delta.abs() <= self.bounds.plausibility => return None,
             None => {
                 let offset = delta;
