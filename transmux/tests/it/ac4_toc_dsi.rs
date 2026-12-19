@@ -191,3 +191,85 @@ fn ffprobe_reads_ac4_cmaf(mp4: &[u8]) {
     let streams = json["streams"].as_array().expect("streams");
     assert_eq!(streams[0]["codec_name"], "ac4");
 }
+
+#[test]
+fn no_ac4_toc_falls_back_to_data_within_the_probe_budget() {
+    // The descriptor-without-DSI stream whose payloads are not AC-4: no TOC
+    // can be read, so the probe gives up at the caller's probe backlog budget
+    // (the same bound every other config probe has) and falls back to the
+    // opaque Data track — never abandoned, never held forever.
+    use broadcast_core::ids::TrackId;
+    use broadcast_core::stage::Stage;
+    use broadcast_core::timescale::Timescale;
+    use test_harness::collect::{Collected as Media, CollectedTrack as Track};
+    use transmux::pipeline::{DataCarriage, DataIdentity, Sample, TrackSpec};
+    use transmux::{DemuxEvent, StreamingTsDemux};
+
+    let descriptor = vec![0x7F, 0x02, 0x15, 0x00];
+    let timescale = Timescale::try_new(90_000).unwrap();
+    let spec = TrackSpec::new(
+        TrackId::new(1),
+        timescale,
+        CodecConfig::Data {
+            identity: DataIdentity::Ts {
+                stream_type: 0x06,
+                descriptors: descriptor.clone(),
+                carriage: DataCarriage::Pes,
+            },
+        },
+    );
+    let samples: Vec<Sample> = (0..8i64)
+        .map(|i| {
+            Sample::new(
+                vec![1, 2, 3],
+                Some(i * 3600),
+                Some(i * 3600),
+                Some(3600),
+                true,
+            )
+            .unwrap()
+        })
+        .collect();
+    let media = Media::new(vec![Track::new(spec, samples)], timescale);
+    let ts = crate::ts_mux_stage::mux(&media);
+
+    // A probe backlog budget of one byte: the first held access unit trips it.
+    let limits = test_harness::collect::ts_limits().with_max_probe_backlog_bytes(1);
+    let mut demux = StreamingTsDemux::new(limits);
+    let mut added: Vec<transmux::TrackSpec> = Vec::new();
+    for packet in ts.chunks(188) {
+        demux.feed(packet).expect("feed");
+        while let Some(event) = demux.poll_event() {
+            if let DemuxEvent::TrackAdded(spec) = event {
+                added.push(spec);
+            }
+        }
+    }
+    // Resolved during feed (before finish): the fallback is bounded.
+    assert_eq!(added.len(), 1, "the stream is announced, not held forever");
+    let CodecConfig::Data { identity } = &added[0].config else {
+        panic!(
+            "the fallback is the opaque Data track, got {:?}",
+            added[0].config
+        );
+    };
+    let DataIdentity::Ts {
+        stream_type,
+        descriptors,
+        carriage,
+    } = identity
+    else {
+        panic!("a TS identity, got {identity:?}");
+    };
+    assert_eq!(*stream_type, 0x06);
+    assert_eq!(*descriptors, descriptor);
+    assert_eq!(*carriage, DataCarriage::Pes);
+    // No abandonment.
+    while let Some(event) = demux.poll_event() {
+        assert!(
+            !matches!(event, DemuxEvent::TrackAbandoned { .. }),
+            "no track is abandoned"
+        );
+    }
+    let _ = Stage::finish(&mut demux);
+}

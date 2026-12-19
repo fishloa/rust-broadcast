@@ -2283,6 +2283,27 @@ impl StreamingTsDemux {
             .chain(self.data_order.iter())
             .find(|p| !self.resolved.contains(p))
         {
+            // An AC-4 probe whose DSI would come from the `ac4_toc()` read no
+            // TOC before end of input: best effort, fall back to the opaque
+            // `stream_type` 0x06 `Data` track it was before #5061 (with its
+            // backlog) instead of abandoning the stream.
+            if let Some(stream) = self.streams.get_mut(&next_pid)
+                && stream.codec == Codec::Ac4
+                && matches!(stream.track, Some(TrackState::Probing { .. }))
+                && !ac4_probe_uses_descriptor_dsi(&stream.descriptors)
+            {
+                if let Some(TrackState::Probing { backlog, .. }) = stream.track.take() {
+                    let (config, timescale, kind) = ac4_data_fallback(&stream.descriptors);
+                    stream.track = Some(TrackState::Parked(Box::new(ParkedTrack {
+                        config,
+                        timescale,
+                        kind,
+                        backlog,
+                    })));
+                }
+                self.try_promote_ready()?;
+                continue;
+            }
             match self.streams.get(&next_pid).and_then(|s| s.track.as_ref()) {
                 Some(TrackState::Probing { .. }) => {
                     self.resolved.insert(next_pid);

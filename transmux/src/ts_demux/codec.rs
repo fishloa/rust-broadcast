@@ -337,7 +337,11 @@ pub(super) enum Codec {
     /// [`isobmff::mpegh`].
     MpegH,
     /// AC-4 in AC-4 sync frames, `stream_type` 0x06 with an AC-4 descriptor
-    /// that carries the `ac4_dsi` (ETSI TS 101 154 §6.6/§6.7, EN 300 468 §D.7).
+    /// (ETSI TS 101 154 §6.6/§6.7, EN 300 468 §D.7) that carries the
+    /// `ac4_dsi`, an AC-4 descriptor without one, or a registration descriptor
+    /// `'AC-4'`: the `dac4` is then built from the first sync frame's
+    /// `ac4_toc()` (ETSI TS 103 190-2 Annex E). A payload giving no TOC falls
+    /// back to the opaque `Data` track (`super::live::ac4_data_fallback`).
     Ac4,
     /// Opaque data stream (issue #557/#576): any `stream_type` this demuxer
     /// does not decode to a typed codec — carried losslessly instead of
@@ -446,7 +450,9 @@ const DESC_TAG_REGISTRATION: u8 = 0x05;
 /// AC-4: an AC-4 descriptor (ETSI EN 300 468 §D.7, with or without its
 /// `ac4_dsi`), or a registration descriptor with `format_identifier` `AC-4`
 /// (the carriage GPAC writes for an AC-4 elementary stream with no AC-4
-/// descriptor).
+/// descriptor). Without an `ac4_dsi` the probe builds the DSI from the first
+/// sync frame's `ac4_toc()` (`live::ac4_dsi_from_toc`) and, when no TOC can be
+/// read, falls back to the opaque `Data` track the stream was before (#5061).
 pub(super) fn ac4_signalled_by_descriptors(descriptors: &[u8]) -> bool {
     if ac4_dsi_from_descriptors(descriptors).is_some() {
         return true;
