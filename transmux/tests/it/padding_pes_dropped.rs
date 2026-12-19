@@ -174,12 +174,14 @@ fn ts_to_ts_remux_of_france2_writes_no_padding_as_private_stream_1() {
     // Demuxing the remux back gives the same data tracks: no 8-byte 0xFF
     // stuffing sample comes back, and no subtitle PID carries one.
     let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
+    let mut remux_data_samples = 0usize;
     for track in output
         .tracks
         .iter()
         .filter(|t| matches!(t.spec.config, CodecConfig::Data { .. }))
     {
         for sample in &track.samples {
+            remux_data_samples += 1;
             assert!(
                 !(sample.data.len() == 8 && sample.data.iter().all(|&b| b == 0xFF)),
                 "remuxed track {:?} carries a padding PES stuffing sample",
@@ -187,4 +189,17 @@ fn ts_to_ts_remux_of_france2_writes_no_padding_as_private_stream_1() {
             );
         }
     }
+    let source_data_samples: usize = SUBTITLE_PIDS
+        .iter()
+        .map(|&pid| {
+            wire_pes(&data, pid)
+                .iter()
+                .filter(|pes| pes.stream_id == PRIVATE_STREAM_1)
+                .count()
+        })
+        .sum();
+    assert_eq!(
+        remux_data_samples, source_data_samples,
+        "the remux carries the capture's private_stream_1 data samples and none from padding"
+    );
 }

@@ -679,8 +679,11 @@ fn large_limits_are_accepted_and_never_pause_a_small_file() {
     )));
 }
 
-/// A live TF1 head whose two data PIDs carry 1-byte samples stamped PTS 0
-/// while video sits near 72 000 s (#4859).
+/// A live TF1 head whose two data PIDs carried `padding_stream` PES, delivered
+/// untimed (and before #4862 stamped PTS 0) while video sits near 72 000 s
+/// (#4859). Since #5037 those padding PES are dropped at demux, so the data
+/// PIDs deliver only their stamped `private_stream_1` PES and the untimed
+/// case has nothing left to exercise.
 fn tf1_data_pts0() -> Option<Vec<u8>> {
     test_fixtures::require_bytes(
         "ts/tf1-data-pid-pts0-head-2-mb-zenith-tv.ts",
@@ -700,7 +703,6 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
         return;
     };
     let mut data_tracks = Vec::new();
-    let mut unanchored_data_samples = 0usize;
     let mut fed = 0u64;
     for chunk in bytes.chunks(CHUNK) {
         let now = ts(fed * 1_000_000 / TF1_BYTES_PER_SECOND);
@@ -715,15 +717,6 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
                         }
                     }
                 }
-                Event::Sample { track, sample, .. }
-                    if data_tracks.contains(track)
-                        && sample
-                            .timing
-                            .and_then(|t| t.pts())
-                            .is_none_or(|pts| pts == 0) =>
-                {
-                    unanchored_data_samples += 1;
-                }
                 _ => {}
             }
         }
@@ -734,9 +727,12 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
         );
     }
     assert!(
-        unanchored_data_samples > 0,
-        "the fixture still delivers data samples with no time of their own \
-         (untimed, or PTS 0 from an older demuxer), so the case is exercised"
+        !session.read_paused(conn),
+        "no paused read at any point: the only untimed data samples the fixture \
+         carried were padding_stream PES, dropped at demux since #5037"
     );
-    assert!(!session.read_paused(conn));
+    assert!(
+        data_tracks.len() <= 2,
+        "the fixture announces its data PIDs: {data_tracks:?}"
+    );
 }
