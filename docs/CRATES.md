@@ -103,7 +103,7 @@ builds (see the table above against the in-tree versions below).
 | [`dvb-simulcrypt`](#dvb-simulcrypt) | Common Interface, conditional access, scrambling, SimulCrypt | 0.12.0 | [![crates.io](https://img.shields.io/crates/v/dvb-simulcrypt.svg)](https://crates.io/crates/dvb-simulcrypt) | yes | 1 | on crates.io |
 | [`dvb-csa`](#dvb-csa) | Common Interface, conditional access, scrambling, SimulCrypt | 0.11.0 | [![crates.io](https://img.shields.io/crates/v/dvb-csa.svg)](https://crates.io/crates/dvb-csa) | yes | 3 | on crates.io |
 | [`dvb-ci`](#dvb-ci) | Common Interface, conditional access, scrambling, SimulCrypt | 0.16.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci.svg)](https://crates.io/crates/dvb-ci) | yes | 4 | on crates.io |
-| [`dvb-ci-runtime`](#dvb-ci-runtime) | Common Interface, conditional access, scrambling, SimulCrypt | 0.24.1 | [![crates.io](https://img.shields.io/crates/v/dvb-ci-runtime.svg)](https://crates.io/crates/dvb-ci-runtime) | no | 5 | on crates.io |
+| [`dvb-ci-runtime`](#dvb-ci-runtime) | Common Interface, conditional access, scrambling, SimulCrypt | 0.25.0 | [![crates.io](https://img.shields.io/crates/v/dvb-ci-runtime.svg)](https://crates.io/crates/dvb-ci-runtime) | no | 5 | on crates.io |
 | [`cc-data`](#cc-data) | Subtitles, captions, teletext, VBI and ancillary data | 0.12.1 | [![crates.io](https://img.shields.io/crates/v/cc-data.svg)](https://crates.io/crates/cc-data) | yes | 1 | on crates.io |
 | [`dvb-subtitle`](#dvb-subtitle) | Subtitles, captions, teletext, VBI and ancillary data | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/dvb-subtitle.svg)](https://crates.io/crates/dvb-subtitle) | yes | 2 | on crates.io |
 | [`dvb-vbi`](#dvb-vbi) | Subtitles, captions, teletext, VBI and ancillary data | 0.10.1 | [![crates.io](https://img.shields.io/crates/v/dvb-vbi.svg)](https://crates.io/crates/dvb-vbi) | yes | 2 | on crates.io |
@@ -115,13 +115,13 @@ builds (see the table above against the in-tree versions below).
 | [`scte35-splice`](#scte35-splice) | Metadata and ad-insertion signalling | 9.2.0 | [![crates.io](https://img.shields.io/crates/v/scte35-splice.svg)](https://crates.io/crates/scte35-splice) | yes | 3 | on crates.io |
 | [`timed-metadata`](#timed-metadata) | Metadata and ad-insertion signalling | 0.14.0 | [![crates.io](https://img.shields.io/crates/v/timed-metadata.svg)](https://crates.io/crates/timed-metadata) | yes | 4 | on crates.io |
 | [`broadcast-matroska`](#broadcast-matroska) | Containers and adaptive streaming | 0.2.1 | — | yes | 1 | not on crates.io |
-| [`isobmff`](#isobmff) | Containers and adaptive streaming | 0.2.1 | [![crates.io](https://img.shields.io/crates/v/isobmff.svg)](https://crates.io/crates/isobmff) | yes | 1 | on crates.io |
+| [`isobmff`](#isobmff) | Containers and adaptive streaming | 0.2.2 | [![crates.io](https://img.shields.io/crates/v/isobmff.svg)](https://crates.io/crates/isobmff) | yes | 1 | on crates.io |
 | [`broadcast-hls`](#broadcast-hls) | Containers and adaptive streaming | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-hls.svg)](https://crates.io/crates/broadcast-hls) | yes | 2 | on crates.io |
 | [`broadcast-smooth`](#broadcast-smooth) | Containers and adaptive streaming | 0.5.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-smooth.svg)](https://crates.io/crates/broadcast-smooth) | no | 2 | on crates.io |
 | [`isobmff-private-format`](#isobmff-private-format) | Containers and adaptive streaming | 0.1.0 | — | no | 2 | internal, `publish = false` |
 | [`isobmff-tokio`](#isobmff-tokio) | Containers and adaptive streaming | 0.2.0 | — | no | 2 | not on crates.io |
 | [`container-probe`](#container-probe) | Containers and adaptive streaming | 0.8.2 | [![crates.io](https://img.shields.io/crates/v/container-probe.svg)](https://crates.io/crates/container-probe) | yes | 3 | on crates.io |
-| [`transmux`](#transmux) | Containers and adaptive streaming | 0.35.2 | [![crates.io](https://img.shields.io/crates/v/transmux.svg)](https://crates.io/crates/transmux) | yes | 5 | on crates.io |
+| [`transmux`](#transmux) | Containers and adaptive streaming | 0.35.3 | [![crates.io](https://img.shields.io/crates/v/transmux.svg)](https://crates.io/crates/transmux) | yes | 5 | on crates.io |
 | [`broadcast-cpix`](#broadcast-cpix) | Live transport protocols | 0.1.0 | — | no | 2 | not on crates.io |
 | [`broadcast-dash`](#broadcast-dash) | Live transport protocols | 0.5.1 | — | no | 2 | not on crates.io |
 | [`buffering-runtime`](#buffering-runtime) | Live transport protocols | 0.7.1 | [![crates.io](https://img.shields.io/crates/v/buffering-runtime.svg)](https://crates.io/crates/buffering-runtime) | yes | 2 | on crates.io |
@@ -141,7 +141,7 @@ builds (see the table above against the in-tree versions below).
 | [`dvb-tools`](#dvb-tools) | Servers, runtimes and tools | 17.4.0 | [![crates.io](https://img.shields.io/crates/v/dvb-tools.svg)](https://crates.io/crates/dvb-tools) | no | 4 | on crates.io |
 | [`playout-runtime`](#playout-runtime) | Servers, runtimes and tools | 0.10.0 | [![crates.io](https://img.shields.io/crates/v/playout-runtime.svg)](https://crates.io/crates/playout-runtime) | yes | 4 | on crates.io |
 | [`ts-remux`](#ts-remux) | Servers, runtimes and tools | 0.2.2 | — | yes | 4 | not on crates.io |
-| [`ts-fix`](#ts-fix) | Servers, runtimes and tools | 0.13.1 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
+| [`ts-fix`](#ts-fix) | Servers, runtimes and tools | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/ts-fix.svg)](https://crates.io/crates/ts-fix) | yes | 5 | on crates.io |
 | [`media-doctor`](#media-doctor) | Servers, runtimes and tools | 0.20.2 | [![crates.io](https://img.shields.io/crates/v/media-doctor.svg)](https://crates.io/crates/media-doctor) | yes | 6 | on crates.io |
 | [`media-plane`](#media-plane) | Servers, runtimes and tools | 0.16.2 | [![crates.io](https://img.shields.io/crates/v/media-plane.svg)](https://crates.io/crates/media-plane) | yes | 6 | on crates.io |
 | [`compliance-probe`](#compliance-probe) | Servers, runtimes and tools | 0.13.2 | [![crates.io](https://img.shields.io/crates/v/compliance-probe.svg)](https://crates.io/crates/compliance-probe) | yes | 7 | on crates.io |
@@ -373,7 +373,7 @@ Drives a physical CAM over the `dvb-ci` codecs: a `CaDevice` abstraction (with a
 
 - **Standards:** ETSI EN 50221:1997 §7-§8; TS 101 699
 - **Cargo description:** Pure-Rust EN 50221 DVB Common Interface driver runtime — device I/O, TPDU/SPDU poll loop, resource state machines, and CAM/card hot-plug notifications over the dvb-ci codecs.
-- **Version (in-tree):** 0.24.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 5
+- **Version (in-tree):** 0.25.0 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-ci`](#dvb-ci), [`dvb-si`](#dvb-si), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
 - **Links:** [README](../dvb-ci-runtime/README.md) · [CHANGELOG](../dvb-ci-runtime/CHANGELOG.md) · [crates.io](https://crates.io/crates/dvb-ci-runtime) · [docs.rs](https://docs.rs/dvb-ci-runtime)
@@ -517,7 +517,7 @@ Parses and serializes the ISO BMFF box layer below `transmux`: `size`/`type` hea
 
 - **Standards:** ISO/IEC 14496-12:2026, ISO/IEC 23001-7 (CENC boxes), ISO/IEC 23009-1 §5.10.3.3 (emsg), QuickTime File Format, 3GPP TS 26.244 (3GPP metadata atoms); DASH-IF IOP Part 10 V5.0.0
 - **Cargo description:** ISO/IEC 14496-12:2026 (ISO BMFF) box syntax — box/FullBox headers, sample tables, movie fragments, CENC, DASH emsg, still-image items, plus a sans-IO reader and writers. no_std.
-- **Version (in-tree):** 0.2.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
+- **Version (in-tree):** 0.2.2 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 1
 - **Depends on (workspace):** [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-client`](#broadcast-client), [`dash-runtime`](#dash-runtime), [`dvr-runtime`](#dvr-runtime), [`hls-runtime`](#hls-runtime), [`isobmff-private-format`](#isobmff-private-format), [`isobmff-tokio`](#isobmff-tokio), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness), [`timed-metadata`](#timed-metadata), [`transmux`](#transmux)
 - **Links:** [README](../isobmff/README.md) · [CHANGELOG](../isobmff/CHANGELOG.md) · [docs + spec pointer](../isobmff/docs/) · [crates.io](https://crates.io/crates/isobmff) · [docs.rs](https://docs.rs/isobmff)
@@ -583,7 +583,7 @@ Demuxes any supported container into one neutral IR (`Media` / `Track`) and muxe
 
 - **Standards:** ISO/IEC 14496-12:2026 / -15 / -30, CMAF (checked against Apple `mediastreamvalidator`, GPAC, Bento4 and FFmpeg; DASH-IF IOP v4.3 and CTA-5001-E; ISO/IEC 23000-19 text not held), ISO/IEC 23009-1 (DASH), ISO/IEC 23001-7 (CENC), ISO/IEC 13818-1, RFC 8216, RFC 3550, MS-SSTR, GY/T 420-2025 (AVS2/AVS3/Audio Vivid in ISOBMFF); editions mostly unverified (several ISO texts are paid and not vendored)
 - **Cargo description:** Any-to-any media container muxing hub: demux TS, fMP4/CMAF, progressive MP4, MPEG-PS, Matroska/WebM, FLV, or RTMP into one neutral IR and mux to CMAF/fMP4, progressive MP4, TS, Matroska, FLV, DASH, low-latency DASH, HLS, low-latency HLS, Smooth Streaming, or RTMP. CENC/CBCS encrypt+decrypt, SSAI splice, RTP/RTCP, and an fMP4/CMAF conformance validator; parses codec config headers only, samples stay opaque. no_std + alloc, except the XML manifest paths (DASH/Smooth/PlayReady), which need the std feature.
-- **Version (in-tree):** 0.35.2 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
+- **Version (in-tree):** 0.35.3 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-codec`](#broadcast-codec), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-cpix`](#broadcast-cpix), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-matroska`](#broadcast-matroska), [`broadcast-smooth`](#broadcast-smooth), [`cc-data`](#cc-data), [`container-probe`](#container-probe), [`dvb-si`](#dvb-si), [`isobmff`](#isobmff), [`mpeg-pes`](#mpeg-pes), [`mpeg-ps`](#mpeg-ps), [`mpeg-ts`](#mpeg-ts), [`rtmp-runtime`](#rtmp-runtime), [`rtp-packet`](#rtp-packet), [`st291`](#st291)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dash-runtime`](#dash-runtime), [`hls-runtime`](#hls-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness)
 - **Links:** [README](../transmux/README.md) · [CHANGELOG](../transmux/CHANGELOG.md) · [docs + spec pointer](../transmux/docs/) · [crates.io](https://crates.io/crates/transmux) · [docs.rs](https://docs.rs/transmux)
@@ -811,7 +811,7 @@ A builder-driven streaming engine that takes 188-byte packets in and emits repai
 
 - **Standards:** ISO/IEC 13818-1
 - **Cargo description:** MPEG-2 TS repair / remux — continuity, PID filter, PAT/PMT regen, stuffing, PCR restamp (ISO/IEC 13818-1).
-- **Version (in-tree):** 0.13.1 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
+- **Version (in-tree):** 0.13.2 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`dvb-conformance`](#dvb-conformance), [`dvb-si`](#dvb-si), [`mpeg-ts`](#mpeg-ts)
 - **Used by (workspace):** none
 - **Links:** [README](../ts-fix/README.md) · [CHANGELOG](../ts-fix/CHANGELOG.md) · [crates.io](https://crates.io/crates/ts-fix) · [docs.rs](https://docs.rs/ts-fix)

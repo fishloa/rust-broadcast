@@ -30,7 +30,7 @@ broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", defa
 mpeg-ts  = { path = "../mpeg-ts",  version = "0.12.2" }
 mpeg-pes = { path = "../mpeg-pes", version = "0.11.1" }
 st377-1  = { path = "../st377-1",  version = "0.10.0" }
-isobmff  = { path = "../isobmff",  version = "0.2.1", default-features = false }
+isobmff  = { path = "../isobmff",  version = "0.2.2", default-features = false }
 test-alloc = { path = "../test-alloc" }
 test-fixtures = { path = "../test-fixtures" }
 

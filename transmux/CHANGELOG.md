@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.3] - 2026-12-19
 ### Added
 
 - `DemuxEvent::ProgramDeclared` (and `DeclaredComponent`): once per applied PMT version (first sight and every applied version change, never an identical re-send) the TS demuxer publishes the program number and every elementary stream the PMT lists, in PMT order — PID, `stream_type` and the ES_info descriptor loop, with typed accessors for the `subtitling_descriptor` entries, `teletext_descriptor` entries, ISO 639 language entries and any descriptor tag. It fires before that PMT's track events, creates no track and does not advance the `TracksResolved` generation; an idle subtitle PID appears here before any `TrackAdded` (#5078). `TrackSpec::subtitling_entries` and `TrackSpec::teletext_entries` decode those descriptors from a track's `es_info_descriptors` too.

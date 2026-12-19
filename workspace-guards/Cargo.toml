@@ -36,7 +36,7 @@ dvb-subtitle = { path = "../dvb-subtitle", version = "0.11.1" }
 dvb-t2mi = { path = "../dvb-t2mi", version = "17.4.0" }
 dvr-runtime = { path = "../dvr-runtime", version = "0.3.2", features = ["fs"] }
 hls-runtime = { path = "../hls-runtime", version = "0.18.2", features = ["server"] }
-isobmff = { path = "../isobmff", version = "0.2.1" }
+isobmff = { path = "../isobmff", version = "0.2.2" }
 media-doctor = { path = "../media-doctor", version = "0.20.2", features = ["net"] }
 media-plane = { path = "../media-plane", version = "0.16.2", features = ["std"] }
 mpeg-ps = { path = "../mpeg-ps", version = "0.12.2" }
@@ -51,7 +51,7 @@ ssai-runtime = { path = "../ssai-runtime", version = "0.10.0" }
 rist-runtime = { path = "../rist-runtime", version = "0.11.1", features = ["psk"] }
 rtp-packet = { path = "../rtp-packet", version = "0.11.1" }
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", features = ["av1"] }
-transmux = { path = "../transmux", version = "0.35.2" }
+transmux = { path = "../transmux", version = "0.35.3" }
 ts-remux = { path = "../ts-remux", version = "0.2.2" }
 ttml-subtitle = { path = "../ttml-subtitle", version = "0.11.1" }
 webrtc-runtime = { path = "../webrtc-runtime", version = "0.12.1", features = ["media"] }

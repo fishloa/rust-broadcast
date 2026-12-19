@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-ci-runtime"
-version = "0.24.1"
+version = "0.25.0"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -2179,7 +2179,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -4645,7 +4645,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.35.2"
+version = "0.35.3"
 dependencies = [
  "aes 0.9.4",
  "broadcast-bitstream",
@@ -4703,7 +4703,7 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "ts-fix"
-version = "0.13.1"
+version = "0.13.2"
 dependencies = [
  "broadcast-common",
  "broadcast-core",

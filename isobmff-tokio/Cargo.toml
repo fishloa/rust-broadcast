@@ -18,7 +18,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
-isobmff = { path = "../isobmff", version = "0.2.1", features = ["std"] }
+isobmff = { path = "../isobmff", version = "0.2.2", features = ["std"] }
 tokio   = { version = "1", default-features = false, features = ["io-util"] }
 
 [dev-dependencies]

@@ -7,8 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-19
 ### Changed
 
+- The remaining layouts that were written from drafts are grounded on evidence (#4548), and the module docs, README and `docs/STANDARDS.md` say exactly what each was verified against; no ISO clause is claimed where its text is not held. `stpp`/`wvtt` and the WebVTT cue boxes (`vttC`, `vttc`, `vtte`, `vtta`, `payl`, `sttg`, `iden`) are verified against the MPEG conformance files `16_vtt.mp4` and `19_ttml.mp4` and GPAC 26.07; `vlab` has one source and is carried opaque. MPEG-H `mhaC` and the `mha1`/`mha2`/`mhm1`/`mhm2` entries are verified against a real fragmented MP4 and `MP4Box -diso` in both directions. The uncompressed-video boxes (`uncv`, `uncC`, `cmpd`, `cpal`, `cpat`, `sbpm`, `cloc`, `fpac`) stay typed but rest on GPAC alone (no second tool or conformance file exists; #5086). V3C is identifiers only.
+- Technically breaking (an item first published in December 2026): `registered::Brand` no longer has the variants `MiHD`, `MiHR`, `MiHH` and `MiHX`, the four MIAF brands only a draft named; those brands now read as `Brand::Other`. The other MIAF brands are kept, sourced from the MP4 Registration Authority and real files (#4548).
 - Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).
 
 ## [0.2.1] - 2026-12-17

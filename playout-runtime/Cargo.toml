@@ -33,7 +33,7 @@ test-fixtures = { path = "../test-fixtures" }
 # Real-fixture tests/examples only (`fixtures/scte35/`): decode the real
 # emsg-carried cue this crate's transition/emission logic is verified
 # against. Not a runtime dependency of the core itself.
-isobmff  = { path = "../isobmff",  version = "0.2.1", default-features = false }
+isobmff  = { path = "../isobmff",  version = "0.2.2", default-features = false }
 
 [features]
 default = ["std"]
