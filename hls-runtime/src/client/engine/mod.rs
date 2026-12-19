@@ -725,6 +725,26 @@ impl InitSlot {
     /// Fold this slot's held init events and one fragment's events into what
     /// the client emits: the track set, the samples kept for tracks that
     /// survived, and everything that was damaged or abandoned.
+    /// Record one announced track, replacing the slot it already held. An
+    /// encrypted data track cannot be carried, so it is dropped from the set
+    /// and returned as abandoned instead.
+    fn accept_spec(&mut self, spec: TrackSpec) -> Option<(Option<TrackId>, AbandonReason)> {
+        if let Some(reason) = encrypted_data_track(&spec) {
+            self.specs
+                .retain(|existing| existing.track_id != spec.track_id);
+            return Some((Some(spec.track_id), reason));
+        }
+        match self
+            .specs
+            .iter_mut()
+            .find(|existing| existing.track_id == spec.track_id)
+        {
+            Some(existing) => *existing = spec,
+            None => self.specs.push(spec),
+        }
+        None
+    }
+
     fn drain_fragment(&mut self, segment_events: SegmentEvents) -> DrainedFragment {
         let init_events = core::mem::take(&mut self.init_events);
         let mut samples: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
@@ -736,19 +756,8 @@ impl InitSlot {
                 match change {
                     TrackChange::Added(spec) | TrackChange::Updated(spec) => {
                         self.tracks_known = true;
-                        if let Some(reason) = encrypted_data_track(&spec) {
-                            self.specs
-                                .retain(|existing| existing.track_id != spec.track_id);
-                            abandoned.push((Some(spec.track_id), reason));
-                            continue;
-                        }
-                        match self
-                            .specs
-                            .iter_mut()
-                            .find(|existing| existing.track_id == spec.track_id)
-                        {
-                            Some(existing) => *existing = spec,
-                            None => self.specs.push(spec),
+                        if let Some(abandon) = self.accept_spec(spec) {
+                            abandoned.push(abandon);
                         }
                     }
                     TrackChange::Abandoned { track_id, reason } => {
@@ -769,9 +778,6 @@ impl InitSlot {
             damaged = damaged.saturating_add(events.damaged);
             damage_reports.extend(events.damage);
         }
-        let mut specs = self.specs.clone();
-        specs.sort_by_key(|spec| spec.track_id);
-        samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
         let mut specs = self.specs.clone();
         specs.sort_by_key(|spec| spec.track_id);
         samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
