@@ -60,11 +60,13 @@ use rustix::io::Errno;
 /// once: the watcher is then re-parented to `init`, not a descendant of the
 /// test binary, so a test runner's leak check (nextest LEAK: a descendant
 /// still alive after the test process exits) cannot mistake the long-lived
-/// watcher for a leaked tool. The explicit `<&0` keeps the pipe as the
-/// background subshell's stdin (an unredirected background command of a
-/// non-interactive shell gets `/dev/null`); stdout/stderr are the `/dev/null`
+/// watcher for a leaked tool. A background command of a non-interactive
+/// shell gets `/dev/null` as its stdin, and dash (Ubuntu's `/bin/sh`) applies
+/// that before an explicit `<&0`, so the pipe is first copied to fd 3 and the
+/// subshell reads it from there (`<&3`). stdout/stderr are the `/dev/null`
 /// given to the outer shell, inherited by the subshell.
-const WATCHER_SCRIPT: &str = r#"(live=''
+const WATCHER_SCRIPT: &str = r#"exec 3<&0
+(live=''
 while IFS=' ' read -r op pid; do
   case "$op" in
     A) live="$live $pid" ;;
@@ -80,7 +82,7 @@ done
 for p in $live; do
   kill -9 "-$p" 2>/dev/null
 done
-) <&0 &
+) <&3 3<&- &
 "#;
 
 /// The child writes this byte on the exec pipe from its `pre_exec` hook once
@@ -237,5 +239,68 @@ fn exit_text(status: ExitStatus) -> String {
         (Some(code), _) => format!("child exited with status {code} before exec"),
         (None, Some(signal)) => format!("child killed by signal {signal} before exec"),
         _ => "child ended before exec".to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{Duration, Instant};
+
+    /// Every POSIX shell a host may have as `/bin/sh`: Ubuntu's is dash, macOS's is bash.
+    const SHELLS: [&str; 3] = ["/bin/sh", "/bin/dash", "/bin/bash"];
+
+    fn group_alive(pgid: u32) -> bool {
+        rustix::process::Pid::from_raw(pgid as i32)
+            .is_some_and(|pid| rustix::process::test_kill_process_group(pid).is_ok())
+    }
+
+    /// The watcher must kill a registered group once its input pipe closes,
+    /// under every shell. Under dash the old `( … ) <&0 &` read `/dev/null`
+    /// and exited at once, so the group survived (CI, 2026-12-19).
+    #[test]
+    fn the_watcher_script_kills_a_registered_group_under_every_shell() {
+        let mut ran = 0;
+        for shell in SHELLS {
+            if !std::path::Path::new(shell).exists() {
+                continue;
+            }
+            ran += 1;
+            let mut victim = Command::new("/bin/sh");
+            victim.arg("-c").arg("sleep 600 & wait").process_group(0);
+            let mut victim = victim.spawn().expect("spawn the victim group");
+            let pgid = victim.id();
+
+            let (read, write) = rustix::pipe::pipe().expect("pipe");
+            let _ = rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC);
+            let mut watcher = Command::new(shell)
+                .arg("-c")
+                .arg(WATCHER_SCRIPT)
+                .stdin(Stdio::from(read))
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .expect("spawn the watcher");
+            watcher.wait().expect("reap the outer watcher shell");
+            let line = format!("A {pgid}\n");
+            let _ = rustix::io::write(&write, line.as_bytes());
+            drop(write);
+
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while group_alive(pgid) && Instant::now() < deadline {
+                let _ = victim.try_wait();
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let alive = group_alive(pgid);
+            if alive {
+                kill_group_raw(pgid);
+            }
+            let _ = victim.wait();
+            assert!(
+                !alive,
+                "{shell}: the watcher left group {pgid} alive after its pipe closed"
+            );
+        }
+        assert!(ran > 0, "no shell found");
     }
 }
