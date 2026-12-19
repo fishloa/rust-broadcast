@@ -1229,3 +1229,195 @@ fn slot_cat_cc_is_continuous_across_version_bumps_and_sources() {
         );
     }
 }
+
+// ---------- #5081: multi-section slot CAT ----------
+
+/// A source CAT section whose CA descriptors carry `private_len` bytes of
+/// private data each (ISO/IEC 13818-1 §2.6.16: 6 + private_len bytes on the
+/// wire).
+fn cat_with_private(entries: &[(u16, Pid)], private_len: usize) -> Vec<u8> {
+    let mut descs = Vec::new();
+    for (caid, pid) in entries {
+        let body_len = 4 + private_len;
+        descs.push(0x09);
+        descs.push(body_len as u8);
+        descs.push((caid >> 8) as u8);
+        descs.push(*caid as u8);
+        descs.push(0xE0 | ((pid.value() >> 8) as u8 & 0x1F));
+        descs.push(pid.value() as u8);
+        descs.extend(std::iter::repeat_n(0xAB, private_len));
+    }
+    let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
+    body.extend_from_slice(&descs);
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+struct SlotCatSection {
+    version: u8,
+    section_number: u8,
+    last_section_number: u8,
+    entries: Vec<(u16, Pid)>,
+}
+
+/// The slot CAT set as parsed section headers and CA descriptors.
+fn slot_cat_set(packets: &[u8]) -> Vec<SlotCatSection> {
+    let sections = slot_cat_packets_to_sections(packets);
+    assert!(!sections.is_empty(), "the slot carries a CAT");
+    sections
+        .iter()
+        .map(|raw| {
+            let cat = cat_section(raw);
+            let entries = cat.ca_descriptors().unwrap();
+            SlotCatSection {
+                version: cat.version_number,
+                section_number: cat.section_number,
+                last_section_number: cat.last_section_number,
+                entries: entries.iter().map(|e| (e.ca_system_id, e.ca_pid)).collect(),
+            }
+        })
+        .collect()
+}
+
+/// Assert the structural invariants of a section set and return its union of
+/// `(CA_system_id, slot CA_PID)` descriptors and its single version.
+fn check_cat_set(set: &[SlotCatSection]) -> (u8, Vec<(u16, Pid)>) {
+    assert!(
+        set.len() >= 2,
+        "the union spans 2+ CAT sections: {}",
+        set.len()
+    );
+    let version = set[0].version;
+    let last = u8::try_from(set.len() - 1).unwrap();
+    let mut union = Vec::new();
+    for (i, section) in set.iter().enumerate() {
+        assert_eq!(section.version, version, "one version_number for the set");
+        assert_eq!(
+            section.section_number, i as u8,
+            "section_number runs 0..=last"
+        );
+        assert_eq!(section.last_section_number, last, "last_section_number");
+        assert!(!section.entries.is_empty(), "no empty section");
+        union.extend(section.entries.iter().copied());
+    }
+    (version, union)
+}
+
+#[test]
+fn slot_cat_spans_several_sections_with_one_version_and_continuous_cc() {
+    let a = SourceId::new(1);
+    let b = SourceId::new(2);
+    let c = SourceId::new(3);
+    // 3 sources x 3 descriptors x (6 + 194) bytes = 1800 bytes of descriptor
+    // loop; one CAT section holds at most 1012.
+    let a_entries = long_cat_entries(Pid::from_const(0x0A00), 3);
+    let b_entries = long_cat_entries(Pid::from_const(0x0B00), 3);
+    let c_entries = long_cat_entries(Pid::from_const(0x0C00), 3);
+    let mut mux = CiSlotMux::new();
+    mux.set_cat(a, &cat_section(&cat_with_private(&a_entries, 194)))
+        .unwrap();
+    mux.set_cat(b, &cat_section(&cat_with_private(&b_entries, 194)))
+        .unwrap();
+    mux.set_cat(c, &cat_section(&cat_with_private(&c_entries, 194)))
+        .unwrap();
+
+    let set = slot_cat_set(&mux.slot_cat_packets());
+    let (version, union) = check_cat_set(&set);
+    let want: Vec<(u16, Pid)> = [(a, &a_entries), (b, &b_entries), (c, &c_entries)]
+        .iter()
+        .flat_map(|(src, entries)| {
+            let mux = &mux;
+            entries
+                .iter()
+                .map(move |(caid, pid)| (*caid, mux.slot_pid(*src, *pid).unwrap()))
+        })
+        .collect();
+    assert_eq!(
+        union, want,
+        "the union is the expected deduplicated descriptor set"
+    );
+
+    // The set goes out back to back on 0x0001 with one continuous CC, and the
+    // next emission (a source CAT packet) continues that CC.
+    let source_cat = packet(CAT_PID, 0, 0x01);
+    let mut ccs: Vec<u8> = Vec::new();
+    for src in [a, b] {
+        let (emitted, outcome) = mux.write_packet(src, &source_cat).unwrap();
+        assert!(matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID));
+        let emitted_ccs: Vec<u8> = emitted.chunks_exact(TS_PACKET_SIZE).map(cc_of).collect();
+        for pkt in emitted.chunks_exact(TS_PACKET_SIZE) {
+            assert_eq!(pid_of(pkt), CAT_PID, "slot CAT packets are on 0x0001");
+        }
+        assert!(
+            emitted_ccs.len() >= set.len(),
+            "at least one packet per section"
+        );
+        ccs.extend(emitted_ccs);
+    }
+    for w in ccs.windows(2) {
+        assert_eq!(
+            w[1],
+            (w[0] + 1) & 0x0F,
+            "CC continuous across sets and emissions: {ccs:?}"
+        );
+    }
+    let (emitted, _) = mux.write_packet(a, &source_cat).unwrap();
+    assert_eq!(
+        cc_of(&emitted),
+        (ccs[ccs.len() - 1] + 1) & 0x0F,
+        "CC continues after the previous emission: {ccs:?}"
+    );
+    let emitted_set = slot_cat_set(&emitted);
+    assert_eq!(check_cat_set(&emitted_set).0, version);
+    assert_eq!(
+        emitted_set
+            .iter()
+            .map(|s| (s.section_number, s.last_section_number, s.entries.clone()))
+            .collect::<Vec<_>>(),
+        set.iter()
+            .map(|s| (s.section_number, s.last_section_number, s.entries.clone()))
+            .collect::<Vec<_>>(),
+        "a source CAT packet emits the whole set, unchanged"
+    );
+
+    // Unchanged content re-set: no version bump.
+    mux.set_cat(a, &cat_section(&cat_with_private(&a_entries, 194)))
+        .unwrap();
+    assert_eq!(
+        slot_cat_set(&mux.slot_cat_packets())[0].version,
+        version,
+        "unchanged content does not bump the version"
+    );
+
+    // A content change bumps the version once for the whole set.
+    let a_entries2 = long_cat_entries(Pid::from_const(0x0A00), 2);
+    mux.set_cat(a, &cat_section(&cat_with_private(&a_entries2, 194)))
+        .unwrap();
+    let set2 = slot_cat_set(&mux.slot_cat_packets());
+    let (version2, union2) = check_cat_set(&set2);
+    assert_eq!(
+        version2,
+        (version + 1) & 0x1F,
+        "version bumps once per content change"
+    );
+    let want2: Vec<(u16, Pid)> = [(a, &a_entries2), (b, &b_entries), (c, &c_entries)]
+        .iter()
+        .flat_map(|(src, entries)| {
+            let mux = &mux;
+            entries
+                .iter()
+                .map(move |(caid, pid)| (*caid, mux.slot_pid(*src, *pid).unwrap()))
+        })
+        .collect();
+    assert_eq!(union2, want2);
+}
+
+fn long_cat_entries(first: Pid, count: u16) -> Vec<(u16, Pid)> {
+    (0..count)
+        .map(|i| (0x0100_u16 + i, Pid::from_const(first.value() + i)))
+        .collect()
+}
