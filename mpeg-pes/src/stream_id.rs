@@ -89,6 +89,14 @@ impl StreamId {
         self.0 & 0xF0 == 0xE0
     }
 
+    /// True for `padding_stream` (`0xBE`, ISO/IEC 13818-1 Table 2-22): a PES
+    /// packet of stuffing bytes that carries no elementary-stream data
+    /// (§2.4.3.7, Table 2-21).
+    #[must_use]
+    pub const fn is_padding_stream(self) -> bool {
+        self.0 == PADDING_STREAM
+    }
+
     /// Whether `PES_packet_length = 0` (unbounded) may be written for this
     /// stream. ISO/IEC 13818-1 §2.4.3.7 permits the unbounded form only in a
     /// transport stream; this crate has no stream context, so it offers it
@@ -111,6 +119,10 @@ mod tests {
         assert!(StreamId::new(0xE0).has_optional_header());
         assert!(StreamId::new(0xBD).has_optional_header()); // private_stream_1 does
         assert!(!StreamId::PADDING_STREAM.has_optional_header());
+        assert!(StreamId::PADDING_STREAM.is_padding_stream());
+        assert!(StreamId::new(0xBE).is_padding_stream());
+        assert!(!StreamId::PRIVATE_STREAM_1.is_padding_stream());
+        assert!(!StreamId::new(0xE0).is_padding_stream());
         assert!(!StreamId::PROGRAM_STREAM_MAP.has_optional_header());
         assert!(!StreamId::new(0xFF).has_optional_header());
         // 0xFD extended_stream_id carries the optional header (and the extension).

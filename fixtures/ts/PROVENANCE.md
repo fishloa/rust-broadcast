@@ -393,3 +393,26 @@ one of the earlier output (no sample appears that was not there, none changed):
 `fixtures/golden/mp4/track-ids.txt` and the `ts/m6-single.ts` hash in
 `transmux/tests/it/sweep_output_golden.rs` moved for the same reason.
 
+## `demux-baseline.txt` re-pin for `padding_stream` PES dropped at demux (#5037)
+
+A `padding_stream` PES (`stream_id` 0xBE, ISO/IEC 13818-1 §2.4.3.7, Table 2-22) is stuffing, not
+elementary-stream data: the TS demuxer now drops it instead of delivering it as a data sample
+(one `MetadataSkipped` damage report per padding PES). Seven public sections changed, and in each
+only `codec=Data` track lines: every other track line and every `movie_timescale` line is
+byte-identical. A Data line that keeps its sample count keeps its exact `bytes_fnv`/`timing_fnv`
+(`france-pcr-discontinuity.ts`, `france-tnt-pcr.ts` keep tracks 11-13, having lost the two
+padding-only tracks 9-10 and 12-13's neighbour); the rest lose the padding samples:
+
+- `france2.ts` track 4 (PID 0x8C) 6 -> 2 samples (the two `private_stream_1` subtitle PES; the four
+  8-byte `0xFF` padding PES are gone) and is now timed (`first_dts` 4535791104); PID 0x8E (track 5)
+  carried only padding PES and announces no track.
+- `france-tnt-uhf32-dvbt-20s.ts`, `france-tnt-uhf32-si-audio.ts`, `france-tnt-uhf32-video-head-6-mb.ts`,
+  `france-tnt-uhf32-video-w30-mb-10-mb.ts`: the padding-only Data tracks disappear and the rest
+  renumber; the tracks that remain are as recorded, re-indexed.
+- `m6-single.ts`/`m6-discontinuity.ts`/`m6-duplicate.ts` track 2 (PID 0x8C) 6 -> 1 sample (its one
+  `private_stream_1` PES, `09aca9a4feb51913`, timed at 7418703136); the other four tracks identical.
+- `tnt-5w-12732v-isi6-10s.ts` Data tracks 11-18 shrink to their `private_stream_1` PES only:
+  18/21/19/22/19/20/22/19 -> 1/4/1/8/1/1/7/1 samples, padding-only PIDs gone; every other track and
+  summary line identical.
+
+The private `demux-baseline.txt` is re-pinned in the private repo for the same change.

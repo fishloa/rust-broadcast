@@ -1,15 +1,20 @@
 //! Data-track sample timing out of the streaming TS demux (issue #5035).
 //!
-//! A data PES that carries a PTS keeps it; one that carries none (a
-//! `padding_stream` PES, or a private PES with `PTS_DTS_flags = '00'`) is
-//! delivered untimed (`Sample::timing == None`): ISO/IEC 13818-1 §2.4.3.7
-//! makes the PTS optional, and an opaque data stream has no frame period to
-//! carry a stamp forward with, so any stamp given to it would be invented.
-//! No data sample is stamped 0 unless its PES said 0.
+//! A data PES that carries a PTS keeps it; one that carries none (a private
+//! PES with `PTS_DTS_flags = '00'`) is delivered untimed (`Sample::timing ==
+//! None`): ISO/IEC 13818-1 §2.4.3.7 makes the PTS optional, and an opaque data
+//! stream has no frame period to carry a stamp forward with, so any stamp
+//! given to it would be invented. No data sample is stamped 0 unless its PES
+//! said 0.
+//!
+//! A `padding_stream` PES (`stream_id` 0xBE) is not a data sample at all: it
+//! carries stuffing and no elementary-stream data (§2.4.3.7, Table 2-22) and
+//! the demuxer drops it (issue #5037), so a PID that carries nothing else (as
+//! `france2.ts`'s `0x8E` does) announces no track.
 //!
 //! Fixture: `fixtures/ts/france2.ts` (see its provenance file): PCR on the
-//! video PID `0x78`, DVB subtitles on `0x8C`/`0x8E`, whose PES interleave
-//! stamped `private_stream_1` units with unstamped `padding_stream` ones.
+//! video PID `0x78`, DVB subtitles on `0x8C`/`0x8E`, whose PES interleave the
+//! stamped `private_stream_1` subtitle units with `padding_stream` ones.
 //! The oracle walks the PES on each PID itself and times their arrival with
 //! `mpeg_ts::pcr::PcrTimeline`, independently of the demuxer.
 
@@ -29,6 +34,9 @@ const PES_HEADER_DATA_LEN: usize = 8;
 const PES_OPTIONAL: usize = 9;
 const PTS_FLAG: u8 = 0x80;
 const PADDING_STREAM_ID: u8 = 0xBE;
+/// `PES_packet_data_byte` stuffing a padding PES carries on the capture's
+/// subtitle PIDs.
+const PADDING_STUFFING_LEN: usize = 8;
 const PRIVATE_STREAM_2: u8 = 0xBF;
 const TS_WRAP: u64 = 1 << 33;
 /// 27 MHz ticks per 90 kHz tick.
@@ -44,6 +52,7 @@ const ARRIVAL_WINDOW_S: i128 = 10;
 /// One PES on a PID, from the wire: its payload, its PTS when it carried
 /// one, and the byte position of its first packet.
 struct WirePes {
+    stream_id: u8,
     payload: Vec<u8>,
     pts: Option<u64>,
     pos: u64,
@@ -76,6 +85,7 @@ fn finish(unit: Option<(Vec<u8>, u64)>, out: &mut Vec<WirePes>) {
         (6 + declared).min(pes.len())
     };
     out.push(WirePes {
+        stream_id,
         payload: pes.get(start..end).unwrap_or_default().to_vec(),
         pts,
         pos,
@@ -114,26 +124,63 @@ fn data_samples_carry_their_own_pes_pts_or_none() {
     let mut timeline = PcrTimeline::new(Pid::try_new(PCR_PID).expect("pid"), PCR_MAX_STEP);
     timeline.push(&data, |_| {});
 
+    // A padding_stream PES is never delivered as a sample: the demuxer drops
+    // it (issue #5037). Its 8-byte `0xFF` stuffing payload is not the payload
+    // of any data sample on the capture.
+    let stuffing = [0xFFu8; PADDING_STUFFING_LEN];
+    for track in media
+        .tracks
+        .iter()
+        .filter(|t| matches!(t.spec.config, CodecConfig::Data { .. }))
+    {
+        for sample in &track.samples {
+            assert_ne!(
+                &sample.data[..],
+                &stuffing[..],
+                "track {:?}: a sample is the stuffing of a padding_stream PES",
+                track.spec.track_id
+            );
+        }
+    }
+
     let mut stamped = 0usize;
-    let mut untimed = 0usize;
+    let mut padding = 0usize;
     for pid in SUBTITLE_PIDS {
+        let pes = wire_pes(&data, pid);
+        let padding_on_pid = pes
+            .iter()
+            .filter(|p| p.stream_id == PADDING_STREAM_ID)
+            .count();
+        padding += padding_on_pid;
         let track = media
             .tracks
             .iter()
-            .find(|t| t.spec.source_pid.map(Pid::value) == Some(pid))
-            .unwrap_or_else(|| panic!("a track for PID {pid:#06x}"));
+            .find(|t| t.spec.source_pid.map(Pid::value) == Some(pid));
+        if pes.len() == padding_on_pid {
+            assert!(
+                track.is_none(),
+                "PID {pid:#06x} carries only padding_stream PES, so it announces no track"
+            );
+            continue;
+        }
+        let track = track.unwrap_or_else(|| panic!("a track for PID {pid:#06x}"));
         assert!(
             matches!(track.spec.config, CodecConfig::Data { .. }),
             "PID {pid:#06x} is an opaque data track"
         );
-        let pes = wire_pes(&data, pid);
+        // Only the elementary-stream PES: a padding_stream PES is stuffing,
+        // dropped by the demuxer (issue #5037).
+        let pes: Vec<&WirePes> = pes
+            .iter()
+            .filter(|p| p.stream_id != PADDING_STREAM_ID)
+            .collect();
         let mut cursor = 0usize;
         for (i, sample) in track.samples.iter().enumerate() {
             let at = pes[cursor..]
                 .iter()
                 .position(|p| p.payload == sample.data)
                 .unwrap_or_else(|| panic!("PID {pid:#06x} sample {i} is a whole PES payload"));
-            let wire = &pes[cursor + at];
+            let wire = pes[cursor + at];
             cursor += at + 1;
             let pts = sample.timing.and_then(|t| t.pts());
             match (wire.pts, pts) {
@@ -156,9 +203,8 @@ fn data_samples_carry_their_own_pes_pts_or_none() {
                 (Some(wire_pts), None) => {
                     panic!("PID {pid:#06x} sample {i}: its PES carried PTS {wire_pts}")
                 }
-                (None, None) => untimed += 1,
-                (None, Some(pts)) => panic!(
-                    "PID {pid:#06x} sample {i} (byte {}): its PES carried no PTS, so the stamp {pts} was invented",
+                (None, _) => panic!(
+                    "PID {pid:#06x} sample {i} (byte {}): its PES carried no PTS, so the stamp {pts:?} was invented",
                     wire.pos
                 ),
             }
@@ -168,19 +214,31 @@ fn data_samples_carry_their_own_pes_pts_or_none() {
                 "no data sample is stamped 0 unless its PES said 0"
             );
         }
+        assert_eq!(
+            cursor,
+            pes.len(),
+            "PID {pid:#06x}: every elementary-stream PES is delivered, and nothing else"
+        );
     }
     assert!(stamped > 0, "the capture carries stamped subtitle PES");
-    assert!(untimed > 0, "the capture carries unstamped subtitle PES");
+    assert!(
+        padding > 0,
+        "the capture carries padding_stream PES that must be dropped"
+    );
 }
 
 /// #5022 carry-over: `TsMuxStage` writes an untimed sample of generic
 /// private data as a PES with no PTS (`PTS_DTS_flags = '00'`, ISO/IEC
 /// 13818-1 §2.4.3.7; the PTS spacing rule of §2.7.4 binds audio and video
-/// only). france2's subtitle PIDs carry unstamped PES between stamped ones;
-/// with their `subtitling_descriptor` removed they are generic private data
-/// and come back out of a TS to TS remux unstamped, every stamped one keeping
-/// its stamp. As DVB subtitles proper they keep a running-time PTS, which
-/// ETSI EN 300 743 §5.1.2 requires on every subtitle PES.
+/// only), so an unstamped source PES comes back out of a TS to TS remux
+/// unstamped. france2's stamped subtitle PES (`private_stream_1`, PID 0x8C)
+/// lose their `subtitling_descriptor` here and become generic private data:
+/// cleared of their stamp they come back out unstamped, and every stamped
+/// one keeps its stamp. Left as DVB subtitles they keep a running-time PTS,
+/// which ETSI EN 300 743 §5.1.2 requires on every subtitle PES. (france2's
+/// unstamped PES are `padding_stream` PES, which the demuxer drops —
+/// issue #5037 — so the unstamped samples of the capture are made here by
+/// clearing the stamp of one stamped subtitle sample.)
 #[test]
 fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
     use transmux::ir::DataIdentity;
@@ -197,10 +255,12 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
             })
             .collect()
     };
-    let before = data_tracks(&source);
+    let stamped_only = data_tracks(&source);
     assert!(
-        before.iter().any(|&(untimed, _)| untimed > 0),
-        "the source carries untimed data samples"
+        stamped_only
+            .iter()
+            .all(|&(untimed, timed)| untimed == 0 && timed > 0),
+        "the capture's delivered data samples are its stamped subtitle PES: {stamped_only:?}"
     );
 
     let mut generic = test_harness::collect::media_from_ts(&data).expect("demux france2.ts");
@@ -213,6 +273,12 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
             track.spec.es_info_descriptors.clear();
         }
     }
+    let before = data_tracks(&generic);
+    assert!(
+        before.iter().any(|&(_, timed)| timed > 0),
+        "the source carries stamped data samples"
+    );
+
     let remuxed = crate::ts_mux_stage::mux(&generic);
     let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
     assert_eq!(
@@ -220,6 +286,40 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
         before,
         "as generic private data, each track keeps its (untimed, timed) counts through the remux"
     );
+
+    // Clear the stamp of the first stamped sample on every data track: as
+    // generic private data they come back out untimed, the rest stamped.
+    let mut cleared = 0usize;
+    for track in &mut generic.tracks {
+        if !matches!(track.spec.config, CodecConfig::Data { .. }) {
+            continue;
+        }
+        for sample in &mut track.samples {
+            if sample.timing.is_some() {
+                sample.timing = None;
+                cleared += 1;
+                break;
+            }
+        }
+    }
+    assert!(cleared > 0, "a stamped data sample was cleared");
+    let remuxed = crate::ts_mux_stage::mux(&generic);
+    let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
+    let after = data_tracks(&output);
+    assert_eq!(
+        after.iter().map(|&(untimed, _)| untimed).sum::<usize>(),
+        cleared,
+        "as generic private data, each untimed PES comes back out untimed: {after:?}"
+    );
+    for (&(untimed_before, timed), &(untimed_after, timed_after)) in before.iter().zip(&after) {
+        if untimed_before == 0 {
+            assert_eq!(
+                (untimed_after, timed_after),
+                (1, timed - 1),
+                "the cleared sample and only it is untimed in the remux"
+            );
+        }
+    }
 
     let remuxed = crate::ts_mux_stage::mux(&source);
     let output = test_harness::collect::media_from_ts(&remuxed).expect("demux the remux");
