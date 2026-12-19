@@ -743,7 +743,19 @@ impl CiSlotMux {
     /// is not filtered: it is the sources' union by definition, not a
     /// `ca_pmt`. An already-sent `ca_pmt` is not re-sent by this call; a host
     /// that changes the set after selection calls
-    /// [`reselect_ca_pmts`](Self::reselect_ca_pmts).
+    /// [`reselect_ca_pmts`](Self::reselect_ca_pmts), [`SlotMuxIo`] included:
+    /// it applies the driver's CAIDs at its next control call but never
+    /// reselects on its own.
+    ///
+    /// A set naming none of a source's `CA_system_id`s drops every
+    /// `CA_descriptor` of its services, so the module is sent a programme
+    /// with no CA at all; this is what `Driver` does under the same filter.
+    /// Nothing else is pruned to match: that source's ECM PIDs stay in
+    /// [`required_pids`](Self::required_pids) and are still written to the
+    /// slot, and the synthesised CAT still advertises its EMM PIDs, so the
+    /// host writes EMMs for a system the module does not implement. Both are
+    /// wasted slot bandwidth, not an error -- the module ignores a PID no
+    /// `ca_pmt` and no CAT entry of its own names.
     pub fn set_module_caids(&mut self, caids: &[u16]) {
         self.module_caids = caids.iter().copied().collect();
     }
