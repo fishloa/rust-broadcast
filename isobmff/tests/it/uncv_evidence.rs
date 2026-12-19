@@ -14,7 +14,6 @@ use isobmff::uncv::{
     FramePackingInfoBox, SensorBadPixelsMapBox, UncompressedFrameConfigBox, UncvProperty,
 };
 
-
 const DIR: &str = "mp4/uncv";
 const TOOL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -80,7 +79,9 @@ fn every_tool_written_uncv_file_parses_and_rewrites_byte_for_byte() {
         let path = format!("{DIR}/{name}");
         let data = test_fixtures::read(&path);
         let mut boxes = 0usize;
-        for code in [b"cmpd", b"uncC", b"cpal", b"cpat", b"sbpm", b"cloc", b"fpac"] {
+        for code in [
+            b"cmpd", b"uncC", b"cpal", b"cpat", b"sbpm", b"cloc", b"fpac",
+        ] {
             let found = boxes_of(&data, code);
             for raw in &found {
                 boxes += 1;
@@ -108,8 +109,8 @@ fn every_tool_written_uncv_file_parses_and_rewrites_byte_for_byte() {
 fn the_uncv_track_entry_keeps_the_gpac_fixed_fields() {
     let path = format!("{DIR}/gpac-uncv-rgb.mp4");
     let raw = one_box(&path, b"uncv");
-    let SampleEntryVariant::Uncv(entry) = isobmff::init_segment::sample_entry_variant(&raw)
-        .expect("uncv entry")
+    let SampleEntryVariant::Uncv(entry) =
+        isobmff::init_segment::sample_entry_variant(&raw).expect("uncv entry")
     else {
         panic!("expected Uncv");
     };
@@ -168,7 +169,12 @@ fn the_typed_fields_match_the_recorded_gpac_dumps() {
     assert_eq!(sbpm.bad_pixels(), &[(5, 4)]);
 
     let raw = one_box(&format!("{DIR}/gpac-unci-cloc.heic"), b"cloc");
-    assert_eq!(ChromaLocationBox::parse(&raw).expect("cloc").chroma_location(), 2);
+    assert_eq!(
+        ChromaLocationBox::parse(&raw)
+            .expect("cloc")
+            .chroma_location(),
+        2
+    );
 
     let raw = one_box(&format!("{DIR}/gpac-unci-stereo.heic"), b"fpac");
     let fpac = FramePackingInfoBox::parse(&raw).expect("fpac");
@@ -252,9 +258,16 @@ fn mp4box_dumps_the_uncv_fields_as_we_parse_them() {
             layout.block_size.to_string()
         );
         let check = |key: &str, value: bool| {
-            assert_eq!(attr(line, key).as_deref() == Some("1"), value, "{name} {key}");
+            assert_eq!(
+                attr(line, key).as_deref() == Some("1"),
+                value,
+                "{name} {key}"
+            );
         };
-        check("components_little_endian", layout.components_little_endian());
+        check(
+            "components_little_endian",
+            layout.components_little_endian(),
+        );
         check("block_pad_lsb", layout.block_pad_lsb());
         check("block_little_endian", layout.block_little_endian());
         check("block_reversed", layout.block_reversed());
@@ -274,7 +287,11 @@ fn mp4box_dumps_the_uncv_fields_as_we_parse_them() {
             layout.row_align_size.to_string()
         );
         let count = xml.matches("<ComponentInfo ").count();
-        assert_eq!(count, layout.components.len(), "{name} component info lines");
+        assert_eq!(
+            count,
+            layout.components.len(),
+            "{name} component info lines"
+        );
     }
 }
 

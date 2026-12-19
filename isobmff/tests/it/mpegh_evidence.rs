@@ -9,12 +9,12 @@
 use std::process::Command;
 
 use broadcast_core::{Parse, Serialize};
+use isobmff::SampleEntryVariant;
 use isobmff::init_segment::{MhaSampleEntry, sample_entry_variant};
 use isobmff::mpegh::{
     MHA1_FOURCC, MHAC_CONFIGURATION_VERSION, MHAC_FOURCC, MHAC_RECORD_FIXED_LEN,
     MHADecoderConfigurationRecord, MHM1_FOURCC,
 };
-use isobmff::SampleEntryVariant;
 
 const FIXTURE: &str = "mp4/frag/mpegh-stereo.frag.mp4";
 const TOOL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -26,12 +26,12 @@ fn bytes_of<T: Serialize<Error = isobmff::error::Error>>(value: &T) -> Vec<u8> {
     out
 }
 
-fn child_boxes<'a>(data: &'a [u8]) -> Vec<&'a [u8]> {
+fn child_boxes(data: &[u8]) -> Vec<&[u8]> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 8 <= data.len() {
-        let size = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]])
-            as usize;
+        let size =
+            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         if size < 8 || pos + size > data.len() {
             break;
         }

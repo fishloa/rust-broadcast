@@ -26,12 +26,12 @@ fn bytes_of<T: Serialize<Error = isobmff::error::Error>>(value: &T) -> Vec<u8> {
     out
 }
 
-fn child_boxes<'a>(data: &'a [u8]) -> Vec<&'a [u8]> {
+fn child_boxes(data: &[u8]) -> Vec<&[u8]> {
     let mut out = Vec::new();
     let mut pos = 0usize;
     while pos + 8 <= data.len() {
-        let size = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]])
-            as usize;
+        let size =
+            u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
         if size < 8 || pos + size > data.len() {
             break;
         }
@@ -173,7 +173,7 @@ fn the_gpac_stpp_and_wvtt_entries_rewrite_byte_for_byte() {
     }
 }
 
-fn sample<'a>(data: &'a [u8], index: usize) -> &'a [u8] {
+fn sample(data: &[u8], index: usize) -> &[u8] {
     let stsz = find(data, b"stsz").expect("stsz");
     let fixed = u32::from_be_bytes([stsz[12], stsz[13], stsz[14], stsz[15]]) as usize;
     let size_at = |i: usize| -> usize {
@@ -242,10 +242,7 @@ fn gpac_writes_iden_then_sttg_then_payl_inside_vttc() {
             if &boxed[4..8] != b"vttc" {
                 continue;
             }
-            let order: Vec<&[u8]> = child_boxes(&boxed[8..])
-                .iter()
-                .map(|c| &c[4..8])
-                .collect();
+            let order: Vec<&[u8]> = child_boxes(&boxed[8..]).iter().map(|c| &c[4..8]).collect();
             if order == [b"iden".as_slice(), b"sttg", b"payl"] {
                 saw = true;
             }
@@ -274,7 +271,10 @@ fn gpac_diso(file: &Path) -> String {
     let out = test_fixtures::process::output_bounded(&mut cmd, std::time::Duration::from_secs(60))
         .expect("MP4Box");
     if !out.status.success() {
-        panic!("MP4Box -diso failed: {}", String::from_utf8_lossy(&out.stderr));
+        panic!(
+            "MP4Box -diso failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
     let text = std::fs::read_to_string(&xml).expect("diso output");
     let _ = std::fs::remove_file(&xml);
@@ -301,7 +301,10 @@ fn mp4box_reads_the_conformance_stpp_and_wvtt_entries_as_we_do() {
     std::fs::write(&stpp_file, &stpp).expect("write");
     let xml = gpac_diso(&stpp_file);
     assert!(xml.contains("Type=\"stpp\""), "{xml}");
-    assert!(xml.contains("namespace=\"http://www.w3.org/ns/ttml\""), "{xml}");
+    assert!(
+        xml.contains("namespace=\"http://www.w3.org/ns/ttml\""),
+        "{xml}"
+    );
     let vtt_file = scratch.path().join("16.mp4");
     std::fs::write(&vtt_file, &vtt).expect("write");
     let xml = gpac_diso(&vtt_file);
@@ -359,10 +362,12 @@ fn replace_entry(whole: &mut Vec<u8>, old: &[u8], new: &[u8]) {
                 let q = at - 4;
                 let size = u32::from_be_bytes([whole[q], whole[q + 1], whole[q + 2], whole[q + 3]])
                     as usize;
-                if size >= 8 && q <= pos && q + size >= pos + old.len() {
-                    if best.is_none_or(|(bq, _)| q > bq) {
-                        best = Some((q, size));
-                    }
+                if size >= 8
+                    && q <= pos
+                    && q + size >= pos + old.len()
+                    && best.is_none_or(|(bq, _)| q > bq)
+                {
+                    best = Some((q, size));
                 }
             }
             search = at + 1;

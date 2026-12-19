@@ -77,7 +77,7 @@ fn cstring_len(s: &str) -> usize {
 }
 
 // ---------------------------------------------------------------------------
-// XmlSubtitleSampleEntry — 'stpp' (ISO/IEC 14496-30 §5.5)
+// XmlSubtitleSampleEntry — 'stpp' (ISO/IEC 14496-30:2018 5.5; layout evidence-grounded)
 // ---------------------------------------------------------------------------
 
 /// XML subtitle sample entry (`stpp`) — ISO/IEC 14496-30:2018 5.5, layout evidence-grounded
@@ -704,7 +704,7 @@ impl Serialize for WvttSampleBox {
 }
 
 // ---------------------------------------------------------------------------
-// WVTTSampleEntry — 'wvtt' (ISO/IEC 14496-30 §6.5)
+// WVTTSampleEntry — 'wvtt' (ISO/IEC 14496-30:2018 6.5 + Amd 1:2022; layout evidence-grounded)
 // ---------------------------------------------------------------------------
 
 /// WebVTT sample entry (`wvtt`) — ISO/IEC 14496-30:2018 6.5 as amended by

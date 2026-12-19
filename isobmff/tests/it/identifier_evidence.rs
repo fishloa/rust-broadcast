@@ -35,9 +35,7 @@ fn the_registered_miaf_brands_are_typed_and_the_draft_only_ones_are_not() {
 
 #[test]
 fn the_v3c_identifier_codes_are_named_and_the_untyped_ones_round_trip() {
-    for code in [b"v3nt"] {
-        assert!(!matches!(Brand::from_fourcc(*code), Brand::Other(_)));
-    }
+    assert!(!matches!(Brand::from_fourcc(*b"v3nt"), Brand::Other(_)));
     for code in [b"v3ct", b"v3va", b"v3vg", b"v3vo"] {
         let t = TrackReferenceType::from_fourcc(*code);
         assert_eq!(t.fourcc(), *code);
@@ -120,9 +118,8 @@ fn mp4box_and_mp4dump_agree_on_the_miaf_brands_in_the_real_files() {
     }
     let mut dump = std::process::Command::new(test_fixtures::process::tool("mp4dump"));
     dump.arg("--verbosity").arg("1").arg(&file);
-    let out =
-        test_fixtures::process::output_bounded(&mut dump, std::time::Duration::from_secs(60))
-            .expect("mp4dump");
+    let out = test_fixtures::process::output_bounded(&mut dump, std::time::Duration::from_secs(60))
+        .expect("mp4dump");
     let text = String::from_utf8_lossy(&out.stdout);
     for brand in ["MiPr", "miaf", "MiHB"] {
         assert!(
