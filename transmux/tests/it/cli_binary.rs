@@ -14,8 +14,12 @@
 #![cfg(feature = "cli")]
 use std::path::PathBuf;
 use std::process::Command;
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 
 const AAC_FRAME_SECS: f64 = 1024.0 / 44_100.0;
+/// Hard deadline for one `ffprobe` / `ffmpeg` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 fn fixtures() -> PathBuf {
     test_fixtures::root()
@@ -58,19 +62,21 @@ fn run_cli(input: &std::path::Path, out: &std::path::Path, format: &str, extra: 
 
 /// `ffprobe -count_packets` → `{codec_type: nb_read_packets}` for one file.
 fn packet_counts(path: &std::path::Path) -> Vec<(String, u64)> {
-    let out = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-count_packets",
-            "-show_entries",
-            "stream=codec_type,nb_read_packets",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-count_packets",
+                "-show_entries",
+                "stream=codec_type,nb_read_packets",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     assert!(
         out.status.success(),
         "ffprobe rejected {}: {}",
@@ -92,12 +98,14 @@ fn packet_counts(path: &std::path::Path) -> Vec<(String, u64)> {
 
 /// Frames of the first video stream, decoded, as md5 lines.
 fn video_framemd5(path: &std::path::Path) -> Vec<String> {
-    let out = Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-v", "error", "-i"])
-        .arg(path)
-        .args(["-map", "0:v", "-f", "framemd5", "-"])
-        .output()
-        .expect("spawn ffmpeg");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-v", "error", "-i"])
+            .arg(path)
+            .args(["-map", "0:v", "-f", "framemd5", "-"]),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffmpeg");
     assert!(out.status.success(), "ffmpeg failed on {}", path.display());
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -267,18 +275,20 @@ fn hls_playlist_durations_are_real_and_segments_are_media_only() {
 
     // The playlist's total equals the container's real duration (ffprobe reads
     // the playlist, so this is measured on the produced files).
-    let probed = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=duration",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(&m3u8)
-        .output()
-        .expect("ffprobe playlist");
+    let probed = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&m3u8),
+        TOOL_DEADLINE,
+    )
+    .expect("ffprobe playlist");
     let real: f64 = String::from_utf8_lossy(&probed.stdout)
         .trim()
         .parse()
@@ -458,18 +468,20 @@ fn ffprobe_dash_demuxer_availability_is_reported() {
     let input = fixtures().join("ts/h264-aac.ts");
     let mpd = dir.join("d.mpd");
     run_cli(&input, &mpd, "dash", &["--segment-duration", "2"]);
-    let out = Command::new(&ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "format=nb_streams",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(&mpd)
-        .output()
-        .expect("ffprobe mpd");
+    let out = output_bounded(
+        Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "format=nb_streams",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&mpd),
+        TOOL_DEADLINE,
+    )
+    .expect("ffprobe mpd");
     assert!(
         out.status.success(),
         "ffprobe rejected our MPD: {}",
@@ -601,12 +613,14 @@ fn dash_representations_are_aligned_and_never_zero_duration() {
         }
         let joined = dir.join(format!("joined{id}.mp4"));
         std::fs::write(&joined, &whole).unwrap();
-        let out = Command::new(test_fixtures::process::tool("ffmpeg"))
-            .args(["-v", "error", "-i"])
-            .arg(&joined)
-            .args(["-f", "null", "-"])
-            .output()
-            .expect("ffmpeg decode");
+        let out = output_bounded(
+            Command::new(test_fixtures::process::tool("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&joined)
+                .args(["-f", "null", "-"]),
+            TOOL_DEADLINE,
+        )
+        .expect("ffmpeg decode");
         assert!(
             out.status.success() && out.stderr.is_empty(),
             "Representation {id} does not decode cleanly: {}",

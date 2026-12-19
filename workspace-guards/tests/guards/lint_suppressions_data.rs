@@ -103,7 +103,14 @@ pub const TABLE: &[Crate] = &[
             "inner allow for the audited GlobalAlloc impls",
         )],
     },
-    plain("test-fixtures"),
+    Crate {
+        name: "test-fixtures",
+        allow: &[(
+            "src/process/watchdog.rs",
+            "unsafe {",
+            "the one audited `pre_exec` hook: setpgid/PR_SET_PDEATHSIG/rlimit/exec-pipe handshake before exec (#4874)",
+        )],
+    },
     plain("workspace-guards"),
     plain("test-harness"),
     plain("broadcast-smooth"),

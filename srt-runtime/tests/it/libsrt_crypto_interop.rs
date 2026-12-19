@@ -129,7 +129,7 @@ fn spawn_libsrt_listener(discard_port: u16, passphrase: &str) -> (KillOnDrop, u1
             format!("udp://127.0.0.1:{discard_port}"),
         ]
     });
-    (KillOnDrop(child), port)
+    (child, port)
 }
 
 /// Our caller offers a KM; libsrt must accept it (SE = MPEG-TS/SRT) and then
@@ -238,7 +238,7 @@ fn our_listener_recovers_libsrts_sek_and_decrypts_its_data() {
             format!("srt://127.0.0.1:{port}?passphrase={PASSPHRASE}&pbkeylen=16"),
         ]
     });
-    let _libsrt = KillOnDrop(libsrt);
+    let _libsrt = libsrt;
 
     let mut hs = ListenerHandshake::new(
         0x0C0F_FEE0,

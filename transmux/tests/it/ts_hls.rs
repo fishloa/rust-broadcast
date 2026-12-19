@@ -15,8 +15,13 @@
 use crate::ts_hls_stage;
 use crate::ts_psi::{first_section, parse_pmt, pid_of, pusi_of, split_lp};
 use broadcast_core::Serialize;
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use test_harness::collect::{Collected as Media, CollectedTrack as Track};
 use transmux::pipeline::CodecConfig;
+
+/// Hard deadline for one `tsanalyze` / `ffmpeg` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 // ── Fixture + pipeline ───────────────────────────────────────────────────────
 
@@ -436,10 +441,11 @@ fn run_tsanalyze(ts: &[u8], name: &str) -> Option<String> {
     let dir = test_fixtures::process::scratch_dir("ts-hls-oracle");
     let path = dir.join(name);
     std::fs::write(&path, ts).expect("write scratch stream");
-    let out = std::process::Command::new(test_fixtures::process::tool("tsanalyze"))
-        .arg(&path)
-        .output()
-        .expect("spawn tsanalyze");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("tsanalyze")).arg(&path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn tsanalyze");
     Some(format!(
         "{}{}",
         String::from_utf8_lossy(&out.stdout),
@@ -464,17 +470,20 @@ fn concatenated_segments_pass_tsanalyze_and_ffmpeg() {
     std::fs::write(&path, &concat).unwrap();
 
     // ffmpeg: a full decode must be error-free (a continuity jump makes it warn).
-    if std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-        .arg("-version")
-        .output()
-        .is_ok_and(|o| o.status.success())
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_ok_and(|o| o.status.success())
     {
-        let out = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-            .args(["-v", "error", "-i"])
-            .arg(&path)
-            .args(["-f", "null", "-"])
-            .output()
-            .expect("spawn ffmpeg");
+        let out = output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
+                .args(["-v", "error", "-i"])
+                .arg(&path)
+                .args(["-f", "null", "-"]),
+            TOOL_DEADLINE,
+        )
+        .expect("spawn ffmpeg");
         assert!(
             out.status.success() && out.stderr.is_empty(),
             "ffmpeg reports errors decoding the concatenated segments: {}",

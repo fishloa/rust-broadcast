@@ -20,6 +20,12 @@ use isobmff::writer::{
     FragmentedWriter, SampleEntry, SampleMeta, TrackSetup, Writer, fragmented_segment,
 };
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step, parse_box};
+use std::time::Duration;
+
+/// Deadline for the external `ffprobe` run: it goes through
+/// `test_fixtures::process::output_bounded`, which kills its whole process
+/// group on overrun so a SIGKILLed test cannot leave it behind.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 struct SourceTrack {
     setup: TrackSetup,
@@ -290,18 +296,20 @@ fn gopro_five_tracks_write_and_read_back() {
     let temp_scratch = test_fixtures::process::scratch_dir("isobmff-writer-gopro");
     let temp = temp_scratch.join("file.mp4");
     std::fs::write(&temp, &out).expect("write the temporary output");
-    let output = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_tag_string",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(&temp)
-        .output()
-        .expect("run ffprobe");
+    let output = test_fixtures::process::output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_tag_string",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&temp),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     let _ = std::fs::remove_file(&temp);
     assert!(output.status.success(), "ffprobe failed: {output:?}");
     let stdout = String::from_utf8_lossy(&output.stdout);

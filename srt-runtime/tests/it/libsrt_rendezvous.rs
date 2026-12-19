@@ -22,7 +22,6 @@
 
 use std::net::SocketAddr;
 use std::time::Duration;
-use test_fixtures::process::KillOnDrop;
 
 use srt_runtime::handshake_sm::HandshakeConfig;
 use srt_runtime::io::SrtSocket;
@@ -104,7 +103,7 @@ async fn our_rendezvous_completes_real_handshake_and_data_with_libsrt() {
                     format!("udp://127.0.0.1:{discard_port}"),
                 ]
             });
-            let _libsrt = KillOnDrop(libsrt);
+            let _libsrt = libsrt;
 
             let mut ours = tokio::time::timeout(
                 Duration::from_secs(60),
@@ -165,7 +164,7 @@ async fn real_libsrt_rendezvous_sender_delivers_data_to_our_rendezvous_side() {
                 ]
             });
             let src_port = src_port_cell.get();
-            let _libsrt = KillOnDrop(libsrt);
+            let _libsrt = libsrt;
 
             let mut ours = tokio::time::timeout(
                 Duration::from_secs(60),

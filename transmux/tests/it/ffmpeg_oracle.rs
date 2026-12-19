@@ -19,6 +19,7 @@ use transmux::{
     TrackProtection,
 };
 
+const TOOL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 const CBCS_CONSTANT_IV: [u8; 16] = [
     0xf0, 0xf1, 0xf2, 0xf3, 0xf4, 0xf5, 0xf6, 0xf7, 0xf8, 0xf9, 0xfa, 0xfb, 0xfc, 0xfd, 0xfe, 0xff,
 ];
@@ -66,15 +67,16 @@ fn write_temp(bytes: &[u8], tag: &str) -> test_fixtures::process::ScratchFile {
 /// `-c copy` — that stream-copies the encrypted bitstream without
 /// decrypting it).  Returns (exit_ok, output_size, has_mdat_box).
 fn ffmpeg_try_decrypt(in_path: &Path, out_path: &Path, key_hex: &str) -> Option<(bool, u64, bool)> {
-    let output = match Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-decryption_key", key_hex, "-i"])
-        .arg(in_path)
-        .arg("-f")
-        .arg("mp4")
-        .arg("-y")
-        .arg(out_path)
-        .output()
-    {
+    let output = match test_fixtures::process::output_bounded(
+        Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-decryption_key", key_hex, "-i"])
+            .arg(in_path)
+            .arg("-f")
+            .arg("mp4")
+            .arg("-y")
+            .arg(out_path),
+        TOOL_DEADLINE,
+    ) {
         Ok(o) => o,
         Err(_) => return None,
     };

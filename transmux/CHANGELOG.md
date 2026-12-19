@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).
+
 ### Added
 
 - `TsMuxStage` writes the `VVC_video_descriptor` (H.222.0 §2.6.129, tag 0x39) in the PMT ES_info loop of every VVC track, as ETSI TS 101 154 V2.10.1 §4.1.8.33 requires for `stream_type` 0x33 (#5061): profile, tier, sub-profiles and level from the SPS `profile_tier_level()`, `frame_only_constraint_flag` from `ptl_frame_only_constraint_flag`, `progressive_source_flag`/`interlaced_source_flag`/`non_packed_constraint_flag` from the SPS VUI payload (0, "unknown", when the SPS has no VUI), and `HDR_WCG_idc`/`video_properties_tag` from the VUI colour description per Table 2-134/Tables 2-135…2-138 (3/0 "no indication" when absent). A TS→TS remux keeps the descriptor byte-identical: the demuxer carries the PMT ES_info loop on `TrackSpec::es_info_descriptors` and the muxer deduplicates the synthesized copy against an inherited one.

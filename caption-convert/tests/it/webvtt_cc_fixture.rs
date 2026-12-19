@@ -26,7 +26,13 @@ use caption_convert::{Cea608CueExtractor, Cue, write_document, write_segment};
 use cc_data::CcData;
 use cc_data::decode::Cea608Channel;
 use std::fs;
+use std::time::Duration;
 use timed_metadata::MediaTime;
+
+/// Deadline for each external `ffmpeg` run: the tool goes through
+/// `test_fixtures::process::output_bounded`, which kills its whole process
+/// group on overrun so a SIGKILLed test cannot leave it behind.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 fn fixture_path() -> std::path::PathBuf {
     test_fixtures::path("captions/cea608-cc1-synthetic.txt")
@@ -190,10 +196,11 @@ fn webvtt_output_is_well_formed() {
 /// this never gates CI on tool availability).
 #[test]
 fn webvtt_output_validates_with_ffmpeg_if_available() {
-    if std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-        .arg("-version")
-        .output()
-        .is_err()
+    if test_fixtures::process::output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
     {
         eprintln!("webvtt_output_validates_with_ffmpeg_if_available: SKIPPED — ffmpeg not on PATH");
         return;
@@ -204,12 +211,15 @@ fn webvtt_output_validates_with_ffmpeg_if_available() {
     let vtt_path = dir.join("caption_convert_568_fixture.vtt");
     let srt_path = dir.join("caption_convert_568_fixture.srt");
     fs::write(&vtt_path, &doc).expect("write temp vtt");
-    let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-y", "-loglevel", "error", "-i"])
-        .arg(&vtt_path)
-        .arg(&srt_path)
-        .status()
-        .expect("run ffmpeg");
+    let status = test_fixtures::process::output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-y", "-loglevel", "error", "-i"])
+            .arg(&vtt_path)
+            .arg(&srt_path),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffmpeg")
+    .status;
     assert!(
         status.success(),
         "ffmpeg rejected the emitted WebVTT as invalid"

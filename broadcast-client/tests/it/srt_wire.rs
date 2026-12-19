@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::net::UdpSocket;
 use std::process::{Command, Stdio};
 use std::time::Duration;
-use test_fixtures::process::{KillOnDrop, free_udp_port};
+use test_fixtures::process::{free_udp_port, spawn_group};
 
 use crate::support::replay::{SampleRec, replay_paced};
 use crate::support::srt_sim::config_with_seed;
@@ -147,17 +147,14 @@ fn libsrt_stream_is_intact(passphrase: Option<&str>, key_length: SrtKeyLength, t
             key_length_bytes(key_length)
         ));
     }
-    let _libsrt = KillOnDrop(
-        cmd.arg("-loglevel:error")
-            .arg(format!("-chunk:{}", PAYLOAD_PACKETS * TS_PACKET))
-            .arg(format!("udp://:{src_port}"))
-            .arg(listen)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn srt-live-transmit"),
-    );
+    cmd.arg("-loglevel:error")
+        .arg(format!("-chunk:{}", PAYLOAD_PACKETS * TS_PACKET))
+        .arg(format!("udp://:{src_port}"))
+        .arg(listen)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _libsrt = spawn_group(&mut cmd).expect("spawn srt-live-transmit");
     let mut config = config_with_seed(delivering(test_harness::client::config()));
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));
     if let Some(p) = passphrase {
@@ -237,19 +234,16 @@ fn a_wrong_passphrase_is_refused_by_libsrt() {
     }
     let srt_port = free_udp_port();
     let src_port = free_udp_port();
-    let _libsrt = KillOnDrop(
-        Command::new(test_fixtures::process::tool("srt-live-transmit"))
-            .arg("-loglevel:error")
-            .arg(format!("udp://:{src_port}"))
-            .arg(format!(
-                "srt://:{srt_port}?passphrase={PASSPHRASE}&pbkeylen=16"
-            ))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn srt-live-transmit"),
-    );
+    let mut cmd = Command::new(test_fixtures::process::tool("srt-live-transmit"));
+    cmd.arg("-loglevel:error")
+        .arg(format!("udp://:{src_port}"))
+        .arg(format!(
+            "srt://:{srt_port}?passphrase={PASSPHRASE}&pbkeylen=16"
+        ))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _libsrt = spawn_group(&mut cmd).expect("spawn srt-live-transmit");
     let mut config = config_with_seed(test_harness::client::config());
     config.srt.encryption = Some(SrtEncryption::new(
         "another-passphrase-xyz",
@@ -359,18 +353,15 @@ fn libsrt_retransmissions_repair_a_lossy_link() {
     let srt_port = free_udp_port();
     let src = UdpSocket::bind("127.0.0.1:0").unwrap();
     let src_port = free_udp_port();
-    let _libsrt = KillOnDrop(
-        Command::new(test_fixtures::process::tool("srt-live-transmit"))
-            .arg("-loglevel:error")
-            .arg(format!("-chunk:{}", PAYLOAD_PACKETS * TS_PACKET))
-            .arg(format!("udp://:{src_port}"))
-            .arg(format!("srt://:{srt_port}?latency={LOCAL_SRT_LATENCY_MS}"))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("spawn srt-live-transmit"),
-    );
+    let mut cmd = Command::new(test_fixtures::process::tool("srt-live-transmit"));
+    cmd.arg("-loglevel:error")
+        .arg(format!("-chunk:{}", PAYLOAD_PACKETS * TS_PACKET))
+        .arg(format!("udp://:{src_port}"))
+        .arg(format!("srt://:{srt_port}?latency={LOCAL_SRT_LATENCY_MS}"))
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let _libsrt = spawn_group(&mut cmd).expect("spawn srt-live-transmit");
     let proxy = LossyProxy::start(srt_port);
     let mut config = config_with_seed(delivering(test_harness::client::config()));
     config.srt.latency = Duration::from_millis(u64::from(LOCAL_SRT_LATENCY_MS));

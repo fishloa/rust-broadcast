@@ -43,7 +43,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 use std::time::Duration;
-use test_fixtures::process::tool_available;
+use test_fixtures::process::{output_bounded, tool_available};
+
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 use axum::Router;
 use axum::response::IntoResponse;
@@ -102,18 +104,20 @@ macro_rules! skip_unless {
 }
 
 fn ffprobe_json(path: &Path) -> Value {
-    let out = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_format",
-            "-show_streams",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     assert!(
         out.status.success(),
         "ffprobe rejected {}: stderr={}",
@@ -136,21 +140,23 @@ fn ffprobe_json(path: &Path) -> Value {
 /// changes the count outright; either way this catches it even when the
 /// container itself still parses as well-formed.
 fn ffprobe_decoded_frame_count(path: &Path) -> u64 {
-    let out = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-count_frames",
-            "-select_streams",
-            "v:0",
-            "-show_entries",
-            "stream=nb_read_frames",
-            "-of",
-            "default=nokey=1:noprint_wrappers=1",
-        ])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe -count_frames");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v:0",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "default=nokey=1:noprint_wrappers=1",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe -count_frames");
     assert!(
         out.status.success(),
         "ffprobe -count_frames rejected {}: stderr={}",

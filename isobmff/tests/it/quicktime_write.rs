@@ -4,6 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::process::Command;
+use std::time::Duration;
 
 use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
@@ -19,6 +20,11 @@ use isobmff::writer::{
     FileType, Interleave, Layout, MovieHeader, SampleEntry, Sink, TrackSetup, Write, Writer,
 };
 use isobmff::{Reader, ReaderConfig, SampleOrder, Step, TrackInfo};
+
+/// Deadline for the external `ffprobe` run: it goes through
+/// `test_fixtures::process::output_bounded`, which kills its whole process
+/// group on overrun so a SIGKILLed test cannot leave it behind.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 struct Run {
     tracks: Vec<TrackInfo>,
@@ -426,18 +432,20 @@ fn a_mov_is_authored_from_typed_values() {
     let path_scratch = test_fixtures::process::scratch_dir("isobmff-quicktime-write");
     let path = path_scratch.join("file.mov");
     std::fs::write(&path, &out).expect("write temp mov");
-    let output = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type,codec_tag_string:stream_tags=timecode",
-            "-of",
-            "compact",
-        ])
-        .arg(&path)
-        .output()
-        .expect("run ffprobe");
+    let output = test_fixtures::process::output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type,codec_tag_string:stream_tags=timecode",
+                "-of",
+                "compact",
+            ])
+            .arg(&path),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     let _ = std::fs::remove_file(&path);
     assert!(output.status.success(), "ffprobe failed: {output:?}");
     let text = String::from_utf8_lossy(&output.stdout);

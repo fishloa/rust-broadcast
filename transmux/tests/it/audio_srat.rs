@@ -21,7 +21,11 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use std::path::Path;
 use std::process::Command;
-use test_fixtures::process::tool_available;
+use std::time::Duration;
+use test_fixtures::process::{output_bounded, tool_available};
+
+/// Hard deadline for one external-tool run (`ffprobe`, `ffmpeg`).
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::FlacSpecificBox;
@@ -128,21 +132,23 @@ fn temp_path(name: &str) -> test_fixtures::process::ScratchFile {
 
 /// `ffprobe -show_entries stream=sample_rate` for the first audio stream.
 fn ffprobe_sample_rate(path: &Path) -> String {
-    let out = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-hide_banner",
-            "-loglevel",
-            "error",
-            "-select_streams",
-            "a:0",
-            "-show_entries",
-            "stream=sample_rate",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .expect("run ffprobe");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-select_streams",
+                "a:0",
+                "-show_entries",
+                "stream=sample_rate",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     assert!(out.status.success(), "ffprobe failed: {out:?}");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }
@@ -163,12 +169,14 @@ fn mp4box_info(path: &Path) -> String {
 
 /// The decoded PCM md5 ffmpeg computes for a file (lossless codecs only).
 fn decoded_md5(path: &Path) -> String {
-    let out = Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-hide_banner", "-loglevel", "error", "-i"])
-        .arg(path)
-        .args(["-f", "md5", "-"])
-        .output()
-        .expect("run ffmpeg");
+    let out = output_bounded(
+        Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-hide_banner", "-loglevel", "error", "-i"])
+            .arg(path)
+            .args(["-f", "md5", "-"]),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffmpeg");
     assert!(out.status.success(), "ffmpeg failed: {out:?}");
     String::from_utf8_lossy(&out.stdout).trim().to_string()
 }

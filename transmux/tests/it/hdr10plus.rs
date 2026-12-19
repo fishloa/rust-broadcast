@@ -11,9 +11,13 @@ use crate::ts_hls_stage;
 use crate::ts_mux_stage;
 use broadcast_bitstream::Hdr10PlusMetadata;
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use test_harness::collect::Collected as Media;
 use transmux::ir::CodecConfig;
 
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 const TS: &str = "video/hdr10plus/tos-256x144-hdr10plus.ts";
 const JSON: &str = "video/hdr10plus/tos-256x144-hdr10plus-metadata.json";
 const FRAMES: usize = 259;
@@ -255,11 +259,13 @@ fn dash_without_hdr10plus_carries_no_hdr_metadata_property() {
 const FFPROBE_SIDE_DATA: &str = "HDR Dynamic Metadata SMPTE2094-40 (HDR10+)";
 
 fn ffprobe_frames(file: &std::path::Path) -> Option<String> {
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args(["-v", "error", "-show_frames", "-select_streams", "v"])
-        .arg(file)
-        .output()
-        .ok()?;
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args(["-v", "error", "-show_frames", "-select_streams", "v"])
+            .arg(file),
+        TOOL_DEADLINE,
+    )
+    .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).to_string())

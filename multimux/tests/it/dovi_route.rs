@@ -9,13 +9,17 @@
 //! `Trunk`, read back through the axum router. External tools skip loudly when
 //! absent.
 
+use std::time::Duration;
+
 use crate::support::hdr_route::{
     Source, attribute, contains, init_bytes, joined_mp4, load, master_text, route_app,
     route_app_from, scratch, validator_comments, video_codec,
 };
-use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, require_tool};
+use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool};
 
 use broadcast_hls::MasterPlaylist;
+
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 const P81: &str = "video/dolby-vision/sollevante-dv-p8.1-1080p24-10s.ts";
 const P5: &str = "video/dolby-vision/sollevante-dv-p5-1080p24-10s.ts";
@@ -152,17 +156,19 @@ async fn p5_init_carries_dvh1_and_dvcc_and_p81_carries_hvc1_and_dvvc() {
 }
 
 fn ffprobe_streams(file: &std::path::Path) -> String {
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_streams",
-            "-show_entries",
-            "stream_side_data",
-        ])
-        .arg(file)
-        .output()
-        .expect("ffprobe");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_entries",
+                "stream_side_data",
+            ])
+            .arg(file),
+        TOOL_DEADLINE,
+    )
+    .expect("ffprobe");
     String::from_utf8_lossy(&out.stdout).to_string()
 }
 
