@@ -16,9 +16,10 @@
 # --plan FILE   take the tags from `tools/prepare-release.py --tag-order` over
 #               the pair list (topological: broadcast-common first; versioned
 #               dev-dependency edges count; the lockstep five are ONE `v<ver>`
-#               slot). The lockstep tag is never pushed by this script: when
-#               the plan reaches it and it is not live yet, the script stops
-#               (exit 2) so you push it by hand, approve it, and re-run.
+#               slot). The lockstep tag is pushed like any other, once every
+#               external dependency of the five is live; it is done when its
+#               last-published crate (dvb-tools) is on the index and the run
+#               finished green.
 #               Re-running is safe: crates already live are skipped.
 # --allow-tag-commit SHA
 #               a local tag must point at HEAD; name a pinned release commit
@@ -44,8 +45,7 @@
 # manifest's REQUIREMENT (max semver, yanked ignored). Otherwise exit 2 naming
 # the missing dependency; nothing is pushed.
 #
-# Tags are <crate>-v<version>. An explicit `v<version>` (the lockstep tag) is
-# REFUSED: push that one deliberately, by hand.
+# Tags are <crate>-v<version>, and `v<version>` for the lockstep five.
 #
 # Exit status (truthful; the old script could exit 0 with tags never pushed
 # because it pressed on after a refused/failed tag and trusted a single index
@@ -55,9 +55,8 @@
 #      version, a release workflow failed/was cancelled, index/gh unreadable.
 #      Nothing after the failing tag is pushed.
 #   2  stopped, not failed: a release run is WAITING on the `crates-io`
-#      environment approval gate, the plan reached the lockstep tag, or a
-#      workspace dependency is not live at the required version yet. Approve /
-#      push by hand / wait, then re-run the same command.
+#      environment approval gate, or a workspace dependency is not live at
+#      the required version yet. Approve / wait, then re-run the same command.
 #   64 usage error
 #
 # Environment (tests and tuning): REMOTE (origin), INDEX_BASE
@@ -91,6 +90,8 @@ INDEX_BASE="${INDEX_BASE:-https://index.crates.io}"
 POLL_SECS="${POLL_SECS:-20}"
 MAX_POLLS="${MAX_POLLS:-45}"
 RUN_POLLS="${RUN_POLLS:-45}"
+# Extra index polls allowed while the tag's release run is still queued or running (3 h at 20 s).
+ACTIVE_POLLS="${ACTIVE_POLLS:-540}"
 PREPARE_RELEASE="${PREPARE_RELEASE:-tools/prepare-release.py}"
 RELEASE_DEPS="${RELEASE_DEPS:-tools/release_deps.py}"
 UA='rust-broadcast-release (see Cargo.toml repository)'
@@ -228,10 +229,10 @@ for tag in "${TAGS[@]}"; do
     n=$((n + 1))
     if is_lockstep_tag "$tag"; then
         if [ -z "$PLAN" ]; then
-            echo "  $n. $tag  REFUSED: the lockstep tag is pushed by hand, never by this script"
+            echo "  $n. $tag  REFUSED: the lockstep tag is pushed from a --plan, which checks the dependencies of all five crates"
             errors=$((errors + 1))
         else
-            echo "  $n. $tag  MANUAL: push by hand, approve, re-run"
+            echo "  $n. $tag  (lockstep: ${LOCKSTEP_CRATES[*]})"
         fi
         continue
     fi
@@ -330,14 +331,12 @@ for tag in "${TAGS[@]}"; do
             echo "    Do NOT push $tag yet. Wait for it (or fix the plan), then re-run this command."
             exit 2
         fi
-        echo "=== $tag: the lockstep tag is NOT live. Push it BY HAND, approve its crates-io gate,"
-        echo "    wait until dvb-tools ${tag#v} is on the index, then re-run this command."
-        echo "    (every tag after it needs it live first)"
-        exit 2
+        crate=dvb-tools
+        want="${tag#v}"
+    else
+        crate="${tag%-v*}"
+        want="${tag##*-v}"
     fi
-
-    crate="${tag%-v*}"
-    want="${tag##*-v}"
     before=$(live_version "$crate")
     if [ "$before" = "ERR" ]; then
         echo "FAIL $tag: could not read the crates.io index for $crate (not treating that as 'unpublished')."
@@ -347,7 +346,8 @@ for tag in "${TAGS[@]}"; do
         echo "SKIP $tag: $crate $want is already on crates.io"; summary+=("$tag already-live"); continue
     fi
 
-    missing=$(deps_live_at "refs/tags/$tag" "" "$crate"); rc=$?
+    rc=0
+    is_lockstep_tag "$tag" || { missing=$(deps_live_at "refs/tags/$tag" "" "$crate"); rc=$?; }
     if [ "$rc" -eq 1 ]; then
         echo "STOP $tag: a workspace dependency is not live on crates.io at the required version:"
         echo "    $missing"
@@ -380,6 +380,7 @@ for tag in "${TAGS[@]}"; do
 
     echo -n "  waiting for the sparse index"
     polls=0
+    active=0
     published=0
     while [ "$polls" -lt "$MAX_POLLS" ]; do
         sleep "$POLL_SECS"; polls=$((polls + 1))
@@ -398,6 +399,11 @@ for tag in "${TAGS[@]}"; do
             exit 2
         fi
         if [ "$(live_version "$crate")" = "$want" ]; then published=1; echo " -> on the index ($want)"; break; fi
+        # A release run still working (the lockstep run gates on the whole test
+        # suite first) is not the #933 silent no-op: wait for it, up to ACTIVE_POLLS.
+        if grep -qE '^(queued|in_progress|pending|requested)' <<<"$states" && [ "$active" -lt "$ACTIVE_POLLS" ]; then
+            active=$((active + 1)); polls=$((polls - 1))
+        fi
         echo -n "."
     done
     if [ "$published" != "1" ]; then
