@@ -9,13 +9,13 @@
 //! either policy (a decoder cannot conceal a corrupt audio frame the way it
 //! conceals a damaged video slice), and each dropped syncframe is a `Damage`
 //! report (`audio frame`). The CRC predicate is `broadcast-bitstream`'s own
-//! (`eac3_frame_crc_ok`); no second CRC is written here.
+//! (`frame_crc_ok`); no second CRC is written here.
 //!
 //! Real captures (private; skip loudly when `SKIP_PRIVATE_FIXTURES=1` or the
 //! private checkout is absent): `ts/france-tnt-m6-eac3-zenith.ts` and
 //! `ts/live-channels/tf-1-8-mb.ts`.
 
-use broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok;
+use broadcast_bitstream::ac3_syncframe::frame_crc_ok;
 use std::collections::BTreeMap;
 use test_harness::ac3::eac3_bsi;
 use transmux::UnitLossPolicy;
@@ -57,7 +57,7 @@ fn run_ts(bytes: &[u8], policy: UnitLossPolicy) -> (Shape, Vec<Vec<u8>>, usize, 
                     let entry = shape.entry(*pid).or_default();
                     entry.0 += 1;
                     entry.1 += usize::from(sample.flags.damaged);
-                    let ok = eac3_frame_crc_ok(&sample.data);
+                    let ok = frame_crc_ok(&sample.data);
                     entry.2 += usize::from(ok);
                     crc_bad_delivered += usize::from(!ok);
                 }
@@ -181,8 +181,8 @@ fn a_flipped_byte_in_one_syncframe_of_a_damaged_unit_is_delivered_only_through_i
     let f3 = eac3_bsi(0, 0, 191, 2, false, 0, 3, None, None);
     let mid = f2.len() / 2;
     f2[mid] ^= 0x10;
-    assert!(!eac3_frame_crc_ok(&f2), "flipped byte breaks crc2");
-    assert!(eac3_frame_crc_ok(&f0) && eac3_frame_crc_ok(&f1) && eac3_frame_crc_ok(&f3));
+    assert!(!frame_crc_ok(&f2), "flipped byte breaks crc2");
+    assert!(frame_crc_ok(&f0) && frame_crc_ok(&f1) && frame_crc_ok(&f3));
     let mut payload = Vec::new();
     payload.extend_from_slice(&f0);
     payload.extend_from_slice(&f1);
@@ -375,10 +375,7 @@ fn real_syncframes(stream_type: u8) -> [Vec<u8>; 3] {
             f.len() > 2 && f[0] == 0x0B && f[1] == 0x77,
             "a real syncframe starts with 0x0B77"
         );
-        assert!(
-            eac3_frame_crc_ok(f),
-            "a real syncframe passes its CRC check"
-        );
+        assert!(frame_crc_ok(f), "a real syncframe passes its CRC check");
     }
     [frames[0].clone(), frames[1].clone(), frames[2].clone()]
 }
@@ -478,16 +475,10 @@ fn assert_dropped_frame_keeps_its_slot(stream_type: u8, corrupt_first: bool) {
     let [f0, f1, f2] = real_syncframes(stream_type);
     let mut corrupt = [f0.clone(), f1.clone(), f2.clone()];
     flip_body_byte(&mut corrupt[1]);
-    assert!(
-        !eac3_frame_crc_ok(&corrupt[1]),
-        "the middle frame fails its CRC"
-    );
+    assert!(!frame_crc_ok(&corrupt[1]), "the middle frame fails its CRC");
     if corrupt_first {
         flip_body_byte(&mut corrupt[0]);
-        assert!(
-            !eac3_frame_crc_ok(&corrupt[0]),
-            "the first frame fails its CRC"
-        );
+        assert!(!frame_crc_ok(&corrupt[0]), "the first frame fails its CRC");
     }
     let payload_a: Vec<u8> = [
         corrupt[0].as_slice(),
