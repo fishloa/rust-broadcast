@@ -1,4 +1,4 @@
-# multimux 0.23.2
+# multimux 0.24.0
 
 _Released 2026-12-19._
 
@@ -15,7 +15,14 @@ A new `udp_push` output sends the route's MPEG-2 TS to a `udp://` (raw TS) or `r
 
 ## Upgrading
 
-A configuration without `damaged_units` now delivers a damaged TS unit flagged instead of dropping it; set `"damaged_units": "drop"` to keep the strict behaviour. `MediaMuxer::flush` is replaced by `drain_ready` and `finish`, and `PushTransportEgress::flush_mux` by `drain_ready` and `finish`; `PushTransport::write_message_within(message, limit)` and `PushTransport::resumes_interrupted_writes` are new with defaults, so existing transport implementations compile. No other API break.
+This is a 0.x minor (0.23 to 0.24) because the push API changed in items released before December:
+
+- `MediaMuxer` (the push muxer trait): `flush` is replaced by `drain_ready` (emit what the decode-order hold already allows, once per driving-loop iteration) and `finish` (end of stream: release everything held). An implementation outside the workspace renames its `flush` to `finish` and adds `drain_ready`, which may return what it can release now or an empty `Vec`.
+- `PushTransportEgress::flush_mux` is removed: call `drain_ready` while the stream runs and `finish` at its end.
+- `OutputKind::RtspPush` has a new `pacer: Option<PacerSpec>` field (overrides over the live-edge PCR pacer preset): a struct expression building the variant adds `pacer: None`, and an exhaustive pattern adds `pacer` or `..`.
+- `ConfigField` gained variants in the middle of the enum, so the numeric value of the later variants moved; only code that converts a variant with `as` is affected.
+
+`PushTransport::write_message_within(message, limit)` and `PushTransport::resumes_interrupted_writes` are new with defaults, so existing transport implementations compile. A configuration without `damaged_units` now delivers a damaged TS unit flagged instead of dropping it; set `"damaged_units": "drop"` to keep the strict behaviour.
 
 ## Changes in detail
 
@@ -58,4 +65,4 @@ A configuration without `damaged_units` now delivers a damaged TS unit flagged i
 
 ---
 
-Published from tag `multimux-v0.23.2`.
+Published from tag `multimux-v0.24.0`.
