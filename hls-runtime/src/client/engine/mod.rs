@@ -1790,18 +1790,58 @@ impl HlsClient {
     }
 
     fn accept_master_playlist(&mut self, text: &str) -> Result<bool> {
-        if PlaylistKind::of(text) == PlaylistKind::Multivariant {
-            let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
-            if !master.defines.is_empty() {
-                return Err(Error::UnsupportedDefine);
-            }
-            let base = self.base().clone();
-            let mut variants: Vec<VariantInfo> = Vec::new();
-            for v in &master.variants {
-                let Some(resolved) = self.fetch_url(&base, &v.uri) else {
-                    continue;
-                };
-                variants.push(VariantInfo {
+        if PlaylistKind::of(text) != PlaylistKind::Multivariant {
+            return Ok(false);
+        }
+        let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
+        if !master.defines.is_empty() {
+            return Err(Error::UnsupportedDefine);
+        }
+        let base = self.base().clone();
+        let variants = self.variant_infos(&master, &base);
+        let renditions = self.rendition_infos(&master, &base);
+        let chosen = abr::choose_variant(
+            &variants
+                .iter()
+                .map(|v| v.variant.clone())
+                .collect::<Vec<_>>(),
+            &self.variant_policy,
+        );
+        let Some(variant) = variants.get(chosen).map(|v| v.variant.clone()) else {
+            return Err(Error::NoSuchVariant { index: chosen });
+        };
+        let Some(chosen_url) = variants.get(chosen).and_then(|v| v.uri.clone()) else {
+            return Err(Error::NoSuchVariant { index: chosen });
+        };
+        let selection = MasterSelection {
+            variant,
+            variants,
+            chosen,
+            renditions,
+        };
+        self.pending_outputs
+            .push_back(Output::Master(selection.clone()));
+        self.master = Some(selection);
+        self.playlist_url = chosen_url.clone();
+        self.base_override = None;
+        self.pending_actions.clear();
+        self.pending_actions
+            .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
+                url: chosen_url,
+                blocking: None,
+                skip: false,
+            }));
+        Ok(true)
+    }
+
+    /// Every `EXT-X-STREAM-INF` whose URI resolves, in playlist order.
+    fn variant_infos(&mut self, master: &MasterPlaylist, base: &Url) -> Vec<VariantInfo> {
+        master
+            .variants
+            .iter()
+            .filter_map(|v| {
+                let resolved = self.fetch_url(base, &v.uri)?;
+                Some(VariantInfo {
                     uri: Url::parse(&resolved).ok(),
                     variant: abr::Variant::new_declared(
                         abr::Bandwidth::from(v.bandwidth),
@@ -1811,62 +1851,27 @@ impl HlsClient {
                     ),
                     audio_group: v.audio.clone(),
                     subtitles_group: v.subtitles.clone(),
-                });
-            }
-            let mut renditions: Vec<RenditionInfo> = Vec::new();
-            for m in &master.media {
-                renditions.push(RenditionInfo {
-                    media_type: m.media_type,
-                    group_id: m.group_id.clone(),
-                    name: m.name.clone(),
-                    language: m.language.clone(),
-                    default: m.default,
-                    autoselect: m.autoselect,
-                    url: match m.uri.as_deref() {
-                        Some(u) => self.fetch_url(&base, u),
-                        None => None,
-                    },
-                });
-            }
-            let chosen = abr::choose_variant(
-                &variants
-                    .iter()
-                    .map(|v| v.variant.clone())
-                    .collect::<Vec<_>>(),
-                &self.variant_policy,
-            );
-            let Some(variant) = variants.get(chosen).map(|v| v.variant.clone()) else {
-                return Err(Error::NoSuchVariant { index: chosen });
-            };
-            let selection = MasterSelection {
-                variant,
-                variants,
-                chosen,
-                renditions,
-            };
-            self.pending_outputs
-                .push_back(Output::Master(selection.clone()));
-            self.master = Some(selection);
-            let Some(chosen_url) = self
-                .master
-                .as_ref()
-                .and_then(|m| m.variants.get(chosen))
-                .and_then(|v| v.uri.clone())
-            else {
-                return Err(Error::NoSuchVariant { index: chosen });
-            };
-            self.playlist_url = chosen_url.clone();
-            self.base_override = None;
-            self.pending_actions.clear();
-            self.pending_actions
-                .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
-                    url: chosen_url,
-                    blocking: None,
-                    skip: false,
-                }));
-            return Ok(true);
-        }
-        Ok(false)
+                })
+            })
+            .collect()
+    }
+
+    /// Every `EXT-X-MEDIA` rendition; one without a URI keeps a `None` url
+    /// (RFC 8216 §4.3.4.1 — it is carried in the variant itself).
+    fn rendition_infos(&mut self, master: &MasterPlaylist, base: &Url) -> Vec<RenditionInfo> {
+        master
+            .media
+            .iter()
+            .map(|m| RenditionInfo {
+                media_type: m.media_type,
+                group_id: m.group_id.clone(),
+                name: m.name.clone(),
+                language: m.language.clone(),
+                default: m.default,
+                autoselect: m.autoselect,
+                url: m.uri.as_deref().and_then(|u| self.fetch_url(base, u)),
+            })
+            .collect()
     }
 
     /// The open segment's parts, or the typed reason this client will not
@@ -3193,15 +3198,13 @@ impl HlsClient {
                 }
                 return Ok(());
             }
-            let id = ResourceId::Segment { msn };
-            if !self.requested.contains(&id) {
-                let Some(url) = self.segment_url(msn, &seg.uri) else {
-                    return Ok(());
-                };
-                self.bind_init(msn, seg.map.as_ref())?;
-                let byte_range = self.request_byte_range(id, url.as_str(), &seg.byte_range)?;
-                self.request_resource(id, url, byte_range);
-            }
+            self.request_media(
+                ResourceId::Segment { msn },
+                msn,
+                seg,
+                &seg.uri,
+                &seg.byte_range,
+            )?;
             return Ok(());
         }
 
@@ -3216,19 +3219,38 @@ impl HlsClient {
                 msn,
                 part: part_index,
             };
-            if !self.requested.contains(&id) {
-                let Some(url) = self.segment_url(msn, &part.uri) else {
-                    return Ok(());
-                };
-                self.bind_init(msn, seg.map.as_ref())?;
-                let byte_range = self.request_byte_range(id, url.as_str(), &part.byte_range)?;
-                self.request_resource(id, url, byte_range);
+            if !self.request_media(id, msn, seg, &part.uri, &part.byte_range)? {
+                return Ok(());
             }
         }
         if fully_accounted {
             self.delivered_segments.insert(msn);
         }
         Ok(())
+    }
+
+    /// Request one segment or part of `seg` unless it is already in flight,
+    /// binding its `EXT-X-MAP` first. `false` means the URI did not resolve
+    /// against the playlist, so nothing further of this segment can be asked
+    /// for either.
+    fn request_media(
+        &mut self,
+        id: ResourceId,
+        msn: broadcast_hls::MediaSequence,
+        seg: &MediaSegment,
+        uri: &str,
+        byte_range: &Option<SubRange>,
+    ) -> Result<bool> {
+        if self.requested.contains(&id) {
+            return Ok(true);
+        }
+        let Some(url) = self.segment_url(msn, uri) else {
+            return Ok(false);
+        };
+        self.bind_init(msn, seg.map.as_ref())?;
+        let byte_range = self.request_byte_range(id, url.as_str(), byte_range)?;
+        self.request_resource(id, url, byte_range);
+        Ok(true)
     }
 
     fn undelivered_parts(&self, msn: broadcast_hls::MediaSequence) -> Vec<ResourceId> {
