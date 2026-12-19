@@ -15,7 +15,10 @@
 //! which packet) moves into [`EventProvenance`] — `None`/absent for a
 //! container that has no such identity (FLV has no PID concept at all).
 
+use super::audio_meta::AudioLanguage;
+use super::audio_meta::ComponentMetadata;
 use super::display::{DisplayChangeSet, DisplayInfo};
+use super::ids::ProgramNumber;
 use super::sample::Sample;
 use super::track::TrackSpec;
 use alloc::sync::Arc;
@@ -23,6 +26,7 @@ use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::error::WireError;
 use broadcast_core::ids::TrackId;
 use broadcast_core::range::ByteRange;
+use dvb_si::tables::pmt::StreamType;
 use mpeg_ts::pid::Pid;
 
 /// A TS packet's size in bytes, widened for byte-offset arithmetic.
@@ -468,6 +472,70 @@ impl DegradationRecord {
     }
 }
 
+/// One elementary stream a program's PMT lists
+/// ([`DemuxEvent::ProgramDeclared`]): its PID, its `stream_type` and its
+/// `ES_info` descriptor loop, typed for a track picker. Carrying this
+/// declares no track.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeclaredComponent {
+    elementary_pid: Pid,
+    stream_type: StreamType,
+    es_info_descriptors: Vec<u8>,
+    metadata: ComponentMetadata,
+}
+
+impl DeclaredComponent {
+    /// A declared elementary stream: its PID, `stream_type` and the raw PMT
+    /// `ES_info` descriptor-loop bytes (empty when the PMT lists none).
+    pub fn new(elementary_pid: Pid, stream_type: StreamType, es_info_descriptors: Vec<u8>) -> Self {
+        Self {
+            elementary_pid,
+            stream_type,
+            metadata: ComponentMetadata::from_es_info(&es_info_descriptors),
+            es_info_descriptors,
+        }
+    }
+
+    /// The elementary stream PID (ISO/IEC 13818-1 §2.4.4.9, `elementary_PID`).
+    pub fn elementary_pid(&self) -> Pid {
+        self.elementary_pid
+    }
+
+    /// The `stream_type` byte the PMT states (ISO/IEC 13818-1 Table 2-34).
+    pub fn stream_type(&self) -> StreamType {
+        self.stream_type
+    }
+
+    /// The raw `ES_info` descriptor-loop bytes, verbatim.
+    pub fn es_info_descriptors(&self) -> &[u8] {
+        &self.es_info_descriptors
+    }
+
+    /// Every `subtitling_descriptor` (ETSI EN 300 468 §6.2.41) entry, in
+    /// loop order.
+    pub fn subtitling(&self) -> &[dvb_si::descriptors::subtitling::SubtitlingEntry] {
+        self.metadata.subtitling()
+    }
+
+    /// Every `teletext_descriptor` (ETSI EN 300 468 §6.2.43) entry, in loop
+    /// order.
+    pub fn teletext(&self) -> &[dvb_si::descriptors::teletext::TeletextEntry] {
+        self.metadata.teletext()
+    }
+
+    /// Every `ISO_639_language_descriptor` (ISO/IEC 13818-1 §2.6.18) entry as
+    /// a language code and `audio_type` pair, in loop order.
+    pub fn languages(&self) -> &[AudioLanguage] {
+        self.metadata.languages()
+    }
+
+    /// Whether the loop carries a descriptor with `tag`.
+    pub fn has_descriptor(&self, tag: u8) -> bool {
+        self.metadata.has_descriptor(tag)
+    }
+}
+
 /// A demux event, drained incrementally from a streaming demuxer (issue #555:
 /// [`crate::ts_demux::StreamingTsDemux`]; issue #738:
 /// [`crate::flv_stream::StreamingFlvDemux`]).
@@ -688,6 +756,29 @@ pub enum DemuxEvent {
     /// the same damage through [`DemuxEvent::InputDegraded`] and converts to
     /// this report ([`InputDegradation::to_damage`]).
     Damage(Damage),
+    /// A program's PMT was applied: the program number and every elementary
+    /// stream it lists, in PMT order, whether or not any of them has been
+    /// announced as a track (TS only, ISO/IEC 13818-1 §2.4.4.9).
+    ///
+    /// Fires once per *applied* PMT version — the first sight of the program
+    /// and every applied version change, never on an identical re-send — and
+    /// before every track event that PMT produces (`TrackAdded`,
+    /// `TrackUpdated`, `TrackRemoved`, and the `TracksResolved` that follows
+    /// the PMT). An idle elementary stream (a DVB subtitle, teletext or VBI
+    /// PID that has not sent an access unit yet) appears here, in PMT order,
+    /// before any [`DemuxEvent::TrackAdded`] for it.
+    ///
+    /// This event creates no track and does not advance the
+    /// [`DemuxEvent::TracksResolved`] `generation`: a consumer that only
+    /// reacts to tracks ignores it, and a player's track picker reads the
+    /// declared service set from it.
+    #[non_exhaustive]
+    ProgramDeclared {
+        /// The `program_number` of the PMT (ISO/IEC 13818-1 §2.4.4.9).
+        program_number: ProgramNumber,
+        /// The elementary streams the PMT lists, in PMT order.
+        components: Vec<DeclaredComponent>,
+    },
     /// Every currently-known declared track has resolved: none is still
     /// pending config recovery. By the time this fires,
     /// [`DemuxEvent::TrackAdded`] has already been (or is about to be, in the
@@ -867,6 +958,18 @@ impl DemuxEvent {
         DemuxEvent::DamagedSpan {
             offset,
             dropped_bytes,
+        }
+    }
+
+    /// Construct a [`DemuxEvent::ProgramDeclared`] — see
+    /// [`Self::clock_reference`] for why this variant needs a constructor.
+    pub fn program_declared(
+        program_number: ProgramNumber,
+        components: Vec<DeclaredComponent>,
+    ) -> Self {
+        DemuxEvent::ProgramDeclared {
+            program_number,
+            components,
         }
     }
 

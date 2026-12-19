@@ -57,8 +57,8 @@ mod track;
 mod trim;
 
 pub use audio_meta::{
-    AudioLanguage, AudioMetadata, AudioRole, AudioType, EditorialClassification, MixType,
-    SupplementaryAudio,
+    AudioLanguage, AudioMetadata, AudioRole, AudioType, ComponentMetadata, EditorialClassification,
+    MixType, SupplementaryAudio,
 };
 pub(crate) use codec::AUDIO_SAMPLE_SIZE_BITS;
 pub use codec::{CodecConfig, DataCarriage, DataIdentity, SubtitleFormat, SubtitleSampleEntry};
@@ -68,8 +68,8 @@ pub use display::{
     UserDataCarriage,
 };
 pub use event::{
-    AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation, TimelineStep,
+    AbandonReason, DeclaredComponent, DegradationRecord, DemuxEvent, DiscontinuityKind,
+    EventProvenance, InputDegradation, TimelineStep,
 };
 pub use ids::ProgramNumber;
 pub(crate) use ids::following_track_id;

@@ -2,7 +2,7 @@
 //!
 //! [`StreamingTsDemux`] (issue #555) is the **one** demux core: an
 //! event-driven, incremental engine that consumes TS bytes of any size or
-//! alignment and emits [`DemuxEvent`]s (`TrackAdded`/`Sample`/
+//! alignment and emits [`DemuxEvent`]s (`ProgramDeclared`/`TrackAdded`/`Sample`/
 //! `ClockReference`/`Discontinuity`/`TracksResolved`) as soon as they are
 //! known.
 //! `TracksResolved` (issue #624) additionally tells a consumer when every
@@ -211,10 +211,18 @@
 //! unit). This is deliberate: announcing it from the PMT would add an empty
 //! `Data` track to every service whose subtitle PID is idle, which every ISOBMFF
 //! muxer rejects (`Error::DataIdentityMismatch`, so each consumer
-//! would have to filter it) and which would shift `track_id`s. The cost is that
-//! [`DemuxEvent::TracksResolved`] is withheld until each such PID has produced
-//! data (or [`finish`](StreamingTsDemux::finish) abandons it): PID 0x8D (HD DVB
-//! subtitles, no PES in the capture) is one.
+//! would have to filter it) and which would shift `track_id`s.
+//!
+//! A data PID whose ES_info loop carries a `subtitling_descriptor` (ETSI
+//! EN 300 468 §6.2.41), `teletext_descriptor` (§6.2.43) or VBI data descriptor
+//! (`VBI_data_descriptor`, §6.2.47) is routinely idle, so it never holds
+//! [`DemuxEvent::TracksResolved`] back: it is stepped over from the moment the
+//! PMT declares it, and joins through a later [`DemuxEvent::TrackAdded`] (a
+//! later track id) re-arming that signal when its first access unit arrives
+//! (#5078). Every other declared PID still holds the signal until it resolves
+//! or one of the step-over bounds releases it. The PMT's declared components,
+//! idle ones included, are published as [`DemuxEvent::ProgramDeclared`] before
+//! any track event of that PMT.
 //!
 //! [`CodecConfig`]: crate::pipeline::CodecConfig
 //! [`DataCarriage`]: crate::pipeline::DataCarriage
@@ -312,8 +320,8 @@ use timing::*;
 use video::*;
 
 pub use crate::ir::{
-    AbandonReason, DegradationRecord, DemuxEvent, DiscontinuityKind, EventProvenance,
-    InputDegradation, TimelineStep,
+    AbandonReason, DeclaredComponent, DegradationRecord, DemuxEvent, DiscontinuityKind,
+    EventProvenance, InputDegradation, TimelineStep,
 };
 pub(crate) use codec::mpeg2_video_esds;
 #[cfg(test)]

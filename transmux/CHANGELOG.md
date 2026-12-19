@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `DemuxEvent::ProgramDeclared` (and `DeclaredComponent`): once per applied PMT version (first sight and every applied version change, never an identical re-send) the TS demuxer publishes the program number and every elementary stream the PMT lists, in PMT order — PID, `stream_type` and the ES_info descriptor loop, with typed accessors for the `subtitling_descriptor` entries, `teletext_descriptor` entries, ISO 639 language entries and any descriptor tag. It fires before that PMT's track events, creates no track and does not advance the `TracksResolved` generation; an idle subtitle PID appears here before any `TrackAdded` (#5078). `TrackSpec::subtitling_entries` and `TrackSpec::teletext_entries` decode those descriptors from a track's `es_info_descriptors` too.
+
+### Changed
+
+- `StreamingTsDemux` no longer holds `DemuxEvent::TracksResolved` back for a data PID whose PMT ES_info loop carries a `subtitling_descriptor` (ETSI EN 300 468 §6.2.41), `teletext_descriptor` (§6.2.43) or `VBI_data_descriptor` (§6.2.47): it counts as stepped over from the moment the PMT declares it, so `TracksResolved` fires once the video and audio tracks resolve even though the subtitle PID is idle (`france2.ts` at 64-packet chunks fires at 372,992 B where it waited for the 4,187,136 B step-over horizon). When its first access unit arrives the PID is promoted through `TrackAdded` with a later track id and `TracksResolved` re-arms and fires again. Every other declared PID and the step-over bounds are unchanged (#5078).
+
 ## [0.35.2] - 2026-12-19
 
 ### Changed
