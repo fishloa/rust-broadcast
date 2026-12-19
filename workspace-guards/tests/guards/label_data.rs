@@ -1020,6 +1020,26 @@ pub const TABLE: &[Crate] = &[
     // Drift-guard for the spec/field-enum label convention (issue #204).
     //
     // Scans this crate's `src/` for every `pub enum`, subtracts a documented
+    // skip-list (error / data-carrying ADTs that carry no spec label), and
+    // fails if any remaining enum has neither
+    // `broadcast_core::impl_spec_display!(Name)` nor a hand-written `Display` impl.
+    Crate {
+        name: "broadcast-subtitle",
+        scope: Scope::Crate,
+        matcher: Matcher::Strict,
+        // - `Error` — structured `thiserror` error, not a spec/field label.
+        // - `SubtitleSource` — a data-carrying ADT (Dvb { .. } / Teletext { .. });
+        //   callers match the variant, a static label would be lossy.
+        // - `SubtitleEvent` — a data-carrying ADT (Show { .. } / Clear { .. }),
+        //   the crate's event vocabulary, not a spec value.
+        // - `Item` — a data-carrying ADT (Bitmap { .. } / TextRow { .. }).
+        skip: &["Error", "SubtitleSource", "SubtitleEvent", "Item"],
+        expected: None,
+        min_enums: None,
+    },
+    // Drift-guard for the spec/field-enum label convention (issue #204).
+    //
+    // Scans this crate's `src/` for every `pub enum`, subtracts a documented
     // skip-list (error / dispatch-wrapper enums that carry no spec label), and
     // fails if any remaining enum has neither
     // `broadcast_core::impl_spec_display!(Name)` nor a hand-written `Display` impl.

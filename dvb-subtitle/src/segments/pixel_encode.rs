@@ -785,4 +785,29 @@ mod tests {
         let odd = interlaced_payload(&[0xF0], &[]).unwrap();
         assert_eq!(odd.len(), INTERLACE_LEN_LEN + 1);
     }
+
+    /// §7.2.5.2.2 Table 24: the narrow (`run_length_4-7`, switch_1=1,
+    /// switch_2=0), medium (`run_length_9-24`, switch_3=10) and long
+    /// (`run_length_25-280`, switch_3=11) forms each carry a full
+    /// `4-bit_pixel-code` field, so code 0 is legal there: a code-0 run of 24
+    /// pixels is one medium form and one of 280 pixels is one long form.
+    #[test]
+    fn four_bit_code_zero_is_legal_in_every_form_with_a_pixel_code_field() {
+        // code 0, 24 pixels -> 0000 1 1 10 1111 0000, then end 0000 00 000:
+        // bits 0000 1110 1111 0000 0000 0000 -> 0000 1110 1111 0000 0000 0000
+        // = 0x0E, 0xF0, 0x00.
+        let one = |pixel_code: u8, run_length: u32| PixelRun {
+            pixel_code,
+            run_length,
+        };
+        let medium = encode_code_string(PixelDepth::Four, &[one(0, 24)]).unwrap();
+        assert_eq!(medium, [0x0E, 0xF0, 0x00]);
+        assert_eq!(decoded(PixelDepth::Four, &medium), [one(0, 24)]);
+
+        // code 0, 280 pixels -> 0000 1 1 11 11111111 0000, then end 0000 00 000:
+        // 0000 1111 1111 1111 0000 0000 0000 -> 0000 1111 1111 1111 0000 0000 0000...
+        let long = encode_code_string(PixelDepth::Four, &[one(0, 280)]).unwrap();
+        assert_eq!(long, [0x0F, 0xFF, 0x00, 0x00]);
+        assert_eq!(decoded(PixelDepth::Four, &long), [one(0, 280)]);
+    }
 }

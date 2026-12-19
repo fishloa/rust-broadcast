@@ -126,6 +126,10 @@ pub const TABLE: &[Crate] = &[
         allowlist: &[],
     },
     Crate {
+        name: "broadcast-subtitle",
+        allowlist: &[],
+    },
+    Crate {
         name: "dvb-t2mi",
         allowlist: &[],
     },

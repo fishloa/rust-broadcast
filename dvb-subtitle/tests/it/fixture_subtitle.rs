@@ -27,7 +27,6 @@ pub(crate) fn capture_bytes(path: &str) -> Option<Vec<u8>> {
     test_fixtures::require_bytes(path, "fixture_subtitle")
 }
 
-const PKT: usize = 188;
 const M6: &str = "ts/m6-single.ts";
 const FRANCE_TNT: &str = "ts/france-tnt-uhf32-si-audio.ts";
 const TF1_HEAD: &str = "ts/tf1-data-pid-pts0-head-2-mb-zenith-tv.ts";
@@ -59,194 +58,110 @@ pub(crate) const CAPTURES: &[(&str, &[u16])] = &[
     ),
     (TF1_HEAD, &[0x0096, 0x0097]),
 ];
-// DVB subtitle is carried in private_stream_1 with data_identifier 0x20; the same
-// PID also multiplexes padding_stream (0xBE) PES, which are not subtitle.
-const PRIVATE_STREAM_1: StreamId = StreamId::new(0xBD);
+
+/// The largest PES unit a capture may assemble: far above any subtitle PES
+/// the DVB limit of 64 kbytes (ISO/IEC 13818-1 `PES_packet_length` is 16 bits)
+/// can describe, and the caller's bound for `PesAssembler`.
+const PES_UNIT_CAP: usize = 6 + u16::MAX as usize;
+/// The DVB subtitle `data_identifier` (EN 300 743 §6.2, Table 3).
 const DATA_IDENTIFIER_DVB_SUBTITLE: u8 = 0x20;
 
-/// A TS packet carrying the given PID's payload: `(pid, payload_unit_start,
-/// continuity_counter, payload)`; `None` for a packet without payload or a
-/// non-sync byte.
-fn ts_payload(p: &[u8]) -> Option<(u16, bool, u8, &[u8])> {
-    if p.len() != PKT || p[0] != 0x47 {
-        return None;
-    }
-    let pid = (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
-    let pusi = p[1] & 0x40 != 0;
-    let cc = p[3] & 0x0F;
-    let start = match (p[3] >> 4) & 0x03 {
-        1 => 4,
-        3 => 5 + usize::from(p[4]),
-        _ => return None,
-    };
-    (start < PKT).then(|| (pid, pusi, cc, &p[start..]))
-}
-
-/// What the reassembly of one capture PID dropped, for the printed count.
+/// What the PES reassembly of one capture PID dropped, for the printed count.
 #[derive(Default)]
 pub(crate) struct Dropped {
-    /// PES units whose TS packets lost packets (a continuity_counter gap).
+    /// PES units dropped: a continuity gap caught the unit in progress.
     pub cc_gap: usize,
-    /// PES units that ended short of their stated `PES_packet_length`.
+    /// PES units dropped: the capture ended short of the stated length.
     pub short: usize,
-    /// Trailing packets after a PES passed its stated length (orphans).
-    pub orphan: usize,
+    /// Bytes skipped after a completed bounded PES.
+    pub trailing: usize,
 }
 
-/// Reassemble the intact PES packets on `pid` from a TS capture.
-///
-/// A PES is yielded only when it is intact: every payload-bearing TS packet
-/// of the unit continues the `continuity_counter` (increments by one mod 16)
-/// and, when `PES_packet_length` is non-zero, that many bytes were collected.
-/// A unit is cut at its stated length; packets after the unit's end (or
-/// continuation packets with no start, belonging to a lost PES) are dropped
-/// and counted. A lossy capture is never assembled across a gap.
+/// Reassemble the complete PES units on `pid` from a TS capture through the
+/// workspace's one PES reassembler, `mpeg_pes::PesAssembler`, fed each TS
+/// packet's payload, `payload_unit_start_indicator`, continuity counter and
+/// adaptation-field `discontinuity_indicator`: a unit with a continuity gap is
+/// discarded (never spliced), a bounded unit is handed out at its stated
+/// length and the unbounded one at the next start or at end of stream.
 pub(crate) fn subtitle_pes_counted(ts: &[u8], pid: u16) -> (Vec<Vec<u8>>, Dropped) {
+    use mpeg_ts::unit::Continuity;
+    use mpeg_ts::{TS_PACKET_SIZE, TsPacket};
+
     let mut out = Vec::new();
     let mut dropped = Dropped::default();
-    let mut unit = Unit::default();
-    for pkt in ts.chunks(PKT) {
-        let Some((p, pusi, cc, payload)) = ts_payload(pkt) else {
+    let mut assembler = mpeg_pes::PesAssembler::new(PES_UNIT_CAP);
+    let take_damage = |assembler: &mut mpeg_pes::PesAssembler, dropped: &mut Dropped| {
+        for damage in assembler.take_damage() {
+            match damage.what() {
+                "PES packet: continuity gap" => dropped.cc_gap += 1,
+                "PES packet: short unit" => dropped.short += 1,
+                "PES packet: trailing bytes" => dropped.trailing += 1,
+                _ => {}
+            }
+        }
+    };
+    for chunk in ts.chunks_exact(TS_PACKET_SIZE) {
+        let Ok(packet) = TsPacket::parse(chunk) else {
             continue;
         };
-        if p != pid {
+        if packet.header.pid.value() != pid {
             continue;
         }
-        if pusi {
-            unit.finish(&mut out, &mut dropped);
-            unit.start(cc, payload);
-            if unit.ready() {
-                unit.finish(&mut out, &mut dropped);
-            }
-        } else if !unit.started {
-            dropped.orphan += 1;
-        } else {
-            unit.continuation(cc, payload);
-            if unit.ready() {
-                unit.finish(&mut out, &mut dropped);
-            }
+        let Some(payload) = packet.payload else {
+            continue;
+        };
+        let discontinuity = packet
+            .adaptation_field()
+            .and_then(Result::ok)
+            .is_some_and(|af| af.discontinuity_indicator);
+        let continuity = Some(Continuity::new(
+            packet.header.continuity_counter,
+            discontinuity,
+        ));
+        assembler.feed(packet.header.pusi, payload, continuity);
+        while let Some(unit) = assembler.pop() {
+            out.push(unit);
         }
+        take_damage(&mut assembler, &mut dropped);
     }
-    unit.finish(&mut out, &mut dropped);
+    if let Some(unit) = assembler.flush() {
+        out.push(unit);
+    }
+    take_damage(&mut assembler, &mut dropped);
     (out, dropped)
 }
 
-/// One PES being assembled.
-#[derive(Default)]
-struct Unit {
-    bytes: Vec<u8>,
-    started: bool,
-    prev_cc: Option<u8>,
-    stated: Option<usize>,
-    lost: bool,
-}
-
-impl Unit {
-    fn start(&mut self, cc: u8, payload: &[u8]) {
-        self.bytes.clear();
-        self.started = true;
-        self.lost = false;
-        self.prev_cc = Some(cc);
-        self.stated = stmt_len(payload);
-        self.bytes.extend_from_slice(payload);
-    }
-
-    fn continuation(&mut self, cc: u8, payload: &[u8]) {
-        if !self.lost && self.prev_cc.is_some_and(|c| (c + 1) & 0x0F != cc) {
-            self.lost = true;
-        }
-        self.prev_cc = Some(cc);
-        if self.lost {
-            return;
-        }
-        self.bytes.extend_from_slice(payload);
-        if self.stated.is_none() && self.bytes.len() >= 6 {
-            self.stated = stmt_len(&self.bytes);
-        }
-    }
-
-    fn ready(&self) -> bool {
-        self.started && !self.lost && self.stated.is_some_and(|n| self.bytes.len() >= n)
-    }
-
-    fn finish(&mut self, out: &mut Vec<Vec<u8>>, dropped: &mut Dropped) {
-        if !self.started {
-            return;
-        }
-        self.started = false;
-        let bytes = core::mem::take(&mut self.bytes);
-        if self.lost {
-            dropped.cc_gap += 1;
-            return;
-        }
-        match self.stated {
-            Some(need) if bytes.len() >= need => out.push(bytes[..need].to_vec()),
-            Some(_) => dropped.short += 1,
-            None => out.push(bytes),
-        }
-        self.stated = None;
-        self.prev_cc = None;
-    }
-}
-
-/// The whole PES length (6-byte header + `PES_packet_length`) when the
-/// payload starts with a PES header that states a bounded length.
-fn stmt_len(bytes: &[u8]) -> Option<usize> {
-    if bytes.len() < 6 || bytes[..3] != [0x00, 0x00, 0x01] {
-        return None;
-    }
-    let len = usize::from(u16::from(bytes[4]) << 8 | u16::from(bytes[5]));
-    (len != 0).then_some(len + 6)
-}
-
-/// Reassemble the intact subtitle PES packets on `pid` from a TS capture.
-pub(crate) fn subtitle_pes(ts: &[u8], pid: u16) -> Vec<Vec<u8>> {
-    subtitle_pes_counted(ts, pid).0
-}
-
-/// The `private_stream_1` payload of a reassembled PES unit, or `None` for
-/// another `stream_id`.
-///
-/// This capture joins the stream mid-PES, so its units are truncated: the
-/// declared `PES_packet_length` runs past the captured bytes, which the parser
-/// reports (#2746). The subtitle data field is still the bytes after the
-/// header — the 3 fixed header bytes at offset 6, `PES_header_data_length`
-/// at offset 8, then the payload (ISO/IEC 13818-1 Table 2-21) — so that
-/// payload is read directly here rather than from a packet the parser refuses.
-pub(crate) fn subtitle_payload(raw: &[u8]) -> Option<&[u8]> {
-    if raw.get(3) != Some(&PRIVATE_STREAM_1.get()) {
-        return None;
-    }
-    let hdl = usize::from(*raw.get(8)?);
-    raw.get(9 + hdl..)
-}
-
-/// Every DVB subtitle PES data field on `pid`, with the PES PTS if it announces one.
+/// Every DVB subtitle PES data field on `pid`, with the PES PTS if it
+/// announces one: the `private_stream_1` PES whose payload opens with
+/// `data_identifier` 0x20 (Table 3); the `padding_stream` PES the same PID
+/// multiplexes are not subtitle data.
 pub(crate) fn subtitle_pes_of(path: &str, pid: u16) -> Vec<(Option<u64>, Vec<u8>)> {
     let Some(ts) = capture_bytes(path) else {
         return Vec::new();
     };
     let (pes, dropped) = subtitle_pes_counted(&ts, pid);
-    if dropped.cc_gap + dropped.short + dropped.orphan != 0 {
+    if dropped.cc_gap + dropped.short + dropped.trailing != 0 {
         eprintln!(
-            "fixture_subtitle: {path} pid {pid:#06X}: dropped {} PES ({} cc gap, {} short), {} orphan packets",
+            "fixture_subtitle: {path} pid {pid:#06X}: dropped {} PES ({} continuity gap, {} short), {} trailing bytes after a PES",
             dropped.cc_gap + dropped.short,
             dropped.cc_gap,
             dropped.short,
-            dropped.orphan
+            dropped.trailing
         );
     }
     let mut out = Vec::new();
     for raw in pes {
-        let Some(payload) = subtitle_payload(&raw) else {
-            continue;
+        let (packet, _) = match PesPacket::parse_unit(&raw) {
+            Ok(parsed) => parsed,
+            Err(_) => continue,
         };
-        let pts = PesPacket::parse_unit(&raw)
-            .ok()
-            .and_then(|(packet, _)| packet.header)
-            .and_then(|h| h.pts)
-            .map(Pts::ticks);
-        out.push((pts, payload.to_vec()));
+        if packet.stream_id == StreamId::PADDING_STREAM
+            || packet.payload.first() != Some(&DATA_IDENTIFIER_DVB_SUBTITLE)
+        {
+            continue;
+        }
+        let pts = packet.header.and_then(|h| h.pts).map(Pts::ticks);
+        out.push((pts, packet.payload.to_vec()));
     }
     out
 }
@@ -388,8 +303,30 @@ fn segment_census() {
 
 #[test]
 fn parses_real_subtitle_pes_from_m6() {
-    let pes = subtitle_pes(&m6_bytes(), SUBTITLE_PID);
-    assert!(!pes.is_empty(), "no intact subtitle PES in m6");
+    // `PesAssembler` over m6's subtitle PID yields six complete PES units
+    // (the capture joins mid-stream and has continuity gaps): one
+    // `private_stream_1` subtitle PES and five `padding_stream` ones.
+    let bytes = m6_bytes();
+    let (pes, dropped) = subtitle_pes_counted(&bytes, SUBTITLE_PID);
+    assert_eq!(
+        pes.len(),
+        6,
+        "m6 subtitle PID: complete PES units from PesAssembler"
+    );
+    let subtitle = pes
+        .iter()
+        .filter(|raw| {
+            PesPacket::parse_unit(raw).is_ok_and(|(p, _)| {
+                p.stream_id == StreamId::PRIVATE_STREAM_1
+                    && p.payload.first() == Some(&DATA_IDENTIFIER_DVB_SUBTITLE)
+            })
+        })
+        .count();
+    assert_eq!(
+        subtitle, 1,
+        "m6 subtitle PID: the one DVB subtitle PES in the capture"
+    );
+    let _ = dropped;
 
     let mut fields = 0;
     let mut total_segments = 0;
@@ -399,12 +336,15 @@ fn parses_real_subtitle_pes_from_m6() {
     for raw in &pes {
         // Only private_stream_1 PES carrying data_identifier 0x20 are DVB
         // subtitle; skip the padding_stream PES multiplexed on the same PID.
-        let Some(payload) = subtitle_payload(raw) else {
+        let Ok((packet, _)) = PesPacket::parse_unit(raw) else {
             continue;
         };
-        if payload.first() != Some(&DATA_IDENTIFIER_DVB_SUBTITLE) {
+        if packet.stream_id != StreamId::PRIVATE_STREAM_1
+            || packet.payload.first() != Some(&DATA_IDENTIFIER_DVB_SUBTITLE)
+        {
             continue;
         }
+        let payload = packet.payload;
         // The PES payload IS the subtitling PES_data_field.
         let field = PesDataField::parse(payload).expect("PES_data_field parses");
         fields += 1;

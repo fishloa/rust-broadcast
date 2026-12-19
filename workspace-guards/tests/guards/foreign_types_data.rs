@@ -140,6 +140,15 @@ pub const TABLE: &[Crate] = &[
     },
     plain!("mpeg-pes"),
     plain!("dvb-subtitle"),
+    Crate {
+        name: "broadcast-subtitle",
+        allow: &[],
+        type_allow: &[],
+        facade: &[(
+            "dvb-vbi",
+            "`Span` is the teletext styled span `dvb-vbi` renders (`StyledSpan`), carried unchanged in `Item::TextRow` rather than redefined",
+        )],
+    },
     plain!("mpeg-ps"),
     plain!("scte104"),
     plain!("cc-data"),

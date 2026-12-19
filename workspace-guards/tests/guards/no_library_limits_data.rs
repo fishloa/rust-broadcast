@@ -383,6 +383,11 @@ pub const TABLE: &[Crate] = &[
     library("dvb-stream"),
     library("mpeg-pes"),
     Crate {
+        name: "broadcast-subtitle",
+        app_paths: &[],
+        allow: &[],
+    },
+    Crate {
         name: "dvb-subtitle",
         app_paths: &[],
         allow: &[(

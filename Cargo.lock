@@ -592,6 +592,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "broadcast-subtitle"
+version = "0.1.0"
+dependencies = [
+ "broadcast-common",
+ "broadcast-core",
+ "clap",
+ "dvb-si",
+ "dvb-subtitle",
+ "dvb-vbi",
+ "mpeg-pes",
+ "mpeg-ts",
+ "test-alloc",
+ "test-fixtures",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "bstr"
 version = "1.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1398,9 +1415,15 @@ dependencies = [
 name = "dvb-subtitle"
 version = "0.12.0"
 dependencies = [
+ "broadcast-common",
  "broadcast-core",
+ "clap",
+ "dvb-si",
+ "flate2",
  "mpeg-pes",
+ "mpeg-ts",
  "serde",
+ "test-alloc",
  "test-fixtures",
  "thiserror 2.0.21",
 ]
@@ -5193,12 +5216,14 @@ dependencies = [
  "broadcast-matroska",
  "broadcast-net",
  "broadcast-smooth",
+ "broadcast-subtitle",
  "buffering-runtime",
  "caption-convert",
  "compliance-probe",
  "dash-runtime",
  "dvb-conformance",
  "dvb-si",
+ "dvb-subtitle",
  "dvb-t2mi",
  "dvr-runtime",
  "hls-runtime",
