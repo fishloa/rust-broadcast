@@ -37,16 +37,17 @@ retyped by hand each time:
    `<TBD>`...). Skip with `--no-finalize-notes` (old scaffold-and-edit flow).
 4c. **Crate index** — runs `tools/gen-crate-index.py` (docs/CRATES.md and the
    README crate table derive from the manifests) and then its `--check`.
-4d. **Cargo.lock** — runs `cargo metadata --format-version 1 --offline`, which
-   rewrites ONLY the workspace members' own `version` lines in the committed
-   lock (every third-party pin, which is MSRV-compatible by policy, is kept),
-   then verifies the lock diff touches nothing else (restoring the old lock if
-   it does) and that `cargo metadata --locked --offline` passes. The committed
-   side-workspace locks -- `demo/Cargo.lock` (its own workspace, not built with
-   `--locked`) and `tools/differential-sweep/Cargo.lock` (its own workspace,
-   built with `--locked` by the sweep lane) -- get the same guarded refresh;
-   they path-depend on workspace members, so a bump leaves them stale. Skip
-   with `--no-lock`.
+4d. **Cargo.lock** — rewrites ONLY the workspace members' own `version` lines
+   in the committed lock directly (no cargo re-resolution: an unlocked
+   `cargo metadata` re-resolves third-party pins, e.g. windows-sys duplicates
+   held apart by `rust-version` compatibility, once the tree moves). It verifies
+   the lock diff touches nothing else (restoring the old lock if it does) and
+   then checks that `cargo metadata --locked --offline` still passes. The
+   committed side-workspace locks -- `demo/Cargo.lock` (its own workspace, not
+   built with `--locked`) and `tools/differential-sweep/Cargo.lock` (its own
+   workspace, built with `--locked` by the sweep lane) -- get the same guarded
+   rewrite; they path-depend on workspace members, so a bump leaves them stale.
+   Skip with `--no-lock`.
 5. **Tag order** — prints the dependency-correct tag order (normal, build AND
    versioned dev-dependency edges; the lockstep five collapse into one
    `v<ver>` slot), so a crate is never tagged before something it depends on
@@ -500,33 +501,87 @@ def lock_violations(old: str, new: str, allow_member_set_change: bool = False) -
     return bad
 
 
+def _lock_member_versions(root: Path) -> dict[str, str]:
+    """name -> version for every workspace member manifest (cargo's own
+    workspace resolution: the `[workspace] members` list plus any package
+    manifest under it -- root or free-standing)."""
+    import tomllib
+
+    ws = tomllib.loads((root / "Cargo.toml").read_text()).get("workspace", {}) if (root / "Cargo.toml").is_file() else {}
+    found: dict[str, str] = {}
+    for member in ws.get("members", []):
+        manifest = root / member / "Cargo.toml"
+        if not manifest.is_file():
+            continue
+        pkg = tomllib.loads(manifest.read_text()).get("package", {})
+        if "name" in pkg and "version" in pkg:
+            found[pkg["name"]] = pkg["version"]
+    for manifest in root.glob("*/Cargo.toml"):
+        pkg = tomllib.loads(manifest.read_text()).get("package", {})
+        if "name" in pkg and "version" in pkg:
+            found.setdefault(pkg["name"], pkg["version"])
+    return found
+
+
+def rewrite_lock_member_versions(text: str, versions: dict[str, str]) -> str:
+    """Rewrite the `version` line of every path-member `[[package]]` entry
+    (no `source`) whose lock version is stale, and nothing else.
+
+    A member's entry is matched by its `[[package]]` block; its dependencies
+    are recorded by name alone (a path package is unique by name), so no
+    dependency-reference line carries a member version to rewrite. A member
+    with more than one lock entry cannot be one path package; leave it alone.
+    """
+    import tomllib
+
+    members: set[str] = set()
+    counts: dict[str, int] = {}
+    for pkg in tomllib.loads(text).get("package", []):
+        if "source" not in pkg:
+            members.add(pkg["name"])
+            counts[pkg["name"]] = counts.get(pkg["name"], 0) + 1
+    members = {m for m in members if counts[m] == 1}
+    out: list[str] = []
+    for block in re.split(r"(?m)^(?=\[\[package\]\]$)", text):
+        if not block.startswith("[[package]]"):
+            out.append(block)
+            continue
+        name = re.search(r'(?m)^name = "([^"]+)"$', block)
+        source = re.search(r'(?m)^source = ', block)
+        if not name or source or name.group(1) not in members:
+            out.append(block)
+            continue
+        want = versions.get(name.group(1))
+        if want is None:
+            out.append(block)
+            continue
+        out.append(re.sub(r'(?m)^version = "[^"]*"$', f'version = "{want}"', block, count=1))
+    return "".join(out)
+
+
 def refresh_lock(apply: bool) -> int:
     """Rewrite only the workspace members' versions in Cargo.lock.
 
-    `cargo update --workspace` is NOT used: it re-resolves and can float
-    third-party pins past the MSRV-compatible ones the committed lock holds.
-    `cargo metadata --offline` resolves against the lock and only edits what the
-    manifests force -- here, each bumped member's own version -- and `--offline`
-    makes it fail rather than reach for the network or a newer index."""
-    cmd = ["cargo", "metadata", "--format-version", "1", "--offline"]
-    if not apply:
-        print(f"  would run: {' '.join(cmd)} > /dev/null, assert the lock diff is member-version lines only,")
-        print("  then `cargo metadata --locked --offline` (skip with --no-lock)")
-        return 0
+    No cargo re-resolution is run: an unlocked `cargo metadata` re-resolves
+    third-party pins against the current tree (it floated windows-sys for
+    errno/rustix/rustls-platform-verifier/winapi-util once the MSRV moved, and
+    the guard rejected the result), and `cargo update --workspace` floats them
+    outright. The member versions are read from the manifests and written into
+    the lock's own `[[package]]` entries; the guard proves nothing else moved."""
     lock = ROOT / "Cargo.lock"
+    if not apply:
+        print(f"  would rewrite workspace-member versions in Cargo.lock directly (no cargo re-resolution),")
+        print("  assert the lock diff is member-version lines only, then `cargo metadata --locked --offline` (skip with --no-lock)")
+        return 0
     old = lock.read_text()
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    if r.returncode != 0:
-        print(f"ERROR: `{' '.join(cmd)}` failed:\n{r.stderr}", file=sys.stderr)
-        lock.write_text(old)
-        return 1
-    new = lock.read_text()
+    new = rewrite_lock_member_versions(old, _lock_member_versions(ROOT))
     bad = lock_violations(old, new)
     if bad:
         lock.write_text(old)
         print("ERROR: the lock refresh changed more than workspace-member versions; Cargo.lock RESTORED:", file=sys.stderr)
         print("\n".join(bad), file=sys.stderr)
         return 1
+    lock.write_text(new)
     n = sum(1 for a, b in zip(old.splitlines(), new.splitlines()) if a != b) if old != new else 0
     print(f"  Cargo.lock refreshed: {n} line(s) changed, all workspace-member versions")
     return 0
@@ -547,42 +602,36 @@ def refresh_side_lock(manifest_dir: str, apply: bool, fatal_offline: bool) -> in
     there (cargo rewrites it) and never fails a lane, but a committed lock that
     lags the manifests is exactly the rot this tool exists to remove.
     tools/differential-sweep/ IS built with --locked by the sweep lane, so its
-    stale lock failed that lane outright in the 2026-11-15 wave. Same guard as
-    the root lock: only member versions (or a path member appearing) may
-    change, else restore.
+    stale lock failed that lane outright in the 2026-11-15 wave. The lock is
+    rewritten the same way as the root one -- member versions edited in place,
+    no cargo re-resolution -- and guarded the same: only member versions (or a
+    path member appearing) may change, else restore.
 
-    A failure to resolve offline (a wasm dependency missing from the local
-    cargo cache) is a WARNING for demo/, not an error: it cannot affect any
-    release. For a side workspace CI builds with --locked it is an ERROR."""
+    `fatal_offline` stays for the callers: a side workspace CI builds with
+    --locked fails the run when its lock cannot be rewritten; demo/'s lock is
+    reported as a WARNING instead."""
     manifest = ROOT / manifest_dir / "Cargo.toml"
     lock = ROOT / manifest_dir / "Cargo.lock"
     if not (lock.is_file() and manifest.is_file()):
         print(f"  {manifest_dir}/Cargo.lock: absent, nothing to refresh")
         return 0
-    rel = f"{manifest_dir}/Cargo.toml"
-    cmd = ["cargo", "metadata", "--format-version", "1", "--offline", "--manifest-path", rel]
     if not apply:
-        print(f"  would run: {' '.join(cmd)} > /dev/null (refreshes {manifest_dir}/Cargo.lock member versions only)")
+        print(f"  would rewrite workspace-member versions in {manifest_dir}/Cargo.lock directly (no cargo re-resolution),")
+        print("  assert the lock diff is member-version lines only, then `cargo metadata --locked --offline` (skip with --no-lock)")
         return 0
     old = lock.read_text()
-    r = subprocess.run(cmd, cwd=ROOT, capture_output=True, text=True)
-    if r.returncode != 0:
-        lock.write_text(old)
-        detail = " | ".join(l for l in r.stderr.strip().splitlines()[-2:])
-        if fatal_offline:
-            print(f"ERROR: {manifest_dir}/Cargo.lock NOT refreshed (`{' '.join(cmd)}` failed offline; the release lane builds it with --locked):", file=sys.stderr)
-            print("  " + detail, file=sys.stderr)
-            return 1
-        print(f"  WARNING: {manifest_dir}/Cargo.lock NOT refreshed (`{' '.join(cmd)}` failed offline; pages.yml is not --locked so this is harmless):")
-        print("  " + detail)
-        return 0
-    new = lock.read_text()
+    new = rewrite_lock_member_versions(old, _lock_member_versions(ROOT))
     bad = lock_violations(old, new, allow_member_set_change=True)
     if bad:
         lock.write_text(old)
-        print(f"ERROR: the {manifest_dir} lock refresh changed more than workspace-member versions; {manifest_dir}/Cargo.lock RESTORED:", file=sys.stderr)
-        print("\n".join(bad), file=sys.stderr)
-        return 1
+        if fatal_offline:
+            print(f"ERROR: the {manifest_dir} lock refresh changed more than workspace-member versions; {manifest_dir}/Cargo.lock RESTORED:", file=sys.stderr)
+            print("\n".join(bad), file=sys.stderr)
+            return 1
+        print(f"  WARNING: {manifest_dir}/Cargo.lock NOT refreshed (pages.yml builds it without --locked so this is harmless):")
+        print("\n".join(bad))
+        return 0
+    lock.write_text(new)
     n = sum(1 for a, b in zip(old.splitlines(), new.splitlines()) if a != b) if old != new else 0
     print(f"  {manifest_dir}/Cargo.lock refreshed: {n} line(s) changed, all workspace-member entries")
     return 0
