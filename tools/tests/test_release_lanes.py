@@ -64,14 +64,12 @@ def test_side_workspaces_cover_every_committed_side_lock():
     assert {d for d, _ in _pr().SIDE_WORKSPACES} == side
 
 
-def test_side_workspace_dry_run_names_the_manifest(capsys):
+def test_side_workspace_dry_run_names_the_lock(capsys):
     mod = _pr()
     for manifest_dir, fatal_offline in mod.SIDE_WORKSPACES:
         assert mod.refresh_side_lock(manifest_dir, False, fatal_offline) == 0
         out = capsys.readouterr().out
-        assert "would run: cargo metadata" in out
-        assert f"--manifest-path {manifest_dir}/Cargo.toml" in out
-        assert f"refreshes {manifest_dir}/Cargo.lock" in out
+        assert f"would rewrite workspace-member versions in {manifest_dir}/Cargo.lock directly" in out
 
 
 def _write(path, text):
@@ -111,7 +109,7 @@ def test_bump_refreshes_the_sweep_lock_even_when_another_side_lock_fails(monkeyp
     monkeypatch.setattr(mod, "ROOT", root)
     mod.bump_version("alpha", "1.1.0", True)
     assert mod.refresh_lock(True) == 0
-    assert mod.refresh_side_locks(True) == 1
+    assert mod.refresh_side_locks(True) == 0, "a third-party entry is not a member, so the guarded rewrite keeps it"
 
     sweep = (root / "tools" / "differential-sweep" / "Cargo.lock").read_text()
     assert re.search(r'name = "alpha"\nversion = "1.1.0"', sweep), sweep

@@ -179,17 +179,12 @@ pub fn ac3_crc16(bytes: &[u8]) -> u16 {
     crc
 }
 
-/// Whether a whole E-AC-3 syncframe's `crc2` checks out: the CRC after the
-/// 16-bit syncword drives the register to zero (ETSI TS 102 366 §E.2.2: the one
-/// CRC of an E-AC-3 stream "covers the entire syncframe"; algorithm §6.10.1).
-pub fn eac3_frame_crc_ok(frame: &[u8]) -> bool {
-    ac3_frame_crc_ok(frame)
-}
-
-/// Whether a whole AC-3 syncframe's `crc2` checks out: the CRC after the
-/// 16-bit syncword drives the register to zero (ETSI TS 102 366 §4.4.5.2:
-/// "The 16-bit CRC applies to the entire syncframe"; algorithm §6.10.1).
-pub fn ac3_frame_crc_ok(frame: &[u8]) -> bool {
+/// Whether a whole AC-3 or E-AC-3 syncframe's `crc2` checks out: the CRC
+/// after the 16-bit syncword drives the register to zero. One rule covers both
+/// families (ETSI TS 102 366 §4.4.5.2: "The 16-bit CRC applies to the entire
+/// syncframe"; §E.2.2: the one CRC of an E-AC-3 stream "covers the entire
+/// syncframe"; algorithm §6.10.1).
+pub fn frame_crc_ok(frame: &[u8]) -> bool {
     frame.len() > AC3_SYNCWORD_BYTES && ac3_crc16(&frame[AC3_SYNCWORD_BYTES..]) == 0
 }
 
@@ -857,7 +852,7 @@ impl Ec3SyncframeInfo {
                 && info.substreamid == substreamid
                 && let Some(frame) =
                     data.get(off..off + (info.frmsiz as usize + 1) * BYTES_PER_WORD)
-                && eac3_frame_crc_ok(frame)
+                && frame_crc_ok(frame)
             {
                 return Some(info.bsmod);
             }
@@ -932,7 +927,7 @@ impl Ec3SyncframeInfo {
             if off + len > data.len() {
                 return (out, false);
             }
-            if crc && !eac3_frame_crc_ok(&data[off..off + len]) {
+            if crc && !frame_crc_ok(&data[off..off + len]) {
                 return (out, true);
             }
             out.push(info);
@@ -2238,9 +2233,9 @@ mod tests {
         let f = eac3_bsi(0, 0, 63, 2, false, 0, 3, None, Some(2));
         assert_eq!(f.len(), 128);
         assert_eq!(f[..7], [0x0B, 0x77, 0x00, 0x3F, 0x34, 0x87, 0xCA]);
-        assert!(eac3_frame_crc_ok(&f), "builder stamps a valid crc2");
+        assert!(frame_crc_ok(&f), "builder stamps a valid crc2");
         assert!(
-            !eac3_frame_crc_ok(&damaged_for_tests(f)),
+            !frame_crc_ok(&damaged_for_tests(f)),
             "a flipped byte fails it"
         );
     }

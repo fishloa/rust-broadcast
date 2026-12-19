@@ -132,10 +132,45 @@ fn libsrt_lines(port: u16) -> Vec<String> {
         .map_or_else(Vec::new, |(_, lines)| lines.clone())
 }
 
+/// `srt-live-transmit` 1.5.x writes its debug records (`HH:MM:SS.uuuuuu/<thread>...`
+/// up to the end of the line) from its own threads, so one can land in the middle
+/// of an application line: `Accepted SRT ` + record + `\n` + `target connection`
+/// (main CI run 50430076501, #5063). Removing every record rejoins the line.
+fn without_libsrt_records(text: &str) -> String {
+    const STAMP: &[u8] = b"00:00:00.000000/";
+    let bytes = text.as_bytes();
+    let is_stamp = |at: usize| {
+        bytes.len() >= at + STAMP.len()
+            && STAMP.iter().zip(&bytes[at..]).all(|(shape, b)| {
+                if shape.is_ascii_digit() {
+                    b.is_ascii_digit()
+                } else {
+                    shape == b
+                }
+            })
+    };
+    let mut out = String::with_capacity(text.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if is_stamp(at) {
+            at = text[at..]
+                .find('\n')
+                .map_or(bytes.len(), |end| at + end + 1);
+            continue;
+        }
+        let next = (at + 1..bytes.len())
+            .find(|&i| is_stamp(i))
+            .unwrap_or(bytes.len());
+        out.push_str(&text[at..next]);
+        at = next;
+    }
+    out
+}
+
 /// Waits until libsrt's log under `port` shows `needle`.
 async fn wait_for_libsrt_line(port: u16, needle: &str) {
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
-    while !libsrt_lines(port).iter().any(|line| line.contains(needle)) {
+    while !without_libsrt_records(&libsrt_lines(port).join("\n")).contains(needle) {
         assert!(
             tokio::time::Instant::now() < deadline,
             "libsrt never reported {needle:?}; stderr:\n{}",
@@ -494,4 +529,18 @@ async fn libsrt_key_refresh_our_listener_sends_aes128() {
 #[tokio::test]
 async fn libsrt_key_refresh_our_listener_sends_aes256() {
     bounded(our_listener_sends(32)).await;
+}
+
+#[test]
+fn a_libsrt_record_written_mid_line_does_not_hide_the_needle() {
+    let stderr = "Accepted SRT 02:28:25.599943/SRT:RcvQ:w1.N:SRT.cn: Listener managed the connection request from: 127.0.0.1:59995 result:waveahand\n\
+                  target connection\n\
+                  02:28:25.599092/SRT:RcvQ:w1.N:SRT.cn: PASSING request from: 127.0.0.1:59995 to agent:147003083";
+    assert!(
+        !stderr
+            .lines()
+            .any(|line| line.contains(LIBSRT_LISTENER_TARGET_CONNECTED_LINE))
+    );
+    assert!(without_libsrt_records(stderr).contains(LIBSRT_LISTENER_TARGET_CONNECTED_LINE));
+    assert!(!without_libsrt_records(stderr).contains("PASSING"));
 }
