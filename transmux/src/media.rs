@@ -1347,7 +1347,8 @@ fn entry_sampling_rate(samplerate_16_16: u32, config_boxes: &[OpaqueBox]) -> u32
 /// silently skipping the track (media plane step 2d: codec coverage lands
 /// *before* this strictness, so `stpp`/`wvtt`/`ac-4` — which used to hit this
 /// path — no longer do) (ISO/IEC 14496-12:2026 §8.5.2 sample entries; -15
-/// §5.4/§8.4 for AVC/HEVC; ISO/IEC 23008-3 §20 for MPEG-H `mha*`; ISO/IEC
+/// §5.4/§8.4 for AVC/HEVC; ISO/IEC 23008-3:2022 clause 20 for MPEG-H `mha*`
+/// (evidence-grounded layout, `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`); ISO/IEC
 /// 14496-30 §5.5/§6.5 for `stpp`/`wvtt`; ETSI TS 103 190-2 Annex E for `ac-4`).
 fn codec_config_from_entry(entry: &SampleEntryVariant) -> Result<CodecConfig> {
     match entry {

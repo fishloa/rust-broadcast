@@ -242,7 +242,8 @@ pub(super) const MPEGH_CHANNEL_COUNT_UNSPECIFIED: u16 = 0;
 /// so an unknown `sample_rate` here never affects timing.
 pub(super) const MPEGH_SAMPLE_RATE_UNSPECIFIED: u32 = 0;
 /// Largest `mpegh3daConfig()` the `mhaC` record can carry: its
-/// `mpegh3daConfigLength` field is `unsigned int(16)` (ISO/IEC 23008-3 §20, `MHADecoderConfigurationRecord`).
+/// `mpegh3daConfigLength` field is `unsigned int(16)` (23008-3:2022 20.4.2, `MHADecoderConfigurationRecord`;
+/// evidence-grounded layout, `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`).
 /// A damaged MHAS packet may claim a longer payload; it is not a config
 /// (issue #1171).
 pub(super) const MPEGH_CONFIG_LEN_MAX: usize = u16::MAX as usize;

@@ -518,10 +518,11 @@ impl<'a> Parse<'a> for DtsSampleEntry {
 }
 
 // ---------------------------------------------------------------------------
-// MhaSampleEntry (mha1 / mha2 / mhm1 / mhm2) — ISO/IEC 23008-3 §20
+// MhaSampleEntry (mha1 / mha2 / mhm1 / mhm2) — ISO/IEC 23008-3:2022 clause 20.5/20.6, layout evidence-grounded
 // ---------------------------------------------------------------------------
 
-/// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, `mhm2`) — ISO/IEC 23008-3 §20.
+/// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, `mhm2`) — ISO/IEC 23008-3:2022 clause 20.5/20.6
+/// (clause numbers held from the previews; layout evidence-grounded, `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`).
 ///
 /// Same AudioSampleEntry fixed fields as [`Mp4aSampleEntry`], then an `mhaC` box
 /// (mandatory for `mha1`/`mha2`; optional for `mhm1`/`mhm2`).
@@ -983,7 +984,7 @@ pub enum SampleEntryVariant {
     /// cookie directly or inside a QuickTime `wave` atom.
     Alac(Box<crate::alac::AlacSampleEntry>),
     /// MPEG-H 3D Audio sample entry (`mha1`, `mha2`, `mhm1`, or `mhm2`) —
-    /// ISO/IEC 23008-3 §20.  The `codec_type` field on [`MhaSampleEntry`]
+    /// ISO/IEC 23008-3:2022 clause 20.5/20.6 (evidence-grounded layout). The `codec_type` field on [`MhaSampleEntry`]
     /// records which FourCC was parsed.
     Mha(Box<MhaSampleEntry>),
     /// DTS audio sample entry (`dtsc`, `dtsh`, `dtsl`, or `dtse`) —
