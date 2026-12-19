@@ -2784,6 +2784,18 @@ impl Route {
     }
 
     fn validate_push_outputs(&self) -> Result<()> {
+        self.validate_push_format()?;
+        self.validate_push_reconnect_policies()?;
+        self.validate_srt_push_outputs()?;
+        self.validate_dashif_push_outputs()?;
+        self.validate_push_destinations()?;
+        self.validate_whep_listeners()?;
+        Ok(())
+    }
+
+    /// An unimplemented push container is refused here, not silently
+    /// downgraded to TS when the push task starts.
+    fn validate_push_format(&self) -> Result<()> {
         // Issue #744/M1c: `PushFormat::Mp4`/`PushFormat::Mkv` are declared
         // config surface with no muxer behind them — `crate::push::drive_push`
         // only ever builds a `transmux::TsMuxStage` and silently ignores the
@@ -2811,6 +2823,11 @@ impl Route {
                 ));
             }
         }
+        Ok(())
+    }
+
+    /// Every push output's reconnect backoff.
+    fn validate_push_reconnect_policies(&self) -> Result<()> {
         // Audit run 7, W19: a zero backoff (either bound) reconnects with no
         // delay — a reconnect storm against the destination. Reject it here,
         // at config-validation time, rather than letting a push task spin.
@@ -2826,6 +2843,11 @@ impl Route {
                 validate_push_reconnect(policy)?;
             }
         }
+        Ok(())
+    }
+
+    /// An `srt_push` URL and socket options.
+    fn validate_srt_push_outputs(&self) -> Result<()> {
         // Audit W17: an `srt_push` URL is parsed/validated at config time so a
         // bad host/port/query surfaces as a config error (also on admin
         // add/reload), not when the push task first dials.
@@ -2836,6 +2858,12 @@ impl Route {
                     .map_err(|reason| invalid(ConfigField::RoutesOutputsUrl, reason))?;
             }
         }
+        Ok(())
+    }
+
+    /// A `dashif_push` or `dashif_cmaf_push` output, through the engine's
+    /// own configuration rules (#4538).
+    fn validate_dashif_push_outputs(&self) -> Result<()> {
         // A `dashif_push` output is validated by the engine's own
         // configuration rules (#4538), so a bad URL or playlist name is a
         // config error rather than a push task that never starts.
@@ -2859,6 +2887,11 @@ impl Route {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// The destination URL, socket and pacer of an `rtsp_push` or `udp_push`.
+    fn validate_push_destinations(&self) -> Result<()> {
         // An `rtsp_push` URL is parsed/validated at config time too, so a URL
         // with no authority (`rtsp:cam`, which `url` parses but which names no
         // host) surfaces as a config error, not a panic when the push task
@@ -2901,14 +2934,23 @@ impl Route {
                 _ => {}
             }
         }
-        // Issue #743: `OutputKind::Whep`'s `listen` field needs the same
-        // `host:port` validation `InputSpec::Whip`'s own `listen` gets below.
-        #[cfg(feature = "whep")]
+        Ok(())
+    }
+
+    /// Issue #743: `OutputKind::Whep`'s `listen` needs the same `host:port`
+    /// validation `InputSpec::Whip`'s own `listen` gets.
+    #[cfg(feature = "whep")]
+    fn validate_whep_listeners(&self) -> Result<()> {
         for kind in &self.outputs {
             if let OutputKind::Whep { listen } = kind {
                 validate_listen_addr(listen)?;
             }
         }
+        Ok(())
+    }
+
+    #[cfg(not(feature = "whep"))]
+    fn validate_whep_listeners(&self) -> Result<()> {
         Ok(())
     }
 
