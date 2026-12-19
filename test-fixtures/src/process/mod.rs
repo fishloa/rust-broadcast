@@ -21,11 +21,11 @@
 
 use std::collections::hash_map::RandomState;
 use std::ffi::OsString;
-use std::fs::{self, File};
+use std::fs::{self, OpenOptions};
 use std::hash::{BuildHasher, Hasher};
 use std::io;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -34,13 +34,19 @@ use std::time::Duration;
 use wait_timeout::ChildExt;
 
 pub mod msv;
+#[cfg(unix)]
+mod watchdog;
 pub mod xsd;
 
 pub use crate::scratch::{Scratch, ScratchFile, scratch_dir, scratch_file};
 
+/// Makes each bounded run's capture files unique within the process.
+static UNIQUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// Run `cmd` to completion within `deadline`, capturing stdout/stderr via
-/// temp files. On overrun the child is killed and an
-/// [`io::ErrorKind::TimedOut`] error naming the program is returned.
+/// temp files and killing the tool's whole process group on overrun. A tool
+/// is spawned through [`spawn_group`], so a grandchild that holds the
+/// capture files open cannot hang the runner either.
 pub fn output_bounded(cmd: &mut Command, deadline: Duration) -> io::Result<Output> {
     let dir = scratch_dir("bounded-cmd");
     let out_path = dir.join("stdout");
@@ -51,17 +57,41 @@ pub fn output_bounded(cmd: &mut Command, deadline: Duration) -> io::Result<Outpu
 fn run(
     cmd: &mut Command,
     deadline: Duration,
-    out_path: &PathBuf,
-    err_path: &PathBuf,
+    out_path: &Path,
+    err_path: &Path,
 ) -> io::Result<Output> {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(File::create(out_path)?))
-        .stderr(Stdio::from(File::create(err_path)?))
-        .spawn()?;
-    let Some(status) = child.wait_timeout(deadline)? else {
-        let _ = child.kill();
-        let _ = child.wait();
+    // Fresh per call: a scratch dir is keyed by tag, pid and a per-process
+    // counter, so a reused tag would otherwise share one output file between
+    // two calls in flight at once.
+    let unique = UNIQUE.fetch_add(1, Ordering::Relaxed);
+    let suffix = format!("{}-{unique}", std::process::id());
+    let out_path = out_path.with_file_name(format!(
+        "{}-{suffix}",
+        out_path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let err_path = err_path.with_file_name(format!(
+        "{}-{suffix}",
+        err_path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let mut guard = spawn_group(
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::from(
+                OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&out_path)?,
+            ))
+            .stderr(Stdio::from(
+                OpenOptions::new()
+                    .write(true)
+                    .create(true)
+                    .truncate(true)
+                    .open(&err_path)?,
+            )),
+    )?;
+    let Some(status) = guard.0.wait_timeout(deadline)? else {
+        guard.kill_group();
         return Err(io::Error::new(
             io::ErrorKind::TimedOut,
             format!(
@@ -70,19 +100,105 @@ fn run(
             ),
         ));
     };
-    Ok(Output {
+    // The tool has exited; anything it left in its group (a `&` grandchild)
+    // goes with it, exactly as the killed path does, and the guard is
+    // retired so its pid is never signalled again.
+    guard.kill_group();
+    let output = Output {
         status,
-        stdout: fs::read(out_path)?,
-        stderr: fs::read(err_path)?,
-    })
+        stdout: fs::read(&out_path)?,
+        stderr: fs::read(&err_path)?,
+    };
+    Ok(output)
+}
+
+/// Spawn `cmd` through [`spawn_group`]: its own process group, watched by
+/// the parent-death watchdog, wrapped in [`KillOnDrop`].
+///
+/// This is the one way a test starts an external tool. On Unix the child is
+/// the leader of its own process group, so [`KillOnDrop::drop`] and
+/// [`kill_group`] reach shell grandchildren too, and the watchdog
+/// (see [`watchdog`]) kills the group when the test process dies without
+/// running any destructor (nextest's SIGKILL on timeout, an abort). On
+/// non-Unix targets there is no process group and no watchdog: the call is
+/// a plain spawn under [`KillOnDrop`].
+pub fn spawn_group(cmd: &mut Command) -> io::Result<KillOnDrop> {
+    #[cfg(unix)]
+    {
+        let child = spawn_in_group(cmd)?;
+        watchdog::register(child.id());
+        Ok(KillOnDrop(child))
+    }
+    #[cfg(not(unix))]
+    {
+        cmd.spawn().map(KillOnDrop)
+    }
+}
+
+/// The Unix half of [`spawn_group`]: a close-on-exec handshake pipe makes the
+/// parent return only after the child's `pre_exec` hook has made it a group
+/// leader, so `child.id()` is always the new group's pgid.
+#[cfg(unix)]
+fn spawn_in_group(cmd: &mut Command) -> io::Result<Child> {
+    let (read, write) = rustix::pipe::pipe()?;
+    rustix::io::fcntl_setfd(&read, rustix::io::FdFlags::CLOEXEC)?;
+    rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC)?;
+    let child_write = rustix::io::dup(&write)?;
+    watchdog::make_inheritable(&child_write);
+    watchdog::arm(cmd, child_write);
+    let mut child = cmd.spawn()?;
+    drop(write);
+    watchdog::await_group(&mut child, &read)?;
+    Ok(child)
+}
+
+/// Spawn `cmd` without a process group or watchdog: for a one-shot helper
+/// whose lifetime a test already bounds, or a child a test intends to kill
+/// itself. Prefer [`spawn_group`].
+pub fn spawn_raw(cmd: &mut Command) -> io::Result<Child> {
+    cmd.spawn()
+}
+
+/// Kill the process group `pgid` (a [`spawn_group`] child's pid) with
+/// SIGKILL, grandchildren included, and retire it from the watchdog. A
+/// no-op when the group is gone.
+pub fn kill_group(pgid: u32) {
+    #[cfg(unix)]
+    watchdog::kill_group(pgid);
+    #[cfg(not(unix))]
+    let _ = pgid;
 }
 
 /// Kills and reaps the wrapped child on drop, so a panic, an early return or a
 /// timeout dropping the future never leaks a real external process.
+///
+/// A child spawned through [`spawn_group`] (or [`output_bounded`],
+/// [`spawn_tied_to_parent`]) is the leader of its own process group, so drop
+/// kills the whole group, grandchildren included, and retires it from the
+/// parent-death watchdog. A child spawned any other way was spawned outside
+/// `test_fixtures::process`; drop then only kills the pid.
 pub struct KillOnDrop(pub Child);
+
+impl KillOnDrop {
+    /// The wrapped child's process id.
+    #[must_use]
+    pub fn pid(&self) -> u32 {
+        self.0.id()
+    }
+
+    /// Kill the whole process group (grandchildren included) and reap.
+    pub fn kill_group(&mut self) {
+        #[cfg(unix)]
+        watchdog::kill_group(self.0.id());
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
+        #[cfg(unix)]
+        watchdog::kill_group(self.0.id());
         let _ = self.0.kill();
         let _ = self.0.wait();
     }
@@ -128,6 +244,10 @@ fn process_exited(pid: u32) -> bool {
 /// Spawn `cmd`'s program under the one stdin-EOF watchdog. `stdout` and
 /// `stderr` are inherited by the server, so a caller can send its log to a
 /// file. The reported `pid` is the server's, not the shell's.
+///
+/// The shell is spawned through [`spawn_group`], so the parent-death
+/// watchdog kills its whole process group when the test process is SIGKILLed
+/// even if the server ignored the closed stdin.
 pub fn spawn_tied_to_parent(cmd: &Command, stdout: Stdio, stderr: Stdio) -> io::Result<ParentTied> {
     let pid_file = scratch_file("parent-tied", "pid");
     let quoted = shell_quote(&pid_file.to_string_lossy());
@@ -155,27 +275,22 @@ pub fn spawn_tied_to_parent(cmd: &Command, stdout: Stdio, stderr: Stdio) -> io::
             }
         }
     }
-    let mut child = shell
-        .stdin(Stdio::piped())
-        .stdout(stdout)
-        .stderr(stderr)
-        .spawn()?;
-    let stdin = child.stdin.take();
+    let mut child = spawn_group(shell.stdin(Stdio::piped()).stdout(stdout).stderr(stderr))?;
+    let stdin = child.0.stdin.take();
     let deadline = std::time::Instant::now() + PROBE_DEADLINE;
     loop {
         if let Ok(text) = fs::read_to_string(&pid_file)
             && let Ok(pid) = text.trim().parse::<u32>()
         {
             return Ok(ParentTied {
-                shell: KillOnDrop(child),
+                shell: child,
                 pid,
                 stdin,
                 _pid_file: pid_file,
             });
         }
         if std::time::Instant::now() >= deadline {
-            let _ = child.kill();
-            let _ = child.wait();
+            child.kill_group();
             return Err(io::Error::new(
                 io::ErrorKind::TimedOut,
                 format!("{:?} never reported its PID", cmd.get_program()),
@@ -189,6 +304,7 @@ fn shell_quote(text: &str) -> String {
     format!("'{}'", text.replace('\'', "'\\''"))
 }
 
+/// Prefix of the per-tool environment variable [`tool`] reads.
 /// Prefix of the per-tool environment variable [`tool`] reads.
 pub const TOOL_ENV_PREFIX: &str = "RUST_BROADCAST_";
 

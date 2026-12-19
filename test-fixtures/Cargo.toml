@@ -17,6 +17,7 @@ workspace = true
 broadcast-core = { path = "../broadcast-core", default-features = false }
 hex = "0.4"
 wait-timeout = "0.2"
+rustix = { version = "1", default-features = false, features = ["std", "process", "event", "pipe"] }
 tokio = { version = "1", default-features = false, features = ["rt", "time", "net"] }
 serde_json = { workspace = true }
 headers = { workspace = true }
