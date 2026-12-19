@@ -18,8 +18,13 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 
 use broadcast_core::{Parse, Serialize};
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use test_harness::collect::Collected as Media;
 use transmux::pipeline::CodecConfig;
+
+/// Hard deadline for one `ffprobe` / `ffmpeg` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 use test_harness::values::timescale;
 // ---------------------------------------------------------------------------
@@ -597,10 +602,11 @@ fn small_durations_stay_version_0() {
 /// streams. Skips cleanly when `ffprobe` is absent.
 #[test]
 fn version_1_headers_are_ffprobe_readable() {
-    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-version")
-        .output()
-        .is_err()
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
     {
         eprintln!("SKIP version_1_headers_are_ffprobe_readable: ffprobe not on PATH");
         return;
@@ -610,8 +616,8 @@ fn version_1_headers_are_ffprobe_readable() {
     let path_scratch = test_fixtures::process::scratch_dir("transmux-w24");
     let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &out).expect("write");
-    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
+    let probe = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
             "-v",
             "error",
             "-show_entries",
@@ -619,9 +625,10 @@ fn version_1_headers_are_ffprobe_readable() {
             "-of",
             "csv",
             path.to_str().expect("utf-8 path"),
-        ])
-        .output()
-        .expect("run ffprobe");
+        ]),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     let stdout = String::from_utf8_lossy(&probe.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&probe.stderr).into_owned();
     let _ = std::fs::remove_file(&path);
@@ -714,10 +721,11 @@ fn mdat_is_interleaved_across_tracks() {
 /// same sample count as the one-chunk layout did. Skips without `ffprobe`.
 #[test]
 fn interleaved_output_is_ffprobe_readable() {
-    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-version")
-        .output()
-        .is_err()
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
     {
         eprintln!("SKIP interleaved_output_is_ffprobe_readable: ffprobe not on PATH");
         return;
@@ -726,8 +734,8 @@ fn interleaved_output_is_ffprobe_readable() {
     let path_scratch = test_fixtures::process::scratch_dir("transmux-w25");
     let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &out).expect("write");
-    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
+    let probe = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
             "-v",
             "error",
             "-count_packets",
@@ -736,9 +744,10 @@ fn interleaved_output_is_ffprobe_readable() {
             "-of",
             "csv",
             path.to_str().expect("utf-8 path"),
-        ])
-        .output()
-        .expect("run ffprobe");
+        ]),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     let stdout = String::from_utf8_lossy(&probe.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&probe.stderr).into_owned();
     let _ = std::fs::remove_file(&path);
@@ -762,14 +771,16 @@ fn interleaved_output_is_ffprobe_readable() {
 /// chunk layout. Skips cleanly when ffmpeg/ffprobe are absent.
 #[test]
 fn interleaved_chunk_contents_match_the_reference() {
-    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-version")
-        .output()
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
+        || output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffmpeg")).arg("-version"),
+            TOOL_DEADLINE,
+        )
         .is_err()
-        || std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-            .arg("-version")
-            .output()
-            .is_err()
     {
         eprintln!(
             "SKIP interleaved_chunk_contents_match_the_reference: ffprobe/ffmpeg not on PATH"
@@ -789,33 +800,38 @@ fn interleaved_chunk_contents_match_the_reference() {
     let ts_path = dir.join("src.ts");
     std::fs::write(&ts_path, &ts).expect("write ts");
     let ref_path = dir.join("ref.mp4");
-    let status = std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-v", "error", "-y", "-i"])
-        .arg(&ts_path)
-        .args(["-c", "copy", "-map", "0:v:0"])
-        .arg(&ref_path)
-        .status()
-        .expect("spawn ffmpeg");
+    let status = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffmpeg"))
+            .args(["-v", "error", "-y", "-i"])
+            .arg(&ts_path)
+            .args(["-c", "copy", "-map", "0:v:0"])
+            .arg(&ref_path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffmpeg")
+    .status;
     assert!(status.success(), "ffmpeg reference mux failed");
 
     let hashes = |path: &std::path::Path| -> Vec<String> {
-        let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-            .args([
-                "-v",
-                "error",
-                "-select_streams",
-                "v:0",
-                "-show_packets",
-                "-show_data_hash",
-                "sha256",
-                "-show_entries",
-                "packet=data_hash",
-                "-of",
-                "csv=p=0",
-            ])
-            .arg(path)
-            .output()
-            .expect("run ffprobe");
+        let out = output_bounded(
+            std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+                .args([
+                    "-v",
+                    "error",
+                    "-select_streams",
+                    "v:0",
+                    "-show_packets",
+                    "-show_data_hash",
+                    "sha256",
+                    "-show_entries",
+                    "packet=data_hash",
+                    "-of",
+                    "csv=p=0",
+                ])
+                .arg(path),
+            TOOL_DEADLINE,
+        )
+        .expect("run ffprobe");
         String::from_utf8_lossy(&out.stdout)
             .lines()
             .filter(|l| !l.trim().is_empty())
@@ -843,10 +859,11 @@ fn interleaved_chunk_contents_match_the_reference() {
 /// really read (a truncated one would come back as a wrapped, tiny value).
 #[test]
 fn promoted_v1_duration_is_read_by_ffprobe() {
-    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-version")
-        .output()
-        .is_err()
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
     {
         eprintln!("SKIP promoted_v1_duration_is_read_by_ffprobe: ffprobe not on PATH");
         return;
@@ -856,8 +873,8 @@ fn promoted_v1_duration_is_read_by_ffprobe() {
     let path_scratch = test_fixtures::process::scratch_dir("transmux-h8b");
     let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &out).expect("write");
-    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
+    let probe = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
             "-v",
             "error",
             "-select_streams",
@@ -867,9 +884,10 @@ fn promoted_v1_duration_is_read_by_ffprobe() {
             "-of",
             "csv=p=0",
             path.to_str().expect("utf-8 path"),
-        ])
-        .output()
-        .expect("run ffprobe");
+        ]),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     let _ = std::fs::remove_file(&path);
     let secs: f64 = String::from_utf8_lossy(&probe.stdout)
         .trim()

@@ -739,6 +739,7 @@ fn caller_supplied_pssh_renders_base64_cenc_pssh_child() {
 #[test]
 fn ffprobe_reads_the_static_mpd_if_available() {
     use std::process::Command;
+    use std::time::Duration;
 
     let Some(ffprobe) = test_fixtures::process::require_capability(
         test_fixtures::process::ffprobe_dash(),
@@ -794,18 +795,20 @@ fn ffprobe_reads_the_static_mpd_if_available() {
         .unwrap();
     }
 
-    let output = Command::new(&ffprobe)
-        .args([
-            "-v",
-            "error",
-            "-show_entries",
-            "stream=codec_type",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(&mpd_path)
-        .output()
-        .expect("run ffprobe");
+    let output = test_fixtures::process::output_bounded(
+        Command::new(&ffprobe)
+            .args([
+                "-v",
+                "error",
+                "-show_entries",
+                "stream=codec_type",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(&mpd_path),
+        Duration::from_secs(60),
+    )
+    .expect("run ffprobe");
     let _ = std::fs::remove_dir_all(&dir);
 
     assert!(

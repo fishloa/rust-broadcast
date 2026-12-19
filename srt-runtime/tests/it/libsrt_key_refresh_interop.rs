@@ -22,7 +22,6 @@ use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use test_fixtures::process::KillOnDrop;
 use tokio::net::UdpSocket as TokioUdpSocket;
 
 use srt_runtime::handshake_sm::{CryptoConfig, HandshakeConfig, KeySeed};
@@ -354,7 +353,7 @@ async fn our_caller_sends(key_len: usize) {
             format!("udp://127.0.0.1:{discard_port}"),
         ]
     });
-    let _libsrt = KillOnDrop(child);
+    let _libsrt = child;
     let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
     let mut caller = connect_through(&relay, key_len).await;
     wait_for_libsrt_line(listen_port, LIBSRT_LISTENER_SOURCE_CONNECTED_LINE).await;
@@ -378,7 +377,7 @@ async fn our_caller_receives(key_len: usize) {
                 format!("srt://:{port}?{}", libsrt_crypto(key_len)),
             ]
         });
-    let _libsrt = KillOnDrop(child);
+    let _libsrt = child;
     let relay = Relay::to(SocketAddr::from(([127, 0, 0, 1], listen_port))).await;
     let mut caller = connect_through(&relay, key_len).await;
     wait_for_libsrt_line(listen_port, LIBSRT_LISTENER_TARGET_CONNECTED_LINE).await;
@@ -417,7 +416,7 @@ async fn our_listener_receives(key_len: usize) {
             format!("srt://{}?{}", relay.addr, libsrt_crypto(key_len)),
         ]
     });
-    let _libsrt = KillOnDrop(child);
+    let _libsrt = child;
     let mut receiver = accepting.await.expect("accept task");
     wait_for_libsrt_line(source_port, LIBSRT_CALLER_TARGET_CONNECTED_LINE).await;
     let received = feed_and_receive(source_port, &mut receiver).await;
@@ -442,7 +441,7 @@ async fn our_listener_sends(key_len: usize) {
             format!("udp://127.0.0.1:{discard_port}"),
         ]
     });
-    let _libsrt = KillOnDrop(child);
+    let _libsrt = child;
     let mut sender = accepting.await.expect("accept task");
     send_waves(&mut sender).await;
     let received = recv_udp(&discard).await;

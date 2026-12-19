@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).
+
 ### Added
 
 - AC-3 / E-AC-3 syncframe salvage from a damaged PES unit (#5053): under either `UnitLossPolicy` a damaged AC-3 / E-AC-3 unit (a continuity gap caught it, or a bounded unit closed short) is kept frame by frame — each syncframe whose own `crc2` verifies (`broadcast_bitstream::ac3_syncframe`'s check, ATSC A/52-2018 / ETSI TS 102 366 §4.4.5.2, §E.2.2) is delivered and only the broken ones are dropped, each as an `audio frame` `Damage` report. A syncframe whose CRC fails is never delivered under `DeliverFlagged` either (a decoder cannot conceal a corrupt audio frame the way it conceals a damaged video slice); a dropped syncframe keeps its slot on the frame-exact cursor (its time passes, nothing is emitted, one `Damage` report), so the frames after it keep their own timestamps and the track continues on the wire timeline, and the E-AC-3 config probe is now built only from CRC-verified frames, so a lossy E-AC-3 PID with no CRC-valid frame is not announced.

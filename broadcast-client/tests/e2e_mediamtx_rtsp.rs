@@ -9,10 +9,10 @@ use std::fs;
 use std::io::{ErrorKind, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
-use test_fixtures::process::free_tcp_port;
+use test_fixtures::process::{KillOnDrop, free_tcp_port, spawn_group};
 use url::Url;
 
 use broadcast_core::stage;
@@ -36,6 +36,8 @@ const FIXTURE: &str = "ts/h264-aac.ts";
 const STREAM_PATH: &str = "live";
 static SERVER_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 const PUBLISHER_WARMUP: Duration = Duration::from_secs(4);
+/// Hard deadline for the one-shot `ffmpeg` encode and remux runs in this file.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 const SOURCE_LOOPS: &str = "12";
 const SOURCE_SECONDS: &str = "30";
 const RUN: Duration = Duration::from_secs(15);
@@ -81,17 +83,6 @@ const SR_REPORT_SPACING_SECONDS: f64 = 1.0;
 /// The report time after which the drift test's video origin carries its move.
 const SR_RELATIVE_MOVE_AFTER_SECONDS: f64 = 101.0;
 
-struct Tool {
-    child: Child,
-}
-
-impl Drop for Tool {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
 fn on_path(name: &str) -> Option<PathBuf> {
     test_fixtures::process::tool_path(name)
 }
@@ -117,15 +108,12 @@ fn write_config(dir: &Path, rtsp_port: u16) -> PathBuf {
     path
 }
 
-fn spawn_quiet(cmd: &mut Command, dir: &Path) -> Tool {
-    let child = cmd
-        .current_dir(dir)
+fn spawn_quiet(cmd: &mut Command, dir: &Path) -> KillOnDrop {
+    cmd.current_dir(dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn tool");
-    Tool { child }
+        .stderr(Stdio::null());
+    spawn_group(cmd).expect("spawn tool")
 }
 
 const RTP_TS_OFFSET: usize = 4;
@@ -410,7 +398,9 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
     let dir = test_fixtures::process::scratch_dir("e2e-mediamtx-rtsp");
     let port = free_tcp_port();
     let config = write_config(&dir, port);
-    let _server = spawn_quiet(Command::new(mediamtx).arg(&config), &dir);
+    let mut server = Command::new(mediamtx);
+    server.arg(&config);
+    let _server = spawn_quiet(&mut server, &dir);
     tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -434,19 +424,23 @@ fn run_case(label: &str, reencode_video: Option<&[&str]>, expect_reorder: bool) 
     encode
         .args(["-c:a", "aac", "-b:a", "128k", "-f", "matroska"])
         .arg(&source);
-    let status = encode.status().expect("run ffmpeg encode");
+    let status = test_fixtures::process::output_bounded(&mut encode, TOOL_DEADLINE)
+        .expect("run ffmpeg encode")
+        .status;
     if !status.success() {
         bail("ffmpeg could not build the test source (libx264 missing?)");
         return;
     }
     let truth_ts = dir.join("truth.ts");
-    let status = Command::new(&ffmpeg)
+    let mut remux = Command::new(&ffmpeg);
+    remux
         .args(["-v", "error", "-y", "-i"])
         .arg(&source)
         .args(["-c", "copy", "-f", "mpegts"])
-        .arg(&truth_ts)
-        .status()
-        .expect("run ffmpeg remux");
+        .arg(&truth_ts);
+    let status = test_fixtures::process::output_bounded(&mut remux, TOOL_DEADLINE)
+        .expect("run ffmpeg remux")
+        .status;
     assert!(status.success(), "ffmpeg could not remux the source to TS");
     let truth = Truth::from_media(
         &test_harness::collect::media_from_ts(&fs::read(&truth_ts).expect("read truth.ts")[..])

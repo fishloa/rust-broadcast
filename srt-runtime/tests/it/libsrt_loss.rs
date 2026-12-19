@@ -477,7 +477,7 @@ async fn libsrt_listener_naks_are_served_by_our_sender() {
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
-        let mut _libsrt = KillOnDrop(libsrt);
+        let mut _libsrt = libsrt;
         let relay = Relay::spawn(
             format!("127.0.0.1:{listen_port}").parse().unwrap(),
             drop_pattern,
@@ -545,7 +545,7 @@ async fn retransmissions_to_libsrt_carry_the_first_transmission_timestamp() {
                 format!("udp://127.0.0.1:{discard_port}"),
             ]
         });
-        let _libsrt = KillOnDrop(libsrt);
+        let _libsrt = libsrt;
         let relay = Relay::spawn(
             format!("127.0.0.1:{listen_port}").parse().unwrap(),
             drop_pattern,
@@ -739,7 +739,6 @@ async fn our_listener_behind_a_relay(
             format!("srt://127.0.0.1:{}?{libsrt_options}", relay.front_port),
         ]
     });
-    let libsrt = KillOnDrop(libsrt);
     let receiver = tokio::time::timeout(Duration::from_secs(120), accept)
         .await
         .expect("accept timed out")

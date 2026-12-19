@@ -39,7 +39,8 @@
 
 use std::path::Path;
 use std::process::Command;
-use test_fixtures::process::tool_available;
+use std::time::Duration;
+use test_fixtures::process::{output_bounded, tool_available};
 
 use serde_json::Value;
 use test_harness::cli_run::{Output, run_bytes};
@@ -54,15 +55,19 @@ fn ts_fixture() -> Vec<u8> {
 
 use test_fixtures::process::scratch_dir;
 
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
+
 // ── External-tool availability gate ─────────────────────────────────────────
 
 fn ffprobe_has_demuxer(name: &str) -> bool {
-    Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-demuxers")
-        .output()
-        .is_ok_and(|out| {
-            test_fixtures::process::lists_demuxer(&String::from_utf8_lossy(&out.stdout), name)
-        })
+    output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe")).arg("-demuxers"),
+        TOOL_DEADLINE,
+    )
+    .is_ok_and(|out| {
+        test_fixtures::process::lists_demuxer(&String::from_utf8_lossy(&out.stdout), name)
+    })
 }
 
 /// Whether a missing oracle tool must fail the run instead of skipping it.
@@ -100,18 +105,20 @@ fn ffprobe_json(path: &Path) -> Value {
 }
 
 fn ffprobe_json_with(program: &std::ffi::OsStr, path: &Path) -> Value {
-    let out = Command::new(program)
-        .args([
-            "-v",
-            "error",
-            "-show_format",
-            "-show_streams",
-            "-of",
-            "json",
-        ])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe");
+    let out = output_bounded(
+        Command::new(program)
+            .args([
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     assert!(
         out.status.success(),
         "ffprobe rejected {}: stderr={}",
@@ -570,20 +577,22 @@ fn mutated_cmaf_output_fails_the_gate() {
     let path = dir.join("broken.mp4");
     std::fs::write(&path, &bytes).unwrap();
 
-    let probe_ok = Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_format",
-            "-show_streams",
-            "-of",
-            "json",
-        ])
-        .arg(&path)
-        .output()
-        .expect("spawn ffprobe")
-        .status
-        .success();
+    let probe_ok = output_bounded(
+        Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+            ])
+            .arg(&path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe")
+    .status
+    .success();
     assert!(
         !probe_ok,
         "a truncated/corrupted CMAF artefact must NOT pass ffprobe — \

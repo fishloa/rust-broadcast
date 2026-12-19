@@ -12,10 +12,14 @@
 //! (`frag_offsets`), so this proves the demuxer's side of the same rule set.
 #![cfg(feature = "std")]
 use broadcast_core::ids::TrackId;
+use std::time::Duration;
+use test_fixtures::process::output_bounded;
 use test_harness::collect::Collected as Media;
 use transmux::CodecConfig;
 
 const DIR: &str = "mp4/cenc-layouts";
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 fn read(name: &str) -> Vec<u8> {
     let p = test_fixtures::path(&format!("{}/{}", DIR, name));
@@ -328,10 +332,11 @@ fn patch_tfhd_base_and_offset(moof: &mut [u8], base: u64) {
 /// something no real reader accepts. Skips without `ffprobe`.
 #[test]
 fn truncated_tail_matches_ffprobe_success() {
-    if std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .arg("-version")
-        .output()
-        .is_err()
+    if output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).arg("-version"),
+        TOOL_DEADLINE,
+    )
+    .is_err()
     {
         eprintln!("SKIP truncated_tail_matches_ffprobe_success: ffprobe not on PATH");
         return;
@@ -343,8 +348,8 @@ fn truncated_tail_matches_ffprobe_success() {
     let path_scratch = test_fixtures::process::scratch_dir("transmux-w26");
     let path = path_scratch.join("file.mp4");
     std::fs::write(&path, &truncated).expect("write");
-    let probe = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
+    let probe = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe")).args([
             "-v",
             "error",
             "-show_entries",
@@ -352,9 +357,10 @@ fn truncated_tail_matches_ffprobe_success() {
             "-of",
             "csv",
             path.to_str().expect("utf-8 path"),
-        ])
-        .output()
-        .expect("run ffprobe");
+        ]),
+        TOOL_DEADLINE,
+    )
+    .expect("run ffprobe");
     let stdout = String::from_utf8_lossy(&probe.stdout).into_owned();
     let _ = std::fs::remove_file(&path);
     assert!(

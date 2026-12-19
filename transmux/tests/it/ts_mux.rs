@@ -17,10 +17,14 @@ use crate::ts_psi::{
 use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
 use mpeg_ts::ts::TsPacket;
-use test_fixtures::process::tool_available;
+use std::time::Duration;
+use test_fixtures::process::{output_bounded, tool_available};
 use test_harness::collect::Collected as Media;
 use transmux::ir::DataIdentity;
 use transmux::pipeline::CodecConfig;
+
+/// Hard deadline for one `ffprobe` oracle run.
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 use test_harness::values::timescale;
 // ── Fixture + pipeline ───────────────────────────────────────────────────────
@@ -669,21 +673,23 @@ fn too_many_elementary_streams_is_refused() {
 
 /// Run `ffprobe -count_frames` and return the video frame count.
 fn ffprobe_video_frames(path: &std::path::Path) -> u64 {
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-count_frames",
-            "-select_streams",
-            "v",
-            "-show_entries",
-            "stream=nb_read_frames",
-            "-of",
-            "csv=p=0",
-        ])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-count_frames",
+                "-select_streams",
+                "v",
+                "-show_entries",
+                "stream=nb_read_frames",
+                "-of",
+                "csv=p=0",
+            ])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     assert!(out.status.success(), "ffprobe rejected {}", path.display());
     String::from_utf8_lossy(&out.stdout)
         .lines()
@@ -693,11 +699,13 @@ fn ffprobe_video_frames(path: &std::path::Path) -> u64 {
 
 /// Count the AVC access-unit delimiters ffprobe reports (`-show_frames`).
 fn ffprobe_aud_frames(path: &std::path::Path) -> usize {
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args(["-v", "error", "-select_streams", "v", "-show_frames"])
-        .arg(path)
-        .output()
-        .expect("spawn ffprobe");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args(["-v", "error", "-select_streams", "v", "-show_frames"])
+            .arg(path),
+        TOOL_DEADLINE,
+    )
+    .expect("spawn ffprobe");
     // ffprobe does not label AUDs, so count the frames whose pict_type is set —
     // every access unit ffprobe can split is one the AUD delimited.
     String::from_utf8_lossy(&out.stdout)

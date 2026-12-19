@@ -179,6 +179,12 @@ pub fn kill_group(pgid: u32) {
 /// `test_fixtures::process`; drop then only kills the pid.
 pub struct KillOnDrop(pub Child);
 
+impl std::fmt::Debug for KillOnDrop {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("KillOnDrop").field(&self.0.id()).finish()
+    }
+}
+
 impl KillOnDrop {
     /// The wrapped child's process id.
     #[must_use]

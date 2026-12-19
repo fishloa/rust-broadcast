@@ -175,20 +175,26 @@ fn apply(
     Ok(end)
 }
 
+/// How long the example waits on `ffprobe` before giving the check up.
+const PROBE_DEADLINE: Duration = Duration::from_secs(60);
+
 fn probe(path: &str) {
-    let status = Command::new(
-        std::env::var_os("RUST_BROADCAST_FFPROBE").unwrap_or_else(|| "ffprobe".into()),
+    let status = test_fixtures::process::output_bounded(
+        Command::new(
+            std::env::var_os("RUST_BROADCAST_FFPROBE").unwrap_or_else(|| "ffprobe".into()),
+        )
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_name,width,height",
+            "-of",
+            "compact",
+            path,
+        ]),
+        PROBE_DEADLINE,
     )
-    .args([
-        "-v",
-        "error",
-        "-show_entries",
-        "stream=codec_name,width,height",
-        "-of",
-        "compact",
-        path,
-    ])
-    .status();
+    .map(|out| out.status);
     match status {
         Ok(status) if status.success() => println!("ffprobe read {path}"),
         Ok(status) => println!("SKIPPED ffprobe check: exited {status}"),

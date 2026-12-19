@@ -29,7 +29,7 @@ use rtmp_runtime::ids::Timestamp;
 use rtmp_runtime::io::{AsyncRtmpClient, AsyncRtmpServer, RtmpClientConfig, RtmpServerConfig};
 use rtmp_runtime::server::ServerEvent;
 use rtmp_runtime::target::RtmpTarget;
-use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, free_tcp_port, output_bounded};
+use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, free_tcp_port, output_bounded, spawn_group};
 
 const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 /// How many times the file's media is published back to back at most, while
@@ -63,7 +63,8 @@ async fn ffmpeg_publishes_ertmp_hevc_and_opus_this_server_reads() {
     .await
     .expect("bind");
     let port = server.local_addr().expect("local_addr").port();
-    let mut ffmpeg = Command::new(ffmpeg_program)
+    let mut ffmpeg_cmd = Command::new(ffmpeg_program);
+    ffmpeg_cmd
         .args([
             "-loglevel",
             "error",
@@ -87,9 +88,8 @@ async fn ffmpeg_publishes_ertmp_hevc_and_opus_this_server_reads() {
         ])
         .arg(format!("rtmp://127.0.0.1:{port}/app/key"))
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("spawn ffmpeg");
+        .stderr(Stdio::null());
+    let mut ffmpeg = spawn_group(&mut ffmpeg_cmd).expect("spawn ffmpeg");
 
     let mut conn = server.accept().await.expect("accept").into_connection();
     let mut flv = Vec::new();
@@ -104,9 +104,9 @@ async fn ffmpeg_publishes_ertmp_hevc_and_opus_this_server_reads() {
     };
     let outcome = tokio::time::timeout(Duration::from_secs(40), drive).await;
     if outcome.is_err() {
-        let _ = ffmpeg.kill();
+        ffmpeg.kill_group();
     }
-    let _ = ffmpeg.wait();
+    let _ = ffmpeg.0.wait();
     assert!(outcome.is_ok(), "publish wedged: no end-of-stream in 40 s");
 
     let header = FlvHeader::parse(&flv).expect("the session's FLV header");

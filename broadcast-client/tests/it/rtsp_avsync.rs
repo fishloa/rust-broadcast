@@ -486,12 +486,14 @@ fn the_final_offset_is_the_true_offset_whenever_the_first_sender_report_arrives(
 
 const GENERATED_SECONDS: &str = "12";
 const GENERATED_LOOPS: &str = "6";
+/// Hard deadline for generating the three-B-frame fixture with `ffmpeg`.
+const TOOL_DEADLINE: std::time::Duration = std::time::Duration::from_secs(60);
 
 fn three_b_frame_fixture() -> Option<(MediaFixture, test_harness::collect::Collected)> {
     let dir = test_fixtures::process::scratch_dir("rtsp-avsync-3b");
     let out: PathBuf = dir.join("source.ts");
-    let status = Command::new(test_fixtures::process::tool("ffmpeg"))
-        .args(["-v", "error", "-y", "-stream_loop", GENERATED_LOOPS, "-i"])
+    let mut cmd = Command::new(test_fixtures::process::tool("ffmpeg"));
+    cmd.args(["-v", "error", "-y", "-stream_loop", GENERATED_LOOPS, "-i"])
         .arg(test_fixtures::path("ts/h264-aac.ts"))
         .args(["-t", GENERATED_SECONDS])
         .args(["-c:v", "libx264", "-preset", "veryfast", "-bf", "3"])
@@ -506,8 +508,8 @@ fn three_b_frame_fixture() -> Option<(MediaFixture, test_harness::collect::Colle
             "-f",
             "mpegts",
         ])
-        .arg(&out)
-        .status();
+        .arg(&out);
+    let status = test_fixtures::process::output_bounded(&mut cmd, TOOL_DEADLINE).map(|o| o.status);
     let fixture = match status {
         Ok(s) if s.success() => {
             let data = std::fs::read(&out).expect("read generated source");

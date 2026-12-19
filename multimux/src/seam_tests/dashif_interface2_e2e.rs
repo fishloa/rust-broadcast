@@ -16,7 +16,7 @@ use std::process::Command;
 use std::time::Duration;
 
 use reqwest::StatusCode;
-use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool};
+use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, output_bounded, require_tool, spawn_group};
 
 use crate::config::{Config, InputSpec, Interface2StoreFull, OutputAuthSpec, Route};
 use crate::dvr::DvrConfig;
@@ -952,7 +952,7 @@ async fn a_get_during_a_chunked_ffmpeg_upload_follows_it() {
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
-    let ffmpeg = test_fixtures::process::KillOnDrop(realtime.spawn().expect("ffmpeg starts"));
+    let ffmpeg = spawn_group(&mut realtime).expect("ffmpeg starts");
     let path = "/live/chunk-stream0-00002.m4s";
     let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     let response = loop {

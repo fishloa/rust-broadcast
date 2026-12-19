@@ -1,4 +1,4 @@
-use test_fixtures::process::free_udp_port;
+use test_fixtures::process::{free_udp_port, spawn_group};
 
 const LIBSRT_SPAWN_ATTEMPTS: usize = 6;
 const LIBSRT_READY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
@@ -35,20 +35,19 @@ static LIBSRT_STDERR: std::sync::Mutex<Vec<(u16, Vec<String>)>> = std::sync::Mut
 fn spawn_libsrt_ready(
     ready: &[&str],
     args: impl Fn(u16) -> Vec<String>,
-) -> (std::process::Child, u16) {
+) -> (test_fixtures::process::KillOnDrop, u16) {
     let mut bind_failures = Vec::new();
     for _ in 0..LIBSRT_SPAWN_ATTEMPTS {
         let mut captured = Vec::new();
         let port = free_udp_port();
-        let mut child = std::process::Command::new(test_fixtures::process::tool("srt-live-transmit"))
-            .args(["-verbose", "-loglevel:debug", "-lfa:chn-mgmt"])
+        let mut cmd = std::process::Command::new(test_fixtures::process::tool("srt-live-transmit"));
+        cmd.args(["-verbose", "-loglevel:debug", "-lfa:chn-mgmt"])
             .args(args(port))
             .stdin(std::process::Stdio::null())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .expect("spawn srt-live-transmit");
-        let stderr = child.stderr.take().expect("piped stderr");
+            .stderr(std::process::Stdio::piped());
+        let mut child = spawn_group(&mut cmd).expect("spawn srt-live-transmit");
+        let stderr = child.0.stderr.take().expect("piped stderr");
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
             use std::io::BufRead;
@@ -80,7 +79,7 @@ fn spawn_libsrt_ready(
                     }
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
-                    let _ = child.wait();
+                    let _ = child.0.wait();
                     assert!(
                         captured.iter().any(|line| LIBSRT_BIND_FAILED_LINES
                             .iter()
@@ -92,8 +91,7 @@ fn spawn_libsrt_ready(
                     break;
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
+                    child.kill_group();
                     panic!(
                         "srt-live-transmit never reported {pending:?}; stderr:\n{}",
                         captured.join("\n")

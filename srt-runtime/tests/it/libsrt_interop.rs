@@ -62,7 +62,7 @@ fn spawn_libsrt_listener(
         args.push(format!("udp://127.0.0.1:{discard_port}"));
         args
     });
-    (KillOnDrop(child), port)
+    (child, port)
 }
 
 async fn recv_at_least(
@@ -261,7 +261,7 @@ async fn real_libsrt_caller_completes_handshake_and_data_with_our_listener() {
                 format!("srt://127.0.0.1:{}", bound_addr.port()),
             ]
         });
-        let _caller = KillOnDrop(caller);
+        let _caller = caller;
 
         // libsrt binds its `udp://` source before it connects, so once the
         // connection is accepted, feeding that source cannot race its startup.
@@ -403,7 +403,7 @@ async fn our_listener_sees_libsrts_shutdown() {
                 format!("srt://127.0.0.1:{}", bound_addr.port()),
             ]
         });
-        let _caller = KillOnDrop(caller);
+        let _caller = caller;
         let mut accepted = tokio::time::timeout(Duration::from_secs(120), accept_jh)
             .await
             .expect("accept timed out")
@@ -561,7 +561,7 @@ async fn libsrt_caller_survives_a_lost_conclusion_response() {
                 format!("srt://127.0.0.1:{}", relay.front_port),
             ]
         });
-        let _caller = KillOnDrop(caller);
+        let _caller = caller;
 
         let mut receiver = tokio::time::timeout(Duration::from_secs(120), accepted_rx.recv())
             .await

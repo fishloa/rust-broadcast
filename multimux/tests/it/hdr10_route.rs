@@ -7,13 +7,17 @@
 //! `ProgramSegmenter::pump` over a `Trunk`, read back through the axum router.
 //! External tools skip loudly when absent.
 
+use std::time::Duration;
+
 use crate::support::hdr_route::{
     Source, contains, dump_route, init_bytes, load, master_text, route_app, route_app_from,
     scratch, validator_comments,
 };
-use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, msv, require_tool};
+use test_fixtures::process::{REQUIRE_EXTERNAL_TOOLS, msv, output_bounded, require_tool};
 
 use broadcast_hls::MasterPlaylist;
+
+const TOOL_DEADLINE: Duration = Duration::from_secs(60);
 
 const HDR_FIXTURE: &str = "video/hdr10/meridian-hdr10-60f.ts";
 const SDR_FIXTURE: &str = "ts/hevc/main10.ts";
@@ -130,18 +134,20 @@ async fn ffprobe_reads_mastering_display_and_content_light_level() {
     }
     let file = dir.join("joined.mp4");
     std::fs::write(&file, joined).unwrap();
-    let out = std::process::Command::new(test_fixtures::process::tool("ffprobe"))
-        .args([
-            "-v",
-            "error",
-            "-show_streams",
-            "-show_frames",
-            "-read_intervals",
-            "%+#1",
-        ])
-        .arg(&file)
-        .output()
-        .expect("ffprobe");
+    let out = output_bounded(
+        std::process::Command::new(test_fixtures::process::tool("ffprobe"))
+            .args([
+                "-v",
+                "error",
+                "-show_streams",
+                "-show_frames",
+                "-read_intervals",
+                "%+#1",
+            ])
+            .arg(&file),
+        TOOL_DEADLINE,
+    )
+    .expect("ffprobe");
     let text = String::from_utf8_lossy(&out.stdout).to_string();
     for needle in [
         "color_transfer=smpte2084",
