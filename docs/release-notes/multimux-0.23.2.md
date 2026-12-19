@@ -2,6 +2,23 @@
 
 _Released 2026-12-19._
 
+A new `udp_push` output sends the route's MPEG-2 TS to a `udp://` (raw TS) or `rtp://` (RFC 2250) destination, every TS push (RTSP, UDP and RTP) is paced by the `buffering-runtime` PCR pacer on the live-edge preset, RTSP push stamps RTP timestamps from the PCR transmission schedule, and the live origin now delivers a damaged MPEG-TS unit flagged by default. RTMP push sends `FCUnpublish`/`deleteStream` on a graceful close.
+
+## Highlights
+
+- **`udp_push` output** (#5018): 1 to 7 whole TS packets per datagram (default 7) or RFC 2250 RTP with timestamps from the transmission-time PCR clock; `send_ttl` and `send_interface` are accepted on `udp_push` only, and an `rtp://` destination sends RTCP sender reports to port + 1 (port 65535 is refused for `rtp://`). The CLI gains `--udp-push <URL>`.
+- **PCR pacing for every TS push** (#5018): each packet leaves at its own PCR time on one `tokio::time::Instant` epoch per connection, a discontinuity or `PCR_PID` change re-anchors the pacer, nothing is re-timed and no PCR is rewritten; the push flush timeout now bounds each wire write, not the paced flush.
+- **RTSP push RTP timestamps** (#5020): each RTP packet is stamped from the muxer's `PcrTimeline` at its first TS byte (RFC 2250 §2, ETSI TS 102 034 Annex A), offset by a random per-connection initial timestamp; the RTCP sender report follows the first RTP packet and pairs its NTP and RTP timestamps.
+- **Decode-ordered TS push** (#5022): `TsPushMux` feeds `TsMuxStage` through `InterleaveStage`, so PCR-only fills follow stream time; a graceful close finishes the muxer before the transport closes, bounded by `PUSH_CLOSE_FLUSH_TIMEOUT`.
+- **Damaged units flagged by default** (#5053): `Config::damaged_units` defaults to `UnitLossPolicy::DeliverFlagged` (a config without the key now delivers the damaged unit with `SampleFlags::damaged` and a `Damage` report instead of dropping it; `"drop"` states the strict choice), and the TS sources and dialers default to `DeliverFlagged`.
+- **Graceful RTMP close** (#5028): `RtmpTransport` sends `FCUnpublish` then `deleteStream` through `rtmp-runtime` before dropping the TCP connection, after the FLV tail.
+
+## Upgrading
+
+A configuration without `damaged_units` now delivers a damaged TS unit flagged instead of dropping it; set `"damaged_units": "drop"` to keep the strict behaviour. `MediaMuxer::flush` is replaced by `drain_ready` and `finish`, and `PushTransportEgress::flush_mux` by `drain_ready` and `finish`; `PushTransport::write_message_within(message, limit)` and `PushTransport::resumes_interrupted_writes` are new with defaults, so existing transport implementations compile. No other API break.
+
+## Changes in detail
+
 ### Changed
 
 - Test-only: external tools are spawned through `test_fixtures::process` (`output_bounded`/`spawn_group`), which runs them in their own process group with a parent-death watchdog, so a test process killed on timeout no longer leaves tools or shell grandchildren running (#4874).

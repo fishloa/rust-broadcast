@@ -2,6 +2,17 @@
 
 _Released 2026-12-19._
 
+PCR and unit reassembly additions: `pcr::PcrTimeline` is the byte-arrival timeline of one programme's transport stream (interpolating by byte position between PCRs, on a confirming or immediate anchor), `unit::UnitReassembler` now serves pointer-less carriers such as PES over TS and reports every loss as a typed `unit::Loss`, and `OnGap::HandOut` hands a gap-caught unit's bytes to the caller without ever making it a complete unit.
+
+## Highlights
+
+- **`pcr::PcrTimeline`** (#5020, #5021): the PCR timeline a TS muxer or pusher reads to place bytes in time; `new_confirming` holds an unflagged PCR step back until the next PCR confirms or refutes it, `place` puts a caller-parsed PCR on the timeline without a second push, and `anchor` reports the current anchor. `new` keeps its immediate re-anchor.
+- **`unit::UnitReassembler` extensions** (#5048, #5053): `UnitStart::Direct` for payloads with no pointer field, `UnitLength::OpenEnded`, `Loss`/`take_loss`, `close_open_unit`, `push_buffered` and `OnGap::HandOut` with `pop_lost`. Additive: every existing caller compiles and behaves unchanged.
+
+All additive; no API break.
+
+## Changes in detail
+
 ### Added
 
 - `pcr::PcrTimeline::new_confirming` and `pcr::Placement::Unconfirmed`: a timeline that holds an unflagged PCR step outside `0..=max_step` back instead of re-anchoring on it; the next PCR either confirms the jump (a forward step within `max_step` from the held-back value re-anchors and reports `PcrEvent::Jump` at the held-back packet's position) or is back on the old time base (an ordinary forward step: the held-back PCR was a lone outlier). A flagged PCR and a `PCR_PID` change still re-anchor at once. `new` keeps its immediate re-anchor, so every existing caller is unchanged (#5021).

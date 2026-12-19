@@ -2,6 +2,10 @@
 
 _Released 2026-12-19._
 
+Lockstep release; no functional changes.
+
+## Changes in detail
+
 ### Changed
 - Dependency/epoch bump only; no functional change.
 

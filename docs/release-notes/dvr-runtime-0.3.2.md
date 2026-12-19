@@ -2,6 +2,10 @@
 
 _Released 2026-12-19._
 
+Rebuilt against the 2026-12-19 wave; no API change (follows broadcast-net, media-plane, mpeg-ts, transmux and dvb-si).
+
+## Changes in detail
+
 ### Changed
 - Dependency/epoch bump only (follows broadcast-net, media-plane, mpeg-ts, transmux, dvb-si); no functional change.
 
