@@ -1986,7 +1986,7 @@ impl HlsClient {
             }
         };
         let map = MapTag {
-            uri: hint_uri.to_owned(),
+            uri: String::from(hint_uri),
             byte_range: range.map(|range| SubRange {
                 length: range.len(),
                 offset: Some(range.offset()),
