@@ -55,9 +55,11 @@ fn drive(data: &[u8], config: ReaderConfig) -> isobmff::Result<Drive> {
     Ok(drive)
 }
 
-fn fixture(rel: &str) -> Vec<u8> {
-    let path = test_fixtures::require(&format!("mp4/{rel}"), "quicktime").expect("fixture");
-    std::fs::read(&path).expect("fixture bytes")
+/// `Some(bytes)` for a fixture in either tier, `None` after the loud skip
+/// line when only the private tier holds it and that tier is unavailable.
+fn fixture(rel: &str) -> Option<Vec<u8>> {
+    let path = test_fixtures::require(&format!("mp4/{rel}"), "quicktime")?;
+    Some(std::fs::read(&path).expect("fixture bytes"))
 }
 
 fn entry<'a>(track: &'a TrackInfo, fourcc: &[u8; 4]) -> &'a SampleEntryVariant {
@@ -106,7 +108,9 @@ const LAVF_PCM_SAMPLES: u32 = 96000;
 
 #[test]
 fn a_lavf_quicktime_aac_track_is_a_version_1_wave_description() {
-    let data = fixture("quicktime/lavf-aac-tmcd.mov");
+    let Some(data) = fixture("quicktime/lavf-aac-tmcd.mov") else {
+        return;
+    };
     let drive = drive(
         &data,
         ReaderConfig::new(test_harness::isobmff_limits()).with_order(SampleOrder::File),
@@ -179,7 +183,9 @@ fn assert_timecode_entry(tmcd: &TimecodeEntry) {
 
 #[test]
 fn a_quicktime_pcm24_track_is_a_version_1_in24_entry() {
-    let data = fixture("quicktime/lavf-pcm24.mov");
+    let Some(data) = fixture("quicktime/lavf-pcm24.mov") else {
+        return;
+    };
     let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
     assert_eq!(drive.tracks.len(), 1);
     let SampleEntryVariant::QuickTimeSound(sound) = entry(&drive.tracks[0], b"in24") else {
@@ -204,7 +210,9 @@ fn a_quicktime_pcm24_track_is_a_version_1_in24_entry() {
 
 #[test]
 fn an_iphone_live_photo_reads_every_track() {
-    let data = fixture("quicktime/iphone-x-live-photo.mov");
+    let Some(data) = fixture("quicktime/iphone-x-live-photo.mov") else {
+        return;
+    };
     let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
     assert_eq!(drive.brand.expect("ftyp").major_brand, *b"qt  ");
     let fourccs: Vec<[u8; 4]> = drive
@@ -292,7 +300,9 @@ fn keys_of(entry: &[u8]) -> Option<isobmff::metadata::keys::Keys> {
 
 #[test]
 fn a_camera_timecode_track_and_its_gmhd_are_typed() {
-    let data = fixture("camera/gopro-karma.mp4");
+    let Some(data) = fixture("camera/gopro-karma.mp4") else {
+        return;
+    };
     let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
     let timecode = drive
         .tracks
@@ -323,7 +333,9 @@ fn a_camera_timecode_track_and_its_gmhd_are_typed() {
 
 #[test]
 fn a_file_without_ftyp_still_reads() {
-    let mut data = fixture("quicktime/lavf-aac-tmcd.mov");
+    let Some(mut data) = fixture("quicktime/lavf-aac-tmcd.mov") else {
+        return;
+    };
     let at = find_top(&data, b"ftyp").expect("ftyp");
     data[at + 4..at + 8].copy_from_slice(b"free");
     let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits()))
@@ -403,7 +415,7 @@ const QUICKTIME_FIXTURES: &[&str] = &[
 #[test]
 fn every_quicktime_atom_serialises_back_to_its_bytes() {
     for rel in QUICKTIME_FIXTURES {
-        let data = fixture(rel);
+        let Some(data) = fixture(rel) else { return };
         for box_bytes in cut_boxes(&data, b"gmhd") {
             let atom = GmhdAtom::parse_box(box_bytes).expect("gmhd");
             assert_eq!(atom.try_to_bytes().expect("gmhd bytes"), box_bytes, "{rel}");
@@ -445,7 +457,7 @@ fn quicktime_entry(entry: &SampleEntryVariant) -> bool {
 #[test]
 fn quicktime_sample_entries_serialise_back_to_the_file_bytes() {
     for rel in QUICKTIME_FIXTURES {
-        let data = fixture(rel);
+        let Some(data) = fixture(rel) else { return };
         let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
         let mut checked = 0usize;
         for track in &drive.tracks {
@@ -469,7 +481,7 @@ fn quicktime_sample_entries_serialise_back_to_the_file_bytes() {
 #[test]
 fn track_info_bodies_match_the_file() {
     for rel in QUICKTIME_FIXTURES {
-        let data = fixture(rel);
+        let Some(data) = fixture(rel) else { return };
         let drive = drive(&data, ReaderConfig::new(test_harness::isobmff_limits())).expect("read");
         let tracks = moov_tracks(&data);
         assert_eq!(tracks.len(), drive.tracks.len(), "{rel}");
