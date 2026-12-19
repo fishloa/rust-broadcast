@@ -60,9 +60,6 @@ const GROUPS_BASE: usize = 2;
 const MIN_PRES_BYTES: usize = 1;
 /// `presentation_config_v1 == 0x06` forces `b_add_emdf_substreams` and skips
 /// the body (§E.10.1).
-/// `presentation_version` of `ac4_presentation_v0_dsi()` (handled as an
-/// opaque body here: TS 103 190-1 defines it).
-const PRESENTATION_VERSION_V0: u8 = 0;
 /// `presentation_version` of `ac4_presentation_v1_dsi()`.
 const PRESENTATION_VERSION_V1: u8 = 1;
 const CONFIG_V1_EMDF: u8 = 0x06;
@@ -452,7 +449,7 @@ pub(super) fn parse_presentation(r: &mut Reader<'_>) -> Result<Ac4DsiPresentatio
             let _ = take_bytes(r, skip)?;
             Ok(Ac4DsiPresentation::V1(p))
         }
-        PRESENTATION_VERSION_V0 | _ => {
+        _ => {
             let body = take_bytes(r, pres_bytes)?;
             Ok(Ac4DsiPresentation::Opaque {
                 version: presentation_version,
@@ -838,6 +835,11 @@ fn v1_body(p: &Ac4PresentationV1Dsi) -> Result<Vec<u8>> {
                     for g in groups {
                         g.write(&mut w)?;
                     }
+                }
+                other if other > CONFIG_V1_ARBITRARY => {
+                    // §E.10.1: `n_skip_bytes` (7 bits) then that many bytes of
+                    // `skip_data`. The model writes it empty.
+                    w.write_bits(0, N_SKIP_BYTES_BITS, "n_skip_bytes")?;
                 }
                 _ => {
                     return Err(Error::InvalidInput(

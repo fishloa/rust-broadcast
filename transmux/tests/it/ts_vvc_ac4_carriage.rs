@@ -267,7 +267,11 @@ fn ac4_ts_round_trip_returns_the_raw_frames_the_timing_and_the_dsi() {
 }
 
 #[test]
-fn ac4_descriptor_without_a_dsi_stays_an_opaque_data_track() {
+fn ac4_descriptor_without_a_dsi_types_ac4_and_a_non_ac4_payload_yields_no_track() {
+    // An AC-4 descriptor without `ac4_dsi` types the stream 0x06 stream as
+    // AC-4 (it is no longer opaque data); payloads that are not AC-4 sync
+    // frames cannot give the probe a TOC, so no track is announced (#5061
+    // part 3). The real AC-4 payload case is `ac4_toc_dsi.rs`.
     use transmux::pipeline::{DataCarriage, DataIdentity};
     let descriptor = vec![0x7F, 0x02, 0x15, 0x00];
     let timescale = Timescale::try_new(90_000).unwrap();
@@ -297,7 +301,10 @@ fn ac4_descriptor_without_a_dsi_stays_an_opaque_data_track() {
     let media = Media::new(vec![Track::new(spec, samples)], timescale);
     let ts = ts_mux_stage::mux(&media);
     let back = test_harness::collect::media_from_ts(&ts).expect("demux");
-    assert!(matches!(back.tracks[0].config(), CodecConfig::Data { .. }));
+    assert!(
+        back.tracks.is_empty(),
+        "an AC-4 descriptor without a DSI is not opaque data; a non-AC-4 payload resolves no track"
+    );
 }
 
 fn ffprobe_streams(ts: &[u8], name: &str) -> Option<serde_json::Value> {

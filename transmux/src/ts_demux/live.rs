@@ -702,7 +702,10 @@ pub(super) fn finalize_probe(
             ))
         }
         ConfigProbe::Ac4 => {
-            let dsi = ac4_dsi_from_descriptors(descriptors)?;
+            // The `ac4_dsi` the AC-4 descriptor carries when present; else
+            // built from the first sync frame's `ac4_toc()` (Annex E; TS
+            // 101 154 §6.6/§6.7 makes the descriptor's DSI optional).
+            let dsi = ac4_dsi_from_descriptors(descriptors).or_else(|| ac4_dsi_from_toc(latest))?;
             let timing = Ac4FrameTiming::from_dsi(&dsi).ok()?;
             let timescale = Timescale::try_new(timing.timescale()).ok()?;
             Some((

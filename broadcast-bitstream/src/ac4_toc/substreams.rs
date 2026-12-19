@@ -472,9 +472,6 @@ fn hsf_ext_substream_info(c: &mut Cursor<'_>, b_substreams_present: bool) -> Res
     Ok(())
 }
 
-/// The `n_lf_substreams == 5` condition that adds `variable_bits(2)`
-/// (§6.2.1.6).
-
 impl Ac4SubstreamInfoChan {
     /// Classified `channel_mode` (Table 56).
     #[must_use]

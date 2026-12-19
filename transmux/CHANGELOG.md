@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- AC-4 in MPEG-2 TS with no `ac4_dsi` (`StreamingTsDemux`, #5061): a `stream_type` 0x06 stream whose ES_info loop carries an AC-4 descriptor without an `ac4_dsi` or only a registration descriptor `'AC-4'` (ETSI TS 101 154 §6.6/§6.7, ETSI EN 300 468 §D.7) is typed as an AC-4 track instead of opaque data, with its `dac4` built from the first sync frame's `ac4_toc()` (ETSI TS 103 190-2 Annex E) through `broadcast_bitstream::ac4_dsi::Ac4DsiV1::from_toc`. A descriptor `ac4_dsi`, when present, still wins.
 - AC-3 / E-AC-3 syncframe salvage from a damaged PES unit (#5053): under either `UnitLossPolicy` a damaged AC-3 / E-AC-3 unit (a continuity gap caught it, or a bounded unit closed short) is kept frame by frame — each syncframe whose own `crc2` verifies (`broadcast_bitstream::ac3_syncframe`'s check, ATSC A/52-2018 / ETSI TS 102 366 §4.4.5.2, §E.2.2) is delivered and only the broken ones are dropped, each as an `audio frame` `Damage` report. A syncframe whose CRC fails is never delivered under `DeliverFlagged` either (a decoder cannot conceal a corrupt audio frame the way it conceals a damaged video slice); a dropped syncframe keeps its slot on the frame-exact cursor (its time passes, nothing is emitted, one `Damage` report), so the frames after it keep their own timestamps and the track continues on the wire timeline, and the E-AC-3 config probe is now built only from CRC-verified frames, so a lossy E-AC-3 PID with no CRC-valid frame is not announced.
 
 ### Changed

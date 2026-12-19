@@ -399,8 +399,7 @@ impl Codec {
                 Err(mpeg_ts::Error::DescriptorBodyTruncated { tag, .. }) => Some(tag),
                 Err(_) => None,
             });
-        if stream_type == STREAM_TYPE_PES_PRIVATE && ac4_dsi_from_descriptors(descriptors).is_some()
-        {
+        if stream_type == STREAM_TYPE_PES_PRIVATE && ac4_signalled_by_descriptors(descriptors) {
             return Codec::Ac4;
         }
         for tag in tags {
@@ -435,6 +434,58 @@ pub(super) fn ac4_dsi_from_descriptors(descriptors: &[u8]) -> Option<Vec<u8>> {
             Ac4FrameTiming::from_dsi(dsi).ok()?;
             Some(dsi.to_vec())
         })
+}
+
+/// `format_identifier` of the registration descriptor (ISO/IEC 13818-1
+/// §2.6.8) for AC-4 — `'AC-4'`.
+const AC4_FORMAT_IDENTIFIER: [u8; 4] = *b"AC-4";
+/// Descriptor tag of the registration descriptor (ISO/IEC 13818-1 §2.6.8).
+const DESC_TAG_REGISTRATION: u8 = 0x05;
+
+/// Whether the ES_info descriptor loop marks a `stream_type` `0x06` stream as
+/// AC-4: an AC-4 descriptor (ETSI EN 300 468 §D.7, with or without its
+/// `ac4_dsi`), or a registration descriptor with `format_identifier` `AC-4`
+/// (the carriage GPAC writes for an AC-4 elementary stream with no AC-4
+/// descriptor).
+pub(super) fn ac4_signalled_by_descriptors(descriptors: &[u8]) -> bool {
+    if ac4_dsi_from_descriptors(descriptors).is_some() {
+        return true;
+    }
+    RawDescriptorLoop::new(descriptors)
+        .entries()
+        .filter_map(core::result::Result::ok)
+        .any(|entry| match entry.tag {
+            DESC_TAG_DVB_EXTENSION => entry.body.first() == Some(&DESC_EXT_TAG_AC4),
+            DESC_TAG_REGISTRATION => {
+                let Some(body) =
+                    <dvb_si::descriptors::RegistrationDescriptor as broadcast_core::Parse>::parse(
+                        entry.raw,
+                    )
+                    .ok()
+                else {
+                    return false;
+                };
+                body.format_identifier == AC4_FORMAT_IDENTIFIER
+            }
+            _ => false,
+        })
+}
+
+/// The `ac4_dsi_v1()` built from the `ac4_toc()` of the first sync frame in
+/// `latest` (ETSI TS 103 190-2 Annex E; `ac4_toc` §6.2.1): the AC-4 track
+/// configuration when the PMT carries no `ac4_dsi` (ETSI TS 101 154 §6.6/§6.7
+/// makes the descriptor's DSI optional; the TOC of every frame carries the
+/// same information).
+pub(super) fn ac4_dsi_from_toc(latest: &[u8]) -> Option<Vec<u8>> {
+    let frames = broadcast_bitstream::ac4_syncframe::split_syncframes(latest);
+    let frame = frames.first()?;
+    let toc = broadcast_bitstream::ac4_toc::Ac4Toc::parse(frame.raw_frame()).ok()?;
+    let dsi = broadcast_bitstream::ac4_dsi::Ac4DsiV1::from_toc(&toc)
+        .into_dsi()
+        .to_bytes()
+        .ok()?;
+    Ac4FrameTiming::from_dsi(&dsi).ok()?;
+    Some(dsi)
 }
 
 /// Classify a [`Codec::Data`] `stream_type` as PES- or section-carried

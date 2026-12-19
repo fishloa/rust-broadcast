@@ -234,7 +234,7 @@ fn group_count_for_config(c: &mut Cursor<'_>, presentation_config: u16) -> Resul
         CONFIG_ARBITRARY => {
             let mut n =
                 u32::from(c.u8(GROUPS_MINUS2_BITS, "n_substream_groups_minus2")?) + GROUPS_BASE;
-            if n == u32::from(ARBITRARY_GROUPS_VAR) {
+            if n == ARBITRARY_GROUPS_VAR {
                 n += c.variable_bits(super::VAR_EXTENSION_WIDTH, "n_substream_groups")? as u32;
             }
             u16::try_from(n).map_err(|_| {
@@ -637,9 +637,7 @@ pub fn pres_ch_mode(
             let Ac4SubstreamKind::Channel(chan) = sub else {
                 return None;
             };
-            let Some(mode) = chan.channel_mode().ch_mode() else {
-                return None;
-            };
+            let mode = chan.channel_mode().ch_mode()?;
             best = Some(match best {
                 None => mode,
                 Some(prev) => superset_ch_mode(prev, mode),

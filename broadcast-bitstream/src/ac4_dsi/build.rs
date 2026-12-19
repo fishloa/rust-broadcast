@@ -23,6 +23,11 @@ const CONFIG_V1_SINGLE_GROUP: u8 = 0x1f;
 /// `presentation_config_v1 == 0x06`: `b_add_emdf_substreams = 1` and nothing
 /// else in the body (§E.10.1).
 const CONFIG_V1_EMDF: u8 = 0x06;
+/// `presentation_config_v1 == 5`: the counted `n_substream_groups_minus2`
+/// form (§E.10.1).
+const CONFIG_V1_ARBITRARY: u8 = 5;
+/// `n_substream_groups = n_substream_groups_minus2 + 2` (§E.10.1).
+const GROUPS_BASE: usize = 2;
 /// `channel_groups` array indices of pseudocode E.3 (0..=17).
 const GROUP_LR: u32 = 0;
 const GROUP_C: u32 = 1;
@@ -138,7 +143,7 @@ pub const fn presentation_channel_groups(
 /// DSI fields that Annex E's encoding rules set from data the `ac4_toc()`
 /// does not carry (the `ac4_substream` data, or the encoder's own knowledge),
 /// so [`Ac4DsiV1::from_toc`] writes their least-claiming value and lists them
-/// in [`Ac4DsiV1::unsourced_fields`].
+/// in [`Ac4DsiBuild::unsourced_fields`].
 ///
 /// - `bit_rate`, `bit_rate_precision`: Annex E Table E.7 states the "unknown"
 ///   values (0 and `0xFFFFFFFF`); the mode is the wait-frames rule.
@@ -269,12 +274,8 @@ impl PresentationHelpers {
                             continue;
                         };
                         mode = Some(mode.map_or(ch, |prev| prev.max(ch)));
-                        match core_ch_mode(chan.channel_mode()) {
-                            Some(ch_core) => {
-                                mode_core =
-                                    Some(mode_core.map_or(ch_core, |prev| prev.max(ch_core)));
-                            }
-                            None => {}
+                        if let Some(ch_core) = core_ch_mode(chan.channel_mode()) {
+                            mode_core = Some(mode_core.map_or(ch_core, |prev| prev.max(ch_core)));
                         }
                         helpers.b_pres_4_back_channels_present |=
                             chan.b_4_back_channels_present().unwrap_or(false);
@@ -442,7 +443,11 @@ fn presentation_v1(
         if presentation_config_v1 == CONFIG_V1_SINGLE_GROUP {
             (None, None)
         } else {
-            (Some(pres.b_multi_pid()), None)
+            let m2 = (presentation_config_v1 == CONFIG_V1_ARBITRARY).then(|| {
+                u8::try_from(usize::from(pres.n_substream_groups()).saturating_sub(GROUPS_BASE))
+                    .unwrap_or(0)
+            });
+            (Some(pres.b_multi_pid()), m2)
         };
     Ok(Some(Ac4PresentationV1Dsi {
         presentation_config_v1,
