@@ -1028,3 +1028,201 @@ fn pending_release_follows_decode_key_then_track_index() {
         "hand-derived order: key 0 A1; key 50 C1; key 100 A2, B1, B2 by track index and insertion order"
     );
 }
+
+/// `HDR_WCG_idc` / `video_properties_tag` per H.222.0 §2.6.130 Tables 2-134…2-138:
+/// each row of the four `video_properties_tag` tables, the absent colour
+/// description ("no indication", tag 0) and the bit-depth gate on HDR.
+#[test]
+fn vvc_hdr_wcg_and_video_properties_follow_tables_2_134_to_2_138() {
+    use broadcast_bitstream::sps::VvcColourDescription as C;
+    use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
+    let cases: &[(Option<(u8, u8, u8)>, Option<u8>, HdrWcgIdc, u8)] = &[
+        // Table 2-135 SDR
+        (Some((1, 1, 1)), Some(0), HdrWcgIdc::Sdr, 1), // BT709_YCC
+        (Some((1, 1, 0)), Some(0), HdrWcgIdc::Sdr, 2), // BT709_RGB
+        (Some((1, 1, 1)), Some(2), HdrWcgIdc::Sdr, 1), // SDR even at 10 bit
+        // Table 2-136 WCG
+        (Some((9, 14, 9)), Some(0), HdrWcgIdc::WcgOnly, 1), // BT2020_YCC_NCL
+        (Some((9, 14, 0)), Some(0), HdrWcgIdc::WcgOnly, 2), // BT2020_RGB
+        (Some((12, 1, 6)), Some(0), HdrWcgIdc::WcgOnly, 4), // FRP3D65_YCC
+        // Table 2-137 HDR/WCG (requires bit depth >= 10: sps_bitdepth_minus8 >= 2)
+        (Some((9, 16, 9)), Some(2), HdrWcgIdc::HdrAndWcg, 1), // BT2100_PQ_YCC
+        (Some((9, 18, 9)), Some(2), HdrWcgIdc::HdrAndWcg, 2), // BT2100_HLG_YCC
+        (Some((9, 16, 14)), Some(2), HdrWcgIdc::HdrAndWcg, 3), // BT2100_PQ_ICTCP
+        (Some((9, 16, 0)), Some(2), HdrWcgIdc::HdrAndWcg, 4), // BT2100_PQ_RGB
+        (Some((9, 18, 0)), Some(2), HdrWcgIdc::HdrAndWcg, 5), // BT2100_HLG_RGB
+        // PQ/HLG at 8 bit: HDR_WCG_idc 2 "shall not be set unless bit depth >= 10"
+        (Some((9, 16, 9)), Some(0), HdrWcgIdc::NoIndication, 0),
+        // Unknown / unlisted combination / absent colour description
+        (Some((2, 2, 2)), Some(2), HdrWcgIdc::NoIndication, 0),
+        (None, Some(2), HdrWcgIdc::NoIndication, 0),
+    ];
+    for &(colour, depth, want_idc, want_tag) in cases {
+        let c = colour.map(|(p, t, m)| C::from_wire(p, t, m));
+        assert_eq!(
+            super::vvc_hdr_wcg_and_video_properties(c.as_ref(), depth),
+            (want_idc, want_tag),
+            "colour {colour:?} bit depth minus 8 {depth:?}"
+        );
+    }
+}
+
+/// A minimal VVC SPS with a VUI payload: 4:2:0 8-bit, Main 10 profile, level
+/// 32, frame-only, progressive source flags 1/0/0, BT.2020 PQ colour
+/// description (9,16,9): the descriptor built from it carries the PTL, the
+/// VUI flags and the HDR/WCG tag (§2.6.130).
+fn synthetic_vvc_sps_with_vui() -> Vec<u8> {
+    use test_fixtures::bits::BitWriter;
+    let mut s = BitWriter::new();
+    s.u(8, 0); // sps_seq_parameter_set_id, sps_video_parameter_set_id
+    s.u(3, 0); // sps_max_sublayers_minus1
+    s.u(2, 1); // sps_chroma_format_idc (4:2:0)
+    s.u(2, 0); // sps_log2_ctu_size_minus5
+    s.bit(true); // sps_ptl_dpb_hrd_params_present_flag
+    s.u(7, 1); // general_profile_idc
+    s.bit(false); // general_tier_flag
+    s.u(8, 32); // general_level_idc
+    s.bit(true); // ptl_frame_only_constraint_flag
+    s.bit(false); // ptl_multilayer_enabled_flag
+    s.bit(false); // gci_present_flag
+    s.align_zero(); // gci_alignment_zero_bit
+    s.u(8, 0); // ptl_num_sub_profiles
+    s.bit(false); // sps_gdr_enabled_flag
+    s.bit(false); // sps_ref_pic_resampling_enabled_flag
+    s.ue(640); // sps_pic_width_max_in_luma_samples
+    s.ue(360); // sps_pic_height_max_in_luma_samples
+    s.bit(false); // sps_conformance_window_flag
+    s.bit(false); // sps_subpic_info_present_flag
+    s.ue(2); // sps_bitdepth_minus8 (10 bit)
+    s.bit(false); // sps_entropy_coding_sync_enabled_flag
+    s.bit(false); // sps_entry_point_offsets_present_flag
+    s.u(4, 0); // sps_log2_max_pic_order_cnt_lsb_minus4
+    s.bit(false); // sps_poc_msb_cycle_flag
+    s.u(2, 0); // sps_num_extra_ph_bytes
+    s.u(2, 0); // sps_num_extra_sh_bytes
+    // dpb_parameters(0, 0): one record
+    s.ue(4);
+    s.ue(2);
+    s.ue(0);
+    // Coding tool flags (§7.3.2.4), CTB 32, no partitions.
+    s.ue(0); // sps_log2_min_luma_coding_block_size_minus2
+    s.bit(false); // sps_partition_constraints_override_enabled_flag
+    s.ue(0); // sps_log2_diff_min_qt_min_cb_intra_slice_luma
+    s.ue(0); // sps_max_mtt_hierarchy_depth_intra_slice_luma
+    s.bit(false); // sps_qtbtt_dual_tree_intra_flag
+    s.ue(0); // sps_log2_diff_min_qt_min_cb_inter_slice
+    s.ue(0); // sps_max_mtt_hierarchy_depth_inter_slice
+    s.bit(false); // sps_transform_skip_enabled_flag
+    s.bit(false); // sps_mts_enabled_flag
+    s.bit(false); // sps_lfnst_enabled_flag
+    s.bit(false); // sps_joint_cbcr_enabled_flag
+    s.bit(true); // sps_same_qp_table_for_chroma_flag
+    s.ue(0); // sps_qp_table_start_minus26
+    s.ue(0); // sps_num_points_in_qp_table_minus1
+    s.ue(0); // sps_delta_qp_in_val_minus1
+    s.ue(0); // sps_delta_qp_diff_val
+    s.bit(false); // sps_sao_enabled_flag
+    s.bit(false); // sps_alf_enabled_flag
+    s.bit(false); // sps_lmcs_enabled_flag
+    s.bit(false); // sps_weighted_pred_flag
+    s.bit(false); // sps_weighted_bipred_flag
+    s.bit(false); // sps_long_term_ref_pics_flag
+    s.bit(false); // sps_idr_rpl_present_flag
+    s.bit(true); // sps_rpl1_same_as_rpl0_flag
+    s.ue(0); // sps_num_ref_pic_lists[0]
+    s.bit(false); // sps_ref_wraparound_enabled_flag
+    s.bit(false); // sps_temporal_mvp_enabled_flag
+    s.bit(false); // sps_amvr_enabled_flag
+    s.bit(false); // sps_bdof_enabled_flag
+    s.bit(false); // sps_smvd_enabled_flag
+    s.bit(false); // sps_dmvr_enabled_flag
+    s.bit(false); // sps_mmvd_enabled_flag
+    s.ue(0); // sps_six_minus_max_num_merge_cand
+    s.bit(false); // sps_sbt_enabled_flag
+    s.bit(false); // sps_affine_enabled_flag
+    s.bit(false); // sps_bcw_enabled_flag
+    s.bit(false); // sps_ciip_enabled_flag
+    s.bit(false); // sps_gpm_enabled_flag (MaxNumMergeCand >= 2)
+    s.ue(0); // sps_log2_parallel_merge_level_minus2
+    s.bit(false); // sps_isp_enabled_flag
+    s.bit(false); // sps_mrl_enabled_flag
+    s.bit(false); // sps_mip_enabled_flag
+    s.bit(false); // sps_cclm_enabled_flag
+    s.bit(false); // sps_chroma_horizontal_collocated_flag
+    s.bit(false); // sps_chroma_vertical_collocated_flag
+    s.bit(false); // sps_palette_enabled_flag
+    s.bit(false); // sps_ibc_enabled_flag
+    s.bit(false); // sps_ladf_enabled_flag
+    s.bit(false); // sps_explicit_scaling_list_enabled_flag
+    s.bit(false); // sps_dep_quant_enabled_flag
+    s.bit(false); // sps_sign_data_hiding_enabled_flag
+    s.bit(false); // sps_virtual_boundaries_enabled_flag
+    s.bit(false); // sps_timing_hrd_params_present_flag
+    s.bit(false); // sps_field_seq_flag
+    s.bit(true); // sps_vui_parameters_present_flag
+    // vui_payload: progressive 1, interlaced 0, non_packed 0, non_projected 0,
+    // no aspect/overscan, colour description 9/16/9, full_range 0, no chroma loc.
+    let mut payload = BitWriter::new();
+    payload.bit(true); // vui_progressive_source_flag
+    payload.bit(false); // vui_interlaced_source_flag
+    payload.bit(false); // vui_non_packed_constraint_flag
+    payload.bit(false); // vui_non_projected_constraint_flag
+    payload.bit(false); // vui_aspect_ratio_info_present_flag
+    payload.bit(false); // vui_overscan_info_present_flag
+    payload.bit(true); // vui_colour_description_present_flag
+    payload.u(8, 9); // vui_colour_primaries
+    payload.u(8, 16); // vui_transfer_characteristics
+    payload.u(8, 9); // vui_matrix_coeffs
+    payload.bit(false); // vui_full_range_flag
+    payload.bit(false); // vui_chroma_loc_info_present_flag
+    payload.align_zero();
+    let vui = payload.finish();
+    s.ue(vui.len() as u64 - 1); // sps_vui_payload_size_minus1
+    s.align_zero(); // sps_vui_alignment_zero_bit
+    for byte in &vui {
+        s.u(8, u64::from(*byte));
+    }
+    s.bit(false); // sps_extension_flag
+    let rbsp = s.trailing();
+    let mut nal = alloc::vec![0x00, 0x00];
+    nal.extend_from_slice(&rbsp);
+    nal[1] = 15 << 3; // SPS_NUT
+    nal
+}
+
+/// The VVC_video_descriptor of a synthetic SPS with a VUI payload carries the
+/// VUI flags and the HDR/WCG colour tag (§2.6.130, Tables 2-134/2-137).
+#[test]
+fn vvc_video_descriptor_carries_vui_flags_and_hdr_wcg_tag() {
+    use broadcast_core::Parse as _;
+    use dvb_si::descriptors::hdr_wcg_idc::HdrWcgIdc;
+    use dvb_si::descriptors::vvc_video::VvcVideoDescriptor;
+    use isobmff::vvc_config::{VvcDecoderConfigurationRecord, VvcNalArray, VvcNalUnitType};
+    let sps = synthetic_vvc_sps_with_vui();
+    let record = VvcDecoderConfigurationRecord {
+        length_size_minus_one: 3,
+        ptl_present: false,
+        ols_idx: 0,
+        num_sublayers: 0,
+        constant_frame_rate: 0,
+        chroma_format_idc: 0,
+        bit_depth_minus8: 0,
+        ptl: None,
+        max_picture_width: 0,
+        max_picture_height: 0,
+        avg_frame_rate: 0,
+        arrays: alloc::vec![VvcNalArray::new(true, VvcNalUnitType::SPS, alloc::vec![sps])],
+    };
+    let bytes = super::vvc_video_descriptor(&record).expect("descriptor");
+    let d = VvcVideoDescriptor::parse(&bytes).expect("parses");
+    assert_eq!(d.profile_idc, 1);
+    assert!(!d.tier_flag);
+    assert_eq!(d.level_idc, 32);
+    assert!(d.frame_only_constraint_flag);
+    assert!(d.progressive_source_flag, "vui_progressive_source_flag");
+    assert!(!d.interlaced_source_flag);
+    assert!(!d.non_packed_constraint_flag);
+    assert_eq!(d.hdr_wcg_idc, HdrWcgIdc::HdrAndWcg);
+    assert_eq!(d.video_properties_tag, 1, "BT2100_PQ_YCC");
+    assert!(d.temporal_layer_subset.is_none());
+}
