@@ -4398,82 +4398,94 @@ impl HlsOrigin {
     /// no longer appear: its segment has closed (now only addressable as a
     /// whole segment via `seg-…`) — a legitimate 404 the client answers by
     /// fetching the next segment/part.
+    /// A `part-…` name: its bytes, or the decision to park the request until
+    /// the part appears rather than answer `NotFound` now.
+    fn resolve_part(
+        &self,
+        part: PartFile,
+        now: stage::Instant,
+        await_policy: AwaitPolicy,
+    ) -> EgressResponse<HlsBody> {
+        let epoch = part.instance;
+        let idx = part.index;
+        // Another instance's token never resolves here; the legacy
+        // (token-less) form resolves but is not `immutable`.
+        if epoch.is_some_and(|e| e != self.instance) {
+            return EgressResponse::NotFound;
+        }
+        let Some(seq) = self.internal_sequence(broadcast_hls::MediaSequence::new(part.number))
+        else {
+            return EgressResponse::NotFound;
+        };
+        if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
+            return EgressResponse::Ready {
+                body: HlsBody::Resource(bytes),
+                cache: if epoch.is_some() {
+                    CachePolicy::Immutable
+                } else {
+                    CachePolicy::NoCache
+                },
+            };
+        }
+        // A classic (non-LL) origin has no parts at all.
+        if self.part_target.is_none() {
+            return EgressResponse::NotFound;
+        }
+        // The requested part's segment has already closed (whether or
+        // not this origin's own `Window` still retains its bytes) -> it
+        // will never be produced. `Trunk::last_closed_segment` answers
+        // this exactly, with no dependence on `Window`'s retention.
+        let never_will = self.trunk.last_closed_segment().is_some_and(|c| c >= seq);
+        if never_will {
+            return EgressResponse::NotFound;
+        }
+        // Only a part a client could have been hinted at is worth holding
+        // a request open for (RFC 8216bis §6.2.6): the hinted next part,
+        // in the open segment or the one after it. Anything else is not
+        // found at once rather than parked for the whole blocking
+        // timeout.
+        let last_closed = self
+            .trunk
+            .last_closed_segment()
+            .unwrap_or(SegmentSeq::new(0));
+        if last_closed
+            .checked_add(FUTURE_PART_SEGMENT_BOUND)
+            .is_some_and(|limit| seq > limit)
+        {
+            return EgressResponse::NotFound;
+        }
+        // Exactly one part is ever hinted: the one after the last part
+        // the ring holds for that segment (index 0 when it holds none).
+        // A lower index that is not resident was evicted (or never
+        // existed) and will not come back; a higher one was never hinted.
+        let next_hinted = self
+            .trunk
+            .parts_in_segment(seq)
+            .iter()
+            .map(|p| p.part_index)
+            .max()
+            .map_or(PartIndex::new(0), PartIndex::saturating_next);
+        if idx != next_hinted {
+            return EgressResponse::NotFound;
+        }
+        EgressResponse::pending(await_policy, now, now)
+    }
+
     fn resolve_resource(
         &self,
         name: &str,
         now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
-        if let Some(ResourceFile::Part(part)) = ResourceFile::parse(name, self.container) {
-            let epoch = part.instance;
-            let idx = part.index;
-            // Another instance's token never resolves here; the legacy
-            // (token-less) form resolves but is not `immutable`.
-            if epoch.is_some_and(|e| e != self.instance) {
-                return EgressResponse::NotFound;
-            }
-            let Some(seq) = self.internal_sequence(broadcast_hls::MediaSequence::new(part.number))
-            else {
-                return EgressResponse::NotFound;
-            };
-            if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
-                return EgressResponse::Ready {
-                    body: HlsBody::Resource(bytes),
-                    cache: if epoch.is_some() {
-                        CachePolicy::Immutable
-                    } else {
-                        CachePolicy::NoCache
-                    },
-                };
-            }
-            // A classic (non-LL) origin has no parts at all.
-            if self.part_target.is_none() {
-                return EgressResponse::NotFound;
-            }
-            // The requested part's segment has already closed (whether or
-            // not this origin's own `Window` still retains its bytes) -> it
-            // will never be produced. `Trunk::last_closed_segment` answers
-            // this exactly, with no dependence on `Window`'s retention.
-            let never_will = self.trunk.last_closed_segment().is_some_and(|c| c >= seq);
-            if never_will {
-                return EgressResponse::NotFound;
-            }
-            // Only a part a client could have been hinted at is worth holding
-            // a request open for (RFC 8216bis §6.2.6): the hinted next part,
-            // in the open segment or the one after it. Anything else is not
-            // found at once rather than parked for the whole blocking
-            // timeout.
-            let last_closed = self
-                .trunk
-                .last_closed_segment()
-                .unwrap_or(SegmentSeq::new(0));
-            if last_closed
-                .checked_add(FUTURE_PART_SEGMENT_BOUND)
-                .is_some_and(|limit| seq > limit)
-            {
-                return EgressResponse::NotFound;
-            }
-            // Exactly one part is ever hinted: the one after the last part
-            // the ring holds for that segment (index 0 when it holds none).
-            // A lower index that is not resident was evicted (or never
-            // existed) and will not come back; a higher one was never hinted.
-            let next_hinted = self
-                .trunk
-                .parts_in_segment(seq)
-                .iter()
-                .map(|p| p.part_index)
-                .max()
-                .map_or(PartIndex::new(0), PartIndex::saturating_next);
-            if idx != next_hinted {
-                return EgressResponse::NotFound;
-            }
-            return EgressResponse::pending(await_policy, now, now);
+        let resource = ResourceFile::parse(name, self.container);
+        if let Some(ResourceFile::Part(part)) = resource {
+            return self.resolve_part(part, now, await_policy);
         }
         self.drain();
         // `Immutable` only where the name can never map to other bytes: the
         // instance-named init/segment forms (see `Self::instance`). The
         // token-less forms and the bare `init-{track}.mp4` can.
-        let (bytes, cache) = match ResourceFile::parse(name, self.container) {
+        let (bytes, cache) = match resource {
             Some(ResourceFile::Init(InitFile::Current { .. })) => {
                 (self.init_bytes(), CachePolicy::NoCache)
             }
