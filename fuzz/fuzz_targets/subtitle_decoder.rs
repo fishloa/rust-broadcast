@@ -70,6 +70,9 @@ fuzz_target!(|data: &[u8]| {
     let mut decoder = SubtitleDecoder::new(source, &limits);
     for (index, chunk) in payload.chunks(CHUNK).enumerate() {
         let pts = (index as u64).wrapping_mul(PTS_STEP) % PTS_MODULUS;
+        // The bound is strict: after every push (accepted or refused) the
+        // queue holds at most MAX_PENDING events, so a push never yields more
+        // than MAX_PENDING and the queue is empty again after the drain.
         let _ = decoder.push_pes(pts, chunk);
         let mut events = 0usize;
         while let Some(event) = decoder.poll() {
@@ -93,9 +96,7 @@ fuzz_target!(|data: &[u8]| {
                 _ => {}
             }
         }
-        // One push is refused only on entry, and one teletext PES may complete
-        // several pages: the queue is bounded by the limit plus that PES.
-        assert!(events <= MAX_PENDING + chunk.len(), "pending queue bounded");
+        assert!(events <= MAX_PENDING, "pending queue bounded");
         let _ = decoder.take_damage();
     }
     decoder.finish().expect("the queue was drained before finish");

@@ -27,8 +27,11 @@ pub struct SubtitleLimits {
     pub max_regions: usize,
     /// Largest number of DVB CLUT families one epoch may hold.
     pub max_cluts: usize,
-    /// Largest number of events held before a push refuses with
-    /// [`Error::Full`](crate::Error::Full).
+    /// Largest number of queued events: after every `push_pes` or `finish`
+    /// the queue holds at most this many. A push that could exceed it is
+    /// refused with [`Error::Full`](crate::Error::Full) (state unchanged);
+    /// one PES whose own upper bound exceeds it is refused with
+    /// [`Error::PesExceedsPendingBound`](crate::Error::PesExceedsPendingBound).
     pub max_pending_events: usize,
     /// The profile this limits value was built from: the DVB decoder's
     /// `for_profile` preset is taken from it (the `with_*` setters replace
