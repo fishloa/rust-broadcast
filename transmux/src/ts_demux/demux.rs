@@ -52,7 +52,13 @@ use super::*;
 /// while the PIDs behind it have parked `SILENT_HEAD_PARKED_BYTES` (2 MiB) in
 /// total is stepped over too, since nothing would ever grow toward the cap. A stepped-over PID counts
 /// toward [`DemuxEvent::TracksResolved`] and, if it resolves later, is promoted
-/// with a later track id and re-arms that signal.
+/// with a later track id and re-arms that signal. A data PID carrying a
+/// `subtitling_descriptor` (ETSI EN 300 468 §6.2.41), `teletext_descriptor`
+/// (§6.2.43) or `VBI_data_descriptor` (§6.2.47) is stepped over as soon as the
+/// PMT declares it and never holds `TracksResolved` back (#5078); every other
+/// declared PID keeps its place. Each applied PMT is published as
+/// [`DemuxEvent::ProgramDeclared`] (the program number and every elementary
+/// stream it lists, in PMT order) before that PMT's track events.
 ///
 /// # Chunk-size invariance
 ///
@@ -130,6 +136,11 @@ pub struct StreamingTsDemux {
     /// is diffed against.
     pub(super) pat_applied: BTreeSet<Pid>,
     pub(super) es_seen: BTreeSet<Pid>,
+    /// ES PIDs whose PMT ES_info loop carried a subtitling (ETSI EN 300 468
+    /// §6.2.41), teletext (§6.2.43) or VBI data (§6.2.47) descriptor: these
+    /// PIDs are stepped over as soon as they are declared and never hold
+    /// [`DemuxEvent::TracksResolved`] back.
+    pub(super) late_join_pids: BTreeSet<Pid>,
     pub(super) streams: BTreeMap<Pid, StreamState>,
     /// One 33-bit unroll epoch per program (keyed by PMT PID), shared by all
     /// of that program's elementary streams.
@@ -233,6 +244,30 @@ pub struct StreamingTsDemux {
     pub(super) es_stream_types: BTreeMap<Pid, u8>,
 }
 
+/// One PMT version ready to apply: the program number, its declared
+/// components (for [`DemuxEvent::ProgramDeclared`]) and its ES list.
+type PmtApplied = (
+    ProgramNumber,
+    Vec<DeclaredComponent>,
+    Vec<(Pid, Codec, Vec<u8>)>,
+);
+
+/// Whether a PMT entry is a DVB subtitle (ETSI EN 300 468 §6.2.41), teletext
+/// (§6.2.43) or VBI data (§6.2.47) component: such a PID is routinely idle
+/// and joins late through a later [`DemuxEvent::TrackAdded`] instead of
+/// holding [`DemuxEvent::TracksResolved`] back.
+pub(super) fn lazy_join_pid(codec: Codec, descriptors: &[u8]) -> bool {
+    matches!(codec, Codec::Data(_))
+        && RawDescriptorLoop::new(descriptors)
+            .entries()
+            .filter_map(core::result::Result::ok)
+            .any(|entry| {
+                entry.tag == dvb_si::descriptors::subtitling::TAG
+                    || entry.tag == dvb_si::descriptors::teletext::TAG
+                    || entry.tag == dvb_si::descriptors::vbi_data::TAG
+            })
+}
+
 /// Per-PMT-PID reassembly + version-diffing state (issue #774): the
 /// `program_number` this PID was learned under from the PAT (a defensive
 /// cross-check against the PMT section's own `program_number`), the last
@@ -290,6 +325,7 @@ impl StreamingTsDemux {
             pat_receiving: PatReceiving::default(),
             pat_applied: BTreeSet::new(),
             es_seen: BTreeSet::new(),
+            late_join_pids: BTreeSet::new(),
             streams: BTreeMap::new(),
             program_epochs: BTreeMap::new(),
             unattributed: BTreeMap::new(),
@@ -746,7 +782,7 @@ impl StreamingTsDemux {
                     sections.push(section);
                 }
                 let program_number = pmt_state.program_number;
-                let mut to_apply: Option<Vec<(Pid, Codec, Vec<u8>)>> = None;
+                let mut to_apply: Option<PmtApplied> = None;
                 for section in &sections {
                     // CRC first, before *anything* observable happens: PMT
                     // application is destructive (it can tear a live track down
@@ -784,12 +820,18 @@ impl StreamingTsDemux {
                     // CRC-valid but unparseable section must not suppress the
                     // intact repeat of the same version.
                     let mut es_list: Vec<(Pid, Codec, Vec<u8>)> = Vec::new();
+                    let mut components: Vec<DeclaredComponent> = Vec::new();
                     for stream in &pmt.streams {
                         let descriptors = stream.es_info.raw().to_vec();
                         let codec = Codec::from_stream_type(stream.stream_type.to_u8())
                             .refine_with_descriptors(stream.stream_type.to_u8(), &descriptors);
                         self.es_stream_types
                             .insert(stream.elementary_pid, stream.stream_type.to_u8());
+                        components.push(DeclaredComponent::new(
+                            stream.elementary_pid,
+                            stream.stream_type,
+                            descriptors.clone(),
+                        ));
                         es_list.push((stream.elementary_pid, codec, descriptors));
                     }
                     pmt_state.last_applied_version = Some(pmt.version_number);
@@ -798,9 +840,11 @@ impl StreamingTsDemux {
                     // program is signalled (§2.4.3.5), and the key for scoping
                     // a rebase to this program's streams (r04-W50 review).
                     pmt_state.pcr_pid = Some(pmt.pcr_pid);
-                    to_apply = Some(es_list);
+                    to_apply = Some((ProgramNumber::new(program_number), components, es_list));
                 }
-                if let Some(es_list) = to_apply {
+                if let Some((program, components, es_list)) = to_apply {
+                    self.events
+                        .push_back(DemuxEvent::program_declared(program, components));
                     let old_applied_es = pmt_state.applied_es.clone();
                     let es_list = self.admit_es_list(es_list);
                     let new_applied_es: BTreeSet<Pid> =
@@ -1379,6 +1423,10 @@ impl StreamingTsDemux {
         self.programs_over = false;
         self.removed_pids.insert(pmt_pid);
         self.cc_states.remove(&pmt_pid);
+        self.events.push_back(DemuxEvent::program_declared(
+            ProgramNumber::new(state.program_number),
+            Vec::new(),
+        ));
         self.apply_pmt_diff(pmt_pid, &state.applied_es, Vec::new())
     }
 
@@ -1569,6 +1617,7 @@ impl StreamingTsDemux {
         self.es_seen.remove(&pid);
         self.resolved.remove(&pid);
         self.skipped.remove(&pid);
+        self.late_join_pids.remove(&pid);
         let _ = self.take_unattributed(pid);
         self.removed_pids.insert(pid);
         // Drop the continuity-counter baseline too: the PID's reassembly state
@@ -1691,7 +1740,11 @@ impl StreamingTsDemux {
         for (es_pid, codec, descriptors) in es_list {
             self.es_declarers.entry(es_pid).or_default().insert(pmt_pid);
             if self.es_seen.insert(es_pid) {
+                let lazy = lazy_join_pid(codec, &descriptors);
                 self.register_new_es(es_pid, codec, descriptors)?;
+                if lazy {
+                    self.late_join_pids.insert(es_pid);
+                }
                 continue;
             }
             // Compare through a shared borrow first, then act — the two
@@ -1788,7 +1841,11 @@ impl StreamingTsDemux {
                 // `remove_track` clears — but this PID *is* still declared,
                 // just as something else.
                 self.es_seen.insert(es_pid);
+                let lazy = lazy_join_pid(codec, &descriptors);
                 self.register_new_es_at(es_pid, codec, descriptors, order_slot)?;
+                if lazy {
+                    self.late_join_pids.insert(es_pid);
+                }
                 continue;
             }
             // Descriptors-only change: nothing derived from the codec is
@@ -1796,6 +1853,11 @@ impl StreamingTsDemux {
             let Some(stream) = self.streams.get_mut(&es_pid) else {
                 continue;
             };
+            if lazy_join_pid(codec, &descriptors) {
+                self.late_join_pids.insert(es_pid);
+            } else {
+                self.late_join_pids.remove(&es_pid);
+            }
             stream.descriptors = descriptors.clone();
             if let Some(TrackState::Live(live)) = stream.track.as_ref() {
                 let spec = TrackSpec::new(live.track_id, live.timescale, live.config.clone())
@@ -1855,6 +1917,14 @@ impl StreamingTsDemux {
                 complete = false;
                 break;
             };
+            if self.late_join_pids.contains(&next_pid) {
+                if matches!(track, TrackState::Probing { .. }) {
+                    stream.track = Some(track);
+                    self.skipped.insert(next_pid);
+                    continue;
+                }
+                self.late_join_pids.remove(&next_pid);
+            }
             match track {
                 TrackState::Parked(boxed) => {
                     let ParkedTrack {

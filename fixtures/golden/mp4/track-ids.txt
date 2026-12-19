@@ -108,7 +108,7 @@ private/fixtures/suites/tsduck/input/test-012.ts: 1x916
 private/fixtures/suites/tsduck/input/test-013.ts: 1x31494
 private/fixtures/suites/tsduck/input/test-016.ts: 1x698 2x950 3x344 4x875 5x1289 6x1039 7x1291 8x3
 private/fixtures/suites/tsduck/input/test-040.ts: 1x239 2x257 3x499 4x254 5x248 6x255 7x249 8x257
-private/fixtures/suites/tsduck/input/test-059.ts: 1x153 2x165 3x146 4x165 5x145 6x2 7x46 8x48 9x48 10x48 11x33 12x15 13x1
+private/fixtures/suites/tsduck/input/test-059.ts: 1x153 2x165 3x146 4x165 5x145 6x33 7x15 8x2 9x46 10x48 11x48 12x48 13x1
 private/fixtures/suites/tsduck/input/test-062.ts: 1x27 2x212 3x13 4x10 5x35 6x4 7x9 8x34 9x5
 private/fixtures/suites/tsduck/input/test-084.ts: 1x752 2x1236 3x748 4x6
 private/fixtures/suites/tsduck/input/test-089.ts: 1x368 2x402 3x425 4x409 5x431 6x5 7x76 8x34
@@ -122,10 +122,10 @@ private/fixtures/suites/tsduck/input/test-143.ts:
 private/fixtures/suites/tsduck/input/test-149.ts: 1x964 2x1602 3x11
 private/fixtures/suites/tsduck/input/test-170.ts: 1x99 2x80 3x62 4x62 5x62 6x61 7x3 8x5 9x59 10x31 11x4
 private/fixtures/suites/tsduck/input/test-184.ts:
-private/fixtures/suites/tsduck/input/test-205.ts: 1x487 2x801 3x39 4x1003 5x34 6x20 7x19
+private/fixtures/suites/tsduck/input/test-205.ts: 1x487 2x801 3x1003 4x34 5x20 6x19 7x39
 private/fixtures/suites/tsduck/reference/test-022/test-022.pack.ts:
 private/fixtures/suites/tsduck/reference/test-060/test-060.pack.ts:
-private/fixtures/suites/tsduck/reference/test-089/test-089.align-000000.ts: 1x102 2x105 3x123 4x105 5x122 6x1 7x20 8x9
+private/fixtures/suites/tsduck/reference/test-089/test-089.align-000000.ts: 1x102 2x105 3x123 4x105 5x122 6x20 7x1 8x9
 private/fixtures/suites/tsduck/reference/test-109/test-109.ts:
 private/fixtures/suites/tsduck/reference/test-115/test-115.pack.ts:
 private/fixtures/suites/tsduck/reference/test-124/test-124.ts: 1x150 2x173 3x155 4x161 5x160 6x157 7x153 8x167 9x184 10x176 11x151 12x160 13x161 14x151 15x180 16x186 17x180 18x149 19x164 20x3 21x3 22x6

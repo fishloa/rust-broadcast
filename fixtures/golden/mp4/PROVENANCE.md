@@ -80,3 +80,24 @@ the nightly soak first demuxed these captures at their full length:
   under the old mixed replay path. The owner kept it. Every later id shifts by one and the old
   H.264 track 6 drops 108 to 106 units under the same damaged-unit rule.
 
+
+## `track-ids.txt`, idle subtitle PIDs join late (#5078)
+
+With #5078 a PMT-declared data PID carrying a `subtitling_descriptor`, `teletext_descriptor` or
+`VBI_data_descriptor` counts as stepped over from the moment the PMT declares it, so it never holds
+`TracksResolved` back; when it first delivers an access unit it joins with a later `TrackAdded`.
+Where one of these PIDs is active, its `TrackAdded` now comes after the other data PIDs that
+already arrived rather than in PMT order, which renumbers only data tracks (same sample counts,
+same codecs; AVC and audio tracks unchanged). Three rows changed:
+
+- `private/fixtures/suites/tsduck/input/test-059.ts`: `6x2 7x46 8x48 9x48 10x48 11x33 12x15` ->
+  `6x33 7x15 8x2 9x46 10x48 11x48 12x48` — subtitle PIDs 0x154 (33 samples) and 0x1B8 (15) now join
+  after 0x14A/0x14B/0x14C/0x14D (46/48/48/48).
+- `private/fixtures/suites/tsduck/input/test-205.ts`: `3x39 4x1003 5x34 6x20 7x19` ->
+  `3x1003 4x34 5x20 6x19 7x39` — subtitle PID 0x1F9 (39 samples) now joins last.
+- `private/fixtures/suites/tsduck/reference/test-089/test-089.align-000000.ts`: `6x1 7x20` ->
+  `6x20 7x1` — subtitle PID 0x154 (20 samples) now joins after PID 0x14A (1).
+
+The private baseline (`private/fixtures/ts/demux-baseline.txt`) gains the same renumbering in its
+`live-channels/tf-1-8-mb.ts` section: the two Data tracks swap (`4x2 5x5` -> `4x5 5x2`, PID 0x96
+subtitle 5 samples now after 0x97's 2). The public `fixtures/ts/demux-baseline.txt` is unchanged.

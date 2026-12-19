@@ -26,6 +26,8 @@ use dvb_si::descriptors::aac::AacComponentType;
 use dvb_si::descriptors::any::{AnyDescriptor, parse_loop};
 use dvb_si::descriptors::extension::ExtensionBody;
 use dvb_si::descriptors::iso_639_language::AudioType as DvbAudioType;
+use dvb_si::descriptors::subtitling::SubtitlingEntry;
+use dvb_si::descriptors::teletext::TeletextEntry;
 
 use super::TrackSpec;
 use broadcast_bitstream::aac_asc::HeAacProfile;
@@ -279,12 +281,7 @@ impl AudioMetadata {
                         .and_then(he_aac_of_component_type);
                 }
                 AnyDescriptor::Iso639Language(d) => {
-                    for e in d.entries {
-                        languages.push(AudioLanguage {
-                            language: e.language_code.as_str().to_ascii_lowercase(),
-                            audio_type: AudioType::from_dvb(e.audio_type),
-                        });
-                    }
+                    languages.extend(languages_of(d.entries));
                 }
                 AnyDescriptor::Extension(x) => {
                     if let ExtensionBody::SupplementaryAudio(s) = x.body
@@ -352,6 +349,52 @@ fn derive_role(languages: &[AudioLanguage], sup: Option<&SupplementaryAudio>) ->
     }
 }
 
+/// Decode a PMT `ES_info` descriptor loop into its language entries.
+fn languages_of(
+    entries: Vec<dvb_si::descriptors::iso_639_language::LanguageEntry>,
+) -> Vec<AudioLanguage> {
+    entries
+        .into_iter()
+        .map(|e| AudioLanguage {
+            language: e.language_code.as_str().to_ascii_lowercase(),
+            audio_type: AudioType::from_dvb(e.audio_type),
+        })
+        .collect()
+}
+
+fn languages_from_es_info(es_info: &[u8]) -> Vec<AudioLanguage> {
+    parse_loop(es_info)
+        .flatten()
+        .filter_map(|d| match d {
+            AnyDescriptor::Iso639Language(d) => Some(languages_of(d.entries)),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn subtitling_from_es_info(es_info: &[u8]) -> Vec<SubtitlingEntry> {
+    parse_loop(es_info)
+        .flatten()
+        .filter_map(|d| match d {
+            AnyDescriptor::Subtitling(s) => Some(s.entries),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
+fn teletext_from_es_info(es_info: &[u8]) -> Vec<TeletextEntry> {
+    parse_loop(es_info)
+        .flatten()
+        .filter_map(|d| match d {
+            AnyDescriptor::Teletext(s) => Some(s.entries),
+            _ => None,
+        })
+        .flatten()
+        .collect()
+}
+
 impl TrackSpec {
     /// This track with its AAC-LC config rewritten as explicit HE-AAC
     /// signalling ([`CodecConfig::with_explicit_he_aac`](super::CodecConfig::with_explicit_he_aac)).
@@ -374,5 +417,71 @@ impl TrackSpec {
     /// or a loop carrying none of those descriptors.
     pub fn audio_metadata(&self) -> AudioMetadata {
         AudioMetadata::from_es_info(&self.es_info_descriptors)
+    }
+
+    /// Every `subtitling_descriptor` (ETSI EN 300 468 §6.2.41) entry of
+    /// [`Self::es_info_descriptors`], in loop order. Empty when the loop
+    /// carries none.
+    pub fn subtitling_entries(&self) -> Vec<SubtitlingEntry> {
+        subtitling_from_es_info(&self.es_info_descriptors)
+    }
+
+    /// Every `teletext_descriptor` (ETSI EN 300 468 §6.2.43) entry of
+    /// [`Self::es_info_descriptors`], in loop order. Empty when the loop
+    /// carries none.
+    pub fn teletext_entries(&self) -> Vec<TeletextEntry> {
+        teletext_from_es_info(&self.es_info_descriptors)
+    }
+}
+
+impl AudioMetadata {
+    /// Decode the `ISO_639_language_descriptor` entries of a PMT `ES_info`
+    /// descriptor loop into their language and `audio_type` pairs, in loop
+    /// order. Malformed descriptors are skipped. Empty when the loop carries
+    /// none.
+    #[must_use]
+    pub fn languages_from_es_info(es_info: &[u8]) -> Vec<AudioLanguage> {
+        languages_from_es_info(es_info)
+    }
+}
+
+/// Typed component metadata recovered from a PMT elementary-stream entry's
+/// `ES_info` descriptor loop: the descriptors a player's track picker needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ComponentMetadata {
+    subtitling: Vec<SubtitlingEntry>,
+    teletext: Vec<TeletextEntry>,
+    languages: Vec<AudioLanguage>,
+}
+
+impl ComponentMetadata {
+    /// Decode a PMT `ES_info` descriptor loop. Malformed descriptors are
+    /// skipped (never an error): this is best-effort metadata over a broadcast
+    /// signal.
+    pub fn from_es_info(es_info: &[u8]) -> Self {
+        Self {
+            subtitling: subtitling_from_es_info(es_info),
+            teletext: teletext_from_es_info(es_info),
+            languages: languages_from_es_info(es_info),
+        }
+    }
+
+    /// Every `subtitling_descriptor` (ETSI EN 300 468 §6.2.41) entry, in loop
+    /// order.
+    pub fn subtitling(&self) -> &[SubtitlingEntry] {
+        &self.subtitling
+    }
+
+    /// Every `teletext_descriptor` (ETSI EN 300 468 §6.2.43) entry, in loop
+    /// order.
+    pub fn teletext(&self) -> &[TeletextEntry] {
+        &self.teletext
+    }
+
+    /// Every `ISO_639_language_descriptor` (ISO/IEC 13818-1 §2.6.18) entry as
+    /// a language code and `audio_type` pair, in loop order.
+    pub fn languages(&self) -> &[AudioLanguage] {
+        &self.languages
     }
 }

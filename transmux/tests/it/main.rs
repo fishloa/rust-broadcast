@@ -133,6 +133,7 @@ mod hub;
 #[path = "support/hub_fixtures.rs"]
 mod hub_fixtures;
 #[cfg(feature = "hls")]
+mod idle_subtitle_pids;
 mod idr_fallback;
 mod interlace_facts;
 mod ir_labels;
