@@ -118,7 +118,7 @@ impl DriverBounds {
 /// A boxed closure (not a bare `fn` pointer) so a test's [`Driver::with_clock`]
 /// can capture mutable state to simulate a jump of arbitrary size in one call,
 /// which real wall-clock time cannot do deterministically.
-type Clock = Box<dyn Fn() -> Instant>;
+type Clock = Box<dyn Fn() -> Instant + Send>;
 
 fn default_clock() -> Clock {
     Box::new(Instant::now)
@@ -223,9 +223,10 @@ impl<D: CaDevice> Driver<D> {
 
     /// Override [`Self::pump`]'s clock source (r10-W-21) — `Instant::now`
     /// by default. A test uses this to simulate an arbitrary elapsed jump
-    /// deterministically, in place of a real sleep.
+    /// deterministically, in place of a real sleep. The closure is `Send` so
+    /// the driver can be moved to a driver thread.
     #[must_use]
-    pub fn with_clock(mut self, clock: impl Fn() -> Instant + 'static) -> Self {
+    pub fn with_clock(mut self, clock: impl Fn() -> Instant + Send + 'static) -> Self {
         self.clock = Box::new(clock);
         self
     }
