@@ -920,12 +920,19 @@ impl CiSlotMux {
     }
 
     /// Packetise the current slot CAT and advance the 0x0001 continuity
-    /// counter past the emitted packets. `None` when no source has a CAT.
+    /// counter past the emitted packets, under one lock so concurrent writers
+    /// never emit the same counter twice. `None` when no source has a CAT.
     fn emit_slot_cat(&self) -> Option<Vec<u8>> {
-        let mut packetiser = self.cat_packetiser()?;
+        if self.slot_cat_section.is_empty() {
+            return None;
+        }
+        let mut cc = self.cat_cc.lock().unwrap_or_else(|e| e.into_inner());
+        let mut packetiser = SectionPacketiser::with_continuity(
+            CAT_PID,
+            mpeg_ts::ts::ContinuityCounter::from_wire_masked(*cc),
+        );
         let bytes = packetise_cat(&mut packetiser, &self.slot_cat_section);
-        let next = packetiser.continuity_counter().value();
-        *self.cat_cc.lock().unwrap_or_else(|e| e.into_inner()) = next;
+        *cc = packetiser.continuity_counter().value();
         Some(bytes)
     }
 
