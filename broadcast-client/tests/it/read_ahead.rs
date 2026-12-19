@@ -709,15 +709,12 @@ fn a_data_track_at_pts_zero_does_not_pause_a_live_channel_before_playback() {
         session.on_data(conn, chunk, now);
         fed += chunk.len() as u64;
         while let Some(event) = session.next_event() {
-            match &event {
-                Event::Tracks(specs) => {
-                    for spec in specs {
-                        if !spec.config.is_video() && !spec.config.is_audio() {
-                            data_tracks.push(spec.track_id);
-                        }
+            if let Event::Tracks(specs) = &event {
+                for spec in specs {
+                    if !spec.config.is_video() && !spec.config.is_audio() {
+                        data_tracks.push(spec.track_id);
                     }
                 }
-                _ => {}
             }
         }
         let actions = pump(&mut session, now);

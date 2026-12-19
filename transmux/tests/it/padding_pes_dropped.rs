@@ -55,13 +55,13 @@ fn wire_pes(data: &[u8], pid: u16) -> Vec<WirePes> {
             });
         }
     }
-    if let Some(completed) = assembler.flush() {
-        if let Ok(pes) = PesPacket::parse(&completed) {
-            out.push(WirePes {
-                stream_id: pes.stream_id.get(),
-                payload: pes.payload.to_vec(),
-            });
-        }
+    if let Some(completed) = assembler.flush()
+        && let Ok(pes) = PesPacket::parse(&completed)
+    {
+        out.push(WirePes {
+            stream_id: pes.stream_id.get(),
+            payload: pes.payload.to_vec(),
+        });
     }
     out
 }
