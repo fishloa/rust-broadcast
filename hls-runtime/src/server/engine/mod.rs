@@ -639,6 +639,54 @@ impl Window {
     }
 }
 
+enum Prepared {
+    Segment(PreparedSegment),
+    Gap,
+}
+
+/// The video-side bandwidth figures a master playlist variant is built from.
+struct MasterBandwidth {
+    video_part_peak: u64,
+    video_avg: Option<u32>,
+}
+
+/// The per-playlist attributes every master playlist variant carries.
+struct MasterExtra {
+    primary_codecs: Option<String>,
+    subtitles_group: Option<String>,
+    closed_captions: Option<ClosedCaptionsRef>,
+    extra_attrs: Vec<(String, broadcast_hls::AttrValue)>,
+}
+
+/// The live edge as one render sees it: the open segment's sequence number
+/// and the live parts the `Trunk` holds for it.
+struct LiveEdge {
+    seq: SegmentSeq,
+    parts: Vec<PartEntry>,
+    /// Whether the open segment and its preload hint may be advertised.
+    ///
+    /// Only once the live edge is genuinely a not-yet-closed segment with at
+    /// least one live part -- never an already-closed segment's lingering
+    /// parts (the `Trunk`'s live-part log deliberately does not evict them on
+    /// close; see `trunk`'s own module doc). Classic HLS (no
+    /// `.low_latency(...)` call, issue #873) never advertises an in-progress
+    /// segment at all: RFC 8216bis section 4.4.4.9's trailing-`#EXT-X-PART`-only
+    /// representation is itself an LL-HLS directive, so it is gated on low
+    /// latency being enabled, not merely on the Trunk happening to have live
+    /// parts.
+    open: bool,
+    low_latency: bool,
+}
+
+/// One drained segment, ready to be pushed into the window.
+struct PreparedSegment {
+    entry: SegmentEntry,
+    init_gen: Generation,
+    iframe_len: Option<u64>,
+    video_rate: Option<u32>,
+    media_start: Option<timed_metadata::MediaTime>,
+}
+
 /// A copy of the window state `render_playlist` reads (see
 /// [`HlsOrigin::window_view`]).
 struct WindowView {
@@ -907,6 +955,25 @@ fn init_track_specs(plain: &[u8], limits: isobmff::Limits) -> Option<Vec<transmu
     Some(demux.init_tracks().cloned().collect())
 }
 
+/// The `segment`'s video sample ranges, resolved against its first `moof`
+/// and its `mdat`s under `limits`. `None` when it will not parse.
+fn video_sample_ranges(
+    segment: &[u8],
+    video_track_id: TrackId,
+    limits: &isobmff::Limits,
+) -> Option<Vec<isobmff::frag_offsets::FragmentSampleRange>> {
+    let (moof_off, moof) = first_moof(segment, limits)?;
+    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
+    isobmff::frag_offsets::sample_ranges_in(
+        moof_off,
+        &moof,
+        video_track_id,
+        &mdats,
+        isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
+    )
+    .ok()
+}
+
 /// Mean video frame rate of an fMP4 `segment` from its `trun` durations, or
 /// `None` when the segment cannot be parsed or holds no video samples.
 fn fmp4_video_rate(
@@ -916,16 +983,7 @@ fn fmp4_video_rate(
     max_millihertz: u32,
     limits: &isobmff::Limits,
 ) -> Option<u32> {
-    let (moof_off, moof) = first_moof(segment, limits)?;
-    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
-    let samples = isobmff::frag_offsets::sample_ranges_in(
-        moof_off,
-        &moof,
-        video_track_id,
-        &mdats,
-        isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
-    )
-    .ok()?;
+    let samples = video_sample_ranges(segment, video_track_id, limits)?;
     let ticks: u64 = samples.iter().map(|r| u64::from(r.duration)).sum();
     segment_frame_rate_millihertz(
         u64::try_from(samples.len()).ok()?,
@@ -995,16 +1053,7 @@ fn compute_iframe_len(
     video_track_id: TrackId,
     limits: &isobmff::Limits,
 ) -> Option<u64> {
-    let (moof_off, moof) = first_moof(segment, limits)?;
-    let mdats = isobmff::frag_offsets::mdat_ranges(segment);
-    let samples = isobmff::frag_offsets::sample_ranges_in(
-        moof_off,
-        &moof,
-        video_track_id,
-        &mdats,
-        isobmff::frag_offsets::sample_bytes_budget(segment.len() as u64),
-    )
-    .ok()?;
+    let samples = video_sample_ranges(segment, video_track_id, limits)?;
     if samples.is_empty() {
         return None;
     }
@@ -2231,85 +2280,68 @@ impl HlsOrigin {
         ordered.sort_by_key(|spec| spec.track_id);
         let stored_track_specs: Vec<transmux::TrackSpec> =
             ordered.iter().map(|s| (*s).clone()).collect();
-        *locked(&self.video_track_id) = ordered
-            .iter()
-            .find(|spec| spec.config.is_video())
-            .map(|spec| spec.track_id);
-        let mut codecs: Vec<String> = Vec::new();
-        // Video-only codec string for the I-frame variant: the first video
-        // track by track_id (RFC 8216bis §4.4.6.3 / Apple 9.3).
-        let mut video_codecs: Option<String> = None;
-        let mut video_codecs_decided = false;
-        // VIDEO-RANGE is derived from the first video track (in track-id
+
+        // Video-only codec string for the I-frame variant, VIDEO-RANGE and
+        // SUPPLEMENTAL-CODECS all come from the first video track by track_id
+        // (RFC 8216bis §4.4.6.3 / Apple 9.3). Dolby Vision on that track names
+        // the range itself and wins over any colour description.
+        let first_video = ordered.iter().copied().find(|s| s.config.is_video());
+        *locked(&self.video_track_id) = first_video.map(|spec| spec.track_id);
+        let dolby_vision = first_video.and_then(dolby_vision_hls);
+        let video_codecs = match first_video.map(rfc6381_or_skip).transpose()? {
+            Some(codec) => codec.map(|c| dolby_vision.as_ref().map_or(c, |dv| dv.codecs.clone())),
+            None => None,
+        };
+        let supplemental_codecs = match (&dolby_vision, first_video) {
+            (Some(dv), _) => dv.supplemental_codecs.clone(),
+            (None, Some(spec)) => hdr10plus_supplemental_codecs(spec),
+            (None, None) => None,
+        };
+        // VIDEO-RANGE is otherwise derived from the first track (in track-id
         // order) whose display carries a colour description (RFC 8216bis
-        // §4.4.6.2). `None` when no such track exists OR its transfer code
-        // has no defined mapping (attribute omitted).
-        let mut video_range: Option<VideoRange> = None;
-        let mut video_range_decided = false;
-        let mut resolution: Option<(u32, u32)> = None;
-        let mut resolution_decided = false;
-        let mut frame_rate: Option<FrameRate> = None;
-        let mut supplemental_codecs: Option<String> = None;
-        for spec in ordered {
-            let dolby_vision = if !video_codecs_decided && spec.config.is_video() {
-                dolby_vision_hls(spec)
-            } else {
-                None
+        // §4.4.6.2). `None` when no such track exists OR its transfer code has
+        // no defined mapping (attribute omitted).
+        let video_range = match &dolby_vision {
+            Some(dv) => Some(dv.video_range),
+            // The first track carrying a colour description decides, even
+            // when its transfer code has no mapping: an unmapped code omits
+            // the attribute rather than deferring to a later track.
+            None => ordered
+                .iter()
+                .find_map(|spec| spec.display.as_ref()?.video_signal.as_ref()?.colour())
+                .and_then(|colour| {
+                    VideoRange::from_transfer_characteristics(colour.transfer().code())
+                }),
+        };
+        let resolution = ordered.iter().find_map(|spec| {
+            let (w, h) = match &spec.config {
+                transmux::CodecConfig::Avc { width, height, .. }
+                | transmux::CodecConfig::Hevc { width, height, .. } => (*width, *height),
+                _ => return None,
             };
-            match transmux::rfc6381_codec_string(&spec.config) {
-                Ok(codec) => {
-                    codecs.push(dolby_vision.as_ref().map_or(codec, |dv| dv.codecs.clone()))
-                }
-                Err(transmux::Error::UnsupportedCodec { .. }) => {}
-                Err(other) => return Err(other),
-            }
-            if !video_codecs_decided && spec.config.is_video() {
-                match transmux::rfc6381_codec_string(&spec.config) {
-                    Ok(codec) => {
-                        video_codecs =
-                            Some(dolby_vision.as_ref().map_or(codec, |dv| dv.codecs.clone()))
-                    }
-                    Err(transmux::Error::UnsupportedCodec { .. }) => {}
-                    Err(other) => return Err(other),
-                }
-                video_codecs_decided = true;
-                if let Some(dv) = dolby_vision {
-                    supplemental_codecs = dv.supplemental_codecs;
-                    video_range = Some(dv.video_range);
-                    video_range_decided = true;
-                } else {
-                    supplemental_codecs = hdr10plus_supplemental_codecs(spec);
-                }
-            }
-            if !video_range_decided
-                && let Some(display) = &spec.display
-                && let Some(signal) = &display.video_signal
-                && let Some(colour) = &signal.colour()
-            {
-                video_range = VideoRange::from_transfer_characteristics(colour.transfer().code());
-                video_range_decided = true;
-            }
-            if !resolution_decided
-                && let Some((w, h)) = match &spec.config {
-                    transmux::CodecConfig::Avc { width, height, .. } => Some((*width, *height)),
-                    transmux::CodecConfig::Hevc { width, height, .. } => Some((*width, *height)),
-                    _ => None,
-                }
-            {
-                resolution = Some(transmux::presentation_size(spec.display.as_ref(), w, h));
-                resolution_decided = true;
-            }
-            // FRAME-RATE is the maximum across all video tracks (RFC 8216bis
-            // §4.4.6.2). Source is H.264 SPS VUI timing only; HEVC and other
-            // codecs yield None and never contribute.
-            if let Some(mh) = transmux::nominal_frame_rate_millihertz(&spec.config) {
-                let candidate = FrameRate::from_millihertz(mh);
-                frame_rate = Some(match frame_rate {
-                    Some(existing) if existing.millihertz() >= mh => existing,
-                    _ => candidate,
-                });
-            }
+            Some(transmux::presentation_size(spec.display.as_ref(), w, h))
+        });
+        // FRAME-RATE is the maximum across all video tracks (RFC 8216bis
+        // §4.4.6.2). Source is H.264 SPS VUI timing only; HEVC and other
+        // codecs yield None and never contribute.
+        let frame_rate = ordered
+            .iter()
+            .filter_map(|spec| transmux::nominal_frame_rate_millihertz(&spec.config))
+            .max()
+            .map(FrameRate::from_millihertz);
+
+        let mut codecs: Vec<String> = Vec::new();
+        for spec in &ordered {
+            let Some(codec) = rfc6381_or_skip(spec)? else {
+                continue;
+            };
+            let is_first_video = first_video.is_some_and(|v| v.track_id == spec.track_id);
+            codecs.push(match (&dolby_vision, is_first_video) {
+                (Some(dv), true) => dv.codecs.clone(),
+                _ => codec,
+            });
         }
+
         *locked(&self.codecs) = (!codecs.is_empty()).then(|| codecs.join(","));
         *locked(&self.video_codecs) = video_codecs;
         *locked(&self.video_range) = video_range;
@@ -2434,28 +2466,15 @@ impl HlsOrigin {
         iframe_playlist_name: Option<&str>,
     ) -> Result<String, HlsMasterError> {
         self.drain();
-        let (video_peak, video_bytes, video_duration) = {
-            let window = locked(&self.window);
-            (
-                window.peak_bandwidth_bps,
-                window.total_bytes,
-                window.total_duration_nanos,
-            )
-        };
+        let (video_peak, video_bytes, video_duration) = self.master_window_snapshot();
         let declared = self.declared_bandwidth_bps.unwrap_or(0);
         let video_part_peak = video_peak.max(declared);
         if video_part_peak == 0 {
             return Err(HlsMasterError::BandwidthUnknown);
         }
         let video_avg = average_bandwidth_bps(video_bytes, video_duration);
-        let has_siblings = !self.audio_sibling_origins.is_empty();
         let primary_codecs = locked(&self.codecs).clone();
-        let mut extra_attrs: Vec<(String, broadcast_hls::AttrValue)> = Vec::new();
-        if let Some(range) = *locked(&self.video_range)
-            && matches!(range, VideoRange::Hlg | VideoRange::Pq)
-        {
-            extra_attrs.push(range.attr());
-        }
+        let mut extra_attrs = self.master_hdr_extra_attrs();
         if let Some(supplemental) = locked(&self.supplemental_codecs).clone() {
             extra_attrs.push((
                 String::from(SUPPLEMENTAL_CODECS_ATTR),
@@ -2470,102 +2489,56 @@ impl HlsOrigin {
             }
         }
 
-        let media: Vec<MediaRendition> = self
+        let (media, closed_captions) = self.master_media();
+        let subtitles_group =
+            (!locked(&self.subtitle_renditions).is_empty()).then(|| SUBTITLES_GROUP_ID.to_string());
+        let audio_groups = self.audio_groups();
+
+        let variants = self.master_variants(
+            media_playlist_name,
+            &audio_groups,
+            MasterBandwidth {
+                video_part_peak,
+                video_avg,
+            },
+            &MasterExtra {
+                primary_codecs,
+                subtitles_group,
+                closed_captions,
+                extra_attrs,
+            },
+        )?;
+
+        // I-frame variant, only when the I-frame playlist is available.
+        let iframe_variants: Vec<broadcast_hls::IFrameVariant> = self
+            .iframe_master_variant(iframe_playlist_name)?
+            .into_iter()
+            .collect();
+
+        let master = MasterPlaylist {
+            media,
+            variants,
+            iframe_variants,
+            ..Default::default()
+        };
+        master.to_m3u8().map_err(HlsMasterError::Render)
+    }
+
+    fn master_media(&self) -> (Vec<MediaRendition>, Option<ClosedCaptionsRef>) {
+        let audio: Vec<MediaRendition> = self
             .audio_renditions
             .iter()
             .enumerate()
-            .map(|(i, decl)| {
-                let sibling = self.audio_sibling_origins.get(i);
-                let audio_spec = sibling.and_then(|s| {
-                    locked(&s.track_specs)
-                        .iter()
-                        .find(|t| !t.config.is_video())
-                        .cloned()
-                });
-                let meta = audio_spec.as_ref().map(|t| t.audio_metadata());
-                let role = meta
-                    .as_ref()
-                    .map(|m| m.role)
-                    .unwrap_or(transmux::AudioRole::Unknown);
-                let derived_iso = meta
-                    .as_ref()
-                    .and_then(|m| m.languages.first().map(|l| l.language.clone()))
-                    .unwrap_or_else(|| "und".to_string());
-                // LANGUAGE must be a BCP 47 tag: canonicalise the ISO 639-2
-                // code from the PMT. NAME keeps the source code as before.
-                let derived_lang =
-                    bcp47_language(&derived_iso).unwrap_or_else(|| "und".to_string());
-                let language = if decl.language.is_empty() {
-                    derived_lang.clone()
-                } else {
-                    decl.language.clone()
-                };
-                let name_source = if decl.language.is_empty() {
-                    derived_iso.clone()
-                } else {
-                    decl.language.clone()
-                };
-                let name = if decl.name.is_empty() {
-                    if role == transmux::AudioRole::AudioDescription {
-                        format!("{} (AD)", name_source)
-                    } else {
-                        name_source.clone()
-                    }
-                } else {
-                    decl.name.clone()
-                };
-                let characteristics = if decl.characteristics.is_empty() {
-                    if role == transmux::AudioRole::AudioDescription {
-                        vec!["public.accessibility.describes-video".to_string()]
-                    } else {
-                        Vec::new()
-                    }
-                } else {
-                    decl.characteristics.clone()
-                };
-                let channels = decl.channels.clone().or_else(|| {
-                    audio_spec
-                        .as_ref()
-                        .and_then(|t| channel_count_string(&t.config))
-                });
-                let mut m = MediaRendition::default();
-                m.media_type = MediaType::Audio;
-                m.uri = Some(decl.uri.clone());
-                m.group_id = decl.group_id.clone();
-                m.language = Some(language);
-                m.name = name;
-                m.default = decl.default;
-                m.autoselect = decl.autoselect;
-                m.channels = channels;
-                m.characteristics = characteristics;
-                m
-            })
+            .map(|(i, decl)| self.audio_media_rendition(i, decl))
             .collect();
-        let mut media = dedupe_rendition_names(media);
+        let mut media = dedupe_rendition_names(audio);
         media.extend(self.subtitle_media_renditions());
-        let subtitles_group =
-            (!locked(&self.subtitle_renditions).is_empty()).then(|| SUBTITLES_GROUP_ID.to_string());
-        let with_wvtt = |codecs: Option<String>| match (&subtitles_group, codecs) {
-            (Some(_), Some(c)) => Some(format!("{c},{WEBVTT_CODEC}")),
-            (_, c) => c,
-        };
         let detected_captions = locked(&self.detected_closed_captions).clone();
         let scanned_without_captions = detected_captions.as_ref().is_some_and(Vec::is_empty);
         let caption_media =
             self.closed_caption_renditions(detected_captions.as_deref().unwrap_or_default());
         let captions_advertised = !caption_media.is_empty();
         media.extend(caption_media);
-
-        let audio_groups: Vec<String> = {
-            let mut g: Vec<String> = Vec::new();
-            for decl in &self.audio_renditions {
-                if !g.contains(&decl.group_id) {
-                    g.push(decl.group_id.clone());
-                }
-            }
-            g
-        };
-
         let closed_captions = if captions_advertised {
             Some(ClosedCaptionsRef::Group(
                 CLOSED_CAPTIONS_GROUP_ID.to_string(),
@@ -2575,93 +2548,202 @@ impl HlsOrigin {
         } else {
             None
         };
+        (media, closed_captions)
+    }
 
-        let mut variants: Vec<Variant> = Vec::new();
-        if audio_groups.is_empty() {
-            let bw = video_part_peak;
-            let bw = u32::try_from(bw)
-                .map_err(|_| HlsMasterError::BandwidthOverflow { bandwidth: bw })?;
-            let avg = video_avg.map(|a| a.min(bw));
+    fn master_window_snapshot(&self) -> (u64, u64, u128) {
+        let window = locked(&self.window);
+        (
+            window.peak_bandwidth_bps,
+            window.total_bytes,
+            window.total_duration_nanos,
+        )
+    }
+
+    fn master_variants(
+        &self,
+        media_playlist_name: &str,
+        audio_groups: &[String],
+        bandwidth: MasterBandwidth,
+        extra: &MasterExtra,
+    ) -> Result<Vec<Variant>, HlsMasterError> {
+        let groups: Vec<Option<String>> = if audio_groups.is_empty() {
+            vec![None]
+        } else {
+            audio_groups.iter().cloned().map(Some).collect()
+        };
+        let has_siblings = !self.audio_sibling_origins.is_empty();
+        let mut variants: Vec<Variant> = Vec::with_capacity(groups.len());
+        for audio in groups {
+            let (audio_peak_max, audio_avg_max, audio_codecs) = match &audio {
+                Some(group) => self.audio_group_totals(group),
+                None => (0, 0, Vec::new()),
+            };
+            let group_peak = bandwidth.video_part_peak.saturating_add(audio_peak_max);
+            let bandwidth_bpm =
+                u32::try_from(group_peak).map_err(|_| HlsMasterError::BandwidthOverflow {
+                    bandwidth: group_peak,
+                })?;
+            let average_bandwidth = match &audio {
+                Some(_) => {
+                    let candidate =
+                        bandwidth.video_avg.unwrap_or(0) as u64 + u64::from(audio_avg_max);
+                    if candidate == 0 {
+                        None
+                    } else {
+                        Some(
+                            u32::try_from(candidate.min(u64::from(bandwidth_bpm)))
+                                .unwrap_or(bandwidth_bpm),
+                        )
+                    }
+                }
+                None => bandwidth.video_avg.map(|a| a.min(bandwidth_bpm)),
+            };
+            let group_codecs = if has_siblings && audio.is_some() {
+                let mut all: Vec<String> = extra.primary_codecs.iter().cloned().collect();
+                all.extend(audio_codecs);
+                if all.is_empty() {
+                    None
+                } else {
+                    Some(all.join(","))
+                }
+            } else {
+                extra.primary_codecs.clone()
+            };
+            let codecs = match (&extra.subtitles_group, group_codecs) {
+                (Some(_), Some(c)) => Some(format!("{c},{WEBVTT_CODEC}")),
+                (_, c) => c,
+            };
             variants.push(Variant {
-                bandwidth: bw,
-                average_bandwidth: avg,
-                codecs: with_wvtt(primary_codecs.clone()),
+                bandwidth: bandwidth_bpm,
+                average_bandwidth,
+                codecs,
                 uri: media_playlist_name.to_string(),
-                audio: None,
+                audio,
                 video: None,
-                subtitles: subtitles_group.clone(),
-                closed_captions,
-                extra_attrs: extra_attrs.clone(),
+                subtitles: extra.subtitles_group.clone(),
+                closed_captions: extra.closed_captions.clone(),
+                extra_attrs: extra.extra_attrs.to_vec(),
                 resolution: *locked(&self.resolution),
                 frame_rate: self.effective_frame_rate(),
             });
+        }
+        Ok(variants)
+    }
+
+    fn master_hdr_extra_attrs(&self) -> Vec<(String, broadcast_hls::AttrValue)> {
+        match *locked(&self.video_range) {
+            Some(range) if matches!(range, VideoRange::Hlg | VideoRange::Pq) => vec![range.attr()],
+            _ => Vec::new(),
+        }
+    }
+
+    fn audio_media_rendition(&self, index: usize, decl: &AudioRenditionDecl) -> MediaRendition {
+        let sibling = self.audio_sibling_origins.get(index);
+        let audio_spec = sibling.and_then(|s| {
+            locked(&s.track_specs)
+                .iter()
+                .find(|t| !t.config.is_video())
+                .cloned()
+        });
+        let meta = audio_spec.as_ref().map(|t| t.audio_metadata());
+        let role = meta
+            .as_ref()
+            .map(|m| m.role)
+            .unwrap_or(transmux::AudioRole::Unknown);
+        let derived_iso = meta
+            .as_ref()
+            .and_then(|m| m.languages.first().map(|l| l.language.clone()))
+            .unwrap_or_else(|| "und".to_string());
+        // LANGUAGE must be a BCP 47 tag: canonicalise the ISO 639-2
+        // code from the PMT. NAME keeps the source code as before.
+        let derived_lang = bcp47_language(&derived_iso).unwrap_or_else(|| "und".to_string());
+        let language = if decl.language.is_empty() {
+            derived_lang.clone()
         } else {
-            for group in &audio_groups {
-                // Audio peak/average max over this group's sibling origins.
-                let mut audio_peak_max = 0u64;
-                let mut audio_avg_max = 0u32;
-                let mut audio_codecs: Vec<String> = Vec::new();
-                for (i, decl) in self.audio_renditions.iter().enumerate() {
-                    if decl.group_id != *group {
-                        continue;
-                    }
-                    if let Some(sib) = self.audio_sibling_origins.get(i) {
-                        sib.drain();
-                        let (peak, tb, td) = sib.window_snapshot();
-                        audio_peak_max = audio_peak_max.max(peak);
-                        if let Some(avg) = average_bandwidth_bps(tb, td) {
-                            audio_avg_max = audio_avg_max.max(avg);
-                        }
-                        if let Some(codec) = locked(&sib.codecs).clone()
-                            && !audio_codecs.contains(&codec)
-                        {
-                            audio_codecs.push(codec);
-                        }
-                    }
-                }
-                let group_peak = video_part_peak.saturating_add(audio_peak_max);
-                let group_bw =
-                    u32::try_from(group_peak).map_err(|_| HlsMasterError::BandwidthOverflow {
-                        bandwidth: group_peak,
-                    })?;
-                let group_avg_candidate = video_avg.unwrap_or(0) as u64 + u64::from(audio_avg_max);
-                let group_avg = if group_avg_candidate == 0 {
-                    None
-                } else {
-                    Some(
-                        u32::try_from(group_avg_candidate.min(u64::from(group_bw)))
-                            .unwrap_or(group_bw),
-                    )
-                };
-                let group_codecs = if has_siblings {
-                    let mut all: Vec<String> = primary_codecs.iter().cloned().collect();
-                    all.extend(audio_codecs);
-                    if all.is_empty() {
-                        None
-                    } else {
-                        Some(all.join(","))
-                    }
-                } else {
-                    primary_codecs.clone()
-                };
-                variants.push(Variant {
-                    bandwidth: group_bw,
-                    average_bandwidth: group_avg,
-                    codecs: with_wvtt(group_codecs),
-                    uri: media_playlist_name.to_string(),
-                    audio: Some(group.clone()),
-                    video: None,
-                    subtitles: subtitles_group.clone(),
-                    closed_captions: closed_captions.clone(),
-                    extra_attrs: extra_attrs.clone(),
-                    resolution: *locked(&self.resolution),
-                    frame_rate: self.effective_frame_rate(),
-                });
+            decl.language.clone()
+        };
+        let name_source = if decl.language.is_empty() {
+            derived_iso.clone()
+        } else {
+            decl.language.clone()
+        };
+        let name = if decl.name.is_empty() {
+            if role == transmux::AudioRole::AudioDescription {
+                format!("{} (AD)", name_source)
+            } else {
+                name_source.clone()
+            }
+        } else {
+            decl.name.clone()
+        };
+        let characteristics = if decl.characteristics.is_empty() {
+            if role == transmux::AudioRole::AudioDescription {
+                vec!["public.accessibility.describes-video".to_string()]
+            } else {
+                Vec::new()
+            }
+        } else {
+            decl.characteristics.clone()
+        };
+        let channels = decl.channels.clone().or_else(|| {
+            audio_spec
+                .as_ref()
+                .and_then(|t| channel_count_string(&t.config))
+        });
+        let mut m = MediaRendition::default();
+        m.media_type = MediaType::Audio;
+        m.uri = Some(decl.uri.clone());
+        m.group_id = decl.group_id.clone();
+        m.language = Some(language);
+        m.name = name;
+        m.default = decl.default;
+        m.autoselect = decl.autoselect;
+        m.channels = channels;
+        m.characteristics = characteristics;
+        m
+    }
+
+    fn audio_groups(&self) -> Vec<String> {
+        let mut g: Vec<String> = Vec::new();
+        for decl in &self.audio_renditions {
+            if !g.contains(&decl.group_id) {
+                g.push(decl.group_id.clone());
             }
         }
+        g
+    }
 
-        // I-frame variant, only when the I-frame playlist is available.
-        let mut iframe_variants: Vec<broadcast_hls::IFrameVariant> = Vec::new();
+    fn audio_group_totals(&self, group: &str) -> (u64, u32, Vec<String>) {
+        // Audio peak/average max over this group's sibling origins.
+        let mut audio_peak_max = 0u64;
+        let mut audio_avg_max = 0u32;
+        let mut audio_codecs: Vec<String> = Vec::new();
+        for (i, decl) in self.audio_renditions.iter().enumerate() {
+            if decl.group_id != group {
+                continue;
+            }
+            if let Some(sib) = self.audio_sibling_origins.get(i) {
+                sib.drain();
+                let (peak, tb, td) = sib.window_snapshot();
+                audio_peak_max = audio_peak_max.max(peak);
+                if let Some(avg) = average_bandwidth_bps(tb, td) {
+                    audio_avg_max = audio_avg_max.max(avg);
+                }
+                if let Some(codec) = locked(&sib.codecs).clone()
+                    && !audio_codecs.contains(&codec)
+                {
+                    audio_codecs.push(codec);
+                }
+            }
+        }
+        (audio_peak_max, audio_avg_max, audio_codecs)
+    }
+
+    fn iframe_master_variant(
+        &self,
+        iframe_playlist_name: Option<&str>,
+    ) -> Result<Option<broadcast_hls::IFrameVariant>, HlsMasterError> {
         if let Some(iframe_name) = iframe_playlist_name
             && self.iframe_playlist_available()
         {
@@ -2682,30 +2764,17 @@ impl HlsOrigin {
                 let iframe_average =
                     average_bandwidth_bps(iframe_total_bytes, iframe_total_duration_nanos)
                         .map(|avg| avg.min(iframe_bandwidth));
-                let mut iframe_extra: Vec<(String, broadcast_hls::AttrValue)> = Vec::new();
-                if let Some(range) = *locked(&self.video_range)
-                    && matches!(range, VideoRange::Hlg | VideoRange::Pq)
-                {
-                    iframe_extra.push(range.attr());
-                }
-                iframe_variants.push(broadcast_hls::IFrameVariant {
+                return Ok(Some(broadcast_hls::IFrameVariant {
                     bandwidth: iframe_bandwidth,
                     average_bandwidth: iframe_average,
                     codecs: locked(&self.video_codecs).clone(),
                     resolution: *locked(&self.resolution),
                     uri: iframe_name.to_string(),
-                    extra_attrs: iframe_extra,
-                });
+                    extra_attrs: self.master_hdr_extra_attrs(),
+                }));
             }
         }
-
-        let master = MasterPlaylist {
-            media,
-            variants,
-            iframe_variants,
-            ..Default::default()
-        };
-        master.to_m3u8().map_err(HlsMasterError::Render)
+        Ok(None)
     }
 
     fn subtitle_media_renditions(&self) -> Vec<MediaRendition> {
@@ -2838,8 +2907,18 @@ impl HlsOrigin {
     }
 
     fn segment_name(&self, track_id: TrackId, seq: SegmentSeq, ext: &str) -> String {
+        self.prefixed_segment_name(SEGMENT_PREFIX, track_id, seq, ext)
+    }
+
+    fn prefixed_segment_name(
+        &self,
+        prefix: &str,
+        track_id: TrackId,
+        seq: SegmentSeq,
+        ext: &str,
+    ) -> String {
         SegmentFile::name(
-            SEGMENT_PREFIX,
+            prefix,
             track_id,
             self.instance,
             self.public_msn(seq).value(),
@@ -2853,13 +2932,7 @@ impl HlsOrigin {
     /// [`IFRAME_SEGMENT_PREFIX`] prefix, so the bytes it resolves to are
     /// always the stored segment bytes and never the `emsg`-spliced ones.
     pub fn iframe_segment_name(&self, track_id: TrackId, seq: SegmentSeq, ext: &str) -> String {
-        SegmentFile::name(
-            IFRAME_SEGMENT_PREFIX,
-            track_id,
-            self.instance,
-            self.public_msn(seq).value(),
-            ext,
-        )
+        self.prefixed_segment_name(IFRAME_SEGMENT_PREFIX, track_id, seq, ext)
     }
 
     fn part_name(&self, track_id: TrackId, seq: SegmentSeq, idx: PartIndex, ext: &str) -> String {
@@ -3102,7 +3175,11 @@ impl HlsOrigin {
     /// so callers never hold another origin's lock.
     pub fn current_live_edge(&self) -> (u64, Option<broadcast_hls::PartIndex>) {
         self.drain();
-        let (seq, open_parts) = self.live_edge();
+        let LiveEdge {
+            seq,
+            parts: open_parts,
+            ..
+        } = self.live_edge();
         if !open_parts.is_empty() {
             let msn = self.public_msn(seq);
             let last_part = open_parts
@@ -3160,108 +3237,24 @@ impl HlsOrigin {
         if self.drained_through.load(Ordering::Acquire) == head {
             return;
         }
-        // Poll the cursor first, so the heavy I-frame byte scan below runs
-        // without holding the window lock (and without holding the cursor
-        // lock while the init store is consulted).
-        let mut cursor = locked(&self.cursor);
-        let mut polled = Vec::new();
-        while let Some(item) = cursor.poll() {
-            polled.push(item);
-        }
-        drop(cursor);
-
-        enum Prepared {
-            Segment(
-                SegmentEntry,
-                Generation,
-                Option<u64>,
-                Option<u32>,
-                Option<timed_metadata::MediaTime>,
-            ),
-            Gap,
-        }
-        let video_track_id = *locked(&self.video_track_id);
-        let signalled_rate = locked(&self.frame_rate).is_some();
-        let video_timescale = locked(&self.track_specs)
-            .iter()
-            .find(|spec| spec.config.is_video())
-            .map(|spec| spec.timescale);
-        let mut prepared = Vec::with_capacity(polled.len());
-        for item in polled {
-            match item {
-                SegmentCursorItem::Segment(entry) => {
-                    let iframe_len = video_track_id.and_then(|track_id| {
-                        compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
-                    });
-                    let video_rate = if signalled_rate {
-                        None
-                    } else {
-                        match self.container {
-                            Container::MpegTs => ts_video_rate(
-                                &entry.bytes,
-                                self.max_frame_rate_millihertz,
-                                self.ts_probe,
-                            ),
-                            _ => video_track_id.zip(video_timescale).and_then(
-                                |(track_id, timescale)| {
-                                    fmp4_video_rate(
-                                        &entry.bytes,
-                                        track_id,
-                                        timescale,
-                                        self.max_frame_rate_millihertz,
-                                        &self.isobmff_limits,
-                                    )
-                                },
-                            ),
-                        }
-                    };
-                    let init_gen = locked(&self.init).generation_for(entry.sequence_number);
-                    let media_start = self.trunk.segment_start_time(entry.sequence_number);
-                    prepared.push(Prepared::Segment(
-                        entry,
-                        init_gen,
-                        iframe_len,
-                        video_rate,
-                        media_start,
-                    ));
-                }
-                // `Lagged`/`Gap`/anything newer: segments were lost, so the
-                // next one does not follow the window's contents.
-                _ => prepared.push(Prepared::Gap),
-            }
-        }
+        let polled = self.drain_polled();
+        let prepared = self.prepare_drained(polled);
 
         let mut window = locked(&self.window);
         for item in prepared {
             match item {
-                Prepared::Segment(entry, init_gen, iframe_len, video_rate, media_start) => {
-                    // Record the arrival origin exactly once, the first time a
-                    // segment drains into the window while an arrival clock is
-                    // configured. "this segment ended about now, so it started
-                    // duration ago" (issue #1423 B2a).
-                    if self.arrival_clock.is_some() {
-                        let mut origin = locked(&self.arrival_origin);
-                        if origin.is_none()
-                            && let Some(clock) = &self.arrival_clock
-                            && let Ok(ticks) = u64::try_from(
-                                u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK,
-                            )
-                        {
-                            let now_ms = clock();
-                            let dur_nanos = entry.duration.as_nanos();
-                            let dur_ms = (dur_nanos + MILLI_ROUNDING_NANOS) / NANOS_PER_MILLI;
-                            let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
-                            let epoch_ms = now_ms.saturating_sub(dur_ms);
-                            *origin = Some((
-                                timed_metadata::MediaTime::from_90khz_ticks(ticks),
-                                epoch_ms,
-                            ));
-                        }
-                    }
-                    let seg_duration = entry.duration;
-                    window.push(entry, init_gen, iframe_len, video_rate, media_start);
+                Prepared::Segment(segment) => {
+                    self.record_arrival_origin(&segment.entry);
+                    let reach = segment.entry.duration.as_secs_f64().round();
+                    window.push(
+                        segment.entry,
+                        segment.init_gen,
+                        segment.iframe_len,
+                        segment.video_rate,
+                        segment.media_start,
+                    );
                     if let Some(frozen) = *locked(&self.frozen_target_duration_secs)
-                        && seg_duration.as_secs_f64().round() > frozen.round()
+                        && reach > frozen.round()
                     {
                         self.target_duration_violations
                             .fetch_add(1, Ordering::Relaxed);
@@ -3271,6 +3264,101 @@ impl HlsOrigin {
             }
         }
         self.drained_through.store(head, Ordering::Release);
+    }
+
+    fn prepare_drained(&self, polled: Vec<SegmentCursorItem>) -> Vec<Prepared> {
+        let video_track_id = *locked(&self.video_track_id);
+        let signalled_rate = locked(&self.frame_rate).is_some();
+        let video_timescale = locked(&self.track_specs)
+            .iter()
+            .find(|spec| spec.config.is_video())
+            .map(|spec| spec.timescale);
+        polled
+            .into_iter()
+            .map(|item| match item {
+                SegmentCursorItem::Segment(entry) => Prepared::Segment(PreparedSegment {
+                    init_gen: locked(&self.init).generation_for(entry.sequence_number),
+                    iframe_len: video_track_id.and_then(|track_id| {
+                        compute_iframe_len(&entry.bytes, track_id, &self.isobmff_limits)
+                    }),
+                    video_rate: self.segment_video_rate(
+                        signalled_rate,
+                        &entry,
+                        video_track_id,
+                        video_timescale,
+                    ),
+                    media_start: self.trunk.segment_start_time(entry.sequence_number),
+                    entry,
+                }),
+                // `Lagged`/`Gap`/anything newer: segments were lost, so the
+                // next one does not follow the window's contents.
+                _ => Prepared::Gap,
+            })
+            .collect()
+    }
+
+    fn drain_polled(&self) -> Vec<SegmentCursorItem> {
+        // Poll the cursor first, so the heavy I-frame byte scan below runs
+        // without holding the window lock (and without holding the cursor
+        // lock while the init store is consulted).
+        let mut cursor = locked(&self.cursor);
+        let mut polled = Vec::new();
+        while let Some(item) = cursor.poll() {
+            polled.push(item);
+        }
+        polled
+    }
+
+    fn segment_video_rate(
+        &self,
+        signalled_rate: bool,
+        entry: &SegmentEntry,
+        video_track_id: Option<TrackId>,
+        video_timescale: Option<Timescale>,
+    ) -> Option<u32> {
+        if signalled_rate {
+            None
+        } else {
+            match self.container {
+                Container::MpegTs => {
+                    ts_video_rate(&entry.bytes, self.max_frame_rate_millihertz, self.ts_probe)
+                }
+                _ => video_track_id
+                    .zip(video_timescale)
+                    .and_then(|(track_id, timescale)| {
+                        fmp4_video_rate(
+                            &entry.bytes,
+                            track_id,
+                            timescale,
+                            self.max_frame_rate_millihertz,
+                            &self.isobmff_limits,
+                        )
+                    }),
+            }
+        }
+    }
+
+    fn record_arrival_origin(&self, entry: &SegmentEntry) {
+        // Record the arrival origin exactly once, the first time a
+        // segment drains into the window while an arrival clock is
+        // configured. "this segment ended about now, so it started
+        // duration ago" (issue #1423 B2a).
+        if self.arrival_clock.is_some() {
+            let mut origin = locked(&self.arrival_origin);
+            if origin.is_none()
+                && let Some(clock) = &self.arrival_clock
+                && let Ok(ticks) = u64::try_from(
+                    u128::from(entry.timeline_position.as_nanos()) / NANOS_PER_PTS_TICK,
+                )
+            {
+                let now_ms = clock();
+                let dur_nanos = entry.duration.as_nanos();
+                let dur_ms = (dur_nanos + MILLI_ROUNDING_NANOS) / NANOS_PER_MILLI;
+                let dur_ms = i64::try_from(dur_ms).unwrap_or(i64::MAX);
+                let epoch_ms = now_ms.saturating_sub(dur_ms);
+                *origin = Some((timed_metadata::MediaTime::from_90khz_ticks(ticks), epoch_ms));
+            }
+        }
     }
 
     /// A counter that changes whenever a setter changes what this origin
@@ -3444,21 +3532,13 @@ impl HlsOrigin {
             return g;
         }
         let g = locked(&self.init).generation_for(seq);
-        if g.value() == 0 {
-            Generation::new(1)
-        } else {
-            g
-        }
+        generation_or_first(g)
     }
 
     /// The current init-segment generation.
     pub fn current_init_generation(&self) -> Generation {
         let g = locked(&self.init).generation;
-        if g.value() == 0 {
-            Generation::new(1)
-        } else {
-            g
-        }
+        generation_or_first(g)
     }
 
     /// `(in-progress-or-last-active segment sequence number, its currently
@@ -3473,14 +3553,21 @@ impl HlsOrigin {
     /// successor's first part lands), the answer falls back to
     /// `last_closed_segment` itself, with an empty part list — exactly the
     /// degenerate state `MediaStore::latest_progress` also returned right after `add_segment` cleared `live_parts`.
-    fn live_edge(&self) -> (SegmentSeq, Vec<PartEntry>) {
+    fn live_edge(&self) -> LiveEdge {
         let last_closed = self
             .trunk
             .last_closed_segment()
             .unwrap_or(SegmentSeq::new(0));
-        match self.trunk.open_segment() {
+        let (seq, parts) = match self.trunk.open_segment() {
             Some(open) => (open, self.trunk.parts_in_segment(open)),
             None => (last_closed, Vec::new()),
+        };
+        let low_latency = self.part_target.is_some();
+        LiveEdge {
+            seq,
+            open: low_latency && !parts.is_empty(),
+            parts,
+            low_latency,
         }
     }
 
@@ -3617,13 +3704,12 @@ impl HlsOrigin {
     fn next_part_hint(
         &self,
         track_id: TrackId,
-        open_parts: &[PartEntry],
-        open_seq: SegmentSeq,
-        has_open_parts: bool,
-        low_latency_enabled: bool,
+        edge: &LiveEdge,
         any_closed_parts: bool,
-        ext: &'static str,
     ) -> Option<String> {
+        let ext = self.container.segment_extension();
+        let (open_parts, open_seq) = (&edge.parts[..], edge.seq);
+        let (has_open_parts, low_latency_enabled) = (edge.open, edge.low_latency);
         // RFC 8216bis Appendix B.1: "A Playlist that contains an EXT-X-PART
         // tag but no EXT-X-ENDLIST tag will also contain an
         // EXT-X-PRELOAD-HINT tag that specifies the next Partial Segment that
@@ -3650,11 +3736,11 @@ impl HlsOrigin {
         &self,
         track_id: TrackId,
         window: &WindowView,
-        open_parts: &[PartEntry],
-        low_latency_enabled: bool,
+        edge: &LiveEdge,
         target_duration: u32,
-        ext: &'static str,
     ) -> Vec<Vec<PartSpec>> {
+        let ext = self.container.segment_extension();
+        let (open_parts, low_latency_enabled) = (&edge.parts[..], edge.low_latency);
         // RFC 8216bis §6.2.2: EXT-X-PART tags stay in the Playlist until they
         // are more than three Target Durations from its end — so a closed
         // segment keeps its parts while the media after it (later closed
@@ -3737,27 +3823,69 @@ impl HlsOrigin {
         // `Trunk`'s own lock, which must not nest inside this origin's
         // (audit r09-O4).
         let window = self.window_view();
-        let (open_seq, open_parts) = self.live_edge();
-        // Only render an open segment/preload-hint once the live edge is
-        // genuinely a not-yet-closed segment with at least one live part —
-        // never re-render an already-closed segment's lingering parts (the
-        // `Trunk`'s live-part log deliberately does not evict them on close;
-        // see `trunk`'s own module doc) as if they were still open.
-        // Classic HLS (no `.low_latency(...)` call, issue #873) never
-        // advertises an in-progress segment at all — RFC 8216bis §4.4.4.9's
-        // trailing-`#EXT-X-PART`-only representation is itself an LL-HLS
-        // directive, so it is gated on low latency being enabled, not merely
-        // on the Trunk happening to have live parts.
-        let low_latency_enabled = self.part_target.is_some();
-        let has_open_parts = low_latency_enabled && !open_parts.is_empty();
-        let ext = self.container.segment_extension();
+        let edge = self.live_edge();
 
         let media_sequence = window
             .segments
             .front()
             .map(|s| self.public_msn(s.sequence_number))
-            .or_else(|| has_open_parts.then(|| self.public_msn(open_seq)))
+            .or_else(|| edge.open.then(|| self.public_msn(edge.seq)))
             .unwrap_or_else(|| self.public_msn(SegmentSeq::new(1)));
+        let target_duration = self.published_target_duration_u32(&window);
+        let (skip_boundary, omitted) =
+            Self::skip_boundary_and_omitted(&window, edge.low_latency, target_duration, skip);
+        let skip_accepted = skip.is_some() && skip_boundary.is_some();
+
+        let closed_parts = self.closed_segment_parts(track_id, &window, &edge, target_duration);
+        let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
+        let segments = self.closed_media_segments(track_id, &window, closed_parts, omitted);
+        let open_segment = self.open_media_segment(track_id, &window, &edge);
+        let next_part_hint = self.next_part_hint(track_id, &edge, any_closed_parts);
+
+        // Date-range tags, collected per segment so a Playlist Delta
+        // Update can drop the ones belonging to skipped segments (and, for
+        // `_HLS_skip=v2`, report their ids in RECENTLY-REMOVED-DATERANGES).
+        let (segment_dateranges, recently_removed_daterange_ids) =
+            self.collect_dateranges(&window, omitted, skip_accepted, skip);
+        let extra_tags = self.media_extra_tags(
+            track_id,
+            &segments,
+            open_segment.is_some(),
+            &segment_dateranges,
+            omitted,
+            skip,
+        );
+        let skip_info = skip_accepted.then(|| {
+            let mut info = broadcast_hls::SkipInfo::new(omitted as u64);
+            info.recently_removed_daterange_ids = recently_removed_daterange_ids;
+            info
+        });
+
+        let playlist = MediaPlaylist {
+            // No explicit floor: `broadcast_hls::MediaPlaylist::to_m3u8`
+            // computes `EXT-X-VERSION` from the content actually emitted
+            // (RFC 8216bis §8) rather than this origin choosing a value
+            // ahead of time (issue #871) — none of the LL-HLS directives
+            // below (`EXT-X-PART`/`EXT-X-PART-INF`/`EXT-X-PRELOAD-HINT`/
+            // `EXT-X-SERVER-CONTROL`) carry any version requirement at all.
+            target_duration,
+            msn: media_sequence,
+            discontinuity_sequence: window.discontinuity_sequence,
+            always_emit_discontinuity_sequence: true,
+            segments,
+            open_segment,
+            endlist: false,
+            extra_tags,
+            low_latency: self.low_latency_config(target_duration, next_part_hint, skip_boundary),
+            iframes_only: false,
+            skip: skip_info,
+            rendition_reports: self.rendition_reports(),
+            ..Default::default()
+        };
+        playlist.to_m3u8().map_err(PlaylistRenderError::from)
+    }
+
+    fn published_target_duration_u32(&self, window: &WindowView) -> u32 {
         // RFC 8216bis §4.4.3.1 (MUST): every Media Segment's EXTINF duration,
         // rounded to the nearest integer, MUST be <= TARGETDURATION. The
         // segmenter cuts on the next keyframe *after* the configured target,
@@ -3766,32 +3894,58 @@ impl HlsOrigin {
         // larger. RFC 8216 §4.3.3.1: `EXT-X-TARGETDURATION` is frozen once
         // published, so it is rounded up to leave headroom for a later,
         // slightly longer segment.
-        let target_duration = self.published_target_duration_secs(&window);
+        let target_duration = self.published_target_duration_secs(window);
         // `target_duration_secs` is validated finite and positive at build
         // and segment durations come from `Duration`, so this is finite;
         // the clamp makes the float->int conversion exact-or-saturating.
-        let target_duration = target_duration.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
-        let (skip_boundary, omitted) =
-            Self::skip_boundary_and_omitted(&window, low_latency_enabled, target_duration, skip);
-        let skip_accepted = skip.is_some() && skip_boundary.is_some();
-        let closed_parts = self.closed_segment_parts(
-            track_id,
-            &window,
-            &open_parts,
-            low_latency_enabled,
-            target_duration,
-            ext,
-        );
-        let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
-        let fmp4 = self.container == Container::Fmp4;
-        let map_for = |generation: Generation| {
-            fmp4.then(|| MapTag {
+        target_duration.ceil().clamp(0.0, f64::from(u32::MAX)) as u32
+    }
+
+    fn low_latency_config(
+        &self,
+        target_duration: u32,
+        next_part_hint: Option<String>,
+        skip_boundary: Option<f64>,
+    ) -> Option<LowLatencyConfig> {
+        self.part_timing().map(|(part_target, part_hold_back)| {
+            let mut cfg = LowLatencyConfig::default()
+                .with_part_target(part_target)
+                .with_part_hold_back(part_hold_back)
+                .with_can_block_reload(true)
+                .with_can_skip_dateranges(true);
+            // RFC 8216bis §4.4.3.8: HOLD-BACK MUST be >= 3x the Target
+            // Duration; Apple's validator also requires it in LL mode.
+            cfg.hold_back =
+                DecimalSeconds::new(f64::from(target_duration) * HOLD_BACK_MULTIPLIER).ok();
+            cfg.preload_hint_part = next_part_hint;
+            cfg.can_skip_until = skip_boundary.and_then(|b| DecimalSeconds::new(b).ok());
+            cfg
+        })
+    }
+
+    /// `#EXT-X-MAP` for the init generation `generation`, under fMP4 only.
+    fn map_for(
+        &self,
+        track_id: TrackId,
+        generation: Generation,
+    ) -> Option<broadcast_hls::SharedMap> {
+        (self.container == Container::Fmp4)
+            .then(|| MapTag {
                 uri: self.init_uri(track_id, generation),
                 byte_range: None,
                 extra_attrs: Vec::new(),
             })
             .map(broadcast_hls::SharedMap::new)
-        };
+    }
+
+    fn closed_media_segments(
+        &self,
+        track_id: TrackId,
+        window: &WindowView,
+        closed_parts: Vec<Vec<PartSpec>>,
+        omitted: usize,
+    ) -> Vec<MediaSegment> {
+        let ext = self.container.segment_extension();
         // PDT per segment: explicit trunk time anchor (B1) wins, else the
         // arrival wall-clock source (B2a), else none. One private helper
         // keeps the media, open-segment and I-frame renderers in agreement.
@@ -3803,7 +3957,7 @@ impl HlsOrigin {
                 let program_date_time =
                     self.segment_pdt(s.sequence_number, s.start, s.media_anchor);
                 MediaSegment {
-                    map: map_for(s.init_gen),
+                    map: self.map_for(track_id, s.init_gen),
                     uri: self.segment_uri(track_id, s.sequence_number, ext),
                     duration: DecimalSeconds::from_duration(s.duration),
                     discontinuous: s.discontinuous,
@@ -3820,16 +3974,26 @@ impl HlsOrigin {
         // Playlist Delta Update (RFC 8216bis §6.2.5.1): drop the segments
         // older than the Skip Boundary; MEDIA-SEQUENCE stays at the original
         // first segment's number and EXT-X-SKIP records how many were omitted.
-        let segments: Vec<MediaSegment> = if omitted > 0 {
+        if omitted > 0 {
             segments.into_iter().skip(omitted).collect()
         } else {
             segments
-        };
-        // The open segment is cut against the init generation that covers its
-        // sequence number (`#EXT-X-MAP` carries forward, so this repeats the
-        // last closed segment's unless the init changed in between).
-        let open_gen = locked(&self.init).generation_for(open_seq);
-        let open_segment = has_open_parts.then(|| {
+        }
+    }
+
+    fn open_media_segment(
+        &self,
+        track_id: TrackId,
+        window: &WindowView,
+        edge: &LiveEdge,
+    ) -> Option<OpenSegment> {
+        let ext = self.container.segment_extension();
+        let (open_seq, open_parts, has_open_parts) = (edge.seq, &edge.parts[..], edge.open);
+        has_open_parts.then(|| {
+            // The open segment is cut against the init generation that covers its
+            // sequence number (`#EXT-X-MAP` carries forward, so this repeats the
+            // last closed segment's unless the init changed in between).
+            let open_gen = locked(&self.init).generation_for(open_seq);
             let mut open = OpenSegment::new(
                 open_parts
                     .iter()
@@ -3842,7 +4006,7 @@ impl HlsOrigin {
                     })
                     .collect(),
             );
-            if let Some(map) = map_for(open_gen) {
+            if let Some(map) = self.map_for(track_id, open_gen) {
                 open = open.with_map(map);
             }
             // Open (in-progress) segment PDT. The arrival path uses the last
@@ -3870,16 +4034,18 @@ impl HlsOrigin {
                 }
             };
             open
-        });
-        let next_part_hint = self.next_part_hint(
-            track_id,
-            &open_parts,
-            open_seq,
-            has_open_parts,
-            low_latency_enabled,
-            any_closed_parts,
-            ext,
-        );
+        })
+    }
+
+    fn media_extra_tags(
+        &self,
+        track_id: TrackId,
+        segments: &[MediaSegment],
+        has_open_segment: bool,
+        segment_dateranges: &[Vec<(String, String)>],
+        omitted: usize,
+        skip: Option<SkipDirective>,
+    ) -> Vec<String> {
         // `#EXT-X-MAP`: unconditional under Fmp4 (RFC 8216bis §3.1.2 MUST);
         // omitted under MpegTs by default (§3.1.1's PAT/PMT-or-MAP
         // disjunction — see `Container`'s own doc for why this is a default,
@@ -3893,13 +4059,8 @@ impl HlsOrigin {
         // it was cut against, so a changed init is announced together with its
         // `EXT-X-DISCONTINUITY`); only a playlist with no segment at all
         // carries it as a bare tag.
-        // Date-range tags, collected per segment so a Playlist Delta
-        // Update can drop the ones belonging to skipped segments (and, for
-        // `_HLS_skip=v2`, report their ids in RECENTLY-REMOVED-DATERANGES).
-        let (segment_dateranges, recently_removed_daterange_ids) =
-            self.collect_dateranges(&window, omitted, skip_accepted, skip);
         let mut extra_tags = Vec::new();
-        if fmp4 && segments.is_empty() && open_segment.is_none() {
+        if self.container == Container::Fmp4 && segments.is_empty() && !has_open_segment {
             let generation = locked(&self.init).generation.max(Generation::new(1));
             extra_tags.push(format!(
                 "#EXT-X-MAP:URI=\"{}\"",
@@ -3916,79 +4077,40 @@ impl HlsOrigin {
                 extra_tags.push(tag.clone());
             }
         }
-        let low_latency = self.part_timing().map(|(part_target, part_hold_back)| {
-            let mut cfg = LowLatencyConfig::default()
-                .with_part_target(part_target)
-                .with_part_hold_back(part_hold_back)
-                .with_can_block_reload(true)
-                .with_can_skip_dateranges(true);
-            // RFC 8216bis §4.4.3.8: HOLD-BACK MUST be >= 3x the Target
-            // Duration; Apple's validator also requires it in LL mode.
-            cfg.hold_back =
-                DecimalSeconds::new(f64::from(target_duration) * HOLD_BACK_MULTIPLIER).ok();
-            cfg.preload_hint_part = next_part_hint;
-            cfg.can_skip_until = skip_boundary.and_then(|b| DecimalSeconds::new(b).ok());
-            cfg
-        });
-        let skip_info = if skip_accepted {
-            let mut info = broadcast_hls::SkipInfo::new(omitted as u64);
-            info.recently_removed_daterange_ids = recently_removed_daterange_ids;
-            Some(info)
-        } else {
-            None
-        };
+        extra_tags
+    }
+
+    fn rendition_reports(&self) -> Vec<broadcast_hls::RenditionReport> {
         // #EXT-X-RENDITION-REPORT for sibling renditions (RFC 8216bis
         // §4.4.5.4): one per OTHER rendition, snapshotted under each
         // sibling's own lock at render time.
-        let rendition_reports = if self.part_target.is_some() {
-            let siblings = locked(&self.rendition_siblings).clone();
-            let mut reports = Vec::with_capacity(siblings.len());
-            for sibling in siblings {
-                let Some(origin) = sibling.origin.upgrade() else {
-                    continue;
-                };
-                if sibling.playlist_uri == self.playlist_uri {
-                    continue;
-                }
-                let uri = relative_playlist_uri(&self.playlist_uri, &sibling.playlist_uri);
-                let (last_msn, last_part) = origin.current_live_edge();
-                let report = broadcast_hls::RenditionReport::new(
-                    uri,
-                    broadcast_hls::MediaSequence::new(last_msn),
-                );
-                reports.push(if let Some(lp) = last_part {
-                    report.with_last_part(lp)
-                } else {
-                    report
-                });
-            }
-            reports
-        } else {
-            Vec::new()
-        };
+        if self.part_target.is_none() {
+            return Vec::new();
+        }
+        self.sibling_rendition_reports(&self.playlist_uri)
+    }
 
-        let playlist = MediaPlaylist {
-            // No explicit floor: `broadcast_hls::MediaPlaylist::to_m3u8`
-            // computes `EXT-X-VERSION` from the content actually emitted
-            // (RFC 8216bis §8) rather than this origin choosing a value
-            // ahead of time (issue #871) — none of the LL-HLS directives
-            // below (`EXT-X-PART`/`EXT-X-PART-INF`/`EXT-X-PRELOAD-HINT`/
-            // `EXT-X-SERVER-CONTROL`) carry any version requirement at all.
-            target_duration,
-            msn: media_sequence,
-            discontinuity_sequence: window.discontinuity_sequence,
-            always_emit_discontinuity_sequence: true,
-            segments,
-            open_segment,
-            endlist: false,
-            extra_tags,
-            low_latency,
-            iframes_only: false,
-            skip: skip_info,
-            rendition_reports,
-            ..Default::default()
-        };
-        playlist.to_m3u8().map_err(PlaylistRenderError::from)
+    /// One `#EXT-X-RENDITION-REPORT` per sibling rendition other than this
+    /// origin's own, each URI relative to `from_uri` and each live edge read
+    /// under that sibling's own lock.
+    fn sibling_rendition_reports(&self, from_uri: &str) -> Vec<broadcast_hls::RenditionReport> {
+        let siblings = locked(&self.rendition_siblings).clone();
+        let mut reports = Vec::with_capacity(siblings.len());
+        for sibling in siblings {
+            let Some(origin) = sibling.origin.upgrade() else {
+                continue;
+            };
+            if sibling.playlist_uri == self.playlist_uri {
+                continue;
+            }
+            let (last_msn, last_part) = origin.current_live_edge();
+            reports.push(rendition_report(
+                relative_playlist_uri(from_uri, &sibling.playlist_uri),
+                last_msn,
+                last_part,
+            ));
+        }
+        reports
     }
 
     fn check_blocking_query(
@@ -4018,7 +4140,11 @@ impl HlsOrigin {
         now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
-        let (in_progress_seg, live_parts) = self.live_edge();
+        let LiveEdge {
+            seq: in_progress_seg,
+            parts: live_parts,
+            ..
+        } = self.live_edge();
         let in_progress = self.public_msn(in_progress_seg);
         if let Some(response) = self.check_blocking_query(&query, in_progress) {
             return response;
@@ -4165,26 +4291,14 @@ impl HlsOrigin {
             return Err(PlaylistRenderError::NoIframeEntry);
         };
 
-        // RFC 8216 §4.3.3.1: `EXT-X-TARGETDURATION` is frozen once published.
-        let target_duration = self.published_target_duration_secs(&window);
-        let target_duration = target_duration.ceil().clamp(0.0, f64::from(u32::MAX)) as u32;
-
-        let fmp4 = self.container == Container::Fmp4;
-        let map_for = |generation: Generation| {
-            fmp4.then(|| MapTag {
-                uri: self.init_uri(track_id, generation),
-                byte_range: None,
-                extra_attrs: Vec::new(),
-            })
-            .map(broadcast_hls::SharedMap::new)
-        };
+        let target_duration = self.published_target_duration_u32(&window);
 
         let first_entry_seq = entries[0].0.sequence_number;
         let media_sequence = self.public_msn(first_entry_seq);
         let segments: Vec<MediaSegment> = entries
             .iter()
             .map(|(s, len)| MediaSegment {
-                map: map_for(s.init_gen),
+                map: self.map_for(track_id, s.init_gen),
                 uri: self.iframe_segment_uri(
                     track_id,
                     s.sequence_number,
@@ -4202,21 +4316,12 @@ impl HlsOrigin {
             })
             .collect();
 
-        let low_latency = if let Some((part_target, part_hold_back)) = self.part_timing() {
-            let mut cfg = broadcast_hls::LowLatencyConfig::default()
-                .with_part_target(part_target)
-                .with_part_hold_back(part_hold_back)
-                .with_can_skip_until(
-                    DecimalSeconds::new(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER).ok(),
-                )
-                .with_can_skip_dateranges(true)
-                .with_can_block_reload(true);
-            cfg.hold_back =
-                DecimalSeconds::new(f64::from(target_duration) * HOLD_BACK_MULTIPLIER).ok();
-            Some(cfg)
-        } else {
-            None
-        };
+        // The I-frame playlist carries no preload hint: it has no parts.
+        let low_latency = self.low_latency_config(
+            target_duration,
+            None,
+            Some(f64::from(target_duration) * SKIP_BOUNDARY_MULTIPLIER),
+        );
 
         // RFC 8216bis Appendix B.1: "Each Media Playlist MUST contain one
         // EXT-X-RENDITION-REPORT tag for each Media Playlist (Rendition) in the
@@ -4232,41 +4337,15 @@ impl HlsOrigin {
         // rendition report" (issue #1595).
         let rendition_reports = if self.part_target.is_some() {
             let (last_msn, last_part) = self.current_live_edge();
-            let first = broadcast_hls::RenditionReport::new(
+            let mut reports = vec![rendition_report(
                 media_playlist_name.to_string(),
-                broadcast_hls::MediaSequence::new(last_msn),
-            );
-            let mut reports = vec![if let Some(lp) = last_part {
-                first.with_last_part(lp)
-            } else {
-                first
-            }];
+                last_msn,
+                last_part,
+            )];
             // Split-audio routes: report each audio sibling rendition as well
-            // (RFC 8216bis §4.4.5.4), keeping the existing iframe->media
-            // report above unchanged.
-            let siblings = locked(&self.rendition_siblings).clone();
-            for sibling in siblings {
-                let Some(origin) = sibling.origin.upgrade() else {
-                    continue;
-                };
-                if sibling.playlist_uri == self.playlist_uri {
-                    continue;
-                }
-                let uri = relative_playlist_uri(
-                    &self.iframe_playlist_name(track_id),
-                    &sibling.playlist_uri,
-                );
-                let (last_msn, last_part) = origin.current_live_edge();
-                let report = broadcast_hls::RenditionReport::new(
-                    uri,
-                    broadcast_hls::MediaSequence::new(last_msn),
-                );
-                reports.push(if let Some(lp) = last_part {
-                    report.with_last_part(lp)
-                } else {
-                    report
-                });
-            }
+            // (RFC 8216bis §4.4.5.4), keeping the iframe->media report above
+            // unchanged.
+            reports.extend(self.sibling_rendition_reports(&self.iframe_playlist_name(track_id)));
             reports
         } else {
             Vec::new()
@@ -4299,82 +4378,94 @@ impl HlsOrigin {
     /// no longer appear: its segment has closed (now only addressable as a
     /// whole segment via `seg-…`) — a legitimate 404 the client answers by
     /// fetching the next segment/part.
+    /// A `part-…` name: its bytes, or the decision to park the request until
+    /// the part appears rather than answer `NotFound` now.
+    fn resolve_part(
+        &self,
+        part: PartFile,
+        now: stage::Instant,
+        await_policy: AwaitPolicy,
+    ) -> EgressResponse<HlsBody> {
+        let epoch = part.instance;
+        let idx = part.index;
+        // Another instance's token never resolves here; the legacy
+        // (token-less) form resolves but is not `immutable`.
+        if epoch.is_some_and(|e| e != self.instance) {
+            return EgressResponse::NotFound;
+        }
+        let Some(seq) = self.internal_sequence(broadcast_hls::MediaSequence::new(part.number))
+        else {
+            return EgressResponse::NotFound;
+        };
+        if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
+            return EgressResponse::Ready {
+                body: HlsBody::Resource(bytes),
+                cache: if epoch.is_some() {
+                    CachePolicy::Immutable
+                } else {
+                    CachePolicy::NoCache
+                },
+            };
+        }
+        // A classic (non-LL) origin has no parts at all.
+        if self.part_target.is_none() {
+            return EgressResponse::NotFound;
+        }
+        // The requested part's segment has already closed (whether or
+        // not this origin's own `Window` still retains its bytes) -> it
+        // will never be produced. `Trunk::last_closed_segment` answers
+        // this exactly, with no dependence on `Window`'s retention.
+        let never_will = self.trunk.last_closed_segment().is_some_and(|c| c >= seq);
+        if never_will {
+            return EgressResponse::NotFound;
+        }
+        // Only a part a client could have been hinted at is worth holding
+        // a request open for (RFC 8216bis §6.2.6): the hinted next part,
+        // in the open segment or the one after it. Anything else is not
+        // found at once rather than parked for the whole blocking
+        // timeout.
+        let last_closed = self
+            .trunk
+            .last_closed_segment()
+            .unwrap_or(SegmentSeq::new(0));
+        if last_closed
+            .checked_add(FUTURE_PART_SEGMENT_BOUND)
+            .is_some_and(|limit| seq > limit)
+        {
+            return EgressResponse::NotFound;
+        }
+        // Exactly one part is ever hinted: the one after the last part
+        // the ring holds for that segment (index 0 when it holds none).
+        // A lower index that is not resident was evicted (or never
+        // existed) and will not come back; a higher one was never hinted.
+        let next_hinted = self
+            .trunk
+            .parts_in_segment(seq)
+            .iter()
+            .map(|p| p.part_index)
+            .max()
+            .map_or(PartIndex::new(0), PartIndex::saturating_next);
+        if idx != next_hinted {
+            return EgressResponse::NotFound;
+        }
+        EgressResponse::pending(await_policy, now, now)
+    }
+
     fn resolve_resource(
         &self,
         name: &str,
         now: stage::Instant,
         await_policy: AwaitPolicy,
     ) -> EgressResponse<HlsBody> {
-        if let Some(ResourceFile::Part(part)) = ResourceFile::parse(name, self.container) {
-            let epoch = part.instance;
-            let idx = part.index;
-            // Another instance's token never resolves here; the legacy
-            // (token-less) form resolves but is not `immutable`.
-            if epoch.is_some_and(|e| e != self.instance) {
-                return EgressResponse::NotFound;
-            }
-            let Some(seq) = self.internal_sequence(broadcast_hls::MediaSequence::new(part.number))
-            else {
-                return EgressResponse::NotFound;
-            };
-            if let Some(bytes) = self.trunk.part_bytes(seq, idx) {
-                return EgressResponse::Ready {
-                    body: HlsBody::Resource(bytes),
-                    cache: if epoch.is_some() {
-                        CachePolicy::Immutable
-                    } else {
-                        CachePolicy::NoCache
-                    },
-                };
-            }
-            // A classic (non-LL) origin has no parts at all.
-            if self.part_target.is_none() {
-                return EgressResponse::NotFound;
-            }
-            // The requested part's segment has already closed (whether or
-            // not this origin's own `Window` still retains its bytes) -> it
-            // will never be produced. `Trunk::last_closed_segment` answers
-            // this exactly, with no dependence on `Window`'s retention.
-            let never_will = self.trunk.last_closed_segment().is_some_and(|c| c >= seq);
-            if never_will {
-                return EgressResponse::NotFound;
-            }
-            // Only a part a client could have been hinted at is worth holding
-            // a request open for (RFC 8216bis §6.2.6): the hinted next part,
-            // in the open segment or the one after it. Anything else is not
-            // found at once rather than parked for the whole blocking
-            // timeout.
-            let last_closed = self
-                .trunk
-                .last_closed_segment()
-                .unwrap_or(SegmentSeq::new(0));
-            if last_closed
-                .checked_add(FUTURE_PART_SEGMENT_BOUND)
-                .is_some_and(|limit| seq > limit)
-            {
-                return EgressResponse::NotFound;
-            }
-            // Exactly one part is ever hinted: the one after the last part
-            // the ring holds for that segment (index 0 when it holds none).
-            // A lower index that is not resident was evicted (or never
-            // existed) and will not come back; a higher one was never hinted.
-            let next_hinted = self
-                .trunk
-                .parts_in_segment(seq)
-                .iter()
-                .map(|p| p.part_index)
-                .max()
-                .map_or(PartIndex::new(0), PartIndex::saturating_next);
-            if idx != next_hinted {
-                return EgressResponse::NotFound;
-            }
-            return EgressResponse::pending(await_policy, now, now);
+        let resource = ResourceFile::parse(name, self.container);
+        if let Some(ResourceFile::Part(part)) = resource {
+            return self.resolve_part(part, now, await_policy);
         }
         self.drain();
         // `Immutable` only where the name can never map to other bytes: the
         // instance-named init/segment forms (see `Self::instance`). The
         // token-less forms and the bare `init-{track}.mp4` can.
-        let (bytes, cache) = match ResourceFile::parse(name, self.container) {
+        let (bytes, cache) = match resource {
             Some(ResourceFile::Init(InitFile::Current { .. })) => {
                 (self.init_bytes(), CachePolicy::NoCache)
             }
@@ -4457,6 +4548,41 @@ impl ServedEgress for HlsOrigin {
 /// computed over slash-separated path segments. The carrying playlist's own
 /// filename is dropped before differencing, so two playlists in the same
 /// directory resolve to a bare filename.
+/// `spec`'s RFC 6381 codec string, or `None` for a codec with no HLS
+/// spelling (which is left out of the attribute rather than refused).
+fn rfc6381_or_skip(spec: &transmux::TrackSpec) -> Result<Option<String>, transmux::Error> {
+    match transmux::rfc6381_codec_string(&spec.config) {
+        Ok(codec) => Ok(Some(codec)),
+        Err(transmux::Error::UnsupportedCodec { .. }) => Ok(None),
+        Err(other) => Err(other),
+    }
+}
+
+/// A generation, treating the "no init stored yet" zero as the first one: a
+/// playlist always names a real generation.
+fn generation_or_first(generation: Generation) -> Generation {
+    if generation.value() == 0 {
+        Generation::new(1)
+    } else {
+        generation
+    }
+}
+
+/// A `#EXT-X-RENDITION-REPORT` for `uri`, carrying `LAST-PART` only when the
+/// rendition has a Partial Segment (RFC 8216bis §4.4.5.4).
+fn rendition_report(
+    uri: String,
+    last_msn: u64,
+    last_part: Option<broadcast_hls::PartIndex>,
+) -> broadcast_hls::RenditionReport {
+    let report =
+        broadcast_hls::RenditionReport::new(uri, broadcast_hls::MediaSequence::new(last_msn));
+    match last_part {
+        Some(lp) => report.with_last_part(lp),
+        None => report,
+    }
+}
+
 fn relative_playlist_uri(from: &str, to: &str) -> String {
     let from_dir: Vec<&str> = match from.rfind('/') {
         Some(i) => from[..i].split('/').filter(|s| !s.is_empty()).collect(),
