@@ -10,8 +10,7 @@ fn every_sync_frame_in_the_real_stream_has_a_parseable_toc() {
     let frames = split_syncframes(&es);
     assert_eq!(frames.len(), 88, "the committed stream's sync frames");
     for (i, frame) in frames.iter().enumerate() {
-        let toc = Ac4Toc::parse(frame.raw_frame())
-            .unwrap_or_else(|e| panic!("frame {i}: {e}"));
+        let toc = Ac4Toc::parse(frame.raw_frame()).unwrap_or_else(|e| panic!("frame {i}: {e}"));
         assert_eq!(toc.header().bitstream_version(), 2, "frame {i}");
         assert_eq!(toc.header().fs_index(), 0, "frame {i}");
         assert_eq!(toc.header().frame_rate_index(), 13, "frame {i}");

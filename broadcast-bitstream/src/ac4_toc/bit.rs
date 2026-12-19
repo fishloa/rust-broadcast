@@ -45,13 +45,15 @@ impl<'a> Cursor<'a> {
     /// Read `n` bits as a `u8` (the field must be at most 8 bits wide).
     pub(super) fn u8(&mut self, n: u32, what: &'static str) -> Result<u8> {
         let v = self.bits(n, what)?;
-        u8::try_from(v).map_err(|_| Error::FieldOverflow(FieldOverflow::new(what, v, u64::from(u8::MAX))))
+        u8::try_from(v)
+            .map_err(|_| Error::FieldOverflow(FieldOverflow::new(what, v, u64::from(u8::MAX))))
     }
 
     /// Read `n` bits as a `u16` (the field must be at most 16 bits wide).
     pub(super) fn u16(&mut self, n: u32, what: &'static str) -> Result<u16> {
         let v = self.bits(n, what)?;
-        u16::try_from(v).map_err(|_| Error::FieldOverflow(FieldOverflow::new(what, v, u64::from(u16::MAX))))
+        u16::try_from(v)
+            .map_err(|_| Error::FieldOverflow(FieldOverflow::new(what, v, u64::from(u16::MAX))))
     }
 
     /// `variable_bits(n_bits)` — Table 3 of ETSI TS 103 190-1 §4.2.2.

@@ -5,9 +5,10 @@
 //! `private/specs-verified/etsi/ac4/ts-103-190-2-v1.3.1-ac4-toc.md`.
 
 use super::bit::Cursor;
+use super::substreams::{Ac4SubstreamGroupInfo, Ac4SubstreamKind};
 use super::syntax::Ac4EmdfInfo;
-use alloc::vec::Vec;
 use crate::error::{Error, Result};
+use alloc::vec::Vec;
 use broadcast_core::error::InvalidValue;
 
 /// `presentation_config` values of Table 53 that fix the substream-group
@@ -109,7 +110,10 @@ fn presentation_version(c: &mut Cursor<'_>) -> Result<u8> {
 /// `frame_rate_multiply_info()` (TS 103 190-1 §4.2.3.4, Table 7): the read
 /// bits depend on `frame_rate_index`; returns the multiplier flags and the
 /// Table 87-derived `frame_rate_factor`.
-fn frame_rate_multiply_info(c: &mut Cursor<'_>, frame_rate_index: u8) -> Result<(Ac4FrameRateMultiply, u8)> {
+fn frame_rate_multiply_info(
+    c: &mut Cursor<'_>,
+    frame_rate_index: u8,
+) -> Result<(Ac4FrameRateMultiply, u8)> {
     match frame_rate_index {
         2..=4 => {
             let b_multiplier = c.flag("b_multiplier")?;
@@ -253,14 +257,16 @@ impl Ac4PresentationV1Info {
         } else {
             let mut pc = u16::from(c.u8(CONFIG_BITS, "presentation_config")?);
             if pc == CONFIG_EXTENDED_FIRST {
-                pc = u16::try_from(u64::from(pc) + c.variable_bits(super::VAR_BITS_2, "presentation_config")?)
-                    .map_err(|_| {
-                        Error::InvalidValue(InvalidValue::new(
-                            "presentation_config",
-                            u64::from(pc),
-                            "extended presentation_config exceeds u16",
-                        ))
-                    })?;
+                pc = u16::try_from(
+                    u64::from(pc) + c.variable_bits(super::VAR_BITS_2, "presentation_config")?,
+                )
+                .map_err(|_| {
+                    Error::InvalidValue(InvalidValue::new(
+                        "presentation_config",
+                        u64::from(pc),
+                        "extended presentation_config exceeds u16",
+                    ))
+                })?;
             }
             Some(pc)
         };
@@ -311,13 +317,15 @@ impl Ac4PresentationV1Info {
         info.b_presentation_id = c.flag("b_presentation_id")?;
         if info.b_presentation_id {
             info.presentation_id = Some(
-                u32::try_from(c.variable_bits(super::VAR_BITS_2, "presentation_id")?).map_err(|_| {
-                    Error::InvalidValue(InvalidValue::new(
-                        "presentation_id",
-                        u64::MAX,
-                        "presentation_id exceeds u32",
-                    ))
-                })?,
+                u32::try_from(c.variable_bits(super::VAR_BITS_2, "presentation_id")?).map_err(
+                    |_| {
+                        Error::InvalidValue(InvalidValue::new(
+                            "presentation_id",
+                            u64::MAX,
+                            "presentation_id exceeds u32",
+                        ))
+                    },
+                )?,
             );
         }
         let (frm, factor) = frame_rate_multiply_info(c, frame_rate_index)?;
@@ -372,4 +380,252 @@ fn read_emdf_tail(c: &mut Cursor<'_>, info: &mut Ac4PresentationV1Info) -> Resul
         }
     }
     Ok(())
+}
+
+impl Ac4FrameRateMultiply {
+    /// `b_multiplier` (TS 103 190-1 §4.2.3.4): whether a multiplier flag is present.
+    #[must_use]
+    pub fn b_multiplier(&self) -> bool {
+        self.b_multiplier
+    }
+
+    /// `multiplier_bit` (read only for `frame_rate_index` 2..=4 when
+    /// `b_multiplier` is set).
+    #[must_use]
+    pub fn multiplier_bit(&self) -> bool {
+        self.multiplier_bit
+    }
+}
+
+impl Ac4FrameRateFraction {
+    /// `b_frame_rate_fraction` (§6.2.4.1).
+    #[must_use]
+    pub fn b_frame_rate_fraction(&self) -> bool {
+        self.b_frame_rate_fraction
+    }
+
+    /// `b_frame_rate_fraction_is_4` (§6.2.4.2).
+    #[must_use]
+    pub fn b_frame_rate_fraction_is_4(&self) -> bool {
+        self.b_frame_rate_fraction_is_4
+    }
+
+    /// `dsi_frame_rate_fraction_info` (Annex E Table E.13): `00` when
+    /// `b_frame_rate_fraction` is clear, else `10` for the ×4 form and `01`
+    /// for the ×2 form.
+    #[must_use]
+    pub fn dsi_info(&self) -> u8 {
+        if !self.b_frame_rate_fraction {
+            DSI_FRACTION_NONE
+        } else if self.b_frame_rate_fraction_is_4 {
+            DSI_FRACTION_FOUR
+        } else {
+            DSI_FRACTION_TWO
+        }
+    }
+}
+
+/// Table E.12 values of `dsi_frame_rate_multiply_info`.
+const DSI_MULTIPLY_NONE: u8 = 0b00;
+const DSI_MULTIPLY_ONE: u8 = 0b01;
+const DSI_MULTIPLY_TWO: u8 = 0b10;
+/// Table E.13 values of `dsi_frame_rate_fraction_info`.
+const DSI_FRACTION_NONE: u8 = 0b00;
+const DSI_FRACTION_TWO: u8 = 0b01;
+const DSI_FRACTION_FOUR: u8 = 0b10;
+/// `frame_rate_index` ranges of Table E.12 / E.13.
+const RATE_MULTIPLIER_BIT_FIRST: u8 = 2;
+const RATE_MULTIPLIER_BIT_LAST: u8 = 4;
+const RATE_FLAG_FIRST: u8 = 0;
+const RATE_FLAG_LAST: u8 = 1;
+const RATE_FLAG_MORE_FIRST: u8 = 7;
+const RATE_FLAG_MORE_LAST: u8 = 9;
+
+impl Ac4FrameRateMultiply {
+    /// `dsi_frame_rate_multiply_info` (Annex E Table E.12): `00` when
+    /// `b_multiplier` is clear or the rate index has no multiplier bits, `01`
+    /// for a ×2 multiplier and `10` for the ×4 form.
+    #[must_use]
+    pub fn dsi_info(&self, frame_rate_index: u8) -> u8 {
+        let bit_form =
+            (RATE_MULTIPLIER_BIT_FIRST..=RATE_MULTIPLIER_BIT_LAST).contains(&frame_rate_index);
+        let flag_form = (RATE_FLAG_FIRST..=RATE_FLAG_LAST).contains(&frame_rate_index)
+            || (RATE_FLAG_MORE_FIRST..=RATE_FLAG_MORE_LAST).contains(&frame_rate_index);
+        if !self.b_multiplier || !(bit_form || flag_form) {
+            return DSI_MULTIPLY_NONE;
+        }
+        if bit_form && self.multiplier_bit {
+            DSI_MULTIPLY_TWO
+        } else {
+            DSI_MULTIPLY_ONE
+        }
+    }
+}
+
+impl Ac4PresentationV1Info {
+    /// `b_single_substream_group` (§6.2.1.3).
+    #[must_use]
+    pub fn b_single_substream_group(&self) -> bool {
+        self.b_single_substream_group
+    }
+
+    /// `presentation_config` (§6.2.1.3), absent when `b_single_substream_group`
+    /// is set (Table E.11 writes `0x1F` for that case).
+    #[must_use]
+    pub fn presentation_config(&self) -> Option<u16> {
+        self.presentation_config
+    }
+
+    /// `presentation_version` (TS 103 190-1 §4.2.3.3).
+    #[must_use]
+    pub fn presentation_version(&self) -> u8 {
+        self.presentation_version
+    }
+
+    /// `md_compat` (§6.2.1.3; absent for `bitstream_version == 1`).
+    #[must_use]
+    pub fn md_compat(&self) -> Option<u8> {
+        self.md_compat
+    }
+
+    /// `b_presentation_id` (§6.2.1.3).
+    #[must_use]
+    pub fn b_presentation_id(&self) -> bool {
+        self.b_presentation_id
+    }
+
+    /// `presentation_id` when `b_presentation_id` is set.
+    #[must_use]
+    pub fn presentation_id(&self) -> Option<u32> {
+        self.presentation_id
+    }
+
+    /// `frame_rate_multiply_info()` result.
+    #[must_use]
+    pub fn frame_rate_multiply(&self) -> &Ac4FrameRateMultiply {
+        &self.frame_rate_multiply
+    }
+
+    /// `frame_rate_fractions_info()` result.
+    #[must_use]
+    pub fn frame_rate_fraction(&self) -> &Ac4FrameRateFraction {
+        &self.frame_rate_fraction
+    }
+
+    /// `frame_rate_factor` (Table 87).
+    #[must_use]
+    pub fn frame_rate_factor(&self) -> u8 {
+        self.frame_rate_factor
+    }
+
+    /// The `emdf_info()` of the presentation (absent when the EMDF-only
+    /// configuration 6 short-circuits the body).
+    #[must_use]
+    pub fn emdf(&self) -> Option<&Ac4EmdfInfo> {
+        self.emdf.as_ref()
+    }
+
+    /// `b_presentation_filter` (§6.2.1.3).
+    #[must_use]
+    pub fn b_presentation_filter(&self) -> bool {
+        self.b_presentation_filter
+    }
+
+    /// `b_enable_presentation`, present when `b_presentation_filter` is set.
+    #[must_use]
+    pub fn b_enable_presentation(&self) -> Option<bool> {
+        self.b_enable_presentation
+    }
+
+    /// The `group_index` values of the `ac4_sgi_specifier()` calls in this
+    /// presentation, in order (§6.2.1.6).
+    #[must_use]
+    pub fn sgi_group_indices(&self) -> &[u64] {
+        &self.sgi_group_indices
+    }
+
+    /// `b_multi_pid` (§6.2.1.3).
+    #[must_use]
+    pub fn b_multi_pid(&self) -> bool {
+        self.b_multi_pid
+    }
+
+    /// `n_substream_groups` (§6.2.1.3).
+    #[must_use]
+    pub fn n_substream_groups(&self) -> u16 {
+        self.n_substream_groups
+    }
+
+    /// `b_pre_virtualized` (§6.2.1.3), the raw bit.
+    #[must_use]
+    pub fn b_pre_virtualized(&self) -> bool {
+        self.b_pre_virtualized
+    }
+
+    /// `b_add_emdf_substreams` (§6.2.1.3).
+    #[must_use]
+    pub fn b_add_emdf_substreams(&self) -> bool {
+        self.b_add_emdf_substreams
+    }
+
+    /// The `emdf_info()` records of the `n_add_emdf_substreams` loop.
+    #[must_use]
+    pub fn add_emdf_info(&self) -> &[Ac4EmdfInfo] {
+        &self.add_emdf_info
+    }
+
+    /// `b_alternative` of `ac4_presentation_substream_info()` (§6.2.1.12).
+    #[must_use]
+    pub fn b_alternative(&self) -> bool {
+        self.b_alternative
+    }
+
+    /// `b_pres_ndot` of `ac4_presentation_substream_info()` (§6.2.1.12).
+    #[must_use]
+    pub fn b_pres_ndot(&self) -> bool {
+        self.b_pres_ndot
+    }
+}
+
+/// Pseudocode 25 (TS 103 190-2 §6.3.3.1.27): `pres_ch_mode` of a
+/// presentation from its substream groups' channel-coded substreams.
+///
+/// `None` is the spec's `-1`: an object or A-JOC substream is present (or no
+/// channel-coded substream is). Otherwise the lowest `ch_mode` whose channel
+/// set is the `superset()` of every channel-coded substream's.
+#[must_use]
+pub fn pres_ch_mode(
+    presentation: &Ac4PresentationV1Info,
+    groups: &[Ac4SubstreamGroupInfo],
+) -> Option<u8> {
+    let mut best: Option<u8> = None;
+    for &gi in &presentation.sgi_group_indices {
+        let Ok(idx) = usize::try_from(gi) else {
+            continue;
+        };
+        let Some(group) = groups.get(idx) else {
+            continue;
+        };
+        for sub in group.substreams() {
+            let Ac4SubstreamKind::Channel(chan) = sub else {
+                return None;
+            };
+            let Some(mode) = chan.channel_mode().ch_mode() else {
+                return None;
+            };
+            best = Some(match best {
+                None => mode,
+                Some(prev) => superset_ch_mode(prev, mode),
+            });
+        }
+    }
+    best
+}
+
+/// The `superset()` of two `ch_mode` values: the lowest `ch_mode` that
+/// includes every channel both configurations carry (§6.3.3.1.27: "the
+/// returned ch_mode value indicates the lowest possible ch_mode which
+/// includes all channels present in the two provided ch_mode values").
+fn superset_ch_mode(a: u8, b: u8) -> u8 {
+    if a >= b { a } else { b }
 }

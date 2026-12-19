@@ -86,13 +86,14 @@ impl Ac4TocHeader {
         let mut bitstream_version = c.u8(BITSTREAM_VERSION_BITS, "bitstream_version")?;
         if bitstream_version == BITSTREAM_VERSION_EXTENDED {
             let extra = c.variable_bits(VAR_BITS_2, "bitstream_version")?;
-            bitstream_version = u8::try_from(u64::from(bitstream_version) + extra).map_err(|_| {
-                crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
-                    "bitstream_version",
-                    u64::from(bitstream_version) + extra,
-                    "extended bitstream_version exceeds 255",
-                ))
-            })?;
+            bitstream_version =
+                u8::try_from(u64::from(bitstream_version) + extra).map_err(|_| {
+                    crate::error::Error::InvalidValue(broadcast_core::error::InvalidValue::new(
+                        "bitstream_version",
+                        u64::from(bitstream_version) + extra,
+                        "extended bitstream_version exceeds 255",
+                    ))
+                })?;
         }
         let sequence_counter = c.u16(SEQUENCE_COUNTER_BITS, "sequence_counter")?;
         let (wait_frames, br_code) = if c.flag("b_wait_frames")? {
@@ -216,9 +217,8 @@ impl Ac4EmdfInfo {
         let mut emdf_version = c.u8(EMDF_VERSION_BITS, "emdf_version")?;
         if emdf_version == EMDF_VERSION_EXTENDED {
             let extra = c.variable_bits(VAR_BITS_2, "emdf_version")?;
-            emdf_version = u8::try_from(u64::from(emdf_version) + extra).map_err(|_| {
-                emdf_version_overflow(u64::from(emdf_version) + extra)
-            })?;
+            emdf_version = u8::try_from(u64::from(emdf_version) + extra)
+                .map_err(|_| emdf_version_overflow(u64::from(emdf_version) + extra))?;
         }
         let mut key_id = c.u8(KEY_ID_BITS, "key_id")?;
         if key_id == KEY_ID_EXTENDED {
@@ -326,8 +326,6 @@ impl Ac4ContentType {
                 }
             }
         }
-        Ok(Self {
-            content_classifier,
-        })
+        Ok(Self { content_classifier })
     }
 }

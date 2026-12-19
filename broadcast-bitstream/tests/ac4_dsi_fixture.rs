@@ -1,0 +1,84 @@
+//! `ac4_dsi_v1()` on the committed fixtures (`fixtures/ts/ac4/`, ETSI TS 103
+//! 190-2 V1.3.1 Annex E: §E.6.1 syntax, §E.7 bitrate, §E.10 presentation
+//! v1, §E.11 substream group).
+//!
+//! Two gates:
+//! - the `dac4-oracle.md` bytes (a real Dolby stream's `dac4`, a different
+//!   stream) parse and re-serialize byte-exact;
+//! - the DSI built from `ac4-channel.ac4`'s first sync frame's `ac4_toc()`
+//!   equals GPAC's `dac4` in `gpac-ac4.mp4` except for the two fields
+//!   documented below.
+
+use broadcast_bitstream::ac4_dsi::{Ac4DsiPresentation, Ac4DsiV1, UNSOURCED_DSI_FIELDS};
+use broadcast_bitstream::ac4_syncframe::split_syncframes;
+use broadcast_bitstream::ac4_toc::Ac4Toc;
+
+const DAC4_ORACLE: &str = "20a401400000001fffffffe0010ff88000004200000250100000030080";
+/// The `dac4` box body of `gpac-ac4.mp4` (GPAC built it from `ac4-channel.ac4`'s
+/// TOC; see `fixtures/ts/ac4/PROVENANCE.md`).
+const GPAC_DAC4: &str = "209a01600000001fffffffe0010ef9000009000011ca02000011c080";
+
+#[test]
+fn oracle_dac4_parses_and_re_serializes_byte_exact() {
+    let bytes = test_fixtures::hex_bytes(DAC4_ORACLE);
+    let dsi = Ac4DsiV1::parse(&bytes).expect("the Dolby oracle parses");
+    assert_eq!(dsi.ac4_dsi_version(), 1);
+    assert_eq!(dsi.to_bytes().expect("serializes"), bytes);
+}
+
+#[test]
+fn real_ac4_toc_builds_the_gpac_dsi_up_to_gpacs_two_deviations() {
+    let es = test_fixtures::read("ts/ac4/ac4-channel.ac4");
+    let frames = split_syncframes(&es);
+    let toc = Ac4Toc::parse(frames[0].raw_frame()).expect("first TOC");
+    let build = Ac4DsiV1::from_toc(&toc);
+    let built = build.dsi().to_bytes().expect("serialize the built DSI");
+    let gpac = test_fixtures::hex_bytes(GPAC_DAC4);
+
+    // Where they differ: exactly the two fields GPAC deviates on (below).
+    let diffs: Vec<usize> = built
+        .iter()
+        .zip(&gpac)
+        .enumerate()
+        .filter(|(_, (a, b))| a != b)
+        .map(|(i, _)| i)
+        .collect();
+    assert_eq!(built.len(), gpac.len(), "same length");
+    assert_eq!(
+        diffs,
+        vec![20, 21, 22, 25, 26, 27],
+        "the tail of the presentation differs (channel groups, core_differs)"
+    );
+    // Field-by-field (the header through `presentation_key_id` is identical):
+    //  - presentation_v1_channel_groups / dsi_substream_channel_groups:
+    //    spec (pseudocode E.3) 0b000000000000000111, GPAC 0b000000000001000111
+    //  - b_presentation_core_differs: spec 1, GPAC 0
+    //  - de_indicator: spec 0 (no TOC source), GPAC 1
+    let dsi_parsed = Ac4DsiV1::parse(&built).expect("built DSI parses");
+    assert_eq!(dsi_parsed.n_presentations(), 1);
+    let Ac4DsiPresentation::V1(p) = &dsi_parsed.presentations()[0] else {
+        panic!("a presentation_version 1 record");
+    };
+    assert_eq!(p.presentation_config_v1(), 0x1f);
+    assert_eq!(p.md_compat(), 1);
+    assert_eq!(p.dsi_frame_rate_multiply_info(), 0);
+    assert_eq!(p.dsi_frame_rate_fraction_info(), 0);
+    assert_eq!(p.channel().unwrap().ch_mode(), 4);
+    // Pseudocode E.3 for pres_ch_mode 4 (5.1): channel groups L R (0), C (1),
+    // Ls Rs (2) -> value 0b111 = 7. GPAC writes 71 (0b1000111), also setting
+    // group index 6 (LFE, Table A.27), which pseudocode E.3 does not set.
+    assert_eq!(p.channel().unwrap().channel_groups(), 0b111);
+    let g = &p.substream_groups()[0];
+    assert_eq!(g.substreams()[0].channel().unwrap().channel_groups(), 0b111);
+    // Table E.11: b_presentation_core_differs = true because
+    // pres_ch_mode_core (pseudocode 26) is -1 for a channel-coded 5.1
+    // substream (Table 71: ch_mode 4 is not in [11,13] / [12,14] -> N/A -1).
+    // GPAC writes 0 here.
+    assert!(p.b_presentation_core_differs());
+    assert!(!p.core().unwrap().b_channel_coded());
+    // de_indicator has no TOC source (UNSOURCED): written false. GPAC writes 1
+    // unconditionally.
+    assert_eq!(p.de_indicator(), Some(false));
+    assert!(!build.unsourced_fields().is_empty());
+    assert!(UNSOURCED_DSI_FIELDS.contains(&"de_indicator"));
+}

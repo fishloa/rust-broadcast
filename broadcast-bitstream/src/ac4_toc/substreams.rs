@@ -18,7 +18,6 @@ const ADD_CH_BASE_FIRST: u64 = 0b1111010;
 const ADD_CH_BASE_LAST: u64 = 0b1111101;
 const FLAG_BITS: u32 = 1;
 
-
 /// The per-substream `bitrate_indicator` width (Table 90: 3 or 5 bits; the
 /// first 3-bit code's low bit 1 selects the 5-bit form — TS 103 190-1 §4.3.3.7.5).
 const BITRATE_INDICATOR_FIRST_BITS: u32 = 3;
@@ -439,3 +438,182 @@ fn hsf_ext_substream_info(c: &mut Cursor<'_>, b_substreams_present: bool) -> Res
 /// The `n_lf_substreams == 5` condition that adds `variable_bits(2)`
 /// (§6.2.1.6).
 const N_LF_SUBSTREAMS_VAR: u32 = 5;
+
+impl Ac4SubstreamInfoChan {
+    /// Classified `channel_mode` (Table 56).
+    #[must_use]
+    pub fn channel_mode(&self) -> ChannelMode {
+        self.channel_mode
+    }
+
+    /// `b_4_back_channels_present`, present for the wider `channel_mode`
+    /// codes only (§6.2.1.8).
+    #[must_use]
+    pub fn b_4_back_channels_present(&self) -> Option<bool> {
+        self.b_4_back_channels_present
+    }
+
+    /// `b_centre_present`, present for the wider `channel_mode` codes only.
+    #[must_use]
+    pub fn b_centre_present(&self) -> Option<bool> {
+        self.b_centre_present
+    }
+
+    /// `top_channels_present`, present for the wider `channel_mode` codes only.
+    #[must_use]
+    pub fn top_channels_present(&self) -> Option<u8> {
+        self.top_channels_present
+    }
+
+    /// `sf_multiplier` when `b_sf_multiplier` is set (48 kHz base only).
+    #[must_use]
+    pub fn sf_multiplier(&self) -> Option<u8> {
+        self.sf_multiplier
+    }
+
+    /// `bitrate_indicator` when `b_bitrate_info` is set.
+    #[must_use]
+    pub fn bitrate_indicator(&self) -> Option<u8> {
+        self.bitrate_indicator
+    }
+
+    /// `add_ch_base`, present for the wider `channel_mode` codes only.
+    #[must_use]
+    pub fn add_ch_base(&self) -> Option<bool> {
+        self.add_ch_base
+    }
+
+    /// `b_audio_ndot`, `frame_rate_factor` entries.
+    #[must_use]
+    pub fn b_audio_ndot(&self) -> &[bool] {
+        &self.b_audio_ndot
+    }
+}
+
+impl Ac4SubstreamInfoAjoc {
+    /// `b_lfe` (§6.2.1.9).
+    #[must_use]
+    pub fn b_lfe(&self) -> bool {
+        self.b_lfe
+    }
+
+    /// `b_static_dmx` (§6.2.1.9).
+    #[must_use]
+    pub fn b_static_dmx(&self) -> bool {
+        self.b_static_dmx
+    }
+
+    /// `n_fullband_dmx_signals` (`n_fullband_dmx_signals_minus1 + 1`, or 5
+    /// for a static downmix).
+    #[must_use]
+    pub fn n_fullband_dmx_signals(&self) -> u8 {
+        self.n_fullband_dmx_signals
+    }
+
+    /// `n_fullband_upmix_signals` (`n_fullband_upmix_signals_minus1 + 1`).
+    #[must_use]
+    pub fn n_fullband_upmix_signals(&self) -> u16 {
+        self.n_fullband_upmix_signals
+    }
+
+    /// `sf_multiplier` when `b_sf_multiplier` is set (48 kHz base only).
+    #[must_use]
+    pub fn sf_multiplier(&self) -> Option<u8> {
+        self.sf_multiplier
+    }
+
+    /// `bitrate_indicator` when `b_bitrate_info` is set.
+    #[must_use]
+    pub fn bitrate_indicator(&self) -> Option<u8> {
+        self.bitrate_indicator
+    }
+
+    /// `b_audio_ndot`, `frame_rate_factor` entries.
+    #[must_use]
+    pub fn b_audio_ndot(&self) -> &[bool] {
+        &self.b_audio_ndot
+    }
+}
+
+impl Ac4SubstreamInfoObj {
+    /// `sf_multiplier` when `b_sf_multiplier` is set (48 kHz base only).
+    #[must_use]
+    pub fn sf_multiplier(&self) -> Option<u8> {
+        self.sf_multiplier
+    }
+
+    /// `bitrate_indicator` when `b_bitrate_info` is set.
+    #[must_use]
+    pub fn bitrate_indicator(&self) -> Option<u8> {
+        self.bitrate_indicator
+    }
+
+    /// `b_audio_ndot`, `frame_rate_factor` entries.
+    #[must_use]
+    pub fn b_audio_ndot(&self) -> &[bool] {
+        &self.b_audio_ndot
+    }
+}
+
+impl Ac4SubstreamGroupInfo {
+    /// `b_substreams_present` (§6.2.1.6).
+    #[must_use]
+    pub fn b_substreams_present(&self) -> bool {
+        self.b_substreams_present
+    }
+
+    /// `b_hsf_ext` (§6.2.1.6).
+    #[must_use]
+    pub fn b_hsf_ext(&self) -> bool {
+        self.b_hsf_ext
+    }
+
+    /// `n_lf_substreams` (§6.2.1.6).
+    #[must_use]
+    pub fn n_lf_substreams(&self) -> u16 {
+        self.n_lf_substreams
+    }
+
+    /// The substreams of the group, in TOC order.
+    #[must_use]
+    pub fn substreams(&self) -> &[Ac4SubstreamKind] {
+        &self.substreams
+    }
+
+    /// Whether the group is channel-coded: its substreams are all
+    /// [`Ac4SubstreamKind::Channel`] when `n_lf_substreams` is non-zero
+    /// (the TOC's `b_channel_coded` selects the per-substream syntax, so the
+    /// kind is authoritative).
+    #[must_use]
+    pub fn b_channel_coded(&self) -> bool {
+        matches!(self.substreams.first(), Some(Ac4SubstreamKind::Channel(_)))
+    }
+
+    /// The `content_type()` of the group, when `b_content_type` is set.
+    #[must_use]
+    pub fn content_type(&self) -> Option<&Ac4ContentType> {
+        self.content_type.as_ref()
+    }
+}
+
+impl Ac4SubstreamKind {
+    /// The substream's `bitrate_indicator`, whichever kind it is.
+    #[must_use]
+    pub fn bitrate_indicator(&self) -> Option<u8> {
+        match self {
+            Ac4SubstreamKind::Channel(s) => s.bitrate_indicator,
+            Ac4SubstreamKind::Ajoc(s) => s.bitrate_indicator,
+            Ac4SubstreamKind::Object(s) => s.bitrate_indicator,
+        }
+    }
+
+    /// The substream's `sf_multiplier`, whichever kind it is.
+    #[must_use]
+    pub fn sf_multiplier(&self) -> Option<u8> {
+        match self {
+            Ac4SubstreamKind::Channel(s) => s.sf_multiplier,
+            Ac4SubstreamKind::Ajoc(s) => s.sf_multiplier,
+            Ac4SubstreamKind::Object(s) => s.sf_multiplier,
+        }
+    }
+}

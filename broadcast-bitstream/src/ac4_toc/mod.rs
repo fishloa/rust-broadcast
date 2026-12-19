@@ -20,7 +20,7 @@ mod syntax;
 
 pub use channels::ChannelMode;
 pub use presentation::{
-    Ac4FrameRateFraction, Ac4FrameRateMultiply, Ac4PresentationV1Info,
+    Ac4FrameRateFraction, Ac4FrameRateMultiply, Ac4PresentationV1Info, pres_ch_mode,
 };
 pub use substreams::{
     Ac4SubstreamGroupInfo, Ac4SubstreamInfoAjoc, Ac4SubstreamInfoChan, Ac4SubstreamInfoObj,
