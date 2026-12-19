@@ -682,6 +682,15 @@ enum InitFetch {
     Ready,
 }
 
+/// What one fragment's events left for the client to emit.
+struct DrainedFragment {
+    specs: Vec<TrackSpec>,
+    damaged: usize,
+    abandoned: Vec<(Option<TrackId>, AbandonReason)>,
+    samples: BTreeMap<TrackId, Vec<Sample>>,
+    damage_reports: Vec<broadcast_core::damage::Damage>,
+}
+
 /// One Media Initialization Section: the `EXT-X-MAP` of one map-run
 /// (RFC 8216bis §4.4.4.5 — a map applies to every following segment until the
 /// next map).
@@ -710,6 +719,76 @@ struct InitSlot {
     /// Whether the stage has announced any track (added or abandoned) for this
     /// init.
     tracks_known: bool,
+}
+
+impl InitSlot {
+    /// Fold this slot's held init events and one fragment's events into what
+    /// the client emits: the track set, the samples kept for tracks that
+    /// survived, and everything that was damaged or abandoned.
+    /// Record one announced track, replacing the slot it already held. An
+    /// encrypted data track cannot be carried, so it is dropped from the set
+    /// and returned as abandoned instead.
+    fn accept_spec(&mut self, spec: TrackSpec) -> Option<(Option<TrackId>, AbandonReason)> {
+        if let Some(reason) = encrypted_data_track(&spec) {
+            self.specs
+                .retain(|existing| existing.track_id != spec.track_id);
+            return Some((Some(spec.track_id), reason));
+        }
+        match self
+            .specs
+            .iter_mut()
+            .find(|existing| existing.track_id == spec.track_id)
+        {
+            Some(existing) => *existing = spec,
+            None => self.specs.push(spec),
+        }
+        None
+    }
+
+    fn drain_fragment(&mut self, segment_events: SegmentEvents) -> DrainedFragment {
+        let init_events = core::mem::take(&mut self.init_events);
+        let mut samples: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
+        let mut damaged = 0usize;
+        let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
+        let mut abandoned: Vec<(Option<TrackId>, AbandonReason)> = Vec::new();
+        for events in [init_events, segment_events] {
+            for change in events.changes {
+                match change {
+                    TrackChange::Added(spec) | TrackChange::Updated(spec) => {
+                        self.tracks_known = true;
+                        if let Some(abandon) = self.accept_spec(spec) {
+                            abandoned.push(abandon);
+                        }
+                    }
+                    TrackChange::Abandoned { track_id, reason } => {
+                        self.tracks_known = true;
+                        abandoned.push((track_id, reason));
+                    }
+                    _ => {}
+                }
+            }
+            for (track_id, track_samples) in events.samples {
+                let held = samples.entry(track_id).or_default();
+                if held.is_empty() {
+                    *held = track_samples;
+                } else {
+                    held.extend(track_samples);
+                }
+            }
+            damaged = damaged.saturating_add(events.damaged);
+            damage_reports.extend(events.damage);
+        }
+        let mut specs = self.specs.clone();
+        specs.sort_by_key(|spec| spec.track_id);
+        samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
+        DrainedFragment {
+            specs,
+            damaged,
+            abandoned,
+            samples,
+            damage_reports,
+        }
+    }
 }
 
 /// An `EXT-X-MAP` of the playlist being processed, with the key that encrypts
@@ -1717,18 +1796,58 @@ impl HlsClient {
     }
 
     fn accept_master_playlist(&mut self, text: &str) -> Result<bool> {
-        if PlaylistKind::of(text) == PlaylistKind::Multivariant {
-            let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
-            if !master.defines.is_empty() {
-                return Err(Error::UnsupportedDefine);
-            }
-            let base = self.base().clone();
-            let mut variants: Vec<VariantInfo> = Vec::new();
-            for v in &master.variants {
-                let Some(resolved) = self.fetch_url(&base, &v.uri) else {
-                    continue;
-                };
-                variants.push(VariantInfo {
+        if PlaylistKind::of(text) != PlaylistKind::Multivariant {
+            return Ok(false);
+        }
+        let master = MasterPlaylist::parse(text, &self.limits).map_err(Self::playlist_error)?;
+        if !master.defines.is_empty() {
+            return Err(Error::UnsupportedDefine);
+        }
+        let base = self.base().clone();
+        let variants = self.variant_infos(&master, &base);
+        let renditions = self.rendition_infos(&master, &base);
+        let chosen = abr::choose_variant(
+            &variants
+                .iter()
+                .map(|v| v.variant.clone())
+                .collect::<Vec<_>>(),
+            &self.variant_policy,
+        );
+        let Some(variant) = variants.get(chosen).map(|v| v.variant.clone()) else {
+            return Err(Error::NoSuchVariant { index: chosen });
+        };
+        let Some(chosen_url) = variants.get(chosen).and_then(|v| v.uri.clone()) else {
+            return Err(Error::NoSuchVariant { index: chosen });
+        };
+        let selection = MasterSelection {
+            variant,
+            variants,
+            chosen,
+            renditions,
+        };
+        self.pending_outputs
+            .push_back(Output::Master(selection.clone()));
+        self.master = Some(selection);
+        self.playlist_url = chosen_url.clone();
+        self.base_override = None;
+        self.pending_actions.clear();
+        self.pending_actions
+            .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
+                url: chosen_url,
+                blocking: None,
+                skip: false,
+            }));
+        Ok(true)
+    }
+
+    /// Every `EXT-X-STREAM-INF` whose URI resolves, in playlist order.
+    fn variant_infos(&mut self, master: &MasterPlaylist, base: &Url) -> Vec<VariantInfo> {
+        master
+            .variants
+            .iter()
+            .filter_map(|v| {
+                let resolved = self.fetch_url(base, &v.uri)?;
+                Some(VariantInfo {
                     uri: Url::parse(&resolved).ok(),
                     variant: abr::Variant::new_declared(
                         abr::Bandwidth::from(v.bandwidth),
@@ -1738,62 +1857,160 @@ impl HlsClient {
                     ),
                     audio_group: v.audio.clone(),
                     subtitles_group: v.subtitles.clone(),
-                });
-            }
-            let mut renditions: Vec<RenditionInfo> = Vec::new();
-            for m in &master.media {
-                renditions.push(RenditionInfo {
-                    media_type: m.media_type,
-                    group_id: m.group_id.clone(),
-                    name: m.name.clone(),
-                    language: m.language.clone(),
-                    default: m.default,
-                    autoselect: m.autoselect,
-                    url: match m.uri.as_deref() {
-                        Some(u) => self.fetch_url(&base, u),
-                        None => None,
-                    },
-                });
-            }
-            let chosen = abr::choose_variant(
-                &variants
-                    .iter()
-                    .map(|v| v.variant.clone())
-                    .collect::<Vec<_>>(),
-                &self.variant_policy,
-            );
-            let Some(variant) = variants.get(chosen).map(|v| v.variant.clone()) else {
-                return Err(Error::NoSuchVariant { index: chosen });
-            };
-            let selection = MasterSelection {
-                variant,
-                variants,
-                chosen,
-                renditions,
-            };
-            self.pending_outputs
-                .push_back(Output::Master(selection.clone()));
-            self.master = Some(selection);
-            let Some(chosen_url) = self
-                .master
-                .as_ref()
-                .and_then(|m| m.variants.get(chosen))
-                .and_then(|v| v.uri.clone())
-            else {
-                return Err(Error::NoSuchVariant { index: chosen });
-            };
-            self.playlist_url = chosen_url.clone();
-            self.base_override = None;
-            self.pending_actions.clear();
-            self.pending_actions
-                .push_back(Action::FetchPlaylist(super::action::PlaylistRequest {
-                    url: chosen_url,
-                    blocking: None,
-                    skip: false,
-                }));
-            return Ok(true);
+                })
+            })
+            .collect()
+    }
+
+    /// Every `EXT-X-MEDIA` rendition; one without a URI keeps a `None` url
+    /// (RFC 8216 §4.3.4.1 — it is carried in the variant itself).
+    fn rendition_infos(&mut self, master: &MasterPlaylist, base: &Url) -> Vec<RenditionInfo> {
+        master
+            .media
+            .iter()
+            .map(|m| RenditionInfo {
+                media_type: m.media_type,
+                group_id: m.group_id.clone(),
+                name: m.name.clone(),
+                language: m.language.clone(),
+                default: m.default,
+                autoselect: m.autoselect,
+                url: m.uri.as_deref().and_then(|u| self.fetch_url(base, u)),
+            })
+            .collect()
+    }
+
+    /// The open segment's parts, or the typed reason this client will not
+    /// take them: an unusable `EXT-X-MAP`, or encryption it does not do.
+    fn accept_open_segment(
+        &mut self,
+        next_msn: broadcast_hls::MediaSequence,
+        open: &broadcast_hls::OpenSegment,
+        open_key: Option<&broadcast_hls::SharedKey>,
+        first_error: &mut Option<Error>,
+    ) -> Result<()> {
+        if let Some(e) = open.map.as_ref().and_then(|m| self.unusable_map(m)) {
+            first_error.get_or_insert(e);
+            return Ok(());
         }
-        Ok(false)
+        match open_key {
+            Some(key) => {
+                first_error.get_or_insert(Error::UnsupportedEncryption {
+                    method: key.method,
+                    what: "encrypted partial segments",
+                });
+                Ok(())
+            }
+            None => {
+                let outcome = self.process_open_segment(next_msn, open);
+                absorb(first_error, outcome)
+            }
+        }
+    }
+
+    /// Fetch what `#EXT-X-PRELOAD-HINT` points at ahead of its playlist
+    /// (RFC 8216bis §4.4.5.3), so the next part or init is already in flight.
+    fn prefetch_preload_hint(
+        &mut self,
+        playlist: &MediaPlaylist,
+        next_msn: broadcast_hls::MediaSequence,
+        first_error: &mut Option<Error>,
+    ) -> Result<()> {
+        let Some(ll) = &playlist.low_latency else {
+            return Ok(());
+        };
+        let Some(hint_uri) = &ll.preload_hint_part else {
+            return Ok(());
+        };
+        match ll.preload_hint_type {
+            PreloadHintType::Part => {
+                self.prefetch_hinted_part(playlist, next_msn, hint_uri, first_error);
+                Ok(())
+            }
+            PreloadHintType::Map => self.prefetch_hinted_map(hint_uri, ll, first_error),
+            // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a future hint
+            // type from a newer transmux is simply not prefetched rather than
+            // treated as an error (`PreloadHintType` is `#[non_exhaustive]`).
+            _ => Ok(()),
+        }
+    }
+
+    /// Request the hinted next part of the open segment, unless it is already
+    /// in flight or delivered.
+    fn prefetch_hinted_part(
+        &mut self,
+        playlist: &MediaPlaylist,
+        next_msn: broadcast_hls::MediaSequence,
+        hint_uri: &str,
+        first_error: &mut Option<Error>,
+    ) {
+        let Some(ll) = &playlist.low_latency else {
+            return;
+        };
+        let part_idx = playlist
+            .open_segment
+            .as_ref()
+            .map(|o| index_u64(o.parts.len()))
+            .unwrap_or(0);
+        let part_index = broadcast_hls::PartIndex::new(u32::try_from(part_idx).unwrap_or(u32::MAX));
+        let id = ResourceId::Part {
+            msn: next_msn,
+            part: part_index,
+        };
+        if self.requested.contains(&id) || self.delivered_parts.contains(&(next_msn, part_index)) {
+            return;
+        }
+        let Ok(url) = url_ref::resolve_http(self.base(), hint_uri) else {
+            return;
+        };
+        match Self::hint_byte_range(url.as_str(), ll) {
+            Ok(byte_range) => self.request_resource(id, url, byte_range),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+
+    /// Request the hinted `EXT-X-MAP` as if the playlist had carried it.
+    fn prefetch_hinted_map(
+        &mut self,
+        hint_uri: &str,
+        ll: &broadcast_hls::LowLatencyConfig,
+        first_error: &mut Option<Error>,
+    ) -> Result<()> {
+        let range = match Self::hint_byte_range(hint_uri, ll) {
+            Ok(range) => range,
+            Err(error) => {
+                first_error.get_or_insert(error);
+                return Ok(());
+            }
+        };
+        let map = MapTag {
+            uri: String::from(hint_uri),
+            byte_range: range.map(|range| SubRange {
+                length: range.len(),
+                offset: Some(range.offset()),
+            }),
+            extra_attrs: Vec::new(),
+        };
+        let outcome = self.ensure_init_requested(&map);
+        absorb(first_error, outcome)
+    }
+
+    /// Report a delta update this client could not use, naming `what` was
+    /// lost and the media sequence number it stood for.
+    fn report_delta_damage(
+        &mut self,
+        what: &'static str,
+        msn: broadcast_hls::MediaSequence,
+    ) -> Result<()> {
+        let damage = broadcast_core::damage::Damage::new(
+            broadcast_core::damage::DamageKind::MetadataSkipped,
+            broadcast_core::damage::Severity::Degraded,
+            what,
+        )
+        .with_ordinal(msn.value());
+        self.publish_damage(damage)
     }
 
     fn accept_playlist(&mut self, bytes: &[u8]) -> Result<()> {
@@ -1808,25 +2025,13 @@ impl HlsClient {
         let delta_msn = playlist.msn;
         let playlist = self.merge_delta(playlist);
         if playlist.skip.is_none() && playlist.msn > delta_msn {
-            let damage = broadcast_core::damage::Damage::new(
-                broadcast_core::damage::DamageKind::MetadataSkipped,
-                broadcast_core::damage::Severity::Degraded,
-                "HLS delta update over the segment bound",
-            )
-            .with_ordinal(playlist.msn.value());
-            self.publish_damage(damage)?;
+            self.report_delta_damage("HLS delta update over the segment bound", playlist.msn)?;
         }
         if playlist.skip.is_some() {
             // The delta could not be spliced into the view this client holds:
             // the reload it stands for is lost, a full playlist is requested
             // instead, and the caller is told what the fallback cost.
-            let damage = broadcast_core::damage::Damage::new(
-                broadcast_core::damage::DamageKind::MetadataSkipped,
-                broadcast_core::damage::Severity::Degraded,
-                "HLS delta update",
-            )
-            .with_ordinal(playlist.msn.value());
-            self.publish_damage(damage)?;
+            self.report_delta_damage("HLS delta update", playlist.msn)?;
             return Err(self.request_full_playlist(&playlist));
         }
         self.full_reload_requested = false;
@@ -1871,79 +2076,12 @@ impl HlsClient {
         }
 
         if let Some(open) = &playlist.open_segment {
-            if let Some(e) = open.map.as_ref().and_then(|m| self.unusable_map(m)) {
-                first_error.get_or_insert(e);
-            } else {
-                match &open_key {
-                    Some(key) => {
-                        first_error.get_or_insert(Error::UnsupportedEncryption {
-                            method: key.method,
-                            what: "encrypted partial segments",
-                        });
-                    }
-                    None => {
-                        let outcome = self.process_open_segment(next_msn, open);
-                        absorb(&mut first_error, outcome)?;
-                    }
-                }
-            }
+            self.accept_open_segment(next_msn, open, open_key.as_ref(), &mut first_error)?;
         }
 
         self.pump_init_fetch();
 
-        if let Some(ll) = &playlist.low_latency
-            && let Some(hint_uri) = &ll.preload_hint_part
-        {
-            match ll.preload_hint_type {
-                PreloadHintType::Part => {
-                    let part_idx = playlist
-                        .open_segment
-                        .as_ref()
-                        .map(|o| index_u64(o.parts.len()))
-                        .unwrap_or(0);
-                    let part_index =
-                        broadcast_hls::PartIndex::new(u32::try_from(part_idx).unwrap_or(u32::MAX));
-                    let id = ResourceId::Part {
-                        msn: next_msn,
-                        part: part_index,
-                    };
-                    if !self.requested.contains(&id)
-                        && !self.delivered_parts.contains(&(next_msn, part_index))
-                        && let Ok(url) = url_ref::resolve_http(self.base(), hint_uri)
-                    {
-                        match Self::hint_byte_range(url.as_str(), ll) {
-                            Ok(byte_range) => self.request_resource(id, url, byte_range),
-                            Err(error) => {
-                                first_error.get_or_insert(error);
-                            }
-                        }
-                    }
-                }
-                PreloadHintType::Map => match Self::hint_byte_range(hint_uri, ll) {
-                    Ok(range) => {
-                        let map = MapTag {
-                            uri: hint_uri.clone(),
-                            byte_range: range.map(|range| SubRange {
-                                length: range.len(),
-                                offset: Some(range.offset()),
-                            }),
-                            extra_attrs: Vec::new(),
-                        };
-                        let outcome = self.ensure_init_requested(&map);
-                        absorb(&mut first_error, outcome)?;
-                    }
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                    }
-                },
-                _ => {
-                    // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a
-                    // future hint type from a newer transmux is simply not
-                    // prefetched rather than treated as an error
-                    // (`PreloadHintType` is `#[non_exhaustive]`).
-                }
-            }
-        }
+        self.prefetch_preload_hint(&playlist, next_msn, &mut first_error)?;
 
         self.finish_playlist(playlist.clone(), next_msn);
         self.maybe_emit_end_of_stream()?;
@@ -3091,15 +3229,13 @@ impl HlsClient {
                 }
                 return Ok(());
             }
-            let id = ResourceId::Segment { msn };
-            if !self.requested.contains(&id) {
-                let Some(url) = self.segment_url(msn, &seg.uri) else {
-                    return Ok(());
-                };
-                self.bind_init(msn, seg.map.as_ref())?;
-                let byte_range = self.request_byte_range(id, url.as_str(), &seg.byte_range)?;
-                self.request_resource(id, url, byte_range);
-            }
+            self.request_media(
+                ResourceId::Segment { msn },
+                msn,
+                seg,
+                &seg.uri,
+                &seg.byte_range,
+            )?;
             return Ok(());
         }
 
@@ -3114,19 +3250,38 @@ impl HlsClient {
                 msn,
                 part: part_index,
             };
-            if !self.requested.contains(&id) {
-                let Some(url) = self.segment_url(msn, &part.uri) else {
-                    return Ok(());
-                };
-                self.bind_init(msn, seg.map.as_ref())?;
-                let byte_range = self.request_byte_range(id, url.as_str(), &part.byte_range)?;
-                self.request_resource(id, url, byte_range);
+            if !self.request_media(id, msn, seg, &part.uri, &part.byte_range)? {
+                return Ok(());
             }
         }
         if fully_accounted {
             self.delivered_segments.insert(msn);
         }
         Ok(())
+    }
+
+    /// Request one segment or part of `seg` unless it is already in flight,
+    /// binding its `EXT-X-MAP` first. `false` means the URI did not resolve
+    /// against the playlist, so nothing further of this segment can be asked
+    /// for either.
+    fn request_media(
+        &mut self,
+        id: ResourceId,
+        msn: broadcast_hls::MediaSequence,
+        seg: &MediaSegment,
+        uri: &str,
+        byte_range: &Option<SubRange>,
+    ) -> Result<bool> {
+        if self.requested.contains(&id) {
+            return Ok(true);
+        }
+        let Some(url) = self.segment_url(msn, uri) else {
+            return Ok(false);
+        };
+        self.bind_init(msn, seg.map.as_ref())?;
+        let byte_range = self.request_byte_range(id, url.as_str(), byte_range)?;
+        self.request_resource(id, url, byte_range);
+        Ok(true)
     }
 
     fn undelivered_parts(&self, msn: broadcast_hls::MediaSequence) -> Vec<ResourceId> {
@@ -3600,6 +3755,16 @@ impl HlsClient {
     /// Feed one Part/Segment body to `slot`'s stage and close the unit: the
     /// body goes in [`ClientBounds::demux_feed_bytes`] pieces, so the stage's buffer holds a
     /// piece plus the one fragment it is resolving, never the whole body.
+    /// One `Output::Samples` per track that has any, in track order.
+    fn emit_samples(&mut self, samples: BTreeMap<TrackId, Vec<Sample>>) {
+        for (track_id, samples) in samples {
+            if !samples.is_empty() {
+                self.pending_outputs
+                    .push_back(Output::Samples { track_id, samples });
+            }
+        }
+    }
+
     fn feed_segment(
         &mut self,
         slot: InitId,
@@ -3638,60 +3803,20 @@ impl HlsClient {
                 return Err(Error::Demux { id, source });
             }
         };
-        let (specs, damaged, abandoned, samples, damage_reports) = {
+        let drained = {
             let state = self
                 .inits
                 .get_mut(&slot)
                 .ok_or(Error::InitNotYetAvailable { id })?;
-            let init_events = core::mem::take(&mut state.init_events);
-            let mut samples: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
-            let mut damaged = 0usize;
-            let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
-            let mut abandoned: Vec<(Option<TrackId>, AbandonReason)> = Vec::new();
-            for events in [init_events, segment_events] {
-                for change in events.changes {
-                    match change {
-                        TrackChange::Added(spec) | TrackChange::Updated(spec) => {
-                            state.tracks_known = true;
-                            if let Some(reason) = encrypted_data_track(&spec) {
-                                state
-                                    .specs
-                                    .retain(|existing| existing.track_id != spec.track_id);
-                                abandoned.push((Some(spec.track_id), reason));
-                                continue;
-                            }
-                            match state
-                                .specs
-                                .iter_mut()
-                                .find(|existing| existing.track_id == spec.track_id)
-                            {
-                                Some(existing) => *existing = spec,
-                                None => state.specs.push(spec),
-                            }
-                        }
-                        TrackChange::Abandoned { track_id, reason } => {
-                            state.tracks_known = true;
-                            abandoned.push((track_id, reason));
-                        }
-                        _ => {}
-                    }
-                }
-                for (track_id, track_samples) in events.samples {
-                    let held = samples.entry(track_id).or_default();
-                    if held.is_empty() {
-                        *held = track_samples;
-                    } else {
-                        held.extend(track_samples);
-                    }
-                }
-                damaged = damaged.saturating_add(events.damaged);
-                damage_reports.extend(events.damage);
-            }
-            let mut specs = state.specs.clone();
-            specs.sort_by_key(|spec| spec.track_id);
-            samples.retain(|track_id, _| specs.iter().any(|spec| spec.track_id == *track_id));
-            (specs, damaged, abandoned, samples, damage_reports)
+            state.drain_fragment(segment_events)
         };
+        let DrainedFragment {
+            specs,
+            damaged,
+            abandoned,
+            samples,
+            damage_reports,
+        } = drained;
         self.note_durations(&samples, &specs);
         for damage in damage_reports {
             self.publish_damage(damage)?;
@@ -3725,12 +3850,7 @@ impl HlsClient {
                 .push_back(Output::Tracks(specs.clone()));
             self.last_fmp4_specs = Some(specs);
         }
-        for (track_id, samples) in samples {
-            if !samples.is_empty() {
-                self.pending_outputs
-                    .push_back(Output::Samples { track_id, samples });
-            }
-        }
+        self.emit_samples(samples);
         Ok(())
     }
 
@@ -3854,63 +3974,32 @@ impl HlsClient {
 
     /// Turn the TS demuxer's pending events into [`Output`]s: the track set
     /// (re-synthesizing the init when it changed), then the samples per track.
-    fn drain_ts_demux(&mut self, id: ResourceId) -> Result<()> {
-        let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+    /// Build the TS movie's init segment from the tracks seen so far and
+    /// announce it when it differs from the last one published.
+    fn publish_ts_init(&mut self, id: ResourceId) -> Result<()> {
+        if self.ts_specs.is_empty() {
             return Ok(());
-        };
-        let mut per_track: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
-        let mut events: Vec<DemuxEvent> = Vec::new();
-        let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
-        while let Some(event) = demux.poll_event() {
-            match event {
-                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
-                    if spec.config.is_muxable_in_bmff() {
-                        self.ts_specs.insert(spec.track_id, spec);
-                    } else {
-                        self.ts_specs.remove(&spec.track_id);
-                        let stream_type = match &spec.config {
-                            transmux::CodecConfig::Data {
-                                identity: transmux::ir::DataIdentity::Ts { stream_type, .. },
-                            } => Some(*stream_type),
-                            _ => None,
-                        };
-                        self.pending_outputs.push_back(Output::TrackDropped {
-                            track_id: spec.track_id,
-                            stream_type,
-                        });
-                    }
-                }
-                DemuxEvent::TrackRemoved { track_id, .. } => {
-                    self.ts_specs.remove(&track_id);
-                }
-                DemuxEvent::Sample { track_id, .. }
-                | DemuxEvent::DisplayChanged { track_id, .. }
-                    if self.ts_specs.contains_key(&track_id) =>
-                {
-                    events.push(event);
-                }
-                DemuxEvent::InputDegraded { .. } => {}
-                // The TS reader's own report: a resynchronisation, a dropped
-                // PES unit, a truncated tail, a continuity gap.
-                DemuxEvent::Damage(damage) => damage_reports.push(damage),
-                _ => {}
-            }
         }
-        for damage in damage_reports {
-            self.publish_damage(damage)?;
+        let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
+        let init_bytes = transmux::build_init_segment(&specs, TS_MOVIE_TIMESCALE)
+            .map_err(|source| Error::Demux { id, source })?;
+        if self.last_ts_init.as_deref() != Some(init_bytes.as_slice()) {
+            self.pending_outputs
+                .push_back(Output::Tracks(specs.clone()));
+            self.pending_outputs
+                .push_back(Output::Init(init_bytes.clone()));
+            self.last_ts_init = Some(init_bytes);
         }
-        if !self.ts_specs.is_empty() {
-            let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
-            let init_bytes = transmux::build_init_segment(&specs, TS_MOVIE_TIMESCALE)
-                .map_err(|source| Error::Demux { id, source })?;
-            if self.last_ts_init.as_deref() != Some(init_bytes.as_slice()) {
-                self.pending_outputs
-                    .push_back(Output::Tracks(specs.clone()));
-                self.pending_outputs
-                    .push_back(Output::Init(init_bytes.clone()));
-                self.last_ts_init = Some(init_bytes);
-            }
-        }
+        Ok(())
+    }
+
+    /// Gather the TS demuxer's samples per track, flushing a track's run
+    /// before the display change that follows it so the two stay ordered.
+    fn emit_ts_events(
+        &mut self,
+        events: Vec<DemuxEvent>,
+        per_track: &mut BTreeMap<TrackId, Vec<Sample>>,
+    ) {
         for event in events {
             match event {
                 DemuxEvent::Sample {
@@ -3939,16 +4028,44 @@ impl HlsClient {
                 _ => {}
             }
         }
-        {
-            let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
-            self.note_durations(&per_track, &specs);
-        }
-        for (track_id, samples) in per_track {
-            if !samples.is_empty() {
-                self.pending_outputs
-                    .push_back(Output::Samples { track_id, samples });
+    }
+
+    fn drain_ts_demux(&mut self, id: ResourceId) -> Result<()> {
+        let Some(TsDemuxState(demux)) = self.ts_demux.as_mut() else {
+            return Ok(());
+        };
+        let mut per_track: BTreeMap<TrackId, Vec<Sample>> = BTreeMap::new();
+        let mut events: Vec<DemuxEvent> = Vec::new();
+        let mut damage_reports: Vec<broadcast_core::damage::Damage> = Vec::new();
+        while let Some(event) = demux.poll_event() {
+            match event {
+                DemuxEvent::TrackAdded(spec) | DemuxEvent::TrackUpdated(spec) => {
+                    accept_ts_spec(&mut self.ts_specs, &mut self.pending_outputs, spec);
+                }
+                DemuxEvent::TrackRemoved { track_id, .. } => {
+                    self.ts_specs.remove(&track_id);
+                }
+                DemuxEvent::Sample { track_id, .. }
+                | DemuxEvent::DisplayChanged { track_id, .. }
+                    if self.ts_specs.contains_key(&track_id) =>
+                {
+                    events.push(event);
+                }
+                DemuxEvent::InputDegraded { .. } => {}
+                // The TS reader's own report: a resynchronisation, a dropped
+                // PES unit, a truncated tail, a continuity gap.
+                DemuxEvent::Damage(damage) => damage_reports.push(damage),
+                _ => {}
             }
         }
+        for damage in damage_reports {
+            self.publish_damage(damage)?;
+        }
+        self.publish_ts_init(id)?;
+        self.emit_ts_events(events, &mut per_track);
+        let specs: Vec<TrackSpec> = self.ts_specs.values().cloned().collect();
+        self.note_durations(&per_track, &specs);
+        self.emit_samples(per_track);
         Ok(())
     }
 
@@ -4423,3 +4540,27 @@ impl HlsClient {
 
 #[cfg(test)]
 mod tests;
+
+/// Keep a TS track the ISOBMFF output can carry, or report the one it cannot
+/// (with the `stream_type` that named it, when the PMT gave one).
+fn accept_ts_spec(
+    ts_specs: &mut BTreeMap<TrackId, TrackSpec>,
+    pending_outputs: &mut WeightedQueue<Output>,
+    spec: TrackSpec,
+) {
+    if spec.config.is_muxable_in_bmff() {
+        ts_specs.insert(spec.track_id, spec);
+        return;
+    }
+    ts_specs.remove(&spec.track_id);
+    let stream_type = match &spec.config {
+        transmux::CodecConfig::Data {
+            identity: transmux::ir::DataIdentity::Ts { stream_type, .. },
+        } => Some(*stream_type),
+        _ => None,
+    };
+    pending_outputs.push_back(Output::TrackDropped {
+        track_id: spec.track_id,
+        stream_type,
+    });
+}
