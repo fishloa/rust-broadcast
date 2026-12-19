@@ -6,11 +6,10 @@
 //! - the `dac4-oracle.md` bytes (a real Dolby stream's `dac4`, a different
 //!   stream) parse and re-serialize byte-exact;
 //! - the DSI built from `ac4-channel.ac4`'s first sync frame's `ac4_toc()`
-//!   equals GPAC's `dac4` in `gpac-ac4.mp4` up to the differences documented
-//!   in the test: GPAC sets the LFE channel group pseudo-code E.3 omits and
-//!   writes `b_presentation_core_differs = 0` where Table E.11 requires 1;
-//!   `de_indicator` has no TOC source and is written false here where GPAC
-//!   writes 1 unconditionally.
+//!   equals GPAC's `dac4` in `gpac-ac4.mp4` up to the two differences
+//!   documented in the test: GPAC writes `b_presentation_core_differs = 0`
+//!   where Table E.11 requires 1; `de_indicator` has no TOC source and is
+//!   written false here where GPAC writes 1 unconditionally.
 
 use broadcast_bitstream::ac4_dsi::{Ac4DsiPresentation, Ac4DsiV1, UNSOURCED_DSI_FIELDS};
 use broadcast_bitstream::ac4_syncframe::split_syncframes;
@@ -38,7 +37,9 @@ fn real_ac4_toc_builds_the_gpac_dsi_up_to_the_documented_deviations() {
     let built = build.dsi().to_bytes().expect("serialize the built DSI");
     let gpac = test_fixtures::hex_bytes(GPAC_DAC4);
 
-    // Where they differ: exactly the two fields GPAC deviates on (below).
+    // Where they differ: from the bit after the presentation channel-group
+    // field on, because `b_presentation_core_differs` is set here where GPAC
+    // writes 0 (below), and the tail's `de_indicator` differs too.
     let diffs: Vec<usize> = built
         .iter()
         .zip(&gpac)
@@ -49,12 +50,11 @@ fn real_ac4_toc_builds_the_gpac_dsi_up_to_the_documented_deviations() {
     assert_eq!(built.len(), gpac.len(), "same length");
     assert_eq!(
         diffs,
-        vec![20, 21, 22, 25, 26, 27],
-        "the presentation tail differs: channel groups, core_differs, de_indicator"
+        vec![21, 22, 25, 26, 27],
+        "the presentation tail differs: core_differs (which shifts the fields after it) and de_indicator"
     );
-    // Field-by-field (the header through `presentation_key_id` is identical):
-    //  - presentation_v1_channel_groups / dsi_substream_channel_groups:
-    //    spec (pseudocode E.3) 0b000000000000000111, GPAC 0b000000000001000111
+    // Field-by-field (the header through `presentation_key_id`, and both
+    // channel-group fields, are identical):
     //  - b_presentation_core_differs: spec 1, GPAC 0
     //  - de_indicator: spec 0 (no TOC source), GPAC 1
     let dsi_parsed = Ac4DsiV1::parse(&built).expect("built DSI parses");
@@ -67,12 +67,15 @@ fn real_ac4_toc_builds_the_gpac_dsi_up_to_the_documented_deviations() {
     assert_eq!(p.dsi_frame_rate_multiply_info(), 0);
     assert_eq!(p.dsi_frame_rate_fraction_info(), 0);
     assert_eq!(p.channel().unwrap().ch_mode(), 4);
-    // Pseudocode E.3 for pres_ch_mode 4 (5.1): channel groups L R (0), C (1),
-    // Ls Rs (2) -> value 0b111 = 7. GPAC writes 71 (0b1000111), also setting
-    // group index 6 (LFE, Table A.27), which pseudocode E.3 does not set.
-    assert_eq!(p.channel().unwrap().channel_groups(), 0b111);
+    // pres_ch_mode 4 (5.1): channel groups L R (0), C (1), Ls Rs (2) per
+    // pseudocode E.3 and LFE (6, Table A.27) per the owner decision of
+    // 2026-12-19 -> value 0b1000111 = 71, GPAC's own value.
+    assert_eq!(p.channel().unwrap().channel_groups(), 0b1000111);
     let g = &p.substream_groups()[0];
-    assert_eq!(g.substreams()[0].channel().unwrap().channel_groups(), 0b111);
+    assert_eq!(
+        g.substreams()[0].channel().unwrap().channel_groups(),
+        0b1000111
+    );
     // Table E.11: b_presentation_core_differs = true because
     // pres_ch_mode_core (pseudocode 26) is -1 for a channel-coded 5.1
     // substream (Table 71: ch_mode 4 is not in [11,13] / [12,14] -> N/A -1).

@@ -35,6 +35,7 @@ const GROUP_LS_RS: u32 = 2;
 const GROUP_LB_RB: u32 = 3;
 const GROUP_TFL_TFR: u32 = 4;
 const GROUP_TBL_TBR: u32 = 5;
+const GROUP_LFE: u32 = 6;
 const GROUP_TSL_TSR: u32 = 7;
 const GROUP_TFC: u32 = 9;
 const GROUP_TBC: u32 = 10;
@@ -56,7 +57,22 @@ const CH_MODE_BACK_WIDE_LFE: u8 = 8;
 const CH_MODE_BACK_TOP: u8 = 9;
 const CH_MODE_BACK_TOP_LFE: u8 = 10;
 const CH_MODE_IMMERSIVE_FIRST: u8 = 11;
+/// `ch_mode` 12 (7.1.4) and 14 (9.1.4), the immersive `.1` modes.
+const CH_MODE_IMMERSIVE_LFE: u8 = 12;
+const CH_MODE_IMMERSIVE_LFE_TOP: u8 = 14;
 const CH_MODE_TWENTYTWO: u8 = 15;
+/// `pres_ch_mode` (Table 56 `ch_mode`) values that carry an LFE channel:
+/// 5.1 (4), 7.1 3/4/0.1 (6), 7.1 5/2/0.1 (8), 7.1 3/2/2.1 (10), 7.1.4 (12),
+/// 9.1.4 (14) and 22.2 (15), the `.1` / `1.` layouts of Table 56.
+const PRES_CH_MODE_LFE: [u8; 7] = [
+    CH_MODE_CORE_SURROUND_LFE,
+    CH_MODE_BACK_LFE,
+    CH_MODE_BACK_WIDE_LFE,
+    CH_MODE_BACK_TOP_LFE,
+    CH_MODE_IMMERSIVE_LFE,
+    CH_MODE_IMMERSIVE_LFE_TOP,
+    CH_MODE_TWENTYTWO,
+];
 /// Table 71 `ch_mode_core` values: 5.0 (3), 5.1 (4), 5.0.2 core (5),
 /// 5.1.2 core (6).
 const CH_MODE_CORE_SURROUND: u8 = 3;
@@ -84,6 +100,11 @@ const N_UMX_OBJECTS_BITS: u32 = 6;
 /// Pseudocode E.3's `presentation_v1_channel_groups[0...17]` value (§E.10.3):
 /// bit `i` of the returned 18-bit integer is array element `i` (the first
 /// sent element is index 17, so it is bit 17).
+///
+/// Pseudocode E.3 has no term for the LFE channel group (index 6, Table A.27
+/// speaker index 11 "LFE"). Per the owner decision of 2026-12-19, the LFE
+/// group is set for the `pres_ch_mode` values whose Table 56 layout carries
+/// an LFE channel (`PRES_CH_MODE_LFE`); every other term stays spec-literal.
 #[must_use]
 pub const fn presentation_channel_groups(
     pres_ch_mode: u8,
@@ -137,7 +158,22 @@ pub const fn presentation_channel_groups(
     if pres_ch_mode == CH_MODE_MONO {
         groups |= 1 << GROUP_C;
     }
+    if is_lfe_mode(pres_ch_mode) {
+        groups |= 1 << GROUP_LFE;
+    }
     groups
+}
+
+/// Whether `pres_ch_mode` is one of [`PRES_CH_MODE_LFE`].
+const fn is_lfe_mode(pres_ch_mode: u8) -> bool {
+    let mut i = 0;
+    while i < PRES_CH_MODE_LFE.len() {
+        if PRES_CH_MODE_LFE[i] == pres_ch_mode {
+            return true;
+        }
+        i += 1;
+    }
+    false
 }
 
 /// DSI fields that Annex E's encoding rules set from data the `ac4_toc()`
@@ -624,4 +660,61 @@ fn substream_dsi(
         objects,
         content_type,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// E.3 for `pres_ch_mode == 15` (22.2): the 22.2-only channel groups
+    /// (Lw Rw, Cb, Bfc, Bfl Bfr, LFE2, Tc, Tbc, Tfc).
+    const TWENTYTWO_BASE: u32 = (1 << GROUP_LW_RW)
+        | (1 << GROUP_CB)
+        | (1 << GROUP_BFC)
+        | (1 << GROUP_BFL_BFR)
+        | (1 << GROUP_LFE2)
+        | (1 << GROUP_TC)
+        | (1 << GROUP_TBC)
+        | (1 << GROUP_TFC);
+
+    /// `pres_ch_mode` 0..=15 against ETSI TS 103 190-2 Table 56 `channel_mode`
+    /// (V1.3.1 §6.3.2.7.2) and Table A.27 (channel group index 6 = LFE, the
+    /// `.1` layouts): pseudocode E.3's groups for the layout of each mode,
+    /// plus the LFE group the owner decision sets for the LFE modes.
+    #[test]
+    fn channel_groups_for_every_pres_ch_mode_follow_table_56_and_a_27() {
+        let lr = 1 << GROUP_LR;
+        let c = 1 << GROUP_C;
+        let ls_rs = 1 << GROUP_LS_RS;
+        let lb_rb = 1 << GROUP_LB_RB;
+        let tfl_tfr = 1 << GROUP_TFL_TFR;
+        let lw_rw = 1 << GROUP_LW_RW;
+        let lfe = 1 << GROUP_LFE;
+        let table: [(u8, u32, bool); 16] = [
+            (0, c, false),                        // Mono
+            (1, lr, false),                       // Stereo
+            (2, lr | c, false),                   // 3.0
+            (3, lr | c | ls_rs, false),           // 5.0
+            (4, lr | c | ls_rs, true),            // 5.1
+            (5, lr | c | ls_rs | lb_rb, false),   // 7.0 3/4/0
+            (6, lr | c | ls_rs | lb_rb, true),    // 7.1 3/4/0.1
+            (7, lr | c | ls_rs | lw_rw, false),   // 7.0 5/2/0
+            (8, lr | c | ls_rs | lw_rw, true),    // 7.1 5/2/0.1
+            (9, lr | c | ls_rs | tfl_tfr, false), // 7.0 3/2/2
+            (10, lr | c | ls_rs | tfl_tfr, true), // 7.1 3/2/2.1
+            (11, 0, false),                       // 7.0.4: helpers only
+            (12, 0, true),                        // 7.1.4
+            (13, 0, false),                       // 9.0.4
+            (14, 0, true),                        // 9.1.4
+            (15, TWENTYTWO_BASE, true),           // 22.2
+        ];
+        for (mode, groups, has_lfe) in table {
+            let want = groups | if has_lfe { lfe } else { 0 };
+            assert_eq!(
+                presentation_channel_groups(mode, 0, false, false),
+                want,
+                "pres_ch_mode {mode}: Table 56 layout and Table A.27 LFE group"
+            );
+        }
+    }
 }
