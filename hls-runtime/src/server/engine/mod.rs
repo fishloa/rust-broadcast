@@ -644,6 +644,32 @@ enum Prepared {
     Gap,
 }
 
+/// The video-side bandwidth figures a master playlist variant is built from.
+struct MasterBandwidth {
+    video_part_peak: u64,
+    video_avg: Option<u32>,
+}
+
+/// The per-playlist attributes every master playlist variant carries.
+struct MasterExtra {
+    primary_codecs: Option<String>,
+    subtitles_group: Option<String>,
+    closed_captions: Option<ClosedCaptionsRef>,
+    extra_attrs: Vec<(String, broadcast_hls::AttrValue)>,
+}
+
+/// What `media_segments` reads from the origin's current render.
+struct MediaSegmentsCtx<'a> {
+    window: &'a WindowView,
+    open_parts: &'a [PartEntry],
+    open_seq: SegmentSeq,
+    has_open_parts: bool,
+    low_latency_enabled: bool,
+    target_duration: u32,
+    omitted: usize,
+    ext: &'static str,
+}
+
 /// The closed segments, the open segment and its preload hint.
 struct MediaSegments {
     segments: Vec<MediaSegment>,
@@ -2494,22 +2520,21 @@ impl HlsOrigin {
         let (media, closed_captions) = self.master_media();
         let subtitles_group =
             (!locked(&self.subtitle_renditions).is_empty()).then(|| SUBTITLES_GROUP_ID.to_string());
-        let with_wvtt = |codecs: Option<String>| match (&subtitles_group, codecs) {
-            (Some(_), Some(c)) => Some(format!("{c},{WEBVTT_CODEC}")),
-            (_, c) => c,
-        };
         let audio_groups = self.audio_groups();
 
         let variants = self.master_variants(
             media_playlist_name,
             &audio_groups,
-            video_part_peak,
-            video_avg,
-            &primary_codecs,
-            &with_wvtt,
-            &subtitles_group,
-            closed_captions,
-            &extra_attrs,
+            MasterBandwidth {
+                video_part_peak,
+                video_avg,
+            },
+            &MasterExtra {
+                primary_codecs,
+                subtitles_group,
+                closed_captions,
+                extra_attrs,
+            },
         )?;
 
         // I-frame variant, only when the I-frame playlist is available.
@@ -2563,18 +2588,12 @@ impl HlsOrigin {
         )
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn master_variants(
         &self,
         media_playlist_name: &str,
         audio_groups: &[String],
-        video_part_peak: u64,
-        video_avg: Option<u32>,
-        primary_codecs: &Option<String>,
-        with_wvtt: &impl Fn(Option<String>) -> Option<String>,
-        subtitles_group: &Option<String>,
-        closed_captions: Option<ClosedCaptionsRef>,
-        extra_attrs: &[(String, broadcast_hls::AttrValue)],
+        bandwidth: MasterBandwidth,
+        extra: &MasterExtra,
     ) -> Result<Vec<Variant>, HlsMasterError> {
         let groups: Vec<Option<String>> = if audio_groups.is_empty() {
             vec![None]
@@ -2588,26 +2607,28 @@ impl HlsOrigin {
                 Some(group) => self.audio_group_totals(group),
                 None => (0, 0, Vec::new()),
             };
-            let group_peak = video_part_peak.saturating_add(audio_peak_max);
-            let bandwidth =
+            let group_peak = bandwidth.video_part_peak.saturating_add(audio_peak_max);
+            let bandwidth_bpm =
                 u32::try_from(group_peak).map_err(|_| HlsMasterError::BandwidthOverflow {
                     bandwidth: group_peak,
                 })?;
             let average_bandwidth = match &audio {
                 Some(_) => {
-                    let candidate = video_avg.unwrap_or(0) as u64 + u64::from(audio_avg_max);
+                    let candidate =
+                        bandwidth.video_avg.unwrap_or(0) as u64 + u64::from(audio_avg_max);
                     if candidate == 0 {
                         None
                     } else {
                         Some(
-                            u32::try_from(candidate.min(u64::from(bandwidth))).unwrap_or(bandwidth),
+                            u32::try_from(candidate.min(u64::from(bandwidth_bpm)))
+                                .unwrap_or(bandwidth_bpm),
                         )
                     }
                 }
-                None => video_avg.map(|a| a.min(bandwidth)),
+                None => bandwidth.video_avg.map(|a| a.min(bandwidth_bpm)),
             };
             let group_codecs = if has_siblings && audio.is_some() {
-                let mut all: Vec<String> = primary_codecs.iter().cloned().collect();
+                let mut all: Vec<String> = extra.primary_codecs.iter().cloned().collect();
                 all.extend(audio_codecs);
                 if all.is_empty() {
                     None
@@ -2615,18 +2636,22 @@ impl HlsOrigin {
                     Some(all.join(","))
                 }
             } else {
-                primary_codecs.clone()
+                extra.primary_codecs.clone()
+            };
+            let codecs = match (&extra.subtitles_group, group_codecs) {
+                (Some(_), Some(c)) => Some(format!("{c},{WEBVTT_CODEC}")),
+                (_, c) => c,
             };
             variants.push(Variant {
-                bandwidth,
+                bandwidth: bandwidth_bpm,
                 average_bandwidth,
-                codecs: with_wvtt(group_codecs),
+                codecs,
                 uri: media_playlist_name.to_string(),
                 audio,
                 video: None,
-                subtitles: subtitles_group.clone(),
-                closed_captions: closed_captions.clone(),
-                extra_attrs: extra_attrs.to_vec(),
+                subtitles: extra.subtitles_group.clone(),
+                closed_captions: extra.closed_captions.clone(),
+                extra_attrs: extra.extra_attrs.to_vec(),
                 resolution: *locked(&self.resolution),
                 frame_rate: self.effective_frame_rate(),
             });
@@ -3873,14 +3898,16 @@ impl HlsOrigin {
         let skip_accepted = skip.is_some() && skip_boundary.is_some();
         let parts = self.media_segments(
             track_id,
-            &window,
-            &open_parts,
-            open_seq,
-            has_open_parts,
-            low_latency_enabled,
-            target_duration,
-            omitted,
-            ext,
+            &MediaSegmentsCtx {
+                window: &window,
+                open_parts: &open_parts,
+                open_seq,
+                has_open_parts,
+                low_latency_enabled,
+                target_duration,
+                omitted,
+                ext,
+            },
         );
         // Date-range tags, collected per segment so a Playlist Delta
         // Update can drop the ones belonging to skipped segments (and, for
@@ -3917,39 +3944,34 @@ impl HlsOrigin {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn media_segments(
-        &self,
-        track_id: TrackId,
-        window: &WindowView,
-        open_parts: &[PartEntry],
-        open_seq: SegmentSeq,
-        has_open_parts: bool,
-        low_latency_enabled: bool,
-        target_duration: u32,
-        omitted: usize,
-        ext: &'static str,
-    ) -> MediaSegments {
+    fn media_segments(&self, track_id: TrackId, ctx: &MediaSegmentsCtx<'_>) -> MediaSegments {
         let closed_parts = self.closed_segment_parts(
             track_id,
-            window,
-            open_parts,
-            low_latency_enabled,
-            target_duration,
-            ext,
+            ctx.window,
+            ctx.open_parts,
+            ctx.low_latency_enabled,
+            ctx.target_duration,
+            ctx.ext,
         );
         let any_closed_parts = closed_parts.iter().any(|parts| !parts.is_empty());
-        let segments = self.closed_media_segments(track_id, window, closed_parts, omitted, ext);
-        let open_segment =
-            self.open_media_segment(track_id, window, open_seq, open_parts, has_open_parts, ext);
+        let segments =
+            self.closed_media_segments(track_id, ctx.window, closed_parts, ctx.omitted, ctx.ext);
+        let open_segment = self.open_media_segment(
+            track_id,
+            ctx.window,
+            ctx.open_seq,
+            ctx.open_parts,
+            ctx.has_open_parts,
+            ctx.ext,
+        );
         let next_part_hint = self.next_part_hint(
             track_id,
-            open_parts,
-            open_seq,
-            has_open_parts,
-            low_latency_enabled,
+            ctx.open_parts,
+            ctx.open_seq,
+            ctx.has_open_parts,
+            ctx.low_latency_enabled,
             any_closed_parts,
-            ext,
+            ctx.ext,
         );
         MediaSegments {
             segments,
