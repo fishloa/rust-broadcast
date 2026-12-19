@@ -2,7 +2,9 @@
 //! §2.4): a streaming engine that takes 188-byte packets in and hands repaired
 //! packets out, plus the `ts-fix` command-line tool built on it. It repairs
 //! continuity counters, filters PIDs or extracts one programme, regenerates the
-//! PAT, restamps or flags PCR, and drops or pads null packets. ETSI TR 101 290
+//! PAT, restamps or flags PCR, re-authors subtitle/teletext/data PES PTS that
+//! run on a foreign clock onto the programme PCR, and drops or pads null
+//! packets. ETSI TR 101 290
 //! §5.2.2 indicator 2.3b supplies the PCR-break threshold, reused from
 //! `dvb-conformance` rather than re-derived.
 //!
@@ -56,6 +58,11 @@
 //!   yet.
 //! - Flag genuine PCR breaks without rewriting any timestamp:
 //!   [`TsFixBuilder::honor_pcr_discontinuity`], `examples/condition_stream.rs`.
+//! - Put subtitle/teletext/VBI/private-data PES whose PTS run on a foreign
+//!   clock back onto the programme PCR: [`ForeignPtsRestamp`] standalone per
+//!   packet (`observe` + [`PtsRewrite::apply`], or `process` in place) or as a
+//!   [`TsFixBuilder::restamp_foreign_pts`] op; every bound is the caller's
+//!   ([`ForeignPtsBounds`]).
 //! - Drop null packets: [`Stuffing::drop_nulls`] through
 //!   [`TsFixBuilder::stuffing`], `examples/condition_stream.rs`; padding to a
 //!   rate with [`Stuffing::pad_to`] has no example yet.
@@ -68,8 +75,8 @@
 //! # Modules
 //!
 //! The engine is [`TsFix`] and its [`TsFixBuilder`], with the per-operation
-//! configuration types [`PidFilter`], [`PcrRestamp`] and [`Stuffing`] at the
-//! crate root.
+//! configuration types [`PidFilter`], [`PcrRestamp`], [`ForeignPtsRestamp`] and
+//! [`Stuffing`] at the crate root.
 //!
 //! - [`error`]: the typed [`Error`] returned by building and pushing.
 //!
@@ -104,6 +111,10 @@ mod ops;
 use ops::OpKind;
 
 pub use error::Error;
+pub use ops::foreign_pts::{
+    ForeignPtsBounds, ForeignPtsEvent, ForeignPtsRestamp, PtsRewrite, RelearnReason,
+    UnrewritableReason,
+};
 pub use ops::pcr_restamp::PcrRestamp;
 pub use ops::pid_filter::PidFilter;
 pub use ops::stuffing::Stuffing;
@@ -186,7 +197,7 @@ impl TsFixBuilder {
     ///
     /// The engine applies operations in the canonical ordering:
     /// filter_pids → regen_psi → repair_continuity → stuffing → restamp_pcr →
-    /// honor_pcr_discontinuity. Stuffing runs first so the PCRs describe the
+    /// restamp_foreign_pts → honor_pcr_discontinuity. Stuffing runs first so the PCRs describe the
     /// byte positions of the packets actually emitted. The `build()` method sorts ops by
     /// this order regardless of the order in which builder methods were
     /// called.
@@ -344,6 +355,20 @@ impl TsFixBuilder {
         self.ops.push((
             OpKind::PcrHonor,
             alloc::boxed::Box::new(ops::pcr_honor::PcrHonorOp::new()),
+        ));
+        self
+    }
+
+    /// Enable foreign-clock PES PTS repair (#5083).
+    ///
+    /// Subtitles, teletext, VBI and private-data PES whose inserter stamped
+    /// its PTS on a clock never set to the programme's are put back onto the
+    /// programme PCR: see [`ForeignPtsRestamp`]. Every bound is the caller's
+    /// ([`ForeignPtsBounds`]).
+    pub fn restamp_foreign_pts(mut self, bounds: ForeignPtsBounds) -> Self {
+        self.ops.push((
+            OpKind::ForeignPts,
+            alloc::boxed::Box::new(ops::foreign_pts::ForeignPtsOp::new(bounds)),
         ));
         self
     }
