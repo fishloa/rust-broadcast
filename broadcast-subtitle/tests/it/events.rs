@@ -637,3 +637,189 @@ fn teletext_national_option_characters_decode_through_the_event() {
     // The English option of the same text keeps 5/B as '['.
     assert_eq!(NationalOption::English.name(), "English");
 }
+
+/// A teletext PES that completes two pages at a bound of 1 is refused with
+/// the typed bound error and changes nothing; at a bound of 2 with one event
+/// queued it is refused as Full with the queue unchanged, and after a poll
+/// the same PES is accepted and gives both events in order.
+#[test]
+fn full_teletext_multi_page_pes_is_refused_then_accepted_after_poll() {
+    // Bound 1 cannot accept a PES whose own upper bound is 2 at all: the
+    // typed error names the bound and nothing changes.
+    let mut decoder = SubtitleDecoder::new(teletext_source(), &limits().with_max_pending_events(1));
+    decoder
+        .push_pes(1_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("header accepted");
+    decoder
+        .push_pes(1_000, &teletext_pes(row_block(7, 20, &boxed("HI")), 20))
+        .expect("row accepted");
+    // The PES carries the same page's header (completing the page above,
+    // with its row) and another 0x70 header (completing the fresh empty
+    // transmission): two completions, upper bound 2.
+    let two_completions = super::decoder_support::teletext_pes_many(&[
+        (header_block(7, 0x70, true, false), 0),
+        (header_block(7, 0x70, true, false), 0),
+    ]);
+    match decoder.push_pes(4_500, &two_completions) {
+        Err(Error::PesExceedsPendingBound { events, limit, .. }) => {
+            assert_eq!(
+                (events, limit),
+                (2, 1),
+                "the typed bound error names the bound"
+            );
+        }
+        other => panic!("expected PesExceedsPendingBound, got {other:?}"),
+    }
+    // The assembler still holds the page with its row: a single header
+    // pushed now gives the Show of the row page.
+    decoder
+        .push_pes(4_500, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("single header accepted");
+    assert!(decoder.take_damage().is_empty());
+
+    // Limit 2, an empty queue: the same two-completion PES is accepted and
+    // gives both events in order, the Show of the row page then the Clear of
+    // the empty one.
+    let mut decoder = SubtitleDecoder::new(teletext_source(), &limits().with_max_pending_events(2));
+    decoder
+        .push_pes(1_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("header accepted");
+    decoder
+        .push_pes(1_000, &teletext_pes(row_block(7, 20, &boxed("HI")), 20))
+        .expect("row accepted");
+    decoder
+        .push_pes(4_500, &two_completions)
+        .expect("two completions fit");
+    let events = drain(&mut decoder);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert!(matches!(events[0], SubtitleEvent::Show { .. }));
+    assert_eq!(events[0].pts(), 4_500);
+    assert_eq!(events[1], SubtitleEvent::Clear { pts: 4_500 });
+
+    // Limit 2 with one event already queued: 1 + 2 > 2 is Full and the
+    // queue is unchanged; after the poll the same PES is accepted.
+    let mut decoder = SubtitleDecoder::new(teletext_source(), &limits().with_max_pending_events(2));
+    decoder
+        .push_pes(1_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("header accepted");
+    decoder
+        .push_pes(1_000, &teletext_pes(row_block(7, 20, &boxed("HI")), 20))
+        .expect("row accepted");
+    decoder
+        .push_pes(4_500, &teletext_pes(header_block(7, 0x71, true, false), 0))
+        .expect("first page completes");
+    // A fresh page 0x70 in progress, then the two-completion PES.
+    decoder
+        .push_pes(5_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("fresh page accepted");
+    assert_eq!(decoder.push_pes(6_000, &two_completions), Err(Error::Full));
+    let queued = decoder.poll().expect("queued event");
+    assert_eq!(queued.pts(), 4_500);
+    decoder
+        .push_pes(6_000, &two_completions)
+        .expect("accepted after the poll");
+    let events = drain(&mut decoder);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0], SubtitleEvent::Clear { pts: 6_000 });
+    assert_eq!(events[1], SubtitleEvent::Clear { pts: 6_000 });
+    assert!(decoder.take_damage().is_empty());
+}
+
+/// One teletext PES whose two target-magazine page headers complete two
+/// pages: at a bound of 2 with one event queued, the push is refused with the
+/// queue unchanged, and after a poll the same PES is accepted and gives both
+/// events in order.
+#[test]
+fn strict_bound_one_teletext_pes_two_headers_at_limit_two() {
+    let mut decoder = SubtitleDecoder::new(teletext_source(), &limits().with_max_pending_events(2));
+    decoder
+        .push_pes(1_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("header accepted");
+    decoder
+        .push_pes(1_000, &teletext_pes(row_block(7, 20, &boxed("HI")), 20))
+        .expect("row accepted");
+    decoder
+        .push_pes(4_500, &teletext_pes(header_block(7, 0x71, true, false), 0))
+        .expect("the row page completes");
+    decoder
+        .push_pes(5_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("fresh page accepted");
+    // Empty page 0x70 in progress; the PES carries two 0x70 headers: the
+    // first completes the empty page (Clear), the second completes the fresh
+    // empty page started by the first (Clear). Two completions, bound 2;
+    // one event is already queued, so 1 + 2 > 2 is Full.
+    let two = super::decoder_support::teletext_pes_many(&[
+        (header_block(7, 0x70, true, false), 0),
+        (header_block(7, 0x70, true, false), 0),
+    ]);
+    assert_eq!(decoder.push_pes(6_000, &two), Err(Error::Full));
+    let queued = decoder.poll().expect("queued event");
+    assert!(matches!(queued, SubtitleEvent::Show { .. }));
+    assert_eq!(queued.pts(), 4_500);
+    // The refused push changed nothing: the fresh page 0x70 is still in
+    // progress. After the poll the same PES is accepted and gives both
+    // events in order.
+    decoder
+        .push_pes(6_000, &two)
+        .expect("accepted after the poll");
+    let events = drain(&mut decoder);
+    assert_eq!(
+        events,
+        vec![
+            SubtitleEvent::Clear { pts: 6_000 },
+            SubtitleEvent::Clear { pts: 6_000 }
+        ]
+    );
+    assert!(decoder.take_damage().is_empty());
+}
+
+/// A PES whose own upper bound on completions is larger than the bound can
+/// never be accepted: the typed error names the bound, and the decoder is
+/// unchanged (queue, assembler state and damage list), so the same events
+/// still arrive when the push fits the bound.
+#[test]
+fn strict_bound_a_pes_whose_bound_exceeds_the_limit_changes_nothing() {
+    let mut decoder = SubtitleDecoder::new(teletext_source(), &limits().with_max_pending_events(1));
+    decoder
+        .push_pes(1_000, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("header accepted");
+    decoder
+        .push_pes(1_000, &teletext_pes(row_block(7, 20, &boxed("HI")), 20))
+        .expect("row accepted");
+    let two = super::decoder_support::teletext_pes_many(&[
+        (header_block(7, 0x70, true, false), 0),
+        (header_block(7, 0x70, true, false), 0),
+    ]);
+    match decoder.push_pes(4_500, &two) {
+        Err(Error::PesExceedsPendingBound { events, limit, .. }) => {
+            assert_eq!(
+                (events, limit),
+                (2, 1),
+                "the typed bound error names the bound"
+            );
+        }
+        other => panic!("expected PesExceedsPendingBound, got {other:?}"),
+    }
+    // Nothing changed: no event, no damage, the page is still in progress.
+    assert!(drain(&mut decoder).is_empty());
+    assert!(decoder.take_damage().is_empty());
+    decoder
+        .push_pes(4_500, &teletext_pes(header_block(7, 0x70, true, false), 0))
+        .expect("the page still completes");
+    let events = drain(&mut decoder);
+    assert_eq!(events.len(), 1, "{events:?}");
+    assert!(matches!(events[0], SubtitleEvent::Show { .. }));
+
+    // A DVB push completes at most one event, so a bound of 1 always
+    // admits it into an empty queue and refuses a second pending event with
+    // Full, never the bound error.
+    let entries = four_bit_entries();
+    let mut dvb = SubtitleDecoder::new(dvb_source(), &limits().with_max_pending_events(1));
+    dvb.push_pes(12_600, &acquired_set(&entries, 0, 0, 10))
+        .expect("one DVB event fits a bound of 1");
+    assert_eq!(
+        dvb.push_pes(18_000, &clear_set(10)),
+        Err(Error::Full),
+        "a DVB push is at most one event"
+    );
+}

@@ -26,8 +26,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   inhibited page nothing, an empty page `Clear`). A `data_identifier` that is
   not the source's format, a field the parser refuses and a DVB PTS step
   backwards are `Damage`, never a silent skip. `push_pes` returns
-  `Error::Full` when `max_pending_events` is reached, with the state
-  unchanged (back-pressure, never a drop).
+  `Error::Full` when a push could exceed `max_pending_events`, with the state
+  unchanged (back-pressure, never a drop). The bound is strict: it is checked
+  before any mutation from the PES's own upper bound (a DVB PES completes at
+  most one event; a teletext PES completes one event per page header of the
+  target magazine it carries), so the queue never exceeds the bound. One PES
+  whose own upper bound exceeds the bound returns
+  `Error::PesExceedsPendingBound { events, limit }` even into an empty queue;
+  raise the bound and push the same PES again.
 - `SubtitleEvent::{Show, Clear}`, `Item::{Bitmap, TextRow}`, `DisplaySize`
   and the teletext `Span` (`dvb-vbi`'s `StyledSpan`, re-exported).
 - Real-capture goldens: France TNT 0x0096 (19 events, straight hashes equal

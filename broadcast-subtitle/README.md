@@ -100,10 +100,16 @@ cargo run -p broadcast-subtitle --example first_show_pam -- --input fixtures/ts/
 `SubtitleLimits` has no `Default`: every bound is the caller's. Start from
 `SubtitleLimits::for_profile(Profile)` and replace any value with its `with_*`
 setter (`max_region_bytes`, `max_regions`, `max_cluts`, `max_pending_events`).
-A full pending-event queue is back-pressure: `push_pes` returns `Error::Full`
-and the state is unchanged; `finish` refuses the same way. The check is made
-on entry, so one teletext PES that completes several pages may leave more than
-`max_pending_events` queued until it is drained.
+The pending-event bound is strict: after every `push_pes` or `finish` the
+queue holds at most `max_pending_events` events. The check is made before any
+state changes, from an upper bound the PES itself gives (a DVB push completes
+at most one event; a teletext push completes one event per page header of the
+target magazine it carries). A push that could exceed the bound is
+back-pressure: `push_pes` returns `Error::Full` and the state is unchanged, so
+after a poll the same PES gives the same events; `finish` refuses the same
+way. A single PES whose own upper bound exceeds the bound returns
+`Error::PesExceedsPendingBound { events, limit }` even into an empty queue:
+raise `max_pending_events` and push the same PES again.
 
 ## MSRV and licence
 
