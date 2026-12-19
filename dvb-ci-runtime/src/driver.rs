@@ -292,6 +292,18 @@ impl<D: CaDevice> Driver<D> {
         self.run(actions)
     }
 
+    /// The `CA_system_id`s the module advertised in its latest `ca_info`
+    /// (EN 50221 §8.4.3.2), sorted and deduplicated; empty before any
+    /// `ca_info` has been observed and after the module is reset.
+    ///
+    /// This is the set [`add_service`](Self::add_service) filters the
+    /// programme- and ES-level `CA_descriptor`s of a `ca_pmt` to (#1067); a
+    /// host that builds its own `ca_pmt`s applies the same set.
+    #[must_use]
+    pub fn cam_caids(&self) -> Vec<u16> {
+        self.managed.cam_caids().iter().copied().collect()
+    }
+
     fn send_ca_pmt_checked(&mut self, ca_pmt: &[u8]) -> Result<(), CaError> {
         let before = self.notifications.len();
         let dropped_before = self.notifications_dropped;

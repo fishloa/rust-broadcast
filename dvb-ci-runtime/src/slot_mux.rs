@@ -17,7 +17,11 @@
 //!   §8.4.3.4 Table 25) from a PMT whose programme number, elementary stream
 //!   PIDs and `CA_descriptor` `CA_PID`s (ISO/IEC 13818-1 §2.6.16) are
 //!   rewritten to the slot's numbers, sent as `only`/`add`/`update` +
-//!   `ok_descrambling` and, on deselect, `update` + `not_selected`.
+//!   `ok_descrambling` and, on deselect, `update` + `not_selected`. With
+//!   [`CiSlotMux::set_module_caids`] non-empty, every `ca_pmt` keeps only the
+//!   programme- and ES-level `CA_descriptor`s of those `CA_system_id`s (#5090);
+//!   the synthesised slot CAT is never filtered (it is the sources' union).
+//!   [`SlotMuxIo`] applies [`Driver::cam_caids`] before each build.
 //! - **Read path** ([`CiSlotMux::read_back_with`], or the collecting
 //!   [`CiSlotMux::read_back`]): every descrambled packet is
 //!   restored to its original PID through the inverse map and delivered once
@@ -155,7 +159,7 @@ use std::time::Duration;
 
 use broadcast_core::reserved::ReservedOnes;
 use broadcast_core::{Parse, Serialize};
-use dvb_ci::builder::build_ca_pmt;
+use dvb_ci::builder::{build_ca_pmt, build_ca_pmt_for_caids};
 use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
@@ -704,6 +708,7 @@ pub struct CiSlotMux {
     slot_cat_sections: Vec<Vec<u8>>,
     cat_cc: std::sync::Mutex<u8>,
     slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
+    module_caids: BTreeSet<u16>,
 }
 
 impl CiSlotMux {
@@ -711,6 +716,45 @@ impl CiSlotMux {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// Set the `CA_system_id`s the module supports, e.g. the ones its
+    /// `ca_info` advertised (`Driver::cam_caids`). Every `ca_pmt` the mux
+    /// builds from now on (selection, update, deselect) keeps only the
+    /// programme-level and ES-level `CA_descriptor`s
+    /// (ISO/IEC 13818-1 §2.6.16) whose `CA_system_id` is in the set, because a
+    /// CICAM rejects a `ca_pmt` carrying a `CA_system_id` it does not support
+    /// (#1067). An empty set (`&[]`) means unfiltered, every descriptor is
+    /// carried, matching the driver before any `ca_info`.
+    ///
+    /// The synthesised slot CAT ([`slot_cat_packets`](Self::slot_cat_packets))
+    /// is not filtered: it is the sources' union by definition, not a
+    /// `ca_pmt`. An already-sent `ca_pmt` is not re-sent by this call.
+    pub fn set_module_caids(&mut self, caids: &[u16]) {
+        self.module_caids = caids.iter().copied().collect();
+    }
+
+    /// The `CA_system_id`s [`set_module_caids`](Self::set_module_caids) set,
+    /// sorted; empty when `ca_pmt` building is unfiltered.
+    #[must_use]
+    pub fn module_caids(&self) -> Vec<u16> {
+        self.module_caids.iter().copied().collect()
+    }
+
+    /// Build the `ca_pmt` projection of the mapped slot PMT, CAID-filtered to
+    /// [`module_caids`](Self::module_caids) when that set is non-empty.
+    fn build_slot_ca_pmt(
+        &self,
+        view: &PmtSection<'_>,
+        list_management: CaPmtListManagement,
+        cmd_id: CaPmtCmdId,
+    ) -> dvb_ci::builder::CaPmtBuilt {
+        if self.module_caids.is_empty() {
+            build_ca_pmt(view, list_management, cmd_id)
+        } else {
+            let allowed: Vec<u16> = self.module_caids.iter().copied().collect();
+            build_ca_pmt_for_caids(view, &allowed, list_management, cmd_id)
+        }
     }
 
     /// Register a source's CAT (ISO/IEC 13818-1 §2.4.4.7): its EMM PIDs take
@@ -869,12 +913,13 @@ impl CiSlotMux {
             .copied()
             .unwrap_or(ProgramNumber::new(pmt.program_number));
         let mapped = MappedPmt::new(&pmt, key.source, slot_number.value(), &self.pid_map);
-        let built = build_ca_pmt(
-            &mapped.view(),
-            CaPmtListManagement::Update,
-            CaPmtCmdId::NotSelected,
-        );
-        let bytes = built.to_bytes()?;
+        let bytes = self
+            .build_slot_ca_pmt(
+                &mapped.view(),
+                CaPmtListManagement::Update,
+                CaPmtCmdId::NotSelected,
+            )
+            .to_bytes()?;
         let service = self
             .services
             .remove(&key)
@@ -1009,7 +1054,7 @@ impl CiSlotMux {
             }
         }
         let mapped = MappedPmt::new(pmt, source, slot_number, &self.pid_map);
-        let built = build_ca_pmt(&mapped.view(), list_management, cmd_id);
+        let built = self.build_slot_ca_pmt(&mapped.view(), list_management, cmd_id);
         let bytes = match built.to_bytes() {
             Ok(bytes) => bytes,
             Err(err) => {
@@ -1846,6 +1891,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         source: SourceId,
         pmt: &PmtSection<'_>,
     ) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.add_service(source, pmt)?;
         self.driver.send_ca_pmt(&ca_pmt)?;
         Ok(())
@@ -1860,6 +1906,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         source: SourceId,
         pmt: &PmtSection<'_>,
     ) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.update_service(source, pmt)?;
         self.driver.send_ca_pmt(&ca_pmt)?;
         Ok(())
@@ -1870,6 +1917,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     /// # Errors
     /// See [`CiSlotMux::remove_service`] and [`CaError`].
     pub fn remove_service(&mut self, key: ServiceKey) -> Result<(), SlotMuxError> {
+        self.mux.set_module_caids(&self.driver.cam_caids());
         let ca_pmt = self.mux.remove_service(key)?;
         self.driver.send_ca_pmt(&ca_pmt)?;
         Ok(())
@@ -1961,7 +2009,7 @@ mod tests {
     use super::*;
     use crate::dataplane::CiDataDevice;
     use crate::device::MockCaDevice;
-    use crate::driver::tests::{CA_SESSION, driver_with_sessions, feed, sb};
+    use crate::driver::tests::{CA_SESSION, driver_with_sessions, feed, r_apdu, sb};
     use crate::test_support::MAX_STALLED_WRITES;
     use dvb_ci::builder::build_ca_pmt;
     use dvb_ci::objects::ca_pmt::CaPmt;
@@ -2128,6 +2176,104 @@ mod tests {
                 .chunks_exact(TS_PACKET_SIZE)
                 .all(|p| TsHeader::parse(&p[..4]).unwrap().pid == CAT_PID),
             "the synthesised slot CAT went to the data device on 0x0001"
+        );
+    }
+
+    fn pmt_with_system(program_number: u16, video: Pid, ecm: Pid, ca_system_id: u16) -> Vec<u8> {
+        let prog_ca = ca_descriptor(ca_system_id, ecm);
+        let es_ca = ca_descriptor(ca_system_id, ecm);
+        let mut body = vec![0x02, 0, 0];
+        body.extend_from_slice(&program_number.to_be_bytes());
+        body.push(0xC1);
+        body.push(0);
+        body.push(0);
+        body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+        body.push(video.value() as u8);
+        body.push(0xF0 | ((prog_ca.len() >> 8) as u8 & 0x0F));
+        body.push(prog_ca.len() as u8);
+        body.extend_from_slice(&prog_ca);
+        body.push(0x1B);
+        body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+        body.push(video.value() as u8);
+        body.push(0xF0 | ((es_ca.len() >> 8) as u8 & 0x0F));
+        body.push(es_ca.len() as u8);
+        body.extend_from_slice(&es_ca);
+        let section_length = body.len() - 3 + 4;
+        body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+        body[2] = (section_length & 0xFF) as u8;
+        let crc = broadcast_common::crc32_mpeg2::compute(&body);
+        body.extend_from_slice(&crc.to_be_bytes());
+        body
+    }
+
+    const MODULE_SYSTEM: u16 = 0x0500;
+    const OTHER_SYSTEM: u16 = 0x0501;
+
+    #[test]
+    fn slot_mux_io_applies_ca_info_that_arrives_after_a_selection() {
+        use dvb_ci::objects::ca_info::CaInfo;
+        let mut driver = driver_with_sessions();
+        driver.take_notifications();
+        let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), MAX_STALLED_WRITES);
+        let src = SourceId::new(1);
+        let pa = pmt_with_system(
+            10,
+            Pid::from_const(0x0100),
+            Pid::from_const(0x0064),
+            MODULE_SYSTEM,
+        );
+        let section = PmtSection::parse(&pa).unwrap();
+        let unfiltered = build_ca_pmt(
+            &section,
+            CaPmtListManagement::Only,
+            CaPmtCmdId::OkDescrambling,
+        )
+        .to_bytes()
+        .unwrap();
+        io.add_service(src, &section).unwrap();
+        assert!(
+            apdu_sent(io.driver(), &unfiltered),
+            "before any ca_info the selection is unfiltered"
+        );
+
+        let ca_info = CaInfo {
+            length_form: dvb_ci::length::LengthForm::Minimal,
+            ca_system_ids: vec![MODULE_SYSTEM],
+        };
+        let mut body = vec![0u8; ca_info.serialized_len()];
+        let n = ca_info.serialize_into(&mut body).unwrap();
+        body.truncate(n);
+        feed(io.driver_mut(), r_apdu(CA_SESSION, &body));
+        io.take_notifications();
+
+        let pb = pmt_with_system(
+            20,
+            Pid::from_const(0x0200),
+            Pid::from_const(0x0164),
+            OTHER_SYSTEM,
+        );
+        let other = PmtSection::parse(&pb).unwrap();
+        io.add_service(SourceId::new(2), &other).unwrap();
+        let expected = dvb_ci::builder::build_ca_pmt_for_caids(
+            &other,
+            &[MODULE_SYSTEM],
+            CaPmtListManagement::Add,
+            CaPmtCmdId::OkDescrambling,
+        )
+        .to_bytes()
+        .unwrap();
+        let unfiltered_add =
+            build_ca_pmt(&other, CaPmtListManagement::Add, CaPmtCmdId::OkDescrambling)
+                .to_bytes()
+                .unwrap();
+        assert_ne!(expected, unfiltered_add);
+        assert!(
+            apdu_sent(io.driver(), &expected),
+            "the next build after ca_info is filtered to the module's CAIDs"
+        );
+        assert!(
+            !apdu_sent(io.driver(), &unfiltered_add),
+            "the un-filtered ca_pmt of the unsupported system is not sent"
         );
     }
 

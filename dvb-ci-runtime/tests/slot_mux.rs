@@ -1421,3 +1421,212 @@ fn long_cat_entries(first: Pid, count: u16) -> Vec<(u16, Pid)> {
         .map(|i| (0x0100_u16 + i, Pid::from_const(first.value() + i)))
         .collect()
 }
+
+// ---------- #5090: module CAID filter ----------
+
+/// A PMT with one programme-level and one ES-level `CA_descriptor` of the
+/// given system, on PIDs that differ per source so both services map.
+fn pmt_one_system(program_number: u16, video: Pid, ecm: Pid, ca_system_id: u16) -> Vec<u8> {
+    let prog_ca = ca_descriptor(ca_system_id, ecm);
+    let es_ca = ca_descriptor(ca_system_id, ecm);
+    let mut body = Vec::new();
+    body.push(0x02);
+    body.push(0);
+    body.push(0);
+    body.extend_from_slice(&program_number.to_be_bytes());
+    body.push(0xC1);
+    body.push(0x00);
+    body.push(0x00);
+    body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+    body.push(video.value() as u8);
+    body.push(0xF0 | ((prog_ca.len() >> 8) as u8 & 0x0F));
+    body.push(prog_ca.len() as u8);
+    body.extend_from_slice(&prog_ca);
+    body.push(0x1B);
+    body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+    body.push(video.value() as u8);
+    body.push(0xF0 | ((es_ca.len() >> 8) as u8 & 0x0F));
+    body.push(es_ca.len() as u8);
+    body.extend_from_slice(&es_ca);
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+fn ca_system_ids(loop_bytes: &[u8]) -> Vec<u16> {
+    let loop_ = dvb_si::descriptors::DescriptorLoop::new(loop_bytes);
+    loop_
+        .raw_tags()
+        .filter(|(tag, _)| *tag == 0x09)
+        .map(|(_, body)| CaDescriptor::from_body(body).unwrap().ca_system_id)
+        .collect()
+}
+
+const SYSTEM_A: u16 = 0x183D;
+const SYSTEM_B: u16 = 0x0500;
+
+fn two_system_sources() -> (CiSlotMux, ServiceKey, ServiceKey) {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_A,
+    );
+    let pb = pmt_one_system(
+        20,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0164),
+        SYSTEM_B,
+    );
+    let mut mux = CiSlotMux::new();
+    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let key_a = ServiceKey::new(A, ProgramNumber::new(10));
+    let key_b = ServiceKey::new(B, ProgramNumber::new(20));
+    (mux, key_a, key_b)
+}
+
+/// Assert every programme-level and ES-level descriptor of `ca_pmt` names
+/// `system`, and at least one exists at each level when `expect_both`.
+fn assert_only_system(ca_pmt: &[u8], system: u16, expect_both: bool) {
+    let parsed = parse_ca_pmt(ca_pmt);
+    let prog = ca_system_ids(parsed.program_ca_descriptors);
+    let es: Vec<u16> = parsed
+        .streams
+        .iter()
+        .flat_map(|s| ca_system_ids(s.ca_descriptors))
+        .collect();
+    assert!(
+        prog.iter().all(|&id| id == system),
+        "programme-level CAIDs {prog:04X?} must all be {system:#06X}"
+    );
+    assert!(
+        es.iter().all(|&id| id == system),
+        "ES-level CAIDs {es:04X?} must all be {system:#06X}"
+    );
+    if expect_both {
+        assert!(!prog.is_empty(), "selected system's programme CA kept");
+        assert!(!es.is_empty(), "selected system's ES CA kept");
+    }
+}
+
+#[test]
+fn caid_filter_keeps_only_the_modules_systems_and_still_maps_the_other_source() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let (mut mux, key_a, key_b) = two_system_sources();
+    mux.set_module_caids(&[SYSTEM_A]);
+
+    // Source B's service still maps its PIDs and appears in required_pids
+    // though its CA descriptors are filtered away.
+    let slot_b_video = mux.slot_pid(B, Pid::from_const(0x0200)).unwrap();
+    assert!(mux.required_pids(B).contains(&slot_b_video));
+
+    let updated_a = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_A,
+    );
+    let updated_b = pmt_one_system(
+        20,
+        Pid::from_const(0x0200),
+        Pid::from_const(0x0164),
+        SYSTEM_B,
+    );
+    let ca_upd_a = mux.update_service(A, &pmt_section(&updated_a)).unwrap();
+    let ca_upd_b = mux.update_service(B, &pmt_section(&updated_b)).unwrap();
+    assert_only_system(&ca_upd_a, SYSTEM_A, true);
+    assert_only_system(&ca_upd_b, SYSTEM_A, false);
+    let parsed_b = parse_ca_pmt(&ca_upd_b);
+    assert!(parsed_b.program_ca_descriptors.is_empty());
+    assert!(parsed_b.streams.iter().all(|s| s.ca_descriptors.is_empty()));
+    assert_eq!(parsed_b.program_number, 20);
+
+    let ca_rem_b = mux.remove_service(key_b).unwrap();
+    assert_only_system(&ca_rem_b, SYSTEM_A, false);
+    assert!(!mux.remove_service(key_a).unwrap().is_empty());
+}
+
+#[test]
+fn caid_filter_unset_carries_every_descriptor() {
+    let (mut mux, _key_a, key_b) = two_system_sources();
+    assert!(mux.module_caids().is_empty());
+    let ca_b = mux.remove_service(key_b).unwrap();
+    let parsed = parse_ca_pmt(&ca_b);
+    assert_eq!(ca_system_ids(parsed.program_ca_descriptors), vec![SYSTEM_B]);
+    let es: Vec<u16> = parsed
+        .streams
+        .iter()
+        .flat_map(|s| ca_system_ids(s.ca_descriptors))
+        .collect();
+    assert_eq!(es, vec![SYSTEM_B]);
+}
+
+#[test]
+fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
+    let pa = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_A,
+    );
+    let section = pmt_section(&pa);
+
+    let mut plain = CiSlotMux::new();
+    let bytes_plain = plain.add_service(SourceId::new(1), &section).unwrap();
+    assert_eq!(
+        bytes_plain,
+        dvb_ci::builder::build_ca_pmt(
+            &section,
+            CaPmtListManagement::Only,
+            CaPmtCmdId::OkDescrambling
+        )
+        .to_bytes()
+        .unwrap(),
+        "no CAIDs set: today's unfiltered bytes"
+    );
+
+    let mut filtered = CiSlotMux::new();
+    filtered.set_module_caids(&[SYSTEM_A]);
+    let ca = filtered.add_service(SourceId::new(1), &section).unwrap();
+    assert_only_system(&ca, SYSTEM_A, true);
+
+    let ca_b = pmt_one_system(
+        10,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0064),
+        SYSTEM_B,
+    );
+    let mut other = CiSlotMux::new();
+    other.set_module_caids(&[SYSTEM_A]);
+    let ca = other
+        .add_service(SourceId::new(1), &pmt_section(&ca_b))
+        .unwrap();
+    assert!(
+        parse_ca_pmt(&ca).program_ca_descriptors.is_empty(),
+        "a service of another system keeps no unsupported descriptor"
+    );
+}
+
+#[test]
+fn slot_cat_is_not_filtered_by_module_caids() {
+    const A: SourceId = SourceId::new(1);
+    let mut mux = CiSlotMux::new();
+    mux.set_module_caids(&[SYSTEM_A]);
+    let c = cat(&[(SYSTEM_B, Pid::from_const(0x0A28))]);
+    mux.set_cat(A, &cat_section(&c)).unwrap();
+    let packets = mux.slot_cat_packets();
+    let sections = slot_cat_packets_to_sections(&packets);
+    let (_, entries, _) = slot_cat(&packets);
+    assert!(
+        entries.iter().any(|(caid, _)| *caid == SYSTEM_B),
+        "the synthesised CAT is the sources' union, unfiltered: {entries:?}"
+    );
+    assert!(!sections.is_empty());
+}

@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- CI-slot multiplexer (`slot_mux`, #5090): `CiSlotMux::set_module_caids` (and `module_caids`) applies the module's supported `CA_system_id`s to every `ca_pmt` the mux builds (selection, update, deselect), keeping only the programme- and ES-level `CA_descriptor`s of those systems (`dvb_ci::builder::build_ca_pmt_for_caids`); an empty set is unfiltered, matching the driver before any `ca_info`. The synthesised slot CAT is never filtered. `Driver::cam_caids()` exposes the CAIDs learned from `ca_info`, and `SlotMuxIo` applies them before each build so a `ca_info` that arrives after a selection is picked up.
 
 ## [0.25.0] - 2026-12-19
 ### Changed

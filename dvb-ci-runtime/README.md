@@ -151,7 +151,10 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   source's CAT (`set_cat`; `remove_source` drops it), select a service from a
   source's PMT (`add_service` / `update_service` / `remove_service`), get one
   `ca_pmt` per selected programme with its programme number, `elementary_PID`s
-  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
+  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers
+  (`set_module_caids` keeps only the module's `CA_system_id`s in every built
+  `ca_pmt`, unfiltered when empty; the synthesised CAT is never filtered, and
+  `SlotMuxIo` applies `Driver::cam_caids()` before each build);
   `write_packet_into(&self, source, packet, &mut [u8; 188])` filters to the
   source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites
   the header PID to the slot PID once per `(source, PID)` without allocating
