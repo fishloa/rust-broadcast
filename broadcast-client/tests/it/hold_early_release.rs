@@ -195,7 +195,14 @@ fn the_settle_is_armed_on_the_session_clock_when_the_source_goes_quiet() {
     let bytes = without_pid(&test_fixtures::read(FRANCE2), FRANCE2_SILENT);
     let chunk = 64 * 1024;
     let last_chunk = last_resolution_chunk(&bytes, chunk);
-    let (mut s, c) = open_live(config(FAR, FAR));
+    // The quiet limit must not fire first: since #5037 the padding_stream PES of
+    // france2's subtitle PIDs are dropped at demux, so the subtitle track on PID
+    // 0x8C resolves (its first completed PES) much later in the file, and the
+    // 512 KiB default quiet limit would release the hold before it does.
+    let mut held_config = config(FAR, FAR);
+    held_config.tracks_hold_quiet_input_bytes = bytes.len();
+    held_config.tracks_hold_max_input_bytes = bytes.len();
+    let (mut s, c) = open_live(held_config);
     let mut now = 0;
     let mut wake = None;
     let mut events = Vec::new();
@@ -245,6 +252,8 @@ fn samples_released_by_a_wake_up_reach_the_controller_in_the_same_poll() {
     let chunk = 64 * 1024;
     let mut cfg = config(FAR, FAR);
     cfg.record_buffer_inputs = true;
+    cfg.tracks_hold_quiet_input_bytes = bytes.len();
+    cfg.tracks_hold_max_input_bytes = bytes.len();
     let (mut s, c) = open_live(cfg);
     let mut now = 0;
     let mut wake = None;

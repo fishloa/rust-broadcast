@@ -71,7 +71,13 @@ const MAIN_REPLAYS: [MainReplay; 3] = [
         // Re-pinned for #5053: the demux (Drop, `ts_limits`) now also delivers
         // the CRC-valid E-AC-3 syncframes salvaged from damaged units, so
         // the replayed stream carries more media packets.
-        bytes: 3_002_360,
+        // Re-pinned for #5037: the padding_stream PES on the subtitle PIDs
+        // 0x8C/0x8E are dropped at demux, so the replay no longer carries
+        // those data samples: nine fewer 188-byte TS packets on 0x8C/0x8E
+        // (3_002_360 -> 3_000_668 for `main`'s media bytes; the whole replayed
+        // stream is 3_014_956 bytes with its opening fills, tail fills and
+        // PSI repetitions).
+        bytes: 3_000_668,
         fills: 0,
         psi: 40,
         tail_fills: 23,
