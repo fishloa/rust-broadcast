@@ -20,17 +20,21 @@
 //! - **Read path** ([`CiSlotMux::read_back`]): every descrambled packet is
 //!   restored to its original PID through the inverse map and delivered once
 //!   to each selected service of its source that lists that PID.
-//! - **CAT/EMM**: the slot carries ONE synthesised CAT on PID 0x0001
-//!   (ISO/IEC 13818-1 §2.4.4.6), the union of every source's `CA_descriptor`s
-//!   with the `CA_PID`s rewritten to slot PIDs, version-incremented on each
-//!   content change. It repeats at the sources' own cadence:
+//! - **CAT/EMM**: the slot carries one synthesised CAT on PID 0x0001
+//!   (ISO/IEC 13818-1 §2.4.4.6, §2.4.4.7), the union of every source's
+//!   `CA_descriptor`s with the `CA_PID`s rewritten to slot PIDs. When the
+//!   union's descriptor loop exceeds one CAT section it is split across as
+//!   many sections as needed (`section_number` 0..=`last_section_number`, one
+//!   `version_number` for the set), packetised back to back on 0x0001 with
+//!   one continuous continuity counter. The version increments on each
+//!   content change. The set repeats at the sources' own cadence:
 //!   [`CiSlotMux::write_packet`] on a source's CAT PID returns the current
 //!   synthesised CAT packet(s) in place of that source packet, with a
 //!   continuity counter of its own on 0x0001 that runs continuously across
-//!   version bumps and sources. Source CAT content is never passed through.
-//!   EMM PIDs flow under the `(source, PID)` rule, so two networks' EMM PIDs
-//!   do not merge. The CAT and EMM packets are the CAM's own input and are
-//!   not delivered to services on read-back.
+//!   version bumps, sources and sections. Source CAT content is never passed
+//!   through. EMM PIDs flow under the `(source, PID)` rule, so two networks'
+//!   EMM PIDs do not merge. The CAT and EMM packets are the CAM's own input
+//!   and are not delivered to services on read-back.
 //! - **Filtering**: `required_pids` per source — the source's selected
 //!   services' ES PIDs, ECM PIDs, EMM PIDs and dedicated PCR PIDs, plus the
 //!   source's CAT PID — mirroring
@@ -70,9 +74,9 @@
 //! is carried unchanged: its ES, ECM, EMM and dedicated PCR packets and its
 //! `ca_pmt` are byte-identical to the one-source path. Its CAT is not: the
 //! slot CAT is always a synthesised section (its own `version_number`,
-//! re-encoded `CA_descriptor`s), see below. The synthesised CAT is one
-//! section, so a union whose descriptor loop exceeds one CAT section fails
-//! `set_cat` with [`SlotMuxError::CatSerialize`].
+//! re-encoded `CA_descriptor`s). A slot whose union of `CA_descriptor`s is
+//! large carries the synthesised CAT as a multi-section table, one version
+//! across its sections.
 //!
 //! An allocation is stable for the life of a selection: it never changes
 //! while a service that holds it is selected, so a `ca_pmt` already sent
@@ -636,7 +640,8 @@ pub enum SlotMuxError {
     /// The CAT's descriptor loop carried a truncated `CA_descriptor`.
     #[error(transparent)]
     Cat(#[from] dvb_si::error::Error),
-    /// The synthesised CAT section could not be serialized.
+    /// The synthesised CAT section could not be serialized, or its
+    /// descriptor union does not fit the section-number space.
     #[error("CAT serialization failed: {0}")]
     CatSerialize(#[source] dvb_si::error::Error),
     /// The `ca_pmt` has no valid wire encoding.
@@ -685,7 +690,7 @@ pub struct CiSlotMux {
     required_cache: BTreeMap<SourceId, BTreeSet<Pid>>,
     slot_cat_loop: Vec<u8>,
     slot_cat_version: Option<u8>,
-    slot_cat_section: Vec<u8>,
+    slot_cat_sections: Vec<Vec<u8>>,
     cat_cc: std::sync::Mutex<u8>,
     slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
 }
@@ -699,7 +704,7 @@ impl CiSlotMux {
 
     /// Register a source's CAT (ISO/IEC 13818-1 §2.4.4.7): its EMM PIDs take
     /// slot PIDs under the `(source, PID)` rule and its `CA_descriptor`s join
-    /// the slot's one synthesised CAT on PID 0x0001. The CAT PID itself is
+    /// the slot's synthesised CAT on PID 0x0001. The CAT PID itself is
     /// never mapped: source CAT packets are replaced by that synthesised CAT
     /// ([`Self::slot_cat_packets`]).
     ///
@@ -900,13 +905,16 @@ impl CiSlotMux {
     }
 
     /// The slot's synthesised CAT as whole 188-byte TS packets on PID 0x0001
-    /// (ISO/IEC 13818-1 §2.4.4.6) as they would be emitted next, with the
-    /// next continuity counter on 0x0001: the union of every registered
-    /// source's `CA_descriptor`s with their `CA_PID`s rewritten to slot PIDs,
-    /// deduplicated by `(CA_system_id, slot CA_PID)`. Empty when no source
-    /// has a CAT. Its `version_number` increments on each content change; a
-    /// single source whose CAT needs no remap gets the same
-    /// `CA_descriptor`s as its own (the section is regenerated, not copied).
+    /// (ISO/IEC 13818-1 §2.4.4.6, §2.4.4.7) as they would be emitted next,
+    /// with the next continuity counter on 0x0001: the union of every
+    /// registered source's `CA_descriptor`s with their `CA_PID`s rewritten to
+    /// slot PIDs, deduplicated by `(CA_system_id, slot CA_PID)`. When the
+    /// union exceeds one CAT section the set spans several sections
+    /// (`section_number` 0..=`last_section_number`, one `version_number`),
+    /// packetised back to back. Empty when no source has a CAT. Its
+    /// `version_number` increments on each content change; a single source
+    /// whose CAT needs no remap gets the same `CA_descriptor`s as its own
+    /// (the sections are regenerated, not copied).
     ///
     /// This is an inspection/build helper: the emission path is
     /// [`write_packet`](Self::write_packet) on a source's CAT PID, which
@@ -914,16 +922,18 @@ impl CiSlotMux {
     /// the counter.
     #[must_use]
     pub fn slot_cat_packets(&self) -> Vec<u8> {
-        match self.cat_packetiser() {
-            Some(mut packetiser) => packetise_cat(&mut packetiser, &self.slot_cat_section),
-            None => Vec::new(),
-        }
+        let Some(mut packetiser) = self.cat_packetiser() else {
+            return Vec::new();
+        };
+        let mut bytes = Vec::new();
+        self.extend_cat(&mut packetiser, &mut bytes);
+        bytes
     }
 
     /// A packetiser on 0x0001 carrying the current continuity counter, or
     /// `None` when no source has a CAT.
     fn cat_packetiser(&self) -> Option<SectionPacketiser> {
-        if self.slot_cat_section.is_empty() {
+        if self.slot_cat_sections.is_empty() {
             return None;
         }
         let cc = *self.cat_cc.lock().unwrap_or_else(|e| e.into_inner());
@@ -933,11 +943,21 @@ impl CiSlotMux {
         ))
     }
 
-    /// Packetise the current slot CAT and advance the 0x0001 continuity
+    /// Append the whole slot CAT set (every section, back to back) to `out`.
+    fn extend_cat(&self, packetiser: &mut SectionPacketiser, out: &mut Vec<u8>) {
+        let sections: Vec<&[u8]> = self.slot_cat_sections.iter().map(Vec::as_slice).collect();
+        let mut packets = Vec::new();
+        packetiser.packetise_into(&sections, &mut packets);
+        for packet in &packets {
+            out.extend_from_slice(packet);
+        }
+    }
+
+    /// Packetise the current slot CAT set and advance the 0x0001 continuity
     /// counter past the emitted packets, under one lock so concurrent writers
     /// never emit the same counter twice. `None` when no source has a CAT.
     fn emit_slot_cat(&self) -> Option<Vec<u8>> {
-        if self.slot_cat_section.is_empty() {
+        if self.slot_cat_sections.is_empty() {
             return None;
         }
         let mut cc = self.cat_cc.lock().unwrap_or_else(|e| e.into_inner());
@@ -945,7 +965,8 @@ impl CiSlotMux {
             CAT_PID,
             mpeg_ts::ts::ContinuityCounter::from_wire_masked(*cc),
         );
-        let bytes = packetise_cat(&mut packetiser, &self.slot_cat_section);
+        let mut bytes = Vec::new();
+        self.extend_cat(&mut packetiser, &mut bytes);
         *cc = packetiser.continuity_counter().value();
         Some(bytes)
     }
@@ -1091,9 +1112,19 @@ impl CiSlotMux {
         }
         if let Some(emm) = self.source_emms.get(&source) {
             pids.extend(emm.iter().map(|e| e.ca_pid));
+        }
+        if self.sources.contains(&source) {
             pids.insert(CAT_PID);
         }
         pids
+    }
+
+    /// Whether a source's CAT packets are answered with the slot's
+    /// synthesised CAT: the source is registered and has at least one
+    /// service, EMM entry or CAT (its synthesised CAT) on the slot.
+    fn slot_cat_required(&self, source: SourceId) -> bool {
+        self.services.values().any(|s| s.identity.source == source)
+            || self.source_emms.contains_key(&source)
     }
 
     /// Rebuild the slot's synthesised CAT section when its content changed;
@@ -1118,33 +1149,23 @@ impl CiSlotMux {
         if loop_bytes == self.slot_cat_loop {
             return Ok(());
         }
-        self.slot_cat_loop = loop_bytes;
-        if self.slot_cat_loop.is_empty() {
-            self.slot_cat_section.clear();
-            return Ok(());
-        }
-        let version = match self.slot_cat_version {
+        let next_version = match self.slot_cat_version {
             None => CAT_VERSION_FIRST,
             Some(v) => (v + 1) & CAT_VERSION_MASK,
         };
-        self.slot_cat_version = Some(version);
-        let section = CatSection::new(
-            version,
-            true,
-            0,
-            0,
-            DescriptorLoop::new(&self.slot_cat_loop),
-        );
-        let section_bytes = section.try_to_bytes().map_err(SlotMuxError::CatSerialize)?;
-        self.slot_cat_section = section_bytes;
+        let sections = build_cat_sections(&loop_bytes, next_version)?;
+        self.slot_cat_loop = loop_bytes;
+        self.slot_cat_version = Some(next_version);
+        self.slot_cat_sections = sections;
         Ok(())
     }
 
     /// The PIDs a source needs on the slot: its selected services' ES PIDs,
     /// ECM PIDs (programme and ES level combined) and dedicated PCR PIDs
     /// (ISO/IEC 13818-1 §2.4.4.9, excluding `0x1FFF`), its EMM PIDs from its
-    /// CAT (ISO/IEC 13818-1 §2.4.4.7) and its CAT PID (`0x0001`) when it has
-    /// a CAT, sorted. Empty for an unknown source.
+    /// CAT (ISO/IEC 13818-1 §2.4.4.7) and its CAT PID (`0x0001`) for every
+    /// registered source (so a source CAT packet is always answered with the
+    /// slot's synthesised CAT), sorted. Empty for an unknown source.
     #[must_use]
     pub fn required_pids(&self, source: SourceId) -> Vec<Pid> {
         self.required_cache
@@ -1211,15 +1232,12 @@ impl CiSlotMux {
         let packet = check_packet(packet)?;
         let header = TsHeader::parse(&packet[..TsHeader::serialized_len()])
             .map_err(|_| SlotMuxError::BadSync { sync: packet[0] })?;
-        let Some(required) = self.required_cache.get(&source) else {
-            if !self.sources.contains(&source) {
-                return Err(SlotMuxError::UnknownSource { source_id: source });
-            }
-            return Ok((Vec::new(), WriteOutcome::Filtered));
-        };
+        if !self.sources.contains(&source) {
+            return Err(SlotMuxError::UnknownSource { source_id: source });
+        }
         let pid = header.pid;
         if pid == CAT_PID {
-            if !required.contains(&CAT_PID) || !header.pusi {
+            if !self.slot_cat_required(source) || !header.pusi {
                 return Ok((Vec::new(), WriteOutcome::Filtered));
             }
             return match self.emit_slot_cat() {
@@ -1227,7 +1245,11 @@ impl CiSlotMux {
                 None => Ok((Vec::new(), WriteOutcome::Filtered)),
             };
         }
-        if !required.contains(&pid) {
+        let required = self
+            .required_cache
+            .get(&source)
+            .is_some_and(|pids| pids.contains(&pid));
+        if !required {
             return Ok((Vec::new(), WriteOutcome::Filtered));
         }
         let slot_pid = self
@@ -1241,7 +1263,7 @@ impl CiSlotMux {
             return Ok((packet.to_vec(), WriteOutcome::Written { slot_pid }));
         }
         Ok((
-            rewrite_pid(packet, header, slot_pid),
+            rewrite_pid_owned(packet, header, slot_pid),
             WriteOutcome::Written { slot_pid },
         ))
     }
@@ -1283,7 +1305,7 @@ impl CiSlotMux {
         let restored: Arc<[u8]> = if original_pid == header.pid {
             Arc::from(packet)
         } else {
-            Arc::from(rewrite_pid(packet, header, original_pid))
+            Arc::from(rewrite_pid_owned(packet, header, original_pid))
         };
         out.reserve(services.len());
         for service in services {
@@ -1321,18 +1343,100 @@ fn service_slot_pids(es_pids: &[Pid], ca_pids: &[Pid], pcr_pid: Pid) -> Vec<Pid>
     }
     out
 }
-/// Packetise one CAT section into whole 188-byte TS packets.
-fn packetise_cat(packetiser: &mut SectionPacketiser, section: &[u8]) -> Vec<u8> {
-    let packets = packetiser.packetise(&[section]);
-    let mut bytes = Vec::with_capacity(packets.len() * TS_PACKET_SIZE);
-    for packet in packets {
-        bytes.extend_from_slice(&packet);
+/// Maximum descriptor-loop bytes in one CAT section: `section_length` is
+/// capped at 1021 (ISO/IEC 13818-1 §2.4.4.6), less the 5-byte extension
+/// header (`table_id_extension` .. `last_section_number`) and 4-byte CRC
+/// (`private/specs-verified/mpeg/mpeg-ts/tables/h222_0/psi_section.md`), as
+/// [`dvb_si::tables::descriptor_section`] enforces on serialize.
+const CAT_SECTION_LOOP_MAX: usize = 1012;
+/// `last_section_number` is an 8-bit field (ISO/IEC 13818-1 §2.4.4.6), so a
+/// table has at most 256 sections, numbered `0..=255`.
+const CAT_SECTION_COUNT_MAX: usize = 256;
+
+/// Split the slot CAT descriptor union into whole CAT sections of one
+/// `version_number` (ISO/IEC 13818-1 §2.4.4.6, §2.4.4.7): each section takes
+/// whole `CA_descriptor`s in union order up to `CAT_SECTION_LOOP_MAX` bytes,
+/// `section_number` runs 0..=`last_section_number`. Empty loop, empty set.
+///
+/// # Errors
+/// [`SlotMuxError::CatSerialize`] from the CAT serializer, or with
+/// [`broadcast_core::error::LimitExceeded`] when the union needs more than
+/// `CAT_SECTION_COUNT_MAX` sections, or a single re-encoded `CA_descriptor`
+/// longer than one section.
+fn build_cat_sections(loop_bytes: &[u8], version: u8) -> Result<Vec<Vec<u8>>, SlotMuxError> {
+    if loop_bytes.is_empty() {
+        return Ok(Vec::new());
     }
-    bytes
+    let too_short = |need: usize, have: usize, what: &'static str| {
+        SlotMuxError::CatSerialize(dvb_si::error::Error::BufferTooShort(
+            broadcast_core::error::BufferTooShort::new(need, have, what),
+        ))
+    };
+    let mut ranges: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    let mut pos = 0;
+    while pos < loop_bytes.len() {
+        let header_end = pos + CA_DESCRIPTOR_HEADER_LEN;
+        if header_end > loop_bytes.len() {
+            return Err(too_short(
+                CA_DESCRIPTOR_HEADER_LEN,
+                loop_bytes.len() - pos,
+                "slot CAT CA_descriptor header",
+            ));
+        }
+        let end = header_end + usize::from(loop_bytes[pos + 1]);
+        if end > loop_bytes.len() {
+            return Err(too_short(
+                end - pos,
+                loop_bytes.len() - pos,
+                "slot CAT CA_descriptor",
+            ));
+        }
+        if end - start > CAT_SECTION_LOOP_MAX {
+            if pos == start {
+                return Err(SlotMuxError::CatSerialize(
+                    dvb_si::error::Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                        "CAT section descriptor loop",
+                        CAT_SECTION_LOOP_MAX as u64,
+                        (end - start) as u64,
+                    )),
+                ));
+            }
+            ranges.push((start, pos));
+            start = pos;
+            continue;
+        }
+        pos = end;
+    }
+    ranges.push((start, loop_bytes.len()));
+    let Ok(last_section_number) = u8::try_from(ranges.len() - 1) else {
+        return Err(SlotMuxError::CatSerialize(
+            dvb_si::error::Error::LimitExceeded(broadcast_core::error::LimitExceeded::new(
+                "CAT last_section_number",
+                (CAT_SECTION_COUNT_MAX - 1) as u64,
+                (ranges.len() - 1) as u64,
+            )),
+        ));
+    };
+    let mut sections = Vec::with_capacity(ranges.len());
+    for (section_number, (start, end)) in (0u8..).zip(ranges) {
+        let section = CatSection::new(
+            version,
+            true,
+            section_number,
+            last_section_number,
+            DescriptorLoop::new(&loop_bytes[start..end]),
+        );
+        sections.push(section.try_to_bytes().map_err(SlotMuxError::CatSerialize)?);
+    }
+    Ok(sections)
 }
 
+/// Descriptor header bytes (tag + length) in a descriptor loop.
+const CA_DESCRIPTOR_HEADER_LEN: usize = 2;
+
 /// Copy `packet` with its transport header PID replaced by `pid`.
-fn rewrite_pid(packet: &[u8], header: TsHeader, pid: Pid) -> Vec<u8> {
+fn rewrite_pid_owned(packet: &[u8], header: TsHeader, pid: Pid) -> Vec<u8> {
     let mut out = packet.to_vec();
     let mut rewritten = header;
     rewritten.pid = pid;

@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Changed
 
+- CI-slot multiplexer (`slot_mux`, #5081): the synthesised slot CAT on PID 0x0001 is now a multi-section table when the union of the sources' `CA_descriptor`s does not fit one section (ISO/IEC 13818-1 §2.4.4.6): whole `CA_descriptor`s are split across sections with consecutive `section_number` up to `last_section_number` and one `version_number` for the set, packetised back to back with the single continuous 0x0001 continuity counter, and emitted as the whole set on each source CAT PUSI packet. `set_cat` fails with `SlotMuxError::CatSerialize` only when the union exceeds 256 sections or a re-encoded `CA_descriptor` exceeds one section. A source with a registered CAT now has its CAT PID in `required_pids` whether or not it also has EMM entries.
 - `Driver`, `CiStack` and `SlotMuxIo<D, C>` (with `D` and `C` `Send`) are `Send`, so a host can run a slot on a driver thread: `CiStack::register` takes `Box<dyn Resource + Send>`, `Driver::with_clock` takes `impl Fn() -> Instant + Send + 'static`, and the Date-Time clock is `Send + Sync`.
 
 ### Added

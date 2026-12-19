@@ -158,12 +158,15 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   slot's synthesised CAT on `0x0001` (see below); `read_back(&self, packet)`
   restores the original PID and delivers the packet once to every selected
   service of its source that lists it (a shared ARC allocation; CAT and EMM
-  packets are never delivered). The slot carries ONE synthesised CAT on
+  packets are never delivered). The slot carries one synthesised CAT on
   `0x0001`, the union of every source's `CA_descriptor`s with slot `CA_PID`s,
-  version-incremented on each content change; it repeats at the sources' own
-  cadence (every source CAT packet is answered with it), with its own
-  continuous `continuity_counter` on `0x0001` across version bumps and
-  sources (`slot_cat_packets()` gives the next packet bytes). `(source, PID) ->
+  split across as many sections as the union needs (`section_number` /
+  `last_section_number`, one `version_number` for the set),
+  version-incremented once on each content change; it repeats at the sources'
+  own cadence (every source CAT packet is answered with the whole set), with
+  its own continuous `continuity_counter` on `0x0001` across version bumps,
+  sources and sections (`slot_cat_packets()` gives the next packet bytes).
+  `(source, PID) ->
   slot PID` and `(source, programme number) -> ca_pmt programme number` are
   identity when free, otherwise allocated from the user PID range
   (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
