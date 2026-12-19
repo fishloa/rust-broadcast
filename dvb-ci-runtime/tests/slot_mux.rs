@@ -1630,3 +1630,153 @@ fn slot_cat_is_not_filtered_by_module_caids() {
     );
     assert!(!sections.is_empty());
 }
+
+// ---------- #5091.1: reselect after a CA session reopen ----------
+
+/// The list-management byte of a `ca_pmt` wire APDU (`9F 80 32 <len>
+/// <list_management>` — the length form follows the tag).
+fn list_management_byte(ca_pmt: &[u8]) -> u8 {
+    let len_at = 3;
+    let header = match ca_pmt[len_at] {
+        0x80..=0xFE => 2,
+        _ => 1,
+    };
+    ca_pmt[len_at + header]
+}
+
+/// `ca_pmt` bytes with the list-management byte replaced, so two selections
+/// differing only in `only`/`add`/`update` compare equal.
+fn with_list_management(ca_pmt: &[u8], value: u8) -> Vec<u8> {
+    let mut out = ca_pmt.to_vec();
+    let len_at = 3;
+    let header = match ca_pmt[len_at] {
+        0x80..=0xFE => 2,
+        _ => 1,
+    };
+    out[len_at + header] = value;
+    out
+}
+
+#[test]
+fn reselect_ca_pmts_sends_only_then_add_with_the_original_numbers_and_keeps_maps() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let pb = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let mut mux = CiSlotMux::new();
+    let ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
+    let ca_b = mux.add_service(B, &pmt_section(&pb)).unwrap();
+
+    let num_before: Vec<(ServiceKey, Option<ProgramNumber>)> = mux
+        .services()
+        .map(|k| (k, mux.slot_program_number(k)))
+        .collect();
+    let pids_before: Vec<(SourceId, Pid, Option<Pid>)> =
+        [(A, 0x0100u16), (A, 0x0101), (B, 0x0100), (B, 0x0101)]
+            .into_iter()
+            .map(|(s, p)| (s, Pid::from_const(p), mux.slot_pid(s, Pid::from_const(p))))
+            .collect();
+
+    let reselected = mux.reselect_ca_pmts().unwrap();
+    assert_eq!(reselected.len(), 2);
+    assert_eq!(
+        list_management_byte(&reselected[0]),
+        CaPmtListManagement::Only.to_u8(),
+        "first reselected ca_pmt is only"
+    );
+    assert_eq!(
+        list_management_byte(&reselected[1]),
+        CaPmtListManagement::Add.to_u8(),
+        "second reselected ca_pmt is add"
+    );
+    assert_eq!(
+        with_list_management(&reselected[0], 0),
+        with_list_management(&ca_a, 0)
+    );
+    assert_eq!(
+        with_list_management(&reselected[1], 0),
+        with_list_management(&ca_b, 0)
+    );
+
+    let num_after: Vec<(ServiceKey, Option<ProgramNumber>)> = mux
+        .services()
+        .map(|k| (k, mux.slot_program_number(k)))
+        .collect();
+    assert_eq!(num_before, num_after, "programme numbers unchanged");
+    let pids_after: Vec<(SourceId, Pid, Option<Pid>)> = pids_before
+        .iter()
+        .map(|(s, p, _)| (*s, *p, mux.slot_pid(*s, *p)))
+        .collect();
+    assert_eq!(
+        pids_before
+            .iter()
+            .map(|(s, p, sp)| (*s, *p, *sp))
+            .collect::<Vec<_>>(),
+        pids_after,
+        "pid map unchanged"
+    );
+    for slot in [
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    ] {
+        assert!(!mux.is_pid_quarantined(slot));
+        assert!(!mux.is_pid_quarantined(mux.slot_pid(A, slot).unwrap()));
+    }
+    assert!(mux.reselect_ca_pmts().is_ok_and(|r| r == reselected));
+
+    // A deselect leaves a quarantined programme number and PID; reselect
+    // leaves them untouched too.
+    let pc = pmt(
+        7,
+        Pid::from_const(0x0300),
+        Pid::from_const(0x0300),
+        Pid::from_const(0x0301),
+        Pid::from_const(0x0302),
+    );
+    mux.add_service(SourceId::new(3), &pmt_section(&pc))
+        .unwrap();
+    let removed = ServiceKey::new(SourceId::new(3), ProgramNumber::new(7));
+    let removed_number = mux.slot_program_number(removed).unwrap();
+    let removed_video = mux
+        .slot_pid(SourceId::new(3), Pid::from_const(0x0300))
+        .unwrap();
+    let _ = mux.remove_service(removed).unwrap();
+    assert!(mux.is_pid_quarantined(removed_video));
+    let reselected2 = mux.reselect_ca_pmts().unwrap();
+    assert_eq!(reselected2.len(), 2);
+    assert_eq!(
+        with_list_management(&reselected2[0], 0),
+        with_list_management(&ca_a, 0)
+    );
+    assert_eq!(
+        with_list_management(&reselected2[1], 0),
+        with_list_management(&ca_b, 0)
+    );
+    assert!(mux.is_pid_quarantined(removed_video));
+    assert_eq!(mux.slot_program_number(removed), None);
+    assert_ne!(Some(removed_number), num_before[0].1);
+    assert_ne!(Some(removed_number), num_before[1].1);
+    assert_eq!(
+        mux.slot_program_number(ServiceKey::new(A, ProgramNumber::new(5))),
+        num_before[0].1
+    );
+}
+
+#[test]
+fn reselect_ca_pmts_of_empty_selection_is_empty() {
+    let mux = CiSlotMux::new();
+    assert!(mux.reselect_ca_pmts().unwrap().is_empty());
+}
