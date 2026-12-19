@@ -1,0 +1,466 @@
+//! #5080 CI-slot multiplexer tests: the named gates from the issue.
+
+use std::collections::BTreeMap;
+
+use broadcast_core::Parse;
+use dvb_ci::objects::ca_pmt::CaPmt;
+use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
+use dvb_ci_runtime::slot_mux::{
+    CiSlotMux, ProgramNumber, ServiceKey, SlotPidMap, SourceId, WriteOutcome,
+};
+use dvb_si::descriptors::ca::CaDescriptor;
+use dvb_si::tables::cat::CatSection;
+use dvb_si::tables::pmt::PmtSection;
+use mpeg_ts::pid::Pid;
+use mpeg_ts::pid::well_known::CAT as CAT_PID;
+use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
+
+const CA_SYSTEM: u16 = 0x183D;
+
+/// One CA_descriptor TLV (ISO/IEC 13818-1 §2.6.16): tag 0x09, len 4,
+/// CA_system_id(2), reserved(3) | CA_PID(13).
+fn ca_descriptor(ca_system_id: u16, pid: Pid) -> [u8; 6] {
+    [
+        0x09,
+        0x04,
+        (ca_system_id >> 8) as u8,
+        ca_system_id as u8,
+        0xE0 | ((pid.value() >> 8) as u8 & 0x1F),
+        pid.value() as u8,
+    ]
+}
+
+/// A PMT with programme-level CA descriptor and one ES (video, own CA
+/// descriptor) plus a clear audio ES, mirroring the CA-bearing real PMTs.
+fn pmt(program_number: u16, pcr: Pid, video: Pid, audio: Pid, ecm: Pid) -> Vec<u8> {
+    pmt_v(program_number, pcr, video, audio, ecm, 0)
+}
+
+fn pmt_v(program_number: u16, pcr: Pid, video: Pid, audio: Pid, ecm: Pid, version: u8) -> Vec<u8> {
+    let prog_ca = ca_descriptor(CA_SYSTEM, ecm);
+    let es_ca = ca_descriptor(CA_SYSTEM, ecm);
+    let mut body = Vec::new();
+    body.push(0x02);
+    body.push(0);
+    body.push(0);
+    body.extend_from_slice(&program_number.to_be_bytes());
+    body.push(0xC0 | ((version & 0x1F) << 1) | 0x01);
+    body.push(0x00);
+    body.push(0x00);
+    body.push(0xE0 | ((pcr.value() >> 8) as u8 & 0x1F));
+    body.push(pcr.value() as u8);
+    body.push(0xF0 | ((prog_ca.len() >> 8) as u8 & 0x0F));
+    body.push(prog_ca.len() as u8);
+    body.extend_from_slice(&prog_ca);
+    // ES0: H.264 video, scrambled.
+    body.push(0x1B);
+    body.push(0xE0 | ((video.value() >> 8) as u8 & 0x1F));
+    body.push(video.value() as u8);
+    body.push(0xF0 | ((es_ca.len() >> 8) as u8 & 0x0F));
+    body.push(es_ca.len() as u8);
+    body.extend_from_slice(&es_ca);
+    // ES1: AAC audio, clear.
+    body.push(0x0F);
+    body.push(0xE0 | ((audio.value() >> 8) as u8 & 0x1F));
+    body.push(audio.value() as u8);
+    body.push(0xF0);
+    body.push(0x00);
+
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+/// A CAT carrying the given (CAID, EMM PID) descriptors.
+fn cat(entries: &[(u16, Pid)]) -> Vec<u8> {
+    let mut descs = Vec::new();
+    for (caid, pid) in entries {
+        descs.extend_from_slice(&ca_descriptor(*caid, *pid));
+    }
+    let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
+    body.extend_from_slice(&descs);
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+fn pmt_section(bytes: &[u8]) -> PmtSection<'_> {
+    PmtSection::parse(bytes).unwrap()
+}
+
+fn cat_section(bytes: &[u8]) -> CatSection<'_> {
+    CatSection::parse(bytes).unwrap()
+}
+
+/// One 188-byte TS packet with a valid header PID, payload-only AFC, CC.
+fn packet(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
+    let mut p = vec![fill; TS_PACKET_SIZE];
+    let header = TsHeader::parse(&[
+        TS_SYNC_BYTE,
+        0x40 | ((pid.value() >> 8) as u8 & 0x1F),
+        pid.value() as u8,
+        0x10 | (cc & 0x0F),
+    ])
+    .unwrap();
+    p[..4].copy_from_slice(&header.to_bytes());
+    p
+}
+
+fn pid_of(packet: &[u8]) -> Pid {
+    TsHeader::parse(&packet[..4]).unwrap().pid
+}
+
+fn cc_of(packet: &[u8]) -> u8 {
+    TsHeader::parse(&packet[..4])
+        .unwrap()
+        .continuity_counter
+        .value()
+}
+
+/// Extract the `CaPmt` objects a driver sent (from MockCaDevice writes on the
+/// CA session: the payload after the session number). Here: parse `ca_pmt`
+/// wire bytes directly.
+fn parse_ca_pmt(bytes: &[u8]) -> CaPmt<'_> {
+    CaPmt::parse(bytes).unwrap()
+}
+
+// ---------- Gate 1: shared PID ----------
+
+#[test]
+fn shared_pid_delivered_once_per_service_and_written_once() {
+    // One source, two services both listing PID 0x0100 (a shared carousel).
+    const SRC: SourceId = SourceId::new(1);
+    const SHARED: Pid = Pid::from_const(0x0100);
+    let p1 = pmt(
+        1,
+        Pid::from_const(0x0200),
+        SHARED,
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0102),
+    );
+    let p2 = pmt(
+        2,
+        Pid::from_const(0x0300),
+        SHARED,
+        Pid::from_const(0x0103),
+        Pid::from_const(0x0102),
+    );
+    let s1 = pmt_section(&p1);
+    let s2 = pmt_section(&p2);
+    let mut mux = CiSlotMux::new();
+    mux.add_service(SRC, &s1).unwrap();
+    mux.add_service(SRC, &s2).unwrap();
+    // Shared PID 0x0100 is identity-mapped (single source): slot PID 0x0100.
+    assert_eq!(mux.slot_pid(SRC, SHARED), Some(SHARED));
+
+    // Feed 4 packets of the shared PID, and one each of the other PIDs.
+    let mut written = Vec::new();
+    let mut reads: BTreeMap<ServiceKey, Vec<Vec<u8>>> = BTreeMap::new();
+    for i in 0..4u8 {
+        let pkt = packet(SHARED, i, 0xAA + i);
+        let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+        assert!(matches!(outcome, WriteOutcome::Written { .. }));
+        assert_eq!(
+            out, pkt,
+            "single-source identity keeps the packet byte-identical"
+        );
+        written.push(out.clone());
+        // Loopback: slot output straight back as the descrambled stream.
+        for d in mux.read_back(&out).unwrap() {
+            reads.entry(d.service).or_default().push(d.packet.clone());
+        }
+    }
+    assert_eq!(written.len(), 4, "ciM sees each packet once");
+    // Both services get all four, in order, byte-identical, CC continuous.
+    let k1 = ServiceKey::new(SRC, ProgramNumber::new(1));
+    let k2 = ServiceKey::new(SRC, ProgramNumber::new(2));
+    for k in [k1, k2] {
+        let got = reads.get(&k).expect("service receives the shared PID");
+        assert_eq!(got.len(), 4);
+        for (i, p) in got.iter().enumerate() {
+            assert_eq!(pid_of(p), SHARED);
+            assert_eq!(cc_of(p), i as u8);
+        }
+    }
+}
+
+#[test]
+fn deselecting_shared_pid_owner_leaves_other_service_gap_and_duplicate_free() {
+    const SRC: SourceId = SourceId::new(1);
+    const SHARED: Pid = Pid::from_const(0x0100);
+    let p1 = pmt(
+        1,
+        Pid::from_const(0x0100),
+        SHARED,
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0102),
+    );
+    let p2 = pmt(
+        2,
+        Pid::from_const(0x0200),
+        SHARED,
+        Pid::from_const(0x0103),
+        Pid::from_const(0x0102),
+    );
+    let mut mux = CiSlotMux::new();
+    mux.add_service(SRC, &pmt_section(&p1)).unwrap();
+    mux.add_service(SRC, &pmt_section(&p2)).unwrap();
+    let k1 = ServiceKey::new(SRC, ProgramNumber::new(1));
+    let k2 = ServiceKey::new(SRC, ProgramNumber::new(2));
+    // Feed 0..2, then deselect service 1, then feed 3..5.
+    for i in 0..3u8 {
+        let (out, _) = mux.write_packet(SRC, &packet(SHARED, i, 0xAA)).unwrap();
+        let delivered = mux.read_back(&out).unwrap();
+        assert_eq!(delivered.len(), 2, "both services receive the shared PID");
+        assert!(delivered.iter().any(|d| d.service == k1));
+        assert!(delivered.iter().any(|d| d.service == k2));
+    }
+    mux.remove_service(k1).unwrap();
+    // The shared mapping survives the owner's deselection? For a singleton
+    // source the remaining service still lists it, so the slot PID persists.
+    assert_eq!(mux.slot_pid(SRC, SHARED), Some(SHARED));
+    let mut got = Vec::new();
+    for i in 3..6u8 {
+        let (out, outcome) = mux.write_packet(SRC, &packet(SHARED, i, 0xAA)).unwrap();
+        assert!(matches!(outcome, WriteOutcome::Written { .. }));
+        for d in mux.read_back(&out).unwrap() {
+            got.push(d);
+        }
+    }
+    assert_eq!(got.len(), 3);
+    for (i, d) in got.iter().enumerate() {
+        assert_eq!(d.service, k2, "only the remaining service gets the PID");
+        assert_eq!(cc_of(&d.packet), (3 + i) as u8);
+    }
+}
+
+#[test]
+fn two_sources_same_pid_distinct_payloads_remapped_and_restored() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    const ES: Pid = Pid::from_const(0x0100);
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0200),
+        ES,
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0102),
+    );
+    let pb = pmt(
+        1,
+        Pid::from_const(0x0300),
+        ES,
+        Pid::from_const(0x0103),
+        Pid::from_const(0x0104),
+    );
+    let mut mux = CiSlotMux::new();
+    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let slot_a = mux.slot_pid(A, ES).unwrap();
+    let slot_b = mux.slot_pid(B, ES).unwrap();
+    assert_eq!(slot_a, ES, "first source keeps its own PID");
+    assert_ne!(slot_b, ES, "second source's colliding PID is remapped");
+    assert!(
+        slot_b.value() >= 0x0020 && slot_b.value() <= 0x1FFE,
+        "remapped slot PID is a user PID, not a signalling or null PID: {slot_b}"
+    );
+    assert_eq!(mux.inverse_pid(slot_b), Some((B, ES)));
+
+    let ka = ServiceKey::new(A, ProgramNumber::new(1));
+    let kb = ServiceKey::new(B, ProgramNumber::new(1));
+    let pkt_a = packet(ES, 0, 0xAA);
+    let pkt_b = packet(ES, 0, 0xBB);
+    let (out_a, _) = mux.write_packet(A, &pkt_a).unwrap();
+    let (out_b, _) = mux.write_packet(B, &pkt_b).unwrap();
+    assert_eq!(pid_of(&out_a), slot_a);
+    assert_eq!(pid_of(&out_b), slot_b);
+    assert_ne!(pid_of(&out_a), pid_of(&out_b), "distinct on the slot");
+
+    let da = mux.read_back(&out_a).unwrap();
+    let db = mux.read_back(&out_b).unwrap();
+    assert_eq!(da.len(), 1);
+    assert_eq!(db.len(), 1);
+    assert_eq!(da[0].service, ka);
+    assert_eq!(db[0].service, kb);
+    assert_eq!(da[0].pid, ES, "original PID restored");
+    assert_eq!(db[0].pid, ES);
+    assert_eq!(da[0].packet, pkt_a, "owns its own payload");
+    assert_eq!(db[0].packet, pkt_b);
+}
+
+#[test]
+fn ca_pmt_for_remapped_programme_has_mapped_number_es_and_ecm_ca_pid() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt(
+        7,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0010),
+    );
+    let pb = pmt(
+        7,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0010),
+    );
+    let mut mux = CiSlotMux::new();
+    let _ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
+    let ca_b_bytes = mux.add_service(B, &pmt_section(&pb)).unwrap();
+
+    // Slot numbers: B collides with A and is renamed.
+    let num_a = mux
+        .slot_program_number(ServiceKey::new(A, ProgramNumber::new(7)))
+        .unwrap();
+    let num_b = mux
+        .slot_program_number(ServiceKey::new(B, ProgramNumber::new(7)))
+        .unwrap();
+    assert_eq!(num_a, 7);
+    assert_ne!(num_b, 7);
+
+    let ca_b = parse_ca_pmt(&ca_b_bytes);
+    assert_eq!(ca_b.program_number, num_b);
+    assert_eq!(ca_b.list_management, CaPmtListManagement::Add);
+    assert_eq!(ca_b.cmd_id, Some(CaPmtCmdId::OkDescrambling));
+    let es_pids: Vec<Pid> = ca_b.streams.iter().map(|s| s.elementary_pid).collect();
+    assert_eq!(
+        es_pids,
+        vec![
+            mux.slot_pid(B, Pid::from_const(0x0100)).unwrap(),
+            mux.slot_pid(B, Pid::from_const(0x0101)).unwrap()
+        ]
+    );
+    // Programme-level CA descriptor's CA_PID is the slot ECM PID.
+    let prog_ca: Vec<(u8, &[u8])> =
+        dvb_si::descriptors::DescriptorLoop::new(ca_b.program_ca_descriptors)
+            .raw_tags()
+            .collect();
+    let ca_pid = CaDescriptor::from_body(prog_ca[0].1).unwrap().ca_pid;
+    assert_eq!(ca_pid, mux.slot_pid(B, Pid::from_const(0x0010)).unwrap());
+    assert_ne!(ca_pid, Pid::from_const(0x0010));
+}
+
+#[test]
+fn single_source_identity_ca_pmt_and_packets_byte_identical() {
+    const SRC: SourceId = SourceId::new(1);
+    let pmt_bytes = pmt(
+        42,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0064),
+    );
+    let section = pmt_section(&pmt_bytes);
+    let mut mux = CiSlotMux::new();
+    let ca_pmt_bytes = mux.add_service(SRC, &section).unwrap();
+
+    // Today's path: build_ca_pmt on the same PMT, Only + OkDescrambling.
+    let want = dvb_ci::builder::build_ca_pmt(
+        &section,
+        CaPmtListManagement::Only,
+        CaPmtCmdId::OkDescrambling,
+    )
+    .to_bytes()
+    .unwrap();
+    assert_eq!(
+        ca_pmt_bytes, want,
+        "identity ca_pmt is byte-identical to today's"
+    );
+
+    for pid in [0x0100u16, 0x0101, 0x0064] {
+        let pid = Pid::from_const(pid);
+        let pkt = packet(pid, 5, 0x33);
+        let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+        assert!(matches!(outcome, WriteOutcome::Written { .. }));
+        assert_eq!(out, pkt);
+    }
+}
+
+#[test]
+fn program_number_collision_across_sources_gets_distinct_ca_pmt_numbers() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let pa = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let pb = pmt(
+        5,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let mut mux = CiSlotMux::new();
+    let ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
+    let ca_b = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let na = parse_ca_pmt(&ca_a).program_number;
+    let nb = parse_ca_pmt(&ca_b).program_number;
+    assert_eq!(na, 5);
+    assert_ne!(na, nb);
+    assert_ne!(nb, 0);
+}
+
+/// A `cat` with two sources sharing an EMM PID: they do not merge on the slot.
+#[test]
+fn emm_pids_from_two_cats_follow_the_source_pid_rule() {
+    const A: SourceId = SourceId::new(1);
+    const B: SourceId = SourceId::new(2);
+    let emm = Pid::from_const(0x0A28);
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let pb = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    let cat_a = cat(&[(CA_SYSTEM, emm)]);
+    let cat_b = cat(&[(CA_SYSTEM, emm)]);
+    let mut mux = CiSlotMux::new();
+    mux.set_cat(A, &cat_section(&cat_a)).unwrap();
+    mux.set_cat(B, &cat_section(&cat_b)).unwrap();
+    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let sa = mux.slot_pid(A, emm).unwrap();
+    let sb = mux.slot_pid(B, emm).unwrap();
+    assert_eq!(sa, emm);
+    assert_ne!(sb, emm);
+    assert_ne!(mux.slot_pid(A, CAT_PID), mux.slot_pid(B, CAT_PID));
+}
+
+/// A unit-level inverse-map check: the map itself round-trips.
+#[test]
+fn slot_pid_map_identity_and_allocation() {
+    let mut map = SlotPidMap::new();
+    let a = SourceId::new(1);
+    let b = SourceId::new(2);
+    let pid = Pid::from_const(0x0040);
+    assert_eq!(map.bind(a, pid).unwrap(), pid);
+    let mapped = map.bind(b, pid).unwrap();
+    assert_ne!(mapped, pid);
+    assert!(mapped.value() >= 0x0020 && mapped.value() <= 0x1FFE);
+    assert_eq!(map.inverse(mapped), Some((b, pid)));
+    assert_eq!(map.release(b, pid), Some(mapped));
+    assert_eq!(map.inverse(mapped), None);
+    // signalling PID is never identity-mapped
+    let cat = map.bind(b, CAT_PID).unwrap();
+    assert_ne!(cat, CAT_PID);
+}

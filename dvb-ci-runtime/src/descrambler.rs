@@ -31,10 +31,11 @@
 //!
 //! **Multi-tuner is multi-slot.** One [`CaDescrambler`] = one CI slot = one
 //! input TS path. Descrambling services spread across several tuners means
-//! one `CaDescrambler` per slot, each fed its own tuner's filtered subset;
-//! merging selected services from multiple muxes into a single slot needs a
-//! remux + PID remap (PIDs collide across muxes) and is explicitly out of
-//! scope here — that's a muxer's job, upstream.
+//! one `CaDescrambler` per slot, each fed its own tuner's filtered subset.
+//! Merging selected services from several muxes into a single slot (PID and
+//! programme-number remap, `ca_pmt` rewrite, read-back demux) is
+//! [`CiSlotMux`](crate::slot_mux::CiSlotMux) / [`SlotMuxIo`](crate::slot_mux::SlotMuxIo)
+//! beside this wrapper (#5080).
 //!
 //! The 13-bit PID is read inline (named consts below) rather than pulling in
 //! an `mpeg-ts` dependency for one field.

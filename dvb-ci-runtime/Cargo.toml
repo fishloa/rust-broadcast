@@ -33,6 +33,8 @@ clap       = { workspace = true, optional = true, features = ["derive"] }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+# PMT/CAT section scanning in the real-capture slot-mux test (dvb-si's `ts` demux).
+dvb-si = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts"] }
 # Counting test allocator (path-only, publish = false; never published).
 test-alloc = { path = "../test-alloc" }
 

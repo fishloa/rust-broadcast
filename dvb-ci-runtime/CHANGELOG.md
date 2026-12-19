@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- CI-slot multiplexer (`slot_mux`, #5080): `CiSlotMux` and `SlotMuxIo` merge selected services from several input transport streams through one CI slot. Injective `(source, PID) -> slot PID` and `(source, programme number) -> ca_pmt programme number` maps (identity when free, otherwise allocated from the user PID or programme-number range, stable for the life of a selection, released on deselect); each `(source, PID)` packet reaches the slot once with its header PID rewritten; each selected programme gets one `ca_pmt` (through `dvb_ci::builder`) with its programme number, `elementary_PID`s and program/ES `CA_descriptor` `CA_PID`s rewritten; the read-back path restores the original PID and delivers each descrambled packet once to every selected service of its source that lists it; EMM PIDs from each source's CAT follow the same rule; filtering keeps `required_pids` per source.
 
 ## [0.24.1] - 2026-12-17
 ### Changed
