@@ -154,7 +154,11 @@ fn the_default_config_holds_until_every_stream_resolves() {
         "the held set coalesces the tracks that resolved: {sets:?}"
     );
     let union: std::collections::BTreeSet<_> = sets.iter().flatten().copied().collect();
-    assert_eq!(union.len(), 5, "every delivered stream is announced: {sets:?}");
+    assert_eq!(
+        union.len(),
+        5,
+        "every delivered stream is announced: {sets:?}"
+    );
 }
 
 #[test]

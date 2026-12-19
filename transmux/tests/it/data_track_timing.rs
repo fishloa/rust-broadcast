@@ -257,7 +257,9 @@ fn a_remuxed_untimed_data_pes_carries_no_invented_pts() {
     };
     let stamped_only = data_tracks(&source);
     assert!(
-        stamped_only.iter().all(|&(untimed, timed)| untimed == 0 && timed > 0),
+        stamped_only
+            .iter()
+            .all(|&(untimed, timed)| untimed == 0 && timed > 0),
         "the capture's delivered data samples are its stamped subtitle PES: {stamped_only:?}"
     );
 
