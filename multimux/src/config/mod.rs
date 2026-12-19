@@ -1860,25 +1860,11 @@ impl InputSpec {
                     *max_object_bytes,
                     *body_timeout_secs,
                 )?;
-                if *max_stored_objects == Some(0) {
-                    return Err(invalid(
-                        ConfigField::RoutesInputMaxStoredObjects,
-                        "must be greater than zero",
-                    ));
-                }
-                if *max_in_flight_bytes == Some(0) {
-                    return Err(invalid(
-                        ConfigField::RoutesInputMaxInFlightBytes,
-                        "must be greater than zero",
-                    ));
-                }
-                if *max_stored_bytes == Some(0) {
-                    return Err(invalid(
-                        ConfigField::RoutesInputMaxStoredBytes,
-                        "must be greater than zero",
-                    ));
-                }
-                Ok(())
+                validate_interface2_stores(
+                    *max_stored_objects,
+                    *max_stored_bytes,
+                    *max_in_flight_bytes,
+                )
             }
             InputSpec::Srt {
                 listen,
@@ -1887,18 +1873,7 @@ impl InputSpec {
                 ..
             } => {
                 socket.to_srt_options(ConfigField::RoutesInputRecvBufferBytes)?;
-                match (listen, remote) {
-                    (Some(_), Some(_)) => Err(invalid(
-                        ConfigField::RoutesInputListen,
-                        "exactly one of listen/remote must be set, got both",
-                    )),
-                    (None, None) => Err(invalid(
-                        ConfigField::RoutesInputListen,
-                        "exactly one of listen/remote must be set, got neither",
-                    )),
-                    (Some(listen), None) => validate_listen_addr(listen),
-                    (None, Some(remote)) => validate_host_port(remote),
-                }
+                validate_srt_endpoint(listen.as_deref(), remote.as_deref())
             }
             // Always structurally valid: the registered factory (resolved at
             // `crate::Server` time, not here) validates
@@ -4005,6 +3980,50 @@ fn max_target_duration() -> Duration {
 /// Validate a timeout: non-zero and `<= MAX_TIMEOUT_SECS`. A `Duration` is
 /// already finite and non-negative, so only the zero and the upper bound can
 /// fail (audit W19).
+/// The three optional DASH-IF Interface-2 store bounds: present means a real
+/// bound, so zero is a configuration error rather than "unbounded".
+fn validate_interface2_stores(
+    max_stored_objects: Option<usize>,
+    max_stored_bytes: Option<u64>,
+    max_in_flight_bytes: Option<usize>,
+) -> Result<()> {
+    if max_stored_objects == Some(0) {
+        return Err(invalid(
+            ConfigField::RoutesInputMaxStoredObjects,
+            "must be greater than zero",
+        ));
+    }
+    if max_in_flight_bytes == Some(0) {
+        return Err(invalid(
+            ConfigField::RoutesInputMaxInFlightBytes,
+            "must be greater than zero",
+        ));
+    }
+    if max_stored_bytes == Some(0) {
+        return Err(invalid(
+            ConfigField::RoutesInputMaxStoredBytes,
+            "must be greater than zero",
+        ));
+    }
+    Ok(())
+}
+
+/// An SRT input is a listener or a caller, never both and never neither.
+fn validate_srt_endpoint(listen: Option<&str>, remote: Option<&str>) -> Result<()> {
+    match (listen, remote) {
+        (Some(_), Some(_)) => Err(invalid(
+            ConfigField::RoutesInputListen,
+            "exactly one of listen/remote must be set, got both",
+        )),
+        (None, None) => Err(invalid(
+            ConfigField::RoutesInputListen,
+            "exactly one of listen/remote must be set, got neither",
+        )),
+        (Some(listen), None) => validate_listen_addr(listen),
+        (None, Some(remote)) => validate_host_port(remote),
+    }
+}
+
 fn validate_timeout(field: ConfigField, timeout: Duration) -> Result<()> {
     if timeout.is_zero() || timeout > max_timeout() {
         return Err(invalid(
