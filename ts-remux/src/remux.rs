@@ -654,17 +654,25 @@ impl Core {
         head.continuity_counter = ContinuityCounter::from_wire_masked(cc);
         pkt[..TsHeader::serialized_len()].copy_from_slice(&head.to_bytes());
 
-        let is_master = inp.master == Some(header.pid);
-        let limit = pcr_ticks_from_duration(self.cfg.limits.pcr_max_interval);
         let mut ideal = None;
         let mut reset = pcr.is_some() && (flagged || inp.timeline.reset.remove(&header.pid));
         if inp.master.is_none() {
             ideal = Some(inp.timeline.anchor_free_running(self.anchor_tick()));
-        } else if let (Some(value), true) = (pcr, is_master) {
+        } else {
             let anchor = self.anchor_tick();
-            match inp.timeline.master_pcr(idx, value, flagged, anchor, limit) {
+            let step = inp
+                .timeline
+                .master_pcr(&pkt, header.pid, idx, anchor, &mut |at, span| {
+                    let _ = (at, span);
+                    stamp_waiting(&mut inp.queue, |k| match span {
+                        Some((prev_idx, prev_ideal)) => {
+                            interpolate(k, prev_idx, prev_ideal, idx, at)
+                        }
+                        None => at,
+                    });
+                });
+            match step {
                 Step::Anchored { ideal: at } => {
-                    stamp_waiting(&mut inp.queue, |_| at);
                     self.event(Event::Anchored {
                         input: inp.id,
                         reanchor: false,
@@ -675,7 +683,7 @@ impl Core {
                     ideal: at,
                     old_ideal,
                 } => {
-                    stamp_waiting(&mut inp.queue, |_| old_ideal);
+                    let _ = old_ideal;
                     inp.timeline.reset.extend(inp.pcr_pids.iter().copied());
                     inp.timeline.reset.remove(&header.pid);
                     reset = true;
@@ -691,14 +699,7 @@ impl Core {
                     });
                     ideal = Some(at);
                 }
-                Step::Advanced {
-                    ideal: at,
-                    prev_idx,
-                    prev_ideal,
-                } => {
-                    stamp_waiting(&mut inp.queue, |k| {
-                        interpolate(k, prev_idx, prev_ideal, idx, at)
-                    });
+                Step::Advanced { ideal: at, .. } => {
                     ideal = Some(at);
                 }
                 Step::Ignored => {}
@@ -1076,6 +1077,10 @@ impl Core {
                 inp.timeline.restart(&inp.pcr_pids);
             }
             inp.master = next;
+            if let Some(pid) = next {
+                inp.timeline
+                    .set_master(pid, self.cfg.limits.pcr_max_interval);
+            }
         }
         self.replay_pending(inp);
         self.regen_tables(inputs);
