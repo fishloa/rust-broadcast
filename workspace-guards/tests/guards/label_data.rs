@@ -758,6 +758,8 @@ pub const TABLE: &[Crate] = &[
             "MmiEvent",
             "HostControlEvent",
             "TcState",
+            "SlotMuxError",
+            "WriteOutcome",
         ],
         expected: None,
         min_enums: None,

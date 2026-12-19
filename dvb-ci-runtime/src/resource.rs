@@ -325,7 +325,7 @@ fn utc_time(now: Option<jiff::Timestamp>) -> Option<[u8; UTC_TIME_LEN]> {
 /// `response_interval` is non-zero, re-sends every `response_interval`
 /// seconds (driven by [`tick`](Resource::tick)).
 pub struct DateTime {
-    clock: Box<dyn Fn() -> Option<[u8; UTC_TIME_LEN]>>,
+    clock: Box<dyn Fn() -> Option<[u8; UTC_TIME_LEN]> + Send + Sync>,
     interval: u8,
     since: Duration,
 }

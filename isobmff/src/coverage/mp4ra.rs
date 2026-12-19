@@ -1079,11 +1079,7 @@ pub const KNOWN_BRANDS: &[TypedRow] = &[
     TypedRow { code: "MiCm" },
     TypedRow { code: "MiHA" },
     TypedRow { code: "MiHB" },
-    TypedRow { code: "MiHD" },
     TypedRow { code: "MiHE" },
-    TypedRow { code: "MiHH" },
-    TypedRow { code: "MiHR" },
-    TypedRow { code: "MiHX" },
     TypedRow { code: "MiPr" },
     TypedRow { code: "aid3" },
     TypedRow { code: "av01" },
@@ -1562,26 +1558,6 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
         kind: TypedKind::SampleGroup,
         code: "regm",
         reason: "ISO/IEC 23008-12:2025 region annotation sample group; not yet in MP4RA",
-    },
-    TypedNotRegistered {
-        kind: TypedKind::Brand,
-        code: "MiHD",
-        reason: "ISO/IEC 23000-22:2019 Annex A HEVC advanced HDR profile brand; not yet in MP4RA",
-    },
-    TypedNotRegistered {
-        kind: TypedKind::Brand,
-        code: "MiHH",
-        reason: "ISO/IEC 23000-22:2019 Annex A HEVC advanced high profile brand; not yet in MP4RA",
-    },
-    TypedNotRegistered {
-        kind: TypedKind::Brand,
-        code: "MiHR",
-        reason: "ISO/IEC 23000-22:2019 Annex A HEVC extended HDR profile brand; not yet in MP4RA",
-    },
-    TypedNotRegistered {
-        kind: TypedKind::Brand,
-        code: "MiHX",
-        reason: "ISO/IEC 23000-22:2019 Annex A HEVC extended high profile brand; not yet in MP4RA",
     },
     TypedNotRegistered {
         kind: TypedKind::Brand,

@@ -31,10 +31,11 @@
 //!
 //! **Multi-tuner is multi-slot.** One [`CaDescrambler`] = one CI slot = one
 //! input TS path. Descrambling services spread across several tuners means
-//! one `CaDescrambler` per slot, each fed its own tuner's filtered subset;
-//! merging selected services from multiple muxes into a single slot needs a
-//! remux + PID remap (PIDs collide across muxes) and is explicitly out of
-//! scope here — that's a muxer's job, upstream.
+//! one `CaDescrambler` per slot, each fed its own tuner's filtered subset.
+//! Merging selected services from several muxes into a single slot (PID and
+//! programme-number remap, `ca_pmt` rewrite, read-back demux) is
+//! [`CiSlotMux`](crate::slot_mux::CiSlotMux) / [`SlotMuxIo`](crate::slot_mux::SlotMuxIo)
+//! beside this wrapper (#5080).
 //!
 //! The 13-bit PID is read inline (named consts below) rather than pulling in
 //! an `mpeg-ts` dependency for one field.
@@ -47,7 +48,7 @@ use std::time::Duration;
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
 
-use crate::dataplane::{CiDataDevice, partial_write_progress};
+use crate::dataplane::{CiDataDevice, write_and_drain};
 use crate::device::CaDevice;
 use crate::driver::Driver;
 
@@ -66,10 +67,6 @@ const TS_PID_HIGH_OFFSET: usize = 1;
 const TS_PID_LOW_OFFSET: usize = 2;
 /// Shift placing the PID high byte above the low byte.
 const TS_PID_HIGH_SHIFT: u32 = 8;
-/// Number of whole TS packets to read from `ci0` per [`CiDataDevice::read`]
-/// call while draining descrambled output in `feed_ts` — a batch buffer size,
-/// not a wire value.
-const READ_BATCH_PACKETS: usize = 32;
 
 /// The 13-bit PID carried by one 188-byte TS packet's header (bytes 1–2),
 /// masking off the non-PID flag bits in byte 1.
@@ -220,52 +217,12 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
         let (kept, bad_sync_count) = filter_ts(scrambled, &allow)?;
         self.bad_sync_packets += bad_sync_count as u64;
         let mut out = std::mem::take(&mut self.undelivered);
-        match self.write_and_drain(&kept, &mut out) {
+        match write_and_drain(&mut self.ci, &kept, &mut out, self.max_stalled_writes) {
             Ok(()) => Ok(out),
             Err(e) => {
                 self.undelivered = out;
                 Err(e)
             }
-        }
-    }
-
-    /// Write `kept` to the device, draining descrambled output into `out`.
-    fn write_and_drain(&mut self, kept: &[u8], out: &mut Vec<u8>) -> io::Result<()> {
-        // A full device buffer is not fatal: the device reports the whole
-        // packets it took ([`PartialWrite`]), and draining the descrambled
-        // output is what makes room, so drain and retry the unsent tail. Give
-        // up only after a bounded number of rounds that moved nothing.
-        let mut pending: &[u8] = kept;
-        let mut stalled = 0;
-        while !pending.is_empty() {
-            match self.ci.write(pending) {
-                Ok(()) => break,
-                Err(e) => {
-                    let Some(written) = partial_write_progress(&e) else {
-                        return Err(e);
-                    };
-                    let written = written.min(pending.len()) / TS_PACKET_SIZE * TS_PACKET_SIZE;
-                    pending = &pending[written..];
-                    stalled = if written == 0 { stalled + 1 } else { 0 };
-                    if stalled > self.max_stalled_writes {
-                        return Err(e);
-                    }
-                    self.drain_into(out)?;
-                }
-            }
-        }
-        self.drain_into(out)
-    }
-
-    /// Read everything the module has descrambled so far into `out`.
-    fn drain_into(&mut self, out: &mut Vec<u8>) -> io::Result<()> {
-        let mut buf = [0u8; READ_BATCH_PACKETS * TS_PACKET_SIZE];
-        loop {
-            let n = self.ci.read(&mut buf)?;
-            if n == 0 {
-                return Ok(());
-            }
-            out.extend_from_slice(&buf[..n]);
         }
     }
 
@@ -320,7 +277,7 @@ impl<D: CaDevice, C: CiDataDevice> CaDescrambler<D, C> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dataplane::{MockCiDataDevice, PartialWrite};
+    use crate::dataplane::{MockCiDataDevice, PartialWrite, partial_write_progress};
     use crate::device::MockCaDevice;
     use crate::driver::tests::{
         CA_SESSION, build_ca_pmt_fixture, build_ca_pmt_fixture_dedicated_pcr, build_cat_fixture,

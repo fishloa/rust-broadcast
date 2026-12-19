@@ -1,10 +1,12 @@
-//! MPEG-H 3D Audio in ISOBMFF — `mhaC` (ISO/IEC 23008-3 clause 20, fourth edition 2026-02).
+//! MPEG-H 3D Audio in ISOBMFF — `mhaC` (ISO/IEC 23008-3:2022 clause 20, 20.4.2 record syntax).
 //!
-//! The published text is not held; the publisher's preview
-//! (`private/specs/publisher-previews/iso_iec_23008-3_2026_ed4_preview.pdf`) confirms clause 20 as the carriage
-//! clause. The record layout below was checked field by field against clause 20.4.2 of the held draft of the fourth
-//! edition (`private/specs/mp4-registered/tail/mpeg-h/`) and agrees with it; the profile and level values come from
-//! the published ATSC A/342-3.
+//! The published text is not held; the publisher's previews
+//! (`private/specs-verified/mpeg/isobmff/previews/iso_iec_23008-3_2022_preview.md` and
+//! `iso_iec_23008-3_2026_ed4_preview.md`) confirm clause 20 as the carriage clause and 20.4.2 as the record syntax.
+//! The record layout is grounded on evidence: the real Fraunhofer/DASH-IF file
+//! `fixtures/mp4/frag/mpegh-stereo.frag.mp4` read back by GPAC 26.07 (`MP4Box -diso`) and our single-field changes
+//! read back by it; the field table is `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`. The profile and
+//! level values come from the published ATSC A/342-3 (5.2.2.1).
 //!
 //! Implements the `MHAConfigurationBox` (`mhaC`) and the typed
 //! `MHADecoderConfigurationRecord` that it carries. The `mpegh3daConfig` blob
@@ -47,7 +49,7 @@ pub const MHM2_FOURCC: [u8; 4] = *b"mhm2";
 /// = 5 bytes.
 pub const MHAC_RECORD_FIXED_LEN: usize = 5;
 
-/// The only valid value for `configurationVersion` (ISO/IEC 23008-3 §20).
+/// The only valid value for `configurationVersion` (23008-3:2022 20.4.2; the real file and GPAC read it as 1).
 pub const MHAC_CONFIGURATION_VERSION: u8 = 1;
 
 /// Byte offset of `referenceChannelLayout` in the record.
@@ -61,7 +63,8 @@ const MHAC_CONFIG_LENGTH_LEN: usize = core::mem::size_of::<u16>();
 // MHADecoderConfigurationRecord
 // ---------------------------------------------------------------------------
 
-/// `MHADecoderConfigurationRecord` — ISO/IEC 23008-3 §20.
+/// `MHADecoderConfigurationRecord` — ISO/IEC 23008-3:2022 20.4.2 (layout evidence-grounded;
+/// `private/specs-verified/de-facto/isobmff/mpegh-mhac.md`).
 ///
 /// The fixed-header part of an `mhaC` box.  The `mpegh3daConfig` blob is kept
 /// opaque; transmux copies it through unchanged.
@@ -78,14 +81,14 @@ const MHAC_CONFIG_LENGTH_LEN: usize = core::mem::size_of::<u16>();
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct MHADecoderConfigurationRecord {
-    /// Must be `1` per ISO/IEC 23008-3 §20.
+    /// `configurationVersion`; `1` in the real file and in GPAC's reader (23008-3:2022 20.4.2).
     pub configuration_version: u8,
     /// CICP profile-level indicator `[7:0]`.  ATSC A/342-3 §5.2.2.1 mandates
     /// `0x0B`/`0x0C`/`0x0D` (LC L1/L2/L3) and `0x10`/`0x11`/`0x12` (BL L1/L2/L3).
     pub mpegh3da_profile_level_indication: u8,
     /// CICP `ChannelConfiguration` `[7:0]` (reference channel layout).
     pub reference_channel_layout: u8,
-    /// The opaque `mpegh3daConfig()` bytes (ISO/IEC 23008-3 §20).
+    /// The opaque `mpegh3daConfig()` bytes.
     pub mpegh3da_config: Vec<u8>,
     /// Bytes after the record the layout defines, kept so a rewrite is byte-identical.
     pub trailing: Vec<u8>,
@@ -128,7 +131,7 @@ impl<'a> Parse<'a> for MHADecoderConfigurationRecord {
             return Err(Error::InvalidValue(InvalidValue::new(
                 "configurationVersion",
                 configuration_version as u64,
-                "must be 1 (ISO/IEC 23008-3 §20)",
+                "must be 1 (23008-3:2022 20.4.2)",
             )));
         }
         let mpegh3da_profile_level_indication = bytes[1];

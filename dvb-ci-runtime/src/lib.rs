@@ -50,6 +50,10 @@
 //!   `examples/trace_session.rs`.
 //! - Push scrambled TS through the CAM and read it back descrambled:
 //!   [`CaDescrambler`], [`MockCiDataDevice`], `examples/descrambler_feed.rs`.
+//! - Merge services from several transport streams into one slot (PID and
+//!   programme-number remap, `ca_pmt` rewrite, read-back demux):
+//!   [`slot_mux::CiSlotMux`] ([`slot_mux::SlotMuxIo`] for the
+//!   driver-plus-data-device path), `examples/slot_mux_demo.rs`.
 //! - Descramble a service from its PMT and track the active set:
 //!   [`Driver::add_service`], [`Driver::set_cat`], no example yet.
 //! - Answer a CAM menu or enquiry: [`Driver::mmi_menu_answer`],
@@ -63,7 +67,8 @@
 //!
 //! Host-facing driver: [`driver`] (the pump loop and the managed CAS calls),
 //! [`managed`] (the active-service set, PID routing and re-query),
-//! [`descrambler`] (turnkey control plus data plane), [`event`] (events,
+//! [`descrambler`] (turnkey control plus data plane), [`slot_mux`] (services
+//! from several transport streams through one CI slot), [`event`] (events,
 //! actions, host requests, notifications, hot-plug).
 //!
 //! Protocol core: [`stack`] (the composed sans-IO stack), [`transport`] (TPDU
@@ -118,6 +123,7 @@ pub mod event;
 pub mod managed;
 pub mod resource;
 pub mod session;
+pub mod slot_mux;
 pub mod stack;
 pub mod trace;
 pub mod transport;

@@ -146,6 +146,43 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `CaDescrambler<D, C>` is the turnkey wrapper that also owns the `ci0`
   `CiDataDevice`: `feed_ts(scrambled)` filters to `required_pids()` and returns
   the descrambled TS. One `CaDescrambler` is one CI slot and one TS path.
+- **CI-slot multiplexer** (`slot_mux`, #5080): services from several input
+  transport streams through one CI slot. `CiSlotMux` is sans-IO: register each
+  source's CAT (`set_cat`; `remove_source` drops it), select a service from a
+  source's PMT (`add_service` / `update_service` / `remove_service`), get one
+  `ca_pmt` per selected programme with its programme number, `elementary_PID`s
+  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers;
+  `write_packet_into(&self, source, packet, &mut [u8; 188])` filters to the
+  source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT) and rewrites
+  the header PID to the slot PID once per `(source, PID)` without allocating
+  (`write_packet(&self, source, packet)` is the allocating wrapper returning a
+  `Vec`); a source CAT packet is replaced by the slot's synthesised CAT on
+  `0x0001` (see below) through `write_source_cat(&self, source, packet, &mut
+  Vec<u8>)`, since the set can span several packets;
+  `read_back_with(&self, packet, |delivery| ...)` restores the original PID
+  and calls back once per selected service of its source that lists the PID
+  (a shared `Arc<[u8]>` per read-back; CAT and EMM packets are never
+  delivered), and `read_back(&self, packet)` collects them into a `Vec`. The slot carries one synthesised CAT on
+  `0x0001`, the union of every source's `CA_descriptor`s with slot `CA_PID`s,
+  split across as many sections as the union needs (`section_number` /
+  `last_section_number`, one `version_number` for the set),
+  version-incremented once on each content change; it repeats at the sources'
+  own cadence (every source CAT packet is answered with the whole set), with
+  its own continuous `continuity_counter` on `0x0001` across version bumps,
+  sources and sections (`slot_cat_packets()` gives the next packet bytes).
+  `(source, PID) ->
+  slot PID` and `(source, programme number) -> ca_pmt programme number` are
+  identity when free, otherwise allocated from the user PID range
+  (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
+  while a selection holds them. A released slot PID or programme number is
+  quarantined until the host calls `release_drained()` (only after reading
+  back every packet written to the slot before the release; `CiSlotMux` is
+  `Send + Sync`, shared through a lock with `&self` data paths); the same
+  `(source, x)` may re-take its own entry at once. `SlotMuxIo` binds one
+  `CiSlotMux` to a `Driver` and a `CiDataDevice` (`add_service` sends the
+  `ca_pmt`, `feed_packet` writes one packet -- the synthesised CAT for a
+  source CAT packet -- returns the descrambled `ServiceDelivery`s and calls
+  `release_drained` once drained).
 - **Hot-plug**: `Notification::HotPlug(HotPlug)` with `CamPresent` / `CamRemoved`
   (real DVB-CA slot-status edges; the driver re-drives the handshake on insert
   and tears down on remove) and `CardInserted` / `CardRemoved` / `CardChanged`
@@ -171,6 +208,66 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   is retried every 250 ms for up to 12 s past the settle window.
 - **Diagnostics**: `RecordingCaDevice` captures the link both ways;
   `trace::decode_frame` / `decode_log` annotate a capture (TPDU, SPDU, APDU).
+
+## CI-slot multiplexer
+
+Merge services from two tuners into one slot; the second source's colliding
+PIDs and programme number are remapped on the slot and restored on read-back:
+
+```rust
+use broadcast_core::Parse;
+use dvb_ci_runtime::slot_mux::{CiSlotMux, SourceId};
+use dvb_si::tables::pmt::PmtSection;
+use mpeg_ts::pid::Pid;
+use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
+
+// A one-stream PMT carrying a CA_descriptor (ISO/IEC 13818-1 §2.6.16).
+fn ca_pmt_fixture(program_number: u16, video: Pid, ecm: Pid) -> Vec<u8> {
+    let ca = [0x09, 0x04, 0x05, 0x00, 0xE0 | (ecm.value() >> 8) as u8, ecm.value() as u8];
+    let mut body = vec![0x02, 0, 0];
+    body.extend_from_slice(&program_number.to_be_bytes());
+    body.extend_from_slice(&[0xC1, 0x00, 0x00]);
+    body.push(0xE0 | (video.value() >> 8) as u8);
+    body.push(video.value() as u8);
+    body.push(0xF0 | (ca.len() >> 8) as u8);
+    body.push(ca.len() as u8);
+    body.extend_from_slice(&ca);
+    body.push(0x1B);
+    body.push(0xE0 | (video.value() >> 8) as u8);
+    body.push(video.value() as u8);
+    body.push(0xF0 | (ca.len() >> 8) as u8);
+    body.push(ca.len() as u8);
+    body.extend_from_slice(&ca);
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+let pmt_bytes = ca_pmt_fixture(7, Pid::from_const(0x0100), Pid::from_const(0x0064));
+let pmt = PmtSection::parse(&pmt_bytes).unwrap();
+let mut mux = CiSlotMux::new();
+let a = SourceId::new(1);
+let b = SourceId::new(2);
+let ca_pmt_a = mux.add_service(a, &pmt).unwrap();
+let ca_pmt_b = mux.add_service(b, &pmt).unwrap();
+
+let mut pkt = [0xAAu8; TS_PACKET_SIZE];
+let header = TsHeader::parse(&[TS_SYNC_BYTE, 0x41, 0x00, 0x10]).unwrap();
+pkt[..4].copy_from_slice(&header.to_bytes());
+let (slot_a, _) = mux.write_packet(a, &pkt).unwrap();
+let (slot_b, _) = mux.write_packet(b, &pkt).unwrap();
+assert_ne!(slot_a, slot_b);
+for delivery in mux.read_back(&slot_b).unwrap() {
+    assert_eq!(delivery.pid, header.pid);
+    assert_eq!(delivery.packet.as_ref(), pkt.as_slice());
+}
+# let _ = (ca_pmt_a, ca_pmt_b);
+```
+
+Runnable versions: `examples/slot_mux_demo.rs`.
 
 ## Hardware verification
 

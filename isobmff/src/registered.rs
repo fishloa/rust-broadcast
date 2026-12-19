@@ -15,11 +15,13 @@
 //! and whose roles CTA-5001-E (the WAVE content specification, published free by the Consumer Technology
 //! Association) and the held ISO/IEC 23000-19 previews confirm in part; [`crate::cmaf_brands`] types their roles
 //! and says per brand which document names it. The text of ISO/IEC 23000-19 itself is not held beyond its publisher's previews.
-//! The MIAF brands cite the first edition of ISO/IEC 23000-22
-//! (2019-06), whose clause numbers (10.1 to 10.6, Annex A) the publisher's preview confirms; the held text is a draft
-//! of the second edition. The V3C identifiers name ISO/IEC 23090-10 (first edition 2022-05, clause 5.3 lists its code
-//! points per the preview); their clause numbers come from a held draft of the second edition. A code from a document that is not held stays [`Other`](Brand::Other)
-//! and is pinned untyped by the coverage test. Image brands keep their own typed
+//! The MIAF brand variants name codes the MP4 registration authority's brand table lists under MIAF
+//! (`private/specs-verified/de-facto/isobmff/miaf-v3c-identifiers.md`); `miaf`, `MiPr` and `MiHB` are also
+//! carried by real Apple-authored files. The V3C identifiers (`v3nt`, the `v3ct`/`v3va`/`v3vg`/`v3vo` track
+//! references, `vvvc`, and the `eply`/`swpc` entity groups in `item`) name codes the MP4RA tables list under
+//! V3C-SYS; no tool or file in the tree carries them. The ISO/IEC 23000-22 and 23090-10 texts are not held
+//! (publisher previews only), and no clause text is claimed. A code from a document that is not held stays
+//! [`Other`](Brand::Other) and is pinned untyped by the coverage test. Image brands keep their own typed
 //! view in [`crate::image_brands::ImageBrand`]; this enum names the brands that
 //! view does not.
 //!
@@ -125,7 +127,7 @@ macro_rules! registered_code_enum {
 registered_code_enum! {
     /// A registered file brand: a four-CC `ftyp`/`styp` major or compatible brand.
     Brand {
-        V3nt => b"v3nt", "v3nt", "V3C non-timed data brand (ISO/IEC 23090-10 A.5)";
+        V3nt => b"v3nt", "v3nt", "V3C non-timed data brand (MP4RA, V3C-SYS)";
         B3g2a => b"3g2a", "3g2a", "3GPP2 release 0 file brand (3GPP2 C.S0050-B, Brand)";
         Avc1 => b"avc1", "avc1", "AVC image brand (ISO/IEC 14496-12:2026)";
         Comp => b"comp", "comp", "Composition brand (ISO/IEC 14496-12:2026)";
@@ -172,20 +174,16 @@ registered_code_enum! {
         Vvis => b"vvis", "vvis", "VVC image sequence brand (ISO/IEC 23008-12:2025)";
         MA1A => b"MA1A", "MA1A", "AVIF Advanced Profile brand (AVIF v1.2.0)";
         MA1B => b"MA1B", "MA1B", "AVIF Baseline Profile brand (AVIF v1.2.0)";
-        Miaf => b"miaf", "miaf", "MIAF brand (ISO/IEC 23000-22:2019 10.1)";
-        MiPr => b"MiPr", "MiPr", "MIAF progressive application brand (ISO/IEC 23000-22:2019 10.2)";
-        MiAn => b"MiAn", "MiAn", "MIAF animation application brand (ISO/IEC 23000-22:2019 10.3)";
-        MiBu => b"MiBu", "MiBu", "MIAF burst capture application brand (ISO/IEC 23000-22:2019 10.4)";
-        MiAC => b"MiAC", "MiAC", "MIAF fragmented alpha video brand (ISO/IEC 23000-22:2019 10.5)";
-        MiCm => b"MiCm", "MiCm", "MIAF common media fragmented brand (ISO/IEC 23000-22:2019 10.6)";
-        MiHB => b"MiHB", "MiHB", "MIAF HEVC basic profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiHA => b"MiHA", "MiHA", "MIAF HEVC advanced profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiHE => b"MiHE", "MiHE", "MIAF HEVC extended profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiAB => b"MiAB", "MiAB", "MIAF AVC basic profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiHD => b"MiHD", "MiHD", "MIAF HEVC advanced HDR profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiHR => b"MiHR", "MiHR", "MIAF HEVC extended HDR profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiHH => b"MiHH", "MiHH", "MIAF HEVC advanced high profile brand (ISO/IEC 23000-22:2019 Annex A)";
-        MiHX => b"MiHX", "MiHX", "MIAF HEVC extended high profile brand (ISO/IEC 23000-22:2019 Annex A)";
+        Miaf => b"miaf", "miaf", "MIAF brand (MP4RA, MIAF)";
+        MiPr => b"MiPr", "MiPr", "MIAF progressive brand (MP4RA, MIAF)";
+        MiAn => b"MiAn", "MiAn", "MIAF animation brand (MP4RA, MIAF)";
+        MiBu => b"MiBu", "MiBu", "MIAF burst capture brand (MP4RA, MIAF)";
+        MiAC => b"MiAC", "MiAC", "MIAF fragmented alpha video brand (MP4RA, MIAF)";
+        MiCm => b"MiCm", "MiCm", "MIAF CMAF compatibility brand (MP4RA, MIAF)";
+        MiHB => b"MiHB", "MiHB", "MIAF HEVC Basic profile brand (MP4RA, MIAF; real files)";
+        MiHA => b"MiHA", "MiHA", "MIAF HEVC Advanced profile brand (MP4RA, MIAF)";
+        MiHE => b"MiHE", "MiHE", "MIAF HEVC Extended profile brand (MP4RA, MIAF)";
+        MiAB => b"MiAB", "MiAB", "MIAF AVC Basic profile brand (MP4RA, MIAF)";
         Cmfc => b"cmfc", "cmfc", "CMAF structural brand (MP4RA; CTA-5001-E 4.2.2 names it as the CMAF Track constraints brand)";
         Cmf2 => b"cmf2", "cmf2", "CMAF structural brand (MP4RA)";
         Cmfs => b"cmfs", "cmfs", "CMAF segment brand (MP4RA)";
@@ -448,10 +446,10 @@ registered_code_enum! {
         Scpt => b"scpt", "scpt", "Transcript track reference (QuickTime File Format)";
         Ssrc => b"ssrc", "ssrc", "Non-primary source track reference (QuickTime File Format)";
         Lyra => b"lyra", "lyra", "Audio layer track dependency reference (ETSI TS 102 114)";
-        V3ct => b"v3ct", "v3ct", "V3C atlas tile track reference (ISO/IEC 23090-10 7.3.4.2)";
-        V3va => b"v3va", "v3va", "V3C attribute video track reference (ISO/IEC 23090-10 7.3.4.3)";
-        V3vg => b"v3vg", "v3vg", "V3C geometry video track reference (ISO/IEC 23090-10 7.3.4.3)";
-        V3vo => b"v3vo", "v3vo", "V3C occupancy video track reference (ISO/IEC 23090-10 7.3.4.3)";
+        V3ct => b"v3ct", "v3ct", "V3C atlas tile track reference (MP4RA, V3C-SYS)";
+        V3va => b"v3va", "v3va", "V3C attribute video track reference (MP4RA, V3C-SYS)";
+        V3vg => b"v3vg", "v3vg", "V3C geometry video track reference (MP4RA, V3C-SYS)";
+        V3vo => b"v3vo", "v3vo", "V3C occupancy video track reference (MP4RA, V3C-SYS)";
         Sync => b"sync", "sync", "Synchronisation track reference (ISO/IEC 14496-14:2003 5.1.1)";
         Dpnd => b"dpnd", "dpnd", "Track dependency reference (ISO/IEC 14496-14:2003 Annex A)";
         Ipir => b"ipir", "ipir", "Item protection reference (ISO/IEC 14496-14:2003 5.1.1)";
@@ -514,6 +512,6 @@ registered_code_enum! {
         Csch => b"csch", "csch", "Compatible scheme type (ISO/IEC 14496-12:2026 13.4.6)";
         Odkm => b"odkm", "odkm", "OMA DRM key management scheme (OMA DRM 2.0.1)";
         Cpcm => b"cpcm", "cpcm", "CPCM protected content scheme (ETSI TS 102 833 V1.2.1 5.4.1.2.2)";
-        Vvvc => b"vvvc", "vvvc", "V3C volumetric video restricted scheme (ISO/IEC 23090-10)";
+        Vvvc => b"vvvc", "vvvc", "V3C video component restricted scheme (MP4RA, V3C-SYS)";
     }
 }
