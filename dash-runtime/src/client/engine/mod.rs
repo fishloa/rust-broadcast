@@ -692,96 +692,28 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return false;
         };
-        let timings = period_timings(mpd);
-        let mut out = Vec::new();
-        let mut notices = Vec::new();
-        let mut received = Vec::new();
-        let mut alt_periods = BTreeSet::new();
-        let mut alt_events = BTreeSet::new();
-        let mut selection_keys = BTreeSet::new();
-        let mut preselection_keys = BTreeSet::new();
-        let mut unhandled = mpd.features.inband_event_stream;
-        for (index, period) in mpd.periods.iter().enumerate() {
-            if let Some(key) = alt::period_key(mpd, index) {
-                alt_periods.insert(key);
-            }
-            let length = timings
-                .get(index)
-                .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
-            for stream in &period.event_streams {
-                let mut known = false;
-                for event in &stream.events {
-                    if let Some(alt) = crate::alt_mpd::AltEvent::from_mpd(stream, event, length) {
-                        known = true;
-                        if matches!(
-                            &event.payload,
-                            Some(broadcast_dash::EventPayload::InsertPresentation(a))
-                                if a.uri_attribute == broadcast_dash::UriAttribute::Url
-                        ) || matches!(
-                            &event.payload,
-                            Some(broadcast_dash::EventPayload::ReplacePresentation(r))
-                                if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
-                        ) {
-                            notices.push(Notice::AlternativeMpdUrlAttribute);
-                        }
-                        match alt {
-                            Ok(alt) => {
-                                alt_events.insert(alt.id);
-                                received.push((index, alt, event.status));
-                            }
-                            Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
-                        }
-                    } else if let Some(sel) =
-                        crate::nonlinear::NonLinearSelection::from_mpd(stream, event)
-                    {
-                        known = true;
-                        match sel {
-                            Ok(sel) => {
-                                let key = (period.id.clone(), sel.id, sel.start);
-                                selection_keys.insert(key.clone());
-                                if self.selections_seen.insert(key) {
-                                    out.push(Output::NonLinearSelection {
-                                        period: index,
-                                        period_id: period.id.clone(),
-                                        selection: sel,
-                                    });
-                                }
-                            }
-                            Err(_) => notices.push(Notice::NonLinearSelectionInvalid),
-                        }
-                    }
-                }
-                unhandled |= !known;
-            }
-            for pre in &period.preselections {
-                if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
-                    let key = (period.id.clone(), pre.id.clone());
-                    preselection_keys.insert(key.clone());
-                    if self.supplementary_seen.insert(key) {
-                        out.push(Output::SupplementaryVideo {
-                            period: index,
-                            video,
-                        });
-                    }
-                }
-            }
-        }
-        for n in notices {
+        let scan = scan_mpd_events(
+            mpd,
+            &period_timings(mpd),
+            &mut self.selections_seen,
+            &mut self.supplementary_seen,
+        );
+        for n in scan.notices {
             self.notice_once(n);
         }
-        self.prune_alt_events(&alt_periods, &alt_events);
-        for (period, event, status) in received {
+        self.prune_alt_events(&scan.alt_periods, &scan.alt_events);
+        for (period, event, status) in scan.received {
             self.receive_alt_event(period, event, status);
         }
         self.selections_seen
-            .retain(|key| selection_keys.contains(key));
+            .retain(|key| scan.selection_keys.contains(key));
         self.supplementary_seen
-            .retain(|key| preselection_keys.contains(key));
+            .retain(|key| scan.preselection_keys.contains(key));
         self.alt_apply_update(self.last_now);
-        for o in out {
+        for o in scan.out {
             self.outputs.push_back(o);
         }
-        unhandled
+        scan.unhandled
     }
 
     /// The MPD URL given to [`DashClient::new`].
@@ -3614,3 +3546,131 @@ fn prune_track_ids<'a>(
 
 #[cfg(test)]
 mod tests;
+
+/// What one pass over an MPD's event streams and preselections found: the
+/// outputs to emit, the notices to raise once, the alternative-MPD events to
+/// receive, and the keys that are still live (anything else is pruned).
+#[derive(Default)]
+struct MpdScan {
+    out: Vec<Output>,
+    notices: Vec<Notice>,
+    received: Vec<(
+        usize,
+        crate::alt_mpd::AltEvent,
+        Option<broadcast_dash::EventStatus>,
+    )>,
+    alt_periods: BTreeSet<crate::client::engine::alt::PeriodKey>,
+    alt_events: BTreeSet<u64>,
+    selection_keys: BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    preselection_keys: BTreeSet<(Option<String>, Option<String>)>,
+    unhandled: bool,
+}
+
+/// Walk every period's `EventStream`s and `Preselection`s once. `*_seen` are
+/// the engine's own "already emitted" sets, taken by reference so this needs
+/// no borrow of the whole engine while the MPD is borrowed.
+fn scan_mpd_events(
+    mpd: &Mpd,
+    timings: &[crate::timing::period::PeriodTiming],
+    selections_seen: &mut BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    supplementary_seen: &mut BTreeSet<(Option<String>, Option<String>)>,
+) -> MpdScan {
+    let mut scan = MpdScan {
+        unhandled: mpd.features.inband_event_stream,
+        ..MpdScan::default()
+    };
+    for (index, period) in mpd.periods.iter().enumerate() {
+        if let Some(key) = alt::period_key(mpd, index) {
+            scan.alt_periods.insert(key);
+        }
+        let length = timings
+            .get(index)
+            .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
+        for stream in &period.event_streams {
+            let mut known = false;
+            for event in &stream.events {
+                known |= scan_event(
+                    index,
+                    period,
+                    stream,
+                    event,
+                    length,
+                    selections_seen,
+                    &mut scan,
+                );
+            }
+            scan.unhandled |= !known;
+        }
+        for pre in &period.preselections {
+            if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
+                let key = (period.id.clone(), pre.id.clone());
+                scan.preselection_keys.insert(key.clone());
+                if supplementary_seen.insert(key) {
+                    scan.out.push(Output::SupplementaryVideo {
+                        period: index,
+                        video,
+                    });
+                }
+            }
+        }
+    }
+    scan
+}
+
+/// One `Event`: an alternative-MPD event, a non-linear selection, or neither.
+/// `true` means this crate understood it.
+fn scan_event(
+    index: usize,
+    period: &broadcast_dash::Period,
+    stream: &broadcast_dash::EventStream,
+    event: &broadcast_dash::StreamEvent,
+    length: Option<core::time::Duration>,
+    selections_seen: &mut BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    scan: &mut MpdScan,
+) -> bool {
+    if let Some(alt) = crate::alt_mpd::AltEvent::from_mpd(stream, event, length) {
+        if alt_event_uses_url(event) {
+            scan.notices.push(Notice::AlternativeMpdUrlAttribute);
+        }
+        match alt {
+            Ok(alt) => {
+                scan.alt_events.insert(alt.id);
+                scan.received.push((index, alt, event.status));
+            }
+            Err(_) => scan.notices.push(Notice::AlternativeMpdEventInvalid),
+        }
+        return true;
+    }
+    let Some(sel) = crate::nonlinear::NonLinearSelection::from_mpd(stream, event) else {
+        return false;
+    };
+    match sel {
+        Ok(sel) => {
+            let key = (period.id.clone(), sel.id, sel.start);
+            scan.selection_keys.insert(key.clone());
+            if selections_seen.insert(key) {
+                scan.out.push(Output::NonLinearSelection {
+                    period: index,
+                    period_id: period.id.clone(),
+                    selection: sel,
+                });
+            }
+        }
+        Err(_) => scan.notices.push(Notice::NonLinearSelectionInvalid),
+    }
+    true
+}
+
+/// An alternative-MPD event that points at its MPD by `@url` rather than by
+/// the `@id` this client resolves.
+fn alt_event_uses_url(event: &broadcast_dash::StreamEvent) -> bool {
+    matches!(
+        &event.payload,
+        Some(broadcast_dash::EventPayload::InsertPresentation(a))
+            if a.uri_attribute == broadcast_dash::UriAttribute::Url
+    ) || matches!(
+        &event.payload,
+        Some(broadcast_dash::EventPayload::ReplacePresentation(r))
+            if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
+    )
+}
