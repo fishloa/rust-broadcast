@@ -108,7 +108,7 @@ fn first_crc_verified_frame_after(es: &[u8], after: usize) -> Option<Vec<u8>> {
             let len = (usize::from(info.frmsiz()) + 1) * 2;
             if es
                 .get(off..off + len)
-                .is_some_and(broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok)
+                .is_some_and(broadcast_bitstream::ac3_syncframe::frame_crc_ok)
             {
                 if off > after {
                     return es.get(off..off + len).map(<[u8]>::to_vec);
@@ -151,7 +151,7 @@ fn the_real_eac3_frame_after_a_false_header_is_recovered() {
         );
         for sample in &track.samples {
             assert!(
-                broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok(&sample.data),
+                broadcast_bitstream::ac3_syncframe::frame_crc_ok(&sample.data),
                 "{name}: every delivered syncframe passes its crc2"
             );
         }
