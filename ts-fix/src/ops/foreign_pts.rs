@@ -41,15 +41,19 @@
 //!   `offset = PTS - PCR`, reported as [`ForeignPtsEvent::Locked`].
 //! - While locked, each PES PTS is rewritten to `PTS - offset + lead` (a DTS
 //!   is shifted by the same amount), so the inserter's own spacing is kept
-//!   and the rewritten PTS sits `lead` ahead of the programme PCR. The
-//!   residual (the rewritten PTS against the PCR) must stay within `drift`;
-//!   one that leaves it re-learns the offset from that PES, reported as
-//!   [`ForeignPtsEvent::Relearned`].
+//!   and the rewritten PTS sits `lead` ahead of the programme PCR. The first
+//!   PES that locks the PID is rewritten too: it is the first one the
+//!   component can correct. The residual (the rewritten PTS against the
+//!   target `PCR + lead`) must stay within `drift`; one that leaves it
+//!   re-learns the offset from that PES, reported as
+//!   [`ForeignPtsEvent::Relearned`]. The target includes `lead`, so `drift`
+//!   bounds the error against it, not against the raw PCR: `lead` may be
+//!   larger than `drift` without re-learning on every PES.
 //! - A `discontinuity_indicator` on the programme's PCR PID (§2.4.3.5), or an
 //!   unflagged PCR step outside `pcr_jump`, starts a new PCR time base: the
-//!   old anchors are dropped and the PID's lock is released
-//!   ([`ForeignPtsEvent::Released`]) until a PES start after the break
-//!   decides again.
+//!   old anchors are dropped and each lock is released
+//!   ([`ForeignPtsEvent::Released`]) until a PES start after the break locks
+//!   again ([`ForeignPtsEvent::Locked`], not `Relearned`).
 //!
 //! # The wire
 //!
@@ -124,8 +128,9 @@ const PAT_PID_VALUE: u16 = 0;
 /// use ts_fix::ForeignPtsBounds;
 ///
 /// // A PTS more than 2 s from the PCR is a foreign clock; rewritten to sit
-/// // 0.2 s ahead of it; the lock holds while it stays within 2 s.
-/// let bounds = ForeignPtsBounds::new(180_000, 18_000, 180_000, 90_000);
+/// // 0.2 s ahead of it; the lock holds while the rewritten PTS stays within
+/// // 0.1 s of that target (PCR + lead).
+/// let bounds = ForeignPtsBounds::new(180_000, 18_000, 9_000, 90_000);
 /// ```
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,12 +141,15 @@ pub struct ForeignPtsBounds {
     /// Where the rewritten PTS is placed relative to the programme PCR
     /// (90 kHz ticks, signed).
     pub lead: i64,
-    /// The largest distance (90 kHz ticks) between the rewritten PTS and the
-    /// programme PCR that keeps the lock; beyond it the offset is re-learned.
+    /// The largest distance (90 kHz ticks) between the rewritten PTS and its
+    /// target `PCR + lead` that keeps the lock; beyond it the offset is
+    /// re-learned from that PES. It bounds the error against the target, not
+    /// the raw PCR, so it may be smaller than `lead`.
     pub drift: i64,
     /// The largest forward PCR step (90 kHz ticks) treated as an ordinary
     /// step; a larger step without `discontinuity_indicator` starts a new PCR
-    /// time base.
+    /// time base, releasing each lock ([`ForeignPtsEvent::Released`]); the
+    /// next implausible PES locks again ([`ForeignPtsEvent::Locked`]).
     pub pcr_jump: u64,
 }
 
@@ -196,7 +204,8 @@ pub enum RelearnReason {
     /// A new PCR time base began: an unflagged PCR step exceeded the
     /// caller's PCR-jump bound.
     PcrJump,
-    /// The rewritten PTS left the caller's drift bound of the programme PCR.
+    /// The rewritten PTS left the caller's drift bound of its target
+    /// (`PCR + lead`).
     Drift,
 }
 
@@ -661,11 +670,12 @@ impl ForeignPtsRestamp {
                 let offset = delta;
                 self.set_lock(pid, Some(offset));
                 self.events.push(ForeignPtsEvent::Locked { pid, offset });
-                return None;
+                offset
             }
             Some(offset) => {
                 let rewritten = add_signed(header.pts.timestamp, shift(offset, self.bounds.lead));
-                if signed_distance(pcr, rewritten).abs() <= self.bounds.drift {
+                let target = add_signed(pcr, self.bounds.lead);
+                if signed_distance(target, rewritten).abs() <= self.bounds.drift {
                     offset
                 } else {
                     self.set_lock(pid, Some(delta));

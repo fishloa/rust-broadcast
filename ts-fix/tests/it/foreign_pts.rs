@@ -285,15 +285,10 @@ fn rai_teletext_foreign_pts_locks_and_rewrites() {
             assert_eq!(n, 0);
             continue;
         };
-        if n == 1 {
-            // The locking PES passes through untouched.
-            assert_eq!(
-                new_pts, old_pts,
-                "PES {n}: the locking PES is not rewritten"
-            );
-            continue;
-        }
-        assert_ne!(new_pts, old_pts, "PES {n}: rewritten once locked");
+        assert_ne!(
+            new_pts, old_pts,
+            "PES {n}: rewritten, including the locking PES at n == 1"
+        );
         let residual = signed_distance(pcr, new_pts);
         assert!(
             residual.abs() <= bound,
@@ -309,7 +304,7 @@ fn rai_teletext_foreign_pts_locks_and_rewrites() {
             signed_distance(pcr, old_pts).abs() > BOUNDS.plausibility,
             "PES {n}: the input PTS was implausible"
         );
-        if n >= 3 {
+        if n >= 2 {
             let old_delta = signed_distance(before[n - 1].1, old_pts);
             let new_delta = signed_distance(after[n - 1].1, new_pts);
             assert_eq!(new_delta, old_delta, "inter-PES spacing changed at {n}");
@@ -354,7 +349,12 @@ fn rai_teletext_foreign_pts_locks_and_rewrites() {
             "packet {i}: prefix changed"
         );
         if b == a {
-            // Pass-through before the lock and for the locking PES itself.
+            // Pass-through before the lock: only the first teletext PES, which
+            // starts before two PCRs have been seen.
+            assert_eq!(
+                i, 27,
+                "packet {i}: unchanged teletext PES after the PCR is known"
+            );
             continue;
         }
         let expected_pts = add_signed(old_marked.timestamp, BOUNDS.lead - offset);
@@ -409,7 +409,7 @@ fn observe_matches_process_and_only_marks_teletext_pes_starts_after_lock() {
     }
     // The capture's first teletext PES starts at packet 27, before two PCRs
     // have been seen on the PCR PID; the second (packet 130) locks the PID and
-    // is left untouched; every later teletext PES start is returned.
+    // is rewritten with every later teletext PES start.
     let teletext_pes: Vec<usize> = input
         .chunks_exact(TS_PACKET_SIZE)
         .enumerate()
@@ -419,8 +419,38 @@ fn observe_matches_process_and_only_marks_teletext_pes_starts_after_lock() {
     assert_eq!(teletext_pes[0], 27);
     assert_eq!(
         marked,
-        teletext_pes[2..],
-        "every PES start after the locking one is marked and nothing else"
+        teletext_pes[1..],
+        "the locking PES start and every later one is marked and nothing else"
+    );
+}
+
+#[test]
+fn lead_larger_than_drift_keeps_one_lock() {
+    let input = load(RAI);
+    if input.is_empty() {
+        return;
+    }
+    // lead 1 s, drift 0.1 s: the drift bounds the error against the target
+    // `PCR + lead`, so a lead larger than the drift must not re-learn.
+    let wide_lead = BOUNDS
+        .with_lead(PTS_HZ as i64)
+        .with_drift(PTS_HZ as i64 / 10);
+    let (_, events) = run_process(&input, wide_lead);
+    let locked = events
+        .iter()
+        .filter(|e| matches!(e, ForeignPtsEvent::Locked { .. }))
+        .count();
+    let relearned = events
+        .iter()
+        .filter(|e| matches!(e, ForeignPtsEvent::Relearned { .. }))
+        .count();
+    assert_eq!(locked, 1, "exactly one lock expected: {events:?}");
+    assert_eq!(relearned, 0, "no re-learn expected: {events:?}");
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(e, ForeignPtsEvent::Unrewritable { .. })),
+        "{events:?}"
     );
 }
 
