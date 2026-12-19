@@ -51,11 +51,12 @@ fn windowed_peak(bytes: &[u8], read_window: Option<NonZeroUsize>) -> (ProfileSam
 
 #[test]
 fn sequential_progressive_mp4_holds_one_read_window_not_the_whole_file() {
-    let bytes = test_fixtures::require_bytes(
+    let Some(bytes) = test_fixtures::require_bytes(
         "video/dolby-vision/iphone18promax-dv-p8.4-2160p30-7s.mp4",
         "progressive_mp4_peak",
-    )
-    .expect("fixture must be present");
+    ) else {
+        return;
+    };
     let (profile, delivered) = windowed_peak(&bytes, None);
     assert!(delivered > 0);
     eprintln!(
