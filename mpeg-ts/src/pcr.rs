@@ -197,19 +197,19 @@ pub enum Placement {
         /// The anchor's stream byte position.
         previous_pos: u64,
     },
-    /// A flagged PCR or one outside `max_step`: it starts a new time base, at
-    /// the time the timeline stood at at its byte position, the last measured
-    /// rate carried on from the anchor it replaced. `event` is the
-    /// [`PcrEvent`] reported for it.
+    /// A flagged PCR or one outside `max_step` (or the first on a new
+    /// `PCR_PID`): it starts a new time base at the time the timeline stood at
+    /// at its byte position, the last measured rate carried on from the
+    /// previous anchor. `event` is the [`PcrEvent`] reported for it.
     Reanchored {
         /// The timeline's time at this PCR, where the new time base starts;
         /// the next PCR advances from here by its own delta.
         time: i128,
         /// The stream byte position of the packet.
         pos: u64,
-        /// The timeline's time at the anchor it replaced.
+        /// The timeline's time at the previous anchor.
         previous_time: i128,
-        /// That anchor's stream byte position.
+        /// The previous anchor's stream byte position.
         previous_pos: u64,
         /// The report: [`PcrEvent::Discontinuity`], [`PcrEvent::PidChange`]
         /// or [`PcrEvent::Jump`].
@@ -413,11 +413,11 @@ impl PcrTimeline {
 
     /// Place one PCR the caller has already read, without pushing the stream
     /// again: the PCR is read from the packet starting at stream byte index
-    /// `packet`, its 27 MHz time is `clock` and its `discontinuity_indicator`
-    /// is `discontinuity`. A caller that parses every packet itself knows
-    /// which PID is its `PCR_PID` and places each PCR packet on that PID this
-    /// way instead of handing the whole stream to [`push`](Self::push) a
-    /// second time.
+    /// `packet` (the packet's first byte), its 27 MHz time is `clock` and its
+    /// `discontinuity_indicator` is `discontinuity`. A caller that parses
+    /// every packet itself knows which PID is its `PCR_PID` and places each
+    /// PCR packet on that PID this way instead of handing the whole stream to
+    /// [`push`](Self::push) a second time.
     ///
     /// The placement is the one `push` would make for that packet at that
     /// byte index: the first PCR anchors, a flagged PCR or a step outside

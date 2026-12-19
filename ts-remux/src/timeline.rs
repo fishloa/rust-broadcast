@@ -1,26 +1,34 @@
 //! One input's timeline on the output clock.
 //!
 //! The first PCR of the input's master PCR PID is the anchor: the output tick at which it may first
-//! leave. Each later master PCR advances the timeline by its own modular distance (read across the
-//! wrap by `broadcast_common::clock33`), and the packets between two PCRs are placed by linear
-//! interpolation over their position in the input. A step that is not forward, or wider than the
-//! caller's limit without a `discontinuity_indicator` is not adopted at once: it becomes a candidate,
-//! and the timeline re-anchors only when the next PCR carries on from it (a corrupt single PCR never
-//! gets that confirmation).
+//! leave. Each later master PCR advances the timeline by its own modular distance, and the packets
+//! between two PCRs are placed by linear interpolation over their position in the input. The
+//! anchoring, the 42-bit unwrap, the re-anchoring on a discontinuity (flagged, or an unflagged step
+//! wider than the caller's limit) and the time of every PCR are [`mpeg_ts::pcr::PcrTimeline`]'s;
+//! this type maps an input position to an output tick and keeps the per-PID output PCR offset.
 
 use alloc::collections::{BTreeMap, BTreeSet};
+use core::time::Duration;
 
-use broadcast_common::clock33::pcr_signed_distance;
+use broadcast_common::clock33::Clock27;
+use mpeg_ts::pcr::{PCR_BASE_LAST_BYTE, PcrTimeline, Placement};
 use mpeg_ts::pid::Pid;
+use mpeg_ts::ts::{TS_PACKET_SIZE, TsPacket};
 
-#[derive(Debug, Default)]
+/// A PID no programme names: [`PcrTimeline`] reads no PCR until the master PID is set.
+const NO_PCR_PID: Pid = Pid::from_const(0x1FFF);
+
+#[derive(Debug)]
 pub(crate) struct Timeline {
+    clock: PcrTimeline,
+    master: Option<Pid>,
     anchor: Option<u64>,
-    offset: u64,
-    last_idx: u64,
-    last_pcr: u64,
+    /// The input 27 MHz time the first anchor (or the last re-anchor) was at: input PCR times
+    /// map to output ticks by their difference from it.
+    origin: i128,
+    /// The output tick of the last anchor (the timeline time `origin`).
+    anchor_base: u64,
     last_ideal: u64,
-    candidate: Option<u64>,
     pub(crate) k: BTreeMap<Pid, u64>,
     pub(crate) reset: BTreeSet<Pid>,
 }
@@ -30,7 +38,8 @@ pub(crate) struct Timeline {
 pub(crate) enum Step {
     /// The first PCR: every waiting packet leaves at `ideal`.
     Anchored { ideal: u64 },
-    /// A flagged discontinuity: waiting packets leave at `old_ideal`, then the timeline restarts.
+    /// A flagged discontinuity or a jump: waiting packets leave at `old_ideal`, then the timeline
+    /// restarts.
     Reanchored { ideal: u64, old_ideal: u64 },
     /// Waiting packets between `prev_idx` and `idx` are interpolated from `prev_ideal` to `ideal`.
     Advanced {
@@ -40,6 +49,21 @@ pub(crate) enum Step {
     },
     /// The PCR is not adopted and the packet waits for the next one.
     Ignored,
+}
+
+impl Default for Timeline {
+    fn default() -> Self {
+        Self {
+            clock: PcrTimeline::new(NO_PCR_PID, Duration::ZERO),
+            master: None,
+            anchor: None,
+            origin: 0,
+            anchor_base: 0,
+            last_ideal: 0,
+            k: BTreeMap::new(),
+            reset: BTreeSet::new(),
+        }
+    }
 }
 
 impl Timeline {
@@ -57,17 +81,31 @@ impl Timeline {
 
     pub(crate) fn restart(&mut self, pcr_pids: &BTreeSet<Pid>) {
         self.anchor = None;
-        self.offset = 0;
         self.reset.extend(pcr_pids.iter().copied());
     }
 
-    fn set_anchor(&mut self, idx: u64, pcr: u64, anchor_tick: u64) -> u64 {
+    /// The output tick an input PCR of timeline time `time` takes: the time offset by the
+    /// anchor this timeline maps into the output (`origin` at `anchor_base`).
+    fn output_tick(&self, time: i128) -> u64 {
+        let shifted = (time - self.origin).saturating_add(i128::from(self.anchor_base));
+        u64::try_from(shifted).unwrap_or(u64::MAX)
+    }
+
+    /// The first anchor, or a re-anchor of the input timeline: the PCR's stream 27 MHz time
+    /// `time` is at output tick `anchor_tick` (never earlier than the last tick), and every
+    /// waiting packet without a time leaves at that tick.
+    fn anchor_at(
+        &mut self,
+        anchor_tick: u64,
+        time: i128,
+        stamp: &mut impl FnMut(u64, Option<(u64, u64)>),
+    ) -> u64 {
         let ideal = anchor_tick.max(self.last_ideal);
         self.anchor = Some(ideal);
-        self.offset = 0;
-        self.last_idx = idx;
-        self.last_pcr = pcr;
+        self.origin = time;
+        self.anchor_base = ideal;
         self.last_ideal = ideal;
+        stamp(ideal, None);
         ideal
     }
 
@@ -80,57 +118,92 @@ impl Timeline {
         self.last_ideal
     }
 
+    /// The input's master PCR PID is `pid`: [`PcrTimeline`] reads its PCRs and treats an
+    /// unflagged step above `max_step` as a new time base.
+    pub(crate) fn set_master(&mut self, pid: Pid, max_step: Duration) {
+        if self.master != Some(pid) {
+            self.clock = PcrTimeline::new(pid, max_step);
+            self.master = Some(pid);
+        }
+        self.origin = 0;
+        self.anchor = None;
+    }
+
+    /// Places `pkt`, the packet at input position `idx`, on [`PcrTimeline`], and stamps the
+    /// waiting packets: all at the new anchor's tick, or from `prev_idx` at `prev_ideal` to
+    /// `idx` at `ideal` by [`interpolate`].
     pub(crate) fn master_pcr(
         &mut self,
+        pkt: &[u8; TS_PACKET_SIZE],
+        pid: Pid,
         idx: u64,
-        pcr: u64,
-        flagged: bool,
         anchor_tick: u64,
-        limit_ticks: u64,
+        stamp: &mut impl FnMut(u64, Option<(u64, u64)>),
     ) -> Step {
-        let Some(base) = self.anchor else {
-            return Step::Anchored {
-                ideal: self.set_anchor(idx, pcr, anchor_tick),
-            };
-        };
-        if flagged {
-            let old_ideal = self.last_ideal;
-            return Step::Reanchored {
-                ideal: self.set_anchor(idx, pcr, anchor_tick),
-                old_ideal,
-            };
-        }
-        let step = pcr_signed_distance(self.last_pcr, pcr);
-        if step <= 0 || step.unsigned_abs() > limit_ticks {
-            let confirms = self.candidate.is_some_and(|c| {
-                let onward = pcr_signed_distance(c, pcr);
-                onward > 0 && onward.unsigned_abs() <= limit_ticks
-            });
-            if confirms {
-                self.candidate = None;
-                let old_ideal = self.last_ideal;
-                return Step::Reanchored {
-                    ideal: self.set_anchor(idx, pcr, anchor_tick),
-                    old_ideal,
-                };
-            }
-            self.candidate = Some(pcr);
+        if self.master != Some(pid) {
             return Step::Ignored;
         }
-        self.candidate = None;
-        self.offset = self.offset.saturating_add(step.unsigned_abs());
-        let prev_idx = self.last_idx;
-        let prev_ideal = self.last_ideal;
-        self.last_idx = idx;
-        self.last_pcr = pcr;
-        let ideal = base.saturating_add(self.offset).max(prev_ideal);
-        self.last_ideal = ideal;
-        Step::Advanced {
-            ideal,
-            prev_idx,
-            prev_ideal,
+        let Some((clock, discontinuity)) = pcr_of(pkt) else {
+            return Step::Ignored;
+        };
+        let Some(placed) = self
+            .clock
+            .place(packet_byte(idx), clock, discontinuity, &mut |_| {})
+        else {
+            return Step::Ignored;
+        };
+        match placed {
+            Placement::Anchored { time, .. } => {
+                let ideal = self.anchor_at(anchor_tick, time, stamp);
+                Step::Anchored { ideal }
+            }
+            Placement::Followed { .. } if self.anchor.is_none() => {
+                let time = i128::from(clock.ticks());
+                let ideal = self.anchor_at(anchor_tick, time, stamp);
+                Step::Anchored { ideal }
+            }
+            Placement::Followed {
+                time,
+                previous_time,
+                previous_pos,
+                ..
+            } => {
+                let prev_idx = index_of(previous_pos);
+                let prev_ideal = self.output_tick(previous_time);
+                let ideal = self.output_tick(time).max(prev_ideal);
+                stamp(ideal, Some((prev_idx, prev_ideal)));
+                self.origin = time;
+                self.anchor_base = ideal;
+                self.last_ideal = ideal;
+                Step::Advanced {
+                    ideal,
+                    prev_idx,
+                    prev_ideal,
+                }
+            }
+            Placement::Reanchored { time, .. } => {
+                let old_ideal = self.last_ideal;
+                let ideal = self.anchor_at(anchor_tick, time, stamp);
+                Step::Reanchored { ideal, old_ideal }
+            }
+            _ => Step::Ignored,
         }
     }
+}
+
+fn pcr_of(pkt: &[u8; TS_PACKET_SIZE]) -> Option<(Clock27, bool)> {
+    let ts = TsPacket::parse(pkt).ok()?;
+    let af = ts.adaptation_field()?.ok()?;
+    let clock = af.pcr?.to_clock27().ok()?;
+    Some((clock, af.discontinuity_indicator))
+}
+
+fn packet_byte(idx: u64) -> u64 {
+    idx.saturating_mul(TS_PACKET_SIZE as u64)
+}
+
+fn index_of(byte_pos: u64) -> u64 {
+    byte_pos.saturating_sub(PCR_BASE_LAST_BYTE) / TS_PACKET_SIZE as u64
 }
 
 /// The ideal time of the packet at input position `idx` between two PCR packets.
@@ -156,18 +229,52 @@ pub(crate) fn interpolate(
 mod tests {
     use super::*;
     use broadcast_common::clock33::PCR_WRAP_27MHZ;
+    use mpeg_ts::ts::Pcr;
 
     const LIMIT: u64 = 2_700_000;
 
+    fn pcr_packet(pid: Pid, ticks: u64, discontinuity: bool) -> [u8; TS_PACKET_SIZE] {
+        let mut pkt = [0xFF; TS_PACKET_SIZE];
+        pkt[0] = 0x47;
+        pkt[1] = u8::try_from(pid.value() >> 8).unwrap_or(0);
+        pkt[2] = u8::try_from(pid.value() & 0xFF).unwrap_or(0);
+        pkt[3] = 0x20;
+        pkt[4] = 183;
+        pkt[5] = if discontinuity { 0x90 } else { 0x10 };
+        let pcr = Pcr::from_27mhz(ticks % PCR_WRAP_27MHZ).expect("a valid PCR");
+        pkt[6..12].copy_from_slice(&pcr.to_field_bytes());
+        pkt
+    }
+
+    fn timeline(pid: Pid) -> Timeline {
+        let mut t = Timeline::default();
+        t.set_master(pid, Duration::from_micros(LIMIT / 27));
+        t
+    }
+
+    const MASTER: Pid = Pid::from_const(0x100);
+
     #[test]
     fn the_first_pcr_anchors_and_later_ones_advance_by_their_distance() {
-        let mut t = Timeline::default();
+        let mut t = timeline(MASTER);
         assert_eq!(
-            t.master_pcr(0, 1000, false, 500, LIMIT),
+            t.master_pcr(
+                &pcr_packet(MASTER, 1000, false),
+                MASTER,
+                0,
+                500,
+                &mut |_, _| {}
+            ),
             Step::Anchored { ideal: 500 }
         );
         assert_eq!(
-            t.master_pcr(10, 1000 + 270_000, false, 9_999, LIMIT),
+            t.master_pcr(
+                &pcr_packet(MASTER, 1000 + 270_000, false),
+                MASTER,
+                10,
+                9_999,
+                &mut |_, _| {}
+            ),
             Step::Advanced {
                 ideal: 500 + 270_000,
                 prev_idx: 0,
@@ -178,51 +285,103 @@ mod tests {
     }
 
     #[test]
-    fn the_wrap_is_a_small_forward_step() {
-        let mut t = Timeline::default();
-        t.master_pcr(0, PCR_WRAP_27MHZ - 100, false, 0, LIMIT);
-        assert!(matches!(
-            t.master_pcr(1, 200, false, 0, LIMIT),
-            Step::Advanced { ideal: 300, .. }
-        ));
+    fn a_flagged_discontinuity_reanchors_and_waiting_packets_leave_at_the_old_time() {
+        let mut t = timeline(MASTER);
+        t.master_pcr(
+            &pcr_packet(MASTER, 1000, false),
+            MASTER,
+            0,
+            0,
+            &mut |_, _| {},
+        );
+        t.master_pcr(
+            &pcr_packet(MASTER, 1000 + 270_000, false),
+            MASTER,
+            5,
+            0,
+            &mut |_, _| {},
+        );
+        let before = t.last_ideal();
+        assert_eq!(
+            t.master_pcr(
+                &pcr_packet(MASTER, 50_000_000, true),
+                MASTER,
+                9,
+                0,
+                &mut |_, _| {}
+            ),
+            Step::Reanchored {
+                ideal: before,
+                old_ideal: before
+            }
+        );
     }
 
     #[test]
-    fn an_unflagged_jump_waits_for_confirmation_and_a_flagged_one_reanchors() {
-        let fresh = || {
-            let mut t = Timeline::default();
-            t.master_pcr(0, 0, false, 0, LIMIT);
-            t.master_pcr(1, 100_000, false, 0, LIMIT);
-            t
-        };
-        let mut t = fresh();
-        assert_eq!(
-            t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT),
-            Step::Ignored
+    fn an_unflagged_jump_wider_than_the_limit_reanchors_at_the_next_pcr() {
+        let mut t = timeline(MASTER);
+        t.master_pcr(
+            &pcr_packet(MASTER, 1000, false),
+            MASTER,
+            0,
+            0,
+            &mut |_, _| {},
         );
-        assert!(matches!(
-            t.master_pcr(3, 100_000 + LIMIT + 2_000, false, 0, LIMIT),
-            Step::Reanchored {
-                old_ideal: 100_000,
-                ..
-            }
-        ));
-        let mut t = fresh();
+        let jumped = 1000 + LIMIT + 1;
         assert_eq!(
-            t.master_pcr(2, 100_000 + LIMIT + 1, false, 0, LIMIT),
-            Step::Ignored
-        );
-        assert!(matches!(
-            t.master_pcr(3, 200_000, false, 0, LIMIT),
-            Step::Advanced { .. }
-        ));
-        let mut t = fresh();
-        assert!(matches!(
-            t.master_pcr(2, 50_000_000, true, 0, LIMIT),
+            t.master_pcr(
+                &pcr_packet(MASTER, jumped, false),
+                MASTER,
+                5,
+                0,
+                &mut |_, _| {}
+            ),
             Step::Reanchored {
-                old_ideal: 100_000,
-                ..
+                ideal: 0,
+                old_ideal: 0
             }
-        ));
+        );
+        assert_eq!(
+            t.master_pcr(
+                &pcr_packet(MASTER, jumped + 270_000, false),
+                MASTER,
+                9,
+                0,
+                &mut |_, _| {}
+            ),
+            Step::Advanced {
+                ideal: 270_000,
+                prev_idx: 5,
+                prev_ideal: 0
+            }
+        );
+    }
+
+    #[test]
+    fn a_pcr_wrap_is_a_small_forward_step() {
+        let mut t = timeline(MASTER);
+        t.master_pcr(
+            &pcr_packet(MASTER, PCR_WRAP_27MHZ - 100, false),
+            MASTER,
+            0,
+            0,
+            &mut |_, _| {},
+        );
+        let mut stamped = 0;
+        assert_eq!(
+            t.master_pcr(
+                &pcr_packet(MASTER, 200, false),
+                MASTER,
+                1,
+                0,
+                &mut |at, _| { stamped = at }
+            ),
+            Step::Advanced {
+                ideal: 300,
+                prev_idx: 0,
+                prev_ideal: 0
+            }
+        );
+        assert_eq!(stamped, 300);
     }
 }

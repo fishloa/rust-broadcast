@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- The input timeline is now `mpeg_ts::pcr::PcrTimeline` instead of a private copy: anchoring, 42-bit unwrap, re-anchoring on a flagged or unflagged PCR jump and the time of each PCR all come from `mpeg-ts`, and `ts-remux` only maps a PCR time to an output tick and interpolates the packets between two PCRs. Output is byte-identical (#5021).
 
 ## [0.2.1] - 2026-12-17
 ### Changed
