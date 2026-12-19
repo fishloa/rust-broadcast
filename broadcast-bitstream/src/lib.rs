@@ -280,9 +280,9 @@ pub use ac3_syncframe::ec3_specific_box_from_syncframes;
 #[cfg(feature = "ac3")]
 pub use ac3_syncframe::{
     AC3_SAMPLES_PER_SYNCFRAME, AC3_SYNCWORD, Ac3SyncframeInfo, Ec3SplitFrame, Ec3SyncframeInfo,
-    SAMPLES_PER_AUDIO_BLOCK, ac3_crc16, eac3_frame_crc_ok, split_ac3_syncframe_ranges,
-    split_ac3_syncframes, split_ac3_syncframes_resyncing, split_eac3_syncframe_ranges,
-    split_eac3_syncframes,
+    SAMPLES_PER_AUDIO_BLOCK, ac3_crc16, ac3_frame_crc_ok, eac3_frame_crc_ok,
+    split_ac3_syncframe_ranges, split_ac3_syncframes, split_ac3_syncframes_resyncing,
+    split_eac3_syncframe_ranges, split_eac3_syncframes,
 };
 pub use annexb::{
     AnnexBNalIter, NAL_LENGTH_SIZE, NAL_LENGTH_SIZE_MINUS_ONE, ParameterSets,

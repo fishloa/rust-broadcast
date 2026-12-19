@@ -1202,22 +1202,18 @@ pub(super) fn advance_track(
                 && window.len() >= Eac3Sync::MIN_FRAME_LEN
             {
                 resolved = eac3_probe_result(window, Eac3Accept::BrokenChain);
-                // No CRC-valid access unit is held yet. Announce the track from
-                // the first (unverified) frame rather than wait for one: on a
-                // lossy capture intact frames can be minutes apart and every
-                // track behind this one in PMT order waits too. A verified frame
-                // is preferred whenever one is already held (the attempts
-                // above), and `bsmod` still comes from one when the window has
-                // it (`eac3_probe_result`).
-                if resolved.is_none() {
-                    resolved = eac3_probe_result(window, Eac3Accept::UnverifiedBrokenChain);
-                }
+                // No CRC-verified frame is held yet: nothing of this stream
+                // could be delivered (a syncframe that fails its `crc2` is
+                // never delivered, #5053), so the track is not announced from
+                // an unverified frame — it resolves from the first frame that
+                // verifies. The frame-count backstop accepts a verified
+                // access unit whose data ends after it.
                 if resolved.is_none()
-                    && let Some(start) = first_eac3_independent_offset(window, false)
+                    && let Some(start) = first_eac3_independent_offset(window, true)
                     && Ec3SyncframeInfo::from_es_all(&window[start..]).len()
                         >= EAC3_PROBE_MAX_FRAMES
                 {
-                    resolved = eac3_probe_result(window, Eac3Accept::Anything);
+                    resolved = eac3_probe_result(window, Eac3Accept::VerifiedOpen);
                 }
             }
             stream.probe_tail = if resolved.is_some() {

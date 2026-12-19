@@ -3,40 +3,52 @@
 //! only units that arrived whole, `DeliverFlagged` adds the damaged ones, each
 //! flagged, and every sample `Drop` delivers is present, byte for byte, in the
 //! `DeliverFlagged` output.
+//!
+//! Since #5053 a damaged AC-3 / E-AC-3 PES unit is salvaged frame by frame
+//! under either policy: each syncframe whose `crc2` verifies is delivered and
+//! only the broken ones are dropped (each reported as an `audio frame`
+//! `Damage`). On this capture nearly every E-AC-3 frame fails its CRC, so the
+//! E-AC-3 PIDs now deliver a handful of CRC-valid frames instead of the
+//! whole-unit numbers of before, and an E-AC-3 PID with no CRC-valid frame
+//! (0x84) announces no track.
 
 use broadcast_core::damage::DamagePolicy;
 use broadcast_core::ids::TrackId;
 use test_harness::collect::{Collected, media_from_ts_units};
 use transmux::{AfdPersistence, UnitLossPolicy};
 
-/// `(PID, stream_type, units dropped)`: the three E-AC-3 PIDs (stream_type 6,
-/// private PES); the Data PIDs configure and report nothing.
-/// Each E-AC-3 PID's bounded units complete at their stated length before the
-/// lost packets are reached, so each counts one fewer dropped unit than before
-/// the `PesAssembler` change (131, 132: 22 -> 21).
-const EXPECTED_NEVER_INTACT: [(u16, Option<u8>, u64); 3] =
-    [(130, Some(6), 21), (131, Some(6), 21), (132, Some(6), 21)];
+/// `(PID, stream_type, units dropped)`: the E-AC-3 PID (stream_type 6,
+/// private PES) that is still never intact — every unit is damaged and no
+/// syncframe of any of them verifies its CRC (#5053), so it announces no
+/// track under `Drop`. PIDs 130 and 131 each deliver a CRC-valid syncframe
+/// from a damaged unit (below) and so have a track. The Data PIDs configure
+/// and report nothing.
+const EXPECTED_NEVER_INTACT: [(u16, Option<u8>, u64); 1] = [(132, Some(6), 21)];
 
 const CHUNK: usize = 64 * 1024;
 
-/// `(PID, samples, flagged)`: the three E-AC-3 PIDs (0x82 0x83 0x84) lose every
-/// unit to the decimation, so none announces a track under `Drop`. PID 0x8C
-/// (140) now yields 6 samples, not 1: each of its bounded PES
-/// (`PES_packet_length` 1 or 8 on `padding_stream`, 36 on its subtitle unit)
-/// closes at its stated length as a whole unit once its bytes are in, instead
-/// of being finished by the next PUSI and cut by whatever gap fell in between.
-const EXPECTED_DROP: [(u16, usize, usize); 3] = [(140, 6, 0), (170, 1, 0), (171, 2, 0)];
-/// PID 140 (0x8C) samples 8 -> 6 (flagged 7 -> 4) and the E-AC-3 PIDs
-/// 42/45/50 -> 20/23/25: a bounded PES now closes at its stated length, and a
-/// unit that cannot reach that length is discarded (the assembler's gap and
-/// short-unit drops) instead of being spliced up to the next PUSI. A bounded
-/// PES that is still short at end of stream is dropped too (`PesAssembler::flush`
-/// hands out only an unbounded unit), so the last unit of PID 130 and PID 132
-/// adds no frame: 20/25 -> 19/24.
-const EXPECTED_DELIVER_FLAGGED: [(u16, usize, usize); 6] = [
-    (130, 19, 19),
-    (131, 23, 23),
-    (132, 24, 24),
+/// `(PID, samples, flagged)`: under `Drop` the E-AC-3 PIDs 0x82 and 0x83 each
+/// deliver the one syncframe whose `crc2` verifies out of all their damaged
+/// units (#5053; before, every unit was dropped and neither had a track);
+/// 0x84 has no CRC-valid frame and no track. PID 0x8C (140) yields 6 samples,
+/// the bounded PES closing at their stated length; 170/171 are Data.
+const EXPECTED_DROP: [(u16, usize, usize); 5] = [
+    (130, 1, 0),
+    (131, 1, 0),
+    (140, 6, 0),
+    (170, 1, 0),
+    (171, 2, 0),
+];
+/// Under `DeliverFlagged` the damaged units are delivered flagged, and for
+/// the E-AC-3 codecs only their CRC-valid syncframes survive #5053: PID
+/// 0x82 delivers 1 and 0x83 delivers 2 syncframes (each verified), none of
+/// them flagged any more (a CRC-valid frame is not damaged); 0x84 has no
+/// CRC-valid frame and no track. (Before: 19/23/24 units delivered whole,
+/// flagged, every one failing its CRC.) PID 140 keeps its 6 samples, 4
+/// flagged.
+const EXPECTED_DELIVER_FLAGGED: [(u16, usize, usize); 5] = [
+    (130, 1, 0),
+    (131, 2, 0),
     (140, 6, 4),
     (170, 1, 0),
     (171, 2, 0),
@@ -236,10 +248,9 @@ fn the_cli_policy_changes_what_a_lossy_capture_packages() {
         };
         run_bytes(&bytes, &opts)
     };
-    assert!(
-        run(UnitLossPolicy::Drop).is_err(),
-        "every audio unit of the capture is damaged, so Drop has no media to package"
-    );
+    // #5053: under Drop the damaged E-AC-3 units still yield their CRC-valid
+    // syncframes, so the capture now packages under either policy.
+    run(UnitLossPolicy::Drop).expect("Drop packages the salvaged CRC-valid audio");
     run(UnitLossPolicy::DeliverFlagged).expect("DeliverFlagged packages the damaged audio");
 }
 
@@ -271,6 +282,12 @@ fn drop_reports_each_declared_stream_that_never_yielded_an_intact_unit() {
 
 #[test]
 fn deliver_flagged_and_a_lossless_stream_report_none() {
-    assert_eq!(never_intact(&demux(UnitLossPolicy::DeliverFlagged)), vec![]);
+    // Under `DeliverFlagged` the damaged E-AC-3 PID 0x84 still has no intact
+    // unit and no CRC-valid frame, so it is reported never intact (14 units);
+    // a lossless stream reports nothing.
+    assert_eq!(
+        never_intact(&demux(UnitLossPolicy::DeliverFlagged)),
+        vec![(132, Some(6), 14)]
+    );
     assert_eq!(never_intact(&lossless(UnitLossPolicy::Drop)), vec![]);
 }

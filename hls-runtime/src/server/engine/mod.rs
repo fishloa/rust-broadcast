@@ -956,7 +956,7 @@ fn ts_video_rate(
             .with_max_programs(whole)
             .with_max_es_pids(whole)
             .with_max_pes_total_bytes(whole)
-            .with_damaged_units(transmux::UnitLossPolicy::Drop),
+            .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged),
     );
     demux.feed(segment).ok()?;
     demux.finish().ok()?;

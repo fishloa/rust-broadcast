@@ -173,6 +173,11 @@ pub(super) fn first_eac3_independent_offset(data: &[u8], crc: bool) -> Option<us
     })
 }
 
+/// Bytes that are not the `0x0B77` syncword, appended after an access unit
+/// that ends the data so the verified-frame walk sees the chain end there
+/// ([`Eac3Accept::VerifiedOpen`]).
+const EAC3_PROBE_BREAK_BYTES: [u8; 2] = [0x00, 0x00];
+
 /// How sure an E-AC-3 probe must be that the first access unit is whole (and
 /// intact) before it builds a config from it (see [`eac3_probe_result`]).
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -186,12 +191,12 @@ pub(super) enum Eac3Accept {
     /// `Ec3SyncframeInfo::from_es_first_au_crc_verified`. Its own frames are
     /// still CRC-verified.
     BrokenChain,
-    /// [`Self::BrokenChain`] without the CRC requirement: the fallback for a
-    /// lossy capture that has shown no verified frame yet.
-    UnverifiedBrokenChain,
-    /// Whatever the access unit holds, unverified: end of input, or the
-    /// frame-count backstop ([`EAC3_PROBE_MAX_FRAMES`]).
-    Anything,
+    /// The CRC-verified access unit with the data ending right after it
+    /// (nothing follows): end of input, or the frame-count backstop
+    /// ([`EAC3_PROBE_MAX_FRAMES`]). Still CRC-verified: a config is never
+    /// built from a frame that fails its `crc2` (#5053 — such a frame is
+    /// never delivered).
+    VerifiedOpen,
 }
 
 /// Recover an E-AC-3 track config from `latest`.
@@ -216,18 +221,27 @@ pub(super) fn eac3_probe_result(
     latest: &[u8],
     accept: Eac3Accept,
 ) -> Option<(CodecConfig, Timescale, LiveKind)> {
-    let verified = matches!(accept, Eac3Accept::ChainVerified | Eac3Accept::BrokenChain);
+    let verified = matches!(
+        accept,
+        Eac3Accept::ChainVerified | Eac3Accept::BrokenChain | Eac3Accept::VerifiedOpen
+    );
     let start = first_eac3_independent_offset(latest, verified)?;
     let frames: alloc::vec::Vec<Ec3SyncframeInfo> = match accept {
-        Eac3Accept::Anything => Ec3SyncframeInfo::from_es_first_au(&latest[start..]),
         Eac3Accept::ChainVerified => {
             Ec3SyncframeInfo::from_es_first_au_crc_verified(&latest[start..], false)?
         }
         Eac3Accept::BrokenChain => {
             Ec3SyncframeInfo::from_es_first_au_crc_verified(&latest[start..], true)?
         }
-        Eac3Accept::UnverifiedBrokenChain => {
-            Ec3SyncframeInfo::from_es_first_au_or_broken_chain(&latest[start..])?
+        Eac3Accept::VerifiedOpen => {
+            // The data ends after the verified access unit (end of input):
+            // `from_es_first_au_crc_verified` only accepts an access unit a
+            // broken chain ends, so append two bytes that are not the
+            // syncword — the access unit the walk returns is the same, every
+            // frame of it CRC-verified.
+            let mut data = latest[start..].to_vec();
+            data.extend_from_slice(&EAC3_PROBE_BREAK_BYTES);
+            Ec3SyncframeInfo::from_es_first_au_crc_verified(&data, true)?
         }
     };
     let config = CodecConfig::eac3_from_syncframes(frames, &latest[start..])?;

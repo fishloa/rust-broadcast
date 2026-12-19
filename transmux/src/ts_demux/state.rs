@@ -190,6 +190,7 @@ pub(super) enum VideoCodec {
 /// Split-frame family for a [`LiveKind::Audio`] track — a PES access unit may
 /// carry more than one coded frame (issue #556); each is emitted immediately
 /// with its intrinsic duration (no lookahead needed, unlike video/data).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum AudioKind {
     Aac,
     Ac3,

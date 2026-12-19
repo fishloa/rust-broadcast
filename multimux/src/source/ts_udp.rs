@@ -62,7 +62,7 @@ impl TsUdpRoute {
             socket: broadcast_net::net::UdpOptions::default(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(None)),
         }
@@ -88,7 +88,7 @@ impl TsUdpRoute {
             socket: broadcast_net::net::UdpOptions::default(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             prebound: std::sync::Arc::new(parking_lot::Mutex::new(Some(socket))),
         }

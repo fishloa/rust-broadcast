@@ -425,7 +425,12 @@ fn real_capture_eac3_recovers_straddling_syncframes() {
     // A bounded unit still short at end of stream is dropped as well (only an
     // unbounded unit closes at `flush`), so the 20 and 25 lose their last
     // frame: [19, 23, 24].
-    assert_eq!(counts, [19, 23, 24]);
+    // Re-pinned for #5053: only syncframes whose `crc2` verifies are delivered
+    // (every one of the 19/23/24 frames the flagged units used to carry fails
+    // the CRC on this capture). The three E-AC-3 PIDs of the cut now deliver
+    // 1, 0 and 2 CRC-valid frames under `DeliverFlagged` — 0x84 has none, so
+    // it is not announced (no config from a corrupt frame).
+    assert_eq!(counts, [1, 2]);
 }
 
 /// Drop the first PES of `pid` (from its first start packet up to, but not

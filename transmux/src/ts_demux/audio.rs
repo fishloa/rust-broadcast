@@ -245,6 +245,73 @@ pub(super) fn shared_frame(
 /// genuine discontinuity (see [`AudioAnchor`]); every frame split out of
 /// this AU then advances from that base by its own `elapsed` intrinsic
 /// samples, exactly as before.
+/// Whether every syncframe in `bytes` (a planned frame: one AC-3 syncframe,
+/// or an E-AC-3 access unit of an independent syncframe with its dependent
+/// substreams folded in) passes its own `crc2` check (ETSI TS 102 366
+/// §4.4.5.2 / §E.2.2).
+fn syncframes_crc_ok(kind: &AudioKind, bytes: &[u8]) -> bool {
+    match kind {
+        AudioKind::Ac3 => ac3_frame_crc_ok(bytes),
+        AudioKind::Eac3 => {
+            let mut rest = bytes;
+            if rest.is_empty() {
+                return false;
+            }
+            while !rest.is_empty() {
+                let SyncParse::Frame(_, len) = Eac3Sync::parse(rest) else {
+                    return false;
+                };
+                if len == 0 || len > rest.len() || !eac3_frame_crc_ok(&rest[..len]) {
+                    return false;
+                }
+                rest = &rest[len..];
+            }
+            true
+        }
+        _ => true,
+    }
+}
+
+/// Drop every AC-3 / E-AC-3 syncframe of `plan` whose own CRC fails
+/// (ETSI TS 102 366 §4.4.5.2 / §E.2.2, algorithm §6.10.1), recording one
+/// [`ParseFinding::audio_frame_header`] at its offset for each.
+///
+/// A dropped frame keeps its place in `plan.frames` with no payload
+/// ([`PlannedFrame::data`] `None`): emission then advances the frame-exact
+/// cursor over its duration and emits nothing, so the frames after it stay
+/// at their own times. Returns whether any frame was dropped.
+///
+/// Only the two frame-CRC families are filtered; another codec's plan is
+/// left alone. `data` is the buffer the plan was cut from (the carried bytes
+/// joined to the payload).
+fn filter_crc_frames(
+    kind: &AudioKind,
+    data: &[u8],
+    plan: &mut Option<AudioPlan<'_>>,
+    findings: &mut broadcast_bitstream::Findings,
+) -> bool {
+    if !matches!(kind, AudioKind::Ac3 | AudioKind::Eac3) {
+        return false;
+    }
+    let Some(p) = plan else {
+        return false;
+    };
+    let mut dropped = false;
+    for frame in &mut p.frames {
+        let ok = data
+            .get(frame.start..frame.end)
+            .is_some_and(|bytes| syncframes_crc_ok(kind, bytes));
+        if !ok {
+            findings.push(broadcast_bitstream::ParseFinding::audio_frame_header(
+                frame.start,
+            ));
+            frame.data = None;
+            dropped = true;
+        }
+    }
+    dropped
+}
+
 pub(super) fn emit_audio_au(
     kind: &AudioKind,
     sample_rate: Timescale,
@@ -296,6 +363,14 @@ pub(super) fn emit_audio_au(
         // the previous payload): resync on this payload alone.
         plan = plan_audio_frames(kind, au_data, 0, &mut findings);
     }
+    // AC-3 / E-AC-3 syncframes each carry their own CRC (ETSI TS 102 366
+    // §4.4.5.2 / §E.2.2, algorithm §6.10.1): a frame that fails it is corrupt
+    // (or a false syncword inside coded data) and is never delivered, under
+    // either unit-loss policy — a decoder cannot conceal a corrupt audio
+    // frame the way it conceals a damaged video slice. The frame is reported
+    // once here and keeps its slot on the frame-exact cursor with no payload
+    // (`data: None`), so the frames after it are stamped at their own times.
+    let dropped = filter_crc_frames(kind, data, &mut plan, &mut findings);
     report_parse_findings(
         events,
         findings,
@@ -504,7 +579,12 @@ pub(super) fn emit_audio_au(
     if let Some(from) = held_from {
         anchor.carry = data[from..].to_vec();
         anchor.carry_provenance = Some(au_provenance);
-    } else if let Some(plan) = &plan {
+    } else if let Some(plan) = &plan
+        && !dropped
+    {
+        // A unit that lost a frame to its CRC check carries nothing forward:
+        // its tail is the corrupt frame's own (or a partial) and cannot be
+        // joined to the next unit.
         if plan.tail.len() <= carry_limit {
             anchor.carry = plan.tail.to_vec();
             anchor.carry_provenance = Some(au_provenance);

@@ -682,15 +682,16 @@ fn eac3_bsmod_comes_from_the_first_intact_frame_that_carries_it() {
     let pes = [none.clone(), two, none].concat();
     assert_eq!(live_eac3_bsmod(&eac3_pes_ts(&[pes.clone(), pes])), Some(2));
 }
-/// Liveness is kept: when no intact frame is held at all (every frame of a
-/// very lossy capture damaged) the track is still announced from the first
-/// header-valid frame rather than never, as in #1315.
+/// A track whose every frame fails its CRC is not announced (#5053): a
+/// corrupt syncframe is never delivered, so a config read from one would
+/// describe a track with nothing to play. The track resolves once a frame
+/// verifies.
 #[test]
-fn eac3_probe_with_no_intact_frame_still_announces_the_track() {
+fn eac3_probe_with_no_intact_frame_does_not_announce_the_track() {
     use test_harness::ac3::{damaged_for_tests, eac3_bsi};
     let bad = damaged_for_tests(eac3_bsi(0, 0, 63, 2, false, 0, 3, None, Some(2)));
     let pes = [bad.clone(), bad].concat();
-    assert_eq!(live_eac3_bsmod(&eac3_pes_ts(&[pes.clone(), pes])), Some(2));
+    assert_eq!(live_eac3_bsmod(&eac3_pes_ts(&[pes.clone(), pes])), None);
 }
 /// An E-AC-3 PID whose first access unit can never be proven complete (an
 /// independent frame followed only by dependent frames, every one chained,

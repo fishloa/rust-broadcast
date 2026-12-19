@@ -145,7 +145,7 @@ impl SrtRoute {
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
@@ -162,7 +162,7 @@ impl SrtRoute {
             udp: UdpOptions::new(),
             timeouts: crate::source::default_timeouts(),
             max_pes_unit_bytes: None,
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
             live_event_queue_bytes: crate::source::DEFAULT_LIVE_EVENT_QUEUE_BYTES,
             listener: OnceCell::new(),
         }
@@ -300,7 +300,7 @@ impl SrtDialer {
     pub fn new(max_pes_unit_bytes: Option<core::num::NonZeroUsize>) -> Self {
         SrtDialer {
             max_pes_unit_bytes,
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
         }
     }
 

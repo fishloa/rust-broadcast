@@ -139,7 +139,6 @@ pub(crate) fn ts_demux_limits(
         .with_max_programs(TS_PROGRAMMES_MAX)
         .with_max_es_pids(TS_ES_PIDS_MAX)
         .with_max_pes_total_bytes(TS_PES_TOTAL_BYTES)
-        .with_damaged_units(transmux::UnitLossPolicy::Drop)
         .with_damaged_units(damaged_units)
 }
 

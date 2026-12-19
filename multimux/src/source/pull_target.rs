@@ -41,7 +41,7 @@ impl PullTarget {
             timeouts: crate::source::default_timeouts(),
             auth: None,
             max_pes_unit_bytes: None,
-            damaged_units: transmux::UnitLossPolicy::default(),
+            damaged_units: transmux::UnitLossPolicy::DeliverFlagged,
             damage_policy: broadcast_core::damage::DamagePolicy::default(),
             reconnect: crate::source::ReconnectPacing::default(),
             limits: crate::source::PullLimits::default(),

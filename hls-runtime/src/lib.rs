@@ -42,7 +42,7 @@
 //! .with_max_programs(512)
 //! .with_max_es_pids(2048)
 //! .with_max_pes_total_bytes(64 << 20)
-//! .with_damaged_units(transmux::UnitLossPolicy::Drop);
+//! .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 //! let mut client = HlsClient::new(hls_runtime::client::HlsClientConfig::new(
 //!     Url::parse("http://origin/live/index.m3u8").unwrap(),
 //!     ts_limits,

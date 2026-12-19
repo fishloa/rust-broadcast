@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Examples follow the live default (#5053): the TS demux bounds in the examples use `UnitLossPolicy::DeliverFlagged` instead of `Drop` (the library's `TsDemuxLimits::for_profile` presets already deliver flagged).
+
 ## [0.10.2] - 2026-12-17
 ### Security
 

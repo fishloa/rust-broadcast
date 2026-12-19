@@ -18,6 +18,7 @@ pub(super) fn feed_pes_bounded(
     payload: &[u8],
     continuity: Option<Continuity>,
     max_pes_unit_bytes: NonZeroUsize,
+    epoch: &mut ProgramEpoch,
     events: &mut VecDeque<DemuxEvent>,
 ) -> Result<Vec<Vec<u8>>> {
     if !matches!(stream.carrier, Carrier::Pes(_)) {
@@ -40,11 +41,17 @@ pub(super) fn feed_pes_bounded(
         }
         (completed, lost, assembler.take_damage())
     };
-    // A damaged unit is dropped, never handed on as a sample, but its bytes
-    // still go through the parameter-set harvest so a probing H.264/HEVC
-    // track is announced from the first access unit's sets (issue G1).
+    // A damaged unit (a continuity gap caught it) is salvaged frame by frame
+    // on an AC-3 / E-AC-3 track under either policy (#5053): its CRC-verified
+    // syncframes are delivered, the broken ones dropped and reported. Any
+    // other codec still drops it whole, but its bytes still go through the
+    // parameter-set harvest so a probing H.264/HEVC track is announced from
+    // the first access unit's sets (issue G1).
     for unit in lost {
-        harvest_damaged_au(stream, pid, &unit, events);
+        let handled = deliver_salvaged_unit(stream, pid, None, &unit, epoch, events)?;
+        if !handled {
+            harvest_damaged_au(stream, pid, &unit, events);
+        }
     }
     let mut over_cap = None;
     let mut unit_dropped = false;

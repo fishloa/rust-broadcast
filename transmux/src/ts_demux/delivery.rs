@@ -85,13 +85,25 @@ pub(super) fn flush_stream_pes_tail(
     // Only a PES assembler has a trailing partial payload to flush; a trailing
     // partial (incomplete) section is genuinely undecodable and is simply
     // dropped by `SectionReassembler` itself.
-    let (completed, flushed_damages) = match &mut stream.carrier {
+    let (completed, lost, flushed_damages) = match &mut stream.carrier {
         Carrier::Pes(assembler) => {
             let completed = assembler.flush();
-            (completed, assembler.take_damage())
+            let mut lost = Vec::new();
+            while let Some(unit) = assembler.pop_lost() {
+                lost.push(unit);
+            }
+            (completed, lost, assembler.take_damage())
         }
-        Carrier::Section(_) => (None, Vec::new()),
+        Carrier::Section(_) => (None, Vec::new(), Vec::new()),
     };
+    // A bounded unit short at end of stream, handed out through `pop_lost`
+    // (OnGap::HandOut), is salvaged like any other damaged unit (#5053).
+    for unit in lost {
+        let handled = deliver_salvaged_unit(stream, pid, None, &unit, epoch, events)?;
+        if !handled {
+            harvest_damaged_au(stream, pid, &unit, events);
+        }
+    }
     for damage in flushed_damages {
         let bytes = usize::try_from(damage.location().count().unwrap_or(0)).unwrap_or(0);
         let range = Some(ByteRange::new(
@@ -141,19 +153,27 @@ pub(super) fn flush_stream_pes_tail(
             stream.unit_damaged = false;
             delivered?;
         } else {
-            let range = ByteRange::new(
-                stream.pes_start_offset,
-                u64::try_from(completed.len()).unwrap_or(u64::MAX),
-            );
-            events.push_back(DemuxEvent::damage(stream.damage(
-                DamageKind::MediaUnitDropped,
-                Severity::Degraded,
-                "PES packet",
-                Some(range),
-            )));
-            stream.note_unit_dropped();
-            if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
-                harvest_damaged_au(stream, pid, &completed, events);
+            // An AC-3 / E-AC-3 unit is salvaged frame by frame under either
+            // policy (#5053): its CRC-verified syncframes are delivered, the
+            // broken ones dropped and reported.
+            let unit_start = Some(ByteRange::new(stream.pes_start_offset, 0));
+            let salvaged =
+                deliver_salvaged_unit(stream, pid, unit_start, &completed, epoch, events)?;
+            if !salvaged {
+                let range = ByteRange::new(
+                    stream.pes_start_offset,
+                    u64::try_from(completed.len()).unwrap_or(u64::MAX),
+                );
+                events.push_back(DemuxEvent::damage(stream.damage(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Degraded,
+                    "PES packet",
+                    Some(range),
+                )));
+                stream.note_unit_dropped();
+                if matches!(stream.codec, Codec::H264 | Codec::Hevc) {
+                    harvest_damaged_au(stream, pid, &completed, events);
+                }
             }
         }
     }

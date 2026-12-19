@@ -547,7 +547,13 @@ const TS_FIXTURES: &[(&str, u64)] = &[
     // (five `padding_stream` units of 1, 1, 8, 1, 8 payload bytes beside the
     // 28-byte subtitle PES); the two E-AC-3 tracks and the other Data track are
     // unchanged.
-    ("ts/m6-single.ts", 0xe8e4bb3b504f8d05),
+    // Re-pinned for #5053 (0xe8e4bb3b504f8d05 before): a damaged AC-3 /
+    // E-AC-3 PES unit is salvaged frame by frame under `Drop` (the policy here)
+    // — each syncframe whose `crc2` verifies is delivered, the broken ones
+    // dropped. The E-AC-3 PIDs 0x82 (1 sample) and 0x83 (1 sample) are back
+    // (every frame of their damaged units fails the CRC except those two), the
+    // Data track on 0x8C and the other Data tracks are unchanged.
+    ("ts/m6-single.ts", 0xb534cef8d6036562),
     // 0x322faa14c5c28795 before #1161: the capture is field-coded (PAFF), and
     // is now one sample per field pair (293 fields -> 147 samples) instead of
     // one per field. Every other fixture is unchanged.

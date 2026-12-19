@@ -575,8 +575,11 @@ impl<F: Framing> UnitReassembler<F> {
                 }
                 _ => {
                     let buffered = self.buf.len();
-                    self.buf.clear();
                     self.losses.push_back(Loss::ShortUnit(buffered));
+                    if self.options.on_gap == OnGap::HandOut {
+                        let unit = self.buf.split().freeze();
+                        self.lost.push_back(unit);
+                    }
                 }
             }
         }
@@ -829,13 +832,27 @@ impl<F: Framing> UnitReassembler<F> {
         self.ready.pop_front()
     }
 
-    /// The next unit a continuity gap caught, under [`OnGap::HandOut`]: its
-    /// bytes as received up to the gap, in the order the gaps occurred. It is
-    /// never one of the units [`pop`](Self::pop) returns, and each one was
-    /// already reported as [`Loss::GapDiscardedUnit`]; `None` under any other
-    /// [`OnGap`].
+    /// The next damaged unit, under [`OnGap::HandOut`]: the bytes of a unit
+    /// a continuity gap caught ([`Loss::GapDiscardedUnit`]) or, for a framing
+    /// with a declared length, of a bounded unit that closed short
+    /// ([`Loss::ShortUnit`]), as received, in the order the losses occurred.
+    /// A damaged unit is never one of the units [`pop`](Self::pop) returns,
+    /// and each one was already reported as its [`Loss`]; `None` under any
+    /// other [`OnGap`].
     pub fn pop_lost(&mut self) -> Option<Bytes> {
         self.lost.pop_front()
+    }
+
+    /// Put the bytes of a unit the caller has already taken out (and
+    /// reported as a loss) into the [`pop_lost`](Self::pop_lost) queue, under
+    /// [`OnGap::HandOut`]: for a damaged unit discarded outside the
+    /// reassembler (a bounded unit closed short at end of stream).
+    pub fn hand_out_lost(&mut self, unit: Bytes) {
+        if self.options.on_gap == OnGap::HandOut {
+            // Copy only the bytes the unit holds: a buffer handed in from a
+            // caller may carry a large reserved capacity the queue would keep.
+            self.lost.push_back(Bytes::copy_from_slice(&unit));
+        }
     }
 
     /// The next loss report, in the order the losses happened.

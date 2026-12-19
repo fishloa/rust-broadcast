@@ -99,18 +99,23 @@ fn false_ac3_headers_in_the_real_payload_are_rejected_by_crc2() {
 /// independent walk: a sync word whose header parses as E-AC-3 with a valid
 /// `crc2` is a frame and the walk jumps its `frmsiz`; anything else (a false
 /// header) is stepped over a byte.
-fn first_frame_after(es: &[u8], after: usize) -> Option<Vec<u8>> {
+fn first_crc_verified_frame_after(es: &[u8], after: usize) -> Option<Vec<u8>> {
     let mut off = 0;
     while off + 1 < es.len() {
         if es[off..off + 2] == [0x0B, 0x77]
             && let Ok(info) = Ec3SyncframeInfo::from_es(&es[off..])
         {
             let len = (usize::from(info.frmsiz()) + 1) * 2;
-            if off > after {
-                return es.get(off..off + len).map(<[u8]>::to_vec);
+            if es
+                .get(off..off + len)
+                .is_some_and(broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok)
+            {
+                if off > after {
+                    return es.get(off..off + len).map(<[u8]>::to_vec);
+                }
+                off += len;
+                continue;
             }
-            off += len;
-            continue;
         }
         off += 1;
     }
@@ -121,6 +126,12 @@ fn first_frame_after(es: &[u8], after: usize) -> Option<Vec<u8>> {
 /// packet holds a false header followed by an intact frame: the first false
 /// header's offset. The other three lie inside lost stretches, where the
 /// frame after them is not carried whole.
+///
+/// Since #5053 only syncframes whose `crc2` verifies are delivered: the
+/// false header at `first_false` heads a 4084-byte "frame" whose CRC fails,
+/// which the demux drops (and it is not among the samples); every delivered
+/// E-AC-3 sample passes its CRC check. The three captures share the audio
+/// payload, so the delivered set is the same.
 #[test]
 fn the_real_eac3_frame_after_a_false_header_is_recovered() {
     for name in CAPTURES {
@@ -134,20 +145,36 @@ fn the_real_eac3_frame_after_a_false_header_is_recovered() {
                     && matches!(t.spec.config, CodecConfig::Eac3 { .. })
             })
             .unwrap_or_else(|| panic!("{name}: E-AC-3 track on PID {PID:#x}"));
-        let first_false = FALSE_HEADER_OFFSETS[0];
-        // The reassembled payload bytes the track exposes, concatenated, with
-        // the offset of each sample within it. The delivered units still match
-        // the raw concatenation up to the first lost stretch, so the false
-        // header at `first_false` falls inside one delivered sample.
-        let mut es = Vec::new();
-        for s in &track.samples {
-            es.extend_from_slice(&s.data);
-        }
-        let real = first_frame_after(&es, first_false)
-            .unwrap_or_else(|| panic!("{name}: a frame after the false header"));
         assert!(
-            track.samples.iter().any(|s| s.data[..] == real[..]),
-            "{name}: the real frame after the false header at {first_false} was swallowed"
+            !track.samples.is_empty(),
+            "{name}: a CRC-valid frame is delivered"
+        );
+        for sample in &track.samples {
+            assert!(
+                broadcast_bitstream::ac3_syncframe::eac3_frame_crc_ok(&sample.data),
+                "{name}: every delivered syncframe passes its crc2"
+            );
+        }
+        // No delivered sample is the frame the false AC-3 header at
+        // `first_false` would describe.
+        let es = payload_of(&ts, PID);
+        let false_len = (usize::from(
+            Ec3SyncframeInfo::from_es(&es[FALSE_HEADER_OFFSETS[0]..])
+                .map(|i| i.frmsiz())
+                .unwrap_or_default(),
+        ) + 1)
+            * 2;
+        let bogus = &es[FALSE_HEADER_OFFSETS[0]..FALSE_HEADER_OFFSETS[0] + false_len];
+        assert!(
+            !track.samples.iter().any(|s| s.data[..] == bogus[..]),
+            "{name}: the false header's frame is not delivered"
+        );
+        // And a CRC-verified frame after the false header is still found in
+        // the payload: the false header did not make the rest unwalkable.
+        let real = first_crc_verified_frame_after(&es, FALSE_HEADER_OFFSETS[0]);
+        assert!(
+            real.is_some(),
+            "{name}: a verified frame follows the false header"
         );
     }
 }

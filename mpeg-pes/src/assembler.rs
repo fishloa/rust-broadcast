@@ -194,11 +194,13 @@ impl PesAssembler {
         self.inner.pop().map(|unit| unit.to_vec())
     }
 
-    /// The next PES packet a continuity gap caught, under
-    /// [`OnGap::HandOut`]: its bytes as received up to the gap, in the order
-    /// the gaps occurred. It is never one of the packets [`pop`](Self::pop)
-    /// returns, and each one is also reported through
-    /// [`take_damage`](Self::take_damage) as a continuity gap; `None` under
+    /// The next damaged PES packet, under [`OnGap::HandOut`]: the bytes of a
+    /// packet a continuity gap caught, or (since #5053) of a bounded packet
+    /// that closed short of its stated length — at the next
+    /// `payload_unit_start` or at [`flush`](Self::flush) — as received, in
+    /// the order the losses occurred. A damaged packet is never one of the
+    /// packets [`pop`](Self::pop) returns, and each one is also reported
+    /// through [`take_damage`](Self::take_damage) as its loss; `None` under
     /// any other [`OnGap`].
     pub fn pop_lost(&mut self) -> Option<Vec<u8>> {
         self.inner.pop_lost().map(|unit| unit.to_vec())
@@ -228,6 +230,7 @@ impl PesAssembler {
             UnitLength::Total(total) if unit.len() >= total => Some(unit.to_vec()),
             _ => {
                 self.damage.push_back(report(Loss::ShortUnit(unit.len())));
+                self.inner.hand_out_lost(unit);
                 None
             }
         }

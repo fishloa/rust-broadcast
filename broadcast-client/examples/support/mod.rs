@@ -288,7 +288,7 @@ pub const DEFAULT_TS_DEMUX: TsDemuxLimits =
         .with_max_programs(512)
         .with_max_es_pids(2048)
         .with_max_pes_total_bytes(64 << 20)
-        .with_damaged_units(transmux::UnitLossPolicy::Drop);
+        .with_damaged_units(transmux::UnitLossPolicy::DeliverFlagged);
 
 /// Default `config`: the values the RTP depacketiser used before they
 /// became the caller's. A session replaces its loss-event cap with

@@ -239,7 +239,9 @@ fn video_samples(bytes: &[u8]) -> Vec<Sample> {
 
 fn streamed_video(bytes: &[u8]) -> Vec<Sample> {
     use transmux::{DemuxEvent, StreamingTsDemux};
-    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits());
+    // The live origin's default policy (#5053): a damaged unit is delivered
+    // flagged, so the samples a segment opens on can come from one.
+    let mut demux = StreamingTsDemux::new(test_harness::collect::ts_limits_delivering());
     let mut video = std::collections::HashSet::new();
     let mut out = Vec::new();
     let mut drain = |demux: &mut StreamingTsDemux| {

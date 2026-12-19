@@ -83,6 +83,9 @@ pub(super) const AF_FLAGS_OFFSET: usize = TS_HEADER_LEN + 1;
 /// bytes are `packet_start_code_prefix`(3) + `stream_id`(1) +
 /// `PES_packet_length`(2) (ISO/IEC 13818-1 §2.4.3.7, Table 2-21).
 pub(super) const PES_LENGTH_FIELD_END: usize = 6;
+/// Offset of the 16-bit `PES_packet_length` field within a PES packet: just
+/// before [`PES_LENGTH_FIELD_END`] (ISO/IEC 13818-1 §2.4.3.6 Table 2-21).
+pub(super) const PES_LENGTH_FIELD_START: usize = PES_LENGTH_FIELD_END - core::mem::size_of::<u16>();
 /// Hard cap on one PID's accumulated [`TrackState::Probing`]/
 /// [`TrackState::Parked`] backlog (issue B8, media plane step 2 fix wave 3).
 /// A PMT-listed codec PID whose parameter sets never arrive (a broken

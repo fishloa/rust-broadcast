@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Added
+
+- `ac3_frame_crc_ok` (and its E-AC-3 alias `eac3_frame_crc_ok`): whether a whole AC-3 / E-AC-3 syncframe's `crc2` checks out (ATSC A/52-2018 / ETSI TS 102 366 §4.4.5.2, §E.2.2; the CRC after the 16-bit syncword drives the register to zero, the checked region E-AC-3 already used) — the predicate a demuxer uses to keep a CRC-valid syncframe from a damaged PES unit (#5053).
+
 ## [0.2.1] - 2026-12-17
 ### Changed
 
