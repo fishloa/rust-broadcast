@@ -4032,6 +4032,26 @@ impl Config {
     /// Reject empty route sets, duplicate stream names, nonsensical timing,
     /// and any route whose [`InputSpec`] fails its own field validation.
     pub fn validate(&self) -> Result<()> {
+        self.validate_geometry()?;
+        self.validate_limits()?;
+        validate_playlist_name(&self.playlist_name)?;
+        if let Some(output_auth) = &self.output_auth {
+            output_auth.validate()?;
+        }
+        // Case-insensitive duplicate detection: `Cam1` and `cam1` share
+        // `archive_root/<name>` on a case-insensitive filesystem (APFS's
+        // default, NTFS), so their DVR archives would silently collide even
+        // though the two names are distinct URL segments. Fold to lowercase
+        // (Unicode-aware) for the collision key.
+        self.validate_routes()?;
+        self.validate_open_ingest()?;
+        self.validate_admin()?;
+        Ok(())
+    }
+
+    /// The segment geometry: at least one route, and a part that fits
+    /// inside a segment of a sane length.
+    fn validate_geometry(&self) -> Result<()> {
         if self.routes.is_empty() {
             return Err(invalid(ConfigField::Routes, "no routes configured"));
         }
@@ -4075,6 +4095,11 @@ impl Config {
         if self.window_segments == 0 {
             return Err(invalid(ConfigField::WindowSegments, "must be positive"));
         }
+        Ok(())
+    }
+
+    /// Every timeout, concurrency cap and reconnect knob of the origin.
+    fn validate_limits(&self) -> Result<()> {
         validate_timeout(ConfigField::BlockingWaitTimeoutSecs, self.blocking_wait)?;
         if self.request_timeout <= self.blocking_wait {
             return Err(invalid(
@@ -4182,15 +4207,11 @@ impl Config {
                 reason: "must be a finite, positive number of seconds".into(),
             });
         }
-        validate_playlist_name(&self.playlist_name)?;
-        if let Some(output_auth) = &self.output_auth {
-            output_auth.validate()?;
-        }
-        // Case-insensitive duplicate detection: `Cam1` and `cam1` share
-        // `archive_root/<name>` on a case-insensitive filesystem (APFS's
-        // default, NTFS), so their DVR archives would silently collide even
-        // though the two names are distinct URL segments. Fold to lowercase
-        // (Unicode-aware) for the collision key.
+        Ok(())
+    }
+
+    /// Every route, and the name collisions between them.
+    fn validate_routes(&self) -> Result<()> {
         let mut seen = std::collections::HashSet::new();
         for r in &self.routes {
             let key = r.name.to_lowercase();
@@ -4219,6 +4240,12 @@ impl Config {
             hls_runtime::server::validate_closed_caption_overrides(&r.closed_caption_overrides)
                 .map_err(|e| invalid(ConfigField::ClosedCaptionOverrides, e.to_string()))?;
         }
+        Ok(())
+    }
+
+    /// Refuse an unauthenticated publisher listener on a non-loopback
+    /// address unless the operator has opted in.
+    fn validate_open_ingest(&self) -> Result<()> {
         if !self.allow_open_ingest {
             for r in &self.routes {
                 if let Some(listen) = r.input.open_ingest_listen()
@@ -4237,6 +4264,11 @@ impl Config {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// The runtime admin API's own listener and auth.
+    fn validate_admin(&self) -> Result<()> {
         if let Some(admin) = &self.admin {
             if admin.bind.is_empty() {
                 return Err(invalid(ConfigField::AdminBind, "must not be empty"));
