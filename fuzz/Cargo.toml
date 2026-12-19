@@ -179,6 +179,18 @@ test = false
 doc  = false
 
 [[bin]]
+name = "subtitle_segment_round_trip"
+path = "fuzz_targets/subtitle_segment_round_trip.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "subtitle_pixel_string"
+path = "fuzz_targets/subtitle_pixel_string.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "mpeg_ps_scanner"
 path = "fuzz_targets/mpeg_ps_scanner.rs"
 test = false

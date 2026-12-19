@@ -23,6 +23,29 @@
 //! `push_pes` with a `data_identifier` that does not belong to the source's
 //! format reports `Damage` and changes nothing (EN 300 743 §6.2 for 0x20; EN
 //! 301 775 §4.4.2 Table 2 for 0x10-0x1F and 0x99-0x9B).
+//!
+//! # The pending-event bound is strict
+//!
+//! After every call to `push_pes` or `finish` the queue holds at most
+//! `max_pending_events` events. The decision is made before any state
+//! changes, from an upper bound the PES itself gives:
+//!
+//! - A DVB PES completes at most one event: the display-set collector holds
+//!   one display set per PTS (§5.1.2), and one set applied to a page state
+//!   yields at most one `Show`/`Clear`.
+//! - A teletext PES completes one event for each page header of the target
+//!   magazine (a page transmission ends at the next header of its magazine,
+//!   EN 300 706 §7.2.1; a serial-mode header of another magazine may end one
+//!   page and start another, and neither can outnumber the target-magazine
+//!   headers in one field), and nothing else.
+//!
+//! When the upper bound added to the queued count would exceed
+//! `max_pending_events`, the push is refused with [`Error::Full`] and nothing
+//! is mutated: queue, collector, assembler and damage list are as they were.
+//! When a single PES's own upper bound exceeds `max_pending_events`, it is
+//! refused with [`Error::PesExceedsPendingBound`] even into an empty queue;
+//! raise `max_pending_events` to that event count and push the same PES
+//! again, never split it. Back-pressure never drops anything.
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
@@ -33,8 +56,8 @@ use broadcast_core::damage::{Damage, DamageKind, Severity};
 use dvb_subtitle::decoder::state::{Decoder as DvbDecoder, DecoderLimits, Page};
 use dvb_subtitle::decoder::{DisplaySetCollector, ServicePages};
 use dvb_subtitle::{DATA_IDENTIFIER, PesDataField};
-use dvb_vbi::teletext::{CompletedPage, PageAssembler};
-use dvb_vbi::{DataField, DataUnitPayload};
+use dvb_vbi::teletext::{CompletedPage, PageAssembler, decode_packet_address};
+use dvb_vbi::{DataField, DataUnitPayload, FRAMING_CODE_EBU};
 
 use crate::error::{Error, Result};
 use crate::event::{DisplaySize, Item, SubtitleEvent};
@@ -64,6 +87,8 @@ const RGBA_CHANNELS: usize = 4;
 const ALPHA_CHANNEL: usize = 3;
 /// The colour channels of an RGBA pixel, indices `0..3`.
 const COLOUR_CHANNELS: core::ops::Range<usize> = 0..ALPHA_CHANNEL;
+/// The packet number `Y` of a page header (`Y = 0`, EN 300 706 §6.2, §9.3.1).
+const HEADER_ROW: u8 = 0;
 
 /// `what` of a PES data field whose `data_identifier` is not the source's
 /// format (EN 300 743 §6.2 for 0x20; EN 301 775 §4.4.2 Table 2).
@@ -93,6 +118,8 @@ struct DvbState {
 /// The teletext side of a decoder: the page assembler of `dvb-vbi`.
 #[derive(Debug, Clone)]
 struct TeletextState {
+    /// Magazine number, 1..=8.
+    magazine: u8,
     assembler: PageAssembler,
 }
 
@@ -137,6 +164,7 @@ impl SubtitleDecoder {
             }
             SubtitleSource::Teletext { magazine, page } => {
                 State::Teletext(alloc::boxed::Box::new(TeletextState {
+                    magazine,
                     assembler: PageAssembler::new(magazine, page),
                 }))
             }
@@ -152,28 +180,54 @@ impl SubtitleDecoder {
     /// Feed one PES data field with its 90 kHz PTS.
     ///
     /// # Errors
-    /// [`Error::Full`] when `max_pending_events` events are already pending:
-    /// drain with [`poll`](Self::poll) and push the same PES again. The
-    /// decoder state is unchanged by the refused push (back-pressure, never a
-    /// drop). The check is made on entry: one teletext PES that completes
-    /// several pages queues all of them, so the queue may then hold more than
-    /// `max_pending_events` until it is drained.
+    /// [`Error::Full`] when the events this PES can complete, added to the
+    /// events already pending, exceed `max_pending_events`: drain with
+    /// [`poll`](Self::poll) and push the same PES again. The decoder state is
+    /// unchanged by the refused push (back-pressure, never a drop); once the
+    /// queue has been drained enough, the same PES gives the same events. One
+    /// DVB PES completes at most one event; one teletext PES completes one event
+    /// per page header of the target magazine it carries (details at the module
+    /// doc).
+    ///
+    /// [`Error::PesExceedsPendingBound`] when this single PES's own upper bound
+    /// on the events it can complete is larger than `max_pending_events`, so it
+    /// cannot be accepted even into an empty queue. Raise the bound to the
+    /// reported event count and push the same PES again; the PES is never split
+    /// and the queue never overshoots the bound.
     pub fn push_pes(&mut self, pts: u64, data: &[u8]) -> Result<()> {
-        if self.pending.len() >= self.limits.max_pending_events {
-            return Err(Error::Full);
-        }
         let Some(&identifier) = data.first() else {
             self.report(WHAT_WRONG_FORMAT);
             return Ok(());
         };
-        let mut events: Vec<SubtitleEvent> = Vec::new();
-        let mut damage: Vec<Damage> = Vec::new();
         match &mut self.state {
-            State::Dvb(state) => {
+            State::Dvb(_) => {
                 if identifier != DATA_IDENTIFIER {
                     self.report(WHAT_WRONG_FORMAT);
                     return Ok(());
                 }
+                self.check_bound(1)?;
+            }
+            State::Teletext(_) => {
+                if !(TELETEXT_DATA_IDENTIFIER_COMPATIBLE.contains(&identifier)
+                    || TELETEXT_DATA_IDENTIFIER_VBI.contains(&identifier))
+                {
+                    self.report(WHAT_WRONG_FORMAT);
+                    return Ok(());
+                }
+                let Ok(field) = DataField::parse(data) else {
+                    self.report(WHAT_BAD_TELETEXT_FIELD);
+                    return Ok(());
+                };
+                let State::Teletext(state) = &self.state else {
+                    return Ok(());
+                };
+                self.check_bound(teletext_event_bound(&field, state.magazine))?;
+            }
+        }
+        let mut events: Vec<SubtitleEvent> = Vec::new();
+        let mut damage: Vec<Damage> = Vec::new();
+        match &mut self.state {
+            State::Dvb(state) => {
                 let Ok(field) = PesDataField::parse(data) else {
                     self.report(WHAT_BAD_DVB_FIELD);
                     return Ok(());
@@ -194,12 +248,6 @@ impl SubtitleDecoder {
                 state.decoder.take_damage(&mut damage);
             }
             State::Teletext(state) => {
-                if !(TELETEXT_DATA_IDENTIFIER_COMPATIBLE.contains(&identifier)
-                    || TELETEXT_DATA_IDENTIFIER_VBI.contains(&identifier))
-                {
-                    self.report(WHAT_WRONG_FORMAT);
-                    return Ok(());
-                }
                 let Ok(field) = DataField::parse(data) else {
                     self.report(WHAT_BAD_TELETEXT_FIELD);
                     return Ok(());
@@ -216,6 +264,7 @@ impl SubtitleDecoder {
                 }
             }
         }
+        debug_assert!(self.pending.len() + events.len() <= self.limits.max_pending_events);
         self.damage.extend(damage);
         self.pending.extend(events);
         Ok(())
@@ -223,15 +272,16 @@ impl SubtitleDecoder {
 
     /// End of stream: flush the display set (DVB) or page (teletext) still in
     /// progress; a DVB set in progress is returned as its last PTS's page.
+    /// `finish` completes at most one event (one open display set; the teletext
+    /// assembler completes a page only at the next header, which `finish` does
+    /// not synthesise).
     ///
     /// # Errors
     /// [`Error::Full`] when `max_pending_events` events are already pending:
     /// drain with [`poll`](Self::poll) and call `finish` again. Nothing is
     /// flushed by the refused call.
     pub fn finish(&mut self) -> Result<()> {
-        if self.pending.len() >= self.limits.max_pending_events {
-            return Err(Error::Full);
-        }
+        self.check_bound(1)?;
         let mut event = None;
         let mut damage = Vec::new();
         if let State::Dvb(state) = &mut self.state
@@ -262,6 +312,20 @@ impl SubtitleDecoder {
     fn report(&mut self, what: &'static str) {
         self.damage.push(damage_report(what));
     }
+
+    /// Refuse a call that can complete `events` events when the queue plus
+    /// that upper bound would exceed `max_pending_events`. Decided before any
+    /// state changes: a refusal leaves the decoder exactly as it was.
+    fn check_bound(&self, events: usize) -> Result<()> {
+        let limit = self.limits.max_pending_events;
+        if events > limit {
+            return Err(Error::PesExceedsPendingBound { events, limit });
+        }
+        if self.pending.len() + events > limit {
+            return Err(Error::Full);
+        }
+        Ok(())
+    }
 }
 
 /// The event of one decoded DVB page: `Clear` when the page composition
@@ -291,6 +355,43 @@ fn dvb_event(page: Page) -> SubtitleEvent {
         display,
         items,
     }
+}
+
+/// An upper bound on the events `field` can complete in a decoder for the
+/// teletext source `(magazine, page)`: the number of teletext data units
+/// carrying a page header of the target magazine.
+///
+/// A teletext page transmission is terminated by the next header packet of
+/// the same magazine in parallel mode, or of any magazine in serial mode
+/// (EN 300 706 §7.2.1); a header of the target magazine can always start a
+/// new transmission of the tracked page, so every completed transmission is
+/// ended by one of these units and one unit completes at most one page.
+/// Headers of another magazine in serial mode can only terminate a
+/// transmission a target-magazine header started, so they add no
+/// completions to the bound. A teletext unit whose `framing_code` is not the
+/// EBU one or whose address bytes fail Hamming-8/4 (`decode_packet_address`)
+/// is ignored by the assembler and completes nothing, so it is not counted.
+/// The page number, control bits and C4/C10 values do not change the bound:
+/// a matching header completes the previous transmission whether or not the
+/// page it starts is inhibited or empty, and a header that fails
+/// `PageHeader::parse` (its control nibbles fail Hamming-8/4) still
+/// terminates the transmission before it is read.
+fn teletext_event_bound(field: &DataField<'_>, magazine: u8) -> usize {
+    field
+        .data_units
+        .iter()
+        .filter(|unit| {
+            let DataUnitPayload::Teletext(teletext) = &unit.payload else {
+                return false;
+            };
+            if teletext.framing_code != FRAMING_CODE_EBU {
+                return false;
+            }
+            let block = teletext.txt_data_block_logical();
+            decode_packet_address(block[0], block[1])
+                .is_some_and(|address| address.row == HEADER_ROW && address.magazine == magazine)
+        })
+        .count()
 }
 
 /// The event of one completed teletext page: nothing when the page is

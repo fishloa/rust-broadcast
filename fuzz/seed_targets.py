@@ -132,6 +132,7 @@ TARGETS: dict[str, dict] = {
     "st377_1": {"recipes": (("mxf_klv", ""),)},
     "subtitle": {"recipes": (("ts_pes_private1", "20-20"),)},
     "subtitle_decoder": {"recipes": (("ts_pes_private1", "20-20"), ("ts_pes_private1", "10-1f"), ("ts_pes_private1", "99-9b"),), **SMALL_CAP},
+    "subtitle_segment_round_trip": {"recipes": (("ts_pes_private1", "20-20"),), **SMALL_CAP},
     "t2mi_pump": {"recipes": TS_RECIPES},
     "timed_metadata_convert": {"recipes": (("bin", "emsg"), ("m3u8_lines", "#EXT-X-DATERANGE"))},
     "transmux_cpix": {"recipes": (("text", "cpix"),), **FILE_CAP},
@@ -199,4 +200,5 @@ NO_SEEDS: dict[str, str] = {
     "transmux_ll_hls_segmenter": SCRIPTED,
     "transmux_segmenters": SCRIPTED,
     "webrtc_ice": "Link header text; no capture of this kind",
+    "subtitle_pixel_string": "pixel run codes and lengths derived from the input bytes; no capture feeds it",
 }

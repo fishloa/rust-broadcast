@@ -431,3 +431,28 @@ pub fn teletext_pes(block: [u8; TXT_DATA_BLOCK_LEN], line: u8) -> Vec<u8> {
     }
     field.try_to_bytes().expect("teletext field serializes")
 }
+
+/// A PES data field (EN 301 775 §4.4.1, `data_identifier` 0x10) carrying
+/// several teletext data units in one field: each block is sent at `line`,
+/// every unit padded to the 0x2C data unit length §4.4.2 requires.
+pub fn teletext_pes_many(units: &[([u8; TXT_DATA_BLOCK_LEN], u8)]) -> Vec<u8> {
+    let mut field = DataField::new(
+        0x10,
+        units
+            .iter()
+            .map(|&(block, line)| {
+                DataUnit::teletext(
+                    DataUnitId::from_u8(ID_EBU_TELETEXT_SUBTITLE),
+                    wire_field(block, line),
+                )
+            })
+            .collect(),
+    );
+    for unit in &mut field.data_units {
+        *unit = unit
+            .clone()
+            .padded_to(dvb_vbi::TELETEXT_DATA_UNIT_LENGTH)
+            .expect("pads");
+    }
+    field.try_to_bytes().expect("teletext field serializes")
+}
