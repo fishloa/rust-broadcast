@@ -1796,6 +1796,114 @@ impl HlsClient {
         Ok(false)
     }
 
+    /// The open segment's parts, or the typed reason this client will not
+    /// take them: an unusable `EXT-X-MAP`, or encryption it does not do.
+    fn accept_open_segment(
+        &mut self,
+        next_msn: broadcast_hls::MediaSequence,
+        open: &broadcast_hls::OpenSegment,
+        open_key: Option<&broadcast_hls::SharedKey>,
+        first_error: &mut Option<Error>,
+    ) -> Result<()> {
+        if let Some(e) = open.map.as_ref().and_then(|m| self.unusable_map(m)) {
+            first_error.get_or_insert(e);
+            return Ok(());
+        }
+        match open_key {
+            Some(key) => {
+                first_error.get_or_insert(Error::UnsupportedEncryption {
+                    method: key.method,
+                    what: "encrypted partial segments",
+                });
+                Ok(())
+            }
+            None => {
+                let outcome = self.process_open_segment(next_msn, open);
+                absorb(first_error, outcome)
+            }
+        }
+    }
+
+    /// Fetch what `#EXT-X-PRELOAD-HINT` points at ahead of its playlist
+    /// (RFC 8216bis §4.4.5.3), so the next part or init is already in flight.
+    fn prefetch_preload_hint(
+        &mut self,
+        playlist: &MediaPlaylist,
+        next_msn: broadcast_hls::MediaSequence,
+        first_error: &mut Option<Error>,
+    ) -> Result<()> {
+        if let Some(ll) = &playlist.low_latency
+            && let Some(hint_uri) = &ll.preload_hint_part
+        {
+            match ll.preload_hint_type {
+                PreloadHintType::Part => {
+                    let part_idx = playlist
+                        .open_segment
+                        .as_ref()
+                        .map(|o| index_u64(o.parts.len()))
+                        .unwrap_or(0);
+                    let part_index =
+                        broadcast_hls::PartIndex::new(u32::try_from(part_idx).unwrap_or(u32::MAX));
+                    let id = ResourceId::Part {
+                        msn: next_msn,
+                        part: part_index,
+                    };
+                    if !self.requested.contains(&id)
+                        && !self.delivered_parts.contains(&(next_msn, part_index))
+                        && let Ok(url) = url_ref::resolve_http(self.base(), hint_uri)
+                    {
+                        match Self::hint_byte_range(url.as_str(), ll) {
+                            Ok(byte_range) => self.request_resource(id, url, byte_range),
+                            Err(error) => {
+                                first_error.get_or_insert(error);
+                            }
+                        }
+                    }
+                }
+                PreloadHintType::Map => match Self::hint_byte_range(hint_uri, ll) {
+                    Ok(range) => {
+                        let map = MapTag {
+                            uri: hint_uri.clone(),
+                            byte_range: range.map(|range| SubRange {
+                                length: range.len(),
+                                offset: Some(range.offset()),
+                            }),
+                            extra_attrs: Vec::new(),
+                        };
+                        let outcome = self.ensure_init_requested(&map);
+                        absorb(first_error, outcome)?;
+                    }
+                    Err(error) => {
+                        first_error.get_or_insert(error);
+                    }
+                },
+                _ => {
+                    // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a
+                    // future hint type from a newer transmux is simply not
+                    // prefetched rather than treated as an error
+                    // (`PreloadHintType` is `#[non_exhaustive]`).
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Report a delta update this client could not use, naming `what` was
+    /// lost and the media sequence number it stood for.
+    fn report_delta_damage(
+        &mut self,
+        what: &'static str,
+        msn: broadcast_hls::MediaSequence,
+    ) -> Result<()> {
+        let damage = broadcast_core::damage::Damage::new(
+            broadcast_core::damage::DamageKind::MetadataSkipped,
+            broadcast_core::damage::Severity::Degraded,
+            what,
+        )
+        .with_ordinal(msn.value());
+        self.publish_damage(damage)
+    }
+
     fn accept_playlist(&mut self, bytes: &[u8]) -> Result<()> {
         let text = core::str::from_utf8(bytes)?;
         if self.accept_master_playlist(text)? {
@@ -1808,25 +1916,13 @@ impl HlsClient {
         let delta_msn = playlist.msn;
         let playlist = self.merge_delta(playlist);
         if playlist.skip.is_none() && playlist.msn > delta_msn {
-            let damage = broadcast_core::damage::Damage::new(
-                broadcast_core::damage::DamageKind::MetadataSkipped,
-                broadcast_core::damage::Severity::Degraded,
-                "HLS delta update over the segment bound",
-            )
-            .with_ordinal(playlist.msn.value());
-            self.publish_damage(damage)?;
+            self.report_delta_damage("HLS delta update over the segment bound", playlist.msn)?;
         }
         if playlist.skip.is_some() {
             // The delta could not be spliced into the view this client holds:
             // the reload it stands for is lost, a full playlist is requested
             // instead, and the caller is told what the fallback cost.
-            let damage = broadcast_core::damage::Damage::new(
-                broadcast_core::damage::DamageKind::MetadataSkipped,
-                broadcast_core::damage::Severity::Degraded,
-                "HLS delta update",
-            )
-            .with_ordinal(playlist.msn.value());
-            self.publish_damage(damage)?;
+            self.report_delta_damage("HLS delta update", playlist.msn)?;
             return Err(self.request_full_playlist(&playlist));
         }
         self.full_reload_requested = false;
@@ -1871,79 +1967,12 @@ impl HlsClient {
         }
 
         if let Some(open) = &playlist.open_segment {
-            if let Some(e) = open.map.as_ref().and_then(|m| self.unusable_map(m)) {
-                first_error.get_or_insert(e);
-            } else {
-                match &open_key {
-                    Some(key) => {
-                        first_error.get_or_insert(Error::UnsupportedEncryption {
-                            method: key.method,
-                            what: "encrypted partial segments",
-                        });
-                    }
-                    None => {
-                        let outcome = self.process_open_segment(next_msn, open);
-                        absorb(&mut first_error, outcome)?;
-                    }
-                }
-            }
+            self.accept_open_segment(next_msn, open, open_key.as_ref(), &mut first_error)?;
         }
 
         self.pump_init_fetch();
 
-        if let Some(ll) = &playlist.low_latency
-            && let Some(hint_uri) = &ll.preload_hint_part
-        {
-            match ll.preload_hint_type {
-                PreloadHintType::Part => {
-                    let part_idx = playlist
-                        .open_segment
-                        .as_ref()
-                        .map(|o| index_u64(o.parts.len()))
-                        .unwrap_or(0);
-                    let part_index =
-                        broadcast_hls::PartIndex::new(u32::try_from(part_idx).unwrap_or(u32::MAX));
-                    let id = ResourceId::Part {
-                        msn: next_msn,
-                        part: part_index,
-                    };
-                    if !self.requested.contains(&id)
-                        && !self.delivered_parts.contains(&(next_msn, part_index))
-                        && let Ok(url) = url_ref::resolve_http(self.base(), hint_uri)
-                    {
-                        match Self::hint_byte_range(url.as_str(), ll) {
-                            Ok(byte_range) => self.request_resource(id, url, byte_range),
-                            Err(error) => {
-                                first_error.get_or_insert(error);
-                            }
-                        }
-                    }
-                }
-                PreloadHintType::Map => match Self::hint_byte_range(hint_uri, ll) {
-                    Ok(range) => {
-                        let map = MapTag {
-                            uri: hint_uri.clone(),
-                            byte_range: range.map(|range| SubRange {
-                                length: range.len(),
-                                offset: Some(range.offset()),
-                            }),
-                            extra_attrs: Vec::new(),
-                        };
-                        let outcome = self.ensure_init_requested(&map);
-                        absorb(&mut first_error, outcome)?;
-                    }
-                    Err(error) => {
-                        first_error.get_or_insert(error);
-                    }
-                },
-                _ => {
-                    // RFC 8216bis §4.4.5.3 defines only PART/MAP today; a
-                    // future hint type from a newer transmux is simply not
-                    // prefetched rather than treated as an error
-                    // (`PreloadHintType` is `#[non_exhaustive]`).
-                }
-            }
-        }
+        self.prefetch_preload_hint(&playlist, next_msn, &mut first_error)?;
 
         self.finish_playlist(playlist.clone(), next_msn);
         self.maybe_emit_end_of_stream()?;
