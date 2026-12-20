@@ -7,8 +7,8 @@ use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::CaPmt;
 use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
-    AddOutcome, CiSlotMux, HolderId, ProgramNumber, RemoveOutcome, ServiceKey, SlotPidMap,
-    SourceId, WriteOutcome,
+    AddOutcome, CiSlotMux, HolderId, ProgramNumber, QuarantineTimeout, RemoveOutcome, ServiceKey,
+    SlotPidMap, SourceId, WriteOutcome,
 };
 
 /// The single holder id a test helper derives for a `(source, programme)`
@@ -244,7 +244,7 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
     );
     let s1 = pmt_section(&p1);
     let s2 = pmt_section(&p2);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add_service(&mut mux, SRC, &s1).unwrap();
     add_service(&mut mux, SRC, &s2).unwrap();
     // Shared PID 0x0100 is identity-mapped (single source): slot PID 0x0100.
@@ -363,7 +363,7 @@ fn deselecting_shared_pid_owner_leaves_other_service_gap_and_duplicate_free() {
         Pid::from_const(0x0103),
         Pid::from_const(0x0102),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add_service(&mut mux, SRC, &pmt_section(&p1)).unwrap();
     add_service(&mut mux, SRC, &pmt_section(&p2)).unwrap();
     let k1 = ServiceKey::new(SRC, ProgramNumber::new(1));
@@ -414,7 +414,7 @@ fn two_sources_same_pid_distinct_payloads_remapped_and_restored() {
         Pid::from_const(0x0103),
         Pid::from_const(0x0104),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let slot_a = mux.slot_pid(A, ES).unwrap();
@@ -471,7 +471,7 @@ fn ca_pmt_for_remapped_programme_has_mapped_number_es_and_ecm_ca_pid() {
         Pid::from_const(0x0101),
         Pid::from_const(0x0010),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let _ca_a = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let ca_b_bytes = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
 
@@ -518,7 +518,7 @@ fn single_source_identity_ca_pmt_and_packets_byte_identical() {
         Pid::from_const(0x0064),
     );
     let section = pmt_section(&pmt_bytes);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let ca_pmt_bytes = add_service(&mut mux, SRC, &section).unwrap();
 
     // Today's path: build_ca_pmt on the same PMT, Only + OkDescrambling.
@@ -561,7 +561,7 @@ fn program_number_collision_across_sources_gets_distinct_ca_pmt_numbers() {
         Pid::from_const(0x0101),
         Pid::from_const(0x0020),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let ca_a = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let ca_b = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let na = parse_ca_pmt(&ca_a).program_number;
@@ -596,7 +596,7 @@ fn emm_pids_from_two_cats_follow_the_source_pid_rule() {
     );
     let cat_a = cat(&[(CA_SYSTEM, emm)]);
     let cat_b = cat(&[(CA_SYSTEM, emm)]);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
     add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
@@ -708,7 +708,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     );
     let ka = ServiceKey::new(SRC, ProgramNumber::new(1));
     let kb = ServiceKey::new(SRC, ProgramNumber::new(2));
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
 
     // Phase 1: A alone.
     let ca_a1 = parse_ca_pmt_owned(&add_service(&mut mux, SRC, &pmt_section(&pa)).unwrap());
@@ -876,7 +876,7 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
         Pid::from_const(0x0101),
         Pid::from_const(0x0020),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     // No CAT yet: empty.
     assert!(mux.slot_cat_packets().is_empty());
 
@@ -959,7 +959,7 @@ fn pure_slot_cat_is_deduplicated_by_ca_system_and_slot_pid() {
     // source twice is deduplicated.
     let cat_a = cat(&[(CA_SYSTEM, emm), (CA_SYSTEM, emm)]);
     let cat_b = cat(&[(CA_SYSTEM, emm)]);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
     let (_, pids, _) = slot_cat(&mux.slot_cat_packets());
@@ -970,7 +970,6 @@ fn pure_slot_cat_is_deduplicated_by_ca_system_and_slot_pid() {
 
 #[test]
 fn quarantine_holds_released_identities_until_drained() {
-    use dvb_ci_runtime::slot_mux::QuarantineTimeout;
     use std::time::Duration;
     const A: SourceId = SourceId::new(1);
     const B: SourceId = SourceId::new(2);
@@ -1069,7 +1068,7 @@ fn emm_and_cat_read_back_produce_no_service_delivery() {
         Pid::from_const(0x0101),
         Pid::from_const(0x0020),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     mux.set_cat(SRC, &cat_section(&cat(&[(CA_SYSTEM, emm)])))
         .unwrap();
     add_service(&mut mux, SRC, &pmt_section(&pa)).unwrap();
@@ -1113,7 +1112,7 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
         Pid::from_const(0x0103),
         Pid::from_const(0x0102),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add_service(&mut mux, SRC, &pmt_section(&pa)).unwrap();
     let ka = ServiceKey::new(SRC, ProgramNumber::new(1));
     let kb = ServiceKey::new(SRC, ProgramNumber::new(2));
@@ -1240,7 +1239,7 @@ fn slot_cat_cc_is_continuous_across_version_bumps_and_sources() {
         Pid::from_const(0x0101),
         Pid::from_const(0x0020),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let source_cat = packet(CAT_PID, 0, 0x01);
 
     // An unknown source is its own error.
@@ -1397,7 +1396,7 @@ fn slot_cat_spans_several_sections_with_one_version_and_continuous_cc() {
     let a_entries = long_cat_entries(Pid::from_const(0x0A00), 3);
     let b_entries = long_cat_entries(Pid::from_const(0x0B00), 3);
     let c_entries = long_cat_entries(Pid::from_const(0x0C00), 3);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     mux.set_cat(a, &cat_section(&cat_with_private(&a_entries, 194)))
         .unwrap();
     mux.set_cat(b, &cat_section(&cat_with_private(&b_entries, 194)))
@@ -1563,7 +1562,7 @@ fn two_system_sources() -> (CiSlotMux, ServiceKey, ServiceKey) {
         Pid::from_const(0x0164),
         SYSTEM_B,
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let key_a = ServiceKey::new(A, ProgramNumber::new(10));
@@ -1658,7 +1657,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
     );
     let section = pmt_section(&pa);
 
-    let mut plain = CiSlotMux::new();
+    let mut plain = CiSlotMux::new_with(QuarantineTimeout::never());
     let bytes_plain = add_service(&mut plain, SourceId::new(1), &section).unwrap();
     assert_eq!(
         bytes_plain,
@@ -1672,7 +1671,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
         "no CAIDs set: today's unfiltered bytes"
     );
 
-    let mut filtered = CiSlotMux::new();
+    let mut filtered = CiSlotMux::new_with(QuarantineTimeout::never());
     filtered.set_module_caids(&[SYSTEM_A]);
     let ca = add_service(&mut filtered, SourceId::new(1), &section).unwrap();
     assert_only_system(&ca, SYSTEM_A, true);
@@ -1683,7 +1682,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
         Pid::from_const(0x0064),
         SYSTEM_B,
     );
-    let mut other = CiSlotMux::new();
+    let mut other = CiSlotMux::new_with(QuarantineTimeout::never());
     other.set_module_caids(&[SYSTEM_A]);
     let ca = add_service(&mut other, SourceId::new(1), &pmt_section(&ca_b)).unwrap();
     assert!(
@@ -1695,7 +1694,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
 #[test]
 fn slot_cat_is_not_filtered_by_module_caids() {
     const A: SourceId = SourceId::new(1);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     mux.set_module_caids(&[SYSTEM_A]);
     let c = cat(&[(SYSTEM_B, Pid::from_const(0x0A28))]);
     mux.set_cat(A, &cat_section(&c)).unwrap();
@@ -1753,7 +1752,7 @@ fn reselect_ca_pmts_sends_only_then_add_with_the_original_numbers_and_keeps_maps
         Pid::from_const(0x0101),
         Pid::from_const(0x0020),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let ca_a = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let ca_b = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
 
@@ -1854,7 +1853,7 @@ fn reselect_ca_pmts_sends_only_then_add_with_the_original_numbers_and_keeps_maps
 
 #[test]
 fn reselect_ca_pmts_of_empty_selection_is_empty() {
-    let mux = CiSlotMux::new();
+    let mux = CiSlotMux::new_with(QuarantineTimeout::never());
     assert!(mux.reselect_ca_pmts().unwrap().is_empty());
 }
 
@@ -1878,7 +1877,7 @@ fn service_for_slot_program_round_trips_with_colliding_source_numbers() {
         Pid::from_const(0x0201),
         Pid::from_const(0x0022),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let _ = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let _ = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let key_a = ServiceKey::new(A, ProgramNumber::new(5));

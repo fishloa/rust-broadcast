@@ -10,7 +10,8 @@ use std::sync::Arc;
 use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
-    AddOutcome, CiSlotMux, HolderId, ProgramNumber, ServiceKey, SourceId, WriteOutcome,
+    AddOutcome, CiSlotMux, HolderId, ProgramNumber, QuarantineTimeout, ServiceKey, SourceId,
+    WriteOutcome,
 };
 
 #[track_caller]
@@ -139,7 +140,7 @@ fn hotbird_two_sources_slot_mux_loopback() {
 
     let src_a = SourceId::new(1);
     let src_b = SourceId::new(2);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     mux.set_cat(src_a, &cat).unwrap();
     mux.set_cat(src_b, &cat).unwrap();
     let ca_a = add(&mut mux, 1, src_a, &pmt);

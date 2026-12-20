@@ -38,4 +38,5 @@ pub const TABLE: &[Crate] = &[
     plain("timed-metadata"),
     plain("broadcast-client"),
     plain("dvr-runtime"),
+    plain("dvb-ci-runtime"),
 ];

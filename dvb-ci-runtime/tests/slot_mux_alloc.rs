@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use broadcast_core::Parse;
 use dvb_ci_runtime::slot_mux::{
-    AddOutcome, CiSlotMux, HolderId, ServiceDelivery, SourceId, WriteOutcome,
+    AddOutcome, CiSlotMux, HolderId, QuarantineTimeout, ServiceDelivery, SourceId, WriteOutcome,
 };
 
 #[track_caller]
@@ -97,7 +97,7 @@ fn identity_write_and_shared_pid_read_back_do_not_allocate_per_packet() {
     let src = SourceId::new(1);
     let pmt_a = pmt(1);
     let pmt_b = pmt(2);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add(&mut mux, 1, src, &PmtSection::parse(&pmt_a).unwrap());
     add(&mut mux, 2, src, &PmtSection::parse(&pmt_b).unwrap());
     let slot_pid = mux.slot_pid(src, SHARED).unwrap();
@@ -155,7 +155,7 @@ fn caller_buffer_and_callback_forms_match_the_vec_wrappers() {
     let src = SourceId::new(1);
     let pmt_a = pmt(1);
     let pmt_b = pmt(2);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add(&mut mux, 1, src, &PmtSection::parse(&pmt_a).unwrap());
     add(&mut mux, 2, src, &PmtSection::parse(&pmt_b).unwrap());
     let pkt = packet(SHARED, 3, 0x77);
@@ -184,7 +184,7 @@ fn caller_buffer_and_callback_forms_match_the_vec_wrappers() {
 fn filtered_write_leaves_buffer_and_cat_goes_through_write_source_cat() {
     let src = SourceId::new(1);
     let pmt_a = pmt(1);
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     add(&mut mux, 1, src, &PmtSection::parse(&pmt_a).unwrap());
     let unwanted = packet(Pid::from_const(0x0999), 0, 0x11);
     let mut buf = [0xAAu8; TS_PACKET_SIZE];

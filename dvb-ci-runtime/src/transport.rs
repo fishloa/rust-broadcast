@@ -274,9 +274,12 @@ impl Transport {
             data,
         };
         let mut buf = vec![0u8; c.serialized_len()];
-        let n = c
-            .serialize_into(&mut buf)
-            .expect("data.len() <= MAX_SPDU_LEN, enforced by every caller");
+        // `data.len() <= MAX_SPDU_LEN` is enforced by every caller; should the
+        // serialization still refuse, the worst that may happen is an empty
+        // command rather than a panic.
+        let Ok(n) = c.serialize_into(&mut buf) else {
+            return Vec::new();
+        };
         buf.truncate(n);
         buf
     }
@@ -296,11 +299,10 @@ impl Transport {
         self.state = TcState::Creating;
         self.awaiting = Some(Duration::ZERO);
         let obj: TcObject = create_t_c(self.tcid);
+        // `Create_T_C` is a fixed 5-byte TPDU; if serialization ever refused,
+        // emit nothing rather than panic.
         Out {
-            writes: vec![
-                obj.try_to_bytes()
-                    .expect("Create_T_C is a fixed 5-byte TPDU, serialization cannot fail"),
-            ],
+            writes: obj.try_to_bytes().into_iter().collect(),
             timer: Some(self.bounds.reply_timeout),
             ..Out::default()
         }

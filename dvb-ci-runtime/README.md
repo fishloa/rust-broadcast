@@ -195,7 +195,9 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   from read-back, and every removal path (updates and `set_cat` included)
   stamps a watermark so a released slot PID or programme number is quarantined
   until its packets drain or the caller's `QuarantineTimeout` elapses (released
-  inside the mux; `release_drained` is a no-op); the same `(source, x)` may
+  inside the mux; there is no `release_drained`, and the timeout is the
+  caller's (`new_with(QuarantineTimeout::new(..))`, or `QuarantineTimeout::never()`
+  to say explicitly there is no timeout fallback); the same `(source, x)` may
   re-take its own entry at once. `source_wants(source, pid)` is the cheap
   packet-hot-path query (`CiSlotMux` is `Send + Sync`, shared through a lock
   with `&self` data paths). `SlotMuxIo` binds one `CiSlotMux` to a `Driver`
@@ -243,7 +245,7 @@ PIDs and programme number are remapped on the slot and restored on read-back:
 
 ```rust
 use broadcast_core::Parse;
-use dvb_ci_runtime::slot_mux::{AddOutcome, CiSlotMux, HolderId, SourceId};
+use dvb_ci_runtime::slot_mux::{AddOutcome, CiSlotMux, HolderId, QuarantineTimeout, SourceId};
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
@@ -275,7 +277,7 @@ fn ca_pmt_fixture(program_number: u16, video: Pid, ecm: Pid) -> Vec<u8> {
 
 let pmt_bytes = ca_pmt_fixture(7, Pid::from_const(0x0100), Pid::from_const(0x0064));
 let pmt = PmtSection::parse(&pmt_bytes).unwrap();
-let mut mux = CiSlotMux::new();
+let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
 let a = SourceId::new(1);
 let b = SourceId::new(2);
 let AddOutcome::Selected { ca_pmt: ca_pmt_a, prepared: token_a } =
