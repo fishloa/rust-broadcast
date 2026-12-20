@@ -77,6 +77,7 @@
 //! **Codec configuration and sample entries**.
 //! - [`avc_config`] — `avcC`.
 //! - [`hevc_config`] — `hvcC`.
+//! - [`v3c_config`] — `v3cC`, spec-only.
 //! - [`vvc_config`] — `vvcC`.
 //! - [`nalu_types`] — typed parameter-set and NAL-unit newtypes.
 //! - [`nalu_config_ext`] — configuration records built from in-band parameter sets.
@@ -315,6 +316,7 @@ pub mod track_reference;
 pub mod transform;
 pub mod truehd;
 pub mod uncv;
+pub mod v3c_config;
 pub mod vc1;
 pub mod visual_ext;
 pub mod vp9;

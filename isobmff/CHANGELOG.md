@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `v3c_config`: the V3C configuration box `v3cC` (`V3cConfigurationBox`) and its `V3cDecoderConfigurationRecord` (with `V3cSetupUnitArray`), read and written from ISO/IEC 23090-10:2022 as corrected by Cor 1:2023 (the record carries no version byte of its own; a box of a version other than 0 is refused). Parameter sets and setup units are carried as bytes; every count and length is computed on write and a field that does not fit is `FieldOverflow`, never masked. Spec-only: the layout is transcribed from the corrigendum's free preview and has not been checked against a real file or a second implementation, because none exists. The other V3C boxes and entries stay untyped (#5101).
+
 ## [0.2.2] - 2026-12-19
 ### Changed
 

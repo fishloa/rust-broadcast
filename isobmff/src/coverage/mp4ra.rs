@@ -696,6 +696,7 @@ pub const TYPED_SAMPLE_ENTRY_BOXES: &[TypedRow] = &[
     TypedRow { code: "txtC" },
     TypedRow { code: "udts" },
     TypedRow { code: "uriI" },
+    TypedRow { code: "v3cC" },
     TypedRow { code: "vexu" },
     TypedRow { code: "vpcC" },
     TypedRow { code: "vsib" },
@@ -1573,7 +1574,8 @@ pub const TYPED_NOT_REGISTERED: &[TypedNotRegistered] = &[
 
 /// Codes typed from the specification alone; no real file containing the code was available to verify against.
 pub const SPEC_ONLY: &[&str] = &[
-    "ID32", "av3a", "avst", "ccid", "cstb", "cuvv", "cvru", "evti", "g719", "lrcu", "suep", "wmpi",
+    "ID32", "av3a", "avst", "ccid", "cstb", "cuvv", "cvru", "evti", "g719", "lrcu", "suep", "v3cC",
+    "wmpi",
 ];
 
 /// One MP4RA table and its partition.
@@ -2155,7 +2157,7 @@ pub const TABLES: &[Table] = &[
             "6vpC", "a3dC", "acxd", "almo", "apvC", "ccfg", "clev", "dhec", "disi", "dvwC", "evcC",
             "evsC", "jaiC", "leqi", "lvcC", "maeI", "maeM", "mhaD", "mhaP", "mvdC", "pdc1", "pdi1",
             "prmr", "savC", "snuc", "splz", "taic", "udc1", "udc2", "udex", "udi1", "udi2", "ueqc",
-            "ueqi", "v3cC", "v3tC", "vlab",
+            "ueqi", "v3tC", "vlab",
         ],
         not_applicable: &[],
     },
