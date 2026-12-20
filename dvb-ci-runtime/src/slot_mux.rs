@@ -4532,7 +4532,9 @@ impl CiSlotMux {
     /// untouched, `Ok(None)`); otherwise `out` receives the whole 188-byte
     /// packet with its header PID rewritten to the slot PID (ISO/IEC 13818-1
     /// §2.4.3.2 Table 2-2; §2.4.3.3) and the result is `Ok(Some(seq))`: the
-    /// monotonic write sequence in that slot PID's stream (#5106).
+    /// monotonic write sequence in that slot PID's stream (#5106). A
+    /// write-only PID (an EMM PID) is forwarded with no sequence: `out` holds
+    /// the packet and the result is `Ok(None)` (#5110 finding F3).
     ///
     /// The host writes the packet to the slot itself (exactly once, see the
     /// module docs) and reports **only losses** with
@@ -4595,7 +4597,8 @@ impl CiSlotMux {
     /// over [`write_packet_into`](Self::write_packet_into) and
     /// [`write_source_cat`](Self::write_source_cat). Returns the packet bytes
     /// to write to the slot (empty when filtered) with the write sequence
-    /// (`Some(seq)`) of a forwarded packet.
+    /// (`Some(seq)`) of a forwarded packet; a write-only PID (the CAT, an EMM
+    /// PID) is forwarded with `None` (#5110 finding F3).
     ///
     /// # Errors
     /// As [`write_packet_into`](Self::write_packet_into) and

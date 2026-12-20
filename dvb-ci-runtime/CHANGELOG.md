@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.27.0] - 2026-12-20
+
 ### Breaking
 
 A host already on 0.26.0 must migrate the items below. #5110.

@@ -18,9 +18,15 @@
 //! timeout: [`slot_mux::CiSlotMux::new_with`] takes the caller's
 //! [`slot_mux::QuarantineTimeout`]. Selection changes are two-phase and
 //! reference-counted by [`slot_mux::HolderId`], and quarantine drain is
-//! tracked inside the mux by write sequence, so a host keeps no counts, drain
-//! timers or CAT cache of its own; see the `v0.26.0` release note under
-//! `docs/release-notes/` when upgrading from 0.25.x.
+//! tracked inside the mux by write sequence (one sequence per read-back, with
+//! a timed-out owner's outstanding packets kept as `stale` read-back credit),
+//! so a host keeps no counts, drain timers or CAT cache of its own. The
+//! synthesised CAT and EMM slot PIDs are write-only and carry no sequence:
+//! their quarantine is timeout-only. [`slot_mux::CiSlotMux::release_expired`]
+//! returns a [`slot_mux::QuarantineRelease`] naming the drain gaps by identity
+//! (`loss_gaps`) and counting the routine timeouts separately; see the
+//! `v0.27.0` release note under `docs/release-notes/` when upgrading from
+//! 0.26.0.
 //!
 //! # Quickstart
 //!
@@ -113,6 +119,9 @@
 //! - `linux` (off by default): `LinuxCaDevice`, `LinuxCiDataDevice` and the
 //!   `ci-probe` binary (pulls `rustix` and `clap`). Linux only; the portable
 //!   core needs none of it.
+//! - `test-seams` (off by default): hidden (`#[doc(hidden)]`) test seams that
+//!   move a slot PID's write-sequence stream without writing, for the model
+//!   test and the `ci_slot_mux` fuzz target. No runtime behaviour.
 //!
 //! # Spec citations
 //!
