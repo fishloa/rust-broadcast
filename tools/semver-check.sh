@@ -60,6 +60,10 @@ while read -r crate manifest; do
     required=$(python3 tools/semver_plan.py summary <"$log")
     if [ "$rc" -eq 0 ]; then
         row "$crate" "$baseline" "$manifest" "$required" "ok"
+    elif grep -q 'no crates with library targets selected' "$log"; then
+        # A binary-only crate has no API surface, and cargo-semver-checks says
+        # so with a non-zero exit. That is not a breaking change (#5098).
+        row "$crate" "$baseline" "$manifest" "-" "skipped: no library target"
     else
         failed=1
         row "$crate" "$baseline" "$manifest" "$required" "BREAKING (log: $log)"
