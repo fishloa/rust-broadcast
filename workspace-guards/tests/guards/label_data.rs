@@ -768,6 +768,12 @@ pub const TABLE: &[Crate] = &[
             "ChangeOutcome",
             "PreparedOutcome",
             "CommitOutcome",
+            // #5110: data-carrying quarantine-release report types and API
+            // outcome enums (what a prepare reprogramme does to the target, why
+            // a quarantine entry timed out), not wire-format field labels.
+            "QuarantineKey",
+            "TargetChange",
+            "TimeoutCause",
         ],
         expected: None,
         min_enums: None,

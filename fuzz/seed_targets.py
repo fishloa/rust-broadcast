@@ -173,6 +173,7 @@ NO_SEEDS: dict[str, str] = {
     "cenc_encrypt_stage": "key and scheme header bytes then synthetic sample bytes",
     "ci_apdu": "no EN 50221 capture exists",
     "ci_runtime_transport": "no EN 50221 capture exists",
+    "ci_slot_mux": "scripted operation alphabet (add/remove/write/read-back/loss/clock); a capture does not feed it, its committed corpus holds the historical regression scripts",
     "ci_tpdu": "no EN 50221 capture exists",
     "dash_address": "numeric parameters read from bytes; MPDs seed only its neighbourhood (legacy seeds)",
     "dash_base_url": "URL strings; no capture of this kind",

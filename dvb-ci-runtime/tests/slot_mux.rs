@@ -880,18 +880,30 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
     // No CAT yet: empty.
     assert!(mux.slot_cat_packets().is_empty());
 
+    // #5110: a CAT on a source with no selection is stored unbound (no EMM
+    // PIDs in the slot, no synthesised CAT) until its first selection.
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
+    assert_eq!(
+        mux.slot_pid(A, emm_a),
+        None,
+        "unselected source binds no EMM"
+    );
+    assert!(
+        mux.slot_cat_packets().is_empty(),
+        "unselected source adds no CAT"
+    );
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let (v1, pids1, _) = slot_cat(&mux.slot_cat_packets());
     assert_eq!(
         pids1,
         vec![(CA_SYSTEM, emm_a)],
         "single source: same CA descriptors, no remap"
     );
-    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
 
     // B's CAT collides on the EMM PID: its slot CA_PID is remapped; one CAT
-    // carries both sources' descriptors.
+    // carries both sources' descriptors. B is selected so its CAT binds.
     mux.set_cat(B, &cat_section(&cat_a)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pa)).unwrap();
     let (v2, pids2, _) = slot_cat(&mux.slot_cat_packets());
     let slot_emm_a = mux.slot_pid(A, emm_a).unwrap();
     let slot_emm_b = mux.slot_pid(B, emm_a).unwrap();
@@ -942,7 +954,10 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
     );
 
     // Dropping source B re-emits the slot CAT without B's descriptor.
+    // A's service leaves; B's last selection leaves (its CAT survives a
+    // deselect) and `remove_source` then drops B with its CAT.
     remove_service(&mut mux, ServiceKey::new(A, ProgramNumber::new(1))).unwrap();
+    remove_service(&mut mux, ServiceKey::new(B, ProgramNumber::new(1))).unwrap();
     mux.remove_source(B).unwrap();
     let (v5, pids5, _) = slot_cat(&mux.slot_cat_packets());
     assert_ne!(v5, v4);
@@ -960,8 +975,18 @@ fn pure_slot_cat_is_deduplicated_by_ca_system_and_slot_pid() {
     let cat_a = cat(&[(CA_SYSTEM, emm), (CA_SYSTEM, emm)]);
     let cat_b = cat(&[(CA_SYSTEM, emm)]);
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
+    // #5110: the EMM PIDs bind on each source's first selection.
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pa)).unwrap();
     let (_, pids, _) = slot_cat(&mux.slot_cat_packets());
     let sa = mux.slot_pid(A, emm).unwrap();
     let sb = mux.slot_pid(B, emm).unwrap();
@@ -1249,7 +1274,9 @@ fn slot_cat_cc_is_continuous_across_version_bumps_and_sources() {
     ));
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
+    // #5110: a source's CAT binds on its first selection.
     add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pa)).unwrap();
 
     fn emit(mux: &CiSlotMux, src: SourceId, source_cat: &[u8]) -> (u8, Vec<(u16, Pid)>, Vec<u8>) {
         let (out, outcome, _) = mux.write_packet(src, source_cat).unwrap();
@@ -1403,6 +1430,17 @@ fn slot_cat_spans_several_sections_with_one_version_and_continuous_cc() {
         .unwrap();
     mux.set_cat(c, &cat_section(&cat_with_private(&c_entries, 194)))
         .unwrap();
+    // #5110: each source binds its CAT on its first selection.
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    for src in [a, b, c] {
+        add_service(&mut mux, src, &pmt_section(&pa)).unwrap();
+    }
 
     let set = slot_cat_set(&mux.slot_cat_packets());
     let (version, union) = check_cat_set(&set);
@@ -1698,6 +1736,15 @@ fn slot_cat_is_not_filtered_by_module_caids() {
     mux.set_module_caids(&[SYSTEM_A]);
     let c = cat(&[(SYSTEM_B, Pid::from_const(0x0A28))]);
     mux.set_cat(A, &cat_section(&c)).unwrap();
+    // #5110: the CAT binds on the source's first selection.
+    let pa = pmt(
+        1,
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0100),
+        Pid::from_const(0x0101),
+        Pid::from_const(0x0020),
+    );
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let packets = mux.slot_cat_packets();
     let sections = slot_cat_packets_to_sections(&packets);
     let (_, entries, _) = slot_cat(&packets);
