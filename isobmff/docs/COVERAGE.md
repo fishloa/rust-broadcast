@@ -203,7 +203,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
 | `sample-entries.csv` | 191 | 138 | 0 | 53 | 0 |
-| `sample-entries-boxes.csv` | 100 | 63 | 0 | 37 | 0 |
+| `sample-entries-boxes.csv` | 100 | 64 | 0 | 36 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 0 | 9 | 0 |
 | `schemes.csv` | 24 | 8 | 0 | 16 | 0 |
@@ -215,7 +215,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 1017 | 0 | 394 | 155 |
+| **Total** | 1566 | 1018 | 0 | 393 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code
@@ -240,6 +240,7 @@ containing any of them was available to verify against. `SPEC_ONLY` in
 | `av3a` | T/AI 109.7-2024 clause 5.1.3.2 |
 | `avst` | GY/T 420-2025 Annex A.2.3.1 |
 | `cuvv` | T/UWA 005.2-1-2026 clause 7.2, Table 7 |
+| `v3cC` (sample entry box only) | ISO/IEC 23090-10:2022/Cor 1:2023 clauses 7.2.1.2, 7.2.2.2 (free preview; layout never checked against a file or a second implementation) |
 
 Grounding of the NAL-unit video boxes: `avcC`, `hvcC`, their sample entries and the L-HEVC, tile and
 operating-point structures follow the held 14496-15:2017 text; the SVC and MVC boxes follow the held 2010 text.

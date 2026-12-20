@@ -37,6 +37,24 @@ where
 }
 
 #[test]
+fn v3cc_is_built_from_outside_and_read_back() {
+    use isobmff::v3c_config::{
+        V3cConfigurationBox, V3cDecoderConfigurationRecord, V3cSetupUnitArray,
+    };
+    let record = V3cDecoderConfigurationRecord::new(
+        1,
+        vec![vec![1, 2], vec![3]],
+        vec![
+            V3cSetupUnitArray::new(true, 2, vec![vec![4], vec![5, 6]]).expect("array"),
+            V3cSetupUnitArray::new(false, 3, vec![vec![7], vec![8]]).expect("array"),
+        ],
+    )
+    .expect("record");
+    round_trip(&record);
+    round_trip(&V3cConfigurationBox::new(record));
+}
+
+#[test]
 fn every_reviewed_writable_type_is_built_and_read_back() {
     let chapters = vec![Chapter::new(0, "Intro").expect("short title")];
     let chpl = Chpl::new(chapters.clone());
@@ -302,6 +320,11 @@ fn every_serialized_type_is_outside_constructible() {
 }
 
 const BUILT_HERE: &[(&str, &str)] = &[
+    ("V3cConfigurationBox", "built in the v3cC test below"),
+    (
+        "V3cDecoderConfigurationRecord",
+        "built in the v3cC test below",
+    ),
     ("CmafAriConfigurationBox", "built in cmaf_ari.rs"),
     ("CmafAriMetaDataSampleEntry", "built in cmaf_ari.rs"),
     ("CmafAriSample", "built in cmaf_ari.rs"),

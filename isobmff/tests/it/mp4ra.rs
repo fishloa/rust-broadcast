@@ -1443,6 +1443,7 @@ fn config_bytes(code: &str) -> std::result::Result<Vec<u8>, String> {
         "av2c" => boxed("av2c", &[1, 0, 0]),
         "d719" => boxed("d719", &[0, 0, 0, 1, 0]),
         "cuvv" => boxed("cuvv", &[0u8; 22]),
+        "v3cC" => boxed("v3cC", &[0u8; 6]),
         "la2c" => boxed("la2c", &[1, 0, 0]),
         "av3c" => boxed("av3c", &[1, 0, 0, 0]),
         "lavc" => boxed("lavc", &[1, 0]),
@@ -1559,6 +1560,7 @@ fn prove_sample_entry_box(code: &str) -> std::result::Result<(), String> {
         "dca3" => isobmff::avs3_audio::Ca3SpecificBox::parse(config_body(&bytes)).map(|_| ()),
         "d719" => isobmff::g719::G719SpecificBox::parse(&bytes).map(|_| ()),
         "cuvv" => isobmff::hdr_vivid::CuvvConfigurationBox::parse(&bytes).map(|_| ()),
+        "v3cC" => isobmff::v3c_config::V3cConfigurationBox::parse(&bytes).map(|_| ()),
         "mhaC" => {
             isobmff::mpegh::MHADecoderConfigurationRecord::parse(config_body(&bytes)).map(|_| ())
         }
