@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+## [0.25.1] - 2026-12-20
 ### Added
 
 - CI-slot multiplexer (`slot_mux`, #5090): `CiSlotMux::set_module_caids` (and `module_caids`) sets the module's supported `CA_system_id`s, and `Driver::cam_caids()` exposes the CAIDs learned from `ca_info`.

@@ -2,9 +2,14 @@
 
 ## [Unreleased]
 
+## [0.24.1] - 2026-12-20
 ### Fixed
 
-- `redact_url` on a URL the `url` parser rejects: the query is now replaced with `?<redacted>` and the fragment dropped, as on the parsed path. A malformed URL carries a query token as readily as a well-formed one, and reaching the text fallback was giving it the weaker treatment (#4955).
+- `redact_url` on a URL the `url` parser rejects: the query is now replaced with `?<redacted>` and the fragment dropped, as on the parsed path. A malformed URL carries a query token as readily as a well-formed one, and reaching the text fallback was giving it the weaker treatment (#4955, #5100).
+
+### Changed
+
+- Config validation is split into named phases and shares one error constructor, with no change to what is accepted. The `concurrency_queue`, `idle_write_timeout`, `h2_idle_timeout` and `signalling_read_timeout` checks now share the common bounded-timeout check, so their rejection message names the bound and the value given (#4574, #5096).
 
 ## [0.24.0] - 2026-12-19
 ### Changed
