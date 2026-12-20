@@ -18,8 +18,17 @@
 //! - `finish` forgetting/over-counting/under-counting `stale`,
 //! - `finish` not clearing `lost`,
 //! - `lose_run` clamping start to `delivered` instead of `delivered + 1`,
+//! - `lose_run` skipping `settle` (the model folds lost runs and asserts
+//!   their boundaries against `is_drained_to`'s answers, round 3),
 //! - `ChangeKind::of` forced to `Unchanged` or `Update`,
-//! - `is_write_only` forced to false.
+//! - `is_write_only` forced to false,
+//! - the `AlreadyHeld` branch storing the old `pmt_raw` (round 3: the model
+//!   holds each key's latest PMT bytes and compares the `ca_pmt` bytes the
+//!   mux emits against a reference built from them),
+//! - the timeout release skipping `reset_if_exhausted` (round 3: the model
+//!   seeds a stream to its 48-bit counter maximum through the `test-seams`
+//!   hook, quarantines it, times it out, and asserts the mux's stream
+//!   resets to a fresh one).
 
 #[path = "../../fuzz/support/slot_mux_script.rs"]
 mod slot_mux_script;
@@ -44,6 +53,10 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.timeouts += o.timeouts;
     total.timeouts_with_lost += o.timeouts_with_lost;
     total.drains += o.drains;
+    total.seeds += o.seeds;
+    total.exhausted_writes += o.exhausted_writes;
+    total.exhaustion_recoveries += o.exhaustion_recoveries;
+    total.stale_read_backs += o.stale_read_backs;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
@@ -93,6 +106,18 @@ fn assert_coverage(total: &Outcome) {
     assert!(
         total.write_only_writes > 0,
         "no write-only CAT/EMM writes: {total:?}"
+    );
+    assert!(
+        total.seeds > 0,
+        "no stream was seeded to exhaustion: {total:?}"
+    );
+    assert!(
+        total.exhaustion_recoveries > 0,
+        "no exhausted stream was recovered: {total:?}"
+    );
+    assert!(
+        total.stale_read_backs > 0,
+        "no stale read-back consumed stale credit: {total:?}"
     );
 }
 
@@ -297,7 +322,75 @@ fn committed_regression_corpus_passes_the_model_invariant() {
         }
     }
     assert!(
-        seen >= 4,
+        seen >= 10,
         "expected the committed regression entries, saw {seen}"
     );
+}
+
+/// The exhaustion recovery path of round 2 (F-3) driven by the model, not a
+/// named unit test: a seeded stream (its counter at the 48-bit maximum)
+/// refuses its next write (`SequenceExhausted`), its slot PID is removed
+/// and quarantined, the timeout releases it and the mux resets the stream to
+/// a fresh one (`reset_if_exhausted` on the timeout branch -- the mutation
+/// dropping that call leaves the stream at the maximum and the model's
+/// `stream_issued` probe fails). The `drained: true` seed leaves the drain
+/// position at 0, so the watermark (the maximum) cannot drain: the timeout
+/// is the only release. A `Seed` is an op of the alphabet the guided and
+/// random generators also draw.
+#[test]
+fn model_invariant_holds_across_stream_exhaustion_and_timeout_recovery() {
+    let ops = vec![
+        Op::Add {
+            src: 0,
+            prog: 1,
+            holder: 1,
+            variant: 0,
+        },
+        // The ECM PID (FEED_PIDS[2]) binds in place: its slot PID is the
+        // source PID, stable across removals. The stream has nothing
+        // outstanding, so it can be seeded.
+        Op::Seed {
+            src: 0,
+            pid: 2,
+            drained: true,
+        },
+        // Refused: the stream is at its counter maximum.
+        Op::Write { src: 0, pid: 2 },
+        // The last holder leaves: the slot PIDs quarantine at the maximum
+        // watermark.
+        Op::Remove {
+            src: 0,
+            prog: 1,
+            holder: 1,
+        },
+        // Cross the quarantine timeout: the release resets the exhausted
+        // stream. The removal stamps its deadline from the mux's observed
+        // clock (`now`), which only a `Clock` advances; a `Poll` advances
+        // the poll clock alone.
+        Op::Clock { secs: 5 },
+        Op::Clock { secs: 5 },
+        Op::Clock { secs: 6 },
+        // The slot PID is fresh again: a selection re-takes it in place and
+        // writes from counter 1.
+        Op::Add {
+            src: 0,
+            prog: 1,
+            holder: 1,
+            variant: 0,
+        },
+        Op::Write { src: 0, pid: 2 },
+        Op::Write { src: 0, pid: 2 },
+        Op::Poll { secs: 1 },
+    ];
+    let out = run_ops(&ops);
+    assert!(out.seeds >= 1, "{out:?}");
+    assert!(out.exhausted_writes >= 1, "{out:?}");
+    assert!(out.exhaustion_recoveries >= 1, "{out:?}");
+    let mut total = Outcome::default();
+    for seed in 0..16u64 {
+        combine(&mut total, run_seed(seed + 4000, 3000));
+    }
+    assert!(total.seeds > 0, "{total:?}");
+    assert!(total.exhaustion_recoveries > 0, "{total:?}");
+    assert!(total.exhausted_writes > 0, "{total:?}");
 }

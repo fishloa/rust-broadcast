@@ -1874,6 +1874,42 @@ impl SeqStreams {
         unpack_seq(value).0
     }
 
+    /// Move `slot_pid`'s stream to a given 48-bit counter position
+    /// (`delivered..=issued`) without writing packets: the test seam that
+    /// makes [`SlotMuxError::SequenceExhausted`] reachable (the counter
+    /// cannot be driven to `2^48 - 1` by writing). Advances the stream's
+    /// issue counter monotonically, so a sequence already handed out is
+    /// never re-issued. Test builds only (`cfg(any(test, feature =
+    /// "test-seams"))`).
+    #[cfg(any(test, feature = "test-seams"))]
+    fn seed_counter(&mut self, slot_pid: Pid, issued: u64) {
+        let issued = issued.min(SEQ_COUNTER_MAX);
+        let entry = self.streams.entry(slot_pid).or_default();
+        entry.issued = entry.issued.max(issued);
+        if issued == SEQ_COUNTER_MAX {
+            // The stream is at its counter maximum: no counter is left
+            // outstanding to wait for, so the drain position is the maximum
+            // too (a stream that reached the maximum by writing had read
+            // back everything it wrote; the timeout's `stale` is zero).
+            entry.delivered = SEQ_COUNTER_MAX;
+            entry.lost.clear();
+        }
+    }
+
+    /// Move `slot_pid`'s drain position back to `delivered` (at most its
+    /// issue counter), undoing the maximum seed's `delivered = max`: the
+    /// test seam for the timeout release of an exhausted stream, whose
+    /// watermark (the maximum) did not drain so the timeout is the only
+    /// release. Test builds only.
+    #[cfg(any(test, feature = "test-seams"))]
+    fn seed_drain(&mut self, slot_pid: Pid, delivered: u64) {
+        let Some(entry) = self.streams.get_mut(&slot_pid) else {
+            return;
+        };
+        entry.delivered = delivered.min(entry.issued);
+        entry.settle();
+    }
+
     /// Record one read-back on `slot_pid`: advances the drain position by
     /// exactly one sequence (or past a lost run it lands on, or consumes
     /// stale credit left by a timeout), never marking later in-flight packets
@@ -2766,7 +2802,17 @@ impl CiSlotMux {
         service: &SelectedService,
         key: ServiceKey,
     ) -> Result<Vec<u8>, SlotMuxError> {
-        let pmt = PmtSection::parse(&service.pmt_raw).map_err(CaError::PmtParse)?;
+        self.not_selected_from_pmt_raw(key, &service.pmt_raw)
+    }
+
+    /// Build the `not_selected` `ca_pmt` for `key` from raw PMT bytes,
+    /// mapped through the current slot PID map.
+    fn not_selected_from_pmt_raw(
+        &self,
+        key: ServiceKey,
+        pmt_raw: &[u8],
+    ) -> Result<Vec<u8>, SlotMuxError> {
+        let pmt = PmtSection::parse(pmt_raw).map_err(CaError::PmtParse)?;
         let slot_number = self
             .program_map
             .lookup(key.source, key.program_number)
@@ -2782,6 +2828,16 @@ impl CiSlotMux {
         Ok(bytes)
     }
 
+    /// The `not_selected` `ca_pmt` a last-holder removal of `key` would
+    /// emit, built from the selection's current stored PMT bytes and the
+    /// current slot PID map; `None` when `key` is not selected. Mutates
+    /// nothing.
+    #[must_use]
+    pub fn not_selected_ca_pmt_for(&self, key: ServiceKey) -> Option<Vec<u8>> {
+        let service = self.services.get(&key)?;
+        self.not_selected_ca_pmt(service, key).ok()
+    }
+
     /// Release a selection's slot PIDs and programme number to quarantine.
     fn release_selection(&mut self, key: ServiceKey, service: &SelectedService) {
         self.release_service_pids(
@@ -2793,6 +2849,82 @@ impl CiSlotMux {
         if let Some(slot) = self.program_map.release(key.source, key.program_number) {
             self.quarantine_program((key.source, key.program_number), slot);
         }
+    }
+}
+
+/// Reference `ca_pmt` mapping for the model test's byte-level invariant
+/// (#5110 round 3): the mapping the mux applies to a stored PMT before a
+/// `ca_pmt` is built, exposed so a test can rebuild the expected `ca_pmt`
+/// bytes from its own copy of the raw PMT and the observable slot PID map.
+/// Built only under `#[cfg(any(test, feature = "test-seams"))]`; not
+/// public API outside a test or fuzz build.
+#[cfg(any(test, feature = "test-seams"))]
+#[doc(hidden)]
+pub mod test_reference {
+    use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
+    use dvb_si::tables::pmt::PmtSection;
+    use mpeg_ts::pid::Pid;
+    use mpeg_ts::pid::well_known::NULL as NULL_PID;
+
+    use crate::slot_mux::{MappedPmt, build_ca_pmt, build_ca_pmt_for_caids, rewrite_ca_loop};
+
+    /// The `ca_pmt` bytes the mux would build for `pmt` (the source's own
+    /// PMT parsed, the program number set to `slot_program_number`, every PID
+    /// mapped through `lookup`), in the given `list_management` and `cmd_id`,
+    /// filtered to `module_caids` when non-empty. Mirrors
+    /// `CiSlotMux::build_ca_pmt_with_lookup` + `build_slot_ca_pmt`.
+    #[must_use]
+    pub fn reference_ca_pmt(
+        pmt: &PmtSection<'_>,
+        slot_program_number: u16,
+        list_management: CaPmtListManagement,
+        cmd_id: CaPmtCmdId,
+        module_caids: &[u16],
+        lookup: &dyn Fn(Pid) -> Option<Pid>,
+    ) -> Option<Vec<u8>> {
+        let map_pid = |pid: Pid| lookup(pid).unwrap_or(pid);
+        let program_ca = rewrite_ca_loop(&pmt.program_info, &map_pid);
+        let es_ca: Vec<Vec<u8>> = pmt
+            .streams
+            .iter()
+            .map(|s| rewrite_ca_loop(&s.es_info, &map_pid))
+            .collect();
+        let streams = pmt
+            .streams
+            .iter()
+            .map(|s| (s.stream_type.to_u8(), map_pid(s.elementary_pid)))
+            .collect();
+        let reserved_es = pmt
+            .streams
+            .iter()
+            .map(|s| (s.reserved_pid, s.reserved_es_info_length))
+            .collect();
+        let mapped = MappedPmt {
+            program_ca,
+            es_ca,
+            program_number: slot_program_number,
+            version_number: pmt.version_number,
+            current_next_indicator: pmt.current_next_indicator,
+            section_number: pmt.section_number,
+            last_section_number: pmt.last_section_number,
+            pcr_pid: if pmt.pcr_pid == NULL_PID {
+                NULL_PID
+            } else {
+                map_pid(pmt.pcr_pid)
+            },
+            streams,
+            bits: pmt.bits,
+            reserved_pcr_pid: pmt.reserved_pcr_pid,
+            reserved_program_info_length: pmt.reserved_program_info_length,
+            reserved_es,
+        };
+        let view = mapped.view();
+        let built = if module_caids.is_empty() {
+            build_ca_pmt(&view, list_management, cmd_id)
+        } else {
+            build_ca_pmt_for_caids(&view, module_caids, list_management, cmd_id)
+        };
+        built.to_bytes().ok()
     }
 }
 
@@ -4026,6 +4158,16 @@ impl CiSlotMux {
         Ok(out)
     }
 
+    /// The `ca_pmt` [`reselect_ca_pmts`](Self::reselect_ca_pmts) would build
+    /// for `key` in its position (its `list_management`), from the
+    /// selection's current stored PMT bytes; `None` when `key` is not
+    /// selected. Mutates nothing.
+    #[must_use]
+    pub fn reselect_ca_pmt_for(&self, key: ServiceKey) -> Option<Vec<u8>> {
+        let index = self.services.keys().position(|k| *k == key)?;
+        self.reselect_ca_pmts().ok()?.into_iter().nth(index)
+    }
+
     /// The slot's synthesised CAT as whole 188-byte TS packets on PID 0x0001
     /// (ISO/IEC 13818-1 §2.4.4.6, §2.4.4.7) as they would be emitted next,
     /// with the next continuity counter on 0x0001. Empty when no source has a
@@ -4315,6 +4457,52 @@ impl CiSlotMux {
     /// The selected services, in `ServiceKey` order.
     pub fn services(&self) -> impl Iterator<Item = ServiceKey> + '_ {
         self.services.keys().copied()
+    }
+
+    /// Seed an existing slot PID's write sequence stream to the 48-bit
+    /// counter `issued` (the counter only moves forward, so a sequence
+    /// already handed out is never re-issued). The test seam that makes
+    /// [`SlotMuxError::SequenceExhausted`] reachable: at `2^48 - 1` the next
+    /// write on the stream is refused with `SequenceExhausted`, and a
+    /// quarantine release resets the stream to a fresh one. At the maximum
+    /// the drain position is the maximum too (a stream that got there by
+    /// writing had read everything back), so a quarantine entry is released
+    /// by its timeout. Built only under `#[cfg(any(test, feature =
+    /// "test-seams"))]`.
+    #[cfg(any(test, feature = "test-seams"))]
+    #[doc(hidden)]
+    pub fn seed_stream_counter(&mut self, slot_pid: Pid, issued: u64) {
+        lock_shared(&self.shared)
+            .seqs
+            .seed_counter(slot_pid, issued);
+    }
+
+    /// The model's probe: the highest counter `slot_pid`'s stream has
+    /// issued (`0` when it has no stream). Exposed under
+    /// `#[cfg(any(test, feature = "test-seams"))]` so the model can assert
+    /// its accounting against the mux's actual stream state after every
+    /// step (a stream the model believes exhausted is at the maximum, a
+    /// fresh one is at its first counter).
+    #[cfg(any(test, feature = "test-seams"))]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn stream_issued(&self, slot_pid: Pid) -> u64 {
+        lock_shared(&self.shared).seqs.issued_for(slot_pid)
+    }
+
+    /// Put the drain position of an exhausted `slot_pid` stream short of its
+    /// issue counter (`delivered`, at most `issued`), as it is when the
+    /// stream reached the maximum with its last packet still outstanding: a
+    /// quarantine entry at the stream's watermark (the maximum) cannot drain
+    /// then (the counters `delivered+1..=max` were never reported lost), so
+    /// the timeout is the release and the F-3 reset path. Built only under
+    /// `#[cfg(any(test, feature = "test-seams"))]`.
+    #[cfg(any(test, feature = "test-seams"))]
+    #[doc(hidden)]
+    pub fn seed_stream_delivered(&mut self, slot_pid: Pid, delivered: u64) {
+        lock_shared(&self.shared)
+            .seqs
+            .seed_drain(slot_pid, delivered);
     }
 
     /// The holders currently holding `key`, in `HolderId` order.

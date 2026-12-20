@@ -83,7 +83,7 @@ timed-metadata = { path = "../timed-metadata" }
 ts-fix         = { path = "../ts-fix" }
 ts-remux       = { path = "../ts-remux", default-features = false }
 hls-runtime    = { path = "../hls-runtime" }
-dvb-ci-runtime = { path = "../dvb-ci-runtime" }
+dvb-ci-runtime = { path = "../dvb-ci-runtime", features = ["test-seams"] }
 bytes         = "1"
 dvr-runtime   = { path = "../dvr-runtime" }
 libfuzzer-sys = "0.4"

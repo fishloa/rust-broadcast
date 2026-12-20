@@ -53,6 +53,7 @@ sync and sans-IO at its core: the caller owns the clock and the loop.
 |---|---|---|
 | (none) | yes | Portable sync core: `Driver`, `CiStack`, `ManagedCa`, `CaDescrambler`, `MockCaDevice`, `MockCiDataDevice`, `RecordingCaDevice`, `trace`. Needs `std` (no `no_std` claim). |
 | `linux` | no | `LinuxCaDevice` (`/dev/dvb/adapterN/caM`), `LinuxCiDataDevice` (`ciM`), `DeviceOpError`, and the `ci-probe` binary (pulls `rustix`, `clap`). |
+| `test-seams` | no | Hidden test seams (`#[doc(hidden)]`): `CiSlotMux::{seed_stream_counter, seed_stream_delivered, stream_issued}` move and read a slot PID's write-sequence stream without writing, so the model test and the `ci_slot_mux` fuzz target can reach `SequenceExhausted` and its recovery. Not an API commitment; no runtime behaviour of its own. |
 
 ## Quick start
 
