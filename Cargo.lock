@@ -1305,7 +1305,7 @@ dependencies = [
 
 [[package]]
 name = "dvb-ci-runtime"
-version = "0.25.0"
+version = "0.25.1"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -2179,7 +2179,7 @@ checksum = "ad7d3f647f560b2e5c7d7da6d9326223893247feb3e086a388a14654683aa2f2"
 
 [[package]]
 name = "isobmff"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "broadcast-common",
  "broadcast-core",
@@ -2685,7 +2685,7 @@ dependencies = [
 
 [[package]]
 name = "multimux"
-version = "0.24.0"
+version = "0.24.1"
 dependencies = [
  "arc-swap",
  "async-trait",
