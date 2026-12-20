@@ -154,7 +154,11 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   its CAT and EMM PIDs when its last selection leaves); `force_remove_source`
   clears a closing source's selections at once with no `ca_pmt`s applied and
   returns them (module pull). A source's CAT survives its last service leaving,
-  so the next service regains its EMM PIDs without a CAT version change.
+  so the next service regains its EMM PIDs without a CAT version change. A CAT
+  registered for a source with no selection is stored without binding its EMM
+  PIDs (no slot PID, no synthesised CAT entry) until the source's first
+  committed selection binds them (#5110), so an unselected tuned source adds
+  nothing to the slot.
   Selections are reference-counted by an opaque `HolderId` (one per binding):
   the first holder of a `(source, programme)` key gets `AddOutcome::Selected`
   with the `ca_pmt`, a later holder of the same key `AddOutcome::AlreadyHeld`
@@ -168,7 +172,11 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   host has sent the `ca_pmt`; dropping the token aborts (the token is not
   `Clone`). A programme-number change is one atomic prepared transition
   (`ChangeOutcome::Reprogrammed`, or `OldStaysHeld` when the old key is still
-  shared and stays held, preparable while shared).
+  shared and stays held, preparable while shared); onto a key the same source
+  already has selected, that key keeps its record and the moved holder joins
+  it (an `update` `ca_pmt` when the PMT content differs, none when it is the
+  same) (#5110). `AlreadyHeld` vs `Updated`, and whether commit applies a new
+  record, follow the PMT content, not the version tuple (#5110).
   `set_module_caids` keeps only the module's `CA_system_id`s in every built
   `ca_pmt` (unfiltered when empty; the synthesised CAT is never filtered, and
   `SlotMuxIo` applies `Driver::cam_caids()` before each build).
@@ -179,15 +187,25 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   twice) and rewrites the header PID to the slot PID once per `(source, PID)`
   without allocating; it returns the write's monotonic `PacketSeq`
   (`write_packet(&self, source, packet)` is the allocating wrapper returning
-  the slot bytes, the `WriteOutcome` and the sequence). A source CAT packet is
+  the slot bytes, the `WriteOutcome` and the sequence). The synthesised CAT
+  (`0x0001`) and a source's EMM PIDs are **write-only** (the CAM's own input,
+  never read back): they carry no sequence (`write_packet_into` returns
+  `Ok(None)`, `write_packet`/`write_source_cat` a `None` sequence) and their
+  quarantine is timeout-only (#5110 finding F3). A source CAT packet is
   replaced by the slot's synthesised CAT on `0x0001` (see below) through
   `write_source_cat(&self, source, packet, &mut Vec<u8>)`, since the set can
   span several packets. The host reports only losses (`packet_lost(seq)`,
-  `packets_lost(range)`); delivery is inferred from `read_back_with(&self,
+  `packets_lost(range)`), before any later packet on the same slot PID is read
+  back; delivery is inferred from `read_back_with(&self,
   packet, |delivery| ...)`, which restores the original PID and calls back
   once per selected service of its source that lists the PID (a shared
   `Arc<[u8]>` per read-back; CAT and EMM packets are never delivered;
-  `read_back(&self, packet)` collects them into a `Vec`).
+  `read_back(&self, packet)` collects them into a `Vec`). Each read-back
+  advances the drain position by exactly one sequence (stepping over counters
+  reported lost), and the lost counters are disjoint ranges merged in place
+  (#5110 items 1 and 4). A loss reported for a counter already delivered is a
+  no-op; `StrayLoss` is only for a sequence never issued or already a pending
+  loss.
   The slot carries one synthesised CAT on `0x0001`, the union of every
   source's `CA_descriptor`s with slot `CA_PID`s, split across as many sections
   as the union needs (`section_number` / `last_section_number`, one
@@ -202,13 +220,23 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   stable while a selection holds them. A released slot PID or programme number
   is quarantined rather than reused at once: every removal path (a PMT update
   and `set_cat` included) stamps a `Watermark`, and the quarantine releases
-  inside the mux once every sequence up to it is delivered or lost, or at the
-  caller's `QuarantineTimeout` — there is no timeout default
+  inside the mux once every sequence up to it is delivered or lost (each
+  read-back advances the drain position by one sequence, stepping over
+  counters reported lost, #5110), or at the caller's `QuarantineTimeout` — there
+  is no timeout default
   (`new_with(QuarantineTimeout::new(..))`, or `QuarantineTimeout::never()` to
   say explicitly there is no timeout fallback) and no host drain call (0.25.x's
   `release_drained` is gone): the mux tracks drain by write sequence itself,
-  and a host's own drain counters must be deleted rather than kept alongside. `observe_clock(now)` and
-  `release_expired(now)` drive the timeout on the caller's clock; the same
+  and a host's own drain counters must be deleted rather than kept alongside.
+  A timeout records the timed-out owner's outstanding packets as `stale`
+  read-back credit: the next `stale` read-backs on that slot PID are its late
+  packets and do not advance the next owner's drain position (#5110 finding
+  F1). `observe_clock(now)` and `release_expired(now)` drive the timeout on the
+  caller's clock; `release_expired(now)` returns a `QuarantineRelease` naming
+  every timeout release since the last call, each with its `TimeoutCause`
+  (`NotDrained` is a real loss-reporting gap; `WriteOnly` and `ProgramNumber`
+  are routine by design), accumulated so a host that feeds the clock through
+  `observe_clock` still receives the report (#5110 finding F2); the same
   `(source, x)` may re-take its own entry at once. `source_wants(source, pid)`
   is the cheap packet-hot-path query (`CiSlotMux` is `Send + Sync`, shared
   through a lock with `&self` data paths). `SlotMuxIo` binds one `CiSlotMux` to

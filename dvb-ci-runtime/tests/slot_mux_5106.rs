@@ -11,7 +11,8 @@ use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtCmdId, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
     AddOutcome, ChangeOutcome, CiSlotMux, HolderId, PacketSeq, PreparedCaPmt, ProgramNumber,
-    QuarantineTimeout, RemoveOutcome, ServiceKey, SlotMuxError, SourceId, WriteOutcome,
+    QuarantineTimeout, RemoveOutcome, ServiceKey, SlotMuxError, SourceId, TargetChange,
+    WriteOutcome,
 };
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
@@ -438,6 +439,7 @@ fn program_number_change_success_is_atomic() {
         .unwrap();
     let ChangeOutcome::Reprogrammed {
         ca_pmts,
+        target: TargetChange::Added,
         prepared: token,
     } = outcome
     else {
@@ -524,6 +526,7 @@ fn program_number_change_while_old_key_is_shared_keeps_old_held() {
         .unwrap();
     let ChangeOutcome::OldStaysHeld {
         ca_pmt,
+        target: TargetChange::Added,
         prepared: token,
     } = outcome
     else {
@@ -752,46 +755,43 @@ fn es_and_emm_change_drain_and_pid_reuse() {
     mux.commit(token).unwrap();
     assert_eq!(mux.slot_pid(SRC, SHARED), Some(SHARED));
 
-    // CAT change: an EMM PID removed by set_cat is quarantined with a
-    // watermark too.
+    // CAT change: an EMM PID removed by set_cat is quarantined. EMM slot
+    // PIDs are write-only (never read back), so they carry no write sequence:
+    // their quarantine has the empty watermark and is released on the
+    // timeout only (#5110 finding F3).
     let cat_a = cat(&[(CA_SYSTEM, EMM)]);
     mux.set_cat(SRC, &cat_section(&cat_a)).unwrap();
     let slot_emm = mux.slot_pid(SRC, EMM).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
-    let seq_before_cat = mux
+    let emm_seq = mux
         .write_packet_into(SRC, &packet(EMM, 0, 0x33), &mut buf)
-        .unwrap()
         .unwrap();
+    assert_eq!(emm_seq, None, "a write-only EMM PID carries no sequence");
     let cat_b = cat(&[(CA_SYSTEM, Pid::from_const(0x0A29))]);
     mux.set_cat(SRC, &cat_section(&cat_b)).unwrap();
     assert!(mux.slot_pid(SRC, EMM).is_none());
     assert!(
         mux.is_pid_quarantined(slot_emm),
-        "a set_cat removal stamps a watermark and quarantines"
+        "a set_cat removal quarantines"
     );
     let wm_emm = mux
         .pid_watermark(slot_emm)
         .expect("quarantined set_cat removal has a watermark");
-    assert_ne!(
-        wm_emm.value(),
-        0,
-        "the set_cat path must stamp the issued write, not Watermark::EMPTY"
-    );
     assert_eq!(
-        wm_emm.value(),
-        seq_before_cat.value() & 0xFFFF_FFFF,
-        "the EMM watermark is the counter of the last write issued before the removal"
+        wm_emm,
+        dvb_ci_runtime::slot_mux::Watermark::EMPTY,
+        "a write-only EMM PID has no write sequence: timeout-only quarantine"
     );
-    // A benign control call must not release the EMM slot PID while its
-    // pre-removal packet is undrained.
-    mux.observe_clock(Duration::from_secs(2));
+    // A read-back cannot drain a write-only slot PID; it stays quarantined.
+    let _ = mux.read_back(&packet(slot_emm, 0, 0x00)).unwrap();
     assert!(
         mux.is_pid_quarantined(slot_emm),
-        "the set_cat quarantine holds until its write drains"
+        "an EMM slot PID is never read back; its quarantine is timeout-only"
     );
-    // Drain the EMM stream; released.
-    let _ = mux.read_back(&packet(slot_emm, 0, 0x00)).unwrap();
-    assert!(!mux.is_pid_quarantined(slot_emm));
+    // The timeout fallback releases it.
+    drop(mux.release_expired(Duration::from_secs(3600)));
+    mux.observe_clock(Duration::from_secs(7200));
+    assert!(!mux.is_pid_quarantined(slot_emm), "released by the timeout");
     let _ = key;
 }
 
@@ -854,7 +854,10 @@ fn cat_kept_across_last_deselect() {
         matches!(outcome, WriteOutcome::Written { .. }),
         "{outcome:?}"
     );
-    assert!(seq.is_some());
+    assert!(
+        seq.is_none(),
+        "the write-only synthesised CAT carries no sequence (#5110)"
+    );
     assert!(
         out.chunks_exact(TS_PACKET_SIZE)
             .all(|p| pid_of(p) == CAT_PID)
@@ -988,16 +991,40 @@ fn loss_reporting_validates_sequences_and_ranges() {
     let err = mux.packet_lost(never).unwrap_err();
     assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
 
-    // A huge range sharing a slot PID (top 16 bits) but far beyond the
+    // A huge range sharing a slot PID (top 13 bits) but far beyond the
     // issued counter is refused without trying to allocate for it.
-    let huge = PacketSeq::from_raw(((u64::from(slot_pid.value())) << 32) | 0xFFFF_FFFF);
+    let huge = PacketSeq::from_raw(((u64::from(slot_pid.value())) << 48) | 0xFFFF_FFFF_FFFF);
     let err = mux.packets_lost(s1..=huge).unwrap_err();
     assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
 
-    // A valid run marks both lost; repeating it is StrayLoss (already lost).
+    // A valid run marks both lost. A duplicate report of a counter that is
+    // still a pending loss is StrayLoss; one already settled past (folded
+    // into the drain position: a reader/writer race) is accepted as a no-op
+    // (#5110).
     mux.packets_lost(s1..=s2).unwrap();
-    let err = mux.packet_lost(s1).unwrap_err();
+    // s1 was issued and the run drained the stream to 2: a late report is Ok.
+    assert!(
+        mux.packet_lost(s1).is_ok(),
+        "a late report of a delivered counter is a no-op"
+    );
+    // A counter still pending as a loss cannot be reported lost again.
+    let mut mux2 = CiSlotMux::new_with(long_timeout());
+    add(&mut mux2, HolderId::new(1), SRC, &raw);
+    let mut buf2 = [0u8; TS_PACKET_SIZE];
+    let a1 = mux2
+        .write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf2)
+        .unwrap()
+        .unwrap();
+    let a2 = mux2
+        .write_packet_into(SRC, &packet(SHARED, 1, 0x22), &mut buf2)
+        .unwrap()
+        .unwrap();
+    // Counter a2 is ahead of the drain position (0), so it stays a pending
+    // run: repeating it is StrayLoss.
+    mux2.packet_lost(a2).unwrap();
+    let err = mux2.packet_lost(a2).unwrap_err();
     assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
+    mux2.packet_lost(a1).unwrap();
 
     // After both are reported lost, the removal's watermark is drained.
     let RemoveOutcome::Released {

@@ -802,6 +802,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "ci_slot_mux"
+path = "fuzz_targets/ci_slot_mux.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "broadcast_dash_round_trip"
 path = "fuzz_targets/broadcast_dash_round_trip.rs"
 test = false
