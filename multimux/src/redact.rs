@@ -65,25 +65,37 @@ pub fn redact_url(raw: &str) -> String {
 /// exception, allowlisted by name in the no-hand-roll guard.
 ///
 /// The credential prefix before the authority's `@` becomes `***@` and the
-/// rest of the authority + path/query is kept, exactly as [`redact_url`]'s
-/// text scrub always did (`"rtsp://user:secret@host/s"` →
-/// `"rtsp://***@host/s"`) — the host and path are NOT secrets, so they stay
-/// legible; only the credential is masked. The `@` is found over the text
-/// before the first `?`/`#`, because a password may itself contain `/`, which
-/// would otherwise end the authority before its `@`. No `://` or no `@` in
-/// that prefix leaves the string unchanged.
+/// authority and path are kept (`"rtsp://user:secret@host/s"` →
+/// `"rtsp://***@host/s"`) — neither is a secret, so both stay legible; only
+/// the credential is masked. The `@` is found over the text before the first
+/// `?`/`#`, because a password may itself contain `/`, which would otherwise
+/// end the authority before its `@`.
+///
+/// The query and fragment are then handled exactly as in [`redact_url`]'s
+/// parsed path: a query becomes `?<redacted>` and a fragment is dropped.
+/// Both carry a token as readily in a URL the parser rejects as in one it
+/// accepts, and a URL reaches this fallback *because* it is malformed, so
+/// leaving them in would hand the malformed case the weaker treatment
+/// (#4955). This applies whether or not the string carries a credential: a
+/// URL with no `@` still has its query redacted. No `://` leaves the string
+/// unchanged.
 fn redact_unparseable_userinfo(raw: &str) -> String {
     let Some(scheme_end) = raw.find("://") else {
         return raw.to_string();
     };
-    let after_scheme = &raw[scheme_end + SCHEME_SEPARATOR_LEN..];
-    let tail_end = after_scheme.find(['?', '#']).unwrap_or(after_scheme.len());
-    let Some(at) = after_scheme[..tail_end].rfind('@') else {
-        return raw.to_string();
-    };
     let scheme = &raw[..scheme_end + SCHEME_SEPARATOR_LEN];
-    let rest = &after_scheme[at + 1..];
-    format!("{scheme}***@{rest}")
+    let after_scheme = &raw[scheme_end + SCHEME_SEPARATOR_LEN..];
+    let tail_at = after_scheme.find(['?', '#']).unwrap_or(after_scheme.len());
+    let (authority_and_path, tail) = after_scheme.split_at(tail_at);
+    let body = match authority_and_path.rfind('@') {
+        Some(at) => format!("{scheme}***@{}", &authority_and_path[at + 1..]),
+        None => format!("{scheme}{authority_and_path}"),
+    };
+    if tail.starts_with('?') {
+        format!("{body}?{REDACTED}")
+    } else {
+        body
+    }
 }
 
 /// Reduces a push/pull destination URL to `scheme://host[:port]` plus a
@@ -306,17 +318,41 @@ mod tests {
         assert_eq!(redact_url("rtsp://u@h:99999/s"), "rtsp://***@h:99999/s");
         assert_eq!(
             redact_url("rtsp://user:p@ss@[::1/s?x=1"),
-            "rtsp://***@[::1/s?x=1"
+            "rtsp://***@[::1/s?<redacted>"
         );
         assert!(!redact_url("rtsp://user:p@ss@[::1/s?x=1").contains("p@ss"));
         // A two-character scheme leaves no room to step back from the `://`;
         // stepping past the authority instead must land on it exactly.
         assert_eq!(
             redact_url("s3://user:p@ss@[::1/key?x=1"),
-            "s3://***@[::1/key?x=1"
+            "s3://***@[::1/key?<redacted>"
         );
-        // No `@` before the query: nothing to mask, string unchanged.
-        assert_eq!(redact_url("rtsp://[::1/s?x=1"), "rtsp://[::1/s?x=1");
+        // No `@` before the query: nothing to mask, but the query still goes.
+        assert_eq!(redact_url("rtsp://[::1/s?x=1"), "rtsp://[::1/s?<redacted>");
+    }
+
+    /// A URL the parser rejects must not get weaker treatment than one it
+    /// accepts: its query can carry the same token, and the parsed path
+    /// always replaces a query with `?<redacted>` (#4955). Each case here
+    /// fails the `url` crate's parse (port out of range, or an unclosed IPv6
+    /// literal), so it exercises the fallback.
+    #[test]
+    fn unparseable_url_redacts_the_query_and_drops_the_fragment() {
+        for raw in [
+            "rtsp://h:99999/s?token=secret",
+            "rtsp://u@h:99999/s?token=secret",
+            "rtsp://[::1/s?token=secret",
+            "rtsp://user:p@ss@[::1/s?token=secret",
+        ] {
+            let out = redact_url(raw);
+            assert!(!out.contains("secret"), "{raw} -> {out}");
+            assert!(out.ends_with("?<redacted>"), "{raw} -> {out}");
+        }
+        // A fragment is dropped outright, as in the parsed path, including a
+        // `?` that sits inside it rather than starting a real query.
+        assert_eq!(redact_url("rtsp://[::1/s#f?x=1"), "rtsp://[::1/s");
+        // The query marker is only added when there was a query.
+        assert_eq!(redact_url("rtsp://u@h:99999/s"), "rtsp://***@h:99999/s");
     }
 
     /// Same boundary in the destination fallback, over a URL short enough that

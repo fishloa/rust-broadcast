@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- `redact_url` on a URL the `url` parser rejects: the query is now replaced with `?<redacted>` and the fragment dropped, as on the parsed path. A malformed URL carries a query token as readily as a well-formed one, and reaching the text fallback was giving it the weaker treatment (#4955).
+
 ## [0.24.0] - 2026-12-19
 ### Changed
 
