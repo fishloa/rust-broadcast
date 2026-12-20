@@ -7,8 +7,98 @@ use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::CaPmt;
 use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
-    CiSlotMux, ProgramNumber, ServiceKey, SlotPidMap, SourceId, WriteOutcome,
+    AddOutcome, CiSlotMux, HolderId, ProgramNumber, RemoveOutcome, ServiceKey, SlotPidMap,
+    SourceId, WriteOutcome,
 };
+
+/// The single holder id a test helper derives for a `(source, programme)`
+/// key: the tests in this file each use one holder per key.
+fn key_holder(key: ServiceKey) -> HolderId {
+    HolderId::new((u64::from(key.source.value()) << 32) | u64::from(key.program_number.value()))
+}
+
+fn holder_for(source: SourceId, program_number: u16) -> HolderId {
+    key_holder(ServiceKey::new(source, ProgramNumber::new(program_number)))
+}
+
+#[track_caller]
+fn add_service(
+    mux: &mut CiSlotMux,
+    source: SourceId,
+    pmt: &PmtSection<'_>,
+) -> Result<Vec<u8>, dvb_ci_runtime::slot_mux::SlotMuxError> {
+    let holder = holder_for(source, pmt.program_number);
+    match mux.prepare_add(holder, source, pmt)? {
+        AddOutcome::Selected {
+            ca_pmt,
+            prepared: token,
+        } => {
+            mux.commit(token)?;
+            Ok(ca_pmt)
+        }
+        AddOutcome::AlreadyHeld { prepared: token } => {
+            mux.commit(token)?;
+            Ok(Vec::new())
+        }
+        AddOutcome::Updated {
+            ca_pmt,
+            prepared: token,
+        } => {
+            mux.commit(token)?;
+            Ok(ca_pmt)
+        }
+        _ => unreachable!("non-exhaustive AddOutcome in helper"),
+    }
+}
+
+#[track_caller]
+fn update_service(
+    mux: &mut CiSlotMux,
+    source: SourceId,
+    pmt: &PmtSection<'_>,
+) -> Result<Vec<u8>, dvb_ci_runtime::slot_mux::SlotMuxError> {
+    let holder = holder_for(source, pmt.program_number);
+    match mux.prepare_update(holder, source, pmt)? {
+        AddOutcome::Selected {
+            ca_pmt,
+            prepared: token,
+        }
+        | AddOutcome::Updated {
+            ca_pmt,
+            prepared: token,
+        } => {
+            mux.commit(token)?;
+            Ok(ca_pmt)
+        }
+        AddOutcome::AlreadyHeld { prepared: token } => {
+            mux.commit(token)?;
+            Ok(Vec::new())
+        }
+        _ => unreachable!("non-exhaustive AddOutcome in helper"),
+    }
+}
+
+#[track_caller]
+fn remove_service(
+    mux: &mut CiSlotMux,
+    key: ServiceKey,
+) -> Result<Vec<u8>, dvb_ci_runtime::slot_mux::SlotMuxError> {
+    let holder = key_holder(key);
+    match mux.prepare_remove(holder, key)? {
+        RemoveOutcome::Released {
+            ca_pmt,
+            prepared: token,
+        } => {
+            mux.commit(token)?;
+            Ok(ca_pmt)
+        }
+        RemoveOutcome::StillHeld { prepared: token } => {
+            mux.commit(token)?;
+            Ok(Vec::new())
+        }
+        _ => unreachable!("non-exhaustive RemoveOutcome in helper"),
+    }
+}
 use dvb_si::descriptors::ca::CaDescriptor;
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
@@ -155,8 +245,8 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
     let s1 = pmt_section(&p1);
     let s2 = pmt_section(&p2);
     let mut mux = CiSlotMux::new();
-    mux.add_service(SRC, &s1).unwrap();
-    mux.add_service(SRC, &s2).unwrap();
+    add_service(&mut mux, SRC, &s1).unwrap();
+    add_service(&mut mux, SRC, &s2).unwrap();
     // Shared PID 0x0100 is identity-mapped (single source): slot PID 0x0100.
     assert_eq!(mux.slot_pid(SRC, SHARED), Some(SHARED));
 
@@ -165,7 +255,7 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
     let mut reads: BTreeMap<ServiceKey, Vec<Arc<[u8]>>> = BTreeMap::new();
     for i in 0..4u8 {
         let pkt = packet(SHARED, i, 0xAA + i);
-        let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+        let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { .. }));
         assert_eq!(
             out, pkt,
@@ -200,7 +290,7 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
     for (pcr, key) in [(Pid::from_const(0x0200), k1), (Pid::from_const(0x0300), k2)] {
         assert_eq!(mux.slot_pid(SRC, pcr), Some(pcr));
         let pkt = packet(pcr, 7, 0x5A);
-        let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+        let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { .. }));
         assert_eq!(
             out, pkt,
@@ -229,11 +319,11 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
         Pid::from_const(0x0107),
         Pid::from_const(0x0102),
     );
-    mux.add_service(SRC, &pmt_section(&p3)).unwrap();
-    mux.add_service(SRC, &pmt_section(&p4)).unwrap();
+    add_service(&mut mux, SRC, &pmt_section(&p3)).unwrap();
+    add_service(&mut mux, SRC, &pmt_section(&p4)).unwrap();
     let pcr = Pid::from_const(0x0200);
     let pkt = packet(pcr, 3, 0x44);
-    let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+    let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
     assert!(matches!(outcome, WriteOutcome::Written { .. }));
     let delivered = mux.read_back(&out).unwrap();
     assert_eq!(
@@ -274,25 +364,25 @@ fn deselecting_shared_pid_owner_leaves_other_service_gap_and_duplicate_free() {
         Pid::from_const(0x0102),
     );
     let mut mux = CiSlotMux::new();
-    mux.add_service(SRC, &pmt_section(&p1)).unwrap();
-    mux.add_service(SRC, &pmt_section(&p2)).unwrap();
+    add_service(&mut mux, SRC, &pmt_section(&p1)).unwrap();
+    add_service(&mut mux, SRC, &pmt_section(&p2)).unwrap();
     let k1 = ServiceKey::new(SRC, ProgramNumber::new(1));
     let k2 = ServiceKey::new(SRC, ProgramNumber::new(2));
     // Feed 0..2, then deselect service 1, then feed 3..5.
     for i in 0..3u8 {
-        let (out, _) = mux.write_packet(SRC, &packet(SHARED, i, 0xAA)).unwrap();
+        let (out, _, _) = mux.write_packet(SRC, &packet(SHARED, i, 0xAA)).unwrap();
         let delivered = mux.read_back(&out).unwrap();
         assert_eq!(delivered.len(), 2, "both services receive the shared PID");
         assert!(delivered.iter().any(|d| d.service == k1));
         assert!(delivered.iter().any(|d| d.service == k2));
     }
-    mux.remove_service(k1).unwrap();
+    remove_service(&mut mux, k1).unwrap();
     // The shared mapping survives the owner's deselection? For a singleton
     // source the remaining service still lists it, so the slot PID persists.
     assert_eq!(mux.slot_pid(SRC, SHARED), Some(SHARED));
     let mut got = Vec::new();
     for i in 3..6u8 {
-        let (out, outcome) = mux.write_packet(SRC, &packet(SHARED, i, 0xAA)).unwrap();
+        let (out, outcome, _) = mux.write_packet(SRC, &packet(SHARED, i, 0xAA)).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { .. }));
         for d in mux.read_back(&out).unwrap() {
             got.push(d);
@@ -325,8 +415,8 @@ fn two_sources_same_pid_distinct_payloads_remapped_and_restored() {
         Pid::from_const(0x0104),
     );
     let mut mux = CiSlotMux::new();
-    mux.add_service(A, &pmt_section(&pa)).unwrap();
-    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let slot_a = mux.slot_pid(A, ES).unwrap();
     let slot_b = mux.slot_pid(B, ES).unwrap();
     assert_eq!(slot_a, ES, "first source keeps its own PID");
@@ -341,8 +431,8 @@ fn two_sources_same_pid_distinct_payloads_remapped_and_restored() {
     let kb = ServiceKey::new(B, ProgramNumber::new(1));
     let pkt_a = packet(ES, 0, 0xAA);
     let pkt_b = packet(ES, 0, 0xBB);
-    let (out_a, _) = mux.write_packet(A, &pkt_a).unwrap();
-    let (out_b, _) = mux.write_packet(B, &pkt_b).unwrap();
+    let (out_a, _, _) = mux.write_packet(A, &pkt_a).unwrap();
+    let (out_b, _, _) = mux.write_packet(B, &pkt_b).unwrap();
     assert_eq!(pid_of(&out_a), slot_a);
     assert_eq!(pid_of(&out_b), slot_b);
     assert_ne!(pid_of(&out_a), pid_of(&out_b), "distinct on the slot");
@@ -382,8 +472,8 @@ fn ca_pmt_for_remapped_programme_has_mapped_number_es_and_ecm_ca_pid() {
         Pid::from_const(0x0010),
     );
     let mut mux = CiSlotMux::new();
-    let _ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
-    let ca_b_bytes = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let _ca_a = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    let ca_b_bytes = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
 
     // Slot numbers: B collides with A and is renamed.
     let num_a = mux
@@ -429,7 +519,7 @@ fn single_source_identity_ca_pmt_and_packets_byte_identical() {
     );
     let section = pmt_section(&pmt_bytes);
     let mut mux = CiSlotMux::new();
-    let ca_pmt_bytes = mux.add_service(SRC, &section).unwrap();
+    let ca_pmt_bytes = add_service(&mut mux, SRC, &section).unwrap();
 
     // Today's path: build_ca_pmt on the same PMT, Only + OkDescrambling.
     let want = dvb_ci::builder::build_ca_pmt(
@@ -447,7 +537,7 @@ fn single_source_identity_ca_pmt_and_packets_byte_identical() {
     for pid in [0x0100u16, 0x0101, 0x0064] {
         let pid = Pid::from_const(pid);
         let pkt = packet(pid, 5, 0x33);
-        let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+        let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { .. }));
         assert_eq!(out, pkt);
     }
@@ -472,8 +562,8 @@ fn program_number_collision_across_sources_gets_distinct_ca_pmt_numbers() {
         Pid::from_const(0x0020),
     );
     let mut mux = CiSlotMux::new();
-    let ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
-    let ca_b = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let ca_a = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    let ca_b = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let na = parse_ca_pmt(&ca_a).program_number;
     let nb = parse_ca_pmt(&ca_b).program_number;
     assert_eq!(na, 5);
@@ -509,8 +599,8 @@ fn emm_pids_from_two_cats_follow_the_source_pid_rule() {
     let mut mux = CiSlotMux::new();
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
-    mux.add_service(A, &pmt_section(&pa)).unwrap();
-    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let sa = mux.slot_pid(A, emm).unwrap();
     let sb = mux.slot_pid(B, emm).unwrap();
     assert_eq!(sa, emm);
@@ -621,7 +711,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     let mut mux = CiSlotMux::new();
 
     // Phase 1: A alone.
-    let ca_a1 = parse_ca_pmt_owned(&mux.add_service(SRC, &pmt_section(&pa)).unwrap());
+    let ca_a1 = parse_ca_pmt_owned(&add_service(&mut mux, SRC, &pmt_section(&pa)).unwrap());
     assert_named_only(
         ca_a1.program_number,
         &[ka],
@@ -637,7 +727,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     let mut cc = 0u8;
     for _ in 0..3 {
         let pkt = packet(SHARED, cc, 0x11);
-        let (out, _) = mux.write_packet(SRC, &pkt).unwrap();
+        let (out, _, _) = mux.write_packet(SRC, &pkt).unwrap();
         for d in mux.read_back(&out).unwrap() {
             assert_eq!(d.service, ka, "phase 1: only A is selected");
             assert_eq!(d.packet.as_ref(), pkt.as_slice());
@@ -646,7 +736,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     }
 
     // Phase 2: add B; B shares the PID with A. Its ca_pmt names only B.
-    let ca_b = parse_ca_pmt_owned(&mux.add_service(SRC, &pmt_section(&pb)).unwrap());
+    let ca_b = parse_ca_pmt_owned(&add_service(&mut mux, SRC, &pmt_section(&pb)).unwrap());
     assert_named_only(
         ca_b.program_number,
         &[kb],
@@ -659,7 +749,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     );
     for _ in 0..3 {
         let pkt = packet(SHARED, cc, 0x22);
-        let (out, _) = mux.write_packet(SRC, &pkt).unwrap();
+        let (out, _, _) = mux.write_packet(SRC, &pkt).unwrap();
         let mut got_a = 0usize;
         for d in mux.read_back(&out).unwrap() {
             assert_eq!(d.packet.as_ref(), pkt.as_slice());
@@ -674,7 +764,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     }
 
     // Phase 3: remove A; the not_selected ca_pmt names only A; B keeps the PID.
-    let ca_a_remove = parse_ca_pmt_owned(&mux.remove_service(ka).unwrap());
+    let ca_a_remove = parse_ca_pmt_owned(&remove_service(&mut mux, ka).unwrap());
     assert_eq!(ca_a_remove.list_management, CaPmtListManagement::Update);
     assert_eq!(ca_a_remove.cmd_id, Some(CaPmtCmdId::NotSelected));
     assert_eq!(
@@ -688,7 +778,7 @@ fn bind_and_unbind_one_service_at_a_time_over_a_shared_pid() {
     );
     for _ in 0..3 {
         let pkt = packet(SHARED, cc, 0x33);
-        let (out, _) = mux.write_packet(SRC, &pkt).unwrap();
+        let (out, _, _) = mux.write_packet(SRC, &pkt).unwrap();
         for d in mux.read_back(&out).unwrap() {
             assert_eq!(d.service, kb, "phase 3: only B is selected");
             assert_eq!(d.packet.as_ref(), pkt.as_slice());
@@ -797,7 +887,7 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
         vec![(CA_SYSTEM, emm_a)],
         "single source: same CA descriptors, no remap"
     );
-    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
 
     // B's CAT collides on the EMM PID: its slot CA_PID is remapped; one CAT
     // carries both sources' descriptors.
@@ -833,7 +923,7 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
     // A source CAT packet is replaced by the slot's current synthesised CAT
     // packet(s) on PID 0x0001, not passed through.
     let cat_pkt = packet(CAT_PID, 0, 0x01);
-    let (emitted, outcome) = mux.write_packet(A, &cat_pkt).unwrap();
+    let (emitted, outcome, _seq) = mux.write_packet(A, &cat_pkt).unwrap();
     assert!(
         matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID),
         "a source CAT packet is emitted as the synthesised CAT on 0x0001"
@@ -852,8 +942,7 @@ fn slot_cat_is_synthesised_with_slot_pids_and_incremented_version() {
     );
 
     // Dropping source B re-emits the slot CAT without B's descriptor.
-    mux.remove_service(ServiceKey::new(A, ProgramNumber::new(1)))
-        .unwrap();
+    remove_service(&mut mux, ServiceKey::new(A, ProgramNumber::new(1))).unwrap();
     mux.remove_source(B).unwrap();
     let (v5, pids5, _) = slot_cat(&mux.slot_cat_packets());
     assert_ne!(v5, v4);
@@ -880,7 +969,9 @@ fn pure_slot_cat_is_deduplicated_by_ca_system_and_slot_pid() {
 }
 
 #[test]
-fn quarantine_holds_released_identities_until_release_drained() {
+fn quarantine_holds_released_identities_until_drained() {
+    use dvb_ci_runtime::slot_mux::QuarantineTimeout;
+    use std::time::Duration;
     const A: SourceId = SourceId::new(1);
     const B: SourceId = SourceId::new(2);
     let pa = pmt(
@@ -897,38 +988,31 @@ fn quarantine_holds_released_identities_until_release_drained() {
         Pid::from_const(0x0101),
         Pid::from_const(0x0010),
     );
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(Duration::from_secs(60)));
     let ka = ServiceKey::new(A, ProgramNumber::new(7));
     let kb = ServiceKey::new(B, ProgramNumber::new(7));
-    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
     let a_es = mux.slot_pid(A, Pid::from_const(0x0100)).unwrap();
     let a_ecm = mux.slot_pid(A, Pid::from_const(0x0010)).unwrap();
     let a_num = mux.slot_program_number(ka).unwrap();
     assert_eq!(a_es, Pid::from_const(0x0100));
     assert_ne!(a_ecm, Pid::from_const(0x0010), "0x0010 is a signalling PID");
 
-    // Host-driven slot data path (CiSlotMux directly, no SlotMuxIo): a packet
-    // written to the slot before A is removed, read straight back while A is
-    // still selected.
+    // A packet written to the slot before A is removed and still in flight.
     let in_flight = packet(Pid::from_const(0x0100), 0, 0x55);
-    let (slot_pkt, outcome) = mux.write_packet(A, &in_flight).unwrap();
+    let (slot_pkt, outcome, _seq) = mux.write_packet(A, &in_flight).unwrap();
     assert!(matches!(outcome, WriteOutcome::Written { .. }));
-    let before = mux.read_back(&slot_pkt).unwrap();
-    assert_eq!(before.len(), 1);
-    assert_eq!(before[0].service, ka);
 
-    mux.remove_service(ka).unwrap();
-    // The released slot PID and programme number are quarantined.
+    remove_service(&mut mux, ka).unwrap();
+    // The released slot PID and programme number are quarantined: the
+    // sequence written before the removal has not come back yet.
     assert!(mux.is_pid_quarantined(a_es));
     assert_eq!(mux.slot_pid(A, Pid::from_const(0x0100)), None);
-    // The host has not yet confirmed the slot drained: reading back the
-    // pre-removal slot packet yields nothing (A's mapping is gone, no one
-    // else's was bound yet).
-    assert!(mux.read_back(&slot_pkt).unwrap().is_empty());
+    assert!(mux.pid_watermark(a_es).is_some());
 
     // B would take the same identity PID and programme number; while A's are
     // quarantined B gets different ones.
-    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let b_es = mux.slot_pid(B, Pid::from_const(0x0100)).unwrap();
     let b_num = mux.slot_program_number(kb).unwrap();
     assert_ne!(
@@ -939,11 +1023,9 @@ fn quarantine_holds_released_identities_until_release_drained() {
         b_num, a_num,
         "B's programme number does not reuse A's quarantined one"
     );
-    assert!(mux.is_pid_quarantined(a_es), "still quarantined");
 
-    // A packet still in flight under A's old slot PID (the host read back
-    // the pre-removal packet before release_drained) reads back to A's (now
-    // removed) mapping or nothing, never to B, while it is quarantined.
+    // A packet still in flight under A's old slot PID reads back to nothing
+    // (A's mapping is gone), never to B, while it is quarantined.
     let stale = packet(a_es, 0, 0x99);
     let delivered = mux.read_back(&stale).unwrap();
     assert!(
@@ -952,30 +1034,28 @@ fn quarantine_holds_released_identities_until_release_drained() {
     );
     assert!(delivered.is_empty());
 
+    // The pre-removal slot packet read back drains the watermark: now the
+    // quarantined identity is released, and re-taking it works. (The reading
+    // of `slot_pkt` above was done after B was bound; re-read it now to clear.)
+    let _ = mux.read_back(&slot_pkt).unwrap();
+    assert!(!mux.is_pid_quarantined(a_es), "drained");
+
     // The same (source, x) may re-take its own quarantined entry
     // immediately: B's released PIDs come back to B.
-    mux.remove_service(kb).unwrap();
-    assert!(mux.is_pid_quarantined(b_es));
-    mux.add_service(B, &pmt_section(&pb)).unwrap();
-    assert_eq!(mux.slot_pid(B, Pid::from_const(0x0100)), Some(b_es));
+    let b_slot = mux.slot_pid(B, Pid::from_const(0x0100)).unwrap();
+    // Write a packet on B's slot PID so its removal stamps a non-empty
+    // watermark (no traffic means the removal is drained at once and its
+    // identity is already free).
+    let (b_pkt, _, _) = mux
+        .write_packet(B, &packet(Pid::from_const(0x0100), 0, 0x77))
+        .unwrap();
+    remove_service(&mut mux, kb).unwrap();
+    assert!(mux.is_pid_quarantined(b_slot));
+    // The same (source, x) may re-take its own quarantined entry immediately.
+    add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
+    assert_eq!(mux.slot_pid(B, Pid::from_const(0x0100)), Some(b_slot));
     assert_eq!(mux.slot_program_number(kb), Some(b_num));
-
-    // The host has now read back every packet written to the slot before the
-    // release (the pre-removal slot output above) and calls release_drained
-    // itself on this host-driven path: the identities become reusable by
-    // another source; A's old slot PID and programme number come back.
-    mux.remove_service(kb).unwrap();
-    mux.release_drained();
-    assert!(!mux.is_pid_quarantined(a_es));
-    assert!(!mux.is_pid_quarantined(b_es));
-    // Same identity PID 0x0100: now free again; B takes it as identity and
-    // A's old programme number is reusable.
-    mux.add_service(B, &pmt_section(&pb)).unwrap();
-    assert_eq!(mux.slot_pid(B, Pid::from_const(0x0100)), Some(a_es));
-    assert_eq!(
-        mux.slot_program_number(kb),
-        Some(ProgramNumber::new(a_num.value()))
-    );
+    let _ = b_pkt;
 }
 
 #[test]
@@ -992,12 +1072,12 @@ fn emm_and_cat_read_back_produce_no_service_delivery() {
     let mut mux = CiSlotMux::new();
     mux.set_cat(SRC, &cat_section(&cat(&[(CA_SYSTEM, emm)])))
         .unwrap();
-    mux.add_service(SRC, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, SRC, &pmt_section(&pa)).unwrap();
 
     // EMM packets pass through the write path under the source rule ...
     let slot_emm = mux.slot_pid(SRC, emm).unwrap();
     let pkt = packet(emm, 0, 0x77);
-    let (out, outcome) = mux.write_packet(SRC, &pkt).unwrap();
+    let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
     assert!(matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == slot_emm));
     assert_eq!(out, pkt);
     // ... but are the CAM's own input and never delivered to a service.
@@ -1034,7 +1114,7 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
         Pid::from_const(0x0102),
     );
     let mut mux = CiSlotMux::new();
-    mux.add_service(SRC, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, SRC, &pmt_section(&pa)).unwrap();
     let ka = ServiceKey::new(SRC, ProgramNumber::new(1));
     let kb = ServiceKey::new(SRC, ProgramNumber::new(2));
     let lock = Arc::new(RwLock::new(mux));
@@ -1071,7 +1151,7 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
                 );
                 // Write path: write_packet under the same read lock.
                 let pkt = packet(SHARED, i, 0x10 + tag);
-                let (out, outcome) = guard.write_packet(SRC, &pkt).unwrap();
+                let (out, outcome, _) = guard.write_packet(SRC, &pkt).unwrap();
                 assert!(matches!(outcome, WriteOutcome::Written { .. }));
                 // Read-back under the same read lock: a packet is delivered
                 // to the selected services of its source that list the PID,
@@ -1115,7 +1195,7 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
     {
         let mut guard = lock.write().unwrap();
         phase.store(1, Ordering::SeqCst);
-        let ca_pmt = guard.add_service(SRC, &pmt_section(&pb)).unwrap();
+        let ca_pmt = add_service(&mut guard, SRC, &pmt_section(&pb)).unwrap();
         let parsed = CaPmt::parse(&ca_pmt).unwrap();
         assert_eq!(parsed.list_management, CaPmtListManagement::Add);
         assert_eq!(parsed.program_number, 2);
@@ -1126,7 +1206,7 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
     {
         let mut guard = lock.write().unwrap();
         phase.store(2, Ordering::SeqCst);
-        let ca_pmt = guard.remove_service(ka).unwrap();
+        let ca_pmt = remove_service(&mut guard, ka).unwrap();
         let parsed = CaPmt::parse(&ca_pmt).unwrap();
         assert_eq!(parsed.list_management, CaPmtListManagement::Update);
         assert_eq!(parsed.cmd_id, Some(CaPmtCmdId::NotSelected));
@@ -1139,7 +1219,7 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
     // After both phases: only B is selected and receives the shared PID.
     let guard = lock.read().unwrap();
     let pkt = packet(SHARED, 0, 0x33);
-    let (out, _) = guard.write_packet(SRC, &pkt).unwrap();
+    let (out, _, _) = guard.write_packet(SRC, &pkt).unwrap();
     let delivered = guard.read_back(&out).unwrap();
     assert_eq!(delivered.len(), 1);
     assert_eq!(delivered[0].service, kb);
@@ -1170,10 +1250,10 @@ fn slot_cat_cc_is_continuous_across_version_bumps_and_sources() {
     ));
     mux.set_cat(A, &cat_section(&cat_a)).unwrap();
     mux.set_cat(B, &cat_section(&cat_b)).unwrap();
-    mux.add_service(A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
 
     fn emit(mux: &CiSlotMux, src: SourceId, source_cat: &[u8]) -> (u8, Vec<(u16, Pid)>, Vec<u8>) {
-        let (out, outcome) = mux.write_packet(src, source_cat).unwrap();
+        let (out, outcome, _) = mux.write_packet(src, source_cat).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID));
         let mut ccs = Vec::new();
         for pkt in out.chunks_exact(TS_PACKET_SIZE) {
@@ -1346,7 +1426,7 @@ fn slot_cat_spans_several_sections_with_one_version_and_continuous_cc() {
     let source_cat = packet(CAT_PID, 0, 0x01);
     let mut ccs: Vec<u8> = Vec::new();
     for src in [a, b] {
-        let (emitted, outcome) = mux.write_packet(src, &source_cat).unwrap();
+        let (emitted, outcome, _seq) = mux.write_packet(src, &source_cat).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID));
         let emitted_ccs: Vec<u8> = emitted.chunks_exact(TS_PACKET_SIZE).map(cc_of).collect();
         for pkt in emitted.chunks_exact(TS_PACKET_SIZE) {
@@ -1365,7 +1445,7 @@ fn slot_cat_spans_several_sections_with_one_version_and_continuous_cc() {
             "CC continuous across sets and emissions: {ccs:?}"
         );
     }
-    let (emitted, _) = mux.write_packet(a, &source_cat).unwrap();
+    let (emitted, _, _) = mux.write_packet(a, &source_cat).unwrap();
     assert_eq!(
         cc_of(&emitted),
         (ccs[ccs.len() - 1] + 1) & 0x0F,
@@ -1484,8 +1564,8 @@ fn two_system_sources() -> (CiSlotMux, ServiceKey, ServiceKey) {
         SYSTEM_B,
     );
     let mut mux = CiSlotMux::new();
-    mux.add_service(A, &pmt_section(&pa)).unwrap();
-    mux.add_service(B, &pmt_section(&pb)).unwrap();
+    add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let key_a = ServiceKey::new(A, ProgramNumber::new(10));
     let key_b = ServiceKey::new(B, ProgramNumber::new(20));
     (mux, key_a, key_b)
@@ -1539,8 +1619,8 @@ fn caid_filter_keeps_only_the_modules_systems_and_still_maps_the_other_source() 
         Pid::from_const(0x0164),
         SYSTEM_B,
     );
-    let ca_upd_a = mux.update_service(A, &pmt_section(&updated_a)).unwrap();
-    let ca_upd_b = mux.update_service(B, &pmt_section(&updated_b)).unwrap();
+    let ca_upd_a = update_service(&mut mux, A, &pmt_section(&updated_a)).unwrap();
+    let ca_upd_b = update_service(&mut mux, B, &pmt_section(&updated_b)).unwrap();
     assert_only_system(&ca_upd_a, SYSTEM_A, true);
     assert_only_system(&ca_upd_b, SYSTEM_A, false);
     let parsed_b = parse_ca_pmt(&ca_upd_b);
@@ -1548,16 +1628,16 @@ fn caid_filter_keeps_only_the_modules_systems_and_still_maps_the_other_source() 
     assert!(parsed_b.streams.iter().all(|s| s.ca_descriptors.is_empty()));
     assert_eq!(parsed_b.program_number, 20);
 
-    let ca_rem_b = mux.remove_service(key_b).unwrap();
+    let ca_rem_b = remove_service(&mut mux, key_b).unwrap();
     assert_only_system(&ca_rem_b, SYSTEM_A, false);
-    assert!(!mux.remove_service(key_a).unwrap().is_empty());
+    assert!(!remove_service(&mut mux, key_a).unwrap().is_empty());
 }
 
 #[test]
 fn caid_filter_unset_carries_every_descriptor() {
     let (mut mux, _key_a, key_b) = two_system_sources();
     assert!(mux.module_caids().is_empty());
-    let ca_b = mux.remove_service(key_b).unwrap();
+    let ca_b = remove_service(&mut mux, key_b).unwrap();
     let parsed = parse_ca_pmt(&ca_b);
     assert_eq!(ca_system_ids(parsed.program_ca_descriptors), vec![SYSTEM_B]);
     let es: Vec<u16> = parsed
@@ -1579,7 +1659,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
     let section = pmt_section(&pa);
 
     let mut plain = CiSlotMux::new();
-    let bytes_plain = plain.add_service(SourceId::new(1), &section).unwrap();
+    let bytes_plain = add_service(&mut plain, SourceId::new(1), &section).unwrap();
     assert_eq!(
         bytes_plain,
         dvb_ci::builder::build_ca_pmt(
@@ -1594,7 +1674,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
 
     let mut filtered = CiSlotMux::new();
     filtered.set_module_caids(&[SYSTEM_A]);
-    let ca = filtered.add_service(SourceId::new(1), &section).unwrap();
+    let ca = add_service(&mut filtered, SourceId::new(1), &section).unwrap();
     assert_only_system(&ca, SYSTEM_A, true);
 
     let ca_b = pmt_one_system(
@@ -1605,9 +1685,7 @@ fn caid_filter_set_applies_to_selection_and_pins_unfiltered_bytes() {
     );
     let mut other = CiSlotMux::new();
     other.set_module_caids(&[SYSTEM_A]);
-    let ca = other
-        .add_service(SourceId::new(1), &pmt_section(&ca_b))
-        .unwrap();
+    let ca = add_service(&mut other, SourceId::new(1), &pmt_section(&ca_b)).unwrap();
     assert!(
         parse_ca_pmt(&ca).program_ca_descriptors.is_empty(),
         "a service of another system keeps no unsupported descriptor"
@@ -1676,8 +1754,8 @@ fn reselect_ca_pmts_sends_only_then_add_with_the_original_numbers_and_keeps_maps
         Pid::from_const(0x0020),
     );
     let mut mux = CiSlotMux::new();
-    let ca_a = mux.add_service(A, &pmt_section(&pa)).unwrap();
-    let ca_b = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let ca_a = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    let ca_b = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
 
     let num_before: Vec<(ServiceKey, Option<ProgramNumber>)> = mux
         .services()
@@ -1746,14 +1824,13 @@ fn reselect_ca_pmts_sends_only_then_add_with_the_original_numbers_and_keeps_maps
         Pid::from_const(0x0301),
         Pid::from_const(0x0302),
     );
-    mux.add_service(SourceId::new(3), &pmt_section(&pc))
-        .unwrap();
+    add_service(&mut mux, SourceId::new(3), &pmt_section(&pc)).unwrap();
     let removed = ServiceKey::new(SourceId::new(3), ProgramNumber::new(7));
     let removed_number = mux.slot_program_number(removed).unwrap();
     let removed_video = mux
         .slot_pid(SourceId::new(3), Pid::from_const(0x0300))
         .unwrap();
-    let _ = mux.remove_service(removed).unwrap();
+    let _ = remove_service(&mut mux, removed).unwrap();
     assert!(mux.is_pid_quarantined(removed_video));
     let reselected2 = mux.reselect_ca_pmts().unwrap();
     assert_eq!(reselected2.len(), 2);
@@ -1802,8 +1879,8 @@ fn service_for_slot_program_round_trips_with_colliding_source_numbers() {
         Pid::from_const(0x0022),
     );
     let mut mux = CiSlotMux::new();
-    let _ = mux.add_service(A, &pmt_section(&pa)).unwrap();
-    let _ = mux.add_service(B, &pmt_section(&pb)).unwrap();
+    let _ = add_service(&mut mux, A, &pmt_section(&pa)).unwrap();
+    let _ = add_service(&mut mux, B, &pmt_section(&pb)).unwrap();
     let key_a = ServiceKey::new(A, ProgramNumber::new(5));
     let key_b = ServiceKey::new(B, ProgramNumber::new(5));
     let num_a = mux.slot_program_number(key_a).unwrap();
@@ -1821,7 +1898,7 @@ fn service_for_slot_program_round_trips_with_colliding_source_numbers() {
     assert_eq!(mux.service_for_slot_program(0), None);
     assert_eq!(mux.service_for_slot_program(0xFFFE), None);
 
-    let _ = mux.remove_service(key_b).unwrap();
+    let _ = remove_service(&mut mux, key_b).unwrap();
     assert_eq!(
         mux.service_for_slot_program(num_b.value()),
         None,

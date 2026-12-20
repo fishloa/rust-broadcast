@@ -9,7 +9,31 @@ use std::sync::Arc;
 
 use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtListManagement};
-use dvb_ci_runtime::slot_mux::{CiSlotMux, ProgramNumber, ServiceKey, SourceId, WriteOutcome};
+use dvb_ci_runtime::slot_mux::{
+    AddOutcome, CiSlotMux, HolderId, ProgramNumber, ServiceKey, SourceId, WriteOutcome,
+};
+
+#[track_caller]
+fn add(mux: &mut CiSlotMux, holder: u64, src: SourceId, pmt: &PmtSection<'_>) -> Vec<u8> {
+    match mux.prepare_add(HolderId::new(holder), src, pmt).unwrap() {
+        AddOutcome::Selected {
+            ca_pmt,
+            prepared: token,
+        }
+        | AddOutcome::Updated {
+            ca_pmt,
+            prepared: token,
+        } => {
+            mux.commit(token).unwrap();
+            ca_pmt
+        }
+        AddOutcome::AlreadyHeld { prepared: token } => {
+            mux.commit(token).unwrap();
+            Vec::new()
+        }
+        _ => unreachable!(),
+    }
+}
 use dvb_si::demux::{SiDemux, SiDemuxConfig};
 use dvb_si::descriptors::DescriptorLoop;
 use dvb_si::descriptors::ca::{CaDescriptor, TAG as CA_DESCRIPTOR_TAG};
@@ -118,8 +142,8 @@ fn hotbird_two_sources_slot_mux_loopback() {
     let mut mux = CiSlotMux::new();
     mux.set_cat(src_a, &cat).unwrap();
     mux.set_cat(src_b, &cat).unwrap();
-    let ca_a = mux.add_service(src_a, &pmt).unwrap();
-    let ca_b = mux.add_service(src_b, &pmt).unwrap();
+    let ca_a = add(&mut mux, 1, src_a, &pmt);
+    let ca_b = add(&mut mux, 2, src_b, &pmt);
 
     let key_a = ServiceKey::new(src_a, ProgramNumber::new(pn));
     let key_b = ServiceKey::new(src_b, ProgramNumber::new(pn));
@@ -190,7 +214,7 @@ fn hotbird_two_sources_slot_mux_loopback() {
             // on 0x0001, whichever source sent it; its read-back delivers
             // nothing to a service.
             for src in [src_a, src_b] {
-                let (out, outcome) = mux.write_packet(src, pkt).unwrap();
+                let (out, outcome, _seq) = mux.write_packet(src, pkt).unwrap();
                 assert!(
                     matches!(outcome, WriteOutcome::Written { slot_pid, .. } if slot_pid == CAT_PID),
                     "a source CAT packet emits the synthesised CAT on 0x0001"
@@ -204,7 +228,7 @@ fn hotbird_two_sources_slot_mux_loopback() {
             continue;
         }
         for src in [src_a, src_b] {
-            let (out, outcome) = mux.write_packet(src, pkt).unwrap();
+            let (out, outcome, _seq) = mux.write_packet(src, pkt).unwrap();
             let WriteOutcome::Written { slot_pid, .. } = outcome else {
                 panic!("required PID packet must be written");
             };
