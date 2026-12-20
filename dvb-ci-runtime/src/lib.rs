@@ -13,6 +13,15 @@
 //! Plus and no Low-Speed Communications, never descrambles itself (the CAM
 //! does) and has no `no_std` claim. Every limit and timeout is the caller's.
 //!
+//! [`slot_mux::CiSlotMux`] merges services from several input transport
+//! streams through one slot. It has no default constructor and no library
+//! timeout: [`slot_mux::CiSlotMux::new_with`] takes the caller's
+//! [`slot_mux::QuarantineTimeout`]. Selection changes are two-phase and
+//! reference-counted by [`slot_mux::HolderId`], and quarantine drain is
+//! tracked inside the mux by write sequence, so a host keeps no counts, drain
+//! timers or CAT cache of its own; see the `v0.26.0` release note under
+//! `docs/release-notes/` when upgrading from 0.25.x.
+//!
 //! # Quickstart
 //!
 //! Bring a slot up against an in-memory CAM and drain the host-facing events:
@@ -52,8 +61,14 @@
 //!   [`CaDescrambler`], [`MockCiDataDevice`], `examples/descrambler_feed.rs`.
 //! - Merge services from several transport streams into one slot (PID and
 //!   programme-number remap, `ca_pmt` rewrite, read-back demux):
-//!   [`slot_mux::CiSlotMux`] ([`slot_mux::SlotMuxIo`] for the
-//!   driver-plus-data-device path), `examples/slot_mux_demo.rs`.
+//!   [`slot_mux::CiSlotMux`]. Selections are reference-counted by
+//!   [`slot_mux::HolderId`] and changed through the two-phase API
+//!   ([`slot_mux::CiSlotMux::prepare_add`]/`prepare_update`/`prepare_remove`/
+//!   `prepare_reprogram`, then [`slot_mux::CiSlotMux::commit`] with the
+//!   returned [`slot_mux::PreparedCaPmt`] token after the `ca_pmt` is sent);
+//!   the constructor is [`slot_mux::CiSlotMux::new_with`] with the caller's
+//!   [`slot_mux::QuarantineTimeout`]. [`slot_mux::SlotMuxIo`] is the
+//!   driver-plus-data-device path, `examples/slot_mux_demo.rs`.
 //! - Descramble a service from its PMT and track the active set:
 //!   [`Driver::add_service`], [`Driver::set_cat`], no example yet.
 //! - Answer a CAM menu or enquiry: [`Driver::mmi_menu_answer`],
@@ -68,8 +83,10 @@
 //! Host-facing driver: [`driver`] (the pump loop and the managed CAS calls),
 //! [`managed`] (the active-service set, PID routing and re-query),
 //! [`descrambler`] (turnkey control plus data plane), [`slot_mux`] (services
-//! from several transport streams through one CI slot), [`event`] (events,
-//! actions, host requests, notifications, hot-plug).
+//! from several transport streams through one CI slot, with
+//! [`slot_mux::CiSlotMux`] owning selection reference counts, the two-phase
+//! `ca_pmt` send, quarantine drain by write sequence and source lifetime),
+//! [`event`] (events, actions, host requests, notifications, hot-plug).
 //!
 //! Protocol core: [`stack`] (the composed sans-IO stack), [`transport`] (TPDU
 //! poll loop), [`session`] (SPDU sessions), [`resource`] (the resource state
