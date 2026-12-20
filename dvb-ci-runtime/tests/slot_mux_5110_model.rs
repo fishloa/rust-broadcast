@@ -24,97 +24,44 @@
 #[path = "../../fuzz/support/slot_mux_script.rs"]
 mod slot_mux_script;
 
-use std::time::Duration;
+use slot_mux_script::{Op, Outcome, Rng, SlotPick, next_guided, next_op, run_ops, run_with};
 
-use slot_mux_script::{
-    HOLDERS, Model, Op, Outcome, PROGRAMS, SOURCES, SlotPick, combine, run_ops, run_with,
-};
-
-/// A tiny deterministic PRNG (splitmix64) so the sequences are reproducible.
-struct Rng(u64);
-
-impl Rng {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-}
-
-/// Generate one operation. The mix is biased to produce the interesting
-/// outcomes: multiple holders per key (Updated / AlreadyHeld / StillHeld),
-/// content changes with and without a version bump, reprogrammes onto
-/// selected keys, and read-backs on live or quarantined slot PIDs.
-fn next_op(rng: &mut Rng) -> Op {
-    let r = rng.next();
-    let src = ((r & 0xFF) as u8) % SOURCES;
-    let prog = 1 + u16::from(((r >> 8) as u8) % (PROGRAMS as u8));
-    let holder = 1 + ((r >> 16) as u8) % HOLDERS;
-    let variant = ((r >> 24) as u8) % 4;
-    let pid = ((r >> 32) as u8) % 3;
-    match (r >> 40) % 24 {
-        0..=4 => Op::Add {
-            src,
-            prog,
-            holder,
-            variant,
-        },
-        5..=6 => Op::Remove { src, prog, holder },
-        7 => Op::Reprogram {
-            src,
-            prog,
-            new_prog: 1 + ((r >> 48) as u16 % PROGRAMS),
-            holder,
-            variant,
-        },
-        8..=13 => Op::Write { src, pid },
-        14..=17 => Op::ReadBack {
-            pick: match (r >> 48) % 6 {
-                0 | 1 => SlotPick::Live,
-                2 => SlotPick::LiveNext,
-                3 => SlotPick::Quarantined,
-                4 => SlotPick::Stale,
-                _ => SlotPick::Bound,
-            },
-        },
-        18 => Op::Loss { src, pid },
-        19 => Op::LateLoss { src, pid },
-        20 => Op::SetCat {
-            src,
-            variant: ((r >> 48) as u8) % 2,
-        },
-        21 => Op::WriteCat { src },
-        22 => Op::WriteEmm { src },
-        _ => {
-            if r & 0x8000_0000_0000_0000 != 0 {
-                Op::Poll {
-                    secs: ((r >> 48) as u16) % 13,
-                }
-            } else {
-                Op::Clock {
-                    secs: ((r >> 48) as u16) % 13,
-                }
-            }
-        }
-    }
+fn combine(total: &mut Outcome, o: Outcome) {
+    total.steps += o.steps;
+    total.writes += o.writes;
+    total.write_only_writes += o.write_only_writes;
+    total.read_backs += o.read_backs;
+    total.read_backs_live += o.read_backs_live;
+    total.read_backs_quarantined += o.read_backs_quarantined;
+    total.losses += o.losses;
+    total.late_losses += o.late_losses;
+    total.add_selected += o.add_selected;
+    total.add_updated += o.add_updated;
+    total.add_already_held += o.add_already_held;
+    total.remove_released += o.remove_released;
+    total.remove_still_held += o.remove_still_held;
+    total.reprogram += o.reprogram;
+    total.timeouts += o.timeouts;
+    total.timeouts_with_lost += o.timeouts_with_lost;
+    total.drains += o.drains;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
-    let mut rng = Rng(seed);
+    let mut rng = Rng::new(seed);
     let ops: Vec<Op> = (0..steps).map(|_| next_op(&mut rng)).collect();
     let out = run_ops(&ops);
     assert_eq!(out.steps, steps);
     out
 }
 
-/// The fuzz decoder path: PRNG bytes decoded through `Cursor::op` into the
-/// same alphabet, then run against the model.
+/// The fuzz entry path: PRNG bytes through `drive_data` (a mode byte then
+/// either the byte-cursor alphabet or the state-guided generator), run
+/// against the model.
 fn run_bytes(seed: u64, bytes: usize) -> Outcome {
-    let mut rng = Rng(seed);
-    let data: Vec<u8> = (0..bytes).map(|_| rng.next() as u8).collect();
-    slot_mux_script::drive(&data)
+    let mut rng = Rng::new(seed);
+    let mut data: Vec<u8> = (0..bytes).map(|_| rng.next() as u8).collect();
+    data[0] = (seed & 1) as u8;
+    slot_mux_script::drive_data(&data)
 }
 
 /// The alphabet must actually reach the interesting outcomes: the first
@@ -164,81 +111,11 @@ fn model_invariant_holds_over_random_operation_sequences() {
     assert_coverage(&total);
 }
 
-/// A state-aware generator: the alphabet steered by the model's own view.
-/// Where the plain PRNG spends most operations away from the timeout and
-/// stale-credit paths, this one drives them deliberately: when a quarantine
-/// with packets in flight exists it advances the clock to the timeout; once
-/// stale credit exists it drains it with read-backs; when a quarantined slot
-/// has a pending loss run it times the slot out (the state where an
-/// over-counted `stale` would swallow the next owner's read-backs). The rest
-/// of the time it runs the plain PRNG alphabet.
-fn next_guided(rng: &mut Rng, model: &Model, clock: Duration) -> Op {
-    // 1. A quarantine is due or nearly due: let it time out, then read stale
-    //    read-backs and watch the next owner.
-    if let Some(deadline) = model.next_deadline() {
-        let due = model.due_quarantines(clock);
-        let pending = model.quarantined_with_pending();
-        if !pending.is_empty() && !due.is_empty() {
-            // The timeout is due: sweep it (half observe_clock, half poll).
-            let secs = (deadline.saturating_sub(clock).as_secs() + 1).min(12) as u16;
-            return if rng.next().is_multiple_of(2) {
-                Op::Poll { secs }
-            } else {
-                Op::Clock { secs }
-            };
-        }
-        if !pending.is_empty() && rng.next().is_multiple_of(3) {
-            // Advance the clock towards the deadline without sweeping the
-            // quarantine through a read-back.
-            let secs = (deadline.saturating_sub(clock).as_secs() + 1).min(12) as u16;
-            return Op::Clock { secs };
-        }
-        if !model.quarantined_with_lost().is_empty() && rng.next().is_multiple_of(4) {
-            // A quarantine with a pending (unsettled) loss run: time it out
-            // to exercise `finish`'s stale accounting.
-            let secs = (deadline.saturating_sub(clock).as_secs() + 1).min(12) as u16;
-            return Op::Clock { secs };
-        }
-    }
-    // 2. Stale credit exists: read back on the slot PID to consume it.
-    if !model.quarantined_with_stale().is_empty() {
-        return Op::ReadBack {
-            pick: SlotPick::Stale,
-        };
-    }
-    // 2b. After a timeout with a pending loss run, drive a fresh selection
-    //     on that slot PID: add, write, remove, read back (the state where a
-    //     loss run left behind by the timeout would move the drain position
-    //     backwards).
-    if model.timeouts_with_lost() > 0 && rng.next().is_multiple_of(2) {
-        let pick = rng.next() % 6;
-        return match pick {
-            0 | 1 => Op::Add {
-                src: 0,
-                prog: 1 + ((rng.next() % PROGRAMS as u64) as u16),
-                holder: 1 + ((rng.next() % HOLDERS as u64) as u8),
-                variant: 0,
-            },
-            2 | 3 => Op::Write { src: 0, pid: 0 },
-            4 => Op::ReadBack {
-                pick: SlotPick::Live,
-            },
-            _ => Op::Remove {
-                src: 0,
-                prog: 1 + ((rng.next() % PROGRAMS as u64) as u16),
-                holder: 1 + ((rng.next() % HOLDERS as u64) as u8),
-            },
-        };
-    }
-    // 3. Otherwise the plain PRNG alphabet.
-    next_op(rng)
-}
-
 #[test]
 fn model_invariant_holds_over_state_guided_operation_sequences() {
     let mut total = Outcome::default();
     for seed in 0..24u64 {
-        let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5110_6D1D);
+        let mut rng = Rng::new(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0x5110_6D1D);
         let out = run_with(2000, &mut |_step, model, clock| {
             next_guided(&mut rng, model, clock)
         });

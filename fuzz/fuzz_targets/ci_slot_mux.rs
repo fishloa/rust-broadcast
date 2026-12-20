@@ -6,5 +6,5 @@ mod slot_mux_script;
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
-    let _ = slot_mux_script::drive(data);
+    let _ = slot_mux_script::drive_data(data);
 });

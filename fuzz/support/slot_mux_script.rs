@@ -514,28 +514,6 @@ pub struct Outcome {
     pub drains: usize,
 }
 
-impl Outcome {
-    pub fn add(&mut self, o: Outcome) {
-        self.steps += o.steps;
-        self.writes += o.writes;
-        self.write_only_writes += o.write_only_writes;
-        self.read_backs += o.read_backs;
-        self.read_backs_live += o.read_backs_live;
-        self.read_backs_quarantined += o.read_backs_quarantined;
-        self.losses += o.losses;
-        self.late_losses += o.late_losses;
-        self.add_selected += o.add_selected;
-        self.add_updated += o.add_updated;
-        self.add_already_held += o.add_already_held;
-        self.remove_released += o.remove_released;
-        self.remove_still_held += o.remove_still_held;
-        self.reprogram += o.reprogram;
-        self.timeouts += o.timeouts;
-        self.timeouts_with_lost += o.timeouts_with_lost;
-        self.drains += o.drains;
-    }
-}
-
 fn src_of(s: u8) -> SourceId {
     SourceId::new(u16::from(s) + 1)
 }
@@ -1145,6 +1123,157 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
     out
 }
 
+/// A tiny deterministic PRNG (splitmix64): reproducible operation scripts.
+pub struct Rng(u64);
+
+impl Rng {
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+}
+
+/// Generate one operation from the biased alphabet: multiple holders per
+/// key, PMT variants that change content with and without a version bump,
+/// reprogrammes onto selected keys, and read-backs on live / stale /
+/// quarantined / bound slot PIDs.
+pub fn next_op(rng: &mut Rng) -> Op {
+    let r = rng.next();
+    let src = ((r & 0xFF) as u8) % SOURCES;
+    let prog = 1 + u16::from(((r >> 8) as u8) % u8::try_from(PROGRAMS).unwrap_or(1));
+    let holder = 1 + ((r >> 16) as u8) % HOLDERS;
+    let variant = ((r >> 24) as u8) % 4;
+    let pid = ((r >> 32) as u8) % 3;
+    match (r >> 40) % 24 {
+        0..=4 => Op::Add {
+            src,
+            prog,
+            holder,
+            variant,
+        },
+        5..=6 => Op::Remove { src, prog, holder },
+        7 => Op::Reprogram {
+            src,
+            prog,
+            new_prog: 1 + ((r >> 48) as u16 % PROGRAMS),
+            holder,
+            variant,
+        },
+        8..=13 => Op::Write { src, pid },
+        14..=17 => Op::ReadBack {
+            pick: match (r >> 48) % 6 {
+                0 | 1 => SlotPick::Live,
+                2 => SlotPick::LiveNext,
+                3 => SlotPick::Quarantined,
+                4 => SlotPick::Stale,
+                _ => SlotPick::Bound,
+            },
+        },
+        18 => Op::Loss { src, pid },
+        19 => Op::LateLoss { src, pid },
+        20 => Op::SetCat {
+            src,
+            variant: ((r >> 48) as u8) % 2,
+        },
+        21 => Op::WriteCat { src },
+        22 => Op::WriteEmm { src },
+        _ => {
+            if r & 0x8000_0000_0000_0000 != 0 {
+                Op::Poll {
+                    secs: ((r >> 48) as u16) % 13,
+                }
+            } else {
+                Op::Clock {
+                    secs: ((r >> 48) as u16) % 13,
+                }
+            }
+        }
+    }
+}
+
+/// A state-aware generator: the alphabet steered by the model's own view.
+/// It drives the timeout and stale-credit paths deliberately: when a
+/// quarantine with packets in flight exists it advances the clock to the
+/// timeout; once stale credit exists it reads it back; after a timeout with
+/// a pending loss run it drives a fresh selection on the slot PID. The rest
+/// of the time it runs the plain PRNG alphabet.
+pub fn next_guided(rng: &mut Rng, model: &Model, clock: Duration) -> Op {
+    if let Some(deadline) = model.next_deadline() {
+        let due = model.due_quarantines(clock);
+        let pending = model.quarantined_with_pending();
+        if !pending.is_empty() && !due.is_empty() {
+            let secs = (deadline.saturating_sub(clock).as_secs() + 1).min(12) as u16;
+            return if rng.next().is_multiple_of(2) {
+                Op::Poll { secs }
+            } else {
+                Op::Clock { secs }
+            };
+        }
+        if !pending.is_empty() && rng.next().is_multiple_of(3) {
+            let secs = (deadline.saturating_sub(clock).as_secs() + 1).min(12) as u16;
+            return Op::Clock { secs };
+        }
+        if !model.quarantined_with_lost().is_empty() && rng.next().is_multiple_of(4) {
+            let secs = (deadline.saturating_sub(clock).as_secs() + 1).min(12) as u16;
+            return Op::Clock { secs };
+        }
+    }
+    if !model.quarantined_with_stale().is_empty() {
+        return Op::ReadBack {
+            pick: SlotPick::Stale,
+        };
+    }
+    if model.timeouts_with_lost() > 0 && rng.next().is_multiple_of(2) {
+        let pick = rng.next() % 6;
+        return match pick {
+            0 | 1 => Op::Add {
+                src: 0,
+                prog: 1 + ((rng.next() % PROGRAMS as u64) as u16),
+                holder: 1 + ((rng.next() % HOLDERS as u64) as u8),
+                variant: 0,
+            },
+            2 | 3 => Op::Write { src: 0, pid: 0 },
+            4 => Op::ReadBack {
+                pick: SlotPick::Live,
+            },
+            _ => Op::Remove {
+                src: 0,
+                prog: 1 + ((rng.next() % PROGRAMS as u64) as u16),
+                holder: 1 + ((rng.next() % HOLDERS as u64) as u8),
+            },
+        };
+    }
+    next_op(rng)
+}
+
+/// Decode a fuzz input and run it: the first byte selects the decoder --
+/// even: the plain byte-cursor alphabet; odd: the state-guided generator
+/// seeded from the rest of the input.
+pub fn drive_data(data: &[u8]) -> Outcome {
+    let Some((&mode, rest)) = data.split_first() else {
+        return Outcome::default();
+    };
+    if mode & 1 == 0 {
+        drive(rest)
+    } else {
+        let mut seed = 0u64;
+        for &b in rest {
+            seed = seed.rotate_left(8) ^ u64::from(b);
+        }
+        let mut rng = Rng::new(seed);
+        run_with(MAX_OPS.min(32 + rest.len()), &mut |_step, model, clock| {
+            next_guided(&mut rng, model, clock)
+        })
+    }
+}
+
 /// Decode a fuzz input into operations and run it.
 pub fn drive(data: &[u8]) -> Outcome {
     let mut cursor = Cursor::new(data);
@@ -1156,9 +1285,4 @@ pub fn drive(data: &[u8]) -> Outcome {
         }
     }
     run_ops(&ops)
-}
-
-/// Merge two outcomes (the model test aggregates seeds).
-pub fn combine(total: &mut Outcome, one: Outcome) {
-    total.add(one);
 }
