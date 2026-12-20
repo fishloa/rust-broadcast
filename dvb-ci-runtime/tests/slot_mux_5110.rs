@@ -567,7 +567,7 @@ fn release_expired_names_the_timeout_releases() {
     assert!(late.any_timed_out(), "{late:?}");
     assert_eq!(late.drained, 0, "nothing drained: {late:?}");
     assert!(
-        late.timed_out.iter().any(|t| matches!(
+        late.loss_gaps.iter().any(|t| matches!(
             (t.identity, t.cause),
             (QuarantineKey::Pid { source, pid, .. }, TimeoutCause::NotDrained)
                 if source == SRC && pid == SHARED
@@ -579,24 +579,14 @@ fn release_expired_names_the_timeout_releases() {
         1,
         "the only real loss gap is the slot PID, not the programme number: {late:?}"
     );
-    assert!(
-        late.timed_out.iter().any(|t| matches!(
-            (t.identity, t.cause),
-            (
-                QuarantineKey::Program {
-                    source,
-                    program_number,
-                    ..
-                },
-                TimeoutCause::ProgramNumber
-            ) if source == SRC && program_number == ProgramNumber::new(7)
-        )),
-        "{late:?}"
+    assert_eq!(
+        late.routine_program, 1,
+        "the programme number is a routine timeout, counted: {late:?}"
     );
     assert_eq!(
         late.total(),
         2,
-        "one slot PID and one programme number: {late:?}"
+        "one slot PID (loss gap) and one programme number (routine): {late:?}"
     );
     assert!(!mux.is_pid_quarantined(slot_pid));
     let again = mux.release_expired(Duration::from_secs(120));
@@ -644,7 +634,7 @@ fn release_expired_names_the_timeout_releases() {
         "nothing timed out before the deadline: {drained:?}"
     );
     assert!(
-        !drained.timed_out.iter().any(|t| matches!(
+        !drained.loss_gaps.iter().any(|t| matches!(
             t.identity,
             QuarantineKey::Pid { pid, .. } if pid == SHARED
         )),
@@ -657,6 +647,77 @@ fn release_expired_names_the_timeout_releases() {
 // ---------------------------------------------------------------------------
 
 use dvb_ci_runtime::slot_mux::TimeoutCause;
+
+/// #5110 rev F-1: the stale credit a timeout leaves is the number of
+/// read-backs that may still arrive from the old owner: outstanding
+/// counters that were NOT reported lost. The review's repro: 5 written; 1
+/// and 2 read back; 4 reported lost (not adjacent to 3); remove -> timeout;
+/// a new owner takes the same slot PID, writes counter 6 and removes; the
+/// old owner's two real stale packets arrive and must NOT swallow the new
+/// owner's own read-back.
+#[test]
+fn stale_credit_excludes_lost_counters_in_the_public_api() {
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(Duration::from_secs(10)));
+    mux.observe_clock(Duration::ZERO);
+    let holder = HolderId::new(1);
+    add(&mut mux, holder, SRC, &pmt(7, SHARED, ECM));
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
+    let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    let mut seqs = Vec::new();
+    for cc in 0..5u8 {
+        seqs.push(
+            mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
+                .unwrap()
+                .unwrap(),
+        );
+    }
+    assert_eq!(seqs[0].counter(), 1);
+    assert_eq!(seqs[4].counter(), 5);
+    // Read back 1 and 2.
+    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
+    let _ = mux.read_back(&packet(slot_pid, 1, 0)).unwrap();
+    // Report counter 4 lost: not adjacent to 3, so it is not settled.
+    mux.packet_lost(seqs[3]).unwrap();
+    let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
+        panic!("last holder");
+    };
+    mux.commit(prepared).unwrap();
+    // Timeout: counters 3 and 5 are the two packets that may still arrive.
+    let timed = mux.release_expired(Duration::from_secs(20));
+    assert!(timed.any_timed_out(), "{timed:?}");
+    assert!(!mux.is_pid_quarantined(slot_pid));
+
+    // A new owner takes the same slot PID (same source reclaims its own
+    // quarantined PID), writes counter 6 and removes.
+    add(&mut mux, holder, SRC, &pmt(7, SHARED, ECM));
+    assert_eq!(mux.slot_pid(SRC, SHARED), Some(slot_pid));
+    let s6 = mux
+        .write_packet_into(SRC, &packet(SHARED, 2, 0x22), &mut buf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(s6.counter(), 6, "the stream counter continues");
+    let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
+        panic!("last holder");
+    };
+    mux.commit(prepared).unwrap();
+    assert!(mux.is_pid_quarantined(slot_pid));
+
+    // The old owner's two real stale packets arrive: they consume stale
+    // credit only.
+    let _ = mux.read_back(&packet(slot_pid, 3, 0)).unwrap();
+    let _ = mux.read_back(&packet(slot_pid, 4, 0)).unwrap();
+    assert!(
+        mux.is_pid_quarantined(slot_pid),
+        "the new owner's packet 6 is still in flight"
+    );
+    // The new owner's own packet 6 comes back: drained.
+    let _ = mux.read_back(&packet(slot_pid, 5, 0)).unwrap();
+    assert!(
+        !mux.is_pid_quarantined(slot_pid),
+        "the new owner's read-back must not be swallowed by over-counted stale credit"
+    );
+}
 
 /// #5106 acceptance bullet: a loss reported AFTER a removal, for a
 /// **post-removal counter**, must not drain the pre-removal watermark.
@@ -899,10 +960,10 @@ fn release_expired_reports_timeouts_after_interleaved_observe_clock_and_read_bac
     // The poll still reports the timeout.
     let report = mux.release_expired(Duration::from_secs(16));
     assert!(
-        report.timed_out.iter().any(|t| matches!(
-            (&t.identity, t.cause),
+        report.loss_gaps.iter().any(|t| matches!(
+            (t.identity, t.cause),
             (QuarantineKey::Pid { source, pid, .. }, TimeoutCause::NotDrained)
-                if *source == SRC && *pid == SHARED
+                if source == SRC && pid == SHARED
         )),
         "the timeout released by observe_clock is still reported: {report:?}"
     );
@@ -955,4 +1016,45 @@ fn long_write_only_cat_stream_with_isolated_losses_stays_bounded() {
     let sig = packet(emm, 0, 0x77);
     let _ = sig;
     let _ = key;
+}
+
+/// #5110 rev F-2: an `AlreadyHeld` add with a re-encoded PMT (same content,
+/// a different version) stores the latest PMT bytes, so `reselect_ca_pmts`
+/// and the `not_selected` carry the latest version, not stale bytes.
+#[test]
+fn already_held_stores_the_latest_pmt_bytes() {
+    use dvb_ci::objects::ca_pmt::CaPmt;
+    let mut mux = CiSlotMux::new_with(long_timeout());
+    let a = HolderId::new(1);
+    let b = HolderId::new(2);
+    add(&mut mux, a, SRC, &pmt_v(7, SHARED, AUDIO, ECM, 0));
+    let raw = pmt_v(7, SHARED, AUDIO, ECM, 3);
+    let AddOutcome::AlreadyHeld { prepared } = mux.prepare_add(b, SRC, &pmt_section(&raw)).unwrap()
+    else {
+        panic!("same content at another version: AlreadyHeld");
+    };
+    mux.commit(prepared).unwrap();
+    // Reselecting the current selection builds from the stored PMT: the
+    // re-encoded version 3 must be what the ca_pmt carries.
+    let reselected = mux.reselect_ca_pmts().unwrap();
+    assert_eq!(reselected.len(), 1);
+    assert_eq!(
+        CaPmt::parse(&reselected[0]).unwrap().version_number,
+        3,
+        "AlreadyHeld stored the latest pmt_raw (version 3), not the old bytes"
+    );
+    // And the not_selected on the last removal carries the latest version too.
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
+    let RemoveOutcome::StillHeld { prepared } = mux.prepare_remove(a, key).unwrap() else {
+        panic!("b still holds it");
+    };
+    mux.commit(prepared).unwrap();
+    let RemoveOutcome::Released { ca_pmt, .. } = mux.prepare_remove(b, key).unwrap() else {
+        panic!("last holder");
+    };
+    assert_eq!(
+        CaPmt::parse(&ca_pmt).unwrap().version_number,
+        3,
+        "the not_selected carries the latest PMT version"
+    );
 }

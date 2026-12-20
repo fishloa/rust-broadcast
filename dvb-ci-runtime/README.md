@@ -229,14 +229,18 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `release_drained` is gone): the mux tracks drain by write sequence itself,
   and a host's own drain counters must be deleted rather than kept alongside.
   A timeout records the timed-out owner's outstanding packets as `stale`
-  read-back credit: the next `stale` read-backs on that slot PID are its late
-  packets and do not advance the next owner's drain position (#5110 finding
-  F1). `observe_clock(now)` and `release_expired(now)` drive the timeout on the
-  caller's clock; `release_expired(now)` returns a `QuarantineRelease` naming
-  every timeout release since the last call, each with its `TimeoutCause`
-  (`NotDrained` is a real loss-reporting gap; `WriteOnly` and `ProgramNumber`
-  are routine by design), accumulated so a host that feeds the clock through
-  `observe_clock` still receives the report (#5110 finding F2); the same
+  read-back credit (`issued - delivered - lost`, the counters still
+  outstanding; round-2 review F-1): the next `stale` read-backs on that slot
+  PID are its late packets and do not advance the next owner's drain position
+  (#5110 finding F1). `observe_clock(now)` and `release_expired(now)` drive the
+  timeout on the caller's clock; `release_expired(now)` returns a
+  `QuarantineRelease`: the loss-reporting gaps since the last call by identity
+  (`loss_gaps`, a slot PID whose watermark did not drain, `TimeoutCause::NotDrained`)
+  and the routine by-design timeouts counted (`routine_write_only`,
+  `routine_program`), accumulated so a host that feeds the clock through
+  `observe_clock` still receives the report (#5110 finding F2) and bounded
+  between polls (#5110 round-2 F-4). The write path does not sweep the
+  quarantine (flat in its size, round-2 F-5); the same
   `(source, x)` may re-take its own entry at once. `source_wants(source, pid)`
   is the cheap packet-hot-path query (`CiSlotMux` is `Send + Sync`, shared
   through a lock with `&self` data paths). `SlotMuxIo` binds one `CiSlotMux` to

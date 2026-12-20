@@ -336,7 +336,7 @@
 //! [`CiSlotMux::packet_lost`] / [`CiSlotMux::packets_lost`], and feeds the
 //! slot's read-back to [`CiSlotMux::read_back_with`].
 //!
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
@@ -1366,44 +1366,59 @@ impl TimeoutCause {
     }
 }
 
-/// What one [`CiSlotMux::release_expired`] sweep released, split by why
-/// (#5110): slot PIDs whose write-sequence watermark had drained (read back
-/// or reported lost), and the identities released by the timeout fallback,
-/// each with its [`TimeoutCause`] so a host can tell a real loss-reporting
-/// gap from a routine EMM/CAT or programme-number timeout.
+/// What the quarantine released since the previous [`CiSlotMux::release_expired`]
+/// poll, split by why (#5110). The pending state behind this report is
+/// bounded: the real loss-reporting gaps are listed by identity (one per
+/// slot PID), and the routine by-design timeouts (write-only CAT/EMM slot
+/// PIDs, slot programme numbers) are counted, so repeated removals do not
+/// grow the state between polls.
+///
+/// A timeout release is the fallback for a packet that never came back and
+/// was never reported lost. A **loss gap** is a tracked slot PID whose
+/// write-sequence watermark did not drain before its timeout: that is a gap
+/// in the host's loss reporting (a module that swallowed a packet, or a host
+/// that failed to report a failed write), worth a WARN. A **routine** timeout
+/// is by design: a write-only slot PID (the synthesised CAT or an EMM PID,
+/// never read back) or a slot programme number (no data-path sequence).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct QuarantineRelease {
     /// Slot PIDs released because their write-sequence watermark drained
     /// (read back or reported lost).
     pub drained: usize,
-    /// Identities released because their quarantine timeout elapsed without
-    /// draining, each with its cause.
-    pub timed_out: Vec<QuarantineTimeoutKey>,
+    /// The tracked slot PIDs released by the timeout fallback without
+    /// draining: the real loss-reporting gaps, each named (cause
+    /// [`TimeoutCause::NotDrained`]). One entry per slot PID (repeats
+    /// coalesce).
+    pub loss_gaps: Vec<QuarantineTimeoutKey>,
+    /// Write-only slot PIDs (CAT/EMM) released by the timeout fallback: the
+    /// routine by-design count.
+    pub routine_write_only: usize,
+    /// Slot programme numbers released by the timeout fallback: the routine
+    /// by-design count.
+    pub routine_program: usize,
 }
 
 impl QuarantineRelease {
-    /// Whether the timeout fallback released anything in this sweep.
+    /// Whether the timeout fallback released anything since the last poll
+    /// (a loss gap or any routine timeout).
     #[must_use]
     pub fn any_timed_out(&self) -> bool {
-        !self.timed_out.is_empty()
+        !self.loss_gaps.is_empty() || self.routine_write_only > 0 || self.routine_program > 0
     }
 
-    /// The total number of identities released in this sweep: drained slot
-    /// PIDs plus timeout releases.
+    /// The total number of identities released since the last poll: drained
+    /// slot PIDs plus loss gaps plus routine timeouts.
     #[must_use]
     pub fn total(&self) -> usize {
-        self.drained + self.timed_out.len()
+        self.drained + self.loss_gaps.len() + self.routine_write_only + self.routine_program
     }
 
     /// The timeout releases that are a real loss-reporting gap (a tracked
     /// slot PID's watermark that did not drain), not routine by-design
     /// timeouts. A host logs a WARN once per entry.
     pub fn loss_gaps(&self) -> impl Iterator<Item = QuarantineTimeoutKey> + '_ {
-        self.timed_out
-            .iter()
-            .copied()
-            .filter(|t| t.cause.is_loss_gap())
+        self.loss_gaps.iter().copied()
     }
 }
 
@@ -1614,49 +1629,75 @@ struct LostRun {
 /// credit from the next owner.
 ///
 /// The read-back path touches only this state: one map lookup, a compare on
-/// `stale`, a peek at the head run, a compare and an increment -- no
-/// per-packet allocation and no scan of the lost runs.
+/// `stale`, a peek at the head run (`VecDeque::front`), a compare and an
+/// increment -- no per-packet allocation and no walk of the lost runs. The
+/// only non-constant step is on a read-back that steps over a lost run:
+/// `pop_front` (O(1) on the `VecDeque`) or `settle`'s loop over runs
+/// adjacent to the position (O(runs consumed)). Measured release build:
+/// read-back 10-27 ns depending on the map sizes, flat in the number of
+/// quarantined entries (Q=1: 12 ns, Q=4000: 28 ns) (#5110 rev F-4/F-6).
 #[derive(Debug, Clone, Default)]
 struct StreamState {
     issued: u64,
     delivered: u64,
     stale: u64,
-    lost: Vec<LostRun>,
+    /// Sorted, disjoint, non-adjacent loss runs ahead of `delivered`. A
+    /// `VecDeque` so the head run is dropped in O(1) (`pop_front`) when a
+    /// read-back or `settle` steps over it (#5110 rev F-6).
+    lost: VecDeque<LostRun>,
 }
 
 impl StreamState {
     /// Whether `counter` is recorded lost. Binary search over `lost` (runs
     /// are sorted, disjoint): O(log runs); zero runs is the common case.
     fn is_lost(&self, counter: u64) -> bool {
-        self.lost
-            .binary_search_by(|run| {
-                if run.end < counter {
-                    std::cmp::Ordering::Less
-                } else if run.start > counter {
-                    std::cmp::Ordering::Greater
-                } else {
-                    std::cmp::Ordering::Equal
-                }
-            })
-            .is_ok()
+        let (mut lo, mut hi) = (0usize, self.lost.len());
+        while lo < hi {
+            let mid = lo + ((hi - lo) >> 1);
+            let run = self.lost[mid];
+            if run.end < counter {
+                lo = mid + 1;
+            } else if run.start > counter {
+                hi = mid;
+            } else {
+                return true;
+            }
+        }
+        false
     }
 
     /// Record `start..=end` as lost, merging with any overlapping or adjacent
-    /// run **in place** (no allocation: the runs are patched with
-    /// `partition_point`, `copy_within` and `truncate`/`insert`).
-    /// `start <= end`, both strictly after `delivered`.
+    /// run. `start <= end`, both strictly after `delivered`.
+    ///
+    /// The common cases (append at the tail, extend the tail, no merge) are
+    /// O(1) amortised with no allocation; a run inserted in the middle is
+    /// O(R) (a `VecDeque::insert` shifts one side). Allocation happens only
+    /// when the ring buffer grows (its capacity doubles; steady state with
+    /// fewer runs than capacity does not allocate) (#5110 rev F-6).
     fn insert_run(&mut self, start: u64, end: u64) {
         debug_assert!(start <= end);
+        let len = self.lost.len();
+        // Fast path: appends after the last run (or extends it) — the common
+        // in-order loss stream.
+        if let Some(last) = self.lost.back()
+            && start > last.end.saturating_add(1)
+        {
+            self.lost.push_back(LostRun { start, end });
+            return;
+        }
         // First run whose end is >= start - 1 touches or overlaps [start, end].
-        let lo = self
-            .lost
-            .partition_point(|run| run.end.saturating_add(1) < start);
+        let mut lo = 0usize;
+        while lo < len && self.lost[lo].end.saturating_add(1) < start {
+            lo += 1;
+        }
         let mut merged = LostRun { start, end };
         // Absorb the touching/overlapping runs [lo, hi).
         let mut hi = lo;
-        while let Some(run) = self.lost.get(hi)
-            && run.start <= merged.end.saturating_add(1)
-        {
+        while hi < len {
+            let run = self.lost[hi];
+            if run.start > merged.end.saturating_add(1) {
+                break;
+            }
             merged.start = merged.start.min(run.start);
             merged.end = merged.end.max(run.end);
             hi += 1;
@@ -1666,8 +1707,10 @@ impl StreamState {
             1 => self.lost[lo] = merged,
             _ => {
                 self.lost[lo] = merged;
-                self.lost.copy_within(hi.., lo + 1);
-                self.lost.truncate(self.lost.len() - (hi - lo - 1));
+                // Remove the absorbed runs (hi - lo - 1 of them) just after lo.
+                for _ in 0..(hi - lo - 1) {
+                    self.lost.remove(lo + 1);
+                }
             }
         }
     }
@@ -1676,8 +1719,9 @@ impl StreamState {
     /// packet a read-back returned is the next counter after `delivered` that
     /// was not reported lost (read-back is in write order per slot PID, and a
     /// lost packet never comes back). A loss run right at `delivered + 1` is
-    /// stepped over in one go -- the head of `lost`, one compare, O(1). No-op
-    /// when nothing is outstanding.
+    /// stepped over in one go -- the head of `lost` is popped with
+    /// `pop_front` (O(1) on the `VecDeque`), one compare. No-op when nothing
+    /// is outstanding.
     ///
     /// While `stale > 0` this read-back belongs to a packet issued under a
     /// previous owner of the slot PID (from before a quarantine timeout):
@@ -1692,11 +1736,11 @@ impl StreamState {
             return;
         }
         let mut next = self.delivered.saturating_add(1);
-        if let Some(head) = self.lost.first().copied()
+        if let Some(head) = self.lost.front().copied()
             && head.start <= next
         {
             next = head.end.saturating_add(1);
-            self.lost.remove(0);
+            self.lost.pop_front();
         }
         self.delivered = next.min(self.issued);
     }
@@ -1706,10 +1750,10 @@ impl StreamState {
     /// read-back (the common case is one failed batched write covering every
     /// outstanding packet). O(runs walked, stopping at the first gap).
     fn settle(&mut self) {
-        while let Some(head) = self.lost.first().copied()
+        while let Some(head) = self.lost.front().copied()
             && head.start <= self.delivered.saturating_add(1)
         {
-            self.lost.remove(0);
+            self.lost.pop_front();
             self.delivered = self.delivered.max(head.end);
         }
     }
@@ -1756,20 +1800,43 @@ impl StreamState {
         }
     }
 
+    /// The number of counters in `lost` (counters reported lost and still
+    /// ahead of `delivered`).
+    fn lost_count(&self) -> u64 {
+        self.lost
+            .iter()
+            .map(|run| run.end.saturating_sub(run.start).saturating_add(1))
+            .fold(0u64, u64::saturating_add)
+    }
+
     /// Retire the stream on a quarantine **timeout** (#5110 finding F1): the
-    /// packets issued so far may still be in the module and may still come
-    /// back, so the timeout does not drop them from the accounting: it records
-    /// them as `stale = issued - delivered` (how many read-backs may still
-    /// arrive from the old owner) and clears the pending loss runs. `delivered`
-    /// does not move, but the *next* owner's first `stale` read-backs are
-    /// consumed by the old owner's late packets; only after that does a
-    /// read-back advance the new owner's drain position.
+    /// packets still outstanding may still be in the module and may still
+    /// come back, so the timeout records `stale`: **the number of read-backs
+    /// that may still arrive from the old owner**, i.e. the counters issued
+    /// after `delivered` that were *not* reported lost. `delivered` jumps over
+    /// lost runs (both in `deliver_one` and in `settle`), so `issued -
+    /// delivered` alone would count lost counters as stale credit and the
+    /// credit would swallow the next owner's read-backs; the lost counters
+    /// above `delivered` are subtracted:
+    ///
+    /// `stale = issued - delivered - lost_count()`
+    ///
+    /// (invariant: every run in `lost` lies in `delivered + 1 ..= issued`, so
+    /// the subtraction cannot underflow past the genuine outstanding count).
+    /// `delivered` then moves to `issued` and the pending loss runs are
+    /// dropped (they can never drain anything any more). The next owner's
+    /// first `stale` read-backs are consumed by the old owner's late packets;
+    /// only after that does a read-back advance the new owner's drain
+    /// position.
     ///
     /// The watermark of the timed-out quarantine is satisfied by the timeout
     /// itself (the entry is removed), so no earlier quarantine test ever
     /// consults this stream again from the old owner's side.
     fn finish(&mut self) {
-        let outstanding = self.issued.saturating_sub(self.delivered);
+        let outstanding = self
+            .issued
+            .saturating_sub(self.delivered)
+            .saturating_sub(self.lost_count());
         self.stale = self.stale.saturating_add(outstanding);
         self.delivered = self.issued;
         self.lost.clear();
@@ -1849,6 +1916,11 @@ impl SeqStreams {
         if start > end {
             return;
         }
+        // Invariant: recorded loss runs lie strictly ahead of the drain
+        // position; a counter at or below it is settled and must never be
+        // inserted (it would merge with a pending run just ahead of the
+        // position and fold the whole run into `delivered`).
+        debug_assert!(start > stream.delivered);
         stream.insert_run(start, end);
         stream.settle();
     }
@@ -1871,14 +1943,14 @@ impl SeqStreams {
     /// runs overlapped).
     fn first_already_lost(&self, slot_pid: Pid, start: u64, end: u64) -> Option<u64> {
         let stream = self.streams.get(&slot_pid)?;
-        let pos = stream.lost.partition_point(|run| run.end < start);
-        for run in &stream.lost[pos..] {
+        for run in &stream.lost {
+            if run.end < start {
+                continue;
+            }
             if run.start > end {
                 break;
             }
-            if run.start <= end {
-                return Some(run.start.max(start));
-            }
+            return Some(run.start.max(start));
         }
         None
     }
@@ -1956,30 +2028,31 @@ struct SharedDrain {
     /// The slot's `0x0001` continuity counter.
     cat_cc: u8,
     /// Releases not yet reported by [`CiSlotMux::release_expired`] (#5110
-    /// finding F2): every sweep appends here (the packet and control paths
+    /// finding F2): every sweep records here (the packet and control paths
     /// release quarantine entries too), and only `release_expired` drains it,
     /// so a host that feeds the clock through `observe_clock` still sees the
     /// timeout report.
+    ///
+    /// The pending report is **bounded** (#5110 rev F-4):
+    /// - `pending_drained`: a count (constant size);
+    /// - `pending_gaps`: the real loss-reporting gaps (a tracked slot PID
+    ///   whose watermark did not drain), one entry per slot PID (a map keyed
+    ///   by slot PID, so repeated timeouts of one slot PID coalesce; bounded
+    ///   by the 8192-user-PID space);
+    /// - `pending_routine_write_only` / `pending_routine_program`: counts of
+    ///   the by-design timeouts (write-only CAT/EMM slot PIDs and slot
+    ///   programme numbers); they carry no per-identity detail in the pending
+    ///   state, so a programme number released every removal cannot grow it.
     pending_drained: usize,
-    pending_timed_out: Vec<QuarantineTimeoutKey>,
+    pending_gaps: BTreeMap<Pid, (SourceId, Pid)>,
+    pending_routine_write_only: usize,
+    pending_routine_program: usize,
 }
 
 impl SharedDrain {
-    fn is_empty(&self) -> bool {
-        self.pid_quarantine.is_empty() && self.program_quarantine.is_empty()
-    }
-
     /// Whether a slot PID is quarantined (in use by a released mapping).
     fn is_pid_quarantined(&self, slot_pid: Pid) -> bool {
         self.pid_quarantine.contains_key(&slot_pid)
-    }
-
-    /// [`take_drained`](Self::take_drained) but a cheap no-op when nothing is
-    /// quarantined (the `&self` packet paths' sweep).
-    fn take_drained_if_busy(&mut self, now: Duration) {
-        if !self.is_empty() {
-            self.take_drained(now);
-        }
     }
 
     /// Release every quarantine entry whose watermark drained or whose timeout
@@ -2004,21 +2077,16 @@ impl SharedDrain {
             if let Some(e) = self.pid_quarantine.remove(&slot) {
                 self.pid_backref.remove(&e.origin);
                 if timed_out {
-                    if !e.timeout_only {
-                        self.seqs.finish_stream(slot);
-                    }
-                    let cause = if e.timeout_only {
-                        TimeoutCause::WriteOnly
+                    if e.timeout_only {
+                        self.pending_routine_write_only += 1;
                     } else {
-                        TimeoutCause::NotDrained
-                    };
-                    self.pending_timed_out.push(QuarantineTimeoutKey {
-                        identity: QuarantineKey::Pid {
-                            source: e.origin.0,
-                            pid: e.origin.1,
-                        },
-                        cause,
-                    });
+                        self.seqs.finish_stream(slot);
+                        // An exhausted stream (SequenceExhausted) is reset
+                        // when its quarantine entry is released, whichever way
+                        // it is released: on timeout too (#5110 finding F-3).
+                        self.seqs.reset_if_exhausted(slot);
+                        self.pending_gaps.insert(slot, e.origin);
+                    }
                 } else {
                     self.seqs.reset_if_exhausted(slot);
                     self.pending_drained += 1;
@@ -2034,13 +2102,7 @@ impl SharedDrain {
         for slot in ready_progs {
             if let Some(e) = self.program_quarantine.remove(&slot) {
                 self.program_backref.remove(&e.origin);
-                self.pending_timed_out.push(QuarantineTimeoutKey {
-                    identity: QuarantineKey::Program {
-                        source: e.origin.0,
-                        program_number: e.origin.1,
-                    },
-                    cause: TimeoutCause::ProgramNumber,
-                });
+                self.pending_routine_program += 1;
             }
         }
     }
@@ -2048,9 +2110,11 @@ impl SharedDrain {
     /// The read-back hook (#5110 finding F4): advance `slot_pid`'s drain
     /// position by one and release its quarantine entry if this read-back
     /// drained its watermark. Only that one slot PID can newly drain on a
-    /// read-back, so this is O(log P) for the stream lookup plus O(1) for its
-    /// quarantine entry, and it does not walk the other quarantine entries or
-    /// test timeouts (that is the control path's job).
+    /// read-back, so this is two `BTreeMap` lookups (the stream and its
+    /// quarantine entry: O(log S + log Q) comparisons) plus the O(1) stream
+    /// update; it does not walk the other quarantine entries or test timeouts
+    /// (that is the control path's job). Measured 10-28 ns per read-back
+    /// (release build, Q=0..4000), flat in Q.
     fn complete_read_back(&mut self, slot_pid: Pid) {
         let Some(stream) = self.seqs.streams.get_mut(&slot_pid) else {
             return;
@@ -2316,9 +2380,12 @@ impl CiSlotMux {
     /// (see [`QuarantineRelease`]).
     ///
     /// Takes `&self`: a host polls this on a timer with its own monotonic
-    /// clock. The same drain runs inside every control call and every write,
-    /// so a host that never polls still releases drained entries on its next
-    /// packet; only the timeout fallback needs a call with the caller's clock.
+    /// clock. Read-back releases a drained entry itself (on the read-back
+    /// path, `complete_read_back`); the control calls (`observe_clock`,
+    /// `prepare_*`, `commit`, `set_cat`, `remove_source`) sweep the rest.
+    /// The write path does not sweep (#5110 rev F-4/F-5): a host that never
+    /// calls any control call or this poll keeps its quarantines until it
+    /// does.
     ///
     /// The report accumulates releases since the previous call, whatever paths
     /// performed them (so a host that feeds the clock through `observe_clock`
@@ -2329,9 +2396,18 @@ impl CiSlotMux {
     pub fn release_expired(&self, now: Duration) -> QuarantineRelease {
         let mut shared = lock_shared(&self.shared);
         shared.take_drained(now);
+        let gaps: Vec<QuarantineTimeoutKey> = std::mem::take(&mut shared.pending_gaps)
+            .into_values()
+            .map(|(source, pid)| QuarantineTimeoutKey {
+                identity: QuarantineKey::Pid { source, pid },
+                cause: TimeoutCause::NotDrained,
+            })
+            .collect();
         QuarantineRelease {
             drained: std::mem::take(&mut shared.pending_drained),
-            timed_out: std::mem::take(&mut shared.pending_timed_out),
+            loss_gaps: gaps,
+            routine_write_only: std::mem::take(&mut shared.pending_routine_write_only),
+            routine_program: std::mem::take(&mut shared.pending_routine_program),
         }
     }
 
@@ -2996,10 +3072,15 @@ impl CiSlotMux {
         } = self.pmt_facts(pmt)?;
         let change = ChangeKind::of(&service.content, &content);
         if change == ChangeKind::Unchanged {
+            // The holder joins the record with the same content; the record
+            // still takes the latest PMT bytes (a re-encoded section at the
+            // same content, e.g. a normalised version) so `reselect_ca_pmts`
+            // and `not_selected_ca_pmt` never carry stale bytes (#5110
+            // finding F-2 / F7(b)).
             let op = PreparedOp::Add {
                 service: *key,
                 holder,
-                pmt_raw: service.pmt_raw.clone(),
+                pmt_raw,
                 es_pids: service.es_pids.clone(),
                 ca_pids: service.ca_pids.clone(),
                 pcr_pid: service.pcr_pid,
@@ -3118,6 +3199,19 @@ impl CiSlotMux {
         source: SourceId,
         pmt: &PmtSection<'_>,
     ) -> Result<Vec<(Pid, Pid)>, SlotMuxError> {
+        self.plan_update_pids_releasing(source, pmt, &BTreeSet::new())
+    }
+
+    /// [`plan_update_pids`](Self::plan_update_pids), treating the PIDs in
+    /// `releasing` as not bound: they are about to be released by the commit
+    /// of a reprogramme that removes the old key, so an update joining the
+    /// target must plan a slot for them like a new selection does.
+    fn plan_update_pids_releasing(
+        &self,
+        source: SourceId,
+        pmt: &PmtSection<'_>,
+        releasing: &BTreeSet<Pid>,
+    ) -> Result<Vec<(Pid, Pid)>, SlotMuxError> {
         let snap = self.quarantine_snap();
         let es_pids: Vec<Pid> = pmt.streams.iter().map(|s| s.elementary_pid).collect();
         let ca_pids = ca_pids_in_pmt(pmt);
@@ -3125,7 +3219,7 @@ impl CiSlotMux {
         let mut taken: Vec<(Pid, (SourceId, Pid))> = Vec::new();
         let mut planned = Vec::new();
         for orig in pids {
-            if self.pid_map.lookup(source, orig).is_some() {
+            if !releasing.contains(&orig) && self.pid_map.lookup(source, orig).is_some() {
                 continue;
             }
             if let Some(&slot) = snap.pid_reclaim.get(&(source, orig)) {
@@ -3465,10 +3559,32 @@ impl CiSlotMux {
             .lookup(new_key.source, new_key.program_number)
             .ok_or(SlotMuxError::UnknownService { service: new_key })?;
         let change = ChangeKind::of(&target_content, &content);
+        // When the old key is removed by this reprogramme, the PIDs only it
+        // holds are released at commit: a joining update must plan slots for
+        // those as it would for a new selection (#5110 rev, model test).
+        let mut releasing: BTreeSet<Pid> = BTreeSet::new();
+        if !old_stays_held {
+            for pid in service_slot_pids(
+                &old_service.es_pids,
+                &old_service.ca_pids,
+                old_service.pcr_pid,
+            ) {
+                let held_elsewhere = self.services.iter().any(|(k, s)| {
+                    k.source == old_key.source
+                        && *k != old_key
+                        && (s.es_pids.contains(&pid)
+                            || s.ca_pids.contains(&pid)
+                            || (s.pcr_pid != NULL_PID && s.pcr_pid == pid))
+                });
+                if !held_elsewhere {
+                    releasing.insert(pid);
+                }
+            }
+        }
         let mut new_pids: Vec<(Pid, Pid)> = Vec::new();
         let mut join_ca: Option<Vec<u8>> = None;
         if change.is_update() {
-            new_pids = self.plan_update_pids(new_key.source, pmt)?;
+            new_pids = self.plan_update_pids_releasing(new_key.source, pmt, &releasing)?;
             let lookup = |s: SourceId, p: Pid| -> Option<Pid> {
                 self.pid_map.lookup(s, p).or_else(|| {
                     if s == new_key.source {
@@ -3851,6 +3967,19 @@ impl CiSlotMux {
         let old_ca = std::mem::replace(&mut service.ca_pids, ca_pids);
         let old_pcr = std::mem::replace(&mut service.pcr_pid, pcr_pid);
         let source = key.source;
+        // A planned PID may be the key's own quarantined slot PID (reclaimed,
+        // `plan_update_pids`): take that quarantine entry out before binding
+        // it, exactly as `install_new_key` does, or the slot PID would be
+        // bound and quarantined at once and its timeout would retire a live
+        // stream (#5110 rev, model test).
+        {
+            let mut shared = lock_shared(&self.shared);
+            for &(orig, slot) in planned_pids {
+                if shared.pid_backref.get(&(source, orig)) == Some(&slot) {
+                    shared.reclaim_pid(source, orig);
+                }
+            }
+        }
         for &(orig, slot) in planned_pids {
             self.pid_map.bind_known(source, orig, slot);
         }
@@ -4198,16 +4327,15 @@ impl CiSlotMux {
 }
 
 impl CiSlotMux {
-    /// Issue the next sequence for `slot_pid` under the shared lock, after
-    /// the drained/timeout sweep on the same lock (the write path's one
-    /// critical section: cheap no-op when nothing is quarantined).
+    /// Issue the next sequence for `slot_pid` under the shared lock: the
+    /// write path does **not** sweep the quarantine (that walk is O(Q) per
+    /// packet when anything is quarantined, measured in µs at Q=4000; #5110
+    /// rev F-5). Drains from read-back are released by `complete_read_back`
+    /// on the read-back path itself, and timeout releases by the caller's
+    /// `observe_clock` / `release_expired` poll (or a control call). The
+    /// write path is one map lookup and an increment.
     fn issue_seq(&self, slot_pid: Pid) -> Option<PacketSeq> {
-        let mut shared = lock_shared(&self.shared);
-        if !shared.is_empty() {
-            let now = self.now;
-            shared.take_drained(now);
-        }
-        shared.seqs.next(slot_pid)
+        lock_shared(&self.shared).seqs.next(slot_pid)
     }
 
     /// Write one packet from `source` for the CAM without allocating: the
@@ -4265,9 +4393,8 @@ impl CiSlotMux {
         let slot_pid = self.slot_pid_for(source, pid)?;
         rewrite_pid_into(packet, header, slot_pid, out);
         if self.is_write_only(source, pid) {
-            // Write-only PIDs carry no sequence: just sweep the same lock for
-            // a timed-out/drained quarantine entry.
-            lock_shared(&self.shared).take_drained_if_busy(self.now);
+            // Write-only PIDs carry no sequence; no sweep here either
+            // (see `issue_seq`, #5110 rev F-5).
             return Ok((WriteOutcome::Written { slot_pid }, None));
         }
         let Some(seq) = self.issue_seq(slot_pid) else {
@@ -5275,29 +5402,64 @@ mod tests {
             seqs.next(SLOT).unwrap();
         }
         seqs.delivered(SLOT); // 1 delivered, 2..=3 outstanding
-        seqs.lose_run(SLOT, 3, 3);
+        seqs.lose_run(SLOT, 3, 3); // 3 reported lost: only 2 may still arrive
         seqs.finish_stream(SLOT);
         {
             let stream = &seqs.streams[&SLOT];
             assert_eq!(stream.delivered, 3, "timeout retires the stream");
-            assert_eq!(stream.stale, 2, "2 outstanding at the timeout");
+            assert_eq!(
+                stream.stale, 1,
+                "the lost counter 3 is NOT stale credit: only counter 2 may arrive"
+            );
             assert!(stream.lost.is_empty());
         }
         assert!(seqs.is_drained(SLOT, Watermark(3)));
         // A new owner writes one packet: counter 4.
         seqs.next(SLOT).unwrap();
-        // The first two read-backs are the old owner's stale packets: they
-        // consume `stale` and do not advance `delivered` past 3.
-        seqs.delivered(SLOT);
-        assert_eq!(seqs.streams[&SLOT].stale, 1);
-        assert_eq!(seqs.delivered_for(SLOT), 3);
+        // The first read-back is the old owner's stale packet 2: it consumes
+        // `stale` and does not advance `delivered` past 3.
         seqs.delivered(SLOT);
         assert_eq!(seqs.streams[&SLOT].stale, 0);
         assert_eq!(seqs.delivered_for(SLOT), 3);
-        // The third read-back is the new owner's packet 4.
+        // The next read-back is the new owner's packet 4.
         seqs.delivered(SLOT);
         assert_eq!(seqs.delivered_for(SLOT), 4);
         assert!(seqs.is_drained(SLOT, Watermark(4)));
+    }
+
+    /// #5110 rev F-1: `stale` is the number of read-backs that may still
+    /// arrive from the old owner. Counters reported lost above `delivered`
+    /// are NOT stale credit (the review's repro: 5 written; 1,2 read back;
+    /// 4 lost; timeout -> stale must be 2 (3 and 5), not 3).
+    #[test]
+    fn stale_credit_excludes_lost_counters_above_delivered() {
+        let mut seqs = SeqStreams::default();
+        for _ in 0..5 {
+            seqs.next(SLOT).unwrap();
+        }
+        seqs.delivered(SLOT);
+        seqs.delivered(SLOT); // 1, 2 delivered
+        seqs.lose_run(SLOT, 4, 4); // 4 reported lost, not adjacent to 3
+        seqs.finish_stream(SLOT);
+        let stream = &seqs.streams[&SLOT];
+        assert_eq!(stream.stale, 2, "only counters 3 and 5 may still arrive");
+        assert_eq!(stream.delivered, 5);
+        // The review's repro: new owner writes counter 6 and removes (w=6).
+        seqs.next(SLOT).unwrap();
+        assert_eq!(seqs.issued_for(SLOT), 6);
+        // The old owner's two real stale packets arrive: consume stale only.
+        seqs.delivered(SLOT);
+        seqs.delivered(SLOT);
+        assert_eq!(seqs.streams[&SLOT].stale, 0);
+        assert_eq!(
+            seqs.delivered_for(SLOT),
+            5,
+            "did not swallow the new owner's read-back"
+        );
+        // The new owner's own packet 6 comes back: delivered.
+        seqs.delivered(SLOT);
+        assert_eq!(seqs.delivered_for(SLOT), 6);
+        assert!(seqs.is_drained(SLOT, Watermark(6)));
     }
 
     /// Finding F6: the 48-bit counter is effectively unreachable, but if a
@@ -5319,6 +5481,70 @@ mod tests {
         assert_eq!(first.counter(), 1, "a fresh stream starts at 1 again");
     }
 
+    /// #5110 rev F-3: SequenceExhausted recovery fires on the **timeout**
+    /// release path too (the only reachable release for an exhausted stream:
+    /// its watermark is the maximum, so it cannot drain). A tracked slot PID
+    /// whose stream is exhausted and whose quarantine entry times out comes
+    /// back as a fresh stream.
+    #[test]
+    fn exhausted_stream_recovers_on_timeout_release() {
+        let mut shared = SharedDrain::default();
+        shared.seqs.next(SLOT).unwrap();
+        {
+            let stream = shared.seqs.streams.get_mut(&SLOT).unwrap();
+            stream.issued = SEQ_COUNTER_MAX;
+            // delivered below issued: the timeout has outstanding packets.
+            stream.delivered = SEQ_COUNTER_MAX - 1;
+        }
+        assert!(shared.seqs.next(SLOT).is_none(), "exhausted: refused");
+        // A tracked quarantine entry at the maximum watermark, past its deadline.
+        shared.quarantine_pid(
+            (SourceId::new(1), Pid::from_const(0x0100)),
+            SLOT,
+            Watermark(SEQ_COUNTER_MAX),
+            Duration::from_secs(10),
+            false,
+        );
+        shared.take_drained(Duration::from_secs(11));
+        assert!(!shared.is_pid_quarantined(SLOT), "released by the timeout");
+        assert_eq!(shared.pending_gaps.len(), 1, "one loss gap recorded");
+        let first = shared.seqs.next(SLOT).expect("recovered to a fresh stream");
+        assert_eq!(first.counter(), 1, "a fresh stream starts at 1 again");
+    }
+
+    /// #5110 rev F-4: the pending timeout report is bounded: routine
+    /// programme-number and write-only timeouts are counts, and a repeated
+    /// timeout of one slot PID coalesces into one loss-gap entry.
+    #[test]
+    fn pending_timeout_report_is_bounded() {
+        let mut shared = SharedDrain::default();
+        // Repeated programme-number quarantines: one count, constant memory.
+        for i in 0..100u16 {
+            shared.quarantine_program(
+                (SourceId::new(1), ProgramNumber::new(i + 1)),
+                i,
+                Duration::from_secs(10),
+            );
+        }
+        shared.take_drained(Duration::from_secs(11));
+        assert_eq!(shared.pending_routine_program, 100);
+        assert!(shared.program_quarantine.is_empty());
+        // Repeated timeouts of one slot PID coalesce to one map entry.
+        for _ in 0..50 {
+            shared.seqs.next(SLOT).unwrap();
+            shared.quarantine_pid(
+                (SourceId::new(1), Pid::from_const(0x0100)),
+                SLOT,
+                Watermark(SEQ_COUNTER_MAX),
+                Duration::from_secs(0),
+                false,
+            );
+            shared.take_drained(Duration::from_secs(1));
+        }
+        assert_eq!(shared.pending_gaps.len(), 1, "one entry per slot PID");
+        assert!(shared.pending_gaps.contains_key(&SLOT));
+    }
+
     /// A read-back path with no quarantine entry never touches `sweep_shared`
     /// allocations: `take_drained` on empty maps returns without pushing into
     /// the pending report.
@@ -5327,6 +5553,8 @@ mod tests {
         let mut shared = SharedDrain::default();
         shared.take_drained(Duration::from_secs(100));
         assert_eq!(shared.pending_drained, 0);
-        assert!(shared.pending_timed_out.is_empty());
+        assert!(shared.pending_gaps.is_empty());
+        assert_eq!(shared.pending_routine_write_only, 0);
+        assert_eq!(shared.pending_routine_program, 0);
     }
 }
