@@ -191,8 +191,9 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   the slot bytes, the `WriteOutcome` and the sequence). The synthesised CAT
   (`0x0001`) and a source's EMM PIDs are **write-only** (the CAM's own input,
   never read back): they carry no sequence (`write_packet_into` returns
-  `Ok(None)`, `write_packet`/`write_source_cat` a `None` sequence) and their
-  quarantine is timeout-only (#5110 finding F3). A source CAT packet is
+  `Ok(None)` for a forwarded write, `write_packet`/`write_source_cat` a `None`
+  sequence) and their quarantine is released on the clock only, never by drain
+  (#5110 finding F3). A source CAT packet is
   replaced by the slot's synthesised CAT on `0x0001` (see below) through
   `write_source_cat(&self, source, packet, &mut Vec<u8>)`, since the set can
   span several packets. The host reports only losses (`packet_lost(seq)`,
