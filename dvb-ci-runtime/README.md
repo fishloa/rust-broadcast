@@ -146,11 +146,17 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   `CaDescrambler<D, C>` is the turnkey wrapper that also owns the `ci0`
   `CiDataDevice`: `feed_ts(scrambled)` filters to `required_pids()` and returns
   the descrambled TS. One `CaDescrambler` is one CI slot and one TS path.
-- **CI-slot multiplexer** (`slot_mux`, #5080): services from several input
+- **CI-slot multiplexer** (`slot_mux`, #5080, #5106): services from several input
   transport streams through one CI slot. `CiSlotMux` is sans-IO: register each
-  source's CAT (`set_cat`; `remove_source` drops it), select a service from a
-  source's PMT (`add_service` / `update_service` / `remove_service`), get one
-  `ca_pmt` per selected programme with its programme number, `elementary_PID`s
+  source's CAT (`set_cat`; `remove_source` marks the source closing and the mux
+  drops it when its last selection leaves, or `force_remove_source` pulls it at
+  once for a module pull; a source's CAT survives its last service leaving),
+  select a service from a source's PMT with the two-phase API (`prepare_add` /
+  `prepare_update` / `prepare_remove` / `prepare_reprogram` return the `ca_pmt`
+  plus a `PreparedCaPmt` token and mutate nothing; `commit(token)` applies after
+  the host has sent it, dropping the token aborts; a programme-number change is
+  one atomic prepared transition, preparable while the old key is shared),
+  get one `ca_pmt` per selected programme with its programme number, `elementary_PID`s
   and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers
   (`set_module_caids` keeps only the module's `CA_system_id`s in every built
   `ca_pmt`, unfiltered when empty; the synthesised CAT is never filtered, and
@@ -180,16 +186,24 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   slot PID` and `(source, programme number) -> ca_pmt programme number` are
   identity when free, otherwise allocated from the user PID range
   (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
-  while a selection holds them. A released slot PID or programme number is
-  quarantined until the host calls `release_drained()` (only after reading
-  back every packet written to the slot before the release; `CiSlotMux` is
-  `Send + Sync`, shared through a lock with `&self` data paths); the same
-  `(source, x)` may re-take its own entry at once. `SlotMuxIo` binds one
-  `CiSlotMux` to a `Driver` and a `CiDataDevice` (`add_service` sends the
-  `ca_pmt`, `feed_packet` writes one packet -- the synthesised CAT for a
-  source CAT packet -- returns the descrambled `ServiceDelivery`s and calls
-  `release_drained` once drained; its control calls send through
-  `Driver::send_ca_pmt_checked`, so a refused `ca_pmt` surfaces as
+  while a selection holds them. Selections are reference-counted by an opaque
+  `HolderId`: the first holder's add returns the `ca_pmt`, a later holder of
+  the same key is `AlreadyHeld` (or `Updated` when the PMT changed), and only
+  the last holder's removal returns the `not_selected` and releases the slot
+  identity. Every forwarded write returns a monotonic `PacketSeq`; the host
+  reports only losses (`packet_lost` / `packets_lost`), delivery is inferred
+  from read-back, and every removal path (updates and `set_cat` included)
+  stamps a watermark so a released slot PID or programme number is quarantined
+  until its packets drain or the caller's `QuarantineTimeout` elapses (released
+  inside the mux; `release_drained` is a no-op); the same `(source, x)` may
+  re-take its own entry at once. `source_wants(source, pid)` is the cheap
+  packet-hot-path query (`CiSlotMux` is `Send + Sync`, shared through a lock
+  with `&self` data paths). `SlotMuxIo` binds one `CiSlotMux` to a `Driver`
+  and a `CiDataDevice` (`add_service` / `update_service` / `remove_service`
+  run the two-phase sequence, so a failed send changes nothing;
+  `feed_packet` writes one packet -- the synthesised CAT for a source CAT
+  packet -- returns the descrambled `ServiceDelivery`s; its control calls send
+  through `Driver::send_ca_pmt_checked`, so a refused `ca_pmt` surfaces as
   `CaError::NotSent` and the driver's `Entitlement` notifications still reach
   `take_notifications`, while the driver's managed service set stays untouched;
   `reselect` re-sends the current selection as `only` + `add` after a CA
@@ -229,7 +243,7 @@ PIDs and programme number are remapped on the slot and restored on read-back:
 
 ```rust
 use broadcast_core::Parse;
-use dvb_ci_runtime::slot_mux::{CiSlotMux, SourceId};
+use dvb_ci_runtime::slot_mux::{AddOutcome, CiSlotMux, HolderId, SourceId};
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
@@ -264,14 +278,24 @@ let pmt = PmtSection::parse(&pmt_bytes).unwrap();
 let mut mux = CiSlotMux::new();
 let a = SourceId::new(1);
 let b = SourceId::new(2);
-let ca_pmt_a = mux.add_service(a, &pmt).unwrap();
-let ca_pmt_b = mux.add_service(b, &pmt).unwrap();
+let AddOutcome::Selected { ca_pmt: ca_pmt_a, prepared: token_a } =
+    mux.prepare_add(HolderId::new(1), a, &pmt).unwrap()
+else {
+    panic!("fresh key is Selected");
+};
+mux.commit(token_a).unwrap();
+let AddOutcome::Selected { ca_pmt: ca_pmt_b, prepared: token_b } =
+    mux.prepare_add(HolderId::new(2), b, &pmt).unwrap()
+else {
+    panic!("fresh key is Selected");
+};
+mux.commit(token_b).unwrap();
 
 let mut pkt = [0xAAu8; TS_PACKET_SIZE];
 let header = TsHeader::parse(&[TS_SYNC_BYTE, 0x41, 0x00, 0x10]).unwrap();
 pkt[..4].copy_from_slice(&header.to_bytes());
-let (slot_a, _) = mux.write_packet(a, &pkt).unwrap();
-let (slot_b, _) = mux.write_packet(b, &pkt).unwrap();
+let (slot_a, _, _) = mux.write_packet(a, &pkt).unwrap();
+let (slot_b, _, _) = mux.write_packet(b, &pkt).unwrap();
 assert_ne!(slot_a, slot_b);
 for delivery in mux.read_back(&slot_b).unwrap() {
     assert_eq!(delivery.pid, header.pid);

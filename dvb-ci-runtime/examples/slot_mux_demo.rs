@@ -5,7 +5,9 @@
 //! Run: `cargo run -p dvb-ci-runtime --example slot_mux_demo`
 
 use broadcast_core::Parse;
-use dvb_ci_runtime::slot_mux::{CiSlotMux, ProgramNumber, ServiceKey, SourceId, WriteOutcome};
+use dvb_ci_runtime::slot_mux::{
+    AddOutcome, CiSlotMux, HolderId, ProgramNumber, ServiceKey, SourceId, WriteOutcome,
+};
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
@@ -70,8 +72,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut mux = CiSlotMux::new();
     let a = SourceId::new(1);
     let b = SourceId::new(2);
-    let ca_a = mux.add_service(a, &pmt)?;
-    let ca_b = mux.add_service(b, &pmt)?;
+    let ha = HolderId::new(1);
+    let hb = HolderId::new(2);
+    let AddOutcome::Selected {
+        ca_pmt: ca_a,
+        prepared: ta,
+    } = mux.prepare_add(ha, a, &pmt)?
+    else {
+        unreachable!("a fresh key is Selected");
+    };
+    mux.commit(ta)?;
+    let AddOutcome::Selected {
+        ca_pmt: ca_b,
+        prepared: tb,
+    } = mux.prepare_add(hb, b, &pmt)?
+    else {
+        unreachable!("a fresh key is Selected");
+    };
+    mux.commit(tb)?;
     println!(
         "ca_pmt A programme {}, {} bytes; B programme {}, {} bytes",
         mux.slot_program_number(ServiceKey::new(a, ProgramNumber::new(7)))
@@ -84,7 +102,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let pkt = packet(VIDEO_PID, 0);
     for src in [a, b] {
-        let (out, outcome) = mux.write_packet(src, &pkt)?;
+        let (out, outcome, _seq) = mux.write_packet(src, &pkt)?;
         if let WriteOutcome::Written { slot_pid, .. } = outcome {
             println!("source {src:?}: slot PID {slot_pid}");
         }

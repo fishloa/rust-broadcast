@@ -760,6 +760,14 @@ pub const TABLE: &[Crate] = &[
             "TcState",
             "SlotMuxError",
             "WriteOutcome",
+            // #5106: data-carrying results of the prepare/commit API (each
+            // carries a PreparedCaPmt token and/or ca_pmt bytes), not a
+            // wire-format field label.
+            "AddOutcome",
+            "RemoveOutcome",
+            "ChangeOutcome",
+            "PreparedOutcome",
+            "CommitOutcome",
         ],
         expected: None,
         min_enums: None,

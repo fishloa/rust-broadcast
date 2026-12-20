@@ -5,7 +5,27 @@
 use std::sync::Arc;
 
 use broadcast_core::Parse;
-use dvb_ci_runtime::slot_mux::{CiSlotMux, ServiceDelivery, SourceId, WriteOutcome};
+use dvb_ci_runtime::slot_mux::{
+    AddOutcome, CiSlotMux, HolderId, ServiceDelivery, SourceId, WriteOutcome,
+};
+
+#[track_caller]
+fn add(mux: &mut CiSlotMux, holder: u64, src: SourceId, pmt: &PmtSection<'_>) {
+    match mux.prepare_add(HolderId::new(holder), src, pmt).unwrap() {
+        AddOutcome::Selected {
+            prepared: token, ..
+        }
+        | AddOutcome::AlreadyHeld { prepared: token } => {
+            mux.commit(token).unwrap();
+        }
+        AddOutcome::Updated {
+            prepared: token, ..
+        } => {
+            mux.commit(token).unwrap();
+        }
+        _ => unreachable!(),
+    }
+}
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
@@ -78,10 +98,8 @@ fn identity_write_and_shared_pid_read_back_do_not_allocate_per_packet() {
     let pmt_a = pmt(1);
     let pmt_b = pmt(2);
     let mut mux = CiSlotMux::new();
-    mux.add_service(src, &PmtSection::parse(&pmt_a).unwrap())
-        .unwrap();
-    mux.add_service(src, &PmtSection::parse(&pmt_b).unwrap())
-        .unwrap();
+    add(&mut mux, 1, src, &PmtSection::parse(&pmt_a).unwrap());
+    add(&mut mux, 2, src, &PmtSection::parse(&pmt_b).unwrap());
     let slot_pid = mux.slot_pid(src, SHARED).unwrap();
     assert_eq!(slot_pid, SHARED, "identity path: the source PID is free");
 
@@ -89,8 +107,8 @@ fn identity_write_and_shared_pid_read_back_do_not_allocate_per_packet() {
     let mut out = [0u8; TS_PACKET_SIZE];
 
     // Warm-up: populate any lazily built caches before measuring.
-    let outcome = mux.write_packet_into(src, &pkt, &mut out).unwrap();
-    assert!(matches!(outcome, WriteOutcome::Written { slot_pid: p, .. } if p == SHARED));
+    let seq = mux.write_packet_into(src, &pkt, &mut out).unwrap();
+    assert!(seq.is_some(), "a forwarded packet has a sequence");
     let mut delivered = 0usize;
     mux.read_back_with(&out, |_| delivered += 1).unwrap();
     assert_eq!(delivered, 2, "both services see the shared PID");
@@ -101,8 +119,8 @@ fn identity_write_and_shared_pid_read_back_do_not_allocate_per_packet() {
     let ((), writes) = test_alloc::ThreadCounting::measure(|| {
         for i in 0..PACKETS {
             let p = packet(SHARED, i as u8 & 0x0F, 0x55);
-            let outcome = mux.write_packet_into(src, &p, &mut out).unwrap();
-            assert!(matches!(outcome, WriteOutcome::Written { slot_pid: p, .. } if p == SHARED));
+            let seq = mux.write_packet_into(src, &p, &mut out).unwrap();
+            assert!(seq.is_some());
         }
     });
     assert_eq!(
@@ -138,16 +156,18 @@ fn caller_buffer_and_callback_forms_match_the_vec_wrappers() {
     let pmt_a = pmt(1);
     let pmt_b = pmt(2);
     let mut mux = CiSlotMux::new();
-    mux.add_service(src, &PmtSection::parse(&pmt_a).unwrap())
-        .unwrap();
-    mux.add_service(src, &PmtSection::parse(&pmt_b).unwrap())
-        .unwrap();
+    add(&mut mux, 1, src, &PmtSection::parse(&pmt_a).unwrap());
+    add(&mut mux, 2, src, &PmtSection::parse(&pmt_b).unwrap());
     let pkt = packet(SHARED, 3, 0x77);
-    let (vec_out, vec_outcome) = mux.write_packet(src, &pkt).unwrap();
+    let (vec_out, vec_outcome, vec_seq) = mux.write_packet(src, &pkt).unwrap();
+    assert!(matches!(vec_outcome, WriteOutcome::Written { .. }));
     let mut buf = [0u8; TS_PACKET_SIZE];
-    let outcome = mux.write_packet_into(src, &pkt, &mut buf).unwrap();
-    assert_eq!(outcome, vec_outcome);
+    let seq = mux.write_packet_into(src, &pkt, &mut buf).unwrap();
+    assert!(seq.is_some() && vec_seq.is_some());
     assert_eq!(buf.as_slice(), vec_out.as_slice());
+    let mut again = [0u8; TS_PACKET_SIZE];
+    let seq2 = mux.write_packet_into(src, &pkt, &mut again).unwrap();
+    assert!(seq2 > seq);
 
     let mut called: Vec<ServiceDelivery> = Vec::new();
     mux.read_back_with(&buf, |d| called.push(d)).unwrap();
@@ -165,13 +185,12 @@ fn filtered_write_leaves_buffer_and_cat_goes_through_write_source_cat() {
     let src = SourceId::new(1);
     let pmt_a = pmt(1);
     let mut mux = CiSlotMux::new();
-    mux.add_service(src, &PmtSection::parse(&pmt_a).unwrap())
-        .unwrap();
+    add(&mut mux, 1, src, &PmtSection::parse(&pmt_a).unwrap());
     let unwanted = packet(Pid::from_const(0x0999), 0, 0x11);
     let mut buf = [0xAAu8; TS_PACKET_SIZE];
     assert_eq!(
         mux.write_packet_into(src, &unwanted, &mut buf).unwrap(),
-        WriteOutcome::Filtered
+        None
     );
     assert_eq!(buf, [0xAAu8; TS_PACKET_SIZE], "out untouched when filtered");
 
@@ -187,14 +206,15 @@ fn filtered_write_leaves_buffer_and_cat_goes_through_write_source_cat() {
 
     let source_cat = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
     let mut cat_packets = Vec::new();
-    let outcome = mux
+    let (outcome, seq) = mux
         .write_source_cat(src, &source_cat, &mut cat_packets)
         .unwrap();
     assert!(matches!(
         outcome,
         WriteOutcome::Written { slot_pid: p, .. } if p == mpeg_ts::pid::well_known::CAT
     ));
-    let (vec_cat, vec_outcome) = mux.write_packet(src, &source_cat).unwrap();
+    assert!(seq.is_some());
+    let (vec_cat, vec_outcome, _seq) = mux.write_packet(src, &source_cat).unwrap();
     assert_eq!(vec_outcome, outcome);
     let mut expected = cat_packets.clone();
     expected[3] = expected[3].wrapping_add(1) & 0x0F | 0x10;
@@ -204,5 +224,5 @@ fn filtered_write_leaves_buffer_and_cat_goes_through_write_source_cat() {
     );
     let mut buf = [0u8; TS_PACKET_SIZE];
     let outcome = mux.write_packet_into(src, &source_cat, &mut buf).unwrap();
-    assert_eq!(outcome, WriteOutcome::Filtered);
+    assert_eq!(outcome, None);
 }
