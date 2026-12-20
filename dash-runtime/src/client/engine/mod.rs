@@ -3155,36 +3155,40 @@ impl DashClient {
         }))
     }
 
-    fn manifest(&self, pi: usize) -> ManifestSelection {
-        let mpd = self.mpd.as_ref().expect("mpd present");
-        let p = &self.periods[pi];
-        let period = &mpd.periods[p.index];
-        let audio_group = p
-            .selection
-            .chosen_audio
-            .and_then(|a| period.adaptation_sets.get(a.set))
-            .and_then(|s| s.group.or(s.id))
-            .map(|g| g.to_string());
-        let variants = p
-            .selection
+    /// One `VariantInfo` per selected video Representation, in selection order.
+    fn variant_infos(
+        &self,
+        mpd: &Mpd,
+        p: &PeriodRun,
+        audio_group: Option<&str>,
+    ) -> Vec<VariantInfo> {
+        p.selection
             .variants
             .iter()
             .filter_map(|&at| {
                 let (_, set, rep) = at.resolve(mpd)?;
                 let common = effective_common(set, rep);
-                let init_url = self.init_url_of(at).ok().flatten();
                 Some(VariantInfo {
                     rep: at,
-                    init_url,
+                    init_url: self.init_url_of(at).ok().flatten(),
                     bandwidth: rep.bandwidth,
                     resolution: common.width.zip(common.height),
                     codecs: common.codecs,
-                    audio_group: audio_group.clone(),
+                    audio_group: audio_group.map(str::to_owned),
                 })
             })
-            .collect();
-        let audio: Vec<AudioRendition> = p
-            .selection
+            .collect()
+    }
+
+    /// One `AudioRendition` per selected audio `AdaptationSet`, named by its
+    /// first label, else its language, else its first Representation's id.
+    fn audio_renditions(
+        &self,
+        mpd: &Mpd,
+        period: &broadcast_dash::Period,
+        p: &PeriodRun,
+    ) -> Vec<AudioRendition> {
+        p.selection
             .audio_sets
             .iter()
             .filter_map(|a| {
@@ -3212,7 +3216,21 @@ impl DashClient {
                     reps: a.reps.clone(),
                 })
             })
-            .collect();
+            .collect()
+    }
+
+    fn manifest(&self, pi: usize) -> ManifestSelection {
+        let mpd = self.mpd.as_ref().expect("mpd present");
+        let p = &self.periods[pi];
+        let period = &mpd.periods[p.index];
+        let audio_group = p
+            .selection
+            .chosen_audio
+            .and_then(|a| period.adaptation_sets.get(a.set))
+            .and_then(|s| s.group.or(s.id))
+            .map(|g| g.to_string());
+        let variants = self.variant_infos(mpd, p, audio_group.as_deref());
+        let audio = self.audio_renditions(mpd, period, p);
         let chosen_audio = p
             .selection
             .chosen_audio
