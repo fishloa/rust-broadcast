@@ -692,96 +692,28 @@ impl DashClient {
         let Some(mpd) = self.mpd.as_ref() else {
             return false;
         };
-        let timings = period_timings(mpd);
-        let mut out = Vec::new();
-        let mut notices = Vec::new();
-        let mut received = Vec::new();
-        let mut alt_periods = BTreeSet::new();
-        let mut alt_events = BTreeSet::new();
-        let mut selection_keys = BTreeSet::new();
-        let mut preselection_keys = BTreeSet::new();
-        let mut unhandled = mpd.features.inband_event_stream;
-        for (index, period) in mpd.periods.iter().enumerate() {
-            if let Some(key) = alt::period_key(mpd, index) {
-                alt_periods.insert(key);
-            }
-            let length = timings
-                .get(index)
-                .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
-            for stream in &period.event_streams {
-                let mut known = false;
-                for event in &stream.events {
-                    if let Some(alt) = crate::alt_mpd::AltEvent::from_mpd(stream, event, length) {
-                        known = true;
-                        if matches!(
-                            &event.payload,
-                            Some(broadcast_dash::EventPayload::InsertPresentation(a))
-                                if a.uri_attribute == broadcast_dash::UriAttribute::Url
-                        ) || matches!(
-                            &event.payload,
-                            Some(broadcast_dash::EventPayload::ReplacePresentation(r))
-                                if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
-                        ) {
-                            notices.push(Notice::AlternativeMpdUrlAttribute);
-                        }
-                        match alt {
-                            Ok(alt) => {
-                                alt_events.insert(alt.id);
-                                received.push((index, alt, event.status));
-                            }
-                            Err(_) => notices.push(Notice::AlternativeMpdEventInvalid),
-                        }
-                    } else if let Some(sel) =
-                        crate::nonlinear::NonLinearSelection::from_mpd(stream, event)
-                    {
-                        known = true;
-                        match sel {
-                            Ok(sel) => {
-                                let key = (period.id.clone(), sel.id, sel.start);
-                                selection_keys.insert(key.clone());
-                                if self.selections_seen.insert(key) {
-                                    out.push(Output::NonLinearSelection {
-                                        period: index,
-                                        period_id: period.id.clone(),
-                                        selection: sel,
-                                    });
-                                }
-                            }
-                            Err(_) => notices.push(Notice::NonLinearSelectionInvalid),
-                        }
-                    }
-                }
-                unhandled |= !known;
-            }
-            for pre in &period.preselections {
-                if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
-                    let key = (period.id.clone(), pre.id.clone());
-                    preselection_keys.insert(key.clone());
-                    if self.supplementary_seen.insert(key) {
-                        out.push(Output::SupplementaryVideo {
-                            period: index,
-                            video,
-                        });
-                    }
-                }
-            }
-        }
-        for n in notices {
+        let scan = scan_mpd_events(
+            mpd,
+            &period_timings(mpd),
+            &mut self.selections_seen,
+            &mut self.supplementary_seen,
+        );
+        for n in scan.notices {
             self.notice_once(n);
         }
-        self.prune_alt_events(&alt_periods, &alt_events);
-        for (period, event, status) in received {
+        self.prune_alt_events(&scan.alt_periods, &scan.alt_events);
+        for (period, event, status) in scan.received {
             self.receive_alt_event(period, event, status);
         }
         self.selections_seen
-            .retain(|key| selection_keys.contains(key));
+            .retain(|key| scan.selection_keys.contains(key));
         self.supplementary_seen
-            .retain(|key| preselection_keys.contains(key));
+            .retain(|key| scan.preselection_keys.contains(key));
         self.alt_apply_update(self.last_now);
-        for o in out {
+        for o in scan.out {
             self.outputs.push_back(o);
         }
-        unhandled
+        scan.unhandled
     }
 
     /// The MPD URL given to [`DashClient::new`].
@@ -1614,37 +1546,7 @@ impl DashClient {
             if !self.window_open() {
                 return;
             }
-            let utc = self.utc_now(now);
-            let mut pick: Option<(usize, i128)> = None;
-            let gate = self.alt_gate_us(pi);
-            let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
-            for li in 0..self.periods[pi].lanes.len() {
-                match self.lane_candidate(pi, li, utc, now) {
-                    Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
-                    Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
-                        self.stop_reached = true;
-                    }
-                    Candidate::Ready(start_us) => {
-                        if pick.is_none_or(|(_, best)| start_us < best) {
-                            pick = Some((li, start_us));
-                        }
-                    }
-                    Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
-                    Candidate::Idle => {}
-                    Candidate::Unaddressable(reason) => {
-                        self.rep_segment_error(pi, li, reason);
-                        if self.stopped() {
-                            return;
-                        }
-                        match self.lane_candidate(pi, li, utc, now) {
-                            Candidate::Ready(start_us) => pick = Some((li, start_us)),
-                            Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
-                            Candidate::Idle | Candidate::Unaddressable(_) => {}
-                        }
-                    }
-                }
-            }
-            let Some((li, _)) = pick else {
+            let Some(li) = self.pick_lane(pi, now) else {
                 return;
             };
             if !self.issue_segment(pi, li) {
@@ -1654,6 +1556,44 @@ impl DashClient {
                 continue;
             }
         }
+    }
+
+    /// The lane of period `pi` whose next segment starts earliest, among those
+    /// ready before the alternative-MPD gate and the stop point. `None` means
+    /// there is nothing to issue this pass, including because the client
+    /// stopped while reporting an unaddressable segment.
+    fn pick_lane(&mut self, pi: usize, now: Instant) -> Option<usize> {
+        let utc = self.utc_now(now);
+        let mut pick: Option<(usize, i128)> = None;
+        let gate = self.alt_gate_us(pi);
+        let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
+        for li in 0..self.periods[pi].lanes.len() {
+            match self.lane_candidate(pi, li, utc, now) {
+                Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
+                Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
+                    self.stop_reached = true;
+                }
+                Candidate::Ready(start_us) => {
+                    if pick.is_none_or(|(_, best)| start_us < best) {
+                        pick = Some((li, start_us));
+                    }
+                }
+                Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
+                Candidate::Idle => {}
+                Candidate::Unaddressable(reason) => {
+                    self.rep_segment_error(pi, li, reason);
+                    if self.stopped() {
+                        return None;
+                    }
+                    match self.lane_candidate(pi, li, utc, now) {
+                        Candidate::Ready(start_us) => pick = Some((li, start_us)),
+                        Candidate::Wait(at_utc_us) => self.note_wake(at_utc_us),
+                        Candidate::Idle | Candidate::Unaddressable(_) => {}
+                    }
+                }
+            }
+        }
+        pick.map(|(li, _)| li)
     }
 
     fn lane_candidate(
@@ -2030,73 +1970,85 @@ impl DashClient {
         (!pinned_elsewhere).then_some(parsed)
     }
 
+    /// The URL and headers one request goes out with: the resolved candidate,
+    /// the representation's URL query/header parameters when they apply to
+    /// this request kind, and the CMCD keys. `None` means the addressing is
+    /// unusable and the client has gone fatal.
+    fn request_url(
+        &mut self,
+        id: ResourceId,
+        rep_id: RepId,
+        reference: &str,
+        kind: ReqKind,
+    ) -> Option<(Url, Vec<(String, String)>)> {
+        let rep = self.rep(rep_id)?;
+        let request_kind = match kind {
+            ReqKind::Init => "init",
+            ReqKind::Index => "index",
+            ReqKind::Segment => "segment",
+        };
+        let applies = rep.params.includes(request_kind);
+        let mut url = match self.resolve_with(
+            &rep.candidates,
+            rep.cand,
+            None,
+            reference,
+            kind == ReqKind::Segment,
+        ) {
+            Ok(u) => u,
+            Err(cause) => {
+                let reason = match cause {
+                    DropCause::CrossOrigin => "cross_origin",
+                    DropCause::Unsupported(u) => u.name(),
+                    _ => "unusable_url",
+                };
+                self.go_fatal(FatalKind::UnsupportedAddressing { reason });
+                return None;
+            }
+        };
+        let mut headers = Vec::new();
+        if applies && let Some(document) = self.doc_url.as_ref() {
+            let params = rep.params.for_request(request_kind, &url, document);
+            if let Some(q) = params.query().as_deref().filter(|q| !q.is_empty()) {
+                let text = append_query(url.as_str(), q);
+                if let Ok(joined) = url::Url::parse(&text) {
+                    url = joined;
+                }
+            }
+            headers = params.headers();
+        }
+        let segment = self.reqs.get(&id).and_then(|r| r.segment);
+        let next = segment.and_then(|(index, _)| {
+            let next = rep.plan.as_ref()?.get(index + 1).ok()??;
+            self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
+                .ok()
+        });
+        let set = self
+            .mpd
+            .as_ref()
+            .and_then(|m| rep.at.resolve(m))
+            .map(|(_, set, r)| (set, r.bandwidth));
+        let req = super::cmcd::CmcdRequest {
+            kind: request_kind,
+            set: set.map(|(s, _)| s),
+            bandwidth: set.map(|(_, b)| b),
+            service_location: rep
+                .candidates
+                .get(rep.cand)
+                .and_then(|c| c.service_location.as_deref()),
+            duration: segment.map(|(_, d)| d),
+            next,
+        };
+        self.cmcd_decorate(&req, &mut url, &mut headers);
+        Some((url, headers))
+    }
+
     fn emit(&mut self, id: ResourceId) -> Option<Action> {
         let (rep_id, reference, range, kind) = {
             let info = self.reqs.get(&id)?;
             (info.rep, info.reference.clone(), info.range, info.kind)
         };
-        let (url, param_headers) = {
-            let rep = self.rep(rep_id)?;
-            let request_kind = match kind {
-                ReqKind::Init => "init",
-                ReqKind::Index => "index",
-                ReqKind::Segment => "segment",
-            };
-            let applies = rep.params.includes(request_kind);
-            let mut url = match self.resolve_with(
-                &rep.candidates,
-                rep.cand,
-                None,
-                &reference,
-                kind == ReqKind::Segment,
-            ) {
-                Ok(u) => u,
-                Err(cause) => {
-                    let reason = match cause {
-                        DropCause::CrossOrigin => "cross_origin",
-                        DropCause::Unsupported(u) => u.name(),
-                        _ => "unusable_url",
-                    };
-                    self.go_fatal(FatalKind::UnsupportedAddressing { reason });
-                    return None;
-                }
-            };
-            let mut headers = Vec::new();
-            if applies && let Some(document) = self.doc_url.as_ref() {
-                let params = rep.params.for_request(request_kind, &url, document);
-                if let Some(q) = params.query().as_deref().filter(|q| !q.is_empty()) {
-                    let text = append_query(url.as_str(), q);
-                    if let Ok(joined) = url::Url::parse(&text) {
-                        url = joined;
-                    }
-                }
-                headers = params.headers();
-            }
-            let segment = self.reqs.get(&id).and_then(|r| r.segment);
-            let next = segment.and_then(|(index, _)| {
-                let next = rep.plan.as_ref()?.get(index + 1).ok()??;
-                self.resolve_with(&rep.candidates, rep.cand, None, &next.reference, true)
-                    .ok()
-            });
-            let set = self
-                .mpd
-                .as_ref()
-                .and_then(|m| rep.at.resolve(m))
-                .map(|(_, set, r)| (set, r.bandwidth));
-            let req = super::cmcd::CmcdRequest {
-                kind: request_kind,
-                set: set.map(|(s, _)| s),
-                bandwidth: set.map(|(_, b)| b),
-                service_location: rep
-                    .candidates
-                    .get(rep.cand)
-                    .and_then(|c| c.service_location.as_deref()),
-                duration: segment.map(|(_, d)| d),
-                next,
-            };
-            self.cmcd_decorate(&req, &mut url, &mut headers);
-            (url, headers)
-        };
+        let (url, param_headers) = self.request_url(id, rep_id, &reference, kind)?;
         self.parked.remove(&id);
         self.inflight.insert(id);
         match kind {
@@ -2129,6 +2081,30 @@ impl DashClient {
 
     // Period activation ----------------------------------------------------
 
+    /// One period lane: the representation this client will fetch, with the
+    /// track identity the chosen `AdaptationSet` gives it.
+    fn build_lane(&mut self, kind: SetClass, at: RepRef) -> std::result::Result<Lane, DropCause> {
+        let rep = self.build_rep(at)?;
+        if let Some(plan) = &rep.plan {
+            self.report_timeline_boundaries(at, plan);
+        }
+        let resolved = at.resolve(self.mpd.as_ref().expect("mpd present"));
+        Ok(Lane {
+            kind,
+            set_id: resolved.and_then(|(_, s, _)| s.id),
+            identity: track_identity(kind, resolved.map(|(_, s, _)| s)),
+            reps: vec![rep],
+            queue: VecDeque::new(),
+            base: 0,
+            count: 0,
+            announced_rep: None,
+            announced_init: None,
+            expired_run: 0,
+            issued_end_us: 0,
+            resume_us: None,
+        })
+    }
+
     fn activate(&mut self, index: usize) {
         let Some(mpd) = self.mpd.as_ref() else { return };
         let timing = period_timings(mpd).get(index).copied();
@@ -2140,32 +2116,7 @@ impl DashClient {
             self.cfg.preferred_audio_language.as_deref(),
         );
         let period_id = mpd.periods.get(index).and_then(|p| p.id.clone());
-        let mut notices = Vec::new();
-        let mut encryption = false;
-        for d in &selection.dropped {
-            if d.reason == crate::selection::DropReason::UnsupportedEncryption {
-                encryption = true;
-            }
-            notices.push(Output::TrackDropped {
-                period: index,
-                set: d.set,
-                rep: d.rep,
-                cause: DropCause::Selection(d.reason),
-            });
-        }
-        let mut damage = Vec::new();
-        if encryption {
-            notices.push(Output::Notice(Notice::UnsupportedEncryption));
-            damage.push(Notice::UnsupportedEncryption.damage());
-        }
-        if selection
-            .dropped
-            .iter()
-            .any(|d| d.reason == crate::selection::DropReason::UnresolvedXlink)
-        {
-            notices.push(Output::Notice(Notice::XlinkSkipped));
-            damage.push(Notice::XlinkSkipped.damage());
-        }
+        let (notices, damage) = dropped_track_notices(index, &selection);
         let video = selection
             .chosen_variant
             .and_then(|i| selection.variants.get(i).copied());
@@ -2191,48 +2142,8 @@ impl DashClient {
         let pi = self.periods.len();
         for (kind, at) in [(SetClass::Video, video), (SetClass::Audio, audio)] {
             let Some(at) = at else { continue };
-            match self.build_rep(at) {
-                Ok(rep) => {
-                    if let Some(plan) = &rep.plan {
-                        self.report_timeline_boundaries(at, plan);
-                    }
-                    let resolved = at.resolve(self.mpd.as_ref().expect("mpd present"));
-                    let set_id = resolved.and_then(|(_, s, _)| s.id);
-                    let identity = resolved.map_or_else(
-                        || TrackIdentity {
-                            kind,
-                            set_id: None,
-                            group: None,
-                            lang: None,
-                            roles: Vec::new(),
-                        },
-                        |(_, s, _)| TrackIdentity {
-                            kind,
-                            set_id: s.id,
-                            group: s.group,
-                            lang: s.lang.clone(),
-                            roles: s
-                                .roles
-                                .iter()
-                                .map(|d| (d.scheme_id_uri.clone(), d.value.clone()))
-                                .collect(),
-                        },
-                    );
-                    run.lanes.push(Lane {
-                        kind,
-                        set_id,
-                        identity,
-                        reps: vec![rep],
-                        queue: VecDeque::new(),
-                        base: 0,
-                        count: 0,
-                        announced_rep: None,
-                        announced_init: None,
-                        expired_run: 0,
-                        issued_end_us: 0,
-                        resume_us: None,
-                    });
-                }
+            match self.build_lane(kind, at) {
+                Ok(lane) => run.lanes.push(lane),
                 Err(cause) => run.notices.push(Output::TrackDropped {
                     period: index,
                     set: at.set,
@@ -2574,26 +2485,9 @@ impl DashClient {
         let from = self.deliver.min(self.periods.len());
         for pi in from..self.periods.len() {
             for li in 0..self.periods[pi].lanes.len() {
-                let n = self.periods[pi].lanes[li].queue.len();
-                for qi in 0..n {
-                    let (id, rep_id, bytes) = {
-                        let lane = &mut self.periods[pi].lanes[li];
-                        let slot = &lane.queue[qi];
-                        let matches = matches!(slot.state, SlotState::Held(_))
-                            && lane.reps.get(slot.rep).is_some_and(|r| &r.init_key == key);
-                        if !matches {
-                            continue;
-                        }
-                        let Some(rep_id) = lane.reps.get(slot.rep).map(|r| r.id) else {
-                            continue;
-                        };
-                        let slot = &mut lane.queue[qi];
-                        let SlotState::Held(bytes) =
-                            std::mem::replace(&mut slot.state, SlotState::Issued)
-                        else {
-                            continue;
-                        };
-                        (slot.id, rep_id, bytes)
+                for qi in 0..self.periods[pi].lanes[li].queue.len() {
+                    let Some((id, rep_id, bytes)) = self.take_held(pi, li, qi, key) else {
+                        continue;
                     };
                     match self.demux_segment(rep_id, &init, &bytes) {
                         Ok(staged) => {
@@ -2614,6 +2508,30 @@ impl DashClient {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    /// Take the bytes of one queue slot that is held on `key`'s init segment,
+    /// marking it issued. `None` means the slot is not held on this init.
+    fn take_held(
+        &mut self,
+        pi: usize,
+        li: usize,
+        qi: usize,
+        key: &InitKey,
+    ) -> Option<(Option<ResourceId>, RepId, Vec<u8>)> {
+        let lane = &mut self.periods[pi].lanes[li];
+        let slot = &lane.queue[qi];
+        if !matches!(slot.state, SlotState::Held(_))
+            || lane.reps.get(slot.rep).is_none_or(|r| &r.init_key != key)
+        {
+            return None;
+        }
+        let rep_id = lane.reps.get(slot.rep).map(|r| r.id)?;
+        let slot = &mut lane.queue[qi];
+        let SlotState::Held(bytes) = std::mem::replace(&mut slot.state, SlotState::Issued) else {
+            return None;
+        };
+        Some((slot.id, rep_id, bytes))
     }
 
     /// Feed the `sidx` of a `SegmentBase` Representation.
@@ -3237,36 +3155,40 @@ impl DashClient {
         }))
     }
 
-    fn manifest(&self, pi: usize) -> ManifestSelection {
-        let mpd = self.mpd.as_ref().expect("mpd present");
-        let p = &self.periods[pi];
-        let period = &mpd.periods[p.index];
-        let audio_group = p
-            .selection
-            .chosen_audio
-            .and_then(|a| period.adaptation_sets.get(a.set))
-            .and_then(|s| s.group.or(s.id))
-            .map(|g| g.to_string());
-        let variants = p
-            .selection
+    /// One `VariantInfo` per selected video Representation, in selection order.
+    fn variant_infos(
+        &self,
+        mpd: &Mpd,
+        p: &PeriodRun,
+        audio_group: Option<&str>,
+    ) -> Vec<VariantInfo> {
+        p.selection
             .variants
             .iter()
             .filter_map(|&at| {
                 let (_, set, rep) = at.resolve(mpd)?;
                 let common = effective_common(set, rep);
-                let init_url = self.init_url_of(at).ok().flatten();
                 Some(VariantInfo {
                     rep: at,
-                    init_url,
+                    init_url: self.init_url_of(at).ok().flatten(),
                     bandwidth: rep.bandwidth,
                     resolution: common.width.zip(common.height),
                     codecs: common.codecs,
-                    audio_group: audio_group.clone(),
+                    audio_group: audio_group.map(str::to_owned),
                 })
             })
-            .collect();
-        let audio: Vec<AudioRendition> = p
-            .selection
+            .collect()
+    }
+
+    /// One `AudioRendition` per selected audio `AdaptationSet`, named by its
+    /// first label, else its language, else its first Representation's id.
+    fn audio_renditions(
+        &self,
+        mpd: &Mpd,
+        period: &broadcast_dash::Period,
+        p: &PeriodRun,
+    ) -> Vec<AudioRendition> {
+        p.selection
             .audio_sets
             .iter()
             .filter_map(|a| {
@@ -3294,7 +3216,21 @@ impl DashClient {
                     reps: a.reps.clone(),
                 })
             })
-            .collect();
+            .collect()
+    }
+
+    fn manifest(&self, pi: usize) -> ManifestSelection {
+        let mpd = self.mpd.as_ref().expect("mpd present");
+        let p = &self.periods[pi];
+        let period = &mpd.periods[p.index];
+        let audio_group = p
+            .selection
+            .chosen_audio
+            .and_then(|a| period.adaptation_sets.get(a.set))
+            .and_then(|s| s.group.or(s.id))
+            .map(|g| g.to_string());
+        let variants = self.variant_infos(mpd, p, audio_group.as_deref());
+        let audio = self.audio_renditions(mpd, period, p);
         let chosen_audio = p
             .selection
             .chosen_audio
@@ -3614,3 +3550,191 @@ fn prune_track_ids<'a>(
 
 #[cfg(test)]
 mod tests;
+
+/// What one pass over an MPD's event streams and preselections found: the
+/// outputs to emit, the notices to raise once, the alternative-MPD events to
+/// receive, and the keys that are still live (anything else is pruned).
+#[derive(Default)]
+struct MpdScan {
+    out: Vec<Output>,
+    notices: Vec<Notice>,
+    received: Vec<(
+        usize,
+        crate::alt_mpd::AltEvent,
+        Option<broadcast_dash::EventStatus>,
+    )>,
+    alt_periods: BTreeSet<crate::client::engine::alt::PeriodKey>,
+    alt_events: BTreeSet<u64>,
+    selection_keys: BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    preselection_keys: BTreeSet<(Option<String>, Option<String>)>,
+    unhandled: bool,
+}
+
+/// Walk every period's `EventStream`s and `Preselection`s once. `*_seen` are
+/// the engine's own "already emitted" sets, taken by reference so this needs
+/// no borrow of the whole engine while the MPD is borrowed.
+fn scan_mpd_events(
+    mpd: &Mpd,
+    timings: &[crate::timing::period::PeriodTiming],
+    selections_seen: &mut BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    supplementary_seen: &mut BTreeSet<(Option<String>, Option<String>)>,
+) -> MpdScan {
+    let mut scan = MpdScan {
+        unhandled: mpd.features.inband_event_stream,
+        ..MpdScan::default()
+    };
+    for (index, period) in mpd.periods.iter().enumerate() {
+        if let Some(key) = alt::period_key(mpd, index) {
+            scan.alt_periods.insert(key);
+        }
+        let length = timings
+            .get(index)
+            .and_then(|t| Some(t.end?.saturating_sub(t.start?)));
+        for stream in &period.event_streams {
+            let mut known = false;
+            for event in &stream.events {
+                known |= scan_event(
+                    index,
+                    period,
+                    stream,
+                    event,
+                    length,
+                    selections_seen,
+                    &mut scan,
+                );
+            }
+            scan.unhandled |= !known;
+        }
+        for pre in &period.preselections {
+            if let Some(video) = crate::supplementary::SupplementaryVideo::of(pre) {
+                let key = (period.id.clone(), pre.id.clone());
+                scan.preselection_keys.insert(key.clone());
+                if supplementary_seen.insert(key) {
+                    scan.out.push(Output::SupplementaryVideo {
+                        period: index,
+                        video,
+                    });
+                }
+            }
+        }
+    }
+    scan
+}
+
+/// One `Event`: an alternative-MPD event, a non-linear selection, or neither.
+/// `true` means this crate understood it.
+fn scan_event(
+    index: usize,
+    period: &broadcast_dash::Period,
+    stream: &broadcast_dash::EventStream,
+    event: &broadcast_dash::StreamEvent,
+    length: Option<core::time::Duration>,
+    selections_seen: &mut BTreeSet<(Option<String>, Option<u64>, core::time::Duration)>,
+    scan: &mut MpdScan,
+) -> bool {
+    if let Some(alt) = crate::alt_mpd::AltEvent::from_mpd(stream, event, length) {
+        if alt_event_uses_url(event) {
+            scan.notices.push(Notice::AlternativeMpdUrlAttribute);
+        }
+        match alt {
+            Ok(alt) => {
+                scan.alt_events.insert(alt.id);
+                scan.received.push((index, alt, event.status));
+            }
+            Err(_) => scan.notices.push(Notice::AlternativeMpdEventInvalid),
+        }
+        return true;
+    }
+    let Some(sel) = crate::nonlinear::NonLinearSelection::from_mpd(stream, event) else {
+        return false;
+    };
+    match sel {
+        Ok(sel) => {
+            let key = (period.id.clone(), sel.id, sel.start);
+            scan.selection_keys.insert(key.clone());
+            if selections_seen.insert(key) {
+                scan.out.push(Output::NonLinearSelection {
+                    period: index,
+                    period_id: period.id.clone(),
+                    selection: sel,
+                });
+            }
+        }
+        Err(_) => scan.notices.push(Notice::NonLinearSelectionInvalid),
+    }
+    true
+}
+
+/// An alternative-MPD event that points at its MPD by `@url` rather than by
+/// the `@id` this client resolves.
+fn alt_event_uses_url(event: &broadcast_dash::StreamEvent) -> bool {
+    matches!(
+        &event.payload,
+        Some(broadcast_dash::EventPayload::InsertPresentation(a))
+            if a.uri_attribute == broadcast_dash::UriAttribute::Url
+    ) || matches!(
+        &event.payload,
+        Some(broadcast_dash::EventPayload::ReplacePresentation(r))
+            if r.alternative.uri_attribute == broadcast_dash::UriAttribute::Url
+    )
+}
+
+/// The `TrackDropped` outputs for everything selection left out, with the
+/// damage reports the reasons that carry one produce.
+fn dropped_track_notices(
+    index: usize,
+    selection: &crate::selection::Selection,
+) -> (Vec<Output>, Vec<broadcast_core::damage::Damage>) {
+    let mut notices = Vec::new();
+    let mut encryption = false;
+    for d in &selection.dropped {
+        if d.reason == crate::selection::DropReason::UnsupportedEncryption {
+            encryption = true;
+        }
+        notices.push(Output::TrackDropped {
+            period: index,
+            set: d.set,
+            rep: d.rep,
+            cause: DropCause::Selection(d.reason),
+        });
+    }
+    let mut damage = Vec::new();
+    if encryption {
+        notices.push(Output::Notice(Notice::UnsupportedEncryption));
+        damage.push(Notice::UnsupportedEncryption.damage());
+    }
+    if selection
+        .dropped
+        .iter()
+        .any(|d| d.reason == crate::selection::DropReason::UnresolvedXlink)
+    {
+        notices.push(Output::Notice(Notice::XlinkSkipped));
+        damage.push(Notice::XlinkSkipped.damage());
+    }
+    (notices, damage)
+}
+
+/// The identity a lane carries: its kind plus what its `AdaptationSet`
+/// declares, or kind alone when the set no longer resolves.
+fn track_identity(kind: SetClass, set: Option<&broadcast_dash::AdaptationSet>) -> TrackIdentity {
+    let Some(set) = set else {
+        return TrackIdentity {
+            kind,
+            set_id: None,
+            group: None,
+            lang: None,
+            roles: Vec::new(),
+        };
+    };
+    TrackIdentity {
+        kind,
+        set_id: set.id,
+        group: set.group,
+        lang: set.lang.clone(),
+        roles: set
+            .roles
+            .iter()
+            .map(|d| (d.scheme_id_uri.clone(), d.value.clone()))
+            .collect(),
+    }
+}
