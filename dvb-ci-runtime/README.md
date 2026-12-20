@@ -148,64 +148,76 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   the descrambled TS. One `CaDescrambler` is one CI slot and one TS path.
 - **CI-slot multiplexer** (`slot_mux`, #5080, #5106): services from several input
   transport streams through one CI slot. `CiSlotMux` is sans-IO: register each
-  source's CAT (`set_cat`; `remove_source` marks the source closing and the mux
-  drops it when its last selection leaves, or `force_remove_source` pulls it at
-  once for a module pull; a source's CAT survives its last service leaving),
-  select a service from a source's PMT with the two-phase API (`prepare_add` /
-  `prepare_update` / `prepare_remove` / `prepare_reprogram` return the `ca_pmt`
-  plus a `PreparedCaPmt` token and mutate nothing; `commit(token)` applies after
-  the host has sent it, dropping the token aborts; a programme-number change is
-  one atomic prepared transition, preparable while the old key is shared),
-  get one `ca_pmt` per selected programme with its programme number, `elementary_PID`s
-  and program/ES `CA_descriptor` `CA_PID`s rewritten to the slot's numbers
-  (`set_module_caids` keeps only the module's `CA_system_id`s in every built
-  `ca_pmt`, unfiltered when empty; the synthesised CAT is never filtered, and
-  `SlotMuxIo` applies `Driver::cam_caids()` before each build);
+  source's CAT (`set_cat`), select a service from a source's PMT with the
+  two-phase API, write each source packet once, and read the descrambled slot
+  stream back. `remove_source` marks a source closing (the mux drops it with
+  its CAT and EMM PIDs when its last selection leaves); `force_remove_source`
+  clears a closing source's selections at once with no `ca_pmt`s applied and
+  returns them (module pull). A source's CAT survives its last service leaving,
+  so the next service regains its EMM PIDs without a CAT version change.
+  Selections are reference-counted by an opaque `HolderId` (one per binding):
+  the first holder of a `(source, programme)` key gets `AddOutcome::Selected`
+  with the `ca_pmt`, a later holder of the same key `AddOutcome::AlreadyHeld`
+  (same PMT, no `ca_pmt`) or `AddOutcome::Updated` (changed PMT, an `update`
+  `ca_pmt`); only the last holder's removal returns `RemoveOutcome::Released`
+  with the `not_selected` and releases the slot PIDs and programme number, an
+  earlier one `RemoveOutcome::StillHeld`.
+  Every control change is two-phase: `prepare_add`, `prepare_update`,
+  `prepare_remove` and `prepare_reprogram` return the `ca_pmt` plus a
+  `PreparedCaPmt` token and mutate nothing; `commit(token)` applies after the
+  host has sent the `ca_pmt`; dropping the token aborts (the token is not
+  `Clone`). A programme-number change is one atomic prepared transition
+  (`ChangeOutcome::Reprogrammed`, or `OldStaysHeld` when the old key is still
+  shared and stays held, preparable while shared).
+  `set_module_caids` keeps only the module's `CA_system_id`s in every built
+  `ca_pmt` (unfiltered when empty; the synthesised CAT is never filtered, and
+  `SlotMuxIo` applies `Driver::cam_caids()` before each build).
   `write_packet_into(&self, source, packet, &mut [u8; 188])` filters to the
   source's `required_pids` (ES ∪ ECM ∪ EMM ∪ dedicated PCR ∪ CAT), is called
   exactly once per source packet (no deduplication: writing a packet twice
   forwards it twice, and a source CAT twice emits the synthesised CAT set
-  twice) and rewrites
-  the header PID to the slot PID once per `(source, PID)` without allocating
-  (`write_packet(&self, source, packet)` is the allocating wrapper returning a
-  `Vec`); a source CAT packet is replaced by the slot's synthesised CAT on
-  `0x0001` (see below) through `write_source_cat(&self, source, packet, &mut
-  Vec<u8>)`, since the set can span several packets;
-  `read_back_with(&self, packet, |delivery| ...)` restores the original PID
-  and calls back once per selected service of its source that lists the PID
-  (a shared `Arc<[u8]>` per read-back; CAT and EMM packets are never
-  delivered), and `read_back(&self, packet)` collects them into a `Vec`. The slot carries one synthesised CAT on
-  `0x0001`, the union of every source's `CA_descriptor`s with slot `CA_PID`s,
-  split across as many sections as the union needs (`section_number` /
-  `last_section_number`, one `version_number` for the set),
-  version-incremented once on each content change; it repeats at the sources'
-  own cadence (every source CAT packet is answered with the whole set), with
-  its own continuous `continuity_counter` on `0x0001` across version bumps,
-  sources and sections (`slot_cat_packets()` gives the next packet bytes).
-  `(source, PID) ->
-  slot PID` and `(source, programme number) -> ca_pmt programme number` are
-  identity when free, otherwise allocated from the user PID range
-  (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs; stable
-  while a selection holds them. Selections are reference-counted by an opaque
-  `HolderId`: the first holder's add returns the `ca_pmt`, a later holder of
-  the same key is `AlreadyHeld` (or `Updated` when the PMT changed), and only
-  the last holder's removal returns the `not_selected` and releases the slot
-  identity. Every forwarded write returns a monotonic `PacketSeq`; the host
-  reports only losses (`packet_lost` / `packets_lost`), delivery is inferred
-  from read-back, and every removal path (updates and `set_cat` included)
-  stamps a watermark so a released slot PID or programme number is quarantined
-  until its packets drain or the caller's `QuarantineTimeout` elapses (released
-  inside the mux; there is no `release_drained`, and the timeout is the
-  caller's (`new_with(QuarantineTimeout::new(..))`, or `QuarantineTimeout::never()`
-  to say explicitly there is no timeout fallback); the same `(source, x)` may
-  re-take its own entry at once. `source_wants(source, pid)` is the cheap
-  packet-hot-path query (`CiSlotMux` is `Send + Sync`, shared through a lock
-  with `&self` data paths). `SlotMuxIo` binds one `CiSlotMux` to a `Driver`
-  and a `CiDataDevice` (`add_service` / `update_service` / `remove_service`
-  run the two-phase sequence, so a failed send changes nothing;
-  `feed_packet` writes one packet -- the synthesised CAT for a source CAT
-  packet -- returns the descrambled `ServiceDelivery`s; its control calls send
-  through `Driver::send_ca_pmt_checked`, so a refused `ca_pmt` surfaces as
+  twice) and rewrites the header PID to the slot PID once per `(source, PID)`
+  without allocating; it returns the write's monotonic `PacketSeq`
+  (`write_packet(&self, source, packet)` is the allocating wrapper returning
+  the slot bytes, the `WriteOutcome` and the sequence). A source CAT packet is
+  replaced by the slot's synthesised CAT on `0x0001` (see below) through
+  `write_source_cat(&self, source, packet, &mut Vec<u8>)`, since the set can
+  span several packets. The host reports only losses (`packet_lost(seq)`,
+  `packets_lost(range)`); delivery is inferred from `read_back_with(&self,
+  packet, |delivery| ...)`, which restores the original PID and calls back
+  once per selected service of its source that lists the PID (a shared
+  `Arc<[u8]>` per read-back; CAT and EMM packets are never delivered;
+  `read_back(&self, packet)` collects them into a `Vec`).
+  The slot carries one synthesised CAT on `0x0001`, the union of every
+  source's `CA_descriptor`s with slot `CA_PID`s, split across as many sections
+  as the union needs (`section_number` / `last_section_number`, one
+  `version_number` for the set), version-incremented once on each content
+  change; it repeats at the sources' own cadence (every source CAT packet is
+  answered with the whole set), with its own continuous `continuity_counter` on
+  `0x0001` across version bumps, sources and sections (`slot_cat_packets()`
+  gives the next packet bytes).
+  `(source, PID) -> slot PID` and `(source, programme number) -> ca_pmt
+  programme number` are identity when free, otherwise allocated from the user
+  PID range (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs;
+  stable while a selection holds them. A released slot PID or programme number
+  is quarantined rather than reused at once: every removal path (a PMT update
+  and `set_cat` included) stamps a `Watermark`, and the quarantine releases
+  inside the mux once every sequence up to it is delivered or lost, or at the
+  caller's `QuarantineTimeout` — there is no timeout default
+  (`new_with(QuarantineTimeout::new(..))`, or `QuarantineTimeout::never()` to
+  say explicitly there is no timeout fallback) and no host drain call (0.25.x's
+  `release_drained` is gone): the mux tracks drain by write sequence itself,
+  and a host's own drain counters must be deleted rather than kept alongside. `observe_clock(now)` and
+  `release_expired(now)` drive the timeout on the caller's clock; the same
+  `(source, x)` may re-take its own entry at once. `source_wants(source, pid)`
+  is the cheap packet-hot-path query (`CiSlotMux` is `Send + Sync`, shared
+  through a lock with `&self` data paths). `SlotMuxIo` binds one `CiSlotMux` to
+  a `Driver` and a `CiDataDevice` (`add_service` / `update_service` /
+  `remove_service` take the `HolderId` and run the two-phase sequence, so a
+  failed send changes nothing; `feed_packet` writes one packet -- the
+  synthesised CAT for a source CAT packet -- returns the descrambled
+  `ServiceDelivery`s; its control calls send through
+  `Driver::send_ca_pmt_checked`, so a refused `ca_pmt` surfaces as
   `CaError::NotSent` and the driver's `Entitlement` notifications still reach
   `take_notifications`, while the driver's managed service set stays untouched;
   `reselect` re-sends the current selection as `only` + `add` after a CA
