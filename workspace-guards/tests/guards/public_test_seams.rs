@@ -50,6 +50,26 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "fuzz-target support module, built only under the fuzz feature",
     ),
     (
+        "dvb-ci-runtime/src/slot_mux.rs",
+        "pub mod test_reference {",
+        "#5110 model-test reference ca_pmt mapping: a copy of the mux's internal MappedPmt mapping, built only under the test-seams feature; the model test and the ci_slot_mux fuzz target rebuild the expected ca_pmt bytes with it",
+    ),
+    (
+        "dvb-ci-runtime/src/slot_mux.rs",
+        "pub fn seed_stream_counter(&mut self, slot_pid: Pid, issued: u64) {",
+        "#5110 model-test exhaustion seam: moves a slot PID's write-sequence stream to a 48-bit counter position (SequenceExhausted is otherwise unreachable); test-seams only",
+    ),
+    (
+        "dvb-ci-runtime/src/slot_mux.rs",
+        "pub fn seed_stream_delivered(&mut self, slot_pid: Pid, delivered: u64) {",
+        "#5110 model-test exhaustion seam: sets an exhausted stream's drain position short of its watermark (the timeout release path); test-seams only",
+    ),
+    (
+        "dvb-ci-runtime/src/slot_mux.rs",
+        "pub fn stream_issued(&self, slot_pid: Pid) -> u64 {",
+        "#5110 model-test probe: the mux's highest issued counter for a slot PID, so the model asserts its stream accounting; test-seams only",
+    ),
+    (
         "media-doctor/src/container_codec.rs",
         "pub fn check_container_codec",
         "test-support hook for the container-codec oracle; audit-26 #4566",

@@ -33,6 +33,10 @@ clap       = { workspace = true, optional = true, features = ["derive"] }
 
 [dev-dependencies]
 test-fixtures = { path = "../test-fixtures" }
+# The model test drives the hidden test seams (counter seeding, reference
+# ca_pmt mapping); a self dev-dependency so `cargo test -p dvb-ci-runtime`
+# builds the library with them on.
+dvb-ci-runtime = { path = ".", features = ["test-seams"] }
 # PMT/CAT section scanning in the real-capture slot-mux test (dvb-si's `ts` demux).
 dvb-si = { path = "../dvb-si", version = "17.4.0", default-features = false, features = ["ts"] }
 # Counting test allocator (path-only, publish = false; never published).
@@ -40,6 +44,9 @@ test-alloc = { path = "../test-alloc" }
 
 [features]
 default = []
+# The test seams a fuzz target or model test drives (`seed_stream_counter`,
+# `seed_stream_delivered`): hidden, test builds only, no runtime behaviour.
+test-seams = []
 # `linux` adds the `/dev/dvb/adapterN/caM` CaDevice + the `ci-probe` CLI
 # (Linux-only; pulls `rustix` for the DVB CA ioctls and the readiness poll and `clap` for the CLI). The
 # portable sans-IO core needs none of it.
