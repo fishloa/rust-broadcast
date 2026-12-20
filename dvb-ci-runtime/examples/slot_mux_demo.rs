@@ -6,7 +6,8 @@
 
 use broadcast_core::Parse;
 use dvb_ci_runtime::slot_mux::{
-    AddOutcome, CiSlotMux, HolderId, ProgramNumber, ServiceKey, SourceId, WriteOutcome,
+    AddOutcome, CiSlotMux, HolderId, ProgramNumber, QuarantineTimeout, ServiceKey, SourceId,
+    WriteOutcome,
 };
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
@@ -69,7 +70,7 @@ fn packet(pid: Pid, cc: u8) -> [u8; TS_PACKET_SIZE] {
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let pmt_bytes = pmt(7);
     let pmt = PmtSection::parse(&pmt_bytes)?;
-    let mut mux = CiSlotMux::new();
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::never());
     let a = SourceId::new(1);
     let b = SourceId::new(2);
     let ha = HolderId::new(1);

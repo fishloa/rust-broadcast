@@ -10,7 +10,7 @@ use std::time::Duration;
 use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::{CaPmt, CaPmtCmdId, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
-    AddOutcome, ChangeOutcome, CiSlotMux, HolderId, PreparedCaPmt, ProgramNumber,
+    AddOutcome, ChangeOutcome, CiSlotMux, HolderId, PacketSeq, PreparedCaPmt, ProgramNumber,
     QuarantineTimeout, RemoveOutcome, ServiceKey, SlotMuxError, SourceId, WriteOutcome,
 };
 use dvb_si::tables::cat::CatSection;
@@ -347,7 +347,12 @@ fn failed_ca_pmt_send_channel_full_leaves_the_mux_unchanged() {
     );
     let driver: Driver<MockCaDevice> =
         Driver::new(MockCaDevice::new([]), bounds, Arc::new(|| None));
-    let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), 1);
+    let mut io = SlotMuxIo::new(
+        driver,
+        LoopbackDevice::default(),
+        1,
+        QuarantineTimeout::never(),
+    );
     let raw = pmt(7, SHARED, ECM);
     let section = pmt_section(&raw);
     let holder = HolderId::new(1);
@@ -381,7 +386,12 @@ fn failed_ca_pmt_send_closed_leaves_the_mux_unchanged() {
         DriverBounds::en50221_host(),
         Arc::new(|| None),
     );
-    let mut io = SlotMuxIo::new(driver, LoopbackDevice::default(), 1);
+    let mut io = SlotMuxIo::new(
+        driver,
+        LoopbackDevice::default(),
+        1,
+        QuarantineTimeout::never(),
+    );
     let raw = pmt(7, SHARED, ECM);
     let section = pmt_section(&raw);
     let holder = HolderId::new(1);
@@ -571,12 +581,22 @@ fn post_removal_loss_cannot_release_quarantine_early() {
     );
     assert!(mux.pid_watermark(slot_pid).is_some());
 
-    // Report s1 (the earlier packet) lost: the removal's watermark is s2, and
-    // s2 is still in flight, so the quarantine must NOT release.
+    // Report s1 (the earlier packet) lost and drive a sweep: the removal's
+    // watermark is s2, and s2 is still in flight, so the quarantine must NOT
+    // release. (A sweep is what makes this bite: without one, an `is_drained`
+    // that treats any loss on the slot PID as draining never runs.)
     mux.packet_lost(s1).unwrap();
+    mux.observe_clock(Duration::from_secs(1));
     assert!(
         mux.is_pid_quarantined(slot_pid),
         "a loss after the removal cannot release its quarantine while its own packet is queued"
+    );
+    // Also sweep on the `&self` data paths: a read-back of an unrelated
+    // slot PID (the slot CAT or any other) must not release it either.
+    let _ = mux.release_expired(Duration::from_secs(2));
+    assert!(
+        mux.is_pid_quarantined(slot_pid),
+        "the quarantined PID still holds after the loss of an earlier packet"
     );
 
     // Now the mux reads the removed service's slot output back (the stalled
@@ -585,6 +605,39 @@ fn post_removal_loss_cannot_release_quarantine_early() {
     let slot_packet = packet(slot_pid, 0, 0x00);
     let _ = mux.read_back(&slot_packet).unwrap();
     assert!(!mux.is_pid_quarantined(slot_pid), "drained by read-back");
+}
+
+/// When the removal's own packet is reported lost (the host refused it at
+/// submit) and nothing else is in flight, the quarantine drains on the next
+/// sweep.
+#[test]
+fn loss_of_the_removals_own_write_drains_its_quarantine() {
+    const SRC: SourceId = SourceId::new(1);
+    let raw = pmt(7, SHARED, ECM);
+    let mut mux = CiSlotMux::new_with(long_timeout());
+    let holder = HolderId::new(1);
+    add(&mut mux, holder, SRC, &raw);
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
+    let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    let s1 = mux
+        .write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf)
+        .unwrap()
+        .unwrap();
+    let RemoveOutcome::Released {
+        prepared: token, ..
+    } = mux.prepare_remove(holder, key).unwrap()
+    else {
+        panic!("last holder is Released");
+    };
+    mux.commit(token).unwrap();
+    assert!(mux.is_pid_quarantined(slot_pid));
+    mux.packet_lost(s1).unwrap();
+    mux.observe_clock(Duration::from_secs(1));
+    assert!(
+        !mux.is_pid_quarantined(slot_pid),
+        "the removal's own packet was lost, so its watermark is drained"
+    );
 }
 
 /// The timeout fallback releases a quarantine entry whose packet never comes
@@ -641,7 +694,8 @@ fn es_and_emm_change_drain_and_pid_reuse() {
     // Write a packet on SHARED before the update; it is in flight (no
     // read-back yet).
     let mut buf = [0u8; TS_PACKET_SIZE];
-    mux.write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf)
+    let seq_before_update = mux
+        .write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf)
         .unwrap()
         .unwrap();
 
@@ -658,7 +712,29 @@ fn es_and_emm_change_drain_and_pid_reuse() {
         mux.is_pid_quarantined(slot_shared),
         "an update's dropped ES PID is quarantined with a watermark"
     );
-    assert!(mux.pid_watermark(slot_shared).is_some());
+    // The watermark is the value of the write issued before the update, not
+    // an empty watermark: a zero stamp would let the very next control call
+    // or write sweep free the slot PID while its packet is still in flight.
+    let wm_shared = mux
+        .pid_watermark(slot_shared)
+        .expect("quarantined update removal has a watermark");
+    assert_ne!(
+        wm_shared.value(),
+        0,
+        "the update path must stamp the issued write, not Watermark::EMPTY"
+    );
+    assert_eq!(
+        wm_shared.value(),
+        seq_before_update.value() & 0xFFFF_FFFF,
+        "the watermark is the counter of the last write issued before the removal"
+    );
+    // A benign control call sweeps the quarantine: with a zero watermark it
+    // would release `slot_shared` while the pre-update packet is undrained.
+    mux.observe_clock(Duration::from_secs(1));
+    assert!(
+        mux.is_pid_quarantined(slot_shared),
+        "the update's quarantine holds until its write drains"
+    );
 
     // Drain: read back the in-flight slot packet for the removed PID; the
     // removed slot PID is released and reusable.
@@ -682,7 +758,8 @@ fn es_and_emm_change_drain_and_pid_reuse() {
     mux.set_cat(SRC, &cat_section(&cat_a)).unwrap();
     let slot_emm = mux.slot_pid(SRC, EMM).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
-    mux.write_packet_into(SRC, &packet(EMM, 0, 0x33), &mut buf)
+    let seq_before_cat = mux
+        .write_packet_into(SRC, &packet(EMM, 0, 0x33), &mut buf)
         .unwrap()
         .unwrap();
     let cat_b = cat(&[(CA_SYSTEM, Pid::from_const(0x0A29))]);
@@ -692,7 +769,26 @@ fn es_and_emm_change_drain_and_pid_reuse() {
         mux.is_pid_quarantined(slot_emm),
         "a set_cat removal stamps a watermark and quarantines"
     );
-    assert!(mux.pid_watermark(slot_emm).is_some());
+    let wm_emm = mux
+        .pid_watermark(slot_emm)
+        .expect("quarantined set_cat removal has a watermark");
+    assert_ne!(
+        wm_emm.value(),
+        0,
+        "the set_cat path must stamp the issued write, not Watermark::EMPTY"
+    );
+    assert_eq!(
+        wm_emm.value(),
+        seq_before_cat.value() & 0xFFFF_FFFF,
+        "the EMM watermark is the counter of the last write issued before the removal"
+    );
+    // A benign control call must not release the EMM slot PID while its
+    // pre-removal packet is undrained.
+    mux.observe_clock(Duration::from_secs(2));
+    assert!(
+        mux.is_pid_quarantined(slot_emm),
+        "the set_cat quarantine holds until its write drains"
+    );
     // Drain the EMM stream; released.
     let _ = mux.read_back(&packet(slot_emm, 0, 0x00)).unwrap();
     assert!(!mux.is_pid_quarantined(slot_emm));
@@ -860,6 +956,59 @@ fn force_remove_source_refuses_a_closing_source_not_marked() {
         "{err:?}"
     );
     assert_eq!(mux.services().count(), 1, "nothing was pulled");
+}
+
+/// `packets_lost` marks a contiguous run lost when every sequence in it was
+/// issued and still pending; a run out of range (or a huge invalid range) is
+/// a `StrayLoss` refused without allocating for it, and `packet_lost` names
+/// an unissued sequence `StrayLoss` too.
+#[test]
+fn loss_reporting_validates_sequences_and_ranges() {
+    const SRC: SourceId = SourceId::new(1);
+    let raw = pmt(7, SHARED, ECM);
+    let mut mux = CiSlotMux::new_with(long_timeout());
+    add(&mut mux, HolderId::new(1), SRC, &raw);
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
+    let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    let s1 = mux
+        .write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf)
+        .unwrap()
+        .unwrap();
+    let s2 = mux
+        .write_packet_into(SRC, &packet(SHARED, 1, 0x22), &mut buf)
+        .unwrap()
+        .unwrap();
+    assert_eq!(s1.slot_pid(), slot_pid);
+    assert_eq!(s1.counter(), 1);
+    assert_eq!(s2.counter(), 2);
+
+    // A sequence this mux never issued is a StrayLoss.
+    let never = PacketSeq::from_raw(s1.value() + 100);
+    let err = mux.packet_lost(never).unwrap_err();
+    assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
+
+    // A huge range sharing a slot PID (top 16 bits) but far beyond the
+    // issued counter is refused without trying to allocate for it.
+    let huge = PacketSeq::from_raw(((u64::from(slot_pid.value())) << 32) | 0xFFFF_FFFF);
+    let err = mux.packets_lost(s1..=huge).unwrap_err();
+    assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
+
+    // A valid run marks both lost; repeating it is StrayLoss (already lost).
+    mux.packets_lost(s1..=s2).unwrap();
+    let err = mux.packet_lost(s1).unwrap_err();
+    assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
+
+    // After both are reported lost, the removal's watermark is drained.
+    let RemoveOutcome::Released {
+        prepared: token, ..
+    } = mux.prepare_remove(HolderId::new(1), key).unwrap()
+    else {
+        panic!("last holder is Released");
+    };
+    mux.commit(token).unwrap();
+    mux.observe_clock(Duration::from_secs(1));
+    assert!(!mux.is_pid_quarantined(slot_pid));
 }
 
 // ---------------------------------------------------------------------------

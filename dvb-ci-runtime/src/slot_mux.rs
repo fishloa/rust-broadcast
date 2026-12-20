@@ -121,9 +121,7 @@
 //! signal). A removal's own packets therefore keep the entry quarantined until
 //! they are drained, and a loss reported after a removal can only release that
 //! removal early through the timeout. A same `(source, x)` may re-take its own
-//! entry at any time; the host never calls a drain method
-//! (a [`release_drained`](SlotPidMap::release_drained) on the public map is a
-//! no-op).
+//! entry at any time; the host never calls a drain method (there is none).
 //!
 //! Quarantine entries whose timeout has elapsed are released on the control
 //! calls and on [`write_packet_into`](CiSlotMux::write_packet_into) /
@@ -318,10 +316,10 @@ const CAT_VERSION_FIRST: u8 = 0;
 /// The 5-bit `version_number` field mask of the CAT section header
 /// (ISO/IEC 13818-1 §2.4.4.6).
 const CAT_VERSION_MASK: u8 = 0x1F;
-/// The first write sequence a slot PID's stream carries: sequence `0` means
+/// The first write counter a slot PID's stream carries: counter `0` means
 /// "no packet written yet", so a packet's sequence is always non-zero and
 /// `Watermark(0)` is the empty watermark.
-const SEQ_FIRST: u64 = 1;
+const SEQ_FIRST_U32: u32 = 1;
 
 /// Caller-defined identity of one input transport stream ("source").
 ///
@@ -435,6 +433,15 @@ impl std::fmt::Display for HolderId {
 /// `Some` for a forwarded packet) and [`write_source_cat`](CiSlotMux::write_source_cat)
 /// for the synthesised CAT. Sequences within one slot PID strictly increase
 /// in write order; 0 never names a packet.
+///
+/// The value packs the stream's slot PID and its per-stream write counter:
+/// the slot PID is in the top 16 bits and the counter in the low 32 bits
+/// (the middle 16 bits are zero), so a sequence names its stream without a
+/// reverse map and the write path stays allocation-free. The counter is
+/// 32 bits wide, so a stream's sequence space is `2^32 - 1` packets; past
+/// that the counter would wrap and collide with an earlier sequence, which
+/// is why the stream refuses further writes with
+/// [`SlotMuxError::SequenceExhausted`] rather than wrapping.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PacketSeq(u64);
 
@@ -443,6 +450,29 @@ impl PacketSeq {
     #[must_use]
     pub const fn value(self) -> u64 {
         self.0
+    }
+
+    /// The slot PID of the stream this sequence belongs to: the top 16 bits
+    /// of the packed value.
+    #[must_use]
+    pub const fn slot_pid(self) -> Pid {
+        Pid::from_const((self.0 >> SEQ_COUNTER_BITS) as u16)
+    }
+
+    /// The per-stream write counter: the low 32 bits of the packed value,
+    /// always `>= 1` for a real sequence.
+    #[must_use]
+    pub const fn counter(self) -> u32 {
+        (self.0 & SEQ_COUNTER_MASK) as u32
+    }
+
+    /// Rebuild a sequence from its raw packed value (a value the host kept
+    /// from an earlier call). [`packet_lost`](CiSlotMux::packet_lost) and
+    /// [`packets_lost`](CiSlotMux::packets_lost) validate it against what the
+    /// mux issued and refuse a stray value with [`SlotMuxError::StrayLoss`].
+    #[must_use]
+    pub const fn from_raw(value: u64) -> Self {
+        Self(value)
     }
 }
 
@@ -506,6 +536,18 @@ impl QuarantineTimeout {
     #[must_use]
     pub const fn new(timeout: Duration) -> Self {
         Self { timeout }
+    }
+
+    /// No timeout fallback: a quarantined slot identity is released only when
+    /// its write-sequence watermark drains (read back or reported lost), never
+    /// on time. A host that wants the timeout fallback must pass a finite
+    /// duration; choosing "no fallback" is this explicit value, never a
+    /// library default.
+    #[must_use]
+    pub const fn never() -> Self {
+        Self {
+            timeout: Duration::MAX,
+        }
     }
 
     /// The duration.
@@ -603,10 +645,11 @@ impl SlotPidMap {
     /// PID itself when that PID is free in the slot, else a fresh slot PID
     /// from the user range that is not bound.
     ///
-    /// A quarantined slot PID is not free: this map does not hold quarantine,
-    /// so a caller driving a [`SlotPidMap`] on its own sees only bound
-    /// mappings; [`CiSlotMux`] binds through `bind_free`, which excludes its
-    /// quarantine.
+    /// This map holds bound mappings only and knows nothing of quarantine.
+    /// A caller driving a [`SlotPidMap`] on its own therefore sees only its
+    /// own bindings; [`CiSlotMux`] binds through `bind_free`, which also
+    /// excludes its quarantine set so a released slot PID is never handed
+    /// out while its packets are still in flight.
     ///
     /// # Errors
     /// [`SlotMuxError::PidSpaceExhausted`] when every user PID is bound.
@@ -659,12 +702,6 @@ impl SlotPidMap {
         self.reverse.remove(&slot);
         Some(slot)
     }
-
-    /// A no-op (#5106): [`CiSlotMux`] tracks and releases its quarantine
-    /// entries itself (per-slot-PID write sequences, read-back delivery and
-    /// the caller's [`QuarantineTimeout`]), so a host never calls a drain
-    /// method. Retained only as a no-op; it has no effect.
-    pub fn release_drained(&mut self) {}
 
     /// The slot PID for `(source, pid)`, if bound.
     #[must_use]
@@ -762,6 +799,16 @@ impl ProgramNumberMap {
         self.reverse.remove(&slot);
         Some(slot)
     }
+
+    /// The slot programme number bound for `(source, program_number)`.
+    fn lookup(&self, source: SourceId, program_number: ProgramNumber) -> Option<u16> {
+        self.forward.get(&(source, program_number)).copied()
+    }
+
+    /// The `(source, program_number)` a bound slot programme number names.
+    fn key_for_slot(&self, slot: u16) -> Option<(SourceId, ProgramNumber)> {
+        self.reverse.get(&slot).copied()
+    }
 }
 
 /// Errors from the CI-slot multiplexer.
@@ -829,6 +876,17 @@ pub enum SlotMuxError {
     /// error: retry after a quarantine drain or timeout.
     #[error("slot programme number space exhausted")]
     ProgramNumberSpaceExhausted,
+    /// A slot PID's 32-bit write-sequence counter is exhausted (`2^32 - 1`
+    /// packets written to that stream). Capacity error: the counter cannot
+    /// wrap (a wrapped sequence would collide with an earlier one), so the
+    /// stream refuses further writes; the slot PID must be released and
+    /// re-bound (a fresh stream) before it carries packets again.
+    #[error("write sequence space of slot PID {slot_pid} is exhausted")]
+    #[non_exhaustive]
+    SequenceExhausted {
+        /// The slot PID whose stream is exhausted.
+        slot_pid: Pid,
+    },
     /// A packet handed to the mux is not a whole 188-byte packet.
     /// Configuration error.
     #[error("packet is {len} bytes, not a whole 188-byte TS packet")]
@@ -1009,7 +1067,21 @@ impl PreparedOp {
 /// [`CiSlotMux::commit`]; drop it to abort with no change. The token also
 /// carries [`outcome`](Self::outcome), the answer describing the planned
 /// outcome.
-#[derive(Debug, Clone)]
+///
+/// The token is deliberately not `Clone` (nor `Copy`): dropping it is the
+/// abort, so there must be no second copy that could commit after the first
+/// was dropped. A token is committed at most once; a superseded token is
+/// refused with [`SlotMuxError::StaleToken`].
+///
+/// ```compile_fail
+/// # use dvb_ci_runtime::slot_mux::PreparedCaPmt;
+/// # fn f(token: PreparedCaPmt) {
+/// let second = token.clone();
+/// drop(token);
+/// # let _ = second;
+/// # }
+/// ```
+#[derive(Debug)]
 #[must_use = "a prepared change mutates nothing until it is committed"]
 pub struct PreparedCaPmt {
     /// The `ca_pmt` bytes to send to the module before committing.
@@ -1091,25 +1163,6 @@ pub enum AddOutcome {
     },
 }
 
-impl AddOutcome {
-    /// Split into `(ca_pmt to send, token)` for [`SlotMuxIo`]; `Err(self)`
-    /// when there is nothing to send (impossible for the current variants, so
-    /// the `Ok` arm covers all).
-    fn clone_for_io(&self) -> Result<(Option<Vec<u8>>, PreparedCaPmt), Self> {
-        match self {
-            AddOutcome::Selected {
-                ca_pmt,
-                prepared: token,
-            } => Ok((Some(ca_pmt.clone()), token.clone())),
-            AddOutcome::AlreadyHeld { prepared: token } => Ok((None, token.clone())),
-            AddOutcome::Updated {
-                ca_pmt,
-                prepared: token,
-            } => Ok((Some(ca_pmt.clone()), token.clone())),
-        }
-    }
-}
-
 /// The answer to [`CiSlotMux::prepare_remove`].
 #[derive(Debug)]
 #[non_exhaustive]
@@ -1178,20 +1231,22 @@ pub enum CommitOutcome {
 const SEQ_COUNTER_BITS: u32 = 32;
 /// Mask of the stream counter in a [`PacketSeq`]'s low half.
 const SEQ_COUNTER_MASK: u64 = (1u64 << SEQ_COUNTER_BITS) - 1;
+/// The largest stream counter a [`PacketSeq`] can carry (the low 32 bits).
+const SEQ_COUNTER_MAX: u32 = SEQ_COUNTER_MASK as u32;
 
 /// Pack `(slot_pid, counter)` into the sequence value: the slot PID in the
 /// high bits, the per-slot-PID write counter in the low bits, so a sequence
 /// names its stream without a reverse map (keeping the write path
 /// allocation-free).
-fn pack_seq(slot_pid: Pid, counter: u64) -> u64 {
-    (u64::from(slot_pid.value()) << SEQ_COUNTER_BITS) | (counter & SEQ_COUNTER_MASK)
+fn pack_seq(slot_pid: Pid, counter: u32) -> u64 {
+    (u64::from(slot_pid.value()) << SEQ_COUNTER_BITS) | u64::from(counter)
 }
 
 /// The `(slot_pid, counter)` a sequence value encodes.
-fn unpack_seq(value: u64) -> (Pid, u64) {
+fn unpack_seq(value: u64) -> (Pid, u32) {
     (
         Pid::from_const((value >> SEQ_COUNTER_BITS) as u16),
-        value & SEQ_COUNTER_MASK,
+        (value & SEQ_COUNTER_MASK) as u32,
     )
 }
 
@@ -1199,23 +1254,31 @@ fn unpack_seq(value: u64) -> (Pid, u64) {
 ///
 /// Sequences are packed `(slot_pid, counter)`: within one slot PID's stream
 /// the counter strictly increases in write order (seq `0` never names a
-/// packet). `delivered` is the highest counter read back in that slot PID's
-/// stream (an inferred lower bound, since read-back is in write order per
-/// slot PID); `lost` is the set of counters the host reported refused before
-/// reaching the module.
+/// packet) and is 32 bits wide. `delivered` is the highest counter read back
+/// in that slot PID's stream (an inferred lower bound, since read-back is in
+/// write order per slot PID); `lost` is the set of counters the host reported
+/// refused before reaching the module.
 #[derive(Debug, Default)]
 struct SeqStreams {
     /// Per slot PID: `(issued_counter, delivered_counter)`.
-    streams: BTreeMap<Pid, (u64, u64)>,
-    lost: BTreeSet<(Pid, u64)>,
+    streams: BTreeMap<Pid, (u32, u32)>,
+    lost: BTreeSet<(Pid, u32)>,
 }
 
 impl SeqStreams {
     /// Issue the next sequence for `slot_pid` (counter always >= 1).
-    fn next(&mut self, slot_pid: Pid) -> PacketSeq {
+    ///
+    /// Returns `None` when the stream's 32-bit counter is exhausted: the
+    /// counter would wrap onto an earlier sequence and make a loss or a
+    /// watermark collide with a later packet, so the write is refused
+    /// instead.
+    fn next(&mut self, slot_pid: Pid) -> Option<PacketSeq> {
         let entry = self.streams.entry(slot_pid).or_insert((0, 0));
+        if entry.0 == SEQ_COUNTER_MAX {
+            return None;
+        }
         entry.0 += 1;
-        PacketSeq(pack_seq(slot_pid, entry.0))
+        Some(PacketSeq(pack_seq(slot_pid, entry.0)))
     }
 
     /// The slot PID whose stream issued sequence `value`.
@@ -1238,12 +1301,23 @@ impl SeqStreams {
     fn known(&self, slot_pid: Pid, seq: PacketSeq) -> bool {
         let counter = unpack_seq(seq.0).1;
         let issued = self.streams.get(&slot_pid).map_or(0, |(i, _)| *i);
-        counter >= SEQ_FIRST && counter <= issued && !self.lost.contains(&(slot_pid, counter))
+        counter >= SEQ_FIRST_U32 && counter <= issued && !self.lost.contains(&(slot_pid, counter))
     }
 
     /// Report one sequence lost.
     fn lose(&mut self, slot_pid: Pid, seq: PacketSeq) {
         self.lost.insert((slot_pid, unpack_seq(seq.0).1));
+    }
+
+    /// The last issued counter for `slot_pid` (0 when the stream has issued
+    /// nothing).
+    fn issued_for(&self, slot_pid: Pid) -> u32 {
+        self.streams.get(&slot_pid).map_or(0, |(issued, _)| *issued)
+    }
+
+    /// Whether the counter is already recorded lost.
+    fn is_lost(&self, slot_pid: Pid, counter: u32) -> bool {
+        self.lost.contains(&(slot_pid, counter))
     }
 
     /// Whether every sequence for `slot_pid` up to `watermark` (a counter
@@ -1256,10 +1330,11 @@ impl SeqStreams {
         let Some(&(_, delivered)) = self.streams.get(&slot_pid) else {
             return true;
         };
-        if delivered >= w {
+        if u64::from(delivered) >= w {
             return true;
         }
-        (delivered + 1..=w).all(|s| self.lost.contains(&(slot_pid, s)))
+        (u64::from(delivered) + 1..=w)
+            .all(|s| u32::try_from(s).is_ok_and(|c| self.lost.contains(&(slot_pid, c))))
     }
 }
 
@@ -1416,7 +1491,7 @@ impl SharedDrain {
             self.seqs
                 .streams
                 .get(&slot_pid)
-                .map_or(0, |(issued, _)| *issued),
+                .map_or(0, |(issued, _)| u64::from(*issued)),
         )
     }
 }
@@ -1504,7 +1579,6 @@ pub struct CiSlotMux {
     slot_cat_loop: Vec<u8>,
     slot_cat_version: Option<u8>,
     slot_cat_sections: Vec<Vec<u8>>,
-    slot_program_numbers: BTreeMap<ServiceKey, ProgramNumber>,
     module_caids: BTreeSet<u16>,
     /// The one outstanding prepared transition's generation (#5106): `None`
     /// after a commit or abort.
@@ -1521,12 +1595,6 @@ pub struct CiSlotMux {
     shared: Arc<Mutex<SharedDrain>>,
 }
 
-impl Default for CiSlotMux {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 /// Lock a [`SharedDrain`], ignoring poisoning (the critical sections are
 /// plain map operations that cannot leave it inconsistent).
 fn lock_shared(mutex: &Mutex<SharedDrain>) -> MutexGuard<'_, SharedDrain> {
@@ -1534,14 +1602,18 @@ fn lock_shared(mutex: &Mutex<SharedDrain>) -> MutexGuard<'_, SharedDrain> {
 }
 
 impl CiSlotMux {
-    /// An empty multiplexer with no sources selected.
+    /// An empty multiplexer with the caller's quarantine timeout (#5106).
     ///
-    /// The quarantine timeout is `QuarantineTimeout::new(Duration::MAX)`:
-    /// nothing is released by timeout until the caller sets one with
-    /// [`set_quarantine_timeout`](Self::set_quarantine_timeout) or uses
-    /// [`new_with`](Self::new_with).
+    /// This is the only constructor: the quarantine timeout is the caller's
+    /// policy, with no library default. `timeout` is the fallback that
+    /// releases a quarantined slot PID whose packets never come back (a
+    /// module that swallows a packet); pass [`QuarantineTimeout::never`] to
+    /// say explicitly that there is no timeout fallback. It is measured on
+    /// the caller's monotonic clock value, supplied to
+    /// [`observe_clock`](Self::observe_clock) and
+    /// [`release_expired`](Self::release_expired).
     #[must_use]
-    pub fn new() -> Self {
+    pub fn new_with(timeout: QuarantineTimeout) -> Self {
         Self {
             pid_map: SlotPidMap::new(),
             program_map: ProgramNumberMap::default(),
@@ -1552,28 +1624,13 @@ impl CiSlotMux {
             slot_cat_loop: Vec::new(),
             slot_cat_version: None,
             slot_cat_sections: Vec::new(),
-            slot_program_numbers: BTreeMap::new(),
             module_caids: BTreeSet::new(),
             prepared: None,
             generation: 0,
-            quarantine_timeout: QuarantineTimeout::new(Duration::MAX),
+            quarantine_timeout: timeout,
             now: Duration::ZERO,
             shared: Arc::new(Mutex::new(SharedDrain::default())),
         }
-    }
-
-    /// An empty multiplexer with the caller's quarantine timeout (#5106).
-    ///
-    /// `timeout` is the fallback that releases a quarantined slot PID whose
-    /// packets never come back (a module that swallows a packet). It is
-    /// measured on the caller's monotonic clock value, supplied to
-    /// [`observe_clock`](Self::observe_clock) and
-    /// [`release_expired`](Self::release_expired).
-    #[must_use]
-    pub fn new_with(timeout: QuarantineTimeout) -> Self {
-        let mut mux = Self::new();
-        mux.quarantine_timeout = timeout;
-        mux
     }
 
     /// Set the quarantine timeout (#5106). Applies to removals committed or
@@ -1876,14 +1933,22 @@ impl CiSlotMux {
             .filter(|k| k.source == source)
             .copied()
             .collect();
+        // Build every `not_selected` `ca_pmt` first: building can fail
+        // (a stored PMT no longer parses), and nothing may be mutated until
+        // it has succeeded.
         let mut out = Vec::with_capacity(keys.len());
+        for key in &keys {
+            let Some(service) = self.services.get(key) else {
+                continue;
+            };
+            out.push(self.not_selected_ca_pmt(service, *key)?);
+        }
         for key in keys {
             if let Some(service) = self.services.remove(&key) {
-                let bytes = self.not_selected_ca_pmt(&service, key)?;
-                out.push(bytes);
                 self.release_selection(key, &service);
             }
         }
+        self.rebuild_required();
         self.drop_source(source)?;
         Ok(out)
     }
@@ -1896,10 +1961,9 @@ impl CiSlotMux {
     ) -> Result<Vec<u8>, SlotMuxError> {
         let pmt = PmtSection::parse(&service.pmt_raw).map_err(CaError::PmtParse)?;
         let slot_number = self
-            .slot_program_numbers
-            .get(&key)
-            .copied()
-            .unwrap_or(ProgramNumber::new(pmt.program_number));
+            .program_map
+            .lookup(key.source, key.program_number)
+            .map_or(ProgramNumber::new(pmt.program_number), ProgramNumber::new);
         let mapped = MappedPmt::new(&pmt, key.source, slot_number.value(), &self.pid_map);
         let bytes = self
             .build_slot_ca_pmt(
@@ -1919,7 +1983,6 @@ impl CiSlotMux {
             &service.ca_pids,
             service.pcr_pid,
         );
-        self.slot_program_numbers.remove(&key);
         if let Some(slot) = self.program_map.release(key.source, key.program_number) {
             self.quarantine_program((key.source, key.program_number), slot);
         }
@@ -2215,10 +2278,9 @@ impl CiSlotMux {
             pcr_pid,
         } = self.pmt_facts(pmt)?;
         let slot_number = self
-            .slot_program_numbers
-            .get(key)
-            .copied()
-            .unwrap_or(ProgramNumber::new(pmt.program_number));
+            .program_map
+            .lookup(key.source, key.program_number)
+            .map_or(ProgramNumber::new(pmt.program_number), ProgramNumber::new);
         // Plan any new PIDs (the update will bind them on commit).
         let planned = self.plan_update_pids(source, pmt)?;
         let lookup = |s: SourceId, p: Pid| -> Option<Pid> {
@@ -2274,10 +2336,9 @@ impl CiSlotMux {
             pcr_pid,
         } = self.pmt_facts(pmt)?;
         let slot_number = self
-            .slot_program_numbers
-            .get(key)
-            .copied()
-            .unwrap_or(ProgramNumber::new(pmt.program_number));
+            .program_map
+            .lookup(key.source, key.program_number)
+            .map_or(ProgramNumber::new(pmt.program_number), ProgramNumber::new);
         let planned = self.plan_update_pids(source, pmt)?;
         let lookup = |s: SourceId, p: Pid| -> Option<Pid> {
             self.pid_map.lookup(s, p).or_else(|| {
@@ -2782,8 +2843,6 @@ impl CiSlotMux {
             pmt_version,
         };
         self.services.insert(key, service);
-        self.slot_program_numbers
-            .insert(key, ProgramNumber::new(slot_program));
         self.rebuild_required();
         Ok(())
     }
@@ -2860,8 +2919,6 @@ impl CiSlotMux {
             pmt_version,
         };
         self.services.insert(new_key, service);
-        self.slot_program_numbers
-            .insert(new_key, ProgramNumber::new(new_program));
         self.rebuild_required();
         Ok(())
     }
@@ -2889,10 +2946,9 @@ impl CiSlotMux {
             };
             let pmt = PmtSection::parse(&service.pmt_raw).map_err(CaError::PmtParse)?;
             let slot_number = self
-                .slot_program_numbers
-                .get(key)
-                .copied()
-                .unwrap_or(ProgramNumber::new(pmt.program_number));
+                .program_map
+                .lookup(key.source, key.program_number)
+                .map_or(ProgramNumber::new(pmt.program_number), ProgramNumber::new);
             let lookup = |s: SourceId, p: Pid| self.pid_map.lookup(s, p);
             let bytes = self.build_ca_pmt_with_lookup(
                 key.source,
@@ -3151,7 +3207,9 @@ impl CiSlotMux {
     /// The `ca_pmt` programme number a selected service is sent under.
     #[must_use]
     pub fn slot_program_number(&self, key: ServiceKey) -> Option<ProgramNumber> {
-        self.slot_program_numbers.get(&key).copied()
+        self.program_map
+            .lookup(key.source, key.program_number)
+            .map(ProgramNumber::new)
     }
 
     /// The selected service a slot programme number names: the reverse of
@@ -3160,10 +3218,9 @@ impl CiSlotMux {
     /// service holds, including one quarantined after a deselect.
     #[must_use]
     pub fn service_for_slot_program(&self, slot_program_number: u16) -> Option<ServiceKey> {
-        self.slot_program_numbers
-            .iter()
-            .find(|(_, n)| n.value() == slot_program_number)
-            .map(|(key, _)| *key)
+        let (source, program_number) = self.program_map.key_for_slot(slot_program_number)?;
+        let key = ServiceKey::new(source, program_number);
+        self.services.contains_key(&key).then_some(key)
     }
 
     /// The selected services, in `ServiceKey` order.
@@ -3182,7 +3239,7 @@ impl CiSlotMux {
 
 impl CiSlotMux {
     /// Issue the next sequence for `slot_pid` under the shared lock.
-    fn issue_seq(&self, slot_pid: Pid) -> PacketSeq {
+    fn issue_seq(&self, slot_pid: Pid) -> Option<PacketSeq> {
         lock_shared(&self.shared).seqs.next(slot_pid)
     }
 
@@ -3234,7 +3291,10 @@ impl CiSlotMux {
         let slot_pid = self.slot_pid_for(source, pid)?;
         rewrite_pid_into(packet, header, slot_pid, out);
         self.sweep_shared();
-        Ok(Some(self.issue_seq(slot_pid)))
+        let Some(seq) = self.issue_seq(slot_pid) else {
+            return Err(SlotMuxError::SequenceExhausted { slot_pid });
+        };
+        Ok(Some(seq))
     }
 
     /// Write one packet from `source` for the CAM: the allocating convenience
@@ -3255,7 +3315,7 @@ impl CiSlotMux {
         let header = self.check_source(source, packet)?;
         if header.pid == CAT_PID {
             let mut out = Vec::new();
-            let (outcome, seq) = self.emit_source_cat_with_seq(source, header, &mut out);
+            let (outcome, seq) = self.emit_source_cat_with_seq(source, header, &mut out)?;
             return Ok((out, outcome, seq));
         }
         let mut out = [0u8; TS_PACKET_SIZE];
@@ -3292,7 +3352,7 @@ impl CiSlotMux {
     ) -> Result<(WriteOutcome, Option<PacketSeq>), SlotMuxError> {
         let packet = check_packet(packet)?;
         let header = self.check_source(source, packet)?;
-        Ok(self.emit_source_cat_with_seq(source, header, out))
+        self.emit_source_cat_with_seq(source, header, out)
     }
 
     /// The slot's synthesised CAT set emitted in place of a source CAT packet.
@@ -3301,15 +3361,17 @@ impl CiSlotMux {
         source: SourceId,
         header: TsHeader,
         out: &mut Vec<u8>,
-    ) -> (WriteOutcome, Option<PacketSeq>) {
+    ) -> Result<(WriteOutcome, Option<PacketSeq>), SlotMuxError> {
         if !self.slot_cat_required(source) || !header.pusi {
-            return (WriteOutcome::Filtered, None);
+            return Ok((WriteOutcome::Filtered, None));
         }
         if self.emit_slot_cat_into(out) {
-            let seq = self.issue_seq(CAT_PID);
-            (WriteOutcome::Written { slot_pid: CAT_PID }, Some(seq))
+            let Some(seq) = self.issue_seq(CAT_PID) else {
+                return Err(SlotMuxError::SequenceExhausted { slot_pid: CAT_PID });
+            };
+            Ok((WriteOutcome::Written { slot_pid: CAT_PID }, Some(seq)))
         } else {
-            (WriteOutcome::Filtered, None)
+            Ok((WriteOutcome::Filtered, None))
         }
     }
 
@@ -3350,19 +3412,40 @@ impl CiSlotMux {
         let mut shared = lock_shared(&self.shared);
         let start = range.start().value();
         let end = range.end().value();
-        if start > end || shared.seqs.slot_of(start) != shared.seqs.slot_of(end) {
+        // Validate the whole range before allocating anything for it: a
+        // caller-supplied range can span up to 2^33 values, so neither the
+        // allocation nor the loop may start from unvalidated input.
+        let start_pid = shared.seqs.slot_of(start);
+        if start > end || start_pid != shared.seqs.slot_of(end) {
             return Err(SlotMuxError::StrayLoss {
                 seq: *range.start(),
             });
         }
-        let mut seqs = Vec::with_capacity((end - start + 1) as usize);
-        for s in start..=end {
-            let seq = PacketSeq(s);
-            let slot_pid = shared.seqs.slot_of(s);
-            if !shared.seqs.known(slot_pid, seq) {
-                return Err(SlotMuxError::StrayLoss { seq });
+        let start_counter = u32::try_from(start & SEQ_COUNTER_MASK).unwrap_or(0);
+        let end_counter = u32::try_from(end & SEQ_COUNTER_MASK).unwrap_or(0);
+        let issued = shared.seqs.issued_for(start_pid);
+        if start_counter == 0
+            || end_counter < start_counter
+            || u64::from(end_counter) > u64::from(issued)
+            || u64::from(end_counter - start_counter) + 1 > u64::from(issued)
+        {
+            return Err(SlotMuxError::StrayLoss {
+                seq: *range.start(),
+            });
+        }
+        // Every sequence in the range must be known (issued and not already
+        // lost) before any is recorded.
+        for counter in start_counter..=end_counter {
+            if shared.seqs.is_lost(start_pid, counter) {
+                return Err(SlotMuxError::StrayLoss {
+                    seq: PacketSeq(pack_seq(start_pid, counter)),
+                });
             }
-            seqs.push((slot_pid, seq));
+        }
+        let count = usize::try_from(end_counter - start_counter + 1).unwrap_or(0);
+        let mut seqs = Vec::with_capacity(count);
+        for counter in start_counter..=end_counter {
+            seqs.push((start_pid, PacketSeq(pack_seq(start_pid, counter))));
         }
         for (slot_pid, seq) in seqs {
             shared.seqs.lose(slot_pid, seq);
@@ -3822,10 +3905,17 @@ pub struct SlotMuxIo<D: CaDevice, C: CiDataDevice> {
 
 impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     /// New slot I/O over an already-built control-plane `driver` and
-    /// data-plane `ci` device.
+    /// data-plane `ci` device, with the caller's quarantine timeout (no
+    /// library default; pass [`QuarantineTimeout::never`] for no timeout
+    /// fallback).
     #[must_use]
-    pub fn new(driver: Driver<D>, ci: C, max_stalled_writes: u32) -> Self {
-        Self::with_mux(driver, ci, max_stalled_writes, CiSlotMux::new())
+    pub fn new(
+        driver: Driver<D>,
+        ci: C,
+        max_stalled_writes: u32,
+        timeout: QuarantineTimeout,
+    ) -> Self {
+        Self::with_mux(driver, ci, max_stalled_writes, CiSlotMux::new_with(timeout))
     }
 
     /// New slot I/O over an already-built `mux`, `driver` and data-plane `ci`
@@ -3901,18 +3991,35 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         holder: HolderId,
         source: SourceId,
         pmt: &PmtSection<'_>,
-    ) -> Result<AddOutcome, SlotMuxError> {
+    ) -> Result<PreparedOutcome, SlotMuxError> {
         self.mux.set_module_caids(&self.driver.cam_caids());
         let outcome = self.mux.prepare_add(holder, source, pmt)?;
-        let (send, token) = match outcome.clone_for_io() {
-            Ok(pair) => pair,
-            Err(outcome) => return Ok(outcome),
-        };
-        if let Some(ca_pmt) = send {
-            self.driver.send_ca_pmt_checked(&ca_pmt)?;
+        self.send_and_commit_add(outcome)
+    }
+
+    /// Send the `ca_pmt` an add/update prepared (if any) and commit its
+    /// token, returning the token-free outcome. A send failure drops the
+    /// token, so the mux is unchanged.
+    fn send_and_commit_add(
+        &mut self,
+        outcome: AddOutcome,
+    ) -> Result<PreparedOutcome, SlotMuxError> {
+        match outcome {
+            AddOutcome::Selected { ca_pmt, prepared } => {
+                self.driver.send_ca_pmt_checked(&ca_pmt)?;
+                self.mux.commit(prepared)?;
+                Ok(PreparedOutcome::Added)
+            }
+            AddOutcome::AlreadyHeld { prepared } => {
+                self.mux.commit(prepared)?;
+                Ok(PreparedOutcome::AlreadyHeld)
+            }
+            AddOutcome::Updated { ca_pmt, prepared } => {
+                self.driver.send_ca_pmt_checked(&ca_pmt)?;
+                self.mux.commit(prepared)?;
+                Ok(PreparedOutcome::Updated)
+            }
         }
-        self.mux.commit(token)?;
-        Ok(outcome)
     }
 
     /// Update `holder`'s selected service and send its `ca_pmt` to the CAM.
@@ -3924,18 +4031,10 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         holder: HolderId,
         source: SourceId,
         pmt: &PmtSection<'_>,
-    ) -> Result<AddOutcome, SlotMuxError> {
+    ) -> Result<PreparedOutcome, SlotMuxError> {
         self.mux.set_module_caids(&self.driver.cam_caids());
         let outcome = self.mux.prepare_update(holder, source, pmt)?;
-        let (send, token) = match outcome.clone_for_io() {
-            Ok(pair) => pair,
-            Err(outcome) => return Ok(outcome),
-        };
-        if let Some(ca_pmt) = send {
-            self.driver.send_ca_pmt_checked(&ca_pmt)?;
-        }
-        self.mux.commit(token)?;
-        Ok(outcome)
+        self.send_and_commit_add(outcome)
     }
 
     /// Deselect `holder`'s service and send its `not_selected` `ca_pmt` to
@@ -3947,21 +4046,19 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         &mut self,
         holder: HolderId,
         key: ServiceKey,
-    ) -> Result<RemoveOutcome, SlotMuxError> {
+    ) -> Result<PreparedOutcome, SlotMuxError> {
         self.mux.set_module_caids(&self.driver.cam_caids());
-        let outcome = self.mux.prepare_remove(holder, key)?;
-        let (send, token) = match &outcome {
-            RemoveOutcome::StillHeld { prepared: token } => (None, token.clone()),
-            RemoveOutcome::Released {
-                ca_pmt,
-                prepared: token,
-            } => (Some(ca_pmt.clone()), token.clone()),
-        };
-        if let Some(ca_pmt) = send {
-            self.driver.send_ca_pmt_checked(&ca_pmt)?;
+        match self.mux.prepare_remove(holder, key)? {
+            RemoveOutcome::StillHeld { prepared } => {
+                self.mux.commit(prepared)?;
+                Ok(PreparedOutcome::StillHeld)
+            }
+            RemoveOutcome::Released { ca_pmt, prepared } => {
+                self.driver.send_ca_pmt_checked(&ca_pmt)?;
+                self.mux.commit(prepared)?;
+                Ok(PreparedOutcome::Released)
+            }
         }
-        self.mux.commit(token)?;
-        Ok(outcome)
     }
 
     /// Re-send a `ca_pmt` for every currently selected service after a CA
