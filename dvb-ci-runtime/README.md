@@ -217,25 +217,35 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   packets, so the mux clamps what a read-back can account for rather than
   assuming a one-for-one in-order return. Counting alone bounds a net excess
   only; the returned packet's identity catches the duplicate-and-drop pair
-  that keeps the count equal (#5122). The identity is every field a module
-  returns unchanged: the `continuity_counter` (ISO/IEC 13818-1 §2.4.3.3),
+  that keeps the count equal (#5122). The identity is the fields a conforming
+  module must return unchanged and only those (ISO/IEC 13818-1
+  §2.4.3.4/§2.4.3.5, #5124): the `continuity_counter` (§2.4.3.3),
   `payload_unit_start_indicator`, `transport_priority`,
-  `adaptation_field_control`, the `PID` and the adaptation-field bytes (a PCR
-  is 42 bits of near-unique identity); the payload and
-  `transport_scrambling_control` are not compared, since descrambling changes
-  them. It is compared with the bytes **written** for the sequence, so
-  ISO/IEC 13818-1 §2.4.3.3's rules hold by construction (a no-payload packet
-  `'10'` does not increment the counter, a writer duplicate with the same
-  counter is legal once, the null PID `0x1FFF` has no continuity, a signalled
-  `discontinuity_indicator` is written as-is), and every packet of a
-  multi-packet write sequence (the synthesised CAT set) is recorded and matched
-  in order (#5123). **The window and the residual:** the identity is remembered
-  for the last 16 written packets, so the comparison holds within a 16-packet
-  window; a duplicate and a compensating drop more than 16 packets apart stay
-  invisible only when the returned packet matches the write it replaces in
-  every recorded field (the same counter a multiple of 16 apart, the same
-  flags, PID and adaptation field -- two plain payload-only packets differing
-  only in payload). Each read-back
+  `adaptation_field_control`, the `PID`, whether the packet carries a non-empty
+  adaptation field, and the five adaptation-field signal flags
+  (`discontinuity_indicator`, `random_access_indicator`,
+  `elementary_stream_priority_indicator`, `splicing_point_flag`,
+  `transport_private_data_flag`). Not compared: the payload,
+  `transport_scrambling_control` (descrambling changes them), and the fields a
+  conforming module may restamp or alter -- the PCR and OPCR (restamping a
+  clock is ordinary CAM behaviour), `splice_countdown`, the
+  `transport_private_data_*` bytes, the adaptation-field extension, the clock
+  flags, the adaptation-field length and the stuffing bytes. It is compared
+  with the bytes **written** for the sequence, so ISO/IEC 13818-1 §2.4.3.3's
+  rules hold by construction (a no-payload packet `'10'` does not increment the
+  counter, a writer duplicate with the same counter is legal once, the null PID
+  `0x1FFF` has no continuity, a signalled `discontinuity_indicator` is written
+  as-is), and every packet of a multi-packet write sequence (the synthesised
+  CAT set) is recorded and matched in order (#5123). **The window and the
+  residual:** the identity is remembered for the last 16 written packets, so
+  the comparison holds within a 16-packet window; a sequence that has aged out
+  of the window is **unknown**, not a mismatch, and its read-back is delivered
+  (#5124). Within the window a duplicate and a compensating drop more than 16
+  packets apart stay invisible only when the returned packet matches the write
+  it replaces in every kept field (the same counter a multiple of 16 apart, the
+  same flags, PID, adaptation-field presence and kept signal flags -- two
+  plain payload-only packets differing only in payload, or two PCR-bearing
+  packets that differ only in the restamped PCR). Each read-back
   advances the drain position by exactly one sequence (stepping over counters
   reported lost; a multi-packet emission's packets are consumed one per
   read-back in order), and the lost counters are disjoint ranges merged in

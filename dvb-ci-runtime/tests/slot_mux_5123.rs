@@ -16,10 +16,11 @@
 //!    `continuity_counter` alone cannot see a duplicate and a compensating
 //!    drop separated by more than a 16-packet wrap. The fingerprint adds the
 //!    header fields a module cannot change (`pusi`, `transport_priority`,
-//!    `adaptation_field_control`, the PID) and the adaptation field bytes (a
-//!    PCR is 42 bits of near-unique identity). `transport_scrambling_control`
-//!    and the payload are not compared: descrambling legitimately changes
-//!    them.
+//!    `adaptation_field_control`, the PID), whether the packet carries a
+//!    non-empty adaptation field, and the adaptation-field signal flags
+//!    (#5124: the PCR and the fields a conforming module may alter are no
+//!    longer part of it). `transport_scrambling_control` and the payload are
+//!    not compared: descrambling legitimately changes them.
 
 use std::time::Duration;
 
@@ -279,8 +280,9 @@ fn packet_pcr_only(pid: Pid, cc: u8, pcr_bytes: [u8; 6]) -> Vec<u8> {
 
 /// #5123 finding 2: duplicate a packet and drop another, separated by more
 /// than the 4-bit counter wrap (16 packets), so the counters alone cancel
-/// modulo 16. The widened fingerprint (adaptation-field PCR, header flags)
-/// still catches the substitution.
+/// modulo 16. The widened fingerprint still catches the substitution when
+/// the returned packet differs in a field the fingerprint KEEPS (#5124: the
+/// PCR is not kept, but the header flags and adaptation-field signals are).
 #[test]
 fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
@@ -293,14 +295,16 @@ fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
     );
     let mut buf = [0u8; TS_PACKET_SIZE];
 
-    // Write 20 packets; each carries a distinct PCR in its adaptation field
-    // and its own continuity counter. The PCR makes each packet's identity
-    // unique.
+    // Write 20 packets; each carries the same adaptation field with a PCR,
+    // header flags and adaptation-field signal flags SET (`discontinuity`
+    // off, `random_access` and `splicing_point` on) and its own continuity
+    // counter. The `pusi`/`priority` flags and the adaptation-field signals
+    // are kept by the fingerprint (#5124); the PCR is not.
     let total = 20usize;
     let mut written = Vec::new();
     for i in 0..total {
         let pcr = [(i as u8) + 1, 0x01, 0x02, 0x03, 0x04, 0x05];
-        let pkt = packet_with_pcr(VIDEO, (i as u8) & 0x0F, pcr);
+        let pkt = packet_with_signalled_af(VIDEO, (i as u8) & 0x0F, pcr);
         mux.write_packet_into(SRC, &pkt, &mut buf).unwrap().unwrap();
         // The module sees the slot PID; capture the written slot packet.
         written.push(buf);
@@ -309,11 +313,10 @@ fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
     for p in written.iter().take(17) {
         assert_eq!(mux.read_back_into(p, |_| {}).unwrap(), ReadBack::Delivered);
     }
-    // The module now substitutes: it returns packet 0 again (its PCR and
-    // counter differ from the write at this sequence, which had counter 17
-    // mod 16 = 1 and PCR 18) where the write carried packet 17 — dropping
-    // packet 17 and duplicating packet 0. The counter of packet 0 (0) and the
-    // expected (1) differ, and the PCR differs too. This is caught.
+    // The module now substitutes: it returns packet 0 again (its counter is
+    // 0 where the write carried counter 17 mod 16 = 1) where the write
+    // carried packet 17 — dropping packet 17 and duplicating packet 0. The
+    // counter differs, so the identity check catches it.
     let verdict = mux.read_back_into(&written[0], |_| {}).unwrap();
     assert_ne!(
         verdict,
@@ -323,7 +326,8 @@ fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
 
     // Now the 16-packet-gap case that the counter alone would miss: the
     // substituted packet carries the SAME continuity counter as the write it
-    // replaces (so the counter check passes), but a different PCR.
+    // replaces (so the counter check passes), but a different SIGNAL flag
+    // (the kept adaptation-field flags and `pusi`, not the PCR, #5124).
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
     mux.observe_clock(Duration::ZERO);
     add(
@@ -335,21 +339,27 @@ fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
     let slot = mux.slot_pid(SRC, VIDEO).unwrap();
     let mut written = Vec::new();
     for i in 0..total {
-        // Give every packet counter `i % 16` and a PCR that encodes i.
+        // Give every packet counter `i % 16` and the same kept signal flags;
+        // the PCR differs (and is not recorded, #5124).
         let pcr = [(i as u8) + 1, 0x01, 0x02, 0x03, 0x04, 0x05];
-        let pkt = packet_with_pcr(VIDEO, (i as u8) & 0x0F, pcr);
+        let pkt = packet_with_signalled_af(VIDEO, (i as u8) & 0x0F, pcr);
         mux.write_packet_into(SRC, &pkt, &mut buf).unwrap().unwrap();
         written.push(buf);
     }
-    // Return packets 0..=16 (counter 0..=0 wrapped: 17 writes: counters
-    // 0..16 → 0..15,0). Then at write 17 (counter 1) the module returns the
-    // packet written at index 1 instead (counter 1, PCR 2) — a duplicate with
-    // the same counter but a different PCR, replacing write 17 (PCR 18).
+    // Return packets 0..=16 (17 writes: counters 0..15, 0). Then at write 17
+    // (counter 1) the module returns a packet with the same counter but a
+    // DIFFERENT kept flag (the `pusi` bit cleared, or `splicing_point_flag`
+    // cleared): the identity check compares the whole fingerprint, not the
+    // counter alone (#5123), so it still catches the substitution.
     for p in written.iter().take(17) {
         assert_eq!(mux.read_back_into(p, |_| {}).unwrap(), ReadBack::Delivered);
     }
-    // The substituted packet: same counter as the write (1), different PCR.
-    let dup_packet = &written[1]; // counter 1, PCR 2 (write 17 had PCR 18)
+    // The substituted packet: same counter as the write (1), but one kept
+    // adaptation-field signal cleared (`splicing_point_flag`, bit 3 of the
+    // flags byte).
+    let mut dup_packet = written[1];
+    // The flags byte sits at offset 4 (adaptation_field_length) + 1 = 5.
+    dup_packet[5] &= !0x08;
     let expected_counter = ContinuityCounter::try_new(1).unwrap();
     assert_eq!(
         TsHeader::parse(&dup_packet[..4])
@@ -358,7 +368,7 @@ fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
         expected_counter,
         "the substituted packet has the same counter as the write it replaces"
     );
-    let verdict = mux.read_back_into(dup_packet, |_| {}).unwrap();
+    let verdict = mux.read_back_into(&dup_packet, |_| {}).unwrap();
     assert_eq!(
         verdict,
         ReadBack::Identity {
@@ -366,8 +376,32 @@ fn a_dup_and_drop_at_a_16_packet_gap_is_caught_when_a_recorded_field_differs() {
             expected: expected_counter,
             got: expected_counter,
         },
-        "the PCR mismatch is caught though the continuity counter matches"
+        "a kept adaptation-field signal mismatch is caught though the continuity counter matches"
     );
+}
+
+/// A packet carrying an adaptation field with a PCR and with `pusi` set and
+/// the kept signal flags set (`random_access_indicator`,
+/// `elementary_stream_priority_indicator`, `splicing_point_flag`,
+/// `transport_private_data_flag`), i.e. the kept bits of the adaptation field
+/// the fingerprint records (#5124).
+fn packet_with_signalled_af(pid: Pid, cc: u8, pcr_bytes: [u8; 6]) -> Vec<u8> {
+    let mut p = vec![0xFFu8; TS_PACKET_SIZE];
+    let header = TsHeader::parse(&[
+        TS_SYNC_BYTE,
+        0x40 | ((pid.value() >> 8) as u8 & 0x1F),
+        pid.value() as u8,
+        0x30 | (cc & 0x0F),
+    ])
+    .unwrap();
+    p[..4].copy_from_slice(&header.to_bytes());
+    // adaptation_field_length = 7: flags byte + 6-byte PCR.
+    p[4] = 7;
+    // PCR_flag (0x10) | random_access (0x40) | priority (0x20) |
+    // splicing_point (0x08) | transport_private_data (0x02).
+    p[5] = 0x7A;
+    p[6..12].copy_from_slice(&pcr_bytes);
+    p
 }
 
 /// #5123 finding 2, the honest residual: what remains undetectable is a
@@ -562,6 +596,71 @@ fn every_conforming_construct_stays_quiet_under_the_fingerprint() {
         ReadBack::Delivered,
         "a nonzero starting continuity counter is conforming"
     );
+
+    // 8. A conforming module that restamps the PCR of every PCR-bearing
+    //    packet (#5124). ISO/IEC 13818-1 §2.4.3.5 permits a PCR to be
+    //    rewritten, and restamping is ordinary CAM behaviour: the PCR is not
+    //    in the fingerprint, so every restamped packet is Delivered. This
+    //    used to be reported on every PCR-bearing packet while the
+    //    adaptation-field bytes were part of the identity.
+    for i in 0..8u8 {
+        let pkt = if i % 2 == 0 {
+            packet_with_pcr(VIDEO, i & 0x0F, [i + 1, 1, 2, 3, 4, 5])
+        } else {
+            packet_pcr_only(VIDEO, i & 0x0F, [i + 1, 1, 2, 3, 4, 5])
+        };
+        mux.write_packet_into(SRC, &pkt, &mut buf).unwrap().unwrap();
+        let mut returned = buf;
+        // Restamp the PCR (offset 6..12 in both adaptation-field shapes).
+        returned[6..12].copy_from_slice(&[0x9A, 0xBC, 0xDE, 0xF0, 0x12, 0x34]);
+        assert_eq!(
+            mux.read_back_into(&returned, |_| {}).unwrap(),
+            ReadBack::Delivered,
+            "a restamped PCR is not an identity anomaly (#5124)"
+        );
+    }
+
+    // 9. A conforming multi-packet sequence read back late, after its
+    //    packets have aged out of the 16-packet identity window (#5124):
+    //    an unknown identity is delivered, never reported.
+    let cat_mux = multi_packet_cat_mux();
+    let mut emission = Vec::new();
+    cat_mux
+        .write_source_cat(SRC, &source_cat_packet(), &mut emission)
+        .unwrap();
+    assert!(emission.len() / TS_PACKET_SIZE >= 2);
+    // Read the first packet, write six more emissions unread (aging the
+    // first emission out of the window), then return the conforming stream
+    // in order.
+    assert_eq!(
+        cat_mux
+            .read_back_into(&emission[..TS_PACKET_SIZE], |_| {})
+            .unwrap(),
+        ReadBack::Delivered
+    );
+    let mut next_emission = Vec::new();
+    for k in 0..6u8 {
+        let mut out = Vec::new();
+        let pkt = packet(CAT_PID, k + 1, 0x01);
+        cat_mux.write_source_cat(SRC, &pkt, &mut out).unwrap();
+        if k == 0 {
+            next_emission = out;
+        }
+    }
+    for (i, p) in emission.chunks_exact(TS_PACKET_SIZE).enumerate().skip(1) {
+        assert_eq!(
+            cat_mux.read_back_into(p, |_| {}).unwrap(),
+            ReadBack::Delivered,
+            "aged-out emission packet {i} is Delivered (#5124)"
+        );
+    }
+    for (i, p) in next_emission.chunks_exact(TS_PACKET_SIZE).enumerate() {
+        assert_eq!(
+            cat_mux.read_back_into(p, |_| {}).unwrap(),
+            ReadBack::Delivered,
+            "the next emission packet {i} is Delivered (#5124)"
+        );
+    }
 }
 
 /// #5123 finding 2: descrambling changes the payload and clears

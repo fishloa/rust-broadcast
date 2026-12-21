@@ -9,6 +9,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **The read-back identity check never reports a conforming module** (#5124).
+  Two blocking false positives from the #5123 verification:
+  - *A conforming module that restamps a PCR was reported on every PCR-bearing
+    packet.* The identity included the whole adaptation field (a PCR is 6 bytes
+    there), but ISO/IEC 13818-1 §2.4.3.5 permits a PCR to be rewritten and
+    restamping is ordinary CAM behaviour. A conformance pass over §2.4.3.4/
+    §2.4.3.5 now keeps only the fields a conforming module must preserve: the
+    `continuity_counter`, `payload_unit_start_indicator`, `transport_priority`,
+    `adaptation_field_control`, the `PID`, whether the packet carries a
+    non-empty adaptation field, and the five adaptation-field signal flags
+    (`discontinuity_indicator`, `random_access_indicator`,
+    `elementary_stream_priority_indicator`, `splicing_point_flag`,
+    `transport_private_data_flag`). The PCR and OPCR, `splice_countdown`, the
+    `transport_private_data_*` bytes, the adaptation-field extension, the clock
+    flags, the adaptation-field length and the stuffing bytes are dropped: a
+    conforming module may alter them. **The residual** is stated in the
+    `ReadBack::Identity` docs: a duplicate and a compensating drop more than 16
+    packets apart stay invisible when the returned packet matches the write it
+    replaces in every kept field (the same counter a multiple of 16 apart, the
+    same flags, PID, adaptation-field presence and kept signal flags); a PCR
+    restamp no longer differs.
+  - *A sequence that aged out of the 16-packet identity window was reported on
+    conforming hardware.* When `sequence_packet_count` returned `None` the
+    packet count fell back to 1 while `consumed_packets` may have been
+    non-zero, so a multi-packet emission read back late was consumed against
+    the next sequence and mismatched. An identity no longer known is now
+    treated as unknown (delivered, never reported `Identity`), and the count
+    of the sequence in progress is remembered across the ring's ageing.
 - **Read-back identity is recorded per written packet and widened beyond the
   continuity counter** (#5123). Two defects from the #5122 verification:
   - *A conforming multi-packet CAT emission was a false `ReadBack::Identity`.*
