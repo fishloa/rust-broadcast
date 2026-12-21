@@ -44,6 +44,18 @@
 //!   with or without a delivery),
 //! - the anomaly releasing a quarantine (the drain test still run for an
 //!   overcount read-back).
+//!
+//! #5124 narrows the identity to the fields a conforming module keeps (the
+//! PCR and the other fields it may restamp are excluded) and treats an aged
+//! out sequence as unknown. The alphabet now also writes PCR-bearing packets
+//! (echoed restamped on read-back) and a multi-packet CAT set (variant 3).
+//! Alone, the model test catches:
+//! - the PCR exclusion removed (the restamped echo is then reported),
+//! - the aged-out fallback restored (the count falls back to 1),
+//! - the fingerprint narrowed to the continuity counter alone,
+//! - a mismatch consumed as a delivery,
+//! - a mismatch releasing a quarantine,
+//! - and the per-packet identity recording reverted to last-only.
 
 #[path = "../../fuzz/support/slot_mux_script.rs"]
 mod slot_mux_script;
@@ -81,6 +93,7 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.identity_anomalies += o.identity_anomalies;
     total.no_payload_writes += o.no_payload_writes;
     total.discontinuity_writes += o.discontinuity_writes;
+    total.pcr_writes += o.pcr_writes;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
@@ -174,6 +187,10 @@ fn assert_coverage(total: &Outcome) {
     assert!(
         total.no_payload_writes > 0 && total.discontinuity_writes > 0,
         "no conforming no-payload or discontinuity write was exercised (#5122): {total:?}"
+    );
+    assert!(
+        total.pcr_writes > 0,
+        "no conforming PCR-bearing write was exercised (#5124): {total:?}"
     );
 }
 

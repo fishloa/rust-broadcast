@@ -169,36 +169,45 @@
 //! jump) is written as-is and matched.
 //!
 //! **What the identity is** (the fields a module returns unchanged, and only
-//! those): the `continuity_counter` (4 bits, ISO/IEC 13818-1 §2.4.3.3), the
-//! `payload_unit_start_indicator`, `transport_priority` and
-//! `adaptation_field_control` flags, the `PID`, and the adaptation-field
-//! bytes (the length byte and the field proper, up to 16 bytes -- a PCR there
-//! is 42 bits of near-unique identity). A module returns a packet either
-//! unmodified or descrambled (EN 50221 §6.2; TS 103 205 §5.2); descrambling
-//! rewrites the payload and clears `transport_scrambling_control` and nothing
-//! else, so neither the payload nor `transport_scrambling_control` is in the
-//! identity. Every packet of a write sequence is recorded: a multi-packet
-//! emission (the synthesised CAT set, one sequence spanning several `0x0001`
-//! packets) is matched packet by packet, in order (#5123).
+//! those). A conformance pass over ISO/IEC 13818-1 §2.4.3.4/§2.4.3.5 (#5124)
+//! narrowed the earlier fingerprint: a field a **conforming** module may
+//! alter is not identity. **Kept**: the `continuity_counter` (4 bits,
+//! §2.4.3.3), the `payload_unit_start_indicator`, `transport_priority` and
+//! `adaptation_field_control` flags and the `PID` (Table 2-2), whether the
+//! packet carries a non-empty adaptation field (Table 2-6), and the five
+//! adaptation-field signal flags that steer PMT-CA signalling:
+//! `discontinuity_indicator`, `random_access_indicator`,
+//! `elementary_stream_priority_indicator`, `splicing_point_flag` and
+//! `transport_private_data_flag`. **Dropped**: the PCR and the OPCR (clock
+//! samples a module may restamp), `splice_countdown` (advances per packet),
+//! the `transport_private_data_*` bytes (an opaque container), the
+//! adaptation-field extension and its flag (remultiplexer signals),
+//! `OPCR_flag`/`PCR_flag`, the adaptation-field length and the stuffing
+//! bytes. A module returns a packet either unmodified or descrambled
+//! (EN 50221 §6.2; TS 103 205 §5.2); descrambling rewrites the payload and
+//! clears `transport_scrambling_control` and nothing else, so neither the
+//! payload nor `transport_scrambling_control` is in the identity. Every
+//! packet of a write sequence is recorded: a multi-packet emission (the
+//! synthesised CAT set, one sequence spanning several `0x0001` packets) is
+//! matched packet by packet, in order (#5123).
 //!
 //! **The window and the residual.** The written identity is remembered for
-//! the last 16 written packets by write order, so a
-//! substitution is compared against what was written within a 16-packet
-//! window. The 4-bit counter alone wraps every 16 packets; the widened
-//! identity raises that bar: for a duplicate and a compensating drop
-//! **separated by more than 16 packets** to stay invisible, the returned
-//! packet must be identical to the write it replaces in **every recorded
-//! field** -- the same `continuity_counter` (so the two writes are a
-//! multiple of 16 apart), the same header flags and PID, and the same
-//! adaptation field (same length and the same bytes, so a packet carrying a
-//! PCR, a discontinuity indicator or any other adaptation field must match
-//! that field byte for byte). That is the real residual: a module that
-//! duplicates one packet and drops another can remain undetected only by
-//! reproducing every recorded field of the packet it replaces, and only when
-//! the pair is outside the 16-packet window. Two plain payload-only packets
-//! of the same stream (same flags, no adaptation field, counter a multiple
-//! of 16 apart, differing only in payload) satisfy this -- the payload is not
-//! compared because descrambling legitimately changes it.
+//! the last 16 written packets by write order. A sequence **aged out** of
+//! the window has an unknown identity: its read-back is delivered, advances
+//! the drain and is **never** reported as `Identity` (#5124: absence of
+//! evidence is not evidence of a fault). Within the window, a duplicate and
+//! a compensating drop more than 16 packets apart stay invisible when the
+//! returned packet matches the write it replaces in every kept field: the
+//! same `continuity_counter` (so the two writes are a multiple of 16 apart),
+//! the same header flags and PID, the same adaptation-field presence and
+//! signal flags only -- the clocks may freely differ, so a PCR-stamped stream
+//! no longer gives the identity a per-packet discriminator. That is the real
+//! residual: a substitution is caught only when the returned packet differs
+//! from the write it replaces in a kept field, and only inside the 16-packet
+//! window. Two plain payload-only packets of the same stream (same flags, no
+//! adaptation field, counter a multiple of 16 apart, differing only in
+//! payload) satisfy this -- the payload is not compared because descrambling
+//! legitimately changes it.
 //!
 //! A read-back is classified ([`ReadBack`], #5115): a write of the slot
 //! PID's **current** owner is `ReadBack::Delivered` (delivered to each
@@ -1484,15 +1493,24 @@ pub enum ReadBack {
     },
     /// The returned packet's identity is not the one the stream **wrote**
     /// for the sequence (and packet position within it) it would deliver
-    /// (#5122, #5123): the module did not return a faithful echo of what it
-    /// was given. The identity is every field a module returns unchanged and
-    /// only those: the `continuity_counter` (ISO/IEC 13818-1 §2.4.3.3, 4
-    /// bits), `payload_unit_start_indicator`, `transport_priority`,
-    /// `adaptation_field_control`, the `PID`, and the adaptation-field bytes
-    /// (a PCR there is 42 bits of near-unique identity). The payload and
-    /// `transport_scrambling_control` are not compared (descrambling changes
-    /// them). A duplicated packet shows a different identity from the write
-    /// it replaces, so a module that duplicates one packet and drops another
+    /// (#5122, #5123, #5124): the module did not return a faithful echo of
+    /// what it was given. The identity is every field a conforming module
+    /// returns unchanged and only those (the conformance pass over
+    /// ISO/IEC 13818-1 §2.4.3.4/§2.4.3.5, #5124): the
+    /// `continuity_counter` (4 bits, §2.4.3.3), `payload_unit_start_indicator`,
+    /// `transport_priority`, `adaptation_field_control`, the `PID` (Table
+    /// 2-2), whether the packet carries a non-empty adaptation field (Table
+    /// 2-6), and the five adaptation-field signal flags that steer PMT-CA
+    /// signalling: `discontinuity_indicator`, `random_access_indicator`,
+    /// `elementary_stream_priority_indicator`, `splicing_point_flag` and
+    /// `transport_private_data_flag`. Not in the identity: the payload,
+    /// `transport_scrambling_control` (descrambling changes them), the PCR
+    /// and OPCR (a conforming module may restamp a clock), `splice_countdown`,
+    /// the private-data bytes, the adaptation-field extension, the clock
+    /// flags, the adaptation-field length and the stuffing bytes (all of
+    /// which a conforming module may alter). A duplicated packet shows a
+    /// different identity from the write it replaces when it differs in a
+    /// kept field, so a module that duplicates one packet and drops another
     /// -- whose read-back counts still match -- is caught here, which
     /// counting alone cannot do. The packet is delivered to **no** service
     /// and advances nothing, so a quarantine it would otherwise have released
@@ -1500,18 +1518,19 @@ pub enum ReadBack {
     /// the slot stream.
     ///
     /// **The window and the residual:** the written identity is remembered
-    /// for the last 16 written packets, so the comparison holds within a
-    /// 16-packet window. The 4-bit counter alone wraps every 16 packets; the
-    /// widened identity raises the bar: a duplicate and a compensating drop
-    /// separated by more than 16 packets stay invisible **only** when the
-    /// returned packet is identical to the write it replaces in every
-    /// recorded field -- the same counter (a multiple of 16 apart), the same
-    /// header flags and PID, and the same adaptation field bytes (so a PCR
-    /// or discontinuity indicator must match byte for byte). Two plain
-    /// payload-only packets of the stream that differ only in payload and are
-    /// 16-counter-cycles apart are such a pair. The identity is compared with
-    /// the bytes **written** for the sequence, so the rules that keep a
-    /// conforming stream quiet hold by construction: a no-payload packet
+    /// for the last 16 written packets by write order. A sequence that has
+    /// aged out of the window is **unknown**, not a mismatch (#5124): its
+    /// read-back is delivered and advances the drain and is never reported
+    /// `Identity`. Inside the window, a duplicate and a compensating drop
+    /// more than 16 packets apart stay invisible **only** when the returned
+    /// packet is identical to the write it replaces in every kept field --
+    /// the same counter (a multiple of 16 apart), the same header flags and
+    /// PID, the same adaptation-field presence and signal flags -- the clocks
+    /// and other droppable fields may differ. Two plain payload-only packets
+    /// of the stream that differ only in payload and are 16-counter-cycles
+    /// apart are such a pair. The identity is compared with the bytes
+    /// **written** for the sequence, so the rules that keep a conforming
+    /// stream quiet hold by construction: a no-payload packet
     /// (`adaptation_field_control` `'10'`) leaves the counter as the writer
     /// sent it; a duplicate the writer sends with the same counter is
     /// delivered (both writes carried it); the null PID (`0x1FFF`) has no
@@ -1850,11 +1869,6 @@ fn unpack_seq(value: u64) -> (Pid, u64) {
 /// [`IDENTITY_WINDOW`] written counters by write sequence.
 const IDENTITY_WINDOW: usize = 16;
 
-/// The largest adaptation-field slice kept in a written packet's
-/// [`PacketFingerprint`]: enough to carry a PCR (6 bytes), a discontinuity
-/// indicator and the stuffing after them.
-const FINGERPRINT_ADAPTATION_BYTES: usize = 16;
-
 /// Offset of the flags/PID-high byte within the 4-byte TS header
 /// (ISO/IEC 13818-1 §2.4.3.2 Table 2-2, byte 1).
 const TS_HEADER_FLAGS_BYTE: usize = 1;
@@ -1896,23 +1910,43 @@ struct RingEntry {
     fingerprint: PacketFingerprint,
 }
 
-/// The read-back identity of one written TS packet (#5123): the fields a
-/// conforming module returns unchanged, and only those.
+/// The read-back identity of one written TS packet (#5123, #5124): the
+/// fields a conforming module returns unchanged, and only those.
 ///
 /// A module returns a packet either unmodified or descrambled (EN 50221
 /// §6.2, TS 103 205 §5.2): descrambling rewrites the payload and clears
-/// `transport_scrambling_control`, and changes nothing else. The
-/// fingerprint records the rest of the packet that a module cannot
-/// legitimately alter, so a substitution has to match more than the 4-bit
-/// counter:
+/// `transport_scrambling_control`. A conformance pass over ISO/IEC 13818-1
+/// §2.4.3.4/§2.4.3.5 (#5124) then narrows what else a **conforming** module
+/// may alter, because a detector that fires on conforming hardware is worse
+/// than no detector (a report a host learns to ignore is still there when
+/// the detector is finally right):
 ///
-/// - the `continuity_counter` (4 bits, ISO/IEC 13818-1 §2.4.3.3);
-/// - `payload_unit_start_indicator`, `transport_priority` and
-///   `adaptation_field_control`;
-/// - the `PID` (constant per slot PID stream, but free to check);
-/// - the adaptation field bytes (length byte and the field proper, up to
-///   [`FINGERPRINT_ADAPTATION_BYTES`] bytes): an adaptation field is not
-///   scrambled, and a PCR there is 42 bits of near-unique identity.
+/// - **kept**: `continuity_counter` (§2.4.3.3, 4 bits: counted in the
+///   write-order stream), `payload_unit_start_indicator` (§2.4.3.2 Table
+///   2-2), `adaptation_field_control` (Table 2-2), `transport_priority`
+///   (Table 2-2: payload priority, packet data), and the `PID` (Table 2-2).
+///   None of these is a clock or a segmenter signal: a conforming module
+///   returns them unchanged.
+/// - **kept, adaptation field**: the presence of a non-empty adaptation
+///   field (`adaptation_field_length != 0`, Table 2-6) and the five
+///   continuation flags that steer the PMT-CA signalling a CICAM
+///   generates: `discontinuity_indicator`, `random_access_indicator`,
+///   `elementary_stream_priority_indicator`, `splicing_point_flag`,
+///   `transport_private_data_flag`. A module that restamps a clock does
+///   not clear a splice or private-data signal it must not remove.
+/// - **dropped**: `program_clock_reference_base`/`_extension` (a PCR is
+///   the system clock sample; §2.4.3.5 does not forbid a module rewriting
+///   it and restamping is ordinary CAM behaviour — the #5124 finding),
+///   `original_program_clock_reference_base`/`_extension` (a clock, restamped
+///   with the PCR it accompanies), `splice_countdown` (advances on each
+///   packet of a splicing PID, so a multi-packet splice changes it),
+///   `transport_private_data_*` (an opaque container: a module may carry
+///   private bytes), the `adaptation_field_extension_flag` and the
+///   extension it announces (a remultiplexing signal: `ltw_offset`,
+///   `piecewise_rate`, seamless splice), `OPCR_flag`/`PCR_flag` (restamping
+///   sets or clears a clock flag), `adaptation_field_length` (a restamp
+///   re-sizes the field), and every stuffing byte (padding, not data —
+///   `stuffing_byte` is 0xFF by §2.4.3.5 but a re-pad is not a fault).
 ///
 /// Not recorded: `transport_scrambling_control` (descrambling clears it),
 /// `transport_error_indicator` (the receiver's link flag, not the module's
@@ -1927,12 +1961,16 @@ struct PacketFingerprint {
     flags: u8,
     /// The packet's 13-bit `PID` (header bytes 1-2, low 13 bits).
     pid: u16,
-    /// The adaptation field length byte and the field proper, clamped to
-    /// [`FINGERPRINT_ADAPTATION_BYTES`] bytes; `adaptation_len` is how many
-    /// bytes of `adaptation` are present (`0` when there is no adaptation
-    /// field).
-    adaptation_len: u8,
-    adaptation: [u8; FINGERPRINT_ADAPTATION_BYTES],
+    /// The kept adaptation-field signal bits: bit 7 `discontinuity_indicator`,
+    /// bit 6 `random_access_indicator`, bit 5
+    /// `elementary_stream_priority_indicator`, bit 3 `splicing_point_flag`,
+    /// bit 1 `transport_private_data_flag` (ISO/IEC 13818-1 Table 2-6/2-7);
+    /// `0` when the packet carries no non-empty adaptation field or no
+    /// flags byte.
+    af_signals: u8,
+    /// Whether the packet carries a non-empty adaptation field
+    /// (`adaptation_field_length != 0`, Table 2-6).
+    has_adaptation: bool,
 }
 
 /// Mask of the `PID` high bits in header byte 1 (bits 4-0).
@@ -1956,6 +1994,26 @@ const FP_CC_MASK: u8 = 0x0F;
 const FP_FLAG_PUSI: u8 = 2;
 /// Shift from packed flags to the `priority` bit in `flags`.
 const FP_FLAG_PRIORITY: u8 = 1;
+/// Adaptation-field flags byte bit 7: `discontinuity_indicator`.
+const FP_AF_DISCONTINUITY_BIT: u8 = 0x80;
+/// Adaptation-field flags byte bit 6: `random_access_indicator`.
+const FP_AF_RANDOM_ACCESS_BIT: u8 = 0x40;
+/// Adaptation-field flags byte bit 5: `elementary_stream_priority_indicator`.
+const FP_AF_ES_PRIORITY_BIT: u8 = 0x20;
+/// Adaptation-field flags byte bit 3: `splicing_point_flag`.
+const FP_AF_SPLICING_POINT_BIT: u8 = 0x08;
+/// Adaptation-field flags byte bit 1: `transport_private_data_flag`.
+const FP_AF_PRIVATE_DATA_BIT: u8 = 0x02;
+/// The kept adaptation-field signal bits (ISO/IEC 13818-1 §2.4.3.4 Table
+/// 2-6/2-7: the flags a conforming module returns unchanged).
+const FP_AF_SIGNALS_MASK: u8 = FP_AF_DISCONTINUITY_BIT
+    | FP_AF_RANDOM_ACCESS_BIT
+    | FP_AF_ES_PRIORITY_BIT
+    | FP_AF_SPLICING_POINT_BIT
+    | FP_AF_PRIVATE_DATA_BIT;
+/// Offset of the adaptation-field flags byte (immediately after the
+/// adaptation_field_length byte) in a 188-byte TS packet.
+const TS_ADAPTATION_FLAGS_OFFSET: usize = TS_ADAPTATION_OFFSET + 1;
 
 impl PacketFingerprint {
     /// The fingerprint of one TS packet (written or returned) from its raw
@@ -1972,38 +2030,41 @@ impl PacketFingerprint {
         let afc = (b3 & FP_AFC_MASK) >> FP_AFC_SHIFT;
         let flags = (pusi << FP_FLAG_PUSI) | (priority << FP_FLAG_PRIORITY) | afc;
         let pid = (u16::from(b1 & FP_PID_HI_MASK) << FP_PID_HI_SHIFT) | u16::from(b2);
-        let mut adaptation = [0u8; FINGERPRINT_ADAPTATION_BYTES];
-        let adaptation_len = adaptation_field_len(packet);
-        let retained = usize::from(adaptation_len);
-        adaptation[..retained]
-            .copy_from_slice(&packet[TS_ADAPTATION_OFFSET..TS_ADAPTATION_OFFSET + retained]);
+        let (has_adaptation, af_signals) = adaptation_signals(packet);
         Some(Self {
             cc: b3 & FP_CC_MASK,
             flags,
             pid,
-            adaptation_len,
-            adaptation,
+            af_signals,
+            has_adaptation,
         })
     }
 }
 
-/// The number of adaptation-field bytes present in `packet` (the length byte
-/// and the field proper it announces), clamped to the packet body and to
-/// [`FINGERPRINT_ADAPTATION_BYTES`]; `0` when the packet carries no adaptation
-/// field. The adaptation-field bit of `adaptation_field_control` decides
-/// whether the field exists at all (ISO/IEC 13818-1 §2.4.3.2 Table 2-5).
-fn adaptation_field_len(packet: &[u8]) -> u8 {
-    if packet.len() < TS_PACKET_SIZE || packet[TS_HEADER_CC_BYTE] & FP_AFC_MASK == 0 {
-        return 0;
-    }
-    if (packet[TS_HEADER_CC_BYTE] & FP_AFC_MASK) >> FP_AFC_SHIFT & FP_AFC_ADAPTATION_BIT == 0 {
-        return 0;
+/// The kept adaptation-field part of the fingerprint: whether the packet
+/// carries a non-empty adaptation field, and its signal flags clamped to
+/// [`FP_AF_SIGNALS_MASK`]. `(false, 0)` when no adaptation field is present
+/// (the adaptation-field bit of `adaptation_field_control` is 0, Table 2-5)
+/// or the field is empty (`adaptation_field_length == 0`, Table 2-6).
+fn adaptation_signals(packet: &[u8]) -> (bool, u8) {
+    if packet.len() < TS_PACKET_SIZE
+        || (packet[TS_HEADER_CC_BYTE] & FP_AFC_MASK) >> FP_AFC_SHIFT & FP_AFC_ADAPTATION_BIT == 0
+    {
+        return (false, 0);
     }
     let length = usize::from(packet[TS_ADAPTATION_OFFSET]);
+    if length == 0 {
+        return (false, 0);
+    }
     let body = TS_PACKET_SIZE - TS_ADAPTATION_OFFSET;
     let total = (length + 1).min(body);
-    u8::try_from(total.min(FINGERPRINT_ADAPTATION_BYTES))
-        .unwrap_or(FINGERPRINT_ADAPTATION_BYTES as u8)
+    if total <= TS_ADAPTATION_FLAGS_OFFSET - TS_ADAPTATION_OFFSET {
+        return (false, 0);
+    }
+    (
+        true,
+        packet[TS_ADAPTATION_FLAGS_OFFSET] & FP_AF_SIGNALS_MASK,
+    )
 }
 
 /// One slot PID's read-back identity window (ISO/IEC 13818-1 §2.4.3.3).
@@ -2187,6 +2248,15 @@ struct StreamState {
     /// set) is consumed one packet per read-back, in order, and advances the
     /// drain when its last packet matches.
     consumed_packets: u8,
+    /// The packet count of the write sequence currently being consumed, once
+    /// learnt from the [`IDENTITY_WINDOW`] ring: `0` when unknown (#5124).
+    /// It is remembered because the ring ages one packet at a time: a
+    /// multi-packet emission whose earlier packets aged out still has a
+    /// known count, so its remaining packets keep draining one per read-back
+    /// against the right sequence (otherwise a late emission would misalign
+    /// onto the next sequence and report a conforming module). Reset with
+    /// `consumed_packets` when the sequence drains.
+    sequence_count: u8,
 }
 
 impl StreamState {
@@ -2258,10 +2328,11 @@ impl StreamState {
     }
 
     /// Record one **written** packet on this stream in write order: the
-    /// packet's fingerprint (#5123: its `continuity_counter`, the three
-    /// non-PID header fields, the PID and the adaptation field) is stored in
-    /// `recent` at the packet's write-order index, so a read-back is
-    /// compared with what this stream **wrote**.
+    /// packet's fingerprint (#5123, #5124: its `continuity_counter`, the
+    /// three non-PID header fields, the PID, adaptation-field presence and
+    /// the kept adaptation-field signal flags) is stored in `recent` at the
+    /// packet's write-order index, so a read-back is compared with what this
+    /// stream **wrote**.
     ///
     /// A write sequence is one packet for `write_packet_into`, and may be a
     /// multi-packet emission (the synthesised CAT set, #5123) for
@@ -2290,27 +2361,38 @@ impl StreamState {
         self.written_packets = self.written_packets.saturating_add(1);
     }
 
-    /// The fingerprint written for the packet at `index` within the write
-    /// sequence `target`, from the `recent` ring: scans the last
-    /// [`IDENTITY_WINDOW`] written packets for the one matching. `None` when
-    /// that packet has aged out of the window.
-    fn expected_fingerprint(&self, target: u64, index: u8) -> Option<PacketFingerprint> {
-        self.recent
-            .iter()
-            .flatten()
-            .find_map(|e| (e.counter == target && e.index == index).then_some(e.fingerprint))
+    /// What the `recent` ring knows about the packet at `index` within the
+    /// write sequence `target`: its `count` and its `fingerprint`. `count`
+    /// lives on every ring entry of the sequence, so it is known even when
+    /// the packet `index` itself has aged out; `fingerprint` is `None` then.
+    /// `None` from this method means the whole sequence has aged out (no
+    /// entry with `e.counter == target` survives in the window).
+    fn written_packet(&self, target: u64, index: u8) -> Option<(u8, Option<PacketFingerprint>)> {
+        let mut count: Option<u8> = None;
+        let mut fingerprint: Option<PacketFingerprint> = None;
+        for e in self.recent.iter().flatten() {
+            if e.counter == target {
+                count = count.or(Some(e.count));
+                if e.index == index {
+                    fingerprint = Some(e.fingerprint);
+                }
+            }
+        }
+        count.map(|c| (c, fingerprint))
     }
 
     /// Check one read-back against the written stream for the sequence
     /// `target` and the packet index `index` within it it would deliver
-    /// (#5122, #5123).
+    /// (#5122, #5123, #5124).
     ///
     /// The returned packet is faithful when its fingerprint equals the one
     /// the stream **wrote** for that packet (the `recent` ring): the
     /// `continuity_counter` (ISO/IEC 13818-1 §2.4.3.3), `pusi`, transport
-    /// priority, `adaptation_field_control`, PID and the adaptation-field
-    /// bytes. Descrambling is not a mismatch: the payload and
-    /// `transport_scrambling_control` are not in the fingerprint.
+    /// priority, `adaptation_field_control`, the PID and the kept
+    /// adaptation-field signal flags (see [`PacketFingerprint`]). Descrambling
+    /// is not a mismatch: the payload and `transport_scrambling_control` are
+    /// not in the fingerprint, and neither are the clock, splicing and
+    /// extension fields a conforming module may restamp (#5124).
     ///
     /// Any difference is `Misplaced`: a duplicate or a drop in any recorded
     /// field, so the returned stream is not a faithful echo of the written
@@ -2320,7 +2402,8 @@ impl StreamState {
     ///
     /// Unconstrained (`Faithful`): a stream with no observed write
     /// (`started == false`, a seeded stream whose writes were never seen),
-    /// and a written packet no longer in the [`IDENTITY_WINDOW`] ring.
+    /// and a written packet no longer in the [`IDENTITY_WINDOW`] ring — a
+    /// packet that aged out is not evidence of a substitution (#5124).
     fn identity_of(
         &self,
         target: u64,
@@ -2330,14 +2413,11 @@ impl StreamState {
         if !self.identity.started {
             return IdentityVerdict::Faithful;
         }
-        let Some(expected) = self.expected_fingerprint(target, index) else {
+        let Some((_, expected)) = self.written_packet(target, index) else {
             return IdentityVerdict::Faithful;
         };
-        let Some(got_fp) = got else {
-            return IdentityVerdict::Misplaced {
-                expected: ContinuityCounter::from_wire_masked(expected.cc),
-                got: ContinuityCounter::from_wire_masked(expected.cc),
-            };
+        let (Some(expected), Some(got_fp)) = (expected, got) else {
+            return IdentityVerdict::Faithful;
         };
         if got_fp == expected {
             return IdentityVerdict::Faithful;
@@ -2346,15 +2426,6 @@ impl StreamState {
             expected: ContinuityCounter::from_wire_masked(expected.cc),
             got: ContinuityCounter::from_wire_masked(got_fp.cc),
         }
-    }
-
-    /// How many packets the write sequence `target` has, from the `recent`
-    /// ring. `None` when the sequence has aged out of the window.
-    fn sequence_packet_count(&self, target: u64) -> Option<u8> {
-        self.recent
-            .iter()
-            .flatten()
-            .find_map(|e| (e.counter == target).then_some(e.count))
     }
 
     /// Advance the drain position by one delivered sequence (#5110): the
@@ -2377,6 +2448,7 @@ impl StreamState {
         }
         self.delivered = next.min(self.issued);
         self.consumed_packets = 0;
+        self.sequence_count = 0;
     }
 
     /// The sequence the next current-owner read-back would deliver (stepping
@@ -2426,15 +2498,32 @@ impl StreamState {
             // The packet of the sequence this read-back answers: a
             // single-packet write has index 0; a multi-packet emission (the
             // synthesised CAT set, #5123) is consumed one packet per read-back
-            // in order. A sequence whose packets aged out of the identity
-            // window is still counted (its packet count is limited by the
-            // ring, #5123); an unknown count is treated as one packet.
-            let count = self.sequence_packet_count(target).unwrap_or(1);
+            // in order. The sequence's packet count comes from the ring: the
+            // count of the sequence in progress is remembered in
+            // `sequence_count` (ring entries of one sequence age out one by
+            // one, so the count must survive them, #5124). When the packet's
+            // fingerprint has aged out, its identity is **unknown**, not a
+            // mismatch (#5124): the read-back is delivered and consumes its
+            // slot in the sequence exactly as a faithful return would, so
+            // ageing out can never produce an identity report. When the
+            // whole sequence is unknown (no ring entry at all, count 0), it
+            // advances in one read-back: absence of evidence is not evidence
+            // of a fault.
             let index = self.consumed_packets;
+            let known = self.written_packet(target, index);
+            if index == 0 || self.sequence_count == 0 {
+                self.sequence_count = known.map_or(0, |(count, _)| count);
+            }
+            let count = if self.sequence_count != 0 {
+                self.sequence_count
+            } else {
+                1
+            };
             return match self.identity_of(target, index, got) {
                 IdentityVerdict::Faithful => {
                     if index.saturating_add(1) >= count {
                         self.consumed_packets = 0;
+                        self.sequence_count = 0;
                         self.deliver_one();
                     } else {
                         self.consumed_packets = index.saturating_add(1);
@@ -2463,6 +2552,7 @@ impl StreamState {
             self.lost.pop_front();
             self.delivered = self.delivered.max(head.end);
             self.consumed_packets = 0;
+            self.sequence_count = 0;
         }
     }
 
@@ -5587,29 +5677,38 @@ impl CiSlotMux {
     /// it would otherwise have released early stays held.
     ///
     /// **The returned packet's identity is checked against the written
-    /// stream** (#5122, #5123): the identity the module wrote for the
+    /// stream** (#5122, #5123, #5124): the identity the module wrote for the
     /// sequence (and packet position within it) a read-back would deliver is
-    /// compared with the packet's. The identity is the fields a module
-    /// returns unchanged: the `continuity_counter` (ISO/IEC 13818-1
+    /// compared with the packet's. The identity is the fields a conforming
+    /// module returns unchanged: the `continuity_counter` (ISO/IEC 13818-1
     /// §2.4.3.3), `payload_unit_start_indicator`, `transport_priority`,
-    /// `adaptation_field_control`, the `PID` and the adaptation-field bytes;
-    /// the payload and `transport_scrambling_control` are not compared
-    /// (descrambling changes them). A mismatch in any recorded field is
-    /// [`ReadBack::Identity`], delivered to **no** service and advancing
-    /// nothing, so a module whose duplicate and drop keep the count equal is
-    /// still caught. The identity is compared with the bytes **written** for
-    /// the sequence, so the rules of §2.4.3.3 and §2.4.3.5 are honoured by
-    /// construction: a no-payload packet does not increment the counter, a
-    /// writer duplicate with the same counter is legal once, the null PID has
-    /// no continuity, and a signalled discontinuity is written as-is. Every
-    /// packet of a multi-packet write sequence (the synthesised CAT set) is
-    /// recorded and matched in order. **The window and the residual:** the
-    /// identity is remembered for the last 16 written packets, so the
-    /// comparison holds within a 16-packet window; a duplicate and a
-    /// compensating drop more than 16 packets apart stay invisible only when
-    /// the returned packet matches the write it replaces in every recorded
-    /// field (same counter a multiple of 16 apart, same flags, PID and
-    /// adaptation field).
+    /// `adaptation_field_control`, the `PID`, whether the packet carries a
+    /// non-empty adaptation field, and the five adaptation-field signal flags
+    /// (`discontinuity_indicator`, `random_access_indicator`,
+    /// `elementary_stream_priority_indicator`, `splicing_point_flag`,
+    /// `transport_private_data_flag`); the payload,
+    /// `transport_scrambling_control` and the fields a conforming module may
+    /// alter (the PCR and OPCR, `splice_countdown`, the private-data bytes,
+    /// the adaptation-field extension, the clock flags, the adaptation-field
+    /// length and the stuffing) are not compared (§2.4.3.4/§2.4.3.5). A
+    /// mismatch in any kept field is [`ReadBack::Identity`], delivered to
+    /// **no** service and advancing nothing, so a module whose duplicate and
+    /// drop keep the count equal is still caught when the returned packet
+    /// differs in a kept field. The identity is compared with the bytes
+    /// **written** for the sequence, so the rules of §2.4.3.3 and §2.4.3.5
+    /// are honoured by construction: a no-payload packet does not increment
+    /// the counter, a writer duplicate with the same counter is legal once,
+    /// the null PID has no continuity, and a signalled discontinuity is
+    /// written as-is. Every packet of a multi-packet write sequence (the
+    /// synthesised CAT set) is recorded and matched in order. **The window
+    /// and the residual:** the identity is remembered for the last 16
+    /// written packets by write order; a sequence that has aged out is
+    /// unknown, not a mismatch -- its read-back is delivered, advances the
+    /// drain and is never reported `Identity` (#5124). Inside the window a
+    /// duplicate and a compensating drop more than 16 packets apart stay
+    /// invisible only when the returned packet matches the write it replaces
+    /// in every kept field (same counter a multiple of 16 apart, same flags,
+    /// PID, adaptation-field presence and signal flags).
     ///
     /// Otherwise the slot PID is resolved through the inverse map, the
     /// original PID restored in the header, and `on_delivery` is called once
@@ -6413,6 +6512,21 @@ mod tests {
         None
     }
 
+    /// Record the written packet of a sequence issued by `seqs.next` on
+    /// `slot_pid`: one 188-byte payload packet carrying `cc`, as the write
+    /// path records it. The unit tests below issue sequences directly (no
+    /// write path), so the identity ring holds nothing for them unless this
+    /// is called; without a written packet a sequence is *unknown* to the
+    /// identity check (#5124) and a read-back is delivered without
+    /// advancing.
+    fn record_written(seqs: &mut SeqStreams, slot_pid: Pid, counter: u64, cc: u8) {
+        let mut packet = vec![0x11u8; TS_PACKET_SIZE];
+        packet[TS_HEADER_FLAGS_BYTE] = 0x40 | ((slot_pid.value() >> 8) as u8 & FP_PID_HI_MASK);
+        packet[TS_HEADER_PID_LO_BYTE] = slot_pid.value() as u8;
+        packet[TS_HEADER_CC_BYTE] = 0x10 | (cc & FP_CC_MASK);
+        seqs.record_write(slot_pid, counter, 0, 1, &packet);
+    }
+
     /// One read-back advances the drain position by exactly one sequence,
     /// however many packets are in flight.
     #[test]
@@ -6562,8 +6676,11 @@ mod tests {
         }
         assert!(seqs.is_drained(SLOT, Watermark(3)));
         // A new owner writes one packet: counter 4 (the old owner's packet 2
-        // was written before it, so read-back returns 2 first).
+        // was written before it, so read-back returns 2 first). Record the
+        // written packet as the write path does, so the new owner's sequence
+        // is in the identity ring.
         seqs.next(SLOT).unwrap();
+        record_written(&mut seqs, SLOT, 4, 0);
         // The first read-back is the old owner's stale packet 2: it consumes
         // `stale` and does not advance `delivered` past 3, and is reported
         // stale (delivered to no current owner, #5115).
@@ -6644,6 +6761,7 @@ mod tests {
         seqs.note_bound(SLOT, SourceId::new(2), Pid::from_const(0x0100));
         assert_eq!(seqs.streams[&SLOT].stale_origin, None, "another owner");
         seqs.next(SLOT).unwrap();
+        record_written(&mut seqs, SLOT, 3, 0);
         // The old owner's two stale packets, then the new owner's write.
         assert_eq!(
             seqs.complete_read_back(SLOT, untracked_cc()),

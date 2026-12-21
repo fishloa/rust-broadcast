@@ -56,20 +56,26 @@
 //!    identity is not the one the stream **wrote** for the sequence it would
 //!    deliver, #5122, #5123 -- delivered to no service, advancing nothing and
 //!    releasing no quarantine) or `Undelivered` (a slot PID nothing was ever
-//!    written to). The identity is the fields a module returns unchanged:
-//!    the `continuity_counter`, the `pusi`/priority/`adaptation_field_control`
-//!    flags, the `PID` and the adaptation-field bytes (not the payload or
-//!    `transport_scrambling_control`, which descrambling changes). `Duplicate`,
-//!    `Drop` and `Reorder` operations model a non-conforming module (TS 103
-//!    205 §5.2); the returned packet carries the written fingerprint for a
-//!    faithful `ReadBack`, a repeated or skipped counter for
-//!    `Duplicate`/`Reorder` (so the identity check fires), and `Write`
-//!    produces conforming payload, no-payload (`'10'`) and
-//!    discontinuity-signalled packets so the check is exercised on a
-//!    conforming stream too (it must stay quiet). The safety invariant (1) is
-//!    asserted unchanged throughout. Counting read-backs alone cannot
-//!    distinguish a duplicate-and-drop pair whose counts cancel out from a
-//!    conforming return: the packet identity does (#5122, #5123).
+//!    written to). The identity is the fields a conforming module returns
+//!    unchanged: the `continuity_counter`, the
+//!    `pusi`/priority/`adaptation_field_control` flags, the `PID`, whether the
+//!    packet carries a non-empty adaptation field, and the kept
+//!    adaptation-field signal flags (not the payload or
+//!    `transport_scrambling_control`, which descrambling changes, and not the
+//!    PCR or the other fields a conforming module may alter, #5124). A packet
+//!    that aged out of the 16-written-packet window is unknown, not a
+//!    mismatch (#5124). `Duplicate`, `Drop` and `Reorder` operations model a
+//!    non-conforming module (TS 103 205 §5.2); the returned packet carries
+//!    the written fingerprint for a faithful `ReadBack`, a repeated or skipped
+//!    counter for `Duplicate`/`Reorder` (so the identity check fires), and
+//!    `Write` produces conforming payload, no-payload (`'10'`),
+//!    discontinuity-signalled and PCR-bearing (restamped on read-back)
+//!    packets so the check is exercised on a conforming stream too (it must
+//!    stay quiet). The safety invariant (1) is asserted unchanged throughout.
+//!    Counting read-backs alone cannot distinguish a duplicate-and-drop pair
+//!    whose counts cancel out from a conforming return: the packet identity
+//!    does (#5122, #5123). A multi-packet CAT set (variant 3) exercises the
+//!    per-packet emission recording and its ageing (#5123, #5124).
 //! 5. **Update detection**: an `Add` on a selected key is `AlreadyHeld` iff
 //!    the PMT content is unchanged and `Updated` iff it changed; a selected
 //!    service's audio PID is bound.
@@ -283,7 +289,7 @@ impl<'a> Cursor<'a> {
             6 => Some(Op::LateLoss { src, pid }),
             7 => Some(Op::SetCat {
                 src,
-                variant: b / HOLDERS % 3,
+                variant: b / HOLDERS % 4,
             }),
             8 => Some(Op::WriteCat { src }),
             9 => Some(Op::WriteEmm { src }),
@@ -394,10 +400,22 @@ fn cat_emm_pid(variant: u8) -> Option<Pid> {
 }
 
 /// A CAT: one EMM descriptor for variants 0 and 1, an empty CAT (no
-/// `CA_descriptor`) for variant 2.
+/// `CA_descriptor`) for variant 2, and a **multi-packet** CAT for variant 3
+/// (60 `CA_descriptor` entries: the synthesised CAT set then spans several
+/// `0x0001` packets under one write sequence, #5123, #5124).
 fn cat_for(variant: u8) -> Vec<u8> {
     let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
-    if let Some(emm) = cat_emm_pid(variant) {
+    if variant % 4 == 3 {
+        // 60 `CA_descriptor` entries for the one EMM PID with distinct
+        // `ca_system_id`s: each `(ca_system_id, slot_pid)` is a distinct slot
+        // CAT entry, so the CAT section is far past one 183-byte payload and
+        // the synthesised CAT set spans several `0x0001` packets under one
+        // write sequence (#5123, #5124). The EMM PID is the one the variant
+        // records.
+        for i in 0..60u16 {
+            body.extend_from_slice(&ca_descriptor(CA_SYSTEM + i, EMM));
+        }
+    } else if let Some(emm) = cat_emm_pid(variant) {
         body.extend_from_slice(&ca_descriptor(CA_SYSTEM, emm));
     }
     let section_length = body.len() - 3 + 4;
@@ -409,10 +427,10 @@ fn cat_for(variant: u8) -> Vec<u8> {
 }
 
 /// Rebuild a returned packet from a written packet's captured fingerprint
-/// (`#5123`): the header flags, slot PID and adaptation field of the write,
-/// with the counter the read-back op chooses. The payload and the scrambling
-/// control are not part of the identity, so the read-back is a packet with
-/// the same recorded fields as the write.
+/// (`#5123`, `#5124`): the header flags, slot PID and kept adaptation-field
+/// signals of the write, with the counter the read-back op chooses. The
+/// payload and the scrambling control are not part of the identity, so the
+/// read-back is a packet with the same recorded fields as the write.
 fn echo_fingerprint(fp: &ModelFingerprint, cc: u8, slot: Pid) -> Vec<u8> {
     let mut p = vec![0u8; TS_PACKET_SIZE];
     let b1 = (if fp.pusi { 0x40 } else { 0 })
@@ -422,8 +440,20 @@ fn echo_fingerprint(fp: &ModelFingerprint, cc: u8, slot: Pid) -> Vec<u8> {
     p[2] = slot.value() as u8;
     p[3] = (fp.afc << 4) | (cc & 0x0F);
     p[0] = TS_SYNC_BYTE;
-    let len = usize::from(fp.adaptation_len);
-    p[4..4 + len].copy_from_slice(&fp.adaptation[..len]);
+    if fp.has_adaptation {
+        // A non-empty adaptation field: the flags byte carries the kept
+        // signals. A write that carried a PCR is echoed with a **restamped**
+        // PCR (a different value, #5124): a conforming module may rewrite
+        // the clock, and the identity must not cover it.
+        if fp.has_pcr {
+            p[4] = 7;
+            p[5] = fp.af_signals | 0x10;
+            p[6..12].copy_from_slice(&[0xAB, 0xCD, 0xEF, 0x12, 0x34, 0x56]);
+        } else {
+            p[4] = 1;
+            p[5] = fp.af_signals;
+        }
+    }
     p
 }
 
@@ -476,17 +506,40 @@ fn packet_no_payload(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
     p
 }
 
+/// A payload packet (`adaptation_field_control` `'11'`) whose adaptation
+/// field carries a PCR and the kept signal flags the fingerprint records
+/// (`random_access_indicator`, `elementary_stream_priority_indicator` and
+/// `splicing_point_flag`): `adaptation_field_length` 7, flags byte
+/// `0x10 | 0x40 | 0x20 | 0x08` = `0x78`, then the 6-byte PCR. A conforming
+/// module may restamp the PCR (§2.4.3.5, #5124); the kept flags must match.
+fn packet_with_pcr(pid: Pid, cc: u8, pcr: [u8; 6]) -> Vec<u8> {
+    let mut p = vec![0x11u8; TS_PACKET_SIZE];
+    let header = TsHeader::parse(&[
+        TS_SYNC_BYTE,
+        0x40 | ((pid.value() >> 8) as u8 & 0x1F),
+        pid.value() as u8,
+        0x30 | (cc & 0x0F),
+    ])
+    .unwrap();
+    p[..4].copy_from_slice(&header.to_bytes());
+    p[4] = 7;
+    p[5] = 0x78;
+    p[6..12].copy_from_slice(&pcr);
+    p
+}
+
 fn seq_for(slot: Pid, counter: u64) -> PacketSeq {
     PacketSeq::from_raw((u64::from(slot.value()) << 48) | counter)
 }
 
 /// Per tracked slot PID: the exact packet accounting.
-/// The model's copy of the written packet identity the mux records (#5123):
-/// the header flags, PID, continuity counter and adaptation field of one
-/// written packet, reduced exactly as the mux's own fingerprint is. Kept as
-/// the fields the mux compares, so a faithful read-back rebuilds a packet
-/// that matches and an anomaly differs in a recorded field.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The model's copy of the written packet identity the mux records (#5123,
+/// #5124): the header flags, PID, continuity counter and the KEPT
+/// adaptation-field signals of one written packet, reduced exactly as the
+/// mux's own fingerprint is. Kept as the fields the mux compares, so a
+/// faithful read-back rebuilds a packet that matches and an anomaly differs
+/// in a recorded field.
+#[derive(Debug, Clone, Copy)]
 struct ModelFingerprint {
     /// `pusi` bit of header byte 1.
     pusi: bool,
@@ -498,12 +551,39 @@ struct ModelFingerprint {
     pid: Pid,
     /// The continuity counter.
     cc: u8,
-    /// The adaptation field bytes (length byte and field proper, the same
-    /// first 16 bytes the mux keeps).
-    adaptation: [u8; 16],
-    /// How many bytes of `adaptation` are present.
-    adaptation_len: u8,
+    /// The kept adaptation-field signal flags (`discontinuity_indicator`,
+    /// `random_access_indicator`, `elementary_stream_priority_indicator`,
+    /// `splicing_point_flag`, `transport_private_data_flag`; the mux's
+    /// `FP_AF_SIGNALS_MASK`, #5124).
+    af_signals: u8,
+    /// Whether the packet carries a non-empty adaptation field
+    /// (`adaptation_field_length != 0`).
+    has_adaptation: bool,
+    /// Whether the packet's adaptation field carries a PCR (the `PCR_flag`
+    /// bit and a 6-byte field behind it). This is echo metadata only: the
+    /// mux does NOT compare the PCR (#5124), so it is excluded from
+    /// `PartialEq` (see the impl below).
+    has_pcr: bool,
 }
+
+impl PartialEq for ModelFingerprint {
+    /// Compares exactly the fields the mux's own fingerprint compares
+    /// (`PacketFingerprint`): the header flags, `afc`, PID, continuity
+    /// counter, adaptation-field presence and kept signal flags. `has_pcr`
+    /// is echo metadata, not an identity field (#5124: a PCR is a clock a
+    /// conforming module may restamp, so the identity never covers it).
+    fn eq(&self, other: &Self) -> bool {
+        self.pusi == other.pusi
+            && self.priority == other.priority
+            && self.afc == other.afc
+            && self.pid == other.pid
+            && self.cc == other.cc
+            && self.af_signals == other.af_signals
+            && self.has_adaptation == other.has_adaptation
+    }
+}
+
+impl Eq for ModelFingerprint {}
 
 impl ModelFingerprint {
     fn of(packet: &[u8]) -> Self {
@@ -512,23 +592,18 @@ impl ModelFingerprint {
         let b3 = packet[3];
         let afc = (b3 >> 4) & 0x03;
         let pid = Pid::from_const(((u16::from(b1 & 0x1F)) << 8) | u16::from(b2));
-        let mut adaptation = [0u8; 16];
-        let adaptation_len = if b3 & 0x30 == 0 {
-            0
-        } else {
-            let length = usize::from(packet[4]);
-            let total = (length + 1).min(TS_PACKET_SIZE - 4).min(16);
-            adaptation[..total].copy_from_slice(&packet[4..4 + total]);
-            total as u8
-        };
+        let has_adaptation = b3 & 0x30 != 0 && packet[4] != 0;
+        let af_signals = if has_adaptation { packet[5] & 0xEA } else { 0 };
+        let has_pcr = has_adaptation && packet[5] & 0x10 != 0 && packet[4] >= 7;
         Self {
             pusi: b1 & 0x40 != 0,
             priority: b1 & 0x20 != 0,
             afc,
             pid,
             cc: b3 & 0x0F,
-            adaptation,
-            adaptation_len,
+            af_signals,
+            has_adaptation,
+            has_pcr,
         }
     }
 }
@@ -592,10 +667,26 @@ struct SlotModel {
     /// The `(src, pid)` whose selection quarantined the slot PID: the owner
     /// whose timeout leaves stale credit.
     quarantine_origin: Option<(u8, Pid)>,
-    /// Per write counter: the packet fingerprint written for that sequence
-    /// (`#5123`), the model's own copy of the mux's record. The read-back
+    /// Per `(write counter, packet index)`: the packet fingerprint written
+    /// for that packet (`#5123`, `#5124`), the model's own copy of the mux's
+    /// record. A multi-packet emission (the synthesised CAT set) has one entry
+    /// per packet, indexed in write order within the sequence. The read-back
     /// identity check compares the returned packet's fingerprint with it.
-    written_fp: BTreeMap<u64, ModelFingerprint>,
+    written_fp: BTreeMap<(u64, u8), ModelFingerprint>,
+    /// Per write counter: how many packets the emission had (`#5123`), so a
+    /// multi-packet sequence's remaining packets are consumed one per
+    /// read-back. Kept for the window like `written_fp` (the mux's
+    /// `written_packet` reads the count from any surviving ring entry).
+    written_count: BTreeMap<u64, u8>,
+    /// The last `IDENTITY_WINDOW` written packets in write order (the mux's
+    /// `recent` ring), so an aged-out packet's identity is unknown (#5124).
+    written_ring: VecDeque<(u64, u8)>,
+    /// How many packets of the next deliverable write sequence have been
+    /// consumed by read-back so far (`#5123`, `#5124`).
+    consumed_packets: u8,
+    /// The packet count of the write sequence currently being consumed, once
+    /// learnt from the ring: `0` when unknown (`#5124`).
+    sequence_count: u8,
     /// The returned stream has seen a write through the mux (the identity
     /// check is constrained; a seeded stream never wrote).
     identity_started: bool,
@@ -808,9 +899,14 @@ impl Model {
 
 impl SlotModel {
     /// The mux's stream was reset to a fresh one (`reset_if_exhausted`): its
-    /// identity record goes with it (`#5122`).
+    /// identity record goes with it (`#5122`, `#5124`).
     fn clear_identity(&mut self) {
         self.identity_started = false;
+        self.written_fp.clear();
+        self.written_count.clear();
+        self.written_ring.clear();
+        self.consumed_packets = 0;
+        self.sequence_count = 0;
     }
 
     /// The number of counters in `lost`.
@@ -926,15 +1022,32 @@ impl Model {
         );
         s.issued = c;
         s.in_flight.insert(c);
-        // The read-back identity expectation of this written packet: the
-        // packet's fingerprint (#5123: header flags, PID, continuity counter
-        // and adaptation field). Comparing with it (not a derived "previous +
-        // one") honours the no-payload, discontinuity and writer-duplicate
-        // rules by construction, and a source-side anomaly is written as-is.
-        s.written_fp.insert(c, ModelFingerprint::of(packet));
+        // The read-back identity expectation of every packet this write
+        // emitted (#5123, #5124): its fingerprint (header flags, PID,
+        // continuity counter, adaptation-field presence and kept signals).
+        // A single-packet write has one; a multi-packet emission (the
+        // synthesised CAT set) has one entry per packet, indexed in write
+        // order within the sequence. The ring holds the last
+        // `IDENTITY_WINDOW` written packets (not sequences): a packet aged
+        // out of it has an unknown identity, not a mismatched one (#5124).
+        let packets = packet.len() / TS_PACKET_SIZE;
+        let count = u8::try_from(packets).unwrap_or(u8::MAX).max(1);
+        s.written_count.insert(c, count);
+
+        for (index, pkt) in packet.chunks_exact(TS_PACKET_SIZE).enumerate() {
+            let index = u8::try_from(index).unwrap_or(u8::MAX);
+            s.written_fp.insert((c, index), ModelFingerprint::of(pkt));
+            s.written_ring.push_back((c, index));
+            if s.written_ring.len() > IDENTITY_WINDOW
+                && let Some(aged) = s.written_ring.pop_front()
+            {
+                s.written_fp.remove(&aged);
+            }
+        }
+        // A sequence with no surviving ring entry at all loses its count too.
+        s.written_count
+            .retain(|&seq, _| s.written_ring.iter().any(|&(c, _)| c == seq));
         s.identity_started = true;
-        let cut = c.saturating_sub(IDENTITY_WINDOW as u64 - 1);
-        s.written_fp.retain(|&k, _| k >= cut);
         self.pending.entry((src, pid)).or_default().push_back(seq);
     }
 
@@ -965,11 +1078,19 @@ impl Model {
         Some(next.min(s.issued))
     }
 
-    /// The fingerprint written for `seq` on `slot`, from the model's own
-    /// write record (`#5123`). `None` when the stream never wrote through the
-    /// mux (seeded) or the write fell out of the window.
-    fn written_fp(&self, slot: Pid, seq: u64) -> Option<ModelFingerprint> {
-        self.slots.get(&slot)?.written_fp.get(&seq).copied()
+    /// The fingerprint written for the packet at `index` of sequence `seq`
+    /// on `slot`, from the model's own write record (`#5123`, `#5124`).
+    /// `None` when the stream never wrote through the mux (seeded) or the
+    /// packet fell out of the window. Mirrors the mux's `written_packet`.
+    fn written_packet(
+        &self,
+        slot: Pid,
+        seq: u64,
+        index: u8,
+    ) -> Option<(u8, Option<ModelFingerprint>)> {
+        let s = self.slots.get(&slot)?;
+        let count = s.written_count.get(&seq).copied()?;
+        Some((count, s.written_fp.get(&(seq, index)).copied()))
     }
 
     /// The model's verdict for a read-back on `slot` whose returned packet
@@ -1021,6 +1142,7 @@ impl Model {
             fold_lost = true;
         }
         let target = next.min(s.issued);
+
         // A stream the mux never saw written (seeded, or reset to a fresh
         // stream) has no identity: the mux accepts any returned packet as
         // faithful, and so does the model.
@@ -1033,38 +1155,50 @@ impl Model {
             s.delivered.insert(target);
             return (ReadBackExpect::Current { cc: got.cc }, None);
         }
-        // The written fingerprint for the sequence the read-back would
-        // deliver: the model's own write record, or none when the write fell
-        // out of the identity window (unconstrained, like the mux).
-        let expected = s.written_fp.get(&target).copied();
-        // A write sequence further behind the write position than the
-        // identity window (or one the stream reset removed): no written
-        // fingerprint to compare against, the identity check is
-        // unconstrained.
-        let Some(expected) = expected else {
-            if fold_lost {
-                s.lost.remove(0);
-            }
-            s.drained_through = target;
-            s.in_flight.remove(&target);
-            s.delivered.insert(target);
-            return (ReadBackExpect::Current { cc: got.cc }, None);
+        // The packet of the sequence this read-back answers (#5123, #5124):
+        // a single-packet write has index 0; a multi-packet emission is
+        // consumed one packet per read-back, in order. The count is the
+        // sequence's, remembered once learnt from the ring (entries of one
+        // sequence age out one at a time); an unknown count is 1.
+        let index = s.consumed_packets;
+        let known_count = s.written_count.get(&target).copied();
+        if index == 0 || s.sequence_count == 0 {
+            s.sequence_count = known_count.unwrap_or(0);
+        }
+        let count = if s.sequence_count != 0 {
+            s.sequence_count
+        } else {
+            1
         };
-        if got != expected {
+        // The written fingerprint for the packet the read-back would deliver:
+        // the model's own write record, or none when the packet fell out of
+        // the identity window (unknown, like the mux -- not a mismatch).
+        let expected = s.written_fp.get(&(target, index)).copied();
+        let faithful = match expected {
+            Some(expected) => got == expected,
+            None => true,
+        };
+        if !faithful {
             return (
                 ReadBackExpect::Identity {
-                    expected: expected.cc,
+                    expected: expected.map_or(0, |e| e.cc),
                     got: got.cc,
                 },
                 None,
             );
         }
-        if fold_lost {
-            s.lost.remove(0);
+        if index.saturating_add(1) >= count {
+            if fold_lost {
+                s.lost.remove(0);
+            }
+            s.consumed_packets = 0;
+            s.sequence_count = 0;
+            s.drained_through = target;
+            s.in_flight.remove(&target);
+            s.delivered.insert(target);
+        } else {
+            s.consumed_packets = index.saturating_add(1);
         }
-        s.drained_through = target;
-        s.in_flight.remove(&target);
-        s.delivered.insert(target);
         (ReadBackExpect::Current { cc: got.cc }, None)
     }
 
@@ -1128,6 +1262,8 @@ impl Model {
             if a <= s.drained_through.saturating_add(1) {
                 s.lost.remove(0);
                 s.drained_through = s.drained_through.max(b);
+                s.consumed_packets = 0;
+                s.sequence_count = 0;
             } else {
                 break;
             }
@@ -1336,6 +1472,9 @@ pub struct Outcome {
     /// Conforming writes that signal `discontinuity_indicator` (the next
     /// counter is unconstrained, #5122).
     pub discontinuity_writes: usize,
+    /// Conforming writes whose adaptation field carries a PCR (a conforming
+    /// module may restamp the clock, #5124).
+    pub pcr_writes: usize,
     /// An identity anomaly read-back: the returned continuity counter was
     /// not the written one (#5122) -- a duplicate or a drop.
     pub identity_anomalies: usize,
@@ -1783,10 +1922,24 @@ fn reconcile(
                 }
             }
         } else if !model_q && mux_q {
+            let m = model.slots.get(&slot);
             return Err(format!(
                 "step {step} ({op:?}): slot PID {slot} quarantined in the mux but the model \
-                 holds no quarantine for it (in flight {:?})",
-                model.slots.get(&slot).map(|s| &s.in_flight)
+                 holds no quarantine for it (in flight {:?}); model issued {:?} drained {:?} \
+                 delivered {:?} lost {:?} stale {}/{} deadline {:?} seeded {} exh {} reset {} \
+                 wm {:?}",
+                m.map(|s| &s.in_flight),
+                m.map(|s| s.issued),
+                m.map(|s| s.drained_through),
+                m.map(|s| &s.delivered),
+                m.map(|s| &s.lost),
+                m.map_or(0, |s| s.stale_used),
+                m.map_or(0, |s| s.stale_credit),
+                m.and_then(|s| s.quarantine_deadline),
+                m.is_some_and(|s| s.seeded_ever),
+                m.is_some_and(|s| s.exhausted),
+                m.is_some_and(|s| s.reset_on_release),
+                mux.pid_watermark(slot),
             ));
         }
     }
@@ -2102,19 +2255,23 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 Op::Write { src, pid } => {
                     let source = src_of(src);
                     let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
-                    // The write's packet kind (#5122): a payload packet,
-                    // sometimes a no-payload packet (`'10'`, counter does not
-                    // increment) or a packet with `discontinuity_indicator`
-                    // (next counter unconstrained) -- a conforming source
-                    // stream, so the identity check must stay quiet for it.
-                    // The continuity counter is the one the model believes
-                    // the (src, pid) stream is on, kept across slot PID
-                    // reuse.
+                    // The write's packet kind (#5122, #5124): a payload
+                    // packet, sometimes a no-payload packet (`'10'`, counter
+                    // does not increment), a packet with
+                    // `discontinuity_indicator` (next counter unconstrained)
+                    // or a packet with an adaptation field carrying a PCR (a
+                    // conforming module may restamp the clock) -- a conforming
+                    // source stream, so the identity check must stay quiet
+                    // for it. The continuity counter is the one the model
+                    // believes the (src, pid) stream is on, kept across slot
+                    // PID reuse.
                     let n = model.next_write_no(src, p);
                     let kind = if n % 7 == 3 {
                         0
                     } else if n % 11 == 5 {
                         1
+                    } else if n % 7 == 6 {
+                        3
                     } else {
                         2
                     };
@@ -2122,6 +2279,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     let pkt = match kind {
                         0 => packet_no_payload(p, write_cc, 0x11),
                         1 => packet_discontinuity(p, write_cc, 0x11),
+                        3 => packet_with_pcr(p, write_cc, [0x12, 0x34, 0x56, 0x78, 0x9A, 0xBC]),
                         _ => packet(p, write_cc, 0x11),
                     };
                     // A PMT update can drop a PID the selection listed: the
@@ -2199,6 +2357,8 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                                 out.no_payload_writes += 1;
                             } else if kind == 1 {
                                 out.discontinuity_writes += 1;
+                            } else if kind == 3 {
+                                out.pcr_writes += 1;
                             }
                             out.writes += 1;
                         }
@@ -2300,7 +2460,10 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     // deliverable one. The slot was never written through the
                     // mux (seeded): any counter is accepted.
                     let next_seq = model.next_deliverable(slot);
-                    let written_fp = next_seq.and_then(|seq| model.written_fp(slot, seq));
+                    let index = model.slots.get(&slot).map_or(0, |s| s.consumed_packets);
+                    let written_fp = next_seq
+                        .and_then(|seq| model.written_packet(slot, seq, index))
+                        .and_then(|(_, fp)| fp);
                     // `Duplicate` is the module returning a packet again: a
                     // counter that differs from the written one for the
                     // sequence it would deliver (the previous counter), so
@@ -2800,12 +2963,11 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         let seq = seq.expect("step {step}: the synthesised CAT carries a sequence");
                         assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
                         // The synthesised CAT stream carries its own generated
-                        // continuity counter: the model takes the counter of
-                        // the last emitted packet from the bytes.
-                        let cat_pkt: &[u8; TS_PACKET_SIZE] = o[o.len() - TS_PACKET_SIZE..]
-                            .try_into()
-                            .expect("a whole CAT packet");
-                        model.write(seq, src, mpeg_ts::pid::well_known::CAT, cat_pkt);
+                        // continuity counter: the model takes every packet of
+                        // the emission (one write sequence, several 0x0001
+                        // packets for a multi-packet CAT set, #5123, #5124).
+                        assert_eq!(o.len() % TS_PACKET_SIZE, 0);
+                        model.write(seq, src, mpeg_ts::pid::well_known::CAT, &o);
                         out.writes += 1;
                         out.cam_input_writes += 1;
                     }
@@ -3057,7 +3219,7 @@ pub fn next_op(rng: &mut Rng) -> Op {
         19 => Op::LateLoss { src, pid },
         20 => Op::SetCat {
             src,
-            variant: ((r >> 48) as u8) % 3,
+            variant: ((r >> 48) as u8) % 4,
         },
         21 => Op::WriteCat { src },
         22 => Op::WriteEmm { src },
