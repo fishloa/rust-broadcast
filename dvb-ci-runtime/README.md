@@ -218,7 +218,12 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   change; it repeats at the sources' own cadence (every source CAT packet is
   answered with the whole set), with its own continuous `continuity_counter` on
   `0x0001` across version bumps, sources and sections (`slot_cat_packets()`
-  gives the next packet bytes).
+  gives the next packet bytes). The slot CAT slot PID (`0x0001`) is never
+  quarantined (#5117): its identity is fixed and the allocator never hands it
+  to a source, and a source CAT change is a version bump on the same stream,
+  not a release and rebind. Its read-back has three properties: it is never
+  delivered to a holder, it never counts toward another slot PID's drain or
+  stale credit, and `0x0000`/`0x0001`/`0x1FFF` are never allocated to a source.
   `(source, PID) -> slot PID` and `(source, programme number) -> ca_pmt
   programme number` are identity when free, otherwise allocated from the user
   PID range (`0x0020..=0x1FFE`) avoiding signalling, CAT, EMM and in-use PIDs;

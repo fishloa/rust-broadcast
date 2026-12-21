@@ -59,6 +59,8 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.stale_read_backs += o.stale_read_backs;
     total.cam_input_read_backs += o.cam_input_read_backs;
     total.emm_stale_read_backs += o.emm_stale_read_backs;
+    total.cat_read_backs += o.cat_read_backs;
+    total.stale_quarantined_read_backs += o.stale_quarantined_read_backs;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
@@ -128,6 +130,14 @@ fn assert_coverage(total: &Outcome) {
     assert!(
         total.emm_stale_read_backs > 0,
         "no stale read-back on an EMM slot PID: {total:?}"
+    );
+    assert!(
+        total.cat_read_backs > 0,
+        "no read-back on the synthesised CAT slot PID: {total:?}"
+    );
+    assert!(
+        total.stale_quarantined_read_backs > 0,
+        "no stale read-back arrived while the current owner held a quarantine: {total:?}"
     );
 }
 

@@ -1126,6 +1126,42 @@ mod tests {
         );
     }
 
+    /// #5117: a write error from the real device path carries its progress
+    /// where [`write_progress`](crate::dataplane::write_progress) can find it.
+    /// `LinuxCiDataDevice::write` wraps every write error in a
+    /// [`DeviceOpError`], so a payload built directly would not prove this:
+    /// the accessor has to see through the wrapper.
+    #[test]
+    fn write_error_exposes_its_progress_through_the_device_op_error_wrapper() {
+        use crate::dataplane::write_progress;
+
+        let scratch = test_fixtures::process::scratch_dir("dvb-ci-runtime-5117-progress");
+        let path = scratch.join("file");
+        std::fs::write(&path, b"x").expect("stage file");
+        // A read-only descriptor as the write side: write(2) fails (EBADF),
+        // which the Linux CI data device wraps in a DeviceOpError.
+        let write = OpenOptions::new().read(true).open(&path).expect("ro open");
+        let read = OpenOptions::new()
+            .read(true)
+            .custom_flags(O_NONBLOCK)
+            .open(&path)
+            .expect("ro open");
+        let mut dev = LinuxCiDataDevice::from_split(write, read, TEST_TIMINGS);
+        let err = dev
+            .write(&packet(0x11))
+            .expect_err("a write on a read-only fd must fail");
+        assert!(
+            err.get_ref()
+                .and_then(|inner| inner.downcast_ref::<DeviceOpError>())
+                .is_some(),
+            "the device error is wrapped in a DeviceOpError: {err:?}"
+        );
+        let (written, requested) =
+            write_progress(&err).expect("the progress is reachable through the wrapper");
+        assert_eq!(written, 0, "nothing reached the device");
+        assert_eq!(requested, TS_PACKET_SIZE);
+    }
+
     /// Sanity: an ordinary short frame still reads through unaffected.
     #[test]
     fn read_still_returns_short_frames_normally() {
