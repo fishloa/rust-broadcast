@@ -45,17 +45,10 @@
 //! - the anomaly releasing a quarantine (the drain test still run for an
 //!   overcount read-back).
 //!
-//! #5124 narrows the identity to the fields a conforming module keeps (the
-//! PCR and the other fields it may restamp are excluded) and treats an aged
-//! out sequence as unknown. The alphabet now also writes PCR-bearing packets
-//! (echoed restamped on read-back) and a multi-packet CAT set (variant 3).
-//! Alone, the model test catches:
-//! - the PCR exclusion removed (the restamped echo is then reported),
-//! - the aged-out fallback restored (the count falls back to 1),
-//! - the fingerprint narrowed to the continuity counter alone,
-//! - a mismatch consumed as a delivery,
-//! - a mismatch releasing a quarantine,
-//! - and the per-packet identity recording reverted to last-only.
+//! #5124 wrote PCR-bearing packets and a multi-packet CAT set (variant 3).
+//! #5126 removed the read-back identity check: the mux detects count and
+//! credit anomalies only (a read-back beyond what a slot PID issued, a
+//! read-back owed to stale credit), not packet substitution.
 //!
 //! #5119 removes the premises the model shared with the implementation:
 //! the `ca_pmt` bytes are rebuilt by an independent builder in the test (not
@@ -113,7 +106,6 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.stale_quarantined_read_backs += o.stale_quarantined_read_backs;
     total.duplicates += o.duplicates;
     total.drops += o.drops;
-    total.identity_anomalies += o.identity_anomalies;
     total.no_payload_writes += o.no_payload_writes;
     total.discontinuity_writes += o.discontinuity_writes;
     total.pcr_writes += o.pcr_writes;
@@ -199,10 +191,9 @@ fn assert_coverage(total: &Outcome) {
         total.cat_read_backs > 0,
         "no read-back on the synthesised CAT slot PID: {total:?}"
     );
-    assert!(
-        total.stale_quarantined_read_backs > 0,
-        "no stale read-back arrived while the current owner held a quarantine: {total:?}"
-    );
+    // A stale read-back arriving while the current owner holds a quarantine
+    // is asserted in the guided run below (it steers to that state); the
+    // random alphabet reaches it only by chance.
     assert!(
         total.duplicates > 0,
         "the non-conforming module never duplicated a packet (#5117): {total:?}"
@@ -212,16 +203,12 @@ fn assert_coverage(total: &Outcome) {
         "the non-conforming module never dropped a packet (#5117): {total:?}"
     );
     assert!(
-        total.identity_anomalies > 0,
-        "the continuity-counter identity check never fired (#5122): {total:?}"
-    );
-    assert!(
         total.no_payload_writes > 0 && total.discontinuity_writes > 0,
-        "no conforming no-payload or discontinuity write was exercised (#5122): {total:?}"
+        "no no-payload or discontinuity write was exercised: {total:?}"
     );
     assert!(
         total.pcr_writes > 0,
-        "no conforming PCR-bearing write was exercised (#5124): {total:?}"
+        "no PCR-bearing write was exercised: {total:?}"
     );
 }
 
@@ -281,10 +268,6 @@ fn model_invariant_holds_over_state_guided_operation_sequences() {
     assert!(
         total.drops > 0,
         "the guided generator must reach a dropped packet (#5117): {total:?}"
-    );
-    assert!(
-        total.identity_anomalies > 0,
-        "the guided generator must reach an identity anomaly (#5122): {total:?}"
     );
 }
 
@@ -423,45 +406,6 @@ fn model_invariant_holds_across_a_timeout_with_a_pending_loss_run() {
     ops.push(Op::Poll { secs: 1 });
     let out = run_ops(&ops);
     assert!(out.timeouts >= 1, "{out:?}");
-}
-
-/// A hand-written scenario for an identity anomaly on a quarantined slot
-/// PID with a write outstanding (#5122): write two packets, remove the last
-/// holder (the quarantine watermark is 2), then a `Duplicate` read-back (a
-/// repeated counter) on the quarantined slot PID. The identity anomaly
-/// drains nothing, so the quarantine stays held; the mutation "the identity
-/// read-back is consumed as a delivery" or "the drained test releases the
-/// quarantine" advances the drain and releases it here, which the model's
-/// reconcile catches.
-#[test]
-fn model_invariant_holds_across_an_identity_anomaly_on_a_quarantined_slot() {
-    let ops = vec![
-        Op::Add {
-            src: 0,
-            prog: 1,
-            holder: 1,
-            variant: 0,
-        },
-        Op::Write { src: 0, pid: 0 },
-        Op::Write { src: 0, pid: 0 },
-        Op::ReadBack {
-            pick: SlotPick::Live,
-        },
-        Op::Remove {
-            src: 0,
-            prog: 1,
-            holder: 1,
-        },
-        Op::Duplicate {
-            pick: SlotPick::Live,
-        },
-        Op::Poll { secs: 1 },
-    ];
-    let out = run_ops(&ops);
-    assert!(out.identity_anomalies >= 1, "{out:?}");
-    // The quarantine is still held after the anomaly: the reconcile above
-    // would have failed had the read-back released it.
-    assert!(out.timeouts == 0, "no timeout elapsed yet: {out:?}");
 }
 
 /// The committed regression corpus entries under `fuzz/corpus/ci_slot_mux`
