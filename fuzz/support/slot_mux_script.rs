@@ -55,8 +55,10 @@
 //!    releasing no quarantine) or `Undelivered` (a slot PID nothing was ever
 //!    written to). `Duplicate`, `Drop` and `Reorder` operations model a
 //!    non-conforming module (TS 103 205 §5.2) and the safety invariant (1)
-//!    is asserted unchanged throughout: a misbehaving module costs
-//!    accounting accuracy, never a misdelivery.
+//!    is asserted unchanged throughout. Counting read-backs alone cannot
+//!    distinguish a duplicate-and-drop pair whose counts cancel out from a
+//!    conforming return; that limit is stated on `ReadBack::Overcount` and
+//!    in the crate module docs.
 //! 5. **Update detection**: an `Add` on a selected key is `AlreadyHeld` iff
 //!    the PMT content is unchanged and `Updated` iff it changed; a selected
 //!    service's audio PID is bound.

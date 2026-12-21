@@ -312,18 +312,13 @@ fn a_dropped_packet_keeps_the_quarantine_until_the_timeout() {
     assert!(!mux.is_pid_quarantined(slot));
 }
 
-/// #5117: what remains **undetectable** is stated here as a test. A module
-/// that duplicates one packet and drops another returns exactly one read-back
-/// per write on the slot PID -- two read-backs for two writes -- and the mux
-/// has no packet identity to tell the duplicate from the genuine next write.
-/// It is therefore accepted exactly as a conforming module would be: the
-/// first read-back is a delivery, the second is a delivery, and the drain
-/// reaches the watermark. A misbehaving module can cost accounting accuracy
-/// (a quarantine released a packet early) but the safety invariant -- a slot
-/// PID neither bound nor quarantined has nothing in flight, and no packet is
-/// delivered to an owner it does not belong to -- is not violated by the mux
-/// acting on what it was given: the duplicated content went to its own
-/// owner's selection, not another's.
+/// #5117: what counting alone cannot detect. A module that duplicates one
+/// packet and drops another returns exactly one read-back per write on the
+/// slot PID -- two read-backs for two writes -- and the counting clamp has
+/// no packet identity to tell the duplicate from the genuine next write. It
+/// is therefore accepted as a conforming return would be: the drain reaches
+/// the watermark, the quarantine releases early, and a late packet of the
+/// removed owner can then be delivered to the slot PID's next owner.
 #[test]
 fn a_duplicate_inside_the_issued_count_is_indistinguishable_from_a_delivery() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));

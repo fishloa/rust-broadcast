@@ -26,8 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   write's delivery (the mux sees only the slot PID header and counts
   read-backs), so a module that duplicates one packet and drops another
   returns one read-back per write and is accepted as a conforming return.
-  What a misbehaving module can still cost is accounting accuracy, never a
-  delivery to an owner the packet does not belong to.
+  The clamp only bounds a net excess: a module whose duplicates and drops
+  cancel out within one quarantine window is undetectable by counting alone,
+  and can release a quarantine early and have a late packet delivered to the
+  slot PID's next owner.
 - **Added `ReadBack::Overcount { slot_pid }`** (#5117): the read-back verdict
   for a read-back beyond the slot PID's issued position, reported by
   `read_back_into` and delivered to no service (`read_back`/`read_back_with`

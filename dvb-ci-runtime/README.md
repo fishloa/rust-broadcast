@@ -213,11 +213,14 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   the slot PID issued** (#5117): EN 50221 states no packet order and TS 103 205
   §5.2 permits a CICAM to insert, delete or change packets, so the mux clamps
   what a read-back can account for rather than assuming a one-for-one in-order
-  return. Each read-back advances the drain position by exactly one
-  sequence (stepping over counters reported lost), and the lost counters are
-  disjoint ranges merged in place (#5110 items 1 and 4). A loss reported for a
-  counter already delivered is a no-op; `StrayLoss` is only for a sequence
-  never issued or already a pending loss.
+  return. The clamp bounds a net excess only: a module whose duplicates and
+  drops cancel out within one quarantine window is undetectable by counting
+  alone, so the quarantine can release early and a late packet can reach the
+  slot PID's next owner. Each read-back advances the drain position by exactly
+  one sequence (stepping over counters reported lost), and the lost counters
+  are disjoint ranges merged in place (#5110 items 1 and 4). A loss reported
+  for a counter already delivered is a no-op; `StrayLoss` is only for a
+  sequence never issued or already a pending loss.
   The slot carries one synthesised CAT on `0x0001`, the union of every
   source's `CA_descriptor`s with slot `CA_PID`s, split across as many sections
   as the union needs (`section_number` / `last_section_number`, one

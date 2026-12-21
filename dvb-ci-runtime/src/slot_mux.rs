@@ -145,17 +145,19 @@
 //! - a module returning **more** packets is clamped: **the drain position
 //!   never advances past what was issued** (#5117). A read-back with nothing
 //!   left to deliver is returned as [`ReadBack::Overcount`], is delivered to
-//!   **no** service, and advances nothing, so it can never release a
-//!   quarantine early or hand a packet to an owner that does not own it. A
-//!   host feeds the module the slot's output once per forwarded packet and
-//!   calls `read_back_with` once per returned packet.
+//!   **no** service, and advances nothing, so it cannot release a quarantine
+//!   early. A host feeds the module the slot's output once per forwarded
+//!   packet and calls `read_back_with` once per returned packet.
 //!
-//! What the clamp cannot tell apart is recorded on [`ReadBack::Overcount`]:
-//! a module that duplicates one packet and drops another returns one
-//! read-back per write, indistinguishable from a conforming module. An
-//! anomaly costs accounting accuracy, never a misdelivery: a slot PID that is
-//! neither bound nor quarantined has nothing in flight, and no packet is ever
-//! delivered to an owner it does not belong to.
+//! **The clamp only bounds a net excess.** What it cannot tell apart is
+//! recorded on [`ReadBack::Overcount`]: a module that duplicates one packet
+//! and drops another returns one read-back per write. Counting read-backs
+//! cannot distinguish that substitution from a conforming return, so the
+//! quarantine can release early and a genuinely late packet of the old
+//! owner can then be delivered to the slot PID's next owner: a misdelivery.
+//! A module whose duplicates and drops cancel out within one quarantine
+//! window is undetectable by counting alone; the safety invariant holds
+//! only for a module that returns what it was given.
 //!
 //! A read-back is classified ([`ReadBack`], #5115): a write of the slot
 //! PID's **current** owner is `ReadBack::Delivered` (delivered to each
@@ -1419,6 +1421,12 @@ pub enum ReadBack {
     /// stays held (it can only time out, the safe direction). The host
     /// should report this: the module is not returning what it was given,
     /// which is a hardware or module fault.
+    ///
+    /// This detects a **net excess** only. A module whose duplicates and
+    /// drops cancel out within one quarantine window returns one read-back
+    /// per write; counting cannot tell that substitution from a conforming
+    /// return, so the quarantine can release early and a late packet can
+    /// then be delivered to the slot PID's next owner.
     Overcount {
         /// The slot PID the packet carried.
         slot_pid: Pid,
@@ -1816,9 +1824,11 @@ enum ReadBackVerdict {
 /// The anomaly cannot tell a *duplicate* from an *insertion*: a read-back
 /// with no write behind it is reported as an overcount either way. A module
 /// that duplicates one packet and drops another returns one read-back per
-/// write, indistinguishable from a conforming module (both are two read-backs
-/// for two writes); that limit is stated where the host meets it, on
-/// [`ReadBack::Overcount`] and in the crate module docs.
+/// write; counting cannot tell that substitution from a conforming return
+/// (both are two read-backs for two writes), so the quarantine can release
+/// early and a late packet can reach the slot PID's next owner. That limit
+/// is stated where the host meets it, on [`ReadBack::Overcount`] and in the
+/// crate module docs.
 ///
 /// The read-back path touches only this state: one map lookup, compares on
 /// `stale`/`delivered`/`issued`, a peek at the head run
@@ -5049,7 +5059,9 @@ impl CiSlotMux {
     /// is delivered to **no** service and advances nothing, so a quarantine
     /// it would otherwise have released early stays held. The duplicate
     /// after the drain is named as an overcount rather than a delivery; see
-    /// [`ReadBack::Overcount`] for what the mux can and cannot tell apart.
+    /// [`ReadBack::Overcount`] for what the mux can and cannot tell apart
+    /// (a net excess only: a duplicate whose compensating drop keeps the
+    /// count equal is not detected by counting).
     ///
     /// Otherwise the slot PID is resolved through the inverse map, the
     /// original PID restored in the header, and `on_delivery` is called once
