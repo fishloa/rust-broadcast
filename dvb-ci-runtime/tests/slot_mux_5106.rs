@@ -606,8 +606,13 @@ fn post_removal_loss_cannot_release_quarantine_early() {
     // packet finally returns): delivery drains the watermark to s2, so the
     // quarantine releases. s1 was reported lost, so the read-back answers
     // s2, whose written packet carried continuation counter 1 (#5122); a
-    // packet with the wrong counter would be an identity anomaly.
-    let slot_packet = packet(slot_pid, 1, 0x00);
+    // packet with the wrong counter would be an identity anomaly. The
+    // read-back must echo the written packet exactly (its PID, flags, counter
+    // and adaptation field, #5123), so it is built from `p2` with the slot
+    // PID.
+    let mut slot_packet = p2.clone();
+    slot_packet[1] = (slot_packet[1] & 0xE0) | ((slot_pid.value() >> 8) as u8 & 0x1F);
+    slot_packet[2] = slot_pid.value() as u8;
     let _ = mux.read_back(&slot_packet).unwrap();
     assert!(!mux.is_pid_quarantined(slot_pid), "drained by read-back");
 }
@@ -741,9 +746,13 @@ fn es_and_emm_change_drain_and_pid_reuse() {
         "the update's quarantine holds until its write drains"
     );
 
-    // Drain: read back the in-flight slot packet for the removed PID; the
-    // removed slot PID is released and reusable.
-    let _ = mux.read_back(&packet(slot_shared, 0, 0x00)).unwrap();
+    // Drain: read back the in-flight slot packet for the removed PID (the
+    // written packet echoes back exactly, #5123); the removed slot PID is
+    // released and reusable.
+    let mut slot_packet = packet(SHARED, 0, 0x11);
+    slot_packet[1] = (slot_packet[1] & 0xE0) | ((slot_shared.value() >> 8) as u8 & 0x1F);
+    slot_packet[2] = slot_shared.value() as u8;
+    let _ = mux.read_back(&slot_packet).unwrap();
     assert!(!mux.is_pid_quarantined(slot_shared), "drained");
     // Reuse: an update back to SHARED takes the identity again (not
     // exhausted).
@@ -785,10 +794,14 @@ fn es_and_emm_change_drain_and_pid_reuse() {
     );
     // The EMM packet written before the removal comes back: it is the
     // removed owner's own drain (the slot PID is quarantined, so it is not
-    // stale) and drainage releases the quarantine at once.
+    // stale) and drainage releases the quarantine at once. The returned
+    // packet echoes the written one (the slot PID, the written header and
+    // adaptation field, #5123), so it is built from the written packet.
+    let mut echoed = packet(EMM, 0, 0x33);
+    echoed[1] = (echoed[1] & 0xE0) | ((slot_emm.value() >> 8) as u8 & 0x1F);
+    echoed[2] = slot_emm.value() as u8;
     assert_eq!(
-        mux.read_back_into(&packet(slot_emm, 0, 0x00), |_| {})
-            .unwrap(),
+        mux.read_back_into(&echoed, |_| {}).unwrap(),
         dvb_ci_runtime::slot_mux::ReadBack::Delivered
     );
     assert!(

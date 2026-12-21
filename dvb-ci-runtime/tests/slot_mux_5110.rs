@@ -106,6 +106,17 @@ fn packet(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
     p
 }
 
+/// Re-address a written slot packet to `slot_pid` as the module returns it
+/// (#5123): a module returns the written packet with its slot PID, so a
+/// read-back echoed from the write matches the recorded fingerprint. The
+/// header PID bits are the only difference from the written bytes.
+fn echoed(written: &[u8], slot_pid: Pid) -> Vec<u8> {
+    let mut p = written.to_vec();
+    p[1] = (p[1] & 0xE0) | ((slot_pid.value() >> 8) as u8 & 0x1F);
+    p[2] = slot_pid.value() as u8;
+    p
+}
+
 fn long_timeout() -> QuarantineTimeout {
     QuarantineTimeout::new(Duration::from_secs(3600))
 }
@@ -153,16 +164,18 @@ fn gap1_one_read_back_must_not_drain_packets_still_in_flight() {
     let key = ServiceKey::new(SRC, ProgramNumber::new(7));
     let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
+    let mut written = Vec::new();
     for cc in 0..3u8 {
         mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
             .unwrap()
             .unwrap();
+        written.push(echoed(&buf, slot_pid));
     }
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
         panic!("last holder")
     };
     mux.commit(prepared).unwrap();
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
+    let _ = mux.read_back(&written[0]).unwrap();
     assert!(
         mux.is_pid_quarantined(slot_pid),
         "2 of the 3 pre-removal packets are still in flight after the first read-back"
@@ -178,10 +191,12 @@ fn gap1_in_flight_packets_reach_the_next_owner_of_the_slot_pid() {
     let key = ServiceKey::new(SRC, ProgramNumber::new(7));
     let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
+    let mut written = Vec::new();
     for cc in 0..3u8 {
         mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
             .unwrap()
             .unwrap();
+        written.push(echoed(&buf, slot_pid));
     }
     let RemoveOutcome::Released { prepared, .. } =
         mux.prepare_remove(HolderId::new(1), key).unwrap()
@@ -189,7 +204,7 @@ fn gap1_in_flight_packets_reach_the_next_owner_of_the_slot_pid() {
         panic!("last holder")
     };
     mux.commit(prepared).unwrap();
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
+    let _ = mux.read_back(&written[0]).unwrap();
     add(
         &mut mux,
         HolderId::new(2),
@@ -271,10 +286,12 @@ fn quarantine_holds_while_packets_are_in_flight() {
     let key = ServiceKey::new(SRC, ProgramNumber::new(7));
     let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
+    let mut written = Vec::new();
     for cc in 0..4u8 {
         mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
             .unwrap()
             .unwrap();
+        written.push(echoed(&buf, slot_pid));
     }
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
         panic!("last holder");
@@ -282,8 +299,8 @@ fn quarantine_holds_while_packets_are_in_flight() {
     mux.commit(prepared).unwrap();
     assert!(mux.is_pid_quarantined(slot_pid));
     // Three of the four read-backs return: one packet is still in flight.
-    for round in 0..3 {
-        let _ = mux.read_back(&packet(slot_pid, round, 0)).unwrap();
+    for (round, packet) in written.iter().take(3).enumerate() {
+        let _ = mux.read_back(packet).unwrap();
         assert!(
             mux.is_pid_quarantined(slot_pid),
             "packet {} is still in flight; quarantine must hold",
@@ -291,7 +308,7 @@ fn quarantine_holds_while_packets_are_in_flight() {
         );
     }
     // The last one back drains the watermark.
-    let _ = mux.read_back(&packet(slot_pid, 3, 0)).unwrap();
+    let _ = mux.read_back(&written[3]).unwrap();
     assert!(
         !mux.is_pid_quarantined(slot_pid),
         "every pre-removal packet is back; quarantine releases"
@@ -309,12 +326,14 @@ fn read_back_skips_sequences_reported_lost() {
     let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
     let mut seqs = Vec::new();
+    let mut written = Vec::new();
     for cc in 0..3u8 {
         seqs.push(
             mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
                 .unwrap()
                 .unwrap(),
         );
+        written.push(echoed(&buf, slot_pid));
     }
     // The middle packet never reached the module.
     mux.packet_lost(seqs[1]).unwrap();
@@ -325,14 +344,14 @@ fn read_back_skips_sequences_reported_lost() {
     assert!(mux.is_pid_quarantined(slot_pid));
     // First read-back returns seq 1; seq 2 was lost, so the drain position
     // now sits at 2 with only seq 3 outstanding.
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
+    let _ = mux.read_back(&written[0]).unwrap();
     assert!(
         mux.is_pid_quarantined(slot_pid),
         "seq 3 is still in flight after one read-back and one loss"
     );
-    // Seq 3's written packet carried continuation counter 2 (#5122): the
-    // read-back must carry the counter written for the sequence it answers.
-    let _ = mux.read_back(&packet(slot_pid, 2, 0)).unwrap();
+    // Seq 3's written packet is returned as written (#5122, #5123): the
+    // read-back must match the packet recorded for the sequence it answers.
+    let _ = mux.read_back(&written[2]).unwrap();
     assert!(
         !mux.is_pid_quarantined(slot_pid),
         "the second read-back covers seq 3; quarantine releases"
@@ -634,6 +653,7 @@ fn release_expired_names_the_timeout_releases() {
         .unwrap()
         .unwrap();
     assert_eq!(s.slot_pid(), slot_pid2);
+    let written2 = echoed(&buf, slot_pid2);
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder2, key2).unwrap()
     else {
         panic!("last holder");
@@ -664,8 +684,7 @@ fn release_expired_names_the_timeout_releases() {
     // The new owner's packet comes back next: drained, before its timeout.
     // Its written packet carried continuation counter 0 (#5122).
     assert_eq!(
-        mux.read_back_into(&packet(slot_pid2, 0, 0), |_| {})
-            .unwrap(),
+        mux.read_back_into(&written2, |_| {}).unwrap(),
         ReadBack::Delivered
     );
     assert!(
@@ -709,18 +728,20 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
     let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
     let mut seqs = Vec::new();
+    let mut written = Vec::new();
     for cc in 0..5u8 {
         seqs.push(
             mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
                 .unwrap()
                 .unwrap(),
         );
+        written.push(echoed(&buf, slot_pid));
     }
     assert_eq!(seqs[0].counter(), 1);
     assert_eq!(seqs[4].counter(), 5);
     // Read back 1 and 2.
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
-    let _ = mux.read_back(&packet(slot_pid, 1, 0)).unwrap();
+    let _ = mux.read_back(&written[0]).unwrap();
+    let _ = mux.read_back(&written[1]).unwrap();
     // Report counter 4 lost: not adjacent to 3, so it is not settled.
     mux.packet_lost(seqs[3]).unwrap();
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
@@ -741,6 +762,7 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
         .unwrap()
         .unwrap();
     assert_eq!(s6.counter(), 6, "the stream counter continues");
+    let s6_written = echoed(&buf, slot_pid);
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
         panic!("last holder");
     };
@@ -766,7 +788,7 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
     // Its written packet carried continuation counter 5 (#5122: the counter
     // the old owner's last packet, counter 4, incremented to).
     assert_eq!(
-        mux.read_back_into(&packet(slot_pid, 5, 0), |_| {}).unwrap(),
+        mux.read_back_into(&s6_written, |_| {}).unwrap(),
         ReadBack::Delivered
     );
     assert!(
@@ -774,7 +796,7 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
         "the new owner's read-back must not be swallowed by over-counted stale credit"
     );
     assert_eq!(
-        mux.read_back_into(&packet(slot_pid, 6, 0), |_| {}).unwrap(),
+        mux.read_back_into(&s6_written, |_| {}).unwrap(),
         ReadBack::Overcount { slot_pid },
         "two stale packets for two credit, then the owner's own: nothing owed, so a \
          further read-back is an overcount anomaly (#5117)"
@@ -795,6 +817,7 @@ fn post_removal_loss_for_post_removal_counter_does_not_drain_pre_removal_waterma
     mux.write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf)
         .unwrap()
         .unwrap();
+    let pre_written = echoed(&buf, slot_pid);
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
         panic!("last holder");
     };
@@ -829,7 +852,7 @@ fn post_removal_loss_for_post_removal_counter_does_not_drain_pre_removal_waterma
         "a post-removal loss cannot satisfy the pre-removal watermark"
     );
     // Reading back the pre-removal packet drains it.
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
+    let _ = mux.read_back(&pre_written).unwrap();
     assert!(!mux.is_pid_quarantined(slot_pid));
 }
 
@@ -845,10 +868,12 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
     let slot_pid = mux.slot_pid(SRC, SHARED).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
     // Three pre-removal packets written, none read back.
+    let mut written = Vec::new();
     for cc in 0..3u8 {
         mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
             .unwrap()
             .unwrap();
+        written.push(echoed(&buf, slot_pid));
     }
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
         panic!("last holder");
@@ -872,6 +897,7 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
         .unwrap()
         .unwrap();
     assert_eq!(p4.counter(), 4);
+    let written4 = echoed(&buf, slot_pid);
     let key2 = ServiceKey::new(OTHER, ProgramNumber::new(9));
     let RemoveOutcome::Released { prepared, .. } =
         mux.prepare_remove(HolderId::new(2), key2).unwrap()
@@ -887,7 +913,7 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
     for cc in 0..3u8 {
         let mut delivered = Vec::new();
         let verdict = mux
-            .read_back_into(&packet(slot_pid, cc, 0), |d| delivered.push(d))
+            .read_back_into(&written[usize::from(cc)], |d| delivered.push(d))
             .unwrap();
         assert!(
             matches!(verdict, ReadBack::Stale { .. }),
@@ -903,7 +929,7 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
     // packet carried continuation counter 3 (#5122: the old owner's last
     // packet, counter 2, incremented to).
     assert_eq!(
-        mux.read_back_into(&packet(slot_pid, 3, 0), |_| {}).unwrap(),
+        mux.read_back_into(&written4, |_| {}).unwrap(),
         ReadBack::Delivered
     );
     assert!(
@@ -926,14 +952,17 @@ fn late_loss_after_successors_read_back_keeps_the_quarantine() {
         .write_packet_into(SRC, &packet(SHARED, 0, 0x11), &mut buf)
         .unwrap()
         .unwrap();
+    let written1 = echoed(&buf, slot_pid);
     let s2 = mux
         .write_packet_into(SRC, &packet(SHARED, 1, 0x22), &mut buf)
         .unwrap()
         .unwrap();
+    let written2 = echoed(&buf, slot_pid);
     let s3 = mux
         .write_packet_into(SRC, &packet(SHARED, 2, 0x33), &mut buf)
         .unwrap()
         .unwrap();
+    let written3 = echoed(&buf, slot_pid);
     assert_eq!((s1.counter(), s2.counter(), s3.counter()), (1, 2, 3));
     let RemoveOutcome::Released { prepared, .. } = mux.prepare_remove(holder, key).unwrap() else {
         panic!("last holder");
@@ -945,9 +974,9 @@ fn late_loss_after_successors_read_back_keeps_the_quarantine() {
     // after packets 1 and 2... no, a read-back of packet 1 delivers counter
     // 1; the next read-back delivers counter 2 (the host thinks), then
     // counter 3 -- but only two packets come back (1 and 3).
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
+    let _ = mux.read_back(&written1).unwrap();
     assert_eq!(mux.pid_watermark(slot_pid).map(|w| w.value()), Some(3));
-    let _ = mux.read_back(&packet(slot_pid, 1, 0)).unwrap();
+    let _ = mux.read_back(&written2).unwrap();
     // The late loss of counter 2 arrives now. Under-counting is safe: the
     // delivered position is 2 (it counted the late packet as counter 2), so
     // the watermark 3 is still not drained.
@@ -957,7 +986,7 @@ fn late_loss_after_successors_read_back_keeps_the_quarantine() {
         "a late loss cannot move the drain position past the watermark"
     );
     // Only the last packet back drains it.
-    let _ = mux.read_back(&packet(slot_pid, 2, 0)).unwrap();
+    let _ = mux.read_back(&written3).unwrap();
     assert!(!mux.is_pid_quarantined(slot_pid));
 }
 
@@ -1343,12 +1372,14 @@ fn late_cat_version_read_back_delivers_nothing_and_leaves_the_drain_untouched() 
 
     // Two service packets written on the shared PID (in flight).
     let mut buf = [0u8; TS_PACKET_SIZE];
+    let slot_shared = mux.slot_pid(SRC, SHARED).unwrap();
+    let mut shared_written = Vec::new();
     for cc in 0..2u8 {
         mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
             .unwrap()
             .unwrap();
+        shared_written.push(echoed(&buf, slot_shared));
     }
-    let slot_shared = mux.slot_pid(SRC, SHARED).unwrap();
 
     // The CAT content changes: a version bump on the same stream (the slot CAT
     // is one synthesised stream per slot, not a release/rebind).
@@ -1399,14 +1430,12 @@ fn late_cat_version_read_back_delivers_nothing_and_leaves_the_drain_untouched() 
 
     // The shared slot PID's own read-backs still drain it one at a time.
     assert_eq!(
-        mux.read_back_into(&packet(slot_shared, 0, 0), |_| {})
-            .unwrap(),
+        mux.read_back_into(&shared_written[0], |_| {}).unwrap(),
         ReadBack::Delivered
     );
     assert!(mux.is_pid_quarantined(slot_shared));
     assert_eq!(
-        mux.read_back_into(&packet(slot_shared, 1, 0), |_| {})
-            .unwrap(),
+        mux.read_back_into(&shared_written[1], |_| {}).unwrap(),
         ReadBack::Delivered
     );
     assert!(

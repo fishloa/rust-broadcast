@@ -9,6 +9,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Read-back identity is recorded per written packet and widened beyond the
+  continuity counter** (#5123). Two defects from the #5122 verification:
+  - *A conforming multi-packet CAT emission was a false `ReadBack::Identity`.*
+    Only the last 188-byte packet of a multi-packet CAT set was recorded
+    against its write sequence, so a conforming module returning the whole
+    emission mismatched on the first packet. Every packet of a write sequence
+    is now recorded (indexed within the sequence) and matched in order, and a
+    multi-packet emission drains one packet per read-back.
+  - *The continuity counter alone left a 16-packet wrap hole.* The identity
+    now also records `payload_unit_start_indicator`, `transport_priority`,
+    `adaptation_field_control`, the `PID` and the adaptation-field bytes (a
+    PCR is 42 bits); the payload and `transport_scrambling_control` are not
+    compared (descrambling changes them). **The residual:** a duplicate and a
+    compensating drop more than 16 packets apart stay invisible only when the
+    returned packet matches the write it replaces in every recorded field (the
+    same counter a multiple of 16 apart, the same flags, PID and adaptation
+    field -- two plain payload-only packets differing only in payload).
 - **A substituted read-back is detected by its continuity counter** (#5122).
   The #5117 count clamp bounds a net excess of read-backs only: a module that
   duplicates one packet and drops another returns one read-back per write, so

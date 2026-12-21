@@ -207,29 +207,41 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   PID now carries another selection, #5115), `ReadBack::Overcount` (a read-back
   beyond the slot PID's issued position: a module returning more packets than
   it was given, delivered to no service and advancing nothing, #5117),
-  `ReadBack::Identity` (a returned `continuity_counter` that is not the one
-  written for the sequence it would deliver: a duplicate shows a repeated
-  counter and a drop a skipped one, delivered to no service and advancing
-  nothing, #5122) or `ReadBack::Undelivered` (a slot PID nothing was ever
-  written to); `read_back_with` and `read_back(&self, packet)` wrap it and
+  `ReadBack::Identity` (a returned packet whose identity is not the one written
+  for the sequence it would deliver: delivered to no service and advancing
+  nothing, #5122, #5123) or `ReadBack::Undelivered` (a slot PID nothing was
+  ever written to); `read_back_with` and `read_back(&self, packet)` wrap it and
   already drop stale, overcount and identity packets. **The drain position
   never advances past what the slot PID issued** (#5117): EN 50221 states no
   packet order and TS 103 205 §5.2 permits a CICAM to insert, delete or change
   packets, so the mux clamps what a read-back can account for rather than
   assuming a one-for-one in-order return. Counting alone bounds a net excess
-  only; the returned counter catches the duplicate-and-drop pair that keeps
-  the count equal (#5122). The returned counter is compared with the one
-  **written** for the sequence, so ISO/IEC 13818-1 §2.4.3.3's rules hold by
-  construction (a no-payload packet `'10'` does not increment the counter, a
-  writer duplicate with the same counter is legal once, the null PID `0x1FFF`
-  has no continuity, a signalled `discontinuity_indicator` is written as-is);
-  the counter wraps every 16 packets, so a fault pair wider than a 16-packet
-  window is not detected. Each read-back
+  only; the returned packet's identity catches the duplicate-and-drop pair
+  that keeps the count equal (#5122). The identity is every field a module
+  returns unchanged: the `continuity_counter` (ISO/IEC 13818-1 §2.4.3.3),
+  `payload_unit_start_indicator`, `transport_priority`,
+  `adaptation_field_control`, the `PID` and the adaptation-field bytes (a PCR
+  is 42 bits of near-unique identity); the payload and
+  `transport_scrambling_control` are not compared, since descrambling changes
+  them. It is compared with the bytes **written** for the sequence, so
+  ISO/IEC 13818-1 §2.4.3.3's rules hold by construction (a no-payload packet
+  `'10'` does not increment the counter, a writer duplicate with the same
+  counter is legal once, the null PID `0x1FFF` has no continuity, a signalled
+  `discontinuity_indicator` is written as-is), and every packet of a
+  multi-packet write sequence (the synthesised CAT set) is recorded and matched
+  in order (#5123). **The window and the residual:** the identity is remembered
+  for the last 16 written packets, so the comparison holds within a 16-packet
+  window; a duplicate and a compensating drop more than 16 packets apart stay
+  invisible only when the returned packet matches the write it replaces in
+  every recorded field (the same counter a multiple of 16 apart, the same
+  flags, PID and adaptation field -- two plain payload-only packets differing
+  only in payload). Each read-back
   advances the drain position by exactly one sequence (stepping over counters
-  reported lost), and the lost counters are disjoint ranges merged in place
-  (#5110 items 1 and 4). A loss reported for a counter already delivered is a
-  no-op; `StrayLoss` is only for a sequence never issued or already a pending
-  loss.
+  reported lost; a multi-packet emission's packets are consumed one per
+  read-back in order), and the lost counters are disjoint ranges merged in
+  place (#5110 items 1 and 4). A loss reported for a counter already delivered
+  is a no-op; `StrayLoss` is only for a sequence never issued or already a
+  pending loss.
   The slot carries one synthesised CAT on `0x0001`, the union of every
   source's `CA_descriptor`s with slot `CA_PID`s, split across as many sections
   as the union needs (`section_number` / `last_section_number`, one
