@@ -7,77 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.29.0] - 2026-12-21
+
 ### Fixed
 
-- **The read-back identity check never reports a conforming module** (#5124).
-  Two blocking false positives from the #5123 verification:
-  - *A conforming module that restamps a PCR was reported on every PCR-bearing
-    packet.* The identity included the whole adaptation field (a PCR is 6 bytes
-    there), but ISO/IEC 13818-1 §2.4.3.5 permits a PCR to be rewritten and
-    restamping is ordinary CAM behaviour. A conformance pass over §2.4.3.4/
-    §2.4.3.5 now keeps only the fields a conforming module must preserve: the
-    `continuity_counter`, `payload_unit_start_indicator`, `transport_priority`,
-    `adaptation_field_control`, the `PID`, whether the packet carries a
-    non-empty adaptation field, and the five adaptation-field signal flags
-    (`discontinuity_indicator`, `random_access_indicator`,
-    `elementary_stream_priority_indicator`, `splicing_point_flag`,
-    `transport_private_data_flag`). The PCR and OPCR, `splice_countdown`, the
-    `transport_private_data_*` bytes, the adaptation-field extension, the clock
-    flags, the adaptation-field length and the stuffing bytes are dropped: a
-    conforming module may alter them. **The residual** is stated in the
-    `ReadBack::Identity` docs: a duplicate and a compensating drop more than 16
-    packets apart stay invisible when the returned packet matches the write it
-    replaces in every kept field (the same counter a multiple of 16 apart, the
-    same flags, PID, adaptation-field presence and kept signal flags); a PCR
-    restamp no longer differs.
-  - *A sequence that aged out of the 16-packet identity window was reported on
-    conforming hardware.* When `sequence_packet_count` returned `None` the
-    packet count fell back to 1 while `consumed_packets` may have been
-    non-zero, so a multi-packet emission read back late was consumed against
-    the next sequence and mismatched. An identity no longer known is now
-    treated as unknown (delivered, never reported `Identity`), and the count
-    of the sequence in progress is remembered across the ring's ageing.
-- **Read-back identity is recorded per written packet and widened beyond the
-  continuity counter** (#5123). Two defects from the #5122 verification:
-  - *A conforming multi-packet CAT emission was a false `ReadBack::Identity`.*
-    Only the last 188-byte packet of a multi-packet CAT set was recorded
-    against its write sequence, so a conforming module returning the whole
-    emission mismatched on the first packet. Every packet of a write sequence
-    is now recorded (indexed within the sequence) and matched in order, and a
-    multi-packet emission drains one packet per read-back.
-  - *The continuity counter alone left a 16-packet wrap hole.* The identity
-    now also records `payload_unit_start_indicator`, `transport_priority`,
-    `adaptation_field_control`, the `PID` and the adaptation-field bytes (a
-    PCR is 42 bits); the payload and `transport_scrambling_control` are not
-    compared (descrambling changes them). **The residual:** a duplicate and a
-    compensating drop more than 16 packets apart stay invisible only when the
-    returned packet matches the write it replaces in every recorded field (the
-    same counter a multiple of 16 apart, the same flags, PID and adaptation
-    field -- two plain payload-only packets differing only in payload).
-- **A substituted read-back is detected by its continuity counter** (#5122).
-  The #5117 count clamp bounds a net excess of read-backs only: a module that
-  duplicates one packet and drops another returns one read-back per write, so
-  counting cannot tell the substitution from a conforming return, and the
-  quarantine could release early and let a late packet reach the slot PID's
-  next owner. Per slot PID the mux now learns the `continuity_counter`
-  (ISO/IEC 13818-1 §2.4.3.3) from what it **wrote** and compares it with each
-  read-back: a repeated counter (a duplicate) or a skipped one (a drop) is
-  `ReadBack::Identity`, delivered to no service and advancing nothing, so the
-  quarantine stays held until its timeout. The returned counter is compared
-  with the one *written* for the sequence, so the construction rules hold by
-  construction: no-payload packets (`adaptation_field_control` `'10'`) do not
-  increment the counter, a writer duplicate with the same counter is legal
-  once, the null PID (`0x1FFF`) has no continuity, and a signalled
-  `discontinuity_indicator` (or a real capture's unflagged counter jump) is
-  written as-is. **The limit:** the counter is 4 bits and wraps every 16
-  packets, so the check detects an anomaly within a 16-packet window and not
-  a wider one.
-- **Added `ReadBack::Identity { slot_pid, expected, got }`** (#5122): the
-  read-back verdict for a returned continuity counter that is not the one
-  written for the sequence it would deliver, reported by `read_back_into` and
-  delivered to no service (`read_back`/`read_back_with` carry on, collecting
-  nothing for it). One more variant in the `#[non_exhaustive]` `ReadBack`
-  enum.
+- **The read-back identity check was developed and then removed before
+  release** (#5122, #5123, #5124, #5126). It compared each read-back packet
+  with the packet written at that drain position and reported a difference as
+  `ReadBack::Identity`, delivered to no service and advancing nothing. It
+  never shipped (crates.io 0.28.0 does not contain it); it was removed because
+  it reported conforming hardware as faulty: a conforming module may set
+  `discontinuity_indicator` on a time-base change (and may have to create an
+  adaptation field to carry it), set `transport_private_data_flag`, clear
+  `random_access_indicator`, or jump the continuity counter under a licensed
+  discontinuity (ISO/IEC 13818-1 §2.4.3.3/§2.4.3.5). The mux detects count
+  and credit anomalies instead -- a read-back beyond what the slot PID issued
+  (`ReadBack::Overcount`) or a read-back owed to stale credit
+  (`ReadBack::Stale`) -- not packet substitution: a module that duplicates one
+  packet and drops another returns one read-back per write, and the mux
+  cannot distinguish that from a conforming return. A multi-packet write
+  sequence (the synthesised CAT set) is still consumed one packet per
+  read-back, in order, and drains when its last packet arrives.
 - **The drain accounting never advances past what a slot PID issued** (#5117).
   The CI specs do not guarantee a one-for-one in-order return of a slot PID's
   packets (base EN 50221 states no packet order; TS 103 205 §5.2 permits a
@@ -129,12 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     a quarantined slot PID, an already-seeded one, and `issued > drained`.
     The model keeps the stamped quarantine watermark and resets an exhausted
     stream when a release resets it.
-  - `Duplicate`'s overcount expectation, `Drop` (now records the dropped
-    counter and returns the packet after it, so the mux sees a skipped
-    counter), the `Overcount`/`Undelivered` split (derived from the model's
-    `issued`, not `reset_on_release`) and `SlotPick::Bound` (from the model's
-    `bound_slots`, not `mux.inverse_pid`) are all derived from the model's
-    own tracked state.
+  - `Duplicate`'s overcount expectation, `Drop` (returns no packet: the write
+    stays owed and the quarantine times out), the `Overcount`/`Undelivered`
+    split (derived from the model's `issued`, not `reset_on_release`) and
+    `SlotPick::Bound` (from the model's `bound_slots`, not `mux.inverse_pid`)
+    are all derived from the model's own tracked state.
 
 ## [0.28.0] - 2026-12-21
 

@@ -323,8 +323,7 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
     add_service(&mut mux, SRC, &pmt_section(&p4)).unwrap();
     let pcr = Pid::from_const(0x0200);
     // The PCR PID 0x0200 was written above with counter 7; the next packet
-    // on that slot PID carries counter 8 (`#5122`: the read-back identity
-    // check compares each returned counter with the one written).
+    // on that slot PID carries counter 8.
     let pkt = packet(pcr, 8, 0x44);
     let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
     assert!(matches!(outcome, WriteOutcome::Written { .. }));
@@ -1151,17 +1150,16 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
     let phase = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let iterations = Arc::new(AtomicUsize::new(0));
-    // The source stream's continuity counter, advanced per written packet
-    // (`#5122`): the read-back identity check compares each returned packet
-    // with the counter written for its sequence, so a conforming caller
-    // writes one continuous counter stream per source PID.
+    // The source stream's continuity counter, advanced per written packet:
+    // a conforming caller writes one continuous counter stream per source
+    // PID.
     let stream_cc = Arc::new(AtomicUsize::new(0));
     // The two workers write and read back one shared source stream: the
     // write and the read-back of one packet must not interleave with the
     // other worker's (a read-back returns the stream's next undelivered
-    // packet in write order, #5122), so a per-stream mutex serialises
-    // those two calls while the outer `RwLock` still lets both hold a read
-    // lock together for the selection check.
+    // packet in write order), so a per-stream mutex serialises those two
+    // calls while the outer `RwLock` still lets both hold a read lock
+    // together for the selection check.
     let serial = Arc::new(std::sync::Mutex::new(()));
 
     let worker = |tag: u8| {

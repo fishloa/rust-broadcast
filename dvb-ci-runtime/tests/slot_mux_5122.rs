@@ -1,25 +1,12 @@
-//! #5122 acceptance tests: a substituted read-back is caught by the
-//! continuity counter.
+//! #5122 read-back tests: what the drain does without packet identity.
 //!
-//! The #5117 clamp bounds a net excess of read-backs only. A module that
-//! duplicates one packet and drops another returns one read-back per write,
-//! so counting cannot tell the substitution from a conforming return. The
-//! returned packet carries what counting lacks: its `continuity_counter`
-//! (ISO/IEC 13818-1 §2.4.3.3), which descrambling leaves untouched. Per
-//! slot PID the drain compares each read-back with the counter the stream
-//! **wrote** for the sequence it would deliver; a repeated counter (a
-//! duplicate) or a skipped one (a drop) is [`ReadBack::Identity`], an
-//! anomaly that advances nothing and releases no quarantine.
-//!
-//! The check honours the construction rules that keep a conforming stream
-//! quiet:
-//! - a packet with no payload (`adaptation_field_control` `'10'`) does not
-//!   increment the counter;
-//! - a duplicate packet with the same counter is legal once ("two, and only
-//!   two", §2.4.3.3);
-//! - the null PID (`0x1FFF`) has no continuity;
-//! - a signalled `discontinuity_indicator` makes the next counter
-//!   unconstrained.
+//! The read-back identity check those tests were written for (#5122) was
+//! removed before release (#5126): the mux detects count and credit
+//! anomalies only (a read-back beyond what a slot PID issued, a read-back
+//! owed to stale credit), not packet substitution. A module that duplicates
+//! one packet and drops another returns one read-back per write, and the
+//! drain accepts it as a conforming return. The tests kept here gate the
+//! surviving invariants with non-conforming and conforming streams.
 
 use std::time::Duration;
 
@@ -30,7 +17,7 @@ use dvb_ci_runtime::slot_mux::{
 };
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
-use mpeg_ts::ts::{ContinuityCounter, TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
+use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
 
 const CA_SYSTEM: u16 = 0x183D;
 const VIDEO: Pid = Pid::from_const(0x0100);
@@ -136,19 +123,13 @@ fn remove_last(mux: &mut CiSlotMux, holder: HolderId, key: ServiceKey) {
     mux.commit(prepared).unwrap();
 }
 
-/// #5122: the defeating sequence that #5117's count clamp cannot see.
-///
-/// Source A selects a service; its slot PID is the source PID (in place).
-/// A writes N packets (CCs 0..N), and a module **duplicates one and drops
-/// another**: it returns N read-backs for N writes. Counting accepts every
-/// one of them as a delivery and the quarantine drains -> before #5122 the
-/// quarantine released, the slot PID went to B, and A's genuinely late
-/// packet was delivered to B as B's data. The continuity counter exposes the
-/// duplicate: one returned packet repeats a delivered counter, so the mux
-/// reports `ReadBack::Identity`, advances nothing, and the quarantine stays
-/// held until its timeout.
+/// #5126: the mux detects count and credit anomalies only, not packet
+/// substitution. A module that duplicates one packet and drops another
+/// returns one read-back per write (N for N writes): the drain accepts every
+/// read-back in order as a conforming return, so the quarantine drains on
+/// the Nth read-back and the module's substitution is invisible to the mux.
 #[test]
-fn a_duplicate_and_drop_that_keep_the_count_equal_is_caught() {
+fn a_duplicate_and_a_drop_that_keep_the_count_equal_drain_as_conforming() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
     mux.observe_clock(Duration::ZERO);
     add(
@@ -160,7 +141,6 @@ fn a_duplicate_and_drop_that_keep_the_count_equal_is_caught() {
     let key = ServiceKey::new(SRC, ProgramNumber::new(7));
     let slot = mux.slot_pid(SRC, VIDEO).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
-    // A writes 4 packets with counters 0,1,2,3.
     let mut written = Vec::new();
     for cc in 0..4u8 {
         mux.write_packet_into(SRC, &packet(VIDEO, cc, 0x11), &mut buf)
@@ -170,68 +150,23 @@ fn a_duplicate_and_drop_that_keep_the_count_equal_is_caught() {
     }
     remove_last(&mut mux, HolderId::new(1), key);
     assert!(mux.is_pid_quarantined(slot), "watermark 4");
-
-    // The module duplicates packet 0 (counter 0) and drops packet 3
-    // (counter 3): it returns packet 0, packet 1, packet 0 again (its counter
-    // 0 is not the counter written for the third sequence, 2), packet 2. N
-    // read-backs for N writes -- the count clamp sees nothing.
-    let mut delivered = Vec::new();
-    let v0 = mux
-        .read_back_into(&written[0], |d| delivered.push(d))
-        .unwrap();
-    assert_eq!(v0, ReadBack::Delivered);
-    let v1 = mux
-        .read_back_into(&written[1], |d| delivered.push(d))
-        .unwrap();
-    assert_eq!(v1, ReadBack::Delivered);
-    // The duplicate: counter 0 again for the write that carried counter 2.
-    let dup = mux
-        .read_back_into(&written[0], |d| delivered.push(d))
-        .unwrap();
-    assert_ne!(
-        dup,
-        ReadBack::Delivered,
-        "a repeated counter must not be accepted as a delivery"
-    );
-    assert!(
-        delivered
-            .iter()
-            .all(|d| d.service.program_number == ProgramNumber::new(7)),
-        "the anomaly must not have been delivered to any service"
-    );
-    // Whatever the module returns next (the dropped packet's counter 3, the
-    // duplicate's counter 0 again, ...) the quarantine is NOT released
-    // early: the drain stopped at the anomaly.
-    for _ in 0..6 {
-        let _ = mux
-            .read_back_into(&written[2], |d| delivered.push(d))
-            .unwrap();
+    // The module duplicates packet 0 and drops packet 3: four read-backs for
+    // four writes. Every one is accepted in order.
+    for p in [&written[0], &written[1], &written[0], &written[2]] {
+        assert_eq!(mux.read_back_into(p, |_| {}).unwrap(), ReadBack::Delivered);
     }
     assert!(
-        mux.is_pid_quarantined(slot),
-        "an identity anomaly must keep the quarantine held"
+        !mux.is_pid_quarantined(slot),
+        "one read-back per write drains the quarantine even when the module \
+         substituted one packet for another"
     );
-    // The quarantine is released only by its timeout: a loss gap is recorded.
-    let released = mux.release_expired(TIMEOUT + Duration::from_secs(1));
-    assert_eq!(
-        released.loss_gaps.len(),
-        1,
-        "one NotDrained gap: {released:?}"
-    );
-    assert!(!mux.is_pid_quarantined(slot));
 }
 
-/// #5122: a duplicate the writer did not send is detected.
-///
-/// The writer sends two distinct packets (counters 5 and 6). The module
-/// returns the first twice: the second carries counter 5 again where write 2
-/// carried counter 6, an identity anomaly. A duplicate the *writer* sends
-/// (two consecutive identical packets, same counter, ISO/IEC 13818-1 §2.4.3.3
-/// "two, and only two") is the written stream's own and is delivered: both
-/// writes carry the same counter, so both read-backs match their written
-/// counter.
+/// #5126: a module that returns more packets than it was issued is caught
+/// by the count clamp, whatever the returned packets contain: the extra
+/// read-back is `Overcount` and changes nothing.
 #[test]
-fn a_module_duplicate_is_an_identity_anomaly() {
+fn an_extra_read_back_beyond_what_was_written_is_an_overcount() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
     mux.observe_clock(Duration::ZERO);
     add(
@@ -240,41 +175,33 @@ fn a_module_duplicate_is_an_identity_anomaly() {
         SRC,
         &pmt_bytes(7, VIDEO, AUDIO, ECM),
     );
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
     let slot = mux.slot_pid(SRC, VIDEO).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
-    mux.write_packet_into(SRC, &packet(VIDEO, 5, 0x11), &mut buf)
-        .unwrap()
-        .unwrap();
-    mux.write_packet_into(SRC, &packet(VIDEO, 6, 0x11), &mut buf)
-        .unwrap()
-        .unwrap();
-    let pkt = packet(slot, 5, 0x11);
+    for cc in 0..2u8 {
+        mux.write_packet_into(SRC, &packet(VIDEO, cc, 0x11), &mut buf)
+            .unwrap()
+            .unwrap();
+    }
+    remove_last(&mut mux, HolderId::new(1), key);
+    for cc in 0..2u8 {
+        assert_eq!(
+            mux.read_back_into(&packet(slot, cc, 0x11), |_| {}).unwrap(),
+            ReadBack::Delivered
+        );
+    }
+    assert!(!mux.is_pid_quarantined(slot));
+    // With nothing outstanding, even a packet carrying the last counter is a
+    // read-back beyond the issued position.
     assert_eq!(
-        mux.read_back_into(&pkt, |_| {}).unwrap(),
-        ReadBack::Delivered
-    );
-    // The module repeats the first packet: counter 5 where write 2 carried
-    // counter 6. A duplicate the writer did not send is an anomaly.
-    assert_eq!(
-        mux.read_back_into(&pkt, |_| {}).unwrap(),
-        ReadBack::Identity {
-            slot_pid: slot,
-            expected: ContinuityCounter::try_new(6).unwrap(),
-            got: ContinuityCounter::try_new(5).unwrap(),
-        }
-    );
-    // The next fresh packet is still delivered: the anomaly did not move the
-    // drain position.
-    assert_eq!(
-        mux.read_back_into(&packet(slot, 6, 0x11), |_| {}).unwrap(),
-        ReadBack::Delivered
+        mux.read_back_into(&packet(slot, 1, 0x11), |_| {}).unwrap(),
+        ReadBack::Overcount { slot_pid: slot }
     );
 }
 
-/// #5122: a duplicate the **writer** sends (two consecutive identical
-/// packets with the same counter, ISO/IEC 13818-1 §2.4.3.3 "two, and only
-/// two") is a conforming stream: both read-backs carry the counter written
-/// for their sequence and both are delivered.
+/// A duplicate the **writer** sends (two consecutive identical packets with
+/// the same counter, ISO/IEC 13818-1 §2.4.3.3 "two, and only two") is a
+/// conforming stream: each read-back is delivered in write order.
 #[test]
 fn a_writer_duplicate_with_the_same_counter_is_delivered() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
@@ -297,15 +224,15 @@ fn a_writer_duplicate_with_the_same_counter_is_delivered() {
         assert_eq!(
             mux.read_back_into(&packet(slot, cc, 0x11), |_| {}).unwrap(),
             ReadBack::Delivered,
-            "writer-side duplicate with the same counter is a faithful stream"
+            "a writer-side duplicate is a conforming stream"
         );
     }
 }
 
-/// #5122: a packet with no payload (`adaptation_field_control` `'10'`) does
-/// not increment the continuity counter (ISO/IEC 13818-1 §2.4.3.3). A
-/// conforming stream with a no-payload packet between two payload packets is
-/// quiet: no false identity anomaly.
+/// A packet with no payload (`adaptation_field_control` `'10'`) does not
+/// increment the continuity counter (ISO/IEC 13818-1 §2.4.3.3). A conforming
+/// stream with a no-payload packet between two payload packets is delivered
+/// in write order.
 #[test]
 fn a_no_payload_packet_does_not_advance_the_counter() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
@@ -338,7 +265,7 @@ fn a_no_payload_packet_does_not_advance_the_counter() {
         mux.read_back_into(&packet_no_payload(slot, 4, false), |_| {})
             .unwrap(),
         ReadBack::Delivered,
-        "a conforming no-payload packet is not an identity anomaly"
+        "a conforming no-payload packet is delivered"
     );
     assert_eq!(
         mux.read_back_into(&packet(slot, 5, 0x11), |_| {}).unwrap(),
@@ -346,10 +273,9 @@ fn a_no_payload_packet_does_not_advance_the_counter() {
     );
 }
 
-/// #5122: a signalised `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3,
-/// §2.4.3.5) permits the next counter to jump. The counter is compared with
-/// the one **written** for the sequence, so a source that jumps after the
-/// flag is written as-is and its returned stream is not an anomaly.
+/// A signalled `discontinuity_indicator` (ISO/IEC 13818-1 §2.4.3.3,
+/// §2.4.3.5) permits the next counter to jump. A source that jumps after the
+/// flag is delivered in write order.
 #[test]
 fn a_signalled_discontinuity_makes_the_next_counter_unconstrained() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
@@ -383,12 +309,12 @@ fn a_signalled_discontinuity_makes_the_next_counter_unconstrained() {
         mux.read_back_into(&packet_with_discontinuity(slot, 4), |_| {})
             .unwrap(),
         ReadBack::Delivered,
-        "the signalled discontinuity packet itself is faithful"
+        "the signalled discontinuity packet is delivered"
     );
     assert_eq!(
         mux.read_back_into(&packet(slot, 9, 0x11), |_| {}).unwrap(),
         ReadBack::Delivered,
-        "the counter after a signalled discontinuity is written as-is and matched"
+        "the packet after a signalled discontinuity is delivered"
     );
 }
 
@@ -410,10 +336,9 @@ fn packet_with_discontinuity(pid: Pid, cc: u8) -> Vec<u8> {
     p
 }
 
-/// #5122: a slot PID is reused by a second owner after the quarantine
-/// releases on its timeout. A's late packet (its counter belongs to A's
-/// written stream) must not be delivered to B: it is `Stale`, and the
-/// identity check never sees B's stream's counters confused with A's.
+/// A slot PID is reused by a second owner after the quarantine releases on
+/// its timeout. A's late packet must not be delivered to B: it is `Stale`,
+/// and consumes the stale credit rather than answering B's write.
 #[test]
 fn a_late_packet_of_the_old_owner_never_reaches_the_new_owner() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));

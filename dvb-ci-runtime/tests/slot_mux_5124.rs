@@ -1,21 +1,11 @@
-//! #5124 acceptance tests: the read-back identity check never reports a
-//! conforming module.
+//! #5124 read-back tests: conforming modules that alter fields the removed
+//! identity check once compared.
 //!
-//! Two blocking false positives from the #5123 verification:
-//!
-//! 1. **A conforming module that restamps a PCR is not an identity anomaly.**
-//!    The #5123 fingerprint included the whole adaptation field (a PCR is 6
-//!    bytes there), but ISO/IEC 13818-1 §2.4.3.5 permits a PCR to be
-//!    rewritten and restamping is ordinary CAM behaviour. The fingerprint now
-//!    keeps only the fields a conforming module must preserve; the PCR and
-//!    the other fields a conforming module may alter are excluded.
-//!
-//! 2. **A sequence that aged out of the window is unknown, not a mismatch.**
-//!    When a sequence aged out of the 16-packet identity window, the packet
-//!    count fell back to 1 while `consumed_packets` may have been non-zero,
-//!    and a multi-packet sequence read back late was reported. An unknown
-//!    identity is no evidence of a substitution and must be delivered, never
-//!    reported `ReadBack::Identity` (#5124).
+//! The read-back identity check was removed before release (#5126): the mux
+//! detects count and credit anomalies only, not packet substitution. What
+//! survives here: a module that restamps a PCR, clears or sets adaptation-field
+//! flags, reorders packets, or returns a late packet is delivered in write
+//! order. The tests asserting a substitution was reported are gone.
 
 use std::time::Duration;
 
@@ -27,7 +17,7 @@ use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::pid::well_known::CAT as CAT_PID;
-use mpeg_ts::ts::{ContinuityCounter, TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
+use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
 
 const CA_SYSTEM: u16 = 0x183D;
 const VIDEO: Pid = Pid::from_const(0x0100);
@@ -160,14 +150,11 @@ fn restamp_pcr(packet: &mut [u8], pcr_bytes: [u8; 6]) {
     packet[6..12].copy_from_slice(&pcr_bytes);
 }
 
-/// #5124 finding 1: a conforming module that restamps the PCR of every
-/// PCR-bearing packet it returns is **not** reported as an identity anomaly.
-/// Restamping is ordinary, common CAM behaviour permitted by ISO/IEC 13818-1
-/// §2.4.3.5. Before the fix the fingerprint included the adaptation-field
-/// bytes (PCR included), so every restamped packet mismatched and the healthy
-/// module was flagged on **every** PCR-bearing packet.
+/// A module that restamps the PCR of every PCR-bearing packet it returns
+/// (ordinary CAM behaviour, ISO/IEC 13818-1 §2.4.3.5) is delivered in write
+/// order.
 #[test]
-fn a_conforming_pcr_restamping_module_reports_nothing() {
+fn a_restamping_module_is_delivered() {
     let mux = fresh_mux();
     let mut buf = [0u8; TS_PACKET_SIZE];
     let mut written = Vec::new();
@@ -202,32 +189,19 @@ fn a_conforming_pcr_restamping_module_reports_nothing() {
         );
         // Only a PCR-bearing packet is restamped here (both shapes carry one).
         returned.copy_from_slice(&pcr);
-        let verdict = mux.read_back_into(&returned, |_| {}).unwrap();
-        assert_ne!(
-            verdict,
-            ReadBack::Identity {
-                slot_pid: mux.slot_pid(SRC, VIDEO).unwrap(),
-                expected: ContinuityCounter::try_new(i as u8 & 0x0F).unwrap(),
-                got: ContinuityCounter::try_new(i as u8 & 0x0F).unwrap(),
-            },
-            "a restamped PCR must never be reported as an identity anomaly (packet {i})"
-        );
         assert_eq!(
-            verdict,
+            mux.read_back_into(&returned, |_| {}).unwrap(),
             ReadBack::Delivered,
-            "a conforming PCR-restamping module's read-back is Delivered (packet {i})"
+            "a PCR-restamping module's read-back is Delivered (packet {i})"
         );
     }
 }
 
-/// #5124 finding 1, the other droppable fields: a conforming module that
-/// also alters `splice_countdown`, the `transport_private_data_*` bytes, the
-/// adaptation-field extension, the clock flags, the adaptation-field length
-/// and the stuffing is not reported. Every one of these is a field a
-/// conforming module may alter (§2.4.3.4/§2.4.3.5), so none is in the
-/// fingerprint.
+/// A module that alters `splice_countdown`, the `transport_private_data_*`
+/// bytes, the adaptation-field extension, the clock flags, the
+/// adaptation-field length and the stuffing is delivered in write order.
 #[test]
-fn a_conforming_module_altering_dropped_adaptation_fields_reports_nothing() {
+fn a_module_altering_adaptation_fields_is_delivered() {
     let mux = fresh_mux();
     let mut buf = [0u8; TS_PACKET_SIZE];
     // A packet whose adaptation field carries: a PCR, splice_countdown (flag
@@ -271,35 +245,7 @@ fn a_conforming_module_altering_dropped_adaptation_fields_reports_nothing() {
     assert_eq!(
         mux.read_back_into(&returned, |_| {}).unwrap(),
         ReadBack::Delivered,
-        "only the kept signal flags matter, not the dropped adaptation fields"
-    );
-}
-
-/// #5124 finding 1, the kept fields still catch a substitution: a returned
-/// packet that differs in a KEPT adaptation-field signal flag
-/// (`splicing_point_flag`, cleared) is still an identity anomaly even when
-/// its continuity counter matches.
-#[test]
-fn a_substitution_differing_in_a_kept_signal_flag_is_still_caught() {
-    let mux = fresh_mux();
-    let slot = mux.slot_pid(SRC, VIDEO).unwrap();
-    let mut buf = [0u8; TS_PACKET_SIZE];
-    let mut pkt = packet_with_pcr(VIDEO, 0, [1, 2, 3, 4, 5, 6]);
-    // `random_access` (0x40) | `splicing_point` (0x08), plus PCR_flag (0x10).
-    pkt[5] = 0x58;
-    mux.write_packet_into(SRC, &pkt, &mut buf).unwrap().unwrap();
-    // Same counter, same flags except `splicing_point_flag` cleared (0x08):
-    // a kept field differs.
-    let mut returned = buf;
-    returned[5] &= !0x08;
-    assert_eq!(
-        mux.read_back_into(&returned, |_| {}).unwrap(),
-        ReadBack::Identity {
-            slot_pid: slot,
-            expected: ContinuityCounter::try_new(0).unwrap(),
-            got: ContinuityCounter::try_new(0).unwrap(),
-        },
-        "a mismatch in a kept adaptation-field signal flag is caught though the counter matches"
+        "the returned packet is delivered regardless of adaptation-field changes"
     );
 }
 
@@ -326,21 +272,11 @@ fn multi_packet_cat_mux() -> CiSlotMux {
     mux
 }
 
-/// #5124 finding 2: a multi-packet sequence read back **late** -- after its
-/// packets aged out of the 16-packet identity window -- is not reported.
-/// Before the fix `sequence_packet_count` returned `None` for an aged-out
-/// sequence and the code fell back to a count of 1 while `consumed_packets`
-/// may have been non-zero, so the emission's remaining packets were consumed
-/// against the wrong sequence (the next emission's count was still known from
-/// a surviving ring entry) and a conforming module's late read-back was
-/// reported `ReadBack::Identity`.
-///
-/// The repro: read the first packet of a three-packet CAT emission (sequence
-/// 1), write six more emissions without reading them (21 written packets, so
-/// sequence 1's ring entries age out while sequence 2 still has a surviving
-/// entry), then return the rest of the conforming stream in order.
+/// A multi-packet CAT sequence read back late, after six more emissions were
+/// written unread, still drains in order: the remaining packets of the first
+/// emission, then the next emission.
 #[test]
-fn a_late_multi_packet_cat_emission_that_aged_out_reports_nothing() {
+fn a_late_multi_packet_cat_emission_drains_in_order() {
     let mux = multi_packet_cat_mux();
     // Emission 1: read only its first packet.
     let mut emission1 = Vec::new();
@@ -355,11 +291,9 @@ fn a_late_multi_packet_cat_emission_that_aged_out_reports_nothing() {
     assert_eq!(
         mux.read_back_into(first, |_| {}).unwrap(),
         ReadBack::Delivered,
-        "the first packet of a conforming emission is Delivered"
+        "the first packet of the emission is Delivered"
     );
-    // Write six more emissions without reading any back: 21 written packets
-    // on the CAT stream, so emission 1's ring entries age out (its last entry
-    // is overwritten at write 19) while emission 2 still has a ring entry.
+    // Write six more emissions without reading any back.
     let mut emissions = Vec::new();
     for k in 1..7u8 {
         let mut out = Vec::new();
@@ -368,15 +302,13 @@ fn a_late_multi_packet_cat_emission_that_aged_out_reports_nothing() {
         assert!(out.len() / TS_PACKET_SIZE >= 2);
         emissions.push(out);
     }
-    // A conforming module returns the rest of emission 1, then emission 2, in
-    // write order: the whole stream must be Delivered, never an identity
-    // anomaly.
+    // Return the rest of emission 1, then emission 2, in write order.
     for (i, p) in emission1.chunks_exact(TS_PACKET_SIZE).enumerate().skip(1) {
         let verdict = mux.read_back_into(p, |_| {}).unwrap();
         assert_eq!(
             verdict,
             ReadBack::Delivered,
-            "aged-out emission 1 packet {i} must be Delivered, not an identity anomaly"
+            "late emission 1 packet {i} is Delivered"
         );
     }
     for (i, p) in emissions[0].chunks_exact(TS_PACKET_SIZE).enumerate() {
@@ -384,20 +316,15 @@ fn a_late_multi_packet_cat_emission_that_aged_out_reports_nothing() {
         assert_eq!(
             verdict,
             ReadBack::Delivered,
-            "emission 2 packet {i} must be Delivered, not an identity anomaly"
+            "emission 2 packet {i} is Delivered"
         );
     }
 }
 
-/// #5124 finding 2, the single-packet case: a packet whose sequence has aged
-/// out of the identity window (the drain was stalled on it while other
-/// packets were written) is delivered on return, never reported `Identity`,
-/// even when its header would have differed from the write. The multi-packet
-/// false positive is exercised by
-/// [`a_late_multi_packet_cat_emission_that_aged_out_reports_nothing`]; this
-/// is the same invariant for the single-packet path.
+/// A single-packet write held while 20 later packets were written is
+/// delivered on return, in write order.
 #[test]
-fn a_sequence_that_aged_out_of_the_window_is_unknown_not_a_mismatch() {
+fn a_late_single_packet_write_is_delivered() {
     let mux = fresh_mux();
     let mut buf = [0u8; TS_PACKET_SIZE];
     // Write one packet and hold its read-back.
@@ -406,31 +333,17 @@ fn a_sequence_that_aged_out_of_the_window_is_unknown_not_a_mismatch() {
         .unwrap()
         .unwrap();
     let held_written = buf;
-    // Write 20 more packets on the video slot without reading any back: the
-    // held first packet's sequence ages out of the 16-packet window.
+    // Write 20 more packets on the video slot without reading any back.
     for i in 1..=20u8 {
         let pkt = packet(VIDEO, i & 0x0F, 0x11);
         mux.write_packet_into(SRC, &pkt, &mut buf).unwrap().unwrap();
     }
-    // The held packet comes back with a *different* continuity counter (an
-    // aged-out sequence's identity is unknown): it must be Delivered, not an
-    // identity anomaly.
-    let mut returned = held_written;
-    returned[3] = (returned[3] & 0xF0) | 0x0F; // a different counter
-    let slot = mux.slot_pid(SRC, VIDEO).unwrap();
-    let verdict = mux.read_back_into(&returned, |_| {}).unwrap();
-    assert_ne!(
-        verdict,
-        ReadBack::Identity {
-            slot_pid: slot,
-            expected: ContinuityCounter::try_new(0).unwrap(),
-            got: ContinuityCounter::try_new(0x0F).unwrap(),
-        },
-        "an aged-out sequence is unknown, never a mismatch"
-    );
+    // The held packet comes back late, after 20 later writes: it answers the
+    // next undelivered sequence and is Delivered.
+    let verdict = mux.read_back_into(&held_written, |_| {}).unwrap();
     assert_eq!(
         verdict,
         ReadBack::Delivered,
-        "an aged-out sequence's read-back is Delivered"
+        "a late read-back is Delivered"
     );
 }

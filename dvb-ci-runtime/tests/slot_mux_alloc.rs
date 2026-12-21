@@ -129,10 +129,8 @@ fn identity_write_and_shared_pid_read_back_do_not_allocate_per_packet() {
         writes.allocs
     );
 
-    // The read-back identity check (`#5122`) compares each returned packet
-    // with the counter written for its sequence: the `PACKETS` writes above
-    // carried the counters `0..PACKETS` (mod 16) and the read-backs run in
-    // write order, so each returns the counter written for it.
+    // The `PACKETS` writes above carried the counters `0..PACKETS` (mod 16)
+    // and the read-backs run in write order, so each answers its write.
     let (seen, reads) = test_alloc::ThreadCounting::measure(|| {
         let mut count = 0usize;
         for i in 0..PACKETS {
@@ -174,9 +172,8 @@ fn caller_buffer_and_callback_forms_match_the_vec_wrappers() {
     let seq2 = mux.write_packet_into(src, &pkt, &mut again).unwrap();
     assert!(seq2 > seq);
 
-    // Each read-back answers the write it follows (`#5122`: the returned
-    // packet carries the counter written for the sequence); read back
-    // `buf` (the first write) then `again` (the second).
+    // Each read-back answers the write it follows; read back `buf` (the
+    // first write) then `again` (the second).
     let mut called: Vec<ServiceDelivery> = Vec::new();
     mux.read_back_with(&buf, |d| called.push(d)).unwrap();
     let collected = mux.read_back(&again).unwrap();

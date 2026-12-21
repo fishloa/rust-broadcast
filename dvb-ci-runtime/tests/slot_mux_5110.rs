@@ -106,10 +106,9 @@ fn packet(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
     p
 }
 
-/// Re-address a written slot packet to `slot_pid` as the module returns it
-/// (#5123): a module returns the written packet with its slot PID, so a
-/// read-back echoed from the write matches the recorded fingerprint. The
-/// header PID bits are the only difference from the written bytes.
+/// Re-address a written slot packet to `slot_pid` as the module returns it:
+/// a module returns the written packet with its slot PID. The header PID
+/// bits are the only difference from the written bytes.
 fn echoed(written: &[u8], slot_pid: Pid) -> Vec<u8> {
     let mut p = written.to_vec();
     p[1] = (p[1] & 0xE0) | ((slot_pid.value() >> 8) as u8 & 0x1F);
@@ -349,8 +348,7 @@ fn read_back_skips_sequences_reported_lost() {
         mux.is_pid_quarantined(slot_pid),
         "seq 3 is still in flight after one read-back and one loss"
     );
-    // Seq 3's written packet is returned as written (#5122, #5123): the
-    // read-back must match the packet recorded for the sequence it answers.
+    // Seq 3's written packet is returned as written.
     let _ = mux.read_back(&written[2]).unwrap();
     assert!(
         !mux.is_pid_quarantined(slot_pid),
@@ -682,7 +680,7 @@ fn release_expired_names_the_timeout_releases() {
         "the first read-back is the timed-out owner's stale packet"
     );
     // The new owner's packet comes back next: drained, before its timeout.
-    // Its written packet carried continuation counter 0 (#5122).
+    // Its written packet carried continuation counter 0.
     assert_eq!(
         mux.read_back_into(&written2, |_| {}).unwrap(),
         ReadBack::Delivered
@@ -785,8 +783,8 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
         );
     }
     // The new owner's own packet 6 comes back: delivered, and it drains.
-    // Its written packet carried continuation counter 5 (#5122: the counter
-    // the old owner's last packet, counter 4, incremented to).
+    // Its written packet carried continuation counter 5 (the counter the old
+    // owner's last packet, counter 4, incremented to).
     assert_eq!(
         mux.read_back_into(&s6_written, |_| {}).unwrap(),
         ReadBack::Delivered
@@ -926,8 +924,8 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
         );
     }
     // Packet 4 itself comes back: delivered, and it drains. Its written
-    // packet carried continuation counter 3 (#5122: the old owner's last
-    // packet, counter 2, incremented to).
+    // packet carried continuation counter 3 (the old owner's last packet,
+    // counter 2, incremented to).
     assert_eq!(
         mux.read_back_into(&written4, |_| {}).unwrap(),
         ReadBack::Delivered
