@@ -614,6 +614,14 @@ struct SlotModel {
     /// reset; at `COUNTER_MAX` the mux refuses further writes).
     issued: u64,
     in_flight: BTreeSet<u64>,
+    /// Counters the non-conforming module **dropped** (item 5): the write
+    /// is still owed by the mux (it stays in `in_flight`, the quarantine
+    /// still holds it until the timeout or a loss report), but the module
+    /// will never return a packet for it. The test steers its returned
+    /// packets past these counters, so the mux sees a skipped counter
+    /// (`Identity`) on the next read-back. Cleared when a release resets
+    /// the stream, as the mux's stream state goes with it.
+    dropped: BTreeSet<u64>,
     /// Delivered counters a read-back returned (a prefix of `1..=issued`, or
     /// `0..=seed` after the seeded drain position).
     delivered: BTreeSet<u64>,
@@ -664,6 +672,12 @@ struct SlotModel {
     /// Caller-clock time at which the quarantine timeout falls due, while
     /// the slot PID is quarantined.
     quarantine_deadline: Option<Duration>,
+    /// The watermark the mux stamped when it quarantined the slot PID: the
+    /// stream's `issued` at that moment. Kept because a `Seed` after the
+    /// quarantine moves the stream to the counter maximum while the
+    /// quarantine's watermark stays the old `issued`; the drained test must
+    /// use the stamped value, not the (seeded) `issued`.
+    quarantine_watermark: Option<u64>,
     /// The `(src, pid)` whose selection quarantined the slot PID: the owner
     /// whose timeout leaves stale credit.
     quarantine_origin: Option<(u8, Pid)>,
@@ -776,6 +790,21 @@ pub struct Model {
     source_cc: BTreeMap<(u8, Pid), u8>,
     /// The write number of each `(src, pid)` stream, for the packet kind.
     write_no: BTreeMap<(u8, Pid), usize>,
+    /// The slot programme number the model holds per selected key (its own
+    /// mirror of the mux's `slot_program_number`, a mapping fact observed at
+    /// the selection's first commit and asserted to stay put). Used by the
+    /// independent `ca_pmt` reference.
+    slot_program: BTreeMap<(u8, u16), u16>,
+    /// The model's own mirror of the slot PID map: `(source, source_pid) ->
+    /// slot_pid` for the PIDs the model has seen bound (ES/ECM and EMM PIDs).
+    /// The independent `ca_pmt` reference maps PIDs through this, not through
+    /// `mux.slot_pid`, so a fault in the production mapping cannot be hidden
+    /// by the oracle reading it back.
+    slot_map: BTreeMap<(SourceId, Pid), Pid>,
+    /// The module CAID filter the script configured (the model's own record):
+    /// empty = unfiltered. Set once at the start of a run, asserted unchanged
+    /// after every step.
+    module_caids: Vec<u16>,
 }
 
 /// A read-only summary of the model for a state-aware generator.
@@ -815,6 +844,20 @@ impl Model {
             .collect()
     }
 
+    /// Quarantined slot PIDs whose quarantine the model considers drained
+    /// (every counter up to the stamped watermark delivered or lost, so a
+    /// sweep must release it). The guided generator polls one now and then
+    /// so the drained release is exercised before its timeout elapses.
+    #[must_use]
+    pub fn drained_quarantines(&self) -> Vec<Pid> {
+        self.slots
+            .iter()
+            .filter_map(|(&slot, s)| {
+                (s.quarantine_deadline.is_some() && quarantine_should_release(self, slot, None).0)
+                    .then_some(slot)
+            })
+            .collect()
+    }
     /// How many timeouts have happened with a pending loss run.
     #[must_use]
     pub fn timeouts_with_lost(&self) -> usize {
@@ -907,6 +950,26 @@ impl SlotModel {
         self.written_ring.clear();
         self.consumed_packets = 0;
         self.sequence_count = 0;
+    }
+
+    /// The mux reset an exhausted stream to a fresh one (`reset_if_exhausted`
+    /// on a quarantine release or a reclaim): the model's stream accounting
+    /// starts over now (issued 0, nothing in flight, no loss runs), and the
+    /// next write starts at counter 1 (`reset_on_release` also tells the
+    /// end-of-step check the mux's `issued` reads 0).
+    fn reset_exhausted_stream(&mut self) {
+        self.reset_on_release = true;
+        self.exhausted = false;
+        self.seeded_drained = false;
+        self.timeout_on_release = false;
+        self.issued = 0;
+        self.drained_through = 0;
+        self.delivered.clear();
+        self.lost.clear();
+        self.in_flight.clear();
+        self.dropped.clear();
+        self.quarantine_watermark = None;
+        self.clear_identity();
     }
 
     /// The number of counters in `lost`.
@@ -1011,6 +1074,7 @@ impl Model {
             s.delivered.clear();
             s.lost.clear();
             s.in_flight.clear();
+            s.dropped.clear();
             1
         } else {
             s.issued.saturating_add(1)
@@ -1078,6 +1142,20 @@ impl Model {
         Some(next.min(s.issued))
     }
 
+    /// The sequence the **module** returns next on `slot`: [`next_deliverable`]
+    /// stepping past any counter the non-conforming module dropped (item 5).
+    /// The mux's own next deliverable is unchanged (it still expects the
+    /// dropped counter), so a read-back carrying this packet is a skipped
+    /// counter the mux must report as an identity anomaly.
+    fn next_returnable(&self, slot: Pid) -> Option<u64> {
+        let s = self.slots.get(&slot)?;
+        let mut seq = self.next_deliverable(slot)?;
+        while s.dropped.contains(&seq) && seq < s.issued {
+            seq += 1;
+        }
+        Some(seq)
+    }
+
     /// The fingerprint written for the packet at `index` of sequence `seq`
     /// on `slot`, from the model's own write record (`#5123`, `#5124`).
     /// `None` when the stream never wrote through the mux (seeded) or the
@@ -1115,11 +1193,15 @@ impl Model {
             }
             return (ReadBackExpect::Stale, origin);
         }
-        // Once the drained-through position is a fresh-stream marker
-        // (`drained_through >= issued` after a reset), the stream is
-        // already drained; a read-back changes nothing until the next write.
+        // Nothing deliverable (`drained_through >= issued`): the slot PID's
+        // stream has issued writes -> a read-back beyond them is the module
+        // returning more packets than it was given (`Overcount`); a stream
+        // that issued nothing (fresh, or reset to a fresh one on a release,
+        // whose model `issued` is already 0) -> `Undelivered`. Derived from
+        // the model's own `issued`, not from the implementation's
+        // `reset_on_release` marker (item 5).
         if s.drained_through >= s.issued {
-            let expect = if s.issued > 0 && !s.reset_on_release {
+            let expect = if s.issued > 0 {
                 ReadBackExpect::Overcount
             } else {
                 ReadBackExpect::Undelivered
@@ -1283,6 +1365,7 @@ impl Model {
     fn quarantine(&mut self, slot: Pid, origin: (u8, Pid), deadline: Duration) {
         let s = self.slot(slot);
         s.quarantine_deadline = Some(deadline);
+        s.quarantine_watermark = Some(s.issued);
         s.quarantine_origin = Some(origin);
         self.fresh_quarantine.insert(slot);
     }
@@ -1296,29 +1379,53 @@ impl Model {
             return Ok(());
         };
         s.quarantine_deadline = None;
-        // A seeded exhausted stream is released once, by the path its
-        // seed left deterministic: the max seed (`drained: false`) put the
-        // drain position at the maximum (the drained watermark releases it);
-        // the drained seed (`drained: true`) put the position at 0 (only the
-        // timeout, which resets it: the F-3 path).
-        if s.exhausted && s.timeout_on_release != timed_out {
+        let watermark = s.quarantine_watermark.unwrap_or(s.issued);
+        // A seeded exhausted stream is released by the path its stamped
+        // watermark leaves deterministic: the drained watermark releases it
+        // when the drain position reaches the watermark (the max seed set
+        // the position at the maximum; a seed over an already-quarantined
+        // slot PID keeps the quarantine's old watermark, so the drained
+        // position of the max seed reaches it while the drained seed's 0 does
+        // not), otherwise the timeout.
+        let expected_drained = {
+            if watermark == 0 || s.drained_through >= watermark {
+                true
+            } else {
+                let mut covered = s.drained_through;
+                let mut ok = false;
+                for &(a, b) in &s.lost {
+                    if a > covered.saturating_add(1) {
+                        break;
+                    }
+                    covered = covered.max(b);
+                    if covered >= watermark {
+                        ok = true;
+                        break;
+                    }
+                }
+                ok
+            }
+        };
+        if s.exhausted && expected_drained == timed_out {
             return Err(format!(
                 "slot PID {slot}: release came from {} but the seeded exhausted stream's \
-                 drain position {} its watermark (seeded issued {}, drained {})",
+                 drain position {} its watermark (seeded issued {}, watermark {watermark}, \
+                 drained {})",
                 if timed_out {
                     "the timeout"
                 } else {
                     "the drained watermark"
                 },
-                if s.timeout_on_release {
-                    "is short of"
-                } else {
+                if expected_drained {
                     "reaches"
+                } else {
+                    "is short of"
                 },
                 s.issued,
                 s.drained_through
             ));
         }
+        s.quarantine_watermark = None;
         if timed_out || !s.exhausted {
             s.seeded_drained = false;
             s.timeout_on_release = false;
@@ -1355,20 +1462,16 @@ impl Model {
                 // `reset_if_exhausted` replaces the whole `StreamState`
                 // (`*self = Self::default()`): the stale credit just added
                 // is cleared with it.
-                s.reset_on_release = true;
-                s.exhausted = false;
+                s.reset_exhausted_stream();
                 s.stale_credit = 0;
                 s.stale_used = 0;
-                s.clear_identity();
             }
         } else if s.exhausted {
             // `reset_if_exhausted` on the drained branch: the exhausted
             // stream is reset to a fresh one likewise.
-            s.reset_on_release = true;
-            s.exhausted = false;
+            s.reset_exhausted_stream();
             s.stale_credit = 0;
             s.stale_used = 0;
-            s.clear_identity();
         }
         Ok(())
     }
@@ -1380,23 +1483,15 @@ impl Model {
             return Ok(());
         };
         s.quarantine_deadline = None;
+        s.quarantine_watermark = None;
         // A reclaim takes the quarantine entry out (its watermark, the
         // counter maximum of an exhausted stream, did not drain) and resets
         // an exhausted stream with it (`SharedDrain::reclaim_pid`), so the
         // next write on the slot PID starts a fresh stream at counter 1 --
         // the same reset a release performs.
         if s.exhausted {
-            s.reset_on_release = true;
-            s.exhausted = false;
-            s.seeded_drained = false;
-            s.timeout_on_release = false;
-            s.issued = 0;
-            s.drained_through = 0;
-            s.delivered.clear();
-            s.lost.clear();
-            s.in_flight.clear();
+            s.reset_exhausted_stream();
             s.stale_credit = s.stale_credit.max(s.stale_used);
-            s.clear_identity();
         }
         Ok(())
     }
@@ -1448,6 +1543,15 @@ pub struct Outcome {
     /// a quarantine (#5117): the stale packet left that quarantine alone.
     pub stale_quarantined_read_backs: usize,
     pub seeds: usize,
+    /// A `Seed` issued on a slot PID that had packets in flight (item 4).
+    pub seeds_in_flight: usize,
+    /// A `Seed` issued on a slot PID that was quarantined (item 4).
+    pub seeds_quarantined: usize,
+    /// A `Seed` issued on a slot PID the model had already seeded (item 4).
+    pub seeds_again: usize,
+    /// A `Seed` issued on a slot PID whose issued counter was past its drain
+    /// position (`issued > drained`) (item 4).
+    pub seeds_issued_gt_drained: usize,
     pub losses: usize,
     pub late_losses: usize,
     pub add_selected: usize,
@@ -1498,21 +1602,12 @@ fn slot_of(mux: &CiSlotMux, src: u8, pid: Pid) -> Option<Pid> {
 
 /// Resolve a `SlotPick` (for a read-back or a non-conforming module return,
 /// #5117) to a slot PID the model tracks.
-fn pick_slot(
-    mux: &CiSlotMux,
-    model: &Model,
-    pick: SlotPick,
-    bound_known: &[Pid],
-    step: usize,
-) -> Pid {
+fn pick_slot(model: &Model, pick: SlotPick, step: usize) -> Pid {
     let live = model.live_slots();
     let quarantined = model.quarantined_slots();
-    let mut bound: Vec<Pid> = bound_known
-        .iter()
-        .copied()
-        .filter(|s| mux.inverse_pid(*s).is_some())
-        .collect();
+    let mut bound: Vec<Pid> = model.bound_slots.values().copied().collect();
     bound.sort_unstable();
+    bound.dedup();
     let stale = model.quarantined_with_stale();
     match pick {
         SlotPick::Live => live.first().copied(),
@@ -1549,12 +1644,31 @@ fn bound_before(mux: &CiSlotMux, model: &Model, src: u8) -> Vec<(Pid, Pid)> {
 /// Mirror the mux's bound slot PIDs into the model (a mapping fact).
 fn refresh_bound(mux: &CiSlotMux, model: &mut Model) {
     model.bound_slots.clear();
+    model.slot_map.clear();
     for src in 0..SOURCES {
         let emm_pids: Vec<Pid> = model.source_emm(src).into_iter().collect();
         for p in ANY_PIDS.into_iter().chain(emm_pids) {
             if let Some(slot) = slot_of(mux, src, p) {
                 model.bound_slots.insert((src, p), slot);
+                model.slot_map.insert((src_of(src), p), slot);
             }
+        }
+    }
+    // The slot programme number of each selected key is a mapping fact the
+    // model observes once the selection exists and then asserts is unchanged
+    // (a key's slot programme number never moves while selected). A key that
+    // leaves the selection takes its record with it.
+    model
+        .slot_program
+        .retain(|key, _| model.pmt_raw.contains_key(key));
+    for &(src, prog) in model.pmt_raw.keys() {
+        if let Some(n) = slot_program_of(mux, src, prog) {
+            let prev = model.slot_program.insert((src, prog), n);
+            assert!(
+                prev.is_none_or(|p| p == n),
+                "slot programme number for ({src}, {prog}) moved while selected \
+                 ({prev:?} -> {n})"
+            );
         }
     }
     // A slot PID bound to a different `(src, pid)` than the owner whose
@@ -1610,42 +1724,204 @@ fn audio_bound(mux: &CiSlotMux, src: u8, pid: Pid) -> bool {
     mux.slot_pid(src_of(src), pid).is_some()
 }
 
-/// The slot programme number of `(src, prog)`, if selected.
+/// The slot programme number of `(src, prog)`, if selected (a mapping fact the
+/// model compares its own `slot_program` record against).
 fn slot_program_of(mux: &CiSlotMux, src: u8, prog: u16) -> Option<u16> {
     let key = ServiceKey::new(src_of(src), ProgramNumber::new(prog));
     mux.slot_program_number(key).map(|n| n.value())
 }
 
-/// The reference `ca_pmt` for `key` built from `pmt_raw` (the model's latest
-/// PMT bytes) with the slot programme number and the slot PID map the mux
-/// holds now, the way `reselect_ca_pmts`/`not_selected_ca_pmt` build theirs.
+/// The `ca_pmt` APDU tag, ETSI EN 50221 §8.4.3.4 (24-bit `ca_pmt_tag`).
+const CA_PMT_TAG: [u8; 3] = [0x9F, 0x80, 0x32];
+/// `CA_descriptor` tag, ISO/IEC 13818-1 §2.6.16.
+const CA_DESCRIPTOR_TAG: u8 = 0x09;
+/// The `reserved(3)` fill ahead of `CA_PID` in a `CA_descriptor` (all ones).
+const CA_PID_RESERVED_FILL: u8 = 0xE0;
+/// The `reserved(2)` fill above `version_number` in a `ca_pmt` (all ones).
+const CA_PMT_VERSION_RESERVED_FILL: u8 = 0xC0;
+/// The `reserved(4)` fill ahead of `program_info_length` (all ones).
+const CA_PMT_LENGTH_RESERVED_FILL: u8 = 0xF0;
+/// The `reserved(3)` fill ahead of a CA descriptor's `CA_PID` (all ones).
+const CA_DESC_PID_RESERVED_FILL: u8 = 0xE0;
+
+/// Encode one `CA_descriptor()` (ISO/IEC 13818-1 §2.6.16): tag `0x09`,
+/// length, 16-bit `CA_system_id`, 3-bit reserved (ones) + 13-bit `CA_PID`.
+/// Body-independent of the production `CaDescriptor` serializer: the test's
+/// own writer of the wire shape.
+fn encode_ca_descriptor(ca_system_id: u16, ca_pid: Pid) -> Vec<u8> {
+    let mut out = Vec::with_capacity(6);
+    out.push(CA_DESCRIPTOR_TAG);
+    out.push(4);
+    out.extend_from_slice(&ca_system_id.to_be_bytes());
+    out.push(CA_DESC_PID_RESERVED_FILL | (((ca_pid.value() >> 8) as u8) & 0x1F));
+    out.push((ca_pid.value() & 0xFF) as u8);
+    out
+}
+
+/// A `ca_pmt` descriptor loop built from the PMT's own descriptor loop: keep
+/// only the `CA_descriptor()` entries (tag `0x09`), each with its `CA_PID`
+/// remapped through `map_pid`. Every other descriptor is dropped (EN 50221
+/// §8.4.3.4: only CA_descriptors survive the projection). The `CA_system_id`
+/// filter applies to the `module_caids` set the model's mux was configured
+/// with (the model's own record, empty = unfiltered), NOT read back from the
+/// mux.
+fn project_ca_loop(loop_raw: &[u8], module_caids: &[u16], map_pid: &dyn Fn(Pid) -> Pid) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut i = 0usize;
+    while i + 2 <= loop_raw.len() {
+        let tag = loop_raw[i];
+        let len = usize::from(loop_raw[i + 1]);
+        let body_start = i + 2;
+        let body_end = body_start + len;
+        if body_end > loop_raw.len() {
+            break;
+        }
+        i = body_end;
+        if tag != CA_DESCRIPTOR_TAG || len < 4 {
+            continue;
+        }
+        let body = &loop_raw[body_start..body_end];
+        let ca_system_id = u16::from_be_bytes([body[0], body[1]]);
+        if !module_caids.is_empty() && !module_caids.contains(&ca_system_id) {
+            continue;
+        }
+        let pid = Pid::from_const((u16::from(body[2] & 0x1F) << 8) | u16::from(body[3]));
+        let mapped = map_pid(pid);
+        let mut desc = encode_ca_descriptor(ca_system_id, mapped);
+        // Preserve any private data after the 4-byte CA_descriptor body.
+        if len > 4 {
+            desc[1] = u8::try_from(4 + (len - 4)).unwrap_or(u8::MAX);
+            desc.extend_from_slice(&body[4..]);
+        }
+        out.extend_from_slice(&desc);
+    }
+    out
+}
+
+/// Write an EN 50221 `ca_pmt` APDU (Table 25) by hand from its fields, with
+/// the descriptor loops already projected: `list_management(1)`,
+/// `program_number(2)`, reserved(2)/version(5)/current_next(1),
+/// reserved(4)/program_info_length(12), and when `program_info_length != 0`
+/// the `ca_pmt_cmd_id` byte followed by the programme CA loop, then per stream
+/// `stream_type(1)`, reserved(3)/elementary_PID(13),
+/// reserved(4)/ES_info_length(12), and when `ES_info_length != 0` the
+/// `ca_pmt_cmd_id` byte followed by the ES CA loop. `length_field` uses the
+/// minimal one-byte form for a body shorter than 128 bytes, else the
+/// two-byte `0x81` form; a `ca_pmt` this model builds is far below 256 bytes
+/// (a 6-byte programme CA + two 6-byte ES CA + two 8-byte ES prefixes).
+fn encode_ca_pmt(
+    list_management: CaPmtListManagement,
+    program_number: u16,
+    version_number: u8,
+    current_next_indicator: bool,
+    cmd_id: CaPmtCmdId,
+    program_ca: &[u8],
+    streams: &[(u8, Pid, Vec<u8>)],
+) -> Vec<u8> {
+    let mut body = Vec::new();
+    body.push(list_management.to_u8());
+    body.extend_from_slice(&program_number.to_be_bytes());
+    body.push(
+        CA_PMT_VERSION_RESERVED_FILL
+            | ((version_number & 0x1F) << 1)
+            | u8::from(current_next_indicator),
+    );
+    let program_info_len = if program_ca.is_empty() {
+        0
+    } else {
+        1 + program_ca.len()
+    };
+    body.push(CA_PMT_LENGTH_RESERVED_FILL | ((program_info_len >> 8) as u8 & 0x0F));
+    body.push((program_info_len & 0xFF) as u8);
+    if program_info_len != 0 {
+        body.push(cmd_id.to_u8());
+        body.extend_from_slice(program_ca);
+    }
+    for (stream_type, elementary_pid, es_ca) in streams {
+        body.push(*stream_type);
+        body.push(CA_PID_RESERVED_FILL | (((elementary_pid.value() >> 8) as u8) & 0x1F));
+        body.push((elementary_pid.value() & 0xFF) as u8);
+        let es_info_len = if es_ca.is_empty() { 0 } else { 1 + es_ca.len() };
+        body.push(CA_PMT_LENGTH_RESERVED_FILL | ((es_info_len >> 8) as u8 & 0x0F));
+        body.push((es_info_len & 0xFF) as u8);
+        if es_info_len != 0 {
+            body.push(cmd_id.to_u8());
+            body.extend_from_slice(es_ca);
+        }
+    }
+    let mut out = Vec::new();
+    out.extend_from_slice(&CA_PMT_TAG);
+    // `length_field()` (EN 50221 §7 Table 1, minimal form): a single byte when
+    // the body fits below 0x80, else `0x81 <len>` for 0x80..=0xFF, else
+    // `0x82 <hi> <lo>`.
+    if body.len() < 0x80 {
+        out.push(body.len() as u8);
+    } else if body.len() <= 0xFF {
+        out.push(0x81);
+        out.push(body.len() as u8);
+    } else {
+        out.push(0x82);
+        out.push((body.len() >> 8) as u8);
+        out.push((body.len() & 0xFF) as u8);
+    }
+    out.extend_from_slice(&body);
+    out
+}
+
+/// The reference `ca_pmt` for `key` built **independently** from the model's
+/// own state: the model's latest PMT bytes for the key, the slot programme
+/// number the model tracks, the model's own slot PID map, and the model's own
+/// record of the module's CAID filter (`Model::module_caids`, the set the
+/// script configured). Nothing here calls the production
+/// `build_ca_pmt`/`build_ca_pmt_for_caids`/`rewrite_ca_loop`/`MappedPmt` — a
+/// fault in the production `ca_pmt` projection is invisible to the production
+/// code and shows up only here, in the model's separate expectation.
 fn reference_ca_pmt(
-    mux: &CiSlotMux,
-    src: u8,
-    prog: u16,
+    model: &Model,
+    key: (u8, u16),
     pmt_raw: &[u8],
     list_management: CaPmtListManagement,
     cmd_id: CaPmtCmdId,
 ) -> Option<Vec<u8>> {
-    let slot_number = slot_program_of(mux, src, prog)?;
+    let slot_number = model.slot_program.get(&key).copied()?;
     let pmt = PmtSection::parse(pmt_raw).ok()?;
-    let source = src_of(src);
-    let caids = mux.module_caids();
-    dvb_ci_runtime::slot_mux::test_reference::reference_ca_pmt(
-        &pmt,
-        slot_number,
+    let source = src_of(key.0);
+    let map_pid = |pid: Pid| model.slot_map.get(&(source, pid)).copied().unwrap_or(pid);
+    let program_ca = project_ca_loop(pmt.program_info.raw(), &model.module_caids, &map_pid);
+    let streams: Vec<(u8, Pid, Vec<u8>)> = pmt
+        .streams
+        .iter()
+        .map(|s| {
+            (
+                s.stream_type.to_u8(),
+                map_pid(s.elementary_pid),
+                project_ca_loop(s.es_info.raw(), &model.module_caids, &map_pid),
+            )
+        })
+        .collect();
+    Some(encode_ca_pmt(
         list_management,
+        slot_number,
+        pmt.version_number,
+        pmt.current_next_indicator,
         cmd_id,
-        &caids,
-        &|pid| mux.slot_pid(source, pid),
-    )
+        &program_ca,
+        &streams,
+    ))
 }
 
+/// The module CAID filter the script configured on its mux (the model's own
+/// record, not read from the mux): the script sets it from the model before
+/// any ca_pmt comparison, and none of the scripted operations change it.
+const MODULE_CAIDS: [u16; 0] = [];
+
 /// Invariant 5: after any step, every selected key's `reselect_ca_pmts` and
-/// `not_selected_ca_pmt_for` bytes equal the reference built from the
-/// model's latest PMT bytes (and the `reselect_ca_pmts` list is in the mux's
-/// `ServiceKey` order, first `only` and the rest `add`).
-fn assert_pmt_bytes(mux: &CiSlotMux, model: &Model, step: usize, op: Op) {
+/// `not_selected_ca_pmt_for` bytes equal the reference built **independently**
+/// by the model from its own latest PMT bytes, its own slot programme number
+/// and its own slot PID map (item 1: no production `ca_pmt` builder is called
+/// here). The `reselect_ca_pmts` list is in the mux's `ServiceKey` order,
+/// first `only` and the rest `add`.
+fn assert_pmt_bytes(mux: &CiSlotMux, model: &mut Model, step: usize, op: Op) {
     let keys: Vec<ServiceKey> = mux.services().collect();
     let model_keys: Vec<ServiceKey> = model
         .pmt_raw
@@ -1656,6 +1932,47 @@ fn assert_pmt_bytes(mux: &CiSlotMux, model: &Model, step: usize, op: Op) {
         keys == model_keys,
         "step {step} ({op:?}): the mux's selection {keys:?} differs from the model's {model_keys:?}"
     );
+    // The module CAID filter is fixed by the script at the start and never
+    // changed; the model's own record must agree with it.
+    assert_eq!(
+        mux.module_caids(),
+        model.module_caids,
+        "step {step} ({op:?}): the mux's module CAID filter changed"
+    );
+    // The slot programme number and the slot PID map are mapping facts: the
+    // model holds its own copy (the independent builder maps PIDs through it)
+    // and asserts it matches the mux's public view here, after the mux has
+    // answered.
+    for key in &keys {
+        let src = u8::try_from(key.source.value() - 1).unwrap_or(0);
+        let prog = key.program_number.value();
+        let got_prog = slot_program_of(mux, src, prog).unwrap_or_else(|| {
+            panic!("step {step} ({op:?}): no slot programme number for {key:?}")
+        });
+        let model_prog = model
+            .slot_program
+            .get(&(src, prog))
+            .copied()
+            .unwrap_or_else(|| {
+                panic!("step {step} ({op:?}): the model holds no slot programme number for {key:?}")
+            });
+        assert_eq!(
+            got_prog, model_prog,
+            "step {step} ({op:?}): slot programme number for {key:?} differs from the model's"
+        );
+    }
+    for (&(source, orig), &slot) in &model.slot_map {
+        assert_eq!(
+            mux.slot_pid(source, orig),
+            Some(slot),
+            "step {step} ({op:?}): slot PID for ({source:?}, {orig:?}) differs from the model's map"
+        );
+        assert_eq!(
+            mux.inverse_pid(slot),
+            Some((source, orig)),
+            "step {step} ({op:?}): inverse of slot PID {slot} differs from the model's map"
+        );
+    }
     let reselect = mux
         .reselect_ca_pmts()
         .unwrap_or_else(|e| panic!("step {step} ({op:?}): reselect_ca_pmts refused: {e:?}"));
@@ -1670,55 +1987,49 @@ fn assert_pmt_bytes(mux: &CiSlotMux, model: &Model, step: usize, op: Op) {
         let src = u8::try_from(key.source.value() - 1).unwrap_or(0);
         let prog = key.program_number.value();
         let pmt_raw = &model.pmt_raw[&model_key(model, key)];
-        let _ = (src, prog);
         let list_management = if i == 0 {
             CaPmtListManagement::Only
         } else {
             CaPmtListManagement::Add
         };
         let expected = reference_ca_pmt(
-            mux,
-            src,
-            prog,
+            model,
+            (src, prog),
             pmt_raw,
             list_management,
             CaPmtCmdId::OkDescrambling,
         )
-        .unwrap_or_else(|| {
-            panic!("step {step} ({op:?}): no reference reselect ca_pmt for {key:?}")
-        });
+        .unwrap_or_else(|| panic!("step {step} ({op:?}): no model ca_pmt reference for {key:?}"));
         assert_eq!(
             reselect[i],
             expected,
-            "step {step} ({op:?}): reselect_ca_pmts[{i}] for {key:?} is not built from the \
-             latest PMT bytes ({} raw bytes)",
+            "step {step} ({op:?}): reselect_ca_pmts[{i}] for {key:?} is not the model's \
+             independent ca_pmt ({} raw PMT bytes)",
             pmt_raw.len()
         );
         assert_eq!(
             mux.reselect_ca_pmt_for(*key).as_deref(),
             Some(expected.as_slice()),
-            "step {step} ({op:?}): reselect_ca_pmt_for({key:?}) differs from the reference"
+            "step {step} ({op:?}): reselect_ca_pmt_for({key:?}) differs from the model's reference"
         );
         let expected_ns = reference_ca_pmt(
-            mux,
-            src,
-            prog,
+            model,
+            (src, prog),
             pmt_raw,
             CaPmtListManagement::Update,
             CaPmtCmdId::NotSelected,
         )
         .unwrap_or_else(|| {
-            panic!("step {step} ({op:?}): no reference not_selected ca_pmt for {key:?}")
+            panic!("step {step} ({op:?}): no model not_selected ca_pmt reference for {key:?}")
         });
         let got_ns = mux
             .not_selected_ca_pmt_for(*key)
             .unwrap_or_else(|| panic!("step {step} ({op:?}): no not_selected ca_pmt for {key:?}"));
         assert_eq!(
             got_ns, expected_ns,
-            "step {step} ({op:?}): not_selected_ca_pmt_for({key:?}) is not built from the \
-             latest PMT bytes"
+            "step {step} ({op:?}): not_selected_ca_pmt_for({key:?}) is not the model's \
+             independent ca_pmt"
         );
-        let _ = pmt_raw;
     }
 }
 
@@ -1781,9 +2092,8 @@ fn quarantine_should_release(model: &Model, slot: Pid, sweep_at: Option<Duration
     // stale read-backs every read-back is stale and delivers nothing
     // (#5115), so the caller applies that gate separately
     // (`ReadBackExpect::Stale`).
-    let drained = if s.exhausted {
-        s.drained_through == COUNTER_MAX
-    } else if s.drained_through >= s.issued {
+    let watermark = s.quarantine_watermark.unwrap_or(s.issued);
+    let drained = if watermark == 0 || s.drained_through >= watermark {
         true
     } else {
         let mut covered = s.drained_through;
@@ -1793,7 +2103,7 @@ fn quarantine_should_release(model: &Model, slot: Pid, sweep_at: Option<Duration
                 break;
             }
             covered = covered.max(b);
-            if covered >= s.issued {
+            if covered >= watermark {
                 ok = true;
                 break;
             }
@@ -1948,14 +2258,33 @@ fn reconcile(
 }
 
 /// Safety: a slot PID with packets in flight is bound or quarantined, and a
-/// slot PID neither bound nor quarantined has nothing in flight.
+/// slot PID neither bound nor quarantined has nothing in flight. The one
+/// exception is the synthesised CAT slot PID (`0x0001`), which is the slot's
+/// own stream: it is never bound to a source PID and never quarantined
+/// (#5118), so it is not "free with packets in flight" -- that is checked,
+/// not assumed (item 3): the model asserts `0x0001` is in neither the
+/// inverse map nor the quarantine while it carries the CAT stream's
+/// in-flight packets.
 fn assert_safety(mux: &CiSlotMux, model: &Model, step: usize, op: Op) -> Result<(), String> {
     for (&slot, s) in &model.slots {
         if s.in_flight.is_empty() {
             continue;
         }
-        let bound = mux.inverse_pid(slot).is_some() || slot == mpeg_ts::pid::well_known::CAT;
+        let bound = mux.inverse_pid(slot).is_some();
         let quarantined = mux.is_pid_quarantined(slot);
+        if slot == mpeg_ts::pid::well_known::CAT {
+            if bound || quarantined {
+                return Err(format!(
+                    "step {step} ({op:?}): the synthesised CAT slot PID {slot} is {} while \
+                     carrying {} CAT packet(s) in flight; it is the slot's own stream and must \
+                     never be bound or quarantined (inverse {:?})",
+                    if bound { "bound" } else { "quarantined" },
+                    s.in_flight.len(),
+                    mux.inverse_pid(slot)
+                ));
+            }
+            continue;
+        }
         if !(bound || quarantined) {
             return Err(format!(
                 "step {step} ({op:?}): slot PID {slot} is free (not bound, not quarantined) \
@@ -1980,7 +2309,11 @@ pub fn run_ops(ops: &[Op]) -> Outcome {
 /// steer the alphabet at the timeout and stale-credit paths).
 pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> Op) -> Outcome {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(Duration::from_secs(TIMEOUT_SECS)));
-    let mut model = Model::default();
+    mux.set_module_caids(&MODULE_CAIDS);
+    let mut model = Model {
+        module_caids: MODULE_CAIDS.to_vec(),
+        ..Model::default()
+    };
     // `now` is the mux's own clock (the last `observe_clock` value: what a
     // removal stamps its quarantine deadline from); `clock` is the test's
     // monotonic clock, which also advances on a poll (`release_expired`).
@@ -1989,7 +2322,6 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
     let mut out = Outcome::default();
     let mut buf = [0u8; TS_PACKET_SIZE];
     let cc = 0u8;
-    let mut bound_known: Vec<Pid> = Vec::new();
     let mut recent: Vec<String> = Vec::new();
 
     'step: for step in 0..steps {
@@ -2098,13 +2430,6 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                             slots
                         );
                     }
-                    for p in service_pids(variant) {
-                        if let Some(slot) = slot_of(&mux, src, p)
-                            && !bound_known.contains(&slot)
-                        {
-                            bound_known.push(slot);
-                        }
-                    }
                 }
                 Op::Remove { src, prog, holder } => {
                     sweep_at = Some(now);
@@ -2118,17 +2443,17 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         .is_some_and(|set| set.contains(&holder));
                     let before = bound_before(&mux, &model, src);
                     // The not_selected bytes the removal would carry are built
-                    // from the model's latest PMT bytes (invariant 5).
+                    // independently by the model from its latest PMT bytes
+                    // (invariant 5, item 1).
                     let expected_ns = model.pmt_raw.get(&key).map(|pmt_raw| {
                         reference_ca_pmt(
-                            &mux,
-                            src,
-                            prog,
+                            &model,
+                            key,
                             pmt_raw,
                             CaPmtListManagement::Update,
                             CaPmtCmdId::NotSelected,
                         )
-                        .expect("reference not_selected ca_pmt")
+                        .expect("model not_selected ca_pmt")
                     });
                     match mux.prepare_remove(h, service_key) {
                         Ok(RemoveOutcome::Released { prepared, ca_pmt }) => {
@@ -2214,6 +2539,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     let (prepared, target_change) = prepared;
                     let old_before = bound_before(&mux, &model, src);
                     let old_stays = model.holders[&old_key].len() > 1;
+                    let old_variant = model.variant.get(&old_key).copied();
                     mux.commit(prepared).unwrap();
                     out.reprogram += 1;
                     if let Some(set) = model.holders.get_mut(&old_key) {
@@ -2225,6 +2551,40 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         model.pmt_raw.remove(&old_key);
                     }
                     quarantine_dropped(&mux, &mut model, src, &old_before, now);
+                    // A reprogramme that drops the old key releases the old
+                    // service's slot PIDs to quarantine (each PID no other
+                    // selected key of the source lists) and the new key may
+                    // re-take the same slot PID in the same commit (the
+                    // `reclaim_pid` path: the quarantine entry is taken out
+                    // and an exhausted stream reset with it). The model
+                    // cannot see the intermediate quarantine, but it knows
+                    // which PIDs the release touched (the old service's, when
+                    // no other selected key lists them and they are not the
+                    // source's EMM PIDs) and that a slot PID bound to the
+                    // same `(src, p)` afterwards was reclaimed; it applies the
+                    // reclaim transition to those.
+                    if !old_stays {
+                        for &(p, slot) in &old_before {
+                            let old_lists =
+                                old_variant.is_some_and(|v| service_pids(v).contains(&p));
+                            let held_elsewhere = model.holders.keys().any(|&(s, prog)| {
+                                s == src
+                                    && model
+                                        .variant
+                                        .get(&(s, prog))
+                                        .is_some_and(|v| service_pids(*v).contains(&p))
+                            }) || model.is_emm_pid(p);
+                            if old_lists
+                                && !held_elsewhere
+                                && slot_of(&mux, src, p) == Some(slot)
+                                && !model.quarantined(slot)
+                            {
+                                model
+                                    .quarantine_gone(slot)
+                                    .unwrap_or_else(|e| panic!("{e}"));
+                            }
+                        }
+                    }
                     model.holders.entry(new_key).or_default().insert(holder);
                     // The target takes the incoming PMT bytes (a new record, an
                     // `Updated` join, or an `Unchanged` join refreshing the
@@ -2243,13 +2603,6 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                             );
                         }
                         _ => {}
-                    }
-                    for p in service_pids(variant) {
-                        if let Some(slot) = slot_of(&mux, src, p)
-                            && !bound_known.contains(&slot)
-                        {
-                            bound_known.push(slot);
-                        }
                     }
                 }
                 Op::Write { src, pid } => {
@@ -2411,21 +2764,25 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     let is_duplicate = matches!(op, Op::Duplicate { .. });
                     let is_reorder = matches!(op, Op::Reorder { .. });
                     if matches!(op, Op::Drop { .. }) {
-                        // The module drops the picked slot PID's next
-                        // outstanding write: no read-back is issued for it. It
-                        // stays in flight; the quarantine times out. The model
-                        // changes nothing (the write is still owed).
-                        let slot = pick_slot(&mux, &model, pick, &bound_known, step);
-                        if model
-                            .slots
-                            .get(&slot)
-                            .is_some_and(|s| !s.in_flight.is_empty())
+                        // The module drops the picked slot PID's oldest
+                        // outstanding write: no read-back is issued for it.
+                        // The write stays in flight (the mux still owes it;
+                        // the quarantine times out or a loss report settles
+                        // it), and the model records the counter in its own
+                        // `dropped` set so the next read-back on the slot
+                        // PID returns the packet AFTER it -- the module's
+                        // skip, which the mux must report as an identity
+                        // anomaly (item 5: Drop now changes model state).
+                        let slot = pick_slot(&model, pick, step);
+                        if let Some(s) = model.slots.get_mut(&slot)
+                            && let Some(&c) = s.in_flight.iter().next()
                         {
+                            s.dropped.insert(c);
                             out.drops += 1;
                         }
                         continue 'step;
                     }
-                    let slot = pick_slot(&mux, &model, pick, &bound_known, step);
+                    let slot = pick_slot(&model, pick, step);
                     if is_duplicate
                         && model
                             .slots
@@ -2459,7 +2816,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     // reorder returns the counter of the write after the next
                     // deliverable one. The slot was never written through the
                     // mux (seeded): any counter is accepted.
-                    let next_seq = model.next_deliverable(slot);
+                    let next_seq = model.next_returnable(slot);
                     let index = model.slots.get(&slot).map_or(0, |s| s.consumed_packets);
                     let written_fp = next_seq
                         .and_then(|seq| model.written_packet(slot, seq, index))
@@ -3005,108 +3362,97 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     }
                 }
                 Op::Seed { src, pid, drained } => {
-                    // Only a slot PID that is the in-place binding of its own
-                    // source PID (slot PID == the source's PID: the mapping the
-                    // `(source, PID)` rule keeps stable across removals -- an
-                    // allocated slot PID is reallocated by another key after a
-                    // release and the mux's stream for it is the other key's).
-                    // That keeps the seeded stream attributable to the slot PID
-                    // the model tracks.
+                    // Item 4: the seed is reachable in every state the mux
+                    // allows it: a bound or quarantined slot PID, one already
+                    // seeded, one with packets in flight or `issued >
+                    // drained`. Seed only a slot PID the model tracks a
+                    // binding for (its own `slot_map`), and let the seed move
+                    // the stream to the maximum (the mux seam `seed_counter`
+                    // / `seed_drain` do exactly that: `issued = max`,
+                    // `delivered = max` (or 0), `lost` cleared, any earlier
+                    // counters retired). The model mirrors that: every
+                    // counter below the maximum becomes delivered/retired,
+                    // in-flight and lost sets cleared, the stream exhausted.
                     let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
-                    let Some(slot) = slot_of(&mux, src, p) else {
+                    // A bound slot PID for `(src, p)` (from the model's own
+                    // `slot_map`), or -- item 4, a quarantined one whose
+                    // quarantine the model holds for that same `(src, p)` (a
+                    // released binding is no longer in `slot_map`). Both are
+                    // slot PIDs the model tracks a stream for.
+                    let bound = model.slot_map.get(&(source_of(src), p)).copied();
+                    let quarantined = model
+                        .slots
+                        .iter()
+                        .find(|(slot, s)| {
+                            s.quarantine_deadline.is_some()
+                                && s.quarantine_origin == Some((src, p))
+                                && mux.is_pid_quarantined(**slot)
+                        })
+                        .map(|(&slot, _)| slot);
+                    let Some(slot) = bound.or(quarantined) else {
                         continue 'step;
                     };
-                    if slot != p {
+                    if bound.is_some() && mux.inverse_pid(slot) != Some((source_of(src), p)) {
                         continue 'step;
                     }
-                    if mux.inverse_pid(slot) != Some((source_of(src), p)) {
-                        continue 'step;
+                    // The mux must hold a stream for the slot PID (or create
+                    // one on seed): the model records the stream state below.
+                    // Item 4 coverage: which states the (widened) Seed reached.
+                    {
+                        let was = model.slots.get(&slot);
+                        let in_flight = was.is_some_and(|s| !s.in_flight.is_empty());
+                        let quarantined = was.is_some_and(|s| s.quarantine_deadline.is_some());
+                        let seeded = was.is_some_and(|s| s.seeded_ever);
+                        let issued_gt_drained = was.is_some_and(|s| s.issued > s.drained_through);
+                        out.seeds_in_flight += usize::from(in_flight);
+                        out.seeds_quarantined += usize::from(quarantined);
+                        out.seeds_again += usize::from(seeded);
+                        out.seeds_issued_gt_drained += usize::from(issued_gt_drained);
                     }
-                    // The seed moves the mux's stream of `slot` (the bind the
-                    // mapping holds): the model tracks it by that slot PID
-                    // while it is bound. Only a stream the model has not yet
-                    // seeded, on a slot PID the model tracks, is seeded.
-                    if model.slots.get(&slot).is_some_and(|s| s.seeded_ever) {
-                        continue 'step;
-                    }
-                    // A quarantined slot PID has a watermark the mux will
-                    // release on (and reset its stream with): seeding over it
-                    // would hide the release from the model.
-                    if mux.is_pid_quarantined(slot) {
-                        continue 'step;
-                    }
-
-                    if model.slots.get(&slot).is_some_and(|s| s.exhausted) {
-                        continue 'step;
-                    }
-                    // A slot the model tracks with packets in flight or a
-                    // quarantine entry must not be seeded: the seed overwrites
-                    // the stream accounting.
-                    // Only a slot PID the model has no stream record for is
-                    // seeded: a seed replaces the whole stream accounting and
-                    // the mux's stream for a slot PID may already carry an
-                    // earlier owner's counters (a reset only on a release).
-                    // The model holds a record for a slot PID only after it
-                    // carried stream state (writes, quarantine); a slot with no
-                    // stream yet is seeded. A slot whose stream was reset by a
-                    // release (`reset_on_release`) is fresh in the mux already
-                    // (its issue counter reads 0), so it is seeded too.
-                    // The seed needs a stream with nothing outstanding: its
-                    // counter maximum cannot be enumerated per counter (the
-                    // model holds the in-flight set), so an earlier packet
-                    // still in flight would be unaccountable.
-                    if model.slots.get(&slot).is_some_and(|s| {
-                        !s.in_flight.is_empty()
-                            || s.issued > s.drained_through
-                            || !s.delivered.is_empty()
-                            || !s.lost.is_empty()
-                    }) {
-                        // A stream with packets outstanding cannot be seeded
-                        // (the model's in-flight set cannot enumerate a counter
-                        // maximum): the generator fits its scenario without
-                        // one, and the alphabet now and then skips.
-                        continue 'step;
-                    }
-                    if model.slots.get(&slot).is_some_and(|s| s.reset_on_release) {
-                        // The mux's stream is fresh (issued 0): seed from zero.
-                    }
-                    // The owner: the seed applies to the binding the mux holds
-                    // now, and only while that binding stays on the slot (a
-                    // release or a re-bind resets the mux's stream).
-                    let _ = &model;
-                    // A slot PID matches its source PID only when the
-                    // binding was in place (not an altered allocation): the
-                    // model follows the stream by (src, pid) mapping.
                     mux.seed_stream_counter(slot, COUNTER_MAX);
                     if drained {
                         mux.seed_stream_delivered(slot, 0);
                     }
                     let s = model.slot(slot);
-                    s.reset_on_release = false;
-                    s.seeded_ever = true;
-                    s.seeded_owner = Some((src, p));
+                    // The seed retires every earlier counter: `issued` is the
+                    // maximum, the drain position is the maximum (or 0 for
+                    // the drained seed), the lost runs are cleared, and the
+                    // counters that were in flight are no longer outstanding
+                    // (the seed replaces the stream's accounting).
                     s.issued = COUNTER_MAX;
                     s.exhausted = true;
+                    s.seeded_ever = true;
+                    s.seeded_owner = Some((src, p));
                     s.seeded_drained = true;
                     s.timeout_on_release = drained;
-                    s.quarantine_deadline = None;
                     s.reset_on_release = false;
+                    // A seed does not touch the mux's quarantine entry (the
+                    // seed seams move the write sequence only): the model's
+                    // quarantine deadline/origin stay exactly as they were,
+                    // so the release is still reconciled and, for an
+                    // exhausted stream, the reset observed.
                     s.drained_through = if drained { 0 } else { COUNTER_MAX };
-                    s.delivered.clear();
                     s.in_flight.clear();
                     s.lost.clear();
-                    s.stale_credit = s.stale_credit.max(s.stale_used);
-                    // The stream's epoch: a later (re)bind of this slot PID
-                    // from a different key resets it in the mux, the model
-                    // follows with reset_on_release.
+                    s.delivered.clear();
+                    s.dropped.clear();
+                    // The identity record is NOT reset by the seed seams: the
+                    // mux's `seed_counter`/`seed_drain` touch the write
+                    // sequence (`issued`/`delivered`/`lost`) only, the
+                    // recent-packet ring and `identity.started` survive. A
+                    // read-back after the seed is an overcount (issued > 0 and
+                    // drained >= issued) or an undelivered (fresh stream) and
+                    // never reaches the identity check, so the model keeps its
+                    // ring record (it agrees because nothing compares it).
                     out.seeds += 1;
                 }
             }
         }
         refresh_bound(&mux, &mut model);
         // After any step: the emitted ca_pmt bytes come from the latest PMT
-        // bytes the host supplied (invariant 5).
-        assert_pmt_bytes(&mux, &model, step, op);
+        // bytes the host supplied (invariant 5), compared against the model's
+        // own independent ca_pmt builder (item 1).
+        assert_pmt_bytes(&mux, &mut model, step, op);
         let ctx = StepCtx {
             sweep_at,
             swept_slot: swept,
@@ -3123,40 +3469,33 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
         // The stream's issue counter: the model's accounting is the mux's
         // (a seeded stream at the maximum, a reset one at its first
         // counter, a fresh one at whatever the model wrote).
-        let mut adopted: Vec<Pid> = Vec::new();
+        //
+        // Item 2: there is no "adopt" path. The model tracks the release
+        // direction itself (`reset_on_release` is set by the release the
+        // model's own reconcile observed -- the drained watermark, the
+        // timeout, or a reclaim); the assertion below is what a mux that
+        // reset a seeded stream without that observed release fails: it
+        // leaves `actual == 0` against the model's `exhausted` maximum, and
+        // a mux that did not reset on an observed release leaves `actual`
+        // at the maximum against the model's 0. A seeded stream whose
+        // release the model did not see cannot silently become a fresh one.
         for (&slot, s) in &model.slots {
             if s.seeded_ever || s.reset_on_release || s.exhausted {
                 let actual = mux.stream_issued(slot);
                 let expected = if s.reset_on_release { 0 } else { s.issued };
-                if actual == 0 && !s.reset_on_release && (s.exhausted || s.seeded_drained) {
-                    // The mux reset the seeded stream (its issue counter is
-                    // 0) and the model's reconcile did not observe the
-                    // release: a reclaim of the quarantined slot PID, or a
-                    // release whose state was not diffed. Adopt a fresh
-                    // stream (the reset `reset_if_exhausted` performed).
-                    // A timeout release that failed to reset (the F-3
-                    // mutation) leaves `actual` at the maximum: the assert
-                    // below fails on it.
-                    adopted.push(slot);
-                    continue;
-                }
                 assert_eq!(
-                    actual, expected,
+                    actual,
+                    expected,
                     "step {step} ({op:?}): slot PID {slot} stream issued {actual} in the mux \
-                     but the model says {expected} (seeded {} exhausted {} reset {})",
-                    s.seeded_ever, s.exhausted, s.reset_on_release
+                     but the model says {expected} (seeded {} exhausted {} reset {} drained {} \
+                     timeout_on_release {})",
+                    s.seeded_ever,
+                    s.exhausted,
+                    s.reset_on_release,
+                    s.drained_through,
+                    s.timeout_on_release,
                 );
             }
-        }
-        for slot in adopted {
-            let s = model.slot(slot);
-            s.reset_on_release = false;
-            s.exhausted = false;
-            s.issued = 0;
-            s.drained_through = 0;
-            s.delivered.clear();
-            s.lost.clear();
-            s.in_flight.clear();
         }
     }
     out
@@ -3300,6 +3639,34 @@ pub fn next_guided(rng: &mut Rng, model: &Model, clock: Duration) -> Op {
                 pid: pid as u8,
             };
         }
+        // Remove a holder of the key that actually owns the exhausted slot
+        // PID, so the slot PID quarantines and its release resets the
+        // stream (invariant 7). Removing an unrelated key never releases it.
+        if let Some((src, p)) = model.origin_of(slot)
+            && let Some(&(s, prog)) = model
+                .holders
+                .iter()
+                .find(|&(&(s, prog), set)| {
+                    s == src
+                        && !set.is_empty()
+                        && model
+                            .variant
+                            .get(&(s, prog))
+                            .is_some_and(|v| service_pids(*v).contains(&p))
+                })
+                .map(|(k, _)| k)
+        {
+            let holder = model.holders[&(s, prog)]
+                .iter()
+                .next()
+                .copied()
+                .unwrap_or(1);
+            return Op::Remove {
+                src: s,
+                prog,
+                holder,
+            };
+        }
         if let Some((src, _prog)) = model
             .selected_keys()
             .into_iter()
@@ -3343,6 +3710,36 @@ pub fn next_guided(rng: &mut Rng, model: &Model, clock: Duration) -> Op {
                 pick: SlotPick::Live,
             };
         }
+    }
+    // A bound slot PID with packets in flight and no pending loss run is the
+    // state a loss report starts from; steer to it now and then so the
+    // timeout-with-lost path stays covered even after a seed consumes the
+    // alphabet's random share (invariant 7).
+    if rng.next().is_multiple_of(5) {
+        let bound_pending: Vec<Pid> = model
+            .live_slots()
+            .into_iter()
+            .filter(|slot| {
+                model.slots.get(slot).is_some_and(|s| {
+                    s.quarantine_deadline.is_none() && !s.in_flight.is_empty() && s.lost.is_empty()
+                })
+            })
+            .collect();
+        if let Some(&slot) = bound_pending.first()
+            && let Some((src, p)) = model.origin_of(slot)
+            && let Some(pid) = FEED_PIDS.iter().position(|f| *f == p)
+        {
+            return Op::Loss {
+                src,
+                pid: pid as u8,
+            };
+        }
+    }
+    // A quarantine the model considers drained (delivered or lost up to the
+    // stamped watermark) must release on the next sweep; poll now and then so
+    // the drained release is exercised before its timeout elapses.
+    if rng.next().is_multiple_of(2) && !model.drained_quarantines().is_empty() {
+        return Op::Poll { secs: 0 };
     }
     if let Some(deadline) = model.next_deadline() {
         let due = model.due_quarantines(clock);
@@ -3406,7 +3803,7 @@ pub fn next_guided(rng: &mut Rng, model: &Model, clock: Duration) -> Op {
     // Seed a bound stream that was never seeded to its counter maximum: the
     // next write is refused and a removal + release resets it (invariant 7).
     let plain = model.plain_bound_slots();
-    if !plain.is_empty() && rng.next().is_multiple_of(5) {
+    if !plain.is_empty() && rng.next().is_multiple_of(20) {
         let slot = plain[(rng.next() as usize) % plain.len()];
         if let Some((src, p)) = model.origin_of(slot)
             && let Some(pid) = FEED_PIDS.iter().position(|f| *f == p)
