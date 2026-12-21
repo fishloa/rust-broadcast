@@ -56,6 +56,25 @@
 //! - a mismatch consumed as a delivery,
 //! - a mismatch releasing a quarantine,
 //! - and the per-packet identity recording reverted to last-only.
+//!
+//! #5119 removes the premises the model shared with the implementation:
+//! the `ca_pmt` bytes are rebuilt by an independent builder in the test (not
+//! the production `build_ca_pmt` mapping), there is no "adopt a reset
+//! stream" escape (the model tracks the release direction and asserts the
+//! mux's stream `issued` against it), `assert_safety` no longer treats the
+//! synthesised CAT slot PID as bound (it asserts the CAT is never bound or
+//! quarantined), `Seed` reaches every state the mux allows (in flight,
+//! quarantined, already seeded, `issued > drained`), and `Duplicate`,
+//! `Drop`, the `Overcount`/`Undelivered` split and `SlotPick::Bound` derive
+//! from the model's own state. Alone, the model test now also catches:
+//! - a `ca_pmt` `CA_PID` left unmapped (the independent builder expects the
+//!   slot PID),
+//! - a stream reset without a release the model observes (a control call
+//!   resetting an exhausted stream),
+//! - the inverse map claiming the synthesised CAT slot PID,
+//! - a seed that leaves pending loss runs.
+//!
+//! #5119 changed no shipped behaviour: it is test-quality only.
 
 #[path = "../../fuzz/support/slot_mux_script.rs"]
 mod slot_mux_script;
@@ -81,6 +100,10 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.timeouts_with_lost += o.timeouts_with_lost;
     total.drains += o.drains;
     total.seeds += o.seeds;
+    total.seeds_in_flight += o.seeds_in_flight;
+    total.seeds_quarantined += o.seeds_quarantined;
+    total.seeds_again += o.seeds_again;
+    total.seeds_issued_gt_drained += o.seeds_issued_gt_drained;
     total.exhausted_writes += o.exhausted_writes;
     total.exhaustion_recoveries += o.exhaustion_recoveries;
     total.stale_read_backs += o.stale_read_backs;
@@ -147,6 +170,14 @@ fn assert_coverage(total: &Outcome) {
     assert!(
         total.seeds > 0,
         "no stream was seeded to exhaustion: {total:?}"
+    );
+    assert!(
+        total.seeds_in_flight > 0
+            && total.seeds_quarantined > 0
+            && total.seeds_again > 0
+            && total.seeds_issued_gt_drained > 0,
+        "the Seed operation must reach the in-flight, quarantined, already-seeded and \
+         issued>drained states (item 4): {total:?}"
     );
     assert!(
         total.exhaustion_recoveries > 0,

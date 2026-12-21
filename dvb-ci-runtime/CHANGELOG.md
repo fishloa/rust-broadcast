@@ -105,6 +105,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   carry on, collecting nothing for it). The `ReadBack` enum is
   `#[non_exhaustive]`, so a host that matches every variant needs a new arm.
 
+### Changed
+
+- **The drain model test no longer inherits the implementation's premises**
+  (#5119). Test-quality changes only (no behaviour):
+  - `ca_pmt` bytes are now rebuilt by an **independent** `ca_pmt` builder in
+    the test (`fuzz/support/slot_mux_script.rs`: `encode_ca_pmt`,
+    `project_ca_loop`, `encode_ca_descriptor`) from the model's own latest PMT
+    bytes, slot programme number, slot PID map and module CAID record, rather
+    than by calling the production `build_ca_pmt`/`rewrite_ca_loop` mapping.
+    The `slot_mux::test_reference` seam it used is removed (a hidden
+    `test-seams` pub module; its `public_test_seams` allow-list entry dropped).
+  - The "adopt a reset stream" escape is gone: the model tracks the release
+    direction (`reset_on_release`) and asserts the mux's stream `issued`
+    against it (a seeded exhausted stream's release resets it; an unseen reset
+    fails).
+  - `assert_safety` no longer treats the synthesised CAT slot PID (`0x0001`)
+    as bound; it asserts the CAT slot PID is neither bound nor quarantined
+    while it carries the CAT stream's in-flight packets. The `read_back_into`
+    CAT guard is documented as defence in depth (unreachable via the
+    allocator's reserved-PID invariant), not a live check.
+  - `Op::Seed` is widened to every state the mux allows: in-flight packets,
+    a quarantined slot PID, an already-seeded one, and `issued > drained`.
+    The model keeps the stamped quarantine watermark and resets an exhausted
+    stream when a release resets it.
+  - `Duplicate`'s overcount expectation, `Drop` (now records the dropped
+    counter and returns the packet after it, so the mux sees a skipped
+    counter), the `Overcount`/`Undelivered` split (derived from the model's
+    `issued`, not `reset_on_release`) and `SlotPick::Bound` (from the model's
+    `bound_slots`, not `mux.inverse_pid`) are all derived from the model's
+    own tracked state.
+
 ## [0.28.0] - 2026-12-21
 
 ### Breaking
