@@ -36,6 +36,14 @@ pub trait CiDataDevice {
     /// whole-packet bytes the device did accept, so the caller can resume
     /// after them (see [`CaDescrambler::feed_ts`](crate::descrambler::CaDescrambler::feed_ts),
     /// which drains the device and retries the unsent tail).
+    ///
+    /// **Every** error a failed write returns must carry the input it was
+    /// offered and how far it got as a [`WriteProgress`] payload (readable
+    /// with [`write_progress`]): the whole-packet bytes the device accepted
+    /// before the failure, and the bytes the call was given. A torn-packet
+    /// timeout, a short write, an I/O error mid-burst all count: a host
+    /// reports the packets that did not reach the module by sequence, and it
+    /// cannot do that from an error that only says `0` or loses the count.
     fn write(&mut self, ts: &[u8]) -> io::Result<()>;
 
     /// Read descrambled TS into `buf` (sized to a multiple of [`TS_PACKET_SIZE`]);
@@ -47,9 +55,10 @@ pub trait CiDataDevice {
     fn poll(&mut self, timeout: Duration) -> io::Result<bool>;
 }
 
-/// Payload of the [`io::ErrorKind::WouldBlock`] error a [`CiDataDevice::write`]
+/// Payload of a [`io::ErrorKind::WouldBlock`] error a [`CiDataDevice::write`]
 /// returns when the device buffer filled before all of the TS was accepted.
-/// Read it back with [`partial_write_progress`].
+/// Read the progress back with [`partial_write_progress`] (or
+/// [`write_progress`], which reads it from any write error).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{device}: device buffer full, {written} of {requested} bytes ({} packets) written", .written / TS_PACKET_SIZE)]
 pub struct PartialWrite {
@@ -62,13 +71,60 @@ pub struct PartialWrite {
     pub device: String,
 }
 
+/// What a [`CiDataDevice::write`] error says about the input it was given:
+/// how many bytes the device accepted before it failed, and how many bytes
+/// the failed call was offered. Carried as the payload of the returned
+/// `io::Error` on **every** write error, the whole packet count included
+/// (not only on a [`PartialWrite`]), so a host can report the packets that
+/// did not reach the module exactly.
+///
+/// Read it with [`write_progress`] (or [`partial_write_progress`] for the
+/// buffer-full case alone).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{cause} ({} of {} bytes accepted)", .written, .requested)]
+pub struct WriteProgress {
+    /// Whole-packet bytes the device accepted before the error, always a
+    /// whole number of [`TS_PACKET_SIZE`]-byte packets.
+    pub written: usize,
+    /// Bytes the failed `write` call was offered.
+    pub requested: usize,
+    /// The device, for the error message.
+    pub device: String,
+    /// What went wrong.
+    pub cause: String,
+}
+
 /// The whole-packet byte count a [`CiDataDevice::write`] error accepted before
-/// the device filled, or `None` when `err` is not a [`PartialWrite`].
+/// the device filled, or `None` when `err` is not a [`PartialWrite`] (a
+/// buffer-full error). [`write_progress`] reads the progress from any write
+/// error.
 #[must_use]
 pub fn partial_write_progress(err: &io::Error) -> Option<usize> {
     err.get_ref()
         .and_then(|inner| inner.downcast_ref::<PartialWrite>())
         .map(|p| p.written)
+}
+
+/// The progress a [`CiDataDevice::write`] error carries structurally: the
+/// whole-packet bytes the device accepted before the error, and the bytes
+/// the failed call was offered. Every error a [`CiDataDevice::write`] must
+/// return carries a [`WriteProgress`] (a [`PartialWrite`] for the
+/// buffer-full case is read too); `None` for an error that carries none (an
+/// unaligned-buffer rejection, or a foreign device that predates
+/// `WriteProgress`: treat it as nothing accepted).
+#[must_use]
+pub fn write_progress(err: &io::Error) -> Option<(usize, usize)> {
+    if let Some(inner) = err.get_ref()
+        && let Some(p) = inner.downcast_ref::<WriteProgress>()
+    {
+        return Some((p.written, p.requested));
+    }
+    if let Some(p) = err.get_ref()
+        && let Some(p) = p.downcast_ref::<PartialWrite>()
+    {
+        return Some((p.written, p.requested));
+    }
+    None
 }
 
 /// Whole packets drained from the data device per `read` call: a batch
@@ -89,26 +145,49 @@ pub(crate) fn write_and_drain<C: CiDataDevice>(
     out: &mut Vec<u8>,
     max_stalled_writes: u32,
 ) -> io::Result<()> {
+    write_and_drain_progress(ci, kept, out, max_stalled_writes)
+        .map(|_| ())
+        .map_err(|(e, _)| e)
+}
+
+/// [`write_and_drain`], returning how many bytes of `kept` the device
+/// accepted before a failure: `kept.len()` on `Ok`, and on `Err(e)` the
+/// bytes accepted (a whole number of packets), so a caller can report the
+/// failed call's packets lost exactly.
+pub(crate) fn write_and_drain_progress<C: CiDataDevice>(
+    ci: &mut C,
+    kept: &[u8],
+    out: &mut Vec<u8>,
+    max_stalled_writes: u32,
+) -> Result<usize, (io::Error, usize)> {
     let mut pending: &[u8] = kept;
     let mut stalled = 0;
     while !pending.is_empty() {
         match ci.write(pending) {
             Ok(()) => break,
             Err(e) => {
-                let Some(written) = partial_write_progress(&e) else {
-                    return Err(e);
-                };
-                let written = written.min(pending.len()) / TS_PACKET_SIZE * TS_PACKET_SIZE;
-                pending = &pending[written..];
-                stalled = if written == 0 { stalled + 1 } else { 0 };
+                // Every write error carries its progress structurally: an
+                // error a device returned without it (a foreign implementation
+                // that predates `WriteProgress`) moved nothing.
+                let moved = write_progress(&e).map_or(0, |(written, _)| written);
+                let moved = moved.min(pending.len()) / TS_PACKET_SIZE * TS_PACKET_SIZE;
+                pending = &pending[moved..];
+                stalled = if moved == 0 { stalled + 1 } else { 0 };
                 if stalled > max_stalled_writes {
-                    return Err(e);
+                    let accepted = kept.len() - pending.len();
+                    return Err((e, accepted));
                 }
-                drain_into(ci, out)?;
+                if let Err(e) = drain_into(ci, out) {
+                    let accepted = kept.len() - pending.len();
+                    return Err((e, accepted));
+                }
             }
         }
     }
-    drain_into(ci, out)
+    match drain_into(ci, out) {
+        Ok(()) => Ok(kept.len()),
+        Err(e) => Err((e, kept.len())),
+    }
 }
 
 /// Read everything the module has descrambled so far into `out`.

@@ -47,13 +47,13 @@ pub const CLOCK_TABLE: &[ClockCrate] = &[
             ),
             (
                 "src/linux.rs",
-                623,
+                664,
                 "Instant::now",
                 "blocking device I/O deadline in the Linux adapter; no sans-IO caller is available",
             ),
             (
                 "src/linux.rs",
-                624,
+                665,
                 "Instant::now",
                 "blocking device I/O deadline in the Linux adapter; no sans-IO caller is available",
             ),

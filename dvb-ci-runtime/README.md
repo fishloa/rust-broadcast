@@ -188,26 +188,29 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   twice) and rewrites the header PID to the slot PID once per `(source, PID)`
   without allocating; it returns the write's monotonic `PacketSeq`
   (`write_packet(&self, source, packet)` is the allocating wrapper returning
-  the slot bytes, the `WriteOutcome` and the sequence). The synthesised CAT
-  (`0x0001`) and a source's EMM PIDs are **write-only** (the CAM's own input,
-  never read back): they carry no sequence (`write_packet_into` returns
-  `Ok(None)` for a forwarded write, `write_packet`/`write_source_cat` a `None`
-  sequence) and their quarantine is released on the clock only, never by drain
-  (#5110 finding F3). A source CAT packet is
+  the slot bytes, the `WriteOutcome` and the sequence). **Every slot PID is
+  tracked**, the synthesised CAT (`0x0001`) and a source's EMM PIDs included
+  (#5115): the CI TS interface is a loop-through, so the module returns every
+  packet it is fed, in write order. A CAT or EMM packet carries its write
+  sequence and advances its slot PID's drain position on read-back like an
+  ES packet, but is never *delivered to a service*. A source CAT packet is
   replaced by the slot's synthesised CAT on `0x0001` (see below) through
   `write_source_cat(&self, source, packet, &mut Vec<u8>)`, since the set can
   span several packets. The host reports only losses (`packet_lost(seq)`,
   `packets_lost(range)`), before any later packet on the same slot PID is read
-  back; delivery is inferred from `read_back_with(&self,
-  packet, |delivery| ...)`, which restores the original PID and calls back
-  once per selected service of its source that lists the PID (a shared
-  `Arc<[u8]>` per read-back; CAT and EMM packets are never delivered;
-  `read_back(&self, packet)` collects them into a `Vec`). Each read-back
-  advances the drain position by exactly one sequence (stepping over counters
-  reported lost), and the lost counters are disjoint ranges merged in place
-  (#5110 items 1 and 4). A loss reported for a counter already delivered is a
-  no-op; `StrayLoss` is only for a sequence never issued or already a pending
-  loss.
+  back; delivery is inferred from read-back. `read_back_into(&self, packet,
+  |delivery| ...) -> ReadBack` restores the original PID and calls back once
+  per selected service of its source that lists the PID (a shared `Arc<[u8]>`
+  per read-back; CAT and EMM packets are never delivered) and **classifies the
+  read-back**: `ReadBack::Delivered`, `ReadBack::Stale` (a late packet of a
+  timed-out owner of the slot PID: delivered to no service even when the slot
+  PID now carries another selection, #5115) or `ReadBack::Undelivered`;
+  `read_back_with` and `read_back(&self, packet)` wrap it and already drop
+  stale packets. Each read-back advances the drain position by exactly one
+  sequence (stepping over counters reported lost), and the lost counters are
+  disjoint ranges merged in place (#5110 items 1 and 4). A loss reported for a
+  counter already delivered is a no-op; `StrayLoss` is only for a sequence
+  never issued or already a pending loss.
   The slot carries one synthesised CAT on `0x0001`, the union of every
   source's `CA_descriptor`s with slot `CA_PID`s, split across as many sections
   as the union needs (`section_number` / `last_section_number`, one
@@ -233,13 +236,14 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   A timeout records the timed-out owner's outstanding packets as `stale`
   read-back credit (`issued - delivered - lost`, the counters still
   outstanding; round-2 review F-1): the next `stale` read-backs on that slot
-  PID are its late packets and do not advance the next owner's drain position
-  (#5110 finding F1). `observe_clock(now)` and `release_expired(now)` drive the
+  PID are its late packets, reported `ReadBack::Stale` (delivered to no
+  service, #5115) and not advancing the next owner's drain position (#5110
+  finding F1). `observe_clock(now)` and `release_expired(now)` drive the
   timeout on the caller's clock; `release_expired(now)` returns a
   `QuarantineRelease`: the loss-reporting gaps since the last call by identity
   (`loss_gaps`, a slot PID whose watermark did not drain, `TimeoutCause::NotDrained`)
-  and the routine by-design timeouts counted (`routine_write_only`,
-  `routine_program`), accumulated so a host that feeds the clock through
+  and the routine programme-number timeouts counted (`routine_program`),
+  accumulated so a host that feeds the clock through
   `observe_clock` still receives the report (#5110 finding F2) and bounded
   between polls (#5110 round-2 F-4). The write path does not sweep the
   quarantine (flat in its size, round-2 F-5); the same

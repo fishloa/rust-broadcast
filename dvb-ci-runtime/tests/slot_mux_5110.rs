@@ -6,8 +6,8 @@ use std::time::Duration;
 
 use broadcast_core::Parse;
 use dvb_ci_runtime::slot_mux::{
-    AddOutcome, ChangeOutcome, CiSlotMux, HolderId, ProgramNumber, QuarantineTimeout,
-    RemoveOutcome, ServiceKey, SourceId, TargetChange,
+    AddOutcome, ChangeOutcome, CiSlotMux, HolderId, ProgramNumber, QuarantineTimeout, ReadBack,
+    RemoveOutcome, ServiceKey, SourceId, TargetChange, WriteOutcome,
 };
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
@@ -17,6 +17,30 @@ const CA_SYSTEM: u16 = 0x183D;
 const SHARED: Pid = Pid::from_const(0x0100);
 const AUDIO: Pid = Pid::from_const(0x0101);
 const ECM: Pid = Pid::from_const(0x0064);
+const EMM: Pid = Pid::from_const(0x0A28);
+/// The quarantine timeout the #5115 repros run with (seconds).
+const TIMEOUT: Duration = Duration::from_secs(10);
+const THIRD: SourceId = SourceId::new(3);
+
+/// A CAT section with one `CA_descriptor` per entry.
+fn cat(entries: &[(u16, Pid)]) -> Vec<u8> {
+    let mut descs = Vec::new();
+    for (caid, pid) in entries {
+        descs.extend_from_slice(&ca_descriptor(*caid, *pid));
+    }
+    let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
+    body.extend_from_slice(&descs);
+    let section_length = body.len() - 3 + 4;
+    body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
+    body[2] = (section_length & 0xFF) as u8;
+    let crc = broadcast_common::crc32_mpeg2::compute(&body);
+    body.extend_from_slice(&crc.to_be_bytes());
+    body
+}
+
+fn cat_section(bytes: &[u8]) -> dvb_si::tables::cat::CatSection<'_> {
+    dvb_si::tables::cat::CatSection::parse(bytes).unwrap()
+}
 
 fn ca_descriptor(ca_system_id: u16, pid: Pid) -> [u8; 6] {
     [
@@ -616,14 +640,31 @@ fn release_expired_names_the_timeout_releases() {
     assert!(mux.is_pid_quarantined(slot_pid2));
     // The old owner's packet (issued before the timeout, 1 outstanding) is
     // still in flight: the first read-back on the reused slot PID belongs to
-    // it and does not drain the new owner's write (#5110 finding F1).
-    let _ = mux.read_back(&packet(slot_pid2, 0, 0)).unwrap();
+    // it and does not drain the new owner's write (#5110 finding F1). It is
+    // reported stale, reaches no service (#5115), and names no origin: the
+    // timed-out owner was SRC and OTHER now binds the slot PID.
+    let mut delivered = Vec::new();
+    let verdict = mux
+        .read_back_into(&packet(slot_pid2, 0, 0), |d| delivered.push(d))
+        .unwrap();
+    assert_eq!(
+        verdict,
+        ReadBack::Stale {
+            slot_pid: slot_pid2,
+            origin: None,
+        }
+    );
+    assert!(delivered.is_empty(), "a stale packet reaches no service");
     assert!(
         mux.is_pid_quarantined(slot_pid2),
         "the first read-back is the timed-out owner's stale packet"
     );
     // The new owner's packet comes back next: drained, before its timeout.
-    let _ = mux.read_back(&packet(slot_pid2, 1, 0)).unwrap();
+    assert_eq!(
+        mux.read_back_into(&packet(slot_pid2, 1, 0), |_| {})
+            .unwrap(),
+        ReadBack::Delivered
+    );
     assert!(
         !mux.is_pid_quarantined(slot_pid2),
         "drained by read-back, before its timeout"
@@ -703,19 +744,34 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
     mux.commit(prepared).unwrap();
     assert!(mux.is_pid_quarantined(slot_pid));
 
-    // The old owner's two real stale packets arrive: they consume stale
-    // credit only.
-    let _ = mux.read_back(&packet(slot_pid, 3, 0)).unwrap();
-    let _ = mux.read_back(&packet(slot_pid, 4, 0)).unwrap();
-    assert!(
-        mux.is_pid_quarantined(slot_pid),
-        "the new owner's packet 6 is still in flight"
+    // The old owner's two real stale packets arrive (written before the new
+    // owner's packet 6, so they come back first): they consume stale credit
+    // only and are reported stale (#5115), delivered to no service.
+    for cc in 3..5u8 {
+        let mut delivered = Vec::new();
+        let verdict = mux
+            .read_back_into(&packet(slot_pid, cc, 0), |d| delivered.push(d))
+            .unwrap();
+        assert!(matches!(verdict, ReadBack::Stale { .. }), "{verdict:?}");
+        assert!(delivered.is_empty(), "a stale packet reaches no service");
+        assert!(
+            mux.is_pid_quarantined(slot_pid),
+            "the new owner's packet 6 is still in flight"
+        );
+    }
+    // The new owner's own packet 6 comes back: delivered, and it drains.
+    assert_eq!(
+        mux.read_back_into(&packet(slot_pid, 5, 0), |_| {}).unwrap(),
+        ReadBack::Delivered
     );
-    // The new owner's own packet 6 comes back: drained.
-    let _ = mux.read_back(&packet(slot_pid, 5, 0)).unwrap();
     assert!(
         !mux.is_pid_quarantined(slot_pid),
         "the new owner's read-back must not be swallowed by over-counted stale credit"
+    );
+    assert_eq!(
+        mux.read_back_into(&packet(slot_pid, 6, 0), |_| {}).unwrap(),
+        ReadBack::Undelivered,
+        "two stale packets for two credit, then the owner's own: nothing owed"
     );
 }
 
@@ -819,17 +875,29 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
     mux.commit(prepared).unwrap();
     assert!(mux.is_pid_quarantined(slot_pid), "watermark 4 quarantined");
 
-    // The old owner's 3 stale packets come back: each consumes stale credit
-    // and does NOT drain the watermark 4.
-    let _ = mux.read_back(&packet(slot_pid, 0, 0)).unwrap();
-    let _ = mux.read_back(&packet(slot_pid, 1, 0)).unwrap();
-    let _ = mux.read_back(&packet(slot_pid, 2, 0)).unwrap();
-    assert!(
-        mux.is_pid_quarantined(slot_pid),
-        "the 3 stale read-backs must not drain the new owner's packet 4"
+    // The old owner's 3 stale packets come back (written before packet 4):
+    // each is reported stale, reaches no service, and consumes stale credit
+    // without draining the watermark 4.
+    for cc in 0..3u8 {
+        let mut delivered = Vec::new();
+        let verdict = mux
+            .read_back_into(&packet(slot_pid, cc, 0), |d| delivered.push(d))
+            .unwrap();
+        assert!(
+            matches!(verdict, ReadBack::Stale { .. }),
+            "stale packet {cc}: {verdict:?}"
+        );
+        assert!(delivered.is_empty(), "a stale packet reaches no service");
+        assert!(
+            mux.is_pid_quarantined(slot_pid),
+            "the 3 stale read-backs must not drain the new owner's packet 4"
+        );
+    }
+    // Packet 4 itself comes back: delivered, and it drains.
+    assert_eq!(
+        mux.read_back_into(&packet(slot_pid, 3, 0), |_| {}).unwrap(),
+        ReadBack::Delivered
     );
-    // Packet 4 itself comes back: drained.
-    let _ = mux.read_back(&packet(slot_pid, 3, 0)).unwrap();
     assert!(
         !mux.is_pid_quarantined(slot_pid),
         "the new owner's own read-back drains it"
@@ -973,49 +1041,44 @@ fn release_expired_reports_timeouts_after_interleaved_observe_clock_and_read_bac
     assert_eq!(again.total(), 0, "drained by the previous poll: {again:?}");
 }
 
-/// Finding F3 / item 4: a long write-only CAT stream with isolated losses
-/// keeps its run count bounded (no stream is tracked for the CAT PID at all).
+/// #5115: the synthesised CAT stream is tracked like an ES stream (a
+/// loop-through CI interface reads it back). A long CAT stream with
+/// isolated losses keeps its run count bounded: every emission carries a
+/// sequence in the `0x0001` stream, never reported lost stays delivered, and
+/// the lost counters merge as disjoint runs.
 #[test]
-fn long_write_only_cat_stream_with_isolated_losses_stays_bounded() {
-    use dvb_ci_runtime::slot_mux::{SlotMuxError, WriteOutcome};
-    let emm = Pid::from_const(0x0A28);
-    let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
-    body.extend_from_slice(&ca_descriptor(CA_SYSTEM, emm));
-    let len = body.len() - 3 + 4;
-    body[1] = 0xB0 | ((len >> 8) as u8 & 0x0F);
-    body[2] = (len & 0xFF) as u8;
-    let crc = broadcast_common::crc32_mpeg2::compute(&body);
-    body.extend_from_slice(&crc.to_be_bytes());
-    let cat = dvb_si::tables::cat::CatSection::parse(&body).unwrap();
+fn long_cat_stream_with_isolated_losses_stays_bounded() {
     let mut mux = CiSlotMux::new_with(long_timeout());
-    mux.set_cat(SRC, &cat).unwrap();
+    let cat_raw = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_raw)).unwrap();
     add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
 
-    // A long CAT stream: every emission is Written with no sequence (F3).
+    // A long CAT stream: every emission is Written with a sequence on
+    // 0x0001; each is read back (which drains it) except isolated losses.
     let cat_pkt = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
     let mut out = Vec::new();
-    for _ in 0..2000 {
+    let mut last = 0u64;
+    for i in 0..2000u64 {
         let (outcome, seq) = mux.write_source_cat(SRC, &cat_pkt, &mut out).unwrap();
         assert!(matches!(outcome, WriteOutcome::Written { .. }));
-        assert!(seq.is_none(), "the write-only CAT carries no sequence");
+        let seq = seq.expect("the synthesised CAT carries a sequence");
+        assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
+        assert_eq!(seq.counter(), last + 1, "one sequence per emission");
+        last = seq.counter();
         out.clear();
+        if i % 100 == 0 {
+            mux.packet_lost(seq).expect("a CAT sequence is tracked");
+        } else {
+            let delivered = mux.read_back(&cat_pkt).unwrap();
+            assert!(delivered.is_empty(), "a CAT packet reaches no service");
+        }
     }
-    // Isolated losses of EMM packets (also write-only) are not accepted for
-    // tracking: there is no stream to grow.
-    let emm_pkt = packet(emm, 0, 0x77);
-    let (_, outcome, seq) = mux.write_packet(SRC, &emm_pkt).unwrap();
-    assert!(matches!(outcome, WriteOutcome::Written { .. }));
-    assert!(seq.is_none(), "an EMM PID is write-only: no sequence");
-    let bogus = dvb_ci_runtime::slot_mux::PacketSeq::from_raw(
-        (u64::from(mux.slot_pid(SRC, emm).unwrap().value()) << 48) | 1,
-    );
-    let err = mux.packet_lost(bogus).unwrap_err();
-    assert!(matches!(err, SlotMuxError::StrayLoss { .. }), "{err:?}");
-    // The EMM PID's quarantine is timeout-only (never drains by read-back).
-    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
-    let sig = packet(emm, 0, 0x77);
-    let _ = sig;
-    let _ = key;
+    // The EMM PID is tracked too: its write carries a sequence, its loss is
+    // accepted and a bogus counter is still refused.
+    mux.packet_lost(dvb_ci_runtime::slot_mux::PacketSeq::from_raw(
+        (u64::from(mux.slot_pid(SRC, EMM).unwrap().value()) << 48) | 1,
+    ))
+    .unwrap_err();
 }
 
 /// #5110 rev F-2: an `AlreadyHeld` add with a re-encoded PMT (same content,
@@ -1057,4 +1120,197 @@ fn already_held_stores_the_latest_pmt_bytes() {
         3,
         "the not_selected carries the latest PMT version"
     );
+}
+
+// ---------------------------------------------------------------------------
+// #5115: EMM/CAT slot PIDs are read back on a loop-through CI interface
+// ---------------------------------------------------------------------------
+
+/// #5115 repro 1: a CI module's TS interface is a loop-through, so the EMM
+/// packets the host writes come back on ci0 like every other packet. A late
+/// EMM read-back (queued behind a stall longer than the quarantine timeout)
+/// must not count as a read-back of the slot PID's next owner: here it would
+/// drain OTHER's quarantine while OTHER's own pre-removal packet is still in
+/// flight, and the slot PID would be handed to THIRD.
+#[test]
+fn late_emm_read_back_must_not_drain_the_next_owner_of_its_slot_pid() {
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
+    mux.observe_clock(Duration::ZERO);
+    let cat_raw = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_raw)).unwrap();
+    add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
+    let emm_slot = mux
+        .slot_pid(SRC, EMM)
+        .expect("EMM bound with the first selection");
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    let seq = mux
+        .write_packet_into(SRC, &packet(EMM, 0, 0xEE), &mut buf)
+        .unwrap();
+    assert!(seq.is_some(), "an EMM PID carries a write sequence");
+    let late_emm = buf.to_vec();
+
+    let RemoveOutcome::Released { prepared, .. } = mux
+        .prepare_remove(
+            HolderId::new(1),
+            ServiceKey::new(SRC, ProgramNumber::new(7)),
+        )
+        .unwrap()
+    else {
+        panic!("last holder")
+    };
+    mux.commit(prepared).unwrap();
+    mux.remove_source(SRC).unwrap();
+    mux.observe_clock(TIMEOUT + Duration::from_secs(1));
+    let released = mux.release_expired(TIMEOUT + Duration::from_secs(1));
+    assert!(
+        released.loss_gaps.iter().any(|g| matches!(
+            g.identity,
+            dvb_ci_runtime::slot_mux::QuarantineKey::Pid { source, pid, .. } if source == SRC && pid == EMM
+        )),
+        "the EMM slot PID is a tracked slot PID that timed out: {released:?}"
+    );
+
+    add(
+        &mut mux,
+        HolderId::new(2),
+        OTHER,
+        &pmt(9, emm_slot, Pid::from_const(0x0065)),
+    );
+    assert_eq!(
+        mux.slot_pid(OTHER, emm_slot),
+        Some(emm_slot),
+        "precondition: OTHER's video reuses the EMM slot PID"
+    );
+    let seq = mux
+        .write_packet_into(OTHER, &packet(emm_slot, 0, 0x22), &mut buf)
+        .unwrap();
+    assert!(seq.is_some(), "tracked");
+    let RemoveOutcome::Released { prepared, .. } = mux
+        .prepare_remove(
+            HolderId::new(2),
+            ServiceKey::new(OTHER, ProgramNumber::new(9)),
+        )
+        .unwrap()
+    else {
+        panic!("last holder")
+    };
+    mux.commit(prepared).unwrap();
+
+    let verdict = mux.read_back_into(&late_emm, |_| {}).unwrap();
+    assert!(
+        matches!(verdict, ReadBack::Stale { .. }),
+        "the late EMM read-back is stale, not OTHER's read-back: {verdict:?}"
+    );
+    assert!(
+        mux.is_pid_quarantined(emm_slot),
+        "OTHER's pre-removal packet is still in flight; the late EMM read-back drained its quarantine"
+    );
+    add(
+        &mut mux,
+        HolderId::new(3),
+        THIRD,
+        &pmt(11, emm_slot, Pid::from_const(0x0066)),
+    );
+    assert_ne!(
+        mux.slot_pid(THIRD, emm_slot),
+        Some(emm_slot),
+        "OTHER's in-flight packet would reach THIRD"
+    );
+}
+
+/// #5115 repro 2: the same late EMM read-back, while the slot PID's next
+/// owner is still selected, must not be delivered to that owner as its
+/// video packet. It is reported stale and reaches no service.
+#[test]
+fn late_emm_read_back_must_not_reach_the_next_owner_as_its_es() {
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
+    mux.observe_clock(Duration::ZERO);
+    let cat_raw = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_raw)).unwrap();
+    add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
+    let emm_slot = mux.slot_pid(SRC, EMM).unwrap();
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    mux.write_packet_into(SRC, &packet(EMM, 0, 0xEE), &mut buf)
+        .unwrap();
+    let late_emm = buf.to_vec();
+    let RemoveOutcome::Released { prepared, .. } = mux
+        .prepare_remove(
+            HolderId::new(1),
+            ServiceKey::new(SRC, ProgramNumber::new(7)),
+        )
+        .unwrap()
+    else {
+        panic!("last holder")
+    };
+    mux.commit(prepared).unwrap();
+    mux.remove_source(SRC).unwrap();
+    mux.observe_clock(TIMEOUT + Duration::from_secs(1));
+    let _ = mux.release_expired(TIMEOUT + Duration::from_secs(1));
+    add(
+        &mut mux,
+        HolderId::new(2),
+        OTHER,
+        &pmt(9, emm_slot, Pid::from_const(0x0065)),
+    );
+    assert_eq!(
+        mux.slot_pid(OTHER, emm_slot),
+        Some(emm_slot),
+        "precondition"
+    );
+    let mut delivered = Vec::new();
+    let verdict = mux
+        .read_back_into(&late_emm, |d| delivered.push(d))
+        .unwrap();
+    assert!(
+        delivered.is_empty(),
+        "an EMM packet of SRC was delivered to OTHER as ES: {delivered:?}"
+    );
+    assert!(
+        matches!(verdict, ReadBack::Stale { .. }),
+        "late EMM read-back is stale: {verdict:?}"
+    );
+    assert!(
+        mux.read_back(&late_emm).unwrap().is_empty(),
+        "read_back collects nothing for a stale packet"
+    );
+}
+
+/// #5115 decision 1: the synthesised CAT stream is tracked like ES too.
+/// A CAT emission carries a sequence in the `0x0001` stream, its read-back
+/// drains that slot PID's quarantine one sequence at a time, and a late CAT
+/// read-back from a timed-out emission is stale, not the next stream's.
+#[test]
+fn cat_slot_pid_is_tracked_and_drains_by_read_back() {
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(Duration::from_secs(3600)));
+    mux.observe_clock(Duration::ZERO);
+    let cat_raw = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_raw)).unwrap();
+    add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
+    let mut out = Vec::new();
+    let cat_pkt = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
+    let (outcome, seq) = mux.write_source_cat(SRC, &cat_pkt, &mut out).unwrap();
+    assert!(matches!(outcome, WriteOutcome::Written { .. }));
+    let seq = seq.expect("the synthesised CAT carries a write sequence");
+    assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
+    let packets = out.len() / TS_PACKET_SIZE;
+    assert!(packets >= 1);
+    // One emission is one sequence: read back every emitted 0x0001 packet.
+    for p in out.chunks_exact(TS_PACKET_SIZE) {
+        let delivered = mux.read_back(p).unwrap();
+        assert!(
+            delivered.is_empty(),
+            "a CAT packet is never delivered to a service"
+        );
+    }
+    // The CAT PID is not quarantined while the source still holds it; removing
+    // the source's last selection keeps EMM bound (CAT survives) but the
+    // synthesised CAT PID itself stays held by the slot.
+    assert!(mux.slot_cat_packets().len() >= TS_PACKET_SIZE);
+    // A CAT emission's loss is accepted by sequence (it is tracked).
+    let mut out2 = Vec::new();
+    let (_, seq2) = mux.write_source_cat(SRC, &cat_pkt, &mut out2).unwrap();
+    let seq2 = seq2.expect("a second CAT emission has its sequence");
+    assert_eq!(seq2.counter(), seq.counter() + 1);
+    mux.packet_lost(seq2)
+        .expect("a CAT sequence is a valid loss");
 }

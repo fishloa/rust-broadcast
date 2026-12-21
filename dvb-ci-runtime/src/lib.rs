@@ -20,13 +20,16 @@
 //! reference-counted by [`slot_mux::HolderId`], and quarantine drain is
 //! tracked inside the mux by write sequence (one sequence per read-back, with
 //! a timed-out owner's outstanding packets kept as `stale` read-back credit),
-//! so a host keeps no counts, drain timers or CAT cache of its own. The
-//! synthesised CAT and EMM slot PIDs are write-only and carry no sequence:
-//! their quarantine is timeout-only. [`slot_mux::CiSlotMux::release_expired`]
+//! so a host keeps no counts, drain timers or CAT cache of its own. Every
+//! slot PID is tracked by write sequence, the synthesised CAT and EMM slot
+//! PIDs included (the CI TS interface is a loop-through: the module returns
+//! every packet it is fed). A read-back is classified by
+//! [`slot_mux::ReadBack`]: a late packet of a timed-out owner is reported
+//! `Stale` and delivered to no service. [`slot_mux::CiSlotMux::release_expired`]
 //! returns a [`slot_mux::QuarantineRelease`] naming the drain gaps by identity
 //! (`loss_gaps`) and counting the routine timeouts separately; see the
-//! `v0.27.0` release note under `docs/release-notes/` when upgrading from
-//! 0.26.0.
+//! `v0.28.0` release note under `docs/release-notes/` when upgrading from
+//! 0.27.0.
 //!
 //! # Quickstart
 //!
@@ -157,7 +160,10 @@ pub mod transport;
 #[cfg(all(feature = "linux", target_os = "linux"))]
 pub mod linux;
 
-pub use dataplane::{CiDataDevice, MockCiDataDevice, PartialWrite, partial_write_progress};
+pub use dataplane::{
+    CiDataDevice, MockCiDataDevice, PartialWrite, WriteProgress, partial_write_progress,
+    write_progress,
+};
 pub use descrambler::CaDescrambler;
 pub use device::{
     CaDevice, DeviceOp, DeviceOpError, LinkEvent, MAX_CA_FRAME, MockCaDevice, RecordingCaDevice,

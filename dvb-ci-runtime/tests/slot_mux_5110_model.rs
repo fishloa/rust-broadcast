@@ -38,7 +38,7 @@ use slot_mux_script::{Op, Outcome, Rng, SlotPick, next_guided, next_op, run_ops,
 fn combine(total: &mut Outcome, o: Outcome) {
     total.steps += o.steps;
     total.writes += o.writes;
-    total.write_only_writes += o.write_only_writes;
+    total.cam_input_writes += o.cam_input_writes;
     total.read_backs += o.read_backs;
     total.read_backs_live += o.read_backs_live;
     total.read_backs_quarantined += o.read_backs_quarantined;
@@ -57,6 +57,8 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.exhausted_writes += o.exhausted_writes;
     total.exhaustion_recoveries += o.exhaustion_recoveries;
     total.stale_read_backs += o.stale_read_backs;
+    total.cam_input_read_backs += o.cam_input_read_backs;
+    total.emm_stale_read_backs += o.emm_stale_read_backs;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
@@ -104,8 +106,8 @@ fn assert_coverage(total: &Outcome) {
     assert!(total.timeouts > 0, "no timeout releases: {total:?}");
     assert!(total.drains > 0, "no drained releases: {total:?}");
     assert!(
-        total.write_only_writes > 0,
-        "no write-only CAT/EMM writes: {total:?}"
+        total.cam_input_writes > 0,
+        "no CAT/EMM (CAM-input) writes: {total:?}"
     );
     assert!(
         total.seeds > 0,
@@ -118,6 +120,14 @@ fn assert_coverage(total: &Outcome) {
     assert!(
         total.stale_read_backs > 0,
         "no stale read-back consumed stale credit: {total:?}"
+    );
+    assert!(
+        total.cam_input_read_backs > 0,
+        "no read-back of a CAT/EMM slot PID (a loop-through CI returns them): {total:?}"
+    );
+    assert!(
+        total.emm_stale_read_backs > 0,
+        "no stale read-back on an EMM slot PID: {total:?}"
     );
 }
 
@@ -161,6 +171,14 @@ fn model_invariant_holds_over_state_guided_operation_sequences() {
     assert!(
         total.add_updated > 0 && total.add_already_held > 0,
         "{total:?}"
+    );
+    assert!(
+        total.cam_input_read_backs > 0,
+        "the guided generator must read back CAT/EMM slot PIDs: {total:?}"
+    );
+    assert!(
+        total.emm_stale_read_backs > 0,
+        "the guided generator must reach a stale read-back on an EMM slot PID: {total:?}"
     );
 }
 

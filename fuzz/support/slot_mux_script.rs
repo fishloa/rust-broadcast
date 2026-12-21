@@ -37,11 +37,23 @@
 //!    one is released and its in-flight packets become stale credit. This
 //!    catches over- and under-counted stale credit and an early or late
 //!    release.
-//! 3. **Write-only**: a write to the CAT or an EMM PID carries no sequence.
-//! 4. **Update detection**: an `Add` on a selected key is `AlreadyHeld` iff
+//! 3. **Every slot PID is tracked, read-back included** (#5115): a write of
+//!    the synthesised CAT (`0x0001`) or an EMM PID carries a sequence like
+//!    an ES write, is read back like one (the CI TS interface is a
+//!    loop-through: the module returns every packet written), and a timeout
+//!    on one leaves stale credit consumed exactly like any other slot PID.
+//!    The CAM's own input still reaches no service.
+//! 4. **Read-back verdict** (#5115): a read-back is compared with the
+//!    model's verdict -- `Stale` (a late packet of a timed-out previous
+//!    owner, reported stale, reachable from the model's stale credit, and
+//!    delivered to **no** service even when the slot PID now carries another
+//!    selection), `Delivered` (the current owner's next undelivered write,
+//!    delivered to the selected services that list the PID unless it is the
+//!    CAM's own input) or `Undelivered` (nothing outstanding).
+//! 5. **Update detection**: an `Add` on a selected key is `AlreadyHeld` iff
 //!    the PMT content is unchanged and `Updated` iff it changed; a selected
 //!    service's audio PID is bound.
-//! 5. **Latest PMT bytes** (#5110 round 2 F-2): the model holds, per selected
+//! 6. **Latest PMT bytes** (#5110 round 2 F-2): the model holds, per selected
 //!    key, the **raw bytes** of the latest PMT the host supplied (accepted
 //!    by `Selected`, `Updated`, `AlreadyHeld` or a joining reprogramme). The
 //!    `ca_pmt` bytes the mux emits -- `reselect_ca_pmts`, the `not_selected`
@@ -49,12 +61,12 @@
 //!    -- must be built from those bytes, checked against a reference
 //!    `ca_pmt` the model builds itself from `(latest bytes, current slot PID
 //!    map, slot programme number)`.
-//! 6. **Loss runs** (#5110 round 2 F-6): the model keeps the lost counters as
+//! 7. **Loss runs** (#5110 round 2 F-6): the model keeps the lost counters as
 //!    disjoint, non-adjacent runs folded into its drain position exactly as
 //!    `settle` folds them; the run boundaries decide the stale credit a
 //!    timeout records (`issued - delivered - lost_count`) and which loss
 //!    reports are `StrayLoss`.
-//! 7. **Exhaustion** (#5110 round 2 F-3): per slot PID the model holds the
+//! 8. **Exhaustion** (#5110 round 2 F-3): per slot PID the model holds the
 //!    highest counter its stream can issue (usually the 48-bit maximum that
 //!    `PacketSeq` reads but the seed seam can move). A write beyond it is
 //!    `SequenceExhausted`; a stream seeded to the maximum is unwritable until
@@ -69,7 +81,8 @@ use broadcast_core::Parse;
 use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
     AddOutcome, ChangeOutcome, CiSlotMux, HolderId, PacketSeq, ProgramNumber, QuarantineTimeout,
-    RemoveOutcome, ServiceKey, SlotMuxError, SourceId, TargetChange, TimeoutCause, WriteOutcome,
+    ReadBack, RemoveOutcome, ServiceKey, SlotMuxError, SourceId, TargetChange, TimeoutCause,
+    WriteOutcome,
 };
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
@@ -151,9 +164,9 @@ pub enum Op {
     LateLoss { src: u8, pid: u8 },
     /// `set_cat` for `src` with CAT variant `variant` (0: EMM, 1: EMM + 1).
     SetCat { src: u8, variant: u8 },
-    /// `write_source_cat` for `src` (the write-only synthesised CAT).
+    /// `write_source_cat` for `src` (the synthesised CAT on `0x0001`).
     WriteCat { src: u8 },
-    /// Write one EMM packet (write-only).
+    /// Write one EMM packet (a tracked slot PID, #5115).
     WriteEmm { src: u8 },
     /// Advance the clock by `secs` and call `observe_clock`.
     Clock { secs: u16 },
@@ -352,6 +365,12 @@ struct SlotModel {
     stale_credit: u64,
     /// Stale units already consumed by read-backs.
     stale_used: u64,
+    /// The `(src, pid)` whose quarantine timeout left the stale credit, while
+    /// the slot PID still binds that owner (or is bound to none): cleared
+    /// when another `(src, pid)` binds the slot PID (#5115). Mirrors
+    /// `StreamState::stale_origin`; the model derives it from the public
+    /// bindings, never from the mux.
+    stale_owner: Option<(u8, Pid)>,
     /// The stream is at its counter maximum (`COUNTER_MAX`) and no write is
     /// possible until a quarantine release resets it (invariant 7).
     exhausted: bool,
@@ -380,6 +399,21 @@ struct SlotModel {
     /// Caller-clock time at which the quarantine timeout falls due, while
     /// the slot PID is quarantined.
     quarantine_deadline: Option<Duration>,
+    /// The `(src, pid)` whose selection quarantined the slot PID: the owner
+    /// whose timeout leaves stale credit.
+    quarantine_origin: Option<(u8, Pid)>,
+}
+
+/// What the model expects a read-back on a slot PID to be.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadBackExpect {
+    /// A late packet of the slot PID's timed-out owner: the mux must report
+    /// it stale and deliver it to no service (#5115).
+    Stale,
+    /// The next undelivered write of the slot PID's current owner.
+    Current,
+    /// Nothing outstanding.
+    Undelivered,
 }
 
 /// The reference model.
@@ -403,9 +437,6 @@ pub struct Model {
     /// before its own mutations, so a freshly quarantined entry is not
     /// expected to be drained until a later sweep).
     fresh_quarantine: BTreeSet<Pid>,
-    /// Slot PIDs bound to a write-only PID (EMM) at some point: the model
-    /// does not track their drain, so their quarantine is not asserted.
-    write_only_slots: BTreeSet<Pid>,
     /// Timeouts that happened while a lost run was still pending.
     timeouts_with_lost: usize,
 }
@@ -592,22 +623,27 @@ impl Model {
     /// stepping over a lost run at the position, never beyond `issued`: the
     /// counters `drained_through+1..` not in a run are the non-lost
     /// outstanding ones.
-    fn read_back(&mut self, slot: Pid) {
+    /// What a read-back on `slot` was in the model: stale (the slot PID's
+    /// timed-out owner is still owed read-backs), current (it answered the
+    /// next undelivered write of the slot PID's current owner) or undelivered
+    /// (nothing outstanding).
+    fn read_back(&mut self, slot: Pid) -> (ReadBackExpect, Option<(u8, Pid)>) {
         let Some(s) = self.slots.get_mut(&slot) else {
-            return;
+            return (ReadBackExpect::Undelivered, None);
         };
         if s.stale_credit > s.stale_used {
+            let origin = s.stale_owner;
             s.stale_used += 1;
-            return;
+            if s.stale_used == s.stale_credit {
+                s.stale_owner = None;
+            }
+            return (ReadBackExpect::Stale, origin);
         }
         // Once the drained-through position is a fresh-stream marker
         // (`drained_through >= issued` after a reset), the stream is
         // already drained; a read-back changes nothing until the next write.
         if s.drained_through >= s.issued {
-            return;
-        }
-        if s.drained_through >= s.issued {
-            return;
+            return (ReadBackExpect::Undelivered, None);
         }
         let mut next = s.drained_through.saturating_add(1);
         if let Some(&(a, b)) = s.lost.first()
@@ -628,6 +664,7 @@ impl Model {
             // a folded run): still a delivered position.
             s.delivered.insert(next);
         }
+        (ReadBackExpect::Current, None)
     }
 
     /// A loss reported for `seq`. `Ok(true)` when recorded, `Err` when the
@@ -706,8 +743,10 @@ impl Model {
         }
     }
 
-    fn quarantine(&mut self, slot: Pid, deadline: Duration) {
-        self.slot(slot).quarantine_deadline = Some(deadline);
+    fn quarantine(&mut self, slot: Pid, origin: (u8, Pid), deadline: Duration) {
+        let s = self.slot(slot);
+        s.quarantine_deadline = Some(deadline);
+        s.quarantine_origin = Some(origin);
         self.fresh_quarantine.insert(slot);
     }
 
@@ -762,6 +801,9 @@ impl Model {
                     .saturating_sub(s.lost_count())
             };
             s.expired_through = s.expired_through.max(s.issued);
+            if outstanding > 0 && s.stale_owner.is_none() {
+                s.stale_owner = s.quarantine_origin;
+            }
             s.stale_credit = s.stale_credit.saturating_add(outstanding);
             s.drained_through = s.issued;
             s.lost.clear();
@@ -847,11 +889,18 @@ impl Model {
 pub struct Outcome {
     pub steps: usize,
     pub writes: usize,
-    pub write_only_writes: usize,
+    /// Writes of the CAM's own input (the synthesised CAT, EMM PIDs):
+    /// tracked like any other slot PID and read back, never delivered.
+    pub cam_input_writes: usize,
     pub read_backs: usize,
     pub read_backs_live: usize,
     pub read_backs_quarantined: usize,
     pub stale_read_backs: usize,
+    /// Read-backs on the CAM-input slot PIDs (the synthesised CAT `0x0001`
+    /// and EMM slot PIDs): the model read them back like any other (#5115).
+    pub cam_input_read_backs: usize,
+    /// Stale read-backs (late packets of a timed-out owner) on an EMM slot PID.
+    pub emm_stale_read_backs: usize,
     pub seeds: usize,
     pub losses: usize,
     pub late_losses: usize,
@@ -920,6 +969,16 @@ fn refresh_bound(mux: &CiSlotMux, model: &mut Model) {
             }
         }
     }
+    // A slot PID bound to a different `(src, pid)` than the owner whose
+    // timeout left its stale credit: the late packets now belong to no
+    // current owner (`ReadBack::Stale { origin: None }`, #5115).
+    for (&(src, p), &slot) in &model.bound_slots {
+        if let Some(s) = model.slots.get_mut(&slot)
+            && s.stale_owner.is_some_and(|owner| owner != (src, p))
+        {
+            s.stale_owner = None;
+        }
+    }
     // A seeded stream the slot PID's binding left (the mapping no longer
     // holds (key -> slot)): the seed no longer describes the mux's stream
     // for that slot PID. The model forgets the seed: the mux may have reset
@@ -971,12 +1030,13 @@ fn quarantine_dropped(
 ) {
     for &(p, slot) in before {
         if slot_of(mux, src, p).is_none() {
-            if ANY_PIDS.contains(&p) {
-                model.quarantine(slot, now + Duration::from_secs(TIMEOUT_SECS));
-            } else {
-                // Write-only (EMM): untracked, timeout-only.
-                model.write_only_slots.insert(slot);
-            }
+            // ES, ECM, EMM: every slot PID is tracked and quarantined the
+            // same way (#5115: the CI interface is a loop-through).
+            assert!(
+                ANY_PIDS.contains(&p) || p == EMM || p.value() == EMM.value() + 1,
+                "unexpected PID {p:?} in the binding set"
+            );
+            model.quarantine(slot, (src, p), now + Duration::from_secs(TIMEOUT_SECS));
         }
     }
 }
@@ -1129,6 +1189,10 @@ fn model_key(model: &Model, key: &ServiceKey) -> (u8, u16) {
 struct StepCtx {
     sweep_at: Option<Duration>,
     swept_slot: Option<Pid>,
+    /// The read-back on `swept_slot` was stale (consumed stale credit, a
+    /// timed-out owner's late packet): a stale read-back drains nothing
+    /// (#5115), so the quarantine is not expected to release on it.
+    swept_stale: bool,
     step: usize,
     op: Op,
 }
@@ -1149,7 +1213,13 @@ fn quarantine_should_release(model: &Model, slot: Pid, sweep_at: Option<Duration
     let timed_out = sweep_at.is_some_and(|t| deadline <= t);
     // `is_drained_to(issued)`: every counter up to the stream's issued
     // watermark is delivered or lost -- the drain position reaches it, or
-    // contiguous loss runs do.
+    // contiguous loss runs do. A control sweep (`sweep_at`) releases a
+    // drained entry whatever stale credit remains (`take_drained` tests the
+    // drain position alone); a read-back releases it only when the read-back
+    // delivered the watermark -- while the slot PID owes a timed-out owner
+    // stale read-backs every read-back is stale and delivers nothing
+    // (#5115), so the caller applies that gate separately
+    // (`ReadBackExpect::Stale`).
     let drained = if s.exhausted {
         s.drained_through == COUNTER_MAX
     } else if s.drained_through >= s.issued {
@@ -1187,6 +1257,7 @@ fn reconcile(
     let StepCtx {
         sweep_at,
         swept_slot,
+        swept_stale,
         step,
         op,
     } = *ctx;
@@ -1253,7 +1324,9 @@ fn reconcile(
             // A read-back only drains a stream that was written (a slot PID
             // never written has no stream in the mux and waits for its
             // timeout); a poll/clock sweep drains an empty-watermark entry.
-            let readable = sweep_at.is_some() || issued > 0;
+            // A stale read-back drains nothing (#5115).
+            let readable =
+                sweep_at.is_some() || (issued > 0 && !(swept_slot == Some(slot) && swept_stale));
             if swept_this && readable {
                 if drained && !fresh {
                     let s = &model.slots[&slot];
@@ -1277,7 +1350,7 @@ fn reconcile(
                     ));
                 }
             }
-        } else if !model_q && !model.write_only_slots.contains(&slot) && mux_q {
+        } else if !model_q && mux_q {
             return Err(format!(
                 "step {step} ({op:?}): slot PID {slot} quarantined in the mux but the model \
                  holds no quarantine for it (in flight {:?})",
@@ -1296,7 +1369,7 @@ fn assert_safety(mux: &CiSlotMux, model: &Model, step: usize, op: Op) -> Result<
         if s.in_flight.is_empty() {
             continue;
         }
-        let bound = mux.inverse_pid(slot).is_some();
+        let bound = mux.inverse_pid(slot).is_some() || slot == mpeg_ts::pid::well_known::CAT;
         let quarantined = mux.is_pid_quarantined(slot);
         if !(bound || quarantined) {
             return Err(format!(
@@ -1342,6 +1415,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
             recent.remove(0);
         }
         let mut swept: Option<Pid> = None;
+        let mut swept_stale = false;
         let mut sweep_at: Option<Duration> = None;
         match op {
             Op::Add {
@@ -1736,34 +1810,105 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 // to a new owner; the mux only drains `complete_read_back`
                 // on a slot PID with a stream.
                 let pkt = packet(slot, cc, 0x00);
-                let delivered: Vec<ServiceKey> = mux
-                    .read_back(&pkt)
-                    .unwrap_or_else(|e| panic!("step {step}: read_back refused: {e:?}"))
-                    .into_iter()
-                    .map(|d| d.service)
-                    .collect();
-                let expected: Vec<ServiceKey> = match mux.inverse_pid(slot) {
-                    Some((source, original_pid)) => model
-                        .holders
-                        .keys()
-                        .filter(|&&(src, prog)| {
-                            src_of(src) == source
-                                && model_key_lists(&model, (src, prog), original_pid)
-                        })
-                        .map(|&(src, prog)| ServiceKey::new(src_of(src), ProgramNumber::new(prog)))
-                        .collect(),
-                    None => Vec::new(),
-                };
-                let mut delivered_sorted = delivered.clone();
-                delivered_sorted.sort_by_key(|k| (k.source.value(), k.program_number.value()));
-                let mut expected_sorted = expected.clone();
-                expected_sorted.sort_by_key(|k| (k.source.value(), k.program_number.value()));
-                assert_eq!(
-                    delivered_sorted, expected_sorted,
-                    "step {step} ({op:?}): read_back on slot PID {slot} delivered {delivered:?} \
-                     but the model's selection expects {expected:?}"
-                );
-                model.read_back(slot);
+                // The model's verdict for this read-back comes first: it
+                // consumes the slot PID's stale credit (a timed-out owner's
+                // late packet) before answering the current owner's write
+                // (#5115). A stale read-back is reported stale, its origin
+                // the owner whose timeout left the credit while that owner
+                // still binds the slot PID (a same-owner reclaim), and it is
+                // delivered to no service even when the slot PID now carries
+                // another selection.
+                let (expect, expected_origin) = model.read_back(slot);
+                let mut delivered_vec = Vec::new();
+                let verdict = mux
+                    .read_back_into(&pkt, |d| delivered_vec.push(d))
+                    .unwrap_or_else(|e| panic!("step {step}: read_back refused: {e:?}"));
+                let delivered: Vec<ServiceKey> =
+                    delivered_vec.into_iter().map(|d| d.service).collect();
+                match expect {
+                    ReadBackExpect::Stale => {
+                        let ReadBack::Stale { slot_pid, origin } = verdict else {
+                            panic!(
+                                "step {step} ({op:?}): slot PID {slot}: the model expects a \
+                                 stale read-back (stale credit left by a timeout) but the mux \
+                                 returned {verdict:?}"
+                            );
+                        };
+                        assert_eq!(slot_pid, slot);
+                        // The origin is the owner whose timeout left the
+                        // credit: Some while the slot PID is still bound to
+                        // that owner (or to none), None once another
+                        // `(source, pid)` binds the slot PID (#5115). The
+                        // model holds that owner itself (`stale_owner`).
+                        assert_eq!(
+                            origin,
+                            expected_origin.map(|(src, p)| (src_of(src), p)),
+                            "step {step} ({op:?}): slot PID {slot}: the stale origin differs \
+                             from the timed-out owner the model holds"
+                        );
+                        assert!(
+                            delivered.is_empty(),
+                            "step {step} ({op:?}): slot PID {slot}: a stale read-back was \
+                             delivered to {delivered:?}"
+                        );
+                    }
+                    ReadBackExpect::Current => {
+                        assert_eq!(
+                            verdict,
+                            ReadBack::Delivered,
+                            "step {step} ({op:?}): slot PID {slot}: the model expects the \
+                             current owner's write but the mux returned {verdict:?}"
+                        );
+                        let cam_input = mux.inverse_pid(slot).is_some_and(|(_, p)| {
+                            p == mpeg_ts::pid::well_known::CAT
+                                || p == EMM
+                                || p.value() == EMM.value() + 1
+                        });
+                        let expected: Vec<ServiceKey> = if cam_input {
+                            // The CAM's own input never reaches a service.
+                            Vec::new()
+                        } else {
+                            match mux.inverse_pid(slot) {
+                                Some((source, original_pid)) => model
+                                    .holders
+                                    .keys()
+                                    .filter(|&&(src, prog)| {
+                                        src_of(src) == source
+                                            && model_key_lists(&model, (src, prog), original_pid)
+                                    })
+                                    .map(|&(src, prog)| {
+                                        ServiceKey::new(src_of(src), ProgramNumber::new(prog))
+                                    })
+                                    .collect(),
+                                None => Vec::new(),
+                            }
+                        };
+                        let mut delivered_sorted = delivered.clone();
+                        delivered_sorted
+                            .sort_by_key(|k| (k.source.value(), k.program_number.value()));
+                        let mut expected_sorted = expected.clone();
+                        expected_sorted
+                            .sort_by_key(|k| (k.source.value(), k.program_number.value()));
+                        assert_eq!(
+                            delivered_sorted, expected_sorted,
+                            "step {step} ({op:?}): read_back on slot PID {slot} delivered \
+                             {delivered:?} but the model's selection expects {expected:?}"
+                        );
+                    }
+                    ReadBackExpect::Undelivered => {
+                        assert_eq!(
+                            verdict,
+                            ReadBack::Undelivered,
+                            "step {step} ({op:?}): slot PID {slot}: the model expects nothing \
+                             outstanding but the mux returned {verdict:?}"
+                        );
+                        assert!(
+                            delivered.is_empty(),
+                            "step {step} ({op:?}): slot PID {slot}: an undelivered read-back \
+                             was delivered to {delivered:?}"
+                        );
+                    }
+                }
                 if let Some((a, b)) = head_run {
                     let s = &model.slots[&slot];
                     assert!(
@@ -1774,6 +1919,16 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     );
                 }
                 swept = Some(slot);
+                swept_stale = matches!(expect, ReadBackExpect::Stale);
+                if slot == mpeg_ts::pid::well_known::CAT
+                    || slot.value() == EMM.value()
+                    || slot.value() == EMM.value() + 1
+                {
+                    out.cam_input_read_backs += 1;
+                }
+                if swept_stale && (slot.value() == EMM.value() || slot.value() == EMM.value() + 1) {
+                    out.emm_stale_read_backs += 1;
+                }
                 out.read_backs += 1;
                 if was_live {
                     out.read_backs_live += 1;
@@ -1918,12 +2073,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 }
                 for (p, slot) in before {
                     if !ANY_PIDS.contains(&p) && slot_of(&mux, src, p).is_none() {
-                        model.write_only_slots.insert(slot);
-                    }
-                }
-                for p in [EMM, Pid::from_const(EMM.value() + 1)] {
-                    if let Some(slot) = slot_of(&mux, src, p) {
-                        model.write_only_slots.insert(slot);
+                        model.quarantine(slot, (src, p), now + Duration::from_secs(TIMEOUT_SECS));
                     }
                 }
             }
@@ -1934,11 +2084,11 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 if let Ok((WriteOutcome::Written { .. }, seq)) =
                     mux.write_source_cat(src_of(src), &pkt, &mut o)
                 {
-                    assert!(
-                        seq.is_none(),
-                        "step {step}: the write-only CAT must carry no sequence"
-                    );
-                    out.write_only_writes += 1;
+                    let seq = seq.expect("step {step}: the synthesised CAT carries a sequence");
+                    assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
+                    model.write(seq, src, mpeg_ts::pid::well_known::CAT);
+                    out.writes += 1;
+                    out.cam_input_writes += 1;
                 }
             }
             Op::WriteEmm { src } => {
@@ -1947,11 +2097,10 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 if let Ok((_, WriteOutcome::Written { .. }, seq)) =
                     mux.write_packet(src_of(src), &pkt)
                 {
-                    assert!(
-                        seq.is_none(),
-                        "step {step}: a write-only EMM PID must carry no sequence"
-                    );
-                    out.write_only_writes += 1;
+                    let seq = seq.expect("step {step}: an EMM PID carries a sequence");
+                    model.write(seq, src, seq.slot_pid());
+                    out.writes += 1;
+                    out.cam_input_writes += 1;
                 }
             }
             Op::Clock { secs } => {
@@ -2073,6 +2222,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
         let ctx = StepCtx {
             sweep_at,
             swept_slot: swept,
+            swept_stale,
             step,
             op,
         };
