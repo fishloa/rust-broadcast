@@ -7,29 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.28.0] - 2026-12-21
+
 ### Breaking
 
-A host already on 0.27.0 must migrate the items below. #5115.
+A host already on 0.27.0 must migrate the items below (#5115, #5116, #5118).
+The release is correct against EN 50221: the CI TS interface is a loop-through,
+so the module returns every packet it is fed (the whole multiplex, §6.2; the
+packets it does not descramble unmodified, §5.2), the synthesised CAT
+(`0x0001`) and a source's EMM PIDs included.
 
 - **Every slot PID is tracked by write sequence, the synthesised CAT
   (`0x0001`) and a source's EMM PIDs included.** 0.27.0 treated those two as
   write-only (the CAM's own input, "never read back") and released their
-  quarantine on the timeout only. That premise is false: the CI TS interface
-  is a loop-through, so the module returns every packet written, EMM and CAT
-  included (`write_packet_into` / `write_source_cat` return `Ok(Some(seq))`
-  for them now, `write_packet` a `Some(seq)`). A CAT or EMM stream is
-  sequenced on write, drains on read-back (one sequence per read-back, as an
-  ES stream does) and leaves stale credit on a timeout; it is still never
-  *delivered to a service*. **Deleted:** `TimeoutCause::WriteOnly` (a CAT or
-  EMM slot PID that times out is now `TimeoutCause::NotDrained`, a real loss
-  gap), `QuarantineRelease::routine_write_only` (`any_timed_out` and `total`
-  no longer count it), the `Ok(None)` / `None` sequence returns for CAT and
-  EMM writes, and `SlotMuxError::StrayLoss` for a CAT/EMM loss (an EMM or CAT
-  sequence is a valid loss report). Migration: a host that dropped its loss
-  bookkeeping for CAT/EMM writes (0.27.0 told it to) should report those
-  losses by the returned `PacketSeq` again; one that matched on
-  `TimeoutCause::WriteOnly`, `routine_write_only`, or `None` for a CAT/EMM
-  sequence must remove those arms.
+  quarantine on the timeout only. That premise is false. A CAT or EMM stream
+  is sequenced on write (`write_packet_into` and `write_source_cat` return
+  `Ok(Some(seq))` for them, `write_packet` a `Some(seq)`), drains on read-back
+  (one sequence per read-back, as an ES stream does) and leaves stale credit
+  on a timeout; it is still never *delivered to a service*. **Deleted:**
+  `TimeoutCause::WriteOnly` (a CAT or EMM slot PID that times out is now
+  `TimeoutCause::NotDrained`, a real loss gap), `QuarantineRelease::routine_write_only`
+  (`any_timed_out` and `total` no longer count it), the `Ok(None)` / `None`
+  sequence returns for CAT and EMM writes, and `SlotMuxError::StrayLoss` for a
+  CAT/EMM loss (an EMM or CAT sequence is a valid loss report). Migration: a
+  host that dropped its loss bookkeeping for CAT/EMM writes (0.27.0 told it
+  to) should report those losses by the returned `PacketSeq` again; one that
+  matched on `TimeoutCause::WriteOnly`, `routine_write_only`, or `None` for a
+  CAT/EMM sequence must remove those arms.
 - **A read-back is classified, and a stale one is never delivered as the
   current owner's packet** (#5115). A late packet of a timed-out owner of a
   slot PID used to count as stale credit but was still delivered to whoever
@@ -73,15 +77,21 @@ A host already on 0.27.0 must migrate the items below. #5115.
 
 ### Fixed
 
-- **`write_progress` / `partial_write_progress` now find the payload the
-  Linux CI data device wraps** (#5117): `LinuxCiDataDevice::write` wraps
-  every write error (a torn-packet timeout, an I/O error, a zero write) in a
-  `DeviceOpError`, keeping the `WriteProgress` as the wrapper's source; both
-  accessors searched only the top `io::Error::get_ref()` level and returned
-  `None` for every Linux device error. They now walk the error's
-  `source()` chain (descending into any nested `io::Error`), so a host can
-  read `(written, requested)` from the error the device returned and report
-  its losses exactly (#5115 part (b)).
+- **A late EMM/CAT read-back no longer drains the next owner of its slot
+  PID** (#5115): a write-only slot PID carried no stale credit, so a late EMM
+  packet read back after the timeout counted as the next owner's read-back
+  and drained its quarantine while its own packet was still in flight. CAT
+  and EMM slot PIDs are tracked like ES now (stale credit included), and the
+  emitted EMM/CAT packet is no longer handed to the next owner as its ES.
+- **A timed-out slot PID's late packet is not delivered to the slot PID's
+  next owner** (#5115): `read_back_into` reports it `ReadBack::Stale` and no
+  service receives it; this is generic to any timed-out slot PID.
+- **`release_expired` reports a timed-out CAT/EMM slot PID as a loss gap**
+  (`TimeoutCause::NotDrained`), not a routine timeout: it is a tracked slot
+  PID whose watermark did not drain. A read-back with nothing outstanding on
+  a quarantined slot PID still releases a drained quarantine
+  (`complete_read_back` now tests the watermark after any non-stale
+  read-back).
 - **The synthesised CAT slot PID (`0x0001`) is never quarantined, and its
   read-back has stated properties** (#5117). Quarantine guards an *ownership
   change* (a slot PID withheld while the old owner's packets drain because it
@@ -98,21 +108,15 @@ A host already on 0.27.0 must migrate the items below. #5115.
   source's own `0x0001` packet is consumed by the source-CAT path and never
   mapped. `read_back_into` now states (a) explicitly rather than relying on
   `0x0001` being absent from the PID map.
-- **A late EMM/CAT read-back no longer drains the next owner of its slot
-  PID** (#5115): a write-only slot PID carried no stale credit, so a late
-  EMM packet read back after the timeout counted as the next owner's
-  read-back and drained its quarantine while its own packet was still in
-  flight. CAT and EMM slot PIDs are tracked like ES now (stale credit
-  included).
-- **A timed-out slot PID's late packet is not delivered to the slot PID's
-  next owner** (#5115): `read_back_into` reports it `ReadBack::Stale` and no
-  service receives it; this is generic to any timed-out slot PID.
-- **`release_expired` reports a timed-out CAT/EMM slot PID as a loss gap**
-  (`TimeoutCause::NotDrained`), not a routine timeout: it is a tracked slot
-  PID whose watermark did not drain. A read-back with nothing outstanding on
-  a quarantined slot PID still releases a drained quarantine
-  (`complete_read_back` now tests the watermark after any non-stale
-  read-back).
+- **`write_progress` and `partial_write_progress` now find the payload
+  wherever a device wrapped it** (#5118): `LinuxCiDataDevice::write` wraps
+  every write error (a torn-packet timeout, an I/O error, a zero write) in a
+  `DeviceOpError`, keeping the `WriteProgress` as the wrapper's source, and
+  both accessors searched only the top `io::Error::get_ref()` level, so they
+  returned `None` for every Linux device error. They now walk the error's
+  `source()` chain (descending into any nested `io::Error`), so a host can
+  read `(written, requested)` from the error the device returned and report
+  its losses exactly (#5115 part (b)).
 
 ### Added
 
@@ -122,31 +126,23 @@ A host already on 0.27.0 must migrate the items below. #5115.
   `impl_spec_display!`), `CiSlotMux::read_back_into`, `WriteProgress` and
   `write_progress` (re-exported at the crate root),
   `SlotMuxError::DataWrite`.
-- The drain model test (#5115) now reads back **every** slot PID the mux has
-  written to -- the synthesised CAT and EMM slot PIDs included -- generates
-  late read-backs after a timeout and after a rebind, and asserts the
-  `ReadBack` verdict and the delivery of every read-back against its own
+- The drain model test (#5115, #5118) now reads back **every** slot PID the
+  mux has written to -- the synthesised CAT and EMM slot PIDs included --
+  generates late read-backs after a timeout and after a rebind, and asserts
+  the `ReadBack` verdict and the delivery of every read-back against its own
   model: a stale read-back reaches no service, an EMM/CAT write carries a
   sequence, and stale credit on an EMM slot PID is consumed like any other.
-  Three corpus entries (`regress-5115-*`) seed the fuzz target with the
-  EMM late read-back, the CAT read-back and the EMM timeout stale path.
+  The model derives the CAM-input PID set from the CAT the test supplies and
+  the mux's slot PID map rather than shared literals, asserts a stale
+  read-back leaves the current owner's quarantine untouched, and tracks a
+  seeded (exhausted) stream through a rebind. Three corpus entries
+  (`regress-5115-*`) seed the fuzz target with the EMM late read-back, the
+  CAT read-back and the EMM timeout stale path.
 - `dvb-ci-runtime/tests/data_write_progress.rs`: `feed_packet` reports a
   partial write's progress on `DataWrite` and the lost packets' sequences so
-  their quarantine drains; a test goes through the real `DeviceOpError::wrap`
+  their quarantine drains; tests go through the real `DeviceOpError::wrap`
   error path (a torn-write timeout, an EIO, a `WriteZero` and a wrapped
-  `PartialWrite`) and asserts `write_progress` returns `written`.
-- `dvb-ci-runtime/tests/slot_mux_5110_model.rs` + the model in
-  `fuzz/support/slot_mux_script.rs` (#5117): the model no longer compares a
-  slot PID to the EMM constant or derives the CAM-input set from the
-  `EMM`/`EMM + 1` literals (it derives it from the CAT the model supplied and
-  the mux's slot PID map, and its `SetCat` has an empty-CAT variant that
-  empties a source's CAT); the synthesised CAT slot PID is in the in-flight
-  multiset with the oracle "never delivered, never counted" (a read-back on
-  `0x0001` reaches no holder and changes no other slot PID's drain, stale
-  credit, in-flight set or quarantine); it asserts that a stale read-back
-  leaves the current owner's quarantine (presence, watermark, drain position,
-  in-flight set) untouched; and it tracks a seeded (exhausted) stream through
-  a rebind instead of dropping its record.
+  `PartialWrite`) and assert `write_progress` returns `written`.
 - `dvb-ci-runtime/tests/slot_mux_5110.rs` (#5117): a late read-back of the
   previous CAT version after a content change delivers nothing and leaves
   another slot PID's drain and stale credit unchanged; a CAT read-back never
