@@ -25,7 +25,10 @@
 //! PIDs included (the CI TS interface is a loop-through: the module returns
 //! every packet it is fed). A read-back is classified by
 //! [`slot_mux::ReadBack`]: a late packet of a timed-out owner is reported
-//! `Stale` and delivered to no service. [`slot_mux::CiSlotMux::release_expired`]
+//! `Stale` and delivered to no service, and a read-back beyond what a slot
+//! PID issued (a module returning more packets than it was given, #5117) is
+//! reported `Overcount`, delivered to no service and advancing nothing.
+//! [`slot_mux::CiSlotMux::release_expired`]
 //! returns a [`slot_mux::QuarantineRelease`] naming the drain gaps by identity
 //! (`loss_gaps`) and counting the routine timeouts separately; see the
 //! `v0.28.0` release note under `docs/release-notes/` when upgrading from

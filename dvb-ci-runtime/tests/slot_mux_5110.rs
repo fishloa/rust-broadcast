@@ -770,8 +770,9 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
     );
     assert_eq!(
         mux.read_back_into(&packet(slot_pid, 6, 0), |_| {}).unwrap(),
-        ReadBack::Undelivered,
-        "two stale packets for two credit, then the owner's own: nothing owed"
+        ReadBack::Overcount { slot_pid },
+        "two stale packets for two credit, then the owner's own: nothing owed, so a \
+         further read-back is an overcount anomaly (#5117)"
     );
 }
 
