@@ -82,7 +82,7 @@ use dvb_ci::objects::ca_pmt::{CaPmtCmdId, CaPmtListManagement};
 use dvb_ci_runtime::slot_mux::{
     AddOutcome, ChangeOutcome, CiSlotMux, HolderId, PacketSeq, ProgramNumber, QuarantineTimeout,
     ReadBack, RemoveOutcome, ServiceKey, SlotMuxError, SourceId, TargetChange, TimeoutCause,
-    WriteOutcome,
+    Watermark, WriteOutcome,
 };
 use dvb_si::tables::cat::CatSection;
 use dvb_si::tables::pmt::PmtSection;
@@ -162,7 +162,9 @@ pub enum Op {
     Loss { src: u8, pid: u8 },
     /// Report an already-delivered sequence lost (a late report, a no-op).
     LateLoss { src: u8, pid: u8 },
-    /// `set_cat` for `src` with CAT variant `variant` (0: EMM, 1: EMM + 1).
+    /// `set_cat` for `src` with CAT variant `variant` (0: EMM, 1: EMM + 1,
+    /// 2: an empty CAT with no `CA_descriptor` -- it releases the source's
+    /// CAT entries and, when no other source has one, the slot CAT stream).
     SetCat { src: u8, variant: u8 },
     /// `write_source_cat` for `src` (the synthesised CAT on `0x0001`).
     WriteCat { src: u8 },
@@ -239,7 +241,7 @@ impl<'a> Cursor<'a> {
             6 => Some(Op::LateLoss { src, pid }),
             7 => Some(Op::SetCat {
                 src,
-                variant: b / HOLDERS % 2,
+                variant: b / HOLDERS % 3,
             }),
             8 => Some(Op::WriteCat { src }),
             9 => Some(Op::WriteEmm { src }),
@@ -308,15 +310,24 @@ fn pmt_for(prog: u16, variant: u8) -> Vec<u8> {
     body
 }
 
-/// A CAT with one EMM descriptor (variant 0: EMM, 1: EMM + 1).
+/// The EMM PID a CAT variant carries: 0 -> `EMM`, 1 -> `EMM + 1`, 2 -> none
+/// (a CAT with no `CA_descriptor`: the source's CAT entries are empty, which
+/// releases the slot's synthesised CAT when no other source has one, #5117).
+fn cat_emm_pid(variant: u8) -> Option<Pid> {
+    match variant % 3 {
+        0 => Some(EMM),
+        1 => Some(Pid::from_const(EMM.value() + 1)),
+        _ => None,
+    }
+}
+
+/// A CAT: one EMM descriptor for variants 0 and 1, an empty CAT (no
+/// `CA_descriptor`) for variant 2.
 fn cat_for(variant: u8) -> Vec<u8> {
-    let emm = if variant & 1 != 0 {
-        Pid::from_const(EMM.value() + 1)
-    } else {
-        EMM
-    };
     let mut body = vec![0x01, 0, 0, 0xFF, 0xFF, 0xC1, 0x00, 0x00];
-    body.extend_from_slice(&ca_descriptor(CA_SYSTEM, emm));
+    if let Some(emm) = cat_emm_pid(variant) {
+        body.extend_from_slice(&ca_descriptor(CA_SYSTEM, emm));
+    }
     let section_length = body.len() - 3 + 4;
     body[1] = 0xB0 | ((section_length >> 8) as u8 & 0x0F);
     body[2] = (section_length & 0xFF) as u8;
@@ -416,6 +427,22 @@ enum ReadBackExpect {
     Undelivered,
 }
 
+/// One slot PID's snapshot taken before a read-back on the synthesised CAT
+/// slot PID (`0x0001`): the CAT oracle asserts a CAT read-back changes none
+/// of another slot PID's accounting, in the model or visible in the mux
+/// (#5117).
+struct CatOracleEntry {
+    slot: Pid,
+    drained_through: u64,
+    stale_credit: u64,
+    stale_used: u64,
+    in_flight: usize,
+    delivered: usize,
+    quarantine_deadline: Option<Duration>,
+    mux_quarantined: bool,
+    mux_watermark: Option<Watermark>,
+}
+
 /// The reference model.
 #[derive(Default)]
 pub struct Model {
@@ -433,6 +460,16 @@ pub struct Model {
     /// The slot PID each `(src, pid)` is bound to, mirrored from the mux (a
     /// mapping fact): the write-route expectation and the `Seed` source.
     bound_slots: BTreeMap<(u8, Pid), Pid>,
+    /// The EMM PID of each source's registered CAT, from the CAT the model
+    /// itself supplied through `Op::SetCat` (`None`: an empty CAT, #5117).
+    /// The model derives "this slot PID is a CAM-input (EMM) slot PID" from
+    /// this and the mux's own slot PID map, never from comparing a slot PID
+    /// to the EMM constant (the slot PID is allocated and can differ).
+    cat_emms: BTreeMap<u8, Option<Pid>>,
+    /// Every EMM PID the model has supplied in a CAT (from its own CAT
+    /// variants): the "is this an EMM PID" test for a stale read-back whose
+    /// timed-out owner's CAT has since changed (#5117).
+    ever_emm_pids: BTreeSet<Pid>,
     /// Slot PIDs quarantined during the current step (a control call sweeps
     /// before its own mutations, so a freshly quarantined entry is not
     /// expected to be drained until a later sweep).
@@ -578,6 +615,28 @@ impl SlotModel {
 impl Model {
     fn slot(&mut self, slot: Pid) -> &mut SlotModel {
         self.slots.entry(slot).or_default()
+    }
+
+    /// The source's EMM PID as the model registered it (its CAT, #5117).
+    fn source_emm(&self, src: u8) -> Option<Pid> {
+        self.cat_emms.get(&src).copied().flatten()
+    }
+
+    /// Whether `pid` is a source's EMM PID (from the model's own record of
+    /// the CAT it supplied).
+    fn is_emm_pid(&self, pid: Pid) -> bool {
+        self.cat_emms.iter().any(|(_, emm)| *emm == Some(pid))
+    }
+
+    /// Whether slot PID `slot` currently carries a CAM-input PID (an EMM PID
+    /// of the source bound to it, or the synthesised CAT `0x0001`): derived
+    /// from the mux's slot PID map (a mapping fact) and the model's own CAT
+    /// records, not from comparing `slot` to the EMM constant (#5117).
+    fn is_cam_input_slot(&self, mux: &CiSlotMux, slot: Pid) -> bool {
+        slot == mpeg_ts::pid::well_known::CAT
+            || mux.inverse_pid(slot).is_some_and(|(source, pid)| {
+                (0..SOURCES).any(|src| src_of(src) == source && self.source_emm(src) == Some(pid))
+            })
     }
 
     fn in_flight(&self, slot: Pid) -> usize {
@@ -901,6 +960,12 @@ pub struct Outcome {
     pub cam_input_read_backs: usize,
     /// Stale read-backs (late packets of a timed-out owner) on an EMM slot PID.
     pub emm_stale_read_backs: usize,
+    /// Read-backs on the synthesised CAT slot PID (`0x0001`, #5117): each one
+    /// is held to the oracle "never delivered, never counted".
+    pub cat_read_backs: usize,
+    /// Stale read-backs that arrived while the slot PID's current owner held
+    /// a quarantine (#5117): the stale packet left that quarantine alone.
+    pub stale_quarantined_read_backs: usize,
     pub seeds: usize,
     pub losses: usize,
     pub late_losses: usize,
@@ -938,34 +1003,30 @@ fn service_pids(variant: u8) -> [Pid; 3] {
     [VIDEO, audio_of(variant), ECM]
 }
 
-/// Every PID any service of `src` may be bound to before a step.
-fn bound_before(mux: &CiSlotMux, src: u8) -> Vec<(Pid, Pid)> {
+/// Every PID any service of `src` may be bound to before a step: the ES /
+/// ECM PIDs of its services plus the EMM PID of the CAT the model supplied
+/// for that source (from the model's own record, not from the EMM constant).
+fn bound_before(mux: &CiSlotMux, model: &Model, src: u8) -> Vec<(Pid, Pid)> {
     let mut out: Vec<(Pid, Pid)> = ANY_PIDS
         .into_iter()
         .filter_map(|p| slot_of(mux, src, p).map(|s| (p, s)))
         .collect();
-    for p in [EMM, Pid::from_const(EMM.value() + 1)] {
-        if let Some(s) = slot_of(mux, src, p) {
-            out.push((p, s));
-        }
+    if let Some(p) = model.source_emm(src)
+        && let Some(s) = slot_of(mux, src, p)
+    {
+        out.push((p, s));
     }
     out
 }
 
 /// Mirror the mux's bound slot PIDs into the model (a mapping fact).
 fn refresh_bound(mux: &CiSlotMux, model: &mut Model) {
-    let old = std::mem::take(&mut model.bound_slots);
+    model.bound_slots.clear();
     for src in 0..SOURCES {
-        for p in ANY_PIDS
-            .into_iter()
-            .chain([EMM, Pid::from_const(EMM.value() + 1)])
-        {
+        let emm_pids: Vec<Pid> = model.source_emm(src).into_iter().collect();
+        for p in ANY_PIDS.into_iter().chain(emm_pids) {
             if let Some(slot) = slot_of(mux, src, p) {
                 model.bound_slots.insert((src, p), slot);
-                // A slot PID whose binding changed owner while the model
-                // held seeded state: the mux's stream for that slot PID was
-                // reset by a reclaim (`reclaim_pid`) or is a fresh
-                // allocation; drop the seed.
             }
         }
     }
@@ -979,43 +1040,14 @@ fn refresh_bound(mux: &CiSlotMux, model: &mut Model) {
             s.stale_owner = None;
         }
     }
-    // A seeded stream the slot PID's binding left (the mapping no longer
-    // holds (key -> slot)): the seed no longer describes the mux's stream
-    // for that slot PID. The model forgets the seed: the mux may have reset
-    // the stream on a release, or kept the counters the model cannot
-    // attribute without the binding. Forgetting it is the only sound move:
-    // a fresh accounting for that slot PID (the generator seeds only a slot
-    // the model has no record for, and the model keeps `seeded_ever` so it
-    // is never seeded twice).
-    let keys_of = |map: &BTreeMap<(u8, Pid), Pid>, slot: Pid| -> Vec<(u8, Pid)> {
-        map.iter()
-            .filter(|(_, s)| **s == slot)
-            .map(|(k, _)| *k)
-            .collect()
-    };
-    let mut seeded_now: Vec<Pid> = model
-        .slots
-        .iter()
-        .filter(|(_, s)| s.seeded_drained)
-        .map(|(slot, _)| *slot)
-        .collect();
-    seeded_now.retain(|slot| keys_of(&old, *slot) == keys_of(&model.bound_slots, *slot));
-    for slot in model.slots.keys().copied().collect::<Vec<_>>() {
-        let owner = model.slots[&slot].seeded_owner;
-        let still_owner =
-            owner.is_some_and(|(src, p)| model.bound_slots.get(&(src, p)) == Some(&slot));
-        if model.slots[&slot].seeded_drained
-            && (!seeded_now.contains(&slot) || !still_owner)
-            && model.slots[&slot].quarantine_deadline.is_none()
-        {
-            // The binding left the slot PID and the model holds no
-            // quarantine for it: the mux's stream for the slot PID is no
-            // longer the one the seed described (a release reset it). Drop
-            // the model's record of it entirely; the next Seed on this slot
-            // PID applies to whatever stream the mux has then.
-            model.slots.remove(&slot);
-        }
-    }
+    // A seeded stream is tracked through a rebind, not dropped (#5117): a
+    // release that resets an exhausted stream leaves the model's record with
+    // `reset_on_release` set (its `stream_issued` expectation is 0, which the
+    // mux's fresh stream matches, and the next write on the slot PID --
+    // whoever it is bound to -- must start at counter 1, as
+    // `Model::write` asserts). The model keeps the record and keeps checking
+    // it, so a mux that did not reset the stream is caught even when the
+    // binding moved to another owner.
 }
 
 /// Mark as quarantined (deadline `now + TIMEOUT_SECS`) every slot PID that
@@ -1031,9 +1063,10 @@ fn quarantine_dropped(
     for &(p, slot) in before {
         if slot_of(mux, src, p).is_none() {
             // ES, ECM, EMM: every slot PID is tracked and quarantined the
-            // same way (#5115: the CI interface is a loop-through).
+            // same way (#5115: the CI interface is a loop-through). The EMM
+            // PIDs are the ones the model supplied through its CATs.
             assert!(
-                ANY_PIDS.contains(&p) || p == EMM || p.value() == EMM.value() + 1,
+                ANY_PIDS.contains(&p) || model.is_emm_pid(p),
                 "unexpected PID {p:?} in the binding set"
             );
             model.quarantine(slot, (src, p), now + Duration::from_secs(TIMEOUT_SECS));
@@ -1407,7 +1440,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
     let mut bound_known: Vec<Pid> = Vec::new();
     let mut recent: Vec<String> = Vec::new();
 
-    for step in 0..steps {
+    'step: for step in 0..steps {
         let op = next(step, &model, clock);
         out.steps += 1;
         recent.push(format!("{step}:{op:?}"));
@@ -1417,802 +1450,940 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
         let mut swept: Option<Pid> = None;
         let mut swept_stale = false;
         let mut sweep_at: Option<Duration> = None;
-        match op {
-            Op::Add {
-                src,
-                prog,
-                holder,
-                variant,
-            } => {
-                sweep_at = Some(now);
-                let source = src_of(src);
-                let key = (src, prog);
-                let pmt_bytes = pmt_for(prog, variant);
-                let pmt = PmtSection::parse(&pmt_bytes).unwrap();
-                let h = holder_of(holder);
-                let already_holder = model
-                    .holders
-                    .get(&key)
-                    .is_some_and(|set| set.contains(&holder));
-                let before = bound_before(&mux, src);
-                let outcome = mux.prepare_add(h, source, &pmt);
-                match outcome {
-                    Err(SlotMuxError::DuplicateHolder { .. }) => assert!(
-                        already_holder,
-                        "step {step}: DuplicateHolder for a holder the model did not have"
-                    ),
-                    Err(e) => panic!("step {step}: prepare_add refused: {e:?}"),
-                    Ok(AddOutcome::Selected { prepared, .. }) => {
-                        assert!(
-                            !already_holder,
-                            "step {step}: Selected for a holder the model already has"
-                        );
-                        mux.commit(prepared).unwrap();
-                        out.add_selected += 1;
-                        model.holders.entry(key).or_default().insert(holder);
-                        model.variant.insert(key, variant);
-                        model.pmt_raw.insert(key, pmt_bytes);
-                        quarantine_dropped(&mux, &mut model, src, &before, now);
-                    }
-                    Ok(AddOutcome::Updated { prepared, .. }) => {
-                        let same_content = model
-                            .variant
-                            .get(&key)
-                            .is_some_and(|v| audio_of(*v) == audio_of(variant));
-                        assert!(
-                            !same_content,
-                            "step {step}: Updated for an unchanged PMT content"
-                        );
-                        mux.commit(prepared).unwrap();
-                        out.add_updated += 1;
-                        model.holders.entry(key).or_default().insert(holder);
-                        model.variant.insert(key, variant);
-                        model.pmt_raw.insert(key, pmt_bytes);
-                        quarantine_dropped(&mux, &mut model, src, &before, now);
-                    }
-                    Ok(AddOutcome::AlreadyHeld { prepared }) => {
-                        let same_content = model
-                            .variant
-                            .get(&key)
-                            .is_some_and(|v| audio_of(*v) == audio_of(variant));
-                        assert!(
-                            same_content,
-                            "step {step}: AlreadyHeld for a changed PMT content (have {:?}, \
-                             incoming {:?})",
-                            model.variant.get(&key),
-                            variant
-                        );
-                        mux.commit(prepared).unwrap();
-                        out.add_already_held += 1;
-                        model.holders.entry(key).or_default().insert(holder);
-                        // Every accepted PMT is the latest the host
-                        // supplied, whatever the outcome: the bytes a
-                        // `reselect_ca_pmts`/`not_selected` emits come from
-                        // here (invariant 5).
-                        model.pmt_raw.insert(key, pmt_bytes);
-                    }
-                    Ok(_) => {}
-                }
-                if model.holders.contains_key(&key) {
-                    let v = model.variant[&key];
-                    let mut slots = Vec::new();
-                    for s in 0..SOURCES {
-                        for p in ANY_PIDS {
-                            if let Some(sl) = slot_of(&mux, s, p) {
-                                slots.push((s, p, sl));
-                            }
-                        }
-                    }
-                    assert!(
-                        audio_bound(&mux, src, service_pids(v)[1]),
-                        "step {step} ({op:?}): the selected audio PID {:?} is not bound; \
-                         model variant {v}, holders {:?}; mux slots {:?}",
-                        service_pids(v)[1],
-                        model.holders.get(&key),
-                        slots
-                    );
-                }
-                for p in service_pids(variant) {
-                    if let Some(slot) = slot_of(&mux, src, p)
-                        && !bound_known.contains(&slot)
-                    {
-                        bound_known.push(slot);
-                    }
-                }
-            }
-            Op::Remove { src, prog, holder } => {
-                sweep_at = Some(now);
-                let source = src_of(src);
-                let key = (src, prog);
-                let service_key = ServiceKey::new(source, ProgramNumber::new(prog));
-                let h = holder_of(holder);
-                let holds = model
-                    .holders
-                    .get(&key)
-                    .is_some_and(|set| set.contains(&holder));
-                let before = bound_before(&mux, src);
-                // The not_selected bytes the removal would carry are built
-                // from the model's latest PMT bytes (invariant 5).
-                let expected_ns = model.pmt_raw.get(&key).map(|pmt_raw| {
-                    reference_ca_pmt(
-                        &mux,
-                        src,
-                        prog,
-                        pmt_raw,
-                        CaPmtListManagement::Update,
-                        CaPmtCmdId::NotSelected,
-                    )
-                    .expect("reference not_selected ca_pmt")
-                });
-                match mux.prepare_remove(h, service_key) {
-                    Ok(RemoveOutcome::Released { prepared, ca_pmt }) => {
-                        assert!(
-                            holds,
-                            "step {step}: Released a removal the model did not hold"
-                        );
-                        if let Some(expected) = expected_ns {
-                            assert_eq!(
-                                ca_pmt, expected,
-                                "step {step} ({op:?}): the removal's not_selected ca_pmt is not \
-                                 built from the latest PMT bytes"
+        'op: {
+            match op {
+                Op::Add {
+                    src,
+                    prog,
+                    holder,
+                    variant,
+                } => {
+                    sweep_at = Some(now);
+                    let source = src_of(src);
+                    let key = (src, prog);
+                    let pmt_bytes = pmt_for(prog, variant);
+                    let pmt = PmtSection::parse(&pmt_bytes).unwrap();
+                    let h = holder_of(holder);
+                    let already_holder = model
+                        .holders
+                        .get(&key)
+                        .is_some_and(|set| set.contains(&holder));
+                    let before = bound_before(&mux, &model, src);
+                    let outcome = mux.prepare_add(h, source, &pmt);
+                    match outcome {
+                        Err(SlotMuxError::DuplicateHolder { .. }) => assert!(
+                            already_holder,
+                            "step {step}: DuplicateHolder for a holder the model did not have"
+                        ),
+                        Err(e) => panic!("step {step}: prepare_add refused: {e:?}"),
+                        Ok(AddOutcome::Selected { prepared, .. }) => {
+                            assert!(
+                                !already_holder,
+                                "step {step}: Selected for a holder the model already has"
                             );
-                        }
-                        mux.commit(prepared).unwrap();
-                        out.remove_released += 1;
-                        if let Some(set) = model.holders.get_mut(&key) {
-                            set.remove(&holder);
-                        }
-                        if model.holders.get(&key).is_none_or(BTreeSet::is_empty) {
-                            model.holders.remove(&key);
-                            model.variant.remove(&key);
-                            model.pmt_raw.remove(&key);
+                            mux.commit(prepared).unwrap();
+                            out.add_selected += 1;
+                            model.holders.entry(key).or_default().insert(holder);
+                            model.variant.insert(key, variant);
+                            model.pmt_raw.insert(key, pmt_bytes);
                             quarantine_dropped(&mux, &mut model, src, &before, now);
                         }
-                    }
-                    Ok(RemoveOutcome::StillHeld { prepared }) => {
-                        assert!(holds, "step {step}: StillHeld for a holder the model lacks");
-                        mux.commit(prepared).unwrap();
-                        out.remove_still_held += 1;
-                        if let Some(set) = model.holders.get_mut(&key) {
-                            set.remove(&holder);
+                        Ok(AddOutcome::Updated { prepared, .. }) => {
+                            let same_content = model
+                                .variant
+                                .get(&key)
+                                .is_some_and(|v| audio_of(*v) == audio_of(variant));
+                            assert!(
+                                !same_content,
+                                "step {step}: Updated for an unchanged PMT content"
+                            );
+                            mux.commit(prepared).unwrap();
+                            out.add_updated += 1;
+                            model.holders.entry(key).or_default().insert(holder);
+                            model.variant.insert(key, variant);
+                            model.pmt_raw.insert(key, pmt_bytes);
+                            quarantine_dropped(&mux, &mut model, src, &before, now);
                         }
+                        Ok(AddOutcome::AlreadyHeld { prepared }) => {
+                            let same_content = model
+                                .variant
+                                .get(&key)
+                                .is_some_and(|v| audio_of(*v) == audio_of(variant));
+                            assert!(
+                                same_content,
+                                "step {step}: AlreadyHeld for a changed PMT content (have {:?}, \
+                             incoming {:?})",
+                                model.variant.get(&key),
+                                variant
+                            );
+                            mux.commit(prepared).unwrap();
+                            out.add_already_held += 1;
+                            model.holders.entry(key).or_default().insert(holder);
+                            // Every accepted PMT is the latest the host
+                            // supplied, whatever the outcome: the bytes a
+                            // `reselect_ca_pmts`/`not_selected` emits come from
+                            // here (invariant 5).
+                            model.pmt_raw.insert(key, pmt_bytes);
+                        }
+                        Ok(_) => {}
                     }
-                    Ok(_) => {}
-                    Err(e) => {
+                    if model.holders.contains_key(&key) {
+                        let v = model.variant[&key];
+                        let mut slots = Vec::new();
+                        for s in 0..SOURCES {
+                            for p in ANY_PIDS {
+                                if let Some(sl) = slot_of(&mux, s, p) {
+                                    slots.push((s, p, sl));
+                                }
+                            }
+                        }
                         assert!(
-                            !holds,
-                            "step {step}: prepare_remove refused a held key: {e:?}"
+                            audio_bound(&mux, src, service_pids(v)[1]),
+                            "step {step} ({op:?}): the selected audio PID {:?} is not bound; \
+                         model variant {v}, holders {:?}; mux slots {:?}",
+                            service_pids(v)[1],
+                            model.holders.get(&key),
+                            slots
                         );
                     }
-                }
-            }
-            Op::Reprogram {
-                src,
-                prog,
-                new_prog,
-                holder,
-                variant,
-            } => {
-                sweep_at = Some(now);
-                let source = src_of(src);
-                let old_key = (src, prog);
-                let new_key = (src, new_prog);
-                let holds = model
-                    .holders
-                    .get(&old_key)
-                    .is_some_and(|set| set.contains(&holder));
-                if !holds || prog == new_prog {
-                    continue;
-                }
-                let pmt_bytes = pmt_for(new_prog, variant);
-                let pmt = PmtSection::parse(&pmt_bytes).unwrap();
-                let prepared = match mux.prepare_reprogram(
-                    holder_of(holder),
-                    ServiceKey::new(source, ProgramNumber::new(prog)),
-                    ProgramNumber::new(new_prog),
-                    &pmt,
-                ) {
-                    Ok(ChangeOutcome::Reprogrammed {
-                        prepared, target, ..
-                    })
-                    | Ok(ChangeOutcome::OldStaysHeld {
-                        prepared, target, ..
-                    }) => (prepared, target),
-                    Ok(_) => continue,
-                    Err(_) => continue,
-                };
-                let (prepared, target_change) = prepared;
-                let old_before = bound_before(&mux, src);
-                let old_stays = model.holders[&old_key].len() > 1;
-                mux.commit(prepared).unwrap();
-                out.reprogram += 1;
-                if let Some(set) = model.holders.get_mut(&old_key) {
-                    set.remove(&holder);
-                }
-                if !old_stays {
-                    model.holders.remove(&old_key);
-                    model.variant.remove(&old_key);
-                    model.pmt_raw.remove(&old_key);
-                }
-                quarantine_dropped(&mux, &mut model, src, &old_before, now);
-                model.holders.entry(new_key).or_default().insert(holder);
-                // The target takes the incoming PMT bytes (a new record, an
-                // `Updated` join, or an `Unchanged` join refreshing the
-                // bytes: invariant 5).
-                model.pmt_raw.insert(new_key, pmt_bytes);
-                match target_change {
-                    TargetChange::Added | TargetChange::Updated => {
-                        model.variant.insert(new_key, variant);
-                    }
-                    TargetChange::Unchanged => {
-                        let v = *model.variant.get(&new_key).unwrap_or(&variant);
-                        assert_eq!(
-                            audio_of(v),
-                            audio_of(variant),
-                            "step {step}: TargetChange::Unchanged for a changed content"
-                        );
-                    }
-                    _ => {}
-                }
-                for p in service_pids(variant) {
-                    if let Some(slot) = slot_of(&mux, src, p)
-                        && !bound_known.contains(&slot)
-                    {
-                        bound_known.push(slot);
-                    }
-                }
-            }
-            Op::Write { src, pid } => {
-                let source = src_of(src);
-                let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
-                cc = cc.wrapping_add(1);
-                let pkt = packet(p, cc, 0x11);
-                // A PMT update can drop a PID the selection listed: the
-                // write is then filtered, nothing is issued on a slot PID
-                // the model does not track as bound.
-                if !mux.required_pids(source).is_empty() && !mux.source_wants(source, p) {
-                    assert!(matches!(
-                        mux.write_packet_into(source, &pkt, &mut buf),
-                        Ok(None)
-                    ));
-                    continue;
-                }
-                if mux.required_pids(source).is_empty() && slot_of(&mux, src, p).is_none() {
-                    // A source with no selection and no CAT is unknown to
-                    // the mux (or filtered): nothing is bound for it, nothing
-                    // can be issued.
-                    match mux.write_packet_into(source, &pkt, &mut buf) {
-                        Err(SlotMuxError::UnknownSource { source_id, .. }) => {
-                            assert_eq!(source_id, source)
+                    for p in service_pids(variant) {
+                        if let Some(slot) = slot_of(&mux, src, p)
+                            && !bound_known.contains(&slot)
+                        {
+                            bound_known.push(slot);
                         }
-                        Ok(None) => {}
-                        other => panic!(
-                            "step {step} ({op:?}): write on an unbound PID of an unselected \
+                    }
+                }
+                Op::Remove { src, prog, holder } => {
+                    sweep_at = Some(now);
+                    let source = src_of(src);
+                    let key = (src, prog);
+                    let service_key = ServiceKey::new(source, ProgramNumber::new(prog));
+                    let h = holder_of(holder);
+                    let holds = model
+                        .holders
+                        .get(&key)
+                        .is_some_and(|set| set.contains(&holder));
+                    let before = bound_before(&mux, &model, src);
+                    // The not_selected bytes the removal would carry are built
+                    // from the model's latest PMT bytes (invariant 5).
+                    let expected_ns = model.pmt_raw.get(&key).map(|pmt_raw| {
+                        reference_ca_pmt(
+                            &mux,
+                            src,
+                            prog,
+                            pmt_raw,
+                            CaPmtListManagement::Update,
+                            CaPmtCmdId::NotSelected,
+                        )
+                        .expect("reference not_selected ca_pmt")
+                    });
+                    match mux.prepare_remove(h, service_key) {
+                        Ok(RemoveOutcome::Released { prepared, ca_pmt }) => {
+                            assert!(
+                                holds,
+                                "step {step}: Released a removal the model did not hold"
+                            );
+                            if let Some(expected) = expected_ns {
+                                assert_eq!(
+                                    ca_pmt, expected,
+                                    "step {step} ({op:?}): the removal's not_selected ca_pmt is not \
+                                 built from the latest PMT bytes"
+                                );
+                            }
+                            mux.commit(prepared).unwrap();
+                            out.remove_released += 1;
+                            if let Some(set) = model.holders.get_mut(&key) {
+                                set.remove(&holder);
+                            }
+                            if model.holders.get(&key).is_none_or(BTreeSet::is_empty) {
+                                model.holders.remove(&key);
+                                model.variant.remove(&key);
+                                model.pmt_raw.remove(&key);
+                                quarantine_dropped(&mux, &mut model, src, &before, now);
+                            }
+                        }
+                        Ok(RemoveOutcome::StillHeld { prepared }) => {
+                            assert!(holds, "step {step}: StillHeld for a holder the model lacks");
+                            mux.commit(prepared).unwrap();
+                            out.remove_still_held += 1;
+                            if let Some(set) = model.holders.get_mut(&key) {
+                                set.remove(&holder);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(e) => {
+                            assert!(
+                                !holds,
+                                "step {step}: prepare_remove refused a held key: {e:?}"
+                            );
+                        }
+                    }
+                }
+                Op::Reprogram {
+                    src,
+                    prog,
+                    new_prog,
+                    holder,
+                    variant,
+                } => {
+                    sweep_at = Some(now);
+                    let source = src_of(src);
+                    let old_key = (src, prog);
+                    let new_key = (src, new_prog);
+                    let holds = model
+                        .holders
+                        .get(&old_key)
+                        .is_some_and(|set| set.contains(&holder));
+                    if !holds || prog == new_prog {
+                        continue 'step;
+                    }
+                    let pmt_bytes = pmt_for(new_prog, variant);
+                    let pmt = PmtSection::parse(&pmt_bytes).unwrap();
+                    let prepared = match mux.prepare_reprogram(
+                        holder_of(holder),
+                        ServiceKey::new(source, ProgramNumber::new(prog)),
+                        ProgramNumber::new(new_prog),
+                        &pmt,
+                    ) {
+                        Ok(ChangeOutcome::Reprogrammed {
+                            prepared, target, ..
+                        })
+                        | Ok(ChangeOutcome::OldStaysHeld {
+                            prepared, target, ..
+                        }) => (prepared, target),
+                        // `prepare_reprogram` is a control call: it sweeps the
+                        // mux's quarantine (`take_drained`), so the model must
+                        // reconcile after it rather than skip the step. `break
+                        // 'op` falls through to the end-of-step reconcile.
+                        Ok(_) => break 'op,
+                        Err(_) => break 'op,
+                    };
+                    let (prepared, target_change) = prepared;
+                    let old_before = bound_before(&mux, &model, src);
+                    let old_stays = model.holders[&old_key].len() > 1;
+                    mux.commit(prepared).unwrap();
+                    out.reprogram += 1;
+                    if let Some(set) = model.holders.get_mut(&old_key) {
+                        set.remove(&holder);
+                    }
+                    if !old_stays {
+                        model.holders.remove(&old_key);
+                        model.variant.remove(&old_key);
+                        model.pmt_raw.remove(&old_key);
+                    }
+                    quarantine_dropped(&mux, &mut model, src, &old_before, now);
+                    model.holders.entry(new_key).or_default().insert(holder);
+                    // The target takes the incoming PMT bytes (a new record, an
+                    // `Updated` join, or an `Unchanged` join refreshing the
+                    // bytes: invariant 5).
+                    model.pmt_raw.insert(new_key, pmt_bytes);
+                    match target_change {
+                        TargetChange::Added | TargetChange::Updated => {
+                            model.variant.insert(new_key, variant);
+                        }
+                        TargetChange::Unchanged => {
+                            let v = *model.variant.get(&new_key).unwrap_or(&variant);
+                            assert_eq!(
+                                audio_of(v),
+                                audio_of(variant),
+                                "step {step}: TargetChange::Unchanged for a changed content"
+                            );
+                        }
+                        _ => {}
+                    }
+                    for p in service_pids(variant) {
+                        if let Some(slot) = slot_of(&mux, src, p)
+                            && !bound_known.contains(&slot)
+                        {
+                            bound_known.push(slot);
+                        }
+                    }
+                }
+                Op::Write { src, pid } => {
+                    let source = src_of(src);
+                    let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
+                    cc = cc.wrapping_add(1);
+                    let pkt = packet(p, cc, 0x11);
+                    // A PMT update can drop a PID the selection listed: the
+                    // write is then filtered, nothing is issued on a slot PID
+                    // the model does not track as bound.
+                    if !mux.required_pids(source).is_empty() && !mux.source_wants(source, p) {
+                        assert!(matches!(
+                            mux.write_packet_into(source, &pkt, &mut buf),
+                            Ok(None)
+                        ));
+                        continue 'step;
+                    }
+                    if mux.required_pids(source).is_empty() && slot_of(&mux, src, p).is_none() {
+                        // A source with no selection and no CAT is unknown to
+                        // the mux (or filtered): nothing is bound for it, nothing
+                        // can be issued.
+                        match mux.write_packet_into(source, &pkt, &mut buf) {
+                            Err(SlotMuxError::UnknownSource { source_id, .. }) => {
+                                assert_eq!(source_id, source)
+                            }
+                            Ok(None) => {}
+                            other => panic!(
+                                "step {step} ({op:?}): write on an unbound PID of an unselected \
                              source returned {other:?}"
-                        ),
+                            ),
+                        }
+                        continue 'step;
                     }
-                    continue;
-                }
-                if !mux.source_wants(source, p) {
-                    // A selection no longer lists the PID (a PMT update
-                    // dropped it): the write is filtered, nothing is issued
-                    // on a slot PID the model does not track as bound.
-                    assert!(matches!(
-                        mux.write_packet_into(source, &pkt, &mut buf),
-                        Ok(None)
-                    ));
-                    continue;
-                }
-                // Invariant 7: the write route is fixed by the mapping, and
-                // a stream at its counter maximum refuses (`SequenceExhausted`)
-                // until a quarantine release resets it.
-                let bound = slot_of(&mux, src, p);
-                let expected = bound.map(|slot| mux.inverse_pid(slot) == Some((source, p)));
-                let exhausted = bound
-                    .and_then(|slot| model.slots.get(&slot))
-                    .is_some_and(|s| s.exhausted);
+                    if !mux.source_wants(source, p) {
+                        // A selection no longer lists the PID (a PMT update
+                        // dropped it): the write is filtered, nothing is issued
+                        // on a slot PID the model does not track as bound.
+                        assert!(matches!(
+                            mux.write_packet_into(source, &pkt, &mut buf),
+                            Ok(None)
+                        ));
+                        continue 'step;
+                    }
+                    // Invariant 7: the write route is fixed by the mapping, and
+                    // a stream at its counter maximum refuses (`SequenceExhausted`)
+                    // until a quarantine release resets it.
+                    let bound = slot_of(&mux, src, p);
+                    let expected = bound.map(|slot| mux.inverse_pid(slot) == Some((source, p)));
+                    let exhausted = bound
+                        .and_then(|slot| model.slots.get(&slot))
+                        .is_some_and(|s| s.exhausted);
 
-                let reset_expected = bound
-                    .and_then(|slot| model.slots.get(&slot))
-                    .is_some_and(|s| s.reset_on_release);
-                let result = mux.write_packet_into(source, &pkt, &mut buf);
-                match result {
-                    Ok(Some(seq)) => {
-                        assert!(
-                            !exhausted || reset_expected,
-                            "step {step} ({op:?}): write on slot PID {:?} succeeded but the \
+                    let reset_expected = bound
+                        .and_then(|slot| model.slots.get(&slot))
+                        .is_some_and(|s| s.reset_on_release);
+                    let result = mux.write_packet_into(source, &pkt, &mut buf);
+                    match result {
+                        Ok(Some(seq)) => {
+                            assert!(
+                                !exhausted || reset_expected,
+                                "step {step} ({op:?}): write on slot PID {:?} succeeded but the \
                              model's stream is exhausted (issued {})",
-                            bound,
-                            bound.map_or(0, |s| model.slots[&s].issued)
-                        );
-                        assert_eq!(
-                            expected,
-                            Some(true),
-                            "step {step} ({op:?}): write_packet_into issued {seq:?} for \
+                                bound,
+                                bound.map_or(0, |s| model.slots[&s].issued)
+                            );
+                            assert_eq!(
+                                expected,
+                                Some(true),
+                                "step {step} ({op:?}): write_packet_into issued {seq:?} for \
                              ({source:?}, {p:?}) whose inverse route is not itself"
-                        );
-                        assert_eq!(
-                            seq.slot_pid(),
-                            bound.unwrap_or_else(|| {
-                                panic!("step {step}: sequence for an unbound route")
-                            })
-                        );
-                        model.write(seq, src, p);
-                        out.writes += 1;
-                    }
-                    Ok(None) => {
-                        assert!(
-                            bound.is_none(),
-                            "step {step} ({op:?}): write_packet_into filtered a bound PID \
+                            );
+                            assert_eq!(
+                                seq.slot_pid(),
+                                bound.unwrap_or_else(|| {
+                                    panic!("step {step}: sequence for an unbound route")
+                                })
+                            );
+                            model.write(seq, src, p);
+                            out.writes += 1;
+                        }
+                        Ok(None) => {
+                            assert!(
+                                bound.is_none(),
+                                "step {step} ({op:?}): write_packet_into filtered a bound PID \
                              ({source:?}, {p:?}) bound to {bound:?}"
-                        );
-                    }
-                    Err(SlotMuxError::SequenceExhausted { slot_pid, .. }) => {
-                        assert!(
-                            exhausted,
-                            "step {step} ({op:?}): SequenceExhausted for slot PID {slot_pid} \
+                            );
+                        }
+                        Err(SlotMuxError::SequenceExhausted { slot_pid, .. }) => {
+                            assert!(
+                                exhausted,
+                                "step {step} ({op:?}): SequenceExhausted for slot PID {slot_pid} \
                              but the model's stream is not exhausted (issued {})",
-                            model.slots.get(&slot_pid).map_or(0, |s| s.issued)
-                        );
-                        assert_eq!(
-                            bound,
-                            Some(slot_pid),
-                            "step {step} ({op:?}): SequenceExhausted names a different slot PID"
-                        );
-                        out.exhausted_writes += 1;
+                                model.slots.get(&slot_pid).map_or(0, |s| s.issued)
+                            );
+                            assert_eq!(
+                                bound,
+                                Some(slot_pid),
+                                "step {step} ({op:?}): SequenceExhausted names a different slot PID"
+                            );
+                            out.exhausted_writes += 1;
+                        }
+                        Err(e) => panic!("step {step} ({op:?}): write_packet_into refused: {e:?}"),
                     }
-                    Err(e) => panic!("step {step} ({op:?}): write_packet_into refused: {e:?}"),
                 }
-            }
-            Op::ReadBack { pick } => {
-                let live = model.live_slots();
-                let quarantined = model.quarantined_slots();
-                let mut bound: Vec<Pid> = bound_known
-                    .iter()
-                    .copied()
-                    .filter(|s| mux.inverse_pid(*s).is_some())
-                    .collect();
-                bound.sort_unstable();
-                let stale = model.quarantined_with_stale();
-                let slot = match pick {
-                    SlotPick::Live => live.first().copied(),
-                    SlotPick::LiveNext => live.get(1).or_else(|| live.first()).copied(),
-                    SlotPick::Quarantined => quarantined.first().copied(),
-                    SlotPick::Bound => bound.first().copied(),
-                    SlotPick::Stale => stale.first().copied(),
-                    SlotPick::Unknown => None,
-                }
-                .unwrap_or_else(|| Pid::from_const(0x1F00 + u16::from(step as u8 % 0x0E)));
-                let was_live = model.in_flight(slot) > 0
-                    || model
+                Op::ReadBack { pick } => {
+                    let live = model.live_slots();
+                    let quarantined = model.quarantined_slots();
+                    let mut bound: Vec<Pid> = bound_known
+                        .iter()
+                        .copied()
+                        .filter(|s| mux.inverse_pid(*s).is_some())
+                        .collect();
+                    bound.sort_unstable();
+                    let stale = model.quarantined_with_stale();
+                    let slot = match pick {
+                        SlotPick::Live => live.first().copied(),
+                        SlotPick::LiveNext => live.get(1).or_else(|| live.first()).copied(),
+                        SlotPick::Quarantined => quarantined.first().copied(),
+                        SlotPick::Bound => bound.first().copied(),
+                        SlotPick::Stale => stale.first().copied(),
+                        SlotPick::Unknown => None,
+                    }
+                    .unwrap_or_else(|| Pid::from_const(0x1F00 + u16::from(step as u8 % 0x0E)));
+                    let was_live = model.in_flight(slot) > 0
+                        || model
+                            .slots
+                            .get(&slot)
+                            .is_some_and(|s| s.stale_credit > s.stale_used);
+                    let was_stale = model
                         .slots
                         .get(&slot)
                         .is_some_and(|s| s.stale_credit > s.stale_used);
-                let was_stale = model
-                    .slots
-                    .get(&slot)
-                    .is_some_and(|s| s.stale_credit > s.stale_used);
-                let was_quarantined = model.quarantined(slot);
-                // Invariant 6: the lost runs the model holds, as run
-                // boundaries, decide what the mux's quarantine says: a
-                // quarantined slot drains on this read-back iff the read-back
-                // steps over the head run at the drain position (or the drain
-                // position reached the watermark). `settle` folds a run
-                // starting at delivered + 1 in `lose_run`, a read-back steps
-                // over one at the drain position: a model that forgot the
-                // fold would expect a read-back to be needed where the mux
-                // already drained (`is_drained_to` walks the runs).
-                let head_run = model.slots.get(&slot).and_then(|s| s.lost.first().copied());
-                // A read-back of a packet the mux had issued: the slot PID
-                // it now maps to is the slot PID of the packet. A stale
-                // read-back (a timed-out previous owner's packet arriving
-                // after the slot PID was re-bound) needs the slot PID bound
-                // to a new owner; the mux only drains `complete_read_back`
-                // on a slot PID with a stream.
-                let pkt = packet(slot, cc, 0x00);
-                // The model's verdict for this read-back comes first: it
-                // consumes the slot PID's stale credit (a timed-out owner's
-                // late packet) before answering the current owner's write
-                // (#5115). A stale read-back is reported stale, its origin
-                // the owner whose timeout left the credit while that owner
-                // still binds the slot PID (a same-owner reclaim), and it is
-                // delivered to no service even when the slot PID now carries
-                // another selection.
-                let (expect, expected_origin) = model.read_back(slot);
-                let mut delivered_vec = Vec::new();
-                let verdict = mux
-                    .read_back_into(&pkt, |d| delivered_vec.push(d))
-                    .unwrap_or_else(|e| panic!("step {step}: read_back refused: {e:?}"));
-                let delivered: Vec<ServiceKey> =
-                    delivered_vec.into_iter().map(|d| d.service).collect();
-                match expect {
-                    ReadBackExpect::Stale => {
-                        let ReadBack::Stale { slot_pid, origin } = verdict else {
-                            panic!(
-                                "step {step} ({op:?}): slot PID {slot}: the model expects a \
+                    let was_quarantined = model.quarantined(slot);
+                    // Snapshot of the quarantine the slot PID's current owner
+                    // holds, to assert a stale read-back leaves it untouched
+                    // (#5117): its presence, its watermark, the model's drain
+                    // position and its outstanding counters.
+                    let wm_before = mux.pid_watermark(slot);
+                    let drained_before = model.slots.get(&slot).map(|s| s.drained_through);
+                    let in_flight_before = model.slots.get(&slot).map(|s| s.in_flight.clone());
+                    // Invariant 6: the lost runs the model holds, as run
+                    // boundaries, decide what the mux's quarantine says: a
+                    // quarantined slot drains on this read-back iff the read-back
+                    // steps over the head run at the drain position (or the drain
+                    // position reached the watermark). `settle` folds a run
+                    // starting at delivered + 1 in `lose_run`, a read-back steps
+                    // over one at the drain position: a model that forgot the
+                    // fold would expect a read-back to be needed where the mux
+                    // already drained (`is_drained_to` walks the runs).
+                    let head_run = model.slots.get(&slot).and_then(|s| s.lost.first().copied());
+                    // A read-back of a packet the mux had issued: the slot PID
+                    // it now maps to is the slot PID of the packet. A stale
+                    // read-back (a timed-out previous owner's packet arriving
+                    // after the slot PID was re-bound) needs the slot PID bound
+                    // to a new owner; the mux only drains `complete_read_back`
+                    // on a slot PID with a stream.
+                    let pkt = packet(slot, cc, 0x00);
+                    // The model's verdict for this read-back comes first: it
+                    // consumes the slot PID's stale credit (a timed-out owner's
+                    // late packet) before answering the current owner's write
+                    // (#5115). A stale read-back is reported stale, its origin
+                    // the owner whose timeout left the credit while that owner
+                    // still binds the slot PID (a same-owner reclaim), and it is
+                    // delivered to no service even when the slot PID now carries
+                    // another selection.
+                    // #5117: the synthesised CAT slot PID (`0x0001`) is in the
+                    // in-flight multiset (it is tracked by write sequence like any
+                    // other slot PID) with the oracle "never delivered, never
+                    // counted": a read-back on it reaches no holder as a service
+                    // packet, and it never counts toward any OTHER slot PID's
+                    // drain position, stale credit or quarantine. Snapshot every
+                    // other slot's accounting (model and the mux-visible
+                    // quarantine / watermark) to assert that after the read-back.
+                    let cat_oracle_snapshot: Vec<CatOracleEntry> =
+                        if slot == mpeg_ts::pid::well_known::CAT {
+                            model
+                                .slots
+                                .iter()
+                                .filter(|(s, _)| **s != mpeg_ts::pid::well_known::CAT)
+                                .map(|(&s, m)| CatOracleEntry {
+                                    slot: s,
+                                    drained_through: m.drained_through,
+                                    stale_credit: m.stale_credit,
+                                    stale_used: m.stale_used,
+                                    in_flight: m.in_flight.len(),
+                                    delivered: m.delivered.len(),
+                                    quarantine_deadline: m.quarantine_deadline,
+                                    mux_quarantined: mux.is_pid_quarantined(s),
+                                    mux_watermark: mux.pid_watermark(s),
+                                })
+                                .collect()
+                        } else {
+                            Vec::new()
+                        };
+                    let (expect, expected_origin) = model.read_back(slot);
+                    let mut delivered_vec = Vec::new();
+                    let verdict = mux
+                        .read_back_into(&pkt, |d| delivered_vec.push(d))
+                        .unwrap_or_else(|e| panic!("step {step}: read_back refused: {e:?}"));
+                    let delivered: Vec<ServiceKey> =
+                        delivered_vec.into_iter().map(|d| d.service).collect();
+                    match expect {
+                        ReadBackExpect::Stale => {
+                            let ReadBack::Stale { slot_pid, origin } = verdict else {
+                                panic!(
+                                    "step {step} ({op:?}): slot PID {slot}: the model expects a \
                                  stale read-back (stale credit left by a timeout) but the mux \
                                  returned {verdict:?}"
-                            );
-                        };
-                        assert_eq!(slot_pid, slot);
-                        // The origin is the owner whose timeout left the
-                        // credit: Some while the slot PID is still bound to
-                        // that owner (or to none), None once another
-                        // `(source, pid)` binds the slot PID (#5115). The
-                        // model holds that owner itself (`stale_owner`).
-                        assert_eq!(
-                            origin,
-                            expected_origin.map(|(src, p)| (src_of(src), p)),
-                            "step {step} ({op:?}): slot PID {slot}: the stale origin differs \
+                                );
+                            };
+                            // #5117: a stale packet (a late packet of a timed-out
+                            // owner) must not advance, release or otherwise
+                            // disturb the quarantine the slot PID's current
+                            // owner holds.
+                            if was_quarantined {
+                                assert!(
+                                    mux.is_pid_quarantined(slot),
+                                    "step {step} ({op:?}): slot PID {slot}: a stale read-back \
+                                 released the current owner's quarantine"
+                                );
+                                assert_eq!(
+                                    mux.pid_watermark(slot),
+                                    wm_before,
+                                    "step {step} ({op:?}): slot PID {slot}: a stale read-back \
+                                 changed the current owner's quarantine watermark"
+                                );
+                                assert_eq!(
+                                    model.slots.get(&slot).map(|s| s.drained_through),
+                                    drained_before,
+                                    "step {step} ({op:?}): slot PID {slot}: a stale read-back \
+                                 moved the model's drain position"
+                                );
+                                assert_eq!(
+                                    model.slots.get(&slot).map(|s| s.in_flight.clone()),
+                                    in_flight_before,
+                                    "step {step} ({op:?}): slot PID {slot}: a stale read-back \
+                                 changed the current owner's in-flight set"
+                                );
+                                out.stale_quarantined_read_backs += 1;
+                            }
+                            assert_eq!(slot_pid, slot);
+                            // The origin is the owner whose timeout left the
+                            // credit: Some while the slot PID is still bound to
+                            // that owner (or to none), None once another
+                            // `(source, pid)` binds the slot PID (#5115). The
+                            // model holds that owner itself (`stale_owner`).
+                            assert_eq!(
+                                origin,
+                                expected_origin.map(|(src, p)| (src_of(src), p)),
+                                "step {step} ({op:?}): slot PID {slot}: the stale origin differs \
                              from the timed-out owner the model holds"
-                        );
-                        assert!(
-                            delivered.is_empty(),
-                            "step {step} ({op:?}): slot PID {slot}: a stale read-back was \
+                            );
+                            assert!(
+                                delivered.is_empty(),
+                                "step {step} ({op:?}): slot PID {slot}: a stale read-back was \
                              delivered to {delivered:?}"
+                            );
+                        }
+                        ReadBackExpect::Current => {
+                            assert_eq!(
+                                verdict,
+                                ReadBack::Delivered,
+                                "step {step} ({op:?}): slot PID {slot}: the model expects the \
+                             current owner's write but the mux returned {verdict:?}"
+                            );
+                            // CAM input (the synthesised CAT, a source's EMM
+                            // PID) is never delivered to a service. Derived from
+                            // the model's own CAT records and the mux's slot PID
+                            // map, not from comparing the slot PID to the EMM
+                            // constant (#5117).
+                            let cam_input = model.is_cam_input_slot(&mux, slot);
+                            let expected: Vec<ServiceKey> = if cam_input {
+                                // The CAM's own input never reaches a service.
+                                Vec::new()
+                            } else {
+                                match mux.inverse_pid(slot) {
+                                    Some((source, original_pid)) => model
+                                        .holders
+                                        .keys()
+                                        .filter(|&&(src, prog)| {
+                                            src_of(src) == source
+                                                && model_key_lists(
+                                                    &model,
+                                                    (src, prog),
+                                                    original_pid,
+                                                )
+                                        })
+                                        .map(|&(src, prog)| {
+                                            ServiceKey::new(src_of(src), ProgramNumber::new(prog))
+                                        })
+                                        .collect(),
+                                    None => Vec::new(),
+                                }
+                            };
+                            let mut delivered_sorted = delivered.clone();
+                            delivered_sorted
+                                .sort_by_key(|k| (k.source.value(), k.program_number.value()));
+                            let mut expected_sorted = expected.clone();
+                            expected_sorted
+                                .sort_by_key(|k| (k.source.value(), k.program_number.value()));
+                            assert_eq!(
+                                delivered_sorted, expected_sorted,
+                                "step {step} ({op:?}): read_back on slot PID {slot} delivered \
+                             {delivered:?} but the model's selection expects {expected:?}"
+                            );
+                        }
+                        ReadBackExpect::Undelivered => {
+                            assert_eq!(
+                                verdict,
+                                ReadBack::Undelivered,
+                                "step {step} ({op:?}): slot PID {slot}: the model expects nothing \
+                             outstanding but the mux returned {verdict:?}"
+                            );
+                            assert!(
+                                delivered.is_empty(),
+                                "step {step} ({op:?}): slot PID {slot}: an undelivered read-back \
+                             was delivered to {delivered:?}"
+                            );
+                        }
+                    }
+                    if let Some((a, b)) = head_run {
+                        let s = &model.slots[&slot];
+                        assert!(
+                            a > s.drained_through || a <= s.drained_through.saturating_add(1),
+                            "step {step} ({op:?}): slot PID {slot} lost run {a}..={b} is not \
+                         contiguous with the drain position {} after a read-back",
+                            s.drained_through
                         );
                     }
-                    ReadBackExpect::Current => {
-                        assert_eq!(
-                            verdict,
-                            ReadBack::Delivered,
-                            "step {step} ({op:?}): slot PID {slot}: the model expects the \
-                             current owner's write but the mux returned {verdict:?}"
+                    // #5117 CAT oracle: a read-back on `0x0001` is never delivered
+                    // to any holder and never counted toward another slot PID's
+                    // drain or stale credit.
+                    if slot == mpeg_ts::pid::well_known::CAT {
+                        assert!(
+                            delivered.is_empty(),
+                            "step {step} ({op:?}): a read-back on the synthesised CAT slot PID \
+                         was delivered to a holder: {delivered:?}"
                         );
-                        let cam_input = mux.inverse_pid(slot).is_some_and(|(_, p)| {
-                            p == mpeg_ts::pid::well_known::CAT
-                                || p == EMM
-                                || p.value() == EMM.value() + 1
-                        });
-                        let expected: Vec<ServiceKey> = if cam_input {
-                            // The CAM's own input never reaches a service.
-                            Vec::new()
-                        } else {
-                            match mux.inverse_pid(slot) {
-                                Some((source, original_pid)) => model
-                                    .holders
-                                    .keys()
-                                    .filter(|&&(src, prog)| {
-                                        src_of(src) == source
-                                            && model_key_lists(&model, (src, prog), original_pid)
-                                    })
-                                    .map(|&(src, prog)| {
-                                        ServiceKey::new(src_of(src), ProgramNumber::new(prog))
-                                    })
-                                    .collect(),
-                                None => Vec::new(),
+                        for before in &cat_oracle_snapshot {
+                            let s = before.slot;
+                            let m = &model.slots[&s];
+                            assert_eq!(
+                                (m.drained_through, m.stale_credit, m.stale_used),
+                                (
+                                    before.drained_through,
+                                    before.stale_credit,
+                                    before.stale_used
+                                ),
+                                "step {step} ({op:?}): a CAT read-back changed slot PID {s}'s \
+                             drain or stale credit"
+                            );
+                            assert_eq!(
+                                (m.in_flight.len(), m.delivered.len(), m.quarantine_deadline),
+                                (
+                                    before.in_flight,
+                                    before.delivered,
+                                    before.quarantine_deadline
+                                ),
+                                "step {step} ({op:?}): a CAT read-back changed slot PID {s}'s \
+                             in-flight set or quarantine"
+                            );
+                            assert_eq!(
+                                (mux.is_pid_quarantined(s), mux.pid_watermark(s)),
+                                (before.mux_quarantined, before.mux_watermark),
+                                "step {step} ({op:?}): a CAT read-back changed the mux's \
+                             quarantine of slot PID {s}"
+                            );
+                        }
+                        out.cat_read_backs += 1;
+                    }
+                    swept = Some(slot);
+                    swept_stale = matches!(expect, ReadBackExpect::Stale);
+                    if model.is_cam_input_slot(&mux, slot) {
+                        out.cam_input_read_backs += 1;
+                    }
+                    if swept_stale
+                        && expected_origin
+                            .is_some_and(|(_, pid)| model.ever_emm_pids.contains(&pid))
+                    {
+                        // A stale read-back whose timed-out owner's PID is an
+                        // EMM PID the model supplied in a CAT (#5117), from the
+                        // model's own record, not from comparing the slot PID to
+                        // the EMM constant.
+                        out.emm_stale_read_backs += 1;
+                    }
+                    out.read_backs += 1;
+                    if was_live {
+                        out.read_backs_live += 1;
+                    }
+                    if was_stale {
+                        out.stale_read_backs += 1;
+                    }
+                    if was_quarantined {
+                        out.read_backs_quarantined += 1;
+                    }
+                }
+                Op::Loss { src, pid } => {
+                    let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
+                    // Report an outstanding in-flight packet: the lowest (adjacent
+                    // to the drain position: `settle` folds it), the highest (a
+                    // gap ahead of it), or the middle (a lost run strictly inside
+                    // the outstanding window), cycling by step and source.
+                    if let Some(slot) = slot_of(&mux, src, p)
+                        && let Some(sm) = model.slots.get(&slot)
+                    {
+                        // A loss names a sequence the slot PID's current stream
+                        // issued: counters that belonged to an earlier stream on
+                        // the same slot PID (a timeout's `finish` retired them)
+                        // are no longer issued, and a pending reset means the
+                        // seeded stream is not the one the model's counters
+                        // name.
+                        if sm.reset_on_release {
+                            continue 'step;
+                        }
+                        let expired_through = sm.expired_through;
+                        let inflight: Vec<u64> = sm
+                            .in_flight
+                            .iter()
+                            .copied()
+                            .filter(|c| *c > expired_through)
+                            .collect();
+                        let counter = match (step.wrapping_add(usize::from(src))) % 3 {
+                            0 => inflight.first().copied(),
+                            1 => inflight.last().copied(),
+                            _ => {
+                                let n = inflight.len();
+                                inflight.get(n >> 1).copied()
                             }
                         };
-                        let mut delivered_sorted = delivered.clone();
-                        delivered_sorted
-                            .sort_by_key(|k| (k.source.value(), k.program_number.value()));
-                        let mut expected_sorted = expected.clone();
-                        expected_sorted
-                            .sort_by_key(|k| (k.source.value(), k.program_number.value()));
-                        assert_eq!(
-                            delivered_sorted, expected_sorted,
-                            "step {step} ({op:?}): read_back on slot PID {slot} delivered \
-                             {delivered:?} but the model's selection expects {expected:?}"
-                        );
-                    }
-                    ReadBackExpect::Undelivered => {
-                        assert_eq!(
-                            verdict,
-                            ReadBack::Undelivered,
-                            "step {step} ({op:?}): slot PID {slot}: the model expects nothing \
-                             outstanding but the mux returned {verdict:?}"
-                        );
-                        assert!(
-                            delivered.is_empty(),
-                            "step {step} ({op:?}): slot PID {slot}: an undelivered read-back \
-                             was delivered to {delivered:?}"
-                        );
-                    }
-                }
-                if let Some((a, b)) = head_run {
-                    let s = &model.slots[&slot];
-                    assert!(
-                        a > s.drained_through || a <= s.drained_through.saturating_add(1),
-                        "step {step} ({op:?}): slot PID {slot} lost run {a}..={b} is not \
-                         contiguous with the drain position {} after a read-back",
-                        s.drained_through
-                    );
-                }
-                swept = Some(slot);
-                swept_stale = matches!(expect, ReadBackExpect::Stale);
-                if slot == mpeg_ts::pid::well_known::CAT
-                    || slot.value() == EMM.value()
-                    || slot.value() == EMM.value() + 1
-                {
-                    out.cam_input_read_backs += 1;
-                }
-                if swept_stale && (slot.value() == EMM.value() || slot.value() == EMM.value() + 1) {
-                    out.emm_stale_read_backs += 1;
-                }
-                out.read_backs += 1;
-                if was_live {
-                    out.read_backs_live += 1;
-                }
-                if was_stale {
-                    out.stale_read_backs += 1;
-                }
-                if was_quarantined {
-                    out.read_backs_quarantined += 1;
-                }
-            }
-            Op::Loss { src, pid } => {
-                let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
-                // Report an outstanding in-flight packet: the lowest (adjacent
-                // to the drain position: `settle` folds it), the highest (a
-                // gap ahead of it), or the middle (a lost run strictly inside
-                // the outstanding window), cycling by step and source.
-                if let Some(slot) = slot_of(&mux, src, p)
-                    && let Some(sm) = model.slots.get(&slot)
-                {
-                    // A loss names a sequence the slot PID's current stream
-                    // issued: counters that belonged to an earlier stream on
-                    // the same slot PID (a timeout's `finish` retired them)
-                    // are no longer issued, and a pending reset means the
-                    // seeded stream is not the one the model's counters
-                    // name.
-                    if sm.reset_on_release {
-                        continue;
-                    }
-                    let expired_through = sm.expired_through;
-                    let inflight: Vec<u64> = sm
-                        .in_flight
-                        .iter()
-                        .copied()
-                        .filter(|c| *c > expired_through)
-                        .collect();
-                    let counter = match (step.wrapping_add(usize::from(src))) % 3 {
-                        0 => inflight.first().copied(),
-                        1 => inflight.last().copied(),
-                        _ => {
-                            let n = inflight.len();
-                            inflight.get(n >> 1).copied()
-                        }
-                    };
-                    if let Some(c) = counter {
-                        let seq = seq_for(slot, c);
-                        // Invariant 6: a loss report that folds a run into
-                        // the drain position (`settle`) is accepted once; a
-                        // repeat of the same report is a `StrayLoss` in the
-                        // mux only if the run is still stored. The mux's
-                        // stored runs are the model's `lost` list: a report
-                        // for a counter the model folded is accepted as a
-                        // late loss (the mux's settled run is no longer
-                        // `is_lost`) -- `settle` folds the head run so a
-                        // contiguous loss drains without waiting for a
-                        // read-back.
-                        if model.slots[&slot].is_lost(c)
-                            || c <= model.slots[&slot].drained_through
-                            || model.slots[&slot].delivered.contains(&c)
-                        {
-                            // Accepted as a late no-op: the mux must accept
-                            // it too (`Ok(())`).
-                            assert!(
-                                mux.packet_lost(seq).is_ok(),
-                                "step {step} ({op:?}): packet_lost refused a counter the \
-                                 model holds as already lost or delivered ({c}, slot {slot})"
-                            );
-                        }
-                        let was_drained_before = model.slots[&slot].drained_through;
-                        let expect = model.lose(seq, src, p);
-                        let got = mux.packet_lost(seq);
-                        // Invariant 6: the model's drain position after the
-                        // report is the mux's (the fold `settle` performs: a
-                        // loss run starting at the drain position + 1 moves
-                        // it over the run at once). A repeat report of a
-                        // counter the fold covered is accepted as a no-op by
-                        // the mux (the counter is no longer a stored loss);
-                        // a repeat of a stored (unfolded) run is `StrayLoss`.
-                        if expect.is_ok() {
-                            let s = &model.slots[&slot];
-                            let folded = s.drained_through > was_drained_before;
-                            if folded && c <= s.drained_through {
+                        if let Some(c) = counter {
+                            let seq = seq_for(slot, c);
+                            // Invariant 6: a loss report that folds a run into
+                            // the drain position (`settle`) is accepted once; a
+                            // repeat of the same report is a `StrayLoss` in the
+                            // mux only if the run is still stored. The mux's
+                            // stored runs are the model's `lost` list: a report
+                            // for a counter the model folded is accepted as a
+                            // late loss (the mux's settled run is no longer
+                            // `is_lost`) -- `settle` folds the head run so a
+                            // contiguous loss drains without waiting for a
+                            // read-back.
+                            if model.slots[&slot].is_lost(c)
+                                || c <= model.slots[&slot].drained_through
+                                || model.slots[&slot].delivered.contains(&c)
+                            {
+                                // Accepted as a late no-op: the mux must accept
+                                // it too (`Ok(())`).
                                 assert!(
                                     mux.packet_lost(seq).is_ok(),
-                                    "step {step} ({op:?}): the loss of counter {c} on slot \
-                                     PID {slot} folded the drain position to {} (settle), \
-                                     but a repeat report is refused",
-                                    s.drained_through
+                                    "step {step} ({op:?}): packet_lost refused a counter the \
+                                 model holds as already lost or delivered ({c}, slot {slot})"
                                 );
                             }
-                        }
-                        match (expect, got) {
-                            (Ok(true), Ok(())) => out.losses += 1,
-                            (Ok(false), Ok(())) => out.late_losses += 1,
-                            (Err(why), Err(SlotMuxError::StrayLoss { .. })) => {
-                                panic!("step {step} ({op:?}): packet_lost refused ({why})")
+                            let was_drained_before = model.slots[&slot].drained_through;
+                            let expect = model.lose(seq, src, p);
+                            let got = mux.packet_lost(seq);
+                            // Invariant 6: the model's drain position after the
+                            // report is the mux's (the fold `settle` performs: a
+                            // loss run starting at the drain position + 1 moves
+                            // it over the run at once). A repeat report of a
+                            // counter the fold covered is accepted as a no-op by
+                            // the mux (the counter is no longer a stored loss);
+                            // a repeat of a stored (unfolded) run is `StrayLoss`.
+                            if expect.is_ok() {
+                                let s = &model.slots[&slot];
+                                let folded = s.drained_through > was_drained_before;
+                                if folded && c <= s.drained_through {
+                                    assert!(
+                                        mux.packet_lost(seq).is_ok(),
+                                        "step {step} ({op:?}): the loss of counter {c} on slot \
+                                     PID {slot} folded the drain position to {} (settle), \
+                                     but a repeat report is refused",
+                                        s.drained_through
+                                    );
+                                }
                             }
-                            (Err(why), Ok(())) => {
-                                panic!(
-                                    "step {step} ({op:?}): packet_lost accepted a loss the \
+                            match (expect, got) {
+                                (Ok(true), Ok(())) => out.losses += 1,
+                                (Ok(false), Ok(())) => out.late_losses += 1,
+                                (Err(why), Err(SlotMuxError::StrayLoss { .. })) => {
+                                    panic!("step {step} ({op:?}): packet_lost refused ({why})")
+                                }
+                                (Err(why), Ok(())) => {
+                                    panic!(
+                                        "step {step} ({op:?}): packet_lost accepted a loss the \
                                  model refuses: {why}"
-                                )
-                            }
-                            (Ok(_), Err(e)) => {
-                                panic!(
-                                    "step {step} ({op:?}): packet_lost refused a valid loss \
+                                    )
+                                }
+                                (Ok(_), Err(e)) => {
+                                    panic!(
+                                        "step {step} ({op:?}): packet_lost refused a valid loss \
                                  ({e:?})"
-                                )
-                            }
-                            (Err(why), Err(e)) => {
-                                panic!("step {step} ({op:?}): packet_lost refused: {e:?} ({why})")
+                                    )
+                                }
+                                (Err(why), Err(e)) => {
+                                    panic!(
+                                        "step {step} ({op:?}): packet_lost refused: {e:?} ({why})"
+                                    )
+                                }
                             }
                         }
                     }
                 }
-            }
-            Op::LateLoss { src: _, pid: _ } => {
-                // Report a loss for an already-delivered counter: half the
-                // time the lowest delivered counter, half the time the
-                // highest.
-                let high = step % 2 == 0;
-                let candidate = model.slots.iter().find_map(|(&slot, s)| {
-                    let c = if high {
-                        s.delivered.iter().next_back()
-                    } else {
-                        s.delivered.iter().next()
-                    };
-                    c.map(|&c| (slot, seq_for(slot, c)))
-                });
-                if let Some((_slot, seq)) = candidate
-                    && mux.packet_lost(seq).is_ok()
-                {
-                    out.late_losses += 1;
-                }
-            }
-            Op::SetCat { src, variant } => {
-                sweep_at = Some(now);
-                let before = bound_before(&mux, src);
-                let bytes = cat_for(variant);
-                if let Ok(cat) = CatSection::parse(&bytes) {
-                    let _ = mux.set_cat(src_of(src), &cat);
-                }
-                for (p, slot) in before {
-                    if !ANY_PIDS.contains(&p) && slot_of(&mux, src, p).is_none() {
-                        model.quarantine(slot, (src, p), now + Duration::from_secs(TIMEOUT_SECS));
+                Op::LateLoss { src: _, pid: _ } => {
+                    // Report a loss for an already-delivered counter: half the
+                    // time the lowest delivered counter, half the time the
+                    // highest.
+                    let high = step % 2 == 0;
+                    let candidate = model.slots.iter().find_map(|(&slot, s)| {
+                        let c = if high {
+                            s.delivered.iter().next_back()
+                        } else {
+                            s.delivered.iter().next()
+                        };
+                        c.map(|&c| (slot, seq_for(slot, c)))
+                    });
+                    if let Some((_slot, seq)) = candidate
+                        && mux.packet_lost(seq).is_ok()
+                    {
+                        out.late_losses += 1;
                     }
                 }
-            }
-            Op::WriteCat { src } => {
-                let pkt = packet(mpeg_ts::pid::well_known::CAT, cc, 0x01);
-                let mut o = Vec::new();
-                cc = cc.wrapping_add(1);
-                if let Ok((WriteOutcome::Written { .. }, seq)) =
-                    mux.write_source_cat(src_of(src), &pkt, &mut o)
-                {
-                    let seq = seq.expect("step {step}: the synthesised CAT carries a sequence");
-                    assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
-                    model.write(seq, src, mpeg_ts::pid::well_known::CAT);
-                    out.writes += 1;
-                    out.cam_input_writes += 1;
+                Op::SetCat { src, variant } => {
+                    sweep_at = Some(now);
+                    let before = bound_before(&mux, &model, src);
+                    let bytes = cat_for(variant);
+                    if let Ok(cat) = CatSection::parse(&bytes) {
+                        let _ = mux.set_cat(src_of(src), &cat);
+                    }
+                    // The EMM PID the model's own CAT for this source carries
+                    // (none for an empty CAT): the model's record, from which
+                    // "is this slot PID CAM input" is derived (#5117).
+                    model.cat_emms.insert(src, cat_emm_pid(variant));
+                    if let Some(emm) = cat_emm_pid(variant) {
+                        model.ever_emm_pids.insert(emm);
+                    }
+                    for (p, slot) in before {
+                        if !ANY_PIDS.contains(&p) && slot_of(&mux, src, p).is_none() {
+                            model.quarantine(
+                                slot,
+                                (src, p),
+                                now + Duration::from_secs(TIMEOUT_SECS),
+                            );
+                        }
+                    }
                 }
-            }
-            Op::WriteEmm { src } => {
-                let pkt = packet(EMM, cc, 0x77);
-                cc = cc.wrapping_add(1);
-                if let Ok((_, WriteOutcome::Written { .. }, seq)) =
-                    mux.write_packet(src_of(src), &pkt)
-                {
-                    let seq = seq.expect("step {step}: an EMM PID carries a sequence");
-                    model.write(seq, src, seq.slot_pid());
-                    out.writes += 1;
-                    out.cam_input_writes += 1;
+                Op::WriteCat { src } => {
+                    let pkt = packet(mpeg_ts::pid::well_known::CAT, cc, 0x01);
+                    let mut o = Vec::new();
+                    cc = cc.wrapping_add(1);
+                    if let Ok((WriteOutcome::Written { .. }, seq)) =
+                        mux.write_source_cat(src_of(src), &pkt, &mut o)
+                    {
+                        let seq = seq.expect("step {step}: the synthesised CAT carries a sequence");
+                        assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
+                        model.write(seq, src, mpeg_ts::pid::well_known::CAT);
+                        out.writes += 1;
+                        out.cam_input_writes += 1;
+                    }
                 }
-            }
-            Op::Clock { secs } => {
-                clock += Duration::from_secs(u64::from(secs) % 13);
-                now = clock;
-                mux.observe_clock(now);
-                sweep_at = Some(now);
-            }
-            Op::Poll { secs } => {
-                clock += Duration::from_secs(u64::from(secs) % 13);
-                let d = mux.release_expired(clock);
-                sweep_at = Some(clock);
-                for gap in d.loss_gaps() {
-                    assert_eq!(gap.cause, TimeoutCause::NotDrained);
+                Op::WriteEmm { src } => {
+                    // Write on the EMM PID of the CAT the model supplied for this
+                    // source (`EMM` when it has none registered).
+                    let emm = model.source_emm(src).unwrap_or(EMM);
+                    let pkt = packet(emm, cc, 0x77);
+                    cc = cc.wrapping_add(1);
+                    if let Ok((_, WriteOutcome::Written { .. }, seq)) =
+                        mux.write_packet(src_of(src), &pkt)
+                    {
+                        let seq = seq.expect("step {step}: an EMM PID carries a sequence");
+                        model.write(seq, src, emm);
+                        out.writes += 1;
+                        out.cam_input_writes += 1;
+                    }
                 }
-            }
-            Op::Seed { src, pid, drained } => {
-                // Only a slot PID that is the in-place binding of its own
-                // source PID (slot PID == the source's PID: the mapping the
-                // `(source, PID)` rule keeps stable across removals -- an
-                // allocated slot PID is reallocated by another key after a
-                // release and the mux's stream for it is the other key's).
-                // That keeps the seeded stream attributable to the slot PID
-                // the model tracks.
-                let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
-                let Some(slot) = slot_of(&mux, src, p) else {
-                    continue;
-                };
-                if slot != p {
-                    continue;
+                Op::Clock { secs } => {
+                    clock += Duration::from_secs(u64::from(secs) % 13);
+                    now = clock;
+                    mux.observe_clock(now);
+                    sweep_at = Some(now);
                 }
-                if mux.inverse_pid(slot) != Some((source_of(src), p)) {
-                    continue;
+                Op::Poll { secs } => {
+                    clock += Duration::from_secs(u64::from(secs) % 13);
+                    let d = mux.release_expired(clock);
+                    sweep_at = Some(clock);
+                    for gap in d.loss_gaps() {
+                        assert_eq!(gap.cause, TimeoutCause::NotDrained);
+                    }
                 }
-                // The seed moves the mux's stream of `slot` (the bind the
-                // mapping holds): the model tracks it by that slot PID
-                // while it is bound. Only a stream the model has not yet
-                // seeded, on a slot PID the model tracks, is seeded.
-                if model.slots.get(&slot).is_some_and(|s| s.seeded_ever) {
-                    continue;
-                }
-                // A quarantined slot PID has a watermark the mux will
-                // release on (and reset its stream with): seeding over it
-                // would hide the release from the model.
-                if mux.is_pid_quarantined(slot) {
-                    continue;
-                }
+                Op::Seed { src, pid, drained } => {
+                    // Only a slot PID that is the in-place binding of its own
+                    // source PID (slot PID == the source's PID: the mapping the
+                    // `(source, PID)` rule keeps stable across removals -- an
+                    // allocated slot PID is reallocated by another key after a
+                    // release and the mux's stream for it is the other key's).
+                    // That keeps the seeded stream attributable to the slot PID
+                    // the model tracks.
+                    let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
+                    let Some(slot) = slot_of(&mux, src, p) else {
+                        continue 'step;
+                    };
+                    if slot != p {
+                        continue 'step;
+                    }
+                    if mux.inverse_pid(slot) != Some((source_of(src), p)) {
+                        continue 'step;
+                    }
+                    // The seed moves the mux's stream of `slot` (the bind the
+                    // mapping holds): the model tracks it by that slot PID
+                    // while it is bound. Only a stream the model has not yet
+                    // seeded, on a slot PID the model tracks, is seeded.
+                    if model.slots.get(&slot).is_some_and(|s| s.seeded_ever) {
+                        continue 'step;
+                    }
+                    // A quarantined slot PID has a watermark the mux will
+                    // release on (and reset its stream with): seeding over it
+                    // would hide the release from the model.
+                    if mux.is_pid_quarantined(slot) {
+                        continue 'step;
+                    }
 
-                if model.slots.get(&slot).is_some_and(|s| s.exhausted) {
-                    continue;
+                    if model.slots.get(&slot).is_some_and(|s| s.exhausted) {
+                        continue 'step;
+                    }
+                    // A slot the model tracks with packets in flight or a
+                    // quarantine entry must not be seeded: the seed overwrites
+                    // the stream accounting.
+                    // Only a slot PID the model has no stream record for is
+                    // seeded: a seed replaces the whole stream accounting and
+                    // the mux's stream for a slot PID may already carry an
+                    // earlier owner's counters (a reset only on a release).
+                    // The model holds a record for a slot PID only after it
+                    // carried stream state (writes, quarantine); a slot with no
+                    // stream yet is seeded. A slot whose stream was reset by a
+                    // release (`reset_on_release`) is fresh in the mux already
+                    // (its issue counter reads 0), so it is seeded too.
+                    // The seed needs a stream with nothing outstanding: its
+                    // counter maximum cannot be enumerated per counter (the
+                    // model holds the in-flight set), so an earlier packet
+                    // still in flight would be unaccountable.
+                    if model.slots.get(&slot).is_some_and(|s| {
+                        !s.in_flight.is_empty()
+                            || s.issued > s.drained_through
+                            || !s.delivered.is_empty()
+                            || !s.lost.is_empty()
+                    }) {
+                        // A stream with packets outstanding cannot be seeded
+                        // (the model's in-flight set cannot enumerate a counter
+                        // maximum): the generator fits its scenario without
+                        // one, and the alphabet now and then skips.
+                        continue 'step;
+                    }
+                    if model.slots.get(&slot).is_some_and(|s| s.reset_on_release) {
+                        // The mux's stream is fresh (issued 0): seed from zero.
+                    }
+                    // The owner: the seed applies to the binding the mux holds
+                    // now, and only while that binding stays on the slot (a
+                    // release or a re-bind resets the mux's stream).
+                    let _ = &model;
+                    // A slot PID matches its source PID only when the
+                    // binding was in place (not an altered allocation): the
+                    // model follows the stream by (src, pid) mapping.
+                    mux.seed_stream_counter(slot, COUNTER_MAX);
+                    if drained {
+                        mux.seed_stream_delivered(slot, 0);
+                    }
+                    let s = model.slot(slot);
+                    s.reset_on_release = false;
+                    s.seeded_ever = true;
+                    s.seeded_owner = Some((src, p));
+                    s.issued = COUNTER_MAX;
+                    s.exhausted = true;
+                    s.seeded_drained = true;
+                    s.timeout_on_release = drained;
+                    s.quarantine_deadline = None;
+                    s.reset_on_release = false;
+                    s.drained_through = if drained { 0 } else { COUNTER_MAX };
+                    s.delivered.clear();
+                    s.in_flight.clear();
+                    s.lost.clear();
+                    s.stale_credit = s.stale_credit.max(s.stale_used);
+                    // The stream's epoch: a later (re)bind of this slot PID
+                    // from a different key resets it in the mux, the model
+                    // follows with reset_on_release.
+                    out.seeds += 1;
                 }
-                // A slot the model tracks with packets in flight or a
-                // quarantine entry must not be seeded: the seed overwrites
-                // the stream accounting.
-                // Only a slot PID the model has no stream record for is
-                // seeded: a seed replaces the whole stream accounting and
-                // the mux's stream for a slot PID may already carry an
-                // earlier owner's counters (a reset only on a release).
-                // The model holds a record for a slot PID only after it
-                // carried stream state (writes, quarantine); a slot with no
-                // stream yet is seeded. A slot whose stream was reset by a
-                // release (`reset_on_release`) is fresh in the mux already
-                // (its issue counter reads 0), so it is seeded too.
-                // The seed needs a stream with nothing outstanding: its
-                // counter maximum cannot be enumerated per counter (the
-                // model holds the in-flight set), so an earlier packet
-                // still in flight would be unaccountable.
-                if model.slots.get(&slot).is_some_and(|s| {
-                    !s.in_flight.is_empty()
-                        || s.issued > s.drained_through
-                        || !s.delivered.is_empty()
-                        || !s.lost.is_empty()
-                }) {
-                    // A stream with packets outstanding cannot be seeded
-                    // (the model's in-flight set cannot enumerate a counter
-                    // maximum): the generator fits its scenario without
-                    // one, and the alphabet now and then skips.
-                    continue;
-                }
-                if model.slots.get(&slot).is_some_and(|s| s.reset_on_release) {
-                    // The mux's stream is fresh (issued 0): seed from zero.
-                }
-                // The owner: the seed applies to the binding the mux holds
-                // now, and only while that binding stays on the slot (a
-                // release or a re-bind resets the mux's stream).
-                let _ = &model;
-                // A slot PID matches its source PID only when the
-                // binding was in place (not an altered allocation): the
-                // model follows the stream by (src, pid) mapping.
-                mux.seed_stream_counter(slot, COUNTER_MAX);
-                if drained {
-                    mux.seed_stream_delivered(slot, 0);
-                }
-                let s = model.slot(slot);
-                s.reset_on_release = false;
-                s.seeded_ever = true;
-                s.seeded_owner = Some((src, p));
-                s.issued = COUNTER_MAX;
-                s.exhausted = true;
-                s.seeded_drained = true;
-                s.timeout_on_release = drained;
-                s.quarantine_deadline = None;
-                s.reset_on_release = false;
-                s.drained_through = if drained { 0 } else { COUNTER_MAX };
-                s.delivered.clear();
-                s.in_flight.clear();
-                s.lost.clear();
-                s.stale_credit = s.stale_credit.max(s.stale_used);
-                // The stream's epoch: a later (re)bind of this slot PID
-                // from a different key resets it in the mux, the model
-                // follows with reset_on_release.
-                out.seeds += 1;
             }
         }
         refresh_bound(&mux, &mut model);
@@ -2331,7 +2502,7 @@ pub fn next_op(rng: &mut Rng) -> Op {
         19 => Op::LateLoss { src, pid },
         20 => Op::SetCat {
             src,
-            variant: ((r >> 48) as u8) % 2,
+            variant: ((r >> 48) as u8) % 3,
         },
         21 => Op::WriteCat { src },
         22 => Op::WriteEmm { src },

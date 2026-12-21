@@ -7,7 +7,7 @@ use std::time::Duration;
 use broadcast_core::Parse;
 use dvb_ci_runtime::slot_mux::{
     AddOutcome, ChangeOutcome, CiSlotMux, HolderId, ProgramNumber, QuarantineTimeout, ReadBack,
-    RemoveOutcome, ServiceKey, SourceId, TargetChange, WriteOutcome,
+    RemoveOutcome, ServiceKey, SlotMuxError, SourceId, TargetChange, WriteOutcome,
 };
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
@@ -1313,4 +1313,233 @@ fn cat_slot_pid_is_tracked_and_drains_by_read_back() {
     assert_eq!(seq2.counter(), seq.counter() + 1);
     mux.packet_lost(seq2)
         .expect("a CAT sequence is a valid loss");
+}
+
+/// #5117: a late read-back of the PREVIOUS synthesised CAT version, after the
+/// slot CAT content changed, delivers nothing to any holder and leaves every
+/// other slot PID's drain (and its quarantine) untouched.
+#[test]
+fn late_cat_version_read_back_delivers_nothing_and_leaves_the_drain_untouched() {
+    let mut mux = CiSlotMux::new_with(long_timeout());
+    mux.observe_clock(Duration::ZERO);
+    let cat_v1 = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_v1)).unwrap();
+    add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
+    let cat_pkt = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
+    let mut out = Vec::new();
+    let (_, first) = mux.write_source_cat(SRC, &cat_pkt, &mut out).unwrap();
+    let first = first.expect("the synthesised CAT carries a write sequence");
+    assert_eq!(first.slot_pid(), mpeg_ts::pid::well_known::CAT);
+    let old_cat_version = out[..TS_PACKET_SIZE].to_vec();
+    out.clear();
+
+    // Two service packets written on the shared PID (in flight).
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    for cc in 0..2u8 {
+        mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
+            .unwrap()
+            .unwrap();
+    }
+    let slot_shared = mux.slot_pid(SRC, SHARED).unwrap();
+
+    // The CAT content changes: a version bump on the same stream (the slot CAT
+    // is one synthesised stream per slot, not a release/rebind).
+    let cat_v2 = cat(&[
+        (CA_SYSTEM, EMM),
+        (CA_SYSTEM, Pid::from_const(EMM.value() + 1)),
+    ]);
+    mux.set_cat(SRC, &cat_section(&cat_v2)).unwrap();
+    let (_, second) = mux.write_source_cat(SRC, &cat_pkt, &mut out).unwrap();
+    let second = second.expect("the new CAT version carries a sequence");
+    assert_eq!(second.slot_pid(), mpeg_ts::pid::well_known::CAT);
+    assert_ne!(
+        out[..TS_PACKET_SIZE],
+        old_cat_version[..],
+        "the synthesised CAT content changed with the source CAT"
+    );
+    out.clear();
+
+    // Remove the selection: the shared slot PID is quarantined on its two
+    // in-flight packets.
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
+    let RemoveOutcome::Released { prepared, .. } =
+        mux.prepare_remove(HolderId::new(1), key).unwrap()
+    else {
+        panic!("last holder");
+    };
+    mux.commit(prepared).unwrap();
+    assert!(mux.is_pid_quarantined(slot_shared));
+    let wm_before = mux.pid_watermark(slot_shared);
+    assert_eq!(wm_before.map(|w| w.value()), Some(2));
+
+    // The late read-back of the OLD CAT version, read back after the content
+    // change: no holder receives it.
+    let mut delivered = Vec::new();
+    mux.read_back_into(&old_cat_version, |d| delivered.push(d))
+        .unwrap();
+    assert!(
+        delivered.is_empty(),
+        "a late CAT version read-back must be delivered to no holder: {delivered:?}"
+    );
+    // ... and it did not count toward the shared slot PID's drain: the
+    // quarantine and its watermark are unchanged.
+    assert!(
+        mux.is_pid_quarantined(slot_shared),
+        "the CAT read-back drained another slot PID's quarantine"
+    );
+    assert_eq!(mux.pid_watermark(slot_shared), wm_before);
+
+    // The shared slot PID's own read-backs still drain it one at a time.
+    assert_eq!(
+        mux.read_back_into(&packet(slot_shared, 0, 0), |_| {})
+            .unwrap(),
+        ReadBack::Delivered
+    );
+    assert!(mux.is_pid_quarantined(slot_shared));
+    assert_eq!(
+        mux.read_back_into(&packet(slot_shared, 1, 0), |_| {})
+            .unwrap(),
+        ReadBack::Delivered
+    );
+    assert!(
+        !mux.is_pid_quarantined(slot_shared),
+        "drained by its own read-backs"
+    );
+}
+
+/// #5117: a read-back on the synthesised CAT `0x0001` never touches another
+/// slot PID's stale credit. After a timeout leaves stale credit on a shared
+/// slot PID, reading the CAT (old or new version) back leaves that stale
+/// credit intact: the next read-back on the shared slot PID is still stale.
+#[test]
+fn cat_read_back_does_not_consume_another_slot_pids_stale_credit() {
+    let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
+    mux.observe_clock(Duration::ZERO);
+    let cat_v1 = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_v1)).unwrap();
+    add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
+    let cat_pkt = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
+    let mut out = Vec::new();
+    mux.write_source_cat(SRC, &cat_pkt, &mut out).unwrap();
+    let old_cat = out[..TS_PACKET_SIZE].to_vec();
+    out.clear();
+
+    // Two service packets written on the shared PID (in flight).
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    for cc in 0..2u8 {
+        mux.write_packet_into(SRC, &packet(SHARED, cc, 0x11), &mut buf)
+            .unwrap()
+            .unwrap();
+    }
+    let slot_shared = mux.slot_pid(SRC, SHARED).unwrap();
+
+    // Content change, then removal + timeout: the shared slot PID's two
+    // in-flight packets become stale credit.
+    let cat_v2 = cat(&[
+        (CA_SYSTEM, EMM),
+        (CA_SYSTEM, Pid::from_const(EMM.value() + 1)),
+    ]);
+    mux.set_cat(SRC, &cat_section(&cat_v2)).unwrap();
+    let key = ServiceKey::new(SRC, ProgramNumber::new(7));
+    let RemoveOutcome::Released { prepared, .. } =
+        mux.prepare_remove(HolderId::new(1), key).unwrap()
+    else {
+        panic!("last holder");
+    };
+    mux.commit(prepared).unwrap();
+    mux.observe_clock(TIMEOUT + Duration::from_secs(1));
+    let _ = mux.release_expired(TIMEOUT + Duration::from_secs(1));
+    assert!(!mux.is_pid_quarantined(slot_shared));
+
+    // Read the CAT back twice (the old version and the current one): neither
+    // is delivered, neither consumes the shared slot PID's stale credit.
+    let mut delivered = Vec::new();
+    mux.read_back_into(&old_cat, |d| delivered.push(d)).unwrap();
+    assert!(delivered.is_empty());
+    let mut out2 = Vec::new();
+    mux.write_source_cat(SRC, &cat_pkt, &mut out2).unwrap();
+    let mut delivered = Vec::new();
+    mux.read_back_into(&out2[..TS_PACKET_SIZE], |d| delivered.push(d))
+        .unwrap();
+    assert!(delivered.is_empty());
+
+    // The shared slot PID's stale credit is still there: the next read-back
+    // on it is reported stale, not a current-owner delivery.
+    let mut delivered = Vec::new();
+    let verdict = mux
+        .read_back_into(&packet(slot_shared, 0, 0), |d| delivered.push(d))
+        .unwrap();
+    assert!(
+        matches!(verdict, ReadBack::Stale { .. }),
+        "a CAT read-back must not consume the shared slot PID's stale credit: {verdict:?}"
+    );
+    assert!(delivered.is_empty());
+}
+
+/// #5117: the slot PID allocator never hands out `0x0000`, `0x0001` (the CAT)
+/// or `0x1FFF` (the null PID) to a source PID; they are outside the user
+/// range the allocator draws from.
+#[test]
+fn allocator_never_allocates_reserved_pids() {
+    use dvb_ci_runtime::slot_mux::SlotPidMap;
+    let reserved = [0x0000u16, 0x0001, 0x1FFF];
+    for &raw in &reserved {
+        let pid = Pid::from_const(raw);
+        let mut map = SlotPidMap::new();
+        let slot = map.bind(SRC, pid).expect("a source PID binds");
+        assert_ne!(
+            slot.value(),
+            raw,
+            "allocator handed out reserved PID 0x{raw:04X}"
+        );
+        assert!(
+            (0x0020..=0x1FFE).contains(&slot.value()),
+            "allocated slot PID 0x{:04X} is outside the user range",
+            slot.value()
+        );
+    }
+    // Exhaust the user range: a reserved PID still cannot be allocated, the
+    // map reports exhaustion instead.
+    let mut map = SlotPidMap::new();
+    for raw in 0x0020u16..=0x1FFE {
+        map.bind(SRC, Pid::from_const(raw)).expect("identity bind");
+    }
+    for &raw in &reserved {
+        let err = map
+            .bind(OTHER, Pid::from_const(raw))
+            .expect_err("the user range is full");
+        assert!(matches!(err, SlotMuxError::PidSpaceExhausted), "{err:?}");
+    }
+}
+
+/// #5117: a source's own CAT packet on PID `0x0001` is consumed by the
+/// synthesised-CAT path and never mapped as a source slot PID.
+#[test]
+fn source_cat_pid_is_never_mapped() {
+    let mut mux = CiSlotMux::new_with(long_timeout());
+    mux.observe_clock(Duration::ZERO);
+    let cat_raw = cat(&[(CA_SYSTEM, EMM)]);
+    mux.set_cat(SRC, &cat_section(&cat_raw)).unwrap();
+    add(&mut mux, HolderId::new(1), SRC, &pmt(7, SHARED, ECM));
+    let cat_pkt = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
+    // write_packet answers the source CAT packet with the synthesised CAT set.
+    let (emitted, outcome, seq) = mux.write_packet(SRC, &cat_pkt).unwrap();
+    assert!(matches!(outcome, WriteOutcome::Written { .. }));
+    assert_eq!(
+        seq.map(|s| s.slot_pid()),
+        Some(mpeg_ts::pid::well_known::CAT)
+    );
+    assert!(!emitted.is_empty());
+    // 0x0001 is never in the slot PID map: no mapping either way.
+    assert_eq!(mux.slot_pid(SRC, mpeg_ts::pid::well_known::CAT), None);
+    assert_eq!(mux.inverse_pid(mpeg_ts::pid::well_known::CAT), None);
+    // write_packet_into filters a source CAT packet (use write_source_cat).
+    let mut buf = [0u8; TS_PACKET_SIZE];
+    assert!(
+        mux.write_packet_into(SRC, &cat_pkt, &mut buf)
+            .unwrap()
+            .is_none()
+    );
+    assert_eq!(mux.slot_pid(SRC, mpeg_ts::pid::well_known::CAT), None);
+    assert_eq!(mux.inverse_pid(mpeg_ts::pid::well_known::CAT), None);
 }

@@ -16,7 +16,7 @@ use dvb_ci_runtime::slot_mux::{
     CiSlotMux, HolderId, QuarantineTimeout, ServiceKey, SlotMuxError, SlotMuxIo, SourceId,
     WriteOutcome,
 };
-use dvb_ci_runtime::{CiDataDevice, WriteProgress, write_progress};
+use dvb_ci_runtime::{CiDataDevice, WriteProgress, partial_write_progress, write_progress};
 use dvb_si::tables::pmt::PmtSection;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
@@ -292,4 +292,130 @@ fn feed_packet_lost_packet_drains_without_a_progress_payload() {
         "the lost packet's sequence drained the watermark"
     );
     let _ = WriteOutcome::Filtered;
+}
+
+/// #5117: the accessors must find the progress payload **however the device
+/// wrapped it**. `LinuxCiDataDevice::write` wraps every write error in a
+/// `DeviceOpError` (operation + device context), keeping the `WriteProgress`
+/// as the wrapper's source; a host calling `write_progress` on the error it
+/// got back must still see `written`.
+///
+/// The errors are built the way `LinuxCiDataDevice::write` builds them:
+/// `DeviceOpError::wrap` around a `WriteProgress` payload for a torn-write
+/// timeout (`TimedOut`), an `EIO` and a `WriteZero` (the three error kinds
+/// that path produces), plus a bare `WriteProgress` (an unwrapped device).
+#[test]
+fn write_progress_through_device_op_error_wrap_finds_the_payload() {
+    use dvb_ci_runtime::DeviceOpError;
+
+    let wrap_like_linux =
+        |kind: io::ErrorKind, written: usize, requested: usize, cause: &str| -> io::Error {
+            DeviceOpError::wrap(
+                format!("write (0 of {requested} bytes)"),
+                "/dev/dvb/adapter0/ci0",
+                io::Error::new(
+                    kind,
+                    WriteProgress {
+                        written,
+                        requested,
+                        device: "/dev/dvb/adapter0/ci0".to_owned(),
+                        cause: cause.to_owned(),
+                    },
+                ),
+            )
+        };
+
+    // Torn-write timeout: the whole packets accepted before the half-written
+    // packet are reported as `written`.
+    let torn = wrap_like_linux(
+        io::ErrorKind::TimedOut,
+        2 * TS_PACKET_SIZE,
+        4 * TS_PACKET_SIZE,
+        "CI data device stayed full with a TS packet half written",
+    );
+    assert_eq!(torn.kind(), io::ErrorKind::TimedOut);
+    assert_eq!(
+        write_progress(&torn),
+        Some((2 * TS_PACKET_SIZE, 4 * TS_PACKET_SIZE)),
+        "a wrapped torn-write timeout keeps its written count"
+    );
+
+    // EIO part way through the burst.
+    let eio = wrap_like_linux(
+        io::ErrorKind::Other,
+        TS_PACKET_SIZE,
+        3 * TS_PACKET_SIZE,
+        "io error",
+    );
+    assert_eq!(
+        write_progress(&eio),
+        Some((TS_PACKET_SIZE, 3 * TS_PACKET_SIZE)),
+        "a wrapped EIO keeps its written count"
+    );
+
+    // WriteZero: the device accepted 0 bytes of the call.
+    let zero = wrap_like_linux(
+        io::ErrorKind::WriteZero,
+        0,
+        TS_PACKET_SIZE,
+        "CI data device accepted 0 bytes",
+    );
+    assert_eq!(
+        write_progress(&zero),
+        Some((0, TS_PACKET_SIZE)),
+        "a wrapped WriteZero keeps its written count"
+    );
+
+    // A wrapped `PartialWrite` (buffer full at a packet boundary) is found
+    // through the wrapper too, for both accessors.
+    let partial = DeviceOpError::wrap(
+        "write (0 of 376 bytes)",
+        "/dev/dvb/adapter0/ci0",
+        io::Error::new(
+            io::ErrorKind::WouldBlock,
+            dvb_ci_runtime::PartialWrite {
+                written: TS_PACKET_SIZE,
+                requested: 2 * TS_PACKET_SIZE,
+                device: "/dev/dvb/adapter0/ci0".to_owned(),
+            },
+        ),
+    );
+    assert_eq!(
+        write_progress(&partial),
+        Some((TS_PACKET_SIZE, 2 * TS_PACKET_SIZE))
+    );
+    assert_eq!(partial_write_progress(&partial), Some(TS_PACKET_SIZE));
+
+    // The unwrapped shapes still read as before.
+    let bare = io::Error::new(
+        io::ErrorKind::TimedOut,
+        WriteProgress {
+            written: TS_PACKET_SIZE,
+            requested: 2 * TS_PACKET_SIZE,
+            device: "ci0".to_owned(),
+            cause: "bare".to_owned(),
+        },
+    );
+    assert_eq!(
+        write_progress(&bare),
+        Some((TS_PACKET_SIZE, 2 * TS_PACKET_SIZE))
+    );
+    let bare_partial = io::Error::new(
+        io::ErrorKind::WouldBlock,
+        dvb_ci_runtime::PartialWrite {
+            written: TS_PACKET_SIZE,
+            requested: 2 * TS_PACKET_SIZE,
+            device: "ci0".to_owned(),
+        },
+    );
+    assert_eq!(
+        write_progress(&bare_partial),
+        Some((TS_PACKET_SIZE, 2 * TS_PACKET_SIZE))
+    );
+    assert_eq!(partial_write_progress(&bare_partial), Some(TS_PACKET_SIZE));
+    assert_eq!(write_progress(&io::Error::other("no payload")), None);
+    assert_eq!(
+        partial_write_progress(&io::Error::other("no payload")),
+        None
+    );
 }

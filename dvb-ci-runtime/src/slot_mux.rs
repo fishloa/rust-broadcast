@@ -2518,6 +2518,26 @@ pub struct CiSlotMux {
     services: BTreeMap<ServiceKey, SelectedService>,
     source_emms: BTreeMap<SourceId, SourceEmms>,
     required_cache: BTreeMap<SourceId, BTreeSet<Pid>>,
+    /// The synthesised slot CAT: its current content, version and sections.
+    ///
+    /// **Why the slot CAT PID (`0x0001`) is never quarantined (#5117).**
+    /// Quarantine guards an *ownership change*: a slot PID is withheld until
+    /// the previous owner's packets have drained because it may be handed to a
+    /// different `(source, PID)`. The slot CAT is the opposite: one
+    /// *synthesised* stream per slot, at a fixed well-known PID (`0x0001`,
+    /// ISO/IEC 13818-1 §2.4.4.6) that the slot PID allocator never hands out
+    /// to a source (`USER_PID_FIRST..=USER_PID_LAST` is `0x0020..=0x1FFE`; a
+    /// source's own `0x0001` packet is consumed by `set_cat`/the source-CAT
+    /// path and is never mapped). When a source's CAT changes, the slot CAT
+    /// content changes - a `version_number` bump on the same stream, not a
+    /// release and rebind. So there is no ownership change to guard and no
+    /// quarantine entry for `0x0001`.
+    ///
+    /// Its packets are still tracked by write sequence: `0x0001` has its own
+    /// stream (`seqs`) and its sequences keep their own slot PID (`0x0001`,
+    /// no other stream shares it). A read-back on `0x0001` is never delivered
+    /// to a holder and never counts toward any other slot PID's drain or
+    /// stale credit.
     slot_cat_loop: Vec<u8>,
     slot_cat_version: Option<u8>,
     slot_cat_sections: Vec<Vec<u8>>,
@@ -4967,6 +4987,19 @@ impl CiSlotMux {
             ReadBackVerdict::Current => ReadBack::Delivered,
             ReadBackVerdict::Undelivered => return Ok(ReadBack::Undelivered),
         };
+        // #5117 property (a): a read-back on the synthesised CAT (`0x0001`)
+        // is never delivered to any holder as a service packet. It is stated
+        // here rather than left to the fact that `0x0001` is not in the PID
+        // map: the CAT is the slot's own synthesised stream (never a source's
+        // slot PID), and a late CAT version read back after a content change
+        // must reach no service. Property (b): the read-back above
+        // (`complete_read_back`) touches only `0x0001`'s own write-sequence
+        // stream - its sequences carry slot PID `0x0001`, which no other slot
+        // PID shares - so it never counts toward another slot PID's drain or
+        // stale credit.
+        if header.pid == CAT_PID {
+            return Ok(verdict);
+        }
         // A write of the current owner (the slot PID's own binding, which a
         // removed selection's quarantine still holds): deliver it to the
         // source's selected services that list the PID. The CAM's own input

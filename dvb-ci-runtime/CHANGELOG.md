@@ -73,6 +73,31 @@ A host already on 0.27.0 must migrate the items below. #5115.
 
 ### Fixed
 
+- **`write_progress` / `partial_write_progress` now find the payload the
+  Linux CI data device wraps** (#5117): `LinuxCiDataDevice::write` wraps
+  every write error (a torn-packet timeout, an I/O error, a zero write) in a
+  `DeviceOpError`, keeping the `WriteProgress` as the wrapper's source; both
+  accessors searched only the top `io::Error::get_ref()` level and returned
+  `None` for every Linux device error. They now walk the error's
+  `source()` chain (descending into any nested `io::Error`), so a host can
+  read `(written, requested)` from the error the device returned and report
+  its losses exactly (#5115 part (b)).
+- **The synthesised CAT slot PID (`0x0001`) is never quarantined, and its
+  read-back has stated properties** (#5117). Quarantine guards an *ownership
+  change* (a slot PID withheld while the old owner's packets drain because it
+  may be handed to a different `(source, PID)`); `0x0001` is one synthesised
+  stream per slot with a fixed identity the allocator never hands to a source,
+  and a source CAT change is a `version_number` bump on the same stream, not a
+  release and rebind. A late read-back of the PREVIOUS CAT version is routine
+  (the slot CAT is re-synthesised on every cross-source EMM change), and the
+  mux holds three properties that make that harmless: (a) a read-back on
+  `0x0001` is never delivered to any holder as a service packet; (b) it never
+  counts toward another slot PID's drain or stale credit (its sequences are
+  its own `0x0001` stream, shared with no other slot PID); (c) `0x0000`,
+  `0x0001` and `0x1FFF` are never handed out by the slot PID allocator, and a
+  source's own `0x0001` packet is consumed by the source-CAT path and never
+  mapped. `read_back_into` now states (a) explicitly rather than relying on
+  `0x0001` being absent from the PID map.
 - **A late EMM/CAT read-back no longer drains the next owner of its slot
   PID** (#5115): a write-only slot PID carried no stale credit, so a late
   EMM packet read back after the timeout counted as the next owner's
@@ -107,7 +132,27 @@ A host already on 0.27.0 must migrate the items below. #5115.
   EMM late read-back, the CAT read-back and the EMM timeout stale path.
 - `dvb-ci-runtime/tests/data_write_progress.rs`: `feed_packet` reports a
   partial write's progress on `DataWrite` and the lost packets' sequences so
-  their quarantine drains.
+  their quarantine drains; a test goes through the real `DeviceOpError::wrap`
+  error path (a torn-write timeout, an EIO, a `WriteZero` and a wrapped
+  `PartialWrite`) and asserts `write_progress` returns `written`.
+- `dvb-ci-runtime/tests/slot_mux_5110_model.rs` + the model in
+  `fuzz/support/slot_mux_script.rs` (#5117): the model no longer compares a
+  slot PID to the EMM constant or derives the CAM-input set from the
+  `EMM`/`EMM + 1` literals (it derives it from the CAT the model supplied and
+  the mux's slot PID map, and its `SetCat` has an empty-CAT variant that
+  empties a source's CAT); the synthesised CAT slot PID is in the in-flight
+  multiset with the oracle "never delivered, never counted" (a read-back on
+  `0x0001` reaches no holder and changes no other slot PID's drain, stale
+  credit, in-flight set or quarantine); it asserts that a stale read-back
+  leaves the current owner's quarantine (presence, watermark, drain position,
+  in-flight set) untouched; and it tracks a seeded (exhausted) stream through
+  a rebind instead of dropping its record.
+- `dvb-ci-runtime/tests/slot_mux_5110.rs` (#5117): a late read-back of the
+  previous CAT version after a content change delivers nothing and leaves
+  another slot PID's drain and stale credit unchanged; a CAT read-back never
+  consumes another slot PID's stale credit; `0x0000`, `0x0001` and `0x1FFF`
+  are never allocated by the slot PID allocator; a source's own `0x0001` is
+  consumed by the source-CAT path and never mapped.
 
 ## [0.27.0] - 2026-12-20
 

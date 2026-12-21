@@ -94,34 +94,57 @@ pub struct WriteProgress {
     pub cause: String,
 }
 
+/// Find a payload of type `T` inside an `io::Error`, **wherever a device
+/// wrapped it**: the error's own payload first, then down the
+/// [`Error::source`](std::error::Error::source) chain, descending into any
+/// `io::Error` met on the way (an `io::Error` does not expose its payload as
+/// a source, only through [`io::Error::get_ref`]). A device that adds its own
+/// context (the Linux adapter's [`DeviceOpError`](crate::DeviceOpError)) keeps
+/// the [`WriteProgress`] / [`PartialWrite`] payload as the *source* of its
+/// wrapper error, so searching only the top `get_ref()` level never finds it
+/// (#5117).
+fn find_payload<T: std::error::Error + 'static>(err: &io::Error) -> Option<&T> {
+    let mut current: Option<&(dyn std::error::Error + 'static)> = err
+        .get_ref()
+        .map(|inner| inner as &(dyn std::error::Error + 'static));
+    while let Some(e) = current {
+        if let Some(p) = e.downcast_ref::<T>() {
+            return Some(p);
+        }
+        if let Some(inner_io) = e.downcast_ref::<io::Error>()
+            && let Some(p) = find_payload::<T>(inner_io)
+        {
+            return Some(p);
+        }
+        current = e.source();
+    }
+    None
+}
+
 /// The whole-packet byte count a [`CiDataDevice::write`] error accepted before
-/// the device filled, or `None` when `err` is not a [`PartialWrite`] (a
-/// buffer-full error). [`write_progress`] reads the progress from any write
-/// error.
+/// the device filled, or `None` when `err` carries no [`PartialWrite`] (a
+/// buffer-full error), however the device wrapped it. [`write_progress`] reads
+/// the progress from any write error.
 #[must_use]
 pub fn partial_write_progress(err: &io::Error) -> Option<usize> {
-    err.get_ref()
-        .and_then(|inner| inner.downcast_ref::<PartialWrite>())
-        .map(|p| p.written)
+    find_payload::<PartialWrite>(err).map(|p| p.written)
 }
 
 /// The progress a [`CiDataDevice::write`] error carries structurally: the
 /// whole-packet bytes the device accepted before the error, and the bytes
 /// the failed call was offered. Every error a [`CiDataDevice::write`] must
 /// return carries a [`WriteProgress`] (a [`PartialWrite`] for the
-/// buffer-full case is read too); `None` for an error that carries none (an
-/// unaligned-buffer rejection, or a foreign device that predates
-/// `WriteProgress`: treat it as nothing accepted).
+/// buffer-full case is read too); the payload is found wherever the device
+/// wrapped it (a [`DeviceOpError`](crate::DeviceOpError) wrapper keeps it as
+/// its source). `None` for an error that carries none (an unaligned-buffer
+/// rejection, or a foreign device that predates `WriteProgress`: treat it as
+/// nothing accepted).
 #[must_use]
 pub fn write_progress(err: &io::Error) -> Option<(usize, usize)> {
-    if let Some(inner) = err.get_ref()
-        && let Some(p) = inner.downcast_ref::<WriteProgress>()
-    {
+    if let Some(p) = find_payload::<WriteProgress>(err) {
         return Some((p.written, p.requested));
     }
-    if let Some(p) = err.get_ref()
-        && let Some(p) = p.downcast_ref::<PartialWrite>()
-    {
+    if let Some(p) = find_payload::<PartialWrite>(err) {
         return Some((p.written, p.requested));
     }
     None
