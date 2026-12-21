@@ -27,7 +27,10 @@
 //! [`slot_mux::ReadBack`]: a late packet of a timed-out owner is reported
 //! `Stale` and delivered to no service, and a read-back beyond what a slot
 //! PID issued (a module returning more packets than it was given, #5117) is
-//! reported `Overcount`, delivered to no service and advancing nothing.
+//! reported `Overcount`, delivered to no service and advancing nothing, and
+//! a returned `continuity_counter` that is not the one written for the
+//! sequence it would deliver (a duplicate or a drop, #5122) is reported
+//! `Identity`, likewise delivered to no service and advancing nothing.
 //! [`slot_mux::CiSlotMux::release_expired`]
 //! returns a [`slot_mux::QuarantineRelease`] naming the drain gaps by identity
 //! (`loss_gaps`) and counting the routine timeouts separately; see the

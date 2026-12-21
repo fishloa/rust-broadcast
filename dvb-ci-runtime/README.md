@@ -206,21 +206,30 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   timed-out owner of the slot PID: delivered to no service even when the slot
   PID now carries another selection, #5115), `ReadBack::Overcount` (a read-back
   beyond the slot PID's issued position: a module returning more packets than
-  it was given, delivered to no service and advancing nothing, #5117) or
-  `ReadBack::Undelivered` (a slot PID nothing was ever written to);
-  `read_back_with` and `read_back(&self, packet)` wrap it and already drop
-  stale and overcount packets. **The drain position never advances past what
-  the slot PID issued** (#5117): EN 50221 states no packet order and TS 103 205
-  §5.2 permits a CICAM to insert, delete or change packets, so the mux clamps
-  what a read-back can account for rather than assuming a one-for-one in-order
-  return. The clamp bounds a net excess only: a module whose duplicates and
-  drops cancel out within one quarantine window is undetectable by counting
-  alone, so the quarantine can release early and a late packet can reach the
-  slot PID's next owner. Each read-back advances the drain position by exactly
-  one sequence (stepping over counters reported lost), and the lost counters
-  are disjoint ranges merged in place (#5110 items 1 and 4). A loss reported
-  for a counter already delivered is a no-op; `StrayLoss` is only for a
-  sequence never issued or already a pending loss.
+  it was given, delivered to no service and advancing nothing, #5117),
+  `ReadBack::Identity` (a returned `continuity_counter` that is not the one
+  written for the sequence it would deliver: a duplicate shows a repeated
+  counter and a drop a skipped one, delivered to no service and advancing
+  nothing, #5122) or `ReadBack::Undelivered` (a slot PID nothing was ever
+  written to); `read_back_with` and `read_back(&self, packet)` wrap it and
+  already drop stale, overcount and identity packets. **The drain position
+  never advances past what the slot PID issued** (#5117): EN 50221 states no
+  packet order and TS 103 205 §5.2 permits a CICAM to insert, delete or change
+  packets, so the mux clamps what a read-back can account for rather than
+  assuming a one-for-one in-order return. Counting alone bounds a net excess
+  only; the returned counter catches the duplicate-and-drop pair that keeps
+  the count equal (#5122). The returned counter is compared with the one
+  **written** for the sequence, so ISO/IEC 13818-1 §2.4.3.3's rules hold by
+  construction (a no-payload packet `'10'` does not increment the counter, a
+  writer duplicate with the same counter is legal once, the null PID `0x1FFF`
+  has no continuity, a signalled `discontinuity_indicator` is written as-is);
+  the counter wraps every 16 packets, so a fault pair wider than a 16-packet
+  window is not detected. Each read-back
+  advances the drain position by exactly one sequence (stepping over counters
+  reported lost), and the lost counters are disjoint ranges merged in place
+  (#5110 items 1 and 4). A loss reported for a counter already delivered is a
+  no-op; `StrayLoss` is only for a sequence never issued or already a pending
+  loss.
   The slot carries one synthesised CAT on `0x0001`, the union of every
   source's `CA_descriptor`s with slot `CA_PID`s, split across as many sections
   as the union needs (`section_number` / `last_section_number`, one

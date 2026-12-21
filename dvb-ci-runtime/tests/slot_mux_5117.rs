@@ -312,15 +312,18 @@ fn a_dropped_packet_keeps_the_quarantine_until_the_timeout() {
     assert!(!mux.is_pid_quarantined(slot));
 }
 
-/// #5117: what counting alone cannot detect. A module that duplicates one
-/// packet and drops another returns exactly one read-back per write on the
-/// slot PID -- two read-backs for two writes -- and the counting clamp has
-/// no packet identity to tell the duplicate from the genuine next write. It
-/// is therefore accepted as a conforming return would be: the drain reaches
-/// the watermark, the quarantine releases early, and a late packet of the
-/// removed owner can then be delivered to the slot PID's next owner.
+/// #5117 and #5122: what counting alone cannot detect, and what the
+/// continuity-counter identity check then catches. A module that duplicates
+/// one packet and drops another returns exactly one read-back per write on
+/// the slot PID -- three read-backs for three writes -- and the counting
+/// clamp has no packet identity to tell the duplicate from the genuine next
+/// write. The returned packet carries the counter it was written with: the
+/// duplicate (counter 0) is not the counter written for the next sequence
+/// (counter 2), so the continuity check sees it: the read-back is
+/// `ReadBack::Identity` (#5122), delivered to no service, the drain
+/// advancing nothing, so the quarantine stays held.
 #[test]
-fn a_duplicate_inside_the_issued_count_is_indistinguishable_from_a_delivery() {
+fn a_duplicate_inside_the_issued_count_is_caught_by_the_continuity_counter() {
     let mut mux = CiSlotMux::new_with(QuarantineTimeout::new(TIMEOUT));
     mux.observe_clock(Duration::ZERO);
     add(
@@ -332,37 +335,54 @@ fn a_duplicate_inside_the_issued_count_is_indistinguishable_from_a_delivery() {
     let key = ServiceKey::new(SRC, ProgramNumber::new(7));
     let slot = mux.slot_pid(SRC, VIDEO).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
-    for cc in 0..2u8 {
+    for cc in 0..3u8 {
         mux.write_packet_into(SRC, &packet(VIDEO, cc, 0x11), &mut buf)
             .unwrap()
             .unwrap();
     }
     remove_last(&mut mux, HolderId::new(1), key);
-    // The module duplicates write 1: two read-backs, both carrying write 1's
-    // bytes. The mux cannot see through the slot PID header that the second
-    // is not write 2, so it counts both as deliveries and the quarantine
-    // drains at the watermark.
+    // Three writes carry counters 0, 1, 2. The module returns packet 0
+    // (counter 0), packet 1 (counter 1), then duplicates packet 0 (counter 0
+    // again) where write 2 carried counter 2: counter 0 is not the counter
+    // written for the third sequence.
     let mut delivered = Vec::new();
     let first = mux
         .read_back_into(&packet(slot, 0, 0x11), |d| delivered.push(d))
         .unwrap();
     assert_eq!(first, ReadBack::Delivered);
-    assert!(mux.is_pid_quarantined(slot), "one write still outstanding");
-    let mut delivered = Vec::new();
     let second = mux
+        .read_back_into(&packet(slot, 1, 0x11), |d| delivered.push(d))
+        .unwrap();
+    assert_eq!(second, ReadBack::Delivered);
+    assert!(mux.is_pid_quarantined(slot), "one write still outstanding");
+    // The module duplicates write 0: counter 0 where write 2 carried
+    // counter 2. The identity check catches it.
+    let mut delivered = Vec::new();
+    let third = mux
         .read_back_into(&packet(slot, 0, 0x11), |d| delivered.push(d))
         .unwrap();
     assert_eq!(
-        second,
-        ReadBack::Delivered,
-        "the duplicate is indistinguishable from write 2's delivery"
+        third,
+        ReadBack::Identity {
+            slot_pid: slot,
+            expected: mpeg_ts::ts::ContinuityCounter::try_new(2).unwrap(),
+            got: mpeg_ts::ts::ContinuityCounter::try_new(0).unwrap(),
+        },
+        "the duplicate shows a repeated counter and is not write 2's delivery"
     );
     assert!(
-        !mux.is_pid_quarantined(slot),
-        "two read-backs for two writes drain the quarantine"
+        delivered.is_empty(),
+        "an identity anomaly is delivered to no service: {delivered:?}"
     );
-    // The content went to the selection that owned the slot PID: no other
-    // owner was handed a packet it does not own.
-    assert!(delivered.iter().all(|d| d.service.source == SRC));
-    assert!(delivered.iter().all(|d| d.pid == VIDEO));
+    assert!(
+        mux.is_pid_quarantined(slot),
+        "three read-backs for three writes no longer drain the quarantine when \
+         one repeats a counter"
+    );
+    // Write 2's own packet (counter 2) then comes back and drains.
+    assert_eq!(
+        mux.read_back_into(&packet(slot, 2, 0x11), |_| {}).unwrap(),
+        ReadBack::Delivered
+    );
+    assert!(!mux.is_pid_quarantined(slot));
 }

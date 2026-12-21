@@ -78,6 +78,9 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.stale_quarantined_read_backs += o.stale_quarantined_read_backs;
     total.duplicates += o.duplicates;
     total.drops += o.drops;
+    total.identity_anomalies += o.identity_anomalies;
+    total.no_payload_writes += o.no_payload_writes;
+    total.discontinuity_writes += o.discontinuity_writes;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
@@ -164,6 +167,14 @@ fn assert_coverage(total: &Outcome) {
         total.drops > 0,
         "the non-conforming module never dropped a packet (#5117): {total:?}"
     );
+    assert!(
+        total.identity_anomalies > 0,
+        "the continuity-counter identity check never fired (#5122): {total:?}"
+    );
+    assert!(
+        total.no_payload_writes > 0 && total.discontinuity_writes > 0,
+        "no conforming no-payload or discontinuity write was exercised (#5122): {total:?}"
+    );
 }
 
 /// Several thousand operations per seed across a spread of seeds: the
@@ -222,6 +233,10 @@ fn model_invariant_holds_over_state_guided_operation_sequences() {
     assert!(
         total.drops > 0,
         "the guided generator must reach a dropped packet (#5117): {total:?}"
+    );
+    assert!(
+        total.identity_anomalies > 0,
+        "the guided generator must reach an identity anomaly (#5122): {total:?}"
     );
 }
 
@@ -360,6 +375,45 @@ fn model_invariant_holds_across_a_timeout_with_a_pending_loss_run() {
     ops.push(Op::Poll { secs: 1 });
     let out = run_ops(&ops);
     assert!(out.timeouts >= 1, "{out:?}");
+}
+
+/// A hand-written scenario for an identity anomaly on a quarantined slot
+/// PID with a write outstanding (#5122): write two packets, remove the last
+/// holder (the quarantine watermark is 2), then a `Duplicate` read-back (a
+/// repeated counter) on the quarantined slot PID. The identity anomaly
+/// drains nothing, so the quarantine stays held; the mutation "the identity
+/// read-back is consumed as a delivery" or "the drained test releases the
+/// quarantine" advances the drain and releases it here, which the model's
+/// reconcile catches.
+#[test]
+fn model_invariant_holds_across_an_identity_anomaly_on_a_quarantined_slot() {
+    let ops = vec![
+        Op::Add {
+            src: 0,
+            prog: 1,
+            holder: 1,
+            variant: 0,
+        },
+        Op::Write { src: 0, pid: 0 },
+        Op::Write { src: 0, pid: 0 },
+        Op::ReadBack {
+            pick: SlotPick::Live,
+        },
+        Op::Remove {
+            src: 0,
+            prog: 1,
+            holder: 1,
+        },
+        Op::Duplicate {
+            pick: SlotPick::Live,
+        },
+        Op::Poll { secs: 1 },
+    ];
+    let out = run_ops(&ops);
+    assert!(out.identity_anomalies >= 1, "{out:?}");
+    // The quarantine is still held after the anomaly: the reconcile above
+    // would have failed had the read-back released it.
+    assert!(out.timeouts == 0, "no timeout elapsed yet: {out:?}");
 }
 
 /// The committed regression corpus entries under `fuzz/corpus/ci_slot_mux`

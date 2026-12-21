@@ -604,8 +604,10 @@ fn post_removal_loss_cannot_release_quarantine_early() {
 
     // Now the mux reads the removed service's slot output back (the stalled
     // packet finally returns): delivery drains the watermark to s2, so the
-    // quarantine releases.
-    let slot_packet = packet(slot_pid, 0, 0x00);
+    // quarantine releases. s1 was reported lost, so the read-back answers
+    // s2, whose written packet carried continuation counter 1 (#5122); a
+    // packet with the wrong counter would be an identity anomaly.
+    let slot_packet = packet(slot_pid, 1, 0x00);
     let _ = mux.read_back(&slot_packet).unwrap();
     assert!(!mux.is_pid_quarantined(slot_pid), "drained by read-back");
 }
