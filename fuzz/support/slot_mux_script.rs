@@ -43,20 +43,29 @@
 //!    loop-through: the module returns every packet written), and a timeout
 //!    on one leaves stale credit consumed exactly like any other slot PID.
 //!    The CAM's own input still reaches no service.
-//! 4. **Read-back verdict** (#5115, #5117): a read-back is compared with the
-//!    model's verdict -- `Stale` (a late packet of a timed-out previous
-//!    owner, reported stale, reachable from the model's stale credit, and
-//!    delivered to **no** service even when the slot PID now carries another
-//!    selection), `Delivered` (the current owner's next undelivered write,
-//!    delivered to the selected services that list the PID unless it is the
-//!    CAM's own input), `Overcount` (a read-back beyond what the slot PID
-//!    issued -- a non-conforming module returning more packets than it was
-//!    given, #5117 -- delivered to no service, advancing nothing and
-//!    releasing no quarantine) or `Undelivered` (a slot PID nothing was ever
-//!    written to). `Duplicate`, `Drop` and `Reorder` operations model a
-//!    non-conforming module (TS 103 205 §5.2) and the safety invariant (1)
-//!    is asserted unchanged throughout: a misbehaving module costs
-//!    accounting accuracy, never a misdelivery.
+//! 4. **Read-back verdict** (#5115, #5117, #5122): a read-back is compared
+//!    with the model's verdict -- `Stale` (a late packet of a timed-out
+//!    previous owner, reported stale, reachable from the model's stale
+//!    credit, and delivered to **no** service even when the slot PID now
+//!    carries another selection), `Delivered` (the current owner's next
+//!    undelivered write, delivered to the selected services that list the PID
+//!    unless it is the CAM's own input), `Overcount` (a read-back beyond what
+//!    the slot PID issued -- a non-conforming module returning more packets
+//!    than it was given, #5117 -- delivered to no service, advancing nothing
+//!    and releasing no quarantine), `Identity` (the returned
+//!    `continuity_counter` is not the one the stream **wrote** for the
+//!    sequence it would deliver, #5122 -- delivered to no service, advancing
+//!    nothing and releasing no quarantine) or `Undelivered` (a slot PID
+//!    nothing was ever written to). `Duplicate`, `Drop` and `Reorder`
+//!    operations model a non-conforming module (TS 103 205 §5.2); the
+//!    returned counter is the one written for the sequence for `ReadBack`, a
+//!    repeated or skipped one for `Duplicate`/`Reorder` (so the identity
+//!    check fires), and `Write` produces conforming payload, no-payload
+//!    (`'10'`) and discontinuity-signalled packets so the check is exercised
+//!    on a conforming stream too (it must stay quiet). The safety invariant
+//!    (1) is asserted unchanged throughout. Counting read-backs alone cannot
+//!    distinguish a duplicate-and-drop pair whose counts cancel out from a
+//!    conforming return: the continuity counter does (#5122).
 //! 5. **Update detection**: an `Add` on a selected key is `AlreadyHeld` iff
 //!    the PMT content is unchanged and `Updated` iff it changed; a selected
 //!    service's audio PID is bound.
@@ -117,6 +126,10 @@ pub const PROGRAMS: u16 = 3;
 pub const HOLDERS: u8 = 3;
 /// Quarantine timeout the script's mux runs with (seconds).
 const TIMEOUT_SECS: u64 = 10;
+/// The read-back identity window in written packets (`#5122`): the mux keeps
+/// the last `IDENTITY_WINDOW` written counters by write sequence, so a
+/// sequence further behind the write position than this is unchecked.
+const IDENTITY_WINDOW: usize = 16;
 /// Cap on operations decoded from one fuzz input.
 const MAX_OPS: usize = 512;
 /// The largest counter of a slot PID's 48-bit write stream (`PacketSeq`).
@@ -404,6 +417,42 @@ fn packet(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
     p
 }
 
+/// A payload packet (`adaptation_field_control` `'11'`) whose adaptation
+/// field sets `discontinuity_indicator` (adaptation_field_length 1, flags
+/// 0x80): the next counter is unconstrained (ISO/IEC 13818-1 §2.4.3.3,
+/// §2.4.3.5).
+fn packet_discontinuity(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
+    let mut p = vec![fill; TS_PACKET_SIZE];
+    let header = TsHeader::parse(&[
+        TS_SYNC_BYTE,
+        0x40 | ((pid.value() >> 8) as u8 & 0x1F),
+        pid.value() as u8,
+        0x30 | (cc & 0x0F),
+    ])
+    .unwrap();
+    p[..4].copy_from_slice(&header.to_bytes());
+    p[4] = 1;
+    p[5] = 0x80;
+    p
+}
+
+/// An adaptation-field-only packet (`adaptation_field_control` `'10'`, no
+/// payload): it does not increment the continuity counter (§2.4.3.3).
+fn packet_no_payload(pid: Pid, cc: u8, fill: u8) -> Vec<u8> {
+    let mut p = vec![fill; TS_PACKET_SIZE];
+    let header = TsHeader::parse(&[
+        TS_SYNC_BYTE,
+        0x40 | ((pid.value() >> 8) as u8 & 0x1F),
+        pid.value() as u8,
+        0x20 | (cc & 0x0F),
+    ])
+    .unwrap();
+    p[..4].copy_from_slice(&header.to_bytes());
+    p[4] = 183;
+    p[5] = 0x00;
+    p
+}
+
 fn seq_for(slot: Pid, counter: u64) -> PacketSeq {
     PacketSeq::from_raw((u64::from(slot.value()) << 48) | counter)
 }
@@ -468,6 +517,15 @@ struct SlotModel {
     /// The `(src, pid)` whose selection quarantined the slot PID: the owner
     /// whose timeout leaves stale credit.
     quarantine_origin: Option<(u8, Pid)>,
+    /// Per write counter: the continuity counter written for that sequence
+    /// (`#5122`), the model's own copy of what the mux wrote; a window of
+    /// the most recent writes, like the mux's. The read-back identity check
+    /// compares the returned counter with it (not with a derived
+    /// "previous + one", so the §2.4.3.3 rules hold by construction).
+    written_cc: BTreeMap<u64, u8>,
+    /// The returned stream has seen a write through the mux (the identity
+    /// check is constrained; a seeded stream never wrote).
+    identity_started: bool,
 }
 
 /// What the model expects a read-back on a slot PID to be.
@@ -476,8 +534,21 @@ enum ReadBackExpect {
     /// A late packet of the slot PID's timed-out owner: the mux must report
     /// it stale and deliver it to no service (#5115).
     Stale,
-    /// The next undelivered write of the slot PID's current owner.
-    Current,
+    /// The next undelivered write of the slot PID's current owner, with the
+    /// continuity counter the model returns for it.
+    Current {
+        /// The continuity counter the returned packet carries.
+        cc: u8,
+    },
+    /// The returned continuity counter is not the written one: the mux
+    /// reports an identity anomaly, advances nothing, delivers nothing
+    /// (#5122).
+    Identity {
+        /// Expected counter.
+        expected: u8,
+        /// Returned counter.
+        got: u8,
+    },
     /// Nothing outstanding, but the stream issued writes: a read-back beyond
     /// what was issued, the module returning more packets than it was given
     /// (#5117). The mux must report it as an overcount, deliver it to no
@@ -536,6 +607,11 @@ pub struct Model {
     fresh_quarantine: BTreeSet<Pid>,
     /// Timeouts that happened while a lost run was still pending.
     timeouts_with_lost: usize,
+    /// The next continuity counter a source `(src, pid)` packet carries
+    /// (`#5122`): the model generates it, the mux never invents one.
+    source_cc: BTreeMap<(u8, Pid), u8>,
+    /// The write number of each `(src, pid)` stream, for the packet kind.
+    write_no: BTreeMap<(u8, Pid), usize>,
 }
 
 /// A read-only summary of the model for a state-aware generator.
@@ -658,6 +734,13 @@ impl Model {
 }
 
 impl SlotModel {
+    /// The mux's stream was reset to a fresh one (`reset_if_exhausted`): its
+    /// identity record goes with it (`#5122`).
+    fn clear_identity(&mut self) {
+        self.written_cc.clear();
+        self.identity_started = false;
+    }
+
     /// The number of counters in `lost`.
     fn lost_count(&self) -> u64 {
         self.lost
@@ -703,8 +786,45 @@ impl Model {
         self.slots.get(&slot).map_or(0, |s| s.in_flight.len())
     }
 
+    /// The continuity counter the next packet written on source stream
+    /// `(src, pid)` carries, and advance the model's source counter
+    /// (`#5122`): a conforming source increments per payload packet modulo
+    /// 16. The packet the mux writes has this counter; the identity check
+    /// compares each read-back with it.
+    fn stream_cc(&mut self, src: u8, pid: Pid) -> u8 {
+        let cc = self.source_cc.entry((src, pid)).or_insert(0u8);
+        let current = *cc;
+        *cc = (*cc + 1) & 0x0F;
+        current
+    }
+
+    /// The continuity counter the next written packet of `(src, pid)`
+    /// carries, for a write of `kind`: a normal payload packet increments;
+    /// a no-payload packet (`'10'`) reuses the counter and does not
+    /// increment; a packet with `discontinuity_indicator` carries the
+    /// current counter and leaves the next unconstrained (the model picks an
+    /// arbitrary one).
+    /// The running write number of `(src, pid)` (a counter of writes to that
+    /// source PID), used to pick a conforming packet kind (`#5122`).
+    fn next_write_no(&mut self, src: u8, pid: Pid) -> usize {
+        let n = self.write_no.entry((src, pid)).or_insert(0);
+        *n += 1;
+        *n
+    }
+
+    fn stream_cc_kind(&mut self, src: u8, pid: Pid, kind: u8) -> u8 {
+        let cc = self.source_cc.entry((src, pid)).or_insert(0u8);
+        let current = *cc;
+        match kind {
+            0 => {}                                    // no payload: counter does not increment
+            1 => *cc = current.wrapping_add(5) & 0x0F, // discontinuity: next unconstrained
+            _ => *cc = (*cc + 1) & 0x0F,
+        }
+        current
+    }
+
     /// Record a write the mux performed: `seq` on `(src, pid)`.
-    fn write(&mut self, seq: PacketSeq, src: u8, pid: Pid) {
+    fn write(&mut self, seq: PacketSeq, src: u8, pid: Pid, packet: &[u8]) {
         let slot = seq.slot_pid();
         let c = seq.counter();
         let s = self.slot(slot);
@@ -734,6 +854,19 @@ impl Model {
         );
         s.issued = c;
         s.in_flight.insert(c);
+        // The read-back identity expectation of this written packet: the
+        // continuity counter it carried (#5122). Comparing with it (not a
+        // derived "previous + one") honours the no-payload, discontinuity and
+        // writer-duplicate rules by construction, and a source-side counter
+        // anomaly is written as-is.
+        let cc = TsHeader::parse(&packet[..4])
+            .expect("packet header")
+            .continuity_counter
+            .value();
+        s.written_cc.insert(c, cc);
+        s.identity_started = true;
+        let cut = c.saturating_sub(IDENTITY_WINDOW as u64 - 1);
+        s.written_cc.retain(|&k, _| k >= cut);
         self.pending.entry((src, pid)).or_default().push_back(seq);
     }
 
@@ -746,7 +879,38 @@ impl Model {
     /// timed-out owner is still owed read-backs), current (it answered the
     /// next undelivered write of the slot PID's current owner) or undelivered
     /// (nothing outstanding).
-    fn read_back(&mut self, slot: Pid) -> (ReadBackExpect, Option<(u8, Pid)>) {
+    /// The next sequence a current-owner read-back on `slot` would deliver
+    /// (stepping over a lost run at the drain position), without advancing
+    /// anything: the sequence whose written counter the identity check
+    /// compares a returned packet against (#5122).
+    fn next_deliverable(&self, slot: Pid) -> Option<u64> {
+        let s = self.slots.get(&slot)?;
+        if s.drained_through >= s.issued {
+            return None;
+        }
+        let mut next = s.drained_through.saturating_add(1);
+        if let Some(&(a, b)) = s.lost.first()
+            && a <= next
+        {
+            next = b.saturating_add(1);
+        }
+        Some(next.min(s.issued))
+    }
+
+    /// The continuity counter written for `seq` on `slot`, from the model's
+    /// own write record (`#5122`). `None` when the stream never wrote through
+    /// the mux (seeded) or the write fell out of the window.
+    fn written_cc(&self, slot: Pid, seq: u64) -> Option<u8> {
+        self.slots.get(&slot)?.written_cc.get(&seq).copied()
+    }
+
+    /// The model's verdict for a read-back on `slot` whose returned packet
+    /// carried continuity counter `got` (#5115, #5117, #5122): stale credit
+    /// is consumed first; then the next deliverable
+    /// write of the stream is checked against the model's own written
+    /// counters (the identity check), and only a faithful return advances
+    /// the drain.
+    fn read_back(&mut self, slot: Pid, got: u8) -> (ReadBackExpect, Option<(u8, Pid)>) {
         let Some(s) = self.slots.get_mut(&slot) else {
             return (ReadBackExpect::Undelivered, None);
         };
@@ -762,11 +926,6 @@ impl Model {
         // (`drained_through >= issued` after a reset), the stream is
         // already drained; a read-back changes nothing until the next write.
         if s.drained_through >= s.issued {
-            // Nothing left to deliver: a read-back beyond what was issued is
-            // an anomaly when the stream has issued writes (#5117), and
-            // undelivered only on a slot PID nothing was ever written to
-            // (including a stream the mux reset to a fresh one). `reset_on_release`
-            // means the mux's stream is back at issued 0 until the next write.
             let expect = if s.issued > 0 && !s.reset_on_release {
                 ReadBackExpect::Overcount
             } else {
@@ -774,7 +933,11 @@ impl Model {
             };
             return (expect, None);
         }
+        // The next deliverable sequence: step over a loss run only when the
+        // read-back is faithful -- an anomaly advances nothing, so the run
+        // stays pending until a faithful return lands on it.
         let mut next = s.drained_through.saturating_add(1);
+        let mut fold_lost = false;
         if let Some(&(a, b)) = s.lost.first()
             && a <= next
         {
@@ -783,17 +946,47 @@ impl Model {
                 "model: loss run {a}..={b} not folded at position {next}"
             );
             next = b.saturating_add(1);
+            fold_lost = true;
+        }
+        let target = next.min(s.issued);
+        // A stream the mux never saw written (seeded, or reset to a fresh
+        // stream) has no identity: the mux accepts any returned packet as
+        // faithful, and so does the model.
+        if !s.identity_started {
+            if fold_lost {
+                s.lost.remove(0);
+            }
+            s.drained_through = target;
+            s.in_flight.remove(&target);
+            s.delivered.insert(target);
+            return (ReadBackExpect::Current { cc: got }, None);
+        }
+        // The written counter for the sequence the read-back would deliver:
+        // the model's own write record, or none when the write fell out of
+        // the identity window (unconstrained, like the mux).
+        let expected = s.written_cc.get(&target).copied();
+        // A write sequence further behind the write position than the
+        // identity window (or one the stream reset removed): no written
+        // counter to compare against, the identity check is unconstrained.
+        let Some(expected) = expected else {
+            if fold_lost {
+                s.lost.remove(0);
+            }
+            s.drained_through = target;
+            s.in_flight.remove(&target);
+            s.delivered.insert(target);
+            return (ReadBackExpect::Current { cc: got }, None);
+        };
+        if got != expected {
+            return (ReadBackExpect::Identity { expected, got }, None);
+        }
+        if fold_lost {
             s.lost.remove(0);
         }
-        s.drained_through = next.min(s.issued);
-        if s.in_flight.remove(&next) {
-            s.delivered.insert(next);
-        } else if next <= s.issued {
-            // The counter was already outside in_flight (a seeded position or
-            // a folded run): still a delivered position.
-            s.delivered.insert(next);
-        }
-        (ReadBackExpect::Current, None)
+        s.drained_through = target;
+        s.in_flight.remove(&target);
+        s.delivered.insert(target);
+        (ReadBackExpect::Current { cc: got }, None)
     }
 
     /// A loss reported for `seq`. `Ok(true)` when recorded, `Err` when the
@@ -951,6 +1144,7 @@ impl Model {
                 s.exhausted = false;
                 s.stale_credit = 0;
                 s.stale_used = 0;
+                s.clear_identity();
             }
         } else if s.exhausted {
             // `reset_if_exhausted` on the drained branch: the exhausted
@@ -959,6 +1153,7 @@ impl Model {
             s.exhausted = false;
             s.stale_credit = 0;
             s.stale_used = 0;
+            s.clear_identity();
         }
         Ok(())
     }
@@ -986,6 +1181,7 @@ impl Model {
             s.lost.clear();
             s.in_flight.clear();
             s.stale_credit = s.stale_credit.max(s.stale_used);
+            s.clear_identity();
         }
         Ok(())
     }
@@ -1055,6 +1251,15 @@ pub struct Outcome {
     pub duplicates: usize,
     /// A dropped packet: an outstanding write the module never returned.
     pub drops: usize,
+    /// Conforming no-payload writes (`adaptation_field_control` `'10'`,
+    /// the counter does not increment, #5122).
+    pub no_payload_writes: usize,
+    /// Conforming writes that signal `discontinuity_indicator` (the next
+    /// counter is unconstrained, #5122).
+    pub discontinuity_writes: usize,
+    /// An identity anomaly read-back: the returned continuity counter was
+    /// not the written one (#5122) -- a duplicate or a drop.
+    pub identity_anomalies: usize,
 }
 
 fn src_of(s: u8) -> SourceId {
@@ -1551,7 +1756,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
     let mut clock = Duration::ZERO;
     let mut out = Outcome::default();
     let mut buf = [0u8; TS_PACKET_SIZE];
-    let mut cc = 0u8;
+    let cc = 0u8;
     let mut bound_known: Vec<Pid> = Vec::new();
     let mut recent: Vec<String> = Vec::new();
 
@@ -1818,8 +2023,28 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 Op::Write { src, pid } => {
                     let source = src_of(src);
                     let p = FEED_PIDS[usize::from(pid) % FEED_PIDS.len()];
-                    cc = cc.wrapping_add(1);
-                    let pkt = packet(p, cc, 0x11);
+                    // The write's packet kind (#5122): a payload packet,
+                    // sometimes a no-payload packet (`'10'`, counter does not
+                    // increment) or a packet with `discontinuity_indicator`
+                    // (next counter unconstrained) -- a conforming source
+                    // stream, so the identity check must stay quiet for it.
+                    // The continuity counter is the one the model believes
+                    // the (src, pid) stream is on, kept across slot PID
+                    // reuse.
+                    let n = model.next_write_no(src, p);
+                    let kind = if n % 7 == 3 {
+                        0
+                    } else if n % 11 == 5 {
+                        1
+                    } else {
+                        2
+                    };
+                    let write_cc = model.stream_cc_kind(src, p, kind);
+                    let pkt = match kind {
+                        0 => packet_no_payload(p, write_cc, 0x11),
+                        1 => packet_discontinuity(p, write_cc, 0x11),
+                        _ => packet(p, write_cc, 0x11),
+                    };
                     // A PMT update can drop a PID the selection listed: the
                     // write is then filtered, nothing is issued on a slot PID
                     // the model does not track as bound.
@@ -1890,7 +2115,12 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                                     panic!("step {step}: sequence for an unbound route")
                                 })
                             );
-                            model.write(seq, src, p);
+                            model.write(seq, src, p, &pkt);
+                            if kind == 0 {
+                                out.no_payload_writes += 1;
+                            } else if kind == 1 {
+                                out.discontinuity_writes += 1;
+                            }
                             out.writes += 1;
                         }
                         Ok(None) => {
@@ -1921,21 +2151,26 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                 | Op::Duplicate { pick }
                 | Op::Drop { pick }
                 | Op::Reorder { pick } => {
-                    // A non-conforming module (#5117): `Duplicate` is an extra
-                    // read-back beyond what the slot PID was issued (a module
-                    // returning more packets than it was given), `Drop` skips
-                    // returning the slot PID's next outstanding write (fewer),
-                    // `Reorder` returns a write other than the next in-flight
-                    // one. To the mux a reorder inside a slot PID is
-                    // indistinguishable from an in-order read-back (it only
-                    // sees the header slot PID and counts read-backs), so
-                    // `Reorder` takes the ordinary read-back path; `Drop` is
-                    // the ordinary read-back not taken (the write stays in
-                    // flight, the quarantine times out); `Duplicate` is the
-                    // read-back that the model's own drain has nothing to
-                    // deliver for (`ReadBackExpect::Overcount`). The safety
-                    // invariant is asserted after every step throughout.
-                    let duplicate = matches!(op, Op::Duplicate { .. });
+                    // The four read-back operations (#5117, #5122):
+                    // - `ReadBack` returns the next written packet faithfully:
+                    //   its continuity counter is the written counter of the
+                    //   next deliverable sequence (or the legal repeat).
+                    // - `Duplicate` returns a packet whose counter is a
+                    //   *repeat* of an earlier delivered one: the module
+                    //   duplicated a packet, so its counter is not the written
+                    //   counter of the next deliverable sequence, unless the
+                    //   sequence is the legal repeat; the mux must report
+                    //   `Identity` (or `Overcount` past issued) and neither
+                    //   deliver nor advance.
+                    // - `Drop` skips the next deliverable write: no read-back
+                    //   is issued (the write stays owed; the quarantine times
+                    //   out).
+                    // - `Reorder` returns the packet written *after* the next
+                    //   deliverable one (out of order): its counter is the
+                    //   later write's, so the mux must see a skipped counter
+                    //   and report `Identity`.
+                    let is_duplicate = matches!(op, Op::Duplicate { .. });
+                    let is_reorder = matches!(op, Op::Reorder { .. });
                     if matches!(op, Op::Drop { .. }) {
                         // The module drops the picked slot PID's next
                         // outstanding write: no read-back is issued for it. It
@@ -1952,7 +2187,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         continue 'step;
                     }
                     let slot = pick_slot(&mux, &model, pick, &bound_known, step);
-                    if duplicate
+                    if is_duplicate
                         && model
                             .slots
                             .get(&slot)
@@ -1977,23 +2212,31 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     let wm_before = mux.pid_watermark(slot);
                     let drained_before = model.slots.get(&slot).map(|s| s.drained_through);
                     let in_flight_before = model.slots.get(&slot).map(|s| s.in_flight.clone());
-                    // Invariant 6: the lost runs the model holds, as run
-                    // boundaries, decide what the mux's quarantine says: a
-                    // quarantined slot drains on this read-back iff the read-back
-                    // steps over the head run at the drain position (or the drain
-                    // position reached the watermark). `settle` folds a run
-                    // starting at delivered + 1 in `lose_run`, a read-back steps
-                    // over one at the drain position: a model that forgot the
-                    // fold would expect a read-back to be needed where the mux
-                    // already drained (`is_drained_to` walks the runs).
                     let head_run = model.slots.get(&slot).and_then(|s| s.lost.first().copied());
-                    // A read-back of a packet the mux had issued: the slot PID
-                    // it now maps to is the slot PID of the packet. A stale
-                    // read-back (a timed-out previous owner's packet arriving
-                    // after the slot PID was re-bound) needs the slot PID bound
-                    // to a new owner; the mux only drains `complete_read_back`
-                    // on a slot PID with a stream.
-                    let pkt = packet(slot, cc, 0x00);
+                    // The continuity counter the returned packet carries
+                    // (#5122): the written counter of the next deliverable
+                    // sequence for a faithful `ReadBack`; a duplicate returns
+                    // the counter of an earlier write (the previous one); a
+                    // reorder returns the counter of the write after the next
+                    // deliverable one. The slot was never written through the
+                    // mux (seeded): any counter is accepted.
+                    let next_seq = model.next_deliverable(slot);
+                    let written = next_seq.and_then(|seq| model.written_cc(slot, seq));
+                    // `Duplicate` is the module returning a packet again: a
+                    // counter that differs from the written one for the
+                    // sequence it would deliver (the previous counter), so
+                    // the mux reports an identity anomaly. A duplicate the
+                    // *writer* legal (two consecutive identical packets, same
+                    // counter) is a faithful pair of writes and is covered by
+                    // `ReadBack`/`Write`, not by `Duplicate`.
+                    let returned_cc = match (written, is_duplicate, is_reorder) {
+                        (Some(w), false, false) => w,
+                        (Some(w), true, false) => w.wrapping_sub(1) & 0x0F,
+                        (Some(w), false, true) => w.wrapping_add(1) & 0x0F,
+                        (None, _, _) => cc,
+                        (Some(w), true, true) => w.wrapping_sub(1) & 0x0F,
+                    };
+                    let pkt = packet(slot, returned_cc, 0x00);
                     // The model's verdict for this read-back comes first: it
                     // consumes the slot PID's stale credit (a timed-out owner's
                     // late packet) before answering the current owner's write
@@ -2031,7 +2274,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         } else {
                             Vec::new()
                         };
-                    let (expect, expected_origin) = model.read_back(slot);
+                    let (expect, expected_origin) = model.read_back(slot, returned_cc);
                     let mut delivered_vec = Vec::new();
                     let verdict = mux
                         .read_back_into(&pkt, |d| delivered_vec.push(d))
@@ -2095,7 +2338,7 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                              delivered to {delivered:?}"
                             );
                         }
-                        ReadBackExpect::Current => {
+                        ReadBackExpect::Current { .. } => {
                             assert_eq!(
                                 verdict,
                                 ReadBack::Delivered,
@@ -2142,6 +2385,43 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                                 "step {step} ({op:?}): read_back on slot PID {slot} delivered \
                              {delivered:?} but the model's selection expects {expected:?}"
                             );
+                        }
+                        ReadBackExpect::Identity { expected, got } => {
+                            out.identity_anomalies += 1;
+
+                            assert_eq!(
+                                verdict,
+                                ReadBack::Identity {
+                                    slot_pid: slot,
+                                    expected: mpeg_ts::ts::ContinuityCounter::try_new(expected)
+                                        .expect("4-bit counter"),
+                                    got: mpeg_ts::ts::ContinuityCounter::try_new(got)
+                                        .expect("4-bit counter"),
+                                },
+                                "step {step} ({op:?}): slot PID {slot}: the model expects an \
+                             identity anomaly (#5122) but the mux returned {verdict:?}"
+                            );
+                            assert!(
+                                delivered.is_empty(),
+                                "step {step} ({op:?}): slot PID {slot}: an identity anomaly \
+                             read-back was delivered to {delivered:?}"
+                            );
+                            // The anomaly must not advance the drain or release a
+                            // quarantine: the model's drain position and the mux's
+                            // quarantine are unchanged by it.
+                            assert_eq!(
+                                model.slots.get(&slot).map(|s| s.drained_through),
+                                drained_before,
+                                "step {step} ({op:?}): slot PID {slot}: an identity anomaly \
+                             read-back moved the model's drain position"
+                            );
+                            if was_quarantined {
+                                assert!(
+                                    mux.is_pid_quarantined(slot),
+                                    "step {step} ({op:?}): slot PID {slot}: an identity \
+                                 anomaly read-back released the quarantine"
+                                );
+                            }
                         }
                         ReadBackExpect::Overcount => {
                             assert_eq!(
@@ -2230,8 +2510,12 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         out.cat_read_backs += 1;
                     }
                     swept = Some(slot);
-                    swept_stale =
-                        matches!(expect, ReadBackExpect::Stale | ReadBackExpect::Overcount);
+                    swept_stale = matches!(
+                        expect,
+                        ReadBackExpect::Stale
+                            | ReadBackExpect::Overcount
+                            | ReadBackExpect::Identity { .. }
+                    );
                     if model.is_cam_input_slot(&mux, slot) {
                         out.cam_input_read_backs += 1;
                     }
@@ -2407,15 +2691,20 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     }
                 }
                 Op::WriteCat { src } => {
-                    let pkt = packet(mpeg_ts::pid::well_known::CAT, cc, 0x01);
+                    let pkt = packet(mpeg_ts::pid::well_known::CAT, 0, 0x01);
                     let mut o = Vec::new();
-                    cc = cc.wrapping_add(1);
                     if let Ok((WriteOutcome::Written { .. }, seq)) =
                         mux.write_source_cat(src_of(src), &pkt, &mut o)
                     {
                         let seq = seq.expect("step {step}: the synthesised CAT carries a sequence");
                         assert_eq!(seq.slot_pid(), mpeg_ts::pid::well_known::CAT);
-                        model.write(seq, src, mpeg_ts::pid::well_known::CAT);
+                        // The synthesised CAT stream carries its own generated
+                        // continuity counter: the model takes the counter of
+                        // the last emitted packet from the bytes.
+                        let cat_pkt: &[u8; TS_PACKET_SIZE] = o[o.len() - TS_PACKET_SIZE..]
+                            .try_into()
+                            .expect("a whole CAT packet");
+                        model.write(seq, src, mpeg_ts::pid::well_known::CAT, cat_pkt);
                         out.writes += 1;
                         out.cam_input_writes += 1;
                     }
@@ -2424,13 +2713,13 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                     // Write on the EMM PID of the CAT the model supplied for this
                     // source (`EMM` when it has none registered).
                     let emm = model.source_emm(src).unwrap_or(EMM);
-                    let pkt = packet(emm, cc, 0x77);
-                    cc = cc.wrapping_add(1);
+                    let emm_cc = model.stream_cc(src, emm);
+                    let pkt = packet(emm, emm_cc, 0x77);
                     if let Ok((_, WriteOutcome::Written { .. }, seq)) =
                         mux.write_packet(src_of(src), &pkt)
                     {
                         let seq = seq.expect("step {step}: an EMM PID carries a sequence");
-                        model.write(seq, src, emm);
+                        model.write(seq, src, emm, &pkt);
                         out.writes += 1;
                         out.cam_input_writes += 1;
                     }

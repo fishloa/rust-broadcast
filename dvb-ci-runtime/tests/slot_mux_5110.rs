@@ -330,7 +330,9 @@ fn read_back_skips_sequences_reported_lost() {
         mux.is_pid_quarantined(slot_pid),
         "seq 3 is still in flight after one read-back and one loss"
     );
-    let _ = mux.read_back(&packet(slot_pid, 1, 0)).unwrap();
+    // Seq 3's written packet carried continuation counter 2 (#5122): the
+    // read-back must carry the counter written for the sequence it answers.
+    let _ = mux.read_back(&packet(slot_pid, 2, 0)).unwrap();
     assert!(
         !mux.is_pid_quarantined(slot_pid),
         "the second read-back covers seq 3; quarantine releases"
@@ -660,8 +662,9 @@ fn release_expired_names_the_timeout_releases() {
         "the first read-back is the timed-out owner's stale packet"
     );
     // The new owner's packet comes back next: drained, before its timeout.
+    // Its written packet carried continuation counter 0 (#5122).
     assert_eq!(
-        mux.read_back_into(&packet(slot_pid2, 1, 0), |_| {})
+        mux.read_back_into(&packet(slot_pid2, 0, 0), |_| {})
             .unwrap(),
         ReadBack::Delivered
     );
@@ -734,7 +737,7 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
     add(&mut mux, holder, SRC, &pmt(7, SHARED, ECM));
     assert_eq!(mux.slot_pid(SRC, SHARED), Some(slot_pid));
     let s6 = mux
-        .write_packet_into(SRC, &packet(SHARED, 2, 0x22), &mut buf)
+        .write_packet_into(SRC, &packet(SHARED, 5, 0x22), &mut buf)
         .unwrap()
         .unwrap();
     assert_eq!(s6.counter(), 6, "the stream counter continues");
@@ -760,6 +763,8 @@ fn stale_credit_excludes_lost_counters_in_the_public_api() {
         );
     }
     // The new owner's own packet 6 comes back: delivered, and it drains.
+    // Its written packet carried continuation counter 5 (#5122: the counter
+    // the old owner's last packet, counter 4, incremented to).
     assert_eq!(
         mux.read_back_into(&packet(slot_pid, 5, 0), |_| {}).unwrap(),
         ReadBack::Delivered
@@ -863,7 +868,7 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
     );
     assert_eq!(mux.slot_pid(OTHER, SHARED), Some(slot_pid));
     let p4 = mux
-        .write_packet_into(OTHER, &packet(SHARED, 0, 0x22), &mut buf)
+        .write_packet_into(OTHER, &packet(SHARED, 3, 0x22), &mut buf)
         .unwrap()
         .unwrap();
     assert_eq!(p4.counter(), 4);
@@ -894,7 +899,9 @@ fn timeout_rebind_stale_read_back_does_not_drain_the_next_owner() {
             "the 3 stale read-backs must not drain the new owner's packet 4"
         );
     }
-    // Packet 4 itself comes back: delivered, and it drains.
+    // Packet 4 itself comes back: delivered, and it drains. Its written
+    // packet carried continuation counter 3 (#5122: the old owner's last
+    // packet, counter 2, incremented to).
     assert_eq!(
         mux.read_back_into(&packet(slot_pid, 3, 0), |_| {}).unwrap(),
         ReadBack::Delivered

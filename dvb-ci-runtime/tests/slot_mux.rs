@@ -322,7 +322,10 @@ fn shared_pid_delivered_once_per_service_and_written_once() {
     add_service(&mut mux, SRC, &pmt_section(&p3)).unwrap();
     add_service(&mut mux, SRC, &pmt_section(&p4)).unwrap();
     let pcr = Pid::from_const(0x0200);
-    let pkt = packet(pcr, 3, 0x44);
+    // The PCR PID 0x0200 was written above with counter 7; the next packet
+    // on that slot PID carries counter 8 (`#5122`: the read-back identity
+    // check compares each returned counter with the one written).
+    let pkt = packet(pcr, 8, 0x44);
     let (out, outcome, _) = mux.write_packet(SRC, &pkt).unwrap();
     assert!(matches!(outcome, WriteOutcome::Written { .. }));
     let delivered = mux.read_back(&out).unwrap();
@@ -1148,12 +1151,26 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
     let phase = Arc::new(AtomicUsize::new(0));
     let stop = Arc::new(AtomicBool::new(false));
     let iterations = Arc::new(AtomicUsize::new(0));
+    // The source stream's continuity counter, advanced per written packet
+    // (`#5122`): the read-back identity check compares each returned packet
+    // with the counter written for its sequence, so a conforming caller
+    // writes one continuous counter stream per source PID.
+    let stream_cc = Arc::new(AtomicUsize::new(0));
+    // The two workers write and read back one shared source stream: the
+    // write and the read-back of one packet must not interleave with the
+    // other worker's (a read-back returns the stream's next undelivered
+    // packet in write order, #5122), so a per-stream mutex serialises
+    // those two calls while the outer `RwLock` still lets both hold a read
+    // lock together for the selection check.
+    let serial = Arc::new(std::sync::Mutex::new(()));
 
     let worker = |tag: u8| {
         let lock = Arc::clone(&lock);
         let phase = Arc::clone(&phase);
         let stop = Arc::clone(&stop);
         let iterations = Arc::clone(&iterations);
+        let stream_cc = Arc::clone(&stream_cc);
+        let serial = Arc::clone(&serial);
         std::thread::spawn(move || {
             let mut i = 0u8;
             loop {
@@ -1173,14 +1190,20 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
                     selected, expected,
                     "phase {p} selection is the one the phase states"
                 );
-                // Write path: write_packet under the same read lock.
-                let pkt = packet(SHARED, i, 0x10 + tag);
+                // Write path: write_packet under the same read lock, with
+                // the read-back of one packet serialised against the other
+                // worker. The source's continuity counter advances per
+                // packet; the two workers draw from one shared counter.
+                let serial_guard = serial.lock().unwrap();
+                let cc = (stream_cc.fetch_add(1, Ordering::SeqCst) & 0x0F) as u8;
+                let pkt = packet(SHARED, cc, 0x10 + tag);
                 let (out, outcome, _) = guard.write_packet(SRC, &pkt).unwrap();
                 assert!(matches!(outcome, WriteOutcome::Written { .. }));
                 // Read-back under the same read lock: a packet is delivered
-                // to the selected services of its source that list the PID,
+                // to the selected services of its source that lists the PID,
                 // never to one that was not selected at this read-back.
                 let deliveries = guard.read_back(&out).unwrap();
+                drop(serial_guard);
                 let got: std::collections::BTreeSet<ServiceKey> =
                     deliveries.iter().map(|d| d.service).collect();
                 assert_eq!(
@@ -1242,7 +1265,8 @@ fn slot_mux_shared_through_rwlock_across_two_threads() {
 
     // After both phases: only B is selected and receives the shared PID.
     let guard = lock.read().unwrap();
-    let pkt = packet(SHARED, 0, 0x33);
+    let cc = (stream_cc.fetch_add(1, Ordering::SeqCst) & 0x0F) as u8;
+    let pkt = packet(SHARED, cc, 0x33);
     let (out, _, _) = guard.write_packet(SRC, &pkt).unwrap();
     let delivered = guard.read_back(&out).unwrap();
     assert_eq!(delivered.len(), 1);

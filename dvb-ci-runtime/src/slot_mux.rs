@@ -145,17 +145,32 @@
 //! - a module returning **more** packets is clamped: **the drain position
 //!   never advances past what was issued** (#5117). A read-back with nothing
 //!   left to deliver is returned as [`ReadBack::Overcount`], is delivered to
-//!   **no** service, and advances nothing, so it can never release a
-//!   quarantine early or hand a packet to an owner that does not own it. A
-//!   host feeds the module the slot's output once per forwarded packet and
-//!   calls `read_back_with` once per returned packet.
+//!   **no** service, and advances nothing, so it cannot release a quarantine
+//!   early. A host feeds the module the slot's output once per forwarded
+//!   packet and calls `read_back_with` once per returned packet.
 //!
-//! What the clamp cannot tell apart is recorded on [`ReadBack::Overcount`]:
-//! a module that duplicates one packet and drops another returns one
-//! read-back per write, indistinguishable from a conforming module. An
-//! anomaly costs accounting accuracy, never a misdelivery: a slot PID that is
-//! neither bound nor quarantined has nothing in flight, and no packet is ever
-//! delivered to an owner it does not belong to.
+//! **The clamp only bounds a net excess.** A module that duplicates one
+//! packet and drops another returns one read-back per write, and counting
+//! read-backs cannot tell that substitution from a conforming return -- so
+//! the counting clamp alone would let a quarantine release early and a
+//! genuinely late packet of the old owner reach the slot PID's next owner.
+//! What counting lacks the returned packet carries: its
+//! `continuity_counter` (ISO/IEC 13818-1 §2.4.3.3), which descrambling
+//! leaves untouched. Per slot PID the mux learns the counter from what it
+//! **wrote** and compares it with each read-back (#5122): a repeated counter
+//! (a duplicate) or a skipped one (a drop) is [`ReadBack::Identity`],
+//! delivered to **no** service and advancing nothing, exactly like
+//! `Overcount`. The counter is compared with the one written for the
+//! sequence, not with a derived "previous + one", so the construction rules
+//! that keep a conforming stream quiet hold by construction: a no-payload
+//! packet (`adaptation_field_control` `'10'`) does not increment the
+//! counter; a duplicate the writer sends with the same counter is legal for
+//! at most one repeat; the null PID (`0x1FFF`) has no continuity; a
+//! `discontinuity_indicator` (or, as a real capture may, an unflagged counter
+//! jump) is written as-is and matched. **The window:** the counter is 4 bits
+//! and wraps every 16 packets, so a fault pair wider than a 16-packet window,
+//! whose duplicate and drop cancel modulo 16, is not seen by the counter
+//! either.
 //!
 //! A read-back is classified ([`ReadBack`], #5115): a write of the slot
 //! PID's **current** owner is `ReadBack::Delivered` (delivered to each
@@ -163,12 +178,14 @@
 //! PID is the CAM's own input); a read-back while the slot PID still owes
 //! stale credit is `ReadBack::Stale` (below) and delivered to **no**
 //! service; a read-back beyond what the slot PID issued is
-//! `ReadBack::Overcount` (above) and delivered to **no** service; otherwise
+//! `ReadBack::Overcount` (above) and delivered to **no** service; a
+//! read-back whose continuity counter is not the written one is
+//! `ReadBack::Identity` (above) and delivered to **no** service; otherwise
 //! `ReadBack::Undelivered`. A host that does its own read-back must not
-//! deliver a stale or overcount packet as the current owner's data:
-//! [`read_back_into`](CiSlotMux::read_back_into) says which one it is, and
-//! [`read_back`](CiSlotMux::read_back) /
-//! [`read_back_with`](CiSlotMux::read_back_with) already drop both.
+//! deliver a stale, overcount or identity packet as the current owner's
+//! data: [`read_back_into`](CiSlotMux::read_back_into) says which one it
+//! is, and [`read_back`](CiSlotMux::read_back) /
+//! [`read_back_with`](CiSlotMux::read_back_with) already drop them.
 //!
 //! Lost counters are kept as disjoint ranges ahead of the drain position
 //! (one `LostRun` per reported run, merged in place), so a long stall with a
@@ -398,7 +415,7 @@ use dvb_si::tables::{SectionBits, SectionVersion};
 use mpeg_ts::mux::SectionPacketiser;
 use mpeg_ts::pid::Pid;
 use mpeg_ts::pid::well_known::{CAT as CAT_PID, NULL as NULL_PID};
-use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
+use mpeg_ts::ts::{ContinuityCounter, TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
 
 use crate::dataplane::{CiDataDevice, write_and_drain_progress, write_progress};
 use crate::device::CaDevice;
@@ -1361,7 +1378,8 @@ impl PreparedCaPmt {
 }
 
 /// What a slot packet read back from the module became
-/// ([`CiSlotMux::read_back_with`], [`CiSlotMux::read_back`], #5115, #5117).
+/// ([`CiSlotMux::read_back_with`], [`CiSlotMux::read_back`], #5115, #5117,
+/// #5122).
 ///
 /// A read-back is in write order per slot PID while the module conforms, so
 /// the mux knows which write it answers. Neither EN 50221 nor a conforming
@@ -1369,9 +1387,14 @@ impl PreparedCaPmt {
 /// a watermarking or transcoding CICAM to insert, delete or change packets;
 /// base EN 50221 states no packet order): the mux never advances its drain
 /// position past what it issued (#5117), and a read-back beyond that is
-/// reported here as an anomaly instead of being consumed. Four cases are
-/// told apart so the host never receives a late packet of a previous owner,
-/// or a duplicate, as the current owner's data:
+/// reported here as an anomaly instead of being consumed. The returned
+/// packet's `continuity_counter` is compared with the counter the stream
+/// **wrote** for the sequence it would deliver (ISO/IEC 13818-1 §2.4.3.3,
+/// #5122): a duplicated packet shows a repeated counter and a dropped one a
+/// skipped counter, so a module that duplicates one packet and drops another
+/// -- whose read-back counts still match -- is still seen. Cases told apart
+/// so the host never receives a late packet of a previous owner, or a
+/// duplicate, as the current owner's data:
 ///
 /// - delivered to one or more selected services of its source
 ///   ([`ReadBack::Delivered`], the mux only);
@@ -1379,6 +1402,8 @@ impl PreparedCaPmt {
 ///   belongs to no current owner ([`ReadBack::Stale`]);
 /// - overcount: a read-back beyond what the slot PID issued -- the module
 ///   returned a duplicate or an inserted packet ([`ReadBack::Overcount`]);
+/// - identity: the returned counter is not the written one ([`ReadBack::Identity`],
+///   #5122);
 /// - nothing: a slot PID no selection lists, a CAT/EMM packet (never
 ///   delivered to a service), or a packet with no outstanding write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1419,9 +1444,46 @@ pub enum ReadBack {
     /// stays held (it can only time out, the safe direction). The host
     /// should report this: the module is not returning what it was given,
     /// which is a hardware or module fault.
+    ///
+    /// This detects a **net excess** only. A module whose duplicates and
+    /// drops cancel out within one quarantine window returns one read-back
+    /// per write; counting cannot tell that substitution from a conforming
+    /// return, so the quarantine can release early and a late packet can
+    /// then be delivered to the slot PID's next owner.
     Overcount {
         /// The slot PID the packet carried.
         slot_pid: Pid,
+    },
+    /// The returned packet's `continuity_counter` is not the one the stream
+    /// **wrote** for the sequence it would deliver (#5122): the module did
+    /// not return a faithful echo of what it was given. A duplicated packet
+    /// shows a repeated counter and a dropped one a skipped counter; a module
+    /// that duplicates one packet and drops another -- whose read-back
+    /// counts still match -- is caught here, which counting alone cannot do.
+    /// The packet is delivered to **no** service and advances nothing, so a
+    /// quarantine it would otherwise have released early stays held. The
+    /// host should report it: the module is corrupting the slot stream.
+    ///
+    /// **The window:** the counter is 4 bits and wraps every 16 packets of
+    /// the slot PID (ISO/IEC 13818-1 §2.4.3.3), so the comparison against the
+    /// written counter detects an anomaly within a 16-packet window and not
+    /// a wider one: a pair of faults far enough apart for the counter to
+    /// wrap back to the expected value is not detected. The counter is
+    /// compared with the one **written** for the sequence, so the rules that
+    /// keep a conforming stream quiet hold by construction: a no-payload
+    /// packet (`adaptation_field_control` `'10'`) leaves the counter as the
+    /// writer sent it; a duplicate the writer sends with the same counter is
+    /// delivered (both writes carried it); the null PID (`0x1FFF`) has no
+    /// continuity; a signalled `discontinuity_indicator` is written as-is and
+    /// matched.
+    Identity {
+        /// The slot PID the packet carried.
+        slot_pid: Pid,
+        /// The `continuity_counter` the stream wrote for the sequence the
+        /// read-back would deliver.
+        expected: ContinuityCounter,
+        /// The `continuity_counter` the packet carried.
+        got: ContinuityCounter,
     },
     /// The slot PID had no write in flight for this packet: never written,
     /// or a slot PID nothing wrote. No service sees a packet in this case:
@@ -1439,6 +1501,7 @@ impl ReadBack {
             Self::Delivered => "delivered",
             Self::Stale { .. } => "stale",
             Self::Overcount { .. } => "overcount",
+            Self::Identity { .. } => "identity",
             Self::Undelivered => "undelivered",
         }
     }
@@ -1738,6 +1801,17 @@ fn unpack_seq(value: u64) -> (Pid, u64) {
     )
 }
 
+/// The read-back identity window, in written packets: the
+/// `continuity_counter` is 4 bits and wraps every 16 packets of a PID
+/// (ISO/IEC 13818-1 §2.4.3.3), so the check compares each returned packet
+/// against the counter last written for its sequence and holds the last
+/// [`IDENTITY_WINDOW`] written counters by write sequence.
+const IDENTITY_WINDOW: usize = 16;
+
+/// Offset of the scrambling/AFC/CC byte within the 4-byte TS header
+/// (ISO/IEC 13818-1 §2.4.3.2 Table 2-2, byte 3).
+const TS_HEADER_CC_BYTE: usize = 3;
+
 /// A run of lost write counters, inclusive on both ends.
 ///
 /// Losses arrive as contiguous runs (a failed batched write reports a range
@@ -1748,6 +1822,69 @@ fn unpack_seq(value: u64) -> (Pid, u64) {
 struct LostRun {
     start: u64,
     end: u64,
+}
+
+/// The `continuity_counter` of a returned packet's header
+/// (ISO/IEC 13818-1 §2.4.3.3: bits `[3:0]` of header byte 3).
+fn returned_cc(packet: &[u8; TS_PACKET_SIZE]) -> ContinuityCounter {
+    ContinuityCounter::from_wire_masked(packet[TS_HEADER_CC_BYTE])
+}
+
+/// One written packet remembered for the read-back identity check.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct RingEntry {
+    /// The write counter of the packet (never `0`).
+    counter: u64,
+    /// Its continuity counter as written.
+    cc: ContinuityCounter,
+}
+
+/// One slot PID's read-back identity window (ISO/IEC 13818-1 §2.4.3.3).
+///
+/// The expectation is what the stream **wrote**: for each of the last
+/// [`IDENTITY_WINDOW`] write sequences `recent` holds the `continuity_counter`
+/// the packet of that sequence carried. A read-back is compared with the
+/// counter written for the sequence it would deliver -- not with a derived
+/// "previous plus one", so the counter rules that keep a conforming stream
+/// quiet are honoured by construction:
+///
+/// - a packet with no payload (`adaptation_field_control` `'10'`) does not
+///   increment the counter: it carries whatever it carried, and the next
+///   payload packet carries what the writer sent;
+/// - a duplicate the **writer** sends ("two, and only two", §2.4.3.3) has
+///   both packets carrying the same counter; both are delivered because both
+///   match what was written;
+/// - the null PID (`0x1FFF`) has no continuity and is not tracked;
+/// - a source whose own stream has a `discontinuity_indicator` (or, as a
+///   real capture may, an unflagged counter jump) is written as-is and the
+///   read-back matches it: the comparison is with the written counter, so a
+///   source-side anomaly is not reported as a module fault.
+///
+/// A module that duplicates one packet and drops another returns a counter
+/// that is not the one written for the sequence it would deliver, and is
+/// caught by the comparison.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct ReadIdentity {
+    /// At least one packet has been written through the mux (before it the
+    /// identity is unconstrained: a seeded stream whose writes were never
+    /// observed).
+    started: bool,
+}
+
+/// What one read-back's continuity counter was checked against.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum IdentityVerdict {
+    /// The returned packet is a faithful echo of the write at the drain
+    /// position (its counter is the written one).
+    Faithful,
+    /// The returned packet is not a faithful echo: its counter repeats an
+    /// earlier one or skips the expected one.
+    Misplaced {
+        /// The counter the stream wrote for the delivered sequence.
+        expected: ContinuityCounter,
+        /// The counter the read-back carried.
+        got: ContinuityCounter,
+    },
 }
 
 /// What one read-back on a slot PID's stream was: a write of its current
@@ -1766,6 +1903,16 @@ enum ReadBackKind {
     /// returned more packets than it was given. Consumed as an anomaly
     /// (advancing nothing, delivered to no service) (#5117).
     Overcount,
+    /// The returned packet's continuity counter is not the one written for
+    /// the sequence it would deliver (#5122): the returned stream is not a
+    /// faithful echo of the written one. Consumed as an anomaly (advancing
+    /// nothing, delivered to no service), exactly as `Overcount`.
+    Identity {
+        /// The continuity counter the written stream expects.
+        expected: ContinuityCounter,
+        /// The continuity counter the read-back carried.
+        got: ContinuityCounter,
+    },
     /// The stream was never written: nothing is outstanding and the module
     /// cannot have seen a write to return.
     Undelivered,
@@ -1782,6 +1929,15 @@ enum ReadBackVerdict {
     /// A read-back beyond what the slot PID issued (#5117): an overcount
     /// anomaly, delivered to no service.
     Overcount,
+    /// The returned header is not the continuity counter written for the
+    /// sequence it would deliver (#5122): an identity anomaly, delivered to
+    /// no service.
+    Identity {
+        /// The expected counter.
+        expected: ContinuityCounter,
+        /// The returned counter.
+        got: ContinuityCounter,
+    },
     /// Nothing outstanding: delivered to no service.
     Undelivered,
 }
@@ -1813,12 +1969,16 @@ enum ReadBackVerdict {
 /// packet would otherwise have released early stays held (it can only time
 /// out, the safe direction).
 ///
-/// The anomaly cannot tell a *duplicate* from an *insertion*: a read-back
-/// with no write behind it is reported as an overcount either way. A module
-/// that duplicates one packet and drops another returns one read-back per
-/// write, indistinguishable from a conforming module (both are two read-backs
-/// for two writes); that limit is stated where the host meets it, on
-/// [`ReadBack::Overcount`] and in the crate module docs.
+/// The overcount anomaly cannot tell a *duplicate* from an *insertion*: a
+/// read-back with no write behind it is reported as an overcount either way.
+/// A module that duplicates one packet and drops another returns one
+/// read-back per write, which counting cannot tell from a conforming return;
+/// the returned `continuity_counter` does tell it: `identity` holds the
+/// counter written for each of the last [`IDENTITY_WINDOW`] write sequences
+/// and [`StreamState::identity_of`] compares each read-back with it
+/// (#5122): a repeated counter (a duplicate) or a skipped one (a drop) is
+/// [`ReadBackKind::Identity`], delivered to no service and advancing
+/// nothing exactly as `Overcount`.
 ///
 /// The read-back path touches only this state: one map lookup, compares on
 /// `stale`/`delivered`/`issued`, a peek at the head run
@@ -1842,6 +2002,14 @@ struct StreamState {
     /// `VecDeque` so the head run is dropped in O(1) (`pop_front`) when a
     /// read-back or `settle` steps over it (#5110 rev F-6).
     lost: VecDeque<LostRun>,
+    /// The read-back identity expectation, learnt from the packets
+    /// **written** on the slot PID (ISO/IEC 13818-1 §2.4.3.3) and compared
+    /// with each read-back (#5122). Reset with the stream.
+    identity: ReadIdentity,
+    /// The last [`IDENTITY_WINDOW`] written packets, indexed by
+    /// `counter % IDENTITY_WINDOW`: the counter and header written for the
+    /// sequence a read-back would deliver.
+    recent: [Option<RingEntry>; IDENTITY_WINDOW],
 }
 
 impl StreamState {
@@ -1912,6 +2080,53 @@ impl StreamState {
         }
     }
 
+    /// Record one **written** packet on this stream in write order: its
+    /// `continuity_counter` (ISO/IEC 13818-1 §2.4.3.3) is stored in `recent`
+    /// at `counter % IDENTITY_WINDOW`, so a read-back of that sequence is
+    /// compared with what this stream **wrote**.
+    ///
+    /// The counter rules need no special case because the comparison is with
+    /// the written counter, not with a derived one: a no-payload packet
+    /// (`adaptation_field_control` `'10'`) carries the counter it carries,
+    /// a writer duplicate carries the same counter twice, a signalled
+    /// `discontinuity_indicator` (or a source-side counter jump) is written
+    /// as-is, and the read-back matches each of them.
+    fn record_write(&mut self, counter: u64, header: &TsHeader) {
+        let cc = header.continuity_counter;
+        self.identity.started = true;
+        self.recent[(counter as usize) % IDENTITY_WINDOW] = Some(RingEntry { counter, cc });
+    }
+
+    /// The counter written for the write sequence `target`: the `recent`
+    /// entry for it. `None` when the write is older than the window.
+    fn expected_counter(&self, target: u64) -> Option<ContinuityCounter> {
+        let entry =
+            self.recent[(target as usize) % IDENTITY_WINDOW].filter(|e| e.counter == target)?;
+        Some(entry.cc)
+    }
+
+    /// Check one read-back's continuity counter against the written stream
+    /// for the sequence `target` it would deliver (ISO/IEC 13818-1 §2.4.3.3).
+    ///
+    /// The returned counter is faithful when it equals the counter the
+    /// stream **wrote** for `target` (the `recent` ring). Otherwise it is
+    /// `Misplaced`: a repeated counter (a duplicate or a late packet) or a
+    /// skipped one (a drop), so the returned stream is not a faithful echo
+    /// of the written one.
+    ///
+    /// Unconstrained (`Faithful`): a stream with no observed write
+    /// (`started == false`, a seeded stream whose writes were never seen),
+    /// and a written sequence no longer in the [`IDENTITY_WINDOW`] ring.
+    fn identity_of(&self, target: u64, got: ContinuityCounter) -> IdentityVerdict {
+        if !self.identity.started {
+            return IdentityVerdict::Faithful;
+        }
+        match self.expected_counter(target) {
+            Some(expected) if got != expected => IdentityVerdict::Misplaced { expected, got },
+            _ => IdentityVerdict::Faithful,
+        }
+    }
+
     /// Advance the drain position by one delivered sequence (#5110): the
     /// packet a read-back returned is the next counter after `delivered` that
     /// was not reported lost (read-back is in write order per slot PID, and a
@@ -1933,11 +2148,28 @@ impl StreamState {
         self.delivered = next.min(self.issued);
     }
 
-    /// Take one read-back on this stream (#5110, #5115, #5117). Stale credit
-    /// is consumed first (a timed-out owner's late packets were written
-    /// before the current owner's and the loop-through returns them first);
-    /// then the stream's next undelivered write is delivered. A read-back
-    /// with nothing left to deliver is an anomaly the drain does not consume:
+    /// The sequence the next current-owner read-back would deliver (stepping
+    /// over a lost run at `delivered + 1`): what the identity check compares
+    /// against. `None` when nothing is outstanding.
+    fn next_deliverable(&self) -> Option<u64> {
+        if self.delivered >= self.issued {
+            return None;
+        }
+        let mut next = self.delivered.saturating_add(1);
+        if let Some(head) = self.lost.front().copied()
+            && head.start <= next
+        {
+            next = head.end.saturating_add(1);
+        }
+        Some(next.min(self.issued))
+    }
+
+    /// Take one read-back on this stream (#5110, #5115, #5117, #5122): stale
+    /// credit is consumed first (a timed-out owner's late packets were
+    /// written before the current owner's and the loop-through returns them
+    /// first); then the stream's next undelivered write is checked against
+    /// what was written and delivered. A read-back with nothing left to
+    /// deliver is an anomaly the drain does not consume:
     ///
     /// - [`ReadBackKind::Overcount`] when the stream has issued writes (the
     ///   module returned more packets than it was given: a duplicate or an
@@ -1945,9 +2177,13 @@ impl StreamState {
     /// - [`ReadBackKind::Undelivered`] on a slot PID nothing was ever written
     ///   to (the module cannot be returning a write the mux never issued).
     ///
-    /// No anomaly advances `delivered` and none is delivered to a service, so
-    /// a quarantine the slot PID carries is never released by one early.
-    fn read_back(&mut self) -> ReadBackKind {
+    /// The identity check (`identity_of`) runs on the next undelivered
+    /// write: a returned packet whose continuity counter is not the written
+    /// one is [`ReadBackKind::Identity`], an anomaly the drain does not
+    /// consume (nothing advances, nothing is delivered, exactly as for
+    /// `Overcount`, so a quarantine the slot PID carries is not released
+    /// early by it).
+    fn read_back(&mut self, got: ContinuityCounter) -> ReadBackKind {
         if self.stale > 0 {
             self.stale -= 1;
             if self.stale == 0 {
@@ -1955,9 +2191,16 @@ impl StreamState {
             }
             return ReadBackKind::Stale;
         }
-        if self.delivered < self.issued {
-            self.deliver_one();
-            return ReadBackKind::Delivered;
+        if let Some(target) = self.next_deliverable() {
+            return match self.identity_of(target, got) {
+                IdentityVerdict::Faithful => {
+                    self.deliver_one();
+                    ReadBackKind::Delivered
+                }
+                IdentityVerdict::Misplaced { expected, got } => {
+                    ReadBackKind::Identity { expected, got }
+                }
+            };
         }
         if self.issued == 0 {
             return ReadBackKind::Undelivered;
@@ -2256,10 +2499,21 @@ impl SeqStreams {
     fn complete_read_back(
         &mut self,
         slot_pid: Pid,
+        got: ContinuityCounter,
     ) -> Option<(ReadBackKind, Option<(SourceId, Pid)>)> {
         let stream = self.streams.get_mut(&slot_pid)?;
         let origin = stream.stale_origin;
-        Some((stream.read_back(), origin))
+        Some((stream.read_back(got), origin))
+    }
+
+    /// Record one written packet on `slot_pid`'s stream (creating the stream
+    /// when needed): its continuity-counter identity for the read-back check
+    /// (#5122). `counter` is the sequence the write was issued.
+    fn record_write(&mut self, slot_pid: Pid, counter: u64, header: &TsHeader) {
+        self.streams
+            .entry(slot_pid)
+            .or_default()
+            .record_write(counter, header);
     }
 
     /// A `(source, pid)` was bound to `slot_pid` (see
@@ -2411,20 +2665,26 @@ impl SharedDrain {
     /// anomaly read-back beyond the issued position (#5117) likewise never
     /// drains a quarantine: it advanced no sequence, so it cannot complete
     /// the watermark, and it is reported as [`ReadBackVerdict::Overcount`].
-    fn complete_read_back(&mut self, slot_pid: Pid) -> ReadBackVerdict {
-        let verdict = match self.seqs.complete_read_back(slot_pid) {
+    fn complete_read_back(&mut self, slot_pid: Pid, got: ContinuityCounter) -> ReadBackVerdict {
+        let verdict = match self.seqs.complete_read_back(slot_pid, got) {
             Some((ReadBackKind::Delivered, _)) => ReadBackVerdict::Current,
             Some((ReadBackKind::Stale, origin)) => ReadBackVerdict::Stale(origin),
             Some((ReadBackKind::Overcount, _)) => ReadBackVerdict::Overcount,
+            Some((ReadBackKind::Identity { expected, got }, _)) => {
+                ReadBackVerdict::Identity { expected, got }
+            }
             _ => ReadBackVerdict::Undelivered,
         };
-        // A stale read-back (a timed-out owner's late packet) or an overcount
-        // anomaly (a read-back beyond the issued position) drains nothing, so
-        // neither can release the current owner's quarantine. Any other
+        // A stale read-back (a timed-out owner's late packet), an overcount
+        // anomaly (a read-back beyond the issued position) or an identity
+        // anomaly (a counter that is not the written one) drains nothing, so
+        // none can release the current owner's quarantine. Any other
         // read-back may be the one that completes the watermark.
         if !matches!(
             verdict,
-            ReadBackVerdict::Stale(_) | ReadBackVerdict::Overcount
+            ReadBackVerdict::Stale(_)
+                | ReadBackVerdict::Overcount
+                | ReadBackVerdict::Identity { .. }
         ) {
             let drained = match self.pid_quarantine.get(&slot_pid) {
                 Some(e) => self.seqs.is_drained(slot_pid, e.watermark),
@@ -4489,7 +4749,7 @@ impl CiSlotMux {
         let cc = lock_shared(&self.shared).cat_cc;
         Some(SectionPacketiser::with_continuity(
             CAT_PID,
-            mpeg_ts::ts::ContinuityCounter::from_wire_masked(cc),
+            ContinuityCounter::from_wire_masked(cc),
         ))
     }
 
@@ -4514,7 +4774,7 @@ impl CiSlotMux {
         let mut shared = lock_shared(&self.shared);
         let mut packetiser = SectionPacketiser::with_continuity(
             CAT_PID,
-            mpeg_ts::ts::ContinuityCounter::from_wire_masked(shared.cat_cc),
+            ContinuityCounter::from_wire_masked(shared.cat_cc),
         );
         self.extend_cat(&mut packetiser, out);
         shared.cat_cc = packetiser.continuity_counter().value();
@@ -4814,6 +5074,20 @@ impl CiSlotMux {
         lock_shared(&self.shared).seqs.next(slot_pid)
     }
 
+    /// Record the continuity-counter identity of the packet written under
+    /// `seq` on `slot_pid` (a slot PID other than the null PID, which has no
+    /// CC continuity): `header` is its written header and `body` its bytes
+    /// after the 4-byte header. The read-back check compares each returned
+    /// packet with this (#5122).
+    fn record_write_identity(&self, slot_pid: Pid, seq: PacketSeq, header: &TsHeader) {
+        if slot_pid == NULL_PID {
+            return;
+        }
+        lock_shared(&self.shared)
+            .seqs
+            .record_write(slot_pid, seq.counter(), header);
+    }
+
     /// Write one packet from `source` for the CAM without allocating: the
     /// source's PID must be in its [`required_pids`](Self::required_pids),
     /// else the packet is filtered out (`WriteOutcome::Filtered`, `out`
@@ -4868,10 +5142,11 @@ impl CiSlotMux {
             return Ok((WriteOutcome::Filtered, None));
         }
         let slot_pid = self.slot_pid_for(source, pid)?;
-        rewrite_pid_into(packet, header, slot_pid, out);
+        rewrite_pid_into(packet, header.clone(), slot_pid, out);
         let Some(seq) = self.issue_seq(slot_pid) else {
             return Err(SlotMuxError::SequenceExhausted { slot_pid });
         };
+        self.record_write_identity(slot_pid, seq, &header);
         Ok((WriteOutcome::Written { slot_pid }, Some(seq)))
     }
 
@@ -4946,6 +5221,12 @@ impl CiSlotMux {
         let Some(seq) = self.issue_seq(CAT_PID) else {
             return Err(SlotMuxError::SequenceExhausted { slot_pid: CAT_PID });
         };
+        if out.len() >= TS_PACKET_SIZE {
+            let last = &out[out.len() - TS_PACKET_SIZE..];
+            if let Ok(cat_header) = TsHeader::parse(&last[..TsHeader::serialized_len()]) {
+                self.record_write_identity(CAT_PID, seq, &cat_header);
+            }
+        }
         Ok((WriteOutcome::Written { slot_pid: CAT_PID }, Some(seq)))
     }
 
@@ -5030,7 +5311,7 @@ impl CiSlotMux {
 
     /// Read back one descrambled packet from the slot without allocating a
     /// per-packet services list and say what it became ([`ReadBack`], #5115,
-    /// #5117).
+    /// #5117, #5122).
     ///
     /// The read-back is recorded against the slot PID's write sequence
     /// first: read-back is in write order per slot PID, so the next
@@ -5047,9 +5328,22 @@ impl CiSlotMux {
     /// read-back is an anomaly -- the module returned more packets than it
     /// was given (TS 103 205 §5.2) -- returned as [`ReadBack::Overcount`]: it
     /// is delivered to **no** service and advances nothing, so a quarantine
-    /// it would otherwise have released early stays held. The duplicate
-    /// after the drain is named as an overcount rather than a delivery; see
-    /// [`ReadBack::Overcount`] for what the mux can and cannot tell apart.
+    /// it would otherwise have released early stays held.
+    ///
+    /// **The returned continuity counter is checked against the written
+    /// stream** (#5122): the counter (`continuity_counter`, ISO/IEC 13818-1
+    /// §2.4.3.3) the module wrote for the sequence a read-back would deliver
+    /// is compared with the counter the packet carried. A repeated counter
+    /// (a duplicate) or a skipped one (a drop) is [`ReadBack::Identity`],
+    /// delivered to **no** service and advancing nothing, so a module whose
+    /// duplicate and drop keep the count equal is still caught. The counter
+    /// is compared with the one **written** for the sequence, so the counter
+    /// rules of §2.4.3.3 and §2.4.3.5 are honoured by construction: a
+    /// no-payload packet does not increment it, a writer duplicate with the
+    /// same counter is legal once, the null PID has no continuity, and a
+    /// signalled discontinuity is written as-is. The counter wraps every 16
+    /// packets, so this detects an anomaly within a 16-packet window and not
+    /// a wider one.
     ///
     /// Otherwise the slot PID is resolved through the inverse map, the
     /// original PID restored in the header, and `on_delivery` is called once
@@ -5071,7 +5365,11 @@ impl CiSlotMux {
         let packet = check_packet(packet)?;
         let header = TsHeader::parse(&packet[..TsHeader::serialized_len()])
             .map_err(|_| SlotMuxError::BadSync { sync: packet[0] })?;
-        let verdict = lock_shared(&self.shared).complete_read_back(header.pid);
+        let raw: &[u8; TS_PACKET_SIZE] = packet
+            .try_into()
+            .map_err(|_| SlotMuxError::NotAligned { len: packet.len() })?;
+        let got = returned_cc(raw);
+        let verdict = lock_shared(&self.shared).complete_read_back(header.pid, got);
         let verdict = match verdict {
             ReadBackVerdict::Stale(origin) => {
                 return Ok(ReadBack::Stale {
@@ -5082,6 +5380,13 @@ impl CiSlotMux {
             ReadBackVerdict::Overcount => {
                 return Ok(ReadBack::Overcount {
                     slot_pid: header.pid,
+                });
+            }
+            ReadBackVerdict::Identity { expected, got } => {
+                return Ok(ReadBack::Identity {
+                    slot_pid: header.pid,
+                    expected,
+                    got,
                 });
             }
             ReadBackVerdict::Current => ReadBack::Delivered,
@@ -5746,8 +6051,10 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     /// service, and is dropped here ([`CiSlotMux::read_back_into`] reports
     /// it; a host feeding read-back itself decides what to do with one). An
     /// overcount read-back (a module returning more packets than it was
-    /// given, [`ReadBack::Overcount`], #5117) is likewise not returned and
-    /// dropped here.
+    /// given, [`ReadBack::Overcount`], #5117) and an identity anomaly (a
+    /// returned continuity counter that is not the written one,
+    /// [`ReadBack::Identity`], #5122) are likewise not returned and dropped
+    /// here.
     ///
     /// # Errors
     /// See [`CiSlotMux::write_packet_into`], [`CiSlotMux::write_source_cat`],
@@ -5832,6 +6139,13 @@ mod tests {
     use super::*;
 
     const SLOT: Pid = Pid::from_const(0x0100);
+
+    /// A returned header for the `SeqStreams` unit tests, which write no
+    /// packet records: the identity check is unconstrained (`started ==
+    /// false`), so any header passes.
+    fn untracked_cc() -> ContinuityCounter {
+        ContinuityCounter::ZERO
+    }
 
     /// One read-back advances the drain position by exactly one sequence,
     /// however many packets are in flight.
@@ -5989,14 +6303,14 @@ mod tests {
         // stale (delivered to no current owner, #5115).
         let origin = (SourceId::new(1), Pid::from_const(0x0100));
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Stale, Some(origin)))
         );
         assert_eq!(seqs.streams[&SLOT].stale, 0);
         assert_eq!(seqs.delivered_for(SLOT), 3);
         // The next read-back is the new owner's packet 4.
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Delivered, None))
         );
         assert_eq!(seqs.delivered_for(SLOT), 4);
@@ -6026,11 +6340,11 @@ mod tests {
         // The old owner's two real stale packets arrive: consume stale only.
         let origin = (SourceId::new(1), Pid::from_const(0x0100));
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Stale, Some(origin)))
         );
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Stale, Some(origin)))
         );
         assert_eq!(seqs.streams[&SLOT].stale, 0);
@@ -6066,15 +6380,15 @@ mod tests {
         seqs.next(SLOT).unwrap();
         // The old owner's two stale packets, then the new owner's write.
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Stale, None))
         );
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Stale, None))
         );
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Delivered, None))
         );
         assert_eq!(seqs.delivered_for(SLOT), 3);
@@ -6084,13 +6398,13 @@ mod tests {
         seqs.finish_stream(SLOT, origin);
         seqs.note_bound(SLOT, origin.0, origin.1);
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Stale, Some(origin)))
         );
         // The stream issued one write and delivered it; a further read-back
         // on it is an anomaly, not an undelivered packet (#5117).
         assert_eq!(
-            seqs.complete_read_back(SLOT),
+            seqs.complete_read_back(SLOT, untracked_cc()),
             Some((ReadBackKind::Overcount, None))
         );
     }
