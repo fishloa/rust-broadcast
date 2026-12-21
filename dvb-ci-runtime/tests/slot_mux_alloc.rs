@@ -213,9 +213,11 @@ fn filtered_write_leaves_buffer_and_cat_goes_through_write_source_cat() {
         outcome,
         WriteOutcome::Written { slot_pid: p, .. } if p == mpeg_ts::pid::well_known::CAT
     ));
-    assert!(
-        seq.is_none(),
-        "the write-only synthesised CAT carries no sequence (#5110 finding F3)"
+    let seq = seq.expect("the synthesised CAT is tracked like an ES PID (#5115)");
+    assert_eq!(
+        seq.slot_pid(),
+        mpeg_ts::pid::well_known::CAT,
+        "the CAT sequence is in the 0x0001 stream"
     );
     let (vec_cat, vec_outcome, _seq) = mux.write_packet(src, &source_cat).unwrap();
     assert_eq!(vec_outcome, outcome);

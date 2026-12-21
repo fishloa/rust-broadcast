@@ -108,15 +108,20 @@
 //!
 //! # Sequence tracking and quarantine drain
 //!
-//! Every forwarded packet on a tracked slot PID
+//! Every forwarded packet takes a monotonic write sequence in its slot PID's
+//! stream, also returned as a [`PacketSeq`]
 //! ([`write_packet_into`](CiSlotMux::write_packet_into) -> `Ok(Some(seq))`,
-//! [`write_packet`](CiSlotMux::write_packet)) takes a monotonic write
-//! sequence in that slot PID's stream, also returned as a [`PacketSeq`]. Two
-//! slot PIDs are **write-only** and carry no sequence: the synthesised CAT
-//! (`0x0001`, emitted in place of a source CAT packet) and a source's EMM
-//! PIDs. They are the CAM's own input, `read_back_with` never delivers them,
-//! so a stream on them could never drain; their quarantine is timeout-only
-//! (#5110 finding F3).
+//! [`write_packet`](CiSlotMux::write_packet),
+//! [`write_source_cat`](CiSlotMux::write_source_cat)). **Every slot PID is
+//! tracked, the synthesised CAT (`0x0001`, emitted in place of a source CAT
+//! packet) and a source's EMM PIDs included** (#5115): the CI TS interface
+//! is a loop-through, so the module returns every packet it is fed, in write
+//! order. A CAT or EMM packet therefore advances its slot PID's drain
+//! position on read-back exactly like an ES packet (the CAM's own input is
+//! never *delivered to a service*); a timed-out CAT or EMM slot PID leaves
+//! stale credit like any other, and its quarantine drains like any other.
+//! (0.27.0 treated those two PIDs as write-only and released their quarantine
+//! on the timeout only; that premise was wrong on loop-through hardware.)
 //!
 //! The host reports **only losses**: [`packet_lost(seq)`](CiSlotMux::packet_lost)
 //! for one packet refused before reaching the module (writer-queue overflow)
@@ -131,6 +136,17 @@
 //! the slot's output once per forwarded packet and calls `read_back_with`
 //! once per returned packet; the mux counts exactly one sequence per
 //! read-back on P and nothing else advances it.
+//!
+//! A read-back is classified ([`ReadBack`], #5115): a write of the slot
+//! PID's **current** owner is `ReadBack::Delivered` (delivered to each
+//! selected service of its source that lists the original PID, unless the
+//! PID is the CAM's own input); a read-back while the slot PID still owes
+//! stale credit is `ReadBack::Stale` (below) and delivered to **no**
+//! service; anything else is `ReadBack::Undelivered`. A host that does its
+//! own read-back must not deliver a stale packet as the current owner's
+//! data: [`read_back_into`](CiSlotMux::read_back_into) says which one it
+//! is, and [`read_back`](CiSlotMux::read_back) /
+//! [`read_back_with`](CiSlotMux::read_back_with) already drop stale ones.
 //!
 //! Lost counters are kept as disjoint ranges ahead of the drain position
 //! (one `LostRun` per reported run, merged in place), so a long stall with a
@@ -172,9 +188,14 @@
 //! may still be in the module: the timeout does not discard their accounting
 //! but records them as `stale` read-back credit, so a late packet from the
 //! timed-out owner consumes one credit and never advances the next owner's
-//! drain position (#5110 finding F1). Write-only slot PIDs (the CAT, EMM
-//! PIDs) have no sequence and are released on the timeout only; a host that
-//! relies on drain for EMM packets is relying on the timeout instead.
+//! drain position (#5110 finding F1). That late packet was written before
+//! the next owner's (the loop-through returns packets in write order), so
+//! the mux consumes the credit **first** and reports the packet as
+//! [`ReadBack::Stale`]: it is delivered to **no** service, even when the slot
+//! PID now carries another selection, and the host decides what to do with
+//! the bytes (#5115). A stale read-back also drains nothing: it cannot
+//! release a quarantine. This is generic to any timed-out slot PID, the CAT
+//! and EMM PIDs included.
 //!
 //! Quarantine entries whose timeout has elapsed are released on the control
 //! calls and on [`write_packet_into`](CiSlotMux::write_packet_into) /
@@ -183,9 +204,9 @@
 //! [`release_expired`](CiSlotMux::release_expired) to release them on a
 //! timer. It returns a [`QuarantineRelease`] naming every identity the
 //! timeout fallback released since the last call, each with its [`TimeoutCause`]:
-//! a tracked slot PID that did not drain is a gap in the host's loss
-//! reporting (worth a WARN), while a write-only PID or a programme number is
-//! a routine by-design timeout. The releases are accumulated in the mux
+//! a slot PID that did not drain is a gap in the host's loss reporting
+//! (worth a WARN), while a programme number is a routine by-design timeout.
+//! The releases are accumulated in the mux
 //! (every sweep appends to a pending report), so a host that feeds the clock
 //! through `observe_clock` still gets the report from `release_expired`.
 //!
@@ -357,7 +378,7 @@ use mpeg_ts::pid::Pid;
 use mpeg_ts::pid::well_known::{CAT as CAT_PID, NULL as NULL_PID};
 use mpeg_ts::ts::{TS_PACKET_SIZE, TS_SYNC_BYTE, TsHeader};
 
-use crate::dataplane::{CiDataDevice, write_and_drain};
+use crate::dataplane::{CiDataDevice, write_and_drain_progress, write_progress};
 use crate::device::CaDevice;
 use crate::driver::Driver;
 use crate::event::Notification;
@@ -1104,6 +1125,25 @@ pub enum SlotMuxError {
     /// Sending a `ca_pmt` to the control-plane device failed. Retryable.
     #[error(transparent)]
     Io(#[from] io::Error),
+    /// A write to the CI data device failed ([`SlotMuxIo::feed_packet`](SlotMuxIo::feed_packet),
+    /// #5115). `written` is the whole-packet bytes the device accepted before
+    /// the failure and `requested` the bytes the call was offered: the
+    /// packets not written were reported lost by write sequence to the mux
+    /// (so their quarantine drains on the loss report instead of timing
+    /// out), and read-back of what did reach the module delivers the rest.
+    /// The same counts are on the device error itself
+    /// ([`write_progress`]).
+    #[error("CI data device write failed after {written} of {requested} bytes: {source}")]
+    #[non_exhaustive]
+    DataWrite {
+        /// The device accepted this many bytes before failing.
+        written: usize,
+        /// The failed call was offered this many bytes.
+        requested: usize,
+        /// The underlying device error.
+        #[source]
+        source: io::Error,
+    },
     /// A holder id is already held on a selection it is not adding. A
     /// holder id is single-use per selection: remove it before re-adding.
     /// Configuration error.
@@ -1298,6 +1338,72 @@ impl PreparedCaPmt {
     }
 }
 
+/// What a slot packet read back from the module became
+/// ([`CiSlotMux::read_back_with`], [`CiSlotMux::read_back`], #5115).
+///
+/// A read-back is in write order per slot PID, so the mux knows which write
+/// it answers. Three cases are told apart so the host never receives a late
+/// packet of a previous owner as the current owner's data:
+///
+/// - delivered to one or more selected services of its source
+///   ([`ReadBack::Delivered`], the mux only);
+/// - stale: a late packet of an owner whose quarantine **timed out**, which
+///   belongs to no current owner ([`ReadBack::Stale`]);
+/// - nothing: a slot PID no selection lists, a CAT/EMM packet (never
+///   delivered to a service), or a packet with no outstanding write.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ReadBack {
+    /// The packet answered the next undelivered write of the slot PID's
+    /// current owner (the slot PID is bound, or quarantined for the
+    /// selection that wrote it). It is delivered to every selected service
+    /// of its source that lists the PID (`read_back_with` calls back for
+    /// each; `read_back` returns them) unless the PID is the CAT or an EMM
+    /// PID (the CAM's own input: advances the drain, reaches no service).
+    Delivered,
+    /// The packet was a late return of a write issued under a **previous**
+    /// owner of the slot PID whose quarantine timed out
+    /// ([`CiSlotMux::release_expired`] / [`CiSlotMux::observe_clock`] /
+    /// [`CiSlotMux::write_packet`] / [`CiSlotMux::write_source_cat`]): it
+    /// belongs to no current owner and was **not** delivered to any service,
+    /// even when the slot PID now carries another selection (#5115). The
+    /// host decides what to do with the bytes (typically drop them). The
+    /// packet consumed one unit of the timed-out owner's stale credit, and
+    /// it did not advance the current owner's drain position.
+    Stale {
+        /// The slot PID the packet carried.
+        slot_pid: Pid,
+        /// The `(source, PID)` that owned the slot PID when the packet was
+        /// written (what its header PID restores to), while that binding is
+        /// known: both when the same `(source, PID)` re-took the slot PID
+        /// after its own timeout, and until another `(source, PID)` binds
+        /// the slot PID. `None` once a different `(source, PID)` owns the
+        /// slot PID (the late packet belongs to no owner that exists now).
+        origin: Option<(SourceId, Pid)>,
+    },
+    /// The slot PID had no write in flight for this packet: never written,
+    /// or a quarantined slot PID's read-back beyond what it issued, or a
+    /// slot PID nothing wrote. No service sees a packet in this case: its
+    /// slot PID is unbound or quarantined (a quarantined selection is no
+    /// longer delivered).
+    Undelivered,
+}
+
+impl ReadBack {
+    /// Stable lowercase token for this read-back outcome (#204 label
+    /// convention).
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Delivered => "delivered",
+            Self::Stale { .. } => "stale",
+            Self::Undelivered => "undelivered",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(ReadBack);
+
 /// One quarantined identity released by [`CiSlotMux::release_expired`] on the
 /// timeout fallback (#5110), with why it timed out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1345,11 +1451,6 @@ pub enum TimeoutCause {
     /// (a module that swallowed a packet, or a host that failed to report a
     /// failed write): worth a WARN.
     NotDrained,
-    /// A write-only slot PID (the synthesised CAT `0x0001`, or an EMM PID):
-    /// it is never read back (it is the CAM's own input), so it carries no
-    /// write sequence and its quarantine is **timeout-only by design**
-    /// (#5110 finding F3). Its timeout is routine, not a gap.
-    WriteOnly,
     /// A slot programme number: it carries no data-path sequence stream (its
     /// `ca_pmt` send is synchronous on the control plane), so it is released
     /// on the timeout only. Routine, not a gap.
@@ -1358,8 +1459,8 @@ pub enum TimeoutCause {
 
 impl TimeoutCause {
     /// Whether this timeout is a loss-reporting gap worth a warning.
-    /// [`NotDrained`](Self::NotDrained) is the only one: the other two are
-    /// routine by design.
+    /// [`NotDrained`](Self::NotDrained) is the only one: a programme number
+    /// is routine by design.
     #[must_use]
     pub const fn is_loss_gap(self) -> bool {
         matches!(self, Self::NotDrained)
@@ -1369,17 +1470,17 @@ impl TimeoutCause {
 /// What the quarantine released since the previous [`CiSlotMux::release_expired`]
 /// poll, split by why (#5110). The pending state behind this report is
 /// bounded: the real loss-reporting gaps are listed by identity (one per
-/// slot PID), and the routine by-design timeouts (write-only CAT/EMM slot
-/// PIDs, slot programme numbers) are counted, so repeated removals do not
-/// grow the state between polls.
+/// slot PID), and the routine by-design timeouts (slot programme numbers)
+/// are counted, so repeated removals do not grow the state between polls.
 ///
 /// A timeout release is the fallback for a packet that never came back and
 /// was never reported lost. A **loss gap** is a tracked slot PID whose
 /// write-sequence watermark did not drain before its timeout: that is a gap
 /// in the host's loss reporting (a module that swallowed a packet, or a host
 /// that failed to report a failed write), worth a WARN. A **routine** timeout
-/// is by design: a write-only slot PID (the synthesised CAT or an EMM PID,
-/// never read back) or a slot programme number (no data-path sequence).
+/// is by design: a slot programme number (no data-path sequence). Every
+/// slot PID, the synthesised CAT and EMM PIDs included, is tracked by write
+/// sequence and read back on a loop-through CI interface (#5115).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct QuarantineRelease {
@@ -1391,9 +1492,6 @@ pub struct QuarantineRelease {
     /// [`TimeoutCause::NotDrained`]). One entry per slot PID (repeats
     /// coalesce).
     pub loss_gaps: Vec<QuarantineTimeoutKey>,
-    /// Write-only slot PIDs (CAT/EMM) released by the timeout fallback: the
-    /// routine by-design count.
-    pub routine_write_only: usize,
     /// Slot programme numbers released by the timeout fallback: the routine
     /// by-design count.
     pub routine_program: usize,
@@ -1404,14 +1502,14 @@ impl QuarantineRelease {
     /// (a loss gap or any routine timeout).
     #[must_use]
     pub fn any_timed_out(&self) -> bool {
-        !self.loss_gaps.is_empty() || self.routine_write_only > 0 || self.routine_program > 0
+        !self.loss_gaps.is_empty() || self.routine_program > 0
     }
 
     /// The total number of identities released since the last poll: drained
     /// slot PIDs plus loss gaps plus routine timeouts.
     #[must_use]
     pub fn total(&self) -> usize {
-        self.drained + self.loss_gaps.len() + self.routine_write_only + self.routine_program
+        self.drained + self.loss_gaps.len() + self.routine_program
     }
 
     /// The timeout releases that are a real loss-reporting gap (a tracked
@@ -1610,6 +1708,33 @@ struct LostRun {
     end: u64,
 }
 
+/// What one read-back on a slot PID's stream was: a write of its current
+/// owner, a late packet of a timed-out previous owner, or a packet with no
+/// outstanding write at all.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadBackKind {
+    /// The read-back answered the next undelivered write of the stream.
+    Delivered,
+    /// The stream's current owner has nothing outstanding and a timed-out
+    /// previous owner is owed read-backs: this packet is one of its late
+    /// ones (stale credit consumed).
+    Stale,
+    /// Nothing is outstanding on the stream and no stale credit remains.
+    Undelivered,
+}
+
+/// One read-back's verdict for [`SharedDrain::complete_read_back`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ReadBackVerdict {
+    /// A write of the slot PID's current owner: delivered to its services.
+    Current,
+    /// A late packet of a timed-out owner, with its origin while known:
+    /// delivered to no service (#5115).
+    Stale(Option<(SourceId, Pid)>),
+    /// Nothing outstanding: delivered to no service.
+    Undelivered,
+}
+
 /// One slot PID's write sequence state (#5106, #5110).
 ///
 /// The stream's counter strictly increases in write order (counter `0` never
@@ -1641,6 +1766,10 @@ struct StreamState {
     issued: u64,
     delivered: u64,
     stale: u64,
+    /// The `(source, pid)` the slot PID was bound to when the first of the
+    /// `stale` read-backs was written, while the slot PID is still bound to
+    /// it; `None` once another `(source, pid)` binds the slot PID (#5115).
+    stale_origin: Option<(SourceId, Pid)>,
     /// Sorted, disjoint, non-adjacent loss runs ahead of `delivered`. A
     /// `VecDeque` so the head run is dropped in O(1) (`pop_front`) when a
     /// read-back or `settle` steps over it (#5110 rev F-6).
@@ -1722,16 +1851,7 @@ impl StreamState {
     /// stepped over in one go -- the head of `lost` is popped with
     /// `pop_front` (O(1) on the `VecDeque`), one compare. No-op when nothing
     /// is outstanding.
-    ///
-    /// While `stale > 0` this read-back belongs to a packet issued under a
-    /// previous owner of the slot PID (from before a quarantine timeout):
-    /// it consumes one unit of `stale` and leaves `delivered` alone
-    /// (#5110 finding F1).
     fn deliver_one(&mut self) {
-        if self.stale > 0 {
-            self.stale -= 1;
-            return;
-        }
         if self.delivered >= self.issued {
             return;
         }
@@ -1743,6 +1863,30 @@ impl StreamState {
             self.lost.pop_front();
         }
         self.delivered = next.min(self.issued);
+    }
+
+    /// Take one read-back on this stream (#5110, #5115). Stale credit is
+    /// consumed first: a timed-out owner's late packets were written to the
+    /// slot *before* the current owner's (the slot is loop-through and the CI
+    /// returns packets in write order), so they come back first. While
+    /// `stale > 0` the read-back is one of them -- reported stale, delivered
+    /// to no current owner, and `delivered` left alone (#5110 finding F1).
+    /// Only after the credit is spent does a read-back answer the stream's
+    /// current owner (the next undelivered write) or fall through as
+    /// undelivered.
+    fn read_back(&mut self) -> ReadBackKind {
+        if self.stale > 0 {
+            self.stale -= 1;
+            if self.stale == 0 {
+                self.stale_origin = None;
+            }
+            return ReadBackKind::Stale;
+        }
+        if self.delivered < self.issued {
+            self.deliver_one();
+            return ReadBackKind::Delivered;
+        }
+        ReadBackKind::Undelivered
     }
 
     /// Fold the head loss run into `delivered` when it starts right at
@@ -1832,14 +1976,33 @@ impl StreamState {
     /// The watermark of the timed-out quarantine is satisfied by the timeout
     /// itself (the entry is removed), so no earlier quarantine test ever
     /// consults this stream again from the old owner's side.
-    fn finish(&mut self) {
+    /// Returns the number of read-backs recorded as stale credit by this
+    /// timeout: the timed-out owner's packets that may still arrive.
+    fn finish(&mut self, origin: (SourceId, Pid)) -> u64 {
         let outstanding = self
             .issued
             .saturating_sub(self.delivered)
             .saturating_sub(self.lost_count());
         self.stale = self.stale.saturating_add(outstanding);
+        if outstanding > 0 && self.stale_origin.is_none() {
+            self.stale_origin = Some(origin);
+        }
         self.delivered = self.issued;
         self.lost.clear();
+        outstanding
+    }
+
+    /// A `(source, pid)` was bound to the slot PID: stale credit left by a
+    /// timed-out owner of another `(source, pid)` stays (its read-backs are
+    /// still stale) but loses its origin; the same `(source, pid)` re-taking
+    /// its own slot PID keeps it (#5115).
+    fn note_bound(&mut self, source: SourceId, pid: Pid) {
+        if self
+            .stale_origin
+            .is_some_and(|origin| origin != (source, pid))
+        {
+            self.stale_origin = None;
+        }
     }
 }
 
@@ -2003,10 +2166,31 @@ impl SeqStreams {
     }
 
     /// Retire the stream of a slot PID whose quarantine entry timed out (see
-    /// [`StreamState::finish`], #5110 finding F1).
-    fn finish_stream(&mut self, slot_pid: Pid) {
+    /// [`StreamState::finish`], #5110 finding F1). Returns the stale credit
+    /// the timeout recorded.
+    fn finish_stream(&mut self, slot_pid: Pid, origin: (SourceId, Pid)) -> u64 {
+        self.streams
+            .get_mut(&slot_pid)
+            .map_or(0, |stream| stream.finish(origin))
+    }
+
+    /// Take the read-back on `slot_pid`'s stream when it has one: the
+    /// stream's verdict, with the timed-out owner's origin (while known) on a
+    /// stale one (#5115).
+    fn complete_read_back(
+        &mut self,
+        slot_pid: Pid,
+    ) -> Option<(ReadBackKind, Option<(SourceId, Pid)>)> {
+        let stream = self.streams.get_mut(&slot_pid)?;
+        let origin = stream.stale_origin;
+        Some((stream.read_back(), origin))
+    }
+
+    /// A `(source, pid)` was bound to `slot_pid` (see
+    /// [`StreamState::note_bound`]).
+    fn note_bound(&mut self, slot_pid: Pid, source: SourceId, pid: Pid) {
         if let Some(stream) = self.streams.get_mut(&slot_pid) {
-            stream.finish();
+            stream.note_bound(source, pid);
         }
     }
 
@@ -2027,10 +2211,6 @@ struct QuarantineEntry {
     origin: (SourceId, Pid),
     watermark: Watermark,
     deadline: Duration,
-    /// Released on the timeout only, never by a drained watermark: a
-    /// write-only slot PID (the synthesised CAT, an EMM PID) carries no
-    /// write sequence, so it cannot drain (#5110 finding F3).
-    timeout_only: bool,
 }
 
 /// One quarantined slot programme number: the `(source, program_number)` it
@@ -2075,13 +2255,11 @@ struct SharedDrain {
     ///   whose watermark did not drain), one entry per slot PID (a map keyed
     ///   by slot PID, so repeated timeouts of one slot PID coalesce; bounded
     ///   by the 8192-user-PID space);
-    /// - `pending_routine_write_only` / `pending_routine_program`: counts of
-    ///   the by-design timeouts (write-only CAT/EMM slot PIDs and slot
-    ///   programme numbers); they carry no per-identity detail in the pending
+    /// - `pending_routine_program`: a count of the by-design timeouts (slot
+    ///   programme numbers); it carries no per-identity detail in the pending
     ///   state, so a programme number released every removal cannot grow it.
     pending_drained: usize,
     pending_gaps: BTreeMap<Pid, (SourceId, Pid)>,
-    pending_routine_write_only: usize,
     pending_routine_program: usize,
 }
 
@@ -2103,7 +2281,7 @@ impl SharedDrain {
         // when nothing is ready.
         let mut ready_pids: Vec<(Pid, bool)> = Vec::new();
         for (&slot, e) in &self.pid_quarantine {
-            let drained = !e.timeout_only && self.seqs.is_drained(slot, e.watermark);
+            let drained = self.seqs.is_drained(slot, e.watermark);
             let timed_out = e.deadline <= now;
             if drained || timed_out {
                 ready_pids.push((slot, !drained));
@@ -2113,16 +2291,16 @@ impl SharedDrain {
             if let Some(e) = self.pid_quarantine.remove(&slot) {
                 self.pid_backref.remove(&e.origin);
                 if timed_out {
-                    if e.timeout_only {
-                        self.pending_routine_write_only += 1;
-                    } else {
-                        self.seqs.finish_stream(slot);
-                        // An exhausted stream (SequenceExhausted) is reset
-                        // when its quarantine entry is released, whichever way
-                        // it is released: on timeout too (#5110 finding F-3).
-                        self.seqs.reset_if_exhausted(slot);
-                        self.pending_gaps.insert(slot, e.origin);
-                    }
+                    // The timed-out owner's outstanding packets may still come
+                    // back: they become stale credit on the slot PID's stream
+                    // (#5115), each such read-back reported stale and
+                    // delivered to no current owner.
+                    self.seqs.finish_stream(slot, e.origin);
+                    // An exhausted stream (SequenceExhausted) is reset
+                    // when its quarantine entry is released, whichever way
+                    // it is released: on timeout too (#5110 finding F-3).
+                    self.seqs.reset_if_exhausted(slot);
+                    self.pending_gaps.insert(slot, e.origin);
                 } else {
                     self.seqs.reset_if_exhausted(slot);
                     self.pending_drained += 1;
@@ -2143,28 +2321,38 @@ impl SharedDrain {
         }
     }
 
-    /// The read-back hook (#5110 finding F4): advance `slot_pid`'s drain
-    /// position by one and release its quarantine entry if this read-back
+    /// The read-back hook (#5110 finding F4, #5115): take the read-back on
+    /// `slot_pid`'s stream and release its quarantine entry if the read-back
     /// drained its watermark. Only that one slot PID can newly drain on a
     /// read-back, so this is two `BTreeMap` lookups (the stream and its
     /// quarantine entry: O(log S + log Q) comparisons) plus the O(1) stream
     /// update; it does not walk the other quarantine entries or test timeouts
     /// (that is the control path's job). Measured 10-28 ns per read-back
     /// (release build, Q=0..4000), flat in Q.
-    fn complete_read_back(&mut self, slot_pid: Pid) {
-        let Some(stream) = self.seqs.streams.get_mut(&slot_pid) else {
-            return;
+    ///
+    /// A stale read-back (a late packet of a timed-out owner) delivers
+    /// nothing and can never drain a quarantine; it is only reported.
+    fn complete_read_back(&mut self, slot_pid: Pid) -> ReadBackVerdict {
+        let verdict = match self.seqs.complete_read_back(slot_pid) {
+            Some((ReadBackKind::Delivered, _)) => ReadBackVerdict::Current,
+            Some((ReadBackKind::Stale, origin)) => ReadBackVerdict::Stale(origin),
+            _ => ReadBackVerdict::Undelivered,
         };
-        stream.deliver_one();
-        let drained = match self.pid_quarantine.get(&slot_pid) {
-            Some(e) => !e.timeout_only && stream.is_drained_to(e.watermark.0),
-            None => false,
-        };
-        if drained && let Some(e) = self.pid_quarantine.remove(&slot_pid) {
-            self.pid_backref.remove(&e.origin);
-            self.seqs.reset_if_exhausted(slot_pid);
-            self.pending_drained += 1;
+        // A stale read-back belongs to a timed-out owner: it never drains
+        // the current owner's quarantine. Any other read-back may be the
+        // one that completes the watermark.
+        if !matches!(verdict, ReadBackVerdict::Stale(_)) {
+            let drained = match self.pid_quarantine.get(&slot_pid) {
+                Some(e) => self.seqs.is_drained(slot_pid, e.watermark),
+                None => false,
+            };
+            if drained && let Some(e) = self.pid_quarantine.remove(&slot_pid) {
+                self.pid_backref.remove(&e.origin);
+                self.seqs.reset_if_exhausted(slot_pid);
+                self.pending_drained += 1;
+            }
         }
+        verdict
     }
 
     /// Quarantine a released slot PID.
@@ -2174,7 +2362,6 @@ impl SharedDrain {
         slot_pid: Pid,
         watermark: Watermark,
         deadline: Duration,
-        timeout_only: bool,
     ) {
         self.pid_backref.insert(key, slot_pid);
         self.pid_quarantine.insert(
@@ -2183,7 +2370,6 @@ impl SharedDrain {
                 origin: key,
                 watermark,
                 deadline,
-                timeout_only,
             },
         );
     }
@@ -2210,6 +2396,7 @@ impl SharedDrain {
         let slot = self.pid_backref.remove(&(source, pid))?;
         self.pid_quarantine.remove(&slot)?;
         self.seqs.reset_if_exhausted(slot);
+        self.seqs.note_bound(slot, source, pid);
         Some(slot)
     }
 
@@ -2442,7 +2629,6 @@ impl CiSlotMux {
         QuarantineRelease {
             drained: std::mem::take(&mut shared.pending_drained),
             loss_gaps: gaps,
-            routine_write_only: std::mem::take(&mut shared.pending_routine_write_only),
             routine_program: std::mem::take(&mut shared.pending_routine_program),
         }
     }
@@ -2486,17 +2672,32 @@ impl CiSlotMux {
             shared.reclaim_pid(source, pid)
         };
         if let Some(slot) = reclaim {
-            self.pid_map.bind_known(source, pid, slot);
+            self.bind_known_pid(source, pid, slot);
             return Ok(slot);
         }
         let shared = Arc::clone(&self.shared);
-        {
+        let slot = {
             // Hold the lock over allocation so a `&self` sweep cannot race
             // a slot PID into quarantine between choosing and binding it.
-            let guard = lock_shared(&shared);
-            self.pid_map
-                .bind_free(source, pid, &|p| guard.is_pid_quarantined(p))
-        }
+            let mut guard = lock_shared(&shared);
+            let slot = self
+                .pid_map
+                .bind_free(source, pid, &|p| guard.is_pid_quarantined(p))?;
+            // A slot PID allocated fresh may still owe stale read-backs to
+            // an earlier owner's timeout (#5115): the late packets belong to
+            // no current owner.
+            guard.seqs.note_bound(slot, source, pid);
+            slot
+        };
+        Ok(slot)
+    }
+
+    /// Bind `(source, pid)` to a known `slot` (planned or reclaimed) and tell
+    /// the slot PID's stream: stale read-back credit left by a timed-out
+    /// owner of another `(source, pid)` loses its origin (#5115).
+    fn bind_known_pid(&mut self, source: SourceId, pid: Pid, slot: Pid) {
+        self.pid_map.bind_known(source, pid, slot);
+        lock_shared(&self.shared).seqs.note_bound(slot, source, pid);
     }
 
     /// Bind `pids` (EMM PIDs) under the `(source, PID)` rule, all-or-nothing:
@@ -2546,22 +2747,15 @@ impl CiSlotMux {
         Ok(())
     }
 
-    /// Quarantine a released slot PID with the watermark stamped now.
-    /// Quarantine a released slot PID; `timeout_only` forces a timeout-only
-    /// quarantine regardless of what the maps say now (an EMM PID dropped by
-    /// a shrinking CAT is already gone from `source_emms`), #5110 finding F3.
-    fn quarantine_pid(&self, key: (SourceId, Pid), slot_pid: Pid, timeout_only: bool) {
+    /// Quarantine a released slot PID with the watermark stamped now: every
+    /// slot PID carries a write sequence (the synthesised CAT and EMM PIDs
+    /// included, #5115), so its quarantine drains when its watermark is
+    /// delivered or lost, or on the caller's timeout.
+    fn quarantine_pid(&self, key: (SourceId, Pid), slot_pid: Pid) {
         let mut shared = lock_shared(&self.shared);
-        // A write-only slot PID (the CAT, an EMM PID) carries no sequence, so
-        // it has no drain watermark and is released on the timeout only
-        // (#5110 finding F3); a tracked stream is stamped at its issued count.
-        let watermark = if timeout_only {
-            Watermark::EMPTY
-        } else {
-            shared.current_watermark(slot_pid)
-        };
+        let watermark = shared.current_watermark(slot_pid);
         let deadline = self.now.saturating_add(self.quarantine_timeout.duration());
-        shared.quarantine_pid(key, slot_pid, watermark, deadline, timeout_only);
+        shared.quarantine_pid(key, slot_pid, watermark, deadline);
     }
 
     /// Quarantine a released slot programme number with the watermark stamped
@@ -2612,7 +2806,7 @@ impl CiSlotMux {
             .map(|old| old.entries.iter().map(|e| e.ca_pid).collect())
             .unwrap_or_default();
         for pid in old_emms {
-            self.release_if_unused_with(source, pid, true);
+            self.release_if_unused(source, pid);
         }
         self.required_cache.remove(&source);
         self.rebuild_wanted(source);
@@ -2720,7 +2914,7 @@ impl CiSlotMux {
         );
         if bind_now {
             for pid in old_emms.difference(&emms).copied() {
-                self.release_if_unused_with(source, pid, true);
+                self.release_if_unused(source, pid);
             }
         }
         self.rebuild_required();
@@ -3904,7 +4098,7 @@ impl CiSlotMux {
         self.program_map
             .bind_known(source, program_number, new_program);
         for &(orig, slot) in new_pids {
-            self.pid_map.bind_known(source, orig, slot);
+            self.bind_known_pid(source, orig, slot);
         }
     }
 
@@ -4113,7 +4307,7 @@ impl CiSlotMux {
             }
         }
         for &(orig, slot) in planned_pids {
-            self.pid_map.bind_known(source, orig, slot);
+            self.bind_known_pid(source, orig, slot);
         }
         self.release_service_pids(source, &old_es, &old_ca, old_pcr);
     }
@@ -4228,16 +4422,6 @@ impl CiSlotMux {
     /// it is not one of the source's EMM PIDs. The released slot PID is
     /// quarantined with the current watermark (#5106).
     fn release_if_unused(&mut self, source: SourceId, pid: Pid) {
-        let write_only = self.is_write_only(source, pid);
-        self.release_if_unused_with(source, pid, write_only);
-    }
-
-    /// [`release_if_unused`](Self::release_if_unused), with `write_only`
-    /// forcing the released slot PID's quarantine to be timeout-only: an EMM
-    /// PID dropped by a shrinking CAT is already gone from `source_emms` by
-    /// the time it is released, so `is_write_only` cannot tell (#5110
-    /// finding F3).
-    fn release_if_unused_with(&mut self, source: SourceId, pid: Pid, write_only: bool) {
         let held_elsewhere = self.services.values().any(|s| {
             s.identity.source == source
                 && (s.es_pids.contains(&pid)
@@ -4245,7 +4429,7 @@ impl CiSlotMux {
                     || (s.pcr_pid != NULL_PID && s.pcr_pid == pid))
         }) || self.is_emm(source, pid);
         if !held_elsewhere && let Some(slot) = self.pid_map.release(source, pid) {
-            self.quarantine_pid((source, pid), slot, write_only);
+            self.quarantine_pid((source, pid), slot);
         }
     }
 
@@ -4255,13 +4439,13 @@ impl CiSlotMux {
             .is_some_and(|emms| emms.bound && emms.entries.iter().any(|e| e.ca_pid == pid))
     }
 
-    /// Whether `(source, pid)` is write-only in the slot: the synthesised
-    /// CAT (`0x0001`, emitted in place of a source CAT packet) or one of the
-    /// source's EMM PIDs. Both are the CAM's own input and are never
-    /// delivered by [`read_back_with`](Self::read_back_with), so a stream on
-    /// them can never drain by read-back: they carry no write sequence and
-    /// their quarantine is released on the timeout only (#5110 finding F3).
-    fn is_write_only(&self, source: SourceId, pid: Pid) -> bool {
+    /// Whether `(source, pid)` is the CAM's own input rather than a service's
+    /// PID: the synthesised CAT (`0x0001`, emitted in place of a source CAT
+    /// packet) or one of the source's EMM PIDs. Such a packet is written to
+    /// the slot with its write sequence like any other (#5115) and is read
+    /// back on a loop-through interface, where it advances the slot PID's
+    /// drain position, but it is never delivered to a service.
+    fn is_cam_input(&self, source: SourceId, pid: Pid) -> bool {
         pid == CAT_PID || self.is_emm(source, pid)
     }
 
@@ -4532,9 +4716,11 @@ impl CiSlotMux {
     /// untouched, `Ok(None)`); otherwise `out` receives the whole 188-byte
     /// packet with its header PID rewritten to the slot PID (ISO/IEC 13818-1
     /// §2.4.3.2 Table 2-2; §2.4.3.3) and the result is `Ok(Some(seq))`: the
-    /// monotonic write sequence in that slot PID's stream (#5106). A
-    /// write-only PID (an EMM PID) is forwarded with no sequence: `out` holds
-    /// the packet and the result is `Ok(None)` (#5110 finding F3).
+    /// monotonic write sequence in that slot PID's stream (#5106). Every
+    /// forwarded PID carries a sequence, an EMM PID included: a loop-through
+    /// CI interface returns every packet written, so EMM (and CAT, through
+    /// [`write_source_cat`](Self::write_source_cat)) packets are read back
+    /// like ES packets (#5115).
     ///
     /// The host writes the packet to the slot itself (exactly once, see the
     /// module docs) and reports **only losses** with
@@ -4564,10 +4750,7 @@ impl CiSlotMux {
 
     /// The core of the write path: rewrite the packet into `out` (untouched
     /// when filtered) and report the [`WriteOutcome`] with the packet's
-    /// sequence, if it carries one. The synthesised CAT and a source's EMM
-    /// PIDs are write-only (never read back, the CAM's own input): a write to
-    /// them is `Written` with no sequence and its quarantine is timeout-only
-    /// (#5110 finding F3).
+    /// sequence.
     fn write_packet_into_outcome(
         &self,
         source: SourceId,
@@ -4582,11 +4765,6 @@ impl CiSlotMux {
         }
         let slot_pid = self.slot_pid_for(source, pid)?;
         rewrite_pid_into(packet, header, slot_pid, out);
-        if self.is_write_only(source, pid) {
-            // Write-only PIDs carry no sequence; no sweep here either
-            // (see `issue_seq`, #5110 rev F-5).
-            return Ok((WriteOutcome::Written { slot_pid }, None));
-        }
         let Some(seq) = self.issue_seq(slot_pid) else {
             return Err(SlotMuxError::SequenceExhausted { slot_pid });
         };
@@ -4597,8 +4775,7 @@ impl CiSlotMux {
     /// over [`write_packet_into`](Self::write_packet_into) and
     /// [`write_source_cat`](Self::write_source_cat). Returns the packet bytes
     /// to write to the slot (empty when filtered) with the write sequence
-    /// (`Some(seq)`) of a forwarded packet; a write-only PID (the CAT, an EMM
-    /// PID) is forwarded with `None` (#5110 finding F3).
+    /// (`Some(seq)`) of a forwarded packet.
     ///
     /// # Errors
     /// As [`write_packet_into`](Self::write_packet_into) and
@@ -4659,12 +4836,13 @@ impl CiSlotMux {
         if !self.slot_cat_required(source) || !header.pusi {
             return Ok((WriteOutcome::Filtered, None));
         }
-        if self.emit_slot_cat_into(out) {
-            // No sequence on the write-only CAT PID (#5110 finding F3).
-            Ok((WriteOutcome::Written { slot_pid: CAT_PID }, None))
-        } else {
-            Ok((WriteOutcome::Filtered, None))
+        if !self.emit_slot_cat_into(out) {
+            return Ok((WriteOutcome::Filtered, None));
         }
+        let Some(seq) = self.issue_seq(CAT_PID) else {
+            return Err(SlotMuxError::SequenceExhausted { slot_pid: CAT_PID });
+        };
+        Ok((WriteOutcome::Written { slot_pid: CAT_PID }, Some(seq)))
     }
 
     /// Report that the packet with write sequence `seq` never reached the
@@ -4747,44 +4925,64 @@ impl CiSlotMux {
     }
 
     /// Read back one descrambled packet from the slot without allocating a
-    /// per-packet services list: its slot PID is resolved through the inverse
-    /// map, the original PID restored in the header, and `on_delivery` is
-    /// called once for each selected service of that source that lists the
-    /// PID (its ES, ECM or dedicated PCR PID), in `ServiceKey` order.
+    /// per-packet services list and say what it became ([`ReadBack`], #5115).
     ///
-    /// It also records delivery of one sequence on the slot PID's stream:
-    /// read-back is in write order per slot PID, so the next undelivered
-    /// sequence is delivered (skipping counters already reported lost) and
-    /// no later in-flight sequence is marked delivered (#5106, #5110). This
-    /// is how quarantine drain is followed.
+    /// The read-back is recorded against the slot PID's write sequence
+    /// first: read-back is in write order per slot PID, so the next
+    /// undelivered sequence is delivered (skipping counters already reported
+    /// lost) and no later in-flight sequence is marked delivered (#5106,
+    /// #5110). This is how quarantine drain is followed. A slot PID read
+    /// back while a timed-out owner still owes read-backs consumes one unit
+    /// of that stale credit and is returned as [`ReadBack::Stale`]: a late
+    /// packet of a previous owner, delivered to **no** service even when the
+    /// slot PID now carries another selection (#5115).
     ///
-    /// The CAT and a source's EMM PIDs are the CAM's own input and are never
-    /// delivered to a service. A slot PID no selected service lists (or a
-    /// quarantined one) produces no call.
+    /// Otherwise the slot PID is resolved through the inverse map, the
+    /// original PID restored in the header, and `on_delivery` is called once
+    /// for each selected service of that source that lists the PID (its ES,
+    /// ECM or dedicated PCR PID), in `ServiceKey` order; the result is
+    /// [`ReadBack::Delivered`]. The CAT and a source's EMM PIDs are the CAM's
+    /// own input and are never delivered to a service (they still advance the
+    /// slot PID's drain position: `ReadBack::Undelivered`). A slot PID no
+    /// selected service lists (or a quarantined one) produces no call.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`].
-    pub fn read_back_with(
+    pub fn read_back_into(
         &self,
         packet: &[u8],
         mut on_delivery: impl FnMut(ServiceDelivery),
-    ) -> Result<(), SlotMuxError> {
+    ) -> Result<ReadBack, SlotMuxError> {
         let packet = check_packet(packet)?;
         let header = TsHeader::parse(&packet[..TsHeader::serialized_len()])
             .map_err(|_| SlotMuxError::BadSync { sync: packet[0] })?;
-        lock_shared(&self.shared).complete_read_back(header.pid);
-        let Some((source, original_pid)) = self.pid_map.inverse(header.pid) else {
-            return Ok(());
+        let verdict = lock_shared(&self.shared).complete_read_back(header.pid);
+        let verdict = match verdict {
+            ReadBackVerdict::Stale(origin) => {
+                return Ok(ReadBack::Stale {
+                    slot_pid: header.pid,
+                    origin,
+                });
+            }
+            ReadBackVerdict::Current => ReadBack::Delivered,
+            ReadBackVerdict::Undelivered => return Ok(ReadBack::Undelivered),
         };
-        if self.is_write_only(source, original_pid) {
-            return Ok(());
+        // A write of the current owner (the slot PID's own binding, which a
+        // removed selection's quarantine still holds): deliver it to the
+        // source's selected services that list the PID. The CAM's own input
+        // (the synthesised CAT, EMM PIDs) reaches none.
+        let Some((source, original_pid)) = self.pid_map.inverse(header.pid) else {
+            return Ok(verdict);
+        };
+        if self.is_cam_input(source, original_pid) {
+            return Ok(verdict);
         }
         if !self
             .services
             .values()
             .any(|s| s.identity.source == source && service_lists(s, original_pid))
         {
-            return Ok(());
+            return Ok(verdict);
         }
         let restored: Arc<[u8]> = if original_pid == header.pid {
             Arc::from(packet)
@@ -4802,17 +5000,31 @@ impl CiSlotMux {
                 packet: Arc::clone(&restored),
             });
         }
-        Ok(())
+        Ok(ReadBack::Delivered)
+    }
+
+    /// [`read_back_into`](Self::read_back_into) for a caller that only wants
+    /// the deliveries.
+    ///
+    /// # Errors
+    /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`].
+    pub fn read_back_with(
+        &self,
+        packet: &[u8],
+        on_delivery: impl FnMut(ServiceDelivery),
+    ) -> Result<(), SlotMuxError> {
+        self.read_back_into(packet, on_delivery).map(|_| ())
     }
 
     /// Read back one descrambled packet from the slot, collecting its
-    /// [`ServiceDelivery`] values. Wraps [`read_back_with`](Self::read_back_with).
+    /// [`ServiceDelivery`] values. Wraps [`read_back_into`](Self::read_back_into):
+    /// a stale or undelivered packet collects nothing.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`].
     pub fn read_back(&self, packet: &[u8]) -> Result<Vec<ServiceDelivery>, SlotMuxError> {
         let mut out = Vec::new();
-        self.read_back_with(packet, |d| out.push(d))?;
+        let _ = self.read_back_into(packet, |d| out.push(d))?;
         Ok(out)
     }
 
@@ -5393,11 +5605,18 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
 
     /// Write one packet from `source` to the CAM data device and return the
     /// descrambled packets read back so far, delivered per service. A failed
-    /// device write reports its sequence lost to the mux.
+    /// device write reports the packets it did not accept lost to the mux by
+    /// write sequence, so their quarantine drains on the loss report.
+    ///
+    /// A read-back that is a late packet of a timed-out previous owner of
+    /// its slot PID is not returned: it is stale, belongs to no selected
+    /// service, and is dropped here ([`CiSlotMux::read_back_into`] reports
+    /// it; a host feeding read-back itself decides what to do with one).
     ///
     /// # Errors
     /// See [`CiSlotMux::write_packet_into`], [`CiSlotMux::write_source_cat`],
-    /// plus any device I/O error.
+    /// [`SlotMuxError::DataWrite`] (the device failed; `written` is the bytes
+    /// it accepted) and [`SlotMuxError::Io`] (a read-back error).
     pub fn feed_packet(
         &mut self,
         source: SourceId,
@@ -5406,28 +5625,49 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         let mut out = std::mem::take(&mut self.undelivered);
         let mut single = [0u8; TS_PACKET_SIZE];
         let mut cat = Vec::new();
-        let (mapped, seq): (&[u8], Option<PacketSeq>) =
-            match self.mux.write_packet_into(source, packet, &mut single)? {
-                Some(seq) => (&single, Some(seq)),
-                None => match self.mux.write_source_cat(source, packet, &mut cat)? {
-                    (WriteOutcome::Written { .. }, seq) => (&cat, seq),
+        let (mapped, seqs): (&[u8], Vec<PacketSeq>) =
+            match self.mux.write_packet_into(source, packet, &mut single) {
+                Ok(Some(seq)) => (&single, vec![seq]),
+                Ok(None) => match self.mux.write_source_cat(source, packet, &mut cat)? {
+                    (WriteOutcome::Written { .. }, seq) => (
+                        &cat,
+                        // A multi-section CAT set is several 0x0001 packets;
+                        // its emission is one write on the CAT stream.
+                        seq.into_iter().collect(),
+                    ),
                     _ => return self.deliver_into(out),
                 },
+                Err(e) => return Err(e),
             };
-        match write_and_drain(&mut self.ci, mapped, &mut out, self.max_stalled_writes) {
-            Ok(()) => self.deliver_into(out),
-            Err(e) => {
-                if let Some(seq) = seq {
-                    let _ = self.mux.packet_lost(seq);
+        match write_and_drain_progress(&mut self.ci, mapped, &mut out, self.max_stalled_writes) {
+            Ok(_) => self.deliver_into(out),
+            Err((e, accepted)) => {
+                // Every sequence not covered by the bytes the device accepted
+                // never reached the module: report each lost so its
+                // quarantine drains on the loss report rather than timing out.
+                // The CAT emission is one sequence for its whole set; a write
+                // that took some of its packets still lost the sequence (the
+                // set is atomic on the stream), so it is reported lost too.
+                let whole_packets = accepted / TS_PACKET_SIZE;
+                for (i, seq) in seqs.into_iter().enumerate() {
+                    if i >= whole_packets {
+                        let _ = self.mux.packet_lost(seq);
+                    }
                 }
-                self.undelivered = out;
-                Err(SlotMuxError::Io(e))
+                let (written, requested) = write_progress(&e).unwrap_or((accepted, mapped.len()));
+                self.deliver_into(out)?;
+                Err(SlotMuxError::DataWrite {
+                    written,
+                    requested,
+                    source: e,
+                })
             }
         }
     }
 
     /// Deliver every whole packet in `bytes` back to its services; a trailing
-    /// partial packet stays in `undelivered`.
+    /// partial packet stays in `undelivered`. A stale read-back (a late
+    /// packet of a timed-out owner) returns no delivery and is dropped.
     fn deliver_into(&mut self, bytes: Vec<u8>) -> Result<Vec<ServiceDelivery>, SlotMuxError> {
         let whole = bytes.len() - bytes.len() % TS_PACKET_SIZE;
         let mut out = Vec::new();
@@ -5435,7 +5675,7 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
         while pos < whole {
             let result = self
                 .mux
-                .read_back_with(&bytes[pos..pos + TS_PACKET_SIZE], |delivery| {
+                .read_back_into(&bytes[pos..pos + TS_PACKET_SIZE], |delivery| {
                     out.push(delivery);
                 });
             if let Err(err) = result {
@@ -5594,7 +5834,7 @@ mod tests {
         }
         seqs.delivered(SLOT); // 1 delivered, 2..=3 outstanding
         seqs.lose_run(SLOT, 3, 3); // 3 reported lost: only 2 may still arrive
-        seqs.finish_stream(SLOT);
+        seqs.finish_stream(SLOT, (SourceId::new(1), Pid::from_const(0x0100)));
         {
             let stream = &seqs.streams[&SLOT];
             assert_eq!(stream.delivered, 3, "timeout retires the stream");
@@ -5605,15 +5845,24 @@ mod tests {
             assert!(stream.lost.is_empty());
         }
         assert!(seqs.is_drained(SLOT, Watermark(3)));
-        // A new owner writes one packet: counter 4.
+        // A new owner writes one packet: counter 4 (the old owner's packet 2
+        // was written before it, so read-back returns 2 first).
         seqs.next(SLOT).unwrap();
         // The first read-back is the old owner's stale packet 2: it consumes
-        // `stale` and does not advance `delivered` past 3.
-        seqs.delivered(SLOT);
+        // `stale` and does not advance `delivered` past 3, and is reported
+        // stale (delivered to no current owner, #5115).
+        let origin = (SourceId::new(1), Pid::from_const(0x0100));
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Stale, Some(origin)))
+        );
         assert_eq!(seqs.streams[&SLOT].stale, 0);
         assert_eq!(seqs.delivered_for(SLOT), 3);
         // The next read-back is the new owner's packet 4.
-        seqs.delivered(SLOT);
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Delivered, None))
+        );
         assert_eq!(seqs.delivered_for(SLOT), 4);
         assert!(seqs.is_drained(SLOT, Watermark(4)));
     }
@@ -5631,7 +5880,7 @@ mod tests {
         seqs.delivered(SLOT);
         seqs.delivered(SLOT); // 1, 2 delivered
         seqs.lose_run(SLOT, 4, 4); // 4 reported lost, not adjacent to 3
-        seqs.finish_stream(SLOT);
+        seqs.finish_stream(SLOT, (SourceId::new(1), Pid::from_const(0x0100)));
         let stream = &seqs.streams[&SLOT];
         assert_eq!(stream.stale, 2, "only counters 3 and 5 may still arrive");
         assert_eq!(stream.delivered, 5);
@@ -5639,8 +5888,15 @@ mod tests {
         seqs.next(SLOT).unwrap();
         assert_eq!(seqs.issued_for(SLOT), 6);
         // The old owner's two real stale packets arrive: consume stale only.
-        seqs.delivered(SLOT);
-        seqs.delivered(SLOT);
+        let origin = (SourceId::new(1), Pid::from_const(0x0100));
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Stale, Some(origin)))
+        );
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Stale, Some(origin)))
+        );
         assert_eq!(seqs.streams[&SLOT].stale, 0);
         assert_eq!(
             seqs.delivered_for(SLOT),
@@ -5651,6 +5907,54 @@ mod tests {
         seqs.delivered(SLOT);
         assert_eq!(seqs.delivered_for(SLOT), 6);
         assert!(seqs.is_drained(SLOT, Watermark(6)));
+    }
+
+    /// #5115: a timed-out owner's stale packets come back **before** the
+    /// new owner's write (they were written first; the slot is loop-through
+    /// and returns packets in write order). Each one is reported `Stale`
+    /// (delivered to no current owner) and consumes one unit of credit;
+    /// the new owner's own read-back then answers its write, and nothing
+    /// else is owed.
+    #[test]
+    fn stale_credit_comes_back_before_the_current_owner_and_is_reported() {
+        let mut seqs = SeqStreams::default();
+        let origin = (SourceId::new(1), Pid::from_const(0x0100));
+        for _ in 0..2 {
+            seqs.next(SLOT).unwrap();
+        }
+        seqs.finish_stream(SLOT, origin);
+        assert_eq!(seqs.streams[&SLOT].stale, 2);
+        // A new owner takes the slot PID and writes: counter 3.
+        seqs.note_bound(SLOT, SourceId::new(2), Pid::from_const(0x0100));
+        assert_eq!(seqs.streams[&SLOT].stale_origin, None, "another owner");
+        seqs.next(SLOT).unwrap();
+        // The old owner's two stale packets, then the new owner's write.
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Stale, None))
+        );
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Stale, None))
+        );
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Delivered, None))
+        );
+        assert_eq!(seqs.delivered_for(SLOT), 3);
+        // A same-owner reclaim keeps the origin.
+        let mut seqs = SeqStreams::default();
+        seqs.next(SLOT).unwrap();
+        seqs.finish_stream(SLOT, origin);
+        seqs.note_bound(SLOT, origin.0, origin.1);
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Stale, Some(origin)))
+        );
+        assert_eq!(
+            seqs.complete_read_back(SLOT),
+            Some((ReadBackKind::Undelivered, None))
+        );
     }
 
     /// Finding F6: the 48-bit counter is effectively unreachable, but if a
@@ -5694,7 +5998,6 @@ mod tests {
             SLOT,
             Watermark(SEQ_COUNTER_MAX),
             Duration::from_secs(10),
-            false,
         );
         shared.take_drained(Duration::from_secs(11));
         assert!(!shared.is_pid_quarantined(SLOT), "released by the timeout");
@@ -5704,8 +6007,8 @@ mod tests {
     }
 
     /// #5110 rev F-4: the pending timeout report is bounded: routine
-    /// programme-number and write-only timeouts are counts, and a repeated
-    /// timeout of one slot PID coalesces into one loss-gap entry.
+    /// programme-number timeouts are counts, and a repeated timeout of one
+    /// slot PID coalesces into one loss-gap entry.
     #[test]
     fn pending_timeout_report_is_bounded() {
         let mut shared = SharedDrain::default();
@@ -5728,7 +6031,6 @@ mod tests {
                 SLOT,
                 Watermark(SEQ_COUNTER_MAX),
                 Duration::from_secs(0),
-                false,
             );
             shared.take_drained(Duration::from_secs(1));
         }
@@ -5745,7 +6047,6 @@ mod tests {
         shared.take_drained(Duration::from_secs(100));
         assert_eq!(shared.pending_drained, 0);
         assert!(shared.pending_gaps.is_empty());
-        assert_eq!(shared.pending_routine_write_only, 0);
         assert_eq!(shared.pending_routine_program, 0);
     }
 }

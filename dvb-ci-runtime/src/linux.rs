@@ -23,7 +23,7 @@ use rustix::io::Errno;
 
 const O_NONBLOCK: i32 = OFlags::NONBLOCK.bits() as i32;
 
-use crate::dataplane::{CiDataDevice, PartialWrite};
+use crate::dataplane::{CiDataDevice, PartialWrite, WriteProgress};
 use crate::device::{CaDevice, DeviceOpError, MAX_CA_FRAME, SlotInfo};
 use mpeg_ts::ts::TS_PACKET_SIZE;
 
@@ -119,10 +119,14 @@ impl CiDataTimings {
 const LINK_HEADER_LEN: usize = 2;
 
 /// Write `chunk` (a whole number of TS packets) to `file`, returning how many
-/// bytes the device accepted — always a whole number of packets. A short or
+/// bytes the device accepted (always a whole number of packets). A short or
 /// non-packet-aligned write is completed (waiting up to
 /// [`CiDataTimings::torn_packet_timeout`] for room) so a packet is never left half written;
-/// only if that wait fails is an error returned.
+/// only if that wait fails is an error returned, carrying the **whole
+/// packets** already accepted before the torn packet (`accepted`, always
+/// aligned to [`TS_PACKET_SIZE`]) alongside the cause (a `TimedOut` error
+/// whose payload is a [`TornWrite`]), so the caller still knows how far the
+/// write got.
 fn write_whole_packets(
     file: &mut File,
     chunk: &[u8],
@@ -146,9 +150,15 @@ fn write_whole_packets(
                 }
                 // Mid-packet: the remainder must go in before anything else.
                 if !poll_writable(file, torn_packet_timeout)? {
+                    let accepted = n - n % TS_PACKET_SIZE;
                     return Err(io::Error::new(
                         io::ErrorKind::TimedOut,
-                        "CI data device stayed full with a TS packet half written",
+                        TornWrite {
+                            written: accepted,
+                            requested: chunk.len(),
+                            cause: "CI data device stayed full with a TS packet half written"
+                                .to_owned(),
+                        },
                     ));
                 }
             }
@@ -156,6 +166,21 @@ fn write_whole_packets(
         }
     }
     Ok(n)
+}
+
+/// The error payload a torn-packet timeout carries: the whole packets the
+/// device accepted before a packet was left half written. `LinuxCiDataDevice`
+/// reports `written` as the bytes accepted over the whole `write` call.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("{cause}; {written} of {requested} bytes accepted (whole packets)")]
+struct TornWrite {
+    /// Whole-packet bytes accepted before the timeout (aligned to
+    /// [`TS_PACKET_SIZE`]).
+    written: usize,
+    /// Bytes the call was offered.
+    requested: usize,
+    /// What went wrong.
+    cause: String,
 }
 
 // --- DVB CA ioctl request numbers (uapi/linux/dvb/ca.h) --------------------
@@ -602,10 +627,26 @@ impl CiDataDevice for LinuxCiDataDevice {
             let torn_packet_timeout = self.timings.torn_packet_timeout;
             let n = write_whole_packets(self.write_file(), &ts[done..end], torn_packet_timeout)
                 .map_err(|e| {
+                    let torn = e
+                        .get_ref()
+                        .and_then(|inner| inner.downcast_ref::<TornWrite>())
+                        .cloned();
+                    let (written, cause) = match torn {
+                        Some(t) => (done + t.written, t.cause),
+                        None => (done, e.to_string()),
+                    };
                     DeviceOpError::wrap(
                         format!("write ({} of {} bytes)", done, ts.len()),
                         &label,
-                        e,
+                        io::Error::new(
+                            e.kind(),
+                            WriteProgress {
+                                written,
+                                requested: ts.len(),
+                                device: label.clone(),
+                                cause,
+                            },
+                        ),
                     )
                 })?;
             let want = end - done;

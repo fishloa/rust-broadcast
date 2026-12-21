@@ -7,6 +7,108 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking
+
+A host already on 0.27.0 must migrate the items below. #5115.
+
+- **Every slot PID is tracked by write sequence, the synthesised CAT
+  (`0x0001`) and a source's EMM PIDs included.** 0.27.0 treated those two as
+  write-only (the CAM's own input, "never read back") and released their
+  quarantine on the timeout only. That premise is false: the CI TS interface
+  is a loop-through, so the module returns every packet written, EMM and CAT
+  included (`write_packet_into` / `write_source_cat` return `Ok(Some(seq))`
+  for them now, `write_packet` a `Some(seq)`). A CAT or EMM stream is
+  sequenced on write, drains on read-back (one sequence per read-back, as an
+  ES stream does) and leaves stale credit on a timeout; it is still never
+  *delivered to a service*. **Deleted:** `TimeoutCause::WriteOnly` (a CAT or
+  EMM slot PID that times out is now `TimeoutCause::NotDrained`, a real loss
+  gap), `QuarantineRelease::routine_write_only` (`any_timed_out` and `total`
+  no longer count it), the `Ok(None)` / `None` sequence returns for CAT and
+  EMM writes, and `SlotMuxError::StrayLoss` for a CAT/EMM loss (an EMM or CAT
+  sequence is a valid loss report). Migration: a host that dropped its loss
+  bookkeeping for CAT/EMM writes (0.27.0 told it to) should report those
+  losses by the returned `PacketSeq` again; one that matched on
+  `TimeoutCause::WriteOnly`, `routine_write_only`, or `None` for a CAT/EMM
+  sequence must remove those arms.
+- **A read-back is classified, and a stale one is never delivered as the
+  current owner's packet** (#5115). A late packet of a timed-out owner of a
+  slot PID used to count as stale credit but was still delivered to whoever
+  now bound that slot PID (its `ES`). `CiSlotMux::read_back_into(&self,
+  packet, |delivery| ...) -> Result<ReadBack, SlotMuxError>` now says what a
+  read-back became: `ReadBack::Delivered` (a write of the slot PID's current
+  owner, delivered to its services unless the PID is the CAM's own input),
+  `ReadBack::Stale { slot_pid, origin }` (a late packet of a timed-out
+  previous owner: **delivered to no service**), or `ReadBack::Undelivered`
+  (nothing outstanding). `read_back_with` and `read_back(&self, packet)` wrap
+  it and drop stale packets. Stale credit is consumed **first** on a slot
+  PID (the timed-out owner's packets were written before the next owner's and
+  the loop-through returns them in write order) and a stale read-back drains
+  nothing. `origin` is the `(source, PID)` the slot PID was bound to when the
+  late packet was written, `None` once a different `(source, PID)` binds the
+  slot PID. Migration: a host that calls `read_back`/`read_back_with` needs
+  no change (stale packets are no longer delivered); a host that does not
+  call `SlotMuxIo::feed_packet` and wants to act on a stale packet itself
+  should switch to `read_back_into` and match on its `ReadBack`.
+- **`SlotMuxError::DataWrite { written, requested, source }`** (#5115): a
+  failed write to the CI data device in `SlotMuxIo::feed_packet` is now this
+  variant (was `SlotMuxError::Io(e)`), with the bytes the device accepted
+  before the failure (`written`) and the bytes the call was offered
+  (`requested`), and the packets that did not reach the module reported lost
+  by write sequence to the mux (so their quarantine drains on the loss report
+  instead of timing out). Migration: match `DataWrite` (or read the progress
+  from the `source` error); the `Io` arm no longer sees a data-device write
+  error.
+- **`CiDataDevice::write` errors carry their progress structurally on every
+  error**, not only `PartialWrite` (#5115): a new `WriteProgress { written,
+  requested, device, cause }` payload is wrapped in the returned `io::Error`
+  (read with the new `write_progress(&io::Error) -> Option<(usize, usize)>`,
+  on the crate root with `WriteProgress`); `partial_write_progress` still
+  reads a `PartialWrite` and `write_progress` reads it too. The Linux device
+  wraps every write error's payload in `WriteProgress`, a torn-packet timeout
+  included (`TimedOut` with the whole packets already accepted as `written`).
+  Migration: a host implementing `CiDataDevice` must include a `WriteProgress`
+  payload on every `write` error (an error without one is read as nothing
+  accepted); a host reading a device's write error should use
+  `write_progress` instead of parsing the message.
+
+### Fixed
+
+- **A late EMM/CAT read-back no longer drains the next owner of its slot
+  PID** (#5115): a write-only slot PID carried no stale credit, so a late
+  EMM packet read back after the timeout counted as the next owner's
+  read-back and drained its quarantine while its own packet was still in
+  flight. CAT and EMM slot PIDs are tracked like ES now (stale credit
+  included).
+- **A timed-out slot PID's late packet is not delivered to the slot PID's
+  next owner** (#5115): `read_back_into` reports it `ReadBack::Stale` and no
+  service receives it; this is generic to any timed-out slot PID.
+- **`release_expired` reports a timed-out CAT/EMM slot PID as a loss gap**
+  (`TimeoutCause::NotDrained`), not a routine timeout: it is a tracked slot
+  PID whose watermark did not drain. A read-back with nothing outstanding on
+  a quarantined slot PID still releases a drained quarantine
+  (`complete_read_back` now tests the watermark after any non-stale
+  read-back).
+
+### Added
+
+- `ReadBack` (`Delivered`, `Stale { slot_pid, origin }`, `Undelivered`),
+  with the #204 label treatment (`ReadBack::name()` returning
+  `"delivered"` / `"stale"` / `"undelivered"`, `Display` via
+  `impl_spec_display!`), `CiSlotMux::read_back_into`, `WriteProgress` and
+  `write_progress` (re-exported at the crate root),
+  `SlotMuxError::DataWrite`.
+- The drain model test (#5115) now reads back **every** slot PID the mux has
+  written to -- the synthesised CAT and EMM slot PIDs included -- generates
+  late read-backs after a timeout and after a rebind, and asserts the
+  `ReadBack` verdict and the delivery of every read-back against its own
+  model: a stale read-back reaches no service, an EMM/CAT write carries a
+  sequence, and stale credit on an EMM slot PID is consumed like any other.
+  Three corpus entries (`regress-5115-*`) seed the fuzz target with the
+  EMM late read-back, the CAT read-back and the EMM timeout stale path.
+- `dvb-ci-runtime/tests/data_write_progress.rs`: `feed_packet` reports a
+  partial write's progress on `DataWrite` and the lost packets' sequences so
+  their quarantine drains.
+
 ## [0.27.0] - 2026-12-20
 
 ### Breaking

@@ -755,18 +755,20 @@ fn es_and_emm_change_drain_and_pid_reuse() {
     mux.commit(token).unwrap();
     assert_eq!(mux.slot_pid(SRC, SHARED), Some(SHARED));
 
-    // CAT change: an EMM PID removed by set_cat is quarantined. EMM slot
-    // PIDs are write-only (never read back), so they carry no write sequence:
-    // their quarantine has the empty watermark and is released on the
-    // timeout only (#5110 finding F3).
+    // CAT change: an EMM PID removed by set_cat is quarantined. An EMM slot
+    // PID is tracked like an ES PID (#5115): its write carries a sequence, a
+    // loop-through CI reads it back, and one read-back drains it one
+    // sequence at a time.
     let cat_a = cat(&[(CA_SYSTEM, EMM)]);
     mux.set_cat(SRC, &cat_section(&cat_a)).unwrap();
     let slot_emm = mux.slot_pid(SRC, EMM).unwrap();
     let mut buf = [0u8; TS_PACKET_SIZE];
     let emm_seq = mux
         .write_packet_into(SRC, &packet(EMM, 0, 0x33), &mut buf)
-        .unwrap();
-    assert_eq!(emm_seq, None, "a write-only EMM PID carries no sequence");
+        .unwrap()
+        .expect("an EMM PID is tracked");
+    assert_eq!(emm_seq.slot_pid(), slot_emm);
+    assert_eq!(emm_seq.counter(), 1);
     let cat_b = cat(&[(CA_SYSTEM, Pid::from_const(0x0A29))]);
     mux.set_cat(SRC, &cat_section(&cat_b)).unwrap();
     assert!(mux.slot_pid(SRC, EMM).is_none());
@@ -774,24 +776,23 @@ fn es_and_emm_change_drain_and_pid_reuse() {
         mux.is_pid_quarantined(slot_emm),
         "a set_cat removal quarantines"
     );
-    let wm_emm = mux
-        .pid_watermark(slot_emm)
-        .expect("quarantined set_cat removal has a watermark");
     assert_eq!(
-        wm_emm,
-        dvb_ci_runtime::slot_mux::Watermark::EMPTY,
-        "a write-only EMM PID has no write sequence: timeout-only quarantine"
+        mux.pid_watermark(slot_emm).map(|w| w.value()),
+        Some(1),
+        "the set_cat removal stamps the EMM stream's issued count"
     );
-    // A read-back cannot drain a write-only slot PID; it stays quarantined.
-    let _ = mux.read_back(&packet(slot_emm, 0, 0x00)).unwrap();
+    // The EMM packet written before the removal comes back: it is the
+    // removed owner's own drain (the slot PID is quarantined, so it is not
+    // stale) and drainage releases the quarantine at once.
+    assert_eq!(
+        mux.read_back_into(&packet(slot_emm, 0, 0x00), |_| {})
+            .unwrap(),
+        dvb_ci_runtime::slot_mux::ReadBack::Delivered
+    );
     assert!(
-        mux.is_pid_quarantined(slot_emm),
-        "an EMM slot PID is never read back; its quarantine is timeout-only"
+        !mux.is_pid_quarantined(slot_emm),
+        "an EMM slot PID drains on read-back"
     );
-    // The timeout fallback releases it.
-    drop(mux.release_expired(Duration::from_secs(3600)));
-    mux.observe_clock(Duration::from_secs(7200));
-    assert!(!mux.is_pid_quarantined(slot_emm), "released by the timeout");
     let _ = key;
 }
 
@@ -854,10 +855,8 @@ fn cat_kept_across_last_deselect() {
         matches!(outcome, WriteOutcome::Written { .. }),
         "{outcome:?}"
     );
-    assert!(
-        seq.is_none(),
-        "the write-only synthesised CAT carries no sequence (#5110)"
-    );
+    let seq = seq.expect("the synthesised CAT is tracked like an ES PID (#5115)");
+    assert_eq!(seq.slot_pid(), CAT_PID);
     assert!(
         out.chunks_exact(TS_PACKET_SIZE)
             .all(|p| pid_of(p) == CAT_PID)
