@@ -43,13 +43,20 @@
 //!    loop-through: the module returns every packet written), and a timeout
 //!    on one leaves stale credit consumed exactly like any other slot PID.
 //!    The CAM's own input still reaches no service.
-//! 4. **Read-back verdict** (#5115): a read-back is compared with the
+//! 4. **Read-back verdict** (#5115, #5117): a read-back is compared with the
 //!    model's verdict -- `Stale` (a late packet of a timed-out previous
 //!    owner, reported stale, reachable from the model's stale credit, and
 //!    delivered to **no** service even when the slot PID now carries another
 //!    selection), `Delivered` (the current owner's next undelivered write,
 //!    delivered to the selected services that list the PID unless it is the
-//!    CAM's own input) or `Undelivered` (nothing outstanding).
+//!    CAM's own input), `Overcount` (a read-back beyond what the slot PID
+//!    issued -- a non-conforming module returning more packets than it was
+//!    given, #5117 -- delivered to no service, advancing nothing and
+//!    releasing no quarantine) or `Undelivered` (a slot PID nothing was ever
+//!    written to). `Duplicate`, `Drop` and `Reorder` operations model a
+//!    non-conforming module (TS 103 205 §5.2) and the safety invariant (1)
+//!    is asserted unchanged throughout: a misbehaving module costs
+//!    accounting accuracy, never a misdelivery.
 //! 5. **Update detection**: an `Add` on a selected key is `AlreadyHeld` iff
 //!    the PMT content is unchanged and `Updated` iff it changed; a selected
 //!    service's audio PID is bound.
@@ -180,6 +187,24 @@ pub enum Op {
     /// also seeded (so its release comes from the drained watermark) or left
     /// (the timeout release).
     Seed { src: u8, pid: u8, drained: bool },
+    /// A **non-conforming module** returns a duplicate packet: an extra
+    /// read-back on the picked slot PID, beyond what was issued there (TS
+    /// 103 205 §5.2 permits an inserting or duplicating CICAM). The mux must
+    /// report it as an overcount anomaly, deliver it to no service, and
+    /// advance nothing (#5117).
+    Duplicate { pick: SlotPick },
+    /// A **non-conforming module** drops a packet: the picked slot PID's
+    /// oldest outstanding write is never returned (no read-back is issued
+    /// for it). The safe direction: the write keeps its quarantine until the
+    /// timeout or until its loss is reported (#5117).
+    Drop { pick: SlotPick },
+    /// A **non-conforming module** reorders within a bounded window: the
+    /// picked slot PID's read-backs are issued for a write other than the
+    /// next undelivered one (the write after it is returned first). The mux
+    /// only sees one read-back per slot PID (write order is not observable
+    /// to it), so the outcome is identical to an in-order read-back; the
+    /// model asserts the safety invariant all the same (#5117).
+    Reorder { pick: SlotPick },
 }
 
 /// A byte cursor over the fuzz input.
@@ -211,7 +236,7 @@ impl<'a> Cursor<'a> {
         let holder = (b % HOLDERS) + 1;
         let pid = (b / HOLDERS) % 3;
         let variant = (b / (HOLDERS * 3)) % 4;
-        match tag % 13 {
+        match tag % 16 {
             0 => Some(Op::Add {
                 src,
                 prog,
@@ -250,6 +275,36 @@ impl<'a> Cursor<'a> {
             }),
             11 => Some(Op::Poll {
                 secs: self.u16().unwrap_or(0) % 4,
+            }),
+            12 => Some(Op::Duplicate {
+                pick: match (b / HOLDERS) % 6 {
+                    0 => SlotPick::Live,
+                    1 => SlotPick::LiveNext,
+                    2 => SlotPick::Quarantined,
+                    3 => SlotPick::Bound,
+                    4 => SlotPick::Stale,
+                    _ => SlotPick::Unknown,
+                },
+            }),
+            13 => Some(Op::Drop {
+                pick: match (b / HOLDERS) % 6 {
+                    0 => SlotPick::Live,
+                    1 => SlotPick::LiveNext,
+                    2 => SlotPick::Quarantined,
+                    3 => SlotPick::Bound,
+                    4 => SlotPick::Stale,
+                    _ => SlotPick::Unknown,
+                },
+            }),
+            14 => Some(Op::Reorder {
+                pick: match (b / HOLDERS) % 6 {
+                    0 => SlotPick::Live,
+                    1 => SlotPick::LiveNext,
+                    2 => SlotPick::Quarantined,
+                    3 => SlotPick::Bound,
+                    4 => SlotPick::Stale,
+                    _ => SlotPick::Unknown,
+                },
             }),
             _ => Some(Op::Seed {
                 src,
@@ -423,7 +478,12 @@ enum ReadBackExpect {
     Stale,
     /// The next undelivered write of the slot PID's current owner.
     Current,
-    /// Nothing outstanding.
+    /// Nothing outstanding, but the stream issued writes: a read-back beyond
+    /// what was issued, the module returning more packets than it was given
+    /// (#5117). The mux must report it as an overcount, deliver it to no
+    /// service, and not advance its drain (a quarantine stays held).
+    Overcount,
+    /// Nothing outstanding and nothing was ever issued on the slot PID.
     Undelivered,
 }
 
@@ -702,7 +762,17 @@ impl Model {
         // (`drained_through >= issued` after a reset), the stream is
         // already drained; a read-back changes nothing until the next write.
         if s.drained_through >= s.issued {
-            return (ReadBackExpect::Undelivered, None);
+            // Nothing left to deliver: a read-back beyond what was issued is
+            // an anomaly when the stream has issued writes (#5117), and
+            // undelivered only on a slot PID nothing was ever written to
+            // (including a stream the mux reset to a fresh one). `reset_on_release`
+            // means the mux's stream is back at issued 0 until the next write.
+            let expect = if s.issued > 0 && !s.reset_on_release {
+                ReadBackExpect::Overcount
+            } else {
+                ReadBackExpect::Undelivered
+            };
+            return (expect, None);
         }
         let mut next = s.drained_through.saturating_add(1);
         if let Some(&(a, b)) = s.lost.first()
@@ -980,6 +1050,11 @@ pub struct Outcome {
     pub drains: usize,
     pub exhausted_writes: usize,
     pub exhaustion_recoveries: usize,
+    /// Non-conforming module returns (#5117): a duplicate (or inserted)
+    /// read-back beyond what the slot PID was issued.
+    pub duplicates: usize,
+    /// A dropped packet: an outstanding write the module never returned.
+    pub drops: usize,
 }
 
 fn src_of(s: u8) -> SourceId {
@@ -996,6 +1071,35 @@ fn holder_of(h: u8) -> HolderId {
 /// (a mapping fact, not a drain fact).
 fn slot_of(mux: &CiSlotMux, src: u8, pid: Pid) -> Option<Pid> {
     mux.slot_pid(src_of(src), pid)
+}
+
+/// Resolve a `SlotPick` (for a read-back or a non-conforming module return,
+/// #5117) to a slot PID the model tracks.
+fn pick_slot(
+    mux: &CiSlotMux,
+    model: &Model,
+    pick: SlotPick,
+    bound_known: &[Pid],
+    step: usize,
+) -> Pid {
+    let live = model.live_slots();
+    let quarantined = model.quarantined_slots();
+    let mut bound: Vec<Pid> = bound_known
+        .iter()
+        .copied()
+        .filter(|s| mux.inverse_pid(*s).is_some())
+        .collect();
+    bound.sort_unstable();
+    let stale = model.quarantined_with_stale();
+    match pick {
+        SlotPick::Live => live.first().copied(),
+        SlotPick::LiveNext => live.get(1).or_else(|| live.first()).copied(),
+        SlotPick::Quarantined => quarantined.first().copied(),
+        SlotPick::Bound => bound.first().copied(),
+        SlotPick::Stale => stale.first().copied(),
+        SlotPick::Unknown => None,
+    }
+    .unwrap_or_else(|| Pid::from_const(0x1F00 + u16::from(step as u8 % 0x0E)))
 }
 
 /// The selection PIDs a service of `(src, variant)` owns.
@@ -1223,8 +1327,9 @@ struct StepCtx {
     sweep_at: Option<Duration>,
     swept_slot: Option<Pid>,
     /// The read-back on `swept_slot` was stale (consumed stale credit, a
-    /// timed-out owner's late packet): a stale read-back drains nothing
-    /// (#5115), so the quarantine is not expected to release on it.
+    /// timed-out owner's late packet) or an overcount anomaly (#5117):
+    /// neither drains anything (#5115), so the quarantine is not expected to
+    /// release on it.
     swept_stale: bool,
     step: usize,
     op: Op,
@@ -1303,6 +1408,16 @@ fn reconcile(
         if model_q && !mux_q {
             if reclaimed(mux, slot) {
                 model.quarantine_gone(slot)?;
+            } else if swept_slot == Some(slot) && swept_stale {
+                // The step's read-back was stale or an overcount anomaly
+                // (#5115, #5117): it drains nothing, so it must not have
+                // released the slot PID's quarantine. Catching it here is the
+                // mutation "the anomaly releases a quarantine".
+                return Err(format!(
+                    "step {step} ({op:?}): slot PID {slot} released by a stale/overcount \
+                     read-back that drains nothing (model drain {} of issued {})",
+                    model.slots[&slot].drained_through, model.slots[&slot].issued
+                ));
             } else if due && !drained {
                 // The deadline elapsed at the sweep: the timeout releases
                 // (and resets an exhausted stream, #5110 rev F-3), when the
@@ -1802,25 +1917,49 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         Err(e) => panic!("step {step} ({op:?}): write_packet_into refused: {e:?}"),
                     }
                 }
-                Op::ReadBack { pick } => {
-                    let live = model.live_slots();
-                    let quarantined = model.quarantined_slots();
-                    let mut bound: Vec<Pid> = bound_known
-                        .iter()
-                        .copied()
-                        .filter(|s| mux.inverse_pid(*s).is_some())
-                        .collect();
-                    bound.sort_unstable();
-                    let stale = model.quarantined_with_stale();
-                    let slot = match pick {
-                        SlotPick::Live => live.first().copied(),
-                        SlotPick::LiveNext => live.get(1).or_else(|| live.first()).copied(),
-                        SlotPick::Quarantined => quarantined.first().copied(),
-                        SlotPick::Bound => bound.first().copied(),
-                        SlotPick::Stale => stale.first().copied(),
-                        SlotPick::Unknown => None,
+                Op::ReadBack { pick }
+                | Op::Duplicate { pick }
+                | Op::Drop { pick }
+                | Op::Reorder { pick } => {
+                    // A non-conforming module (#5117): `Duplicate` is an extra
+                    // read-back beyond what the slot PID was issued (a module
+                    // returning more packets than it was given), `Drop` skips
+                    // returning the slot PID's next outstanding write (fewer),
+                    // `Reorder` returns a write other than the next in-flight
+                    // one. To the mux a reorder inside a slot PID is
+                    // indistinguishable from an in-order read-back (it only
+                    // sees the header slot PID and counts read-backs), so
+                    // `Reorder` takes the ordinary read-back path; `Drop` is
+                    // the ordinary read-back not taken (the write stays in
+                    // flight, the quarantine times out); `Duplicate` is the
+                    // read-back that the model's own drain has nothing to
+                    // deliver for (`ReadBackExpect::Overcount`). The safety
+                    // invariant is asserted after every step throughout.
+                    let duplicate = matches!(op, Op::Duplicate { .. });
+                    if matches!(op, Op::Drop { .. }) {
+                        // The module drops the picked slot PID's next
+                        // outstanding write: no read-back is issued for it. It
+                        // stays in flight; the quarantine times out. The model
+                        // changes nothing (the write is still owed).
+                        let slot = pick_slot(&mux, &model, pick, &bound_known, step);
+                        if model
+                            .slots
+                            .get(&slot)
+                            .is_some_and(|s| !s.in_flight.is_empty())
+                        {
+                            out.drops += 1;
+                        }
+                        continue 'step;
                     }
-                    .unwrap_or_else(|| Pid::from_const(0x1F00 + u16::from(step as u8 % 0x0E)));
+                    let slot = pick_slot(&mux, &model, pick, &bound_known, step);
+                    if duplicate
+                        && model
+                            .slots
+                            .get(&slot)
+                            .is_some_and(|s| s.drained_through >= s.issued && s.issued > 0)
+                    {
+                        out.duplicates += 1;
+                    }
                     let was_live = model.in_flight(slot) > 0
                         || model
                             .slots
@@ -2004,6 +2143,28 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                              {delivered:?} but the model's selection expects {expected:?}"
                             );
                         }
+                        ReadBackExpect::Overcount => {
+                            assert_eq!(
+                                verdict,
+                                ReadBack::Overcount { slot_pid: slot },
+                                "step {step} ({op:?}): slot PID {slot}: the model expects an \
+                             overcount anomaly (#5117) but the mux returned {verdict:?}"
+                            );
+                            assert!(
+                                delivered.is_empty(),
+                                "step {step} ({op:?}): slot PID {slot}: an overcount read-back \
+                             was delivered to {delivered:?}"
+                            );
+                            // The anomaly must not advance the drain: the
+                            // model's drain position and the mux's quarantine
+                            // are unchanged by it.
+                            assert_eq!(
+                                model.slots.get(&slot).map(|s| s.drained_through),
+                                drained_before,
+                                "step {step} ({op:?}): slot PID {slot}: an overcount read-back \
+                             moved the model's drain position"
+                            );
+                        }
                         ReadBackExpect::Undelivered => {
                             assert_eq!(
                                 verdict,
@@ -2069,7 +2230,8 @@ pub fn run_with(steps: usize, next: &mut dyn FnMut(usize, &Model, Duration) -> O
                         out.cat_read_backs += 1;
                     }
                     swept = Some(slot);
-                    swept_stale = matches!(expect, ReadBackExpect::Stale);
+                    swept_stale =
+                        matches!(expect, ReadBackExpect::Stale | ReadBackExpect::Overcount);
                     if model.is_cam_input_slot(&mux, slot) {
                         out.cam_input_read_backs += 1;
                     }
@@ -2473,7 +2635,7 @@ pub fn next_op(rng: &mut Rng) -> Op {
     let holder = 1 + ((r >> 16) as u8) % HOLDERS;
     let variant = ((r >> 24) as u8) % 4;
     let pid = ((r >> 32) as u8) % 3;
-    match (r >> 40) % 26 {
+    match (r >> 40) % 30 {
         0..=4 => Op::Add {
             src,
             prog,
@@ -2517,6 +2679,33 @@ pub fn next_op(rng: &mut Rng) -> Op {
                 }
             }
         }
+        24 => Op::Duplicate {
+            pick: match (r >> 48) % 6 {
+                0 | 1 => SlotPick::Live,
+                2 => SlotPick::LiveNext,
+                3 => SlotPick::Quarantined,
+                4 => SlotPick::Stale,
+                _ => SlotPick::Bound,
+            },
+        },
+        25 => Op::Drop {
+            pick: match (r >> 48) % 6 {
+                0 | 1 => SlotPick::Live,
+                2 => SlotPick::LiveNext,
+                3 => SlotPick::Quarantined,
+                4 => SlotPick::Stale,
+                _ => SlotPick::Bound,
+            },
+        },
+        26 => Op::Reorder {
+            pick: match (r >> 48) % 6 {
+                0 | 1 => SlotPick::Live,
+                2 => SlotPick::LiveNext,
+                3 => SlotPick::Quarantined,
+                4 => SlotPick::Stale,
+                _ => SlotPick::Bound,
+            },
+        },
         _ => Op::Seed {
             src,
             pid,
@@ -2572,6 +2761,33 @@ pub fn next_guided(rng: &mut Rng, model: &Model, clock: Duration) -> Op {
         } else {
             Op::Clock { secs: 12 }
         };
+    }
+    // A non-conforming module (#5117): a slot PID that has drained to its
+    // issued position is a duplicate/insertion target (the next read-back on
+    // it is an overcount), and a bound slot PID with a write in flight can
+    // have it dropped. Steer to both now and then.
+    if rng.next().is_multiple_of(4) {
+        let drained: Vec<Pid> = model
+            .live_slots()
+            .into_iter()
+            .filter(|&slot| {
+                model
+                    .slots
+                    .get(&slot)
+                    .is_some_and(|s| s.issued > 0 && s.drained_through >= s.issued)
+            })
+            .collect();
+        if !drained.is_empty() {
+            return Op::Duplicate {
+                pick: SlotPick::Live,
+            };
+        }
+        let live = model.live_slots();
+        if !live.is_empty() && rng.next().is_multiple_of(2) {
+            return Op::Drop {
+                pick: SlotPick::Live,
+            };
+        }
     }
     if let Some(deadline) = model.next_deadline() {
         let due = model.due_quarantines(clock);

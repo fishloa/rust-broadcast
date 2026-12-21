@@ -127,26 +127,48 @@
 //! for one packet refused before reaching the module (writer-queue overflow)
 //! and [`packets_lost(range)`](CiSlotMux::packets_lost) for a failed write of
 //! a contiguous run; it never reports deliveries. Delivery is inferred from
-//! read-back, which is in write order per slot PID, so the mux keeps a per
-//! slot-PID drain position. Each read-back advances it by **one** sequence
-//! (stepping over counters already reported lost); it never marks later
-//! in-flight packets delivered (#5110). **The premise this rests on is: a
-//! read-back on slot PID P corresponds to exactly one sequence this mux
-//! issued on P.** It is enforced by the caller: the host feeds the module
-//! the slot's output once per forwarded packet and calls `read_back_with`
-//! once per returned packet; the mux counts exactly one sequence per
-//! read-back on P and nothing else advances it.
+//! read-back, which is in write order per slot PID while the module conforms,
+//! so the mux keeps a per slot-PID drain position. Each read-back advances it
+//! by **one** sequence (stepping over counters already reported lost); it
+//! never marks later in-flight packets delivered (#5110).
+//!
+//! **The premise this rests on is not specified.** No clause of EN 50221
+//! guarantees a one-to-one in-order return: base EN 50221 states no packet
+//! order (ordering appears only in CI Plus, TS 103 205 §6.2.3 Table 1,
+//! per `LTS_id`), and TS 103 205 §5.2 permits a watermarking or transcoding
+//! CICAM to insert, delete or change TS packets. The mux handles both
+//! directions:
+//!
+//! - a module returning **fewer** packets is the safe direction: the missing
+//!   write keeps its quarantine until the timeout (`TimeoutCause::NotDrained`),
+//!   a spurious gap warning and never a misdelivery;
+//! - a module returning **more** packets is clamped: **the drain position
+//!   never advances past what was issued** (#5117). A read-back with nothing
+//!   left to deliver is returned as [`ReadBack::Overcount`], is delivered to
+//!   **no** service, and advances nothing, so it can never release a
+//!   quarantine early or hand a packet to an owner that does not own it. A
+//!   host feeds the module the slot's output once per forwarded packet and
+//!   calls `read_back_with` once per returned packet.
+//!
+//! What the clamp cannot tell apart is recorded on [`ReadBack::Overcount`]:
+//! a module that duplicates one packet and drops another returns one
+//! read-back per write, indistinguishable from a conforming module. An
+//! anomaly costs accounting accuracy, never a misdelivery: a slot PID that is
+//! neither bound nor quarantined has nothing in flight, and no packet is ever
+//! delivered to an owner it does not belong to.
 //!
 //! A read-back is classified ([`ReadBack`], #5115): a write of the slot
 //! PID's **current** owner is `ReadBack::Delivered` (delivered to each
 //! selected service of its source that lists the original PID, unless the
 //! PID is the CAM's own input); a read-back while the slot PID still owes
 //! stale credit is `ReadBack::Stale` (below) and delivered to **no**
-//! service; anything else is `ReadBack::Undelivered`. A host that does its
-//! own read-back must not deliver a stale packet as the current owner's
-//! data: [`read_back_into`](CiSlotMux::read_back_into) says which one it
-//! is, and [`read_back`](CiSlotMux::read_back) /
-//! [`read_back_with`](CiSlotMux::read_back_with) already drop stale ones.
+//! service; a read-back beyond what the slot PID issued is
+//! `ReadBack::Overcount` (above) and delivered to **no** service; otherwise
+//! `ReadBack::Undelivered`. A host that does its own read-back must not
+//! deliver a stale or overcount packet as the current owner's data:
+//! [`read_back_into`](CiSlotMux::read_back_into) says which one it is, and
+//! [`read_back`](CiSlotMux::read_back) /
+//! [`read_back_with`](CiSlotMux::read_back_with) already drop both.
 //!
 //! Lost counters are kept as disjoint ranges ahead of the drain position
 //! (one `LostRun` per reported run, merged in place), so a long stall with a
@@ -1339,16 +1361,24 @@ impl PreparedCaPmt {
 }
 
 /// What a slot packet read back from the module became
-/// ([`CiSlotMux::read_back_with`], [`CiSlotMux::read_back`], #5115).
+/// ([`CiSlotMux::read_back_with`], [`CiSlotMux::read_back`], #5115, #5117).
 ///
-/// A read-back is in write order per slot PID, so the mux knows which write
-/// it answers. Three cases are told apart so the host never receives a late
-/// packet of a previous owner as the current owner's data:
+/// A read-back is in write order per slot PID while the module conforms, so
+/// the mux knows which write it answers. Neither EN 50221 nor a conforming
+/// module guarantees that one-to-one in-order return (TS 103 205 §5.2 allows
+/// a watermarking or transcoding CICAM to insert, delete or change packets;
+/// base EN 50221 states no packet order): the mux never advances its drain
+/// position past what it issued (#5117), and a read-back beyond that is
+/// reported here as an anomaly instead of being consumed. Four cases are
+/// told apart so the host never receives a late packet of a previous owner,
+/// or a duplicate, as the current owner's data:
 ///
 /// - delivered to one or more selected services of its source
 ///   ([`ReadBack::Delivered`], the mux only);
 /// - stale: a late packet of an owner whose quarantine **timed out**, which
 ///   belongs to no current owner ([`ReadBack::Stale`]);
+/// - overcount: a read-back beyond what the slot PID issued -- the module
+///   returned a duplicate or an inserted packet ([`ReadBack::Overcount`]);
 /// - nothing: a slot PID no selection lists, a CAT/EMM packet (never
 ///   delivered to a service), or a packet with no outstanding write.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1381,10 +1411,21 @@ pub enum ReadBack {
         /// slot PID (the late packet belongs to no owner that exists now).
         origin: Option<(SourceId, Pid)>,
     },
+    /// The packet was a read-back the slot PID had **no write outstanding
+    /// for** (#5117): the module returned more packets on this slot PID than
+    /// it was given (a duplicated or inserted TS packet, TS 103 205 §5.2).
+    /// It is delivered to **no** service and did not advance the drain
+    /// position, so a quarantine it could otherwise have released early
+    /// stays held (it can only time out, the safe direction). The host
+    /// should report this: the module is not returning what it was given,
+    /// which is a hardware or module fault.
+    Overcount {
+        /// The slot PID the packet carried.
+        slot_pid: Pid,
+    },
     /// The slot PID had no write in flight for this packet: never written,
-    /// or a quarantined slot PID's read-back beyond what it issued, or a
-    /// slot PID nothing wrote. No service sees a packet in this case: its
-    /// slot PID is unbound or quarantined (a quarantined selection is no
+    /// or a slot PID nothing wrote. No service sees a packet in this case:
+    /// its slot PID is unbound or quarantined (a quarantined selection is no
     /// longer delivered).
     Undelivered,
 }
@@ -1397,6 +1438,7 @@ impl ReadBack {
         match self {
             Self::Delivered => "delivered",
             Self::Stale { .. } => "stale",
+            Self::Overcount { .. } => "overcount",
             Self::Undelivered => "undelivered",
         }
     }
@@ -1709,8 +1751,9 @@ struct LostRun {
 }
 
 /// What one read-back on a slot PID's stream was: a write of its current
-/// owner, a late packet of a timed-out previous owner, or a packet with no
-/// outstanding write at all.
+/// owner, a late packet of a timed-out previous owner, a read-back beyond
+/// what the stream issued (#5117), or a packet with no outstanding write at
+/// all.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ReadBackKind {
     /// The read-back answered the next undelivered write of the stream.
@@ -1719,7 +1762,12 @@ enum ReadBackKind {
     /// previous owner is owed read-backs: this packet is one of its late
     /// ones (stale credit consumed).
     Stale,
-    /// Nothing is outstanding on the stream and no stale credit remains.
+    /// The stream had nothing in flight for this read-back: the module
+    /// returned more packets than it was given. Consumed as an anomaly
+    /// (advancing nothing, delivered to no service) (#5117).
+    Overcount,
+    /// The stream was never written: nothing is outstanding and the module
+    /// cannot have seen a write to return.
     Undelivered,
 }
 
@@ -1731,6 +1779,9 @@ enum ReadBackVerdict {
     /// A late packet of a timed-out owner, with its origin while known:
     /// delivered to no service (#5115).
     Stale(Option<(SourceId, Pid)>),
+    /// A read-back beyond what the slot PID issued (#5117): an overcount
+    /// anomaly, delivered to no service.
+    Overcount,
     /// Nothing outstanding: delivered to no service.
     Undelivered,
 }
@@ -1753,14 +1804,31 @@ enum ReadBackVerdict {
 /// `delivered`: a late packet from the timed-out owner must not steal drain
 /// credit from the next owner.
 ///
-/// The read-back path touches only this state: one map lookup, a compare on
-/// `stale`, a peek at the head run (`VecDeque::front`), a compare and an
-/// increment -- no per-packet allocation and no walk of the lost runs. The
-/// only non-constant step is on a read-back that steps over a lost run:
-/// `pop_front` (O(1) on the `VecDeque`) or `settle`'s loop over runs
-/// adjacent to the position (O(runs consumed)). Measured release build:
-/// read-back 10-27 ns depending on the map sizes, flat in the number of
-/// quarantined entries (Q=1: 12 ns, Q=4000: 28 ns) (#5110 rev F-4/F-6).
+/// The drain position never advances past `issued` (#5117). A read-back that
+/// finds `delivered >= issued` after an outstanding write is the module
+/// returning more packets than it was given (TS 103 205 §5.2: a watermarking
+/// or transcoding CICAM may insert or duplicate packets). It is consumed as
+/// an anomaly report ([`ReadBackKind::Overcount`]) and never as a delivery:
+/// it advances nothing and is delivered to no service, so a quarantine the
+/// packet would otherwise have released early stays held (it can only time
+/// out, the safe direction).
+///
+/// The anomaly cannot tell a *duplicate* from an *insertion*: a read-back
+/// with no write behind it is reported as an overcount either way. A module
+/// that duplicates one packet and drops another returns one read-back per
+/// write, indistinguishable from a conforming module (both are two read-backs
+/// for two writes); that limit is stated where the host meets it, on
+/// [`ReadBack::Overcount`] and in the crate module docs.
+///
+/// The read-back path touches only this state: one map lookup, compares on
+/// `stale`/`delivered`/`issued`, a peek at the head run
+/// (`VecDeque::front`), a compare and an increment -- no per-packet
+/// allocation and no walk of the lost runs. The only non-constant step is
+/// on a read-back that steps over a lost run: `pop_front` (O(1) on the
+/// `VecDeque`) or `settle`'s loop over runs adjacent to the position (O(runs
+/// consumed)). Measured release build: read-back 10-27 ns depending on the
+/// map sizes, flat in the number of quarantined entries (Q=1: 12 ns, Q=4000:
+/// 28 ns) (#5110 rev F-4/F-6).
 #[derive(Debug, Clone, Default)]
 struct StreamState {
     issued: u64,
@@ -1865,15 +1933,20 @@ impl StreamState {
         self.delivered = next.min(self.issued);
     }
 
-    /// Take one read-back on this stream (#5110, #5115). Stale credit is
-    /// consumed first: a timed-out owner's late packets were written to the
-    /// slot *before* the current owner's (the slot is loop-through and the CI
-    /// returns packets in write order), so they come back first. While
-    /// `stale > 0` the read-back is one of them -- reported stale, delivered
-    /// to no current owner, and `delivered` left alone (#5110 finding F1).
-    /// Only after the credit is spent does a read-back answer the stream's
-    /// current owner (the next undelivered write) or fall through as
-    /// undelivered.
+    /// Take one read-back on this stream (#5110, #5115, #5117). Stale credit
+    /// is consumed first (a timed-out owner's late packets were written
+    /// before the current owner's and the loop-through returns them first);
+    /// then the stream's next undelivered write is delivered. A read-back
+    /// with nothing left to deliver is an anomaly the drain does not consume:
+    ///
+    /// - [`ReadBackKind::Overcount`] when the stream has issued writes (the
+    ///   module returned more packets than it was given: a duplicate or an
+    ///   insertion, TS 103 205 §5.2);
+    /// - [`ReadBackKind::Undelivered`] on a slot PID nothing was ever written
+    ///   to (the module cannot be returning a write the mux never issued).
+    ///
+    /// No anomaly advances `delivered` and none is delivered to a service, so
+    /// a quarantine the slot PID carries is never released by one early.
     fn read_back(&mut self) -> ReadBackKind {
         if self.stale > 0 {
             self.stale -= 1;
@@ -1886,7 +1959,10 @@ impl StreamState {
             self.deliver_one();
             return ReadBackKind::Delivered;
         }
-        ReadBackKind::Undelivered
+        if self.issued == 0 {
+            return ReadBackKind::Undelivered;
+        }
+        ReadBackKind::Overcount
     }
 
     /// Fold the head loss run into `delivered` when it starts right at
@@ -2331,17 +2407,25 @@ impl SharedDrain {
     /// (release build, Q=0..4000), flat in Q.
     ///
     /// A stale read-back (a late packet of a timed-out owner) delivers
-    /// nothing and can never drain a quarantine; it is only reported.
+    /// nothing and can never drain a quarantine; it is only reported. An
+    /// anomaly read-back beyond the issued position (#5117) likewise never
+    /// drains a quarantine: it advanced no sequence, so it cannot complete
+    /// the watermark, and it is reported as [`ReadBackVerdict::Overcount`].
     fn complete_read_back(&mut self, slot_pid: Pid) -> ReadBackVerdict {
         let verdict = match self.seqs.complete_read_back(slot_pid) {
             Some((ReadBackKind::Delivered, _)) => ReadBackVerdict::Current,
             Some((ReadBackKind::Stale, origin)) => ReadBackVerdict::Stale(origin),
+            Some((ReadBackKind::Overcount, _)) => ReadBackVerdict::Overcount,
             _ => ReadBackVerdict::Undelivered,
         };
-        // A stale read-back belongs to a timed-out owner: it never drains
-        // the current owner's quarantine. Any other read-back may be the
-        // one that completes the watermark.
-        if !matches!(verdict, ReadBackVerdict::Stale(_)) {
+        // A stale read-back (a timed-out owner's late packet) or an overcount
+        // anomaly (a read-back beyond the issued position) drains nothing, so
+        // neither can release the current owner's quarantine. Any other
+        // read-back may be the one that completes the watermark.
+        if !matches!(
+            verdict,
+            ReadBackVerdict::Stale(_) | ReadBackVerdict::Overcount
+        ) {
             let drained = match self.pid_quarantine.get(&slot_pid) {
                 Some(e) => self.seqs.is_drained(slot_pid, e.watermark),
                 None => false,
@@ -4945,7 +5029,8 @@ impl CiSlotMux {
     }
 
     /// Read back one descrambled packet from the slot without allocating a
-    /// per-packet services list and say what it became ([`ReadBack`], #5115).
+    /// per-packet services list and say what it became ([`ReadBack`], #5115,
+    /// #5117).
     ///
     /// The read-back is recorded against the slot PID's write sequence
     /// first: read-back is in write order per slot PID, so the next
@@ -4957,14 +5042,24 @@ impl CiSlotMux {
     /// packet of a previous owner, delivered to **no** service even when the
     /// slot PID now carries another selection (#5115).
     ///
+    /// **The drain position never advances past what was issued** (#5117):
+    /// after the slot PID has drained every write it issued, a further
+    /// read-back is an anomaly -- the module returned more packets than it
+    /// was given (TS 103 205 §5.2) -- returned as [`ReadBack::Overcount`]: it
+    /// is delivered to **no** service and advances nothing, so a quarantine
+    /// it would otherwise have released early stays held. The duplicate
+    /// after the drain is named as an overcount rather than a delivery; see
+    /// [`ReadBack::Overcount`] for what the mux can and cannot tell apart.
+    ///
     /// Otherwise the slot PID is resolved through the inverse map, the
     /// original PID restored in the header, and `on_delivery` is called once
     /// for each selected service of that source that lists the PID (its ES,
     /// ECM or dedicated PCR PID), in `ServiceKey` order; the result is
     /// [`ReadBack::Delivered`]. The CAT and a source's EMM PIDs are the CAM's
     /// own input and are never delivered to a service (they still advance the
-    /// slot PID's drain position: `ReadBack::Undelivered`). A slot PID no
-    /// selected service lists (or a quarantined one) produces no call.
+    /// slot PID's drain position and are reported `ReadBack::Delivered`,
+    /// without the `on_delivery` call). A slot PID no selected service lists
+    /// (or a quarantined one) produces no call.
     ///
     /// # Errors
     /// [`SlotMuxError::NotAligned`], [`SlotMuxError::BadSync`].
@@ -4982,6 +5077,11 @@ impl CiSlotMux {
                 return Ok(ReadBack::Stale {
                     slot_pid: header.pid,
                     origin,
+                });
+            }
+            ReadBackVerdict::Overcount => {
+                return Ok(ReadBack::Overcount {
+                    slot_pid: header.pid,
                 });
             }
             ReadBackVerdict::Current => ReadBack::Delivered,
@@ -5644,7 +5744,10 @@ impl<D: CaDevice, C: CiDataDevice> SlotMuxIo<D, C> {
     /// A read-back that is a late packet of a timed-out previous owner of
     /// its slot PID is not returned: it is stale, belongs to no selected
     /// service, and is dropped here ([`CiSlotMux::read_back_into`] reports
-    /// it; a host feeding read-back itself decides what to do with one).
+    /// it; a host feeding read-back itself decides what to do with one). An
+    /// overcount read-back (a module returning more packets than it was
+    /// given, [`ReadBack::Overcount`], #5117) is likewise not returned and
+    /// dropped here.
     ///
     /// # Errors
     /// See [`CiSlotMux::write_packet_into`], [`CiSlotMux::write_source_cat`],
@@ -5984,9 +6087,11 @@ mod tests {
             seqs.complete_read_back(SLOT),
             Some((ReadBackKind::Stale, Some(origin)))
         );
+        // The stream issued one write and delivered it; a further read-back
+        // on it is an anomaly, not an undelivered packet (#5117).
         assert_eq!(
             seqs.complete_read_back(SLOT),
-            Some((ReadBackKind::Undelivered, None))
+            Some((ReadBackKind::Overcount, None))
         );
     }
 

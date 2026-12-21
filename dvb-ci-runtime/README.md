@@ -204,9 +204,16 @@ Runnable versions: `examples/mock_cam_session.rs`, `examples/sans_io_core.rs`,
   per read-back; CAT and EMM packets are never delivered) and **classifies the
   read-back**: `ReadBack::Delivered`, `ReadBack::Stale` (a late packet of a
   timed-out owner of the slot PID: delivered to no service even when the slot
-  PID now carries another selection, #5115) or `ReadBack::Undelivered`;
+  PID now carries another selection, #5115), `ReadBack::Overcount` (a read-back
+  beyond the slot PID's issued position: a module returning more packets than
+  it was given, delivered to no service and advancing nothing, #5117) or
+  `ReadBack::Undelivered` (a slot PID nothing was ever written to);
   `read_back_with` and `read_back(&self, packet)` wrap it and already drop
-  stale packets. Each read-back advances the drain position by exactly one
+  stale and overcount packets. **The drain position never advances past what
+  the slot PID issued** (#5117): EN 50221 states no packet order and TS 103 205
+  §5.2 permits a CICAM to insert, delete or change packets, so the mux clamps
+  what a read-back can account for rather than assuming a one-for-one in-order
+  return. Each read-back advances the drain position by exactly one
   sequence (stepping over counters reported lost), and the lost counters are
   disjoint ranges merged in place (#5110 items 1 and 4). A loss reported for a
   counter already delivered is a no-op; `StrayLoss` is only for a sequence

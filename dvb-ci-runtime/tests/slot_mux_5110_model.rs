@@ -29,6 +29,21 @@
 //!   seeds a stream to its 48-bit counter maximum through the `test-seams`
 //!   hook, quarantines it, times it out, and asserts the mux's stream
 //!   resets to a fresh one).
+//!
+//! #5117 adds a non-conforming module to the alphabet (`Duplicate`, `Drop`,
+//! `Reorder`: a module that returns more, fewer, or reordered packets for a
+//! slot PID than it was given, TS 103 205 §5.2). The model expects a
+//! read-back beyond what the slot PID issued to be `ReadBack::Overcount`
+//! (`ReadBackExpect::Overcount`), delivered to no service and advancing
+//! nothing, and asserts the safety invariant unchanged throughout (a slot PID
+//! neither bound nor quarantined has nothing in flight). Alone, the model
+//! test catches:
+//! - the drain clamp removed (`read_back` delivering past the issued
+//!   position),
+//! - the anomaly consumed as a delivery (`Overcount` returned as `Delivered`,
+//!   with or without a delivery),
+//! - the anomaly releasing a quarantine (the drain test still run for an
+//!   overcount read-back).
 
 #[path = "../../fuzz/support/slot_mux_script.rs"]
 mod slot_mux_script;
@@ -61,6 +76,8 @@ fn combine(total: &mut Outcome, o: Outcome) {
     total.emm_stale_read_backs += o.emm_stale_read_backs;
     total.cat_read_backs += o.cat_read_backs;
     total.stale_quarantined_read_backs += o.stale_quarantined_read_backs;
+    total.duplicates += o.duplicates;
+    total.drops += o.drops;
 }
 
 fn run_seed(seed: u64, steps: usize) -> Outcome {
@@ -139,6 +156,14 @@ fn assert_coverage(total: &Outcome) {
         total.stale_quarantined_read_backs > 0,
         "no stale read-back arrived while the current owner held a quarantine: {total:?}"
     );
+    assert!(
+        total.duplicates > 0,
+        "the non-conforming module never duplicated a packet (#5117): {total:?}"
+    );
+    assert!(
+        total.drops > 0,
+        "the non-conforming module never dropped a packet (#5117): {total:?}"
+    );
 }
 
 /// Several thousand operations per seed across a spread of seeds: the
@@ -189,6 +214,14 @@ fn model_invariant_holds_over_state_guided_operation_sequences() {
     assert!(
         total.emm_stale_read_backs > 0,
         "the guided generator must reach a stale read-back on an EMM slot PID: {total:?}"
+    );
+    assert!(
+        total.duplicates > 0,
+        "the guided generator must reach a duplicate read-back (#5117): {total:?}"
+    );
+    assert!(
+        total.drops > 0,
+        "the guided generator must reach a dropped packet (#5117): {total:?}"
     );
 }
 

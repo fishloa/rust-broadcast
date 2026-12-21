@@ -7,6 +7,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **The drain accounting never advances past what a slot PID issued** (#5117).
+  The CI specs do not guarantee a one-for-one in-order return of a slot PID's
+  packets (base EN 50221 states no packet order; TS 103 205 §5.2 permits a
+  watermarking or transcoding CICAM to insert, delete or change TS packets).
+  A module returning **more** packets than it was given used to be counted as
+  extra deliveries past packets still in flight, releasing a quarantine early
+  and re-opening the cross-delivery bug of #5110 and #5115. A read-back the
+  slot PID has no write outstanding for is now an anomaly,
+  `ReadBack::Overcount { slot_pid }`: it is delivered to no service, advances
+  nothing, and never releases a quarantine. A slot PID nothing was ever
+  written to still returns `ReadBack::Undelivered`. The safe direction (a
+  module returning fewer packets) is unchanged: the quarantine times out with
+  `TimeoutCause::NotDrained`. **The limit:** a duplicate that arrives while
+  the slot PID still has writes in flight is indistinguishable from the next
+  write's delivery (the mux sees only the slot PID header and counts
+  read-backs), so a module that duplicates one packet and drops another
+  returns one read-back per write and is accepted as a conforming return.
+  What a misbehaving module can still cost is accounting accuracy, never a
+  delivery to an owner the packet does not belong to.
+- **Added `ReadBack::Overcount { slot_pid }`** (#5117): the read-back verdict
+  for a read-back beyond the slot PID's issued position, reported by
+  `read_back_into` and delivered to no service (`read_back`/`read_back_with`
+  carry on, collecting nothing for it). The `ReadBack` enum is
+  `#[non_exhaustive]`, so a host that matches every variant needs a new arm.
+
 ## [0.28.0] - 2026-12-21
 
 ### Breaking
