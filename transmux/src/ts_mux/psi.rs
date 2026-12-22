@@ -44,13 +44,44 @@ pub(super) fn build_pat_section(pmt_pid: Pid) -> Result<Vec<u8>> {
 /// descriptor (issue #576) or an audio track's language (issue #775) after a
 /// re-mux. `program_info` stays empty (no program-level descriptors are
 /// modelled).
+#[cfg(test)]
 pub(super) fn build_pmt_section(pcr_pid: Pid, plans: &[EsPlan], version: u8) -> Result<Vec<u8>> {
-    let mut streams = Vec::with_capacity(plans.len());
-    for p in plans {
-        let es_info = dvb_si::descriptors::any::DescriptorLoop::from(p.descriptors.as_slice());
+    let entries: Vec<PmtEntry> = plans.iter().map(PmtEntry::from_plan).collect();
+    build_pmt_section_entries(pcr_pid, &entries, version)
+}
+
+/// One PMT elementary-stream entry: its `stream_type` byte, PID and verbatim
+/// `ES_info` descriptor-loop bytes (ISO/IEC 13818-1 §2.4.4.9).
+#[derive(Debug, Clone)]
+pub(super) struct PmtEntry {
+    pub(super) stream_type: u8,
+    pub(super) pid: Pid,
+    pub(super) descriptors: Vec<u8>,
+}
+
+impl PmtEntry {
+    pub(super) fn from_plan(plan: &EsPlan) -> Self {
+        Self {
+            stream_type: plan.kind.stream_type(),
+            pid: plan.pid,
+            descriptors: plan.descriptors.clone(),
+        }
+    }
+}
+
+/// Build a PMT section from explicit entries (track plans plus any declared
+/// component). `entries` keeps the order it is given.
+pub(super) fn build_pmt_section_entries(
+    pcr_pid: Pid,
+    entries: &[PmtEntry],
+    version: u8,
+) -> Result<Vec<u8>> {
+    let mut streams = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let es_info = dvb_si::descriptors::any::DescriptorLoop::from(entry.descriptors.as_slice());
         streams.push(dvb_si::tables::pmt::PmtStream::new(
-            dvb_si::tables::pmt::StreamType::from_u8(p.kind.stream_type()),
-            p.pid,
+            dvb_si::tables::pmt::StreamType::from_u8(entry.stream_type),
+            entry.pid,
             es_info,
         ));
     }

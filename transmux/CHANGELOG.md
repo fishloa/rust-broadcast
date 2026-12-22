@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt-in source-PID preservation for TS output (`TsMuxStage::with_pid_policy`, `StreamingTsHlsSegmenter::with_pid_policy`, `PidPolicy::Preserve`) and declared-but-idle PMT components (`with_declared_components`) (#5105). `PidPolicy` selects how an elementary PID is chosen: `Allocate` (the default, unchanged: PIDs numbered from `ES_PID_BASE` in announce order) or `Preserve`, which keeps a track's `TrackSpec::source_pid` when it is usable (outside `0x0000..=0x000F`, not `PAT_PID`/`PMT_PID`/the null PID per ISO/IEC 13818-1 §2.4.4.9 Table 2-31, and not already held by another live track) and allocates otherwise, skipping any PID a preserved entry holds. A `Preserve` track whose `source_pid` cannot be kept is still muxed (allocated PID) and reported through `take_damage` naming the track. Since #5078 subtitle tracks can join after `TracksResolved` in data-arrival order, so a TS→TS re-mux under the default policy could permute a capture's DVB-subtitle PIDs (m6 swapped, france-2 dropped an idle declared service); `Preserve` keeps each PID. `with_declared_components` carries `DemuxEvent::ProgramDeclared`'s `DeclaredComponent`s into the PMT — each with no announced track is emitted with its `elementary_PID`, `stream_type` and `ES_info` loop verbatim (ISO/IEC 13818-1 §2.4.4.9), and a later track for that PID fills the slot with no `version_number` change; honoured only under `Preserve` (ignored under `Allocate`, where PIDs are renumbered). Default behaviour and every existing constructor are unchanged.
+
 ## [0.35.3] - 2026-12-19
 ### Added
 

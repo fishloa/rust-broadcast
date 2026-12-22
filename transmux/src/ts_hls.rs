@@ -96,6 +96,7 @@ use broadcast_core::timescale::Timescale;
 use broadcast_hls::{DecimalSeconds, MediaPlaylist, MediaSegment};
 
 use crate::error::{Error, Result};
+use crate::ir::DeclaredComponent;
 use crate::mux_stage::{MuxInput, MuxOutput, SegmentOut, SegmentSummary, TrackPart};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::segment_cut::SegmentCutPolicy;
@@ -103,7 +104,9 @@ use crate::segmenter::{
     MediaClock, MediaPreference, PendingBuf, PendingLimits, choose_anchor, no_sync_sample_error,
     stating_track,
 };
-use crate::ts_mux::{PCR_GAP_DAMAGE, TsContinuity, mux_tracks_at_continuing};
+use crate::ts_mux::{
+    HlsMuxState, PCR_GAP_DAMAGE, PidPolicy, TsContinuity, mux_tracks_at_continuing,
+};
 use broadcast_bitstream::annexb::NAL_LENGTH_SIZE;
 use broadcast_bitstream::nal::NalCodec;
 
@@ -407,6 +410,9 @@ pub struct StreamingTsHlsSegmenter {
     /// stream concatenate into a single transport stream, so each PID's
     /// `continuity_counter` must keep counting across cuts (audit r05-W21).
     continuity: TsContinuity,
+    /// The PID policy, declared PMT components, and source-PID preservation
+    /// reports the TS muxer carries across cuts (issue #5105).
+    hls_state: HlsMuxState,
     /// Total number of segments ever cut (also the sequence number of the
     /// next segment).
     total_segments: u64,
@@ -574,6 +580,7 @@ impl StreamingTsHlsSegmenter {
             window,
             window_segments: VecDeque::new(),
             continuity: TsContinuity::new(),
+            hls_state: HlsMuxState::default(),
             total_segments: 0,
             discontinuity_sequence: 0,
             target_duration: 0,
@@ -614,7 +621,35 @@ impl StreamingTsHlsSegmenter {
     /// Reports coalesce: one report covers every break since the previous
     /// call and its ordinal is the running count of breaks.
     pub fn take_damage(&mut self) -> Option<Damage> {
-        self.damage.take()
+        self.damage
+            .take()
+            .or_else(|| self.hls_state.pid_damage.pop_front())
+    }
+
+    /// Select the [`PidPolicy`] the segmenter's TS muxer applies to a track's
+    /// elementary PID (issue #5105). [`PidPolicy::Allocate`] (the default of
+    /// [`Self::new`]) numbers the PIDs from `ES_PID_BASE` in track order;
+    /// [`PidPolicy::Preserve`] keeps each track's `TrackSpec::source_pid` when
+    /// it is usable (outside `0x0000..=0x000F`, not the PAT/PMT or null PID,
+    /// and not already held by another live track) and allocates otherwise,
+    /// reporting the allocation through [`Self::take_damage`] naming the
+    /// track. Set it before the first segment is cut: a PID already emitted
+    /// cannot be taken back.
+    pub fn with_pid_policy(mut self, policy: PidPolicy) -> Self {
+        self.hls_state.pid_policy = policy;
+        self
+    }
+
+    /// Carry the program's declared components — from
+    /// [`DemuxEvent::ProgramDeclared`](crate::DemuxEvent::ProgramDeclared) — into
+    /// each segment's PMT (issue #5105): each component with no announced
+    /// track yet is emitted as a PMT entry with its `elementary_PID`, its
+    /// `stream_type` and its `ES_info` descriptor loop verbatim (ISO/IEC
+    /// 13818-1 §2.4.4.9). Honoured only under [`PidPolicy::Preserve`]; under
+    /// [`PidPolicy::Allocate`] the list is ignored.
+    pub fn with_declared_components(mut self, components: Vec<DeclaredComponent>) -> Self {
+        self.hls_state.declared_components = components;
+        self
     }
 
     /// Select the [`SegmentCutPolicy`] (default [`SegmentCutPolicy::AnyRap`]).
@@ -1132,6 +1167,7 @@ impl StreamingTsHlsSegmenter {
             &sample_slices,
             &base_dts,
             &mut self.continuity,
+            &mut self.hls_state,
             self.timings.max_pcr_fill,
         )?;
         if breaks > 0 {
