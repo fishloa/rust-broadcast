@@ -9,7 +9,7 @@ MSRV 1.95.0. The crate has no cargo features.
 
 ```toml
 [dependencies]
-broadcast-cpix = "0.1.0"
+broadcast-cpix = "0.1.1"
 ```
 
 ## Coverage

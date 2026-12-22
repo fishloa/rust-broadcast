@@ -497,7 +497,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-cpix"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes 0.8.4",
  "broadcast-common",
@@ -4646,7 +4646,7 @@ dependencies = [
 
 [[package]]
 name = "transmux"
-version = "0.35.3"
+version = "0.35.4"
 dependencies = [
  "aes 0.9.4",
  "broadcast-bitstream",

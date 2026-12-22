@@ -19,7 +19,7 @@ rustdoc-args = ["--cfg", "docsrs"]
 # `flv_sequence_header_payloads` / `flv_frame_payloads`, which do not
 # exist in 0.23.0 (verified at the tag). Published multimux 0.8.0 shipped
 # with the understated `"0.23"` bound.
-transmux          = { path = "../transmux",     version = "0.35.3", features = ["serde"] }
+transmux          = { path = "../transmux",     version = "0.35.4", features = ["serde"] }
 broadcast-matroska = { path = "../broadcast-matroska", version = "0.2.1" }
 isobmff           = { path = "../isobmff",       version = "0.2.2", default-features = false }
 isobmff-tokio     = { path = "../isobmff-tokio", version = "0.2.0" }
@@ -258,7 +258,7 @@ workspace-guards = { path = "../workspace-guards" }
 # test time (it cannot be committed) and `test-alloc` reports the peak.
 test-harness = { path = "../test-harness" }
 test-alloc   = { path = "../test-alloc" }
-transmux = { path = "../transmux", version = "0.35.3", features = ["sample-aes"] }
+transmux = { path = "../transmux", version = "0.35.4", features = ["sample-aes"] }
 # webrtc-runtime's fault-injection hooks for this crate's unit tests (inert
 # without `media`, so this pulls nothing extra into builds without whip/whep).
 webrtc-runtime   = { path = "../webrtc-runtime", version = "0.12.1", default-features = false, features = ["test-seams"] }
