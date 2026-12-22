@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `SignatureInfo::reference_uris` was always empty for a real signed document: `ds:Reference` was looked up as a direct child of `ds:Signature` instead of under `ds:SignedInfo` (#5128). Signatures are still recorded, never verified.
+
 ## [0.1.0] - 2026-12-17
 First release. The crate has never been published, so nothing below is a change for an existing caller; the entries describe what 0.1.0 contains.
 

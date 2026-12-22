@@ -309,6 +309,38 @@ fn invalid_signature_vectors_load_and_signatures_are_recorded() {
 }
 
 #[test]
+fn signature_reference_uris_are_read_from_signed_info() {
+    let expected: [(&str, &[&str]); 3] = [
+        (
+            "Complex.xml",
+            &[
+                "#DeliveryDataList",
+                "#DeliveryDataList",
+                "#ContentKeyList",
+                "#ContentKeyList",
+                "#DRMSystemList",
+                "#DRMSystemList",
+                "#ContentKeyUsageRuleList",
+                "#ContentKeyUsageRuleList",
+                "",
+            ],
+        ),
+        ("Invalid_BadContentKeysSignature.xml", &["#ContentKeyList"]),
+        ("Invalid_BadDocumentSignature.xml", &[""]),
+    ];
+    for (name, uris) in expected {
+        let Some(d) = doc(name) else { return };
+        let got: Vec<Vec<String>> = d
+            .signatures()
+            .iter()
+            .map(|s| s.reference_uris.clone())
+            .collect();
+        let want: Vec<Vec<String>> = uris.iter().map(|u| vec![(*u).to_owned()]).collect();
+        assert_eq!(got, want, "{name}");
+    }
+}
+
+#[test]
 fn writer_never_emits_signatures_and_mutation_changes_output() {
     let Some(mut d) = doc("Complex.xml") else {
         return;

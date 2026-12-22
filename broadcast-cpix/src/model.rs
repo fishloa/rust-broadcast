@@ -1222,7 +1222,8 @@ pub struct UpdateHistoryItem {
 }
 
 /// A recorded `ds:Signature`: its `ds:Signature@Id` and the `URI` of every
-/// `ds:Reference` child (including references with no URI, recorded as empty).
+/// `ds:Reference` in its `ds:SignedInfo` (including references with no URI,
+/// recorded as empty).
 ///
 /// Signatures are recorded, never verified, and the writer never emits them.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1230,8 +1231,9 @@ pub struct UpdateHistoryItem {
 pub struct SignatureInfo {
     /// The signature's schema-defined `Id` attribute, when present.
     pub id: Option<String>,
-    /// The `URI` of each `ds:Reference` child, in document order; one empty
-    /// string is recorded for a reference with no `URI` attribute.
+    /// The `URI` of each `ds:Reference` in the signature's `ds:SignedInfo`, in
+    /// document order; one empty string is recorded for a reference with no
+    /// `URI` attribute.
     pub reference_uris: Vec<String>,
 }
 

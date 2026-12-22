@@ -690,9 +690,9 @@ fn parse_signature(
     limits: &Limits,
 ) -> Result<SignatureInfo, Error> {
     Counter::admit("Signature", &mut count.signatures, limits.max_signatures)?;
-    let references = children_in(e, Ns::Ds, "Reference");
-    let reference_uris = references
-        .iter()
+    let reference_uris = child_in(e, Ns::Ds, "SignedInfo")
+        .into_iter()
+        .flat_map(|info| children_in(info, Ns::Ds, "Reference"))
         .map(|r| r.attr("URI").unwrap_or("").to_owned())
         .collect();
     Ok(SignatureInfo {
