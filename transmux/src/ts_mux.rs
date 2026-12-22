@@ -153,6 +153,19 @@ pub enum PidPolicy {
     /// Number the elementary PIDs from `ES_PID_BASE` in announce order.
     Allocate,
     /// Use `TrackSpec::source_pid` when it is usable; allocate otherwise.
+    ///
+    /// Sound when the source PIDs are distinct per live track, as a faithful
+    /// TS source's are. Two live tracks naming one `source_pid` is handled —
+    /// the second is allocated a PID and reported through `take_damage` — but
+    /// this policy does weaken one guarantee [`PidPolicy::Allocate`] keeps:
+    /// under `Allocate` a retired track's PID is never given to another
+    /// stream, because a receiver keys its decoder on the PID and the PID's
+    /// `continuity_counter` belongs to one stream (ISO/IEC 13818-1 §2.4.3.3).
+    /// Under `Preserve` a track that names a retired track's `source_pid`
+    /// takes that PID, so tracks built by cloning one demuxed `TrackSpec`
+    /// (same `source_pid`, different `TrackId`) can hand one PID to
+    /// successive streams. A remux of a real source does not hit this: there
+    /// the PID reuse is the source's own, and reproducing it is the point.
     Preserve,
 }
 
