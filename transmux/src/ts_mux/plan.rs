@@ -131,6 +131,76 @@ pub(super) fn plan_plans(specs: &[TrackSpec]) -> Result<PlannedStreams> {
     plan_plans_with(specs, &mut IdAllocator::positional())
 }
 
+/// The PMT's elementary-stream entries: one per planned track, in track
+/// order, then one per declared component that no planned track covers (issue
+/// #5105), under [`PidPolicy::Preserve`] only. A declared component whose PID
+/// a planned track already holds is covered by that track and not repeated.
+/// Under [`PidPolicy::Allocate`] the list is ignored: an allocated track's PID
+/// is not the source PID the component names.
+pub(super) fn pmt_entries(
+    plans: &[EsPlan],
+    policy: PidPolicy,
+    declared: &[DeclaredComponent],
+) -> Result<Vec<PmtEntry>> {
+    if policy != PidPolicy::Preserve {
+        return Ok(plans.iter().map(PmtEntry::from_plan).collect());
+    }
+    // A declared component fixes its position in the PMT: a track that fills
+    // it later lands in the same slot (issue #5105), so announcing it does not
+    // reorder the PMT and bump `version_number`.
+    let mut entries: Vec<PmtEntry> = Vec::with_capacity(plans.len().max(declared.len()));
+    let mut taken = alloc::vec![false; plans.len()];
+    for component in declared {
+        let pid = component.elementary_pid();
+        let plan_index = plans.iter().enumerate().find_map(|(i, plan)| {
+            if plan.pid == pid && !taken[i] {
+                Some(i)
+            } else {
+                None
+            }
+        });
+        if let Some(i) = plan_index {
+            taken[i] = true;
+            entries.push(PmtEntry::from_plan(&plans[i]));
+            continue;
+        }
+        let mut descriptors = Vec::new();
+        merge_es_info_into(component.es_info_descriptors(), &mut descriptors)?;
+        entries.push(PmtEntry {
+            stream_type: component.stream_type().to_u8(),
+            pid,
+            descriptors,
+        });
+    }
+    for (i, plan) in plans.iter().enumerate() {
+        if !taken[i] {
+            entries.push(PmtEntry::from_plan(plan));
+        }
+    }
+    Ok(entries)
+}
+
+/// Merge a declared component's `ES_info` loop through the module's policy:
+/// `CA_descriptor` denied, everything else verbatim, under the 1023-byte
+/// `ES_info_length` cap (§2.4.4.9).
+fn merge_es_info_into(inherited: &[u8], out: &mut Vec<u8>) -> Result<()> {
+    for item in RawDescriptorLoop::new(inherited).entries() {
+        let Ok(entry) = item else {
+            break;
+        };
+        if entry.tag != DESCRIPTOR_TAG_CA {
+            out.extend_from_slice(entry.raw);
+        }
+    }
+    if out.len() > dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN {
+        return Err(Error::BufferCapExceeded {
+            what: "PMT ES_info descriptor loop",
+            cap: dvb_si::tables::pmt::MAX_DESCRIPTOR_LOOP_LEN,
+        });
+    }
+    Ok(())
+}
+
 /// [`plan_plans`] assigning PIDs and `stream_id`s through `ids`: a positional
 /// allocator numbers the carriable tracks in order, a retaining one keeps each
 /// track's identifiers for as long as the track lives.
@@ -158,7 +228,7 @@ pub(super) fn plan_plans_with(
         let Some(kind) = EsKind::from_config(&spec.config) else {
             continue; // uncarriable codec: skip, never fatal.
         };
-        let (pid, stream_id) = ids.assign(spec.track_id, kind)?;
+        let (pid, stream_id) = ids.assign(spec.track_id, kind, spec.source_pid)?;
         let asc = match &spec.config {
             CodecConfig::Aac { esds, .. } => Some(esds.audio_specific_config()?),
             _ => None,
@@ -286,28 +356,37 @@ pub(super) struct IdEntry {
 #[derive(Debug, Clone)]
 pub(super) struct IdAllocator {
     pub(super) retain: bool,
+    /// Whether a track keeps its `TrackSpec::source_pid` (issue #5105).
+    pub(super) policy: PidPolicy,
     pub(super) entries: Vec<IdEntry>,
     pub(super) next_pid: u16,
     pub(super) next_video: u8,
     pub(super) next_audio: u8,
+    /// Tracks whose unusable `source_pid` was reported, and the reports not
+    /// yet taken by the caller.
+    pub(super) source_pid_reported: Vec<TrackId>,
+    pub(super) source_pid_damage: VecDeque<Damage>,
 }
 
 impl IdAllocator {
     pub(super) fn positional() -> Self {
-        Self::new(false)
+        Self::new(false, PidPolicy::Allocate)
     }
 
     pub(super) fn retaining() -> Self {
-        Self::new(true)
+        Self::new(true, PidPolicy::Allocate)
     }
 
-    pub(super) fn new(retain: bool) -> Self {
+    pub(super) fn new(retain: bool, policy: PidPolicy) -> Self {
         Self {
             retain,
+            policy,
             entries: Vec::new(),
             next_pid: ES_PID_BASE.value(),
             next_video: 0,
             next_audio: 0,
+            source_pid_reported: Vec::new(),
+            source_pid_damage: VecDeque::new(),
         }
     }
 
@@ -319,7 +398,36 @@ impl IdAllocator {
         }
     }
 
-    pub(super) fn assign(&mut self, track: TrackId, kind: EsKind) -> Result<(Pid, StreamId)> {
+    /// Whether `pid` is a usable elementary PID: outside the reserved range
+    /// (`0x0000..=0x000F`), not the PAT/PMT of this muxer and not the null PID
+    /// (ISO/IEC 13818-1 §2.4.4.9 Table 2-31).
+    pub(super) fn usable_es_pid(pid: Pid) -> bool {
+        pid != PAT_PID && pid != PMT_PID && pid != NULL_PID && pid.value() > RESERVED_PID_MAX
+    }
+
+    /// Whether any live entry already holds `pid`.
+    fn live_holds(&self, pid: Pid) -> bool {
+        self.entries
+            .iter()
+            .any(|entry| entry.track.is_some() && entry.pid == pid)
+    }
+
+    fn allocate_pid(&mut self) -> Result<Pid> {
+        loop {
+            let candidate = Pid::try_new(self.next_pid).map_err(|_| Error::PidSpaceExhausted)?;
+            self.next_pid += 1;
+            if Self::usable_es_pid(candidate) && !self.live_holds(candidate) {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    pub(super) fn assign(
+        &mut self,
+        track: TrackId,
+        kind: EsKind,
+        source_pid: Option<Pid>,
+    ) -> Result<(Pid, StreamId)> {
         let family = IdFamily::of(kind);
         if self.retain
             && let Some(entry) = self
@@ -332,9 +440,25 @@ impl IdAllocator {
         if self.retain {
             self.retire(track);
         }
+        let preserve = self.policy == PidPolicy::Preserve;
+        let preserved = preserve
+            .then_some(source_pid)
+            .flatten()
+            .filter(|&p| Self::usable_es_pid(p) && !self.live_holds(p));
+        if preserve
+            && source_pid.is_some()
+            && preserved.is_none()
+            && !self.source_pid_reported.contains(&track)
+        {
+            self.source_pid_reported.push(track);
+            self.source_pid_damage
+                .push_back(pid_not_preserved_damage(track));
+        }
         let stream_id = self.stream_id(family)?;
-        let pid = Pid::try_new(self.next_pid).map_err(|_| Error::PidSpaceExhausted)?;
-        self.next_pid += 1;
+        let pid = match preserved {
+            Some(pid) => pid,
+            None => self.allocate_pid()?,
+        };
         self.entries.push(IdEntry {
             track: Some(track),
             family,
@@ -627,6 +751,7 @@ pub(crate) fn mux_tracks_at_continuing(
     samples: &[&[Sample]],
     base_dts_ticks: &[u64],
     cc: &mut TsContinuity,
+    state: &mut HlsMuxState,
     max_pcr_fill: Duration,
 ) -> Result<(Vec<u8>, u64)> {
     debug_assert_eq!(specs.len(), base_dts_ticks.len());
@@ -652,6 +777,7 @@ pub(crate) fn mux_tracks_at_continuing(
         samples,
         &times,
         cc,
+        state,
         &mut PsiState::new(None),
         fill_limit_ticks(max_pcr_fill),
     )
@@ -675,6 +801,30 @@ impl PsiState {
             interval_ticks,
             started: false,
             due: None,
+        }
+    }
+}
+
+/// Per-stream state the classic TS-HLS path owns across segments (issue
+/// #5105): the elementary-PID policy, the declared PMT components, and the
+/// source-PID preservation reports already made and not yet taken.
+#[cfg(feature = "hls")]
+#[derive(Debug)]
+pub(crate) struct HlsMuxState {
+    pub(crate) pid_policy: PidPolicy,
+    pub(crate) declared_components: Vec<DeclaredComponent>,
+    pub(crate) pid_reported: Vec<TrackId>,
+    pub(crate) pid_damage: VecDeque<Damage>,
+}
+
+#[cfg(feature = "hls")]
+impl Default for HlsMuxState {
+    fn default() -> Self {
+        Self {
+            pid_policy: PidPolicy::Allocate,
+            declared_components: Vec::new(),
+            pid_reported: Vec::new(),
+            pid_damage: VecDeque::new(),
         }
     }
 }
@@ -773,6 +923,7 @@ pub(super) fn mux_tracks_timed_with_cc(
     samples: &[&[Sample]],
     dts_ticks: &[&[i64]],
     continuity: &mut TsContinuity,
+    state: &mut HlsMuxState,
     psi: &mut PsiState,
     max_pcr_fill_ticks: u64,
 ) -> Result<(Vec<u8>, u64)> {
@@ -781,7 +932,26 @@ pub(super) fn mux_tracks_timed_with_cc(
     debug_assert_eq!(specs.len(), dts_ticks.len());
 
     // ── 1. Plan the elementary streams (PID + stream_type + framing) ──
-    let (plans, planned_idx) = plan_elementary_streams(specs)?;
+    let mut ids = IdAllocator::new(false, state.pid_policy);
+    let (plans, planned_idx, _) = plan_plans_with(specs, &mut ids)?;
+    if plans.is_empty() {
+        if let Some((codec, reason)) = specs.iter().find_map(|s| refused_codec(&s.config)) {
+            return Err(Error::UnsupportedTsCodec { codec, reason });
+        }
+        return Err(Error::InvalidInput(concat!(
+            "no track carries a TS-representable codec (AVC/HEVC/VVC/MPEG-2-video/AAC/",
+            "MPEG-audio/AC-3/E-AC-3/AC-4/DTS/MPEG-H/Data)"
+        )));
+    }
+    while let Some(damage) = ids.source_pid_damage.pop_front() {
+        let track = damage.location().track();
+        if track.is_none_or(|t| !state.pid_reported.contains(&t)) {
+            if let Some(t) = track {
+                state.pid_reported.push(t);
+            }
+            state.pid_damage.push_back(damage);
+        }
+    }
 
     // PCR PID (§2.4.3.4 / §2.4.2.2): the first video ES; else the first
     // *continuous* audio ES (its PES packets arrive at the codec frame rate —
@@ -806,12 +976,13 @@ pub(super) fn mux_tracks_timed_with_cc(
     // ── 2. Build the PSI (PAT + PMT) and packetise it first (PUSI order) ──
     let mut out: Vec<u8> = Vec::new();
     let pat = build_pat_section(PMT_PID)?;
-    let pmt_v0 = build_pmt_section(pcr_pid, &plans, 0)?;
+    let entries = pmt_entries(&plans, state.pid_policy, &state.declared_components)?;
+    let pmt_v0 = build_pmt_section_entries(pcr_pid, &entries, 0)?;
     let pmt_version = continuity.pmt_version_for(pmt_v0.clone());
     let pmt = if pmt_version == 0 {
         pmt_v0
     } else {
-        build_pmt_section(pcr_pid, &plans, pmt_version)?
+        build_pmt_section_entries(pcr_pid, &entries, pmt_version)?
     };
     let mut pat_cc = continuity.next_for(PAT_PID);
     let mut pmt_cc = continuity.next_for(PMT_PID);

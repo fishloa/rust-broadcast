@@ -100,6 +100,7 @@ use mpeg_ts::ts::{
 #[cfg(test)]
 use crate::collect::Collected as Media;
 use crate::error::{Error, Result};
+use crate::ir::DeclaredComponent;
 use crate::mux_stage::{MuxInput, MuxOutput};
 use crate::pipeline::{CodecConfig, DataCarriage, DataIdentity, Sample, TrackSpec};
 use broadcast_bitstream::aac_asc::{ADTS_HEADER_SIZE, AudioSpecificConfig};
@@ -117,8 +118,13 @@ use mpeg_ts::descriptor_loop::RawDescriptorLoop;
 
 /// PID carrying the Program Association Table (§2.4.4.4).
 const PAT_PID: Pid = Pid::from_const(0x0000);
+/// Lowest PID outside the reserved system range `0x0000..=0x000F`
+/// (ISO/IEC 13818-1 §2.4.4.9 Table 2-31: elementary PIDs start at `0x0010`).
+const RESERVED_PID_MAX: u16 = 0x000F;
 /// PID chosen for the single Program Map Table this muxer emits.
 const PMT_PID: Pid = Pid::from_const(0x1000);
+/// Null-packet padding PID (ISO/IEC 13818-1 §2.4.3.3): never an ES PID.
+const NULL_PID: Pid = Pid::from_const(0x1FFF);
 /// First elementary-stream PID; each subsequent ES gets the next value.
 const ES_PID_BASE: Pid = Pid::from_const(0x0100);
 /// `program_number` assigned to the single program.
@@ -134,6 +140,46 @@ const TABLE_ID_PMT: u8 = 0x02;
 const SECTION_LENGTH_HI_MASK: u8 = 0x0F;
 /// `version_number` is a 5-bit field (§2.4.4.9), so it increments modulo 32.
 const SECTION_VERSION_MODULUS: u8 = 32;
+
+/// How [`TsMuxStage`] and [`StreamingTsHlsSegmenter`](crate::ts_hls::StreamingTsHlsSegmenter)
+/// choose the elementary PID of a track.
+///
+/// The default is [`PidPolicy::Allocate`], the muxer's original numbering;
+/// choose [`PidPolicy::Preserve`] with `with_pid_policy` to keep a TS source's
+/// PIDs (issue #5105).
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PidPolicy {
+    /// Number the elementary PIDs from `ES_PID_BASE` in announce order.
+    Allocate,
+    /// Use `TrackSpec::source_pid` when it is usable; allocate otherwise.
+    ///
+    /// Sound when the source PIDs are distinct per live track, as a faithful
+    /// TS source's are. Two live tracks naming one `source_pid` is handled —
+    /// the second is allocated a PID and reported through `take_damage` — but
+    /// this policy does weaken one guarantee [`PidPolicy::Allocate`] keeps:
+    /// under `Allocate` a retired track's PID is never given to another
+    /// stream, because a receiver keys its decoder on the PID and the PID's
+    /// `continuity_counter` belongs to one stream (ISO/IEC 13818-1 §2.4.3.3).
+    /// Under `Preserve` a track that names a retired track's `source_pid`
+    /// takes that PID, so tracks built by cloning one demuxed `TrackSpec`
+    /// (same `source_pid`, different `TrackId`) can hand one PID to
+    /// successive streams. A remux of a real source does not hit this: there
+    /// the PID reuse is the source's own, and reproducing it is the point.
+    Preserve,
+}
+
+impl PidPolicy {
+    /// The short label.
+    pub fn name(&self) -> &'static str {
+        match self {
+            PidPolicy::Allocate => "allocate",
+            PidPolicy::Preserve => "preserve",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(PidPolicy);
 // ── stream_type → codec (ISO/IEC 13818-1 Table 2-34 + ETSI TS 101 154) ──────
 
 /// MPEG-2 video (ITU-T H.262 / ISO/IEC 13818-2) — ISO/IEC 13818-1 Table 2-34
@@ -580,6 +626,21 @@ fn clamped_damage(track: TrackId, samples: u64) -> Damage {
 pub(crate) const ES_INFO_DAMAGE: &str =
     "PMT ES_info inherited descriptor loop ended mid-descriptor, tail dropped";
 
+/// The `what` of a `PidPolicy::Preserve` track whose `source_pid` could not
+/// be kept (reserved, the muxer's own PSI PID, null, or already held by a
+/// live track): the track was given an allocated PID instead.
+pub const PID_NOT_PRESERVED_DAMAGE: &str =
+    "source_pid could not be preserved; allocated an elementary PID instead";
+
+fn pid_not_preserved_damage(track: TrackId) -> Damage {
+    Damage::new(
+        DamageKind::MetadataSkipped,
+        Severity::Degraded,
+        PID_NOT_PRESERVED_DAMAGE,
+    )
+    .with_location(DamageLocation::new().with_track(track))
+}
+
 fn es_info_damage(track: TrackId, dropped: DroppedDescriptor) -> Damage {
     let offset = u64::try_from(dropped.offset).unwrap_or_default();
     let len = u64::try_from(dropped.len).unwrap_or_default();
@@ -992,6 +1053,9 @@ pub struct TsMuxStage {
     reanchor_damage: Option<Damage>,
     /// Each track's PID and `stream_id`, kept for the track's whole life.
     ids: IdAllocator,
+    /// Components the source PMT declares that carry no track (yet), emitted
+    /// in the PMT under `PidPolicy::Preserve` (issue #5105).
+    declared_components: Vec<DeclaredComponent>,
     /// The PAT/PMT were written since the last packet left the muxer.
     psi_fresh: bool,
     /// A full-stream break waits for its first sample: a PCR-only packet,
@@ -1126,6 +1190,7 @@ impl TsMuxStage {
             reanchored_breaks: 0,
             reanchor_damage: None,
             ids: IdAllocator::retaining(),
+            declared_components: Vec::new(),
             psi_fresh: false,
             seam_pcr_due: false,
             timed_since_break: false,
@@ -1154,8 +1219,42 @@ impl TsMuxStage {
             .take()
             .or_else(|| self.backward_damage.take())
             .or_else(|| self.es_info_damage.pop_front())
+            .or_else(|| self.ids.source_pid_damage.pop_front())
             .or_else(|| self.clamp_damage.take())
             .or_else(|| self.reanchor_damage.take())
+    }
+
+    /// Select the [`PidPolicy`] this muxer applies to a track's elementary PID
+    /// (issue #5105). [`PidPolicy::Allocate`] (the default of [`Self::new`])
+    /// numbers the PIDs from `ES_PID_BASE` in announce order;
+    /// [`PidPolicy::Preserve`] keeps a track's `TrackSpec::source_pid` when it
+    /// is usable (outside `0x0000..=0x000F`, not the PAT PID `0x0000`, the
+    /// PMT PID `0x1000` or the null PID `0x1FFF` —
+    /// ISO/IEC 13818-1 §2.4.4.9 Table 2-31 — and not already held by another
+    /// live track) and allocates otherwise, reporting the allocation through
+    /// [`Self::take_damage`] naming the track. The policy must be set before
+    /// the first track is announced: a track already given a PID keeps it.
+    pub fn with_pid_policy(mut self, policy: PidPolicy) -> Self {
+        self.ids.policy = policy;
+        self
+    }
+
+    /// Carry the program's declared components — from
+    /// [`DemuxEvent::ProgramDeclared`](crate::DemuxEvent::ProgramDeclared) — into
+    /// the PMT (issue #5105): each component with no announced track yet is
+    /// emitted as a PMT entry with its `elementary_PID`, its `stream_type` and
+    /// its `ES_info` descriptor loop verbatim (ISO/IEC 13818-1 §2.4.4.9), so
+    /// an idle service (e.g. a DVB subtitle the source PMT declares but whose
+    /// first cue has not arrived) survives a TS re-mux. When a track for that
+    /// PID is announced later the entry is filled in place, with no PMT
+    /// `version_number` change (§2.4.4.9).
+    ///
+    /// Honoured only under [`PidPolicy::Preserve`]: under
+    /// [`PidPolicy::Allocate`] the output PIDs are renumbered, so a declared
+    /// entry naming the source PID would be a lie; the list is ignored.
+    pub fn with_declared_components(mut self, components: Vec<DeclaredComponent>) -> Self {
+        self.declared_components = components;
+        self
     }
 
     /// The configured PAT/PMT repetition interval (`None` = written once).
@@ -1985,12 +2084,13 @@ impl TsMuxStage {
             return Ok(None);
         };
         let ordered: Vec<EsPlan> = self.tracks.iter().filter_map(|t| t.plan.clone()).collect();
-        let pmt_v0 = build_pmt_section(pcr_pid, &ordered, 0)?;
+        let entries = pmt_entries(&ordered, self.ids.policy, &self.declared_components)?;
+        let pmt_v0 = build_pmt_section_entries(pcr_pid, &entries, 0)?;
         let version = self.continuity.pmt_version_for(pmt_v0.clone());
         let pmt = if version == 0 {
             pmt_v0
         } else {
-            build_pmt_section(pcr_pid, &ordered, version)?
+            build_pmt_section_entries(pcr_pid, &entries, version)?
         };
         Ok(Some((build_pat_section(PMT_PID)?, pmt)))
     }
@@ -2078,7 +2178,7 @@ pub(crate) use plan::plan_elementary_streams;
 pub use plan::*;
 use plan::{
     DroppedDescriptor, IdAllocator, insert_packet, insert_psi_marker, insertion_point,
-    plan_plans_with,
+    plan_plans_with, pmt_entries,
 };
 
 #[cfg(test)]

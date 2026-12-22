@@ -435,7 +435,7 @@ pub use ts_demux::{
 };
 #[cfg(feature = "hls")]
 pub use ts_hls::{StreamingTsHlsSegmenter, TsHlsTimings, UpdateTrackOutcome};
-pub use ts_mux::{DEFAULT_PSI_INTERVAL, TsContinuity, TsMuxStage};
+pub use ts_mux::{DEFAULT_PSI_INTERVAL, PidPolicy, TsContinuity, TsMuxStage};
 pub use validate::{
     ConformanceIssue, Severity, validate_cmaf_track, validate_init_segment, validate_media_segment,
 };
