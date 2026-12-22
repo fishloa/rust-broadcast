@@ -20,7 +20,7 @@ broadcast-common = { path = "../broadcast-common", version = "15.3.0", features 
 broadcast-auth = { path = "../broadcast-auth", version = "0.11.0" }
 broadcast-net = { path = "../broadcast-net", version = "0.2.1" }
 broadcast-dash = { path = "../broadcast-dash", version = "0.5.1" }
-broadcast-cpix = { path = "../broadcast-cpix", version = "0.1.0" }
+broadcast-cpix = { path = "../broadcast-cpix", version = "0.1.1" }
 broadcast-hls = { path = "../broadcast-hls", version = "0.11.1" }
 broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.1" }
 broadcast-subtitle = { path = "../broadcast-subtitle", version = "0.1.0" }
@@ -51,7 +51,7 @@ ssai-runtime = { path = "../ssai-runtime", version = "0.10.0" }
 rist-runtime = { path = "../rist-runtime", version = "0.11.1", features = ["psk"] }
 rtp-packet = { path = "../rtp-packet", version = "0.11.1" }
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", features = ["av1"] }
-transmux = { path = "../transmux", version = "0.35.3" }
+transmux = { path = "../transmux", version = "0.35.4" }
 ts-remux = { path = "../ts-remux", version = "0.2.2" }
 ttml-subtitle = { path = "../ttml-subtitle", version = "0.11.1" }
 webrtc-runtime = { path = "../webrtc-runtime", version = "0.12.1", features = ["media"] }

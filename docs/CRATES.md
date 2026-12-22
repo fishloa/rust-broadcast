@@ -80,7 +80,7 @@ builds (see the table above against the in-tree versions below).
 ## The crates
 
 <!-- BEGIN GENERATED: crate-index (tools/gen-crate-index.py) -->
-**77 workspace members.** 61 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
+**77 workspace members.** 62 are on crates.io; 50 are proven `no_std` by CI (built with `--no-default-features` for `thumbv7em-none-eabi`). Versions below are the **in-tree** versions on this branch; the badge shows what crates.io currently serves.
 
 ### Overview
 
@@ -121,8 +121,8 @@ builds (see the table above against the in-tree versions below).
 | [`isobmff-private-format`](#isobmff-private-format) | Containers and adaptive streaming | 0.1.0 | — | no | 2 | internal, `publish = false` |
 | [`isobmff-tokio`](#isobmff-tokio) | Containers and adaptive streaming | 0.2.0 | — | no | 2 | not on crates.io |
 | [`container-probe`](#container-probe) | Containers and adaptive streaming | 0.8.2 | [![crates.io](https://img.shields.io/crates/v/container-probe.svg)](https://crates.io/crates/container-probe) | yes | 3 | on crates.io |
-| [`transmux`](#transmux) | Containers and adaptive streaming | 0.35.3 | [![crates.io](https://img.shields.io/crates/v/transmux.svg)](https://crates.io/crates/transmux) | yes | 5 | on crates.io |
-| [`broadcast-cpix`](#broadcast-cpix) | Live transport protocols | 0.1.0 | — | no | 2 | not on crates.io |
+| [`transmux`](#transmux) | Containers and adaptive streaming | 0.35.4 | [![crates.io](https://img.shields.io/crates/v/transmux.svg)](https://crates.io/crates/transmux) | yes | 5 | on crates.io |
+| [`broadcast-cpix`](#broadcast-cpix) | Live transport protocols | 0.1.1 | [![crates.io](https://img.shields.io/crates/v/broadcast-cpix.svg)](https://crates.io/crates/broadcast-cpix) | no | 2 | on crates.io |
 | [`broadcast-dash`](#broadcast-dash) | Live transport protocols | 0.5.1 | — | no | 2 | not on crates.io |
 | [`buffering-runtime`](#buffering-runtime) | Live transport protocols | 0.7.1 | [![crates.io](https://img.shields.io/crates/v/buffering-runtime.svg)](https://crates.io/crates/buffering-runtime) | yes | 2 | on crates.io |
 | [`rtp-packet`](#rtp-packet) | Live transport protocols | 0.11.1 | [![crates.io](https://img.shields.io/crates/v/rtp-packet.svg)](https://crates.io/crates/rtp-packet) | yes | 3 | on crates.io |
@@ -583,7 +583,7 @@ Demuxes any supported container into one neutral IR (`Media` / `Track`) and muxe
 
 - **Standards:** ISO/IEC 14496-12:2026 / -15 / -30, CMAF (checked against Apple `mediastreamvalidator`, GPAC, Bento4 and FFmpeg; DASH-IF IOP v4.3 and CTA-5001-E; ISO/IEC 23000-19 text not held), ISO/IEC 23009-1 (DASH), ISO/IEC 23001-7 (CENC), ISO/IEC 13818-1, RFC 8216, RFC 3550, MS-SSTR, GY/T 420-2025 (AVS2/AVS3/Audio Vivid in ISOBMFF); editions mostly unverified (several ISO texts are paid and not vendored)
 - **Cargo description:** Any-to-any media container muxing hub: demux TS, fMP4/CMAF, progressive MP4, MPEG-PS, Matroska/WebM, FLV, or RTMP into one neutral IR and mux to CMAF/fMP4, progressive MP4, TS, Matroska, FLV, DASH, low-latency DASH, HLS, low-latency HLS, Smooth Streaming, or RTMP. CENC/CBCS encrypt+decrypt, SSAI splice, RTP/RTCP, and an fMP4/CMAF conformance validator; parses codec config headers only, samples stay opaque. no_std + alloc, except the XML manifest paths (DASH/Smooth/PlayReady), which need the std feature.
-- **Version (in-tree):** 0.35.3 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
+- **Version (in-tree):** 0.35.4 · **Status:** on crates.io · **`no_std` proven in CI:** yes · **Layer:** 5
 - **Depends on (workspace):** [`broadcast-bitstream`](#broadcast-bitstream), [`broadcast-codec`](#broadcast-codec), [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core), [`broadcast-cpix`](#broadcast-cpix), [`broadcast-dash`](#broadcast-dash), [`broadcast-hls`](#broadcast-hls), [`broadcast-matroska`](#broadcast-matroska), [`broadcast-smooth`](#broadcast-smooth), [`cc-data`](#cc-data), [`container-probe`](#container-probe), [`dvb-si`](#dvb-si), [`isobmff`](#isobmff), [`mpeg-pes`](#mpeg-pes), [`mpeg-ps`](#mpeg-ps), [`mpeg-ts`](#mpeg-ts), [`rtmp-runtime`](#rtmp-runtime), [`rtp-packet`](#rtp-packet), [`st291`](#st291)
 - **Used by (workspace):** [`broadcast-client`](#broadcast-client), [`dash-runtime`](#dash-runtime), [`hls-runtime`](#hls-runtime), [`media-doctor`](#media-doctor), [`media-plane`](#media-plane), [`multimux`](#multimux), [`smooth-runtime`](#smooth-runtime), [`test-harness`](#test-harness)
 - **Links:** [README](../transmux/README.md) · [CHANGELOG](../transmux/CHANGELOG.md) · [docs + spec pointer](../transmux/docs/) · [crates.io](https://crates.io/crates/transmux) · [docs.rs](https://docs.rs/transmux)
@@ -594,14 +594,14 @@ Sans-IO session engines and packet codecs for RTSP, RTP/RTCP, RTMP, SRT, RIST, W
 
 #### broadcast-cpix
 
-The one CPIX document crate: a typed model of the `CPIX` root and its six lists (delivery data, content keys, DRM systems, key periods, usage rules, update history), a bounded namespace-aware read through `broadcast_common::xml` (UTF-8/UTF-16, caller-supplied limits, no `Limits::default()`), a canonical typed writer whose output is the exact inverse of the read for every field it models, and AES-256-CBC/HMAC-SHA512 document-key decryption. XML signatures are recorded but never verified or emitted; no key is derived or generated, and nothing here fetches a licence or plays media. `std` only. Not yet published.
+The one CPIX document crate: a typed model of the `CPIX` root and its six lists (delivery data, content keys, DRM systems, key periods, usage rules, update history), a bounded namespace-aware read through `broadcast_common::xml` (UTF-8/UTF-16, caller-supplied limits, no `Limits::default()`), a canonical typed writer whose output is the exact inverse of the read for every field it models, and AES-256-CBC/HMAC-SHA512 document-key decryption. XML signatures are recorded but never verified or emitted; no key is derived or generated, and nothing here fetches a licence or plays media. `std` only.
 
 - **Standards:** DASH-IF CPIX 2.3 (5.2, 6.1); ETSI TS 103 799 V1.1.1 (edition as verified in the crate's private spec transcription); XML Schema 1.0 (xs:dateTime)
 - **Cargo description:** DASH-IF CPIX 2.3 (ETSI TS 103 799) content protection key exchange: typed document model, bounded XML reader, canonical writer and AES-256-CBC/HMAC-SHA512 content-key decryption.
-- **Version (in-tree):** 0.1.0 · **Status:** not on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
+- **Version (in-tree):** 0.1.1 · **Status:** on crates.io · **`no_std` proven in CI:** no · **Layer:** 2
 - **Depends on (workspace):** [`broadcast-common`](#broadcast-common), [`broadcast-core`](#broadcast-core)
 - **Used by (workspace):** [`transmux`](#transmux)
-- **Links:** [README](../broadcast-cpix/README.md) · [CHANGELOG](../broadcast-cpix/CHANGELOG.md)
+- **Links:** [README](../broadcast-cpix/README.md) · [CHANGELOG](../broadcast-cpix/CHANGELOG.md) · [crates.io](https://crates.io/crates/broadcast-cpix) · [docs.rs](https://docs.rs/broadcast-cpix)
 
 #### broadcast-dash
 

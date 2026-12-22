@@ -21,7 +21,7 @@ broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 broadcast-bitstream = { path = "../broadcast-bitstream", version = "0.2.2", default-features = false, features = ["aac"] }
 broadcast-smooth   = { path = "../broadcast-smooth", version = "0.5.1" }
-transmux          = { path = "../transmux", version = "0.35.3", default-features = false, features = ["std"] }
+transmux          = { path = "../transmux", version = "0.35.4", default-features = false, features = ["std"] }
 isobmff           = { path = "../isobmff", version = "0.2.2", default-features = false }
 # Only pulled in by the `std` feature: `server::SmoothOrigin` (issue #2453)
 # renders the live Manifest from a `media_plane::Trunk`'s own segment ring —

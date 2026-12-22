@@ -1,6 +1,6 @@
 [package]
 name = "broadcast-cpix"
-version = "0.1.0"
+version = "0.1.1"
 edition.workspace = true
 description = "DASH-IF CPIX 2.3 (ETSI TS 103 799) content protection key exchange: typed document model, bounded XML reader, canonical writer and AES-256-CBC/HMAC-SHA512 content-key decryption."
 keywords = ["cpix", "drm", "dash", "cenc", "content-protection"]

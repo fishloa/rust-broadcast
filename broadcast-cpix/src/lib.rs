@@ -57,7 +57,7 @@
 //! that copy bytes borrowed from [`model::KeyBytes::as_bytes`] must clear
 //! their own copies.
 
-#![doc(html_root_url = "https://docs.rs/broadcast-cpix/0.1.0")]
+#![doc(html_root_url = "https://docs.rs/broadcast-cpix/0.1.1")]
 
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
