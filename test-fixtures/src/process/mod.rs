@@ -897,9 +897,10 @@ mod tests {
 
     #[test]
     fn a_panic_under_the_spawn_lock_does_not_poison_the_next_spawn() {
-        let panicked = std::panic::catch_unwind(|| serialised(|| panic!("a spawn that panics")));
+        let panicked =
+            std::panic::catch_unwind(|| super::serialised(|| panic!("a spawn that panics")));
         assert!(panicked.is_err());
-        assert_eq!(serialised(|| 7), 7);
+        assert_eq!(super::serialised(|| 7), 7);
     }
 
     #[test]
