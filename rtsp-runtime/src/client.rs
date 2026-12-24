@@ -30,8 +30,8 @@ use broadcast_core::damage::Damage;
 use broadcast_core::stage::Instant;
 use rtsp_types::{Message, Request, Version, headers};
 
-use crate::error::{Error, MessageKind, MessageParseError, Result};
-use crate::framer::{Framer, Side, Step};
+use crate::error::{Error, Result};
+use crate::inlet::{Inflow, Inlet};
 use crate::session_id::SessionId;
 use crate::state::{SessionState, client_next_state};
 use crate::transport::Transport;
@@ -198,7 +198,7 @@ pub struct ClientSession {
     pending: HashMap<u32, Pending>,
     /// Accumulates inbound bytes across `handle_data` calls (partial frames /
     /// partial messages).
-    inbound: Vec<u8>,
+    inlet: Inlet,
     user_agent: String,
     /// When the caller last reported traffic (see [`ClientSession::mark_activity`]),
     /// on the caller's own monotonic clock.
@@ -209,7 +209,6 @@ pub struct ClientSession {
     session_warnings: Vec<String>,
     /// Total `Session` warnings ever recorded (the list keeps only the latest).
     session_warning_total: usize,
-    framer: Framer,
     /// The most recent `WWW-Authenticate` (else `Proxy-Authenticate`) value seen on any response.
     last_challenge: Option<String>,
     /// `Content-Base` (else `Content-Location`) of the most recent successful DESCRIBE response.
@@ -217,9 +216,6 @@ pub struct ClientSession {
     /// `Location` of the most recent redirection (3xx) response, cleared by any other response.
     redirect_location: Option<String>,
     rtp_info: Vec<RtpInfoEntry>,
-    /// Bytes drained from the wire so far, so a report can name an absolute
-    /// byte offset even though `inbound` is a sliding window.
-    consumed: u64,
     /// What each damage report means for this session.
     damage_policy: broadcast_core::damage::DamagePolicy,
     limits: crate::limits::RtspLimits,
@@ -245,18 +241,16 @@ impl ClientSession {
             authenticator: None,
             negotiated_transport: None,
             pending: HashMap::new(),
-            inbound: Vec::new(),
+            inlet: Inlet::new(&config.limits),
             user_agent: config.user_agent,
             last_activity: None,
             last_uri: None,
             session_warnings: Vec::new(),
             session_warning_total: 0,
-            framer: Framer::new(Side::Client, &config.limits),
             last_challenge: None,
             content_base: None,
             redirect_location: None,
             rtp_info: Vec::new(),
-            consumed: 0,
             damage_policy: config.damage_policy,
             limits: config.limits,
         })
@@ -356,7 +350,7 @@ impl ClientSession {
     /// [`handle_data`](Self::handle_data) that did not yet form a whole one). An
     /// adapter uses it to tell a clean end of stream from a truncated one.
     pub fn has_buffered_input(&self) -> bool {
-        !self.inbound.is_empty()
+        !self.inlet.is_empty()
     }
 
     /// Records that a request was written at `now`. The core never reads a
@@ -656,105 +650,26 @@ impl ClientSession {
     }
 
     fn handle_data_into(&mut self, data: &[u8], events: &mut Vec<ClientEvent>) -> Result<()> {
-        self.inbound.extend_from_slice(data);
-        // Parse with a cursor and drop the consumed prefix ONCE, whatever the
-        // outcome: a per-message `drain(..n)` memmoves the whole remainder for
-        // every frame, O(n^2) over a buffer of many small frames (audit
-        // run-09 O3).
-        let mut pos = 0;
-        let mut grown = 0;
-        let result = self.decode_from(&mut pos, &mut grown, events);
-        self.inbound.drain(..pos);
-        self.consumed = self.consumed.saturating_add((pos - grown) as u64);
-        result?;
-        if self.inbound.len() > self.limits.max_inbound_bytes {
-            return Err(Error::MessageParse {
-                what: MessageKind::Response,
-                source: MessageParseError::Buffered {
-                    buffered: self.inbound.len(),
-                    limit: self.limits.max_inbound_bytes,
-                },
-            });
-        }
-        Ok(())
-    }
-
-    /// Decodes messages/frames from `self.inbound[*pos..]`, advancing `*pos`
-    /// past each one fully consumed (the caller drains `..*pos` afterwards).
-    /// `grown` is how many of the bytes before `*pos` a head rewrite added, so that offsets count
-    /// what was received.
-    fn decode_from(
-        &mut self,
-        pos: &mut usize,
-        grown: &mut usize,
-        events: &mut Vec<ClientEvent>,
-    ) -> Result<()> {
-        let mut junk: Option<(usize, usize)> = None;
-        loop {
-            let step = match self.framer.step(&mut self.inbound, *pos) {
-                Ok(step) => step,
-                Err(error) => {
-                    self.report_junk(junk.take(), *grown, events)?;
-                    return Err(error);
+        self.inlet.push(data);
+        while let Some(inflow) = self.inlet.next()? {
+            match inflow {
+                Inflow::Junk(range) => {
+                    let damage = Damage::new(
+                        broadcast_core::damage::DamageKind::Resynchronised,
+                        broadcast_core::damage::Severity::Degraded,
+                        "RTSP interleaved junk",
+                    )
+                    .with_byte_range(range);
+                    self.publish(events, damage)?;
                 }
-            };
-            if let Step::Junk { len } = step {
-                junk = Some(match junk {
-                    Some((at, run)) => (at, run + len),
-                    None => (*pos, len),
-                });
-                *pos += len;
-                continue;
-            }
-            if matches!(step, Step::Need | Step::Media { .. } | Step::Message { .. }) {
-                self.report_junk(junk.take(), *grown, events)?;
-            }
-            match step {
-                Step::Need => break,
-                Step::Blank(len) => *pos += len,
-                Step::Junk { .. } => {}
-                Step::Media { frame, consumed } => {
-                    events.push(ClientEvent::MediaData {
-                        channel: frame.channel,
-                        data: frame.payload,
-                    });
-                    *pos += consumed;
-                }
-                Step::Message {
-                    message,
-                    consumed,
-                    received,
-                } => {
-                    *pos += consumed;
-                    *grown += consumed - received;
-                    self.process_message(message, events)?;
-                }
+                Inflow::Media(frame) => events.push(ClientEvent::MediaData {
+                    channel: frame.channel,
+                    data: frame.payload,
+                }),
+                Inflow::Message(message) => self.process_message(message, events)?,
             }
         }
-        Ok(())
-    }
-
-    /// One report for a whole run of junk, so that how many reads it arrived in and where the
-    /// framer stopped skipping do not show.
-    fn report_junk(
-        &self,
-        junk: Option<(usize, usize)>,
-        grown: usize,
-        events: &mut Vec<ClientEvent>,
-    ) -> Result<()> {
-        let Some((at, len)) = junk else {
-            return Ok(());
-        };
-        let damage = broadcast_core::damage::Damage::new(
-            broadcast_core::damage::DamageKind::Resynchronised,
-            broadcast_core::damage::Severity::Degraded,
-            "RTSP interleaved junk",
-        )
-        .with_byte_range(broadcast_core::range::ByteRange::new(
-            self.consumed.saturating_add((at - grown) as u64),
-            len as u64,
-        ));
-        self.publish(events, damage)
+        self.inlet.check_backlog(self.limits.max_inbound_bytes)
     }
 
     /// Hand one report to the caller's policy: publish it, or end the
@@ -1056,7 +971,7 @@ fn header_value(h: Option<&headers::HeaderValue>) -> Option<&str> {
 }
 
 /// Serializes an RTSP message to bytes.
-fn serialize(message: &Message<Body>) -> Result<Vec<u8>> {
+pub(crate) fn serialize(message: &Message<Body>) -> Result<Vec<u8>> {
     let mut out = Vec::new();
     message.write(&mut out).map_err(Error::message_write)?;
     Ok(out)

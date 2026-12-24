@@ -1,0 +1,227 @@
+//! The receive buffer of one client connection over the shared [`Framer`]: received bytes go in,
+//! messages, `$` frames and runs of junk come out, for the client of either RTSP version.
+
+use broadcast_core::range::ByteRange;
+use rtsp_types::Message;
+
+use crate::error::{Error, MessageKind, MessageParseError, Result};
+use crate::framer::{Framer, Inbound, Side, Step};
+use crate::interleaved::InterleavedFrame;
+use crate::limits::RtspLimits;
+
+type Body = Vec<u8>;
+
+/// Received bytes that are not used yet. Used ones leave the front only once they outnumber the
+/// rest, and a rewritten head grows into them, so the work stays proportional to what was received
+/// however small the messages are.
+#[derive(Debug, Default)]
+struct Backlog {
+    bytes: Vec<u8>,
+    used: usize,
+    #[cfg(test)]
+    moved: usize,
+}
+
+impl Backlog {
+    fn len(&self) -> usize {
+        self.bytes.len() - self.used
+    }
+
+    fn push(&mut self, data: &[u8]) {
+        self.bytes.extend_from_slice(data);
+    }
+
+    fn take(&mut self, count: usize) {
+        self.used += count;
+        if self.used >= self.len() {
+            #[cfg(test)]
+            {
+                self.moved += self.len();
+            }
+            self.bytes.drain(..self.used);
+            self.used = 0;
+        }
+    }
+}
+
+impl Inbound for Backlog {
+    fn as_slice(&self) -> &[u8] {
+        &self.bytes[self.used..]
+    }
+
+    fn rewrite_head(&mut self, at: usize, old_len: usize, canonical: Vec<u8>) {
+        let start = self.used + at;
+        let end = start + old_len;
+        match end.checked_sub(canonical.len()) {
+            Some(new_start) if at == 0 && new_start <= start => {
+                self.bytes[new_start..end].copy_from_slice(&canonical);
+                self.used = new_start;
+            }
+            _ => {
+                #[cfg(test)]
+                {
+                    self.moved += self.bytes.len() - start;
+                }
+                self.bytes.splice(start..end, canonical);
+            }
+        }
+    }
+}
+
+/// One thing found in the received bytes.
+#[derive(Debug)]
+pub(crate) enum Inflow {
+    /// Bytes that are not the start of anything, by their place in the stream.
+    Junk(ByteRange),
+    Media(InterleavedFrame),
+    Message(Message<Body>),
+}
+
+#[derive(Debug)]
+pub(crate) struct Inlet {
+    framer: Framer,
+    backlog: Backlog,
+    /// Bytes of the stream before the backlog, as they were received.
+    offset: u64,
+    /// What ended the run of junk that was handed out first.
+    held: Option<Result<Inflow>>,
+}
+
+fn wide(count: usize) -> u64 {
+    count as u64
+}
+
+impl Inlet {
+    pub(crate) fn new(limits: &RtspLimits) -> Self {
+        Self {
+            framer: Framer::new(Side::Client, limits),
+            backlog: Backlog::default(),
+            offset: 0,
+            held: None,
+        }
+    }
+
+    pub(crate) fn push(&mut self, data: &[u8]) {
+        self.backlog.push(data);
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.backlog.len() == 0
+    }
+
+    /// Refuses a backlog over `limit` once [`next`](Self::next) has nothing more to give.
+    pub(crate) fn check_backlog(&self, limit: usize) -> Result<()> {
+        let buffered = self.backlog.len();
+        if buffered <= limit {
+            return Ok(());
+        }
+        Err(Error::MessageParse {
+            what: MessageKind::Response,
+            source: MessageParseError::Buffered { buffered, limit },
+        })
+    }
+
+    fn take(&mut self, count: usize, received: usize) {
+        self.backlog.take(count);
+        self.offset = self.offset.saturating_add(wide(received));
+    }
+
+    /// The next thing in the received bytes, `None` until more arrive. A run of junk is one item, as
+    /// far as it has been received.
+    pub(crate) fn next(&mut self) -> Result<Option<Inflow>> {
+        if let Some(held) = self.held.take() {
+            return held.map(Some);
+        }
+        let mut junk: Option<ByteRange> = None;
+        let found = loop {
+            match self.framer.step(&mut self.backlog, 0) {
+                Ok(Step::Junk { len }) => {
+                    let (start, run) = junk.map_or((self.offset, 0), |j| (j.offset(), j.len()));
+                    junk = Some(ByteRange::new(start, run.saturating_add(wide(len))));
+                    self.take(len, len);
+                }
+                Ok(Step::Blank(len)) => self.take(len, len),
+                Ok(Step::Need) => break None,
+                Ok(Step::Media { frame, consumed }) => {
+                    self.take(consumed, consumed);
+                    break Some(Ok(Inflow::Media(frame)));
+                }
+                Ok(Step::Message {
+                    message,
+                    consumed,
+                    received,
+                }) => {
+                    self.take(consumed, received);
+                    break Some(Ok(Inflow::Message(message)));
+                }
+                Err(error) => break Some(Err(error)),
+            }
+        };
+        match junk {
+            Some(junk) => {
+                self.held = found;
+                Ok(Some(Inflow::Junk(junk)))
+            }
+            None => found.transpose(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MESSAGES: usize = 20_000;
+
+    fn messages(wire: &[u8]) -> (Inlet, usize) {
+        let mut inlet = Inlet::new(&crate::test_support::limits());
+        inlet.push(wire);
+        let mut count = 0;
+        while let Some(inflow) = inlet.next().expect("well formed") {
+            assert!(matches!(inflow, Inflow::Message(_)));
+            count += 1;
+        }
+        (inlet, count)
+    }
+
+    #[test]
+    fn many_small_messages_in_one_read_move_each_byte_a_bounded_number_of_times() {
+        for end in ["\n", "\r\n"] {
+            let one = format!("RTSP/1.0 200 OK{end}CSeq: 1{end}{end}");
+            let wire = one.repeat(MESSAGES);
+            let (inlet, count) = messages(wire.as_bytes());
+            assert_eq!(count, MESSAGES);
+            assert!(inlet.is_empty());
+            assert_eq!(
+                inlet.offset,
+                wide(wire.len()),
+                "offsets count received bytes"
+            );
+            assert!(
+                inlet.backlog.moved <= 3 * wire.len(),
+                "{} bytes moved for {} received",
+                inlet.backlog.moved,
+                wire.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_rewritten_head_keeps_the_body_and_what_follows() {
+        let wire = b"RTSP/1.0 200 OK\nCSeq: 1\nContent-Length: 3\n\na\nbRTSP/1.0 200 OK\nCSeq: 2\nX-A: 1\nX-B: 2\nX-C: 3\n\n";
+        let mut inlet = Inlet::new(&crate::test_support::limits());
+        let mut seen = Vec::new();
+        for byte in wire {
+            inlet.push(&[*byte]);
+            while let Some(inflow) = inlet.next().expect("well formed") {
+                let Inflow::Message(Message::Response(response)) = inflow else {
+                    panic!("only responses: {inflow:?}");
+                };
+                let headers = response.headers().count();
+                seen.push((headers, response.into_body()));
+            }
+        }
+        assert_eq!(seen, [(2, b"a\nb".to_vec()), (4, Vec::new())]);
+        assert!(inlet.is_empty());
+    }
+}

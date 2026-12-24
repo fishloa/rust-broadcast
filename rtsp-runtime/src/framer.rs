@@ -47,6 +47,7 @@ pub(crate) trait Inbound {
     fn rewrite_head(&mut self, at: usize, old_len: usize, canonical: Vec<u8>);
 }
 
+#[cfg(test)]
 impl Inbound for Vec<u8> {
     fn as_slice(&self) -> &[u8] {
         self

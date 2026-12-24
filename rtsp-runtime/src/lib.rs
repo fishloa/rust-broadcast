@@ -189,6 +189,7 @@ mod framing;
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub mod fuzz_support;
+mod inlet;
 pub mod interleaved;
 #[cfg(feature = "tokio")]
 pub mod io;
