@@ -1033,6 +1033,20 @@ fn scale_and_speed_are_told_by_a_server_that_has_them() {
     );
     // Nobody asked.
     assert_eq!(bench.ask(1, &base).status, 200);
+
+    // §18.46: a server without the feature "will not return a Scale header", and only what it lacks is
+    // unsupported.
+    let mut bench = Bench::new(config().with_supported(Supported::new([PlaySpeed]).unwrap()));
+    bench.accept(1);
+    let (_, id) = bench.ready(1, 1);
+    let base = format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n");
+    let got = bench.ask(1, &format!("{base}Scale: 2"));
+    assert_eq!((got.status, got.header("Scale")), (200, None));
+    let got = bench.ask(1, &format!("{base}Require: play.speed, play.scale"));
+    assert_eq!(
+        (got.status, got.header("Unsupported")),
+        (551, Some("play.scale"))
+    );
 }
 
 #[test]

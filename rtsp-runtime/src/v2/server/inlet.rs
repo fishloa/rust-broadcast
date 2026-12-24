@@ -12,7 +12,7 @@ use crate::framer::{Inbound, parse_message};
 use crate::framing::{Head as HeadEnd, head_end};
 use crate::inlet::Backlog;
 use crate::interleaved::{InterleavedFrame, MAGIC};
-use crate::lex::{has_ctl, is_token, scan};
+use crate::lex::{is_token, scan};
 use crate::start_version::{Family, StartVersion, start_line_version};
 use crate::v2::value::LONG_DIGITS;
 use crate::{Method, RtspLimits, StatusCode};
@@ -297,12 +297,11 @@ impl Inlet {
             format!("{before_version}{VERSION_2}{CRLF}{CONTENT_LENGTH}: {body_len}{CRLF}{CRLF}")
                 .into_bytes();
         message.extend_from_slice(body);
-        let is_clean = !has_ctl(line);
         let parsed = parse_message(&message);
         self.backlog.take(whole_len);
         Some(match parsed {
             Ok((Message::Request(request), used))
-                if used == message.len() && is_clean && version.family() == Family::Rtsp2 =>
+                if used == message.len() && version.family() == Family::Rtsp2 =>
             {
                 Inflow::Request(Received {
                     head,
