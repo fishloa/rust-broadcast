@@ -22,7 +22,7 @@ fn host() -> Host {
         .with_max_inbound_bytes(MAX_INBOUND);
     let bounds = limits()
         .with_transport(transport)
-        .with_max_unwritten_answers(FLOOD);
+        .with_max_unwritten_answers_per_session(FLOOD);
     let config = ClientConfig::new(&uri(SERVER), bounds, Rtsp2Timings::rfc7826()).unwrap();
     let mut host = Host::new(config);
     host.connect(Security::Plain);

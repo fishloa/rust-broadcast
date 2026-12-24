@@ -16,7 +16,8 @@ const ECHO_BYTES: usize = 2 << 10;
 #[test]
 fn a_flood_of_requests_costs_what_the_caller_allows() {
     let url: url::Url = "rtsp://example.com/".parse().unwrap();
-    let limits = Rtsp2Limits::for_profile(Profile::Device).with_max_unwritten_answers(ANSWERS);
+    let limits =
+        Rtsp2Limits::for_profile(Profile::Device).with_max_unwritten_answers_per_session(ANSWERS);
     let config = ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826()).unwrap();
     let mut client = Client::new(config);
     let now = Instant::from_millis(1);

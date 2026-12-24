@@ -168,7 +168,7 @@ again whose session is gone, or a SETUP that would now arrive behind such a TEAR
   454 and after a TEARDOWN, where §13.7.1 has its absence say that the session is over.
 - A request that comes again is another request (§10.1 forbids repeating one): a second TEARDOWN is a 454.
 - The answers bypass the client's own request queue and its cap. Those the host has not polled are capped by
-  `Rtsp2Limits::max_unwritten_answers`, preset to the 10 per session that §10.2 recommends as the most outstanding
+  `Rtsp2Limits::max_unwritten_answers_per_session`, preset to the 10 per session that §10.2 recommends as the most outstanding
   requests, and as many for none. One more ends the connection and keeps the sessions. Dropping a request instead would
   leave the server without an answer, and holding it back would hold back the answers behind it.
 - A server that ends a session while the rest of its pipeline is on the way begins another for it, because the binding of

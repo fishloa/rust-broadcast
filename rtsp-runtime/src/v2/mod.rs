@@ -32,7 +32,7 @@
 //! An [`Event`] takes 64 bytes, and an empty `$` frame four on the wire, so a server can make the host
 //! hold about 16 times what it sent. Nothing caps that but the size of the pieces the host reads: keep
 //! it bounded, and read the events in between. Answers to the server are capped by
-//! [`Rtsp2Limits::max_unwritten_answers`]: a server that sends more requests than that before the host
+//! [`Rtsp2Limits::max_unwritten_answers_per_session`]: a server that sends more requests than that before the host
 //! has polled the answers loses the connection.
 //!
 //! What a server leaves out or gets wrong is an [`Event::Damage`], and playback goes on. An unanswered

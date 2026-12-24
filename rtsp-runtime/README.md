@@ -208,7 +208,7 @@ The server asks too, and the client answers before the host hears of it:
 | OPTIONS | 200 with `Public` | nothing |
 | SET_PARAMETER, GET_PARAMETER, anything else | 501 with `Public` | a report |
 
-An unknown session is answered 454, an unmet `Require` 551 with `Unsupported`, a request without `CSeq` 400, one in RTSP 1.0 505. The client never goes to the `Location` of a REDIRECT: nothing proves who sent it (§19.1), and its credentials are for one server. The answers take no place among the client's own requests. `Rtsp2Limits::max_unwritten_answers` caps those the host has not polled, and a server that goes over it loses the connection, not the sessions.
+An unknown session is answered 454, an unmet `Require` 551 with `Unsupported`, a request without `CSeq` 400, one in RTSP 1.0 505. The client never goes to the `Location` of a REDIRECT: nothing proves who sent it (§19.1), and its credentials are for one server. The answers take no place among the client's own requests. `Rtsp2Limits::max_unwritten_answers_per_session` caps those the host has not polled, and a server that goes over it loses the connection, not the sessions.
 
 Missing: finding out which version a server speaks; following redirections (the application gets the `Location` and makes a client for it); a `tokio` adapter; SRTP and MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP, so this is not a fully conforming implementation.
 

@@ -250,7 +250,7 @@ pub enum Disconnect {
     /// answer any more (RFC 7826 §13.10).
     Redirected,
     /// The server sent more requests than
-    /// [`Rtsp2Limits::max_unwritten_answers`](crate::v2::Rtsp2Limits::max_unwritten_answers) while their
+    /// [`Rtsp2Limits::max_unwritten_answers_per_session`](crate::v2::Rtsp2Limits::max_unwritten_answers_per_session) while their
     /// answers were not polled (RFC 7826 §10.2).
     TooManyRequests,
 }

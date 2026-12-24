@@ -718,10 +718,12 @@ fn a_repeated_request_is_answered_again() {
     }
 }
 
-const MOST: usize = 5;
+const PER: usize = 3;
+/// One session, and the share for requests of none.
+const MOST: usize = 2 * PER;
 
 fn with_few_answers() -> Host {
-    let limits = limits().with_max_unwritten_answers(MOST);
+    let limits = limits().with_max_unwritten_answers_per_session(PER);
     let config = ClientConfig::new(&uri(SERVER), limits, Rtsp2Timings::rfc7826()).unwrap();
     let mut host = Host::new(config);
     host.connect(Security::Plain);
@@ -778,7 +780,7 @@ fn a_new_connection_starts_with_no_answer_waiting() {
     let mut host = with_few_answers();
     let options = request("OPTIONS", "*", "CSeq: 0");
     for _ in 0..3 {
-        host.receive(options.repeat(MOST));
+        host.receive(options.repeat(PER));
         assert!(host.client.is_connected());
         host.client.on_closed().unwrap();
         host.connect(Security::Plain);
@@ -786,7 +788,8 @@ fn a_new_connection_starts_with_no_answer_waiting() {
     assert_eq!(host.written(), []);
 }
 
-/// §10.2: ten for each session, and ten that belong to none.
+/// §10.2: ten for each session; the cap follows the sessions, and a server that fills it with
+/// requests of none is stopped at one share.
 #[test]
 fn the_presets_allow_what_the_rfc_calls_reasonable() {
     use broadcast_core::Profile;
@@ -797,13 +800,13 @@ fn the_presets_allow_what_the_rfc_calls_reasonable() {
         Profile::Headend,
     ] {
         let limits = rtsp_runtime::v2::Rtsp2Limits::for_profile(profile);
-        assert_eq!(limits.max_unwritten_answers, 10 * limits.max_sessions + 10);
+        assert_eq!(limits.max_unwritten_answers_per_session, 10);
     }
 }
 
 #[test]
 fn a_limit_of_no_answers_is_refused() {
-    let limits = limits().with_max_unwritten_answers(0);
+    let limits = limits().with_max_unwritten_answers_per_session(0);
     let config = ClientConfig::new(&uri(SERVER), limits, Rtsp2Timings::rfc7826());
     assert!(matches!(config, Err(ClientError::Engine(_))));
 }
@@ -842,4 +845,33 @@ fn a_report_that_ends_the_connection_comes_after_answer_and_news() {
     assert!(matches!(&host.written()[..], [Written::Reply(reply)] if reply.status == 200));
     notification(&host.events(), session);
     assert_eq!(host.written(), [Written::Close]);
+}
+
+/// Raising `max_sessions` alone must not make a legal server look like a flood: 5 PLAY_NOTIFY for each
+/// of 20 sessions in one read.
+#[test]
+fn the_cap_follows_the_sessions_there_are() {
+    use broadcast_core::Profile;
+    const SESSIONS: usize = 20;
+    const NOTIFIES: usize = 5;
+    let limits =
+        rtsp_runtime::v2::Rtsp2Limits::for_profile(Profile::Device).with_max_sessions(SESSIONS);
+    let config = ClientConfig::new(&uri(SERVER), limits, Rtsp2Timings::rfc7826()).unwrap();
+    let mut host = Host::new(config);
+    host.connect(Security::Plain);
+    let ids: Vec<String> = (0..SESSIONS).map(|n| format!("s{n}abcdefgh")).collect();
+    for id in &ids {
+        host.ready(id, 1);
+    }
+    let notify = |id: &str| {
+        let headers = format!("CSeq: 1\nSession: {id}\nNotify-Reason: end-of-stream");
+        request("PLAY_NOTIFY", SERVER, &headers)
+    };
+    let wire: Vec<u8> = ids
+        .iter()
+        .flat_map(|id| notify(id).repeat(NOTIFIES))
+        .collect();
+    host.receive(wire);
+    assert!(host.client.is_connected());
+    assert_eq!(host.written().len(), SESSIONS * NOTIFIES);
 }

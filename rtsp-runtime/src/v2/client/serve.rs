@@ -123,7 +123,7 @@ impl Client {
         now: Instant,
     ) -> crate::Result<()> {
         const REQUEST: &str = "RTSP request from the server";
-        if self.unwritten_answers >= self.config.limits.max_unwritten_answers {
+        if self.unwritten_answers >= self.answer_cap() {
             return self.give_up(Disconnect::TooManyRequests, now);
         }
         let limits = self.config.limits.header;
@@ -156,6 +156,16 @@ impl Client {
             return self.give_up(Disconnect::ServerCloses, now);
         }
         Ok(())
+    }
+
+    /// What the host may leave unpolled: a share for each session there is, and one for the requests
+    /// that name none. At most `max_sessions + 1` shares, as sessions are bounded.
+    fn answer_cap(&self) -> usize {
+        let limits = &self.config.limits;
+        let sessions = self.sessions.len().min(limits.max_sessions);
+        limits
+            .max_unwritten_answers_per_session
+            .saturating_mul(sessions + 1)
     }
 
     fn judge(
