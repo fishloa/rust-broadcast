@@ -1209,3 +1209,16 @@ fn an_ssrc_in_a_request_is_ignored_as_the_rfc_says() {
         assert_eq!(reports, [NotUnderstood("ssrc")]);
     }
 }
+
+#[test]
+fn a_broken_parameter_outweighs_one_that_is_not_understood() {
+    for value in [
+        "RTP/AVP/UDP;unicast;client_port=1-2;ttl=x",
+        "RTP/AVP/UDP;unicast;ttl=x;client_port=1-2",
+    ] {
+        let strict = read(H::Transport, Request, value, Reading::Strict);
+        assert_eq!(strict, Err(Syntax("ttl")), "{value}");
+        let (_, reports) = read(H::Transport, Request, value, Reading::BestEffort).unwrap();
+        assert_eq!(reports, [Syntax("ttl")], "{value}");
+    }
+}

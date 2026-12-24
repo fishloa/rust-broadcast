@@ -6,12 +6,14 @@ use std::time::{Duration, Instant};
 use broadcast_core::Profile;
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use rtsp_runtime::StatusCode;
-use rtsp_runtime::v2::SsrcInfo;
 use rtsp_runtime::v2::{
-    AcceptRanges, CSeq, Connection, ConnectionOption, ExtensionRange, FeatureTag, HeaderFault,
-    HeaderLimits, HeaderName, Host, MediaRange, NotifyReason, Parameter, PropertyExtension,
-    RangeFormat, Reading, RequestStatus, RtpInfo, SeekStyle, Session, SessionToken, StreamInfo,
-    Supported, TerminateCause, TerminateReason, Timestamp, TransportAnswer, TransportOffer,
+    AcceptRanges, Address, AddressPair, CSeq, Connection, ConnectionOption, ContentModification,
+    Date, Decimal, DeltaSeconds, ExtensionRange, FeatureTag, HeaderFault, HeaderLimits, HeaderName,
+    Host, InterleavedChannels, Interval, MediaProperties, MediaProperty, MediaRange, NotifyReason,
+    NptTime, Parameter, PipelineId, PropertyExtension, RangeFormat, Reading, RequestStatus,
+    RtpInfo, RtpProfile, SeekStyle, Session, SessionToken, SmpteRange, SmpteRate, SmpteTime,
+    SsrcInfo, StreamInfo, Supported, TerminateCause, TerminateReason, Timestamp, TransportAnswer,
+    TransportOffer, TransportSpec, UtcTime,
 };
 
 use super::typed::{Side, all_kinds, base, read};
@@ -369,4 +371,98 @@ fn a_new_session_id_has_128_random_bits() {
             .collect();
         assert!(digits.len() > 4, "digit {position} varies: {digits:?}");
     }
+}
+
+#[test]
+fn constructors_check_their_ranges_and_their_combinations() {
+    let out = |what| Some(HeaderFault::OutOfRange(what));
+    let conflict = |what| Some(HeaderFault::Conflict(what));
+
+    assert_eq!(CSeq::new(999_999_999).err(), None);
+    assert_eq!(CSeq::new(1_000_000_000).err(), out("cseq-nr"));
+    assert_eq!(PipelineId::new(99_999_999).err(), None);
+    assert_eq!(PipelineId::new(100_000_000).err(), out("startup-id"));
+    assert_eq!(Decimal::new(999_999_999_999, 999_999_999).err(), None);
+    assert_eq!(
+        Decimal::new(1_000_000_000_000, 0).err(),
+        out("decimal number")
+    );
+    assert_eq!(Decimal::new(0, 1_000_000_000).err(), out("decimal number"));
+    assert_eq!(Decimal::ZERO.as_seconds(), Duration::ZERO);
+    let seconds = Duration::new(7, 5);
+    assert_eq!(Decimal::try_from(seconds).unwrap().as_seconds(), seconds);
+    assert_eq!(DeltaSeconds::new(9_999_999_999_999_999_999).err(), None);
+    assert_eq!(
+        DeltaSeconds::new(10_000_000_000_000_000_000).err(),
+        out("delta-seconds")
+    );
+    let long = Duration::from_secs(9_999_999_999_999_999_999);
+    assert_eq!(NptTime::at(long).err(), None);
+    assert_eq!(
+        NptTime::at(long + Duration::from_secs(1)).err(),
+        out("npt-time")
+    );
+
+    assert_eq!(SmpteTime::new(99, 59, 59).err(), None);
+    for (h, m, s) in [(100, 0, 0), (0, 60, 0), (0, 0, 60)] {
+        assert_eq!(SmpteTime::new(h, m, s).err(), out("smpte-time"));
+    }
+    let midnight = SmpteTime::new(0, 0, 0).unwrap();
+    assert_eq!(midnight.with_frames(0, 100).err(), out("smpte-time"));
+    let frame_29 = midnight.with_frames(29, 99).unwrap();
+    assert_eq!(
+        SmpteRange::new(SmpteRate::Drop30, Interval::Until(frame_29)).err(),
+        None
+    );
+    let at_25 = SmpteRange::new(SmpteRate::Fps25, Interval::Until(frame_29));
+    assert_eq!(at_25.err(), out("smpte-time"));
+
+    let year = |text: &str| text.parse::<jiff::Timestamp>().unwrap();
+    assert_eq!(UtcTime::new(year("0000-01-01T00:00:00Z")).err(), None);
+    assert_eq!(
+        UtcTime::new(year("-000001-12-31T23:59:59Z")).err(),
+        out("utc-time")
+    );
+    assert_eq!(
+        Date::new(year("-000001-12-31T23:59:59Z")).err(),
+        out("date-time")
+    );
+    for (at, whole) in [
+        ("1969-12-31T23:59:58.5Z", "Wed, 31 Dec 1969 23:59:58 +0000"),
+        (
+            "2013-12-20T10:20:32.999999999Z",
+            "Fri, 20 Dec 2013 10:20:32 +0000",
+        ),
+    ] {
+        assert_eq!(Date::new(year(at)).unwrap().to_string(), whole);
+    }
+
+    let timestamp = |value: &str| Timestamp::new(value).unwrap();
+    let most = Duration::new(999_999_999, 999_999_999);
+    assert_eq!(timestamp("1").with_delay(most).err(), None);
+    let over = most + Duration::from_nanos(1);
+    assert_eq!(timestamp("1").with_delay(over).err(), out("delay"));
+    assert_eq!(timestamp("").with_delay(most).err(), conflict("delay"));
+
+    let session = Session::new(SessionToken::try_from("abc").unwrap());
+    let zero = DeltaSeconds::new(0).unwrap();
+    assert_eq!(session.with_timeout(zero).err(), out("timeout"));
+
+    let channels = InterleavedChannels::new(0, 1).unwrap();
+    let interleaved = TransportSpec::interleaved(RtpProfile::Avp, channels);
+    let ports = AddressPair::single(Address::port_only(1));
+    assert_eq!(interleaved.with_src(ports).err(), conflict("src_addr"));
+    let unicast = || TransportSpec::unicast(RtpProfile::Avp, None);
+    assert_eq!(unicast().with_ttl(1).err(), conflict("ttl"));
+    let two = core::num::NonZeroU32::new(2).unwrap();
+    assert_eq!(unicast().with_layers(two).err(), conflict("layers"));
+    let offered = TransportOffer::new([unicast().with_ssrc([1])]);
+    assert_eq!(offered.err(), conflict("ssrc"));
+
+    let spans = MediaProperties::query().with(MediaProperty::Scales(Vec::new()));
+    assert_eq!(spans.err(), Some(HeaderFault::Empty));
+    let twice = MediaProperty::Content(ContentModification::Dynamic);
+    let properties = MediaProperties::query().with(twice.clone()).unwrap();
+    let again = properties.with(twice).err();
+    assert_eq!(again, Some(HeaderFault::Duplicate("content modification")));
 }
