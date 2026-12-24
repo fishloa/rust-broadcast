@@ -197,6 +197,8 @@ mod test_support;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod transport;
+#[cfg(feature = "rtsp2")]
+pub mod v2;
 
 pub use client::{ClientEvent, ClientSession, HandleOutcome, RequestBytes, RtpInfoEntry};
 #[cfg(feature = "tokio")]
