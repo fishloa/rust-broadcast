@@ -19,7 +19,7 @@ pub(crate) enum FragHeader {
     /// A one-octet NAL unit header.
     One(u8),
     /// A two-octet NAL unit header.
-    Two([u8; 2]),
+    Two([u8; super::h265::NAL_HEADER_LEN]),
 }
 
 impl FragHeader {
