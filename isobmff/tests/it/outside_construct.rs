@@ -357,10 +357,6 @@ const BUILT_HERE: &[(&str, &str)] = &[
         "built through its public constructor in tests/it/jxl.rs",
     ),
     (
-        "GainMapBox",
-        "built through its public constructor in tests/it/jxl.rs",
-    ),
-    (
         "JxlBox",
         "built through its public constructor in tests/it/jxl.rs",
     ),

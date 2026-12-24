@@ -10,25 +10,36 @@
 //! Typed here: the signature box `JXL ` ([`SignatureBox`]), `jxll`
 //! ([`LevelBox`]), `jxlc` ([`CodestreamBox`]), `jxlp` ([`PartBox`]), `jxli`
 //! ([`FrameIndexBox`]), `jbrd` ([`ReconstructionBox`]), `brob`
-//! ([`BrotliBox`]), `jhgm` ([`GainMapBox`]) and `Exif` ([`ExifBox`]). The
-//! `jbrd` payload, the Brotli stream, the codestream, the gain-map metadata
-//! and the ICC profile are opaque: this crate decodes none of them and takes
-//! no new dependency for it. `jumb` and `jxpl` have no evidence and stay
-//! untyped, as does every box this module does not list, and a child that
-//! would not write back to its own bytes is kept as read.
+//! ([`BrotliBox`]) and `Exif` ([`ExifBox`]). The `jbrd` payload, the Brotli
+//! stream and the codestream are opaque: this crate decodes none of them and
+//! takes no new dependency for it. `jhgm` (the gain map), `jumb` and `jxpl`
+//! stay untyped: `jhgm` rests on one source and no real file, which
+//! `docs/API-CONVENTIONS.md` does not allow, and the others have no evidence.
+//! Every other box, and a box that would not write back to its own bytes (an
+//! over-long `jxli` varint, say), is kept as read.
+//!
+//! A box may state its length as `size` 0 or in the 64-bit form; libjxl writes
+//! both and `djxl` reads them. The typed boxes keep that choice in
+//! [`BoxForm`] so the file writes back as it was.
+//!
+//! JPEG XL as a whole is a recorded exception to the two-source rule: the
+//! owner asked for it knowing the ISO text is not held and the layouts rest on
+//! one project (see `docs/API-CONVENTIONS.md`).
 //!
 //! [`JxlFile`] reads a container into its boxes in file order and
 //! [`JxlFile::assemble_codestream`] joins the `jxlp` parts into the one
 //! codestream, reporting each fault as a [`CodestreamIssue`] and carrying on.
 //!
-//! `jxli` carries `Ti` as read. The evidence note records that the encoder's
+//! `jxli` carries `TNUM`, `TDEN` and `Ti` as read and derives no timing from
+//! them. The evidence note records that the encoder's
 //! comment (the time to the next indexed frame) and what it writes (a running
 //! total, one entry late) disagree, so no timing is derived from it.
 
 use alloc::vec::Vec;
+use core::cell::Cell;
 
 use broadcast_core::damage::{Damage, DamageKind, Severity};
-use broadcast_core::len::{fit_bits, fit_u8, fit_u16, fit_u32};
+use broadcast_core::len::fit_bits;
 use broadcast_core::wire::Reader;
 use broadcast_core::{Parse, Serialize};
 
@@ -54,8 +65,6 @@ pub const JXLI: [u8; BOX_TYPE_SIZE] = *b"jxli";
 pub const JBRD: [u8; BOX_TYPE_SIZE] = *b"jbrd";
 /// `brob`, a Brotli-compressed box.
 pub const BROB: [u8; BOX_TYPE_SIZE] = *b"brob";
-/// `jhgm`, the gain map.
-pub const JHGM: [u8; BOX_TYPE_SIZE] = *b"jhgm";
 /// `Exif`, the Exif metadata box.
 pub const EXIF: [u8; BOX_TYPE_SIZE] = *b"Exif";
 /// `ftyp`.
@@ -68,8 +77,9 @@ pub const SIGNATURE_CONTENT: [u8; BOX_TYPE_SIZE] = [0x0D, 0x0A, 0x87, 0x0A];
 /// writer states the level only when it is not 5).
 pub const DEFAULT_LEVEL: u8 = 5;
 
+/// The `ftyp` version that lets `jxlp` parts come in any order.
+const FILE_TYPE_VERSION_PARTS_ANY_ORDER: u32 = 1;
 const U8_LEN: usize = 1;
-const U16_LEN: usize = core::mem::size_of::<u16>();
 const U32_LEN: usize = core::mem::size_of::<u32>();
 /// Bit 31 of a `jxlp` counter: the last part.
 const PART_LAST_FLAG: u32 = 1 << (u32::BITS - 1);
@@ -560,8 +570,14 @@ impl FrameIndexEntry {
     }
 }
 
-/// `jxli`, the frame index: a tick of `tnum / tden` seconds and one entry per
-/// indexed frame.
+/// `jxli`, the frame index: `TNUM`, `TDEN` and one entry per indexed frame.
+///
+/// All of it is carried as read and no timing is derived from `TNUM`, `TDEN`
+/// or `Ti`: libjxl leaves `TNUM`/`TDEN` at 1 and 1000 whatever the animation
+/// runs at, and writes `Ti` as a running total one entry late, against its
+/// own comment. A varint with a trailing zero group or over 63 bits makes the
+/// whole box opaque in a [`JxlFile`] (a rewrite would shorten it), and
+/// [`FrameIndexBox::parse`] refuses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -629,6 +645,11 @@ fn read_varint(reader: &mut Reader<'_>, what: &'static str) -> Result<u64> {
             return Err(Error::InvalidInput("jxli varint wider than 63 bits"));
         }
         let byte = reader.u8(what)?;
+        if byte == 0 && shift > 0 {
+            return Err(Error::InvalidInput(
+                "jxli varint with a trailing zero group",
+            ));
+        }
         value |= u64::from(byte & VARINT_VALUE_MASK) << shift;
         shift += VARINT_VALUE_BITS;
         if byte & VARINT_MORE == 0 {
@@ -717,133 +738,6 @@ impl Serialize for FrameIndexBox {
 }
 
 // ---------------------------------------------------------------------------
-// jhgm — the gain map
-// ---------------------------------------------------------------------------
-
-/// `jhgm`, the gain map: a version, the gain-map metadata bundle (ISO 21496-1,
-/// not held, opaque), an optional JPEG XL colour encoding (opaque), a
-/// compressed ICC profile (opaque) and the gain map as a naked JPEG XL
-/// codestream.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize))]
-#[non_exhaustive]
-pub struct GainMapBox {
-    version: u8,
-    metadata: Vec<u8>,
-    colour_encoding: Vec<u8>,
-    icc: Vec<u8>,
-    codestream: Vec<u8>,
-}
-
-impl GainMapBox {
-    /// A gain-map box; an empty `colour_encoding` is "absent".
-    #[must_use]
-    pub fn new(
-        version: u8,
-        metadata: Vec<u8>,
-        colour_encoding: Vec<u8>,
-        icc: Vec<u8>,
-        codestream: Vec<u8>,
-    ) -> Self {
-        Self {
-            version,
-            metadata,
-            colour_encoding,
-            icc,
-            codestream,
-        }
-    }
-
-    /// The bundle version.
-    #[must_use]
-    pub const fn version(&self) -> u8 {
-        self.version
-    }
-
-    /// The gain-map metadata, opaque.
-    #[must_use]
-    pub fn metadata(&self) -> &[u8] {
-        &self.metadata
-    }
-
-    /// The JPEG XL colour encoding, empty when absent.
-    #[must_use]
-    pub fn colour_encoding(&self) -> &[u8] {
-        &self.colour_encoding
-    }
-
-    /// The compressed ICC profile, opaque.
-    #[must_use]
-    pub fn icc(&self) -> &[u8] {
-        &self.icc
-    }
-
-    /// The gain map's naked codestream.
-    #[must_use]
-    pub fn codestream(&self) -> &[u8] {
-        &self.codestream
-    }
-}
-
-impl<'a> Parse<'a> for GainMapBox {
-    type Error = Error;
-
-    fn parse(bytes: &'a [u8]) -> Result<Self> {
-        let mut reader = Reader::new(body_of(bytes, &JHGM, "jhgm")?);
-        let version = reader.u8("jhgm version")?;
-        let metadata_len = usize::from(reader.u16("jhgm metadata length")?);
-        let metadata = reader.bytes(metadata_len, "jhgm metadata")?.to_vec();
-        let colour_len = usize::from(reader.u8("jhgm colour encoding length")?);
-        let colour_encoding = reader.bytes(colour_len, "jhgm colour encoding")?.to_vec();
-        let icc_len = usize::try_from(reader.u32("jhgm icc length")?)
-            .map_err(|_| Error::InvalidInput("jhgm icc length"))?;
-        let icc = reader.bytes(icc_len, "jhgm icc")?.to_vec();
-        Ok(Self {
-            version,
-            metadata,
-            colour_encoding,
-            icc,
-            codestream: reader.rest().to_vec(),
-        })
-    }
-}
-
-impl Serialize for GainMapBox {
-    type Error = Error;
-
-    fn serialized_len(&self) -> usize {
-        box_len(
-            BOX_HEADER_MIN_SIZE
-                + U8_LEN
-                + U16_LEN
-                + self.metadata.len()
-                + U8_LEN
-                + self.colour_encoding.len()
-                + U32_LEN
-                + self.icc.len()
-                + self.codestream.len(),
-        )
-    }
-
-    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
-        let metadata_len = fit_u16(self.metadata.len(), "jhgm metadata length")?;
-        let colour_len = fit_u8(self.colour_encoding.len(), "jhgm colour encoding length")?;
-        let icc_len = fit_u32(self.icc.len(), "jhgm icc length")?;
-        emit(buf, &JHGM, self.serialized_len(), |buf, cursor| {
-            put(buf, cursor, &[self.version]);
-            put(buf, cursor, &metadata_len.to_be_bytes());
-            put(buf, cursor, &self.metadata);
-            put(buf, cursor, &[colour_len]);
-            put(buf, cursor, &self.colour_encoding);
-            put(buf, cursor, &icc_len.to_be_bytes());
-            put(buf, cursor, &self.icc);
-            put(buf, cursor, &self.codestream);
-            Ok(())
-        })
-    }
-}
-
-// ---------------------------------------------------------------------------
 // The file
 // ---------------------------------------------------------------------------
 
@@ -868,8 +762,6 @@ pub enum JxlBox {
     Reconstruction(ReconstructionBox),
     /// `brob`.
     Brotli(BrotliBox),
-    /// `jhgm`.
-    GainMap(GainMapBox),
     /// `Exif`.
     Exif(ExifBox),
     /// Any other box (`xml `, `jumb`, `jxpl`, a box that would not write
@@ -890,35 +782,150 @@ impl JxlBox {
             Self::FrameIndex(_) => "jxli",
             Self::Reconstruction(_) => "jbrd",
             Self::Brotli(_) => "brob",
-            Self::GainMap(_) => "jhgm",
             Self::Exif(_) => "Exif",
             Self::Other(_) => "other",
         }
     }
 
-    fn read(child: OpaqueBox) -> Self {
-        let typed = match child.box_type {
-            SIGNATURE => typed_child(&child).map(Self::Signature),
+    fn read(child: OpaqueBox) -> (Self, BoxForm) {
+        let form = BoxForm {
+            to_end: child.to_end,
+            largesize: child.largesize,
+        };
+        let plain = OpaqueBox::new(child.box_type, child.data);
+        let typed = match plain.box_type {
+            SIGNATURE => typed_child(&plain).map(Self::Signature),
             FTYP => {
-                let mut whole = alloc::vec![0u8; child.serialized_len()];
-                child
+                let mut whole = alloc::vec![0u8; plain.serialized_len()];
+                plain
                     .serialize_into(&mut whole)
                     .ok()
                     .and_then(|_| FileTypeBox::parse_box(&whole).ok())
                     .filter(|f| same_bytes(f, &whole))
                     .map(Self::FileType)
             }
-            JXLL => typed_child(&child).map(Self::Level),
-            JXLC => typed_child(&child).map(Self::Codestream),
-            JXLP => typed_child(&child).map(Self::Part),
-            JXLI => typed_child(&child).map(Self::FrameIndex),
-            JBRD => typed_child(&child).map(Self::Reconstruction),
-            BROB => typed_child(&child).map(Self::Brotli),
-            JHGM => typed_child(&child).map(Self::GainMap),
-            EXIF => typed_child(&child).map(Self::Exif),
+            JXLL => typed_child(&plain).map(Self::Level),
+            JXLC => typed_child(&plain).map(Self::Codestream),
+            JXLP => typed_child(&plain).map(Self::Part),
+            JXLI => typed_child(&plain).map(Self::FrameIndex),
+            JBRD => typed_child(&plain).map(Self::Reconstruction),
+            BROB => typed_child(&plain).map(Self::Brotli),
+            EXIF => typed_child(&plain).map(Self::Exif),
             _ => None,
         };
-        typed.unwrap_or(Self::Other(child))
+        match typed {
+            Some(typed) => (typed, form),
+            None => (
+                Self::Other(OpaqueBox {
+                    box_type: plain.box_type,
+                    data: plain.data,
+                    to_end: form.to_end,
+                    largesize: form.largesize,
+                }),
+                BoxForm::compact(),
+            ),
+        }
+    }
+
+    fn child_len(&self, form: BoxForm) -> usize {
+        match self {
+            Self::Other(b) => b.serialized_len(),
+            typed => {
+                let len = typed.serialized_len();
+                if form.largesize && len <= u32::MAX as usize {
+                    len + core::mem::size_of::<u64>()
+                } else {
+                    len
+                }
+            }
+        }
+    }
+
+    fn write_child(&self, buf: &mut [u8], form: BoxForm, is_last: bool) -> Result<usize> {
+        match self {
+            Self::Other(b) => b.serialize_child_into(buf, is_last),
+            typed if form == BoxForm::compact() => typed.serialize_into(buf),
+            typed => {
+                let mut whole = alloc::vec![0u8; typed.serialized_len()];
+                let written = typed.serialize_into(&mut whole)?;
+                let payload = whole.get(BOX_HEADER_MIN_SIZE..written).unwrap_or_default();
+                OpaqueBox {
+                    box_type: typed.fourcc(),
+                    data: payload.to_vec(),
+                    to_end: form.to_end,
+                    largesize: form.largesize,
+                }
+                .serialize_child_into(buf, is_last)
+            }
+        }
+    }
+
+    fn fourcc(&self) -> [u8; BOX_TYPE_SIZE] {
+        match self {
+            Self::Signature(_) => SIGNATURE,
+            Self::FileType(_) => FTYP,
+            Self::Level(_) => JXLL,
+            Self::Codestream(_) => JXLC,
+            Self::Part(_) => JXLP,
+            Self::FrameIndex(_) => JXLI,
+            Self::Reconstruction(_) => JBRD,
+            Self::Brotli(_) => BROB,
+            Self::Exif(_) => EXIF,
+            Self::Other(b) => b.box_type,
+        }
+    }
+}
+
+/// How a top-level box states its length: `size` of 0 (to the end of the
+/// file, only for the last box) or the 64-bit `largesize` form. libjxl writes
+/// both and `djxl` reads them, so a file's choice is kept for the rewrite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub struct BoxForm {
+    to_end: bool,
+    largesize: bool,
+}
+
+impl BoxForm {
+    /// The ordinary 32-bit `size`.
+    #[must_use]
+    pub const fn compact() -> Self {
+        Self {
+            to_end: false,
+            largesize: false,
+        }
+    }
+
+    /// `size == 0`: the box runs to the end of the file. Written as such only
+    /// for the file's last box.
+    #[must_use]
+    pub const fn to_end() -> Self {
+        Self {
+            to_end: true,
+            largesize: false,
+        }
+    }
+
+    /// `size == 1` and a 64-bit `largesize`.
+    #[must_use]
+    pub const fn largesize() -> Self {
+        Self {
+            to_end: false,
+            largesize: true,
+        }
+    }
+
+    /// Whether the box ran to the end of the file.
+    #[must_use]
+    pub const fn is_to_end(&self) -> bool {
+        self.to_end
+    }
+
+    /// Whether the box used the 64-bit size.
+    #[must_use]
+    pub const fn is_largesize(&self) -> bool {
+        self.largesize
     }
 }
 
@@ -937,7 +944,6 @@ impl Serialize for JxlBox {
             Self::FrameIndex(b) => b.serialized_len(),
             Self::Reconstruction(b) => b.serialized_len(),
             Self::Brotli(b) => b.serialized_len(),
-            Self::GainMap(b) => b.serialized_len(),
             Self::Exif(b) => b.serialized_len(),
             Self::Other(b) => b.serialized_len(),
         }
@@ -953,7 +959,6 @@ impl Serialize for JxlBox {
             Self::FrameIndex(b) => b.serialize_into(buf),
             Self::Reconstruction(b) => b.serialize_into(buf),
             Self::Brotli(b) => b.serialize_into(buf),
-            Self::GainMap(b) => b.serialize_into(buf),
             Self::Exif(b) => b.serialize_into(buf),
             Self::Other(b) => b.serialize_into(buf),
         }
@@ -1090,6 +1095,7 @@ impl AssembledCodestream {
 #[non_exhaustive]
 pub struct JxlFile {
     boxes: Vec<JxlBox>,
+    forms: Vec<BoxForm>,
     trailing: Vec<u8>,
 }
 
@@ -1097,10 +1103,27 @@ impl JxlFile {
     /// A file of `boxes` in order, with nothing after the last box.
     #[must_use]
     pub fn new(boxes: Vec<JxlBox>) -> Self {
+        let forms = alloc::vec![BoxForm::compact(); boxes.len()];
         Self {
             boxes,
+            forms,
             trailing: Vec::new(),
         }
+    }
+
+    /// Write box `index` in `form`. An index past the last box changes nothing.
+    #[must_use]
+    pub fn with_form(mut self, index: usize, form: BoxForm) -> Self {
+        if let Some(slot) = self.forms.get_mut(index) {
+            *slot = form;
+        }
+        self
+    }
+
+    /// How box `index` states its length.
+    #[must_use]
+    pub fn form(&self, index: usize) -> Option<BoxForm> {
+        self.forms.get(index).copied()
     }
 
     /// The top-level boxes, in file order.
@@ -1146,18 +1169,71 @@ impl JxlFile {
     }
 
     /// Join the codestream: the `jxlc` payload, else the `jxlp` parts in index
-    /// order up to the part flagged last. Every fault is reported and the
-    /// parts that can be joined are.
+    /// order up to the part flagged last, plus a `jxlc` that follows parts none
+    /// of which is flagged last (`djxl` reads that as one stream). Every fault
+    /// is reported and the parts that can be joined are. Parts out of order are
+    /// a fault only under a version 0 `ftyp`; version 1 allows them.
     #[must_use]
     pub fn assemble_codestream(&self) -> AssembledCodestream {
+        self.assemble_counted(&Cell::new(0))
+    }
+
+    /// [`JxlFile::assemble_codestream`] and the number of comparisons and
+    /// steps the part ordering took, so a test can bound the work.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn assemble_codestream_counted(&self) -> (AssembledCodestream, u64) {
+        let work = Cell::new(0);
+        let assembled = self.assemble_counted(&work);
+        (assembled, work.get())
+    }
+
+    /// Every fault in the container around the codestream: the signature
+    /// content, the `ftyp` and its version.
+    #[must_use]
+    pub fn container_issues(&self) -> Vec<ContainerIssue> {
+        let mut issues = Vec::new();
+        match self.boxes.first() {
+            Some(JxlBox::Signature(s)) if !s.is_valid() => {
+                issues.push(ContainerIssue::BadSignature)
+            }
+            Some(JxlBox::Other(o)) if o.box_type == SIGNATURE => {
+                issues.push(ContainerIssue::BadSignature);
+            }
+            _ => {}
+        }
+        match self.file_type() {
+            None => issues.push(ContainerIssue::MissingFileType),
+            Some(f) if f.minor_version > FILE_TYPE_VERSION_PARTS_ANY_ORDER => {
+                issues.push(ContainerIssue::UnsupportedVersion {
+                    version: f.minor_version,
+                });
+            }
+            Some(_) => {}
+        }
+        issues
+    }
+
+    fn assemble_counted(&self, work: &Cell<u64>) -> AssembledCodestream {
+        let parts_any_order = self
+            .file_type()
+            .is_some_and(|f| f.minor_version == FILE_TYPE_VERSION_PARTS_ANY_ORDER);
         let mut issues = Vec::new();
         let mut whole = None;
+        let mut tail = None;
         let mut parts: Vec<&PartBox> = Vec::new();
+        let mut last_flag_seen = false;
         for item in &self.boxes {
             match item {
+                JxlBox::Codestream(c) if !parts.is_empty() && !last_flag_seen && tail.is_none() => {
+                    tail = Some(c.codestream());
+                }
                 JxlBox::Codestream(c) if whole.is_none() => whole = Some(c.codestream()),
                 JxlBox::Codestream(_) => issues.push(CodestreamIssue::MultipleCodestreams),
-                JxlBox::Part(p) => parts.push(p),
+                JxlBox::Part(p) => {
+                    last_flag_seen |= p.last;
+                    parts.push(p);
+                }
                 JxlBox::Other(o) if o.box_type == JXLP => {
                     issues.push(CodestreamIssue::UnreadablePart)
                 }
@@ -1182,22 +1258,19 @@ impl JxlFile {
                 issues,
             };
         }
-        let mut highest: Option<u32> = None;
-        for part in &parts {
-            if highest.is_some_and(|h| part.index < h) {
-                issues.push(CodestreamIssue::OutOfOrderPart { index: part.index });
-            }
-            highest = Some(highest.map_or(part.index, |h| h.max(part.index)));
-        }
-        let mut ordered: Vec<&PartBox> = Vec::new();
-        for part in &parts {
-            if ordered.iter().any(|p| p.index == part.index) {
-                issues.push(CodestreamIssue::DuplicatePart { index: part.index });
-            } else {
-                ordered.push(part);
+        if !parts_any_order {
+            let mut highest: Option<u32> = None;
+            for part in &parts {
+                if highest.is_some_and(|h| part.index < h) {
+                    issues.push(CodestreamIssue::OutOfOrderPart { index: part.index });
+                }
+                highest = Some(highest.map_or(part.index, |h| h.max(part.index)));
             }
         }
-        ordered.sort_by_key(|p| p.index);
+        let (ordered, duplicates) = order_parts(&parts, work);
+        for index in duplicates {
+            issues.push(CodestreamIssue::DuplicatePart { index });
+        }
         let mut last = None;
         for part in ordered.iter().filter(|p| p.last) {
             match last {
@@ -1205,7 +1278,7 @@ impl JxlFile {
                 Some(_) => issues.push(CodestreamIssue::MultipleLastParts { index: part.index }),
             }
         }
-        if last.is_none() {
+        if last.is_none() && tail.is_none() {
             issues.push(CodestreamIssue::NoLastPart);
         }
         let mut bytes = Vec::new();
@@ -1224,7 +1297,88 @@ impl JxlFile {
             expected = part.index.saturating_add(1);
             bytes.extend_from_slice(&part.data);
         }
+        if let (None, Some(tail)) = (last, tail) {
+            bytes.extend_from_slice(tail);
+        }
         AssembledCodestream { bytes, issues }
+    }
+}
+
+/// The parts in index order (the first of an index in file order kept) and
+/// the repeated indices in file order, in `O(n log n)` comparisons counted in
+/// `work`.
+fn order_parts<'a>(parts: &[&'a PartBox], work: &Cell<u64>) -> (Vec<&'a PartBox>, Vec<u32>) {
+    let mut by_index: Vec<(usize, &'a PartBox)> = parts.iter().copied().enumerate().collect();
+    by_index.sort_by(|a, b| {
+        work.set(work.get() + 1);
+        a.1.index.cmp(&b.1.index)
+    });
+    let mut ordered: Vec<&'a PartBox> = Vec::new();
+    let mut repeated: Vec<(usize, u32)> = Vec::new();
+    for (position, part) in by_index {
+        work.set(work.get() + 1);
+        match ordered.last() {
+            Some(previous) if previous.index == part.index => {
+                repeated.push((position, part.index));
+            }
+            _ => ordered.push(part),
+        }
+    }
+    repeated.sort_unstable_by_key(|(position, _)| *position);
+    (
+        ordered,
+        repeated.into_iter().map(|(_, index)| index).collect(),
+    )
+}
+
+/// A fault in the container around the codestream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum ContainerIssue {
+    /// The signature box does not hold `0D 0A 87 0A` (or is not four bytes).
+    BadSignature,
+    /// No readable `ftyp` box.
+    MissingFileType,
+    /// An `ftyp` version above 1, which the reference reader refuses.
+    UnsupportedVersion {
+        /// The version read.
+        version: u32,
+    },
+}
+
+impl ContainerIssue {
+    /// The issue as a stable token.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::BadSignature => "bad-signature",
+            Self::MissingFileType => "missing-file-type",
+            Self::UnsupportedVersion { .. } => "unsupported-version",
+        }
+    }
+
+    /// The issue as the workspace's one report.
+    #[must_use]
+    pub fn to_damage(self) -> Damage {
+        let fourcc = match self {
+            Self::BadSignature => SIGNATURE,
+            Self::MissingFileType | Self::UnsupportedVersion { .. } => FTYP,
+        };
+        Damage::new(
+            DamageKind::MetadataUninterpreted,
+            Severity::Informational,
+            self.name(),
+        )
+        .with_fourcc(fourcc)
+    }
+}
+
+broadcast_core::impl_spec_display!(ContainerIssue);
+
+impl From<ContainerIssue> for Damage {
+    fn from(issue: ContainerIssue) -> Self {
+        issue.to_damage()
     }
 }
 
@@ -1238,19 +1392,11 @@ impl<'a> Parse<'a> for JxlFile {
                 "a JPEG XL container starts with its signature box",
             ));
         }
-        let last = boxes.len().saturating_sub(1);
+        let (boxes, forms): (Vec<JxlBox>, Vec<BoxForm>) =
+            boxes.into_iter().map(JxlBox::read).unzip();
         Ok(Self {
-            boxes: boxes
-                .into_iter()
-                .enumerate()
-                .map(|(i, b)| {
-                    if b.to_end && i == last {
-                        JxlBox::Other(b)
-                    } else {
-                        JxlBox::read(b)
-                    }
-                })
-                .collect(),
+            boxes,
+            forms,
             trailing,
         })
     }
@@ -1262,16 +1408,19 @@ impl Serialize for JxlFile {
     fn serialized_len(&self) -> usize {
         self.boxes
             .iter()
-            .map(Serialize::serialized_len)
+            .zip(&self.forms)
+            .map(|(b, form)| b.child_len(*form))
             .sum::<usize>()
             + self.trailing.len()
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         broadcast_core::len::need_out(buf, self.serialized_len(), "JxlFile")?;
+        let last = self.boxes.len().saturating_sub(1);
         let mut cursor = 0usize;
-        for item in &self.boxes {
-            cursor += item.serialize_into(&mut buf[cursor..])?;
+        for (i, (item, form)) in self.boxes.iter().zip(&self.forms).enumerate() {
+            let is_last = i == last && self.trailing.is_empty();
+            cursor += item.write_child(&mut buf[cursor..], *form, is_last)?;
         }
         put(buf, &mut cursor, &self.trailing);
         Ok(cursor)

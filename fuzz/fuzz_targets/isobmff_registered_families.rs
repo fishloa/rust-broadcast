@@ -152,7 +152,6 @@ fuzz_target!(|data: &[u8]| {
             trip::<jx::FrameIndexBox>(&boxed(b"jxli", body));
             trip::<jx::ReconstructionBox>(&boxed(b"jbrd", body));
             trip::<jx::BrotliBox>(&boxed(b"brob", body));
-            trip::<jx::GainMapBox>(&boxed(b"jhgm", body));
             trip::<jx::ExifBox>(&boxed(b"Exif", body));
             trip::<jx::JxlFile>(body);
             if let Ok(file) = jx::JxlFile::parse(body) {

@@ -4,8 +4,8 @@
 
 use broadcast_core::{Parse, Serialize};
 use isobmff::jxl::{
-    BrotliBox, CodestreamBox, CodestreamIssue, ExifBox, FrameIndexBox, FrameIndexEntry, GainMapBox,
-    JxlBox, JxlFile, LevelBox, PartBox, ReconstructionBox, SignatureBox,
+    BrotliBox, CodestreamBox, CodestreamIssue, ExifBox, FrameIndexBox, FrameIndexEntry, JxlBox,
+    JxlFile, LevelBox, PartBox, ReconstructionBox, SignatureBox,
 };
 
 fn bytes_of<T: Serialize<Error = isobmff::Error>>(value: &T) -> Vec<u8> {
@@ -459,35 +459,6 @@ fn part_index_is_thirty_one_bits() {
     assert!(PartBox::new(isobmff::jxl::PART_INDEX_MAX + 1, true, vec![]).is_err());
 }
 
-/// Constructed values, not tool output: no installed tool writes a `jhgm`
-/// box, so this checks the layout of the evidence note against itself.
-#[test]
-fn gain_map_box_round_trips_constructed_values() {
-    let value = GainMapBox::new(0, vec![1, 2, 3], vec![9, 8], vec![7; 5], vec![0xFF, 0x0A]);
-    let bytes = bytes_of(&value);
-    assert_eq!(
-        &bytes[8..],
-        &[
-            0, 0, 3, 1, 2, 3, 2, 9, 8, 0, 0, 0, 5, 7, 7, 7, 7, 7, 0xFF, 0x0A
-        ]
-    );
-    assert_eq!(GainMapBox::parse(&bytes).expect("jhgm"), value);
-    let absent = GainMapBox::new(0, vec![], vec![], vec![], vec![0xFF, 0x0A]);
-    assert_eq!(GainMapBox::parse(&bytes_of(&absent)).expect("jhgm"), absent);
-    let oversize = GainMapBox::new(
-        0,
-        vec![0; usize::from(u16::MAX) + 1],
-        vec![],
-        vec![],
-        vec![],
-    );
-    assert!(
-        oversize
-            .serialize_into(&mut vec![0; oversize.serialized_len()])
-            .is_err()
-    );
-}
-
 #[test]
 fn brotli_and_reconstruction_boxes_are_opaque_payloads() {
     let brob = BrotliBox::new(*b"Exif", vec![1, 2, 3]);
@@ -522,4 +493,272 @@ fn truncating_and_flipping_every_fixture_never_panics_and_keeps_the_round_trip()
             }
         }
     }
+}
+
+fn raw_box(code: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = ((body.len() + 8) as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(code);
+    out.extend_from_slice(body);
+    out
+}
+
+fn raw_size0(code: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = 0u32.to_be_bytes().to_vec();
+    out.extend_from_slice(code);
+    out.extend_from_slice(body);
+    out
+}
+
+fn raw_wide(code: &[u8; 4], body: &[u8]) -> Vec<u8> {
+    let mut out = 1u32.to_be_bytes().to_vec();
+    out.extend_from_slice(code);
+    out.extend_from_slice(&((body.len() + 16) as u64).to_be_bytes());
+    out.extend_from_slice(body);
+    out
+}
+
+fn head(version: u32) -> Vec<u8> {
+    let mut body = b"jxl ".to_vec();
+    body.extend_from_slice(&version.to_be_bytes());
+    body.extend_from_slice(b"jxl ");
+    let mut out = raw_box(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A]);
+    out.extend(raw_box(b"ftyp", &body));
+    out
+}
+
+fn part(index: u32, last: bool, data: &[u8]) -> Vec<u8> {
+    let counter = index | if last { 0x8000_0000 } else { 0 };
+    let mut body = counter.to_be_bytes().to_vec();
+    body.extend_from_slice(data);
+    body
+}
+
+#[test]
+fn size_zero_and_wide_boxes_are_typed_and_write_back_exactly() {
+    let stream = [0xFF, 0x0A, 1, 2, 3];
+    let cases: Vec<(&str, Vec<u8>)> = vec![
+        ("jxlc size 0", raw_size0(b"jxlc", &stream)),
+        ("jxlc wide", raw_wide(b"jxlc", &stream)),
+        ("jxll wide", {
+            let mut v = raw_wide(b"jxll", &[10]);
+            v.extend(raw_box(b"jxlc", &stream));
+            v
+        }),
+    ];
+    for (name, tail) in cases {
+        let mut bytes = head(0);
+        bytes.extend(&tail);
+        let file = JxlFile::parse(&bytes).expect(name);
+        assert!(
+            file.boxes()
+                .iter()
+                .skip(2)
+                .all(|b| !matches!(b, JxlBox::Other(_))),
+            "{name}: stayed opaque"
+        );
+        assert_eq!(file.assemble_codestream().bytes(), &stream, "{name}");
+        assert_eq!(bytes_of(&file), bytes, "{name}");
+    }
+    let mut parts = head(0);
+    parts.extend(raw_wide(b"jxlp", &part(0, false, &[0xFF, 0x0A])));
+    parts.extend(raw_size0(b"jxlp", &part(1, true, &[7, 8])));
+    let file = JxlFile::parse(&parts).expect("parts");
+    assert!(
+        file.boxes()
+            .iter()
+            .skip(2)
+            .all(|b| matches!(b, JxlBox::Part(_)))
+    );
+    assert_eq!(file.assemble_codestream().bytes(), &[0xFF, 0x0A, 7, 8]);
+    assert!(file.assemble_codestream().issues().is_empty());
+    assert_eq!(bytes_of(&file), parts);
+}
+
+#[test]
+fn a_size_zero_box_that_is_not_last_in_a_built_file_is_written_compact() {
+    let mut bytes = head(0);
+    bytes.extend(raw_size0(b"jxlc", &[0xFF, 0x0A]));
+    let file = JxlFile::parse(&bytes).expect("parse");
+    let built = JxlFile::new(vec![
+        file.boxes()[0].clone(),
+        file.boxes()[2].clone(),
+        file.boxes()[1].clone(),
+    ])
+    .with_form(1, isobmff::jxl::BoxForm::to_end());
+    let out = bytes_of(&built);
+    let again = JxlFile::parse(&out).expect("reparse");
+    assert_eq!(again.boxes().len(), 3);
+    assert!(matches!(again.boxes()[2], JxlBox::FileType(_)));
+}
+
+#[test]
+fn an_over_long_or_over_wide_varint_is_refused_by_the_typed_box_and_kept_opaque_in_a_file() {
+    let over_long = [0x01, 0, 0, 0, 1, 0, 0, 0, 1, 0x81, 0x00, 2, 3];
+    let boxed = raw_box(b"jxli", &over_long);
+    assert!(FrameIndexBox::parse(&boxed).is_err());
+    let wide: Vec<u8> = [0x01u8, 0, 0, 0, 1, 0, 0, 0, 1]
+        .into_iter()
+        .chain(std::iter::repeat_n(0xFF, 9))
+        .chain([0x01, 2, 3])
+        .collect();
+    assert!(FrameIndexBox::parse(&raw_box(b"jxli", &wide)).is_err());
+    let mut file = head(0);
+    file.extend(boxed);
+    let parsed = JxlFile::parse(&file).expect("file");
+    assert!(matches!(parsed.boxes()[2], JxlBox::Other(_)));
+    assert_eq!(bytes_of(&parsed), file);
+}
+
+#[test]
+fn the_last_varint_is_exactly_sixty_three_bits() {
+    let top = FrameIndexEntry::new(u64::MAX >> 1, 0, 0).expect("63 bits");
+    let index = FrameIndexBox::new(1, 1, vec![top]);
+    assert_eq!(
+        FrameIndexBox::parse(&bytes_of(&index)).expect("parse"),
+        index
+    );
+    assert!(FrameIndexEntry::new(u64::MAX >> 1 | 1 << 63, 0, 0).is_err());
+    let ten_groups: Vec<u8> = [0x01u8, 0, 0, 0, 1, 0, 0, 0, 1]
+        .into_iter()
+        .chain(std::iter::repeat_n(0x80, 9))
+        .chain([0x01, 0, 0])
+        .collect();
+    assert!(FrameIndexBox::parse(&raw_box(b"jxli", &ten_groups)).is_err());
+}
+
+#[test]
+fn duplicate_detection_does_work_that_grows_n_log_n() {
+    fn work(n: u32) -> u64 {
+        let mut bytes = head(0);
+        for _ in 0..n {
+            bytes.extend(raw_box(b"jxlp", &part(0, false, &[])));
+        }
+        let file = JxlFile::parse(&bytes).expect("parse");
+        let (assembled, counted) = file.assemble_codestream_counted();
+        assert_eq!(
+            assembled
+                .issues()
+                .iter()
+                .filter(|i| matches!(i, CodestreamIssue::DuplicatePart { .. }))
+                .count() as u32,
+            n - 1
+        );
+        counted
+    }
+    let small = work(1000);
+    let large = work(8000);
+    assert!(
+        large < small * 8 * 2,
+        "work grew faster than n log n: {small} -> {large}"
+    );
+}
+
+#[test]
+fn a_version_one_file_may_carry_parts_out_of_order_and_a_version_zero_may_not() {
+    let (bytes, _) = load("stream.jxl");
+    let file = JxlFile::parse(&bytes).expect("parse");
+    assert_eq!(file.file_type().expect("ftyp").minor_version, 1);
+    assert_eq!(bytes_of(&file), bytes);
+    let in_order = file.assemble_codestream();
+    assert!(in_order.issues().is_empty());
+
+    let swap = |bytes: &[u8], version: u32| {
+        let mut boxes = Vec::new();
+        let mut at = 0usize;
+        while at < bytes.len() {
+            let size = u32::from_be_bytes(bytes[at..at + 4].try_into().expect("size")) as usize;
+            boxes.push(bytes[at..at + size].to_vec());
+            at += size;
+        }
+        boxes.swap(3, 4);
+        let mut out = boxes.concat();
+        out[PART_VERSION_AT..PART_VERSION_AT + 4].copy_from_slice(&version.to_be_bytes());
+        out
+    };
+    let v1 = JxlFile::parse(&swap(&bytes, 1)).expect("v1");
+    let v1_out = v1.assemble_codestream();
+    assert!(
+        !v1_out
+            .issues()
+            .iter()
+            .any(|i| matches!(i, CodestreamIssue::OutOfOrderPart { .. })),
+        "{:?}",
+        v1_out.issues()
+    );
+    assert_eq!(v1_out.bytes(), in_order.bytes());
+    let v0 = JxlFile::parse(&swap(&bytes, 0)).expect("v0");
+    let v0_out = v0.assemble_codestream();
+    assert_eq!(v0_out.bytes(), in_order.bytes());
+    assert!(
+        v0_out
+            .issues()
+            .iter()
+            .any(|i| matches!(i, CodestreamIssue::OutOfOrderPart { .. }))
+    );
+}
+
+const PART_VERSION_AT: usize = 12 + 8 + 4;
+
+#[test]
+fn out_of_order_is_a_reported_informational_timeline_repair() {
+    let damage = CodestreamIssue::OutOfOrderPart { index: 3 }.to_damage();
+    assert_eq!(
+        damage.kind(),
+        broadcast_core::damage::DamageKind::TimelineRepaired
+    );
+    assert_eq!(
+        damage.severity(),
+        broadcast_core::damage::Severity::Informational
+    );
+}
+
+#[test]
+fn parts_then_a_codestream_box_are_one_stream() {
+    let mut bytes = head(0);
+    bytes.extend(raw_box(b"jxlp", &part(0, false, &[0xFF, 0x0A])));
+    bytes.extend(raw_box(b"jxlc", &[5, 6]));
+    let assembled = JxlFile::parse(&bytes).expect("parse").assemble_codestream();
+    assert_eq!(assembled.bytes(), &[0xFF, 0x0A, 5, 6]);
+    assert!(assembled.issues().is_empty(), "{:?}", assembled.issues());
+}
+
+#[test]
+fn a_missing_ftyp_a_future_version_and_a_bad_signature_are_reported_not_refused() {
+    use isobmff::jxl::ContainerIssue;
+    let mut no_ftyp = raw_box(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A]);
+    no_ftyp.extend(raw_box(b"jxlc", &[1]));
+    let file = JxlFile::parse(&no_ftyp).expect("parse");
+    assert_eq!(file.container_issues(), [ContainerIssue::MissingFileType]);
+
+    let mut v2 = head(2);
+    v2.extend(raw_box(b"jxlc", &[1]));
+    let file = JxlFile::parse(&v2).expect("parse");
+    assert_eq!(
+        file.container_issues(),
+        [ContainerIssue::UnsupportedVersion { version: 2 }]
+    );
+
+    let mut bad = raw_box(b"JXL ", &[0, 0, 0, 0]);
+    bad.extend(head(0).split_off(12));
+    bad.extend(raw_box(b"jxlc", &[1]));
+    let file = JxlFile::parse(&bad).expect("parse");
+    assert_eq!(file.container_issues(), [ContainerIssue::BadSignature]);
+
+    let mut long = raw_box(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A, 0]);
+    long.extend(head(0).split_off(12));
+    let file = JxlFile::parse(&long).expect("parse");
+    assert_eq!(file.container_issues(), [ContainerIssue::BadSignature]);
+
+    assert!(
+        JxlFile::parse(&head(0))
+            .expect("ok")
+            .container_issues()
+            .is_empty()
+    );
+    assert!(
+        JxlFile::parse(&head(1))
+            .expect("ok")
+            .container_issues()
+            .is_empty()
+    );
 }
