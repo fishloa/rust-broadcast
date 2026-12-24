@@ -15,7 +15,7 @@ type Body = Vec<u8>;
 /// rest, and a rewritten head grows into them, so the work stays proportional to what was received
 /// however small the messages are.
 #[derive(Debug, Default)]
-struct Backlog {
+pub(crate) struct Backlog {
     bytes: Vec<u8>,
     used: usize,
     #[cfg(test)]
@@ -23,15 +23,15 @@ struct Backlog {
 }
 
 impl Backlog {
-    fn len(&self) -> usize {
+    pub(crate) fn len(&self) -> usize {
         self.bytes.len() - self.used
     }
 
-    fn push(&mut self, data: &[u8]) {
+    pub(crate) fn push(&mut self, data: &[u8]) {
         self.bytes.extend_from_slice(data);
     }
 
-    fn take(&mut self, count: usize) {
+    pub(crate) fn take(&mut self, count: usize) {
         self.used += count;
         if self.used >= self.len() {
             #[cfg(test)]

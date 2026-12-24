@@ -207,7 +207,7 @@ pub mod server;
 mod server_config;
 pub mod session_header;
 mod session_id;
-#[cfg(test)]
+#[cfg(any(test, feature = "rtsp2"))]
 mod start_version;
 pub mod state;
 mod status;
