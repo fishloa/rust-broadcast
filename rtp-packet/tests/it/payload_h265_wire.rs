@@ -299,3 +299,44 @@ fn exactly_the_irap_types_are_sync_units() {
         );
     }
 }
+
+/// A finished FU run leaves no run open: a gap after it, before the next timestamp, costs
+/// nothing, so the run's unit comes back whole and nothing is reported.
+#[test]
+fn a_gap_after_a_finished_fragment_run_costs_nothing() {
+    let packets = [
+        rtp(1, 200, false, &[0x62, 0x01, 0x93, 1]),
+        rtp(2, 200, false, &[0x62, 0x01, 0x53, 2]),
+        rtp(4, 300, true, &AFTER),
+    ];
+    let reassembly = run(&packets);
+    assert_eq!(
+        units(&reassembly),
+        [
+            (200, true, vec![vec![0x26, 0x01, 1, 2]]),
+            (300, false, vec![AFTER.to_vec()])
+        ]
+    );
+    assert!(reassembly.damage.is_empty(), "{:?}", reassembly.damage);
+}
+
+/// A payload that cannot be read closes the FU run it interrupted: a later gap, with no run
+/// and no unit open, is not charged to it.
+#[test]
+fn a_gap_after_a_discarded_fragment_run_is_not_reported() {
+    let packets = [
+        rtp(1, 200, false, &[0x62, 0x01, 0x93, 1]),
+        rtp(2, 200, false, &[0x26]),
+        rtp(3, 300, true, &AFTER),
+        rtp(5, 400, true, &BEFORE),
+    ];
+    let reassembly = run(&packets);
+    assert_eq!(
+        units(&reassembly),
+        [
+            (300, false, vec![AFTER.to_vec()]),
+            (400, false, vec![BEFORE.to_vec()])
+        ]
+    );
+    assert_eq!(ordinals(&reassembly), [Some(1)]);
+}
