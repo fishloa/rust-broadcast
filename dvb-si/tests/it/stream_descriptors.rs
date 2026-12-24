@@ -256,7 +256,7 @@ fn tstabcomp_built_sections_carry_every_value() {
     assert!(matches!(&items[0], AnyStreamDescriptor::StreamEvent(e)
         if e.event_id == 0x8001 && e.event_npt == 7 && e.private_data == [1, 2, 3]));
     assert!(matches!(&items[1], AnyStreamDescriptor::NptReference(n)
-        if !n.post_discontinuity && n.content_id == 5 && n.stc_reference == 0xF_0F0F_0F0 && n.npt_reference == 0x1_F0F0_F0F0
+        if !n.post_discontinuity && n.content_id == 5 && n.stc_reference == 0xF0F0_F0F0 && n.npt_reference == 0x1_F0F0_F0F0
             && n.scale_numerator == 1 && n.scale_denominator == 1));
     assert!(matches!(&items[2], AnyStreamDescriptor::StreamEvent(e)
         if e.event_id == 0x8002 && e.event_npt == 0x1_0000_0000 && e.private_data == [0xFF]));
