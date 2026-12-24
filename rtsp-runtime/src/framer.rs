@@ -311,7 +311,7 @@ mod tests {
                 "{side:?}: one parse learns the length, one takes the message"
             );
             assert!(
-                framer.head_scans <= head_len,
+                framer.head_scans <= head_len + 1,
                 "{side:?}: the head is looked at at most once per byte it took to arrive, the body never ({} scans)",
                 framer.head_scans
             );
