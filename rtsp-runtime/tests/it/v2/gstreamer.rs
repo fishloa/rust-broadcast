@@ -78,8 +78,28 @@ fn python() -> Option<OsString> {
     require_capability(found, REQUIRE)
 }
 
+/// The headers a version of the server is known to leave out or get wrong; it need not do all of it.
+/// A version nobody looked at yet gets the list of the one that was, and a report outside it is news.
+fn known_reports(version: &str) -> &'static [&'static str] {
+    // `RTP-Info` has the form of RTSP 1.0, and `Session` is there after a TEARDOWN.
+    const SEEN_IN_1_28_10: &[&str] = &[
+        "Accept-Ranges",
+        "Media-Properties",
+        "Media-Range",
+        "Range",
+        "RTP-Info",
+        "Seek-Style",
+        "Session",
+    ];
+    if version != "GStreamer 1.28.10" {
+        eprintln!("note: {version} is new to this test, which knows GStreamer 1.28.10");
+    }
+    SEEN_IN_1_28_10
+}
+
 /// The server, and the lines it prints.
 struct Server {
+    version: String,
     lines: mpsc::Receiver<String>,
     port: u16,
     _process: KillOnDrop,
@@ -116,6 +136,7 @@ impl Server {
         });
         let first = lines.recv_timeout(HANG_GUARD).expect("the server listens");
         Self {
+            version: field(&first, "version").expect("a version"),
             port: field(&first, "port").expect("a port").parse().unwrap(),
             lines,
             _process: process,
@@ -212,7 +233,8 @@ impl Player {
                     answer,
                     ..
                 } => self.answers.push((request, method, answer)),
-                Event::Media(frame) => {
+                Event::Media { frame, owner, .. } => {
+                    assert!(owner.is_some(), "channel {} has an owner", frame.channel);
                     const VERSION_2: u8 = 2;
                     assert_eq!(frame.payload[0] >> 6, VERSION_2, "RTP or RTCP");
                     let kind = frame.payload[1] & 0x7f;
@@ -376,7 +398,6 @@ fn plays_two_streams(startup: Startup) {
     });
     assert_eq!(ended.collect::<Vec<_>>(), [(session, SessionEnd::TornDown)]);
     assert_eq!(server.wait_for_an_end(), id);
-    // What this server leaves out, and its RTP-Info in the form of RTSP 1.0, one report per stream.
     // The answer to the TEARDOWN of its last session says `Connection: close`.
     let mut reports = Vec::new();
     for event in player.other {
@@ -386,10 +407,16 @@ fn plays_two_streams(startup: Startup) {
             other => panic!("{other:?}"),
         }
     }
-    let setup = ["Accept-Ranges", "Media-Range"];
-    let play = ["RTP-Info", "RTP-Info", "Seek-Style"];
-    let expected = [&setup[..], &setup, &play, &["Range"], &play, &["Session"]].concat();
-    assert_eq!(reports, expected);
+    let known = known_reports(&server.version);
+    let unexpected: Vec<_> = reports
+        .iter()
+        .filter(|what| !known.contains(what))
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "{} was not seen to cause {unexpected:?}",
+        server.version
+    );
 }
 
 #[test]

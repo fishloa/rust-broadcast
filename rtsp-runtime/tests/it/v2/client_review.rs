@@ -1,0 +1,560 @@
+//! Findings of an independent review of the first `v2::Client`, each as the reviewer hit it, and tests
+//! for the changes to its code that no test had noticed.
+
+use core::time::Duration;
+
+use broadcast_auth::Credentials;
+use broadcast_core::damage::DamageKind;
+use rtsp_runtime::v2::{
+    CSeq, ClientError, DescribeRequest, Event, ParameterRequest, PlayRequest, Security, SessionEnd,
+    SessionKey, SessionState, Startup,
+};
+use url::Url;
+
+use super::host::{Host, SERVER, answer, config, interleaved, setup_headers, track, uri};
+
+const ID: &str = "abcdefgh";
+const PLAYING: &str = "Session: abcdefgh\nRange: npt=0-\nSeek-Style: RAP";
+const FIRST_NONCE: &str = "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", qop=\"auth\"";
+const STALE: &str = "WWW-Authenticate: Digest realm=\"r\", nonce=\"n2\", qop=\"auth\", stale=true";
+
+fn with_credentials() -> Host {
+    let mut host = Host::new(config(SERVER));
+    host.client.set_credentials(Credentials::new("u", "p"));
+    host.connect(Security::Plain);
+    host
+}
+
+fn play(host: &mut Host, session: SessionKey, uri: &Url) {
+    host.client
+        .play(session, uri, PlayRequest::new(), host.now)
+        .unwrap();
+}
+
+fn answer_next(host: &mut Host, status: u16, headers: &str) {
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, status, headers);
+}
+
+fn damage(events: &[Event]) -> Vec<(DamageKind, &'static str)> {
+    let reports = events.iter().filter_map(|event| match event {
+        Event::Damage(damage) => Some((damage.kind(), damage.what())),
+        _ => None,
+    });
+    reports.collect()
+}
+
+// --- 401 ---------------------------------------------------------------------
+
+/// Sent again, a SETUP would make a session that nobody knows.
+#[test]
+fn a_request_of_a_forgotten_session_is_not_sent_again() {
+    let mut host = with_credentials();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    let request = host.setup(session, 0);
+    let cseq = host.sent_one().cseq();
+    host.client.forget(session).unwrap();
+    host.answer(cseq, 401, FIRST_NONCE);
+    assert_eq!(host.sent(), []);
+    assert!(
+        matches!(&host.events()[..], [Event::Response { request: told, answer, .. }]
+        if *told == request && answer.status().code() == 401)
+    );
+}
+
+#[test]
+fn a_request_of_an_ended_session_is_not_sent_again() {
+    let mut host = with_credentials();
+    let session = host.ready(ID, 1);
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    host.client.pause(session, &uri(SERVER), host.now).unwrap();
+    let sent = host.sent();
+    host.answer(sent[0].cseq(), 454, "");
+    host.answer(sent[1].cseq(), 401, FIRST_NONCE);
+    assert_eq!(host.sent(), []);
+    assert_eq!(host.news().len(), 3);
+}
+
+/// The TEARDOWN is behind the SETUP now, and would be in front of it then.
+#[test]
+fn a_setup_is_not_sent_again_behind_a_teardown() {
+    let mut host = with_credentials();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.client
+        .teardown(session, &uri(SERVER), host.now)
+        .unwrap();
+    let sent = host.sent();
+    host.answer(sent[0].cseq(), 401, FIRST_NONCE);
+    assert_eq!(host.sent(), []);
+}
+
+/// The counts of the requests sent with `nonce`, in order.
+fn counts(sent: &[super::host::Sent], nonce: &str) -> Vec<u32> {
+    let values = sent
+        .iter()
+        .filter_map(|request| request.header("Authorization"));
+    values
+        .filter(|value| value.contains(&format!("nonce=\"{nonce}\"")))
+        .map(|value| {
+            let (_, count) = value.split_once("nc=").expect("a count");
+            u32::from_str_radix(&count[..8], 16).unwrap()
+        })
+        .collect()
+}
+
+/// RFC 7616 §3.4: the count grows with every request that uses the nonce.
+#[test]
+fn a_nonce_is_counted_across_a_pipeline_and_after_a_stale_one() {
+    let mut host = with_credentials();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.setup(session, 1);
+    play(&mut host, session, &uri(SERVER));
+    for request in host.sent() {
+        host.answer(request.cseq(), 401, FIRST_NONCE);
+    }
+    let again = host.sent();
+    assert_eq!(counts(&again, "n1"), [1, 2, 3]);
+
+    // The nonce goes stale for the first two, and the third is still answered with the old one.
+    host.answer(again[0].cseq(), 401, STALE);
+    host.answer(again[1].cseq(), 401, STALE);
+    host.client
+        .describe(&uri(SERVER), DescribeRequest::new(), host.now)
+        .unwrap();
+    assert_eq!(counts(&host.sent(), "n2"), [1, 2, 3]);
+    let old = FIRST_NONCE.replace("qop", "stale=true, qop");
+    host.answer(again[2].cseq(), 401, &old);
+    assert_eq!(counts(&host.sent(), "n1"), [4]);
+}
+
+#[test]
+fn new_credentials_replace_the_answers_made_with_the_old_ones() {
+    let mut host = with_credentials();
+    let describe = |host: &mut Host| {
+        let request = DescribeRequest::new();
+        host.client
+            .describe(&uri(SERVER), request, host.now)
+            .unwrap();
+    };
+    describe(&mut host);
+    answer_next(&mut host, 401, FIRST_NONCE);
+    assert!(
+        host.sent_one()
+            .header("Authorization")
+            .unwrap()
+            .contains("\"u\"")
+    );
+    host.client
+        .set_credentials(Credentials::new("somebody", "p"));
+    describe(&mut host);
+    let sent = host.sent_one();
+    assert_eq!(sent.header("Authorization"), None);
+    host.answer(sent.cseq(), 401, FIRST_NONCE);
+    let value = host.sent_one();
+    assert!(
+        value
+            .header("Authorization")
+            .unwrap()
+            .contains("\"somebody\"")
+    );
+}
+
+// --- The end of a session ------------------------------------------------------
+
+/// The server would make a new session of the SETUP, bound to the same pipeline.
+#[test]
+fn no_setup_behind_the_teardown_of_the_session() {
+    for startup in [Startup::Pipelined, Startup::Sequential] {
+        let mut host = Host::connected();
+        let session = host.client.open(startup).unwrap();
+        host.setup(session, 0);
+        if startup == Startup::Sequential {
+            answer_next(&mut host, 200, &setup_headers(ID, 0));
+        }
+        host.client
+            .teardown(session, &uri(SERVER), host.now)
+            .unwrap();
+        let before = host.sent().len();
+        assert!(before > 0);
+        let refused = host
+            .client
+            .setup(session, &track(1), interleaved(2), host.now);
+        assert!(refused.is_err(), "{refused:?}");
+        assert_eq!(host.sent(), []);
+    }
+}
+
+/// With the identifier known a SETUP behind the TEARDOWN of one stream is safe: at worst it is a 454.
+#[test]
+fn a_setup_behind_the_teardown_of_another_stream() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 2);
+    host.client.teardown(session, &track(0), host.now).unwrap();
+    host.setup(session, 2);
+    assert!(
+        host.sent()
+            .iter()
+            .all(|request| request.header("Session") == Some(ID))
+    );
+}
+
+/// §12 has the answers in order. When they are not, the session comes out right all the same.
+#[test]
+fn a_teardown_answered_before_the_setups_it_followed() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.setup(session, 1);
+    host.client.teardown(session, &track(1), host.now).unwrap();
+    let sent = host.sent();
+    host.answer(sent[2].cseq(), 200, &format!("Session: {ID}"));
+    host.answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
+    host.answer(sent[1].cseq(), 200, &setup_headers(ID, 2));
+    assert_eq!(host.client.state(session), Some(SessionState::Ready));
+    assert_eq!(host.client.streams(session), [track(0)]);
+    assert!(host.client.channel_owner(0).is_some());
+    assert!(host.client.channel_owner(2).is_none(), "the stream is gone");
+    assert_eq!(host.events().len(), 3);
+}
+
+/// The stream torn down was the only one, as the answer to the other SETUP shows afterwards.
+#[test]
+fn a_teardown_that_turns_out_to_have_been_the_last() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.setup(session, 1);
+    host.client.teardown(session, &track(1), host.now).unwrap();
+    let sent = host.sent();
+    host.answer(sent[2].cseq(), 200, &format!("Session: {ID}"));
+    host.answer(sent[1].cseq(), 200, &setup_headers(ID, 2));
+    assert!(host.client.state(session).is_some());
+    host.answer(sent[0].cseq(), 404, "");
+    assert_eq!(host.client.state(session), None);
+    let last = host.events().pop();
+    assert!(matches!(
+        last,
+        Some(Event::SessionEnded {
+            reason: SessionEnd::TornDown,
+            ..
+        })
+    ));
+}
+
+/// No request has succeeded with an aggregate URI, so each stream is torn down, one after another.
+#[test]
+fn a_redirected_session_is_torn_down_stream_by_stream() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 3);
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    answer_next(&mut host, 302, "Location: rtsp://other.example/movie");
+    let still = format!("Session: {ID}");
+    for (number, headers) in [(0, still.as_str()), (1, &still), (2, "")] {
+        let teardown = host.sent_one();
+        assert_eq!(teardown.method, "TEARDOWN");
+        assert_eq!(teardown.uri, track(number).as_str());
+        assert_eq!(teardown.header("Session"), Some(ID));
+        host.answer(teardown.cseq(), 200, headers);
+    }
+    assert_eq!(host.sent(), []);
+    assert_eq!(host.news().len(), 2, "the answer and the end");
+}
+
+#[test]
+fn a_redirected_session_that_is_gone_is_left_alone() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 3);
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    answer_next(&mut host, 302, "Location: rtsp://other.example/movie");
+    answer_next(&mut host, 454, "");
+    assert_eq!(host.sent(), []);
+}
+
+#[test]
+fn a_redirected_teardown_is_not_followed_by_another() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    host.client
+        .teardown(session, &uri(SERVER), host.now)
+        .unwrap();
+    answer_next(&mut host, 302, "Location: rtsp://other.example/movie");
+    assert_eq!(host.client.state(session), None);
+    assert_eq!(host.sent(), []);
+}
+
+#[test]
+fn an_ended_session_gives_its_channels_back() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    host.client
+        .teardown(session, &uri(SERVER), host.now)
+        .unwrap();
+    answer_next(&mut host, 200, "");
+    assert!(host.client.channel_owner(0).is_none());
+    host.ready("ijklmnop", 1);
+    assert!(host.client.channel_owner(0).is_some());
+}
+
+// --- Keep-alive ----------------------------------------------------------------
+
+fn wake(host: &mut Host) {
+    host.now = host.client.next_deadline().unwrap();
+    host.client.on_deadline(host.now).unwrap();
+}
+
+/// §13.8, §13.9: only a request that succeeds has updated the timer.
+#[test]
+fn refused_requests_do_not_put_the_keep_alive_off() {
+    let mut host = Host::connected();
+    let session = host.ready(&format!("{ID};timeout=20"), 1);
+    let mut signs_of_life = vec![host.now];
+    for _ in 0..30 {
+        host.wait(Duration::from_secs(8));
+        while host
+            .client
+            .next_deadline()
+            .is_some_and(|due| due <= host.now)
+        {
+            host.client.on_deadline(host.now).unwrap();
+            let sent = host.sent_one();
+            assert_eq!(sent.method, "SET_PARAMETER");
+            host.answer(sent.cseq(), 200, "");
+            signs_of_life.push(host.now);
+        }
+        host.client
+            .get_parameter(
+                Some(session),
+                &uri(SERVER),
+                ParameterRequest::new(),
+                host.now,
+            )
+            .unwrap();
+        answer_next(&mut host, 451, &format!("Session: {ID}"));
+    }
+    for pair in signs_of_life.windows(2) {
+        let gap = pair[1].checked_duration_since(pair[0]).unwrap();
+        assert!(gap < Duration::from_secs(20), "{gap:?}");
+    }
+    assert!(signs_of_life.len() > 12, "240 seconds: {signs_of_life:?}");
+}
+
+/// A server that fails one keep-alive gets another before the session times out, and no storm of them.
+#[test]
+fn a_failed_keep_alive_is_tried_again_in_time() {
+    let mut host = Host::connected();
+    host.ready(&format!("{ID};timeout=20"), 1);
+    let start = host.now;
+    let mut tries = Vec::new();
+    while tries.len() < 3 {
+        wake(&mut host);
+        answer_next(&mut host, 500, "");
+        tries.push(host.now.checked_duration_since(start).unwrap().as_secs());
+    }
+    assert_eq!(tries, [10, 15, 20]);
+}
+
+/// §13.1 has the media or the aggregate URI for it, and a stream that was torn down is neither.
+#[test]
+fn a_keep_alive_never_names_a_stream_that_is_gone() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    play(&mut host, session, &track(0));
+    answer_next(&mut host, 200, PLAYING);
+    host.client.pause(session, &track(0), host.now).unwrap();
+    answer_next(&mut host, 200, &format!("Session: {ID}\nRange: npt=0-"));
+    host.setup(session, 1);
+    answer_next(&mut host, 200, &setup_headers(ID, 2));
+    host.client.teardown(session, &track(0), host.now).unwrap();
+    answer_next(&mut host, 200, &format!("Session: {ID}"));
+    wake(&mut host);
+    assert_eq!(host.sent_one().uri, track(1).as_str());
+}
+
+/// An aggregate URI that the server refused is not one.
+#[test]
+fn a_refused_play_does_not_name_the_aggregate() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    play(&mut host, session, &uri("rtsp://example.com/wrong"));
+    answer_next(&mut host, 404, &format!("Session: {ID}"));
+    wake(&mut host);
+    assert_eq!(host.sent_one().uri, track(0).as_str());
+}
+
+#[test]
+fn the_time_the_server_asked_for_ends_with_its_next_answer() {
+    let mut host = Host::connected();
+    let session = host.ready(&format!("{ID};timeout=20"), 1);
+    let options = |host: &mut Host| {
+        host.client
+            .options(Some(session), &uri(SERVER), host.now)
+            .unwrap();
+    };
+    options(&mut host);
+    answer_next(&mut host, 503, "Retry-After: 45");
+    let held = host.now.checked_add(Duration::from_secs(45));
+    assert_eq!(host.client.next_deadline(), held);
+    options(&mut host);
+    answer_next(&mut host, 200, "Public: OPTIONS");
+    let due = host.now.checked_add(Duration::from_secs(10));
+    assert_eq!(host.client.next_deadline(), due);
+}
+
+/// The timer must not stand still when nothing can be sent, or the host would spin on it.
+#[test]
+fn a_keep_alive_that_cannot_be_sent_is_due_again_later() {
+    let last = CSeq::new(999_999_999).unwrap();
+    let mut host = Host::new(config(SERVER).with_first_cseq(last));
+    host.connect(Security::Plain);
+    host.ready(ID, 1);
+    host.now = host.client.next_deadline().unwrap();
+    let failed = host.client.on_deadline(host.now);
+    assert!(matches!(failed, Err(ClientError::NumbersUsedUp("CSeq"))));
+    assert!(host.client.next_deadline().unwrap() > host.now);
+}
+
+#[test]
+fn a_keep_alive_answered_in_rtsp_1_0_is_told_as_refused() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    wake(&mut host);
+    let cseq = host.sent_one().cseq();
+    host.receive(format!("RTSP/1.0 501 No\r\nCSeq: {cseq}\r\n\r\n"));
+    assert!(matches!(host.events()[..],
+        [Event::KeepAliveRefused { session: told, status, .. }]
+            if told == session && status.code() == 501));
+}
+
+#[test]
+fn a_refused_keep_alive_of_a_forgotten_session_is_no_news() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    wake(&mut host);
+    let cseq = host.sent_one().cseq();
+    host.client.forget(session).unwrap();
+    host.answer(cseq, 501, "");
+    assert_eq!((host.events(), host.sent()), (vec![], vec![]));
+}
+
+/// The SETUP answer had no `Session`, and the PLAY answer has the timeout.
+#[test]
+fn a_timeout_that_first_comes_with_another_answer_is_honoured() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    play(&mut host, session, &uri(SERVER));
+    let sent = host.sent();
+    let nameless = setup_headers(ID, 0).replace(&format!("Session: {ID}\n"), "");
+    host.answer(sent[0].cseq(), 200, &nameless);
+    host.answer(
+        sent[1].cseq(),
+        200,
+        &PLAYING.replace(ID, &format!("{ID};timeout=10")),
+    );
+    let timeout = host.client.session_timeout(session);
+    assert_eq!(timeout, Some(Duration::from_secs(10)));
+}
+
+// --- What an answer, or none, leaves behind ---------------------------------------
+
+/// §18.33: the answer names the session whenever there is one, also when the request failed.
+#[test]
+fn a_failed_request_of_a_pipeline_can_name_the_session() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    play(&mut host, session, &uri(SERVER));
+    let sent = host.sent();
+    let nameless = setup_headers(ID, 0).replace(&format!("Session: {ID}\n"), "");
+    host.answer(sent[0].cseq(), 200, &nameless);
+    host.answer(sent[1].cseq(), 457, &format!("Session: {ID}"));
+    assert_eq!(host.client.session_id(session).unwrap().as_str(), ID);
+}
+
+#[test]
+fn an_answer_in_rtsp_1_0_leaves_no_trace_in_the_session() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Sequential).unwrap();
+    host.setup(session, 0);
+    let cseq = host.sent_one().cseq();
+    host.receive(format!("RTSP/1.0 400 No\r\nCSeq: {cseq}\r\n\r\n"));
+    host.setup(session, 0);
+}
+
+/// A PLAY that was lost does not keep a stream from being set up.
+#[test]
+fn a_lost_request_leaves_no_trace_in_the_session() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    play(&mut host, session, &uri(SERVER));
+    host.client.on_closed().unwrap();
+    host.connect(Security::Plain);
+    host.setup(session, 1);
+}
+
+/// The PLAY and the PAUSE of one stream were allowed because the TEARDOWN of the other was on its way.
+/// It failed, and the server took them all the same.
+#[test]
+fn a_server_that_allows_more_than_the_tables_is_believed() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 2);
+    host.client.teardown(session, &track(1), host.now).unwrap();
+    play(&mut host, session, &track(0));
+    host.client.pause(session, &track(0), host.now).unwrap();
+    let sent = host.sent();
+    host.answer(sent[0].cseq(), 500, &format!("Session: {ID}"));
+    host.answer(sent[1].cseq(), 200, PLAYING);
+    assert_eq!(host.client.state(session), Some(SessionState::Play));
+    host.answer(
+        sent[2].cseq(),
+        200,
+        &format!("Session: {ID}\nRange: npt=0-"),
+    );
+    assert_eq!(host.client.state(session), Some(SessionState::Ready));
+}
+
+#[test]
+fn a_message_that_never_ends_is_reported_with_the_timeout() {
+    let mut host = Host::connected();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    host.sent();
+    host.receive("RTSP/2.0 200 OK\r\nCSeq: 0\r\n");
+    wake(&mut host);
+    assert_eq!(
+        damage(&host.events()),
+        [(DamageKind::InputTruncated, "RTSP message")]
+    );
+}
+
+/// App. D.1.1 with a server behind address translation: its path, on the host that was asked.
+#[test]
+fn a_base_on_another_server_gives_its_path_only() {
+    let mut host = Host::connected();
+    host.client
+        .describe(&uri(SERVER), DescribeRequest::new(), host.now)
+        .unwrap();
+    let cseq = host.sent_one().cseq();
+    host.receive(answer(cseq, 200, "Content-Base: rtsp://10.0.0.7/inside/"));
+    let events = host.events();
+    assert_eq!(
+        damage(&events),
+        [(DamageKind::MetadataSkipped, "Content-Base")]
+    );
+    let Some(Event::Response { answer, .. }) = events.last() else {
+        panic!("an answer");
+    };
+    let track = answer.control_uri(Some("track1")).unwrap();
+    assert_eq!(track.as_str(), "rtsp://example.com/inside/track1");
+    assert_eq!(
+        answer.control_uri(Some("rtsp://10.0.0.7/inside/track1")),
+        None
+    );
+}

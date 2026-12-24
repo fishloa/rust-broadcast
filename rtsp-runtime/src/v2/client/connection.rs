@@ -10,7 +10,7 @@ use rtsp_types::headers::HeaderName as WireName;
 use url::Url;
 
 use super::config::ClientConfig;
-use super::event::{ClientError, RequestId, SessionKey};
+use super::event::{ChannelOwner, ClientError, RequestId, SessionKey};
 use crate::Method;
 use crate::inlet::{Inflow, Inlet};
 use crate::v2::{CSeq, PipelineId, SessionToken, TransportOffer};
@@ -61,6 +61,8 @@ pub(super) struct Pending {
     pub(super) body: Vec<u8>,
     pub(super) offer: Option<TransportOffer>,
     pub(super) auth_retries: u8,
+    /// The streams of a redirected session that are still to be torn down after this one.
+    pub(super) rest: Vec<Arc<Url>>,
     /// `None` when the clock cannot hold it.
     pub(super) answer_due: Option<Instant>,
 }
@@ -83,6 +85,7 @@ impl Pending {
             body: Vec::new(),
             offer: None,
             auth_retries: 0,
+            rest: Vec::new(),
             answer_due: None,
         }
     }
@@ -96,7 +99,7 @@ pub(super) struct Connection {
     next_cseq: Option<CSeq>,
     next_pipeline: Option<PipelineId>,
     pub(super) pending: BTreeMap<CSeq, Pending>,
-    pub(super) channels: BTreeMap<u8, (SessionKey, Arc<Url>)>,
+    pub(super) channels: BTreeMap<u8, ChannelOwner>,
 }
 
 impl Connection {
@@ -172,8 +175,8 @@ impl Connection {
 
     /// Frees the channels of a session, or of one stream of it.
     pub(super) fn forget_channels(&mut self, session: SessionKey, uri: Option<&Url>) {
-        self.channels.retain(|_, (owner, stream)| {
-            *owner != session || uri.is_some_and(|uri| *uri != **stream)
+        self.channels.retain(|_, owner| {
+            owner.session != session || uri.is_some_and(|uri| *uri != *owner.uri)
         });
     }
 }

@@ -157,7 +157,7 @@ fn failure(wire: &[u8]) -> (Host, MessageParseError) {
     let mut host = host();
     let error = host.client.on_data(wire, host.now).unwrap_err();
     assert!(!host.client.is_connected());
-    assert_eq!(host.actions(), [Action::Close]);
+    assert_eq!(host.client.next_deadline(), Some(host.now), "to be closed");
     let ClientError::Connection(Error::MessageParse { source, .. }) = error else {
         panic!("{error:?}");
     };

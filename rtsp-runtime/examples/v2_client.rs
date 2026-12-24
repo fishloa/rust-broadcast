@@ -120,9 +120,8 @@ fn main() -> Result<(), Failure> {
                     println!("   playing {:?}", answer.range().map(ToString::to_string));
                 }
             }
-            Event::Media(frame) => {
-                let owner = client.channel_owner(frame.channel);
-                let stream = owner.map(|owner| owner.uri().as_str());
+            Event::Media { frame, owner, .. } => {
+                let stream = owner.as_ref().map(|owner| owner.uri().as_str());
                 println!("<- {} bytes for {stream:?}", frame.payload.len());
             }
             Event::Damage(damage) => println!("<- left out: {damage:?}"),

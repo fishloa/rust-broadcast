@@ -167,8 +167,8 @@ fn a_request_without_an_answer_ends_the_connection() {
     assert_eq!(host.actions(), []);
     host.wait(Duration::from_nanos(1));
     host.client.on_deadline(host.now).unwrap();
-    assert_eq!(host.actions(), [Action::Close]);
     let events = host.events();
+    assert_eq!(host.actions(), [Action::Close]);
     assert_eq!(lost(&events), [(request, Method::Options)]);
     assert_eq!(
         events.last(),
@@ -229,6 +229,7 @@ fn giving_up_keeps_the_order_of_the_actions() {
     host.client.options(None, &uri(SERVER), host.now).unwrap();
     host.wait(RESPONSE_TIMEOUT);
     host.client.on_deadline(host.now).unwrap();
+    host.events();
     assert!(matches!(
         host.actions()[..],
         [Action::Write(_), Action::Close]

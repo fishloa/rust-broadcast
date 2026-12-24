@@ -1,7 +1,7 @@
 """An RTSP server on GStreamer's own server library, for the tests of `rtsp_runtime::v2`.
 
 Serves `/test` with two streams on a free loopback port and prints one JSON object per line:
-`{"port": n}` once it listens, `{"session": id, "timeout": s}` for a new session and `{"ended": id}`
+`{"port": n, "version": v}` once it listens, `{"session": id, "timeout": s}` for a new session and `{"ended": id}`
 when one is gone. It ends with its standard input.
 """
 
@@ -76,7 +76,7 @@ def main():
 
     GLib.timeout_add(100, expire)
     server.attach(None)
-    tell(port=server.get_bound_port())
+    tell(port=server.get_bound_port(), version=Gst.version_string())
 
     def until_parent_ends():
         sys.stdin.read()

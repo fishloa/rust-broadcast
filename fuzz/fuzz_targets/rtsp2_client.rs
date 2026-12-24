@@ -181,6 +181,10 @@ impl Run {
             }
             self.events.push(event);
         }
+        if let Some(close) = self.client.poll() {
+            assert_eq!(close, Action::Close, "a close comes after the events");
+            self.actions.push(close);
+        }
         assert!(self.client.sessions().count() <= MAX_SESSIONS);
         assert!(self.open.len() <= MAX_REQUESTS);
         for session in self.client.sessions() {

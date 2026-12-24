@@ -1,0 +1,274 @@
+//! `v2::Client` against a server made for this test alone, over random requests, failures and
+//! reconnections: whenever every answer is in, both sides agree on the sessions, their states and
+//! their streams, and the server has no session the client does not know.
+//!
+//! The server follows RFC 7826 §12, §13, §18.33 and App. B and shares no code with the client.
+
+use std::collections::{BTreeMap, VecDeque};
+
+use rtsp_runtime::v2::{Event, PlayRequest, Security, SessionKey, SessionState, Startup};
+
+use super::host::{Host, SERVER, Sent, answer, interleaved, track, uri};
+
+const RUNS: u64 = 3_000;
+const STEPS: usize = 80;
+const MAX_SESSIONS: usize = 3;
+const STREAMS: u8 = 3;
+const CHANNELS_PER_SESSION: u8 = 20;
+
+struct Random(u64);
+
+impl Random {
+    fn new(seed: u64) -> Self {
+        Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
+    }
+
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % limit as u64).unwrap()
+    }
+
+    fn one_in(&mut self, limit: usize) -> bool {
+        self.below(limit) == 0
+    }
+}
+
+#[derive(Debug, Default)]
+struct ServerSession {
+    plays: bool,
+    streams: Vec<String>,
+}
+
+#[derive(Debug, Default)]
+struct Server {
+    sessions: BTreeMap<String, ServerSession>,
+    /// The bindings of `Pipelined-Requests` on this connection.
+    pipelines: BTreeMap<String, String>,
+    created: usize,
+}
+
+impl Server {
+    fn handle(&mut self, request: &Sent, random: &mut Random) -> Vec<u8> {
+        let cseq = request.cseq();
+        let pipeline = request.header("Pipelined-Requests").map(str::to_owned);
+        let named = request.header("Session").map(str::to_owned);
+        let bound = pipeline.as_ref().and_then(|p| self.pipelines.get(p));
+        let id = named.clone().or_else(|| bound.cloned());
+        let fails = random.one_in(6);
+        let transport = request
+            .header("Transport")
+            .map(|transport| format!("Transport: {transport}\n"))
+            .unwrap_or_default();
+        let facts = "Range: npt=0-\nSeek-Style: RAP\nAccept-Ranges: npt\n\
+                     Media-Properties: Immutable\nAllow: PLAY";
+
+        let session = id.as_ref().and_then(|id| self.sessions.get_mut(id));
+        let (Some(id), Some(session)) = (id, session) else {
+            if request.method != "SETUP" || named.is_some() {
+                return answer(cseq, 454, "");
+            }
+            if fails {
+                return answer(cseq, 461, "");
+            }
+            self.created += 1;
+            let id = format!("session{:03}", self.created);
+            let session = ServerSession {
+                plays: false,
+                streams: vec![request.uri.clone()],
+            };
+            self.sessions.insert(id.clone(), session);
+            self.pipelines
+                .extend(pipeline.map(|pipeline| (pipeline, id.clone())));
+            return answer(cseq, 200, &format!("Session: {id}\n{transport}{facts}"));
+        };
+
+        let is_known = session.streams.contains(&request.uri);
+        let is_one_of_several = is_known && session.streams.len() > 1;
+        let status = match request.method.as_str() {
+            _ if fails => 500,
+            "SETUP" if is_known && session.plays && random.one_in(2) => 455,
+            "SETUP" if is_known => 200,
+            "SETUP" if session.plays => 455,
+            "SETUP" => {
+                session.streams.push(request.uri.clone());
+                200
+            }
+            "PLAY" | "PAUSE" if is_one_of_several => 460,
+            "PLAY" | "PAUSE" => {
+                session.plays = request.method == "PLAY";
+                200
+            }
+            "TEARDOWN" if is_one_of_several && session.plays => 455,
+            "TEARDOWN" if is_one_of_several => {
+                session.streams.retain(|stream| *stream != request.uri);
+                200
+            }
+            "TEARDOWN" => {
+                self.sessions.remove(&id);
+                self.pipelines.retain(|_, bound| *bound != id);
+                return answer(cseq, 200, "");
+            }
+            _ => 200,
+        };
+        answer(cseq, status, &format!("Session: {id}\n{transport}{facts}"))
+    }
+}
+
+struct World {
+    host: Host,
+    server: Server,
+    random: Random,
+    unread: VecDeque<Vec<u8>>,
+    keys: Vec<SessionKey>,
+    names: BTreeMap<SessionKey, String>,
+    log: Vec<String>,
+}
+
+impl World {
+    fn new(seed: u64) -> Self {
+        Self {
+            host: Host::connected(),
+            server: Server::default(),
+            random: Random::new(seed),
+            unread: VecDeque::new(),
+            keys: Vec::new(),
+            names: BTreeMap::new(),
+            log: Vec::new(),
+        }
+    }
+
+    fn session(&mut self) -> SessionKey {
+        if self.keys.is_empty() || (self.keys.len() < MAX_SESSIONS && self.random.one_in(6)) {
+            let startup = [Startup::Pipelined, Startup::Sequential][self.random.below(2)];
+            let key = self.host.client.open(startup).unwrap();
+            self.keys.push(key);
+            return key;
+        }
+        self.keys[self.random.below(self.keys.len())]
+    }
+
+    fn request(&mut self) {
+        let key = self.session();
+        let stream = u8::try_from(self.random.below(usize::from(STREAMS))).unwrap();
+        let target = if self.random.one_in(2) {
+            uri(SERVER)
+        } else {
+            track(stream)
+        };
+        let block = u8::try_from(key.get() % 10).unwrap() * CHANNELS_PER_SESSION;
+        let now = self.host.now;
+        let client = &mut self.host.client;
+        let operation = self.random.below(9);
+        let made = match operation {
+            0 | 1 => client.setup(key, &track(stream), interleaved(block + 2 * stream), now),
+            2 | 3 => client.play(key, &target, PlayRequest::new(), now),
+            4 => client.pause(key, &target, now),
+            5 => client.teardown(key, &target, now),
+            _ => return,
+        };
+        self.log.push(format!(
+            "{key}: {operation} {} {}",
+            target.path(),
+            if made.is_ok() { "sent" } else { "refused" }
+        ));
+    }
+
+    fn serve(&mut self) {
+        for request in self.host.sent() {
+            let answer = self.server.handle(&request, &mut self.random);
+            self.unread.push_back(answer);
+        }
+    }
+
+    fn read_answers(&mut self, in_order: bool) {
+        let count = if self.random.one_in(3) {
+            self.random.below(self.unread.len() + 1)
+        } else {
+            self.unread.len()
+        };
+        for _ in 0..count {
+            let place = if in_order {
+                0
+            } else {
+                self.random.below(self.unread.len())
+            };
+            let answer = self.unread.remove(place).unwrap();
+            self.host.receive(answer);
+        }
+    }
+
+    /// Only with every answer read: what the server did for a lost request the client cannot know.
+    fn reconnect(&mut self) {
+        self.host.client.on_closed().unwrap();
+        self.server.pipelines.clear();
+        self.host.connect(Security::Plain);
+        self.serve();
+        self.log.push("reconnected".to_owned());
+        self.read_answers(true);
+    }
+
+    fn check(&mut self) {
+        for event in self.host.events() {
+            if let Event::SessionEnded { session, .. } = event {
+                self.keys.retain(|key| *key != session);
+            }
+        }
+        for key in &self.keys {
+            if let Some(id) = self.host.client.session_id(*key) {
+                self.names.insert(*key, id.to_string());
+            }
+        }
+        if !self.unread.is_empty() {
+            return;
+        }
+        for key in &self.keys {
+            let client = &self.host.client;
+            let believed = (client.state(*key).unwrap(), client.streams(*key).len());
+            let session = self
+                .names
+                .get(key)
+                .and_then(|id| self.server.sessions.get(id));
+            let real = match session {
+                None => (SessionState::Init, 0),
+                Some(session) if session.plays => (SessionState::Play, session.streams.len()),
+                Some(session) => (SessionState::Ready, session.streams.len()),
+            };
+            assert_eq!(believed, real, "session {key}: {:#?}", self.log);
+        }
+        for id in self.server.sessions.keys() {
+            let owner = self.keys.iter().find(|key| self.names.get(key) == Some(id));
+            assert!(owner.is_some(), "nobody knows {id}: {:#?}", self.log);
+        }
+    }
+}
+
+fn agree(in_order: bool) {
+    for seed in 1..=RUNS {
+        let mut world = World::new(seed);
+        for _ in 0..STEPS {
+            world.request();
+            world.serve();
+            if world.random.one_in(3) {
+                world.read_answers(in_order);
+                if world.unread.is_empty() && world.random.one_in(8) {
+                    world.reconnect();
+                }
+                world.check();
+            }
+        }
+    }
+}
+
+#[test]
+fn client_and_server_agree_after_every_exchange() {
+    agree(true);
+}
+
+/// §12 has the server answer in order. A client that is wrong about a session because a proxy did not
+/// keep to it would be no better off.
+#[test]
+fn they_agree_when_the_answers_come_in_any_order() {
+    agree(false);
+}

@@ -253,7 +253,9 @@ fn a_redirection_and_a_454_end_the_session() {
             if reason == SessionEnd::Redirected {
                 assert_eq!(left.len(), 1);
                 assert_eq!(left[0].method, "TEARDOWN");
-                assert_eq!(left[0].uri, SERVER);
+                let aggregate = uri(SERVER);
+                let expected = if state == Play { aggregate } else { track(0) };
+                assert_eq!(left[0].uri, expected.as_str());
                 assert_eq!(left[0].header("Session"), Some(ID));
                 host.answer(left[0].cseq(), 200, "");
                 assert_eq!(host.events(), [], "nobody asked for that TEARDOWN");

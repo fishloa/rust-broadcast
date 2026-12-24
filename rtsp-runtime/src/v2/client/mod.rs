@@ -8,6 +8,7 @@ mod config;
 mod connection;
 mod event;
 mod ledger;
+mod nonces;
 mod request;
 mod session;
 
@@ -15,7 +16,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use broadcast_auth::{Authenticator, Credentials, RequestContext};
+use broadcast_auth::{Credentials, RequestContext};
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::error::{InvalidField, LimitExceeded, WireError};
 use broadcast_core::range::ByteRange;
@@ -37,12 +38,13 @@ use answer::ReadAnswer;
 use config::{TLS_SCHEME, request_uri};
 use connection::{Connection, Pending, Purpose};
 use ledger::Operation;
+use nonces::Authenticators;
 use request::Headers;
 use session::Entry;
 
 use crate::client::{RequestBytes, serialize};
 use crate::inlet::Inflow;
-use crate::interleaved::InterleavedFrame;
+use crate::interleaved::{InterleavedFrame, MAGIC as FRAME_MAGIC};
 use crate::sdp::same_authority;
 use crate::v2::{
     CSeq, Date, Reading, Refusal, RetryAfter, Route, Session, SessionState, SessionToken,
@@ -80,13 +82,15 @@ enum KeepAlive {
 pub struct Client {
     config: ClientConfig,
     credentials: Option<Credentials>,
-    authenticator: Option<Authenticator>,
+    authenticators: Authenticators,
     connection: Option<Connection>,
     sessions: BTreeMap<SessionKey, Entry>,
     keep_alive: KeepAlive,
     next_session: u64,
     next_request: u64,
     actions: VecDeque<Action>,
+    /// Since when the host is to close the connection.
+    closing: Option<Instant>,
     events: VecDeque<Event>,
 }
 
@@ -127,13 +131,14 @@ impl Client {
         Self {
             config,
             credentials: None,
-            authenticator: None,
+            authenticators: Authenticators::default(),
             connection: None,
             sessions: BTreeMap::new(),
             keep_alive: KeepAlive::SetParameter,
             next_session: 0,
             next_request: 0,
             actions: VecDeque::new(),
+            closing: None,
             events: VecDeque::new(),
         }
     }
@@ -142,7 +147,7 @@ impl Client {
     /// without TLS only as Digest.
     pub fn set_credentials(&mut self, credentials: Credentials) {
         self.credentials = Some(credentials);
-        self.authenticator = None;
+        self.authenticators.clear();
     }
 
     // --- Queries ------------------------------------------------------------
@@ -188,21 +193,23 @@ impl Client {
         Some(self.sessions.get(&session)?.timeout())
     }
 
-    /// Whose media comes on an interleaved channel of this connection.
+    /// Whose media comes on an interleaved channel now. A frame has its owner in
+    /// [`Event::Media`], which may be another by the time the event is read.
     #[must_use]
-    pub fn channel_owner(&self, channel: u8) -> Option<ChannelOwner<'_>> {
-        let (session, uri) = self.connection.as_ref()?.channels.get(&channel)?;
-        Some(ChannelOwner {
-            session: *session,
-            uri,
-        })
+    pub fn channel_owner(&self, channel: u8) -> Option<ChannelOwner> {
+        self.connection.as_ref()?.channels.get(&channel).cloned()
     }
 
     // --- Output -------------------------------------------------------------
 
-    /// The next thing the host has to do with the connection.
+    /// The next thing the host has to do with the connection. [`Action::Close`] waits until
+    /// [`next_event`](Self::next_event) has nothing left.
     pub fn poll(&mut self) -> Option<Action> {
-        self.actions.pop_front()
+        let action = self.actions.pop_front();
+        if action.is_none() && self.events.is_empty() {
+            return self.closing.take().map(|_| Action::Close);
+        }
+        action
     }
 
     /// The next thing that happened. They pile up until they are read.
@@ -212,10 +219,12 @@ impl Client {
 
     /// When to call [`on_deadline`](Self::on_deadline), at the latest. It may be in the past, and stays
     /// what it is until it is dealt with. `None` while nothing is due, which is always so without a
-    /// connection.
+    /// connection, unless [`Action::Close`] is still to be polled.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        let connection = self.connection.as_ref()?;
+        let Some(connection) = &self.connection else {
+            return self.closing;
+        };
         let keep_alive = self
             .sessions
             .values()
@@ -270,7 +279,7 @@ impl Client {
         self.events.push_back(Event::SessionEnded {
             session,
             reason,
-            location,
+            location: location.map(Box::new),
         });
     }
 
@@ -468,15 +477,13 @@ impl Client {
             body: outgoing.body,
             offer: outgoing.offer,
             auth_retries: 0,
+            rest: Vec::new(),
             answer_due: None,
         };
         self.send(pending, now)?;
         self.next_request += 1;
         let entry = outgoing.session.and_then(|key| self.sessions.get_mut(&key));
         if let (Some(operation), Some(entry)) = (operation, entry) {
-            if matches!(operation, Operation::Play | Operation::Pause) {
-                entry.control = Some(Arc::clone(&uri));
-            }
             entry.ledger.sent(request, operation, uri);
         }
         Ok(request)
@@ -492,6 +499,9 @@ impl Client {
     ) -> Result<(), ClientError> {
         let max_streams = self.config.limits.max_streams;
         let entry = self.entry(session)?;
+        if operation == Some(Operation::Setup) && entry.may_be_ending() {
+            return Err(ClientError::SessionEnding);
+        }
         let mut standing = entry.ledger.projected();
         let state = standing.state;
         let possible = match operation {
@@ -525,7 +535,7 @@ impl Client {
     /// The `Authorization` of a request, `None` when there is no challenge to answer yet, or when it
     /// would give the secret to whoever reads the connection.
     fn authorization(&mut self, pending: &Pending) -> crate::Result<Option<String>> {
-        let Some(authenticator) = &mut self.authenticator else {
+        let Some(authenticator) = self.authenticators.current() else {
             return Ok(None);
         };
         let context = RequestContext::new(pending.method.as_str(), pending.uri.as_str())
@@ -585,8 +595,7 @@ impl Client {
 
     fn sent(&mut self, pending: Pending, written: Written, now: Instant) {
         if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
-            entry.refreshed_at = Some(now);
-            entry.unannounced = false;
+            entry.sent(written.cseq, now);
         }
         if let Some(connection) = &mut self.connection {
             let pending = Pending {
@@ -607,7 +616,8 @@ impl Client {
     ///
     /// # Errors
     /// [`ClientError::AlreadyConnected`], [`ClientError::TlsRequired`], and what sending a request may
-    /// fail with, in which case the connection stands.
+    /// fail with, in which case the connection stands. [`ClientError::Connection`] when the damage
+    /// policy refuses the report about frames that were not written to the last one; call it again.
     pub fn on_connected(&mut self, security: Security, now: Instant) -> Result<(), ClientError> {
         if self.connection.is_some() {
             return Err(ClientError::AlreadyConnected);
@@ -615,7 +625,8 @@ impl Client {
         if self.config.server.scheme() == TLS_SCHEME && security != Security::Tls {
             return Err(ClientError::TlsRequired);
         }
-        self.actions.clear();
+        self.closing = None;
+        self.discard_actions().map_err(ClientError::Connection)?;
         self.connection = Some(Connection::new(security, &self.config));
         self.send_keep_alives(now)
     }
@@ -627,12 +638,13 @@ impl Client {
     ///
     /// # Errors
     /// [`ClientError::Connection`] when the damage policy refuses the report about a message that was
-    /// cut off.
+    /// cut off, junk, or frames of [`send_frame`](Self::send_frame) that were not written.
     pub fn on_closed(&mut self) -> Result<(), ClientError> {
         let partial = self.holds_partial_message();
-        self.actions.clear();
+        self.closing = None;
         self.end_connection()
             .and_then(|()| self.report_cut_off(partial))
+            .and_then(|()| self.discard_actions())
             .map_err(ClientError::Connection)
     }
 
@@ -651,6 +663,21 @@ impl Client {
             Severity::Degraded,
             MESSAGE,
         ))
+    }
+
+    /// Drops what was not written. The requests are lost by themselves, and the answers to the server
+    /// are worth nothing to a new connection.
+    fn discard_actions(&mut self) -> crate::Result<()> {
+        let is_frame = |action: &Action| matches!(action, Action::Write(bytes) if bytes.first() == Some(&FRAME_MAGIC));
+        let frames = self.actions.drain(..).filter(is_frame).count();
+        if frames == 0 {
+            return Ok(());
+        }
+        const FRAME: &str = "interleaved frame";
+        self.report(
+            Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, FRAME)
+                .with_count(wide(frames)),
+        )
     }
 
     fn end_connection(&mut self) -> crate::Result<()> {
@@ -674,9 +701,9 @@ impl Client {
         self.report_junk(connection.take_junk())
     }
 
-    fn give_up(&mut self, reason: Disconnect) -> crate::Result<()> {
+    fn give_up(&mut self, reason: Disconnect, now: Instant) -> crate::Result<()> {
         let ended = self.end_connection();
-        self.actions.push_back(Action::Close);
+        self.closing = Some(now);
         self.events.push_back(Event::Disconnected(reason));
         ended
     }
@@ -692,7 +719,7 @@ impl Client {
         if answer_due.is_some_and(|due| due <= now) {
             let partial = self.holds_partial_message();
             return self
-                .give_up(Disconnect::Unresponsive)
+                .give_up(Disconnect::Unresponsive, now)
                 .and_then(|()| self.report_cut_off(partial))
                 .map_err(ClientError::Connection);
         }
@@ -718,9 +745,7 @@ impl Client {
 
     fn send_keep_alive(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
         let entry = self.entry(session)?;
-        // Set before anything can fail, so that a failure is not due again at once.
-        entry.refreshed_at = Some(now);
-        entry.unannounced = false;
+        entry.tries(now);
         let Some(uri) = entry.control_uri() else {
             return Ok(());
         };
@@ -734,20 +759,30 @@ impl Client {
 
     // --- Input --------------------------------------------------------------
 
-    /// Bytes from the server, in pieces of any size.
+    /// Bytes from the server, in pieces of any size. Those that come while [`Action::Close`] is still to
+    /// be polled are ignored.
+    ///
+    /// What is found in them is there as events when this returns. A server can make that many times
+    /// more than it sent, as [`crate::v2`] says, so read from the connection in pieces of a bounded size
+    /// and read the events in between.
     ///
     /// # Errors
     /// [`ClientError::NotConnected`], and [`ClientError::Connection`] when the connection cannot be
     /// used any more. That ends it as [`on_closed`](Self::on_closed) does, with [`Action::Close`] for
     /// the host; the events before the failure are there.
     pub fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
-        let connection = self.connection.as_mut().ok_or(ClientError::NotConnected)?;
+        let Some(connection) = &mut self.connection else {
+            return match self.closing {
+                Some(_) => Ok(()),
+                None => Err(ClientError::NotConnected),
+            };
+        };
         connection.push(data);
         self.receive(now).map_err(|error| {
             if self.connection.is_some() {
                 // The first failure is the one to tell.
                 let _ = self.end_connection();
-                self.actions.push_back(Action::Close);
+                self.closing = Some(now);
             }
             ClientError::Connection(error)
         })
@@ -763,19 +798,24 @@ impl Client {
             let junk = connection.take_junk();
             self.report_junk(junk)?;
             match found? {
-                Some(Inflow::Media(frame)) => self.events.push_back(Event::Media(frame)),
+                Some(Inflow::Media(frame)) => self.on_frame(frame),
                 Some(Inflow::Message(Message::Response(response))) => {
                     self.on_response(response, now)?;
                 }
                 Some(Inflow::Message(Message::Request(request))) => self.on_request(&request)?,
                 Some(Inflow::Message(Message::Data(data))) => {
                     let frame = InterleavedFrame::new(data.channel_id(), data.into_body());
-                    self.events.push_back(Event::Media(frame));
+                    self.on_frame(frame);
                 }
                 Some(Inflow::Junk(_)) | None => {}
             }
         }
         Ok(())
+    }
+
+    fn on_frame(&mut self, frame: InterleavedFrame) {
+        let owner = self.channel_owner(frame.channel);
+        self.events.push_back(Event::Media { frame, owner });
     }
 
     fn report(&mut self, damage: Damage) -> crate::Result<()> {
@@ -848,6 +888,9 @@ impl Client {
         let Some(pending) = connection.pending.remove(&cseq) else {
             return self.report(unusable("no request waits for it"));
         };
+        if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
+            entry.answered(cseq, speaks_2_0 && status.is_success());
+        }
         if !speaks_2_0 {
             self.answered_in_1_0(&pending, status);
             return Ok(());
@@ -865,6 +908,9 @@ impl Client {
 
     fn answered_in_1_0(&mut self, pending: &Pending, status: StatusCode) {
         let Purpose::Caller(request) = pending.purpose else {
+            if pending.purpose == Purpose::KeepAlive {
+                self.tell_keep_alive_refused(pending, status);
+            }
             return;
         };
         if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
@@ -874,6 +920,17 @@ impl Client {
             .push_back(Event::AnsweredInRtsp1 { request, status });
     }
 
+    /// Whether a request may be sent again after a 401. Not once its session is gone, and not a SETUP
+    /// that would arrive behind the TEARDOWN of its session and make another.
+    fn is_wanted(&self, pending: &Pending) -> bool {
+        let Some(session) = pending.session else {
+            return true;
+        };
+        self.sessions
+            .get(&session)
+            .is_some_and(|entry| pending.method != Method::Setup || !entry.may_be_ending())
+    }
+
     /// Sends a request again with credentials, or gives it back for its 401 to be reported.
     fn answer_challenge(
         &mut self,
@@ -881,14 +938,23 @@ impl Client {
         response: &Response<Vec<u8>>,
         now: Instant,
     ) -> Option<Pending> {
-        let Some(credentials) = self.credentials.clone() else {
+        let Some(credentials) = self
+            .credentials
+            .clone()
+            .filter(|_| self.is_wanted(&pending))
+        else {
             return Some(pending);
         };
         let limits = &self.config.limits.transport;
         let plan = crate::auth::plan_retry(response, credentials, pending.auth_retries, limits);
         let authorization = match plan {
             Ok(plan) => {
-                self.authenticator = Some(plan.authenticator);
+                let challenge = response.header(&headers::WWW_AUTHENTICATE);
+                self.authenticators.adopt(
+                    challenge.map_or("", |value| value.as_str()),
+                    plan.authenticator,
+                    limits.max_auth_challenges,
+                );
                 if !plan.retry {
                     return Some(pending);
                 }
@@ -963,12 +1029,18 @@ impl Client {
             self.end(session, reason, location);
         } else if pending.purpose == Purpose::KeepAlive && !status.is_success() {
             self.keep_alive_refused(&pending, status, now);
+        } else if pending.purpose == Purpose::Cleanup {
+            let is_over = status == StatusCode::SessionNotFound
+                || status.is_success() && read.session.is_none();
+            if !is_over {
+                self.leave_next(pending.named, pending.rest, now);
+            }
         }
         if let Some(error) = refused {
             return Err(error);
         }
         if read.closes {
-            return self.give_up(Disconnect::ServerCloses);
+            return self.give_up(Disconnect::ServerCloses, now);
         }
         Ok(())
     }
@@ -1013,7 +1085,9 @@ impl Client {
         }
         if let Some(header) = read.session.as_ref().filter(|_| is_ours && success) {
             match entry.timeout {
-                None if is_setup => entry.timeout = Some(header.timeout()),
+                None if is_setup || header.declared_timeout().is_some() => {
+                    entry.timeout = Some(header.timeout());
+                }
                 Some(timeout)
                     if header
                         .declared_timeout()
@@ -1036,9 +1110,15 @@ impl Client {
             _ => None,
         };
 
-        let before = entry.ledger.believed().streams;
+        let mut may_outlive = false;
         if let Purpose::Caller(request) = pending.purpose {
             if success && is_ours {
+                may_outlive = entry.ledger.may_outlive(request, &pending.uri);
+                if matches!(pending.method, Method::Play | Method::Pause)
+                    && !entry.ledger.possible_streams().contains(&pending.uri)
+                {
+                    entry.aggregate = Some(Arc::clone(&pending.uri));
+                }
                 entry.ledger.accepted(request);
             } else {
                 entry.ledger.failed(request);
@@ -1053,18 +1133,24 @@ impl Client {
         if answer.is_redirect() && entry.id.is_some() {
             return Some((session, SessionEnd::Redirected));
         }
+        // A TEARDOWN that was answered before a request sent earlier.
+        let is_over = entry.ledger.is_over();
+        if is_over && pending.method != Method::Teardown {
+            return Some((session, SessionEnd::TornDown));
+        }
         if !success || !is_ours {
             return None;
         }
+        let is_there = entry.ledger.believed().streams.contains(&pending.uri);
         match pending.method {
+            Method::Setup if !is_there => None,
             Method::Setup => {
                 let transport = answer.transport().cloned();
                 self.take_channels(session, &pending.uri, transport, &mut read.reports);
                 None
             }
             Method::Teardown => {
-                let was_one_of_several = before.len() > 1 && before.contains(&pending.uri);
-                if was_one_of_several && read.session.is_some() {
+                if may_outlive && read.session.is_some() && !is_over {
                     if let Some(connection) = &mut self.connection {
                         connection.forget_channels(session, Some(&pending.uri));
                     }
@@ -1109,35 +1195,59 @@ impl Client {
                 );
                 continue;
             }
-            connection
-                .channels
-                .insert(channel, (session, Arc::clone(uri)));
+            connection.channels.insert(
+                channel,
+                ChannelOwner {
+                    session,
+                    uri: Arc::clone(uri),
+                },
+            );
         }
     }
 
-    /// Tells the server that a redirected session is not wanted any more (RFC 7826 §17.3). Without a
-    /// number left to do so, the server finds out by its timeout.
+    /// Tells the server that a redirected session is not wanted any more (RFC 7826 §17.3).
     fn leave(&mut self, session: SessionKey, now: Instant) {
         let Some(entry) = self.sessions.get(&session) else {
             return;
         };
-        if let (Some(id), Some(uri)) = (entry.id.clone(), entry.control_uri()) {
-            let pending = Pending {
-                named: Some(id),
-                ..Pending::own(Purpose::Cleanup, Method::Teardown, uri, None)
-            };
-            let _ = self.send(pending, now);
+        let uris = match &entry.aggregate {
+            Some(aggregate) => vec![Arc::clone(aggregate)],
+            None => entry.ledger.possible_streams(),
+        };
+        self.leave_next(entry.id.clone(), uris, now);
+    }
+
+    /// Tears down the first of `uris`, and the others after its answer. Without a number left to do
+    /// so, the server finds out by its timeout.
+    fn leave_next(&mut self, id: Option<SessionToken>, mut uris: Vec<Arc<Url>>, now: Instant) {
+        if uris.is_empty() {
+            return;
         }
+        let uri = uris.remove(0);
+        let pending = Pending {
+            named: id,
+            rest: uris,
+            ..Pending::own(Purpose::Cleanup, Method::Teardown, uri, None)
+        };
+        let _ = self.send(pending, now);
+    }
+
+    /// Whether there was anybody to tell it about.
+    fn tell_keep_alive_refused(&mut self, pending: &Pending, status: StatusCode) -> bool {
+        let session = pending
+            .session
+            .filter(|key| self.sessions.contains_key(key));
+        self.events
+            .extend(session.map(|session| Event::KeepAliveRefused { session, status }));
+        session.is_some()
     }
 
     /// A method the server does not have is replaced at once: only a request that succeeds counts as
     /// a sign of life (RFC 7826 §13.9).
     fn keep_alive_refused(&mut self, pending: &Pending, status: StatusCode, now: Instant) {
-        let Some(session) = pending.session else {
+        if !self.tell_keep_alive_refused(pending, status) {
             return;
-        };
-        self.events
-            .push_back(Event::KeepAliveRefused { session, status });
+        }
         let not_supported = status.is_client_error()
             || matches!(
                 status,
@@ -1145,8 +1255,10 @@ impl Client {
             );
         if pending.method == Method::SetParameter && not_supported {
             self.keep_alive = KeepAlive::Options;
-            // A failure to send leaves the next one to the timer.
-            let _ = self.send_keep_alive(session, now);
+            if let Some(session) = pending.session {
+                // A failure to send leaves the next one to the timer.
+                let _ = self.send_keep_alive(session, now);
+            }
         }
     }
 }

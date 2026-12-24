@@ -49,11 +49,16 @@ fn half_the_timeout_after_the_last_request_a_set_parameter_without_a_body() {
     host.answer(sent.cseq(), 200, &format!("Session: {ID}"));
     assert_eq!(host.events(), [], "nobody asked for it");
 
-    // The aggregate URI once a PLAY has named it.
+    // The aggregate URI once a PLAY with it has succeeded.
     host.client
         .play(session, &uri(SERVER), PlayRequest::new(), host.now)
         .unwrap();
-    host.sent();
+    let cseq = host.sent_one().cseq();
+    host.answer(
+        cseq,
+        200,
+        &format!("Session: {ID}\nRange: npt=0-\nSeek-Style: RAP"),
+    );
     host.wait(HALF);
     host.client.on_deadline(host.now).unwrap();
     assert_eq!(host.sent_one().uri, SERVER);

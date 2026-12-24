@@ -1,6 +1,7 @@
 //! What the client keeps of one session, across connections.
 
 use core::time::Duration;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use broadcast_core::stage::Instant;
@@ -8,7 +9,7 @@ use url::Url;
 
 use super::ledger::Ledger;
 use crate::client::KEEPALIVE_FRACTION_DEN;
-use crate::v2::{DEFAULT_SESSION_TIMEOUT, PipelineId, SessionToken};
+use crate::v2::{CSeq, DEFAULT_SESSION_TIMEOUT, PipelineId, SessionState, SessionToken};
 
 /// How requests are sent before the server has named the session.
 #[non_exhaustive]
@@ -37,20 +38,25 @@ broadcast_core::impl_spec_display!(Startup);
 pub(super) struct Entry {
     pub(super) startup: Startup,
     pub(super) id: Option<SessionToken>,
-    /// Fixed by the first SETUP answer (RFC 7826 §10.5).
+    /// Fixed by the first SETUP answer (RFC 7826 §10.5), or by an earlier answer that names one.
     pub(super) timeout: Option<Duration>,
     /// Good for the current connection only.
     pub(super) pipeline: Option<PipelineId>,
     pub(super) ledger: Ledger,
-    /// When the last request of the session was sent. Answers do not count: only requests show the
-    /// server that the client is alive (RFC 7826 §10.5).
-    pub(super) refreshed_at: Option<Instant>,
+    /// When the last request was sent that succeeded. Only those count (RFC 7826 §13.8, §13.9), from
+    /// the time they were sent: an answer is no sign of life of the client.
+    alive_at: Option<Instant>,
+    /// When each unanswered request was sent. They count until they fail.
+    in_flight: BTreeMap<CSeq, Instant>,
+    /// When the client last tried to keep the session alive.
+    tried_at: Option<Instant>,
+    last_sent_at: Option<Instant>,
     /// The server asked to be left alone until then.
     pub(super) hold_until: Option<Instant>,
     /// The server has not seen the session on the current connection.
     pub(super) unannounced: bool,
-    /// Where the last PLAY or PAUSE went.
-    pub(super) control: Option<Arc<Url>>,
+    /// The aggregate control URI, from a PLAY or PAUSE that succeeded and named no stream.
+    pub(super) aggregate: Option<Arc<Url>>,
 }
 
 impl Entry {
@@ -61,10 +67,13 @@ impl Entry {
             timeout: None,
             pipeline: None,
             ledger: Ledger::new(),
-            refreshed_at: None,
+            alive_at: None,
+            in_flight: BTreeMap::new(),
+            tried_at: None,
+            last_sent_at: None,
             hold_until: None,
             unannounced: false,
-            control: None,
+            aggregate: None,
         }
     }
 
@@ -72,26 +81,62 @@ impl Entry {
         self.timeout.unwrap_or(DEFAULT_SESSION_TIMEOUT)
     }
 
-    /// When the next sign of life is due.
-    pub(super) fn keep_alive_due(&self) -> Option<Instant> {
-        self.id.as_ref()?;
-        let refreshed_at = self.refreshed_at?;
-        if self.unannounced {
-            return Some(refreshed_at);
-        }
-        let due = refreshed_at.checked_add(self.timeout() / KEEPALIVE_FRACTION_DEN)?;
-        Some(self.hold_until.map_or(due, |hold| due.max(hold)))
+    pub(super) fn sent(&mut self, cseq: CSeq, now: Instant) {
+        self.in_flight.insert(cseq, now);
+        self.last_sent_at = Some(now);
+        self.unannounced = false;
     }
 
-    /// The URI that stands for the session: the aggregate if one was used, else a stream of it.
+    pub(super) fn answered(&mut self, cseq: CSeq, success: bool) {
+        let sent_at = self.in_flight.remove(&cseq);
+        if success {
+            self.alive_at = self.alive_at.max(sent_at);
+        }
+    }
+
+    /// To be called before anything can fail, so that a failure is not due again at once.
+    pub(super) fn tries(&mut self, now: Instant) {
+        self.tried_at = Some(now);
+        self.unannounced = false;
+    }
+
+    /// When the next sign of life is due: half the timeout after the last one, and after one that
+    /// failed, a quarter of the timeout later, which leaves a second try before the timeout.
+    pub(super) fn keep_alive_due(&self) -> Option<Instant> {
+        self.id.as_ref()?;
+        if self.unannounced {
+            return self.last_sent_at;
+        }
+        let interval = self.timeout() / KEEPALIVE_FRACTION_DEN;
+        let alive_at = self.alive_at.max(self.in_flight.values().copied().max());
+        let due = match alive_at {
+            Some(alive_at) => alive_at.checked_add(interval)?,
+            None => self.last_sent_at?,
+        };
+        let again = match self.tried_at {
+            Some(tried_at) => tried_at.checked_add(interval / KEEPALIVE_FRACTION_DEN)?,
+            None => due,
+        };
+        Some(due.max(again).max(self.hold_until.unwrap_or(due)))
+    }
+
+    /// The URI that stands for the session (RFC 7826 §13.1 has "the media or the aggregated control
+    /// URI"): the aggregate if it is known, else the first stream that no TEARDOWN is taking away.
     pub(super) fn control_uri(&self) -> Option<Arc<Url>> {
         let stream = || self.ledger.projected().streams.into_iter().next();
-        self.control.clone().or_else(stream)
+        self.aggregate.clone().or_else(stream)
+    }
+
+    /// Whether a SETUP sent now may arrive after the session has ended, and make another.
+    pub(super) fn may_be_ending(&self) -> bool {
+        self.ledger.awaits_teardown()
+            && (self.id.is_none() || self.ledger.projected().state == SessionState::Init)
     }
 
     /// The connection ended. A session the server never named cannot be addressed any more.
     pub(super) fn disconnected(&mut self) {
         self.pipeline = None;
+        self.in_flight.clear();
         self.unannounced = true;
         if self.id.is_none() {
             *self = Self::new(self.startup);

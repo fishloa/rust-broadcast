@@ -1,6 +1,7 @@
 //! What the client asks of its host and tells it.
 
 use core::fmt;
+use std::sync::Arc;
 
 use broadcast_core::damage::Damage;
 use url::Url;
@@ -58,7 +59,8 @@ pub enum Action {
     /// credentials.
     Write(RequestBytes),
     /// Close the connection. It is over for the client: do not call
-    /// [`on_closed`](super::Client::on_closed) for it.
+    /// [`on_closed`](super::Client::on_closed) for it. This is the last action, and comes only once
+    /// every event has been read, so that a host may stop here.
     Close,
 }
 
@@ -97,7 +99,8 @@ pub enum Event {
         /// Its method.
         method: Method,
     },
-    /// The answer to a request came from an RTSP 1.0 server. The request had no effect.
+    /// The answer to a request came from an RTSP 1.0 server. The request had no effect. One to the
+    /// client's own keep-alive is an [`Event::KeepAliveRefused`].
     #[non_exhaustive]
     AnsweredInRtsp1 {
         /// The request.
@@ -113,7 +116,7 @@ pub enum Event {
         /// Why.
         reason: SessionEnd,
         /// Where a redirection leads, if the server said.
-        location: Option<Url>,
+        location: Option<Box<Url>>,
     },
     /// The server refused the request that keeps a session alive, so the session may time out.
     #[non_exhaustive]
@@ -134,9 +137,14 @@ pub enum Event {
     },
     /// The client gave up the connection; [`Action::Close`] says so to the host.
     Disconnected(Disconnect),
-    /// One `$` frame (RFC 7826 §14), whether or not its channel is in use
-    /// ([`Client::channel_owner`](super::Client::channel_owner)).
-    Media(InterleavedFrame),
+    /// One `$` frame (RFC 7826 §14).
+    #[non_exhaustive]
+    Media {
+        /// The frame.
+        frame: InterleavedFrame,
+        /// Whose it is, as things were when it arrived. `None` for a channel that was not in use.
+        owner: Option<ChannelOwner>,
+    },
     /// Something was left out or passed over. The reports about an answer come before it.
     Damage(Box<Damage>),
 }
@@ -149,8 +157,10 @@ pub enum SessionEnd {
     TornDown,
     /// The server does not know it: 454 (RFC 7826 §17.4.18).
     NotFound,
-    /// A request in it was answered with a redirection. The client has sent a TEARDOWN for it
-    /// (RFC 7826 §17.3).
+    /// A request in it was answered with a redirection. The client tears it down as a whole
+    /// (RFC 7826 §17.3): by the aggregate control URI if a request with it has succeeded, else stream
+    /// by stream, each after the answer to the one before. What the connection does not live to see is
+    /// left to the server's timeout.
     Redirected,
 }
 
@@ -215,10 +225,8 @@ impl Disconnect {
 
 broadcast_core::impl_spec_display!(Disconnect);
 
-/// What a call to the client was refused for. Nothing was sent.
-///
-/// The one exception is [`ClientError::Connection`], from
-/// [`on_data`](super::Client::on_data).
+/// What a call to the client was refused for. Nothing was sent, and nothing has changed, but for
+/// [`ClientError::Connection`].
 #[non_exhaustive]
 #[derive(Debug, thiserror::Error)]
 pub enum ClientError {
@@ -237,6 +245,10 @@ pub enum ClientError {
     /// The session has no identifier yet and was not opened for pipelining.
     #[error("the session identifier is not known yet")]
     SessionIdPending,
+    /// A TEARDOWN is on its way that may have ended the session when a SETUP arrives. The server would
+    /// make a new session of it, which nobody would know. Wait for the answer to the TEARDOWN.
+    #[error("the session may be ending")]
+    SessionEnding,
     /// The session cannot be in a state that allows the method (RFC 7826 App. B), counting on every
     /// request sent so far to succeed.
     #[error("{method} in state {state}: {refusal}")]
@@ -264,8 +276,12 @@ pub enum ClientError {
     /// A value cannot be written in a header.
     #[error("invalid header value")]
     Header(#[from] crate::v2::HeaderFault),
-    /// The connection cannot be used any more: its framing is lost, a limit on received bytes was
-    /// exceeded, or the damage policy says so. The sessions are kept.
+    /// The connection is over and the sessions are kept. From
+    /// [`on_data`](super::Client::on_data): the received bytes cannot be followed, a limit on them was
+    /// exceeded, or the damage policy refuses a report. From
+    /// [`on_closed`](super::Client::on_closed), [`on_connected`](super::Client::on_connected) and
+    /// [`on_deadline`](super::Client::on_deadline): the damage policy refuses the report about what was
+    /// lost with a connection that had ended already.
     #[error("the connection failed")]
     Connection(#[source] crate::Error),
     /// Any other failure.
@@ -273,14 +289,14 @@ pub enum ClientError {
     Engine(#[from] crate::Error),
 }
 
-/// A place where interleaved media goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ChannelOwner<'a> {
+/// Whose media comes on an interleaved channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelOwner {
     pub(super) session: SessionKey,
-    pub(super) uri: &'a Url,
+    pub(super) uri: Arc<Url>,
 }
 
-impl<'a> ChannelOwner<'a> {
+impl ChannelOwner {
     /// The session.
     #[must_use]
     pub const fn session(&self) -> SessionKey {
@@ -289,7 +305,7 @@ impl<'a> ChannelOwner<'a> {
 
     /// The URI the stream was set up with.
     #[must_use]
-    pub const fn uri(&self) -> &'a Url {
-        self.uri
+    pub fn uri(&self) -> &Url {
+        &self.uri
     }
 }
