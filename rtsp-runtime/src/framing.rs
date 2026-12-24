@@ -209,7 +209,7 @@ impl StartLine {
             let next = match self.phase {
                 Phase::Method => match byte {
                     b' ' if self.pos > 0 => Some(Phase::Uri { len: 0 }),
-                    b'/' if &buf[..self.pos] == &VERSION_PREFIX[..VERSION_PREFIX.len() - 1] => {
+                    b'/' if buf[..self.pos] == VERSION_PREFIX[..VERSION_PREFIX.len() - 1] => {
                         Some(Phase::Major {
                             digits: 0,
                             request: false,
