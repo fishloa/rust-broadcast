@@ -105,11 +105,12 @@ enum Named {
 }
 
 impl Named {
-    fn read(headers: &HeaderReader<'_>) -> Self {
-        match headers.strict(HeaderName::Session, Session::parse) {
+    fn read(headers: &mut HeaderReader<'_>) -> Self {
+        let is_there = headers.text(&headers::SESSION).is_some();
+        match headers.value(HeaderName::Session, Session::parse) {
+            Some(session) => Self::Session(session.id().clone()),
+            None if is_there => Self::Unreadable,
             None => Self::Nothing,
-            Some(None) => Self::Unreadable,
-            Some(Some(session)) => Self::Session(session.id().clone()),
         }
     }
 }
@@ -127,7 +128,7 @@ impl Client {
         }
         let limits = self.config.limits.header;
         let mut headers = HeaderReader::new(request.as_ref(), &limits);
-        let named = Named::read(&headers);
+        let named = Named::read(&mut headers);
         let closes = headers.closes();
         let judged = self.judge(request, &named, &mut headers, now);
 

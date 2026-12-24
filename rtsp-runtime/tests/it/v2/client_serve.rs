@@ -276,6 +276,18 @@ fn about(host: &mut Host, session: SessionKey, cseq: u32) -> Option<RequestId> {
     told.request()
 }
 
+/// The identifier is what counts of the header.
+#[test]
+fn a_session_header_with_a_broken_parameter_still_names_the_session() {
+    let (mut host, session, _) = playing(1);
+    let headers = format!("CSeq: 1\nSession: {ID};timeout=soon\nNotify-Reason: end-of-stream");
+    let reply = host.reply(request("PLAY_NOTIFY", SERVER, &headers));
+    assert_eq!((reply.status, reply.header("Session")), (200, Some(ID)));
+    let events = host.events();
+    notification(&events, session);
+    assert_eq!(damage(&events)[0], "Session");
+}
+
 /// The host has no other way to know a request by its `CSeq`, which a 401 changes.
 #[test]
 fn an_end_of_stream_names_the_play_that_ended() {
