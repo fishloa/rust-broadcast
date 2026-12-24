@@ -836,3 +836,60 @@ fn one_nonce_in_two_realms_is_answered_in_each() {
     assert!(value.contains("realm=\"b\""), "{value}");
     assert_eq!(counts(core::slice::from_ref(&second), "n1"), [1]);
 }
+
+/// A PLAY is on its way when an answer redirects the session. If it takes effect, the server will not
+/// take one stream of a playing session away (455, App. B), so the clean-up asks for the whole
+/// session; if it fails, the streams go one by one as before.
+fn redirected_with_a_play_in_flight(play_succeeds: bool) -> Host {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 2);
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    play(&mut host, session, &uri(SERVER));
+    let sent = host.sent();
+    assert_eq!(
+        [sent[0].method.as_str(), sent[1].method.as_str()],
+        ["OPTIONS", "PLAY"]
+    );
+    host.answer(sent[0].cseq(), 302, "Location: rtsp://other.example/movie");
+    let first = host.sent_one();
+    assert_eq!(
+        (first.method.as_str(), first.uri.as_str()),
+        ("TEARDOWN", track(0).as_str())
+    );
+    let still = format!("Session: {ID}");
+    if play_succeeds {
+        host.answer(sent[1].cseq(), 200, &still);
+        host.answer(first.cseq(), 455, &still);
+    } else {
+        host.answer(sent[1].cseq(), 500, &still);
+        host.answer(first.cseq(), 200, &still);
+    }
+    host
+}
+
+#[test]
+fn a_redirected_session_whose_play_took_effect_is_torn_down_as_a_whole() {
+    let mut host = redirected_with_a_play_in_flight(true);
+    let whole = host.sent_one();
+    assert_eq!(
+        (whole.method.as_str(), whole.uri.as_str()),
+        ("TEARDOWN", SERVER)
+    );
+    assert_eq!(whole.header("Session"), Some(ID));
+    host.answer(whole.cseq(), 200, "");
+    assert_eq!(host.sent(), []);
+}
+
+#[test]
+fn a_redirected_session_whose_play_failed_is_torn_down_stream_by_stream() {
+    let mut host = redirected_with_a_play_in_flight(false);
+    let second = host.sent_one();
+    assert_eq!(
+        (second.method.as_str(), second.uri.as_str()),
+        ("TEARDOWN", track(1).as_str())
+    );
+    host.answer(second.cseq(), 200, "");
+    assert_eq!(host.sent(), []);
+}

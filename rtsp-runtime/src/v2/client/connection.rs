@@ -63,6 +63,9 @@ pub(super) struct Pending {
     pub(super) auth_retries: u8,
     /// The streams of a redirected session that are still to be torn down after this one.
     pub(super) rest: Vec<Arc<Url>>,
+    /// For that clean-up: the URI that takes the whole session, for a stream the server will not
+    /// tear down alone.
+    pub(super) aggregate: Option<Arc<Url>>,
     /// `None` when the clock cannot hold it.
     pub(super) answer_due: Option<Instant>,
 }
@@ -86,6 +89,7 @@ impl Pending {
             offer: None,
             auth_retries: 0,
             rest: Vec::new(),
+            aggregate: None,
             answer_due: None,
         }
     }

@@ -152,6 +152,20 @@ impl Ledger {
         streams
     }
 
+    /// The URI of a PLAY or PAUSE that is not about a stream, if one was sent and may have taken
+    /// effect: the aggregate control URI, which no answer has confirmed yet.
+    pub(super) fn unconfirmed_aggregate(&self) -> Option<Arc<Url>> {
+        let streams = self.possible_streams();
+        self.steps
+            .iter()
+            .rev()
+            .find(|step| {
+                matches!(step.operation, Operation::Play | Operation::Pause)
+                    && !streams.contains(&step.uri)
+            })
+            .map(|step| Arc::clone(&step.uri))
+    }
+
     /// The session if only the accepted requests count.
     pub(super) fn believed(&self) -> Standing {
         self.after(false)

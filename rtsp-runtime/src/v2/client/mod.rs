@@ -477,6 +477,7 @@ impl Client {
             offer: outgoing.offer,
             auth_retries: 0,
             rest: Vec::new(),
+            aggregate: None,
             answer_due: None,
         };
         self.send(pending, now)?;
@@ -1033,8 +1034,18 @@ impl Client {
         } else if pending.purpose == Purpose::Cleanup {
             let is_over = status == StatusCode::SessionNotFound
                 || status.is_success() && read.session.is_none();
-            if !is_over {
-                self.leave_next(pending.named, pending.rest, now);
+            let is_alone_refused = matches!(
+                status,
+                StatusCode::MethodNotValidInThisState | StatusCode::OnlyAggregateOperationAllowed
+            );
+            match pending.aggregate {
+                Some(aggregate) if is_alone_refused && *aggregate != *pending.uri => {
+                    self.leave_next(pending.named, vec![aggregate], None, now);
+                }
+                _ if !is_over => {
+                    self.leave_next(pending.named, pending.rest, pending.aggregate, now);
+                }
+                _ => {}
             }
         }
         if let Some(error) = refused {
@@ -1211,16 +1222,27 @@ impl Client {
         let Some(entry) = self.sessions.get(&session) else {
             return;
         };
-        let uris = match &entry.aggregate {
-            Some(aggregate) => vec![Arc::clone(aggregate)],
-            None => entry.ledger.possible_streams(),
+        let (uris, aggregate) = match &entry.aggregate {
+            Some(aggregate) => (vec![Arc::clone(aggregate)], None),
+            None => (
+                entry.ledger.possible_streams(),
+                entry.ledger.unconfirmed_aggregate(),
+            ),
         };
-        self.leave_next(entry.id.clone(), uris, now);
+        self.leave_next(entry.id.clone(), uris, aggregate, now);
     }
 
-    /// Tears down the first of `uris`, and the others after its answer. Without a number left to do
-    /// so, the server finds out by its timeout.
-    fn leave_next(&mut self, id: Option<SessionToken>, mut uris: Vec<Arc<Url>>, now: Instant) {
+    /// Tears down the first of `uris`, and the others after its answer. A server that will not take a
+    /// stream down by itself (455 or 460, which is so while a PLAY the client sent has taken effect)
+    /// is asked once more with `aggregate`, RFC 7826 App. B. Without a number left to do so, the
+    /// server finds out by its timeout.
+    fn leave_next(
+        &mut self,
+        id: Option<SessionToken>,
+        mut uris: Vec<Arc<Url>>,
+        aggregate: Option<Arc<Url>>,
+        now: Instant,
+    ) {
         if uris.is_empty() {
             return;
         }
@@ -1228,6 +1250,7 @@ impl Client {
         let pending = Pending {
             named: id,
             rest: uris,
+            aggregate,
             ..Pending::own(Purpose::Cleanup, Method::Teardown, uri, None)
         };
         let _ = self.send(pending, now);
