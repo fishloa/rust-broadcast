@@ -377,7 +377,7 @@ impl Server {
         let limits = &self.config.limits;
         let entry = self.connections.get(&connection);
         let own = entry.map_or(0, |entry| entry.sessions.len());
-        if self.sessions.len() >= limits.engine.max_sessions
+        if self.sessions.len().saturating_add(self.reserved) >= limits.engine.max_sessions
             || own >= limits.max_sessions_per_connection
         {
             return Err(Reply::new(StatusCode::ServiceUnavailable).because("too many sessions"));
@@ -524,7 +524,7 @@ impl Server {
         let Some(entry) = self.sessions.get_mut(&session) else {
             return;
         };
-        let Some(at) = entry.streams.iter().position(|stream| stream.key == *uri) else {
+        let Some(at) = entry.streams.iter().position(|stream| stream.place == *uri) else {
             return;
         };
         let stream = entry.streams.remove(at);

@@ -352,6 +352,30 @@ fn a_config_refuses_what_no_server_can_run_with() {
     assert!(config().with_server_header("a\r\nb").is_err());
 }
 
+/// The numbers of the presets, and what RFC 7826 §10.3 and §10.4 give.
+#[test]
+fn the_presets() {
+    use broadcast_core::Profile;
+    use rtsp_runtime::v2::{Rtsp2Limits, Rtsp2ServerLimits};
+    let caps = Profile::ALL.map(|profile| {
+        let limits = Rtsp2ServerLimits::for_profile(profile);
+        assert_eq!(limits.engine, Rtsp2Limits::for_profile(profile));
+        [
+            limits.max_connections,
+            limits.max_sessions_per_connection,
+            limits.max_queued_requests,
+        ]
+    });
+    assert_eq!(
+        caps,
+        [[8, 2, 5], [32, 4, 10], [1024, 16, 20], [4096, 64, 64]]
+    );
+    let timings = Rtsp2ServerTimings::rfc7826();
+    assert_eq!(timings.continue_interval, Duration::from_secs(5));
+    assert_eq!(timings.message_timeout, Duration::from_secs(10));
+    assert_eq!(timings.linger, Duration::from_secs(10));
+}
+
 // --- OPTIONS and parameters -------------------------------------------------
 
 #[test]

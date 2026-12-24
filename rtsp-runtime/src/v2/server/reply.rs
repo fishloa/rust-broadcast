@@ -50,7 +50,7 @@ pub(super) struct Reply {
     pub(super) session: Option<SessionHandle>,
     /// Whether `Session` is to have the timeout, which only a SETUP response may (§10.5).
     pub(super) tells_timeout: bool,
-    pub(super) headers: Headers,
+    pub(super) fields: Headers,
     pub(super) body: Option<Body>,
 }
 
@@ -60,7 +60,7 @@ impl Reply {
             status,
             session: None,
             tells_timeout: false,
-            headers: Headers::new(),
+            fields: Headers::new(),
             body: None,
         }
     }
@@ -77,12 +77,12 @@ impl Reply {
     }
 
     pub(super) fn with(mut self, name: WireName, value: impl ToString) -> Self {
-        self.headers.push((name, value.to_string()));
+        self.fields.push((name, value.to_string()));
         self
     }
 
     pub(super) fn with_all(mut self, headers: Headers) -> Self {
-        self.headers.extend(headers);
+        self.fields.extend(headers);
         self
     }
 
@@ -145,8 +145,8 @@ impl Reply {
             closes.then(|| (headers::CONNECTION, "close".to_owned())),
         ];
         let mut response = Response::builder(version, self.status.to_wire());
-        let common = common.into_iter().flatten().chain(echo.headers.clone());
-        for (name, value) in common.chain(self.headers) {
+        let common = common.into_iter().flatten().chain(echo.repeated.clone());
+        for (name, value) in common.chain(self.fields) {
             response = response.header(name, value);
         }
         let mut bytes = Vec::new();

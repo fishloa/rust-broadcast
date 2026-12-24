@@ -85,7 +85,7 @@ impl Server {
         let ask = ask.ok_or(ServerError::UnknownRequest(request))?;
         let (reply, effect) = self.check(request.connection, ask, answer.into())?;
         let token = match (&effect, ask) {
-            (Effect::Setup(_), Ask::Setup(ask)) if ask.is_new_session => Some(self.new_token()?),
+            (Effect::Setup(_), ask) if ask.makes_session() => Some(self.new_token()?),
             _ => None,
         };
         let entry = self.connections.get_mut(&request.connection);
@@ -95,6 +95,7 @@ impl Server {
         let super::connection::Work::AtHost(ask) = &waiting.work else {
             return Err(ServerError::UnknownRequest(request));
         };
+        self.reserved -= usize::from(ask.makes_session());
         if let Some(session) = ask.session() {
             self.release(session);
         }
@@ -135,7 +136,7 @@ impl Server {
                     status: refusal.status,
                     session: refusal.session,
                     tells_timeout: false,
-                    headers: refusal.headers.clone(),
+                    fields: refusal.fields.clone(),
                     body: refusal.body.clone(),
                 };
                 Ok((reply.with_all(position.headers()), Effect::None))
@@ -151,7 +152,7 @@ impl Server {
                 check_range(session, &answer.position.range, None)?;
                 let mut error = answer.error;
                 error
-                    .headers
+                    .fields
                     .retain(|(name, _)| *name != headers::MEDIA_RANGE);
                 let reply = self.error(ask, error);
                 Ok((reply.with_all(answer.position.headers()), Effect::None))
@@ -215,7 +216,7 @@ impl Server {
             reply = reply.with(headers::ALLOW, allowed(&ask.method(), state));
         }
         reply.body = error.body;
-        reply.with_all(error.headers)
+        reply.with_all(error.fields)
     }
 
     fn check_setup(
@@ -347,7 +348,7 @@ impl Server {
         let stream = Stream {
             handle: ask.stream,
             uri: ask.uri.clone(),
-            key: canonical(&ask.uri),
+            place: canonical(&ask.uri),
             transport: answer.transport,
             carrier: channels.map(|_| connection),
         };

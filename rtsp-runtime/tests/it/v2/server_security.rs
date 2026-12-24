@@ -607,6 +607,37 @@ fn every_limit_is_the_callers_and_holds() {
     bench.accept(4);
 }
 
+/// A session that the host has still to agree to has its place among the others.
+#[test]
+fn sessions_in_the_making_count() {
+    let engine = limits().engine.with_max_sessions(2);
+    let config = ServerConfig::new(limits().with_engine(engine), Rtsp2ServerTimings::rfc7826());
+    let mut bench = Bench::new(counted(config.unwrap()));
+    (1..=5).for_each(|number| bench.accept(number));
+    let status = |bench: &mut Bench, number| {
+        let got = bench.responses(number);
+        got.first().map(|got| got.status)
+    };
+    bench.ready(1, 1);
+    bench.send(2, &setup(0, TCP));
+    bench.send(3, &setup(0, TCP));
+    assert_eq!(
+        (status(&mut bench, 2), status(&mut bench, 3)),
+        (None, Some(503))
+    );
+    // The place is free again when nothing comes of it: with its connection, or refused.
+    bench.server.on_closed(conn(2), bench.now).unwrap();
+    bench.events();
+    bench.send(4, &setup(0, TCP).replace("movie", "other"));
+    bench.send(3, &setup(0, TCP));
+    assert_eq!(status(&mut bench, 3), Some(503));
+    bench.serve();
+    assert_eq!(status(&mut bench, 4), Some(404));
+    assert_eq!(bench.ask(3, &setup(0, TCP)).status, 200);
+    assert_eq!(bench.ask(5, &setup(0, TCP)).status, 503);
+    assert_eq!(bench.server.sessions().count(), 2);
+}
+
 fn small() -> Bench {
     let transport = limits()
         .engine
@@ -714,7 +745,8 @@ fn the_work_is_proportional_to_the_input() {
         input.into_bytes()
     };
     const SIZE: usize = 40_000;
-    let makers: [(&str, &dyn Fn(usize) -> Vec<u8>); 9] = [
+    type Make<'a> = &'a dyn Fn(usize) -> Vec<u8>;
+    let makers: [(&str, Make<'_>); 9] = [
         ("short headers", &head("a:\r\n")),
         ("Require", &head("Require: a\r\n")),
         ("Session", &head("Session: a\r\n")),

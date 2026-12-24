@@ -25,8 +25,15 @@ const CONTENT_LENGTH: &str = "Content-Length";
 const VERSION_2: &str = "RTSP/2.0";
 
 /// A header block as received: a start line and header lines, CRLF at the end of each.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Head(String);
+
+/// It may hold credentials and a session identifier.
+impl core::fmt::Debug for Head {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "Head({} bytes)", self.0.len())
+    }
+}
 
 /// The first header line of `rest` with its continuation lines, and what is behind it.
 fn next_line(rest: &str) -> Option<(&str, &str)> {

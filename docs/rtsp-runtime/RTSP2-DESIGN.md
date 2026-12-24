@@ -48,6 +48,11 @@ Shared, each with one implementation used by both versions:
 - **401 retry**, extracted so that both clients call it.
 - **Receive loop of a client** (`Inlet`, extracted in PR 3): the buffer over the framer, junk runs and byte offsets.
 
+The 2.0 server does not read through the `Framer`. It shares the search for the end of the head, the buffer, the `$`
+frames and the one call of `Message::parse`, and has its own rules for the rest, because it has to answer what the
+framer gives up on (505 before the codec sees the version, 400 with the `CSeq`, 413, 414), to see repeated header lines,
+of which `rtsp-types` keeps one, and to be stricter about where a message ends (section 5).
+
 Deliberately not shared: `SessionState`, `TransportSpec`, `SessionHeader`, `SessionId` (64-bit hex, where §4.3
 recommends 128 bits) and `PlayPlan`'s base-URI rule. `PlayPlan` appends a slash to a request-URL base as a 1.0 interop
 choice; 2.0 mandates plain RFC 3986 resolution (App. D.1.1). The rest of the plan is reused, with the base rule passed in.
@@ -70,10 +75,18 @@ Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): cl
   `open(Startup)` says beforehand whether a session is pipelined, because the first SETUP already has to carry
   `Pipelined-Requests`. A request is named by a `RequestId`, which a retry after a 401 keeps, where its `CSeq` changes.
 - `v2::Server`: many connections and one session table, because a session may be driven from a new connection (§10.2).
-  Inputs: `on_accept(conn, peer, now)`, `on_data(conn, bytes, now)`, `on_closed(conn, now)`.
+  Inputs: `on_accept(conn, peer, security, now)`, `on_data(conn, bytes, now)`, `on_closed(conn, now)`. `security` is
+  there because Basic and Bearer may come over TLS only (§19.1). The host names connections; sessions and streams have
+  handles of the server's, so that the identifier on the wire, which is a secret, is in no event.
 - The server answers protocol questions itself. For DESCRIBE, SETUP, PLAY, PAUSE and parameters it emits an event with a
   request handle, and the host replies through typed answers (`SetupAnswer`, `PlayAnswer`, ...). Their constructors take
-  the headers the RFC makes mandatory, so an answer without them cannot be built.
+  the headers the RFC makes mandatory, so an answer without them cannot be built. What depends on the session or the
+  request (a `Media-Range` for live media, the format of a `Range`) is checked by `respond`, which refuses the answer and
+  leaves the request open. OPTIONS about a resource is asked too, since only the host knows whether the resource is
+  there and which methods it allows (§13.1).
+- An error to a PLAY has to tell the position of the session (§13.4.1: `Range`, and `Media-Range` for media that is
+  retained), which only the host knows. So a PLAY that the engine refuses in an existing session is an event as well,
+  `PlayRefused`, answered with a `Position`, and the host's own errors to a PLAY are a `PlayErrorAnswer` with one.
 - Wall time enters through `set_wall_clock(utc, now)`. A message that must carry `Date` (§13.5.2, §13.10) is a typed
   error until it is set.
 
@@ -129,6 +142,8 @@ again whose session is gone, or a SETUP that would now arrive behind such a TEAR
 | ANNOUNCE, RECORD | supported | removed: 501 with `Public` (App. I.1, §13, §18 Figure 3) |
 | PLAY in Play | keeps state | replaces the current range at once, or extends it when the start is implicit (§13.4.3) |
 | PAUSE in Ready | 455 | 200 with the pause point (§13.6) |
+| PLAY, PAUSE or TEARDOWN with a URI that is not in the session | not checked | 404 (§17.4.5). Which URI is the aggregate the host says in its answer to the first SETUP; without one the session takes one stream and a second SETUP gets 459 (§13.3) |
+| PLAY when the connection of an interleaved stream is gone | n/a | 464 (§17.4.28), until a SETUP gives the stream another transport |
 | PLAY or PAUSE on one stream of several | accepted | 460 (§13.4.2, §13.6); with one stream both URIs work (App. A.5) |
 | SETUP in Play | accepted | new stream: 455. Known stream: the host allows a transport change or 455 (§13.3.1) |
 | TEARDOWN of one stream | ends the session | Ready: removes the stream. Play with several: 455 (App. B) |
@@ -207,6 +222,11 @@ Typed model, all with private or checked fields:
 A client reads best-effort: a missing or unusable header becomes a `Damage` report and playback continues. That is
 needed in practice; see the GStreamer deviations below. A server refuses a malformed request with the RFC's status.
 
+The server reads one header more loosely than the grammar: `Pipelined-Requests` may have up to 19 digits, where
+§20.2.3 has `1*8DIGIT`. GStreamer 1.28.10 sends a random 32-bit number, so nine or ten digits nine times out of ten, and
+all that a server does with it is to compare it. A header that is not a list and comes twice is 400 if the server acts
+on it, `Session` 454 (§17.4.18), `Content-Length` 400 with the end of the connection.
+
 Both are one parser, and the line between the modes is the grammar. Text outside it goes through one function, which
 records it in `Reading::BestEffort` and returns it as the error in `Reading::Strict`. A part inside the grammar that
 cannot be used (a value out of range, a second value for one property) is left out and reported in both, so a server
@@ -235,8 +255,16 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   with the session, and ignores the header when `Session` is present. If a pipelined SETUP fails, the PLAY still runs:
   the client reports each outcome and does not send PAUSE by itself.
 - **Order (§12).** The server handles one request per connection at a time and answers in order. While the host works on
-  one, later requests wait in a bounded queue; when it is full the engine asks the host to stop reading. Responses to our
-  own requests bypass the queue, or both sides could deadlock (§10.2).
+  one, later requests wait in a bounded queue; when it is full, by number or by bytes, the engine asks the host to stop
+  reading. Responses to our own requests bypass the queue, or both sides could deadlock (§10.2). The same holds for a
+  session: a request in one that the host is working on for another connection waits, and connections take turns. Every
+  request that waits gets a 100 at five seconds and every five after (§10.4), not only the first, because a client counts
+  its ten seconds for each.
+- **Where a message ends.** A proxy in front of the server may read the same bytes. So the server takes CRLF only as a
+  line end (§5), and answers a head with another one, with a line that is no header, or with a `Content-Length` that is
+  repeated or no plain number, with 400 and closes. Any other fault is answered and the connection goes on (§10.3).
+- **A connection that ends.** A request without its answer has not happened: the host gets `Cancelled`, and a first SETUP
+  leaves no session. A connection without a session is closed after the linger of §10.3, also one that never had any.
 - **`CSeq`** is one series per direction and connection (§18.20). The client pairs by number, never by order.
 - **Reconnect (§10.4).** Unanswered requests are returned to the caller as lost, never resent by the engine. On a new
   connection the engine sends one keep-alive per session, so the server learns which connection to use.
@@ -246,9 +274,13 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   unsupported parameter format, discards an unexpected body, and handles `text/parameters` (App. F).
 - **Feature tags (§11).** An unknown `Require` tag gets 551 with `Unsupported`, and `Supported` is answered whenever it is
   received. The server accepts and advertises `play.basic` from PR 6, when the playback
-  side is complete. `play.scale`, `play.speed` and `setup.rtp.rtcp.mux` are offered
+  side is complete. Until then a client that requires it, as App. A.1 to A.3 do, gets 551 with `Unsupported: play.basic`,
+  unless the host names the feature itself. `play.scale`, `play.speed` and `setup.rtp.rtcp.mux` are offered
   only when the host adds them. The client sends `Supported`, not `Require: play.basic`, because GStreamer refuses it.
-- **Destinations (§18.54, §21.2.1).** A `dest_addr` host other than the connection's peer gets 463. There is no override.
+- **Destinations (§18.54, §21.2.1).** A unicast `dest_addr` host other than the connection's peer gets 463. There is no
+  override, and one such specification is enough, whatever else is offered: §18.54 says MUST. A multicast specification
+  has to name a group, or gets 463 as well. Whether the media may go to that group the host decides: App. A.6 has the
+  client repeat the group of the description, and the engine does not know the description.
 - **Authentication (§19.1).** The 2.0 client refuses to send Basic credentials on a connection the host has not marked as
   TLS. The count of a Digest nonce goes on across the retries of a pipeline and when the server comes back to a nonce.
   `qop=auth-int` is not answered: `http-auth` 0.1.10 computes it wrongly (RFC 7616 §3.4.3).
@@ -278,8 +310,9 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 **Every number is the caller's.** `v2::Rtsp2Limits` has the caps on sessions and on streams per session, each scaled by
 the profile presets, and holds the `RtspLimits` (head, backlog, unanswered requests, 401 retries) and the
 `HeaderLimits` (section 4). `Rtsp2Timings` holds the response timeout (§10.4); its one named preset cites that section.
-The server adds its cap on connections, its 100 Continue interval (§10.4) and its linger after TEARDOWN (§10.3) in PR 5,
-when something uses them. Events and actions are not capped: the host reads them after every call, and one call makes
+`Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection and queued
+requests; `Rtsp2ServerTimings` has the 100 Continue interval (§10.4), the time for the next part of a message and the
+linger (§10.3). Events and actions are not capped: the host reads them after every call, and one call makes
 them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a host reads the
 connection in pieces of a bounded size.
 
@@ -330,6 +363,7 @@ daemon was running for PR 3 either. If they do not work, the job has to run on m
 | `Connection: close` in the answer to the TEARDOWN of the last session | The end of a connection announced by the server |
 | UDP SETUP with `dest_addr` answered with the 1.0 parameter `server_port` | Interleaved only, not UDP |
 | No `Accept-Ranges`, `Media-Range` or `Seek-Style`; `Range: npt=now-` in a PLAY answer; 1.0-style `RTP-Info`; no `Range` after PAUSE; `Session` kept after TEARDOWN | Proves the client's best-effort reading. 1.0-style `RTP-Info` has no SSRC and no quotes, so it is refused whole |
+| As a client: SETUPs in a pipeline with a `Pipelined-Requests` of up to ten digits, then PLAY with the `Session`, all four formats of `Accept-Ranges`, no `Range` | The server's reading of a real client |
 | 551 for `play.basic`; `Supported` unanswered; 400 to GET_PARAMETER header queries and to RECORD | Not feature tags or queries |
 
 Its [implementation record](https://bugzilla.gnome.org/show_bug.cgi?id=781446) says PLAY_NOTIFY, the new REDIRECT and

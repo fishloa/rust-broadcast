@@ -570,7 +570,7 @@ impl Position {
 #[derive(Debug, Clone)]
 pub struct ErrorAnswer {
     pub(super) status: StatusCode,
-    pub(super) headers: Headers,
+    pub(super) fields: Headers,
     pub(super) body: Option<Body>,
 }
 
@@ -578,7 +578,7 @@ impl ErrorAnswer {
     fn with_header(status: StatusCode, name: WireName, value: impl ToString) -> Self {
         Self {
             status,
-            headers: vec![(name, value.to_string())],
+            fields: vec![(name, value.to_string())],
             body: None,
         }
     }
@@ -612,7 +612,7 @@ impl ErrorAnswer {
         }
         Ok(Self {
             status,
-            headers: Headers::new(),
+            fields: Headers::new(),
             body: None,
         })
     }
@@ -651,10 +651,10 @@ impl ErrorAnswer {
         extent.check()?;
         let mut answer = Self {
             status: StatusCode::InvalidRange,
-            headers: Headers::new(),
+            fields: Headers::new(),
             body: None,
         };
-        extent.write(&mut answer.headers);
+        extent.write(&mut answer.fields);
         Ok(answer)
     }
 

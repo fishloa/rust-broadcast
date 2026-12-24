@@ -359,6 +359,12 @@ test = false
 doc  = false
 
 [[bin]]
+name = "rtsp2_server"
+path = "fuzz_targets/rtsp2_server.rs"
+test = false
+doc  = false
+
+[[bin]]
 name = "rtsp_headers"
 path = "fuzz_targets/rtsp_headers.rs"
 test = false

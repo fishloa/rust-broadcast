@@ -141,6 +141,11 @@ pub const TABLE: &[Crate] = &[
                 "its `credentials` is a broadcast_auth::Credentials and its `authenticator` an Authenticator, both with a Debug that redacts the secret",
             ),
             (
+                "src/v2/server/event.rs",
+                "ServerEvent",
+                "its `request` is a Ticket, two numbers that name an open request to the host",
+            ),
+            (
                 "src/v2/client/connection.rs",
                 "Pending",
                 "its `headers` are those of the caller; `Authorization` is computed when the request is written and never stored (client_credentials.rs pins it)",

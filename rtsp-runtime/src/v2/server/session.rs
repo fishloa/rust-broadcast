@@ -36,7 +36,8 @@ pub(super) struct Stream {
     pub(super) handle: StreamHandle,
     /// As in the SETUP, which is how `RTP-Info` has to name it (§18.45).
     pub(super) uri: Url,
-    pub(super) key: Url,
+    /// In its [`canonical`] form.
+    pub(super) place: Url,
     pub(super) transport: TransportSpec,
     /// The connection its interleaved channels are on.
     pub(super) carrier: Option<ConnectionId>,
@@ -72,7 +73,7 @@ pub(super) struct Session {
 
 impl Session {
     pub(super) fn stream(&self, uri: &Url) -> Option<&Stream> {
-        self.streams.iter().find(|stream| stream.key == *uri)
+        self.streams.iter().find(|stream| stream.place == *uri)
     }
 
     /// What `uri`, in its [`canonical`] form, stands for in this session.

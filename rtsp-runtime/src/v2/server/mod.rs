@@ -69,6 +69,8 @@ pub struct Server {
     /// Closed by the server, and not yet by the host.
     closing: BTreeSet<ConnectionId>,
     sessions: BTreeMap<SessionHandle, Session>,
+    /// How many first SETUPs the host is working on. Each has its place among the sessions.
+    reserved: usize,
     tokens: HashMap<SessionToken, SessionHandle>,
     streams: BTreeMap<StreamHandle, SessionHandle>,
     /// When a connection is due, for the first one to be found without looking at all.
@@ -110,6 +112,7 @@ impl Server {
             connections: BTreeMap::new(),
             closing: BTreeSet::new(),
             sessions: BTreeMap::new(),
+            reserved: 0,
             tokens: HashMap::new(),
             streams: BTreeMap::new(),
             timers: BTreeSet::new(),
@@ -381,6 +384,12 @@ impl Server {
         if let Some(due) = entry.due {
             self.timers.remove(&(due, connection));
         }
+        let awaited = entry
+            .blocked_on
+            .and_then(|session| self.sessions.get_mut(&session));
+        if let Some(session) = awaited {
+            session.waiters.retain(|waiter| *waiter != connection);
+        }
         for waiting in &entry.queue {
             if let Work::AtHost(ask) = &waiting.work {
                 let ticket = Ticket {
@@ -388,6 +397,7 @@ impl Server {
                     number: waiting.number,
                 };
                 self.events.push_back(ServerEvent::Cancelled(ticket));
+                self.reserved -= usize::from(ask.makes_session());
                 if let Some(session) = ask.session() {
                     self.release(session);
                 }
@@ -554,7 +564,7 @@ impl Server {
         let Some(entry) = self.connections.get_mut(&connection) else {
             return false;
         };
-        if entry.is_blocked || entry.queue.front().is_none_or(Waiting::is_at_host) {
+        if entry.blocked_on.is_some() || entry.queue.front().is_none_or(Waiting::is_at_host) {
             return false;
         }
         let Some(mut waiting) = entry.pop() else {
@@ -583,7 +593,7 @@ impl Server {
                     session.waiters.push(connection);
                 }
                 if let Some(entry) = self.connections.get_mut(&connection) {
-                    entry.is_blocked = true;
+                    entry.blocked_on = Some(session);
                     entry.unpop(waiting);
                 }
                 return false;
@@ -624,6 +634,7 @@ impl Server {
 
     fn ask(&mut self, ticket: Ticket, mut waiting: Waiting, ask: Ask, event: ServerEvent) {
         let session = ask.session();
+        self.reserved += usize::from(ask.makes_session());
         waiting.work = Work::AtHost(ask);
         if let Some(session) = session.and_then(|key| self.sessions.get_mut(&key)) {
             session.busy = Some(ticket);
@@ -761,7 +772,7 @@ impl Server {
         session.busy = None;
         for connection in core::mem::take(&mut session.waiters) {
             if let Some(entry) = self.connections.get_mut(&connection) {
-                entry.is_blocked = false;
+                entry.blocked_on = None;
                 self.ready.push_back(connection);
             }
         }

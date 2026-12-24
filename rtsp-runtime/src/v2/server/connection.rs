@@ -25,7 +25,8 @@ pub(super) struct Echo {
     pub(super) cseq: Option<CSeq>,
     /// Whether the request was in RTSP 1.0, which must not be answered in 2.0 (App. H).
     pub(super) is_version_1: bool,
-    pub(super) headers: Headers,
+    /// Headers of the request that the response has too.
+    pub(super) repeated: Headers,
     pub(super) wants_supported: bool,
     pub(super) wants_close: bool,
 }
@@ -44,7 +45,7 @@ impl Echo {
         // as good as not there (§18.33).
         let has_session = head.values(HeaderName::Session.name()).next().is_some();
         let pipeline = (!has_session).then_some(HeaderName::PipelinedRequests);
-        let headers = [HeaderName::Timestamp, HeaderName::ProxySupported]
+        let repeated = [HeaderName::Timestamp, HeaderName::ProxySupported]
             .into_iter()
             .chain(pipeline)
             .filter_map(|header| {
@@ -55,7 +56,7 @@ impl Echo {
         Self {
             cseq: cseq.map(|cseq| *cseq.value()),
             is_version_1: version == Some(Family::Rtsp1),
-            headers: headers.collect(),
+            repeated: repeated.collect(),
             wants_supported: head.values(HeaderName::Supported.name()).next().is_some(),
             wants_close: closes.is_some_and(|closes| closes.value().closes()),
         }
@@ -67,7 +68,7 @@ impl Echo {
     pub(super) fn for_interim(&self) -> Self {
         Self {
             cseq: self.cseq,
-            headers: self.headers.clone(),
+            repeated: self.repeated.clone(),
             ..Self::default()
         }
     }
@@ -129,6 +130,11 @@ impl Ask {
         }
     }
 
+    /// Whether a success makes a new session.
+    pub(super) const fn makes_session(&self) -> bool {
+        matches!(self, Self::Setup(ask) if ask.is_new_session)
+    }
+
     pub(super) const fn method(&self) -> Method {
         match self {
             Self::Options { .. } => Method::Options,
@@ -182,8 +188,8 @@ pub(super) struct Connection {
     pub(super) is_stopped: bool,
     /// Nothing more is read: the last request is in the queue.
     pub(super) is_doomed: bool,
-    /// The first request waits for a session that is busy with one of another connection.
-    pub(super) is_blocked: bool,
+    /// The session the first request waits for, which is busy with one of another connection.
+    pub(super) blocked_on: Option<SessionHandle>,
     /// When the client was heard last, or could speak again.
     pub(super) heard_at: Instant,
     /// When anything happened last.
@@ -209,7 +215,7 @@ impl Connection {
             channels: BTreeMap::new(),
             is_stopped: false,
             is_doomed: false,
-            is_blocked: false,
+            blocked_on: None,
             heard_at: now,
             active_at: now,
             due: None,
