@@ -20,6 +20,11 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     let packets = packets(body);
+    for payload in &packets {
+        let _ = h264::unit_start(payload);
+        let _ = h265::unit_start(payload);
+        let _ = aac::unit_start(payload);
+    }
     let _ = h264::reassemble(&packets);
     let _ = h265::reassemble(&packets);
     let _ = aac::reassemble(&packets);
@@ -42,20 +47,25 @@ fuzz_target!(|data: &[u8]| {
     }
     let _ = h264::stap_a(&packets);
     if let Ok(fragments) = h265::fu(body, budget) {
-        let packets: Vec<Vec<u8>> = fragments
+        // An access unit delimiter first: a unit that begins with a later slice
+        // of a picture is one that lost its start.
+        let delimiter = vec![0x46, 0x01, 0x50];
+        let payloads = fragments
             .iter()
+            .map(|fragment| [&fragment.head[..], &body[fragment.range.clone()]].concat());
+        let packets: Vec<Vec<u8>> = core::iter::once(delimiter.clone())
+            .chain(payloads)
             .enumerate()
-            .map(|(n, fragment)| {
+            .map(|(n, payload)| {
                 let mut packet = vec![0x80, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
                 packet[2..4].copy_from_slice(&(n as u16).to_be_bytes());
-                packet.extend_from_slice(&fragment.head);
-                packet.extend_from_slice(&body[fragment.range.clone()]);
+                packet.extend_from_slice(&payload);
                 packet
             })
             .collect();
         let units = h265::reassemble(&packets).unwrap();
         assert_eq!(units.len(), 1);
-        assert_eq!(units[0].nals, [body]);
+        assert_eq!(units[0].nals, [&delimiter[..], body]);
     }
     if let Ok(payload) = h265::ap(&packets) {
         assert!(h265::Payload::parse(&payload).is_ok());

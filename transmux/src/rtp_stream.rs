@@ -114,7 +114,7 @@
 //!   - the first packet of a post-seek run is the one that *arms* `bad_seq`, so
 //!     it is discarded (§A.1 returns 0 for it). A run whose first packet was an
 //!     FU-A start therefore loses that fragment, which damages the access unit
-//!     it belonged to (`RtpLossEvent::DamagedAccessUnit`); the run itself
+//!     it belonged to ([`RtpLossEvent::DroppedAccessUnit`]); the run itself
 //!     continues from its second packet.
 //! - **Wild jump needing confirmation** (§A.1: ahead of `max_seq` by
 //!   `MAX_DROPOUT` or more, or behind by more than `MAX_MISORDER`): the packet
@@ -131,8 +131,8 @@
 //!   reorder buffer is cleared, and the track's timestamp origin is
 //!   re-established — the new run's timeline does not inherit a delta measured
 //!   across the discontinuity, because each source instance's RTP clock origin
-//!   is random (§5.1). No [`RtpLossEvent`]: the sender renumbered, nothing was
-//!   lost. Because §A.1's `init_seq` is all that carries over, the *next* run
+//!   is random (§5.1). No [`RtpLossEvent::SequenceGap`]: the sender renumbered,
+//!   nothing was lost. Because §A.1's `init_seq` is all that carries over, the *next* run
 //!   is an ordinary source from then on — nothing about the seam bounds it,
 //!   so a run of any length (including one that wraps past the old numbering)
 //!   is delivered in full, and a second seek resyncs the same way.

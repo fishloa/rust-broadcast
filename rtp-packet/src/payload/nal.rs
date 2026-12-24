@@ -232,10 +232,10 @@ pub(crate) fn reassemble_with<T>(
     if let Some(at) = unreported_gap {
         damage.push(unit_dropped(GAP_ONLY_WHAT, at));
     }
-    if boundaries.end_is_missing() {
-        if let Some(cut) = open.discard() {
-            damage.push(named_unit_dropped(format.gap_what, last, cut));
-        }
+    if boundaries.end_is_missing()
+        && let Some(cut) = open.discard()
+    {
+        damage.push(named_unit_dropped(format.gap_what, last, cut));
     }
     close(&mut open, last, format, &mut units, &mut damage);
     Ok(Reassembly { units, damage })
