@@ -6,6 +6,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The 1.0 client's events no longer depend on where a TCP read ends (#5146). A server request whose method has an underscore (`GET_PARAMETER`, `SET_PARAMETER`, `PLAY_NOTIFY`, any RFC 2616 token) is a message however it is split, never junk. Junk with no `$` after it no longer discards the messages behind it: the client resumes at the next `$`, plausible request or status line. A start line counts only when it is a whole request line (`Method SP URI SP RTSP/x.y`) or a status line through the status code, so binary junk and a bare token line do not make a message. Line ends between messages are skipped as by the server. `Damage` byte offsets after a head with bare LF or CR line ends count the bytes received, not the rewritten head. A run of junk is one report however many reads it spans within a call; a junk run of a whole head or more is still the framing error. Drops the `memchr` dependency.
+- Documentation builds without the `tokio` feature (links to `AsyncRtspClient`, `AsyncRtspServer`, `io` and `tls` were broken).
+
 ## [0.16.1] - 2026-12-19
 ### Added
 

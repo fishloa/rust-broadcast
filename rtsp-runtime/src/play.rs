@@ -2,7 +2,7 @@
 //! (RFC 2326 §10.2, §10.4, §10.5, Appendix C.1.1, §12.39).
 //!
 //! [`PlayPlan`] holds no socket and reads no clock. A driver (the tokio
-//! [`AsyncRtspClient::start_play`](crate::AsyncRtspClient::start_play), or a
+//! `AsyncRtspClient::start_play`, or a
 //! sans-IO host such as `broadcast-client`) plans from the `DESCRIBE` answer,
 //! sends each [`PlannedSetup`] in order, hands every `SETUP` answer's
 //! negotiated `Transport` to [`PlayPlan::accept_setup`], then sends `PLAY` to
