@@ -210,15 +210,20 @@ const HVCC_AVG_FRAME_RATE_UNSPEC: u16 = 0;
 /// `min_spatial_segmentation_idc` 0: no limit signalled.
 #[cfg(feature = "hevc")]
 const HVCC_MIN_SPATIAL_SEGMENTATION_UNSPEC: u16 = 0;
-/// `numTemporalLayers` of a record built from one SPS.
+/// `numTemporalLayers` 0: unknown. Written when the SPS states more layers than
+/// the three-bit field holds, which ITU-T H.265 §7.4.3.2.1 does not allow.
 #[cfg(feature = "hevc")]
-const HVCC_NUM_TEMPORAL_LAYERS: u8 = 1;
+const HVCC_NUM_TEMPORAL_LAYERS_UNKNOWN: u8 = 0;
+/// Most layers the three-bit `numTemporalLayers` can state.
+#[cfg(feature = "hevc")]
+const HVCC_NUM_TEMPORAL_LAYERS_MAX: u8 = 7;
 /// `bit_depth_luma_minus8` is `bit_depth_luma - 8` (H.265 §7.3.2.2.1).
 #[cfg(feature = "hevc")]
 const HEVC_BIT_DEPTH_BIAS: u8 = 8;
 
 /// Build an `hvcC` configuration box from already-classified HEVC parameter
-/// sets: the SPS decides the profile/tier/level, chroma format and bit depths;
+/// sets: the SPS decides the profile/tier/level, chroma format, bit depths and
+/// temporal layers;
 /// the VPS and PPS, when seen, join it as complete arrays, and `prefix_sei`
 /// (the declarative SEI NAL units a stream wants in the record, for example
 /// HDR10 static metadata) forms one incomplete prefix-SEI array.
@@ -236,6 +241,12 @@ pub fn hevc_config_from_sps_pps_vps(
     use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT};
 
     let info = crate::sps::decode_hevc_sps(&sps)?;
+    let (temporal_layers, temporal_id_nested) = crate::sps::hevc_sps_temporal_layers(&sps)?;
+    let num_temporal_layers = if temporal_layers <= HVCC_NUM_TEMPORAL_LAYERS_MAX {
+        temporal_layers
+    } else {
+        HVCC_NUM_TEMPORAL_LAYERS_UNKNOWN
+    };
     let mut arrays: Vec<HevcNalArray> = Vec::new();
     if let Some(vps) = vps {
         arrays.push(HevcNalArray::new(
@@ -279,8 +290,8 @@ pub fn hevc_config_from_sps_pps_vps(
         bit_depth_chroma_minus8: info.bit_depth_chroma().saturating_sub(HEVC_BIT_DEPTH_BIAS),
         avg_frame_rate: HVCC_AVG_FRAME_RATE_UNSPEC,
         constant_frame_rate: HVCC_CONSTANT_FRAME_RATE_UNSPEC,
-        num_temporal_layers: HVCC_NUM_TEMPORAL_LAYERS,
-        temporal_id_nested: false,
+        num_temporal_layers,
+        temporal_id_nested,
         length_size_minus_one: NAL_LENGTH_SIZE_MINUS_ONE,
         arrays,
     }))
@@ -639,6 +650,34 @@ mod tests {
     #[cfg(feature = "vvc")]
     use broadcast_core::Parse;
     use isobmff::nalu_types::{AvcPps, AvcSps};
+
+    /// `numTemporalLayers` and `temporalIdNested` follow the SPS. Both SPSs are
+    /// x265's for a `testsrc2` clip; FFmpeg writes 3 and 0, and 1 and 1, in the
+    /// `hvcC` of the same streams.
+    #[cfg(feature = "hevc")]
+    #[test]
+    fn hvcc_temporal_layers_follow_the_sps() {
+        const THREE_LAYERS: &str = "42010401600000030090000003000003003f0000a005020169659594\
+aca565924caf016808000003000800000300c840";
+        const ONE_LAYER: &str = "420101016000000300900000030000\
+03003fa00502016965959649\
+32bc05a020000003002000000303\
+21";
+        let built = |hex: &str| {
+            let config =
+                hevc_config_from_sps_pps_vps(None, test_fixtures::hex_bytes(hex), None, Vec::new())
+                    .unwrap()
+                    .config;
+            (config.num_temporal_layers, config.temporal_id_nested)
+        };
+        assert_eq!(built(THREE_LAYERS), (3, false));
+        assert_eq!(built(ONE_LAYER), (1, true));
+        // Eight layers (`sps_max_sub_layers_minus1` 7) is not a legal SPS and
+        // does not fit the three-bit field.
+        let eight = THREE_LAYERS.replacen("420104", "42010e", 1);
+        let sps = test_fixtures::hex_bytes(&eight);
+        assert_eq!(crate::sps::hevc_sps_temporal_layers(&sps).unwrap().0, 8);
+    }
 
     #[cfg(feature = "vvc")]
     fn fixture_vvcc_body() -> Vec<u8> {

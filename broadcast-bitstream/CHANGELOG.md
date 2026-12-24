@@ -7,6 +7,10 @@ adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html) with the
 
 ## [Unreleased]
 
+### Fixed
+
+- `codec_config_ext::hevc_config_from_sps_pps_vps` fills `numTemporalLayers` and `temporalIdNested` from the SPS (`sps_max_sub_layers_minus1 + 1`, `sps_temporal_id_nesting_flag`). It wrote 1 and 0 for every stream, so a temporally scalable one was declared not scalable (#5132).
+
 ## [0.2.2] - 2026-12-19
 
 ### Added
