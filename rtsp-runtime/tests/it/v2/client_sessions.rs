@@ -600,7 +600,7 @@ fn the_limits_on_sessions_streams_and_requests() {
     };
     let third = host.client.open(Startup::Pipelined).unwrap_err();
     assert_eq!(over(third), ("sessions", 2, 3));
-    host.client.forget(other).unwrap();
+    host.client.forget(other, host.now).unwrap();
     host.client.open(Startup::Pipelined).unwrap();
 
     host.setup(session, 0);

@@ -8,6 +8,7 @@ use broadcast_core::stage::Instant;
 use url::Url;
 
 use super::event::RequestId;
+use super::incoming::Location;
 use super::ledger::Ledger;
 use crate::client::KEEPALIVE_FRACTION_DEN;
 use crate::v2::{CSeq, DEFAULT_SESSION_TIMEOUT, PipelineId, SessionState, SessionToken};
@@ -39,7 +40,7 @@ broadcast_core::impl_spec_display!(Startup);
 #[derive(Debug, Clone)]
 pub(super) struct Schedule {
     pub(super) at: Instant,
-    pub(super) location: Option<Url>,
+    pub(super) location: Option<Location>,
 }
 
 #[derive(Debug)]

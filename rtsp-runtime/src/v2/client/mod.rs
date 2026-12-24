@@ -35,7 +35,7 @@ pub use event::{
     Action, ChannelOwner, ClientError, Disconnect, Event, RequestId, SessionEnd, SessionKey,
     Withheld,
 };
-pub use incoming::{Notification, Redirect, RedirectDue, ServerTeardown};
+pub use incoming::{Location, Notification, Redirect, RedirectDue, ServerTeardown};
 pub use request::{DescribeRequest, ParameterRequest, PlayRequest, SetupRequest};
 pub use session::Startup;
 
@@ -296,12 +296,16 @@ impl Client {
     /// A SETUP that is in flight is not taken back. If the server creates a session for it, the client
     /// tears that down.
     ///
+    /// Forgetting the last session of a connection that a REDIRECT has taken effect on closes the
+    /// connection, as its ending would ([`Disconnect::Redirected`]); `now` is the time of that.
+    ///
     /// # Errors
-    /// [`ClientError::UnknownSession`].
-    pub fn forget(&mut self, session: SessionKey) -> Result<(), ClientError> {
+    /// [`ClientError::UnknownSession`]; [`ClientError::Connection`] as in
+    /// [`on_closed`](Self::on_closed), the session being forgotten all the same.
+    pub fn forget(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
         self.entry(session)?;
         self.remove(session);
-        Ok(())
+        self.close_if_left(now).map_err(ClientError::Connection)
     }
 
     fn remove(&mut self, session: SessionKey) {
@@ -311,7 +315,7 @@ impl Client {
         }
     }
 
-    fn end(&mut self, session: SessionKey, reason: SessionEnd, location: Option<Url>) {
+    fn end(&mut self, session: SessionKey, reason: SessionEnd, location: Option<Location>) {
         self.remove(session);
         self.events.push_back(Event::SessionEnded {
             session,
@@ -420,6 +424,10 @@ impl Client {
 
     /// Ends the session, or takes the stream `uri` out of it, which is possible while it does not
     /// play.
+    ///
+    /// After a REDIRECT has taken effect on the connection, ending the last session closes it once
+    /// the answer is in ([`Disconnect::Redirected`]), however long after: the connection is on its way
+    /// out, and a SETUP that RFC 7826 §10.3 would allow next needs a new one.
     ///
     /// # Errors
     /// Any [`ClientError`]; nothing was sent.

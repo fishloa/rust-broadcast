@@ -164,7 +164,7 @@ impl Run {
                 .get_parameter(session, uri, ParameterRequest::new(), now)
                 .ok(),
             (10, Some(session)) => {
-                let _ = client.forget(session);
+                let _ = client.forget(session, now);
                 None
             }
             (11 | 12, _) => {

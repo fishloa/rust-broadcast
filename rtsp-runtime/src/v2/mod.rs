@@ -165,8 +165,8 @@ mod value;
 
 pub use client::{
     Action, Answer, ChannelOwner, Client, ClientConfig, ClientError, DescribeRequest, Disconnect,
-    Event, Notification, ParameterRequest, PlayRequest, Redirect, RedirectDue, RequestId, Security,
-    ServerTeardown, SessionEnd, SessionKey, SetupRequest, Startup, Withheld,
+    Event, Location, Notification, ParameterRequest, PlayRequest, Redirect, RedirectDue, RequestId,
+    Security, ServerTeardown, SessionEnd, SessionKey, SetupRequest, Startup, Withheld,
 };
 pub use control::{
     Connection, ConnectionOption, Date, FeatureTag, NotifyReason, ProxySupported, RequestStatus,

@@ -9,7 +9,6 @@ use rtsp_runtime::v2::{
     Security, ServerTeardown, SessionEnd, SessionKey, SessionState, Startup, TerminateCause,
     TerminateReason, UtcTime,
 };
-use url::Url;
 
 use super::client_serve::{ID, OTHER_ID, damage, date, example, exchange, play, playing};
 use super::host::{Host, SERVER, Written, config, limits, request, setup_headers, track, uri};
@@ -53,7 +52,7 @@ fn ended(events: &[Event], reason: SessionEnd, location: Option<&str>) -> Vec<Se
             ..
         } => {
             assert_eq!(*told, reason);
-            assert_eq!(to.as_deref().map(Url::as_str), location);
+            assert_eq!(to.as_deref().map(|location| location.as_str()), location);
             *session
         }
         other => panic!("{other:#?}"),
@@ -116,7 +115,7 @@ fn the_redirect_of_13_10() {
         Some(&uri("rtsp://example.com/fizzle/foo"))
     );
     let to = uri("rtsp://s2.example.com:8001/fizzle/foo");
-    assert_eq!(redirected.location(), Some(&to));
+    assert_eq!(redirected.location().map(|l| l.url()), Some(&to));
     let time = UtcTime::new("1996-02-13T14:32:05Z".parse().unwrap()).unwrap();
     let reason = TerminateReason::new(TerminateCause::ServerAdmin).with_time(time);
     assert_eq!(redirected.reason(), Some(&reason));
@@ -172,9 +171,12 @@ fn one_redirect(has_time: bool, has_session: bool, location: Option<&str>, targe
     let events = &events[wanted.len()..];
     let (told, redirected) = redirect(&events[0]);
     assert_eq!(told, has_session.then_some(session));
-    assert_eq!(redirected.location().map(Url::as_str), location);
+    assert_eq!(
+        redirected.location().map(|location| location.as_str()),
+        location
+    );
     let target = (target != "*").then_some(target);
-    assert_eq!(redirected.uri().map(Url::as_str), target);
+    assert_eq!(redirected.uri().map(|location| location.as_str()), target);
 
     let concerned = if has_session {
         vec![session]
@@ -401,8 +403,8 @@ fn a_location_in_quotes_and_one_that_is_none() {
             &[][..],
         ),
         ("rtsp://b.example.com", Some("rtsp://b.example.com"), &[]),
-        // Outside the grammar, and clear enough.
-        ("/moved", Some("rtsp://example.com/moved"), &[]),
+        // Not absolute, so it names no server (§18.28).
+        ("/moved", None, &["Location"]),
         ("rtsp://[::1", None, &["Location"]),
     ];
     for target in ["*", SERVER] {
@@ -413,22 +415,30 @@ fn a_location_in_quotes_and_one_that_is_none() {
             let events = host.events();
             assert_eq!(damage(&events), reported, "{value}");
             let (_, redirected) = redirect(&events[reported.len()]);
-            assert_eq!(redirected.location().map(Url::as_str), location, "{value}");
+            assert_eq!(
+                redirected.location().map(|location| location.as_str()),
+                location,
+                "{value}"
+            );
         }
     }
 }
 
-/// Relative to what is redirected, else to the server.
+/// A relative reference is no `Location`, whatever it is relative to: it is reported, and the
+/// event has none.
 #[test]
-fn a_relative_location() {
-    for (target, location) in [
-        ("rtsp://example.com/a/b", "rtsp://example.com/a/c"),
-        ("*", "rtsp://example.com/movie/c"),
-    ] {
+fn a_relative_location_is_not_resolved() {
+    for target in ["rtsp://example.com/a/b", "*"] {
         let (mut host, _, _) = playing(1);
-        host.reply(ask("REDIRECT", target, None, "Location: c"));
-        let events = news(&mut host);
-        assert_eq!(redirect(&events[0]).1.location(), Some(&uri(location)));
+        host.reply(ask(
+            "REDIRECT",
+            target,
+            None,
+            "Location: c\nTerminate-Reason: Server-Admin",
+        ));
+        let events = host.events();
+        assert_eq!(damage(&events), ["Location"]);
+        assert_eq!(redirect(&events[1]).1.location(), None);
     }
 }
 
@@ -1040,7 +1050,7 @@ fn a_session_begun_by_the_rest_of_a_pipeline_is_torn_down() {
         let sent = host.sent();
         host.answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
         if by_the_host {
-            host.client.forget(session).unwrap();
+            host.client.forget(session, host.now).unwrap();
         } else {
             host.reply(ask(
                 "TEARDOWN",
@@ -1103,6 +1113,98 @@ fn a_setup_in_flight_behind_a_3xx_begins_a_session_that_is_torn_down() {
     assert_eq!(teardown.header("Session"), Some(OTHER_ID));
 }
 
+/// A redirect ends A and B stays; forgetting B is as good as its ending, and the connection goes.
+#[test]
+fn forgetting_the_last_session_of_a_redirected_connection_closes_it() {
+    let mut host = Host::connected();
+    let a = host.ready(ID, 1);
+    let b = another(&mut host, OTHER_ID, 5);
+    host.reply(ask(
+        "REDIRECT",
+        SERVER,
+        Some(ID),
+        "Location: rtsp://other.example/movie\nTerminate-Reason: Server-Admin",
+    ));
+    let events = news(&mut host);
+    assert!(
+        events
+            .iter()
+            .any(|e| matches!(e, Event::SessionEnded { session, .. } if *session == a))
+    );
+    assert!(host.client.is_connected());
+
+    host.client.forget(b, host.now).unwrap();
+    assert!(!host.client.is_connected());
+    let events = news(&mut host);
+    assert!(
+        events.iter().any(|e| is_close(e, Disconnect::Redirected)),
+        "{events:#?}"
+    );
+    assert_eq!(host.written(), [Written::Close]);
+}
+
+/// §18.28 wants one absolute URI, §13.10 a complete one: anything else names no server, and a
+/// relative one would name the server that is leaving. The redirect is told without a location.
+#[test]
+fn a_location_that_is_no_absolute_uri_is_reported_and_not_guessed() {
+    for value in [
+        "/movie",
+        "other.example/movie",
+        "\"\"",
+        "//other.example/movie",
+    ] {
+        let (mut host, session, _) = playing(1);
+        let headers = format!("Session: {ID}\nLocation: {value}\nTerminate-Reason: Server-Admin");
+        host.reply(ask("REDIRECT", SERVER, Some(ID), &headers));
+        let events = host.events();
+        assert_eq!(damage(&events), ["Location"], "{value:?}");
+        let redirected = events.iter().find_map(|e| match e {
+            Event::Redirected { redirect, .. } => Some(redirect),
+            _ => None,
+        });
+        assert_eq!(redirected.unwrap().location(), None, "{value:?}");
+        let ended = events.iter().find_map(|e| match e {
+            Event::SessionEnded {
+                session: s,
+                location,
+                ..
+            } if *s == session => Some(location),
+            _ => None,
+        });
+        assert_eq!(ended.unwrap(), &None, "{value:?}");
+    }
+}
+
+/// The host gets the URL as it was written, and a log does not get its password.
+#[test]
+fn credentials_in_a_location_reach_the_host_and_not_the_debug_output() {
+    let (mut host, session, _) = playing(1);
+    let url = "rtsp://user:hunter2@other.example/movie";
+    let headers = format!("Session: {ID}\nLocation: {url}\nTerminate-Reason: Server-Admin");
+    host.reply(ask("REDIRECT", SERVER, Some(ID), &headers));
+    let events = news(&mut host);
+    let told = events.iter().find_map(|e| match e {
+        Event::Redirected { redirect, .. } => redirect.location(),
+        _ => None,
+    });
+    assert_eq!(told.unwrap().url().as_str(), url);
+    let ended = events.iter().find_map(|e| match e {
+        Event::SessionEnded {
+            session: s,
+            location,
+            ..
+        } if *s == session => location.as_deref(),
+        _ => None,
+    });
+    assert_eq!(ended.unwrap().password(), Some("hunter2"));
+    let debug = format!("{events:?}");
+    assert!(
+        !debug.contains("hunter2") && !debug.contains("user:"),
+        "{debug}"
+    );
+    assert!(debug.contains("other.example/movie"), "{debug}");
+}
+
 /// Only a success begins a session, and one that is known has its owner.
 #[test]
 fn an_answer_that_begins_no_session_is_followed_by_nothing() {
@@ -1112,7 +1214,7 @@ fn an_answer_that_begins_no_session_is_followed_by_nothing() {
         let session = host.client.open(Startup::Pipelined).unwrap();
         host.setup(session, 0);
         let cseq = host.sent_one().cseq();
-        host.client.forget(session).unwrap();
+        host.client.forget(session, host.now).unwrap();
         host.answer(cseq, status, &setup_headers(id, 0));
         assert_eq!(host.sent(), [], "{status}");
         assert_eq!(host.client.sessions().collect::<Vec<_>>(), [other]);

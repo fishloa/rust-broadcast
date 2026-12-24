@@ -6,6 +6,7 @@ use rtsp_types::Response;
 use rtsp_types::headers::{self, HeaderName as WireName};
 use url::Url;
 
+use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
 use crate::v2::{
@@ -23,7 +24,7 @@ pub struct Answer {
     status: StatusCode,
     reason: String,
     date: Option<Date>,
-    location: Option<Url>,
+    location: Option<Location>,
     retry_after: Option<RetryAfter>,
     allow: Vec<Method>,
     public: Vec<Method>,
@@ -76,7 +77,9 @@ impl Answer {
             status,
             reason: response.reason_phrase().to_owned(),
             date: reader.value(HeaderName::Date, Date::parse),
-            location: reader.uri(&headers::LOCATION, "Location", request_uri),
+            location: reader
+                .uri(&headers::LOCATION, "Location", request_uri)
+                .map(Location::new),
             retry_after: reader.value(HeaderName::RetryAfter, RetryAfter::parse),
             allow: reader.methods(&headers::ALLOW),
             public: reader.methods(&headers::PUBLIC),
@@ -173,7 +176,7 @@ impl Answer {
     /// Where a redirection leads. A [`Client`](super::Client) talks to one server and does not follow
     /// it: make a new client for another one, and decide whether that server may have the credentials.
     #[must_use]
-    pub const fn location(&self) -> Option<&Url> {
+    pub const fn location(&self) -> Option<&Location> {
         self.location.as_ref()
     }
 

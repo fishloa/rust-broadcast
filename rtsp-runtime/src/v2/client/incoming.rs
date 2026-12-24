@@ -152,6 +152,59 @@ impl Notification {
     }
 }
 
+/// Where a server sends the client: the `Location` of a REDIRECT (RFC 7826 §13.10) or of a 3rr answer
+/// (§18.28).
+///
+/// It is the URL as the server wrote it, so it can hold credentials in its user information, and the
+/// host that follows it needs them as they are: [`url`](Self::url) and [`Deref`](core::ops::Deref) give
+/// it whole. `Debug` hides them, because a `{:?}` of an event ends up in logs the host did not mean to
+/// put a password in: the user name and password are `redacted`, the rest is shown. No server vouches
+/// for what a REDIRECT says (§19.1), so a host should not send its own credentials to a `Location`
+/// without deciding that it may.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct Location(Url);
+
+impl Location {
+    pub(super) const fn new(url: Url) -> Self {
+        Self(url)
+    }
+
+    /// The URL, user information included.
+    #[must_use]
+    pub const fn url(&self) -> &Url {
+        &self.0
+    }
+
+    /// The URL, user information included.
+    #[must_use]
+    pub fn into_url(self) -> Url {
+        self.0
+    }
+}
+
+impl core::ops::Deref for Location {
+    type Target = Url;
+
+    fn deref(&self) -> &Url {
+        &self.0
+    }
+}
+
+impl core::fmt::Debug for Location {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        const REDACTED: &str = "redacted";
+        let mut shown = self.0.clone();
+        let has_userinfo = !shown.username().is_empty() || shown.password().is_some();
+        let hidden = !has_userinfo
+            || shown.set_password(None).is_ok() && shown.set_username(REDACTED).is_ok();
+        if hidden {
+            f.debug_tuple("Location").field(&shown.as_str()).finish()
+        } else {
+            f.debug_tuple("Location").field(&REDACTED).finish()
+        }
+    }
+}
+
 /// When a [`Redirect`] takes effect.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -188,7 +241,7 @@ broadcast_core::impl_spec_display!(RedirectDue);
 #[derive(Debug, Clone, PartialEq)]
 pub struct Redirect {
     uri: Option<Url>,
-    location: Option<Url>,
+    location: Option<Location>,
     reason: Option<TerminateReason>,
     date: Option<Date>,
     due: RedirectDue,
@@ -200,13 +253,13 @@ impl Redirect {
         request: &Request<Vec<u8>>,
         headers: &mut HeaderReader<'_>,
         in_session: bool,
-        server: &Url,
         now: Instant,
     ) -> Self {
         const TIME: &str = "time";
         let uri = request.request_uri().cloned();
-        let base = uri.as_ref().unwrap_or(server);
-        let location = headers.uri(&headers::LOCATION, "Location", base);
+        let location = headers
+            .absolute_uri(&headers::LOCATION, "Location")
+            .map(Location::new);
         let reason = headers.value(HeaderName::TerminateReason, TerminateReason::parse);
         let date = headers.value(HeaderName::Date, Date::parse);
         if in_session {
@@ -240,9 +293,12 @@ impl Redirect {
     }
 
     /// Where it moves to: a whole URI when one session is redirected, only a host and a port when the
-    /// connection is.
+    /// connection is. `None` when the server gave none, or one that is not an absolute URI (§13.10
+    /// wants a complete one, §18.28 an absolute one): a relative reference would name this server, the
+    /// one that is leaving, so it is reported as [`Event::Damage`](super::Event::Damage) and not guessed.
+    /// The redirection takes effect all the same.
     #[must_use]
-    pub const fn location(&self) -> Option<&Url> {
+    pub const fn location(&self) -> Option<&Location> {
         self.location.as_ref()
     }
 

@@ -208,6 +208,23 @@ impl<'r> HeaderReader<'r> {
         uri.ok()
     }
 
+    /// The absolute URI of a header that holds exactly one (RFC 7826 §18.28 for `Location`), in double
+    /// quotes or not. An empty or relative value is a report and no URI: joining it to a base would
+    /// name some server the header did not.
+    pub(super) fn absolute_uri(&mut self, name: &WireName, what: &'static str) -> Option<Url> {
+        let text = self.text(name)?.trim();
+        let text = match scan::unquote_whole(text) {
+            Some(Ok(quoted)) => quoted,
+            _ => text.to_owned(),
+        };
+        let uri = Url::parse(&text);
+        if uri.is_err() {
+            self.reports
+                .push(dropped(what, "not an absolute URI", Severity::Degraded));
+        }
+        uri.ok()
+    }
+
     /// The base of the control URIs of a description (RFC 7826 App. D.1.1). A base on another server,
     /// as one behind address translation announces, gives its path only.
     pub(super) fn base(&mut self, request_uri: &Url) -> Url {

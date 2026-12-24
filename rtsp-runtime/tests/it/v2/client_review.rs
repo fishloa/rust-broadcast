@@ -53,7 +53,7 @@ fn a_request_of_a_forgotten_session_is_not_sent_again() {
     let session = host.client.open(Startup::Pipelined).unwrap();
     let request = host.setup(session, 0);
     let cseq = host.sent_one().cseq();
-    host.client.forget(session).unwrap();
+    host.client.forget(session, host.now).unwrap();
     host.answer(cseq, 401, FIRST_NONCE);
     assert_eq!(host.sent(), []);
     assert!(
@@ -453,7 +453,7 @@ fn a_refused_keep_alive_of_a_forgotten_session_is_no_news() {
     let session = host.ready(ID, 1);
     wake(&mut host);
     let cseq = host.sent_one().cseq();
-    host.client.forget(session).unwrap();
+    host.client.forget(session, host.now).unwrap();
     host.answer(cseq, 501, "");
     assert_eq!((host.events(), host.sent()), (vec![], vec![]));
 }

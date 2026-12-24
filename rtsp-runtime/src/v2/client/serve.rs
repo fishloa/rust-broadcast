@@ -11,7 +11,7 @@ use url::Url;
 use super::config::ClientConfig;
 use super::connection::Connection;
 use super::event::{Disconnect, Event, SessionEnd, SessionKey};
-use super::incoming::{Notification, Redirect, RedirectDue, ServerTeardown};
+use super::incoming::{Location, Notification, Redirect, RedirectDue, ServerTeardown};
 use super::read::HeaderReader;
 use super::request::Headers;
 use super::session::{Entry, Schedule};
@@ -213,8 +213,7 @@ impl Client {
             }
             Task::Redirect => {
                 let scope = session.map_or(Scope::Connection, Scope::Session);
-                let server = &self.config.server;
-                let redirect = Redirect::read(request, headers, session.is_some(), server, now);
+                let redirect = Redirect::read(request, headers, session.is_some(), now);
                 Ok(Work::Redirect(scope, redirect))
             }
             Task::Teardown => {
@@ -370,7 +369,7 @@ impl Client {
         Ok(())
     }
 
-    fn end_all(&mut self, scope: Scope, reason: SessionEnd, location: Option<Url>) {
+    fn end_all(&mut self, scope: Scope, reason: SessionEnd, location: Option<Location>) {
         let sessions = match scope {
             Scope::Session(session) => vec![session],
             Scope::Connection => {
@@ -389,7 +388,7 @@ impl Client {
     fn redirect_now(
         &mut self,
         scope: Scope,
-        location: Option<Url>,
+        location: Option<Location>,
         now: Instant,
     ) -> crate::Result<()> {
         self.end_all(scope, SessionEnd::Redirected, location);

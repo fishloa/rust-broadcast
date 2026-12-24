@@ -158,7 +158,7 @@ fn main() -> Result<(), Failure> {
             }
             // Whether to go there, and with which credentials, is for the application to say.
             Event::Redirected { redirect, .. } => {
-                let location = redirect.location().map(Url::as_str);
+                let location = redirect.location().map(|location| location.as_str());
                 println!("<- moves to {location:?}, {:?}", redirect.due());
             }
             _ => {}

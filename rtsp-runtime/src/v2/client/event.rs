@@ -7,7 +7,7 @@ use broadcast_core::damage::Damage;
 use url::Url;
 
 use super::answer::Answer;
-use super::incoming::{Notification, Redirect, ServerTeardown};
+use super::incoming::{Location, Notification, Redirect, ServerTeardown};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::v2::state::{Refusal, SessionState};
@@ -116,8 +116,8 @@ pub enum Event {
         session: SessionKey,
         /// Why.
         reason: SessionEnd,
-        /// Where a redirection leads, if the server said.
-        location: Option<Box<Url>>,
+        /// Where a redirection leads, if the server said; see [`Location`] for the credentials it may hold.
+        location: Option<Box<Location>>,
     },
     /// The server refused the request that keeps a session alive, so the session may time out.
     #[non_exhaustive]
@@ -149,6 +149,12 @@ pub enum Event {
     /// [takes effect](Redirect::due), each session it is about ends with
     /// [`SessionEnd::Redirected`]. Another one, for the same session or for the connection, takes its
     /// place.
+    ///
+    /// Once a redirection has taken effect the connection is on its way out: it is closed
+    /// ([`Disconnect::Redirected`]) as soon as no request waits and no session of it is left, however
+    /// much later the last one goes, and so is the answer to a TEARDOWN of that last session. RFC 7826
+    /// §10.3 would let a host set up another session on the connection in between; to do that, set
+    /// it up before the last one ends, or connect again.
     #[non_exhaustive]
     Redirected {
         /// The session, or `None` for the connection and every session on it.
