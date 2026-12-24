@@ -893,14 +893,14 @@ fn parse_payload(context: &ParseContext<'_>, damage: &mut Vec<Damage>) -> Result
         Ok(Decoded::Nals(nals)) => Ok(PayloadStep::Nals(nals)),
         Ok(Decoded::Fragment {
             header,
-            body,
             first,
             ends,
             ..
         }) => {
+            let body = nal::FragmentBody::Payload(FU_HEADER_LEN..context.payload.len());
             if first {
                 Ok(PayloadStep::FragmentStart {
-                    header: header.to_vec(),
+                    header: nal::FragHeader::Two(header),
                     body,
                     ends,
                 })

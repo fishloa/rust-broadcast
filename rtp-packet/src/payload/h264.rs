@@ -255,13 +255,12 @@ pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit
                     }
                     let fu_indicator = payload[0];
                     let fu_header = payload[1];
-                    let body = payload[FU_A_HEADER_LEN..].to_vec();
+                    let body = nal::FragmentBody::Payload(FU_A_HEADER_LEN..payload.len());
                     let ends = fu_header & FU_END_MASK != 0;
                     if fu_header & FU_START_MASK != 0 {
+                        let rebuilt = (fu_indicator & NAL_FNRI_MASK) | (fu_header & NAL_TYPE_MASK);
                         Ok(nal::PayloadStep::FragmentStart {
-                            header: alloc::vec![
-                                (fu_indicator & NAL_FNRI_MASK) | (fu_header & NAL_TYPE_MASK)
-                            ],
+                            header: nal::FragHeader::One(rebuilt),
                             body,
                             ends,
                         })
