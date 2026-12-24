@@ -284,3 +284,76 @@ fn hostile_samples_never_panic_and_round_trip_when_they_parse() {
         }
     }
 }
+
+#[test]
+fn every_gps_field_is_read_from_its_own_place() {
+    let mut body = vec![0, 0, 6, 0];
+    body.extend_from_slice(&1234.5f64.to_le_bytes());
+    body.extend_from_slice(&2i32.to_le_bytes());
+    body.extend_from_slice(&51.25f64.to_le_bytes());
+    body.extend_from_slice(&(-0.125f64).to_le_bytes());
+    for v in [10.0f32, 1.5, 2.5, 3.0, 4.0, 5.0, 0.75] {
+        body.extend_from_slice(&v.to_le_bytes());
+    }
+    let sample = CammSample::parse(&body).expect("gps");
+    let CammPacket::Gps(gps) = sample.packet() else {
+        panic!("not a gps packet");
+    };
+    assert_eq!(gps.time_gps_epoch(), 1234.5);
+    assert_eq!(gps.fix_type(), GpsFixType::Fix2d);
+    assert_eq!(gps.latitude(), 51.25);
+    assert_eq!(gps.longitude(), -0.125);
+    assert_eq!(gps.altitude(), 10.0);
+    assert_eq!(gps.horizontal_accuracy(), 1.5);
+    assert_eq!(gps.vertical_accuracy(), 2.5);
+    assert_eq!(gps.velocity(), [3.0, 4.0, 5.0]);
+    assert_eq!(gps.speed_accuracy(), 0.75);
+    assert_eq!(bytes_of(&sample), body);
+}
+
+#[test]
+fn fix_values_map_to_their_wire_numbers() {
+    assert_eq!(GpsFixType::from_value(0), GpsFixType::None);
+    assert_eq!(GpsFixType::from_value(1), GpsFixType::Other(1));
+    assert_eq!(GpsFixType::from_value(2), GpsFixType::Fix2d);
+    assert_eq!(GpsFixType::from_value(3), GpsFixType::Fix3d);
+    assert_eq!(GpsFixType::Fix2d.value(), 2);
+}
+
+#[test]
+fn display_of_an_unnamed_value_keeps_the_value() {
+    assert_eq!(GpsFixType::Other(7).to_string(), "unspecified(0x07)");
+    assert_ne!(
+        GpsFixType::Other(7).to_string(),
+        GpsFixType::Other(8).to_string()
+    );
+    let a = CammPacket::Unknown {
+        packet_type: 0x1234,
+        data: vec![],
+    };
+    let b = CammPacket::Unknown {
+        packet_type: 0x1235,
+        data: vec![],
+    };
+    assert_eq!(a.to_string(), "unknown(0x1234)");
+    assert_ne!(a.to_string(), b.to_string());
+    assert_eq!(GpsFixType::Fix3d.to_string(), "3D fix");
+}
+
+#[test]
+fn a_size_zero_last_child_stays_size_zero_and_one_before_another_does_not() {
+    let mut bytes = vec![
+        0, 0, 0, 0x18, b'c', b'a', b'm', b'm', 0, 0, 0, 0, 0, 0, 0, 1,
+    ];
+    bytes.extend_from_slice(&[0, 0, 0, 0, b'z', b'z', b'z', b'z']);
+    let entry = CameraMotionMetadataSampleEntry::parse(&bytes).expect("camm");
+    assert_eq!(entry.children().len(), 1);
+    assert_eq!(bytes_of(&entry), bytes);
+
+    let mut first = isobmff::box_support::OpaqueBox::new(*b"zzzz", vec![1]);
+    first.to_end = true;
+    let second = isobmff::box_support::OpaqueBox::new(*b"yyyy", vec![2]);
+    let built = CameraMotionMetadataSampleEntry::new().with_children(vec![first, second]);
+    let again = CameraMotionMetadataSampleEntry::parse(&bytes_of(&built)).expect("reparse");
+    assert_eq!(again.children().len(), 2);
+}

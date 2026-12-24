@@ -90,6 +90,13 @@ impl CameraMotionMetadataSampleEntry {
         }
     }
 
+    /// The entry with `children` after its `SampleEntry` fields.
+    #[must_use]
+    pub fn with_children(mut self, children: Vec<OpaqueBox>) -> Self {
+        self.children = children;
+        self
+    }
+
     /// `data_reference_index`.
     #[must_use]
     pub const fn data_reference_index(&self) -> u16 {

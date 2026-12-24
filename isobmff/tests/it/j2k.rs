@@ -422,3 +422,73 @@ fn for_each_parser(bytes: &[u8]) {
         assert_eq!(J2kSampleEntry::parse(&again).expect("again"), v);
     }
 }
+
+fn to_end_box(code: &[u8; 4], body: &[u8]) -> isobmff::box_support::OpaqueBox {
+    let mut b = isobmff::box_support::OpaqueBox::new(*code, body.to_vec());
+    b.to_end = true;
+    b
+}
+
+fn plain_box(code: &[u8; 4], body: &[u8]) -> isobmff::box_support::OpaqueBox {
+    isobmff::box_support::OpaqueBox::new(*code, body.to_vec())
+}
+
+#[test]
+fn a_size_zero_child_built_before_another_does_not_swallow_it() {
+    let header = J2kHeaderBox::new(vec![
+        J2kHeaderChild::Other(to_end_box(b"zzzz", &[1, 2])),
+        J2kHeaderChild::Other(plain_box(b"yyyy", &[3])),
+    ]);
+    let again = J2kHeaderBox::parse(&bytes_of(&header)).expect("reparse");
+    assert_eq!(again.children().len(), 2);
+
+    let entry = J2kSampleEntry::new(vec![
+        J2kEntryChild::Other(to_end_box(b"zzzz", &[1, 2])),
+        J2kEntryChild::Other(plain_box(b"yyyy", &[3])),
+    ]);
+    let again = J2kSampleEntry::parse(&bytes_of(&entry)).expect("reparse");
+    assert_eq!(again.children().len(), 2);
+
+    let last_only = J2kSampleEntry::new(vec![J2kEntryChild::Other(to_end_box(b"zzzz", &[1]))]);
+    let bytes = bytes_of(&last_only);
+    assert_eq!(
+        &bytes[bytes.len() - 9..bytes.len() - 5],
+        &[0, 0, 0, 0],
+        "a last child keeps its size 0"
+    );
+    assert_eq!(
+        bytes_of(&J2kSampleEntry::parse(&bytes).expect("parse")),
+        bytes
+    );
+}
+
+#[test]
+fn bytes_after_the_last_child_of_a_j2ki_entry_are_kept_and_make_a_size_zero_child_compact() {
+    let (_, entry) = sequence_entry();
+    let mut bytes = bytes_of(&entry);
+    bytes.extend_from_slice(&[9, 9]);
+    let size = u32::try_from(bytes.len()).expect("len").to_be_bytes();
+    bytes[..4].copy_from_slice(&size);
+    let parsed = J2kSampleEntry::parse(&bytes).expect("parse");
+    assert_eq!(&parsed.visual().trailing[..], &[9, 9]);
+    assert_eq!(bytes_of(&parsed), bytes);
+
+    let built = J2kSampleEntry::new(vec![J2kEntryChild::Other(to_end_box(b"zzzz", &[1]))]);
+    let mut bytes = bytes_of(&built);
+    bytes.extend_from_slice(&[7]);
+    let size = u32::try_from(bytes.len()).expect("len").to_be_bytes();
+    bytes[..4].copy_from_slice(&size);
+    let parsed = J2kSampleEntry::parse(&bytes).expect("parse");
+    assert_eq!(bytes_of(&parsed), bytes);
+}
+
+#[test]
+fn a_layer_count_over_sixteen_bits_is_refused_not_wrapped() {
+    let layers = J2kLayersBox::new(
+        (0..=u32::from(u16::MAX))
+            .map(|i| J2kLayer::new((i % 65535) as u16, 0, 1))
+            .collect(),
+    );
+    let mut out = vec![0u8; layers.serialized_len()];
+    assert!(layers.serialize_into(&mut out).is_err());
+}
