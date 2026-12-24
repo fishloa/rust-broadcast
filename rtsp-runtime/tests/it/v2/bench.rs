@@ -3,7 +3,7 @@
 
 use core::net::SocketAddr;
 use core::time::Duration;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
@@ -85,6 +85,7 @@ pub struct Bench {
     pub stopped: BTreeSet<ConnectionId>,
     pub written: BTreeMap<ConnectionId, Vec<u8>>,
     pub seen: Vec<ServerEvent>,
+    ahead: VecDeque<ServerEvent>,
 }
 
 pub const fn conn(number: u64) -> ConnectionId {
@@ -100,6 +101,7 @@ impl Bench {
             stopped: BTreeSet::new(),
             written: BTreeMap::new(),
             seen: Vec::new(),
+            ahead: VecDeque::new(),
         }
     }
 
@@ -169,19 +171,36 @@ impl Bench {
         read_all(&self.written.remove(&conn(number)).unwrap_or_default())
     }
 
+    /// The bytes written to a client since the last call.
+    pub fn responses_into(&mut self, number: u64, bytes: &mut Vec<u8>) {
+        self.drain();
+        bytes.extend(self.written.remove(&conn(number)).unwrap_or_default());
+    }
+
     pub fn responses(&mut self, number: u64) -> Vec<Got> {
         let (responses, frames) = self.received(number);
         assert_eq!(frames, []);
         responses
     }
 
+    pub fn next_event(&mut self) -> Option<ServerEvent> {
+        self.ahead.pop_front().or_else(|| self.server.next_event())
+    }
+
+    /// How many events there are to read.
+    pub fn pending(&mut self) -> usize {
+        self.ahead
+            .extend(core::iter::from_fn(|| self.server.next_event()));
+        self.ahead.len()
+    }
+
     pub fn events(&mut self) -> Vec<ServerEvent> {
-        core::iter::from_fn(|| self.server.next_event()).collect()
+        core::iter::from_fn(|| self.next_event()).collect()
     }
 
     /// Answers every question about the movie, until there is none, and keeps the events in `seen`.
     pub fn serve(&mut self) {
-        while let Some(event) = self.server.next_event() {
+        while let Some(event) = self.next_event() {
             if let Some((ticket, answer)) = movie(&self.server, &event) {
                 self.server.respond(ticket, answer, self.now).unwrap();
             }
