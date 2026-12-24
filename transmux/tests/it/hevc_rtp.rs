@@ -709,3 +709,35 @@ fn in_band_parameter_sets_give_the_same_timing_as_the_sdps() {
     assert_eq!(times(one, &pending), times(one, &stated));
     assert_eq!(times(one, &pending).len(), 1);
 }
+
+/// One access unit of tens of thousands of distinct tiny SPS NALs in
+/// aggregation packets, with no parameter set stated, neither completes the
+/// configuration nor costs more than reading each NAL once.
+#[test]
+fn a_flood_of_distinct_sps_nals_in_one_unit_is_bounded_work() {
+    let config = sdp_track(&section("a=rtpmap:96 H265/90000\r\n"))
+        .expect("playable")
+        .config;
+    let mut packets = Vec::new();
+    let mut seq = 0u16;
+    let mut nal_count = 0u32;
+    for _ in 0..10 {
+        let mut payload = vec![0x60, 0x01];
+        for _ in 0..8000 {
+            let tail = nal_count.to_be_bytes();
+            let nal = [0x42, 0x01, tail[1], tail[2], tail[3]];
+            payload.extend_from_slice(&(nal.len() as u16).to_be_bytes());
+            payload.extend_from_slice(&nal);
+            nal_count += 1;
+        }
+        packets.push(rtp(seq, 0, false, &payload));
+        seq += 1;
+    }
+    packets.push(rtp(seq, 0, true, &[0x02, 0x01, 0xAA]));
+    packets.push(rtp(seq + 1, 3600, true, &[0x02, 0x01, 0xBB]));
+    let samples = depacketise(&packets, RtpMediaKind::H265, config.clone());
+    assert_eq!(samples.len(), 2);
+    assert!(samples[0].data.len() > 500_000, "{}", samples[0].data.len());
+    let mut config = config;
+    assert!(!transmux::complete_hevc_config(&mut config, &samples[0]));
+}

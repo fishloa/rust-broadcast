@@ -228,12 +228,19 @@ pub fn hevc_config_from_sprop(
             })
             .collect()
     };
-    crate::nal_params::HevcParameterSets {
-        vps: decode(vps, "sprop-vps NAL")?,
-        sps: decode(Some(sps), "sprop-sps NAL")?,
-        pps: decode(pps, "sprop-pps NAL")?,
+    let mut sets = crate::nal_params::HevcParameterSets::default();
+    for (nals, what) in [
+        (decode(vps, "sprop-vps NAL")?, "sprop-vps NAL"),
+        (decode(Some(sps), "sprop-sps NAL")?, "sprop-sps NAL"),
+        (decode(pps, "sprop-pps NAL")?, "sprop-pps NAL"),
+    ] {
+        for nal in nals {
+            if !sets.insert(&nal) {
+                return Err(Error::InvalidInput(what));
+            }
+        }
     }
-    .into_config()
+    sets.into_config()
 }
 
 /// Parse a full SDP `a=fmtp:<pt> <parameters>` H.265 value (RFC 7798 §7.1)

@@ -80,43 +80,120 @@ pub fn hevc_sps_dimensions(sps: &[u8]) -> Option<(u16, u16)> {
     ))
 }
 
-/// H.265 parameter sets by kind, each a whole NAL unit.
+/// Largest `vps_video_parameter_set_id` and `sps_seq_parameter_set_id`
+/// (ITU-T H.265 §7.4.3.1, §7.4.3.2.1): 0..=15.
+const HEVC_VPS_SPS_ID_MAX: u8 = 15;
+/// Largest `pps_pic_parameter_set_id` (ITU-T H.265 §7.4.3.3.1): 0..=63.
+const HEVC_PPS_ID_MAX: u8 = 63;
+
+/// The whole NAL units of one parameter-set kind, one per parameter-set id.
+#[derive(Default)]
+pub(crate) struct KeyedSets {
+    kept: Vec<(u8, Vec<u8>)>,
+}
+
+impl KeyedSets {
+    fn insert(&mut self, id: u8, nal: Vec<u8>) {
+        match self.kept.iter_mut().find(|(kept_id, _)| *kept_id == id) {
+            Some(slot) => slot.1 = nal,
+            None => self.kept.push((id, nal)),
+        }
+    }
+
+    fn contains(&self, id: u8) -> bool {
+        self.kept.iter().any(|(kept_id, _)| *kept_id == id)
+    }
+
+    fn is_empty(&self) -> bool {
+        self.kept.is_empty()
+    }
+
+    fn first(&self) -> Option<&Vec<u8>> {
+        self.kept.first().map(|(_, nal)| nal)
+    }
+
+    fn into_nals(self) -> Vec<Vec<u8>> {
+        self.kept.into_iter().map(|(_, nal)| nal).collect()
+    }
+}
+
+/// H.265 parameter sets by kind, each a whole NAL unit, at most one per
+/// parameter-set id (VPS and SPS 0..=15, PPS 0..=63): a later set replaces an
+/// earlier one of its id, and a set whose id does not decode is not kept.
 #[derive(Default)]
 pub(crate) struct HevcParameterSets {
-    pub(crate) vps: Vec<Vec<u8>>,
-    pub(crate) sps: Vec<Vec<u8>>,
-    pub(crate) pps: Vec<Vec<u8>>,
+    pub(crate) vps: KeyedSets,
+    pub(crate) sps: KeyedSets,
+    pub(crate) pps: KeyedSets,
 }
 
 impl HevcParameterSets {
-    fn of_kind(&mut self, kind: u8) -> Option<&mut Vec<Vec<u8>>> {
-        match kind {
-            HEVC_VPS_NUT => Some(&mut self.vps),
-            HEVC_SPS_NUT => Some(&mut self.sps),
-            HEVC_PPS_NUT => Some(&mut self.pps),
-            _ => None,
+    /// Keeps `nal` when it is a VPS, SPS or PPS whose id decodes in range;
+    /// `false` otherwise.
+    pub(crate) fn insert(&mut self, nal: &[u8]) -> bool {
+        let Some(kind) = nal_unit_type(NalCodec::Hevc, nal) else {
+            return false;
+        };
+        let (list, id, max) = match kind {
+            HEVC_VPS_NUT => (
+                &mut self.vps,
+                broadcast_bitstream::hevc_vps_id(nal),
+                HEVC_VPS_SPS_ID_MAX,
+            ),
+            HEVC_SPS_NUT => (
+                &mut self.sps,
+                broadcast_bitstream::hevc_sps_id(nal),
+                HEVC_VPS_SPS_ID_MAX,
+            ),
+            HEVC_PPS_NUT => (
+                &mut self.pps,
+                broadcast_bitstream::hevc_pps_ids(nal).map(|(pps, _)| pps),
+                HEVC_PPS_ID_MAX,
+            ),
+            _ => return false,
+        };
+        match id.filter(|&id| id <= max) {
+            Some(id) => {
+                list.insert(id, nal.to_vec());
+                true
+            }
+            None => false,
         }
     }
 
     fn from_access_unit(au: &[u8]) -> Self {
         let mut sets = Self::default();
         for nal in iter_length_prefixed_nals(au).unwrap_or_default() {
-            if let Some(list) =
-                nal_unit_type(NalCodec::Hevc, nal).and_then(|kind| sets.of_kind(kind))
-                && !list.iter().any(|kept| kept == nal)
-            {
-                list.push(nal.to_vec());
-            }
+            sets.insert(nal);
         }
         sets
     }
 
+    /// Adds the sets `config` states whose id no set already held carries.
     fn fill_missing_from(&mut self, config: &HEVCConfigurationBox) {
-        for array in &config.config.arrays {
-            if let Some(list) = self.of_kind(array.nal_unit_type)
-                && list.is_empty()
-            {
-                list.extend(array.nalus.iter().map(|nal| nal.get().to_vec()));
+        for nal in config
+            .config
+            .arrays
+            .iter()
+            .flat_map(|array| array.nalus.iter())
+        {
+            let mut stated = Self::default();
+            if stated.insert(nal.get()) {
+                self.keep_unseen(stated);
+            }
+        }
+    }
+
+    fn keep_unseen(&mut self, stated: Self) {
+        for (held, stated) in [
+            (&mut self.vps, stated.vps),
+            (&mut self.sps, stated.sps),
+            (&mut self.pps, stated.pps),
+        ] {
+            for (id, nal) in stated.kept {
+                if !held.contains(id) {
+                    held.insert(id, nal);
+                }
             }
         }
     }
@@ -146,7 +223,7 @@ impl HevcParameterSets {
                 .iter_mut()
                 .find(|array| array.nal_unit_type == kind)
             {
-                array.nalus = sets.into_iter().map(HevcNalUnit::new).collect();
+                array.nalus = sets.into_nals().into_iter().map(HevcNalUnit::new).collect();
             }
         }
         Ok(config)
@@ -157,7 +234,7 @@ impl HevcParameterSets {
 /// [`complete_avc_config`] does for H.264: `true` when `config` holds a VPS, an
 /// SPS and a PPS, taken from the session description or from `sample` (RFC 7798
 /// §7.1 lets a sender state none, some or all of them out of band). A set
-/// `sample` carries replaces the stated ones of its kind. Unknown dimensions
+/// `sample` carries replaces the stated one of its parameter-set id. Unknown dimensions
 /// are read from the SPS. `true` for a track of another codec.
 pub fn complete_hevc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
     complete_hevc_config_from(config, sample.data.as_ref())
@@ -431,5 +508,97 @@ mod tests {
             CodecConfig::Avc { width, height, .. } => assert_eq!((*width, *height), (640, 360)),
             other => panic!("an AVC config, got {other:?}"),
         }
+    }
+
+    use test_fixtures::bits::BitWriter;
+
+    fn hevc_vps(id: u64, tail: u8) -> Vec<u8> {
+        let mut s = BitWriter::new();
+        s.u(4, id).u(12, 0xFFF).bit(true);
+        let mut nal = alloc::vec![0x40u8, 0x01];
+        nal.extend_from_slice(&s.trailing());
+        nal.push(tail);
+        nal
+    }
+
+    /// An SPS NAL that carries its profile/tier/level and ids but is no
+    /// complete SPS: only its id is read when sets are collected.
+    fn hevc_sps(id: u64, tail: u8) -> Vec<u8> {
+        let mut s = BitWriter::new();
+        s.u(4, 0).u(3, 0).bit(true);
+        s.u(2, 0).bit(false).u(5, 1).u(32, 0).u(48, 0).u(8, 93);
+        s.ue(id).bit(true);
+        let mut nal = alloc::vec![0x42u8, 0x01];
+        nal.extend_from_slice(&s.trailing());
+        nal.push(tail);
+        nal
+    }
+
+    fn hevc_pps(id: u64, tail: u8) -> Vec<u8> {
+        let mut s = BitWriter::new();
+        s.ue(id).ue(0).bit(true);
+        let mut nal = alloc::vec![0x44u8, 0x01];
+        nal.extend_from_slice(&s.trailing());
+        nal.push(tail);
+        nal
+    }
+
+    #[test]
+    fn hevc_sets_are_kept_one_per_id_whatever_the_access_unit_carries() {
+        let mut nals = Vec::new();
+        for round in 0..40u8 {
+            for id in 0..=63u64 {
+                if id <= 15 {
+                    nals.push(hevc_vps(id, round));
+                    nals.push(hevc_sps(id, round));
+                }
+                nals.push(hevc_pps(id, round));
+            }
+        }
+        let sets = HevcParameterSets::from_access_unit(&length_prefixed_au(
+            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        ));
+        assert_eq!(sets.vps.kept.len(), 16);
+        assert_eq!(sets.sps.kept.len(), 16);
+        assert_eq!(sets.pps.kept.len(), 64);
+        assert!(
+            sets.pps.kept.iter().all(|(_, nal)| nal.last() == Some(&39)),
+            "the latest set of an id wins"
+        );
+    }
+
+    #[test]
+    fn hevc_sets_that_do_not_decode_or_are_out_of_range_are_not_kept() {
+        let five_bytes: Vec<Vec<u8>> = (0..=255u8)
+            .map(|n| alloc::vec![0x42, 0x01, 0x01, 0x60, n])
+            .collect();
+        let mut nals = five_bytes;
+        nals.push(hevc_pps(64, 0));
+        nals.push(hevc_sps(16, 0));
+        nals.push(alloc::vec![0x42]);
+        let sets = HevcParameterSets::from_access_unit(&length_prefixed_au(
+            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        ));
+        assert!(sets.vps.is_empty() && sets.sps.is_empty() && sets.pps.is_empty());
+    }
+
+    #[test]
+    fn hevc_sets_of_distinct_ids_are_all_kept_in_stream_order() {
+        let nals = [
+            hevc_pps(5, 0),
+            hevc_pps(2, 0),
+            hevc_pps(5, 1),
+            hevc_pps(63, 0),
+        ];
+        let sets = HevcParameterSets::from_access_unit(&length_prefixed_au(
+            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
+        ));
+        let kept: Vec<(u8, u8)> = sets
+            .pps
+            .kept
+            .iter()
+            .map(|(id, nal)| (*id, *nal.last().expect("tail")))
+            .collect();
+        assert_eq!(kept, [(5, 1), (2, 0), (63, 0)]);
     }
 }
