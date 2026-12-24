@@ -96,9 +96,6 @@ impl UtcSecond {
     /// A date-time in the year 9999, whose end `Timestamp` cannot hold, read one calendar cycle
     /// earlier.
     fn read_last_year(bare: &str, what: &'static str) -> Result<(Self, bool), HeaderFault> {
-        if !bare.contains(LAST_YEAR) {
-            return Err(HeaderFault::Syntax(what));
-        }
         let earlier = bare.replacen(LAST_YEAR, LAST_YEAR_A_CYCLE_EARLIER, 1);
         let (at, weekday_matches) = parse_rfc5322(&earlier).ok_or(HeaderFault::Syntax(what))?;
         let civil = Offset::UTC.to_datetime(at);

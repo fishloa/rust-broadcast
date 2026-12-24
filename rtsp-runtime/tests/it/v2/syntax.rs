@@ -244,6 +244,8 @@ fn dates() {
             "fri, 20 dec 2013 10:20:32 -0000",
             "20 Dec 2013 12:20:32 +0200",
             "Fri, 20 Dec 2013 10:20:32 +0000 (a comment (nested))",
+            "Fri, 20 Dec 2013 10:20:32 +0000 (a \\( b)",
+            "Fri, (early) 20 Dec 2013 10:20:32 +0000",
         ],
     );
     same(
@@ -268,6 +270,7 @@ fn dates() {
             "",
             "2013-12-20T10:20:32Z",
             "Fri, 32 Dec 2013 10:20:32 GMT",
+            "Fri, 20 Dec 2013 10:20:32 +0000 (open",
             "120",
             "Fri, 20 Dec 2013",
         ],
@@ -1499,4 +1502,11 @@ fn a_stream_url_is_resolved_by_whoever_knows_the_request_uri() {
     let mail = "mailto:a@b".parse().unwrap();
     assert_eq!(stream.resolve(&mail), Err(Conflict("url")));
     assert_eq!(stream.reference(), "c");
+}
+
+#[test]
+fn an_ignored_specification_gives_its_first_reason() {
+    let unknown = NotUnderstood("transport parameter");
+    offered("RTP/AVP;unicast;client_port=1-2;ttl=256", unknown);
+    offered("RTP/AVP;unicast;ttl=256;client_port=1-2", OutOfRange("ttl"));
 }
