@@ -175,6 +175,8 @@ mod codec;
 pub mod config;
 pub mod error;
 mod framing;
+#[cfg(all(test, feature = "tokio"))]
+mod framer_differential;
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub mod fuzz_support;
