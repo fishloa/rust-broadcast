@@ -278,6 +278,7 @@ pub(crate) struct SessionStep {
     udp: UdpHost,
     tls: TlsHost,
     wakes: std::collections::BTreeSet<u64>,
+    polled_at: u64,
     route_handle: std::sync::Arc<crate::route::RouteHandle>,
     feed_si: bool,
     media_seen: bool,
@@ -354,6 +355,7 @@ impl SessionStep {
             udp: UdpHost::default(),
             tls: TlsHost::default(),
             wakes: std::collections::BTreeSet::new(),
+            polled_at: 0,
             route_handle,
             feed_si,
             media_seen: false,
@@ -428,6 +430,7 @@ impl SessionStep {
 
     async fn perform_actions(&mut self) -> Result<(), MultimuxError> {
         let now = self.now();
+        self.polled_at = now.as_micros();
         while let Some(action) = self.session.poll(now) {
             self.perform(action).await?;
         }
@@ -769,6 +772,24 @@ impl Verdict {
     }
 }
 
+impl SessionStep {
+    /// How long to wait for a message before the session must be polled again, given the clock
+    /// reading `now`. A wake is forgotten only once the session has been polled at or after it:
+    /// a wake that fell between the last poll and `now` (a descheduled task, a slow `drain_events`)
+    /// is still owed a poll, and the session never re-announces a deadline it already announced,
+    /// so dropping it would leave the keepalive unsent until the next message or the full `window`.
+    fn wait_for_wake(&mut self, now: u64, window: Duration) -> Duration {
+        while self.wakes.first().is_some_and(|at| *at <= self.polled_at) {
+            self.wakes.pop_first();
+        }
+        let until_wake = self.wakes.first().map_or(window, |at| {
+            self.clock
+                .real_duration(Duration::from_micros(at.saturating_sub(now)))
+        });
+        window.min(until_wake)
+    }
+}
+
 impl IngestStep<EventIngest> for SessionStep {
     async fn step(
         &mut self,
@@ -784,17 +805,8 @@ impl IngestStep<EventIngest> for SessionStep {
         let mut received = false;
         let mut verdict = self.drain_events(driver).await;
         if matches!(verdict, Verdict::Continue) {
-            let now = self.now_us();
-            while self.wakes.first().is_some_and(|at| *at <= now) {
-                self.wakes.pop_first();
-            }
-            let until_wake = self.wakes.first().map_or(window, |at| {
-                self.clock
-                    .real_duration(Duration::from_micros(at.saturating_sub(now)))
-            });
-            if let Ok(Some(message)) =
-                tokio::time::timeout(window.min(until_wake), self.rx.recv()).await
-            {
+            let wait = self.wait_for_wake(self.now_us(), window);
+            if let Ok(Some(message)) = tokio::time::timeout(wait, self.rx.recv()).await {
                 received = self.apply(message);
             }
             if let Err(e) = self.perform_actions().await {
@@ -1957,6 +1969,33 @@ mod tests {
         clock.set(6_000);
         let _ = step.step(&mut driver, Duration::ZERO).await;
         assert_eq!(step.next_anchor_us, 11_000, "due at the deadline");
+    }
+
+    #[tokio::test]
+    async fn a_wake_that_passed_between_the_poll_and_the_clock_read_is_not_forgotten() {
+        let clock = std::sync::Arc::new(ManualClock::new(0));
+        let mut step = open_step(false).with_clock(clock.clone());
+        let window = Duration::from_secs(3);
+
+        step.polled_at = 1_000;
+        step.wakes.insert(3_000);
+        assert_eq!(
+            step.wait_for_wake(5_000, window),
+            Duration::ZERO,
+            "a wake after the last poll and before now is due at once, not dropped"
+        );
+        assert!(
+            step.wakes.contains(&3_000),
+            "and it stays owed until polled"
+        );
+
+        step.polled_at = 5_000;
+        assert_eq!(
+            step.wait_for_wake(5_000, window),
+            window,
+            "once the session was polled past it the wake is spent"
+        );
+        assert!(step.wakes.is_empty());
     }
 
     #[tokio::test]
