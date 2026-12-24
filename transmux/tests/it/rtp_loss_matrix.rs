@@ -1859,6 +1859,62 @@ fn units_held_for_the_field_question_stay_within_max_au_bytes() {
     assert_eq!(before.len() + after.len(), 9, "every frame is delivered");
 }
 
+/// What a source showed of how it sends fields is not carried to the next one.
+#[test]
+fn another_source_does_not_inherit_how_the_last_sent_fields() {
+    let together = interlaced("fields-together", true, false);
+    let apart = interlaced("fields-apart", false, false);
+    let pair = 4;
+    let field = *apart.lone_fields.iter().nth(4).expect("a field");
+    let frame = (0..apart.units.len())
+        .find(|n| !apart.lone_fields.contains(n))
+        .expect("a frame");
+    let mut depack = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TRACK,
+            apart.kind,
+            apart.config.clone(),
+            transmux::VIDEO_CLOCK_TIMESCALE,
+        )],
+        test_harness::collect::rtp_limits().with_reorder_depth(0),
+    );
+    let number = std::cell::Cell::new(0u16);
+    let time = std::cell::Cell::new(0u32);
+    let mut send = |capture: &Capture, unit: usize, ssrc: u32, lost: bool| {
+        let mut out = Vec::new();
+        for packet in &capture.packets[capture.units[unit].packets.clone()] {
+            let mut packet = packet.clone();
+            packet[2..4].copy_from_slice(&number.get().to_be_bytes());
+            packet[4..8].copy_from_slice(&time.get().to_be_bytes());
+            packet[8..12].copy_from_slice(&ssrc.to_be_bytes());
+            number.set(number.get().wrapping_add(1));
+            if !lost {
+                out.extend(depack.push(TRACK, &packet).expect("push"));
+            }
+        }
+        time.set(time.get() + 3600);
+        out.len()
+    };
+    send(&together, 3, 1, false);
+    send(&together, pair, 1, false);
+    send(&together, 3, 1, false);
+    number.set(0);
+    let mut delivered = send(&apart, frame, 2, false);
+    delivered += send(&apart, field, 2, false);
+    delivered += send(&apart, frame, 2, true);
+    delivered += send(&apart, field, 2, false);
+    delivered += send(&apart, frame, 2, false);
+    delivered += depack.flush(TRACK).expect("flush").len();
+    let mut dropped = Vec::new();
+    while let Some(event) = depack.poll_loss_event() {
+        if let RtpLossEvent::DroppedAccessUnit { pts, .. } = event {
+            dropped.push(pts / 3600);
+        }
+    }
+    assert_eq!(dropped, Vec::<i64>::new(), "the field after the loss is whole");
+    assert!(delivered >= 4, "{delivered} delivered");
+}
+
 /// Padding inside a unit is no hole in it, and takes part in no fragment.
 #[test]
 fn padding_inside_an_aac_unit_leaves_it_whole() {
