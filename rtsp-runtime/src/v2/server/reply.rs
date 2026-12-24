@@ -7,7 +7,7 @@ use rtsp_types::{Message, Response, Version};
 use super::answer::{Body, Headers};
 use super::connection::Echo;
 use super::event::SessionHandle;
-use crate::v2::{Date, HeaderError, HeaderName, Refusal, SessionState};
+use crate::v2::{Date, HeaderError, Refusal, SessionState};
 use crate::{Method, StatusCode};
 
 const TEXT_PLAIN: &str = "text/plain";
@@ -36,10 +36,6 @@ fn list(methods: impl IntoIterator<Item = Method>) -> String {
 
 pub(super) fn public() -> String {
     list(METHODS)
-}
-
-pub(super) fn wire_name(header: HeaderName) -> Option<WireName> {
-    WireName::from_static_str(header.name()).ok()
 }
 
 /// A final response, but for what every response has.
@@ -145,7 +141,15 @@ impl Reply {
             closes.then(|| (headers::CONNECTION, "close".to_owned())),
         ];
         let mut response = Response::builder(version, self.status.to_wire());
-        let common = common.into_iter().flatten().chain(echo.repeated.clone());
+        let repeated = [
+            (headers::TIMESTAMP, &echo.timestamp),
+            (headers::PIPELINED_REQUESTS, &echo.pipeline),
+            (headers::PROXY_SUPPORTED, &echo.proxies),
+        ];
+        let repeated = repeated
+            .into_iter()
+            .filter_map(|(name, value)| Some((name, value.clone()?)));
+        let common = common.into_iter().flatten().chain(repeated);
         for (name, value) in common.chain(self.fields) {
             response = response.header(name, value);
         }

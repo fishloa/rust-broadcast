@@ -1,6 +1,7 @@
 //! What the server asks of its host and tells it.
 
 use core::fmt;
+use core::net::SocketAddr;
 
 use broadcast_core::damage::Damage;
 use url::Url;
@@ -77,6 +78,69 @@ impl Ticket {
     }
 }
 
+/// Who sent a request.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Requester {
+    pub(super) peer: SocketAddr,
+    pub(super) user: Option<String>,
+}
+
+impl Requester {
+    /// The address the connection came from.
+    #[must_use]
+    pub const fn peer(&self) -> SocketAddr {
+        self.peer
+    }
+
+    /// The user that [`ServerConfig::with_verifier`](super::ServerConfig::with_verifier) has verified.
+    /// `None` without a verifier, and with one whose scheme names nobody
+    /// ([`Verifier::user`](broadcast_auth::Verifier::user)).
+    #[must_use]
+    pub fn user(&self) -> Option<&str> {
+        self.user.as_deref()
+    }
+}
+
+/// The URI of a request, without user information and fragment.
+///
+/// [`Deref`](core::ops::Deref) gives all of it. `Debug` hides the query, which only the host can read
+/// and which may hold a secret, such as the signature of a signed URL.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct RequestUri(pub(super) Url);
+
+impl RequestUri {
+    /// The URI, with its query.
+    #[must_use]
+    pub const fn url(&self) -> &Url {
+        &self.0
+    }
+
+    /// The URI, with its query.
+    #[must_use]
+    pub fn into_url(self) -> Url {
+        self.0
+    }
+}
+
+impl core::ops::Deref for RequestUri {
+    type Target = Url;
+
+    fn deref(&self) -> &Url {
+        &self.0
+    }
+}
+
+impl fmt::Debug for RequestUri {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        const HIDDEN: &str = "redacted";
+        let mut shown = self.0.clone();
+        if shown.query().is_some() {
+            shown.set_query(Some(HIDDEN));
+        }
+        f.debug_tuple("RequestUri").field(&shown.as_str()).finish()
+    }
+}
+
 /// What the host does next, in order.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -90,8 +154,9 @@ pub enum ServerAction {
         /// The bytes.
         bytes: RequestBytes,
     },
-    /// Read nothing more from the connection: it has as many requests waiting as the limits allow.
-    /// What was read already may still be given to the server.
+    /// Read nothing more from the connection: the server holds as many bytes of it as
+    /// [`max_inbound_bytes`](crate::RtspLimits::max_inbound_bytes) allows, and what is in them has to
+    /// wait. What was read already may still be given to the server.
     StopReading(ConnectionId),
     /// Read from the connection again.
     ResumeReading(ConnectionId),
@@ -110,16 +175,20 @@ pub enum ServerEvent {
     Options {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The resource.
-        uri: Url,
+        uri: RequestUri,
     },
     /// DESCRIBE. Answer with a [`DescribeAnswer`](super::DescribeAnswer).
     #[non_exhaustive]
     Describe {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The resource.
-        uri: Url,
+        uri: RequestUri,
         /// The media types the client can read, as it wrote them; any without. 406 is the answer when
         /// there is none of them (RFC 7826 §18.1).
         accept: Option<String>,
@@ -130,12 +199,14 @@ pub enum ServerEvent {
     Setup {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The session. It exists once the answer to the first SETUP was a success.
         session: SessionHandle,
         /// The stream, likewise.
         stream: StreamHandle,
         /// The URI of the stream.
-        uri: Url,
+        uri: RequestUri,
         /// `None` when the stream is new. Otherwise its transport is to change, in this state. A server
         /// that does not do that answers 455 (RFC 7826 §13.3.1).
         change: Option<SessionState>,
@@ -153,6 +224,8 @@ pub enum ServerEvent {
     Play {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The session.
         session: SessionHandle,
         /// The state it is in.
@@ -174,22 +247,32 @@ pub enum ServerEvent {
     PlayRefused {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The session.
         session: SessionHandle,
         /// The state it is in, and stays in.
         state: SessionState,
         /// What the client will be told.
         status: StatusCode,
+        /// The format the `Range` of the position should have.
+        format: RangeFormat,
+        /// The formats it may have: those of the media that the client can read.
+        formats: AcceptRanges,
     },
     /// PAUSE. Answer with a [`PauseAnswer`](super::PauseAnswer).
     #[non_exhaustive]
     Pause {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The session.
         session: SessionHandle,
         /// The state it is in: in Ready it stays paused where it is.
         state: SessionState,
+        /// The format the `Range` of the answer should have.
+        format: RangeFormat,
     },
     /// GET_PARAMETER for the values of headers. Answer with a
     /// [`ParameterAnswer`](super::ParameterAnswer).
@@ -197,13 +280,16 @@ pub enum ServerEvent {
     GetParameter {
         /// What to answer.
         request: Ticket,
+        /// Who asks.
+        from: Requester,
         /// The session, if the client named one.
         session: Option<SessionHandle>,
         /// The URI.
-        uri: Url,
+        uri: RequestUri,
         /// The headers whose values are wanted.
         queries: Vec<HeaderName>,
-        /// The format a `Range` is wanted in.
+        /// The format a `Range` is wanted in, or should have. `None` when the client names neither a
+        /// format nor a session.
         format: Option<RangeFormat>,
     },
     /// A request will not be answered by the host any more: its connection ended, or its session was
@@ -239,6 +325,8 @@ pub enum ServerEvent {
     Refused {
         /// Where it came from.
         connection: ConnectionId,
+        /// The address of the client.
+        peer: SocketAddr,
         /// Its method, if it could be read.
         method: Option<Method>,
         /// The answer.
@@ -284,7 +372,8 @@ pub enum ConnectionEnd {
     Idle,
     /// The client sent `Connection: close` (RFC 7826 §18.12).
     ClientCloses,
-    /// The host went on reading after [`ServerAction::StopReading`].
+    /// The host went on reading after [`ServerAction::StopReading`], until the server held twice what
+    /// it may.
     Overrun,
     /// The host asked for it: [`Server::disconnect`](super::Server::disconnect).
     Host,

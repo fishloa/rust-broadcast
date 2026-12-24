@@ -1,22 +1,24 @@
 //! The host's answers: whether one fits its request, and what it changes.
 
+use std::collections::BTreeMap;
+
 use broadcast_core::stage::Instant;
 use rtsp_types::headers;
 
 use super::answer::{
-    AnswerError, MediaExtent, ParameterAnswer, PauseAnswer, PlayAnswer, ServerAnswer, SetupAnswer,
-    have_common,
+    AnswerError, MediaExtent, ParameterAnswer, PauseAnswer, PlayAnswer, Position, ServerAnswer,
+    SetupAnswer, have_common,
 };
 use super::connection::{Ask, SetupAsk};
-use super::decide::{is_group, is_peer};
+use super::decide::{is_peer, is_to_groups};
 use super::event::{ServerError, SessionHandle, Ticket};
 use super::reply::{Reply, allowed, public};
 use super::session::{Session, Stream, canonical};
 use super::{ConnectionId, Server};
 use crate::StatusCode;
 use crate::v2::{
-    Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat, Route, SessionEnd,
-    SessionEvent, SessionState, Target, TimeRange, TransportSpec,
+    AcceptRanges, Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat, Route,
+    SessionEnd, SessionEvent, SessionState, Target, TimeRange, TransportSpec,
 };
 
 /// What an answer does once it is known to fit.
@@ -55,15 +57,23 @@ fn check_range(
     let format = range.format();
     let fits = match asked {
         Some(asked) => *asked == format,
-        None => session.is_none_or(|session| {
-            let formats = session.client_formats.formats();
-            formats.contains(&format)
-        }),
+        None => session.is_none_or(|session| session.is_readable(&format)),
     };
     if fits {
         return Ok(());
     }
     Err(AnswerError::RangeFormat)
+}
+
+/// The position that goes with an error may be in the format of the request or in any the client can
+/// read: it is not an answer to the `Range`.
+fn check_position(
+    session: Option<&Session>,
+    position: &Position,
+    asked: Option<&RangeFormat>,
+) -> Result<(), AnswerError> {
+    check_range(session, &position.range, asked)
+        .or_else(|_| check_range(session, &position.range, None))
 }
 
 impl Server {
@@ -101,7 +111,7 @@ impl Server {
         }
         match (effect, ask) {
             (Effect::Setup(answer), Ask::Setup(ask)) => {
-                self.set_up(request.connection, ask, *answer, token);
+                self.set_up(request.connection, ask, *answer, token, now);
             }
             (Effect::State(session, event, properties), ask) => {
                 self.change(session, event, properties, ask);
@@ -111,7 +121,8 @@ impl Server {
             }
             _ => {}
         }
-        self.answer(request.connection, &waiting, reply, now);
+        let closes = waiting.closes;
+        self.answer(request.connection, &waiting.echo, closes, reply, now);
         self.ready.push_back(request.connection);
         self.run_ready(now);
         Ok(())
@@ -129,9 +140,14 @@ impl Server {
         };
         let ok = || Reply::ok(session);
         match (ask, answer) {
-            (Ask::Position { refusal, .. }, ServerAnswer::Position(position)) => {
+            (
+                Ask::Position {
+                    refusal, format, ..
+                },
+                ServerAnswer::Position(position),
+            ) => {
                 let session = session.and_then(|key| self.sessions.get(&key));
-                check_range(session, &position.range, None)?;
+                check_position(session, &position, format.as_ref())?;
                 let reply = Reply {
                     status: refusal.status,
                     session: refusal.session,
@@ -147,9 +163,9 @@ impl Server {
                 let effect = ask.session().map_or(Effect::None, Effect::Redirect);
                 Ok((reply, effect))
             }
-            (Ask::Play { .. }, ServerAnswer::PlayError(answer)) => {
+            (Ask::Play { format, .. }, ServerAnswer::PlayError(answer)) => {
                 let session = session.and_then(|key| self.sessions.get(&key));
-                check_range(session, &answer.position.range, None)?;
+                check_position(session, &answer.position, format.as_ref())?;
                 let mut error = answer.error;
                 error
                     .fields
@@ -244,7 +260,14 @@ impl Server {
         let Some((range, _)) = &answer.change_point else {
             return Err(AnswerError::Missing(HeaderName::Range));
         };
-        check_range(Some(session), range, None)
+        // The formats of this SETUP hold from now on.
+        let format = range.format();
+        let has = |formats: &AcceptRanges| formats.formats().contains(&format);
+        let is_read = has(&ask.accept_ranges) || session.play_format.as_ref() == Some(&format);
+        if is_read && has(&answer.accept_ranges) {
+            return Ok(());
+        }
+        Err(AnswerError::RangeFormat)
     }
 
     fn check_play(&self, ask: &Ask, answer: &PlayAnswer) -> Result<(), AnswerError> {
@@ -298,6 +321,7 @@ impl Server {
         ask: &SetupAsk,
         answer: SetupAnswer,
         token: Option<super::SessionToken>,
+        now: Instant,
     ) {
         if let Some(token) = token {
             self.tokens.insert(token.clone(), ask.session);
@@ -306,6 +330,9 @@ impl Server {
                 state: SessionState::Init,
                 streams: Vec::new(),
                 aggregate: answer.aggregate.as_ref().map(canonical),
+                owner: ask.requester.clone(),
+                made_on: Some(connection),
+                heard_at: now,
                 connection: Some(connection),
                 client_formats: ask.accept_ranges.clone(),
                 media_formats: answer.accept_ranges.clone(),
@@ -313,13 +340,16 @@ impl Server {
                 play_format: None,
                 pipeline: ask.pipeline.map(|number| (connection, number)),
                 busy: None,
-                waiters: Vec::new(),
+                turn: None,
+                waiters: BTreeMap::new(),
             };
             self.sessions.insert(ask.session, session);
             if let Some(entry) = self.connections.get_mut(&connection) {
                 entry.sessions.insert(ask.session);
+                entry.made.insert(ask.session);
                 if let Some(number) = ask.pipeline {
-                    entry.pipelines.insert(number, ask.session);
+                    let binding = (ask.requester.user.clone(), number);
+                    entry.pipelines.insert(binding, ask.session);
                 }
             }
         }
@@ -433,8 +463,7 @@ fn check_transport(
     let mut hosts = core::iter::once(dest.rtp()).chain(dest.rtcp());
     if answer.delivery() == Delivery::Multicast {
         let is_offered = offers.any(|offer| matches!(offer.route(), Route::Udp { .. }));
-        let goes_to_groups = hosts.all(|address| address.host().is_some_and(is_group));
-        return if is_offered && goes_to_groups {
+        return if is_offered && is_to_groups(dest) {
             Ok(())
         } else {
             Err(AnswerError::Transport("not a multicast group"))

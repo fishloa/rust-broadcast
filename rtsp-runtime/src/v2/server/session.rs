@@ -1,8 +1,11 @@
 //! One session of the server.
 
+use std::collections::BTreeMap;
+
+use broadcast_core::stage::Instant;
 use url::Url;
 
-use super::event::{ConnectionId, StreamHandle, Ticket};
+use super::event::{ConnectionId, Requester, StreamHandle, Ticket};
 use crate::lex::scan;
 use crate::v2::{
     AcceptRanges, MediaProperties, RangeFormat, Route, SessionState, SessionToken, Target,
@@ -55,6 +58,12 @@ pub(super) struct Session {
     pub(super) streams: Vec<Stream>,
     /// In its [`canonical`] form.
     pub(super) aggregate: Option<Url>,
+    /// Who made it.
+    pub(super) owner: Requester,
+    /// The connection it was made over, while that is there.
+    pub(super) made_on: Option<ConnectionId>,
+    /// When the client showed last that it is there (§10.5).
+    pub(super) heard_at: Instant,
     /// The connection that named it last (§10.2).
     pub(super) connection: Option<ConnectionId>,
     /// The time formats the client can read, and those of the media.
@@ -68,7 +77,11 @@ pub(super) struct Session {
     /// The request in it that the host is working on. The next one waits (§12), whatever connection
     /// it comes over.
     pub(super) busy: Option<Ticket>,
-    pub(super) waiters: Vec<ConnectionId>,
+    /// The connection whose request was waiting and goes next.
+    pub(super) turn: Option<ConnectionId>,
+    /// The connections that wait, in the order they came. While there is one, the session is busy or
+    /// it is somebody's turn.
+    pub(super) waiters: BTreeMap<u64, ConnectionId>,
 }
 
 impl Session {
@@ -92,15 +105,30 @@ impl Session {
             .is_some_and(|aggregate| self.stream(aggregate).is_none())
     }
 
-    /// The format to use when the client does not say (§13.4.1).
+    /// Whether a `Range` in `format` can be sent to the client: one it named in `Accept-Ranges`
+    /// (§18.5), or used itself in a PLAY.
+    pub(super) fn is_readable(&self, format: &RangeFormat) -> bool {
+        self.media_formats.formats().contains(format)
+            && (self.client_formats.formats().contains(format)
+                || self.play_format.as_ref() == Some(format))
+    }
+
+    /// The formats of the media that the client can read, and `asked`, which it has just used.
+    pub(super) fn readable_formats(&self, asked: Option<&RangeFormat>) -> AcceptRanges {
+        let media = self.media_formats.formats().iter();
+        let readable = media.filter(|format| self.is_readable(format) || asked == Some(*format));
+        // Every SETUP has made sure that there is one.
+        AcceptRanges::new(readable.cloned()).unwrap_or_else(|_| self.media_formats.clone())
+    }
+
+    /// The format to use when the request has none (§13.4.1): that of the last PLAY, else NPT.
     pub(super) fn default_format(&self) -> RangeFormat {
-        let theirs = self.client_formats.formats();
-        let ours = self.media_formats.formats();
-        let mut common = ours.iter().filter(|format| theirs.contains(format));
-        let last = self.play_format.as_ref();
-        last.or_else(|| common.clone().find(|format| **format == RangeFormat::Npt))
-            .or_else(|| common.next())
-            .cloned()
+        let last = self.play_format.clone();
+        let readable = self.readable_formats(None);
+        let first = || readable.formats().first().cloned();
+        last.filter(|format| self.is_readable(format))
+            .or_else(|| Some(RangeFormat::Npt).filter(|npt| self.is_readable(npt)))
+            .or_else(first)
             .unwrap_or(RangeFormat::Npt)
     }
 }

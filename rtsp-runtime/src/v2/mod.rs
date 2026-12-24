@@ -271,9 +271,9 @@ pub use rtp_info::{RtpInfo, SsrcInfo, StreamInfo};
 pub use server::{
     AnswerError, ConnectionEnd, ConnectionId, DescribeAnswer, ErrorAnswer, MediaExtent,
     OptionsAnswer, ParameterAnswer, PauseAnswer, PlayAnswer, PlayErrorAnswer, Position,
-    RedirectAnswer, Redirection, Rtsp2ServerLimits, Rtsp2ServerTimings, Server, ServerAction,
-    ServerAnswer, ServerConfig, ServerError, ServerEvent, SessionHandle, SetupAnswer, StreamHandle,
-    Ticket,
+    RedirectAnswer, Redirection, RequestUri, Requester, Rtsp2ServerLimits, Rtsp2ServerTimings,
+    Server, ServerAction, ServerAnswer, ServerConfig, ServerError, ServerEvent, SessionAccess,
+    SessionHandle, SetupAnswer, StreamHandle, Ticket,
 };
 pub use session::{DEFAULT_SESSION_TIMEOUT, Session, SessionToken};
 pub use state::{Refusal, SessionEvent, SessionState, Target, Transition};

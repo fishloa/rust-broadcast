@@ -1,23 +1,26 @@
 //! What a request asks for, and whether RFC 7826 allows it. Nothing changes here but which connection
 //! a session belongs to, and the session itself in a TEARDOWN.
 
+use core::net::SocketAddr;
+
 use broadcast_auth::{AuthResult, RequestContext};
 use broadcast_core::stage::Instant;
 use rtsp_types::headers;
 use url::Url;
 
-use super::connection::{Ask, SetupAsk};
-use super::event::{ServerEvent, SessionHandle, StreamHandle, Ticket};
+use super::config::{ServerConfig, SessionAccess};
+use super::connection::{Ask, Connection, SetupAsk};
+use super::event::{RequestUri, Requester, ServerEvent, SessionHandle, StreamHandle, Ticket};
 use super::inlet::Received;
 use super::reply::{Reply, is_implemented, public};
 use super::session::{Session, canonical, pipeline_number};
 use super::{ConnectionId, Server};
 use crate::lex::scan;
 use crate::v2::{
-    AcceptRanges, AddressPair, Delivery, FeatureTag, HeaderError, HeaderLimits, HeaderName, Host,
-    Parsed, RangeFormat, Reading, Require, Route, Scale, Security, SeekStyle,
+    AcceptRanges, AddressPair, CSeq, Delivery, FeatureTag, HeaderError, HeaderLimits, HeaderName,
+    Host, Parsed, RangeFormat, Reading, Require, Route, Scale, Security, SeekStyle,
     Session as SessionHeader, SessionEnd, SessionEvent, SessionState, Speed, Target, TimeRange,
-    TransportOffer, TransportSpec, Unsupported,
+    Timestamp, TransportOffer, TransportSpec, Unsupported,
 };
 use crate::{Method, StatusCode};
 
@@ -75,81 +78,54 @@ struct Context {
     pipeline: Option<u64>,
 }
 
-impl Server {
-    pub(super) fn decide(
-        &mut self,
-        ticket: Ticket,
-        request: &Received,
-        is_authorized: &mut bool,
-        now: Instant,
-    ) -> Decision {
-        let limits = self.config.limits.engine.header;
-        mandatory(HeaderName::CSeq, read!(request, &limits, crate::v2::CSeq)?)?;
-        let uri = self.check_uri(request)?;
-        if !*is_authorized {
-            self.authorize(ticket.connection, request)?;
-            *is_authorized = true;
-        }
-        if !is_implemented(&request.method) {
-            return Err(Reply::not_implemented());
-        }
-        read!(request, &limits, crate::v2::Connection)?;
-
-        let context = match request.method {
-            // §18.49 has no Session in DESCRIBE, and one that is there is ignored (§18).
-            Method::Describe => Ok(Context {
-                session: None,
-                pipeline: None,
-            }),
-            _ => self.context(ticket.connection, request, &limits),
+/// The request URI without user information and fragment, `None` for `*`.
+fn request_uri(request: &Received) -> Result<Option<Url>, Reply> {
+    let Some(uri) = &request.uri else {
+        return match request.method {
+            Method::Options => Ok(None),
+            _ => Err(Reply::bad_request("* is for OPTIONS only")),
         };
-        let session = context.as_ref().ok().and_then(|context| context.session);
-        if let Some(session) = session
-            && self
-                .sessions
-                .get(&session)
-                .is_some_and(|s| s.busy.is_some())
-        {
-            return Ok(Step::Blocked(session));
-        }
-        if let Some(session) = session {
-            self.attach(session, ticket.connection, now);
-        }
-        let decision = self
-            .check_features(request, &limits)
-            .and(context)
-            .and_then(|context| self.dispatch(ticket, request, uri, &context, &limits, now));
-        decision.map_err(|refusal| refusal.in_session(session))
+    };
+    if uri.scheme() == UNRELIABLE_SCHEME {
+        return Err(Reply::not_implemented());
+    }
+    let is_ours = SCHEMES.contains(&uri.scheme()) && uri.has_host();
+    let mut uri = is_ours
+        .then(|| broadcast_auth::strip_userinfo(uri).ok())
+        .flatten()
+        .ok_or_else(|| Reply::bad_request("not an RTSP URI with a host"))?;
+    uri.set_fragment(None);
+    Ok(Some(uri))
+}
+
+/// Who may come in over one connection.
+pub(super) struct Gate<'a> {
+    pub(super) config: &'a ServerConfig,
+    pub(super) needs_tls: bool,
+    pub(super) peer: SocketAddr,
+    pub(super) security: Security,
+}
+
+impl Gate<'_> {
+    /// Looks at a head by itself, before its body or anything else is kept: whether it is a request
+    /// that can be answered, and who sends it.
+    pub(super) fn admit(&self, request: &Received) -> Result<Requester, Reply> {
+        let limits = &self.config.limits.engine.header;
+        mandatory(HeaderName::CSeq, read!(request, limits, CSeq)?)?;
+        read!(request, limits, Timestamp)?;
+        request_uri(request)?;
+        let user = self.user(request)?;
+        Ok(Requester {
+            peer: self.peer,
+            user,
+        })
     }
 
-    /// The request URI without user information and fragment, `None` for `*`.
-    fn check_uri(&self, request: &Received) -> Result<Option<Url>, Reply> {
-        let Some(uri) = &request.uri else {
-            return match request.method {
-                Method::Options => Ok(None),
-                _ => Err(Reply::bad_request("* is for OPTIONS only")),
-            };
-        };
-        if uri.scheme() == UNRELIABLE_SCHEME {
-            return Err(Reply::not_implemented());
-        }
-        let is_ours = SCHEMES.contains(&uri.scheme()) && uri.has_host();
-        let mut uri = is_ours
-            .then(|| broadcast_auth::strip_userinfo(uri).ok())
-            .flatten()
-            .ok_or_else(|| Reply::bad_request("not an RTSP URI with a host"))?;
-        uri.set_fragment(None);
-        Ok(Some(uri))
-    }
-
-    fn authorize(&self, connection: ConnectionId, request: &Received) -> Result<(), Reply> {
+    fn user(&self, request: &Received) -> Result<Option<String>, Reply> {
         let Some(verifier) = &self.config.verifier else {
-            return Ok(());
+            return Ok(None);
         };
-        let Some(entry) = self.connections.get(&connection) else {
-            return Ok(());
-        };
-        if self.needs_tls && entry.security != Security::Tls {
+        if self.needs_tls && self.security != Security::Tls {
             return Err(
                 Reply::new(StatusCode::Forbidden).because("credentials are taken over TLS only")
             );
@@ -164,15 +140,59 @@ impl Server {
             .map(|(name, value)| (*name, &**value))
             .collect();
         let context = RequestContext::new(request.method.as_str(), request.written_uri())
-            .with_body(&request.body)
             .with_headers(&fields)
-            .with_peer_addr(entry.peer);
+            .with_peer_addr(self.peer);
         match verifier.verify(&context) {
-            AuthResult::Ok => Ok(()),
+            AuthResult::Ok => Ok(verifier.user(&context)),
             outcome => Err(Reply::unauthorized(outcome, || {
                 verifier.challenge_for(&context)
             })),
         }
+    }
+}
+
+impl Server {
+    pub(super) fn decide(
+        &mut self,
+        ticket: Ticket,
+        request: &Received,
+        requester: &Requester,
+        now: Instant,
+    ) -> Decision {
+        #[cfg(test)]
+        {
+            self.decisions += 1;
+        }
+        let limits = self.config.limits.engine.header;
+        if !is_implemented(&request.method) {
+            return Err(Reply::not_implemented());
+        }
+        read!(request, &limits, crate::v2::Connection)?;
+
+        let context = match request.method {
+            // §18.49 has no Session in DESCRIBE, and one that is there is ignored (§18).
+            Method::Describe => Ok(Context {
+                session: None,
+                pipeline: None,
+            }),
+            _ => self.context(ticket.connection, request, requester, &limits),
+        };
+        let session = context.as_ref().ok().and_then(|context| context.session);
+        if let Some(session) = session {
+            let entry = self.sessions.get_mut(&session);
+            if entry.is_some_and(|entry| {
+                entry.heard_at = now;
+                entry.busy.is_some() || entry.turn.is_some_and(|turn| turn != ticket.connection)
+            }) {
+                return Ok(Step::Blocked(session));
+            }
+            self.attach(session, ticket.connection, now);
+        }
+        let decision = self
+            .check_features(request, &limits)
+            .and(context)
+            .and_then(|context| self.dispatch(ticket, request, requester, &context, &limits, now));
+        decision.map_err(|refusal| refusal.in_session(session))
     }
 
     fn check_features(&self, request: &Received, limits: &HeaderLimits) -> Result<(), Reply> {
@@ -194,6 +214,7 @@ impl Server {
         &self,
         connection: ConnectionId,
         request: &Received,
+        requester: &Requester,
         limits: &HeaderLimits,
     ) -> Result<Context, Reply> {
         let not_found = |_| Reply::new(StatusCode::SessionNotFound);
@@ -202,6 +223,7 @@ impl Server {
         });
         if let Some(named) = named.map_err(not_found)? {
             let session = self.tokens.get(named.id()).copied();
+            let session = session.filter(|session| self.is_open_to(*session, requester));
             return Ok(Context {
                 session: Some(session.ok_or_else(|| Reply::new(StatusCode::SessionNotFound))?),
                 pipeline: None,
@@ -217,11 +239,23 @@ impl Server {
         let number = pipeline_number(line).filter(|_| lines.next().is_none());
         let number =
             number.ok_or_else(|| Reply::bad_request("Pipelined-Requests: not a number"))?;
+        let binding = (requester.user.clone(), number);
         let entry = self.connections.get(&connection);
-        let session = entry.and_then(|entry| entry.pipelines.get(&number).copied());
+        let session = entry.and_then(|entry| entry.pipelines.get(&binding).copied());
         Ok(Context {
             session,
             pipeline: Some(number),
+        })
+    }
+
+    /// §21.1: "only allow the authenticated client creating the session to access that session". To
+    /// anybody else it is not there.
+    fn is_open_to(&self, session: SessionHandle, requester: &Requester) -> bool {
+        let ip = |requester: &Requester| requester.peer.ip().to_canonical();
+        self.sessions.get(&session).is_some_and(|session| {
+            session.owner.user == requester.user
+                && (self.config.session_access != SessionAccess::SameAddress
+                    || ip(&session.owner) == ip(requester))
         })
     }
 
@@ -246,38 +280,47 @@ impl Server {
         &mut self,
         ticket: Ticket,
         request: &Received,
-        uri: Option<Url>,
+        requester: &Requester,
         context: &Context,
         limits: &HeaderLimits,
         now: Instant,
     ) -> Decision {
-        let Some(uri) = uri else {
+        let Some(uri) = request_uri(request)? else {
             return reply(Reply::ok(context.session).with(headers::PUBLIC, public()));
         };
         match request.method {
-            Method::Options => self.options(ticket, uri, context),
+            Method::Options => self.options(ticket, requester, uri, context),
             Method::Describe => ask(
                 Ask::Describe,
                 ServerEvent::Describe {
                     request: ticket,
-                    uri,
+                    from: requester.clone(),
+                    uri: RequestUri(uri),
                     accept: accept(request),
                 },
             ),
-            Method::Setup => self.setup(ticket, request, uri, context, limits),
-            Method::Play => self.play(ticket, request, &uri, context, limits),
-            Method::Pause => self.pause(ticket, &uri, context),
+            Method::Setup => self.setup(ticket, request, requester, uri, context, limits),
+            Method::Play => self.play(ticket, request, requester, &uri, context, limits),
+            Method::Pause => self.pause(ticket, requester, &uri, context),
             Method::Teardown => self.teardown(&uri, context, now),
             // §13.8, §13.9: a format that is not supported is 415, and none is yet.
             Method::SetParameter | Method::GetParameter if !request.body.is_empty() => {
                 Err(Reply::new(StatusCode::UnsupportedMediaType))
             }
-            Method::GetParameter => self.get_parameter(ticket, request, uri, context, limits),
+            Method::GetParameter => {
+                self.get_parameter(ticket, request, requester, uri, context, limits)
+            }
             _ => reply(Reply::ok(context.session)),
         }
     }
 
-    fn options(&self, ticket: Ticket, uri: Url, context: &Context) -> Decision {
+    fn options(
+        &self,
+        ticket: Ticket,
+        requester: &Requester,
+        uri: Url,
+        context: &Context,
+    ) -> Decision {
         let is_about_the_server = matches!(uri.path(), "" | "/") && uri.query().is_none();
         let session = context.session.and_then(|key| self.sessions.get(&key));
         let is_known = session.is_some_and(|session| session.target(&canonical(&uri)).is_some());
@@ -290,7 +333,8 @@ impl Server {
             },
             ServerEvent::Options {
                 request: ticket,
-                uri,
+                from: requester.clone(),
+                uri: RequestUri(uri),
             },
         )
     }
@@ -307,6 +351,7 @@ impl Server {
         &mut self,
         ticket: Ticket,
         request: &Received,
+        requester: &Requester,
         uri: Url,
         context: &Context,
         limits: &HeaderLimits,
@@ -338,7 +383,8 @@ impl Server {
             request: ticket,
             session,
             stream,
-            uri: uri.clone(),
+            from: requester.clone(),
+            uri: RequestUri(uri.clone()),
             change: known.map(|(state, _)| state),
             offers: offers.clone(),
             accept_ranges: accept_ranges.clone(),
@@ -352,6 +398,7 @@ impl Server {
             offers,
             accept_ranges,
             pipeline: context.pipeline,
+            requester: requester.clone(),
         };
         ask(Ask::Setup(Box::new(setup)), event)
     }
@@ -376,7 +423,7 @@ impl Server {
     fn check_new_session(&self, connection: ConnectionId) -> Result<(), Reply> {
         let limits = &self.config.limits;
         let entry = self.connections.get(&connection);
-        let own = entry.map_or(0, |entry| entry.sessions.len());
+        let own = entry.map_or(0, Connection::session_count);
         if self.sessions.len().saturating_add(self.reserved) >= limits.engine.max_sessions
             || own >= limits.max_sessions_per_connection
         {
@@ -441,6 +488,7 @@ impl Server {
         &self,
         ticket: Ticket,
         request: &Received,
+        requester: &Requester,
         uri: &Url,
         context: &Context,
         limits: &HeaderLimits,
@@ -470,6 +518,7 @@ impl Server {
         }
         let event = ServerEvent::Play {
             request: ticket,
+            from: requester.clone(),
             session,
             state: entry.state,
             format: format.clone().unwrap_or_else(|| entry.default_format()),
@@ -487,7 +536,13 @@ impl Server {
         ask(play, event)
     }
 
-    fn pause(&self, ticket: Ticket, uri: &Url, context: &Context) -> Decision {
+    fn pause(
+        &self,
+        ticket: Ticket,
+        requester: &Requester,
+        uri: &Url,
+        context: &Context,
+    ) -> Decision {
         let (session, entry) = self.existing(context)?;
         let target = target(entry, uri)?;
         entry
@@ -498,8 +553,10 @@ impl Server {
             Ask::Pause { session },
             ServerEvent::Pause {
                 request: ticket,
+                from: requester.clone(),
                 session,
                 state: entry.state,
+                format: entry.default_format(),
             },
         )
     }
@@ -540,6 +597,7 @@ impl Server {
         &self,
         ticket: Ticket,
         request: &Received,
+        requester: &Requester,
         uri: Url,
         context: &Context,
         limits: &HeaderLimits,
@@ -561,7 +619,8 @@ impl Server {
             return reply(Reply::ok(context.session));
         }
         let format = range.as_ref().map(TimeRange::format);
-        if let Some(entry) = context.session.and_then(|key| self.sessions.get(&key)) {
+        let entry = context.session.and_then(|key| self.sessions.get(&key));
+        if let Some(entry) = entry {
             check_format(entry, format.as_ref())?;
         }
         ask(
@@ -572,10 +631,11 @@ impl Server {
             },
             ServerEvent::GetParameter {
                 request: ticket,
+                from: requester.clone(),
                 session: context.session,
-                uri,
+                uri: RequestUri(uri),
                 queries,
-                format,
+                format: format.or_else(|| Some(entry?.default_format())),
             },
         )
     }
@@ -591,6 +651,16 @@ fn target(session: &Session, uri: &Url) -> Result<Target, Reply> {
     session
         .target(&canonical(uri))
         .ok_or_else(|| Reply::new(StatusCode::NotFound).because("not a URI of the session"))
+}
+
+/// The format of the `Range` in a PLAY, if it has one that the media knows too.
+pub(super) fn asked_format(
+    session: &Session,
+    request: &Received,
+    limits: &HeaderLimits,
+) -> Option<RangeFormat> {
+    let range = read!(request, limits, TimeRange).ok()??;
+    Some(range.format()).filter(|format| session.media_formats.formats().contains(format))
 }
 
 /// §18.40: a time format that the media does not have is 456, with the ones it has.
@@ -609,12 +679,18 @@ fn hosts(addresses: &AddressPair) -> impl Iterator<Item = &Host> {
 }
 
 /// Whether `host` is a multicast group. A name is not taken for one.
-pub(super) fn is_group(host: &Host) -> bool {
+fn is_group(host: &Host) -> bool {
     match host {
         Host::V4(address) => address.is_multicast(),
         Host::V6(address) => address.is_multicast(),
         Host::Name(_) => false,
     }
+}
+
+/// Whether each address names a group. One that has only a port names nobody.
+pub(super) fn is_to_groups(addresses: &AddressPair) -> bool {
+    let mut addresses = core::iter::once(addresses.rtp()).chain(addresses.rtcp());
+    addresses.all(|address| address.host().is_some_and(is_group))
 }
 
 pub(super) fn is_peer(host: &Host, peer: &Host) -> bool {
@@ -634,6 +710,6 @@ fn is_allowed(spec: &TransportSpec, peer: &Host) -> bool {
     };
     match spec.delivery() {
         Delivery::Unicast => hosts(dest).all(|host| is_peer(host, peer)),
-        Delivery::Multicast => hosts(dest).all(is_group),
+        Delivery::Multicast => is_to_groups(dest),
     }
 }

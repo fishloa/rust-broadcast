@@ -215,44 +215,50 @@ fn answers_come_in_the_order_of_the_requests_while_the_host_takes_its_time() {
     assert_eq!(bench.responses(1)[0].cseq(), 4);
 }
 
+fn small(inbound: usize, queued: usize) -> ServerConfig {
+    let transport = limits().engine.transport.with_max_inbound_bytes(inbound);
+    let engine = limits().engine.with_transport(transport);
+    let bounds = limits()
+        .with_engine(engine)
+        .with_max_queued_requests(queued);
+    counted(ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap())
+}
+
+/// Three requests are taken up, the others wait among the bytes received, and the reading stops when
+/// these are as many as may be.
 #[test]
-fn a_full_queue_stops_the_reading_and_an_answer_resumes_it() {
-    let bounds = limits().with_max_queued_requests(3);
-    let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
-    let mut bench = Bench::new(counted(config));
-    bench.accept(1);
+fn the_reading_stops_at_the_byte_limit_and_an_answer_resumes_it() {
     let describe = |cseq: u32| format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: {cseq}\r\n\r\n");
-    bench.feed(1, (describe(1) + &describe(2)).as_bytes());
+    let one = describe(1).len();
+    let mut bench = Bench::new(small(6 * one, 3));
+    bench.accept(1);
+    let first: String = (1..=5).map(describe).collect();
+    bench.feed(1, first.as_bytes());
     assert_eq!(bench.responses(1), []);
-    assert!(bench.stopped.is_empty());
-    let rest: String = (3..=8).map(describe).collect();
-    bench.feed(1, rest.as_bytes());
-    assert_eq!(bench.responses(1), []);
+    assert!(bench.stopped.is_empty(), "there is room for one more");
+    bench.feed(1, (describe(6) + &describe(7)).as_bytes());
+    bench.responses(1);
     assert!(bench.stopped.contains(&conn(1)));
     // What was read already is not lost.
     let mut answered = Vec::new();
-    for left in (1..=8).rev() {
-        assert_eq!(bench.stopped.contains(&conn(1)), left >= 3, "{left}");
+    for left in (1..=7).rev() {
+        assert_eq!(bench.stopped.contains(&conn(1)), left >= 6, "{left}");
         answer_one(&mut bench);
         answered.extend(bench.responses(1).iter().map(super::bench::Got::cseq));
     }
-    assert_eq!(answered, [1, 2, 3, 4, 5, 6, 7, 8]);
+    assert_eq!(answered, [1, 2, 3, 4, 5, 6, 7]);
     assert!(bench.stopped.is_empty());
 }
 
 #[test]
-fn a_host_that_reads_on_all_the_same_loses_the_connection_at_the_limit() {
-    let transport = limits().engine.transport.with_max_inbound_bytes(1000);
-    let engine = limits().engine.with_transport(transport);
-    let bounds = limits().with_engine(engine).with_max_queued_requests(1);
-    let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
-    let mut bench = Bench::new(counted(config));
+fn a_host_that_reads_on_all_the_same_loses_the_connection_at_twice_the_limit() {
+    let mut bench = Bench::new(small(1000, 1));
     bench.accept(1);
     let describe = format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\n\r\n");
     bench.feed(1, describe.as_bytes());
-    bench.feed(1, &[b'x'; 1000]);
+    bench.feed(1, &vec![b'x'; 2000 - describe.len()]);
     bench.responses(1);
-    assert!(bench.closed.is_empty());
+    assert!(bench.closed.is_empty() && bench.stopped.contains(&conn(1)));
     bench.feed(1, b"x");
     bench.responses(1);
     assert!(bench.closed.contains(&conn(1)));
@@ -367,11 +373,7 @@ fn the_turn_passes_on_however_a_connection_ends() {
         ConnectionEnd::Overrun,
         ConnectionEnd::Incomplete,
     ] {
-        let transport = limits().engine.transport.with_max_inbound_bytes(1000);
-        let engine = limits().engine.with_transport(transport);
-        let bounds = limits().with_engine(engine).with_max_queued_requests(2);
-        let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
-        let mut bench = Bench::new(counted(config));
+        let mut bench = Bench::new(small(1000, 2));
         bench.accept(1);
         let (_, id) = bench.ready(1, 1);
         bench.accept(2);
@@ -382,7 +384,7 @@ fn the_turn_passes_on_however_a_connection_ends() {
             ConnectionEnd::Host => bench.server.disconnect(conn(1), bench.now).unwrap(),
             ConnectionEnd::Overrun => {
                 bench.send(1, "OPTIONS * RTSP/2.0\nCSeq: 3");
-                bench.feed(1, &[b'x'; 1001]);
+                bench.feed(1, &[b'x'; 2001]);
             }
             _ => {
                 bench.feed(1, b"OPT");

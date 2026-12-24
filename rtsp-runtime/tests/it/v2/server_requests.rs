@@ -369,17 +369,34 @@ fn the_presets() {
     use rtsp_runtime::v2::{Rtsp2Limits, Rtsp2ServerLimits};
     let caps = Profile::ALL.map(|profile| {
         let limits = Rtsp2ServerLimits::for_profile(profile);
-        assert_eq!(limits.engine, Rtsp2Limits::for_profile(profile));
+        let engine = limits.engine;
+        let client = Rtsp2Limits::for_profile(profile);
+        assert_eq!(engine.header, client.header);
+        assert_eq!(engine.max_streams, client.max_streams);
         [
             limits.max_connections,
+            engine.max_sessions,
             limits.max_sessions_per_connection,
             limits.max_queued_requests,
+            engine.transport.max_head_bytes >> 10,
+            engine.transport.max_message_bytes >> 10,
+            engine.transport.max_inbound_bytes >> 10,
         ]
     });
-    assert_eq!(
-        caps,
-        [[8, 2, 5], [32, 4, 10], [1024, 16, 20], [4096, 64, 64]]
-    );
+    let wanted = [
+        [8, 16, 2, 5, 16, 32, 64],
+        [32, 64, 4, 10, 64, 128, 256],
+        [1024, 2048, 8, 20, 64, 128, 256],
+        [4096, 8192, 16, 64, 64, 256, 512],
+    ];
+    assert_eq!(caps, wanted);
+    for [connections, sessions, of_one, ..] in caps {
+        // A few connections do not take all the sessions there are.
+        assert!(
+            sessions / of_one >= connections / 8,
+            "{sessions} by {of_one}"
+        );
+    }
     let timings = Rtsp2ServerTimings::rfc7826();
     assert_eq!(timings.continue_interval, Duration::from_secs(5));
     assert_eq!(timings.message_timeout, Duration::from_secs(10));
@@ -509,7 +526,8 @@ fn the_values_of_headers_can_be_asked_for() {
         request,
         session: named,
         queries,
-        format: None,
+        // Nobody asked for one, so it is that of the session.
+        format: Some(RangeFormat::Npt),
         ..
     } = &events[0]
     else {

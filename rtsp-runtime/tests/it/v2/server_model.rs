@@ -7,14 +7,18 @@
 use core::time::Duration;
 use std::collections::{BTreeMap, BTreeSet};
 
+use broadcast_auth::Verifier;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    Action, Client, ErrorAnswer, Event, PlayRequest, RedirectAnswer, Redirection, Security,
-    ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionKey, SessionState, Startup,
+    AcceptRanges, Action, Client, ContentModification, ErrorAnswer, Event, Interval, MediaExtent,
+    MediaProperties, MediaRange, PauseAnswer, PlayAnswer, PlayErrorAnswer, PlayRequest, Position,
+    RandomAccess, RangeFormat, RedirectAnswer, Redirection, Retention, Security, SeekStyle,
+    ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionHandle, SessionKey, SessionState,
+    SetupAnswer, Startup, TimeRange, UtcTime,
 };
 
 use super::bench::{
-    Bench, Got, MOVIE, conn, counted, from_npt, limits, movie, rtp_info, set_up, ticket, track, uri,
+    Bench, Got, MOVIE, conn, counted, from_npt, limits, movie, npt, rtp_info, ticket, track, uri,
 };
 use super::client_model::Random;
 use super::host;
@@ -60,6 +64,24 @@ struct Session {
     state: State,
     streams: Vec<Stream>,
     connection: Option<u64>,
+    /// §21.1: whose it is.
+    user: usize,
+    made_on: Option<u64>,
+    /// The time formats of the media, by the last SETUP.
+    media: Formats,
+}
+
+/// Which time formats: NPT, clock.
+type Formats = [bool; 2];
+const FORMATS: [Formats; 3] = [[true, false], [false, true], [true, true]];
+
+fn formats(which: Formats) -> AcceptRanges {
+    let all = [RangeFormat::Npt, RangeFormat::Clock].into_iter();
+    AcceptRanges::new(
+        all.zip(which)
+            .filter_map(|(format, is_in)| is_in.then_some(format)),
+    )
+    .unwrap()
 }
 
 /// What may be wrong with a request, one thing at a time.
@@ -124,6 +146,14 @@ struct Request {
     fault: Fault,
     udp: bool,
     mood: Mood,
+    user: usize,
+    /// In `Accept-Ranges`.
+    reads: Formats,
+    /// What the host says of the media when this is a SETUP, and whether it is live.
+    media: Formats,
+    is_live: bool,
+    /// The format of the `Range` in a PLAY.
+    range: Option<usize>,
 }
 
 #[derive(Debug, Default)]
@@ -131,7 +161,7 @@ struct Model {
     /// By the order they were made in.
     sessions: BTreeMap<usize, Session>,
     made: usize,
-    pipelines: BTreeMap<(u64, u64), usize>,
+    pipelines: BTreeMap<(u64, usize, u64), usize>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -157,12 +187,16 @@ impl Model {
         }
         let names_a_session = request.method != "DESCRIBE";
         let named = match &request.naming {
-            Naming::Session(number) => match self.sessions.contains_key(number) {
-                true => Some(Some(*number)),
-                false => None,
+            // §21.1: to another user it is not there.
+            Naming::Session(number) => match self.sessions.get(number) {
+                Some(session) if session.user == request.user => Some(Some(*number)),
+                _ => None,
             },
             Naming::Unknown => None,
-            Naming::Pipeline(id) => Some(self.pipelines.get(&(connection, *id)).copied()),
+            Naming::Pipeline(id) => {
+                let binding = (connection, request.user, *id);
+                Some(self.pipelines.get(&binding).copied())
+            }
             Naming::Nothing => Some(None),
         };
         let session = if names_a_session {
@@ -257,7 +291,9 @@ impl Model {
                 }
             }
             None => {
-                let mine = |entry: &&Session| entry.connection == Some(connection);
+                let mine = |entry: &&Session| {
+                    entry.connection == Some(connection) || entry.made_on == Some(connection)
+                };
                 if self.sessions.len() >= MAX_SESSIONS
                     || self.sessions.values().filter(mine).count() >= MAX_PER_CONNECTION
                 {
@@ -278,11 +314,17 @@ impl Model {
             // The host has no such stream.
             return expected(404, session);
         };
+        // §13.3: no time format in common.
+        if !(0..2).any(|at| request.reads[at] && request.media[at]) {
+            return expected(456, session);
+        }
         let carrier = (!request.udp).then_some(Carrier::On(connection));
         let stream = Stream { track, carrier };
         let number = match session {
             Some(number) => {
-                let streams = &mut self.sessions.get_mut(&number).unwrap().streams;
+                let entry = self.sessions.get_mut(&number).unwrap();
+                entry.media = request.media;
+                let streams = &mut entry.streams;
                 match streams.iter_mut().find(|stream| stream.track == track) {
                     Some(old) => *old = stream,
                     None => streams.push(stream),
@@ -296,10 +338,14 @@ impl Model {
                     state: State::Ready,
                     streams: vec![stream],
                     connection: Some(connection),
+                    user: request.user,
+                    made_on: Some(connection),
+                    media: request.media,
                 };
                 self.sessions.insert(number, session);
                 if let Naming::Pipeline(id) = request.naming {
-                    self.pipelines.insert((connection, id), number);
+                    self.pipelines
+                        .insert((connection, request.user, id), number);
                 }
                 number
             }
@@ -340,6 +386,9 @@ impl Model {
             match request.fault {
                 Fault::RangeSyntax => return expected(400, named),
                 Fault::RangeFormat => return expected(456, named),
+                Fault::None if request.range.is_some_and(|at| !entry.media[at]) => {
+                    return expected(456, named);
+                }
                 _ => {}
             }
             if entry
@@ -362,10 +411,13 @@ impl Model {
     }
 
     fn close(&mut self, connection: u64) {
-        self.pipelines.retain(|(on, _), _| *on != connection);
+        self.pipelines.retain(|(on, ..), _| *on != connection);
         for session in self.sessions.values_mut() {
             if session.connection == Some(connection) {
                 session.connection = None;
+            }
+            if session.made_on == Some(connection) {
+                session.made_on = None;
             }
             for stream in &mut session.streams {
                 if stream.carrier == Some(Carrier::On(connection)) {
@@ -378,8 +430,12 @@ impl Model {
 
 // --- Model against server ---------------------------------------------------
 
+/// What the host knows of its media, by session.
+type Media = BTreeMap<SessionHandle, (AcceptRanges, bool)>;
+
 struct World {
     bench: Bench,
+    media: Media,
     model: Model,
     random: Random,
     /// The identifiers of the sessions of the model, also of those that are over.
@@ -396,13 +452,35 @@ fn small_config() -> ServerConfig {
     let engine = limits()
         .engine
         .with_max_sessions(MAX_SESSIONS)
-        .with_max_streams(MAX_STREAMS);
+        .with_max_streams(MAX_STREAMS)
+        // So that a queue in which three requests wait can be full.
+        .with_transport(limits().engine.transport.with_max_inbound_bytes(700));
     let bounds = limits()
         .with_engine(engine)
         .with_max_sessions_per_connection(MAX_PER_CONNECTION)
         .with_max_queued_requests(3);
     let timings = rtsp_runtime::v2::Rtsp2ServerTimings::rfc7826();
     counted(ServerConfig::new(bounds, timings).unwrap())
+}
+
+/// The same server behind a proxy that says who the user is.
+fn users_config() -> ServerConfig {
+    let trusted = vec!["192.0.2.53/32".parse().unwrap()];
+    small_config().with_verifier(Verifier::forwarded_from("X-User", None, trusted))
+}
+
+fn noon() -> TimeRange {
+    let noon = "2026-12-24T12:00:00Z".parse().unwrap();
+    TimeRange::Clock(Interval::From(UtcTime::new(noon).unwrap()))
+}
+
+/// A range in the format that an event asks for.
+fn range_in(format: &RangeFormat) -> TimeRange {
+    match format {
+        RangeFormat::Npt => from_npt(7),
+        RangeFormat::Clock => noon(),
+        other => panic!("nobody has {other:?}"),
+    }
 }
 
 fn uri_of(uri: Uri) -> String {
@@ -413,14 +491,41 @@ fn uri_of(uri: Uri) -> String {
     }
 }
 
-/// The host in the mood the request was made for, which the `User-Agent` cannot tell it, so the
-/// world does.
-fn host_answer(bench: &Bench, event: &ServerEvent, mood: Mood) -> Option<ServerAnswer> {
-    let request = ticket(event)?;
-    if matches!(event, ServerEvent::PlayRefused { .. }) {
-        return Some(movie(&bench.server, event)?.1);
+/// The host in the mood the request was made for. Everything it says follows from the event and from
+/// what it said of the media itself, so the server takes every answer.
+fn host_answer(
+    bench: &Bench,
+    media: &mut Media,
+    event: &ServerEvent,
+    wanted: Option<&Request>,
+) -> Option<ServerAnswer> {
+    ticket(event)?;
+    let mood = wanted.map_or(Mood::Willing, |request| request.mood);
+    let ranges = |formats: &AcceptRanges| MediaRange::new(formats.formats().iter().map(range_in));
+    let of = |session: &SessionHandle| {
+        let known = media.get(session).cloned();
+        known.unwrap_or_else(|| (npt(), false))
+    };
+    let position = |session: &SessionHandle, format: &RangeFormat| {
+        Position::new(range_in(format), ranges(&of(session).0)).unwrap()
+    };
+    let extent = |session: &SessionHandle| match of(session) {
+        (formats, true) => MediaExtent::Now(ranges(&formats)),
+        _ => MediaExtent::Unchanged,
+    };
+    if let ServerEvent::PlayRefused {
+        session,
+        format,
+        formats,
+        ..
+    } = event
+    {
+        assert!(formats.formats().contains(format), "{event:?}");
+        // Any of them will do.
+        let any = formats.formats().last().unwrap();
+        return Some(position(session, any).into());
     }
-    let forbidden = ErrorAnswer::new(StatusCode::Forbidden).unwrap();
+    let forbidden = || ErrorAnswer::new(StatusCode::Forbidden).unwrap();
     Some(match (mood, event) {
         (Mood::Redirects, _) => {
             let there = uri("rtsp://other.example.com/movie");
@@ -428,43 +533,79 @@ fn host_answer(bench: &Bench, event: &ServerEvent, mood: Mood) -> Option<ServerA
                 .unwrap()
                 .into()
         }
-        (Mood::Refuses, ServerEvent::Play { .. }) => {
-            rtsp_runtime::v2::PlayErrorAnswer::new(forbidden, super::bench::position()).into()
-        }
-        (Mood::Refuses, _) => forbidden.into(),
-        (Mood::Willing, ServerEvent::Setup { uri, .. }) if !uri.path().contains("track") => {
+        (
+            Mood::Refuses,
+            ServerEvent::Play {
+                session, format, ..
+            },
+        ) => PlayErrorAnswer::new(forbidden(), position(session, format)).into(),
+        (Mood::Refuses, _) => forbidden().into(),
+        (_, ServerEvent::Setup { uri, .. }) if !uri.path().contains("track") => {
             ErrorAnswer::new(StatusCode::NotFound).unwrap().into()
         }
         // This host lets a transport change while it plays.
         (
-            Mood::Willing,
+            _,
             ServerEvent::Setup {
+                session,
                 offers,
                 uri,
                 change,
+                accept_ranges,
                 ..
             },
         ) => {
-            let answer = set_up(&offers[0]);
+            let ours = wanted.map_or_else(npt, |request| formats(request.media));
+            let is_live = wanted.is_some_and(|request| request.is_live);
+            let mut common = ours.formats().iter();
+            let common = common.find(|format| accept_ranges.formats().contains(format));
+            let Some(common) = common else {
+                return Some(ErrorAnswer::range_format(&ours).into());
+            };
+            let (content, extent) = if is_live {
+                let extent = MediaExtent::Now(ranges(&ours));
+                (ContentModification::TimeProgressing, extent)
+            } else {
+                (ContentModification::Immutable, MediaExtent::Unchanged)
+            };
+            let properties =
+                MediaProperties::new(RandomAccess::NoSeeking, content, Retention::Unlimited);
+            let transport = super::bench::complete(&offers[0]);
+            let mut answer = SetupAnswer::new(transport, ours.clone(), properties, extent)
+                .unwrap()
+                .with_aggregate(super::bench::uri(MOVIE));
             if *change == Some(SessionState::Play) {
                 let info = rtp_info(uri.as_str());
-                answer.with_change_point(from_npt(1), info).unwrap().into()
-            } else {
-                answer.into()
+                answer = answer.with_change_point(range_in(common), info).unwrap();
             }
+            media.insert(*session, (ours, is_live));
+            answer.into()
         }
-        _ => {
-            let (same, answer) = movie(&bench.server, event)?;
-            assert_eq!(same, request);
-            answer
-        }
+        (
+            _,
+            ServerEvent::Play {
+                session, format, ..
+            },
+        ) => PlayAnswer::new(range_in(format), SeekStyle::Next, extent(session))
+            .unwrap()
+            .into(),
+        (
+            _,
+            ServerEvent::Pause {
+                session, format, ..
+            },
+        ) => PauseAnswer::new(range_in(format), extent(session))
+            .unwrap()
+            .into(),
+        _ => movie(&bench.server, event)?.1,
     })
 }
 
 impl World {
     fn new(seed: u64) -> Self {
         let mut world = Self {
-            bench: Bench::new(small_config()),
+            bench: Bench::new(users_config()),
+            media: Media::new(),
             model: Model::default(),
             random: Random::new(seed),
             ids: Vec::new(),
@@ -548,6 +689,11 @@ impl World {
                 1 if self.random.one_in(2) => Mood::Redirects,
                 _ => Mood::Willing,
             },
+            user: usize::from(self.random.one_in(5)),
+            reads: FORMATS[self.random.below(FORMATS.len())],
+            media: FORMATS[self.random.below(FORMATS.len())],
+            is_live: self.random.one_in(3),
+            range: Some(self.random.below(4)).filter(|format| *format < 2),
         }
     }
 
@@ -566,7 +712,10 @@ impl World {
             (Fault::Method, Uri::Server) => MOVIE.to_owned(),
             (_, uri) => uri_of(uri),
         };
-        let mut text = format!("{method} {uri} {version}\r\n");
+        let mut text = format!(
+            "{method} {uri} {version}\r\nX-User: user{}\r\n",
+            request.user
+        );
         if request.fault != Fault::NoCseq {
             text.push_str(&format!("CSeq: {}\r\n", self.cseq));
         }
@@ -593,8 +742,15 @@ impl World {
                 text.push_str(&format!("Transport: {transport}\r\n"));
             }
             if request.fault != Fault::NoFormats {
-                text.push_str("Accept-Ranges: npt, clock\r\n");
+                text.push_str(&format!("Accept-Ranges: {}\r\n", formats(request.reads)));
             }
+        }
+        if request.method == "PLAY"
+            && !matches!(request.fault, Fault::RangeFormat | Fault::RangeSyntax)
+            && let Some(at) = request.range
+        {
+            let range = ["npt=3-", "clock=20261224T110000Z-"][at];
+            text.push_str(&format!("Range: {range}\r\n"));
         }
         match request.fault {
             Fault::Feature => text.push_str("Require: x.y\r\n"),
@@ -626,11 +782,11 @@ impl World {
             bytes.push_str(&text);
         }
         let cut = self.random.below(bytes.len() + 1);
-        let mut moods = requests.iter().map(|request| request.mood);
+        let mut asked = requests.iter();
         let mut answered = Vec::new();
         for piece in [&bytes[..cut], &bytes[cut..]] {
             self.bench.feed(connection, piece.as_bytes());
-            self.serve(connection, &mut moods, &mut answered);
+            self.serve(connection, &mut asked, &mut answered);
         }
         assert_eq!(answered.len(), requests.len(), "{:#?}", self.log);
         for (request, got) in requests.iter().zip(&answered) {
@@ -642,23 +798,23 @@ impl World {
 
     /// Answers what the host is asked. Which request a question belongs to follows from how many
     /// have been answered.
-    fn serve(
+    fn serve<'a>(
         &mut self,
         connection: u64,
-        moods: &mut (impl Iterator<Item = Mood> + Clone),
+        asked: &mut (impl Iterator<Item = &'a Request> + Clone),
         answered: &mut Vec<Got>,
     ) {
         loop {
             let done = self.bench.responses(connection);
             for got in done {
-                moods.next();
+                asked.next();
                 answered.push(got);
             }
             let Some(event) = self.bench.next_event() else {
                 return;
             };
-            let mood = moods.clone().next();
-            if let Some(answer) = host_answer(&self.bench, &event, mood.unwrap_or(Mood::Willing)) {
+            let wanted = asked.clone().next();
+            if let Some(answer) = host_answer(&self.bench, &mut self.media, &event, wanted) {
                 let now = self.bench.now;
                 let request = ticket(&event).unwrap();
                 self.bench.server.respond(request, answer, now).unwrap();
@@ -808,14 +964,16 @@ fn replay(pieces: &[&[u8]], host: Host) -> Seen {
     let mut bench = Bench::new(small_config());
     bench.accept(1);
     let mut seen = Seen::default();
-    let serve = |bench: &mut Bench, seen: &mut Seen| {
+    let mut media = Media::new();
+    let mut serve = |bench: &mut Bench, seen: &mut Seen| {
         loop {
             seen.actions
                 .extend(core::iter::from_fn(|| bench.server.poll()));
             let Some(event) = bench.server.next_event() else {
                 return;
             };
-            if let Some((request, answer)) = movie(&bench.server, &event) {
+            if let Some(answer) = host_answer(bench, &mut media, &event, None) {
+                let request = ticket(&event).unwrap();
                 bench.server.respond(request, answer, bench.now).unwrap();
             }
             seen.events.push(event);
@@ -905,6 +1063,7 @@ fn every_cut_of_the_input_gives_the_same_output() {
 /// The two engines with a pipe each way.
 struct Pair {
     bench: Bench,
+    media: Media,
     client: Client,
     connection: u64,
     is_up: bool,
@@ -922,6 +1081,7 @@ impl Pair {
     fn new(config: ServerConfig) -> Self {
         let mut pair = Self {
             bench: Bench::new(config),
+            media: Media::new(),
             client: Client::new(host::config(MOVIE)),
             connection: 0,
             is_up: false,
@@ -988,7 +1148,20 @@ impl Pair {
             return;
         }
         let event = self.open.remove(0);
-        if let Some(answer) = host_answer(&self.bench, &event, mood) {
+        let wanted = Request {
+            method: "",
+            uri: Uri::Server,
+            naming: Naming::Nothing,
+            fault: Fault::None,
+            udp: false,
+            mood,
+            user: 0,
+            reads: FORMATS[0],
+            media: FORMATS[0],
+            is_live: false,
+            range: None,
+        };
+        if let Some(answer) = host_answer(&self.bench, &mut self.media, &event, Some(&wanted)) {
             self.log.push(format!("{mood:?} {event:?}"));
             self.was_redirected |= matches!(answer, ServerAnswer::Redirect(_));
             let request = ticket(&event).unwrap();

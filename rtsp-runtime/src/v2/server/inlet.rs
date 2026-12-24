@@ -5,9 +5,13 @@
 //! client's bytes pass for another's request. So a head with a line end other than CRLF (§5), a line
 //! that is not a header, and a `Content-Length` that is repeated or not a plain number end the
 //! connection. Any other fault is answered and the next message is read.
+//!
+//! Who sent a request is known from its head, so the body of one that is refused is never kept.
 
 use rtsp_types::Message;
 
+use super::event::Requester;
+use super::reply::Reply;
 use crate::framer::{Inbound, parse_message};
 use crate::framing::{Head as HeadEnd, head_end};
 use crate::inlet::Backlog;
@@ -105,13 +109,14 @@ impl Head {
     }
 }
 
-/// A request whose syntax holds up.
+/// A request whose head holds up.
 #[derive(Debug)]
 pub(super) struct Received {
     pub(super) head: Head,
     pub(super) method: Method,
     /// `None` for `*`.
     pub(super) uri: Option<Url>,
+    /// Empty while the request is not admitted.
     pub(super) body: Vec<u8>,
 }
 
@@ -137,18 +142,20 @@ pub(super) struct Unreadable {
 #[derive(Debug)]
 pub(super) enum Inflow {
     Media(InterleavedFrame),
-    Request(Received),
+    /// A request the engine admits, and who sent it.
+    Request(Box<Received>, Requester),
+    /// One that it refuses for what the head says. Its body is not kept.
+    Refused(Box<Received>, Box<Reply>),
     /// An answer, of which none is expected.
     Response,
     Unreadable(Unreadable),
 }
 
 #[derive(Debug)]
-struct Waiting {
-    head: Head,
-    head_len: usize,
+struct Admitted {
+    request: Box<Received>,
+    requester: Requester,
     body_len: usize,
-    version: StartVersion,
 }
 
 #[derive(Debug)]
@@ -156,8 +163,10 @@ pub(super) struct Inlet {
     backlog: Backlog,
     /// How much of the backlog the search for the end of the head has covered.
     scanned: usize,
-    /// A head whose body is still arriving.
-    waiting: Option<Waiting>,
+    /// A request whose body is still arriving.
+    waiting: Option<Admitted>,
+    /// What is left of a body that nobody wants.
+    unwanted: usize,
     max_head_bytes: usize,
     max_message_bytes: usize,
 }
@@ -168,6 +177,7 @@ impl Inlet {
             backlog: Backlog::default(),
             scanned: 0,
             waiting: None,
+            unwanted: 0,
             max_head_bytes: limits.max_head_bytes,
             max_message_bytes: limits.max_message_bytes,
         }
@@ -177,46 +187,80 @@ impl Inlet {
         self.backlog.push(data);
     }
 
+    /// The bytes that are kept and not used.
     pub(super) fn len(&self) -> usize {
         self.backlog.len()
     }
 
-    /// The next thing in the received bytes, `None` until more arrive. Nothing may be read after an
-    /// [`Unreadable`] that is open.
-    pub(super) fn next(&mut self) -> Option<Inflow> {
+    /// Whether a message has begun and not ended, once [`next`](Self::next) has nothing to give.
+    pub(super) fn is_in_a_message(&self) -> bool {
+        self.backlog.len() > 0 || self.waiting.is_some() || self.unwanted > 0
+    }
+
+    /// The next thing in the received bytes, `None` until more arrive. `admit` looks at the head of a
+    /// request before any of its body is kept. Nothing may be read after an [`Unreadable`] that is
+    /// open.
+    pub(super) fn next(
+        &mut self,
+        mut admit: impl FnMut(&Received) -> Result<Requester, Reply>,
+    ) -> Option<Inflow> {
         loop {
-            if self.waiting.is_none() {
-                let received = self.backlog.as_slice();
-                match *received.first()? {
-                    b'\r' | b'\n' => {
-                        let blank = received.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
-                        let blank = blank.count();
-                        self.backlog.take(blank);
-                        continue;
-                    }
-                    MAGIC => {
-                        let (frame, used) = InterleavedFrame::parse(received).ok()??;
-                        self.backlog.take(used);
-                        return Some(Inflow::Media(frame));
-                    }
-                    _ => match self.read_head()? {
-                        Ok(waiting) => self.waiting = Some(waiting),
-                        Err(unreadable) => return Some(Inflow::Unreadable(unreadable)),
-                    },
-                }
+            let dropped = self.unwanted.min(self.backlog.len());
+            self.backlog.take(dropped);
+            self.unwanted -= dropped;
+            if self.unwanted > 0 {
+                return None;
             }
-            return self.read_body();
+            let is_whole = |waiting: &mut Admitted| self.backlog.len() >= waiting.body_len;
+            if self.waiting.is_some() {
+                let mut admitted = self.waiting.take_if(is_whole)?;
+                admitted.request.body = self.backlog.as_slice()[..admitted.body_len].to_vec();
+                self.backlog.take(admitted.body_len);
+                return Some(Inflow::Request(admitted.request, admitted.requester));
+            }
+            let received = self.backlog.as_slice();
+            match *received.first()? {
+                b'\r' | b'\n' => {
+                    let blank = received.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
+                    let blank = blank.count();
+                    self.backlog.take(blank);
+                }
+                MAGIC => {
+                    let (frame, used) = InterleavedFrame::parse(received).ok()??;
+                    self.backlog.take(used);
+                    return Some(Inflow::Media(frame));
+                }
+                _ => match self.read_head()? {
+                    Err(unreadable) => return Some(Inflow::Unreadable(unreadable)),
+                    Ok(None) => return Some(Inflow::Response),
+                    Ok(Some(request)) => match admit(&request) {
+                        Ok(requester) => {
+                            self.waiting = Some(Admitted {
+                                request: Box::new(request),
+                                requester,
+                                body_len: core::mem::take(&mut self.unwanted),
+                            });
+                        }
+                        Err(reply) => {
+                            return Some(Inflow::Refused(Box::new(request), Box::new(reply)));
+                        }
+                    },
+                },
+            }
         }
     }
 
-    fn read_head(&mut self) -> Option<Result<Waiting, Unreadable>> {
+    /// Reads a head, `None` until it is whole. The body behind it is unwanted at first.
+    fn read_head(&mut self) -> Option<Result<Option<Received>, Unreadable>> {
         let received = self.backlog.as_slice();
-        let open = |status, why, head, version| Unreadable {
-            status,
-            why,
-            head,
-            version,
-            is_open: true,
+        let open = |status, why, head, version| {
+            Some(Err(Unreadable {
+                status,
+                why,
+                head,
+                version,
+                is_open: true,
+            }))
         };
         let head_len = match head_end(received, self.scanned, self.max_head_bytes) {
             Ok(None) => {
@@ -233,20 +277,19 @@ impl Inlet {
                         "the request line is too long",
                     )
                 };
-                return Some(Err(open(status, why, Head::default(), None)));
+                return open(status, why, Head::default(), None);
             }
             Ok(Some(HeadEnd {
                 canonical: Some(_), ..
             })) => {
                 const WHY: &str = "a line does not end in CRLF";
-                let unreadable = open(StatusCode::BadRequest, WHY, Head::default(), None);
-                return Some(Err(unreadable));
+                return open(StatusCode::BadRequest, WHY, Head::default(), None);
             }
             Ok(Some(HeadEnd { end, .. })) => end,
         };
         self.scanned = 0;
         let head = Head(String::from_utf8_lossy(&received[..head_len]).into_owned());
-        let bad = |why, head, version| Some(Err(open(StatusCode::BadRequest, why, head, version)));
+        let bad = |why, head, version| open(StatusCode::BadRequest, why, head, version);
         let version = start_line_version(head.start_line().as_bytes());
         let Some(version) = version else {
             return bad("not an RTSP request line", head, version);
@@ -261,62 +304,40 @@ impl Inlet {
         if head_len.saturating_add(body_len) > self.max_message_bytes {
             const WHY: &str = "the message body is too large";
             let status = StatusCode::RequestMessageBodyTooLarge;
-            return Some(Err(open(status, WHY, head, Some(version))));
+            return open(status, WHY, head, Some(version));
         }
-        Some(Ok(Waiting {
-            head,
-            head_len,
-            body_len,
-            version,
-        }))
+        self.backlog.take(head_len);
+        self.unwanted = body_len;
+        Some(read_request(head, version))
     }
+}
 
-    fn read_body(&mut self) -> Option<Inflow> {
-        let whole = |waiting: &mut Waiting| {
-            self.backlog.len() >= waiting.head_len.saturating_add(waiting.body_len)
-        };
-        let Waiting {
-            head,
-            head_len,
-            body_len,
-            version,
-        } = self.waiting.take_if(whole)?;
-        let line = head.start_line();
-        let whole_len = head_len + body_len;
-        let body = &self.backlog.as_slice()[head_len..whole_len];
-        if StartVersion::parse_token(line.split(' ').next().unwrap_or_default().as_bytes())
-            .is_some()
-        {
-            self.backlog.take(whole_len);
-            return Some(Inflow::Response);
-        }
-        // Everything the engine reads from the head it reads itself, so the codec gets no more of it
-        // than it needs, with the one version it knows.
-        let before_version = line.rfind(WHITE_SPACE).map_or("", |end| &line[..=end]);
-        let mut message =
-            format!("{before_version}{VERSION_2}{CRLF}{CONTENT_LENGTH}: {body_len}{CRLF}{CRLF}")
-                .into_bytes();
-        message.extend_from_slice(body);
-        let parsed = parse_message(&message);
-        self.backlog.take(whole_len);
-        Some(match parsed {
-            Ok((Message::Request(request), used))
-                if used == message.len() && version.family() == Family::Rtsp2 =>
-            {
-                Inflow::Request(Received {
-                    head,
-                    method: Method::from_wire(request.method()),
-                    uri: request.request_uri().cloned(),
-                    body: request.into_body(),
-                })
-            }
-            _ => Inflow::Unreadable(Unreadable {
-                status: StatusCode::BadRequest,
-                why: "not an RTSP request line",
+/// The request a head is, `None` for the head of a response.
+fn read_request(head: Head, version: StartVersion) -> Result<Option<Received>, Unreadable> {
+    let line = head.start_line();
+    let first = line.split(' ').next().unwrap_or_default();
+    if StartVersion::parse_token(first.as_bytes()).is_some() {
+        return Ok(None);
+    }
+    // Everything the engine reads from the head it reads itself, so the codec gets the request line
+    // alone, with the one version it knows.
+    let before_version = line.rfind(WHITE_SPACE).map_or("", |end| &line[..=end]);
+    let message = format!("{before_version}{VERSION_2}{CRLF}{CRLF}");
+    match parse_message(message.as_bytes()) {
+        Ok((Message::Request(request), _)) if version.family() == Family::Rtsp2 => {
+            Ok(Some(Received {
                 head,
-                version: Some(version),
-                is_open: false,
-            }),
-        })
+                method: Method::from_wire(request.method()),
+                uri: request.request_uri().cloned(),
+                body: Vec::new(),
+            }))
+        }
+        _ => Err(Unreadable {
+            status: StatusCode::BadRequest,
+            why: "not an RTSP request line",
+            head,
+            version: Some(version),
+            is_open: false,
+        }),
     }
 }

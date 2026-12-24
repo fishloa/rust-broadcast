@@ -832,7 +832,7 @@ fn the_work_is_proportional_to_the_input() {
 fn a_client_that_never_reads_or_finishes_holds_a_bounded_queue() {
     let mut bench = Bench::connected();
     let describe = format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\n\r\n");
-    bench.feed(1, describe.repeat(500).as_bytes());
+    bench.feed(1, describe.repeat(5000).as_bytes());
     assert_eq!(bench.pending(), 1);
     bench.responses(1);
     assert!(bench.stopped.contains(&conn(1)));

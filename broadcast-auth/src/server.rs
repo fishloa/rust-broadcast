@@ -777,6 +777,24 @@ impl Verifier {
         }
     }
 
+    /// Who sent a request that [`Self::verify`] has just accepted: the
+    /// configured username (Basic, Digest), or the one a trusted proxy names
+    /// (Forwarded). `None` for the schemes that name nobody, where everyone
+    /// with the token or the signed URL is the same to the server.
+    ///
+    /// It says nothing about a request that was not accepted.
+    pub fn user(&self, ctx: &RequestContext<'_>) -> Option<String> {
+        match &self.scheme {
+            VerifierScheme::Basic { username, .. } | VerifierScheme::Digest { username, .. } => {
+                Some(username.clone())
+            }
+            VerifierScheme::Forwarded { user_header, .. } => {
+                ctx.header(user_header).map(|user| user.trim().to_string())
+            }
+            VerifierScheme::Bearer { .. } | VerifierScheme::SignedUrl { .. } => None,
+        }
+    }
+
     /// For a [`Self::forwarded_from`] verifier with a configured
     /// `forwarded_for_header`, returns that header's value from `ctx` — for
     /// tracing/observability only; this crate makes no trust decision with

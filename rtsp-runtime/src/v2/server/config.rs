@@ -19,14 +19,23 @@ const MAX_CONNECTIONS_SERVER: usize = 1024;
 /// Headend: the viewers of a whole multiplex.
 const MAX_CONNECTIONS_HEADEND: usize = 4096;
 
+/// Embedded: two for each connection.
+const MAX_SESSIONS_EMBEDDED: usize = 16;
+/// Device: two for each connection.
+const MAX_SESSIONS_DEVICE: usize = 64;
+/// Server: two for each connection, so that the sessions of viewers who are gone leave room.
+const MAX_SESSIONS_SERVER: usize = 2048;
+/// Headend: two for each connection.
+const MAX_SESSIONS_HEADEND: usize = 8192;
+
 /// Embedded: one presentation and its replacement.
 const MAX_SESSIONS_PER_CONNECTION_EMBEDDED: usize = 2;
 /// Device: a presentation whose streams are controlled one by one.
 const MAX_SESSIONS_PER_CONNECTION_DEVICE: usize = 4;
 /// Server: a client with several presentations.
-const MAX_SESSIONS_PER_CONNECTION_SERVER: usize = 16;
+const MAX_SESSIONS_PER_CONNECTION_SERVER: usize = 8;
 /// Headend: a gateway that takes several services over one connection.
-const MAX_SESSIONS_PER_CONNECTION_HEADEND: usize = 64;
+const MAX_SESSIONS_PER_CONNECTION_HEADEND: usize = 16;
 
 /// Embedded: half of what RFC 7826 §10.2 lets a client have unanswered in one session.
 const MAX_QUEUED_REQUESTS_EMBEDDED: usize = 5;
@@ -37,22 +46,52 @@ const MAX_QUEUED_REQUESTS_SERVER: usize = 20;
 /// Headend: several sessions on one connection.
 const MAX_QUEUED_REQUESTS_HEADEND: usize = 64;
 
+/// Embedded: the longest head read. A request has a few hundred bytes.
+const MAX_HEAD_BYTES_EMBEDDED: usize = 16 << 10;
+/// Device: the longest header value that is read, in a head of its own.
+const MAX_HEAD_BYTES_DEVICE: usize = 64 << 10;
+/// Server: the same.
+const MAX_HEAD_BYTES_SERVER: usize = 64 << 10;
+/// Headend: the same.
+const MAX_HEAD_BYTES_HEADEND: usize = 64 << 10;
+
+/// Embedded: a head and as much again for a body, which holds a few parameters.
+const MAX_MESSAGE_BYTES_EMBEDDED: usize = 32 << 10;
+/// Device: the same.
+const MAX_MESSAGE_BYTES_DEVICE: usize = 128 << 10;
+/// Server: the same.
+const MAX_MESSAGE_BYTES_SERVER: usize = 128 << 10;
+/// Headend: a body with the parameters of a whole multiplex.
+const MAX_MESSAGE_BYTES_HEADEND: usize = 256 << 10;
+
+/// Embedded: two messages. With every connection the preset allows, 1 MiB in all.
+const MAX_INBOUND_BYTES_EMBEDDED: usize = 64 << 10;
+/// Device: two messages.
+const MAX_INBOUND_BYTES_DEVICE: usize = 256 << 10;
+/// Server: two messages. With every connection the preset allows, half a GiB at the worst.
+const MAX_INBOUND_BYTES_SERVER: usize = 256 << 10;
+/// Headend: two messages.
+const MAX_INBOUND_BYTES_HEADEND: usize = 512 << 10;
+
 /// What a [`Server`](super::Server) may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Rtsp2ServerLimits {
     /// The bounds both RTSP 2.0 engines share. Here `max_sessions` counts the sessions of all
-    /// connections. Of the transport bounds the server uses `max_head_bytes`, `max_message_bytes` (a
-    /// head and its body), and `max_inbound_bytes`: what one connection may have waiting, as queued
-    /// requests or unread.
+    /// connections, and `max_unwritten_answers_per_session` is not used. Of the transport bounds the
+    /// server uses `max_head_bytes`, `max_message_bytes` (a head and its body), and
+    /// `max_inbound_bytes`: how many bytes of one connection may wait, as queued requests or behind
+    /// them. Reading stops there ([`ServerAction::StopReading`](super::ServerAction::StopReading)).
+    /// Hand in pieces that are smaller.
     pub engine: Rtsp2Limits,
     /// Most connections at once.
     pub max_connections: usize,
-    /// Most sessions that one connection may have at once. A session belongs to the connection that
-    /// named it last.
+    /// Most sessions that one connection answers for when it asks for another: the ones it made,
+    /// wherever they are controlled from by now, and the ones it took over. A session that is over
+    /// does not count, and one whose connections are all gone counts against `max_sessions` alone.
     pub max_sessions_per_connection: usize,
-    /// Most requests of one connection that wait for their answer. With that many the host is asked
-    /// to stop reading.
+    /// Most requests of one connection that are taken up and wait for their answer. What comes behind
+    /// them stays among the bytes that `max_inbound_bytes` bounds.
     pub max_queued_requests: usize,
 }
 
@@ -61,8 +100,37 @@ impl Rtsp2ServerLimits {
     /// profile's preset of its type, replaceable through its `with_*` setter.
     #[must_use]
     pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        let engine = Rtsp2Limits::for_profile(profile);
+        let transport = engine
+            .transport
+            .with_max_head_bytes(profile.select(
+                MAX_HEAD_BYTES_EMBEDDED,
+                MAX_HEAD_BYTES_DEVICE,
+                MAX_HEAD_BYTES_SERVER,
+                MAX_HEAD_BYTES_HEADEND,
+            ))
+            .with_max_message_bytes(profile.select(
+                MAX_MESSAGE_BYTES_EMBEDDED,
+                MAX_MESSAGE_BYTES_DEVICE,
+                MAX_MESSAGE_BYTES_SERVER,
+                MAX_MESSAGE_BYTES_HEADEND,
+            ))
+            .with_max_inbound_bytes(profile.select(
+                MAX_INBOUND_BYTES_EMBEDDED,
+                MAX_INBOUND_BYTES_DEVICE,
+                MAX_INBOUND_BYTES_SERVER,
+                MAX_INBOUND_BYTES_HEADEND,
+            ));
+        let max_sessions = profile.select(
+            MAX_SESSIONS_EMBEDDED,
+            MAX_SESSIONS_DEVICE,
+            MAX_SESSIONS_SERVER,
+            MAX_SESSIONS_HEADEND,
+        );
         Self {
-            engine: Rtsp2Limits::for_profile(profile),
+            engine: engine
+                .with_transport(transport)
+                .with_max_sessions(max_sessions),
             max_connections: profile.select(
                 MAX_CONNECTIONS_EMBEDDED,
                 MAX_CONNECTIONS_DEVICE,
@@ -199,6 +267,29 @@ impl Rtsp2ServerTimings {
     }
 }
 
+/// From where a session may be used by whoever knows its identifier.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionAccess {
+    /// From any address, as a client that moves needs (RFC 7826 §13.3.1).
+    AnyAddress,
+    /// From the IP address that made it, any port. Clients behind one address translator share it.
+    SameAddress,
+}
+
+impl SessionAccess {
+    /// A short label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::AnyAddress => "any address",
+            Self::SameAddress => "same address",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(SessionAccess);
+
 type Entropy = Box<dyn FnMut(&mut [u8]) -> crate::Result<()> + Send + Sync>;
 
 /// The configuration of a [`Server`](super::Server).
@@ -209,6 +300,7 @@ pub struct ServerConfig {
     pub(super) session_timeout: Option<DeltaSeconds>,
     pub(super) supported: Supported,
     pub(super) verifier: Option<Verifier>,
+    pub(super) session_access: SessionAccess,
     pub(super) entropy: Entropy,
 }
 
@@ -220,6 +312,7 @@ impl fmt::Debug for ServerConfig {
             .field("server_header", &self.server_header)
             .field("session_timeout", &self.session_timeout)
             .field("supported", &self.supported)
+            .field("session_access", &self.session_access)
             .field("authenticates", &self.verifier.is_some())
             .finish_non_exhaustive()
     }
@@ -244,6 +337,7 @@ impl ServerConfig {
             session_timeout: None,
             supported: Supported::new([])?,
             verifier: None,
+            session_access: SessionAccess::AnyAddress,
             entropy: Box::new(|bytes| {
                 getrandom::fill(bytes).map_err(|_| crate::Error::RandomSource)
             }),
@@ -290,9 +384,21 @@ impl ServerConfig {
     /// Who may use the server. Every request has to pass, except one that cannot be read (400) or is
     /// in another version (505). Basic and Bearer are accepted over TLS only (RFC 7826 §19.1): on
     /// other connections such a server answers 403.
+    ///
+    /// A session then belongs to the user who made it ([`Verifier::user`]): to everybody else it is not
+    /// there, 454. A Bearer token or a signed URL names nobody, so that all who have one count as the
+    /// same user.
     #[must_use]
     pub fn with_verifier(mut self, verifier: Verifier) -> Self {
         self.verifier = Some(verifier);
+        self
+    }
+
+    /// From where a session may be used, any address unless set. A request from elsewhere gets 454, as
+    /// for a session that is not there.
+    #[must_use]
+    pub const fn with_session_access(mut self, access: SessionAccess) -> Self {
+        self.session_access = access;
         self
     }
 

@@ -1,21 +1,22 @@
 //! One connection of the server: what was received and not answered yet, and whose media goes over it.
 
 use core::net::SocketAddr;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use broadcast_core::stage::Instant;
 
-use super::answer::Headers;
 use super::config::{Rtsp2ServerLimits, Rtsp2ServerTimings};
-use super::event::{ConnectionEnd, SessionHandle, StreamHandle};
-use super::inlet::{Head, Inlet, Received, Unreadable};
+use super::event::{ConnectionEnd, Requester, SessionHandle, StreamHandle};
+use super::inlet::{Head, Inlet, Received};
 use super::reply::Reply;
+use super::session::pipeline_number;
 use crate::Method;
 use crate::lex::scan;
 use crate::start_version::Family;
 use crate::v2::{
     AcceptRanges, CSeq, Connection as ConnectionHeader, HeaderLimits, HeaderName,
-    InterleavedChannels, RangeFormat, Reading, Security, TransportSpec,
+    InterleavedChannels, ProxySupported, RangeFormat, Reading, Security, Timestamp, TransportSpec,
 };
 use url::Url;
 
@@ -25,8 +26,11 @@ pub(super) struct Echo {
     pub(super) cseq: Option<CSeq>,
     /// Whether the request was in RTSP 1.0, which must not be answered in 2.0 (App. H).
     pub(super) is_version_1: bool,
-    /// Headers of the request that the response has too.
-    pub(super) repeated: Headers,
+    pub(super) timestamp: Option<String>,
+    /// `Proxy-Supported`.
+    pub(super) proxies: Option<String>,
+    /// `Pipelined-Requests`.
+    pub(super) pipeline: Option<String>,
     pub(super) wants_supported: bool,
     pub(super) wants_close: bool,
 }
@@ -41,22 +45,25 @@ impl Echo {
             .and_then(|value| CSeq::parse(value, limits, Reading::Strict).ok());
         let closes = joined(head, HeaderName::Connection)
             .and_then(|value| ConnectionHeader::parse(value, limits, Reading::Strict).ok());
-        // §18.53 and §18.38 want them back as they were. A `Pipelined-Requests` beside a `Session` is
-        // as good as not there (§18.33).
+        // §18.53 and §18.38 want them back as they were, as far as they are what they should be. A
+        // `Pipelined-Requests` beside a `Session` is as good as not there (§18.33).
+        let written = |header: HeaderName| {
+            let value = String::from_utf8(joined(head, header)?).ok()?;
+            scan::unfold(&value).map(Cow::into_owned)
+        };
+        let timestamp = written(HeaderName::Timestamp)
+            .filter(|value| Timestamp::parse(value, limits, Reading::Strict).is_ok());
+        let proxies = written(HeaderName::ProxySupported)
+            .filter(|value| ProxySupported::parse(value, limits, Reading::Strict).is_ok());
         let has_session = head.values(HeaderName::Session.name()).next().is_some();
-        let pipeline = (!has_session).then_some(HeaderName::PipelinedRequests);
-        let repeated = [HeaderName::Timestamp, HeaderName::ProxySupported]
-            .into_iter()
-            .chain(pipeline)
-            .filter_map(|header| {
-                let value = String::from_utf8(joined(head, header)?).ok()?;
-                let value = scan::unfold(&value)?.into_owned();
-                Some((super::reply::wire_name(header)?, value))
-            });
+        let pipeline = written(HeaderName::PipelinedRequests)
+            .filter(|value| !has_session && pipeline_number(value).is_some());
         Self {
             cseq: cseq.map(|cseq| *cseq.value()),
             is_version_1: version == Some(Family::Rtsp1),
-            repeated: repeated.collect(),
+            timestamp,
+            proxies,
+            pipeline,
             wants_supported: head.values(HeaderName::Supported.name()).next().is_some(),
             wants_close: closes.is_some_and(|closes| closes.value().closes()),
         }
@@ -68,7 +75,7 @@ impl Echo {
     pub(super) fn for_interim(&self) -> Self {
         Self {
             cseq: self.cseq,
-            repeated: self.repeated.clone(),
+            timestamp: self.timestamp.clone(),
             ..Self::default()
         }
     }
@@ -92,6 +99,8 @@ pub(super) enum Ask {
     /// Where the session stands, to go with a refusal.
     Position {
         session: SessionHandle,
+        /// That of the `Range` in the request, if the media has it.
+        format: Option<RangeFormat>,
         refusal: Reply,
     },
     Pause {
@@ -115,6 +124,7 @@ pub(super) struct SetupAsk {
     pub(super) accept_ranges: AcceptRanges,
     /// The `Pipelined-Requests` to bind to a new session.
     pub(super) pipeline: Option<u64>,
+    pub(super) requester: Requester,
 }
 
 impl Ask {
@@ -149,10 +159,15 @@ impl Ask {
 
 #[derive(Debug)]
 pub(super) enum Work {
-    Request(Box<Received>),
-    Unreadable(Unreadable),
+    Request(Box<Received>, Requester),
+    /// Refused for what its head says. The method if it could be read.
+    Refused(Option<Method>, Box<Reply>),
     AtHost(Ask),
 }
+
+/// The bindings of `Pipelined-Requests` (§18.33) by the user and the number: two users behind one
+/// proxy do not meet in one.
+pub(super) type Pipelines = BTreeMap<(Option<String>, u64), SessionHandle>;
 
 /// A request without its final answer.
 #[derive(Debug)]
@@ -160,8 +175,6 @@ pub(super) struct Waiting {
     pub(super) number: u64,
     pub(super) echo: Echo,
     pub(super) work: Work,
-    /// Digest credentials count each use, so they are looked at once.
-    pub(super) is_authorized: bool,
     /// Why the connection ends with the answer.
     pub(super) closes: Option<ConnectionEnd>,
     pub(super) continue_due: Option<Instant>,
@@ -181,15 +194,23 @@ pub(super) struct Connection {
     pub(super) inlet: Inlet,
     pub(super) queue: VecDeque<Waiting>,
     queued_bytes: usize,
-    /// The bindings of `Pipelined-Requests` (§18.33).
-    pub(super) pipelines: BTreeMap<u64, SessionHandle>,
+    pub(super) pipelines: Pipelines,
+    /// The sessions that are controlled from here.
     pub(super) sessions: BTreeSet<SessionHandle>,
+    /// The sessions that were made here, wherever they are controlled from now.
+    pub(super) made: BTreeSet<SessionHandle>,
     pub(super) channels: BTreeMap<u8, StreamHandle>,
     pub(super) is_stopped: bool,
+    /// Every whole message that was received is in the queue.
+    pub(super) is_drained: bool,
     /// Nothing more is read: the last request is in the queue.
     pub(super) is_doomed: bool,
-    /// The session the first request waits for, which is busy with one of another connection.
-    pub(super) blocked_on: Option<SessionHandle>,
+    /// The session the first request waits for, and its place in the line.
+    pub(super) blocked_on: Option<(SessionHandle, u64)>,
+    /// The session whose turn the first request has.
+    pub(super) turn: Option<SessionHandle>,
+    /// How much was written that the host has not taken yet.
+    pub(super) unpolled: usize,
     /// When the client was heard last, or could speak again.
     pub(super) heard_at: Instant,
     /// When anything happened last.
@@ -210,12 +231,16 @@ impl Connection {
             inlet: Inlet::new(&limits.engine.transport),
             queue: VecDeque::new(),
             queued_bytes: 0,
-            pipelines: BTreeMap::new(),
+            pipelines: Pipelines::new(),
             sessions: BTreeSet::new(),
+            made: BTreeSet::new(),
             channels: BTreeMap::new(),
             is_stopped: false,
+            is_drained: true,
             is_doomed: false,
             blocked_on: None,
+            turn: None,
+            unpolled: 0,
             heard_at: now,
             active_at: now,
             due: None,
@@ -225,6 +250,16 @@ impl Connection {
     pub(super) fn is_full(&self, limits: &Rtsp2ServerLimits) -> bool {
         self.queue.len() >= limits.max_queued_requests
             || self.queued_bytes >= limits.engine.transport.max_inbound_bytes
+    }
+
+    /// The bytes of this connection the server holds.
+    pub(super) fn held_bytes(&self) -> usize {
+        self.queued_bytes.saturating_add(self.inlet.len())
+    }
+
+    /// How many sessions the connection answers for: those it made and those it took over.
+    pub(super) fn session_count(&self) -> usize {
+        self.made.union(&self.sessions).count()
     }
 
     pub(super) fn push(&mut self, waiting: Waiting) {
@@ -255,7 +290,7 @@ impl Connection {
     }
 
     fn holds_partial_message(&self) -> bool {
-        !self.is_stopped && !self.is_doomed && self.inlet.len() > 0
+        self.is_drained && !self.is_doomed && self.inlet.is_in_a_message()
     }
 
     pub(super) fn message_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
