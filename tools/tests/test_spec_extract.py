@@ -43,7 +43,7 @@ def _furniture(line: str) -> bool:
         return False
     if "[Page " in s:
         return True
-    if s.startswith("RFC ") and s.split() and s.split()[1].isdigit():
+    if line.startswith("RFC ") and re.search(r"\s{2,}[A-Z][a-z]+ \d{4}$", s):
         return True
     return False
 
@@ -104,10 +104,16 @@ def test_unknown_section_exits_nonzero(tmp_path: Path) -> None:
     assert res.returncode != 0
 
 
-EXTRACTS = [
-    ("rtp/hevc-rtp/rfc7798-extract.md", "specs/rfc7798_rtp_hevc.txt"),
-    ("hls/ietf/rfc8216-webvtt-extract.md", "specs/ietf_rfc8216_hls.txt"),
-]
+def _extracts() -> list[Path]:
+    fixed = [
+        PRIVATE_SPECS / "rtp" / "hevc-rtp" / "rfc7798-extract.md",
+        PRIVATE_SPECS / "hls" / "ietf" / "rfc8216-webvtt-extract.md",
+    ]
+    return fixed + sorted((PRIVATE_SPECS / "rtp" / "rtsp2").glob("*.md"))
+
+
+def _source_path(cited: str) -> Path:
+    return PRIVATE_SPECS / cited.removeprefix("private/specs-verified/")
 
 
 def _norm_ws(lines):
@@ -140,14 +146,14 @@ def _parse_extract(path: Path):
 
 
 def test_every_committed_extract_section_matches_source() -> None:
-    for extract_rel, _ in EXTRACTS:
-        extract_path = PRIVATE_SPECS / extract_rel
+    for extract_path in _extracts():
+        extract_rel = extract_path.name
         _need(extract_path)
         sections = _parse_extract(extract_path)
         assert sections, f"no sections in {extract_rel}"
         for title_part, source_rel, start, end, body_lines in sections:
-            src_path = PRIVATE_SPECS / "ietf" / source_rel
-            _need(src_path)
+            src_path = _source_path(source_rel)
+            assert src_path.is_file(), f"{extract_rel} cites a source that is not held: {source_rel}"
             src_lines = src_path.read_text(encoding="utf-8").split("\n")
             assert 1 <= start <= end <= len(src_lines), (source_rel, start, end, len(src_lines))
             cited = src_lines[start - 1:end]
@@ -163,3 +169,22 @@ def test_every_committed_extract_section_matches_source() -> None:
             assert " ".join(first_nb.split()) == f"{num}. {title}", (first_nb, title_part)
 
             assert _norm_ws(filtered) == _norm_ws(body_lines), (extract_rel, title_part)
+
+
+def test_a_body_line_starting_with_an_rfc_reference_is_kept(tmp_path: Path) -> None:
+    source = tmp_path / "rfc9999.txt"
+    source.write_text(
+        "1.  First\n\n   as defined in\n   RFC 2326 for that purpose.\n"
+        "\nAuthor                       Standards Track                    [Page 1]\n"
+        "\x0c\nRFC 9999                         A Title                  December 2016\n\n"
+        "   After the page break.\n\n2.  Second\n\n   End.\n"
+    )
+    out = tmp_path / "out.md"
+    subprocess.run(
+        [sys.executable, str(SCRIPT), "--source", str(source), "--sections", "1", "--output", str(out)],
+        check=True,
+    )
+    text = out.read_text()
+    assert "   RFC 2326 for that purpose." in text
+    assert "A Title" not in text
+    assert "[Page 1]" not in text

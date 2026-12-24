@@ -15,7 +15,10 @@ from pathlib import Path
 
 HEADING_RE = re.compile(r"^(\d+(?:\.\d+)*)\.\s{2,}(\S.*)$")
 PAGE_RE = re.compile(r"\[Page \d+\]")
-RFC_HEADER_RE = re.compile(r"^RFC\s+\d+")
+RFC_HEADER_RE = re.compile(
+    r"^RFC\s+\d+\s{2,}\S.*\s{2,}(?:January|February|March|April|May|June|July|August"
+    r"|September|October|November|December)\s+\d{4}$"
+)
 
 
 def parse_args():
