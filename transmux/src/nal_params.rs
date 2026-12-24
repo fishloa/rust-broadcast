@@ -147,7 +147,7 @@ impl HevcParameterSets {
             ),
             HEVC_PPS_NUT => (
                 &mut self.pps,
-                broadcast_bitstream::hevc_pps_ids(nal).map(|(pps, _)| pps),
+                broadcast_bitstream::hevc_pps_id(nal),
                 HEVC_PPS_ID_MAX,
             ),
             _ => return false,
@@ -196,6 +196,22 @@ impl HevcParameterSets {
                 }
             }
         }
+    }
+
+    /// The VPS and PPS arrays of a record that still lacks its SPS: not complete, since the sets
+    /// that arrive in band may add to them.
+    pub(crate) fn into_stated_arrays(self) -> Vec<isobmff::nalu_types::HevcNalArray> {
+        [(HEVC_VPS_NUT, self.vps), (HEVC_PPS_NUT, self.pps)]
+            .into_iter()
+            .filter(|(_, sets)| !sets.is_empty())
+            .map(|(kind, sets)| {
+                isobmff::nalu_types::HevcNalArray::new(
+                    false,
+                    kind,
+                    sets.into_nals().into_iter().map(HevcNalUnit::new).collect(),
+                )
+            })
+            .collect()
     }
 
     /// The `hvcC` that carries every set; the first SPS decides its profile,

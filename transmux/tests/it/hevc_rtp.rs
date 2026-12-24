@@ -741,3 +741,50 @@ fn a_flood_of_distinct_sps_nals_in_one_unit_is_bounded_work() {
     let mut config = config;
     assert!(!transmux::complete_hevc_config(&mut config, &samples[0]));
 }
+
+/// A section that states the VPS and PPS and sends only the SPS in band plays: the stated sets
+/// are kept for the in-band SPS to complete.
+#[test]
+fn stated_vps_and_pps_are_completed_by_the_in_band_sps() {
+    let source = source_access_units();
+    let Some(first) = source.first() else { return };
+    let mut config = sdp_track(&hevc_section(&format!("sprop-vps={VPS}; sprop-pps={PPS}")))
+        .expect("playable")
+        .config;
+    assert!(!transmux::video_config_is_complete(&config));
+    let only_sps: Vec<Vec<u8>> = first
+        .iter()
+        .filter(|nal| (nal[0] >> 1) & 0x3f == 33)
+        .cloned()
+        .collect();
+    assert_eq!(only_sps.len(), 1);
+    let sample = transmux::Sample::new(length_prefixed(&only_sps), Some(0), Some(0), Some(1), true)
+        .expect("sample");
+    assert!(transmux::complete_hevc_config(&mut config, &sample));
+    let out_of_band = sdp_track(&hevc_section(&format!(
+        "sprop-vps={VPS}; sprop-sps={SPS}; sprop-pps={PPS}"
+    )))
+    .expect("playable")
+    .config;
+    let CodecConfig::Hevc {
+        config: got,
+        width,
+        height,
+    } = config
+    else {
+        panic!("expected an hvcC config");
+    };
+    let CodecConfig::Hevc { config: want, .. } = out_of_band else {
+        panic!("expected an hvcC config");
+    };
+    let sets = |record: &isobmff::hevc_config::HEVCConfigurationBox| {
+        record
+            .config
+            .arrays
+            .iter()
+            .map(|array| (array.nal_unit_type, array.nalus.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(sets(&got), sets(&want));
+    assert_eq!((width, height), (640, 360));
+}

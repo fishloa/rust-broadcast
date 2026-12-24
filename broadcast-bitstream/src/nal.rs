@@ -663,6 +663,21 @@ pub fn hevc_vps_id(nal: &[u8]) -> Option<u8> {
     .ok()
 }
 
+/// `pps_pic_parameter_set_id` of an H.265 PPS NAL unit (2-byte header
+/// included): the first `ue(v)`, 0..=63 (ITU-T H.265 §7.3.2.3.1, §7.4.3.3.1).
+/// `None` when it does not decode, is out of range or the NAL is not
+/// base-layer. [`hevc_pps_ids`] also reads the SPS id the PPS refers to.
+#[cfg(feature = "hevc")]
+pub fn hevc_pps_id(nal: &[u8]) -> Option<u8> {
+    if !hevc_is_base_layer(nal)? {
+        return None;
+    }
+    let end = nal.len().min(HEVC_NAL_HEADER_LEN + PPS_PEEK_BYTES);
+    let body = nal.get(HEVC_NAL_HEADER_LEN..end)?;
+    let mut r = BitReader::with_unescape_prefix(body, "H.265 PPS").ok()?;
+    parameter_set_id(r.read_ue("pps_pic_parameter_set_id").ok()?, HEVC_PPS_ID_MAX)
+}
+
 /// `(pps_pic_parameter_set_id, pps_seq_parameter_set_id)` of an H.265 PPS NAL
 /// unit (2-byte header included), or `None` when it does not decode or the NAL
 /// is not base-layer (ITU-T H.265 §7.3.2.3.1).
@@ -2705,5 +2720,15 @@ mod parameter_set_id_tests {
         let mut pps = vec![0x44u8, 0x01];
         pps.extend_from_slice(&s.trailing());
         assert_eq!(hevc_pps_ids(&pps), None, "above 63");
+        assert_eq!(hevc_pps_id(&pps), None, "above 63");
+        let mut s = BitWriter::new();
+        s.ue(63).ue(40).bit(true);
+        let mut pps = vec![0x44u8, 0x01];
+        pps.extend_from_slice(&s.trailing());
+        assert_eq!(
+            hevc_pps_id(&pps),
+            Some(63),
+            "the id does not depend on the SPS id"
+        );
     }
 }

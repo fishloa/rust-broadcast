@@ -124,7 +124,21 @@ fn pending_avc_config() -> CodecConfig {
 /// `configurationVersion` of the placeholder `hvcC` of a track whose parameter sets arrive in-band.
 const HEVC_CONFIGURATION_VERSION: u8 = 1;
 
-fn pending_hevc_config() -> CodecConfig {
+/// The placeholder `hvcC` of an H.265 track whose SPS arrives in band, holding the VPS and PPS its
+/// session description does state (RFC 7798 §7.1) so the in-band SPS completes them.
+fn pending_hevc_config(fmtp: Option<&str>) -> CodecConfig {
+    let mut stated = crate::nal_params::HevcParameterSets::default();
+    for key in ["sprop-vps", "sprop-pps"] {
+        for token in fmtp
+            .and_then(|fmtp| fmtp_param(fmtp, key))
+            .into_iter()
+            .flat_map(|list| list.split(','))
+        {
+            if let Ok(nal) = broadcast_common::base64::base64_decode_lenient(token.trim()) {
+                stated.insert(&nal);
+            }
+        }
+    }
     CodecConfig::Hevc {
         config: HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
             reserved: isobmff::HvcCReserved::default(),
@@ -145,7 +159,7 @@ fn pending_hevc_config() -> CodecConfig {
             num_temporal_layers: 0,
             temporal_id_nested: false,
             length_size_minus_one: broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE,
-            arrays: Vec::new(),
+            arrays: stated.into_stated_arrays(),
         }),
         width: UNKNOWN_DIMENSION,
         height: UNKNOWN_DIMENSION,
@@ -258,8 +272,10 @@ fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
                 return None;
             }
             let config = match fmtp {
-                None => encoding.map(|_| pending_hevc_config())?,
-                Some(fmtp) if fmtp_param(fmtp, "sprop-sps").is_none() => pending_hevc_config(),
+                None => encoding.map(|_| pending_hevc_config(None))?,
+                Some(fmtp) if fmtp_param(fmtp, "sprop-sps").is_none() => {
+                    pending_hevc_config(Some(fmtp))
+                }
                 Some(fmtp) => {
                     let config = hevc_config_from_fmtp(fmtp).ok()?;
                     let (width, height) = config
