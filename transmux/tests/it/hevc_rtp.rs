@@ -553,6 +553,41 @@ fn a_malformed_packet_costs_its_picture_and_is_reported() {
     );
 }
 
+/// A sender may state some sets and send the others in band: the SPS of the SDP
+/// joins the VPS and PPS of the access unit.
+#[test]
+fn a_stated_sps_is_completed_by_the_in_band_vps_and_pps() {
+    let source = source_access_units();
+    let Some(first) = source.first() else { return };
+    let mut config = sdp_track(&hevc_section(&format!("sprop-sps={SPS}")))
+        .expect("playable")
+        .config;
+    let without_sps: Vec<Vec<u8>> = first
+        .iter()
+        .filter(|nal| (nal[0] >> 1) & 0x3f != 33)
+        .cloned()
+        .collect();
+    let sample = transmux::Sample::new(
+        length_prefixed(&without_sps),
+        Some(0),
+        Some(0),
+        Some(1),
+        true,
+    )
+    .expect("sample");
+    assert!(transmux::complete_hevc_config(&mut config, &sample));
+    let CodecConfig::Hevc { config, .. } = config else {
+        panic!("expected an hvcC config");
+    };
+    let kinds: Vec<u8> = config
+        .config
+        .arrays
+        .iter()
+        .map(|array| array.nal_unit_type)
+        .collect();
+    assert_eq!(kinds, [32, 33, 34]);
+}
+
 /// Timing depends on the timestamps, not on which video codec they carry: the
 /// same picture timestamps through an H.264 and an H.265 track give the same
 /// decode and presentation times and durations.
@@ -570,6 +605,11 @@ fn h264_and_h265_pictures_with_the_same_timestamps_get_the_same_timing() {
         &[0, 12_000, 6000, 3000, 9000, 24_000, 18_000, 15_000, 21_000],
         &[0, 3000],
         &[3000, 3000, 6000],
+        &[3000, 3000],
+        &[9000, 3000],
+        &[9000, 3000, 3000],
+        &[3000, 9000, 6000],
+        &[0, 9000, 9000, 3000],
         &[0],
     ] {
         let timings = |encoding: &str, nal: &[u8]| {
