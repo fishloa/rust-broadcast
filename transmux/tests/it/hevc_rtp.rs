@@ -593,6 +593,24 @@ fn h264_and_h265_pictures_with_the_same_timestamps_get_the_same_timing() {
     }
 }
 
+#[test]
+fn a_record_that_waits_for_its_parameter_sets_claims_no_profile_or_level() {
+    let pending = sdp_track(&section("a=rtpmap:96 H265/90000\r\n")).expect("playable");
+    let CodecConfig::Hevc { config, .. } = pending.config else {
+        panic!("expected an hvcC config");
+    };
+    let record = &config.config;
+    assert!(record.arrays.is_empty());
+    assert_eq!(
+        (
+            record.general_profile_idc,
+            record.general_level_idc,
+            record.num_temporal_layers
+        ),
+        (0, 0, 0)
+    );
+}
+
 /// Without parameter sets in the SDP the reorder depth and frame period come
 /// from the in-band SPS: from its access unit on, the timing is the one the
 /// SDP's own sets give, also when the stream is joined long before it.

@@ -313,3 +313,18 @@ fn the_fmtp_value_carries_the_rfc_6184_parameters_in_order() {
         "96 packetization-mode=1; profile-level-id=640028; sprop-parameter-sets=Z2QAKA==,aO48gA=="
     );
 }
+
+/// A gap that took a NAL unit's first fragment is reported at the packet after
+/// it; opening inside a NAL unit, with nothing missing from what was received,
+/// is not.
+#[test]
+fn a_lost_first_fragment_is_reported_and_a_mid_unit_start_is_not() {
+    let tail = |seq| fu_a_packet(seq, 200, FU_END_MASK, &[2]);
+    let with_gap = [rtp(1, 100, true, &[0x41, 1]), tail(3)];
+    let reassembly = reassemble_reporting(&with_gap).expect("reassemble");
+    assert_eq!(reassembly.units.len(), 1);
+    assert_eq!(reassembly.damage.len(), 1);
+    assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
+    let mid_unit = reassemble_reporting(&[tail(3)]).expect("reassemble");
+    assert!(mid_unit.units.is_empty() && mid_unit.damage.is_empty());
+}

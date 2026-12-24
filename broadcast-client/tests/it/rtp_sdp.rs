@@ -276,7 +276,7 @@ fn an_h265_sdp_without_parameter_sets_is_announced_from_the_in_band_ones() {
         return;
     };
     let mut host = UdpHost::open(URL, config(Some(sdp)));
-    let tracks = |host: &UdpHost| {
+    let announcements = |host: &UdpHost| {
         host.events
             .iter()
             .filter_map(|t| match &t.event {
@@ -285,11 +285,14 @@ fn an_h265_sdp_without_parameter_sets_is_announced_from_the_in_band_ones() {
             })
             .collect::<Vec<_>>()
     };
-    assert!(tracks(&host).is_empty(), "nothing a decoder could use yet");
+    assert!(
+        announcements(&host).is_empty(),
+        "nothing a decoder could use yet"
+    );
     for packet in &packets {
         host.datagram(packet);
     }
-    let tracks = tracks(&host);
+    let tracks = announcements(&host);
     assert_eq!(tracks.len(), 1);
     let transmux::pipeline::CodecConfig::Hevc {
         config,
@@ -301,8 +304,17 @@ fn an_h265_sdp_without_parameter_sets_is_announced_from_the_in_band_ones() {
     };
     assert_eq!((*width, *height), (640, 360));
     assert_eq!(config.config.arrays.len(), 3);
-    let samples = samples(&host);
-    assert!(samples.len() > 60 && samples[0], "{}", samples.len());
+    let delivered = samples(&host).len();
+    assert!(delivered > 60 && samples(&host)[0], "{delivered}");
+
+    host.close_socket();
+    host.advance_to(host.now + 60_000_000);
+    let flushed = samples(&host).len();
+    for packet in &packets {
+        host.datagram(packet);
+    }
+    assert_eq!(announcements(&host).len(), 2, "announced again");
+    assert_eq!(samples(&host).len(), flushed + delivered);
 }
 
 #[test]
