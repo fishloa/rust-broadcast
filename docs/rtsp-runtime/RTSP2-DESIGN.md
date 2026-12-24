@@ -170,21 +170,28 @@ Typed model, all with private or checked fields:
 | `Session` | `SessionToken` and optional timeout. We create 128-bit random ids (§4.3) and accept the ABNF's 1 to 256 characters |
 | `Range`, `Media-Range` | `TimeRange { format, start, end }`, format NPT, SMPTE (three types), clock or extension. No start and no end is the query form. NPT is exact seconds and nanoseconds, or `now` |
 | `Media-Properties` | One optional value per group (random access, content, retention), `scales`, unknown values kept |
-| `RTP-Info` | Per stream: resolved URL, then per SSRC `seq` and `rtptime` |
+| `RTP-Info` | Per stream: the URL as written, then per SSRC `seq` and `rtptime`. `resolve(request_uri)` makes the URL absolute on demand: resolving while parsing copied the request URI into every stream |
 | `Scale`, `Speed` | Exact decimals, never `f64`; zero refused |
 | `Pipelined-Requests` | `PipelineId`, at most 8 digits |
 | `Accept-Ranges`, `Seek-Style`, `Notify-Reason`, feature tags | Enum with an extension token, `name()` and `Display`. Feature tags keep their case: they are names from a registry, not literals of the grammar |
 | `Terminate-Reason`, `Request-Status`, `Retry-After`, `Connection`, `Date`, `Timestamp` | One small type each; `Timestamp` is echoed verbatim (§18.53) |
+| Any UTC time | Every calendar date of the years 0 to 9999, and leap seconds. The conversion to `jiff::Timestamp`, which holds neither a leap second nor the end of 9999, is fallible |
+| Repeated header lines | `HeaderName::join_lines` makes the one value of §5.2, and refuses a header that is not a list |
 
 A client reads best-effort: a missing or unusable header becomes a `Damage` report and playback continues. That is
 needed in practice; see the GStreamer deviations below. A server refuses a malformed request with the RFC's status.
 
-Both are one parser. `parse(value, limits, reading)` calls one function for every broken part: `Reading::BestEffort`
-records it and goes on, `Reading::Strict` returns it as the error. What the RFC tells a receiver to ignore is ignored in
-both. In `Transport`:
+Both are one parser, and the line between the modes is the grammar. Text outside it goes through one function, which
+records it in `Reading::BestEffort` and returns it as the error in `Reading::Strict`. A part inside the grammar that
+cannot be used (a value out of range, a second value for one property) is left out and reported in both, so a server
+never answers 400 to a legal request over one element. For a name RFC 7826 defines, the grammar is that name's own rule:
+`ttl=many` is a syntax error although the generic extension rule would match it. An error names the first fault and
+keeps the reports made before it, and a report says which list element it is about. In `Transport`:
 
-- A specification of an offer that is legal and not understood becomes `Ignored`, in both modes. One that is broken is
-  an error in strict reading, and `Ignored` with a report in best effort.
+- A specification of an offer that is legal and cannot be used becomes `Ignored` with its reason, in both modes. One
+  outside the grammar is an error in strict reading, and `Ignored` with a report in best effort.
+- `RTP/AVP;unicast;interleaved=0-1` is interleaved: App. C.1.1 has the parameter itself indicate it. Naming UDP as well
+  contradicts App. C.2, so that specification is `Ignored`.
 - An answer has only the one specification, so best effort drops a parameter it cannot use, reports it and keeps the
   rest. §18.54 would have it ignore the specification; the report lets the client choose.
 - `ssrc` in an offer is dropped and reported as informational, since §18.54 has the server ignore it.
@@ -225,7 +232,7 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 
 | Left out | Reason |
 |---|---|
-| Proxy role (§15), `Via`, proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
+| Proxy role (§15), `Via`, `Proxy-Require` (§18.37: its tags do "not apply to the endpoint"), proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
 | Caching (§16) and conditional requests (`If-*`, `MTag`) | No cache in the workspace; optional for an endpoint |
 | SAVP, SAVPF and MIKEY (App. C.1.4) | No SRTP playback in the workspace and no peer. **§21.2.2 requires both of agents that support RTP, so we would not be fully conforming, and the README must say so.** Such specs are ignored or get 461 |
 | RTP over its own TCP connections (App. C.2.2) | Needs RFC 4571 framing and has no known user. Ignored or 461 |
@@ -252,13 +259,18 @@ message with its expected outcome, so a parser cannot pass by being lax:
 | Unclosed quote in `Transport`, with SRTP | A.3 CSeq 4 | Refused: `RTP/SAVP` is not understood | `UnterminatedQuote` |
 | Trailing `;` | A.1 CSeq 3 (`Transport`), A.3 CSeq 5 (`RTP-Info`) | Reported, nothing lost | `EmptyElement` |
 | `Accept-Range` instead of `Accept-Ranges` | SETUP answers of A.1 CSeq 3, A.2 CSeq 3, A.3 CSeq 4 | Another header: `Accept-Ranges` is missing | same |
-| `seq` above 16 bits | A.4 (two answers), A.5 | `seq` reported and dropped, `rtptime` kept | `OutOfRange("seq")` |
+| `seq` of more than five digits | A.4 (two answers), A.5 | `seq` reported and dropped, `rtptime` kept | `Syntax("seq")`. Five digits above 65535 are legal text, so both modes drop them |
 | Time-progressing answers without `Media-Range` (§13.3, §18.30) | A.6 SETUP and PLAY | No header is wrong; `MediaProperties::is_time_progressing` tells the engine what to miss | same |
-| `RTP-Info` names SSRCs the SETUP answers did not | A.1, A.2, A.5, A.6 | Both headers read clean, so a client must not drop a stream over it | same |
+| `RTP-Info` names SSRCs the SETUP answers did not | A.1, A.2, A.3, A.5, A.6 | Both headers read clean, so a client must not drop a stream over it | same |
 
-Two examples outside App. A have errors a later PR meets. The `Date` of the REDIRECT in §13.10 calls a Tuesday a
-Thursday: best effort reports `Conflict("day-name")` and keeps the date, strict refuses. `Time-Limited` in the answer of
-§18.54 has no `Z`: best effort reports it and drops that property.
+Examples outside App. A have errors too, pinned the same way:
+
+| Defect | Where | Best effort | Strict |
+|---|---|---|---|
+| `Date` calls a Tuesday a Thursday | REDIRECT in §13.10 | `Conflict("day-name")` reported, the date kept | same: the text is legal |
+| `Time-Limited` without `Z` | answer in §18.54 | reported, that property dropped | `Syntax("utc-time")` |
+| `Time-Limited=20141224T1500Z`, without seconds | §4.4.3 | the same | the same |
+| `seq=232433` | PLAY answer in §14 | as App. A | as App. A |
 
 **Client against server.** Both engines run in memory over every row of the App. B tables, with bytes split at every
 offset. This cannot catch a misreading both halves share, which is what App. A and GStreamer are for.

@@ -2,7 +2,9 @@
 //! `docs/rtsp-runtime/RTSP2-DESIGN.md`, a value `rtsp-types` 0.2.0 mishandles and `v2` does not.
 //! Both halves are asserted, so a fix there is noticed here.
 
-use rtsp_runtime::v2::{HeaderFault, HeaderName, OfferEntry, Reading, SmpteRate, TransportOffer};
+use rtsp_runtime::v2::{
+    HeaderFault, HeaderName, OfferEntry, Reading, RtpInfo, SmpteRate, TransportOffer,
+};
 use rtsp_types::headers::{self as theirs, TypedHeader};
 
 use super::typed::{Side, limits, read};
@@ -74,7 +76,7 @@ fn one_broken_transport_does_not_lose_the_others() {
     else {
         panic!("{offer:?}");
     };
-    assert_eq!(ignored.reason(), HeaderFault::Syntax("ttl"));
+    assert_eq!(ignored.reason(), &HeaderFault::Syntax("ttl"));
     assert_eq!(kept.to_string(), "RTP/AVP/TCP;unicast;interleaved=0-1");
 }
 
@@ -171,13 +173,14 @@ fn media_properties_numbers_are_plain_decimals() {
 }
 
 #[test]
-fn rtp_info_resolves_a_relative_url() {
+fn rtp_info_takes_a_relative_url() {
     let value = r#"url="trackID=1" ssrc=0D12F123:seq=1;rtptime=2"#;
     assert_eq!(theirs::<theirs::RtpInfos>("RTP-Info", value), None);
-    assert_eq!(
-        ours(HeaderName::RtpInfo, value),
-        r#"url="rtsp://example.com/base/trackID=1" ssrc=0D12F123:seq=1;rtptime=2"#
-    );
+    assert_eq!(ours(HeaderName::RtpInfo, value), value);
+    let base = "rtsp://example.com/base/".parse().unwrap();
+    let info = RtpInfo::parse(value, &limits(), Reading::Strict).unwrap();
+    let url = info.value().streams()[0].resolve(&base).unwrap();
+    assert_eq!(url.as_str(), "rtsp://example.com/base/trackID=1");
 }
 
 #[test]

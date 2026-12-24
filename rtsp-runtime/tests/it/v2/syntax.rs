@@ -2,14 +2,15 @@
 //! edges of every number.
 
 use rtsp_runtime::v2::{
+    Date,
     HeaderFault::{
         self, Conflict, ControlCharacter, Duplicate, Empty, EmptyElement, Missing, NotUnderstood,
         OutOfRange, Syntax, UnterminatedQuote,
     },
-    HeaderName, Reading,
+    HeaderName, MediaProperties, OfferEntry, Reading, Retention, RtpInfo, Session, TransportOffer,
 };
 
-use super::typed::{Side, all_kinds, read};
+use super::typed::{Side, all_kinds, limits, read};
 
 use HeaderName as H;
 use Side::{Request, Response};
@@ -29,7 +30,7 @@ fn refused(header: H, side: Side, fault: HeaderFault, values: &[&str]) {
     for value in values {
         for reading in [Reading::Strict, Reading::BestEffort] {
             let read = read(header, side, value, reading);
-            assert_eq!(read, Err(fault), "{header}: {value:?}, {reading}");
+            assert_eq!(read, Err(fault.clone()), "{header}: {value:?}, {reading}");
         }
     }
 }
@@ -37,10 +38,24 @@ fn refused(header: H, side: Side, fault: HeaderFault, values: &[&str]) {
 /// Strict reading refuses the value; best effort reports the same fault and keeps `kept`.
 fn repaired(header: H, side: Side, value: &str, fault: HeaderFault, kept: &str) {
     let strict = read(header, side, value, Reading::Strict);
-    assert_eq!(strict, Err(fault), "{header}: {value:?}");
+    assert_eq!(strict, Err(fault.clone()), "{header}: {value:?}");
     let (read, reports) = read(header, side, value, Reading::BestEffort).unwrap();
     assert_eq!(read.to_string(), kept, "{header}: {value:?}");
-    assert_eq!(reports, [fault], "{header}: {value:?}");
+    assert_eq!(reports, std::slice::from_ref(&fault), "{header}: {value:?}");
+}
+
+/// A legal part that cannot be used: both modes report it and keep `kept`.
+fn set_aside(header: H, side: Side, value: &str, fault: HeaderFault, kept: &str) {
+    for reading in [Reading::Strict, Reading::BestEffort] {
+        let (read, reports) = read(header, side, value, reading)
+            .unwrap_or_else(|fault| panic!("{header}: {value:?}, {reading}: {fault}"));
+        assert_eq!(read.to_string(), kept, "{header}: {value:?}, {reading}");
+        assert_eq!(
+            reports,
+            std::slice::from_ref(&fault),
+            "{header}: {value:?}, {reading}"
+        );
+    }
 }
 
 #[test]
@@ -238,7 +253,7 @@ fn dates() {
         &["Thu, 5 Dec 2013 10:20 GMT"],
     );
     // The REDIRECT example of §13.10 gives a Tuesday as a Thursday.
-    repaired(
+    set_aside(
         H::Date,
         Request,
         "Thu, 13 Feb 1996 14:30:43 GMT",
@@ -438,6 +453,8 @@ fn clock_and_extension_ranges() {
             "clock=19961108T243720Z-",
             "clock=19961108T146020Z-",
             "clock=19961108T143761Z-",
+            "clock=19961108T143760Z-",
+            "clock=20161231T225960Z-",
         ],
     );
     refused(
@@ -541,40 +558,43 @@ fn media_properties() {
         ("x=", Syntax("media-prop-ext")),
         ("a b", Syntax("media-prop-value")),
     ] {
-        refused(H::MediaProperties, Response, fault, &[bad]);
+        refused(H::MediaProperties, Response, fault.clone(), &[bad]);
         let mixed = format!("Dynamic, {bad}");
-        let strict = read(H::MediaProperties, Response, &mixed, Reading::Strict);
-        assert_eq!(strict, Err(fault), "{mixed}");
+        if matches!(fault, OutOfRange(_)) {
+            set_aside(H::MediaProperties, Response, &mixed, fault, "Dynamic");
+        } else {
+            repaired(H::MediaProperties, Response, &mixed, fault, "Dynamic");
+        }
     }
-    repaired(
+    set_aside(
         H::MediaProperties,
         Response,
         "Immutable, Dynamic",
         Duplicate("content modification"),
         "Immutable",
     );
-    repaired(
+    set_aside(
         H::MediaProperties,
         Response,
         "Unlimited, Time-Duration=1",
         Duplicate("retention"),
         "Unlimited",
     );
-    repaired(
+    set_aside(
         H::MediaProperties,
         Response,
         "No-Seeking, Random-Access",
         Duplicate("random access"),
         "No-Seeking",
     );
-    repaired(
+    set_aside(
         H::MediaProperties,
         Response,
         "Scales=\"1\", Scales=\"2\"",
         Duplicate("Scales"),
         "Scales=\"1\"",
     );
-    repaired(
+    set_aside(
         H::MediaProperties,
         Response,
         "Scales=\"1, 0, 2\"",
@@ -745,13 +765,13 @@ fn rtp_info() {
     same(
         H::RtpInfo,
         Response,
-        r#"url="rtsp://example.com/base/" ssrc=00000001:seq=1"#,
+        r#"url="" ssrc=00000001:seq=1"#,
         &[r#"url="" ssrc=00000001:seq=1"#],
     );
     same(
         H::RtpInfo,
         Response,
-        r#"url="rtsp://example.com/x?y" ssrc=00000001:seq=1"#,
+        r#"url="/x?y" ssrc=00000001:seq=1"#,
         &[r#"url="/x?y" ssrc=00000001:seq=1"#],
     );
     same(H::RtpInfo, Response, "", &[" "]);
@@ -760,8 +780,8 @@ fn rtp_info() {
     let kept = r#"url="rtsp://h/a" ssrc=00000001:rtptime=5"#;
     for (seq, fault) in [
         ("seq=65536", OutOfRange("seq")),
-        ("seq=000001", OutOfRange("seq")),
-        ("seq=99999999999999999999999", OutOfRange("seq")),
+        ("seq=000001", Syntax("seq")),
+        ("seq=99999999999999999999999", Syntax("seq")),
         ("seq=x", Syntax("seq")),
         ("seq", Syntax("seq")),
         ("seq=", Syntax("seq")),
@@ -771,18 +791,20 @@ fn rtp_info() {
     ] {
         if fault == Syntax("ri-parameter") {
             refused(H::RtpInfo, Response, fault, &[&part(seq)]);
+        } else if matches!(fault, OutOfRange(_)) {
+            set_aside(H::RtpInfo, Response, &part(seq), fault, kept);
         } else {
             repaired(H::RtpInfo, Response, &part(seq), fault, kept);
         }
     }
-    repaired(
+    set_aside(
         H::RtpInfo,
         Response,
         r#"url="rtsp://h/a" ssrc=00000001:rtptime=5;rtptime=6"#,
         Duplicate("rtptime"),
         kept,
     );
-    repaired(
+    set_aside(
         H::RtpInfo,
         Response,
         r#"url="rtsp://h/a" ssrc=00000001:rtptime=5;seq=1;seq=2"#,
@@ -790,7 +812,7 @@ fn rtp_info() {
         r#"url="rtsp://h/a" ssrc=00000001:seq=1;rtptime=5"#,
     );
 
-    repaired(
+    set_aside(
         H::RtpInfo,
         Response,
         r#"url="rtsp://h/a" ssrc=00000001:seq=1;rtptime=4294967296"#,
@@ -812,16 +834,18 @@ fn rtp_info() {
         H::RtpInfo,
         Response,
         UnterminatedQuote,
-        &[
-            "url=rtsp://h/a;seq=1;rtptime=2",
-            "url=\"rtsp://h/a ssrc=00000001:seq=1",
-        ],
+        &["url=\"rtsp://h/a ssrc=00000001:seq=1"],
     );
     refused(
         H::RtpInfo,
         Response,
-        OutOfRange("url"),
-        &["url=\"mailto:a@b\" ssrc=00000001:seq=1"],
+        Syntax("url"),
+        &[
+            "url=\"mailto:a@b\" ssrc=00000001:seq=1",
+            "url=\"rtsp:a\" ssrc=00000001:seq=1",
+            "url=\"rtsp://[x/\" ssrc=00000001:seq=1",
+            "url=rtsp://h/a;seq=1;rtptime=2",
+        ],
     );
     refused(
         H::RtpInfo,
@@ -876,7 +900,6 @@ fn session() {
         &["a b", "a,b", "\"abc\"", "a/b", "é", &"x".repeat(257)],
     );
     for (parameter, fault) in [
-        ("timeout=0", OutOfRange("timeout")),
         ("timeout=x", Syntax("timeout")),
         ("timeout", Syntax("timeout")),
         ("timeout=\"5\"", Syntax("timeout")),
@@ -900,6 +923,12 @@ fn session() {
         Duplicate("timeout"),
         "abc;timeout=5",
     );
+}
+
+#[test]
+fn a_zero_timeout_is_legal_and_not_used() {
+    let fault = OutOfRange("timeout");
+    set_aside(H::Session, Response, "abc;timeout=0", fault, "abc");
 }
 
 #[test]
@@ -949,14 +978,14 @@ fn terminate_reason() {
             "Server-Admin",
         );
     }
-    repaired(
+    set_aside(
         H::TerminateReason,
         Request,
         "a;user-msg=\"b\";user-msg=\"c\"",
         Duplicate("user-msg"),
         "a;user-msg=\"b\"",
     );
-    repaired(
+    set_aside(
         H::TerminateReason,
         Request,
         "a;time=20130618T161256Z;time=20130618T161257Z",
@@ -1048,6 +1077,47 @@ fn transport_spellings() {
     );
 }
 
+/// `spec` offered before one that can be used. Only text outside the grammar makes strict reading
+/// refuse the offer; anything legal is an ignored entry with its reason, in both modes.
+fn offered(spec: &str, reason: HeaderFault) {
+    let value = format!("{spec}, RTP/AVP/TCP;unicast;interleaved=0-1");
+    let broken = matches!(reason, Syntax(_) | UnterminatedQuote);
+    for reading in [Reading::Strict, Reading::BestEffort] {
+        let parsed = TransportOffer::parse(&value, &limits(), reading);
+        if broken && reading == Reading::Strict {
+            let error = parsed.unwrap_err();
+            assert_eq!(
+                (error.fault(), error.element()),
+                (&reason, Some(0)),
+                "{spec}"
+            );
+            continue;
+        }
+        let (offer, reports) = parsed.unwrap().into_parts();
+        let [OfferEntry::Ignored(ignored), OfferEntry::Understood(_)] = offer.entries() else {
+            panic!("{spec}: {offer:?}");
+        };
+        assert_eq!((ignored.raw(), ignored.reason()), (spec, &reason));
+        let reports: Vec<_> = reports.iter().map(|r| (r.element(), r.fault())).collect();
+        let expected = broken.then_some((Some(0), &reason));
+        assert_eq!(reports, Vec::from_iter(expected), "{spec}, {reading}");
+        assert_eq!(offer.to_string(), value);
+    }
+}
+
+#[test]
+fn interleaved_itself_says_that_the_media_is_interleaved() {
+    // App. C.1.1; naming UDP contradicts C.2.
+    for side in [Request, Response] {
+        same(
+            H::Transport,
+            side,
+            "RTP/AVP/TCP;unicast;interleaved=0-1",
+            &["RTP/AVP;unicast;interleaved=0-1"],
+        );
+    }
+}
+
 #[test]
 fn transport_faults() {
     let udp = "RTP/AVP/UDP;unicast";
@@ -1062,10 +1132,13 @@ fn transport_faults() {
         ("mode=\"PLAY,RECORD\"", NotUnderstood("mode")),
         ("dest_addr=:8000", Syntax("dest_addr")),
         ("dest_addr=\":1\"/\":2\"/\":3\"", OutOfRange("dest_addr")),
-        ("dest_addr=\"\"", Missing("port")),
+        ("dest_addr=\"\"", Syntax("quoted-addr")),
         ("dest_addr=\"192.0.2.1\"", Missing("port")),
         ("dest_addr=\"[::1]\"", Missing("port")),
-        ("dest_addr=\"192.0.2.1:\"", Syntax("port")),
+        ("dest_addr=\"192.0.2.1:\"", Missing("port")),
+        ("dest_addr=\"foo:bar\"", NotUnderstood("address format")),
+        ("dest_addr=\"foo\"", Missing("port")),
+        ("dest_addr=\":000001\"", OutOfRange("port")),
         ("dest_addr=\":65536\"", OutOfRange("port")),
         ("dest_addr=\"::1:80\"", NotUnderstood("address format")),
         ("dest_addr=\"[v1.x]:80\"", NotUnderstood("address format")),
@@ -1078,6 +1151,9 @@ fn transport_faults() {
         ("ttl=0001", Syntax("ttl")),
         ("layers=0", OutOfRange("layers")),
         ("layers=4294967296", OutOfRange("layers")),
+        ("layers=99999999999999999999999", OutOfRange("layers")),
+        ("layers=x", Syntax("layers")),
+        ("ttl=x", Syntax("ttl")),
         ("ssrc=123", Syntax("ssrc")),
         (
             "client_port=5000-5001",
@@ -1088,24 +1164,9 @@ fn transport_faults() {
         ("unicast", Duplicate("delivery")),
         ("multicast", Duplicate("delivery")),
     ] {
-        repaired(
-            H::Transport,
-            Response,
-            &format!("{udp};{parameter}"),
-            fault,
-            udp,
-        );
-        let offered = format!("{udp};{parameter}, {tcp}");
-        let (offer, reports) = read(H::Transport, Request, &offered, Reading::BestEffort).unwrap();
-        assert_eq!(offer.to_string(), offered);
-        let strict = read(H::Transport, Request, &offered, Reading::Strict);
-        if matches!(fault, NotUnderstood(_)) {
-            assert_eq!(reports, [], "{parameter}: ignored as §18.54 says");
-            assert_eq!(strict, Ok((offer, vec![])), "{parameter}");
-        } else {
-            assert_eq!(reports, [fault], "{parameter}");
-            assert_eq!(strict, Err(fault), "{parameter}");
-        }
+        let spec = format!("{udp};{parameter}");
+        repaired(H::Transport, Response, &spec, fault.clone(), udp);
+        offered(&spec, fault);
     }
     for (channels, fault) in [
         ("1-0", OutOfRange("interleaved")),
@@ -1115,7 +1176,27 @@ fn transport_faults() {
         ("x", Syntax("interleaved")),
     ] {
         let value = format!("RTP/AVP/UDP;unicast;interleaved={channels}");
-        repaired(H::Transport, Response, &value, fault, udp);
+        repaired(H::Transport, Response, &value, fault.clone(), udp);
+        offered(&value, fault);
+    }
+    for (spec, fault) in [
+        ("RTP/AVP;unicast;ttl=5", Conflict("multicast")),
+        (
+            "RTP/AVP/UDP;unicast;interleaved=0-1",
+            Conflict("lower transport"),
+        ),
+        (
+            "RTP/AVP/TCP;multicast;interleaved=0-1",
+            Conflict("multicast"),
+        ),
+        ("RTP/AVP/TCP;interleaved=0-1", Missing("delivery")),
+        ("RTP/AVP", Missing("delivery")),
+        (
+            "RTP/AVP;unicast;interleaved=0;src_addr=\":1\"",
+            Conflict("src_addr"),
+        ),
+    ] {
+        offered(spec, fault);
     }
     repaired(
         H::Transport,
@@ -1134,7 +1215,7 @@ fn transport_faults() {
     repaired(
         H::Transport,
         Response,
-        "RTP/AVP;unicast;interleaved=0-1",
+        "RTP/AVP/UDP;unicast;interleaved=0-1",
         Conflict("lower transport"),
         tcp,
     );
@@ -1221,4 +1302,201 @@ fn a_broken_parameter_outweighs_one_that_is_not_understood() {
         let (_, reports) = read(H::Transport, Request, value, Reading::BestEffort).unwrap();
         assert_eq!(reports, [Syntax("ttl")], "{value}");
     }
+}
+
+#[test]
+fn a_time_holds_what_the_grammar_allows_and_only_the_conversion_is_limited() {
+    let leap = OutOfRange("leap second");
+    let late = OutOfRange("timestamp");
+    for (text, second, converts) in [
+        ("99991231T235959.999999999Z", false, Err(late.clone())),
+        ("99991231T000000Z", false, Err(late.clone())),
+        ("99991230T215959Z", false, Ok("9999-12-30T21:59:59Z")),
+        ("20161231T235960.25Z", true, Err(leap.clone())),
+        ("99991231T235960Z", true, Err(leap.clone())),
+        ("00000101T000000Z", false, Ok("0000-01-01T00:00:00Z")),
+        ("19961108T143720.25Z", false, Ok("1996-11-08T14:37:20.25Z")),
+    ] {
+        same(H::Range, Request, &format!("clock={text}-"), &[]);
+        let value = format!("Time-Limited={text}");
+        same(H::MediaProperties, Response, &value, &[]);
+        let parsed = MediaProperties::parse(&value, &limits(), Reading::Strict).unwrap();
+        let Some(Retention::TimeLimited(until)) = parsed.value().retention() else {
+            panic!("{parsed:?}");
+        };
+        assert_eq!(until.is_leap_second(), second, "{text}");
+        let converts = converts.map(|at: &str| at.parse().unwrap());
+        assert_eq!(until.timestamp(), converts, "{text}");
+    }
+    let limited = |text: &str| {
+        let value = format!("Time-Limited={text}");
+        let parsed = MediaProperties::parse(&value, &limits(), Reading::Strict).unwrap();
+        parsed.value().retention().unwrap()
+    };
+    let order = [
+        "20161231T235959.9Z",
+        "20161231T235960Z",
+        "20161231T235960.5Z",
+        "20170101T000000Z",
+    ];
+    let times = order.map(|text| match limited(text) {
+        Retention::TimeLimited(at) => at,
+        other => panic!("{other}"),
+    });
+    assert!(times.is_sorted_by(|a, b| a < b), "{times:?}");
+
+    for (text, canonical, converts) in [
+        (
+            "Sat, 31 Dec 2016 23:59:60 GMT",
+            "Sat, 31 Dec 2016 23:59:60 +0000",
+            Err(leap.clone()),
+        ),
+        (
+            "31 Dec 2016 18:59:60 (a: b:1) -0500",
+            "Sat, 31 Dec 2016 23:59:60 +0000",
+            Err(leap),
+        ),
+        (
+            "Fri, 31 Dec 9999 23:59:59 GMT",
+            "Fri, 31 Dec 9999 23:59:59 +0000",
+            Err(late),
+        ),
+        (
+            "Fri, 20 Dec 2013 10:20:59 GMT (at 10:20:60)",
+            "Fri, 20 Dec 2013 10:20:59 +0000",
+            Ok("2013-12-20T10:20:59Z"),
+        ),
+    ] {
+        same(H::Date, Request, canonical, &[text]);
+        let date = Date::parse(text, &limits(), Reading::Strict).unwrap();
+        let converts = converts.map(|at: &str| at.parse().unwrap());
+        assert_eq!(date.value().timestamp(), converts, "{text}");
+    }
+    refused(
+        H::Date,
+        Request,
+        OutOfRange("date-time"),
+        &[
+            "Fri, 20 Dec 2013 10:20:60 GMT",
+            "Sat, 31 Dec 2016 23:59:60 +0100",
+            "Fri, 31 Dec 9999 23:59:59 -0100",
+        ],
+    );
+}
+
+#[test]
+fn an_error_names_the_first_fault_and_keeps_the_reports() {
+    let info = |value: &str, reading| RtpInfo::parse(value, &limits(), reading);
+    for reading in [Reading::Strict, Reading::BestEffort] {
+        let error = info(r#"url="a" ssrc=0A13C760:seq=99999"#, reading).unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "invalid RTP-Info header: seq: value out of range"
+        );
+        assert_eq!(error.element(), Some(0));
+        let reports: Vec<_> = error.reports().iter().map(|r| r.fault().clone()).collect();
+        assert_eq!(reports, [OutOfRange("seq")], "{reading}");
+    }
+    let lost = r#"url="a" ssrc=0A13C760:seq=x;rtptime=4294967296, url="b", url="c d""#;
+    let error = info(lost, Reading::BestEffort).unwrap_err();
+    assert_eq!((error.fault(), error.element()), (&Syntax("seq"), Some(0)));
+    let reports: Vec<_> = error
+        .reports()
+        .iter()
+        .map(|r| (r.element(), r.fault().clone()))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            (Some(0), Syntax("seq")),
+            (Some(0), OutOfRange("rtptime")),
+            (Some(1), Missing("ssrc")),
+            (Some(2), Syntax("url")),
+        ]
+    );
+    let strict = info(r#"url="a" ssrc=0A13C760:seq=1, url="b""#, Reading::Strict).unwrap_err();
+    assert_eq!(
+        (strict.fault(), strict.element()),
+        (&Missing("ssrc"), Some(1))
+    );
+}
+
+#[test]
+fn a_report_says_which_element_it_is_about() {
+    let elements = |header: H, side, value: &str| match (header, side) {
+        (H::MediaProperties, _) => {
+            let parsed = MediaProperties::parse(value, &limits(), Reading::BestEffort).unwrap();
+            parsed
+                .reports()
+                .iter()
+                .map(|r| r.element())
+                .collect::<Vec<_>>()
+        }
+        _ => {
+            let parsed = Session::parse(value, &limits(), Reading::BestEffort).unwrap();
+            parsed.reports().iter().map(|r| r.element()).collect()
+        }
+    };
+    let value = "Dynamic, , Scales=\"1, 0, x\", Unlimited=1";
+    assert_eq!(
+        elements(H::MediaProperties, Response, value),
+        [Some(1), Some(2), Some(2), Some(3)],
+        "an inner list keeps the position in the header's own list"
+    );
+    assert_eq!(elements(H::Session, Response, "abc;x=y"), [None]);
+}
+
+#[test]
+fn a_time_range_that_is_legal_and_impossible_does_not_lose_the_others() {
+    set_aside(
+        H::MediaRange,
+        Response,
+        "npt=1-2, npt=0:60:00-",
+        OutOfRange("npt-time"),
+        "npt=1-2",
+    );
+    set_aside(
+        H::TerminateReason,
+        Request,
+        "Server-Admin;time=20130230T000000Z",
+        OutOfRange("utc-time"),
+        "Server-Admin",
+    );
+}
+
+#[test]
+fn repeated_header_lines_are_one_value() {
+    let lines = [&b"RTP/AVP;multicast"[..], b"RTP/AVP;unicast"];
+    let joined = H::Transport.join_lines(lines).unwrap();
+    let (offer, _) = read(H::Transport, Request, joined, Reading::Strict).unwrap();
+    assert_eq!(
+        offer.to_string(),
+        "RTP/AVP/UDP;multicast, RTP/AVP/UDP;unicast"
+    );
+
+    // Joined, these two would read as one reason phrase.
+    let status = r#"cseq=1 status=200 reason="a""#;
+    let error = H::RequestStatus.join_lines([status, status]).unwrap_err();
+    assert_eq!(error.fault(), &Duplicate("header line"));
+    let once = H::RequestStatus.join_lines([status]).unwrap();
+    assert_eq!(once, status.as_bytes());
+    let none = H::Range.join_lines::<&str>([]).unwrap_err();
+    assert_eq!(none.fault(), &Empty);
+    for &header in H::ALL {
+        let both = header.join_lines(["", ""]);
+        assert_eq!(both.is_ok(), header.is_list(), "{header}");
+    }
+}
+
+#[test]
+fn a_stream_url_is_resolved_by_whoever_knows_the_request_uri() {
+    let info = |value: &str| RtpInfo::parse(value, &limits(), Reading::Strict).unwrap();
+    let parsed = info(r#"url="c" ssrc=00000001:seq=1"#);
+    let stream = &parsed.value().streams()[0];
+    // `Url` leaves a `|` alone. RFC 3986 has none, and it is the caller's own URI.
+    let base = "rtsp://h/a|b/".parse().unwrap();
+    assert_eq!(stream.resolve(&base).unwrap().as_str(), "rtsp://h/a|b/c");
+    let mail = "mailto:a@b".parse().unwrap();
+    assert_eq!(stream.resolve(&mail), Err(Conflict("url")));
+    assert_eq!(stream.reference(), "c");
 }

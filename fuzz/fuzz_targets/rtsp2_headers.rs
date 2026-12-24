@@ -10,8 +10,7 @@ use rtsp_runtime::v2::{
 };
 
 // RFC 7826 §18 and §20: the first byte picks the header, the rest is its value. Nothing panics;
-// strict reading accepts only what best-effort reading reads the same way without a report of a
-// broken part; whatever best effort keeps is written without a control character, reads back equal
+// what strict reading accepts, best-effort reading reads the same way with the same reports; whatever best effort keeps is written without a control character, reads back equal
 // and is a fixed point.
 fn check<T: PartialEq + core::fmt::Debug + core::fmt::Display>(
     value: &[u8],
@@ -40,14 +39,12 @@ fuzz_target!(|data: &[u8]| {
     let Some((&pick, value)) = data.split_first() else {
         return;
     };
-    // Room for a canonical form longer than its input, such as a resolved URL.
+    // Room for a canonical form longer than its input, such as a lower transport written out.
     let limits = HeaderLimits::for_profile(Profile::Server).with_max_value_bytes(usize::MAX);
-    let base = url::Url::parse("rtsp://example.com/base/").expect("a URL");
     macro_rules! pick {
         ($($index:literal => $ty:ident),+ $(,)?) => {
             match pick % 24 {
                 $($index => check(value, |_| false, |v, r| $ty::parse(v, &limits, r)),)+
-                22 => check(value, |_| false, |v, r| RtpInfo::parse(v, &base, &limits, r)),
                 _ => check(
                     value,
                     |offer: &TransportOffer| {
@@ -81,5 +78,6 @@ fuzz_target!(|data: &[u8]| {
         19 => Timestamp,
         20 => TransportAnswer,
         21 => Unsupported,
+        22 => RtpInfo,
     );
 });

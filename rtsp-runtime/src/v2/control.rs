@@ -5,9 +5,7 @@
 use core::fmt;
 use core::time::Duration;
 
-use jiff::fmt::rfc2822::DateTimeParser;
-
-use super::range::UtcTime;
+use super::instant::{UtcSecond, UtcTime};
 use super::reader::{HeaderFault, Reader, header_value, open_token, quoted, set_once, write_list};
 use super::value::{
     CSeq, DeltaSeconds, ExtensionToken, Parameter, read_decimal, writable, write_fraction,
@@ -208,11 +206,12 @@ impl fmt::Display for Connection {
     }
 }
 
-const FIRST_YEAR: i16 = 0;
+const DATE_TIME: &str = "date-time";
 
-/// The `Date` header (RFC 7826 §18.21): an RFC 5322 date-time in whole seconds.
+/// The `Date` header (RFC 7826 §18.21): an RFC 5322 date-time in whole seconds, in the years 0 to
+/// 9999. It holds a leap second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Date(jiff::Timestamp);
+pub struct Date(UtcSecond);
 
 impl Date {
     /// The second `at` is in. The header has no fraction, and §18.21 does not want a date later
@@ -221,37 +220,34 @@ impl Date {
     /// # Errors
     /// [`HeaderFault::OutOfRange`] before the year 0, which the format cannot write.
     pub fn new(at: jiff::Timestamp) -> Result<Self, HeaderFault> {
-        const OUT_OF_RANGE: HeaderFault = HeaderFault::OutOfRange("date-time");
-        let whole = at
-            .as_nanosecond()
-            .div_euclid(jiff::SignedDuration::from_secs(1).as_nanos());
-        let second = i64::try_from(whole).map_err(|_| OUT_OF_RANGE)?;
-        let at = jiff::Timestamp::from_second(second).map_err(|_| OUT_OF_RANGE)?;
-        if jiff::tz::Offset::UTC.to_datetime(at).year() < FIRST_YEAR {
-            return Err(OUT_OF_RANGE);
-        }
-        Ok(Self(at))
+        UtcSecond::containing(at)
+            .map(Self)
+            .ok_or(HeaderFault::OutOfRange(DATE_TIME))
+    }
+
+    /// Whether this is a leap second, `23:59:60` UTC.
+    #[must_use]
+    pub const fn is_leap_second(self) -> bool {
+        self.0.is_leap()
     }
 
     /// The instant.
-    #[must_use]
-    pub const fn get(self) -> jiff::Timestamp {
-        self.0
+    ///
+    /// # Errors
+    /// [`HeaderFault::OutOfRange`] for the two values a [`jiff::Timestamp`] cannot hold: a leap
+    /// second, and the last day or so of the year 9999.
+    pub fn timestamp(self) -> Result<jiff::Timestamp, HeaderFault> {
+        self.0.timestamp()
     }
 
     /// RFC 5322 §3.3 wants the day of the week to be the one of the date. The date of the REDIRECT
     /// example in RFC 7826 §13.10 has the wrong one, and it is the date that is kept.
     fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
-        const PARSER: DateTimeParser = DateTimeParser::new();
-        if let Ok(at) = PARSER.parse_timestamp(text) {
-            return Self::new(at);
+        let (second, weekday_matches) = UtcSecond::read_rfc5322(text, DATE_TIME)?;
+        if !weekday_matches {
+            cx.ignore(HeaderFault::Conflict("day-name"));
         }
-        let at = PARSER
-            .relaxed_weekday(true)
-            .parse_timestamp(text)
-            .map_err(|_| HeaderFault::Syntax("date-time"))?;
-        cx.leave_out(HeaderFault::Conflict("day-name"))?;
-        Self::new(at)
+        Ok(Self(second))
     }
 }
 
@@ -259,9 +255,9 @@ header_value!(Date, Date);
 
 impl fmt::Display for Date {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const FORMAT: &str = "%a, %d %b %Y %H:%M:%S +0000";
-        let at = jiff::tz::Offset::UTC.to_datetime(self.0);
-        write!(f, "{}", at.strftime(FORMAT))
+        const FORMAT: &str = "%a, %d %b %Y %H:%M";
+        write!(f, "{}", self.0.civil().strftime(FORMAT))?;
+        write!(f, ":{:02} +0000", self.0.second())
     }
 }
 

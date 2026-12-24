@@ -3658,6 +3658,7 @@ dependencies = [
  "rustls-platform-verifier",
  "sdp-types",
  "serde",
+ "test-alloc",
  "test-fixtures",
  "thiserror 2.0.21",
  "tokio",

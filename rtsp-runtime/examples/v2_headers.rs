@@ -50,9 +50,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     let request_uri = url::Url::parse("rtsp://example.com/twister.3gp/")?;
     let broken = r#"url="trackID=1" ssrc=4F312DD8:seq=981888;rtptime=2876889"#;
-    let (rtp_info, reports) =
-        RtpInfo::parse(broken, &request_uri, &limits, Reading::BestEffort)?.into_parts();
-    let source = &rtp_info.streams()[0].ssrcs()[0];
+    let (rtp_info, reports) = RtpInfo::parse(broken, &limits, Reading::BestEffort)?.into_parts();
+    let stream = &rtp_info.streams()[0];
+    println!("client plays: {}", stream.resolve(&request_uri)?);
+    let source = &stream.ssrcs()[0];
     assert_eq!((source.seq(), source.rtptime()), (None, Some(2_876_889)));
     println!("client keeps: {rtp_info}");
     for report in reports {

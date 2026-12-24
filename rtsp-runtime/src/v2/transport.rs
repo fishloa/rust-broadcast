@@ -208,16 +208,24 @@ impl Address {
     }
 
     fn read(text: &str) -> Result<Self, HeaderFault> {
+        const NOT_AN_ADDRESS: HeaderFault = HeaderFault::NotUnderstood("address format");
+        if text.is_empty() {
+            return Err(HeaderFault::Syntax("quoted-addr"));
+        }
         let (host, port) = scan::host_port(text);
         let host = match host {
             "" => None,
             host => {
                 let host = Host::try_from(host);
-                Some(host.map_err(|_| HeaderFault::NotUnderstood("address format"))?)
+                Some(host.map_err(|_| NOT_AN_ADDRESS)?)
             }
         };
+        let port = port.filter(|port| !port.is_empty());
         let port = port.ok_or(HeaderFault::Missing("port"))?;
-        let port = scan::number(port, PORT_DIGITS).ok_or(HeaderFault::Syntax("port"))?;
+        if !scan::is_digits(port) {
+            return Err(NOT_AN_ADDRESS);
+        }
+        let port = scan::number(port, PORT_DIGITS).ok_or(HeaderFault::OutOfRange("port"))?;
         let port = u16::try_from(port).map_err(|_| HeaderFault::OutOfRange("port"))?;
         Ok(Self { host, port })
     }
@@ -260,6 +268,16 @@ impl AddressPair {
             rtp,
             rtcp: Some(rtcp),
         }
+    }
+
+    /// The same addresses with `host` where only a port is given, as §18.54 asks of the response to
+    /// a client that offers ports.
+    #[must_use]
+    pub fn with_default_host(mut self, host: &Host) -> Self {
+        for address in core::iter::once(&mut self.rtp).chain(&mut self.rtcp) {
+            address.host.get_or_insert_with(|| host.clone());
+        }
+        self
     }
 
     /// The address for RTP.
@@ -431,6 +449,18 @@ impl TransportSpec {
             ssrc: Vec::new(),
             rtcp_mux: false,
         }
+    }
+
+    /// The same specification with the media sent to `addresses`.
+    ///
+    /// # Errors
+    /// [`HeaderFault::Conflict`] when the media is interleaved.
+    pub fn with_dest(mut self, addresses: AddressPair) -> Result<Self, HeaderFault> {
+        match &mut self.route {
+            Route::Udp { dest, .. } => *dest = Some(addresses),
+            Route::Interleaved(_) => return Err(HeaderFault::Conflict(DEST_ADDR)),
+        }
+        Ok(self)
     }
 
     /// The same specification with the server's own addresses.
@@ -620,8 +650,12 @@ impl Draft {
             SRC_ADDR => set_once(&mut self.src, AddressPair::read(value, name)?, name),
             TTL => set_once(&mut self.ttl, octet(value, name)?, name),
             LAYERS => {
-                let layers = scan::number(value, LAYERS_DIGITS).ok_or(syntax)?;
-                let layers = u32::try_from(layers).ok().and_then(NonZeroU32::new);
+                if !scan::is_digits(value) {
+                    return Err(syntax);
+                }
+                let layers = scan::number(value, LAYERS_DIGITS)
+                    .and_then(|layers| u32::try_from(layers).ok())
+                    .and_then(NonZeroU32::new);
                 let layers = layers.ok_or(HeaderFault::OutOfRange(name))?;
                 set_once(&mut self.layers, layers, name)
             }
@@ -629,7 +663,7 @@ impl Draft {
                 let sources = cx.parameters(value, SLASH)?;
                 let sources = sources
                     .into_iter()
-                    .map(|source| scan::ssrc(source).ok_or(syntax));
+                    .map(|source| scan::ssrc(source).ok_or_else(|| syntax.clone()));
                 let sources = sources.collect::<Result<Vec<_>, _>>()?;
                 if sources.is_empty() {
                     return Err(syntax);
@@ -672,6 +706,7 @@ fn read_mode(value: &str) -> Result<(), HeaderFault> {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LowerTransport {
+    Unnamed,
     Tcp,
     Udp,
 }
@@ -680,8 +715,8 @@ enum LowerTransport {
 fn read_id(id: &str) -> Result<(RtpProfile, LowerTransport), HeaderFault> {
     let parts = scan::slashed_tokens(id).ok_or(HeaderFault::Syntax("transport-id"))?;
     let (protocol, profile, lower) = match parts.as_slice() {
-        [protocol, profile] => (protocol, profile, UDP),
-        [protocol, profile, lower] => (protocol, profile, *lower),
+        [protocol, profile] => (protocol, profile, None),
+        [protocol, profile, lower] => (protocol, profile, Some(*lower)),
         _ => return Err(HeaderFault::NotUnderstood("transport protocol")),
     };
     if !protocol.eq_ignore_ascii_case(PROTOCOL) {
@@ -691,18 +726,29 @@ fn read_id(id: &str) -> Result<(RtpProfile, LowerTransport), HeaderFault> {
         .into_iter()
         .find(|known| known.name().eq_ignore_ascii_case(profile))
         .ok_or(HeaderFault::NotUnderstood("RTP profile"))?;
-    if lower.eq_ignore_ascii_case(TCP) {
-        Ok((profile, LowerTransport::Tcp))
-    } else if lower.eq_ignore_ascii_case(UDP) {
-        Ok((profile, LowerTransport::Udp))
-    } else {
-        Err(HeaderFault::NotUnderstood("lower transport"))
+    match lower {
+        None => Ok((profile, LowerTransport::Unnamed)),
+        Some(lower) if lower.eq_ignore_ascii_case(TCP) => Ok((profile, LowerTransport::Tcp)),
+        Some(lower) if lower.eq_ignore_ascii_case(UDP) => Ok((profile, LowerTransport::Udp)),
+        Some(_) => Err(HeaderFault::NotUnderstood("lower transport")),
     }
 }
 
+/// Whether a specification with `fault` is outside the grammar. One without `unicast` or a port is
+/// inside it, and unusable.
+fn breaks_grammar(fault: &HeaderFault) -> bool {
+    matches!(
+        fault,
+        HeaderFault::Syntax(_)
+            | HeaderFault::UnterminatedQuote
+            | HeaderFault::EmptyElement
+            | HeaderFault::Empty
+    )
+}
+
 impl TransportSpec {
-    /// A specification that is broken is an error before one that is only not understood: the
-    /// RFC has a receiver ignore the second and says nothing for the first.
+    /// Text outside the grammar is the fault before anything legal that cannot be used: the RFC has
+    /// a receiver ignore the second and says nothing for the first.
     fn read_spec(text: &str, role: Role, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
         let mut parameters = cx.parameters(text, PARAM_SEP)?.into_iter();
         let id = read_id(parameters.next().ok_or(HeaderFault::Empty)?);
@@ -710,7 +756,7 @@ impl TransportSpec {
             return Err(fault);
         }
         let mut draft = Draft::default();
-        let mut not_understood = None;
+        let mut unusable = None;
         for parameter in parameters {
             let fault = match id {
                 Ok(_) => draft.set(parameter, cx).err(),
@@ -719,20 +765,20 @@ impl TransportSpec {
             match fault {
                 None => {}
                 Some(fault) if role == Role::Answer => cx.leave_out(fault)?,
-                Some(fault @ HeaderFault::NotUnderstood(_)) => {
-                    not_understood = not_understood.or(Some(fault));
-                }
-                Some(fault) => return Err(fault),
+                Some(fault @ HeaderFault::Limit(_)) => return Err(fault),
+                Some(fault) if breaks_grammar(&fault) => return Err(fault),
+                Some(fault) => unusable = unusable.or(Some(fault)),
             }
         }
         let (profile, lower) = id?;
-        let spec = Self::assemble(profile, lower, draft, role, cx)?;
-        match not_understood {
+        match unusable {
             Some(fault) => Err(fault),
-            None => Ok(spec),
+            None => Self::assemble(profile, lower, draft, role, cx),
         }
     }
 
+    /// App. C.1.1 has `interleaved` itself say that the media is interleaved, so the lower
+    /// transport may be left out. Naming UDP contradicts App. C.2.
     fn assemble(
         profile: RtpProfile,
         lower: LowerTransport,
@@ -808,11 +854,13 @@ impl IgnoredSpec {
         &self.raw
     }
 
-    /// Why it is not used: [`HeaderFault::NotUnderstood`] for what RFC 7826 allows and this crate
-    /// does not implement, anything else for a broken specification.
+    /// Why it is not used: [`HeaderFault::Syntax`], [`HeaderFault::UnterminatedQuote`] or
+    /// [`HeaderFault::EmptyElement`] for text outside the grammar, which only best-effort reading
+    /// gets this far; anything else for a legal specification that is not implemented, or that
+    /// contradicts itself.
     #[must_use]
-    pub const fn reason(&self) -> HeaderFault {
-        self.reason
+    pub const fn reason(&self) -> &HeaderFault {
+        &self.reason
     }
 }
 
@@ -886,12 +934,13 @@ impl TransportOffer {
 
     fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
         let mut entries = Vec::new();
-        for spec in cx.elements(text)? {
+        cx.each_element(text, |spec, cx| {
             entries.push(match TransportSpec::read_spec(spec, Role::Offer, cx) {
                 Ok(spec) => OfferEntry::Understood(spec),
+                Err(fault @ HeaderFault::Limit(_)) => return Err(fault),
                 Err(reason) => {
-                    if !matches!(reason, HeaderFault::NotUnderstood(_)) {
-                        cx.leave_out(reason)?;
+                    if breaks_grammar(&reason) {
+                        cx.leave_out(reason.clone())?;
                     }
                     OfferEntry::Ignored(IgnoredSpec {
                         raw: spec.to_owned(),
@@ -899,7 +948,8 @@ impl TransportOffer {
                     })
                 }
             });
-        }
+            Ok(())
+        })?;
         if entries.is_empty() {
             return Err(HeaderFault::Empty);
         }
@@ -937,13 +987,15 @@ impl TransportAnswer {
     }
 
     fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
-        let mut specs = cx.elements(text)?.into_iter();
-        let spec = specs.next().ok_or(HeaderFault::Empty)?;
-        let spec = TransportSpec::read_spec(spec, Role::Answer, cx)?;
-        if specs.next().is_some() {
-            cx.leave_out(HeaderFault::Duplicate("transport-spec"))?;
-        }
-        Ok(Self(spec))
+        let mut answer = None;
+        cx.each_element(text, |spec, cx| {
+            if answer.is_some() {
+                return cx.leave_out(HeaderFault::Duplicate("transport-spec"));
+            }
+            answer = Some(TransportSpec::read_spec(spec, Role::Answer, cx)?);
+            Ok(())
+        })?;
+        answer.map(Self).ok_or(HeaderFault::Empty)
     }
 }
 

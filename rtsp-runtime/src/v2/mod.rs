@@ -12,14 +12,25 @@
 //!
 //! [`Reading`] picks what a broken part does. [`Reading::BestEffort`], for a client, leaves it out
 //! and adds a [`HeaderReport`] to the [`Parsed`] result. [`Reading::Strict`], for a server, stops
-//! with a [`HeaderError`] that names the header. It is one parser: strict reading stops where best
-//! effort would report. Both read what the RFC tells a receiver to ignore in the same way.
+//! with a [`HeaderError`] that names the header. It is one parser: strict reading stops at text
+//! outside the grammar, where best effort would report. A part that follows the grammar and cannot
+//! be used is legal, so both leave it out and report it: a second retention property, a `seq` of
+//! 99999, an unusable `Transport` specification (which becomes [`OfferEntry::Ignored`]).
+//!
+//! A message may repeat a header that is a list, and `parse` takes the one combined value (§5.2):
+//! put the lines together with [`HeaderName::join_lines`] first. A message read with `rtsp-types`
+//! has done so already.
 //!
 //! What stays an error in best-effort reading: a value over a [`HeaderLimits`] cap, one that is not
 //! UTF-8 or holds a control character, a single value that is broken, a list of which every element
 //! is broken, and a `Transport` answer whose specification is not understood. A client that can do
 //! without the header turns the [`HeaderError`] into a
-//! [`Damage`](broadcast_core::damage::Damage), as it does each [`HeaderReport`].
+//! [`Damage`](broadcast_core::damage::Damage), as it does each [`HeaderReport`]. The error names the
+//! first fault and keeps the reports made before it.
+//!
+//! [`UtcTime`] and [`Date`] hold what the wire can say, leap seconds and the end of the year 9999
+//! included; their `timestamp()` is where `jiff`'s limit appears. An `RTP-Info` URL is kept as
+//! written, and [`StreamInfo::resolve`] makes it absolute.
 //!
 //! ```
 //! use broadcast_core::Profile;
@@ -34,7 +45,7 @@
 //! let (session, reports) = Session::parse("OccldOFF;timeout=soon", &limits, Reading::BestEffort)?
 //!     .into_parts();
 //! assert_eq!(session.timeout().as_secs(), 60);
-//! assert_eq!(reports[0].fault(), HeaderFault::Syntax("timeout"));
+//! assert_eq!(reports[0].fault(), &HeaderFault::Syntax("timeout"));
 //!
 //! let refused = TimeRange::parse("npt=1:2:3:4-", &limits, Reading::BestEffort).unwrap_err();
 //! assert_eq!(refused.to_string(), "invalid Range header: npt-time: not the RFC 7826 syntax");
@@ -74,6 +85,7 @@
 //! `private/specs-verified/rtp/rtsp2/`. Design: `docs/rtsp-runtime/RTSP2-DESIGN.md`.
 
 mod control;
+mod instant;
 mod limits;
 mod media;
 mod range;
@@ -87,6 +99,7 @@ pub use control::{
     Connection, ConnectionOption, Date, FeatureTag, NotifyReason, ProxySupported, RequestStatus,
     Require, RetryAfter, Supported, TerminateCause, TerminateReason, Timestamp, Unsupported,
 };
+pub use instant::UtcTime;
 pub use limits::HeaderLimits;
 pub use media::{
     ContentModification, MediaProperties, MediaProperty, MediaRange, PropertyExtension,
@@ -94,7 +107,7 @@ pub use media::{
 };
 pub use range::{
     AcceptRanges, ExtensionRange, Interval, NptPosition, NptTime, RangeFormat, SmpteRange,
-    SmpteRate, SmpteTime, TimeRange, UtcTime,
+    SmpteRate, SmpteTime, TimeRange,
 };
 pub use reader::{HeaderError, HeaderFault, HeaderName, HeaderReport, Parsed, Reading};
 pub use rtp_info::{RtpInfo, SsrcInfo, StreamInfo};

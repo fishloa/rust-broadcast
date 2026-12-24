@@ -11,6 +11,9 @@ use super::limits::HeaderLimits;
 use crate::lex::LIST_SEP;
 use crate::lex::scan::{self, QuoteFault};
 
+/// What §5.2 puts between the values of repeated header lines.
+const LINE_JOINT: &[u8] = b", ";
+
 /// The headers this module has a type for (RFC 7826 §18). Names compare without case (§20).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -130,6 +133,68 @@ impl HeaderName {
             .copied()
             .find(|header| header.name().eq_ignore_ascii_case(name))
     }
+
+    /// Whether the value is a comma-separated list, the only kind of header a message may repeat
+    /// (RFC 7826 §5.2).
+    #[must_use]
+    pub const fn is_list(self) -> bool {
+        match self {
+            Self::AcceptRanges
+            | Self::Connection
+            | Self::MediaProperties
+            | Self::MediaRange
+            | Self::ProxySupported
+            | Self::Require
+            | Self::RtpInfo
+            | Self::Supported
+            | Self::Transport
+            | Self::Unsupported => true,
+            Self::CSeq
+            | Self::Date
+            | Self::NotifyReason
+            | Self::PipelinedRequests
+            | Self::Range
+            | Self::RequestStatus
+            | Self::RetryAfter
+            | Self::Scale
+            | Self::SeekStyle
+            | Self::Session
+            | Self::Speed
+            | Self::TerminateReason
+            | Self::Timestamp => false,
+        }
+    }
+
+    /// The one field value to parse when a message has the header on several lines, in the order
+    /// received (RFC 7826 §5.2). Every `parse` of this module takes this combined value: parsing
+    /// the lines one by one loses the order of preference in `Transport`, and keeping one of them
+    /// loses the rest.
+    ///
+    /// # Errors
+    /// [`HeaderFault::Duplicate`] for a second line of a header that is not a list, which joining
+    /// could turn into a different value; [`HeaderFault::Empty`] for no line at all.
+    pub fn join_lines<L: AsRef<[u8]>>(
+        self,
+        lines: impl IntoIterator<Item = L>,
+    ) -> Result<Vec<u8>, HeaderError> {
+        let refuse = |fault| HeaderError {
+            header: self,
+            fault,
+            element: None,
+            reports: Vec::new(),
+        };
+        let mut lines = lines.into_iter();
+        let first = lines.next().ok_or_else(|| refuse(HeaderFault::Empty))?;
+        let mut joined = first.as_ref().to_vec();
+        for line in lines {
+            if !self.is_list() {
+                return Err(refuse(HeaderFault::Duplicate("header line")));
+            }
+            joined.extend_from_slice(LINE_JOINT);
+            joined.extend_from_slice(line.as_ref());
+        }
+        Ok(joined)
+    }
 }
 
 broadcast_core::impl_spec_display!(HeaderName);
@@ -137,13 +202,15 @@ broadcast_core::impl_spec_display!(HeaderName);
 /// What a reader does with a part of a header that breaks RFC 7826.
 ///
 /// Both modes run the same parser. Either way a header over a [`HeaderLimits`] value, or one with
-/// nothing usable left, is an error.
+/// nothing usable left, is an error, and a part that follows the grammar but cannot be used (a
+/// second value for one property, a number out of range) is left out and reported.
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Reading {
-    /// Leave the part out, report it, and keep the rest. For a client reading a server.
+    /// Leave out text that breaks the grammar, report it, and keep the rest. For a client reading a
+    /// server.
     BestEffort,
-    /// Refuse the header at its first broken part. For a server, which answers 400.
+    /// Refuse the header at the first text that breaks the grammar. For a server, which answers 400.
     Strict,
 }
 
@@ -163,7 +230,7 @@ broadcast_core::impl_spec_display!(Reading);
 /// What is wrong with a header value, or with a value offered to one of the constructors here. The
 /// text names the part in the RFC's own terms.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum HeaderFault {
     /// The value is not UTF-8 (RFC 7826 §20).
     #[error("not UTF-8")]
@@ -204,6 +271,24 @@ pub enum HeaderFault {
 }
 
 impl HeaderFault {
+    /// Whether the text is outside the grammar of RFC 7826 §20, rather than legal and unusable.
+    fn breaks_grammar(&self) -> bool {
+        match self {
+            Self::NotUtf8
+            | Self::ControlCharacter
+            | Self::Empty
+            | Self::EmptyElement
+            | Self::UnterminatedQuote
+            | Self::Syntax(_)
+            | Self::Missing(_) => true,
+            Self::OutOfRange(_)
+            | Self::Duplicate(_)
+            | Self::NotUnderstood(_)
+            | Self::Conflict(_)
+            | Self::Limit(_) => false,
+        }
+    }
+
     fn wire_error(self) -> WireError {
         const VALUE: &str = "value";
         let (part, reason) = match self {
@@ -225,12 +310,14 @@ impl HeaderFault {
 }
 
 /// A header that could not be used, by name.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("invalid {header} header: {fault}")]
 pub struct HeaderError {
     header: HeaderName,
     #[source]
     fault: HeaderFault,
+    element: Option<usize>,
+    reports: Vec<HeaderReport>,
 }
 
 impl HeaderError {
@@ -240,10 +327,22 @@ impl HeaderError {
         self.header
     }
 
-    /// What is wrong with it.
+    /// What is wrong with it: for a list with nothing usable, the first fault in it.
     #[must_use]
-    pub const fn fault(&self) -> HeaderFault {
-        self.fault
+    pub const fn fault(&self) -> &HeaderFault {
+        &self.fault
+    }
+
+    /// The position of the list element the fault is in, from 0, as [`HeaderReport::element`].
+    #[must_use]
+    pub const fn element(&self) -> Option<usize> {
+        self.element
+    }
+
+    /// Every part that had been left out when the header was given up, in the order it was met.
+    #[must_use]
+    pub fn reports(&self) -> &[HeaderReport] {
+        &self.reports
     }
 }
 
@@ -261,9 +360,10 @@ impl From<HeaderError> for Damage {
 
 /// One part of a header that was left out of the parsed value, or read differently from how it was
 /// written.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HeaderReport {
     header: HeaderName,
+    element: Option<usize>,
     fault: HeaderFault,
     severity: Severity,
 }
@@ -275,14 +375,21 @@ impl HeaderReport {
         self.header
     }
 
-    /// What is wrong with it.
+    /// The position in the header's list, from 0, of the element it was in. Empty elements count, as
+    /// they are in the text. `None` for a header that is not a list.
     #[must_use]
-    pub const fn fault(&self) -> HeaderFault {
-        self.fault
+    pub const fn element(&self) -> Option<usize> {
+        self.element
     }
 
-    /// [`Severity::Informational`] when the RFC itself says to ignore the part, which happens in
-    /// both modes; [`Severity::Degraded`] for a broken part.
+    /// What is wrong with it.
+    #[must_use]
+    pub const fn fault(&self) -> &HeaderFault {
+        &self.fault
+    }
+
+    /// [`Severity::Informational`] when nothing the header says is lost: the RFC has the receiver
+    /// ignore the part, or its value is kept. [`Severity::Degraded`] otherwise.
     #[must_use]
     pub const fn severity(&self) -> Severity {
         self.severity
@@ -291,12 +398,19 @@ impl HeaderReport {
 
 impl From<HeaderReport> for Damage {
     fn from(report: HeaderReport) -> Self {
-        Damage::new(
+        let damage = Damage::new(
             DamageKind::MetadataSkipped,
             report.severity,
             report.header.name(),
         )
-        .with_cause(report.fault.wire_error())
+        .with_cause(report.fault.wire_error());
+        match report
+            .element
+            .and_then(|element| u64::try_from(element).ok())
+        {
+            Some(element) => damage.with_ordinal(element),
+            None => damage,
+        }
     }
 }
 
@@ -331,20 +445,34 @@ pub(super) struct Reader<'l> {
     header: HeaderName,
     limits: &'l HeaderLimits,
     reading: Reading,
+    element: Option<usize>,
     reports: Vec<HeaderReport>,
 }
 
+/// A place in the reports, to ask later what was reported after it.
+#[derive(Clone, Copy)]
+pub(super) struct Mark(usize);
+
 impl Reader<'_> {
-    /// A broken part the caller leaves out: the error to stop with in strict reading.
+    /// Text outside the grammar, which the caller leaves out: the error to stop with in strict
+    /// reading.
     pub(super) fn leave_out(&mut self, fault: HeaderFault) -> Result<(), HeaderFault> {
-        if self.reading == Reading::Strict || matches!(fault, HeaderFault::Limit(_)) {
+        if self.reading == Reading::Strict {
+            return Err(fault);
+        }
+        self.set_aside(fault)
+    }
+
+    /// A legal part the caller cannot use and leaves out, in both modes.
+    pub(super) fn set_aside(&mut self, fault: HeaderFault) -> Result<(), HeaderFault> {
+        if matches!(fault, HeaderFault::Limit(_)) {
             return Err(fault);
         }
         self.push(fault, Severity::Degraded);
         Ok(())
     }
 
-    /// A part the RFC says to ignore.
+    /// A part the RFC says to ignore, or one that is read as it was meant.
     pub(super) fn ignore(&mut self, fault: HeaderFault) {
         self.push(fault, Severity::Informational);
     }
@@ -352,9 +480,19 @@ impl Reader<'_> {
     fn push(&mut self, fault: HeaderFault, severity: Severity) {
         self.reports.push(HeaderReport {
             header: self.header,
+            element: self.element,
             fault,
             severity,
         });
+    }
+
+    /// Leaves out a part with `fault`, as its kind demands.
+    pub(super) fn drop_part(&mut self, fault: HeaderFault) -> Result<(), HeaderFault> {
+        if fault.breaks_grammar() {
+            self.leave_out(fault)
+        } else {
+            self.set_aside(fault)
+        }
     }
 
     /// The value of a part that can be left out, or `None` once its fault is reported.
@@ -364,20 +502,55 @@ impl Reader<'_> {
     ) -> Result<Option<T>, HeaderFault> {
         match part {
             Ok(value) => Ok(Some(value)),
-            Err(fault) => self.leave_out(fault).map(|()| None),
+            Err(fault) => self.drop_part(fault).map(|()| None),
         }
     }
 
-    /// The non-empty elements of a `,` separated list; none for an empty text.
-    pub(super) fn elements<'a>(&mut self, text: &'a str) -> Result<Vec<&'a str>, HeaderFault> {
+    pub(super) fn mark(&self) -> Mark {
+        Mark(self.reports.len())
+    }
+
+    /// The first fault reported after `mark`.
+    pub(super) fn first_since(&self, mark: Mark) -> Option<HeaderFault> {
+        let report = self.reports.get(mark.0)?;
+        Some(report.fault.clone())
+    }
+
+    /// Reads each non-empty element of a `,` separated list; none for an empty text. Reports made
+    /// meanwhile carry the position of the outermost list's element.
+    pub(super) fn each_element(
+        &mut self,
+        text: &str,
+        mut read: impl FnMut(&str, &mut Self) -> Result<(), HeaderFault>,
+    ) -> Result<(), HeaderFault> {
         if text.is_empty() {
-            return Ok(Vec::new());
+            return Ok(());
         }
-        let elements = self.pieces(text, LIST_SEP, self.limits.max_list_items, "list elements")?;
-        if elements.is_empty() {
-            return Err(HeaderFault::EmptyElement);
+        let elements = scan::split_list(text, LIST_SEP);
+        within(elements.len(), self.limits.max_list_items, "list elements")?;
+        let nested = self.element.is_some();
+        if let Some(empty) = elements.iter().position(|element| element.is_empty()) {
+            if !nested {
+                self.element = Some(empty);
+            }
+            self.leave_out(HeaderFault::EmptyElement)?;
+            if elements.iter().all(|element| element.is_empty()) {
+                return Err(HeaderFault::EmptyElement);
+            }
         }
-        Ok(elements)
+        for (position, element) in elements.into_iter().enumerate() {
+            if element.is_empty() {
+                continue;
+            }
+            if !nested {
+                self.element = Some(position);
+            }
+            read(element, self)?;
+        }
+        if !nested {
+            self.element = None;
+        }
+        Ok(())
     }
 
     /// The non-empty pieces around `sep`, at most the caller's number of parameters.
@@ -386,18 +559,8 @@ impl Reader<'_> {
         text: &'a str,
         sep: char,
     ) -> Result<Vec<&'a str>, HeaderFault> {
-        self.pieces(text, sep, self.limits.max_parameters, "parameters")
-    }
-
-    fn pieces<'a>(
-        &mut self,
-        text: &'a str,
-        sep: char,
-        limit: usize,
-        what: &'static str,
-    ) -> Result<Vec<&'a str>, HeaderFault> {
         let mut pieces = scan::split_list(text, sep);
-        within(pieces.len(), limit, what)?;
+        within(pieces.len(), self.limits.max_parameters, "parameters")?;
         if pieces.iter().any(|piece| piece.is_empty()) {
             self.leave_out(HeaderFault::EmptyElement)?;
         }
@@ -420,19 +583,27 @@ impl Reader<'_> {
     ) -> Result<Vec<T>, HeaderFault> {
         let mut out = Vec::new();
         let mut first_fault = None;
-        for element in self.elements(text)? {
-            match read(element, self) {
+        let outer = self.element;
+        self.each_element(text, |element, cx| {
+            let mark = cx.mark();
+            match read(element, cx) {
                 Ok(value) => out.push(value),
                 Err(fault) => {
-                    self.leave_out(fault)?;
-                    first_fault = first_fault.or(Some(fault));
+                    first_fault.get_or_insert((cx.element, fault.clone()));
+                    let reported = &cx.reports[mark.0..];
+                    if !reported.iter().any(|report| report.fault == fault) {
+                        cx.drop_part(fault)?;
+                    }
                 }
             }
+            Ok(())
+        })?;
+        if !out.is_empty() {
+            return Ok(out);
         }
-        if out.is_empty() {
-            return Err(first_fault.unwrap_or(HeaderFault::Empty));
-        }
-        Ok(out)
+        let (element, fault) = first_fault.unwrap_or((outer, HeaderFault::Empty));
+        self.element = element;
+        Err(fault)
     }
 }
 
@@ -454,6 +625,7 @@ pub(super) fn parse_with<T>(
         header,
         limits,
         reading,
+        element: None,
         reports: Vec::new(),
     };
     let parsed = within(value.len(), limits.max_value_bytes, "header value bytes")
@@ -465,7 +637,12 @@ pub(super) fn parse_with<T>(
             value,
             reports: reader.reports,
         }),
-        Err(fault) => Err(HeaderError { header, fault }),
+        Err(fault) => Err(HeaderError {
+            header,
+            fault,
+            element: reader.element,
+            reports: reader.reports,
+        }),
     }
 }
 
@@ -519,7 +696,9 @@ macro_rules! header_value {
             /// The header this is the value of.
             pub const HEADER: $crate::v2::HeaderName = $crate::v2::HeaderName::$header;
 
-            /// Reads a received field value; continuation lines may still be folded.
+            /// Reads a received field value; continuation lines may still be folded. A header that
+            /// was on several lines is one value: see
+            /// [`HeaderName::join_lines`](crate::v2::HeaderName::join_lines).
             ///
             /// # Errors
             /// [`HeaderError`](crate::v2::HeaderError) when nothing usable is left, when a limit is

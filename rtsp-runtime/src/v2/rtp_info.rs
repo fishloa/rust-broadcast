@@ -4,11 +4,7 @@ use core::fmt;
 
 use url::Url;
 
-use super::limits::HeaderLimits;
-use super::reader::{
-    HeaderError, HeaderFault, HeaderName, Parsed, Reader, Reading, parse_with, quote_fault,
-    set_once, write_list,
-};
+use super::reader::{HeaderFault, Reader, header_value, quote_fault, set_once, write_list};
 use super::value::Parameter;
 use crate::lex::scan::{self, Cursor};
 use crate::lex::{PARAM_SEP, VALUE_SEP};
@@ -124,12 +120,9 @@ impl SsrcInfo {
     }
 }
 
-/// `digits` as a number: malformed when it is not one, out of range when it is too long.
+/// `1*max_digits DIGIT`; a number that is legal and too large for RTP is out of range.
 fn counter(digits: &str, max_digits: usize, what: &'static str) -> Result<u64, HeaderFault> {
-    if digits.is_empty() || !digits.chars().all(|c| c.is_ascii_digit()) {
-        return Err(HeaderFault::Syntax(what));
-    }
-    scan::number(digits, max_digits).ok_or(HeaderFault::OutOfRange(what))
+    scan::number(digits, max_digits).ok_or(HeaderFault::Syntax(what))
 }
 
 impl fmt::Display for SsrcInfo {
@@ -152,21 +145,46 @@ impl fmt::Display for SsrcInfo {
     }
 }
 
+/// `RTSP-REQ-Ref` (RFC 7826 §20.2.1), with a host when it is absolute.
+fn check_reference(url: &str) -> Result<(), HeaderFault> {
+    const ANY_REQUEST_URI: &str = "rtsp://host/";
+    let resolved = Url::parse(ANY_REQUEST_URI).and_then(|base| base.join(url));
+    match resolved {
+        Ok(resolved) if resolved.has_host() && scan::is_uri_text(url) => Ok(()),
+        _ => Err(HeaderFault::Syntax(URL)),
+    }
+}
+
 /// One media stream of [`RtpInfo`]: the URI its SETUP used, and its sources.
+///
+/// The URI is kept as written and may be relative to the URI of the request the message is about;
+/// [`resolve`](Self::resolve) makes it absolute. Two values are equal when they are written alike.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct StreamInfo {
-    url: Url,
+    url: String,
     ssrcs: Vec<SsrcInfo>,
 }
 
 impl StreamInfo {
-    /// A stream with one source.
+    /// A stream with one source, by its absolute URI.
     ///
     /// # Errors
-    /// [`HeaderFault::OutOfRange`] when `url` has no host, has a fragment, or holds a character RFC
-    /// 3986 does not allow in a URI.
-    pub fn new(url: Url, ssrc: SsrcInfo) -> Result<Self, HeaderFault> {
-        Self::checked(url, vec![ssrc])
+    /// [`HeaderFault::Syntax`] when `url` has no host, has a fragment, or holds a character RFC 3986
+    /// does not allow in a URI.
+    pub fn new(url: &Url, ssrc: SsrcInfo) -> Result<Self, HeaderFault> {
+        Self::from_reference(url.as_str(), ssrc)
+    }
+
+    /// A stream with one source, by a URI that may be relative to the request URI.
+    ///
+    /// # Errors
+    /// As [`StreamInfo::new`].
+    pub fn from_reference(url: &str, ssrc: SsrcInfo) -> Result<Self, HeaderFault> {
+        check_reference(url)?;
+        Ok(Self {
+            url: url.to_owned(),
+            ssrcs: vec![ssrc],
+        })
     }
 
     /// The same stream with a further source.
@@ -176,17 +194,21 @@ impl StreamInfo {
         self
     }
 
-    fn checked(url: Url, ssrcs: Vec<SsrcInfo>) -> Result<Self, HeaderFault> {
-        if !url.has_host() || !scan::is_uri_text(url.as_str()) {
-            return Err(HeaderFault::OutOfRange(URL));
-        }
-        Ok(Self { url, ssrcs })
+    /// The URI of the stream as written.
+    #[must_use]
+    pub fn reference(&self) -> &str {
+        &self.url
     }
 
-    /// The absolute URI of the stream.
-    #[must_use]
-    pub const fn url(&self) -> &Url {
-        &self.url
+    /// The absolute URI of the stream. `request_uri` is the one of the request that the message
+    /// answers or is (§18.45); it is used as it is, whatever characters it holds.
+    ///
+    /// # Errors
+    /// [`HeaderFault::Conflict`] when `request_uri` cannot be a base, as `mailto:` cannot.
+    pub fn resolve(&self, request_uri: &Url) -> Result<Url, HeaderFault> {
+        request_uri
+            .join(&self.url)
+            .map_err(|_| HeaderFault::Conflict(URL))
     }
 
     /// The sources, at least one.
@@ -195,26 +217,20 @@ impl StreamInfo {
         &self.ssrcs
     }
 
-    fn read(text: &str, base: &Url, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
+    fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
         let mut cursor = Cursor::new(text);
         if !cursor.assignment(URL) {
             return Err(HeaderFault::Missing(URL));
         }
-        let reference = cursor.quoted().map_err(|fault| quote_fault(fault, URL))?;
-        if !scan::is_uri_text(&reference) {
-            return Err(HeaderFault::Syntax(URL));
-        }
-        let url = base
-            .join(&reference)
-            .map_err(|_| HeaderFault::Syntax(URL))?;
+        let url = cursor.quoted().map_err(|fault| quote_fault(fault, URL))?;
+        check_reference(&url)?;
 
+        let mark = cx.mark();
         let mut ssrcs = Vec::new();
         let mut parameters = 0;
         while cursor.skip_ws() && !cursor.is_end() {
             let source = Self::read_ssrc(&mut cursor, &mut parameters, cx)?;
-            if source.is_empty() {
-                cx.leave_out(HeaderFault::Missing(SEQ))?;
-            } else {
+            if !source.is_empty() {
                 ssrcs.push(source);
             }
         }
@@ -222,9 +238,9 @@ impl StreamInfo {
             return Err(HeaderFault::Syntax("rtsp-info-spec"));
         }
         if ssrcs.is_empty() {
-            return Err(HeaderFault::Missing(SSRC));
+            return Err(cx.first_since(mark).unwrap_or(HeaderFault::Missing(SSRC)));
         }
-        Self::checked(url, ssrcs)
+        Ok(Self { url, ssrcs })
     }
 
     fn read_ssrc(
@@ -268,7 +284,7 @@ impl StreamInfo {
 
 impl fmt::Display for StreamInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{URL}{VALUE_SEP}{}", scan::quote(self.url.as_str()))?;
+        write!(f, "{URL}{VALUE_SEP}{}", scan::quote(&self.url))?;
         for ssrc in &self.ssrcs {
             write!(f, " {ssrc}")?;
         }
@@ -282,9 +298,6 @@ impl fmt::Display for StreamInfo {
 pub struct RtpInfo(Vec<StreamInfo>);
 
 impl RtpInfo {
-    /// The header this is the value of.
-    pub const HEADER: HeaderName = HeaderName::RtpInfo;
-
     /// The empty value, which asks for the information in GET_PARAMETER.
     #[must_use]
     pub const fn query() -> Self {
@@ -309,30 +322,17 @@ impl RtpInfo {
         self.0.is_empty()
     }
 
-    /// Reads a received field value; continuation lines may still be folded. A relative `url` is
-    /// resolved against `request_uri`, the URI of the request the header is about.
-    ///
-    /// A broken `seq`, `rtptime` or extension is left out and the rest of its source is kept. A
-    /// stream without an SSRC, as RTSP 1.0 writes them, is left out as a whole.
-    ///
-    /// # Errors
-    /// [`HeaderError`] when nothing usable is left, when a limit is exceeded, and in
-    /// [`Reading::Strict`] for any broken part.
-    pub fn parse(
-        value: impl AsRef<[u8]>,
-        request_uri: &Url,
-        limits: &HeaderLimits,
-        reading: Reading,
-    ) -> Result<Parsed<Self>, HeaderError> {
-        parse_with(Self::HEADER, value.as_ref(), limits, reading, |text, cx| {
-            if text.is_empty() {
-                return Ok(Self::query());
-            }
-            cx.list(text, |stream, cx| StreamInfo::read(stream, request_uri, cx))
-                .map(Self)
-        })
+    /// A `seq`, `rtptime` or extension that cannot be used is left out and the rest of its source
+    /// is kept. A stream without an SSRC, as RTSP 1.0 writes them, is left out as a whole.
+    fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
+        if text.is_empty() {
+            return Ok(Self::query());
+        }
+        cx.list(text, StreamInfo::read).map(Self)
     }
 }
+
+header_value!(RtpInfo, RtpInfo);
 
 impl fmt::Display for RtpInfo {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

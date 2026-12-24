@@ -16,7 +16,7 @@ use rtsp_runtime::v2::{
     TransportOffer, TransportSpec, UtcTime,
 };
 
-use super::typed::{Side, all_kinds, base, read};
+use super::typed::{Side, all_kinds, read};
 
 const UNITS: &[&str] = &[
     ",",
@@ -97,15 +97,13 @@ fn read_repeated(
         .with_max_value_bytes(value.len())
         .with_max_list_items(value.len() + 1)
         .with_max_parameters(value.len() + 1);
-    let base = base();
     let started = Instant::now();
-    let (text, reports) =
-        super::typed::read_limited(header, side, value.as_bytes(), &base, &limits)
-            .map_or((String::new(), 0), |(v, r)| (v.to_string(), r.len()));
+    let (text, reports) = super::typed::read_limited(header, side, value.as_bytes(), &limits)
+        .map_or((String::new(), 0), |(v, r)| (v.to_string(), r.len()));
     let elapsed = started.elapsed();
     let name = format!("{header}: {prefix:?} and {unit:?} repeated");
     assert!(reports <= value.len() + 1, "{name}: {reports} reports");
-    let per_byte = base.as_str().len() + 64;
+    let per_byte = 64;
     assert!(text.len() <= per_byte * (value.len() + 1), "{name}");
     elapsed
 }
@@ -138,7 +136,6 @@ fn any_repetition_is_read_in_linear_time_with_bounded_output() {
     for (_, kind, parts) in &timed[..SLOWEST] {
         let elapsed = read_repeated(*kind, *parts, LARGE);
         assert!(elapsed < DEADLINE, "{kind:?} {parts:?}: {elapsed:?}");
-        eprintln!("T {elapsed:?} {kind:?} {parts:?}");
     }
 }
 
@@ -153,7 +150,8 @@ fn the_limits_bind_in_both_modes_and_are_exact() {
         other => panic!("{other:?}"),
     };
     for reading in [Reading::Strict, Reading::BestEffort] {
-        let tags = |text: &str| Supported::parse(text, &limits, reading).map_err(|e| e.fault());
+        let tags =
+            |text: &str| Supported::parse(text, &limits, reading).map_err(|e| e.fault().clone());
         assert_eq!(tags("a,b,c").unwrap().value().tags().len(), 3);
         assert_eq!(what(tags("a,b,c,d").unwrap_err()), "list elements");
         assert_eq!(what(tags("a,,,").unwrap_err()), "list elements");
@@ -171,17 +169,17 @@ fn the_limits_bind_in_both_modes_and_are_exact() {
         assert_eq!(offer("RTP/AVP;unicast"), Ok(()));
         let over = offer("RTP/AVP;unicast;RTCP-mux").unwrap_err();
         assert_eq!(over.header(), HeaderName::Transport);
-        assert_eq!(what(over.fault()), "parameters");
+        assert_eq!(what(over.fault().clone()), "parameters");
 
         let rtp_info =
-            |text: &str| RtpInfo::parse(text, &base(), &limits, reading).map_err(|e| e.fault());
+            |text: &str| RtpInfo::parse(text, &limits, reading).map_err(|e| e.fault().clone());
         assert!(rtp_info("url=\"/\" ssrc=00000001:a;b").is_ok());
         assert_eq!(
             what(rtp_info("url=\"/\" ssrc=00000001:a;b;c").unwrap_err()),
             "parameters"
         );
         let ranges = MediaRange::parse("npt,npt,npt,npt", &limits, reading);
-        assert_eq!(what(ranges.unwrap_err().fault()), "list elements");
+        assert_eq!(what(ranges.unwrap_err().fault().clone()), "list elements");
     }
     let full = HeaderLimits::for_profile(Profile::Embedded);
     let ssrcs = |n: usize| {
@@ -190,7 +188,7 @@ fn the_limits_bind_in_both_modes_and_are_exact() {
         TransportAnswer::parse(value, &full, Reading::BestEffort).map(|_| ())
     };
     assert_eq!(ssrcs(32), Ok(()));
-    assert_eq!(what(ssrcs(33).unwrap_err().fault()), "parameters");
+    assert_eq!(what(ssrcs(33).unwrap_err().fault().clone()), "parameters");
 }
 
 #[test]
@@ -285,7 +283,7 @@ fn no_constructor_takes_a_line_break() {
     }
     // `Url` removes or escapes line breaks itself; what it leaves in must still be a URI.
     let evil = url("rtsp://h/a\r\nb c\"d?e\"f");
-    let stream = StreamInfo::new(evil, SsrcInfo::from_seq(1, 1)).unwrap();
+    let stream = StreamInfo::new(&evil, SsrcInfo::from_seq(1, 1)).unwrap();
     assert!(!stream.to_string().contains(['\r', '\n']));
     for bad in [
         "rtsp://h/a|b",
@@ -294,8 +292,8 @@ fn no_constructor_takes_a_line_break() {
         "mailto:a@b",
         "rtsp:a",
     ] {
-        let stream = StreamInfo::new(url(bad), SsrcInfo::from_seq(1, 1));
-        assert_eq!(stream, Err(HeaderFault::OutOfRange("url")), "{bad}");
+        let stream = StreamInfo::new(&url(bad), SsrcInfo::from_seq(1, 1));
+        assert_eq!(stream, Err(HeaderFault::Syntax("url")), "{bad}");
     }
 }
 
@@ -329,7 +327,7 @@ fn the_empty_lists_the_grammar_forbids_cannot_be_built() {
 fn a_report_and_an_error_become_damage() {
     let limits = HeaderLimits::for_profile(Profile::Device).with_max_value_bytes(20);
     let parsed = Session::parse("abc;timeout=0", &limits, Reading::BestEffort).unwrap();
-    let damage = Damage::from(parsed.reports()[0]);
+    let damage = Damage::from(parsed.reports()[0].clone());
     assert_eq!(damage.what(), "Session");
     assert_eq!(damage.kind(), DamageKind::MetadataSkipped);
     assert_eq!(damage.severity(), Severity::Degraded);
@@ -341,7 +339,7 @@ fn a_report_and_an_error_become_damage() {
         error.to_string(),
         "invalid Session header: session-id: not the RFC 7826 syntax"
     );
-    assert_eq!(Damage::from(error).what(), "Session");
+    assert_eq!(Damage::from(error.clone()).what(), "Session");
     let error = Session::parse("a".repeat(21), &limits, Reading::BestEffort).unwrap_err();
     assert_eq!(Damage::from(error).kind(), DamageKind::LimitReached);
 
@@ -351,6 +349,12 @@ fn a_report_and_an_error_become_damage() {
         Reading::Strict,
     );
     let ignored = ignored.unwrap();
+    let damage = Damage::from(ignored.reports()[0].clone());
+    assert_eq!(
+        damage.location().ordinal(),
+        Some(0),
+        "the element of the list"
+    );
     assert_eq!(ignored.reports()[0].severity(), Severity::Informational);
 }
 
@@ -453,6 +457,21 @@ fn constructors_check_their_ranges_and_their_combinations() {
     let ports = AddressPair::single(Address::port_only(1));
     assert_eq!(interleaved.with_src(ports).err(), conflict("src_addr"));
     let unicast = || TransportSpec::unicast(RtpProfile::Avp, None);
+    let host = Host::try_from("192.0.2.1").unwrap();
+    let offered = AddressPair::new(
+        Address::port_only(8),
+        Address::new(Host::V6([1; 16].into()), 9),
+    );
+    let completed = unicast()
+        .with_dest(offered.with_default_host(&host))
+        .unwrap();
+    assert_eq!(
+        completed.to_string(),
+        "RTP/AVP/UDP;unicast;dest_addr=\"192.0.2.1:8\"/\"[101:101:101:101:101:101:101:101]:9\""
+    );
+    let interleaved = TransportSpec::interleaved(RtpProfile::Avp, channels);
+    let ports = AddressPair::single(Address::port_only(1));
+    assert_eq!(interleaved.with_dest(ports).err(), conflict("dest_addr"));
     assert_eq!(unicast().with_ttl(1).err(), conflict("ttl"));
     let two = core::num::NonZeroU32::new(2).unwrap();
     assert_eq!(unicast().with_layers(two).err(), conflict("layers"));

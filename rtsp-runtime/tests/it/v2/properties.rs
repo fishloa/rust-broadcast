@@ -340,7 +340,11 @@ impl Choices<'_> {
             "rtsp://h/a,b;c?d=e",
             "rtsps://[::1]:1/",
             "rtsp://u@h/%20",
-        ][self.below(4) as usize];
+            "trackID=1",
+            "",
+            "//h",
+            "/a?b",
+        ][self.below(8) as usize];
         let mut ssrcs = self.list(1, |c| {
             let ssrc = c.u32();
             let info = match c.below(3) {
@@ -354,7 +358,7 @@ impl Choices<'_> {
             }
         });
         let first = ssrcs.remove(0);
-        let stream = StreamInfo::new(url.parse().unwrap(), first).unwrap();
+        let stream = StreamInfo::from_reference(url, first).unwrap();
         ssrcs.into_iter().fold(stream, StreamInfo::with_ssrc)
     }
 

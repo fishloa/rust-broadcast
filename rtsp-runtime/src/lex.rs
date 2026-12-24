@@ -382,9 +382,14 @@ pub(crate) mod scan {
         }
     }
 
+    /// `1*DIGIT`.
+    pub(crate) fn is_digits(text: &str) -> bool {
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+    }
+
     /// `1*max_digits DIGIT`, with no white space.
     pub(crate) fn number(text: &str, max_digits: usize) -> Option<u64> {
-        if text.is_empty() || text.len() > max_digits || !text.bytes().all(|b| b.is_ascii_digit()) {
+        if text.len() > max_digits || !is_digits(text) {
             return None;
         }
         text.parse().ok()
@@ -516,6 +521,39 @@ pub(crate) mod scan {
         }))
     }
 
+    /// An RFC 5322 date-time without its comments, or `None` when one is not closed.
+    pub(crate) fn without_comments(text: &str) -> Option<String> {
+        let mut out = String::with_capacity(text.len());
+        let mut depth: usize = 0;
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                BACKSLASH if depth > 0 => {
+                    chars.next()?;
+                }
+                '(' => depth = depth.checked_add(1)?,
+                ')' if depth > 0 => {
+                    depth -= 1;
+                    out.push(SP);
+                }
+                c if depth == 0 => out.push(c),
+                _ => {}
+            }
+        }
+        (depth == 0).then_some(out)
+    }
+
+    /// Whether the time-of-day of a comment-free RFC 5322 date-time names `second`: the number
+    /// after its second colon.
+    pub(crate) fn names_second(text: &str, second: u8) -> bool {
+        const COLON: char = ':';
+        halves(text, COLON)
+            .and_then(|(_, rest)| halves(rest, COLON))
+            .map(|(_, rest)| rest.trim_start_matches(SP))
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+            .is_some_and(|digits| digits.parse() == Ok(second))
+    }
+
     /// Reads a field value from left to right, for the grammars that splitting cannot express.
     #[derive(Debug, Clone)]
     pub(crate) struct Cursor<'a> {
@@ -598,7 +636,7 @@ pub(crate) mod scan {
         pub(crate) fn quoted(&mut self) -> Result<String, QuoteFault> {
             let mut chars = self.rest.chars();
             if chars.next() != Some(DQUOTE) {
-                return Err(QuoteFault::Unterminated);
+                return Err(QuoteFault::Malformed);
             }
             let mut out = String::new();
             loop {

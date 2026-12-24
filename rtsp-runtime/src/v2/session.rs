@@ -117,9 +117,10 @@ impl Session {
             return Ok(session);
         };
         for parameter in cx.parameters(parameters, PARAM_SEP)? {
-            let timeout = session.read_timeout(parameter);
-            if let Some(timeout) = cx.keep(timeout)? {
-                session = session.with_timeout(timeout)?;
+            match session.read_timeout(parameter) {
+                Ok(timeout) => session.timeout = Some(timeout),
+                Err(fault @ HeaderFault::OutOfRange(_)) => cx.set_aside(fault)?,
+                Err(fault) => cx.leave_out(fault)?,
             }
         }
         Ok(session)

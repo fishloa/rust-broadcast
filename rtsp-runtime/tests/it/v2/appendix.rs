@@ -16,7 +16,7 @@ use rtsp_runtime::v2::{
 };
 use url::Url;
 
-use super::typed::{Side, Typed, read_at};
+use super::typed::{Side, Typed, read};
 
 const APPENDICES: &str = "rtp/rtsp2/rfc7826-23-references-and-appendices.md";
 
@@ -259,7 +259,7 @@ fn answer(client_port: u16, server_port: u16, ssrc: &[u32]) -> TransportAnswer {
 }
 
 fn stream(url: &str, ssrc: SsrcInfo) -> StreamInfo {
-    StreamInfo::new(Url::parse(url).unwrap(), ssrc).unwrap()
+    StreamInfo::new(&Url::parse(url).unwrap(), ssrc).unwrap()
 }
 
 fn two_streams(scheme: &str, video: (u16, u32), audio: (u16, u32)) -> RtpInfo {
@@ -276,7 +276,7 @@ fn first_range(scheme: &str) -> RtpInfo {
 
 fn without_seq(url: &str, ssrc: u32, rtptime: u32) -> Want {
     let info = RtpInfo::new([stream(url, SsrcInfo::from_rtptime(ssrc, rtptime))]);
-    repaired(info, &[HeaderFault::OutOfRange("seq")])
+    repaired(info, &[HeaderFault::Syntax("seq")])
 }
 
 fn style(style: SeekStyle) -> Want {
@@ -737,9 +737,8 @@ fn expected() -> Vec<(&'static str, Vec<Want>)> {
 
 fn check(id: &str, want: &Want, side: Side, value: &str) {
     let at = format!("{id} {}", want.header);
-    let base = super::typed::base();
-    let best = read_at(want.header, side, value, &base, Reading::BestEffort);
-    let strict = read_at(want.header, side, value, &base, Reading::Strict);
+    let best = read(want.header, side, value, Reading::BestEffort);
+    let strict = read(want.header, side, value, Reading::Strict);
     match &want.outcome {
         Outcome::Value(value) => {
             assert_eq!(best, Ok((value.clone(), vec![])), "{at}");
@@ -747,7 +746,7 @@ fn check(id: &str, want: &Want, side: Side, value: &str) {
         }
         Outcome::Repaired(value, reports) => {
             assert_eq!(best, Ok((value.clone(), reports.clone())), "{at}");
-            assert_eq!(strict, Err(reports[0]), "{at}, strict");
+            assert_eq!(strict, Err(reports[0].clone()), "{at}, strict");
         }
         Outcome::IgnoredOffer(reason) => {
             for read in [best, strict] {
@@ -758,7 +757,7 @@ fn check(id: &str, want: &Want, side: Side, value: &str) {
                 let [OfferEntry::Ignored(ignored)] = offer.entries() else {
                     panic!("{at}: {offer:?}");
                 };
-                assert_eq!(ignored.reason(), *reason, "{at}");
+                assert_eq!(ignored.reason(), reason, "{at}");
                 assert_eq!(offer.understood().count(), 0, "{at}");
             }
         }
@@ -766,8 +765,8 @@ fn check(id: &str, want: &Want, side: Side, value: &str) {
             best_effort,
             strict: refused,
         } => {
-            assert_eq!(best, Err(*best_effort), "{at}");
-            assert_eq!(strict, Err(*refused), "{at}, strict");
+            assert_eq!(best, Err(best_effort.clone()), "{at}");
+            assert_eq!(strict, Err(refused.clone()), "{at}, strict");
         }
     }
 }
@@ -901,7 +900,6 @@ fn rtp_info_names_other_ssrcs_than_the_setup_answers() {
         return;
     };
     let limits = super::typed::limits();
-    let base = super::typed::base();
     let sections = ["A.1", "A.2", "A.3", "A.4", "A.5", "A.6"];
     let mismatched: Vec<_> = sections
         .into_iter()
@@ -910,12 +908,13 @@ fn rtp_info_names_other_ssrcs_than_the_setup_answers() {
             let set_up: Vec<u32> = of_section()
                 .filter(|m| m.side() == Side::Response)
                 .filter_map(|m| m.header("Transport"))
-                .filter_map(|v| TransportAnswer::parse(v, &limits, Reading::BestEffort).ok())
-                .flat_map(|parsed| parsed.value().spec().ssrc().to_vec())
+                .filter_map(|v| v.split("ssrc=").nth(1))
+                .flat_map(|v| v.split(['/', ';', '\r']).take(2))
+                .filter_map(|ssrc| u32::from_str_radix(ssrc.trim(), 16).ok())
                 .collect();
             let played: Vec<u32> = of_section()
                 .filter_map(|m| m.header("RTP-Info"))
-                .map(|v| RtpInfo::parse(v, &base, &limits, Reading::BestEffort).unwrap())
+                .map(|v| RtpInfo::parse(v, &limits, Reading::BestEffort).unwrap())
                 .flat_map(|parsed| {
                     let streams = parsed.value().streams().to_vec();
                     streams.into_iter().map(|s| s.ssrcs()[0].ssrc())
@@ -927,7 +926,65 @@ fn rtp_info_names_other_ssrcs_than_the_setup_answers() {
         .collect();
     assert_eq!(
         mismatched,
-        ["A.1", "A.2", "A.5", "A.6"],
-        "A.3 is SRTP, A.4 names none"
+        ["A.1", "A.2", "A.3", "A.5", "A.6"],
+        "A.4 names none"
     );
+}
+
+/// The value of the first `header` line after `after` in a transcribed section, unfolded.
+fn example(section: &str, after: &str, header: &str, who: &str) -> Option<String> {
+    let text = test_fixtures::spec_string(&format!("rtp/rtsp2/{section}"), who)?;
+    let text = &text[text.find(after).expect("the example is there")..];
+    let start = text.find(header).expect("the header is there") + header.len();
+    let mut lines = text[start..].lines();
+    let mut value = lines.next().unwrap().trim().to_owned();
+    for line in lines.take_while(|line| line.starts_with("             ")) {
+        value.push(' ');
+        value.push_str(line.trim());
+    }
+    Some(value)
+}
+
+#[test]
+fn examples_outside_the_appendix_with_errors() {
+    let who = "examples_outside_the_appendix_with_errors";
+    let both = |header, value: &str| {
+        [Reading::BestEffort, Reading::Strict].map(|mode| read(header, Side::Response, value, mode))
+    };
+
+    let section = "rfc7826-14-interleaved.md";
+    let Some(value) = example(section, "PLAY rtsp", "RTP-Info:", who) else {
+        return;
+    };
+    assert!(value.contains("seq=232433;"), "{value}");
+    let kept = RtpInfo::new([stream(
+        "rtsp://example.com/bar.file",
+        SsrcInfo::from_rtptime(0x0D12_F123, 972_948_234),
+    )]);
+    let seq = HeaderFault::Syntax("seq");
+    assert_eq!(
+        both(HeaderName::RtpInfo, &value),
+        [Ok((kept.into(), vec![seq.clone()])), Err(seq)]
+    );
+
+    let section = "rfc7826-04-protocol-parameters.md";
+    let value = example(section, "Below are three examples", "Time-Limited=", who).unwrap();
+    assert_eq!(value, "20141224T1500Z");
+    let value = format!("Dynamic, Time-Limited={value}");
+    let time = HeaderFault::Syntax("utc-time");
+    let [best, strict] = both(HeaderName::MediaProperties, &value);
+    let (kept, reports) = best.unwrap();
+    assert_eq!(
+        (kept.to_string().as_str(), reports),
+        ("Dynamic", vec![time.clone()])
+    );
+    assert_eq!(strict, Err(time));
+
+    let section = "rfc7826-13-methods.md";
+    let value = example(section, "Terminate-Reason: Server-Admin", "Date:", who).unwrap();
+    assert_eq!(value, "Thu, 13 Feb 1996 14:30:43 GMT");
+    let tuesday = Date::new("1996-02-13T14:30:43Z".parse().unwrap()).unwrap();
+    let day = vec![HeaderFault::Conflict("day-name")];
+    let kept = Ok((tuesday.into(), day));
+    assert_eq!(both(HeaderName::Date, &value), [kept.clone(), kept]);
 }

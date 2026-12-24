@@ -184,7 +184,9 @@ There: `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media
 
 Not there: the connection and session engines, version negotiation, and the SRTP profiles with MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP. `RTP/SAVP` offers and RTP over its own TCP connections are read as specifications to ignore.
 
-What the header reader reports in best-effort reading (`HeaderReport`, which converts to a `Damage`): every parameter, list element or property it left out, a `Date` whose weekday is wrong, and an `ssrc` in a `Transport` offer. What stays an error: a value over a `HeaderLimits` cap, one that is not UTF-8 or holds a control character, a broken single value, a list with no usable element, and a `Transport` answer for a transport that is not implemented.
+What the header reader reports (`HeaderReport` with the position in the list, which converts to a `Damage`): in best-effort reading every parameter, list element or property that breaks the grammar and is left out; in both modes a legal part it cannot use, a `Date` whose weekday is wrong (the date is kept), and an `ssrc` in a `Transport` offer. What stays an error: a value over a `HeaderLimits` cap, one that is not UTF-8 or holds a control character, a broken single value, a list with no usable element, and a `Transport` answer for a transport that is not implemented. The error names the first fault and keeps the reports.
+
+A header on several lines is one value: `HeaderName::join_lines` combines them, and refuses to for a header that is not a list.
 
 ## Design notes
 

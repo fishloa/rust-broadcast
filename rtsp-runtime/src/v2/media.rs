@@ -3,7 +3,8 @@
 
 use core::fmt;
 
-use super::range::{TimeRange, UtcTime};
+use super::instant::UtcTime;
+use super::range::TimeRange;
 use super::reader::{HeaderFault, Reader, header_value, open_token, quoted, set_once, write_list};
 use super::value::{Decimal, ExtensionToken, writable};
 use crate::lex::is_token;

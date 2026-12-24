@@ -4,10 +4,9 @@
 use core::fmt;
 use core::time::Duration;
 
+use super::instant::UtcTime;
 use super::reader::{HeaderFault, Reader, header_value, open_token, write_list};
-use super::value::{
-    ExtensionToken, LONG_DIGITS, LONG_MAX, read_decimal, read_fraction, write_fraction,
-};
+use super::value::{ExtensionToken, LONG_DIGITS, LONG_MAX, read_decimal, write_fraction};
 use crate::lex::scan;
 use crate::lex::{RANGE_SEP, VALUE_SEP};
 
@@ -463,99 +462,6 @@ impl SmpteRange {
     #[must_use]
     pub const fn interval(&self) -> Interval<SmpteTime> {
         self.interval
-    }
-}
-
-const DATE_DIGITS: usize = 8;
-const CLOCK_DIGITS: usize = 6;
-const FIRST_YEAR: i16 = 0;
-/// Decimal weights of the first and the second field inside `YYYYMMDD` and `hhmmss`.
-const LEADING_FIELD_WEIGHT: u64 = 10_000;
-const MIDDLE_FIELD_WEIGHT: u64 = 100;
-
-/// An absolute media time (RFC 7826 §4.4.3): UTC, `YYYYMMDDThhmmss[.fraction]Z`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct UtcTime(jiff::Timestamp);
-
-impl UtcTime {
-    /// The instant `at`.
-    ///
-    /// # Errors
-    /// [`HeaderFault::OutOfRange`] before the year 0, which four digits cannot write.
-    pub fn new(at: jiff::Timestamp) -> Result<Self, HeaderFault> {
-        if civil(at).year() < FIRST_YEAR {
-            return Err(HeaderFault::OutOfRange("utc-time"));
-        }
-        Ok(Self(at))
-    }
-
-    /// The instant.
-    #[must_use]
-    pub const fn get(self) -> jiff::Timestamp {
-        self.0
-    }
-
-    pub(super) fn read(text: &str) -> Result<Self, HeaderFault> {
-        const WHAT: &str = "utc-time";
-        const ZULU: [char; 2] = ['Z', 'z'];
-        let (date, clock) = text
-            .strip_suffix(ZULU)
-            .and_then(|local| scan::halves(local, 'T').or_else(|| scan::halves(local, 't')))
-            .ok_or(HeaderFault::Syntax(WHAT))?;
-        let (clock, nanos) = match scan::halves(clock, DECIMAL_POINT) {
-            Some((clock, fraction)) => (
-                clock,
-                read_fraction(fraction).ok_or(HeaderFault::Syntax(WHAT))?,
-            ),
-            None => (clock, 0),
-        };
-        if date.len() != DATE_DIGITS || clock.len() != CLOCK_DIGITS {
-            return Err(HeaderFault::Syntax(WHAT));
-        }
-        let date = scan::number(date, DATE_DIGITS).ok_or(HeaderFault::Syntax(WHAT))?;
-        let clock = scan::number(clock, CLOCK_DIGITS).ok_or(HeaderFault::Syntax(WHAT))?;
-        instant(date, clock, nanos).ok_or(HeaderFault::OutOfRange(WHAT))
-    }
-}
-
-fn civil(at: jiff::Timestamp) -> jiff::civil::DateTime {
-    jiff::tz::Offset::UTC.to_datetime(at)
-}
-
-/// `date` is `YYYYMMDD` and `clock` is `hhmmss`, each read as one number.
-fn instant(date: u64, clock: u64, nanos: u32) -> Option<UtcTime> {
-    let first = |number: u64| i8::try_from(number / LEADING_FIELD_WEIGHT).ok();
-    let middle =
-        |number: u64| i8::try_from(number / MIDDLE_FIELD_WEIGHT % MIDDLE_FIELD_WEIGHT).ok();
-    let last = |number: u64| i8::try_from(number % MIDDLE_FIELD_WEIGHT).ok();
-    let local = jiff::civil::DateTime::new(
-        i16::try_from(date / LEADING_FIELD_WEIGHT).ok()?,
-        middle(date)?,
-        last(date)?,
-        first(clock)?,
-        middle(clock)?,
-        last(clock)?,
-        i32::try_from(nanos).ok()?,
-    )
-    .ok()?;
-    jiff::tz::Offset::UTC.to_timestamp(local).ok().map(UtcTime)
-}
-
-impl fmt::Display for UtcTime {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let at = civil(self.0);
-        write!(
-            f,
-            "{:04}{:02}{:02}T{:02}{:02}{:02}",
-            at.year(),
-            at.month(),
-            at.day(),
-            at.hour(),
-            at.minute(),
-            at.second()
-        )?;
-        write_fraction(f, at.subsec_nanosecond().unsigned_abs())?;
-        f.write_str("Z")
     }
 }
 
