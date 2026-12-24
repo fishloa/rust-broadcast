@@ -614,6 +614,33 @@ fn the_limits_on_sessions_streams_and_requests() {
     assert_eq!(host.sent().len(), 3);
 }
 
+/// Found by the fuzz target `rtsp2_client`: the room a TEARDOWN makes is there once it has succeeded.
+#[test]
+fn a_teardown_that_may_fail_makes_no_room_for_a_stream() {
+    let most = limits().max_streams;
+    let mut host = Host::connected();
+    let session = host.ready(ID, u8::try_from(most).unwrap());
+    host.client.teardown(session, &track(0), host.now).unwrap();
+    let another = |host: &mut Host| {
+        host.client
+            .setup(session, &track(200), interleaved(100), host.now)
+    };
+    assert!(matches!(another(&mut host), Err(ClientError::Limit(_))));
+    // One that is in the session already takes no room.
+    host.client
+        .setup(session, &track(1), interleaved(2), host.now)
+        .unwrap();
+    let sent = host.sent();
+    host.answer(sent[0].cseq(), 500, &format!("Session: {ID}"));
+    host.answer(sent[1].cseq(), 200, &setup_headers(ID, 2));
+    assert_eq!(host.client.streams(session).len(), most);
+
+    host.client.teardown(session, &track(0), host.now).unwrap();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &format!("Session: {ID}"));
+    another(&mut host).unwrap();
+}
+
 /// The answer is told even when the policy makes a report about it fatal, and what was not answered
 /// is told to be lost.
 #[test]

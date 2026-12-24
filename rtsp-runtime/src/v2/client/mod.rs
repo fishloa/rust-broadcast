@@ -494,7 +494,6 @@ impl Client {
         let entry = self.entry(session)?;
         let mut standing = entry.ledger.projected();
         let state = standing.state;
-        let streams = standing.streams.len();
         let possible = match operation {
             Some(operation) => standing.try_apply(operation, uri),
             None if state == SessionState::Init => Err(Refusal::SessionNotFound),
@@ -505,8 +504,9 @@ impl Client {
             state,
             refusal,
         })?;
-        if standing.streams.len() > streams {
-            within(streams, max_streams, "streams in a session")?;
+        if operation == Some(Operation::Setup) {
+            let others = entry.ledger.most_streams_with(uri).saturating_sub(1);
+            within(others, max_streams, "streams in a session")?;
         }
         let creates_it = operation == Some(Operation::Setup) && state == SessionState::Init;
         if entry.id.is_none() && entry.startup == Startup::Sequential && !creates_it {

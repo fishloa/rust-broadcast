@@ -5,7 +5,7 @@
 //! answers may arrive in another (§18.20). So the requests are kept in sending order until every
 //! earlier one is answered, and the state is always computed over that order.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::sync::Arc;
 
 use url::Url;
@@ -122,6 +122,24 @@ impl Ledger {
     /// The session once every request sent so far succeeds.
     pub(super) fn projected(&self) -> Standing {
         self.after(true)
+    }
+
+    /// The most streams there can be after a SETUP of `uri`, whatever the server answers: a TEARDOWN
+    /// that is on its way may fail.
+    pub(super) fn most_streams_with(&self, uri: &Arc<Url>) -> usize {
+        let set_up = self
+            .steps
+            .iter()
+            .filter(|step| step.operation == Operation::Setup)
+            .map(|step| &step.uri);
+        let streams: BTreeSet<_> = self
+            .settled
+            .streams
+            .iter()
+            .chain(set_up)
+            .chain([uri])
+            .collect();
+        streams.len()
     }
 
     fn after(&self, with_unanswered: bool) -> Standing {
