@@ -71,7 +71,9 @@ pub(crate) struct ParseContext<'a> {
 /// A unit ends at a marker bit or a timestamp change. A sequence-number gap
 /// discards the unit under construction (and any open fragmentation run)
 /// unless that unit is already complete (no run open and a timestamp other
-/// than the arriving packet's). A gap is reported once, at the packet that
+/// than the arriving packet's). What arrives after the gap with the same
+/// timestamp is still delivered, as a unit that lacks what came before it. A
+/// gap is reported once, at the packet that
 /// revealed it, when it cost a unit: one that was under construction, or one
 /// that the arriving packet continues without its start. A packet with an
 /// empty payload is received, not lost: it advances the sequence tracking and

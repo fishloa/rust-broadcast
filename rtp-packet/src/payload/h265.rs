@@ -792,7 +792,9 @@ pub struct AccessUnit {
 /// A unit ends at a marker bit or a timestamp change. A sequence-number gap
 /// discards what was collected of the unit under construction (and any open FU
 /// run) unless that unit is already complete (no FU run open and a timestamp
-/// other than the arriving packet's). A packet with an empty payload is
+/// other than the arriving packet's); the packets that follow the gap with the
+/// same timestamp are still delivered, so a unit that lost slice 2 of 4 comes
+/// back as slices 3 and 4 with a [`Damage`] report (#5141). A packet with an empty payload is
 /// received, not lost: it advances the sequence tracking and carries no media.
 /// A malformed payload, or one of a type RFC 7798 does not define (51 to 63),
 /// costs its whole access unit: every packet of that timestamp is discarded
