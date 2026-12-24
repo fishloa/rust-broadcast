@@ -26,7 +26,7 @@
 use std::time::Duration;
 
 use crate::error::{Error, HeaderSerializeError, Result, SessionParseError};
-use crate::rfc2326_lex as lex;
+use crate::lex;
 
 /// §12.37: the session timeout when none is declared.
 pub const DEFAULT_SESSION_TIMEOUT: Duration = Duration::from_secs(60);

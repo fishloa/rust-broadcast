@@ -128,7 +128,7 @@ impl TryFrom<&str> for Method {
     type Error = InvalidMethod;
 
     fn try_from(token: &str) -> Result<Self, InvalidMethod> {
-        if !crate::rfc2326_lex::is_token(token) {
+        if !crate::lex::is_token(token) {
             return Err(InvalidMethod);
         }
         Ok(Self::from_token(token))

@@ -18,7 +18,7 @@
 //!
 //! # Input leniency (interop, see `private/specs-verified/rtp/rtsp-runtime/transport-header.md`)
 //!
-//! Lexing is RFC 2326 §15.1 (see `crate::rfc2326_lex`): transport, profile,
+//! Lexing is RFC 2326 §15.1 (see `crate::lex`): transport, profile,
 //! lower-transport tokens and parameter names are case-insensitive; implied LWS is
 //! allowed around every separator; any value may be a quoted-string (a quoted
 //! `ssrc` or `port` is accepted); `mode` is accepted unquoted as well as quoted
@@ -41,7 +41,7 @@
 //! hex digits, `mode` is the quoted list.
 
 use crate::error::{Error, HeaderSerializeError, Result, TransportParseError};
-use crate::rfc2326_lex as lex;
+use crate::lex;
 
 /// Transport protocol token (§12.39 `transport-protocol`).
 const PROTO_RTP: &str = "RTP";

@@ -225,3 +225,12 @@ interpretation changed and needs its own reason.
 
 `REGENERATE_RTSP_PULL_GOLDEN` refuses to write when `CI` is set, so a re-record cannot ride along
 in a CI run.
+
+## `framer-differential.golden`
+
+What the RTSP inbound framing yielded before the shared `Framer` replaced the client core's loop and the
+server codec's (#5136, PR 1): per case, the events of the unsplit run and a digest of the events of every
+split of the stream. Recorded from the old loops at commit `39684821b` and never re-recorded for the refactor;
+`rtsp-runtime/src/framer_differential.rs` fails on any difference. The input streams are built in that file and
+from the other goldens in this directory. It pins stability, not correctness: no independent reader is involved.
+Regenerate only with `GOLDEN_UPDATE=1`, with a reason in the commit message.

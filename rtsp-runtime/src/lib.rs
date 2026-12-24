@@ -167,13 +167,15 @@
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
-#[cfg(test)]
 mod auth;
 pub mod client;
 #[cfg(feature = "tokio")]
 mod codec;
 pub mod config;
 pub mod error;
+mod framer;
+#[cfg(all(test, feature = "tokio"))]
+mod framer_differential;
 mod framing;
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
@@ -181,15 +183,17 @@ pub mod fuzz_support;
 pub mod interleaved;
 #[cfg(feature = "tokio")]
 pub mod io;
+mod lex;
 pub mod limits;
 mod method;
 pub mod play;
-mod rfc2326_lex;
 pub mod sdp;
 pub mod server;
 mod server_config;
 pub mod session_header;
 mod session_id;
+#[cfg(test)]
+mod start_version;
 pub mod state;
 mod status;
 #[cfg(test)]

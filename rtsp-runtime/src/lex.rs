@@ -308,25 +308,22 @@ mod tests {
         for v in ["PLAY", "a b", "a,b", "q\"x", "back\\slash", "", " lead"] {
             assert_eq!(unquote(&emit_value(v).unwrap()).unwrap().0, v, "{v:?}");
         }
-        assert!(matches!(
-            unquote("\"open"),
-            Err(crate::rfc2326_lex::LexError(..))
-        ));
+        assert!(matches!(unquote("\"open"), Err(crate::lex::LexError(..))));
         assert!(matches!(
             emit_value("a\r\nb"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             emit_value_quoted("a\nb"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             unquote("\"a\r\nb\""),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             unquote("\"a\"junk"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert_eq!(unquote("  tok ").unwrap(), ("tok".into(), false));
     }
@@ -343,23 +340,23 @@ mod tests {
         assert_eq!(range(" 7 ", 3, 255, "ch").unwrap(), (7, 7));
         assert!(matches!(
             range("65536", 5, 65535, "port"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             range("123456", 5, 65535, "port"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             range("1-2-3", 5, 65535, "port"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             range("a", 5, 65535, "port"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
         assert!(matches!(
             range("-3", 5, 65535, "port"),
-            Err(crate::rfc2326_lex::LexError(..))
+            Err(crate::lex::LexError(..))
         ));
     }
 
