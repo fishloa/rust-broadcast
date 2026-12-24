@@ -42,7 +42,6 @@ use alloc::vec::Vec;
 use crate::annexb::{iter_annexb_nals, iter_length_prefixed_nals};
 #[cfg(feature = "h264")]
 use crate::bitreader::SLICE_PEEK_BYTES;
-#[cfg(any(feature = "h264", feature = "hevc"))]
 use crate::bitreader::SPS_PEEK_BYTES;
 use crate::bitreader::{BitReader, PPS_PEEK_BYTES};
 use crate::rbsp::{EMULATION_BYTE_RUN_LEN, EMULATION_PREVENTION_BYTE};
