@@ -652,14 +652,18 @@ fn a_request_in_any_place_among_pipelined_answers_disturbs_neither() {
             PLAYING.to_owned(),
         ];
         let mut wire = Vec::new();
-        for place in 0..=answers.len() {
+        let asked = |place| {
             if places.contains(&place) {
-                wire.extend(request("OPTIONS", "*", &format!("CSeq: {cseq}")));
+                request("OPTIONS", "*", &format!("CSeq: {cseq}"))
+            } else {
+                Vec::new()
             }
-            if let Some(headers) = answers.get(place) {
-                wire.extend(answer(sent[place].cseq(), 200, headers));
-            }
+        };
+        for (place, (sent, headers)) in sent.iter().zip(&answers).enumerate() {
+            wire.extend(asked(place));
+            wire.extend(answer(sent.cseq(), 200, headers));
         }
+        wire.extend(asked(answers.len()));
         host.receive(wire);
         let written = host.written();
         assert_eq!(written.len(), places.len());
