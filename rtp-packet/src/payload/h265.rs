@@ -26,7 +26,7 @@ use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_common::base64::base64_encode;
 use broadcast_core::bits::{BitError, BitReader, BitWriter};
-use broadcast_core::damage::Damage;
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::error::InvalidValue;
 use broadcast_core::len::{fit_u16, need_in, need_out};
 use broadcast_core::wire::{Reader, Writer};
@@ -771,6 +771,8 @@ pub fn fmtp(payload_type: u8, sprop: &SpropParameterSets<'_>) -> Option<String> 
 
 const GAP_WHAT: &str = "H.265 access unit with a lost RTP packet";
 const MALFORMED_WHAT: &str = "H.265 access unit with a malformed RTP payload";
+const AP_SALVAGED_WHAT: &str =
+    "H.265 aggregation packet that breaks RFC 7798 section 4.4.2 (units that parsed were kept)";
 
 /// One access unit read back from its RTP packets.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -798,7 +800,10 @@ pub struct AccessUnit {
 /// received, not lost: it advances the sequence tracking and carries no media.
 /// A malformed payload, or one of a type RFC 7798 does not define (51 to 63),
 /// costs its whole access unit: every packet of that timestamp is discarded
-/// rather than delivered with a NAL unit missing. A continuation FU with no
+/// rather than delivered with a NAL unit missing. The exception is an
+/// aggregation packet that breaks RFC 7798 §4.4.2 (one unit, or a size or unit
+/// that breaks off): the units before the break are kept and the packet is
+/// reported as `MediaUnitDamaged`. A continuation FU with no
 /// preceding start is skipped.
 ///
 /// # Errors
@@ -826,6 +831,32 @@ pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit
     })
 }
 
+/// The units of an aggregation packet that do not parse as a whole (fewer than two units,
+/// RFC 7798 §4.4.2, or a size or unit that breaks off), up to the first one that does not
+/// read: the receiver keeps what it can, the sender broke the rule.
+fn salvage_aggregation(payload: &[u8]) -> Vec<&[u8]> {
+    let mut units = Vec::new();
+    let Some(body) = payload.get(NAL_HEADER_LEN..) else {
+        return units;
+    };
+    if PayloadHeader::parse(payload).is_ok_and(|header| header.unit_type == NAL_TYPE_AP) {
+        let mut reader = Reader::new(body);
+        while reader.remaining() > 0 {
+            let Ok(size) = reader.u16("HEVC AP NALU size") else {
+                break;
+            };
+            let Ok(unit) = reader.bytes(usize::from(size), "HEVC AP NAL unit") else {
+                break;
+            };
+            if nal_unit_header(unit).is_err() {
+                break;
+            }
+            units.push(unit);
+        }
+    }
+    units
+}
+
 fn payload_step<'a>(
     context: &ParseContext<'a>,
     damage: &mut Vec<Damage>,
@@ -834,8 +865,22 @@ fn payload_step<'a>(
         Ok(Payload::Structure(structure)) => structure,
         Ok(Payload::Paci(paci)) => paci.payload,
         Err(_) => {
-            damage.push(unit_dropped(MALFORMED_WHAT, context.index));
-            return Ok(PayloadStep::Unsupported);
+            let units = salvage_aggregation(context.payload);
+            if units.is_empty() {
+                damage.push(unit_dropped(MALFORMED_WHAT, context.index));
+                return Ok(PayloadStep::Unsupported);
+            }
+            damage.push(
+                Damage::new(
+                    DamageKind::MediaUnitDamaged,
+                    Severity::Degraded,
+                    AP_SALVAGED_WHAT,
+                )
+                .with_ordinal(context.index as u64),
+            );
+            return Ok(PayloadStep::Nals(
+                units.into_iter().map(<[u8]>::to_vec).collect(),
+            ));
         }
     };
     Ok(match structure {

@@ -134,18 +134,13 @@ fn a_fragmented_nal_unit_keeps_a_layer_id_above_31() {
 /// included, and nothing of its neighbours.
 #[test]
 fn a_malformed_payload_discards_its_whole_access_unit() {
-    let cases: [(&str, &[u8]); 14] = [
+    let cases: [(&str, &[u8]); 9] = [
         ("one octet", &[0x26]),
         ("FU without a header", &[0x62, 0x01]),
         ("FU without a body", &[0x62, 0x01, 0x93]),
         ("FU with S and E", &[0x62, 0x01, 0xD3, 1]),
         ("FU of an FU", &[0x62, 0x01, 0xB1, 1, 2]),
         ("AP without units", &[0x60, 0x01]),
-        ("AP of one unit", &[0x60, 0x01, 0, 3, 0x02, 0x01, 1]),
-        ("AP with half a size", &[0x60, 0x01, 0, 2, 0x02, 0x01, 0]),
-        ("AP past the end", &[0x60, 1, 0, 2, 2, 1, 0, 9, 2, 1]),
-        ("AP with a one-octet unit", &[0x60, 1, 0, 2, 2, 1, 0, 1, 2]),
-        ("AP with an AP", &[0x60, 1, 0, 2, 2, 1, 0, 3, 0x60, 1, 0]),
         ("PACI without fields", &[0x64, 0x01, 0x26]),
         (
             "PACI shorter than its PHES",
@@ -164,6 +159,65 @@ fn a_malformed_payload_discards_its_whole_access_unit() {
         let reassembly = run(&packets);
         assert_eq!(units(&reassembly), neighbours(), "{name}");
         assert_eq!(ordinals(&reassembly), [Some(2)], "{name}");
+    }
+}
+
+/// RFC 7798 §4.4.2 makes an AP of fewer than two units the sender's error; the receiver keeps
+/// the units that read, with the slices around them, and reports the packet.
+#[test]
+fn an_aggregation_packet_that_breaks_the_rules_keeps_the_units_that_parsed() {
+    let cases: [(&str, &[u8], &[&[u8]]); 6] = [
+        (
+            "one unit",
+            &[0x60, 0x01, 0, 3, 0x02, 0x01, 1],
+            &[&[2, 1, 1]],
+        ),
+        (
+            "one trailing zero",
+            &[0x60, 1, 0, 2, 2, 1, 0, 2, 3, 1, 0],
+            &[&[2, 1], &[3, 1]],
+        ),
+        (
+            "half a size",
+            &[0x60, 0x01, 0, 2, 0x02, 0x01, 0],
+            &[&[2, 1]],
+        ),
+        (
+            "past the end",
+            &[0x60, 1, 0, 2, 2, 1, 0, 9, 2, 1],
+            &[&[2, 1]],
+        ),
+        (
+            "a one-octet unit",
+            &[0x60, 1, 0, 2, 2, 1, 0, 1, 2],
+            &[&[2, 1]],
+        ),
+        (
+            "an AP in an AP",
+            &[0x60, 1, 0, 2, 2, 1, 0, 3, 0x60, 1, 0],
+            &[&[2, 1]],
+        ),
+    ];
+    for (name, bad, kept) in cases {
+        let packets = [
+            rtp(1, 100, true, &BEFORE),
+            rtp(2, 200, false, &[0x26, 0x01, 0x11]),
+            rtp(3, 200, false, bad),
+            rtp(4, 200, true, &[0x26, 0x01, 0x33]),
+            rtp(5, 300, true, &AFTER),
+        ];
+        let reassembly = run(&packets);
+        let mut want_nals = vec![vec![0x26, 0x01, 0x11]];
+        want_nals.extend(kept.iter().map(|unit| unit.to_vec()));
+        want_nals.push(vec![0x26, 0x01, 0x33]);
+        let mut want = neighbours();
+        want.insert(1, (200, true, want_nals));
+        assert_eq!(units(&reassembly), want, "{name}");
+        assert_eq!(reassembly.damage.len(), 1, "{name}");
+        let report = &reassembly.damage[0];
+        assert_eq!(report.kind(), DamageKind::MediaUnitDamaged, "{name}");
+        assert_eq!(report.severity(), Severity::Degraded, "{name}");
+        assert_eq!(report.location().ordinal(), Some(2), "{name}");
     }
 }
 
