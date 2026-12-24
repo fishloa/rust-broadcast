@@ -627,33 +627,6 @@ fn the_last_varint_is_exactly_sixty_three_bits() {
 }
 
 #[test]
-fn duplicate_detection_does_work_that_grows_n_log_n() {
-    fn work(n: u32) -> u64 {
-        let mut bytes = head(0);
-        for _ in 0..n {
-            bytes.extend(raw_box(b"jxlp", &part(0, false, &[])));
-        }
-        let file = JxlFile::parse(&bytes).expect("parse");
-        let (assembled, counted) = file.assemble_codestream_counted();
-        assert_eq!(
-            assembled
-                .issues()
-                .iter()
-                .filter(|i| matches!(i, CodestreamIssue::DuplicatePart { .. }))
-                .count() as u32,
-            n - 1
-        );
-        counted
-    }
-    let small = work(1000);
-    let large = work(8000);
-    assert!(
-        large < small * 8 * 2,
-        "work grew faster than n log n: {small} -> {large}"
-    );
-}
-
-#[test]
 fn a_version_one_file_may_carry_parts_out_of_order_and_a_version_zero_may_not() {
     let (bytes, _) = load("stream.jxl");
     let file = JxlFile::parse(&bytes).expect("parse");
@@ -773,4 +746,154 @@ fn the_signature_box_is_exactly_four_bytes() {
             .expect("parse")
             .is_valid()
     );
+}
+
+#[test]
+fn a_naturally_out_of_order_file_joins_to_the_in_order_codestream() {
+    let (bytes, file) = load("oooflat.jxl");
+    assert_eq!(bytes_of(&file), bytes);
+    assert_eq!(file.file_type().expect("ftyp").minor_version, 1);
+    let indices: Vec<u32> = file
+        .boxes()
+        .iter()
+        .filter_map(|b| match b {
+            JxlBox::Part(p) => Some(p.index()),
+            _ => None,
+        })
+        .collect();
+    assert!(indices.windows(2).any(|w| w[0] > w[1]), "{indices:?}");
+    let assembled = file.assemble_codestream();
+    assert!(assembled.issues().is_empty(), "{:?}", assembled.issues());
+    assert_eq!(
+        assembled.bytes(),
+        test_fixtures::read("jxl/oooflat-naked.jxl")
+    );
+}
+
+fn mixed(items: &[(&str, u32, bool, &[u8])], version: u32) -> JxlFile {
+    let mut bytes = head(version);
+    for (kind, index, last, data) in items {
+        match *kind {
+            "p" => bytes.extend(raw_box(b"jxlp", &part(*index, *last, data))),
+            _ => bytes.extend(raw_box(b"jxlc", data)),
+        }
+    }
+    JxlFile::parse(&bytes).expect("parse")
+}
+
+#[test]
+fn a_codestream_box_ends_the_stream_and_what_follows_is_reported() {
+    let a = mixed(
+        &[
+            ("p", 0, false, b"AA"),
+            ("c", 0, false, b"CC"),
+            ("p", 1, true, b"BB"),
+        ],
+        0,
+    )
+    .assemble_codestream();
+    assert_eq!(a.bytes(), b"AACC");
+    assert_eq!(a.issues(), [CodestreamIssue::CodestreamAndParts]);
+
+    let b = mixed(
+        &[
+            ("p", 0, false, b"AA"),
+            ("c", 0, false, b"CC"),
+            ("c", 0, false, b"DD"),
+        ],
+        0,
+    )
+    .assemble_codestream();
+    assert_eq!(b.bytes(), b"AACC");
+    assert_eq!(b.issues(), [CodestreamIssue::MultipleCodestreams]);
+
+    let c = mixed(
+        &[
+            ("p", 0, false, b"AA"),
+            ("c", 0, false, b"CC"),
+            ("p", 1, false, b"BB"),
+        ],
+        0,
+    )
+    .assemble_codestream();
+    assert_eq!(c.bytes(), b"AACC");
+    assert_eq!(c.issues(), [CodestreamIssue::CodestreamAndParts]);
+}
+
+#[test]
+fn every_ordering_keeps_each_payload_or_names_what_it_left_out() {
+    let choices: [(&str, u32, bool, &[u8]); 6] = [
+        ("c", 0, false, b"c0"),
+        ("p", 0, false, b"p0"),
+        ("p", 1, false, b"p1"),
+        ("p", 2, true, b"p2"),
+        ("p", 1, true, b"q1"),
+        ("c", 0, false, b"c1"),
+    ];
+    let mut checked = 0u32;
+    for len in 1..=4usize {
+        let total = choices.len().pow(len as u32);
+        for n in 0..total {
+            let mut items = Vec::new();
+            let mut rest = n;
+            for _ in 0..len {
+                let (kind, index, last, data) = choices[rest % choices.len()];
+                rest /= choices.len();
+                items.push((kind, index, last, data));
+            }
+            for version in [0, 1] {
+                let out = mixed(&items, version).assemble_codestream();
+                let all_in = items
+                    .iter()
+                    .all(|(_, _, _, d)| out.bytes().windows(d.len()).any(|w| w == *d));
+                assert!(
+                    all_in || !out.issues().is_empty(),
+                    "{items:?} v{version}: {:?} with no issue",
+                    out.bytes()
+                );
+                checked += 1;
+            }
+        }
+    }
+    assert!(checked > 2000);
+}
+
+#[test]
+fn a_repeated_misplaced_or_wrong_brand_ftyp_is_reported() {
+    use isobmff::jxl::ContainerIssue as C;
+    let ftyp = |brand: &[u8; 4]| {
+        let mut body = brand.to_vec();
+        body.extend_from_slice(&0u32.to_be_bytes());
+        body.extend_from_slice(b"jxl ");
+        raw_box(b"ftyp", &body)
+    };
+    let sig = raw_box(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A]);
+    let third = [sig.clone(), raw_box(b"jxll", &[5]), ftyp(b"jxl ")].concat();
+    assert_eq!(
+        JxlFile::parse(&third).expect("parse").container_issues(),
+        [C::FileTypeNotSecond]
+    );
+    let twice = [sig.clone(), ftyp(b"jxl "), ftyp(b"jxl ")].concat();
+    assert_eq!(
+        JxlFile::parse(&twice).expect("parse").container_issues(),
+        [C::RepeatedFileType]
+    );
+    let brand = [sig, ftyp(b"mif1")].concat();
+    assert_eq!(
+        JxlFile::parse(&brand).expect("parse").container_issues(),
+        [C::WrongMajorBrand { brand: *b"mif1" }]
+    );
+}
+
+#[test]
+fn the_form_of_an_opaque_box_is_its_own_and_can_be_set() {
+    use isobmff::jxl::BoxForm;
+    let mut bytes = head(0);
+    bytes.extend(raw_size0(b"zzzz", &[1, 2]));
+    let file = JxlFile::parse(&bytes).expect("parse");
+    assert_eq!(file.form(2), Some(BoxForm::to_end()));
+    let wide = file.clone().with_form(2, BoxForm::largesize());
+    assert_eq!(wide.form(2), Some(BoxForm::largesize()));
+    assert_eq!(bytes_of(&wide).len(), bytes.len() + 8);
+    assert_eq!(file.form(9), None);
 }

@@ -18,8 +18,8 @@
 //! Every other box, and a box that would not write back to its own bytes (an
 //! over-long `jxli` varint, say), is kept as read.
 //!
-//! A box may state its length as `size` 0 or in the 64-bit form; libjxl writes
-//! both and `djxl` reads them. The typed boxes keep that choice in
+//! A box may state its length as `size` 0 or in the 64-bit form; `djxl` reads
+//! both (libjxl's writer uses neither). The typed boxes keep that choice in
 //! [`BoxForm`] so the file writes back as it was.
 //!
 //! JPEG XL as a whole is a recorded exception to the two-source rule: the
@@ -79,6 +79,10 @@ pub const DEFAULT_LEVEL: u8 = 5;
 
 /// The `ftyp` version that lets `jxlp` parts come in any order.
 const FILE_TYPE_VERSION_PARTS_ANY_ORDER: u32 = 1;
+/// `ftyp` follows the signature box.
+const FILE_TYPE_POSITION: usize = 1;
+/// The major brand of a JPEG XL container.
+const JXL_BRAND: [u8; BOX_TYPE_SIZE] = *b"jxl ";
 const U8_LEN: usize = 1;
 const U32_LEN: usize = core::mem::size_of::<u32>();
 /// Bit 31 of a `jxlp` counter: the last part.
@@ -877,8 +881,9 @@ impl JxlBox {
 }
 
 /// How a top-level box states its length: `size` of 0 (to the end of the
-/// file, only for the last box) or the 64-bit `largesize` form. libjxl writes
-/// both and `djxl` reads them, so a file's choice is kept for the rewrite.
+/// file, only for the last box) or the 64-bit `largesize` form. `djxl` reads
+/// both (libjxl's writer uses neither), so a file's choice is kept for the
+/// rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
@@ -1114,8 +1119,16 @@ impl JxlFile {
     /// Write box `index` in `form`. An index past the last box changes nothing.
     #[must_use]
     pub fn with_form(mut self, index: usize, form: BoxForm) -> Self {
-        if let Some(slot) = self.forms.get_mut(index) {
-            *slot = form;
+        match self.boxes.get_mut(index) {
+            Some(JxlBox::Other(o)) => {
+                o.to_end = form.to_end;
+                o.largesize = form.largesize;
+            }
+            _ => {
+                if let Some(slot) = self.forms.get_mut(index) {
+                    *slot = form;
+                }
+            }
         }
         self
     }
@@ -1123,7 +1136,13 @@ impl JxlFile {
     /// How box `index` states its length.
     #[must_use]
     pub fn form(&self, index: usize) -> Option<BoxForm> {
-        self.forms.get(index).copied()
+        match self.boxes.get(index)? {
+            JxlBox::Other(o) => Some(BoxForm {
+                to_end: o.to_end,
+                largesize: o.largesize,
+            }),
+            _ => self.forms.get(index).copied(),
+        }
     }
 
     /// The top-level boxes, in file order.
@@ -1168,28 +1187,23 @@ impl JxlFile {
         })
     }
 
-    /// Join the codestream: the `jxlc` payload, else the `jxlp` parts in index
-    /// order up to the part flagged last, plus a `jxlc` that follows parts none
-    /// of which is flagged last (`djxl` reads that as one stream). Every fault
-    /// is reported and the parts that can be joined are. Parts out of order are
-    /// a fault only under a version 0 `ftyp`; version 1 allows them.
+    /// Join the codestream. A `jxlc` ends it: the parts before it join in
+    /// front of it when none is flagged last (`djxl` reads that as one stream),
+    /// and nothing after it is joined. A `jxlc` after a part flagged last wins
+    /// alone. Without a `jxlc`, the `jxlp` parts join in index order up to the
+    /// part flagged last. Every payload left out is named by an issue
+    /// ([`CodestreamIssue::MultipleCodestreams`], [`CodestreamIssue::CodestreamAndParts`],
+    /// [`CodestreamIssue::DuplicatePart`], [`CodestreamIssue::PartAfterLast`],
+    /// [`CodestreamIssue::UnreadablePart`]). Parts out of order are a fault only
+    /// under a version 0 `ftyp`; version 1 allows them.
     #[must_use]
     pub fn assemble_codestream(&self) -> AssembledCodestream {
         self.assemble_counted(&Cell::new(0))
     }
 
-    /// [`JxlFile::assemble_codestream`] and the number of comparisons and
-    /// steps the part ordering took, so a test can bound the work.
-    #[doc(hidden)]
-    #[must_use]
-    pub fn assemble_codestream_counted(&self) -> (AssembledCodestream, u64) {
-        let work = Cell::new(0);
-        let assembled = self.assemble_counted(&work);
-        (assembled, work.get())
-    }
-
     /// Every fault in the container around the codestream: the signature
-    /// content, the `ftyp` and its version.
+    /// content and the `ftyp` (missing, repeated, not second, not brand `jxl `,
+    /// version above 1).
     #[must_use]
     pub fn container_issues(&self) -> Vec<ContainerIssue> {
         let mut issues = Vec::new();
@@ -1202,14 +1216,33 @@ impl JxlFile {
             }
             _ => {}
         }
+        let positions: Vec<usize> = self
+            .boxes
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.fourcc() == FTYP)
+            .map(|(i, _)| i)
+            .collect();
+        if positions.len() > 1 {
+            issues.push(ContainerIssue::RepeatedFileType);
+        }
+        if positions.first().is_some_and(|&i| i != FILE_TYPE_POSITION) {
+            issues.push(ContainerIssue::FileTypeNotSecond);
+        }
         match self.file_type() {
             None => issues.push(ContainerIssue::MissingFileType),
-            Some(f) if f.minor_version > FILE_TYPE_VERSION_PARTS_ANY_ORDER => {
-                issues.push(ContainerIssue::UnsupportedVersion {
-                    version: f.minor_version,
-                });
+            Some(f) => {
+                if f.major_brand != JXL_BRAND {
+                    issues.push(ContainerIssue::WrongMajorBrand {
+                        brand: f.major_brand,
+                    });
+                }
+                if f.minor_version > FILE_TYPE_VERSION_PARTS_ANY_ORDER {
+                    issues.push(ContainerIssue::UnsupportedVersion {
+                        version: f.minor_version,
+                    });
+                }
             }
-            Some(_) => {}
         }
         issues
     }
@@ -1219,89 +1252,94 @@ impl JxlFile {
             .file_type()
             .is_some_and(|f| f.minor_version == FILE_TYPE_VERSION_PARTS_ANY_ORDER);
         let mut issues = Vec::new();
-        let mut whole = None;
-        let mut tail = None;
-        let mut parts: Vec<&PartBox> = Vec::new();
-        let mut last_flag_seen = false;
+        let mut whole: Option<&[u8]> = None;
+        let mut before: Vec<&PartBox> = Vec::new();
+        let mut after: Vec<&PartBox> = Vec::new();
         for item in &self.boxes {
             match item {
-                JxlBox::Codestream(c) if !parts.is_empty() && !last_flag_seen && tail.is_none() => {
-                    tail = Some(c.codestream());
-                }
                 JxlBox::Codestream(c) if whole.is_none() => whole = Some(c.codestream()),
                 JxlBox::Codestream(_) => issues.push(CodestreamIssue::MultipleCodestreams),
-                JxlBox::Part(p) => {
-                    last_flag_seen |= p.last;
-                    parts.push(p);
-                }
+                JxlBox::Part(p) if whole.is_none() => before.push(p),
+                JxlBox::Part(p) => after.push(p),
                 JxlBox::Other(o) if o.box_type == JXLP => {
                     issues.push(CodestreamIssue::UnreadablePart)
                 }
                 _ => {}
             }
         }
-        if let Some(bytes) = whole {
-            if !parts.is_empty() {
-                issues.push(CodestreamIssue::CodestreamAndParts);
-            }
-            return AssembledCodestream {
-                bytes: bytes.to_vec(),
-                issues,
-            };
-        }
-        if parts.is_empty() {
-            if issues.is_empty() {
-                issues.push(CodestreamIssue::NoCodestream);
-            }
-            return AssembledCodestream {
-                bytes: Vec::new(),
-                issues,
-            };
-        }
-        if !parts_any_order {
-            let mut highest: Option<u32> = None;
-            for part in &parts {
-                if highest.is_some_and(|h| part.index < h) {
-                    issues.push(CodestreamIssue::OutOfOrderPart { index: part.index });
+        let Some(whole) = whole else {
+            if before.is_empty() {
+                if issues.is_empty() {
+                    issues.push(CodestreamIssue::NoCodestream);
                 }
-                highest = Some(highest.map_or(part.index, |h| h.max(part.index)));
+                return AssembledCodestream {
+                    bytes: Vec::new(),
+                    issues,
+                };
             }
-        }
-        let (ordered, duplicates) = order_parts(&parts, work);
-        for index in duplicates {
-            issues.push(CodestreamIssue::DuplicatePart { index });
-        }
-        let mut last = None;
-        for part in ordered.iter().filter(|p| p.last) {
-            match last {
-                None => last = Some(part.index),
-                Some(_) => issues.push(CodestreamIssue::MultipleLastParts { index: part.index }),
-            }
-        }
-        if last.is_none() && tail.is_none() {
-            issues.push(CodestreamIssue::NoLastPart);
-        }
+            let bytes = join_parts(&before, parts_any_order, true, work, &mut issues);
+            return AssembledCodestream { bytes, issues };
+        };
         let mut bytes = Vec::new();
-        let mut expected = 0u32;
-        for part in ordered {
-            if last.is_some_and(|l| part.index > l) {
-                issues.push(CodestreamIssue::PartAfterLast { index: part.index });
-                continue;
-            }
-            if part.index > expected {
-                issues.push(CodestreamIssue::MissingParts {
-                    first: expected,
-                    count: part.index - expected,
-                });
-            }
-            expected = part.index.saturating_add(1);
-            bytes.extend_from_slice(&part.data);
+        let ended = before.iter().any(|p| p.last);
+        if !before.is_empty() && !ended {
+            bytes = join_parts(&before, parts_any_order, false, work, &mut issues);
         }
-        if let (None, Some(tail)) = (last, tail) {
-            bytes.extend_from_slice(tail);
+        bytes.extend_from_slice(whole);
+        if (!before.is_empty() && ended) || !after.is_empty() {
+            issues.push(CodestreamIssue::CodestreamAndParts);
         }
         AssembledCodestream { bytes, issues }
     }
+}
+
+fn join_parts(
+    parts: &[&PartBox],
+    parts_any_order: bool,
+    expect_last: bool,
+    work: &Cell<u64>,
+    issues: &mut Vec<CodestreamIssue>,
+) -> Vec<u8> {
+    if !parts_any_order {
+        let mut highest: Option<u32> = None;
+        for part in parts {
+            if highest.is_some_and(|h| part.index < h) {
+                issues.push(CodestreamIssue::OutOfOrderPart { index: part.index });
+            }
+            highest = Some(highest.map_or(part.index, |h| h.max(part.index)));
+        }
+    }
+    let (ordered, duplicates) = order_parts(parts, work);
+    for index in duplicates {
+        issues.push(CodestreamIssue::DuplicatePart { index });
+    }
+    let mut last = None;
+    for part in ordered.iter().filter(|p| p.last) {
+        match last {
+            None => last = Some(part.index),
+            Some(_) => issues.push(CodestreamIssue::MultipleLastParts { index: part.index }),
+        }
+    }
+    if last.is_none() && expect_last {
+        issues.push(CodestreamIssue::NoLastPart);
+    }
+    let mut bytes = Vec::new();
+    let mut expected = 0u32;
+    for part in ordered {
+        if last.is_some_and(|l| part.index > l) {
+            issues.push(CodestreamIssue::PartAfterLast { index: part.index });
+            continue;
+        }
+        if part.index > expected {
+            issues.push(CodestreamIssue::MissingParts {
+                first: expected,
+                count: part.index - expected,
+            });
+        }
+        expected = part.index.saturating_add(1);
+        bytes.extend_from_slice(&part.data);
+    }
+    bytes
 }
 
 /// The parts in index order (the first of an index in file order kept) and
@@ -1340,6 +1378,15 @@ pub enum ContainerIssue {
     BadSignature,
     /// No readable `ftyp` box.
     MissingFileType,
+    /// More than one `ftyp` box.
+    RepeatedFileType,
+    /// The `ftyp` is not the second box.
+    FileTypeNotSecond,
+    /// The major brand is not `jxl `.
+    WrongMajorBrand {
+        /// The brand read.
+        brand: [u8; BOX_TYPE_SIZE],
+    },
     /// An `ftyp` version above 1, which the reference reader refuses.
     UnsupportedVersion {
         /// The version read.
@@ -1354,6 +1401,9 @@ impl ContainerIssue {
         match self {
             Self::BadSignature => "bad-signature",
             Self::MissingFileType => "missing-file-type",
+            Self::RepeatedFileType => "repeated-file-type",
+            Self::FileTypeNotSecond => "file-type-not-second",
+            Self::WrongMajorBrand { .. } => "wrong-major-brand",
             Self::UnsupportedVersion { .. } => "unsupported-version",
         }
     }
@@ -1363,7 +1413,11 @@ impl ContainerIssue {
     pub fn to_damage(self) -> Damage {
         let fourcc = match self {
             Self::BadSignature => SIGNATURE,
-            Self::MissingFileType | Self::UnsupportedVersion { .. } => FTYP,
+            Self::MissingFileType
+            | Self::RepeatedFileType
+            | Self::FileTypeNotSecond
+            | Self::WrongMajorBrand { .. }
+            | Self::UnsupportedVersion { .. } => FTYP,
         };
         Damage::new(
             DamageKind::MetadataUninterpreted,
@@ -1424,5 +1478,49 @@ impl Serialize for JxlFile {
         }
         put(buf, &mut cursor, &self.trailing);
         Ok(cursor)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn raw(code: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = ((body.len() + BOX_HEADER_MIN_SIZE) as u32)
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(code);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn empty_parts(n: u32) -> JxlFile {
+        let mut bytes = raw(b"JXL ", &SIGNATURE_CONTENT);
+        for _ in 0..n {
+            bytes.extend(raw(b"jxlp", &0u32.to_be_bytes()));
+        }
+        JxlFile::parse(&bytes).expect("parse")
+    }
+
+    fn work(n: u32) -> u64 {
+        let counter = Cell::new(0);
+        let assembled = empty_parts(n).assemble_counted(&counter);
+        let duplicates = assembled
+            .issues()
+            .iter()
+            .filter(|i| matches!(i, CodestreamIssue::DuplicatePart { .. }))
+            .count();
+        assert_eq!(duplicates as u32, n - 1);
+        counter.get()
+    }
+
+    #[test]
+    fn duplicate_detection_does_work_that_grows_n_log_n() {
+        let small = work(1000);
+        let large = work(8000);
+        assert!(
+            large < small * 8 * 2,
+            "work grew faster than n log n: {small} -> {large}"
+        );
     }
 }

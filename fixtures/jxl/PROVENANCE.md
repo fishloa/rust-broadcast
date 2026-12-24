@@ -27,6 +27,8 @@ exiftool -b -exif ae.jpg > exif.raw        # 134 bytes of TIFF data, starts "MM\
 | `idx.jxl` | `cjxl a.gif idx.jxl --container=1 --frame_indexing=11111` | `928dd72ef4f2ca48beecd84f2bd6af249f07ab6d368eb9aad6b7b2da4b0fac0d` |
 | `anim0.jxl` | `cjxl a.gif anim0.jxl --container=0` | `4079037d208ff87b271227400206ce7a8da94f40d7df5736b41acb9aac25bdc1` |
 | `stream.jxl` | `cjxl a.gif stream.jxl --container=1 --output_mode=2` | `c6441a8501578d83b0ef0213ff9a3d4e72d477213e2f09f2a68a986347ff8a9a` |
+| `oooflat.jxl` | `cjxl grey.png oooflat.jxl --container=1 --output_mode=2` (`grey.png`: `ffmpeg -f lavfi -i color=c=gray:s=700x600 -frames:v 1 grey.png`); 480 bytes, version 1, 15 parts written in the order 0 1 3 4 6..14 5 2 | `04596b2696da178e4908acddd65560e8a3f8418775f1892286bed099431277e7` |
+| `oooflat-naked.jxl` | `cjxl grey.png oooflat-naked.jxl --container=0`; the codestream the parts of `oooflat.jxl` join to, and what `djxl` decodes both to | `d4bff637761a5aff4f0abdc3a312a8ea3016f435356b2c4956e4dca9acb107e5` |
 | `xmp.jxl` | `cjxl a.png xmp.jxl -x xmp=a.xmp --compress_boxes=0` | `3e90bd35ecad57a3418f046ac903aa16db805abe15d906a915da5a5e09dc7bb7` |
 | `xmpb.jxl` | `cjxl a.png xmpb.jxl -x xmp=a.xmp --compress_boxes=1` | `a60089b0d4f9a2e91f55dd22a6fc2ec0d0a8bc52d5dab20298cf94fdb00b420d` |
 | `exifraw.jxl` | `cjxl a.png exifraw.jxl -x exif=exif.raw --compress_boxes=0` | `062a9cb862c1407faa96949dd4680fb550231a365daba81c9a19ba0f4df4e220` |
