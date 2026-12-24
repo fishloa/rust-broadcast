@@ -193,6 +193,8 @@ pub mod server;
 mod server_config;
 pub mod session_header;
 mod session_id;
+#[cfg(test)]
+mod start_version;
 pub mod state;
 mod status;
 #[cfg(test)]
