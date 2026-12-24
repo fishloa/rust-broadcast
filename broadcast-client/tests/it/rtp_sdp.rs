@@ -78,6 +78,66 @@ fn the_sdp_tracks_are_announced_when_the_socket_is_bound_before_any_packet() {
     assert_eq!(host.session.payload_bytes(), 0);
 }
 
+const H264_SPS: [u8; 18] = [
+    0x67, 0x42, 0x00, 0x29, 0xE2, 0x90, 0x14, 0x07, 0xB6, 0x02, 0xDC, 0x04, 0x04, 0x06, 0x90, 0x78,
+    0x91, 0x15,
+];
+const H264_PPS: [u8; 4] = [0x68, 0xCE, 0x3C, 0x80];
+
+/// Without `sprop-parameter-sets` the track waits for the in-band SPS and PPS and is then
+/// announced with its real size and a record that carries them.
+#[test]
+fn an_h264_sdp_without_parameter_sets_is_announced_from_the_in_band_ones() {
+    let sps = &H264_SPS[..];
+    let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n\
+               a=rtpmap:96 H264/90000\r\n"
+        .to_string();
+    let mut host = UdpHost::open(URL, config(Some(sdp)));
+    let announced = |host: &UdpHost| {
+        host.events
+            .iter()
+            .filter_map(|t| match &t.event {
+                Event::Tracks(specs) => Some(specs.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(
+        announced(&host).is_empty(),
+        "nothing a decoder could use yet"
+    );
+    host.datagram(&packet(1, 1000, H264_PAYLOAD_TYPE, false, sps));
+    host.datagram(&packet(2, 1000, H264_PAYLOAD_TYPE, false, &H264_PPS));
+    host.datagram(&packet(
+        3,
+        1000,
+        H264_PAYLOAD_TYPE,
+        true,
+        &[0x65, 0xAA, 0xBB],
+    ));
+    for n in 1..=12u16 {
+        host.datagram(&au(3 + n, 1000 + u32::from(n) * 3000, &[0x41, 0xAA, 0xBB]));
+    }
+    let tracks = announced(&host);
+    assert_eq!(tracks.len(), 1);
+    let transmux::pipeline::CodecConfig::Avc {
+        config,
+        width,
+        height,
+    } = &tracks[0][0].config
+    else {
+        panic!("expected an avcC config");
+    };
+    let (want_width, want_height) = transmux::avc_sps_dimensions(sps).expect("the SPS decodes");
+    assert!(want_width > 0 && want_height > 0);
+    assert_eq!((*width, *height), (want_width, want_height));
+    assert_eq!(config.config.sps.len(), 1);
+    assert_eq!(config.config.sps[0].get(), sps);
+    assert_eq!(config.config.pps.len(), 1);
+    assert_eq!(config.config.pps[0].get(), H264_PPS);
+    assert!(samples(&host)[0], "the first delivered sample is the IDR");
+}
+
 #[test]
 fn only_an_sdp_session_announces_tracks() {
     let with_sdp = UdpHost::open(URL, config(Some(sdp())));
