@@ -375,66 +375,6 @@ pub fn decode_avc_slice_sps(sps_bytes: &[u8]) -> Result<AvcSliceSps> {
     decode_avc_sps_inner(sps_bytes).map(|(_, s, _, _, _)| s)
 }
 
-/// The display-relevant facts of an SPS that [`AvcSpsInfo`]/[`HevcSpsInfo`]
-/// carry only in part: the coded size before cropping, the output rectangle,
-/// the H.265 default display window and the VUI aspect ratio, overscan and
-/// video signal type. A consumer builds its presentation type from these.
-#[cfg(any(feature = "h264", feature = "hevc"))]
-#[non_exhaustive]
-pub struct SpsDisplayFacts {
-    pub(crate) coded_width: u32,
-    pub(crate) coded_height: u32,
-    pub(crate) output_rect: PictureRect,
-    pub(crate) default_display_rect: Option<PictureRect>,
-    pub(crate) aspect_ratio: Option<AspectRatioIdc>,
-    pub(crate) overscan_appropriate: Option<bool>,
-    pub(crate) video_signal: Option<VideoSignalType>,
-}
-
-#[cfg(any(feature = "h264", feature = "hevc"))]
-impl SpsDisplayFacts {
-    /// Decoded picture width before cropping, luma samples (H.264
-    /// `PicWidthInSamplesL`; H.265 `pic_width_in_luma_samples`).
-    pub fn coded_width(&self) -> u32 {
-        self.coded_width
-    }
-
-    /// Decoded picture height before cropping, luma samples (H.264
-    /// `16 * FrameHeightInMbs`; H.265 `pic_height_in_luma_samples`).
-    pub fn coded_height(&self) -> u32 {
-        self.coded_height
-    }
-
-    /// Output (cropped) rectangle.
-    pub fn output_rect(&self) -> PictureRect {
-        self.output_rect
-    }
-
-    /// H.265 default display window, if signalled. Always `None` for H.264.
-    pub fn default_display_rect(&self) -> Option<PictureRect> {
-        self.default_display_rect
-    }
-
-    /// VUI `aspect_ratio_idc` (+ `sar_width`/`sar_height`), `None` when the VUI
-    /// or `aspect_ratio_info_present_flag` is absent or the VUI was truncated
-    /// before the field was complete.
-    pub fn aspect_ratio(&self) -> Option<AspectRatioIdc> {
-        self.aspect_ratio
-    }
-
-    /// `overscan_appropriate_flag`, `None` when
-    /// `overscan_info_present_flag` is 0 or the VUI was truncated.
-    pub fn overscan_appropriate(&self) -> Option<bool> {
-        self.overscan_appropriate
-    }
-
-    /// `video_signal_type()`, `None` when `video_signal_type_present_flag` is
-    /// 0 or the VUI was truncated.
-    pub fn video_signal(&self) -> Option<VideoSignalType> {
-        self.video_signal
-    }
-}
-
 /// Decode the [`SpsDisplayFacts`] of an H.264 SPS NAL unit (1-byte NAL header
 /// included).
 #[cfg(feature = "h264")]
@@ -778,9 +718,6 @@ pub(super) fn parse_avc_vui(r: &mut BitReader) -> AvcVuiFacts {
 /// (H.264 §E.1.2, `u(5)`), and of the other `u(5)` HRD fields.
 #[cfg(feature = "h264")]
 pub(super) const HRD_LENGTH_FIELD_BITS: usize = 5;
-/// Largest `cpb_cnt_minus1` (H.264 §E.2.2 and H.265 §7.4.8: 0..=31).
-#[cfg(any(feature = "h264", feature = "hevc"))]
-pub(super) const HRD_MAX_CPB_CNT_MINUS1: u64 = 31;
 
 /// Walk one H.264 `hrd_parameters()` (§E.1.2); returns
 /// `(cpb_removal_delay_length, dpb_output_delay_length)` in bits.
