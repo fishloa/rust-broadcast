@@ -328,6 +328,78 @@ const BUILT_HERE: &[(&str, &str)] = &[
     ("CmafAriConfigurationBox", "built in cmaf_ari.rs"),
     ("CmafAriMetaDataSampleEntry", "built in cmaf_ari.rs"),
     ("CmafAriSample", "built in cmaf_ari.rs"),
+    (
+        "LevelBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "CodestreamBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "PartBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "ReconstructionBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "BrotliBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "ExifBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "FrameIndexBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "GainMapBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "JxlBox",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "JxlFile",
+        "built through its public constructor in tests/it/jxl.rs",
+    ),
+    (
+        "CameraMotionMetadataSampleEntry",
+        "built through its public constructor in tests/it/camm.rs",
+    ),
+    (
+        "CammSample",
+        "built through its public constructor in tests/it/camm.rs",
+    ),
+    (
+        "J2kLayersBox",
+        "built through its public constructor in tests/it/j2k.rs",
+    ),
+    (
+        "J2kHeaderChild",
+        "built through its public constructor in tests/it/j2k.rs",
+    ),
+    (
+        "J2kHeaderBox",
+        "built through its public constructor in tests/it/j2k.rs",
+    ),
+    (
+        "J2kPrefixBox",
+        "built through its public constructor in tests/it/j2k.rs",
+    ),
+    (
+        "J2kEntryChild",
+        "built through its public constructor in tests/it/j2k.rs",
+    ),
+    (
+        "J2kSampleEntry",
+        "built through its public constructor in tests/it/j2k.rs",
+    ),
     ("Avs3AudioGaConfig", "built in the general round trip"),
     ("Avs3AudioGhConfig", "built in the general round trip"),
     ("Avs3AudioLlConfig", "built in the general round trip"),

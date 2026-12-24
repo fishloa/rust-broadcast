@@ -1645,6 +1645,13 @@ struct Listed {
 
 const NOT_IDENTICAL: &[(&str, Listed)] = &[
     (
+        "public:camm/camm-mapillary.mp4",
+        Listed {
+            class: "moov",
+            reason: "(b) source stbl states its chunk offsets in co64 (video before ctts and stss), where the rewrite writes the 32-bit stco after them; the first difference is the moov size, 8 bytes smaller",
+        },
+    ),
+    (
         "public:dash/ondemand-gpac-pto-quirk/a_dashinit.mp4",
         Listed {
             class: "sidx",
