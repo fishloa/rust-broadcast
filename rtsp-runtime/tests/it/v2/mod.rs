@@ -27,6 +27,7 @@ mod server_model;
 mod server_requests;
 mod server_security;
 mod server_state;
+mod server_users;
 mod state;
 mod syntax;
 mod typed;

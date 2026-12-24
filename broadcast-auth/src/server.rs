@@ -1635,6 +1635,33 @@ mod tests {
         assert_eq!(v.verify(&ctx), AuthResult::Ok);
     }
 
+    #[test]
+    fn user_is_the_one_verified() {
+        let headers: &[(&str, &str)] = &[("X-Forwarded-User", " alice ")];
+        let ctx = RequestContext::new("GET", "/stream").with_headers(headers);
+        let forwarded =
+            Verifier::forwarded_from("X-Forwarded-User", None, TrustedProxy::loopback());
+        assert_eq!(forwarded.user(&ctx).as_deref(), Some("alice"));
+        let basic = Verifier::new(
+            Credentials::Basic {
+                username: "bob".into(),
+                password: "pw".into(),
+            },
+            REALM,
+        )
+        .unwrap();
+        assert_eq!(basic.user(&ctx).as_deref(), Some("bob"));
+        let clock = || "2026-12-24T12:00:00Z".parse().unwrap();
+        let digest = Verifier::digest("carol", "pw", REALM, TEST_DIGEST, clock).unwrap();
+        assert_eq!(digest.user(&ctx).as_deref(), Some("carol"));
+        assert_eq!(
+            Verifier::new(Credentials::bearer("token"), REALM)
+                .unwrap()
+                .user(&ctx),
+            None
+        );
+    }
+
     /// Biting test: a request with no user header at all must `Unauthorized`
     /// — the whole point of the scheme is that only a trusted proxy having
     /// authenticated the caller sets it.
