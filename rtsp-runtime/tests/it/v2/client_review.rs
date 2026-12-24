@@ -804,3 +804,35 @@ fn a_transport_of_another_delivery_was_not_offered() {
         [(DamageKind::TrackDropped, "Transport")]
     );
 }
+
+/// A nonce is the server's within its realm: the same one in a second realm is answered for that
+/// realm, and counts from one there.
+#[test]
+fn one_nonce_in_two_realms_is_answered_in_each() {
+    let mut host = with_credentials();
+    let challenge = |realm: &str| {
+        format!("WWW-Authenticate: Digest realm=\"{realm}\", nonce=\"n1\", qop=\"auth\"")
+    };
+    let describe = |host: &mut Host| {
+        host.client
+            .describe(&uri(SERVER), DescribeRequest::new(), host.now)
+            .unwrap();
+    };
+    describe(&mut host);
+    answer_next(&mut host, 401, &challenge("a"));
+    let first = host.sent_one();
+    assert!(
+        first
+            .header("Authorization")
+            .unwrap()
+            .contains("realm=\"a\"")
+    );
+    host.answer(first.cseq(), 200, "");
+
+    describe(&mut host);
+    answer_next(&mut host, 401, &challenge("b"));
+    let second = host.sent_one();
+    let value = second.header("Authorization").unwrap();
+    assert!(value.contains("realm=\"b\""), "{value}");
+    assert_eq!(counts(core::slice::from_ref(&second), "n1"), [1]);
+}

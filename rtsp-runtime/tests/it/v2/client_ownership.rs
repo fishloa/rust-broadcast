@@ -95,7 +95,11 @@ fn the_close_comes_after_the_last_event() {
         let cseq = host.sent_one().cseq();
         end(&mut host, cseq);
         assert_eq!(host.client.poll(), None, "there are events to read");
-        assert_eq!(host.client.next_deadline(), None, "the close is polled, not waited for");
+        assert_eq!(
+            host.client.next_deadline(),
+            None,
+            "the close is polled, not waited for"
+        );
         host.client.on_data(b"late", host.now).unwrap();
         let events = host.events();
         assert_eq!(
