@@ -55,7 +55,7 @@ jiff = { version = "1", default-features = false, features = ["std"], optional =
 
 [features]
 default = []
-# RTSP 2.0 (RFC 7826): the typed headers of `v2`.
+# RTSP 2.0 (RFC 7826): the typed headers and the client engine of `v2`.
 rtsp2 = ["dep:jiff"]
 # Exposes the server codec's framing to the fuzz target (`fuzz_support`).
 test-seams = ["tokio"]
@@ -77,6 +77,10 @@ workspace = true
 
 [[example]]
 name = "v2_headers"
+required-features = ["rtsp2"]
+
+[[example]]
+name = "v2_client"
 required-features = ["rtsp2"]
 
 [[example]]

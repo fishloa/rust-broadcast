@@ -16,6 +16,9 @@
 #   RUST_BROADCAST_FFMPEG_EFLV   an ffmpeg 7.1+ with its ffprobe beside it, which
 #                                reads and writes Enhanced RTMP audio and
 #                                multitrack FLV (Ubuntu 24.04 ships 6.1)
+# The GStreamer suite runs the Python that RUST_BROADCAST_GST_PYTHON names (else
+# python3), which needs GStreamer's bindings: on macOS a virtual environment with
+# the wheels gstreamer_libs, gstreamer_plugins and gstreamer_python.
 # This script keeps a value you set (and fails, naming it, when that build lacks
 # the capability), else discovers one from PATH, the Homebrew prefixes and the
 # generic RUST_BROADCAST_FFPROBE / RUST_BROADCAST_FFMPEG, exports it for the
@@ -34,7 +37,7 @@ case "$mode" in ci | local) ;; *) echo "usage: $0 [ci|local]" >&2; exit 2 ;; esa
 
 export REQUIRE_EXTERNAL_TOOLS=1 REQUIRE_FFPROBE=1 REQUIRE_FFMPEG=1 REQUIRE_TSDUCK=1
 export SRT_REQUIRE_LIBSRT=1 RIST_REQUIRE_LIBRIST=1 MULTIMUX_ALLOW_ORACLE_SKIP=
-export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1 REQUIRE_FFMPEG_ORACLE=1 REQUIRE_TSHARK=1 REQUIRE_XMLLINT=1 REQUIRE_BUN=1
+export REQUIRE_FFMPEG_WHIP=1 REQUIRE_FFPROBE_DASH=1 REQUIRE_FFMPEG_ORACLE=1 REQUIRE_TSHARK=1 REQUIRE_XMLLINT=1 REQUIRE_BUN=1 REQUIRE_GSTREAMER=1
 
 tool_var() { printf 'RUST_BROADCAST_%s' "$(printf '%s' "$1" | tr 'a-z-' 'A-Z_')"; }
 
@@ -179,6 +182,7 @@ suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite rist-runtime -p rist-runtime "${common[@]}" --test it -- "${nocap[@]}" librist_main_interop
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
   srt_wire rtsp_avsync
+suite rtsp-runtime -p rtsp-runtime "${common[@]}" --test it -- "${nocap[@]}" v2::gstreamer
 suite media-doctor-xsd -p media-doctor "${common[@]}" --test it -- "${nocap[@]}" \
   dvb_dash::xmllint_oracle
 suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish::

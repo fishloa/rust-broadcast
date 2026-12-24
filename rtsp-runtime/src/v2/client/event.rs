@@ -1,0 +1,311 @@
+//! What the client asks of its host and tells it.
+
+use core::fmt;
+use std::sync::Arc;
+
+use broadcast_core::damage::Damage;
+use url::Url;
+
+use super::answer::Answer;
+use crate::client::RequestBytes;
+use crate::interleaved::InterleavedFrame;
+use crate::v2::state::{Refusal, SessionState};
+use crate::{Method, StatusCode};
+
+/// A request the caller made, for as long as the [`Client`](super::Client) lives. A request that is
+/// sent again to answer a 401 keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct RequestId(pub(super) u64);
+
+impl RequestId {
+    /// The number, counted from 0.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for RequestId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// A session of one [`Client`](super::Client). It exists before the server has given the session an
+/// identifier, and is never used for another session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct SessionKey(pub(super) u64);
+
+impl SessionKey {
+    /// The number, counted from 0.
+    #[must_use]
+    pub const fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl fmt::Display for SessionKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+/// What the host does next, in order. All of it is about the connection of the last
+/// [`on_connected`](super::Client::on_connected).
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Action {
+    /// Write these bytes, whole and in order. `Debug` prints only their number, since they may hold
+    /// credentials.
+    Write(RequestBytes),
+    /// Close the connection. It is over for the client: do not call
+    /// [`on_closed`](super::Client::on_closed) for it. This is the last action, and comes only once
+    /// every event has been read, so that a host may stop here.
+    Close,
+}
+
+/// Something that happened.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// The final answer to a request, whatever its status.
+    #[non_exhaustive]
+    Response {
+        /// The request.
+        request: RequestId,
+        /// The session it was made in.
+        session: Option<SessionKey>,
+        /// Its method.
+        method: Method,
+        /// The answer.
+        answer: Box<Answer>,
+    },
+    /// The server is still working on a request (1xx). The final answer follows.
+    #[non_exhaustive]
+    Interim {
+        /// The request.
+        request: RequestId,
+        /// The status.
+        status: StatusCode,
+    },
+    /// The connection ended before a request was answered. The server may have carried it out. It is
+    /// not sent again (RFC 7826 §10.1).
+    #[non_exhaustive]
+    Lost {
+        /// The request.
+        request: RequestId,
+        /// The session it was made in.
+        session: Option<SessionKey>,
+        /// Its method.
+        method: Method,
+    },
+    /// The answer to a request came from an RTSP 1.0 server. The request had no effect. One to the
+    /// client's own keep-alive is an [`Event::KeepAliveRefused`].
+    #[non_exhaustive]
+    AnsweredInRtsp1 {
+        /// The request.
+        request: RequestId,
+        /// The status.
+        status: StatusCode,
+    },
+    /// A session is over, and its key is not valid any more.
+    #[non_exhaustive]
+    SessionEnded {
+        /// The session.
+        session: SessionKey,
+        /// Why.
+        reason: SessionEnd,
+        /// Where a redirection leads, if the server said.
+        location: Option<Box<Url>>,
+    },
+    /// The server refused the request that keeps a session alive, so the session may time out.
+    #[non_exhaustive]
+    KeepAliveRefused {
+        /// The session.
+        session: SessionKey,
+        /// The status.
+        status: StatusCode,
+    },
+    /// The server wants credentials and the client has some, but does not send them. The 401 follows
+    /// as [`Event::Response`].
+    #[non_exhaustive]
+    CredentialsWithheld {
+        /// The request.
+        request: RequestId,
+        /// Why.
+        reason: Withheld,
+    },
+    /// The client gave up the connection; [`Action::Close`] says so to the host.
+    Disconnected(Disconnect),
+    /// One `$` frame (RFC 7826 §14).
+    #[non_exhaustive]
+    Media {
+        /// The frame.
+        frame: InterleavedFrame,
+        /// Whose it is, as things were when it arrived. `None` for a channel that was not in use.
+        owner: Option<ChannelOwner>,
+    },
+    /// Something was left out or passed over. The reports about an answer come before it.
+    Damage(Box<Damage>),
+}
+
+/// Why a session ended.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SessionEnd {
+    /// The client tore it down.
+    TornDown,
+    /// The server does not know it: 454 (RFC 7826 §17.4.18).
+    NotFound,
+    /// A request in it was answered with a redirection. The client tears it down as a whole
+    /// (RFC 7826 §17.3): by the aggregate control URI if a request with it has succeeded, else stream
+    /// by stream, each after the answer to the one before. What the connection does not live to see is
+    /// left to the server's timeout.
+    Redirected,
+}
+
+impl SessionEnd {
+    /// A short label for the reason.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::TornDown => "torn down",
+            Self::NotFound => "session not found",
+            Self::Redirected => "redirected",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(SessionEnd);
+
+/// Why credentials were not sent.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Withheld {
+    /// The server asked for a scheme that gives the secret away, on a connection without TLS
+    /// (RFC 7826 §19.1 for Basic, RFC 6750 §5.3 for Bearer).
+    InsecureConnection,
+    /// There is no challenge, or none that these credentials can answer.
+    UnusableChallenge,
+}
+
+impl Withheld {
+    /// A short label for the reason.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::InsecureConnection => "connection without TLS",
+            Self::UnusableChallenge => "unusable challenge",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Withheld);
+
+/// Why the client gave up a connection.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Disconnect {
+    /// A request was not answered within the response timeout (RFC 7826 §10.4).
+    Unresponsive,
+    /// The server announced `Connection: close` (RFC 7826 §18.12).
+    ServerCloses,
+}
+
+impl Disconnect {
+    /// A short label for the reason.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Unresponsive => "server unresponsive",
+            Self::ServerCloses => "server closes",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Disconnect);
+
+/// What a call to the client was refused for. Nothing was sent, and nothing has changed, but for
+/// [`ClientError::Connection`].
+#[non_exhaustive]
+#[derive(Debug, thiserror::Error)]
+pub enum ClientError {
+    /// There is no connection.
+    #[error("not connected")]
+    NotConnected,
+    /// There is a connection already.
+    #[error("already connected")]
+    AlreadyConnected,
+    /// The server URL is `rtsps` and the connection has no TLS (RFC 7826 §19.2).
+    #[error("an rtsps server needs a TLS connection")]
+    TlsRequired,
+    /// The session ended or belongs to another client.
+    #[error("no session {0}")]
+    UnknownSession(SessionKey),
+    /// The session has no identifier yet and was not opened for pipelining.
+    #[error("the session identifier is not known yet")]
+    SessionIdPending,
+    /// A TEARDOWN is on its way that may have ended the session when a SETUP arrives. The server would
+    /// make a new session of it, which nobody would know. Wait for the answer to the TEARDOWN.
+    #[error("the session may be ending")]
+    SessionEnding,
+    /// The session cannot be in a state that allows the method (RFC 7826 App. B), counting on every
+    /// request sent so far to succeed.
+    #[error("{method} in state {state}: {refusal}")]
+    #[non_exhaustive]
+    NotAllowed {
+        /// The method.
+        method: Method,
+        /// The state the session will be in.
+        state: SessionState,
+        /// What is wrong.
+        refusal: Refusal,
+    },
+    /// A URI is not `rtsp` or `rtsps` with a host.
+    #[error("not an RTSP URI with a host")]
+    NotAnRtspUri,
+    /// A request URI names a server other than the one of this client.
+    #[error("the request URI names another server")]
+    AnotherServer,
+    /// Every number of one connection is used: open a new one.
+    #[error("{0} numbers are used up on this connection")]
+    NumbersUsedUp(&'static str),
+    /// One of the caller's limits is reached.
+    #[error(transparent)]
+    Limit(#[from] broadcast_core::error::LimitExceeded),
+    /// A value cannot be written in a header.
+    #[error("invalid header value")]
+    Header(#[from] crate::v2::HeaderFault),
+    /// The connection is over and the sessions are kept. From
+    /// [`on_data`](super::Client::on_data): the received bytes cannot be followed, a limit on them was
+    /// exceeded, or the damage policy refuses a report. From
+    /// [`on_closed`](super::Client::on_closed), [`on_connected`](super::Client::on_connected) and
+    /// [`on_deadline`](super::Client::on_deadline): the damage policy refuses the report about what was
+    /// lost with a connection that had ended already.
+    #[error("the connection failed")]
+    Connection(#[source] crate::Error),
+    /// Any other failure.
+    #[error(transparent)]
+    Engine(#[from] crate::Error),
+}
+
+/// Whose media comes on an interleaved channel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChannelOwner {
+    pub(super) session: SessionKey,
+    pub(super) uri: Arc<Url>,
+}
+
+impl ChannelOwner {
+    /// The session.
+    #[must_use]
+    pub const fn session(&self) -> SessionKey {
+        self.session
+    }
+
+    /// The URI the stream was set up with.
+    #[must_use]
+    pub fn uri(&self) -> &Url {
+        &self.uri
+    }
+}

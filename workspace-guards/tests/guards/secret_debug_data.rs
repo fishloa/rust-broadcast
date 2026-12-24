@@ -129,11 +129,38 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "rtsp-runtime",
-        allow: &[(
-            "src/client.rs",
-            "ClientSession",
-            "its `credentials` is a broadcast_auth::Credentials and its `pending` map holds `Pending`, both with a Debug that redacts the secret",
-        )],
+        allow: &[
+            (
+                "src/client.rs",
+                "ClientSession",
+                "its `credentials` is a broadcast_auth::Credentials and its `pending` map holds `Pending`, both with a Debug that redacts the secret",
+            ),
+            (
+                "src/v2/client/mod.rs",
+                "Client",
+                "its `credentials` is a broadcast_auth::Credentials and its `authenticator` an Authenticator, both with a Debug that redacts the secret",
+            ),
+            (
+                "src/v2/client/connection.rs",
+                "Pending",
+                "its `headers` are those of the caller; `Authorization` is computed when the request is written and never stored (client_credentials.rs pins it)",
+            ),
+            (
+                "src/v2/client/event.rs",
+                "Event",
+                "`request` is a RequestId, a counter",
+            ),
+            (
+                "src/v2/client/ledger.rs",
+                "Step",
+                "`request` is a RequestId, a counter",
+            ),
+            (
+                "src/v2/client/answer.rs",
+                "Answer",
+                "`request_uri` has its user information removed before the request is made (client_credentials.rs pins it)",
+            ),
+        ],
         ct_compare: true,
     },
     Crate {

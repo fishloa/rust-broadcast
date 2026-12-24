@@ -1078,6 +1078,11 @@ pub const TABLE: &[Crate] = &[
 /// reason)`. Later phases of #4766 shrink the list; it never grows.
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
+        "rtsp-runtime",
+        "Rtsp2Timings",
+        "a protocol timing that is the same on every profile: its one named preset is the value of RFC 7826 §10.4",
+    ),
+    (
         "dvb-ci-runtime",
         "DriverBounds",
         "device facts, not deployment sizes: named per-device constructors exempt it from Profile presets (#4766, #4560)",
