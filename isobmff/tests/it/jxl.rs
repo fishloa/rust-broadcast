@@ -498,3 +498,28 @@ fn brotli_and_reconstruction_boxes_are_opaque_payloads() {
         jbrd
     );
 }
+
+#[test]
+fn truncating_and_flipping_every_fixture_never_panics_and_keeps_the_round_trip() {
+    for name in ALL
+        .iter()
+        .filter(|n| !n.starts_with("naked") && !n.starts_with("anim0"))
+    {
+        let bytes = test_fixtures::read(&format!("jxl/{name}"));
+        let mut variants = Vec::new();
+        for cut in 0..bytes.len() {
+            variants.push(bytes[..cut].to_vec());
+        }
+        for at in (0..bytes.len()).step_by(7) {
+            let mut flipped = bytes.clone();
+            flipped[at] ^= 0xFF;
+            variants.push(flipped);
+        }
+        for variant in variants {
+            if let Ok(file) = JxlFile::parse(&variant) {
+                assert_eq!(bytes_of(&file), variant, "{name}");
+                let _ = file.assemble_codestream();
+            }
+        }
+    }
+}

@@ -777,6 +777,46 @@ fn prove_jp2_box(code: &str) -> Option<std::result::Result<(), String>> {
     })
 }
 
+/// A typed instance of each JPEG XL container box, parsed from the bytes it
+/// wrote and written back.
+fn prove_jxl_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::jxl;
+    macro_rules! trip {
+        ($ty:ty, $value:expr) => {{
+            let bytes = bytes_of(&$value);
+            match <$ty>::parse(&bytes) {
+                Ok(again) if bytes_of(&again) == bytes => Ok(()),
+                Ok(_) => Err(format!("{code}: no byte-exact round trip")),
+                Err(e) => Err(format!("{code}: {e:?}")),
+            }
+        }};
+    }
+    Some(match code {
+        "JXL" => trip!(jxl::SignatureBox, jxl::SignatureBox::new()),
+        "jxll" => trip!(jxl::LevelBox, jxl::LevelBox::new(10)),
+        "jxlc" => trip!(
+            jxl::CodestreamBox,
+            jxl::CodestreamBox::new(vec![0xFF, 0x0A])
+        ),
+        "jxlp" => trip!(
+            jxl::PartBox,
+            jxl::PartBox::new(2, true, vec![1]).expect("part")
+        ),
+        "jxli" => trip!(
+            jxl::FrameIndexBox,
+            jxl::FrameIndexBox::new(
+                1,
+                1000,
+                vec![jxl::FrameIndexEntry::new(9, 0, 1).expect("entry")]
+            )
+        ),
+        "jbrd" => trip!(jxl::ReconstructionBox, jxl::ReconstructionBox::new(vec![1])),
+        "brob" => trip!(jxl::BrotliBox, jxl::BrotliBox::new(*b"Exif", vec![1])),
+        "Exif" => trip!(jxl::ExifBox, jxl::ExifBox::new(0, vec![b'M', b'M'])),
+        _ => return None,
+    })
+}
+
 /// One minimal instance of each #4258 lane g4 box, parsed and written back.
 fn g4_box_bytes(code: &str) -> Option<Vec<u8>> {
     Some(match code {
@@ -907,6 +947,9 @@ fn prove_box(code: &str) -> std::result::Result<(), String> {
         return prove_g4_box(code);
     }
     if let Some(result) = prove_jp2_box(code) {
+        return result;
+    }
+    if let Some(result) = prove_jxl_box(code) {
         return result;
     }
     if let Some(result) = prove_dece_box(code) {

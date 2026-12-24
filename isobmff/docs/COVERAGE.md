@@ -186,10 +186,10 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
-| `boxes.csv` | 281 | 195 | 0 | 62 | 24 |
+| `boxes.csv` | 281 | 203 | 0 | 54 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 0 | 18 | 0 |
-| `brands.csv` | 291 | 178 | 0 | 113 | 0 |
+| `brands.csv` | 291 | 179 | 0 | 112 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -215,7 +215,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 1018 | 0 | 393 | 155 |
+| **Total** | 1566 | 1027 | 0 | 384 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code

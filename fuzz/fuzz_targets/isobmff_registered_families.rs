@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
-    match selector % 17 {
+    match selector % 18 {
         0 => {
             trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
             trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
@@ -141,6 +141,22 @@ fuzz_target!(|data: &[u8]| {
                     .serialize_into(&mut out)
                     .expect("a parsed clsf serializes");
                 assert_eq!(&out[..n], &boxed(b"clsf", body)[..]);
+            }
+        }
+        17 => {
+            use isobmff::jxl as jx;
+            trip::<jx::SignatureBox>(&boxed(b"JXL ", body));
+            trip::<jx::LevelBox>(&boxed(b"jxll", body));
+            trip::<jx::CodestreamBox>(&boxed(b"jxlc", body));
+            trip::<jx::PartBox>(&boxed(b"jxlp", body));
+            trip::<jx::FrameIndexBox>(&boxed(b"jxli", body));
+            trip::<jx::ReconstructionBox>(&boxed(b"jbrd", body));
+            trip::<jx::BrotliBox>(&boxed(b"brob", body));
+            trip::<jx::GainMapBox>(&boxed(b"jhgm", body));
+            trip::<jx::ExifBox>(&boxed(b"Exif", body));
+            trip::<jx::JxlFile>(body);
+            if let Ok(file) = jx::JxlFile::parse(body) {
+                let _ = file.assemble_codestream();
             }
         }
         _ => {

@@ -86,6 +86,7 @@ example_args() {
         broadcast-bitstream/decode_hevc_sps)
             echo "fixtures/ts/hevc/main10.ts" ;;
         isobmff/heif_info) echo "fixtures/heif/thumb.heic" ;;
+        isobmff/jxl_info) echo "fixtures/jxl/idx.jxl" ;;
         isobmff/build_avif) echo "fixtures/avif/plain.avif" ;;
         isobmff/heif_2025) echo "fixtures/heif/groups.mp4" ;;
         st2022/parse_hbrmt)   echo "fixtures/rtp/st2022-6-hbrmt-payload-header.bin" ;;

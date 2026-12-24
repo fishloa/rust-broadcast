@@ -39,6 +39,7 @@ for item in BoxIter::new(&bytes) {
 - Write progressive MP4: `writer::Writer::progressive`; `examples/write_progressive.rs`.
 - Read or write DASH `emsg`: `emsg::EmsgBox`; `examples/parse_emsg.rs`, `examples/build_emsg.rs`.
 - Read HEIF/AVIF still images: `item_reader::ItemReader`; `examples/heif_info.rs`.
+- Read a JPEG XL container and join its `jxlp` codestream: `jxl::JxlFile`; `examples/jxl_info.rs`.
 - Build a still-image file: `item_writer::ItemWriter`; `examples/build_avif.rs`.
 - Read metadata: `metadata::Metadata`; `examples/read_tags.rs`.
 - Register a private box: `registry::BoxRegistry`; no example yet.

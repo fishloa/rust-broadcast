@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `jxl`: the JPEG XL container boxes `JXL `, `jxll`, `jxlc`, `jxlp`, `jxli`, `jbrd`, `brob`, `jhgm` and `Exif` (`JxlFile`, `SignatureBox`, `LevelBox`, `CodestreamBox`, `PartBox`, `FrameIndexBox`, `ReconstructionBox`, `BrotliBox`, `GainMapBox`, `ExifBox`), and `JxlFile::assemble_codestream`, which joins the `jxlp` parts and reports a missing, duplicate, out-of-order, after-last, multiply-flagged or absent-last part, or no codestream, as a typed `CodestreamIssue` (convertible to `Damage`) without refusing the rest. ISO/IEC 18181-2 is not held: the layouts rest on libjxl (BSD-3-Clause) and files `cjxl` 0.12.0 wrote (`fixtures/jxl/`), one project for reader and writer. The `jbrd` data, the Brotli stream, the codestream, the gain-map metadata and the ICC profile stay opaque; `jxli` is carried as read and no timing is derived from it. `jumb` and `jxpl` stay untyped. `jhgm` is tested on constructed values, since no installed tool writes one. `registered::Brand::Jxl`. Example `jxl_info`.
+
 ## [0.2.3] - 2026-12-20
 
 ### Added
