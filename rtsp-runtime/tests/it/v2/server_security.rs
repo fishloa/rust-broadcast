@@ -287,6 +287,10 @@ fn rtcp_shares_the_channel_when_it_is_multiplexed() {
     let stream = bench.server.streams(session)[0].0;
     bench.server.send_rtcp(stream, b"r").unwrap();
     assert_eq!(bench.received(1).1, [(4, b"r".to_vec())]);
+    // What comes back on it may be RTCP, which tells that the client is there.
+    bench.wait(core::time::Duration::from_secs(1));
+    bench.feed(1, b"$\x04\x00\x01r");
+    assert_eq!(bench.server.last_heard(session), Some(bench.now));
 }
 
 /// Every channel of a connection is taken.

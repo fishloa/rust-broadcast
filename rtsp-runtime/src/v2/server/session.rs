@@ -60,8 +60,8 @@ pub(super) struct Session {
     pub(super) aggregate: Option<Url>,
     /// Who made it.
     pub(super) owner: Requester,
-    /// The connection it was made over, while that is there.
-    pub(super) made_on: Option<ConnectionId>,
+    /// The connection it was made over, which may be gone.
+    pub(super) made_on: ConnectionId,
     /// When the client showed last that it is there (§10.5).
     pub(super) heard_at: Instant,
     /// The connection that named it last (§10.2).

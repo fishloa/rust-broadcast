@@ -778,6 +778,60 @@ fn a_message_that_stops_half_way_ends_the_connection() {
     );
 }
 
+/// A head whose body does not come is no better, and neither is the rest of a body nobody wants.
+#[test]
+fn a_body_that_does_not_come_ends_the_connection() {
+    for (text, status) in [("CSeq: 1", None), ("X: 1", Some(400))] {
+        for part in ["", "ab"] {
+            let mut bench = Bench::connected();
+            let head = format!("OPTIONS * RTSP/2.0\r\n{text}\r\nContent-Length: 3\r\n\r\n{part}");
+            bench.feed(1, head.as_bytes());
+            let got = bench.responses(1);
+            assert_eq!(got.first().map(|got| got.status), status);
+            bench.wait(Duration::from_millis(9_999));
+            assert!(bench.responses(1).is_empty() && bench.closed.is_empty());
+            bench.wait(Duration::from_millis(1));
+            bench.responses(1);
+            assert!(bench.closed.contains(&conn(1)), "{text} {part}");
+        }
+    }
+}
+
+/// One message may be larger than what may wait, when nothing waits.
+#[test]
+fn a_large_message_does_not_stop_the_reading() {
+    let mut bench = Bench::new(small(1000, 3));
+    bench.accept(1);
+    bench.feed(
+        1,
+        b"OPTIONS * RTSP/2.0\r\nCSeq: 1\r\nContent-Length: 3000\r\n\r\n",
+    );
+    for _ in 0..3 {
+        assert_eq!(bench.responses(1), []);
+        assert!(bench.stopped.is_empty());
+        bench.feed(1, &[b'x'; 1000]);
+    }
+    assert_eq!(bench.responses(1)[0].status, 200);
+}
+
+/// The turn that comes to a connection is for one request. The next one has to wait again.
+#[test]
+fn a_turn_is_for_one_request() {
+    let mut bench = Bench::connected();
+    (2..=3).for_each(|number| bench.accept(number));
+    let (_, id) = bench.ready(1, 1);
+    bench.send(1, &request("PLAY", MOVIE, 1, &id));
+    bench.send(2, &request("SET_PARAMETER", MOVIE, 2, &id));
+    bench.send(2, &request("PAUSE", MOVIE, 3, &id));
+    bench.send(3, &request("PAUSE", MOVIE, 4, &id));
+    let mut asked = Vec::new();
+    while bench.pending() > 0 {
+        let event = answer_one(&mut bench);
+        asked.push(super::bench::ticket(&event).unwrap().connection());
+    }
+    assert_eq!(asked, [conn(1), conn(3), conn(2)]);
+}
+
 /// What came after the last request is nobody's message, so nothing of it is late.
 #[test]
 fn bytes_behind_the_last_request_do_not_end_the_connection() {

@@ -394,6 +394,19 @@ fn a_slow_host_gets_one_100() {
     assert_eq!(numbers(bench.responses(1)), [1, 2, 3]);
 }
 
+/// Some of them are written: the rest is still to come, and no more.
+#[test]
+fn a_host_that_is_half_way_gets_no_more() {
+    let mut bench = Bench::connected();
+    for cseq in 1..=3 {
+        bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: {cseq}"));
+    }
+    bench.wait(Duration::from_secs(5));
+    assert!(bench.server.poll().is_some());
+    bench.wait(Duration::from_secs(5));
+    assert_eq!(bench.responses(1).len(), 2);
+}
+
 /// §18.51 and §18.33: what goes into a final answer has no place in a 100.
 #[test]
 fn a_100_has_nothing_but_its_number_and_the_time() {

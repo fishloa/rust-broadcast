@@ -427,9 +427,6 @@ impl Server {
         {
             session.waiters.remove(&place);
         }
-        if let Some(session) = entry.turn {
-            self.end_turn(session);
-        }
         for waiting in &entry.queue {
             if let Work::AtHost(ask) = &waiting.work {
                 let ticket = Ticket {
@@ -459,11 +456,6 @@ impl Server {
         for session in &entry.sessions {
             if let Some(session) = self.sessions.get_mut(session) {
                 session.connection = None;
-            }
-        }
-        for session in &entry.made {
-            if let Some(session) = self.sessions.get_mut(session) {
-                session.made_on = None;
             }
         }
         for session in entry.pipelines.values() {
@@ -890,7 +882,7 @@ impl Server {
         {
             connection.pipelines.remove(&(entry.owner.user, number));
         }
-        if let Some(connection) = entry.made_on.and_then(|id| self.connections.get_mut(&id)) {
+        if let Some(connection) = self.connections.get_mut(&entry.made_on) {
             connection.made.remove(&session);
         }
         if let Some(connection) = entry.connection {
@@ -929,13 +921,14 @@ impl Server {
         self.give_turn(session);
     }
 
-    /// Lets the first of those that wait for a session go on, one at a time: each looks at its request
+    /// Lets the first of those that wait for a session go on. Nobody has the turn when this is called,
+    /// and whoever gets it has used it before the next call of the host. One at a time: each looks at its request
     /// once more, and the others need not.
     fn give_turn(&mut self, session: SessionHandle) {
         let Some(entry) = self.sessions.get_mut(&session) else {
             return;
         };
-        if entry.busy.is_some() || entry.turn.is_some() {
+        if entry.busy.is_some() {
             return;
         }
         let Some((_, connection)) = entry.waiters.pop_first() else {

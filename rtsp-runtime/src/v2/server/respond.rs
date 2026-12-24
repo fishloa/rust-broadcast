@@ -331,7 +331,7 @@ impl Server {
                 streams: Vec::new(),
                 aggregate: answer.aggregate.as_ref().map(canonical),
                 owner: ask.requester.clone(),
-                made_on: Some(connection),
+                made_on: connection,
                 heard_at: now,
                 connection: Some(connection),
                 client_formats: ask.accept_ranges.clone(),

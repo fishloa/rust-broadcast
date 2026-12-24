@@ -867,6 +867,45 @@ fn the_format_the_server_asks_for_is_one_it_takes() {
     }
 }
 
+/// §13.3: the point at which a transport changes, in a format the client reads and the media has.
+#[test]
+fn a_change_point_is_in_a_format_of_the_new_setup() {
+    let mut bench = Bench::connected();
+    let id = set_up_with(&mut bench, "", 0, "npt", |transport| {
+        SetupAnswer::new(transport, npt_and_clock(), stored(), MediaExtent::Unchanged).unwrap()
+    });
+    let text =
+        format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\nRange: clock=20261224T110000Z-");
+    bench.send(1, &text);
+    let request = ticket(&bench.events()[0]).unwrap();
+    let play = PlayAnswer::new(clock(), SeekStyle::Rap, MediaExtent::Unchanged).unwrap();
+    bench.server.respond(request, play, bench.now).unwrap();
+    bench.responses(1);
+    bench.send(1, &format!("{}Session: {id}\n", setup(0, TCP)));
+    let events = bench.events();
+    let ServerEvent::Setup {
+        request, offers, ..
+    } = &events[0]
+    else {
+        panic!("{events:?}")
+    };
+    let answer = |formats| {
+        SetupAnswer::new(offers[0].clone(), formats, stored(), MediaExtent::Unchanged)
+            .unwrap()
+            .with_change_point(clock(), rtp_info(&track(0)))
+            .unwrap()
+    };
+    let refused = bench.server.respond(*request, answer(npt()), bench.now);
+    assert!(matches!(
+        refused,
+        Err(ServerError::Answer(AnswerError::RangeFormat))
+    ));
+    // The client names NPT alone, and has played by the clock.
+    let both = answer(npt_and_clock());
+    bench.server.respond(*request, both, bench.now).unwrap();
+    assert_eq!(one(bench.responses(1)).status, 200);
+}
+
 /// Media that lost the format of the last PLAY goes on in another.
 #[test]
 fn a_format_the_media_has_lost_is_not_asked_for() {
