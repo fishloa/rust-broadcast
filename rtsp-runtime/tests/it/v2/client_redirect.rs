@@ -923,6 +923,46 @@ fn a_scheduled_redirect_is_for_the_sessions_the_server_has_there() {
     assert_eq!(host.client.sessions().count(), 0);
 }
 
+/// What the server said of the connection is not said of a session it does not have there: neither
+/// when the session has a time of its own, nor after the connection.
+#[test]
+fn a_session_of_the_last_connection_keeps_its_own_time() {
+    let transport = limits().transport.with_max_pending_requests(1);
+    let limits = limits().with_transport(transport);
+    let config = ClientConfig::new(&uri(SERVER), limits, Rtsp2Timings::rfc7826()).unwrap();
+    for has_its_own in [true, false] {
+        let mut host = Host::new(config.clone());
+        host.connect(Security::Plain);
+        host.ready(ID, 1);
+        another(&mut host, OTHER_ID, 5);
+        let at = |seconds: u32| {
+            format!("{DATE}\nTerminate-Reason: Server-Admin;time=19960213T1430{seconds}Z")
+        };
+        if has_its_own {
+            for id in [ID, OTHER_ID] {
+                host.reply(ask("REDIRECT", SERVER, Some(id), &at(24)));
+            }
+        }
+        let own = has_its_own.then(|| after(&host, Duration::from_secs(4)));
+        host.client.on_closed().unwrap();
+        host.connect(Security::Plain);
+        host.sent_one();
+        host.receive(ask("REDIRECT", "*", None, &at(26)));
+        let shared = after(&host, Duration::from_secs(6));
+        assert_eq!(host.client.next_deadline(), own.or(Some(shared)));
+        host.client.on_closed().unwrap();
+        host.events();
+
+        for (due, count) in own.map(|at| (at, 1)).into_iter().chain([(shared, 1)]) {
+            assert_eq!(host.client.next_deadline(), Some(due));
+            reach(&mut host, due);
+            assert_eq!(host.events().len(), count);
+        }
+        assert_eq!(host.client.next_deadline(), None);
+        assert_eq!(host.client.sessions().count(), usize::from(!has_its_own));
+    }
+}
+
 /// Both ends may have the same idea at once. The session ends once.
 #[test]
 fn a_teardown_that_crosses_one_of_the_client() {
