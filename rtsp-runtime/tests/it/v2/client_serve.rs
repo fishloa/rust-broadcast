@@ -808,6 +808,8 @@ fn a_limit_of_no_answers_is_refused() {
 #[test]
 fn a_request_that_announces_the_end_of_the_connection() {
     let (mut host, session, _) = playing(1);
+    host.reply(request("OPTIONS", "*", "CSeq: 0\nConnection: keep-open"));
+    assert_eq!(host.events(), []);
     host.receive(request("OPTIONS", "*", "CSeq: 0\nConnection: close"));
     let written = host.written();
     assert!(matches!(&written[..], [Written::Reply(reply)] if reply.status == 200));
