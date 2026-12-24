@@ -80,10 +80,20 @@ const PACI_PHSSIZE_MASK: u8 = 0x1F;
 const PACI_CTYPE_MASK: u8 = 0x7E;
 /// `A` bit (the PACI payload's `F`) of the PACI's third octet.
 const PACI_A_MASK: u8 = 0x80;
-/// Half of the 16-bit DON space: a DON step at or beyond it steps backward.
-const DON_HALF: u32 = 32_768;
-/// The 16-bit DON space.
-const DON_SPACE: u32 = 65_536;
+/// A DON step at or beyond this distance steps backward (RFC 7798 §4.6).
+const DON_BACKWARD_STEP: u32 = (u16::MAX as u32) >> 1;
+/// The DON modulus, one past the largest `u16`.
+const DON_MODULUS: u32 = (u16::MAX as u32) + 1;
+/// Shift of a header's `LayerId` in the second octet.
+const LAYER_ID_SHIFT: u32 = 3;
+/// Shift of a header's `Type` in the first octet.
+const TYPE_SHIFT: u32 = 1;
+/// Smallest number of aggregation units an AP carries (RFC 7798 §4.4.2).
+const AP_UNITS_MIN: usize = 2;
+/// Index of the FU header octet after the payload header.
+const FU_HEADER_INDEX: usize = NAL_HEADER_LEN;
+/// Index of the PACI control octet after the payload header.
+const PACI_CONTROL_INDEX: usize = NAL_HEADER_LEN;
 
 /// Split a payload header (two octets) into its `F`, `Type`, `LayerId` and
 /// `TID` fields (RFC 7798 §1.1.4).
@@ -92,7 +102,7 @@ pub fn payload_header(octets: [u8; NAL_HEADER_LEN]) -> PayloadHeader {
     PayloadHeader {
         forbidden: octets[0] & NAL_FORBIDDEN_MASK,
         unit_type: (octets[0] & NAL_TYPE_MASK) >> 1,
-        layer_id: (octets[1] & NAL_LAYER_ID_MASK) >> 3,
+        layer_id: (octets[1] & NAL_LAYER_ID_MASK) >> LAYER_ID_SHIFT,
         tid: octets[1] & NAL_TID_MASK,
     }
 }
@@ -119,7 +129,7 @@ impl PayloadHeader {
         Self {
             forbidden: forbidden & NAL_FORBIDDEN_MASK,
             unit_type: unit_type & (NAL_TYPE_MASK >> 1),
-            layer_id: layer_id & (NAL_LAYER_ID_MASK >> 3),
+            layer_id: layer_id & (NAL_LAYER_ID_MASK >> LAYER_ID_SHIFT),
             tid: tid & NAL_TID_MASK,
         }
     }
@@ -127,10 +137,11 @@ impl PayloadHeader {
     /// The two wire octets.
     #[must_use]
     pub fn octets(&self) -> [u8; NAL_HEADER_LEN] {
-        [
-            (self.forbidden & NAL_FORBIDDEN_MASK) | ((self.unit_type << 1) & NAL_TYPE_MASK),
-            ((self.layer_id << 3) & NAL_LAYER_ID_MASK) | (self.tid & NAL_TID_MASK),
-        ]
+        let first = (self.forbidden & NAL_FORBIDDEN_MASK)
+            | (self.unit_type.wrapping_shl(TYPE_SHIFT) & NAL_TYPE_MASK);
+        let second = (self.layer_id.wrapping_shl(LAYER_ID_SHIFT) & NAL_LAYER_ID_MASK)
+            | (self.tid & NAL_TID_MASK);
+        [first, second]
     }
 
     /// Whether `unit_type` is an IRAP picture type (BLA_W_LP..=RSV_IRAP_VCL23).
@@ -276,7 +287,7 @@ impl AggregationUnit {
 /// longer than the 16-bit size field can state; [`Error::BufferTooShort`] for a
 /// unit shorter than its two-octet NAL header.
 pub fn ap(units: &[AggregationUnit], don: Option<u16>) -> Result<Vec<u8>> {
-    if units.len() < 2 {
+    if units.len() < AP_UNITS_MIN {
         return Err(Error::InvalidValue(InvalidValue::new(
             "h265_ap_units",
             units.len() as u64,
@@ -447,11 +458,9 @@ pub fn fu(nal: &[u8], budget: usize) -> Result<Vec<FuFragment>> {
         )));
     }
     let header = payload_header([nal[0], nal[1]]);
-    let fu_header_octets = [
-        (header.forbidden & NAL_FORBIDDEN_MASK) | ((NAL_TYPE_FU << 1) & NAL_TYPE_MASK),
-        ((header.layer_id << 3) & NAL_LAYER_ID_MASK) | (header.tid & NAL_TID_MASK),
-    ];
-    let fu_type = header.unit_type & FU_TYPE_MASK;
+    let fu_hdr = PayloadHeader::new(header.forbidden, NAL_TYPE_FU, header.layer_id, header.tid);
+    let fu_header_octets = fu_hdr.octets();
+    let fu_type = fu_header_octets[0] & FU_TYPE_MASK;
     let chunks = super::chunks(nal.len() - NAL_HEADER_LEN, budget);
     let count = chunks.len();
     Ok(chunks
@@ -513,8 +522,8 @@ pub fn paci(inner: &[u8], phes: &[u8]) -> Result<Vec<u8>> {
     }
     let header = payload_header([inner[0], inner[1]]);
     let mut out = Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner.len() - NAL_HEADER_LEN);
-    out.push((NAL_TYPE_PACI << 1) & NAL_TYPE_MASK);
-    out.push(((header.layer_id << 3) & NAL_LAYER_ID_MASK) | (header.tid & NAL_TID_MASK));
+    let paci_hdr = PayloadHeader::new(0, NAL_TYPE_PACI, header.layer_id, header.tid);
+    out.extend_from_slice(&paci_hdr.octets());
     let a_bit = if header.forbidden != 0 {
         PACI_A_MASK
     } else {
@@ -591,6 +600,17 @@ pub enum Payload {
 }
 
 impl Payload {
+    /// The RFC 7798 payload structure's token.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Single { .. } => "single",
+            Self::Aggregation { .. } => "aggregation",
+            Self::Fragment { .. } => "fragment",
+            Self::Paci { .. } => "paci",
+        }
+    }
+
     /// Parse a payload under the `sprop-max-don-diff` regime `use_don`
     /// (whether it is greater than 0, so DONL/DOND are present).
     ///
@@ -655,7 +675,7 @@ impl Payload {
                 if payload.len() < FU_HEADER_LEN {
                     return Err(short(FU_HEADER_LEN, payload.len(), "HEVC FU header"));
                 }
-                let fu_header = payload[2];
+                let fu_header = payload[FU_HEADER_INDEX];
                 let mut off = FU_HEADER_LEN;
                 let don = if use_don && fu_header & FU_START_MASK != 0 {
                     let value = payload
@@ -678,7 +698,7 @@ impl Payload {
                 if payload.len() < PACI_HEADER_LEN {
                     return Err(short(PACI_HEADER_LEN, payload.len(), "HEVC PACI header"));
                 }
-                let control = payload[2];
+                let control = payload[PACI_CONTROL_INDEX];
                 let phs_size = usize::from(control & PACI_PHSSIZE_MASK);
                 if phs_size > PACI_PHES_MAX {
                     return Err(Error::InvalidValue(InvalidValue::new(
@@ -811,6 +831,8 @@ impl Payload {
         }
     }
 }
+
+broadcast_core::impl_spec_display!(Payload);
 
 fn short(need: usize, have: usize, what: &'static str) -> Error {
     Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(need, have, what))
@@ -1048,7 +1070,7 @@ fn strip_fu_don(payload: &[u8], use_don: bool) -> Option<(Vec<u8>, Option<DonFie
     if payload.len() < FU_HEADER_LEN {
         return None;
     }
-    if !use_don || payload[2] & FU_START_MASK == 0 {
+    if !use_don || payload[FU_HEADER_INDEX] & FU_START_MASK == 0 {
         return Some((payload.to_vec(), None));
     }
     if payload.len() < FU_HEADER_LEN + DON_LEN {
@@ -1079,7 +1101,7 @@ fn decode_ap(cleaned: &[u8], malformed: &mut bool) -> DecodeOutcome {
         nals.push(cleaned[off..end].to_vec());
         off = end;
     }
-    if nals.len() < 2 {
+    if nals.len() < AP_UNITS_MIN {
         *malformed = true;
         return Err(());
     }
@@ -1092,7 +1114,7 @@ fn decode_fu(cleaned: &[u8], malformed: &mut bool) -> DecodeOutcome {
         return Err(());
     }
     let header = payload_header([cleaned[0], cleaned[1]]);
-    let fu_header = cleaned[2];
+    let fu_header = cleaned[FU_HEADER_INDEX];
     let first = fu_header & FU_START_MASK != 0;
     let ends = fu_header & FU_END_MASK != 0;
     let fu_type = fu_header & FU_TYPE_MASK;
@@ -1124,7 +1146,7 @@ fn decode_paci(payload: &[u8], use_don: bool, malformed: &mut bool) -> DecodedPa
         *malformed = true;
         return fail();
     }
-    let third = payload[2];
+    let third = payload[PACI_CONTROL_INDEX];
     let phs_size = usize::from(third & PACI_PHSSIZE_MASK);
     if phs_size > PACI_PHES_MAX || payload.len() < PACI_HEADER_LEN + phs_size {
         *malformed = true;
@@ -1371,13 +1393,13 @@ impl DonState {
                 let step = if don == prev {
                     0
                 } else if don > prev {
-                    if don - prev < DON_HALF as u16 {
+                    if don - prev < DON_BACKWARD_STEP as u16 {
                         i64::from(don - prev)
                     } else {
-                        -(i64::from(prev) + i64::from(DON_SPACE as u16) - i64::from(don))
+                        -(i64::from(prev) + i64::from(DON_MODULUS as u16) - i64::from(don))
                     }
-                } else if prev - don >= DON_HALF as u16 {
-                    i64::from(DON_SPACE as u16) - i64::from(prev) + i64::from(don)
+                } else if prev - don >= DON_BACKWARD_STEP as u16 {
+                    i64::from(DON_MODULUS as u16) - i64::from(prev) + i64::from(don)
                 } else {
                     -(i64::from(prev) - i64::from(don))
                 };

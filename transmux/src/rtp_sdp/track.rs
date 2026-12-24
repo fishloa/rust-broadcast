@@ -119,8 +119,8 @@ fn pending_avc_config() -> CodecConfig {
 
 /// Configuration version of an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.2).
 const HEVC_CONFIGURATION_VERSION: u8 = 1;
-/// Length-size field of an `hvcC` record (`lengthSizeMinusOne = 3`).
-const HEVC_LENGTH_SIZE_MINUS_ONE: u8 = 3;
+/// Length-size field of an `hvcC` record, the workspace's one NAL length prefix size (minus one).
+const HEVC_LENGTH_SIZE: u8 = broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE;
 /// Temporal nesting of a placeholder `hvcC`.
 const HEVC_TEMPORAL_ID_NESTED_FALSE: bool = false;
 
@@ -144,7 +144,7 @@ fn pending_hevc_config() -> CodecConfig {
             constant_frame_rate: 0,
             num_temporal_layers: 1,
             temporal_id_nested: HEVC_TEMPORAL_ID_NESTED_FALSE,
-            length_size_minus_one: HEVC_LENGTH_SIZE_MINUS_ONE,
+            length_size_minus_one: HEVC_LENGTH_SIZE,
             arrays: Vec::new(),
         }),
         width: UNKNOWN_DIMENSION,

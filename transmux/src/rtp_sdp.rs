@@ -32,6 +32,9 @@ use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::mp4esds::{AUDIO_ES_ID, EsdsBox, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
+/// Length of an HEVC NAL unit / payload header (RFC 7798 §1.1.4).
+const HEVC_NAL_HEADER_LEN: usize = 2;
+
 /// `SLConfigDescriptor` `predefined = 2` (MP4 storage) — ISO/IEC 14496-14 §3.1.2.
 /// AAC sample size is always 16 bits in the sample entry (fMP4/CMAF convention).
 const AAC_SAMPLE_SIZE_BITS: u16 = 16;
@@ -224,7 +227,7 @@ pub fn hevc_config_from_sprop(
                 }
                 let nal = broadcast_common::base64::base64_decode_lenient(token)
                     .map_err(|_| Error::InvalidInput(what))?;
-                if nal.len() < 2 {
+                if nal.len() < HEVC_NAL_HEADER_LEN {
                     return Err(Error::InvalidInput(what));
                 }
                 out.push(nal);

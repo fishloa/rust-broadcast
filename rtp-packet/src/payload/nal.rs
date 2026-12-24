@@ -14,13 +14,16 @@ use broadcast_core::Parse;
 use broadcast_core::damage::Damage;
 use core::ops::Range;
 
+/// Length of a two-octet NAL unit header.
+const NAL_HEADER_LEN: usize = 2;
+
 /// The header of a fragmented NAL unit: one octet (H.264) or two (H.265).
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum FragHeader {
     /// A one-octet NAL unit header.
     One(u8),
     /// A two-octet NAL unit header.
-    Two([u8; 2]),
+    Two([u8; NAL_HEADER_LEN]),
 }
 
 impl FragHeader {
