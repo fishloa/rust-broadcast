@@ -103,12 +103,12 @@
 //! - Demultiplex interleaved RTP and RTCP from a TCP byte stream:
 //!   [`InterleavedFrame`], [`interleaved::parse_frames`],
 //!   `examples/transport_and_framing.rs`.
-//! - Pull over a real TCP connection with tokio: [`AsyncRtspClient::start_play`],
-//!   [`AsyncRtspServer`], `examples/tcp_play.rs`.
-//! - Publish with `ANNOUNCE` and `RECORD`: [`AsyncRtspClient::start_record`];
+//! - Pull over a real TCP connection with tokio: `AsyncRtspClient::start_play`,
+//!   `AsyncRtspServer`, `examples/tcp_play.rs`.
+//! - Publish with `ANNOUNCE` and `RECORD`: `AsyncRtspClient::start_record`;
 //!   no example yet.
-//! - Connect to an `rtsps://` server: [`tls::TlsClientConfig`],
-//!   [`AsyncRtspClient::connect_tls`]; no example yet.
+//! - Connect to an `rtsps://` server: `tls::TlsClientConfig`,
+//!   `AsyncRtspClient::connect_tls`; no example yet.
 //!
 //! # Choosing limits
 //!
@@ -136,7 +136,7 @@
 //! `Session` header), [`interleaved`] (`$` framing), [`sdp`] (the SDP builder
 //! and typed view).
 //!
-//! Sockets: [`io`] (feature `tokio`, the async client and server), [`tls`]
+//! Sockets: `io` (feature `tokio`, the async client and server), `tls`
 //! (feature `tls`, `rtsps://` configuration and streams).
 //!
 //! Errors: [`error`].
@@ -144,7 +144,7 @@
 //! # Feature flags
 //!
 //! - `serde`: `Serialize` on the public wire and event types.
-//! - `tokio`: [`AsyncRtspClient`] and [`AsyncRtspServer`] over `tokio-util`
+//! - `tokio`: `AsyncRtspClient` and `AsyncRtspServer` over `tokio-util`
 //!   framing; keepalive at half the session timeout.
 //! - `tls`: implies `tokio`; `rtsps://` through `tokio-rustls`.
 //! - `test-seams`: implies `tokio`; hidden framing seams for the fuzz target,

@@ -23,7 +23,6 @@ broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-f
 broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["url"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 thiserror  = "2"
-memchr     = "2"
 serde      = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 # The session description `sdp::session_description` renders (RFC 4566 §5).
 # `sdp-types` 0.3 is `std`-only (it writes through `std::io::Write`), and this
