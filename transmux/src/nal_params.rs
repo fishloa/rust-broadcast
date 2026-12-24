@@ -200,6 +200,7 @@ impl HevcParameterSets {
 
     /// The VPS and PPS arrays of a record that still lacks its SPS: not complete, since the sets
     /// that arrive in band may add to them.
+    #[cfg(feature = "std")]
     pub(crate) fn into_stated_arrays(self) -> Vec<isobmff::nalu_types::HevcNalArray> {
         [(HEVC_VPS_NUT, self.vps), (HEVC_PPS_NUT, self.pps)]
             .into_iter()
