@@ -788,3 +788,42 @@ fn stated_vps_and_pps_are_completed_by_the_in_band_sps() {
     assert_eq!(sets(&got), sets(&want));
     assert_eq!((width, height), (640, 360));
 }
+
+/// A configuration set after construction that lacks the parameter sets sends the track back to
+/// learning them in band: the timing is the one a track built without them gets.
+#[test]
+fn a_track_given_an_incomplete_configuration_learns_the_sets_in_band() {
+    let Some(capture) = load("ffmpeg") else {
+        return;
+    };
+    let stated = sdp_track(&media_of(&capture.sdp)).expect("playable").config;
+    let pending = sdp_track(&section("a=rtpmap:96 H265/90000\r\n"))
+        .expect("playable")
+        .config;
+    let times = |depack: &mut RtpStreamDepacketiser| {
+        let mut out = Vec::new();
+        for packet in &capture.packets {
+            out.extend(depack.push(TRACK, packet).expect("push"));
+        }
+        out.extend(depack.flush(TRACK).expect("flush"));
+        out.iter()
+            .map(|s| s.timing.expect("timed"))
+            .map(|t| (t.dts(), t.pts()))
+            .collect::<Vec<_>>()
+    };
+    let track = |config: CodecConfig| {
+        RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TRACK,
+                RtpMediaKind::H265,
+                config,
+                transmux::VIDEO_CLOCK_TIMESCALE,
+            )],
+            limits(),
+        )
+    };
+    let want = times(&mut track(pending.clone()));
+    let mut reset = track(stated);
+    reset.set_track_config(TRACK, pending);
+    assert_eq!(times(&mut reset), want);
+}
