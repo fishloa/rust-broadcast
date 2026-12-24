@@ -90,22 +90,15 @@ const MAX_STREAMS_SERVER: usize = 128;
 /// Headend: a whole multiplex as one aggregate.
 const MAX_STREAMS_HEADEND: usize = 1024;
 
-/// RFC 7826 §10.2: an agent should not have more than 10 requests outstanding per session, and as many
-/// that belong to none.
-const OUTSTANDING_REQUESTS_RFC7826: usize = 10;
-
-const fn outstanding_requests(sessions: usize) -> usize {
-    OUTSTANDING_REQUESTS_RFC7826 * (sessions + 1)
-}
-
-/// Embedded: what RFC 7826 §10.2 grants the peer for the sessions of the preset.
-const MAX_UNWRITTEN_ANSWERS_EMBEDDED: usize = outstanding_requests(MAX_SESSIONS_EMBEDDED);
+/// Embedded: 10 requests for each session of the preset, and 10 of no session, the most that RFC 7826
+/// §10.2 recommends to have outstanding.
+const MAX_UNWRITTEN_ANSWERS_EMBEDDED: usize = 30;
 /// Device: the same.
-const MAX_UNWRITTEN_ANSWERS_DEVICE: usize = outstanding_requests(MAX_SESSIONS_DEVICE);
+const MAX_UNWRITTEN_ANSWERS_DEVICE: usize = 90;
 /// Server: the same.
-const MAX_UNWRITTEN_ANSWERS_SERVER: usize = outstanding_requests(MAX_SESSIONS_SERVER);
+const MAX_UNWRITTEN_ANSWERS_SERVER: usize = 650;
 /// Headend: the same.
-const MAX_UNWRITTEN_ANSWERS_HEADEND: usize = outstanding_requests(MAX_SESSIONS_HEADEND);
+const MAX_UNWRITTEN_ANSWERS_HEADEND: usize = 2570;
 
 /// What an RTSP 2.0 engine may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

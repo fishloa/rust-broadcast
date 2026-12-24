@@ -311,11 +311,11 @@ impl Client {
         }
         let body = if status == StatusCode::RTSPVersionNotSupported {
             response = response.header(headers::CONTENT_TYPE, TEXT);
-            VERSIONS
+            VERSIONS.into()
         } else {
-            ""
+            Vec::new()
         };
-        let message = Message::from(response.build(body.as_bytes().to_vec()));
+        let message = Message::from(response.build(body));
         let bytes = RequestBytes::new(serialize(&message)?);
         self.unwritten_answers += 1;
         self.writes.push_back(Outbound {
