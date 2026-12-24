@@ -84,7 +84,7 @@ pub(crate) struct Inlet {
     /// Bytes of the stream before the backlog, as they were received.
     offset: u64,
     /// What ended the run of junk that was handed out first.
-    held: Option<Result<Inflow>>,
+    held: Option<Inflow>,
 }
 
 fn wide(count: usize) -> u64 {
@@ -130,7 +130,7 @@ impl Inlet {
     /// far as it has been received.
     pub(crate) fn next(&mut self) -> Result<Option<Inflow>> {
         if let Some(held) = self.held.take() {
-            return held.map(Some);
+            return Ok(Some(held));
         }
         let mut junk: Option<ByteRange> = None;
         let found = loop {
@@ -144,7 +144,7 @@ impl Inlet {
                 Ok(Step::Need) => break None,
                 Ok(Step::Media { frame, consumed }) => {
                     self.take(consumed, consumed);
-                    break Some(Ok(Inflow::Media(frame)));
+                    break Some(Inflow::Media(frame));
                 }
                 Ok(Step::Message {
                     message,
@@ -152,9 +152,11 @@ impl Inlet {
                     received,
                 }) => {
                     self.take(consumed, received);
-                    break Some(Ok(Inflow::Message(message)));
+                    break Some(Inflow::Message(message));
                 }
-                Err(error) => break Some(Err(error)),
+                // A failure takes nothing from the backlog, so the next call meets it again.
+                Err(_) if junk.is_some() => break None,
+                Err(error) => return Err(error),
             }
         };
         match junk {
@@ -162,7 +164,7 @@ impl Inlet {
                 self.held = found;
                 Ok(Some(Inflow::Junk(junk)))
             }
-            None => found.transpose(),
+            None => Ok(found),
         }
     }
 }
