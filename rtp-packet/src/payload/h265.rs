@@ -18,8 +18,8 @@
 //! not pass such a stream to [`reassemble`]. The PHES of a PACI is carried
 //! verbatim; the TSCI extension inside it (§4.5) is not interpreted.
 
-use super::boundary::UnitStart;
-use super::nal::{self, FragHeader, NalFormat, ParseContext, PayloadStep};
+use super::boundary::{UnitBoundaries, UnitHead, UnitStart};
+use super::nal::{self, FragHeader, NalFormat, ParseContext, PayloadStep, SlicePlace};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
 use alloc::format;
@@ -52,6 +52,12 @@ pub const NAL_TYPE_IRAP_FIRST: u8 = 16;
 pub const NAL_TYPE_IRAP_LAST: u8 = 23;
 /// Last VCL NAL unit type, `RSV_VCL31` (ITU-T H.265 Table 7-1).
 pub const NAL_TYPE_VCL_LAST: u8 = 31;
+/// Video parameter set, `VPS_NUT` (ITU-T H.265 Table 7-1).
+pub const NAL_TYPE_VPS: u8 = 32;
+/// Sequence parameter set, `SPS_NUT` (ITU-T H.265 Table 7-1).
+pub const NAL_TYPE_SPS: u8 = 33;
+/// Picture parameter set, `PPS_NUT` (ITU-T H.265 Table 7-1).
+pub const NAL_TYPE_PPS: u8 = 34;
 /// Access unit delimiter, `AUD_NUT` (ITU-T H.265 Table 7-1), always the first
 /// NAL unit of its access unit (§7.4.2.4.4).
 pub const NAL_TYPE_AUD: u8 = 35;
@@ -786,7 +792,10 @@ const AP_SALVAGED_WHAT: &str =
 pub struct AccessUnit {
     /// The raw 32-bit RTP timestamp of the unit's packets (RFC 3550 §5.1).
     pub timestamp: u32,
-    /// Whether the unit holds an IRAP slice (a random-access point).
+    /// Whether the unit is a random-access point: it holds an IRAP
+    /// slice. After a gap that may have taken its parameter sets the unit counts
+    /// only if it still holds a set of each kind: this reader does not know the
+    /// session description, or which earlier set is in force.
     pub is_sync: bool,
     /// The unit's NAL units in order, each with its two-octet NAL header.
     pub nals: Vec<Vec<u8>>,
@@ -799,8 +808,9 @@ pub struct AccessUnit {
 ///
 /// A unit ends at a marker bit or a timestamp change. A unit that a
 /// sequence-number gap damaged is discarded whole, and so is the unit after the
-/// gap unless it is known to have lost nothing ([`super::boundary`] has the
-/// rule); the last unit is discarded when the stream marks its unit ends and
+/// gap unless its slices are all there ([`super::boundary`] has the rule); one
+/// that may lack what goes before its slices is delivered and reported at
+/// [`Severity::Informational`](broadcast_core::damage::Severity). The last unit is discarded when the stream marks its unit ends and
 /// that one has no marker. A packet with an empty payload is received, not
 /// lost: it advances the sequence tracking and carries no media.
 /// A malformed payload, or one of a type RFC 7798 does not define (51 to 63),
@@ -829,18 +839,42 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
 ///
 /// As [`reassemble`].
 pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit>> {
+    reassemble_with(packets, UnitBoundaries::new())
+}
+
+/// [`reassemble_reporting`] for packets whose first unit's start another reader
+/// has judged, for a caller that finds the unit boundaries itself with
+/// [`UnitBoundaries`].
+///
+/// # Errors
+///
+/// As [`reassemble`].
+pub fn reassemble_from(packets: &[Vec<u8>], first: UnitHead) -> Result<Reassembly<AccessUnit>> {
+    reassemble_with(packets, UnitBoundaries::resuming(first))
+}
+
+fn reassemble_with(
+    packets: &[Vec<u8>],
+    boundaries: UnitBoundaries,
+) -> Result<Reassembly<AccessUnit>> {
     nal::reassemble_with(
         packets,
+        boundaries,
         &NalFormat {
             gap_what: GAP_WHAT,
             unit_start,
             parse_payload: payload_step,
-            make_unit: |timestamp, nals| AccessUnit {
-                timestamp,
-                is_sync: nals
-                    .iter()
-                    .any(|nal| PayloadHeader::parse(nal).is_ok_and(|header| header.is_irap())),
-                nals,
+            slice_of,
+            make_unit: |timestamp, nals, start_known| {
+                let headers = || nals.iter().filter_map(|nal| PayloadHeader::parse(nal).ok());
+                let holds = |kind| headers().any(|header| header.unit_type == kind);
+                AccessUnit {
+                    timestamp,
+                    is_sync: headers().any(|header| header.is_irap())
+                        && (start_known
+                            || (holds(NAL_TYPE_VPS) && holds(NAL_TYPE_SPS) && holds(NAL_TYPE_PPS))),
+                    nals,
+                }
             },
         },
     )
@@ -870,9 +904,18 @@ pub fn unit_start(payload: &[u8]) -> UnitStart {
     };
     match header.unit_type {
         NAL_TYPE_AUD => UnitStart::Opens,
-        0..=NAL_TYPE_VCL_LAST => nal::slice_start(body),
+        0..=NAL_TYPE_VCL_LAST if nal::slice_place(body) == SlicePlace::Later => {
+            UnitStart::Continues
+        }
         _ => UnitStart::MayOpen,
     }
+}
+
+/// The place of a NAL unit's slice segment in its picture (ITU-T H.265 §7.3.6.1
+/// `first_slice_segment_in_pic_flag`); `None` for a NAL unit that holds none.
+fn slice_of(nal: &[u8]) -> Option<SlicePlace> {
+    let header = PayloadHeader::parse(nal).ok()?;
+    (header.unit_type <= NAL_TYPE_VCL_LAST).then(|| nal::slice_place(&nal[NAL_HEADER_LEN..]))
 }
 
 /// The units of an aggregation packet that do not parse as a whole (fewer than two units,

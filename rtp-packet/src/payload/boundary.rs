@@ -9,31 +9,50 @@
 //! # The rule
 //!
 //! After `n` lost packets the unit that was open (packets received, no marker)
-//! is **damaged**: it lost its rest, or at least cannot be shown whole. The
-//! unit of the next packet is
+//! is damaged: it lost its rest, or at least cannot be shown whole. The start of
+//! the next packet's unit is ([`UnitHead`])
 //!
-//! - **damaged** when that packet continues the open unit (same timestamp) or
-//!   says itself that it is not a unit's first ([`UnitStart::Continues`]);
+//! - **lost** when that packet continues the open unit (same timestamp) or says
+//!   itself that it is not a unit's first ([`UnitStart::Continues`]);
 //! - **whole** when the packet opens a unit by definition
 //!   ([`UnitStart::Opens`]); when the last lost packet is known to have ended
 //!   its unit; or when exactly one packet was lost while a unit was open, in a
 //!   stream seen to mark its unit ends: the lost packet is then the open unit's
 //!   last one, so nothing of the next unit is missing;
-//! - **unknown** otherwise. Two or more packets lost across a boundary may all
+//! - **unproven** otherwise. Two or more packets lost across a boundary may all
 //!   belong to the earlier unit or may include the next unit's first packet,
 //!   and a packet lost between two units may be a whole unit or the next one's
-//!   first packet; a picture without its parameter sets looks complete.
+//!   first packet.
 //!
-//! A unit is delivered only when it is known whole; the other two are reported.
+//! A unit whose start is lost is discarded. One whose start is unproven is
+//! delivered when its first slice is the picture's first (H.265
+//! `first_slice_segment_in_pic_flag` 1, H.264 `first_mb_in_slice` 0): its slices
+//! are then all there, and only what goes before them can be missing, that is
+//! an access unit delimiter, SEI or parameter sets. It is reported all the same,
+//! because nothing says whether anything is. With another first slice, or one
+//! too short to read, it is discarded.
+//!
+//! What this cannot see: a parameter set that changed in the gap. The slices are
+//! then delivered with the old set of the same id in force, and decode wrongly
+//! until the next set arrives.
 //!
 //! The marker counts as evidence only once the stream has set it, and no longer
 //! once a unit was seen to end without it or to go on after it (RFC 6184 §5.1
 //! forbids relying on it).
 //!
 //! The first packet of a source has no predecessor, so nothing shows a loss
-//! before it. Its unit is taken as whole unless the packet itself says it is
-//! not a first one; a unit whose lost first packet held only parameter sets
-//! cannot be told from one sent without them.
+//! before it ([`UnitHead::First`]). Its unit is discarded when it holds slices
+//! and none of them is the picture's first, and delivered without a report
+//! otherwise.
+//!
+//! # Arbitrary slice order
+//!
+//! An H.264 Baseline stream may send a picture's slices in any order, so a first
+//! slice that is not the picture's first is no proof of loss there. Without a
+//! loss nothing is discarded: a unit is judged by its slices only after a gap or
+//! at the start of a source, and at the start one picture's first slice anywhere
+//! in the unit is enough. After a gap, a unit with an unproven start that opens
+//! with another slice is discarded, whole or not.
 
 /// What a packet's payload says about its place in its access unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -62,6 +81,36 @@ impl UnitStart {
 
 broadcast_core::impl_spec_display!(UnitStart);
 
+/// What is known about the start of the access unit a packet belongs to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum UnitHead {
+    /// Nothing before the packet is missing from the unit.
+    Whole,
+    /// The unit is the source's first: a loss before it would leave no trace.
+    First,
+    /// Packets were lost before this one and may have been of this unit.
+    Unproven,
+    /// The unit is known to lack something before the packet.
+    Lost,
+}
+
+impl UnitHead {
+    /// A short, stable label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Whole => "whole",
+            Self::First => "first of its source",
+            Self::Unproven => "unproven",
+            Self::Lost => "lost",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(UnitHead);
+
 #[derive(Debug, Clone, Copy)]
 struct Loss {
     packets: u16,
@@ -80,6 +129,7 @@ pub struct UnitBoundaries {
     marker_seen: bool,
     marker_contradicted: bool,
     loss: Option<Loss>,
+    judged: Option<UnitHead>,
 }
 
 impl UnitBoundaries {
@@ -87,6 +137,15 @@ impl UnitBoundaries {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The state before packets whose first unit another reader has judged.
+    #[must_use]
+    pub fn resuming(head: UnitHead) -> Self {
+        Self {
+            judged: Some(head),
+            ..Self::default()
+        }
     }
 
     /// Note that `packets` packets are missing before the next one.
@@ -101,14 +160,22 @@ impl UnitBoundaries {
         });
     }
 
-    /// Note the next packet that carries media. `true` when the start of its
-    /// access unit is lost or may be: that unit must not be delivered as whole.
+    /// Note the next packet that carries media, and return what is known of the
+    /// start of its unit. For a packet that follows another of its unit in
+    /// sequence that is [`UnitHead::Whole`]: the answer that counts for a unit is
+    /// its first packet's.
     #[must_use]
-    pub fn received(&mut self, timestamp: u32, marker: bool, start: UnitStart) -> bool {
+    pub fn received(&mut self, timestamp: u32, marker: bool, start: UnitStart) -> UnitHead {
         let loss = self.loss.take();
-        let whole = match loss {
-            Some(loss) => self.whole_after(loss, timestamp, start),
-            None => self.started || start != UnitStart::Continues,
+        let judged = self.judged.take();
+        let head = match loss {
+            Some(loss) => self.head_after(loss, timestamp, start),
+            None if self.started => UnitHead::Whole,
+            None => match judged {
+                Some(head) => head,
+                None if start == UnitStart::Continues => UnitHead::Lost,
+                None => UnitHead::First,
+            },
         };
         if loss.is_none() {
             let ended_unmarked = self.open.is_some_and(|open| open != timestamp);
@@ -121,7 +188,7 @@ impl UnitBoundaries {
         self.first_unit_ended |= marker;
         self.open = (!marker).then_some(timestamp);
         self.last_ended = marker.then_some(timestamp);
-        !whole
+        head
     }
 
     /// Whether the open unit is known to lack its end when the stream stops
@@ -132,7 +199,7 @@ impl UnitBoundaries {
     }
 
     /// Whether a late packet from before the first one received shows that the
-    /// open unit lacks its start: it is of the same unit, and that unit is
+    /// open unit lacks part of its start: it is of the same unit, and that unit is
     /// still the source's first.
     #[must_use]
     pub fn predates_first_unit(&self, timestamp: u32, marker: bool) -> bool {
@@ -143,17 +210,18 @@ impl UnitBoundaries {
         self.marker_seen && !self.marker_contradicted
     }
 
-    fn whole_after(&self, loss: Loss, timestamp: u32, start: UnitStart) -> bool {
-        if self.open == Some(timestamp) {
-            return false;
+    fn head_after(&self, loss: Loss, timestamp: u32, start: UnitStart) -> UnitHead {
+        if self.open == Some(timestamp) || start == UnitStart::Continues {
+            return UnitHead::Lost;
         }
-        match (start, loss.last_ended_unit) {
-            (UnitStart::Continues, _) => false,
-            (UnitStart::Opens, _) => true,
-            (UnitStart::MayOpen, Some(ended)) => ended,
-            (UnitStart::MayOpen, None) => {
-                self.open.is_some() && loss.packets == 1 && self.marks_ends()
-            }
+        let whole = start == UnitStart::Opens
+            || loss
+                .last_ended_unit
+                .unwrap_or_else(|| self.open.is_some() && loss.packets == 1 && self.marks_ends());
+        if whole {
+            UnitHead::Whole
+        } else {
+            UnitHead::Unproven
         }
     }
 }

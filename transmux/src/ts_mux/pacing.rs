@@ -203,7 +203,7 @@ pub(super) fn build_es_payload(plan: &EsPlan, sample: &Sample) -> Result<Vec<u8>
                 &sample.data,
                 sample.flags.is_sync,
                 &plan.avc_sps_pps,
-                |n| !n.is_empty() && (n[0] & NAL_TYPE_MASK) == AVC_NAL_SPS,
+                |n| nal_unit_type(NalCodec::Avc, n),
                 |n| n.first().map(|b| b & NAL_TYPE_MASK) == Some(H264_NAL_AUD),
             )?;
             ensure_avc_aud(au)
@@ -213,7 +213,7 @@ pub(super) fn build_es_payload(plan: &EsPlan, sample: &Sample) -> Result<Vec<u8>
                 &sample.data,
                 sample.flags.is_sync,
                 &plan.hevc_vps_sps_pps,
-                |n| nal_unit_type(NalCodec::Hevc, n) == Some(HEVC_SPS_NUT),
+                |n| nal_unit_type(NalCodec::Hevc, n),
                 |n| nal_unit_type(NalCodec::Hevc, n) == Some(HEVC_NAL_AUD),
             )?;
             ensure_hevc_aud(au)
@@ -223,7 +223,7 @@ pub(super) fn build_es_payload(plan: &EsPlan, sample: &Sample) -> Result<Vec<u8>
                 &sample.data,
                 sample.flags.is_sync,
                 &plan.vvc_param_sets,
-                |n| nal_unit_type(NalCodec::Vvc, n) == Some(VVC_NAL_SPS),
+                |n| nal_unit_type(NalCodec::Vvc, n),
                 |n| nal_unit_type(NalCodec::Vvc, n) == Some(VVC_NAL_AUD),
             )?;
             ensure_vvc_aud(au)
@@ -262,7 +262,8 @@ pub(super) fn build_es_payload(plan: &EsPlan, sample: &Sample) -> Result<Vec<u8>
 
 /// Convert a length-prefixed video sample to an Annex B access unit, prepending
 /// the parameter sets `sps_pps` to a `is_sync` (keyframe) access unit that does
-/// not already carry an SPS so the TS video AU is independently decodable.
+/// lacks one of their kinds, so the TS video AU is independently decodable. All
+/// of them go in, ahead of any the access unit has, which then take precedence.
 ///
 /// When the IR sample already carries its SPS/PPS in-band (as a
 /// [`StreamingTsDemux`](crate::StreamingTsDemux)-sourced keyframe does — it preserves every NAL of
@@ -274,16 +275,17 @@ pub(super) fn build_annexb_au<F, G>(
     length_prefixed: &[u8],
     is_sync: bool,
     param_sets: &[Vec<u8>],
-    is_sps: F,
+    nal_type: F,
     is_aud: G,
 ) -> Result<Vec<u8>>
 where
-    F: Fn(&[u8]) -> bool,
+    F: Fn(&[u8]) -> Option<u8>,
     G: Fn(&[u8]) -> bool,
 {
     let nals = iter_length_prefixed_nals(length_prefixed)?;
 
-    let needs_params = is_sync && !param_sets.is_empty() && !nals.iter().any(|n| is_sps(n));
+    let lacks = |set: &Vec<u8>| !nals.iter().any(|n| nal_type(n) == nal_type(set));
+    let needs_params = is_sync && param_sets.iter().any(lacks);
 
     if !needs_params {
         // Straight, byte-exact rewrite of the existing NAL sequence.

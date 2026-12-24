@@ -99,8 +99,8 @@
 //! - **Gap** (the buffer's window is exhausted, or end of stream forces a
 //!   decision — [`RtpStreamDepacketiser::flush`]): [`RtpLossEvent::SequenceGap`]
 //!   is recorded, the access unit under construction is dropped, and so is the
-//!   next one unless it is known to have lost nothing (see "Which access units
-//!   a gap costs").
+//!   next one unless its slices are all there (see "Which access units a gap
+//!   costs").
 //! - **Duplicate or misordered** (behind what the buffer waits for, or already
 //!   sitting in it): discarded silently, exactly as RFC 3550 §A.1's
 //!   fall-through "duplicate or reordered packet" arm treats it. Two costs are
@@ -139,29 +139,42 @@
 //!
 //! ## Which access units a gap costs
 //!
-//! An access unit is emitted only when it is known whole. The decision is
-//! [`rtp_packet::payload::boundary`]'s, the same one the whole-buffer
+//! An access unit is emitted when its slices are known to be all there. The
+//! decision is [`rtp_packet::payload::boundary`]'s, the same one the whole-buffer
 //! `reassemble` functions of `rtp-packet` make, from the number of packets lost,
-//! the timestamps and markers around the hole, and what the first packet after
-//! it says about itself (an access unit delimiter, a fragment's start bit, a
-//! slice's `first_mb_in_slice` or `first_slice_segment_in_pic_flag`):
+//! the timestamps and markers around the hole, and what the unit says of itself
+//! (an access unit delimiter, a fragment's start bit, the first slice's
+//! `first_mb_in_slice` or `first_slice_segment_in_pic_flag`):
 //!
-//! - the unit that was open when the packets went missing is damaged;
-//! - the next unit is whole when one packet was lost out of an open unit in a
-//!   stream seen to mark its unit ends (it was that unit's last), when the last
-//!   lost packet arrived unusable but with its marker readable and set, or when
-//!   the next packet is an access unit delimiter or an RFC 3640 packet of whole
-//!   AUs;
-//! - otherwise it cannot be known: two lost packets may be the end of one unit
-//!   or the end of one and the start of the next, and a packet lost between two
-//!   units may be a whole unit or a start. A picture that lost only its
-//!   parameter sets looks complete, so such a unit is dropped, not emitted as a
-//!   sync sample a decoder cannot start on;
+//! - the unit that was open when the packets went missing is dropped;
+//! - the next unit is dropped when its first slice is not the picture's first,
+//!   or cannot be read, or when it begins inside a fragmented NAL unit;
+//! - otherwise it is emitted. Unless it is known to have lost nothing (one
+//!   packet was lost out of an open unit in a stream seen to mark its unit ends;
+//!   the last lost packet arrived unusable but with its marker readable and set;
+//!   the unit opens with an access unit delimiter), it may lack what goes before
+//!   the slices, that is a delimiter, SEI or parameter sets, and is reported as
+//!   [`RtpLossEvent::UnprovenAccessUnitStart`];
+//! - an AAC packet stands alone when it holds whole AUs. After a gap, a fragment
+//!   is dropped, because nothing says which fragment it is;
 //! - at [`RtpStreamDepacketiser::flush`] (and when the SSRC changes) a unit
-//!   without a marker is damaged if the stream marks its unit ends;
+//!   without a marker is dropped if the stream marks its unit ends;
 //! - before a source's first packet nothing shows a loss. Its first unit is
-//!   dropped when its first packet says it is not a start, or when a late packet
-//!   of the same unit from before it arrives; otherwise it is emitted.
+//!   dropped when it holds slices and not the picture's first; otherwise it is
+//!   emitted, and reported if a late packet of the same unit from before it
+//!   arrives.
+//!
+//! An IDR (H.265: IRAP) picture emitted with an unproven start is a sync sample
+//! only if a consumer can start there: every parameter set its slices refer to,
+//! by id, came with it or is both in force and the one in the track's
+//! configuration. The configuration's sets are what a muxer writes beside the
+//! samples or puts in front of a sync sample that brings none, so a sync sample
+//! that relies on a set replaced in band since would start with the wrong one.
+//!
+//! What remains possible: a parameter set that changed in the gap. Nothing on the
+//! wire shows it; the picture then refers, by the same id, to the old set, is
+//! emitted and marked as if that were right, and decodes wrongly until the next
+//! set arrives.
 //!
 //! Every received access unit that is not emitted is named by
 //! [`RtpLossEvent::DroppedAccessUnit`] (one that outgrew
@@ -214,6 +227,7 @@
 
 use crate::dts_derive::{DecodeStepDurations, DepthExceeded, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
+use crate::nal_params::TrackParameterSets;
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtp::{
     RTP_SEQUENCE_SPACE, RTP_TIMESTAMP_SPACE, RtpHeader, RtpMediaKind, parse_rtp_header,
@@ -228,7 +242,7 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
-use rtp_packet::payload::boundary::UnitBoundaries;
+use rtp_packet::payload::boundary::{UnitBoundaries, UnitHead};
 use rtp_packet::payload::{aac, h264, h265};
 use rtp_packet::rtcp::SenderReport;
 use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict};
@@ -372,6 +386,18 @@ pub enum RtpLossEvent {
         pts: i64,
         /// The `dts` it was given.
         dts: i64,
+    },
+    /// An access unit was emitted although something of it may be lost: packets
+    /// before its first one are missing, nothing says whether they were its own,
+    /// and its slices are all there (module docs, "Which access units a gap
+    /// costs"). At most its access unit delimiter, SEI and parameter sets are
+    /// missing.
+    UnprovenAccessUnitStart {
+        /// The track this occurred on.
+        track_id: TrackId,
+        /// The access unit's unwrapped presentation timestamp, in the track's
+        /// clock (the same unit as `Sample::timing` (`.pts`)).
+        pts: i64,
     },
     /// An access unit received in whole or in part was discarded without being
     /// emitted: a loss damaged it or may have taken its start (module docs,
@@ -694,6 +720,11 @@ struct TrackState {
     damaged_ts: Option<u32>,
     /// Which units the packets around a hole belong to.
     boundaries: UnitBoundaries,
+    /// What is known of the start of the unit in `cur_pkts`.
+    head: UnitHead,
+    /// The parameter sets given so far, to tell whether a picture that lost its
+    /// own can still be a random-access point.
+    parameter_sets: TrackParameterSets,
     /// The packets that could not be parsed, oldest first, until the hole each
     /// one leaves surfaces. Bounded by the reorder window, after which a hole's
     /// origin no longer matters.
@@ -1092,6 +1123,8 @@ impl RtpStreamDepacketiser {
                 let awaits_parameter_sets = awaits_parameter_sets(t.kind, &t.config);
                 let mut param_sets = AvcParamSets::new();
                 seed_param_sets(&mut param_sets, &t.config);
+                let mut parameter_sets = TrackParameterSets::default();
+                parameter_sets.configure(&t.config);
                 (
                     t.track_id,
                     TrackState {
@@ -1103,6 +1136,8 @@ impl RtpStreamDepacketiser {
                         cur_bytes: 0,
                         damaged_ts: None,
                         boundaries: UnitBoundaries::new(),
+                        head: UnitHead::First,
+                        parameter_sets,
                         unusable: VecDeque::new(),
                         carried: Vec::new(),
                         last_unwrapped: None,
@@ -1153,6 +1188,7 @@ impl RtpStreamDepacketiser {
             st.dts
                 .set_declared(declared_reorder_depth(st.kind, &config));
             seed_param_sets(&mut st.param_sets, &config);
+            st.parameter_sets.configure(&config);
             st.awaits_parameter_sets = awaits_parameter_sets(st.kind, &config);
             st.config = config;
         }
@@ -1347,7 +1383,7 @@ impl RtpStreamDepacketiser {
         let adm = st.seq.admit(st.reorder_depth, &hdr, rtp_packet);
         let mut out = Vec::new();
         if adm.predates_source && st.boundaries.predates_first_unit(hdr.timestamp, hdr.marker) {
-            Self::drop_open_unit(st, loss_events, track_id);
+            st.head = UnitHead::Unproven;
         }
         if adm.new_source {
             Self::end_open_unit(st, loss_events, track_id, &mut out);
@@ -1556,7 +1592,8 @@ impl RtpStreamDepacketiser {
             RtpMediaKind::H265 => h265::unit_start(hdr.payload),
             RtpMediaKind::Aac => aac::unit_start(hdr.payload),
         };
-        if st.boundaries.received(ts, marker, start) {
+        let head = st.boundaries.received(ts, marker, start);
+        if head == UnitHead::Lost || (head == UnitHead::Unproven && !st.kind.is_video()) {
             Self::drop_unit(st, loss_events, track_id, ts);
         }
 
@@ -1581,6 +1618,9 @@ impl RtpStreamDepacketiser {
             && !st.cur_pkts.is_empty()
         {
             Self::drain_complete_or_discard(st, loss_events, track_id, out);
+        }
+        if st.cur_pkts.is_empty() {
+            st.head = head;
         }
         st.cur_ts = Some(ts);
         st.cur_bytes += rtp_packet.len();
@@ -1829,24 +1869,34 @@ impl RtpStreamDepacketiser {
         let pkts = core::mem::take(&mut st.cur_pkts);
         st.cur_bytes = 0;
         let aus = match st.kind {
-            RtpMediaKind::H264 => {
-                let reassembly = reassemble_video(&pkts)?;
-                for _ in &reassembly.damage {
-                    loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
-                }
-                reassembly.units
-            }
-            RtpMediaKind::H265 => {
-                let reassembly = reassemble_video_h265(&pkts)?;
-                for _ in &reassembly.damage {
-                    loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
+            RtpMediaKind::H264 | RtpMediaKind::H265 => {
+                let reassembly = match st.kind {
+                    RtpMediaKind::H265 => reassemble_video_h265(&pkts, st.head)?,
+                    _ => reassemble_video(&pkts, st.head)?,
+                };
+                // A report that names its unit is about the unit as a whole:
+                // dropped (none comes back) or delivered with an unproven start.
+                for report in &reassembly.damage {
+                    if report.location().media_time().is_none() {
+                        loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
+                    }
                 }
                 reassembly.units
             }
             RtpMediaKind::Aac => reassemble_audio(&pkts)?,
         };
         let count = aus.len();
-        for au in aus {
+        for mut au in aus {
+            if st.kind.is_video() {
+                if st.head == UnitHead::Unproven {
+                    au.is_sync = st.parameter_sets.can_start_at(&st.config, &au.data);
+                    loss_events.push_back(RtpLossEvent::UnprovenAccessUnitStart {
+                        track_id,
+                        pts: to_ticks(unwrap_ts(st.last_unwrapped, au.timestamp)),
+                    });
+                }
+                st.parameter_sets.delivered(&st.config, &au.data);
+            }
             if st.declared_duration.is_none()
                 && let Some(config) = in_band_config(st, &au.data)
             {

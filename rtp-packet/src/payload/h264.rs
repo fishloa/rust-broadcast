@@ -7,8 +7,8 @@
 //! so a caller keeps its own buffer ownership (a fragment is a range of the
 //! NAL it came from, never a copy).
 
-use super::boundary::UnitStart;
-use super::nal::{self, FragHeader, NalFormat, ParseContext, PayloadStep};
+use super::boundary::{UnitBoundaries, UnitHead, UnitStart};
+use super::nal::{self, FragHeader, NalFormat, ParseContext, PayloadStep, SlicePlace};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
 use alloc::format;
@@ -47,6 +47,10 @@ pub const NAL_TYPE_PARTITION_A: u8 = 2;
 pub const NAL_TYPE_PARTITION_B: u8 = 3;
 /// NAL type of coded slice data partition C (ITU-T H.264 Table 7-1).
 pub const NAL_TYPE_PARTITION_C: u8 = 4;
+/// NAL type of a sequence parameter set (ITU-T H.264 Table 7-1).
+pub const NAL_TYPE_SPS: u8 = 7;
+/// NAL type of a picture parameter set (ITU-T H.264 Table 7-1).
+pub const NAL_TYPE_PPS: u8 = 8;
 /// NAL type of an access unit delimiter (ITU-T H.264 Table 7-1), always the
 /// first NAL unit of its access unit (§7.4.1.2.3).
 pub const NAL_TYPE_AUD: u8 = 9;
@@ -180,7 +184,10 @@ const UNSUPPORTED_WHAT: &str = "H.264 access unit with an unsupported RTP packet
 pub struct AccessUnit {
     /// The raw 32-bit RTP timestamp of the unit's packets (RFC 3550 §5.1).
     pub timestamp: u32,
-    /// Whether the unit holds an IDR slice (a random-access point).
+    /// Whether the unit is a random-access point: it holds an IDR
+    /// slice. After a gap that may have taken its parameter sets the unit counts
+    /// only if it still holds a set of each kind: this reader does not know the
+    /// session description, or which earlier set is in force.
     pub is_sync: bool,
     /// The unit's NAL units in order, each with its NAL header octet.
     pub nals: Vec<Vec<u8>>,
@@ -191,8 +198,9 @@ pub struct AccessUnit {
 ///
 /// A unit ends at a marker bit or a timestamp change. A unit that a
 /// sequence-number gap damaged is discarded whole, and so is the unit after the
-/// gap unless it is known to have lost nothing ([`super::boundary`] has the
-/// rule); the last unit is discarded when the stream marks its unit ends and
+/// gap unless its slices are all there ([`super::boundary`] has the rule); one
+/// that may lack what goes before its slices is delivered and reported at
+/// [`Severity::Informational`](broadcast_core::damage::Severity). The last unit is discarded when the stream marks its unit ends and
 /// that one has no marker. A packet with an empty payload is received, not
 /// lost: it advances the sequence tracking and carries no media. STAP-B, MTAP16, MTAP24, FU-B and
 /// the unspecified types 30 and 31 (RFC 6184 Table 1) are not decoded: such a packet is skipped
@@ -220,54 +228,83 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
 ///
 /// As [`reassemble`].
 pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit>> {
+    reassemble_with(packets, UnitBoundaries::new())
+}
+
+/// [`reassemble_reporting`] for packets whose first unit's start another reader
+/// has judged, for a caller that finds the unit boundaries itself with
+/// [`UnitBoundaries`].
+///
+/// # Errors
+///
+/// As [`reassemble`].
+pub fn reassemble_from(packets: &[Vec<u8>], first: UnitHead) -> Result<Reassembly<AccessUnit>> {
+    reassemble_with(packets, UnitBoundaries::resuming(first))
+}
+
+fn reassemble_with(
+    packets: &[Vec<u8>],
+    boundaries: UnitBoundaries,
+) -> Result<Reassembly<AccessUnit>> {
     nal::reassemble_with(
         packets,
+        boundaries,
         &NalFormat {
             gap_what: GAP_WHAT,
             unit_start,
             parse_payload: payload_step,
-            make_unit: |timestamp, nals| AccessUnit {
-                timestamp,
-                is_sync: nals.iter().any(|n| {
-                    n.first()
-                        .is_some_and(|&o| (o & NAL_TYPE_MASK) == NAL_TYPE_IDR)
-                }),
-                nals,
+            slice_of,
+            make_unit: |timestamp, nals, start_known| {
+                let holds = |kind| {
+                    nals.iter()
+                        .any(|n: &Vec<u8>| n.first().is_some_and(|&o| (o & NAL_TYPE_MASK) == kind))
+                };
+                AccessUnit {
+                    timestamp,
+                    is_sync: holds(NAL_TYPE_IDR)
+                        && (start_known || (holds(NAL_TYPE_SPS) && holds(NAL_TYPE_PPS))),
+                    nals,
+                }
             },
         },
     )
 }
 
 /// The place of an RTP payload in its access unit: an access unit delimiter
-/// opens it (ITU-T H.264 §7.4.1.2.3); a fragment without the start bit, a data
-/// partition B or C, and a slice whose `first_mb_in_slice` is not 0 continue it.
-///
-/// A Baseline stream with arbitrary slice order may send another slice first
-/// (§7.4.3); its units are then taken as damaged after a loss.
+/// opens it (ITU-T H.264 §7.4.1.2.3); a fragment without the start bit and a data
+/// partition B or C continue it. A slice may open it whatever its
+/// `first_mb_in_slice`, since slices can come in any order (§7.4.3).
 #[must_use]
 pub fn unit_start(payload: &[u8]) -> UnitStart {
     let Some(&octet) = payload.first() else {
         return UnitStart::MayOpen;
     };
-    let (nal_type, body) = match octet & NAL_TYPE_MASK {
-        NAL_TYPE_STAP_A => match payload.get(1 + STAP_A_SIZE_LEN..) {
-            Some([inner, body @ ..]) => (inner & NAL_TYPE_MASK, body),
-            _ => return UnitStart::MayOpen,
+    let nal_type = match octet & NAL_TYPE_MASK {
+        NAL_TYPE_STAP_A => match payload.get(1 + STAP_A_SIZE_LEN) {
+            Some(inner) => inner & NAL_TYPE_MASK,
+            None => return UnitStart::MayOpen,
         },
-        NAL_TYPE_FU_A => match payload.get(1..) {
-            Some([fu_header, body @ ..]) if fu_header & FU_START_MASK != 0 => {
-                (fu_header & NAL_TYPE_MASK, body)
-            }
-            Some([_, ..]) => return UnitStart::Continues,
-            _ => return UnitStart::MayOpen,
+        NAL_TYPE_FU_A => match payload.get(1) {
+            Some(fu_header) if fu_header & FU_START_MASK != 0 => fu_header & NAL_TYPE_MASK,
+            Some(_) => return UnitStart::Continues,
+            None => return UnitStart::MayOpen,
         },
-        nal_type => (nal_type, &payload[1..]),
+        nal_type => nal_type,
     };
     match nal_type {
         NAL_TYPE_AUD => UnitStart::Opens,
         NAL_TYPE_PARTITION_B | NAL_TYPE_PARTITION_C => UnitStart::Continues,
-        NAL_TYPE_NON_IDR | NAL_TYPE_PARTITION_A | NAL_TYPE_IDR => nal::slice_start(body),
         _ => UnitStart::MayOpen,
+    }
+}
+
+/// The place of a NAL unit's slice in its picture (ITU-T H.264 §7.3.3
+/// `first_mb_in_slice`); `None` for a NAL unit that holds none.
+fn slice_of(nal: &[u8]) -> Option<SlicePlace> {
+    match nal.first()? & NAL_TYPE_MASK {
+        NAL_TYPE_NON_IDR | NAL_TYPE_PARTITION_A | NAL_TYPE_IDR => Some(nal::slice_place(&nal[1..])),
+        NAL_TYPE_PARTITION_B | NAL_TYPE_PARTITION_C => Some(SlicePlace::Later),
+        _ => None,
     }
 }
 

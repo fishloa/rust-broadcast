@@ -6,13 +6,13 @@
 //! [`PayloadStep`]; everything about unit boundaries, loss and the damage
 //! report lives here once.
 
-use super::boundary::{UnitBoundaries, UnitStart};
+use super::boundary::{UnitBoundaries, UnitHead, UnitStart};
 use super::{Reassembly, unit_dropped};
 use crate::error::Result;
 use crate::header::RtpPacket;
 use alloc::vec::Vec;
 use broadcast_core::Parse;
-use broadcast_core::damage::{Damage, MediaTimeRange};
+use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::timescale::Timescale;
 
 /// The header of a fragmented NAL unit: one octet (H.264) or two (H.265).
@@ -73,11 +73,42 @@ pub(crate) struct ParseContext<'a> {
 /// `first_mb_in_slice` of 0.
 const FIRST_SLICE_MASK: u8 = 0x80;
 
-/// The place in its unit of a slice whose header starts at `slice`.
-pub(crate) fn slice_start(slice: &[u8]) -> UnitStart {
-    match slice.first() {
-        Some(octet) if octet & FIRST_SLICE_MASK == 0 => UnitStart::Continues,
-        _ => UnitStart::MayOpen,
+/// The place of a slice in its picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SlicePlace {
+    /// The picture's first.
+    First,
+    /// Another one.
+    Later,
+    /// The NAL unit ends before its slice header.
+    Unreadable,
+}
+
+/// The place of the slice whose header starts at `header`.
+pub(crate) fn slice_place(header: &[u8]) -> SlicePlace {
+    match header.first() {
+        Some(octet) if octet & FIRST_SLICE_MASK != 0 => SlicePlace::First,
+        Some(_) => SlicePlace::Later,
+        None => SlicePlace::Unreadable,
+    }
+}
+
+/// Whether a unit whose NAL units are `nals` is delivered, given what is known
+/// of its start ([`super::boundary`]).
+fn is_delivered(
+    head: UnitHead,
+    nals: &[Vec<u8>],
+    slice_of: fn(&[u8]) -> Option<SlicePlace>,
+) -> bool {
+    let mut slices = nals.iter().filter_map(|nal| slice_of(nal));
+    match head {
+        UnitHead::Whole => true,
+        UnitHead::First => {
+            let mut slices = slices.peekable();
+            slices.peek().is_none() || slices.any(|place| place != SlicePlace::Later)
+        }
+        UnitHead::Unproven => slices.next() == Some(SlicePlace::First),
+        UnitHead::Lost => false,
     }
 }
 
@@ -89,14 +120,19 @@ pub(crate) struct NalFormat<T> {
     pub(crate) unit_start: fn(&[u8]) -> UnitStart,
     /// One payload's contribution to its unit.
     pub(crate) parse_payload: PayloadParser,
-    /// The access unit of a timestamp and its NAL units.
-    pub(crate) make_unit: fn(u32, Vec<Vec<u8>>) -> T,
+    /// The place of a NAL unit in its picture; `None` when it is not a slice.
+    pub(crate) slice_of: fn(&[u8]) -> Option<SlicePlace>,
+    /// The access unit of a timestamp and its NAL units, and whether its start
+    /// is known or taken to be there.
+    pub(crate) make_unit: fn(u32, Vec<Vec<u8>>, bool) -> T,
 }
 
 type PayloadParser = for<'a> fn(&ParseContext<'a>, &mut Vec<Damage>) -> Result<PayloadStep<'a>>;
 
 const UNFINISHED_WHAT: &str = "access unit with an incomplete run of fragmentation units";
 const GAP_ONLY_WHAT: &str = "RTP packet run (lost)";
+const UNPROVEN_WHAT: &str =
+    "access unit delivered from its first slice (what precedes it may be lost)";
 
 /// The clock of both NAL-unit payload formats (RFC 6184 §8.1, RFC 7798 §7.1),
 /// so a report can name a unit by its RTP timestamp.
@@ -109,6 +145,10 @@ fn named_unit_dropped(what: &'static str, index: usize, timestamp: u32) -> Damag
 /// The unit under construction.
 #[derive(Default)]
 struct OpenUnit {
+    /// What is known of its start; `None` while nothing of it has arrived.
+    head: Option<UnitHead>,
+    /// Where its first packet is in the input.
+    first: usize,
     timestamp: Option<u32>,
     nals: Vec<Vec<u8>>,
     /// The NAL unit whose fragments are arriving.
@@ -157,21 +197,24 @@ impl OpenUnit {
 
 /// Reassemble access units from whole RTP packets in sequence order.
 ///
-/// A unit ends at a marker bit or a timestamp change. A unit a sequence gap
-/// damaged, or whose start may be among the lost packets, is discarded whole and
-/// reported by its timestamp; [`super::boundary`] has the rule. Every gap gives
-/// at least one report, at the packet that revealed it. A packet with an empty
+/// `boundaries` says what is known before the first packet. A unit ends at a
+/// marker bit or a timestamp change. A unit a sequence gap damaged is discarded
+/// whole and reported by its timestamp, and so is the unit after a gap unless
+/// its slices are all there; [`super::boundary`] has the rule. One delivered
+/// though something before its slices may be missing is reported at a lower
+/// severity. Every gap gives at least one report, at the packet that revealed
+/// it. A packet with an empty
 /// payload is received, not lost: it advances the sequence tracking and
 /// carries no media. A unit whose fragments do not form whole NAL units is
 /// discarded and reported the same way.
 pub(crate) fn reassemble_with<T>(
     packets: &[Vec<u8>],
+    mut boundaries: UnitBoundaries,
     format: &NalFormat<T>,
 ) -> Result<Reassembly<T>> {
     let mut damage: Vec<Damage> = Vec::new();
     let mut units: Vec<T> = Vec::new();
     let mut open = OpenUnit::default();
-    let mut boundaries = UnitBoundaries::new();
     let mut last_seq: Option<u16> = None;
     let mut discarded_ts: Option<u32> = None;
     let mut unreported_gap: Option<usize> = None;
@@ -196,8 +239,8 @@ pub(crate) fn reassemble_with<T>(
         if payload.is_empty() {
             continue;
         }
-        let headless = boundaries.received(timestamp, hdr.marker, (format.unit_start)(payload));
-        if headless && discarded_ts != Some(timestamp) {
+        let head = boundaries.received(timestamp, hdr.marker, (format.unit_start)(payload));
+        if head == UnitHead::Lost && discarded_ts != Some(timestamp) {
             damage.push(named_unit_dropped(format.gap_what, index, timestamp));
             discarded_ts = Some(timestamp);
             unreported_gap = None;
@@ -210,6 +253,9 @@ pub(crate) fn reassemble_with<T>(
         }
         if discarded_ts == Some(timestamp) {
             continue;
+        }
+        if open.head.is_none() {
+            (open.head, open.first) = (Some(head), index);
         }
         open.timestamp = Some(timestamp);
         let step = (format.parse_payload)(&ParseContext { index, payload }, &mut damage)?;
@@ -256,6 +302,23 @@ fn close<T>(
     if ended.fragments.is_some() {
         damage.push(named_unit_dropped(UNFINISHED_WHAT, index, timestamp));
     } else if !ended.nals.is_empty() {
-        units.push((format.make_unit)(timestamp, ended.nals));
+        let head = ended.head.unwrap_or(UnitHead::Whole);
+        if !is_delivered(head, &ended.nals, format.slice_of) {
+            damage.push(named_unit_dropped(format.gap_what, ended.first, timestamp));
+            return;
+        }
+        let unproven = head == UnitHead::Unproven;
+        if unproven {
+            damage.push(
+                Damage::new(
+                    DamageKind::MediaUnitDamaged,
+                    Severity::Informational,
+                    UNPROVEN_WHAT,
+                )
+                .with_ordinal(ended.first as u64)
+                .with_media_time(MediaTimeRange::at(VIDEO_CLOCK, i64::from(timestamp))),
+            );
+        }
+        units.push((format.make_unit)(timestamp, ended.nals, !unproven));
     }
 }
