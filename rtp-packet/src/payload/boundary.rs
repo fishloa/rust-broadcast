@@ -15,7 +15,7 @@
 //! - **lost** when that packet continues the open unit (same timestamp) or says
 //!   itself that it is not a unit's first ([`UnitStart::Continues`]);
 //! - **whole** when the packet opens a unit by definition
-//!   ([`UnitStart::Opens`]); when the last lost packet is known to have ended
+//!   ([`UnitStart::Opens`], [`UnitHead::Delimited`]); when the last lost packet is known to have ended
 //!   its unit; or when exactly one packet was lost while a unit was open, in a
 //!   stream seen to mark its unit ends: the lost packet is then the open unit's
 //!   last one, so nothing of the next unit is missing;
@@ -32,6 +32,12 @@
 //! because nothing says whether anything is. With another first slice, or one
 //! too short to read, it is discarded.
 //!
+//! A unit without slices is delivered, and reported, if it holds what goes before
+//! slices: a sender may give parameter sets a packet and marker of their own.
+//!
+//! Every loss since the last packet that carried media counts, whatever arrived
+//! in between without any (padding, a keep-alive).
+//!
 //! What this cannot see: a parameter set that changed in the gap. The slices are
 //! then delivered with the old set of the same id in force, and decode wrongly
 //! until the next set arrives.
@@ -41,9 +47,21 @@
 //! forbids relying on it).
 //!
 //! The first packet of a source has no predecessor, so nothing shows a loss
-//! before it ([`UnitHead::First`]), unless it opens a unit by definition. Its unit is discarded when it holds slices
-//! and none of them is the picture's first, and delivered without a report
-//! otherwise.
+//! before it ([`UnitHead::First`]). Its unit is discarded when it holds slices
+//! without a delimiter in front, and none of them is the picture's first; it is
+//! delivered without a report otherwise.
+//!
+//! # Field pictures
+//!
+//! An H.264 sender may put both fields of a frame in one unit, under one
+//! timestamp and marker, and a delimiter in front of each. When the first field
+//! is lost the second looks like a picture of its own, delimiter and first slice
+//! included. So where a stream has units of two pictures, a unit with an unproven
+//! or a delimited start that holds one picture is delivered only if that picture
+//! is a frame. Telling a frame from a field takes the parameter sets:
+//! `transmux`'s depacketiser has them. The whole-buffer readers here do not, look
+//! for units of two pictures in the whole input, and discard any such unit when
+//! they find one.
 //!
 //! # Arbitrary slice order
 //!
@@ -90,6 +108,10 @@ pub enum UnitHead {
     Whole,
     /// The unit is the source's first: a loss before it would leave no trace.
     First,
+    /// Packets were lost before this one, and an access unit delimiter opens it:
+    /// nothing before it is missing, unless it is the second of two fields in one
+    /// unit.
+    Delimited,
     /// Packets were lost before this one and may have been of this unit.
     Unproven,
     /// The unit is known to lack something before the packet.
@@ -103,6 +125,7 @@ impl UnitHead {
         match self {
             Self::Whole => "whole",
             Self::First => "first of its source",
+            Self::Delimited => "delimited",
             Self::Unproven => "unproven",
             Self::Lost => "lost",
         }
@@ -148,14 +171,16 @@ impl UnitBoundaries {
         }
     }
 
-    /// Note that `packets` packets are missing before the next one.
+    /// Note that `packets` packets are missing before the next one. Losses add up
+    /// until a packet that carries media is [`received`](Self::received).
     ///
     /// `last_ended_unit` is the marker bit of the last missing packet where it
     /// is known, for a packet that arrived but could not be used.
     pub fn lost(&mut self, packets: u16, last_ended_unit: Option<bool>) {
         self.first_unit_ended = true;
+        let before = self.loss.map_or(0, |loss| loss.packets);
         self.loss = Some(Loss {
-            packets,
+            packets: before.saturating_add(packets),
             last_ended_unit,
         });
     }
@@ -173,11 +198,8 @@ impl UnitBoundaries {
             None if self.started => UnitHead::Whole,
             None => match judged {
                 Some(head) => head,
-                None => match start {
-                    UnitStart::Opens => UnitHead::Whole,
-                    UnitStart::MayOpen => UnitHead::First,
-                    UnitStart::Continues => UnitHead::Lost,
-                },
+                None if start == UnitStart::Continues => UnitHead::Lost,
+                None => UnitHead::First,
             },
         };
         if loss.is_none() {
@@ -217,12 +239,13 @@ impl UnitBoundaries {
         if self.open == Some(timestamp) || start == UnitStart::Continues {
             return UnitHead::Lost;
         }
-        let whole = start == UnitStart::Opens
-            || loss
-                .last_ended_unit
-                .unwrap_or_else(|| self.open.is_some() && loss.packets == 1 && self.marks_ends());
+        let whole = loss
+            .last_ended_unit
+            .unwrap_or_else(|| self.open.is_some() && loss.packets == 1 && self.marks_ends());
         if whole {
             UnitHead::Whole
+        } else if start == UnitStart::Opens {
+            UnitHead::Delimited
         } else {
             UnitHead::Unproven
         }
@@ -277,8 +300,8 @@ mod tests {
     #[test]
     fn the_payload_and_a_readable_lost_marker_decide_before_the_count() {
         for (packets, ended, start, head) in [
-            (2, None, UnitStart::Opens, UnitHead::Whole),
-            (2, Some(false), UnitStart::Opens, UnitHead::Whole),
+            (2, None, UnitStart::Opens, UnitHead::Delimited),
+            (2, Some(false), UnitStart::Opens, UnitHead::Delimited),
             (2, Some(true), UnitStart::MayOpen, UnitHead::Whole),
             (1, Some(false), UnitStart::MayOpen, UnitHead::Unproven),
             (1, None, UnitStart::Continues, UnitHead::Lost),
@@ -330,7 +353,7 @@ mod tests {
     #[test]
     fn a_first_packet_is_a_start_unless_it_says_otherwise() {
         for (start, head) in [
-            (UnitStart::Opens, UnitHead::Whole),
+            (UnitStart::Opens, UnitHead::First),
             (UnitStart::MayOpen, UnitHead::First),
             (UnitStart::Continues, UnitHead::Lost),
         ] {
@@ -340,6 +363,24 @@ mod tests {
         let _ = b.received(A, false, UnitStart::MayOpen);
         let second = b.received(A, true, UnitStart::Continues);
         assert_eq!(second, UnitHead::Whole);
+    }
+
+    #[test]
+    fn losses_add_up_until_media_arrives() {
+        let mut b = marked_and_open();
+        b.lost(1, None);
+        b.lost(1, None);
+        let head = b.received(C, true, UnitStart::MayOpen);
+        assert_eq!(head, UnitHead::Unproven);
+
+        let mut b = marked_and_open();
+        b.lost(u16::MAX, Some(false));
+        b.lost(1, Some(true));
+        let head = b.received(C, false, UnitStart::MayOpen);
+        assert_eq!(head, UnitHead::Whole, "the last one ended its unit");
+        b.lost(1, None);
+        let next = b.received(A, false, UnitStart::MayOpen);
+        assert_eq!(next, UnitHead::Whole, "counted from the last media packet");
     }
 
     #[test]
@@ -372,6 +413,7 @@ mod tests {
         assert_eq!(UnitStart::Continues.to_string(), "continues the unit");
         assert_eq!(UnitHead::Whole.to_string(), "whole");
         assert_eq!(UnitHead::First.to_string(), "first of its source");
+        assert_eq!(UnitHead::Delimited.to_string(), "delimited");
         assert_eq!(UnitHead::Unproven.to_string(), "unproven");
         assert_eq!(UnitHead::Lost.to_string(), "lost");
     }

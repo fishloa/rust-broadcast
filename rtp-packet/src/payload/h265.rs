@@ -19,7 +19,7 @@
 //! verbatim; the TSCI extension inside it (§4.5) is not interpreted.
 
 use super::boundary::{UnitBoundaries, UnitHead, UnitStart};
-use super::nal::{self, FragHeader, NalFormat, ParseContext, PayloadStep, SlicePlace};
+use super::nal::{self, FragHeader, NalFormat, NalRole, ParseContext, PayloadStep, SlicePlace};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
 use alloc::format;
@@ -61,6 +61,9 @@ pub const NAL_TYPE_PPS: u8 = 34;
 /// Access unit delimiter, `AUD_NUT` (ITU-T H.265 Table 7-1), always the first
 /// NAL unit of its access unit (§7.4.2.4.4).
 pub const NAL_TYPE_AUD: u8 = 35;
+/// Supplemental enhancement information before the slices, `PREFIX_SEI_NUT`
+/// (ITU-T H.265 Table 7-1).
+pub const NAL_TYPE_PREFIX_SEI: u8 = 39;
 /// The payload header and FU header that lead every FU payload.
 pub const FU_HEADER_LEN: usize = NAL_HEADER_LEN + 1;
 /// Width of an aggregation unit's NALU size field (RFC 7798 §4.4.2).
@@ -864,7 +867,8 @@ fn reassemble_with(
             gap_what: GAP_WHAT,
             unit_start,
             parse_payload: payload_step,
-            slice_of,
+            role,
+            pairs_fields: false,
             make_unit: |timestamp, nals, start_known| {
                 let headers = || nals.iter().filter_map(|nal| PayloadHeader::parse(nal).ok());
                 let holds = |kind| headers().any(|header| header.unit_type == kind);
@@ -911,11 +915,19 @@ pub fn unit_start(payload: &[u8]) -> UnitStart {
     }
 }
 
-/// The place of a NAL unit's slice segment in its picture (ITU-T H.265 §7.3.6.1
-/// `first_slice_segment_in_pic_flag`); `None` for a NAL unit that holds none.
-fn slice_of(nal: &[u8]) -> Option<SlicePlace> {
-    let header = PayloadHeader::parse(nal).ok()?;
-    (header.unit_type <= NAL_TYPE_VCL_LAST).then(|| nal::slice_place(&nal[NAL_HEADER_LEN..]))
+/// What a NAL unit is to its picture: a slice segment, placed by its
+/// `first_slice_segment_in_pic_flag` (ITU-T H.265 §7.3.6.1), or one of those
+/// §7.4.2.4.4 puts before the slices. The fields of a frame are pictures, and
+/// access units, of their own.
+fn role(nal: &[u8]) -> NalRole {
+    let Ok(header) = PayloadHeader::parse(nal) else {
+        return NalRole::Other;
+    };
+    match header.unit_type {
+        0..=NAL_TYPE_VCL_LAST => NalRole::Slice(nal::slice_place(&nal[NAL_HEADER_LEN..])),
+        NAL_TYPE_VPS..=NAL_TYPE_AUD | NAL_TYPE_PREFIX_SEI => NalRole::BeforeSlices,
+        _ => NalRole::Other,
+    }
 }
 
 /// The units of an aggregation packet that do not parse as a whole (fewer than two units,

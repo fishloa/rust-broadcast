@@ -23,13 +23,13 @@ const NAL_PPS: u8 = 8;
 const REF_IDC: u8 = 3;
 const FRAME_ORDER: [u32; 13] = [0, 2, 1, 4, 3, 6, 5, 8, 7, 10, 9, 12, 11];
 
-fn nal(t: u8, rbsp: Vec<u8>) -> Vec<u8> {
+pub(crate) fn nal(t: u8, rbsp: Vec<u8>) -> Vec<u8> {
     let mut v = vec![(REF_IDC << 5) | t];
     v.extend(rbsp);
     v
 }
 
-fn sps() -> Vec<u8> {
+pub(crate) fn sps() -> Vec<u8> {
     let mut w = BitWriter::new();
     w.u(8, 77);
     w.u(8, 0);
@@ -61,7 +61,7 @@ fn sps() -> Vec<u8> {
     nal(NAL_SPS, w.trailing())
 }
 
-fn pps() -> Vec<u8> {
+pub(crate) fn pps() -> Vec<u8> {
     let mut w = BitWriter::new();
     w.ue(0);
     w.ue(0);
@@ -106,7 +106,7 @@ fn rtp(seq: u16, ts: u32, nal: &[u8]) -> Vec<u8> {
     p
 }
 
-fn config() -> CodecConfig {
+pub(crate) fn config() -> CodecConfig {
     CodecConfig::Avc {
         config: AVCConfigurationBox::new(AVCDecoderConfigurationRecord {
             configuration_version: 1,

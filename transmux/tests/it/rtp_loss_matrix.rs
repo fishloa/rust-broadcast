@@ -35,6 +35,71 @@ struct Capture {
     packets: Vec<Vec<u8>>,
     units: Vec<Unit>,
     unit_of: Vec<usize>,
+    /// Units that are one field of a frame.
+    lone_fields: BTreeSet<usize>,
+    /// Packets without a payload sent between the capture's own: the packet each
+    /// one follows, in order. They take sequence numbers, so the capture's
+    /// packets are renumbered.
+    padding: Vec<usize>,
+}
+
+impl Capture {
+    /// How many sequence numbers after the first an item was sent: a packet of
+    /// the capture by its index, or a padding packet by its own after those.
+    fn offset(&self, item: usize) -> usize {
+        match item.checked_sub(self.packets.len()) {
+            None => item + self.padding.iter().filter(|&&after| after < item).count(),
+            Some(n) => self.padding[n] + 1 + n,
+        }
+    }
+
+    /// The item as sent.
+    fn wire(&self, item: usize) -> Vec<u8> {
+        let after = item
+            .checked_sub(self.packets.len())
+            .map(|n| self.padding[n]);
+        let mut packet = match after {
+            None => self.packets[item].clone(),
+            Some(after) => {
+                // RFC 3550 §5.1: the padding bit, and a last octet that counts.
+                let mut packet = self.packets[after][..RTP_HEADER].to_vec();
+                packet[0] |= 0x20;
+                packet[1] &= 0x7F;
+                packet.extend_from_slice(&[0, 0, 0, 4]);
+                packet
+            }
+        };
+        let base = sequence(&self.packets[0]);
+        let number = base.wrapping_add(u16::try_from(self.offset(item)).expect("short"));
+        packet[2..4].copy_from_slice(&number.to_be_bytes());
+        packet
+    }
+
+    /// The capture's packets sent between two sequence offsets, both excluded.
+    fn between(&self, from: usize, to: usize) -> impl Iterator<Item = usize> + '_ {
+        (0..self.packets.len()).filter(move |&n| (from + 1..to).contains(&self.offset(n)))
+    }
+
+    /// The same capture with a padding packet after about half of its packets.
+    fn padded(mut self, seed: u64) -> Self {
+        let mut random = Random(seed);
+        self.padding = (0..self.packets.len())
+            .filter(|_| random.below(2) == 0)
+            .collect();
+        self
+    }
+
+    /// How many pictures begin in packet `n`.
+    fn pictures_begun_in(&self, n: usize) -> usize {
+        let packet = &self.packets[n..=n];
+        if self.kind != RtpMediaKind::H264 || !starts_a_nal(self.kind, &packet[0]) {
+            return 0;
+        }
+        nals_on_the_wire(self.kind, packet)
+            .iter()
+            .filter(|nal| is_slice(self.kind, nal) && nal[1] & 0x80 != 0)
+            .count()
+    }
 }
 
 fn is_marked(packet: &[u8]) -> bool {
@@ -156,6 +221,8 @@ fn capture_of(
         packets,
         units,
         unit_of,
+        lone_fields: BTreeSet::new(),
+        padding: Vec::new(),
     }
 }
 
@@ -215,7 +282,92 @@ fn sources() -> Vec<Capture> {
     let mut sources = captures();
     sources.push(sliced("sliced", false));
     sources.push(sliced("sliced-delimited", true));
+    for (name, together, delimited) in [
+        ("fields-together", true, false),
+        ("fields-together-delimited", true, true),
+        ("fields-apart", false, false),
+        ("fields-apart-delimited", false, true),
+    ] {
+        sources.push(interlaced(name, together, delimited));
+    }
     sources
+}
+
+/// A stream of field pairs with a frame now and then (PAFF), two slices a
+/// picture, one NAL unit to a packet: no capture here is field coded. Both fields
+/// of a pair in one unit, or each in its own with its own timestamp; with an
+/// access unit delimiter in front of each picture or without.
+fn interlaced(name: &'static str, together: bool, delimited: bool) -> Capture {
+    use crate::rtp_stream_paff::{config, pps, sps};
+    const FRAMES: u32 = 16;
+    const GOP: u32 = 8;
+    const FRAME_TICKS: u32 = 3600;
+    let slice = |frame: u32, field: Option<bool>, first_mb: u64| {
+        let idr = frame % GOP == 0 && field != Some(true);
+        let mut w = crate::bit_writer::BitWriter::new();
+        w.ue(first_mb);
+        w.ue(7);
+        w.ue(0);
+        w.u(4, u64::from(frame % GOP));
+        w.u(1, u64::from(field.is_some()));
+        if let Some(bottom) = field {
+            w.u(1, u64::from(bottom));
+        }
+        if idr {
+            w.ue(u64::from(frame / GOP));
+        }
+        w.u(
+            6,
+            u64::from(frame % GOP * 2 + u32::from(field == Some(true))),
+        );
+        w.ue(1);
+        w.u(16, 0x8000 | u64::from(frame) << 4 | first_mb);
+        crate::rtp_stream_paff::nal(if idr { 5 } else { 1 }, w.trailing())
+    };
+    let mut units: Vec<(u32, Vec<Vec<u8>>)> = Vec::new();
+    let mut lone_fields = BTreeSet::new();
+    for frame in 0..FRAMES {
+        let fields: &[Option<bool>] = match frame % 5 {
+            3 => &[None],
+            _ => &[Some(false), Some(true)],
+        };
+        for (n, &field) in fields.iter().enumerate() {
+            let mut nals = Vec::new();
+            if delimited {
+                nals.push(vec![0x09, 0xF0]);
+            }
+            if frame % GOP == 0 && n == 0 {
+                nals.extend([sps(), pps()]);
+            }
+            nals.extend([slice(frame, field, 0), slice(frame, field, 8)]);
+            let time = (frame + 1) * FRAME_TICKS;
+            match units.last_mut() {
+                Some((_, unit)) if together && n > 0 => unit.extend(nals),
+                _ => {
+                    if field.is_some() && !together {
+                        lone_fields.insert(units.len());
+                    }
+                    let offset = FRAME_TICKS / 2 * u32::try_from(n).expect("0 or 1");
+                    units.push((time + offset, nals));
+                }
+            }
+        }
+    }
+    let mut packets: Vec<Vec<u8>> = Vec::new();
+    for (time, nals) in &units {
+        for (n, nal) in nals.iter().enumerate() {
+            let number = u16::try_from(packets.len()).expect("short");
+            let mut packet = vec![0x80, if n + 1 == nals.len() { 0xE0 } else { 0x60 }];
+            packet.extend_from_slice(&number.to_be_bytes());
+            packet.extend_from_slice(&time.to_be_bytes());
+            packet.extend_from_slice(&[0, 0, 0, 1]);
+            packet.extend_from_slice(nal);
+            packets.push(packet);
+        }
+    }
+    let mut capture = capture_of(name, RtpMediaKind::H264, config(), packets);
+    capture.lone_fields = lone_fields;
+    capture
 }
 
 fn captures() -> Vec<Capture> {
@@ -305,6 +457,9 @@ enum Want {
     Unseen(usize),
     /// Not at all, and named: a slice, or part of one, is missing.
     Dropped,
+    /// Not at all, and named, although its slices arrived: the one picture it
+    /// holds may be the second of two, and nothing received tells.
+    Unclear,
 }
 
 /// Whether `packet` starts at a NAL unit, not inside a fragmented one.
@@ -319,13 +474,27 @@ fn starts_a_nal(kind: RtpMediaKind, packet: &[u8]) -> bool {
 /// What must come of each unit that had a packet arrive, from the packet
 /// positions alone, and the lost packets that have a received one on each side.
 /// `arrived[n]`: whether packet `n` is used; those before the first one used
-/// count as lost.
-fn truth(capture: &Capture, arrived: &[bool]) -> (BTreeMap<usize, Want>, Vec<usize>) {
+/// count as lost. `reads_sets`: whether the reader knows the parameter sets, and
+/// so a field from a frame.
+fn truth(
+    capture: &Capture,
+    arrived: &[bool],
+    reads_sets: bool,
+) -> (BTreeMap<usize, Want>, Vec<usize>) {
     let mut wants = BTreeMap::new();
     let first = arrived.iter().position(|a| *a);
     let last = arrived.iter().rposition(|a| *a);
     let (Some(first), Some(last)) = (first, last) else {
         return (wants, Vec::new());
+    };
+    // Whether the packets lost before `start` are known to be of an earlier unit.
+    let is_known_to_follow = |start: usize| {
+        let lost = (0..start).rev().take_while(|&p| !arrived[p]).count();
+        let before = start - lost;
+        let cut_unit_was_open =
+            before > first && capture.unit_of[before - 1] == capture.unit_of[start - 1];
+        let marker_seen = (first..before).any(|p| arrived[p] && is_marked(&capture.packets[p]));
+        lost == 1 && cut_unit_was_open && marker_seen
     };
     for (n, unit) in capture.units.iter().enumerate() {
         let Some(from) = unit.packets.clone().find(|&p| arrived[p]) else {
@@ -352,19 +521,52 @@ fn truth(capture: &Capture, arrived: &[bool]) -> (BTreeMap<usize, Want>, Vec<usi
             || (capture.kind == RtpMediaKind::H264 && unit.nals[0][0] & 0x1F == 9)
         {
             Want::Whole
+        } else if is_known_to_follow(start) {
+            Want::Whole
         } else {
-            let lost = (0..start).rev().take_while(|&p| !arrived[p]).count();
-            let before = start - lost;
-            let cut_unit_was_open =
-                before > first && capture.unit_of[before - 1] == capture.unit_of[start - 1];
-            let marker_seen = (first..before).any(|p| arrived[p] && is_marked(&capture.packets[p]));
-            if lost == 1 && cut_unit_was_open && marker_seen {
-                Want::Whole
-            } else {
-                Want::Unproven
-            }
+            Want::Unproven
         };
         wants.insert(n, want);
+    }
+    let pictures = |n: usize| -> usize {
+        let packets = capture.units[n].packets.clone();
+        packets
+            .filter(|&p| arrived[p])
+            .map(|p| capture.pictures_begun_in(p))
+            .sum()
+    };
+    let is_proven = |n: usize| {
+        let start = capture.units[n].packets.start;
+        start == first || arrived[start - 1] || is_known_to_follow(start)
+    };
+    // What a stream reader has to have seen of lone fields: one known whole, that
+    // is not the first unit, before it gives up waiting.
+    let shows_lone_fields = |m: usize| {
+        capture.lone_fields.contains(&m)
+            && capture.units[m].packets.start > first
+            && wants.get(&m) == Some(&Want::Whole)
+            && is_proven(m)
+    };
+    let units_hold_two = (0..capture.units.len()).any(|n| pictures(n) > 1);
+    let unclear: Vec<usize> = wants
+        .iter()
+        .filter(|&(&n, want)| {
+            let is_judged = match want {
+                Want::Whole => !is_proven(n),
+                Want::Unproven | Want::From(_) => true,
+                _ => false,
+            };
+            let tells = if reads_sets {
+                !capture.lone_fields.contains(&n) || (0..=n + 16).any(shows_lone_fields)
+            } else {
+                !units_hold_two
+            };
+            is_judged && pictures(n) == 1 && !tells
+        })
+        .map(|(&n, _)| n)
+        .collect();
+    for n in unclear {
+        wants.insert(n, Want::Unclear);
     }
     let inner = (first..last).filter(|&n| !arrived[n]).collect();
     (wants, inner)
@@ -397,6 +599,9 @@ struct Tally {
     corrupt: usize,
     /// Units emitted whole with a report that their start is unproven.
     unproven: usize,
+    /// Units dropped with all their slices, because the picture they hold may be
+    /// the second of two.
+    unclear: usize,
     /// Units without their prefix because the capture's own first packet went:
     /// nothing shows it.
     unseen: usize,
@@ -425,7 +630,7 @@ struct Outcome {
 impl Tally {
     fn add(&mut self, capture: &Capture, arrived: &[bool], outcome: &Outcome) {
         self.runs += 1;
-        let (wants, inner_losses) = truth(capture, arrived);
+        let (wants, inner_losses) = truth(capture, arrived, !outcome.own_sets_only);
         let mut emitted: BTreeMap<u32, (&[u8], bool)> = BTreeMap::new();
         for (ts, data, is_sync) in &outcome.units {
             let twice = emitted.insert(*ts, (data, *is_sync));
@@ -442,6 +647,7 @@ impl Tally {
                 match want {
                     Want::Whole | Want::Unproven => self.whole_lost += 1,
                     Want::From(_) | Want::Unseen(_) => self.without_prefix_lost += 1,
+                    Want::Unclear => self.unclear += 1,
                     Want::Dropped => {}
                 }
                 self.unreported += usize::from(!dropped);
@@ -455,7 +661,7 @@ impl Tally {
                 }
                 _ => unit.nals.clone(),
             };
-            if want == Want::Dropped || data != length_prefixed(&nals) {
+            if matches!(want, Want::Dropped | Want::Unclear) || data != length_prefixed(&nals) {
                 self.corrupt += 1;
                 continue;
             }
@@ -463,7 +669,7 @@ impl Tally {
                 Want::From(_) => self.without_prefix += 1,
                 Want::Unseen(_) => self.unseen += 1,
                 Want::Unproven => self.unproven += 1,
-                Want::Whole | Want::Dropped => {}
+                Want::Whole | Want::Dropped | Want::Unclear => {}
             }
             let reported = matches!(want, Want::From(_) | Want::Unproven);
             self.unreported += usize::from(reported && !unproven);
@@ -500,8 +706,8 @@ fn stream(capture: &Capture, order: &[usize], tally: &mut Tally) -> Outcome {
         test_harness::collect::rtp_limits(),
     );
     let mut samples = Vec::new();
-    for &n in order {
-        samples.extend(depack.push(TRACK, &capture.packets[n]).expect("push"));
+    for &item in order {
+        samples.extend(depack.push(TRACK, &capture.wire(item)).expect("push"));
     }
     samples.extend(depack.flush(TRACK).expect("flush"));
     let mut outcome = Outcome {
@@ -529,7 +735,9 @@ fn stream(capture: &Capture, order: &[usize], tally: &mut Tally) -> Outcome {
             RtpLossEvent::SequenceGap { expected, got, .. } => {
                 let from = usize::from(expected.wrapping_sub(base));
                 let to = usize::from(got.wrapping_sub(base));
-                outcome.in_gaps.extend(from..to);
+                let lost =
+                    (0..capture.packets.len()).filter(|&n| (from..to).contains(&capture.offset(n)));
+                outcome.in_gaps.extend(lost);
             }
             RtpLossEvent::DroppedAccessUnit { pts, .. } => {
                 let ts = u32::try_from(pts).expect("the first timestamp window");
@@ -547,7 +755,7 @@ fn stream(capture: &Capture, order: &[usize], tally: &mut Tally) -> Outcome {
 
 /// The whole-buffer `reassemble_reporting` of the capture's format.
 fn whole_buffer(capture: &Capture, order: &[usize]) -> Outcome {
-    let packets: Vec<Vec<u8>> = order.iter().map(|&n| capture.packets[n].clone()).collect();
+    let packets: Vec<Vec<u8>> = order.iter().map(|&item| capture.wire(item)).collect();
     let (units, damage): (Vec<_>, Vec<Damage>) = match capture.kind {
         RtpMediaKind::H265 => {
             let r = rtp_packet::payload::h265::reassemble_reporting(&packets).expect("reassemble");
@@ -580,7 +788,8 @@ fn whole_buffer(capture: &Capture, order: &[usize]) -> Outcome {
     for report in &damage {
         let at = usize::try_from(report.location().ordinal().expect("placed")).expect("index");
         if at > 0 {
-            outcome.in_gaps.extend(order[at - 1] + 1..order[at]);
+            let (from, to) = (capture.offset(order[at - 1]), capture.offset(order[at]));
+            outcome.in_gaps.extend(capture.between(from, to));
         }
         if let Some(time) = report.location().media_time() {
             let ts = u32::try_from(time.start()).expect("a raw timestamp");
@@ -598,69 +807,128 @@ fn without(capture: &Capture, lost: std::ops::Range<usize>) -> (Vec<usize>, Vec<
     let arrived: Vec<bool> = (0..capture.packets.len())
         .map(|n| !lost.contains(&n))
         .collect();
-    let order = (0..arrived.len()).filter(|&n| arrived[n]).collect();
+    let mut order: Vec<usize> = (0..arrived.len())
+        .filter(|&n| arrived[n])
+        .chain(arrived.len()..arrived.len() + capture.padding.len())
+        .collect();
+    order.sort_by_key(|&item| capture.offset(item));
     (order, arrived)
 }
 
-/// `(capture, whole units reported as unproven when 1, 2 or 3 packets are lost
-/// together)`, summed over every position.
-///
-/// One packet: each single-packet unit followed by another (the lost packet
-/// could as well be the start of the next: 1, 0, 158, 134 and 134 of them),
-/// plus the last packet of the capture's first unit, lost before any marker has
-/// shown that this stream marks its unit ends.
-///
-/// Two or three packets: every unit but the first, once, when the loss ends
-/// right before it: nothing says whether it had an earlier packet.
-const UNPROVEN: [(&str, [usize; 3]); 7] = [
-    ("hevc/ffmpeg-hevc-bframes", [2, 74, 74]),
-    ("hevc/gpac-hevc-bframes", [1, 74, 74]),
-    ("ippp", [159, 179, 179]),
-    ("ibbbp-pyramid", [135, 179, 179]),
-    ("ibbbp-nopyramid", [135, 179, 179]),
-    ("sliced", [1, 11, 11]),
-    ("sliced-delimited", [0, 0, 0]),
-];
-
-/// Units that lost their parameter sets and nothing else: each IDR or IRAP
-/// picture but the first that has them in a packet of their own, once per run
-/// length (the loss ends with that packet). GPAC sends them in the SDP only. In
-/// the sliced stream each set is a packet, and so is each delimiter.
-const WITHOUT_PREFIX: [(&str, [usize; 3]); 7] = [
-    ("hevc/ffmpeg-hevc-bframes", [2, 2, 2]),
-    ("hevc/gpac-hevc-bframes", [0, 0, 0]),
-    ("ippp", [3, 3, 3]),
-    ("ibbbp-pyramid", [3, 3, 3]),
-    ("ibbbp-nopyramid", [3, 3, 3]),
-    ("sliced", [1, 2, 2]),
-    ("sliced-delimited", [11, 12, 13]),
-];
-
-/// The one loss nothing on the wire shows: the first packet of the capture,
-/// parameter sets in an aggregation packet of their own (in the sliced stream
-/// its first ones).
-const UNSEEN: [(&str, [usize; 3]); 7] = [
-    ("hevc/ffmpeg-hevc-bframes", [1, 0, 0]),
-    ("hevc/gpac-hevc-bframes", [0, 0, 0]),
-    ("ippp", [1, 0, 0]),
-    ("ibbbp-pyramid", [1, 0, 0]),
-    ("ibbbp-nopyramid", [1, 0, 0]),
-    ("sliced", [1, 1, 1]),
-    ("sliced-delimited", [1, 1, 1]),
-];
-
-fn pinned(table: &[(&str, [usize; 3])], capture: &Capture, lost: usize) -> usize {
-    table
-        .iter()
-        .find(|(name, _)| *name == capture.name)
-        .expect("every capture is pinned")
-        .1[lost - 1]
+/// What must come of the units next to a loss when 1, 2 or 3 packets are lost
+/// together, summed over every position. The rest of a [`Tally`] must be 0.
+struct Pinned {
+    source: &'static str,
+    /// Whole units reported as unproven. One packet: each single-packet unit
+    /// followed by another (the lost packet could as well be the start of the
+    /// next), plus the last packet of the first unit, lost before any marker has
+    /// shown that this stream marks its unit ends. Two or three: every unit but
+    /// the first, once, when the loss ends right before it.
+    unproven: [usize; 3],
+    /// Units that lost only what precedes their slices: each random-access
+    /// picture but the first that has its parameter sets in packets of their own,
+    /// and each picture with a delimiter in one.
+    without_prefix: [usize; 3],
+    /// The same for the first unit, whose loss nothing on the wire shows.
+    unseen: [usize; 3],
+    /// Units dropped with all their slices, because they hold one picture that
+    /// may be the second of two.
+    unclear: [usize; 3],
 }
 
-fn every_adjacent_loss(run: impl Fn(&Capture, &[usize], &mut Tally) -> Outcome, what: &str) {
+const fn pinned(
+    source: &'static str,
+    unproven: [usize; 3],
+    without_prefix: [usize; 3],
+    unseen: [usize; 3],
+    unclear: [usize; 3],
+) -> Pinned {
+    Pinned {
+        source,
+        unproven,
+        without_prefix,
+        unseen,
+        unclear,
+    }
+}
+
+const NONE: [usize; 3] = [0; 3];
+
+/// Sources whose units hold one picture: both readers.
+const ONE_PICTURE: [Pinned; 7] = [
+    pinned(
+        "hevc/ffmpeg-hevc-bframes",
+        [2, 74, 74],
+        [2; 3],
+        [1, 0, 0],
+        NONE,
+    ),
+    pinned("hevc/gpac-hevc-bframes", [1, 74, 74], NONE, NONE, NONE),
+    pinned("ippp", [159, 179, 179], [3; 3], [1, 0, 0], NONE),
+    pinned("ibbbp-pyramid", [135, 179, 179], [3; 3], [1, 0, 0], NONE),
+    pinned("ibbbp-nopyramid", [135, 179, 179], [3; 3], [1, 0, 0], NONE),
+    pinned("sliced", [1, 11, 11], [1, 2, 2], [1; 3], NONE),
+    pinned("sliced-delimited", NONE, [11, 12, 13], [1; 3], NONE),
+];
+
+/// Field-coded sources. The streaming reader knows the parameter sets, so what
+/// it gives up is a lone field before the stream has shown how it sends them.
+const FIELDS_STREAMED: [Pinned; 4] = [
+    pinned("fields-together", [1, 15, 15], [1, 2, 2], [1, 1, 0], NONE),
+    pinned(
+        "fields-together-delimited",
+        NONE,
+        [15, 16, 17],
+        [1, 1, 1],
+        NONE,
+    ),
+    pinned("fields-apart", [1, 28, 28], [1, 2, 2], [1, 1, 0], NONE),
+    pinned(
+        "fields-apart-delimited",
+        NONE,
+        [28, 29, 30],
+        [1, 1, 1],
+        NONE,
+    ),
+];
+
+/// The whole-buffer reader does not, so with fields together it gives up every
+/// frame behind an unproven start; with fields apart it has no doubt.
+const FIELDS_BUFFERED: [Pinned; 4] = [
+    pinned("fields-together", [1, 12, 12], NONE, [1, 1, 0], [1, 5, 5]),
+    pinned(
+        "fields-together-delimited",
+        NONE,
+        [12, 12, 12],
+        [1, 1, 1],
+        [3, 7, 8],
+    ),
+    pinned("fields-apart", [1, 28, 28], [1, 2, 2], [1, 1, 0], NONE),
+    pinned(
+        "fields-apart-delimited",
+        NONE,
+        [28, 29, 30],
+        [1, 1, 1],
+        NONE,
+    ),
+];
+
+/// Lose every packet, adjacent pair and adjacent triple of `sources` in turn.
+fn every_adjacent_loss(
+    sources: Vec<Capture>,
+    lengths: std::ops::RangeInclusive<usize>,
+    fields: &[Pinned],
+    what: &str,
+    run: impl Fn(&Capture, &[usize], &mut Tally) -> Outcome,
+) {
     let mut failures = Vec::new();
-    for capture in sources() {
-        for lost in 1..=3 {
+    for capture in sources {
+        let pinned = ONE_PICTURE
+            .iter()
+            .chain(fields)
+            .find(|pinned| pinned.source == capture.name)
+            .expect("every source is pinned");
+        for lost in lengths.clone() {
             let mut tally = Tally::default();
             for at in 0..=capture.packets.len() - lost {
                 let (order, arrived) = without(&capture, at..at + lost);
@@ -670,9 +938,10 @@ fn every_adjacent_loss(run: impl Fn(&Capture, &[usize], &mut Tally) -> Outcome, 
             println!("{what} {} x{lost}: {tally:?}", capture.name);
             let want = Tally {
                 runs: capture.packets.len() + 1 - lost,
-                unproven: pinned(&UNPROVEN, &capture, lost),
-                without_prefix: pinned(&WITHOUT_PREFIX, &capture, lost),
-                unseen: pinned(&UNSEEN, &capture, lost),
+                unproven: pinned.unproven[lost - 1],
+                without_prefix: pinned.without_prefix[lost - 1],
+                unseen: pinned.unseen[lost - 1],
+                unclear: pinned.unclear[lost - 1],
                 ..Tally::default()
             };
             if tally != want {
@@ -685,12 +954,36 @@ fn every_adjacent_loss(run: impl Fn(&Capture, &[usize], &mut Tally) -> Outcome, 
 
 #[test]
 fn every_adjacent_loss_costs_the_stream_only_what_it_must() {
-    every_adjacent_loss(stream, "stream");
+    every_adjacent_loss(sources(), 1..=3, &FIELDS_STREAMED, "stream", stream);
 }
 
 #[test]
 fn every_adjacent_loss_costs_the_whole_buffer_reader_the_same() {
-    every_adjacent_loss(|capture, order, _| whole_buffer(capture, order), "buffer");
+    let run = |capture: &Capture, order: &[usize], _: &mut Tally| whole_buffer(capture, order);
+    every_adjacent_loss(sources(), 1..=3, &FIELDS_BUFFERED, "buffer", run);
+}
+
+fn padded_sources() -> Vec<Capture> {
+    (0..)
+        .zip(sources())
+        .map(|(seed, source)| source.padded(seed))
+        .collect()
+}
+
+/// Padding between the lost packets, or anywhere, changes nothing: the pairs
+/// include every last packet of a unit lost with the first of the next, and a
+/// padding packet received between them.
+#[test]
+fn padding_between_the_lost_packets_hides_none_from_the_stream() {
+    let (sources, fields) = (padded_sources(), &FIELDS_STREAMED);
+    every_adjacent_loss(sources, 1..=2, fields, "padded stream", stream);
+}
+
+#[test]
+fn padding_between_the_lost_packets_hides_none_from_the_whole_buffer_reader() {
+    let run = |capture: &Capture, order: &[usize], _: &mut Tally| whole_buffer(capture, order);
+    let (sources, fields) = (padded_sources(), &FIELDS_BUFFERED);
+    every_adjacent_loss(sources, 1..=2, fields, "padded buffer", run);
 }
 
 /// A 64-bit linear congruential generator, so a failing seed reproduces.
@@ -710,10 +1003,11 @@ impl Random {
 /// reorder buffer holds sixteen), and duplicates, all at random.
 #[test]
 fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
-    const SEEDS: u64 = 150;
+    const SEEDS: u64 = 60;
     const DELAY: usize = 8;
     let (mut total, mut late_starts) = (Tally::default(), 0);
-    let captures = sources();
+    let mut captures = sources();
+    captures.extend(padded_sources());
     for capture in &captures {
         for seed in 0..SEEDS {
             let mut random = Random(seed);
@@ -729,14 +1023,20 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
                 arrived[count - 1 - random.below(12)] = false;
             }
             let mut arrivals: Vec<(usize, usize)> = Vec::new();
+            for item in 0..capture.padding.len() {
+                let item = count + item;
+                arrivals.push((capture.offset(item) + random.below(DELAY), item));
+            }
             for n in (0..count).filter(|&n| arrived[n]) {
-                arrivals.push((n + random.below(DELAY), n));
+                arrivals.push((capture.offset(n) + random.below(DELAY), n));
                 if random.below(10) == 0 {
-                    arrivals.push((n + random.below(2 * DELAY), n));
+                    arrivals.push((capture.offset(n) + random.below(2 * DELAY), n));
                 }
             }
             arrivals.sort_by_key(|&(when, _)| when);
-            let order: Vec<usize> = arrivals.into_iter().map(|(_, n)| n).collect();
+            let mut order: Vec<usize> = arrivals.into_iter().map(|(_, n)| n).collect();
+            let media = order.iter().position(|&item| item < count).expect("media");
+            order[..=media].rotate_right(1);
             // Reception starts at the first packet to arrive; one from before it
             // is of no use.
             let start = order[0];
@@ -748,6 +1048,7 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
             let good = Tally {
                 runs: total.runs,
                 without_prefix: total.without_prefix,
+                unclear: total.unclear,
                 unproven: total.unproven,
                 unseen: total.unseen,
                 ..before
@@ -762,6 +1063,7 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
     let want = Tally {
         runs: captures.len() * usize::try_from(SEEDS).expect("small"),
         without_prefix: total.without_prefix,
+        unclear: total.unclear,
         unproven: total.unproven,
         unseen: total.unseen,
         ..Tally::default()
@@ -1338,4 +1640,228 @@ fn aac_depacketiser() -> RtpStreamDepacketiser {
         )],
         test_harness::collect::rtp_limits(),
     )
+}
+
+/// Parameter sets in a packet and marker of their own come back behind a gap, so
+/// the picture that follows them is a sync sample; if they are lost, it is one
+/// only while the track has them.
+#[test]
+fn parameter_sets_of_their_own_come_back_and_decide_about_sync() {
+    let pps = [0x68, 0xEE, 0x3C, 0x80];
+    let CodecConfig::Avc { config: stated, .. } = crate::rtp_stream_paff::config() else {
+        panic!("an AVC config");
+    };
+    let sps = stated.config.sps[0].get().to_vec();
+    let idr = [0x65, 0x88, 0x84, 0x21];
+    let packet = |seq: u16, ts: u32, marker: bool, nal: &[u8]| {
+        let mut packet = slice(seq, ts, marker, true);
+        packet.truncate(RTP_HEADER);
+        packet.extend_from_slice(nal);
+        packet
+    };
+    let run = |received: &[u16]| {
+        let sent = [
+            packet(0, 0, true, &[0x61, 0x9A, 0x01]),
+            packet(1, 3000, true, &[0x61, 0x9A, 0x02]),
+            packet(2, 6000, false, &sps),
+            packet(3, 6000, true, &pps),
+            packet(4, 9000, true, &idr),
+            packet(5, 12_000, true, &[0x61, 0x9A, 0x03]),
+        ];
+        let mut depack = synthetic(4, ROOMY);
+        let mut samples = Vec::new();
+        for &n in received {
+            samples.extend(depack.push(TRACK, &sent[usize::from(n)]).expect("push"));
+        }
+        samples.extend(depack.flush(TRACK).expect("flush"));
+        samples
+            .iter()
+            .map(|s| {
+                (
+                    s.timing.and_then(|t| t.pts()).expect("pts"),
+                    s.flags.is_sync,
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let sets_and_idr = [(6000, false), (9000, true), (12_000, false)];
+    assert_eq!(run(&[0, 1, 2, 3, 4, 5])[2..], sets_and_idr);
+    assert_eq!(run(&[0, 2, 3, 4, 5])[1..], sets_and_idr);
+    // The sets are cut: the picture is whole and nothing explains it.
+    assert_eq!(run(&[0, 1, 2, 4, 5])[2..], [(9000, false), (12_000, false)]);
+    // They are gone without a trace of their own.
+    assert_eq!(run(&[0, 1, 4, 5])[2..], [(9000, false), (12_000, false)]);
+}
+
+/// A copy of a parameter set with zero bytes behind it, as some session
+/// descriptions carry, is the same set.
+#[test]
+fn trailing_zero_bytes_do_not_make_another_parameter_set() {
+    let captures = captures();
+    let Some(capture) = captures.iter().find(|c| c.name == "ippp") else {
+        return;
+    };
+    let mut config = capture.config.clone();
+    let CodecConfig::Avc { config: avc, .. } = &mut config else {
+        panic!("an AVC config");
+    };
+    let mut pps = avc.config.pps[0].get().to_vec();
+    pps.push(0);
+    avc.config.pps[0] = isobmff::AvcPps::new(pps);
+    let mut depack = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TRACK,
+            capture.kind,
+            config,
+            transmux::VIDEO_CLOCK_TIMESCALE,
+        )],
+        test_harness::collect::rtp_limits(),
+    );
+    let sets: Vec<usize> = capture
+        .units
+        .iter()
+        .filter(|unit| unit.is_sync)
+        .map(|unit| unit.packets.start)
+        .collect();
+    let flags = sync_flags(capture, &mut depack, &capture.packets, &sets[1..2]);
+    assert_eq!(flags, vec![Some(true); sets.len()]);
+}
+
+/// `units` of `capture` sent one after the other, 3600 ticks apart, less the
+/// packets whose place in that sequence is in `lost`: the timestamps emitted
+/// before the end of the stream and those after, and the ones dropped.
+fn replay(
+    capture: &Capture,
+    units: &[usize],
+    lost: std::ops::Range<usize>,
+) -> (Vec<i64>, Vec<i64>, Vec<i64>) {
+    let mut depack = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TRACK,
+            capture.kind,
+            capture.config.clone(),
+            transmux::VIDEO_CLOCK_TIMESCALE,
+        )],
+        test_harness::collect::rtp_limits().with_reorder_depth(0),
+    );
+    let times = |samples: Vec<transmux::Sample>| -> Vec<i64> {
+        let pts = samples.iter().map(|s| s.timing.and_then(|t| t.pts()));
+        pts.map(|pts| pts.expect("pts") / 3600).collect()
+    };
+    let mut before = Vec::new();
+    let mut number = 0;
+    for (n, &unit) in units.iter().enumerate() {
+        for packet in &capture.packets[capture.units[unit].packets.clone()] {
+            let mut packet = packet.clone();
+            packet[2..4].copy_from_slice(&u16::try_from(number).expect("short").to_be_bytes());
+            let time = u32::try_from(n * 3600).expect("short");
+            packet[4..8].copy_from_slice(&time.to_be_bytes());
+            if !lost.contains(&number) {
+                before.extend(depack.push(TRACK, &packet).expect("push"));
+            }
+            number += 1;
+        }
+    }
+    let after = depack.flush(TRACK).expect("flush");
+    let mut dropped = Vec::new();
+    while let Some(event) = depack.poll_loss_event() {
+        if let RtpLossEvent::DroppedAccessUnit { pts, .. } = event {
+            dropped.push(pts / 3600);
+        }
+    }
+    (times(before), times(after), dropped)
+}
+
+/// A field alone in its unit behind a loss, in a stream that has not shown yet
+/// how it sends fields, waits with what follows it for a unit that does.
+#[test]
+fn a_lone_field_waits_for_the_stream_to_show_how_it_sends_fields() {
+    const HELD: usize = 16;
+    let together = interlaced("fields-together", true, false);
+    let frames: Vec<usize> = (0..together.units.len())
+        .filter(|&n| together.units[n].nals.len() == 2)
+        .collect();
+    assert_eq!(frames, [3, 13]);
+    let (frame, pair) = (frames[0], 4);
+    // Packets 2 and 3 are the first field of the pair.
+    let replay_together = |units: &[usize]| {
+        let (mut all, after, dropped) = replay(&together, units, 2..4);
+        let emitted_before_the_end = all.len();
+        all.extend(after);
+        (all, dropped, emitted_before_the_end)
+    };
+    let (all, dropped, _) = replay_together(&[frame, pair, frame, pair, frame]);
+    assert_eq!((all, dropped), (vec![0, 2, 3, 4], vec![1]), "a pair tells");
+    let (all, dropped, _) = replay_together(&[frame, pair, frame, frame]);
+    assert_eq!((all, dropped), (vec![0, 2, 3], vec![1]), "nothing told");
+
+    // No more than sixteen units wait.
+    let mut units = vec![frame, pair];
+    units.extend([frame; HELD]);
+    let (all, dropped, before) = replay_together(&units);
+    assert_eq!((all.len(), dropped), (HELD + 1, vec![1]));
+    assert!(before > HELD / 2, "{before} came before the end");
+    units.pop();
+    let (_, _, before) = replay_together(&units);
+    assert!(before <= 1, "{before} while they all wait");
+
+    let apart = interlaced("fields-apart", false, false);
+    let field = *apart.lone_fields.iter().nth(4).expect("a field");
+    let frame = (0..apart.units.len())
+        .find(|n| !apart.lone_fields.contains(n))
+        .expect("a frame");
+    // Packet 3 ended a unit of its own, or began the field's.
+    let units = [frame, frame, field, frame, field, frame];
+    let (mut all, after, dropped) = replay(&apart, &units, 2..4);
+    all.extend(after);
+    assert_eq!((all, dropped), (vec![0, 2, 3, 4, 5], vec![]));
+    let (mut all, after, dropped) = replay(&apart, &units[..4], 2..4);
+    all.extend(after);
+    assert_eq!((all, dropped), (vec![0, 3], vec![2]), "nothing told");
+}
+
+/// Padding inside a unit is no hole in it, and takes part in no fragment.
+#[test]
+fn padding_inside_an_aac_unit_leaves_it_whole() {
+    let packet = |seq: u8, marker: bool, frame: u8, payload: &[u8]| {
+        let mut packet = vec![0x80, if marker { 0xE1 } else { 0x61 }, 0, seq];
+        packet.extend_from_slice(&(u32::from(frame) * 1024).to_be_bytes());
+        packet.extend_from_slice(&[0, 0, 0, 1]);
+        packet.extend_from_slice(payload);
+        packet
+    };
+    let packets = [
+        packet(0, true, 0, &[0, 16, 0, 2 << 3, 1, 2]),
+        packet(1, false, 1, &[0, 16, 0, 4 << 3, 1, 2]),
+        packet(2, false, 1, &[]),
+        packet(3, true, 1, &[0, 16, 0, 4 << 3, 3, 4]),
+        packet(4, true, 2, &[0, 16, 0, 2 << 3, 1, 2]),
+    ];
+    assert_eq!(
+        timestamps(aac_depacketiser(), &packets),
+        (vec![0, 1024, 2048], vec![], vec![])
+    );
+}
+
+/// A stray packet of another source between two losses: the unit that follows is
+/// not the first of a new source but one behind a gap of unknown size.
+#[test]
+fn a_stray_source_between_two_losses_does_not_hide_them() {
+    let run = |next_is_first: bool| {
+        let packets = [
+            slice(0, 0, true, true),
+            slice(1, 3000, false, true),
+            // 2: the end of that unit.
+            from_source(9, 500, 77_000, true, true),
+            // 3: the start of the next one.
+            slice(4, 6000, true, next_is_first),
+            slice(5, 9000, true, true),
+        ];
+        timestamps(synthetic(4, ROOMY), &packets)
+    };
+    let (emitted, dropped, unproven) = run(true);
+    assert!(emitted.contains(&6000) && dropped.contains(&3000));
+    assert_eq!(unproven, [6000]);
+    let (emitted, dropped, _) = run(false);
+    assert!(!emitted.contains(&6000) && dropped.contains(&6000));
 }

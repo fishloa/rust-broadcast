@@ -385,7 +385,9 @@ fn a_unit_with_an_unproven_start_is_judged_by_its_slices() {
         (&[LATER_IDR], None),
         (&[PPS, LATER_IDR], None),
         (&[&[0x26, 0x01], LATER_IDR], None),
-        (&[VPS, SPS, PPS], None),
+        (&[VPS, SPS, PPS], Some(false)),
+        (&[&[0x4E, 0x01, 0x05]], Some(false)),
+        (&[&[0x50, 0x01, 0x05]], None),
     ] {
         let mut packets = vec![rtp(1, 100, true, &BEFORE)];
         for (n, nal) in nals.iter().enumerate() {

@@ -93,23 +93,102 @@ pub(crate) fn slice_place(header: &[u8]) -> SlicePlace {
     }
 }
 
+/// What a NAL unit is to the picture of its access unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum NalRole {
+    /// One of its slices.
+    Slice(SlicePlace),
+    /// Something that goes before the slices: a delimiter, a parameter set, SEI.
+    BeforeSlices,
+    /// Anything else.
+    Other,
+}
+
+impl NalRole {
+    fn slice(self) -> Option<SlicePlace> {
+        match self {
+            Self::Slice(place) => Some(place),
+            _ => None,
+        }
+    }
+}
+
+/// How many of `nals` are the first slice of a picture.
+fn pictures<'a>(nals: impl Iterator<Item = &'a [u8]>, role: fn(&[u8]) -> NalRole) -> usize {
+    nals.filter(|nal| role(nal) == NalRole::Slice(SlicePlace::First))
+        .count()
+}
+
+/// Whether any unit of `packets` holds more than one picture.
+fn has_units_of_two_pictures<T>(packets: &[Vec<u8>], format: &NalFormat<T>) -> Result<bool> {
+    let mut unit = None;
+    let mut count = 0;
+    for (index, packet) in packets.iter().enumerate() {
+        let hdr = RtpPacket::parse(packet)?;
+        if hdr.payload.is_empty() {
+            continue;
+        }
+        if unit != Some(hdr.timestamp) {
+            (unit, count) = (Some(hdr.timestamp), 0);
+        }
+        let context = ParseContext {
+            index,
+            payload: hdr.payload,
+        };
+        count += match (format.parse_payload)(&context, &mut Vec::new())? {
+            PayloadStep::Nals(nals) => pictures(nals.iter().map(Vec::as_slice), format.role),
+            PayloadStep::FragmentStart { header, body, .. } => {
+                let mut nal = Vec::new();
+                header.append_to(&mut nal);
+                nal.extend(body.first());
+                pictures(core::iter::once(nal.as_slice()), format.role)
+            }
+            PayloadStep::Fragment { .. } | PayloadStep::Unsupported => 0,
+        };
+        if count > 1 {
+            return Ok(true);
+        }
+        if hdr.marker {
+            unit = None;
+        }
+    }
+    Ok(false)
+}
+
 /// Whether a unit whose NAL units are `nals` is delivered, given what is known
-/// of its start ([`super::boundary`]).
+/// of its start ([`super::boundary`]). `has_field_pairs`: whether the input has
+/// units of two pictures, asked only when it matters.
 fn is_delivered(
     head: UnitHead,
     nals: &[Vec<u8>],
-    slice_of: fn(&[u8]) -> Option<SlicePlace>,
-) -> bool {
-    let mut slices = nals.iter().filter_map(|nal| slice_of(nal));
-    match head {
-        UnitHead::Whole => true,
+    unit_start: fn(&[u8]) -> UnitStart,
+    role: fn(&[u8]) -> NalRole,
+    has_field_pairs: impl FnOnce() -> Result<bool>,
+) -> Result<bool> {
+    let mut slices = nals.iter().filter_map(|nal| role(nal).slice());
+    let has_its_start = match head {
+        UnitHead::Whole => return Ok(true),
+        UnitHead::Lost => return Ok(false),
         UnitHead::First => {
             let mut slices = slices.peekable();
-            slices.peek().is_none() || slices.any(|place| place != SlicePlace::Later)
+            let is_opened = nals.first().map(|nal| unit_start(nal)) == Some(UnitStart::Opens);
+            // In any order the slices of one picture can come; not so where a
+            // unit holds two.
+            return Ok(match slices.peek() {
+                Some(SlicePlace::Later) if !is_opened => {
+                    slices.any(|place| place != SlicePlace::Later) && !has_field_pairs()?
+                }
+                _ => true,
+            });
         }
-        UnitHead::Unproven => slices.next() == Some(SlicePlace::First),
-        UnitHead::Lost => false,
-    }
+        UnitHead::Delimited => true,
+        UnitHead::Unproven => match slices.next() {
+            Some(place) => place == SlicePlace::First,
+            None => nals.iter().any(|nal| role(nal) == NalRole::BeforeSlices),
+        },
+    };
+    let one_picture = pictures(nals.iter().map(Vec::as_slice), role) == 1;
+    Ok(has_its_start && !(one_picture && has_field_pairs()?))
 }
 
 /// What the shared reassembly needs to know of one payload format.
@@ -120,8 +199,10 @@ pub(crate) struct NalFormat<T> {
     pub(crate) unit_start: fn(&[u8]) -> UnitStart,
     /// One payload's contribution to its unit.
     pub(crate) parse_payload: PayloadParser,
-    /// The place of a NAL unit in its picture; `None` when it is not a slice.
-    pub(crate) slice_of: fn(&[u8]) -> Option<SlicePlace>,
+    /// What a NAL unit is to its picture.
+    pub(crate) role: fn(&[u8]) -> NalRole,
+    /// Whether one unit can hold two pictures, the fields of a frame.
+    pub(crate) pairs_fields: bool,
     /// The access unit of a timestamp and its NAL units, and whether its start
     /// is known or taken to be there.
     pub(crate) make_unit: fn(u32, Vec<Vec<u8>>, bool) -> T,
@@ -228,6 +309,9 @@ pub(crate) fn reassemble_with<T>(
         last_seq = Some(sequence);
         if lost != 0 {
             boundaries.lost(lost, None);
+            if let Some(at) = unreported_gap.take() {
+                damage.push(unit_dropped(GAP_ONLY_WHAT, at));
+            }
             match open.discard() {
                 Some(cut) => {
                     damage.push(named_unit_dropped(format.gap_what, index, cut));
@@ -243,13 +327,13 @@ pub(crate) fn reassemble_with<T>(
         if head == UnitHead::Lost && discarded_ts != Some(timestamp) {
             damage.push(named_unit_dropped(format.gap_what, index, timestamp));
             discarded_ts = Some(timestamp);
-            unreported_gap = None;
+            unreported_gap = unreported_gap.filter(|&at| at != index);
         }
         if let Some(at) = unreported_gap.take() {
             damage.push(unit_dropped(GAP_ONLY_WHAT, at));
         }
         if open.timestamp.is_some_and(|ts| ts != timestamp) {
-            close(&mut open, index, format, &mut units, &mut damage);
+            close(&mut open, index, packets, format, &mut units, &mut damage)?;
         }
         if discarded_ts == Some(timestamp) {
             continue;
@@ -271,7 +355,7 @@ pub(crate) fn reassemble_with<T>(
             continue;
         }
         if hdr.marker && open.fragments.is_none() {
-            close(&mut open, index, format, &mut units, &mut damage);
+            close(&mut open, index, packets, format, &mut units, &mut damage)?;
         }
     }
     let last = packets.len().saturating_sub(1);
@@ -283,7 +367,7 @@ pub(crate) fn reassemble_with<T>(
     {
         damage.push(named_unit_dropped(format.gap_what, last, cut));
     }
-    close(&mut open, last, format, &mut units, &mut damage);
+    close(&mut open, last, packets, format, &mut units, &mut damage)?;
     Ok(Reassembly { units, damage })
 }
 
@@ -291,21 +375,25 @@ pub(crate) fn reassemble_with<T>(
 fn close<T>(
     open: &mut OpenUnit,
     index: usize,
+    packets: &[Vec<u8>],
     format: &NalFormat<T>,
     units: &mut Vec<T>,
     damage: &mut Vec<Damage>,
-) {
+) -> Result<()> {
     let ended = core::mem::take(open);
     let Some(timestamp) = ended.timestamp else {
-        return;
+        return Ok(());
     };
     if ended.fragments.is_some() {
         damage.push(named_unit_dropped(UNFINISHED_WHAT, index, timestamp));
     } else if !ended.nals.is_empty() {
         let head = ended.head.unwrap_or(UnitHead::Whole);
-        if !is_delivered(head, &ended.nals, format.slice_of) {
+        let has_field_pairs =
+            || Ok(format.pairs_fields && has_units_of_two_pictures(packets, format)?);
+        let nals = &ended.nals;
+        if !is_delivered(head, nals, format.unit_start, format.role, has_field_pairs)? {
             damage.push(named_unit_dropped(format.gap_what, ended.first, timestamp));
-            return;
+            return Ok(());
         }
         let unproven = head == UnitHead::Unproven;
         if unproven {
@@ -321,4 +409,5 @@ fn close<T>(
         }
         units.push((format.make_unit)(timestamp, ended.nals, !unproven));
     }
+    Ok(())
 }

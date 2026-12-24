@@ -276,6 +276,8 @@ pub mod rtmp;
 pub mod rtp;
 #[cfg(feature = "rtp")]
 pub mod rtp_align;
+#[cfg(feature = "rtp")]
+mod rtp_fields;
 pub mod rtp_sdp;
 #[cfg(feature = "rtp")]
 pub mod rtp_stream;

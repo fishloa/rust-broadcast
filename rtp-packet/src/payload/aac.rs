@@ -157,7 +157,8 @@ pub fn unit_start(payload: &[u8]) -> UnitStart {
 /// A fragment run is accepted only when contiguous (each fragment the next
 /// sequence number) and when its bytes equal the declared `AU-size` exactly; a
 /// run with a hole or an excess is discarded and reassembly resumes at the
-/// next access unit.
+/// next access unit. A packet with an empty payload is received, not lost, and
+/// carries no media.
 ///
 /// # Errors
 ///
@@ -171,9 +172,18 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     for pkt in packets {
         let hdr = RtpPacket::parse(pkt)?;
         let payload = hdr.payload;
+        let sequence = hdr.sequence_number.get();
+        if payload.is_empty() {
+            // Received, not lost: a run of fragments goes on behind it.
+            if let Some(p) = pending.as_mut()
+                && p.seq.wrapping_add(1) == sequence
+            {
+                p.seq = sequence;
+            }
+            continue;
+        }
         let (sizes, mut off) = au_sizes(payload)?;
 
-        let sequence = hdr.sequence_number.get();
         if pending
             .as_ref()
             .is_some_and(|p| p.timestamp != hdr.timestamp)

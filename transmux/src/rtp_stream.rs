@@ -152,7 +152,8 @@
 //! - otherwise it is emitted. Unless it is known to have lost nothing (one
 //!   packet was lost out of an open unit in a stream seen to mark its unit ends;
 //!   the last lost packet arrived unusable but with its marker readable and set;
-//!   the unit opens with an access unit delimiter), it may lack what goes before
+//!   the unit opens with an access unit delimiter and is not a lone field, see
+//!   below), it may lack what goes before
 //!   the slices, that is a delimiter, SEI or parameter sets, and is reported as
 //!   [`RtpLossEvent::UnprovenAccessUnitStart`];
 //! - an AAC packet stands alone when it holds whole AUs. After a gap, a fragment
@@ -164,12 +165,23 @@
 //!   emitted, and reported if a late packet of the same unit from before it
 //!   arrives.
 //!
+//! The two fields of an H.264 frame may share one access unit, and then the
+//! second alone looks like a picture, with a delimiter and a first slice of its
+//! own. After a gap a unit that holds one field (`field_pic_flag`, read with the
+//! parameter sets in force) is therefore dropped, unless the source has been seen
+//! to send fields as units of their own and never two in one. While it has shown
+//! neither, that unit and those behind it are held, at most sixteen, until a unit
+//! known whole does; if none comes it is dropped.
+//!
 //! An IDR (H.265: IRAP) picture emitted with an unproven start is a sync sample
 //! only if a consumer can start there: every parameter set its slices refer to,
 //! by id, came with it or is both in force and the one in the track's
 //! configuration. The configuration's sets are what a muxer writes beside the
 //! samples or puts in front of a sync sample that brings none, so a sync sample
 //! that relies on a set replaced in band since would start with the wrong one.
+//!
+//! One known to be whole that brings no sets, and follows a dropped unit that may
+//! have held them, needs only sets that are in force.
 //!
 //! What remains possible: a parameter set that changed in the gap. Nothing on the
 //! wire shows it; the picture then refers, by the same id, to the old set, is
@@ -230,9 +242,10 @@ use crate::error::{Error, Result};
 use crate::nal_params::TrackParameterSets;
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtp::{
-    RTP_SEQUENCE_SPACE, RTP_TIMESTAMP_SPACE, RtpHeader, RtpMediaKind, parse_rtp_header,
-    reassemble_audio, reassemble_video, reassemble_video_h265,
+    RTP_SEQUENCE_SPACE, RTP_TIMESTAMP_SPACE, ReassembledAu, RtpHeader, RtpMediaKind,
+    parse_rtp_header, reassemble_audio, reassemble_video, reassemble_video_h265,
 };
+use crate::rtp_fields::{FieldPairing, UnitPictures};
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
 use broadcast_bitstream::slice_header::{AvcParamSets, AvcPicture};
@@ -495,6 +508,8 @@ struct SeqState {
     buffer: ReorderBuffer<Vec<u8>>,
     /// RFC 3550 §A.1's per-source validity state.
     validity: SeqValidity,
+    /// The SSRC before the present one.
+    previous_ssrc: Option<u32>,
     /// The sequence number of the source's first packet.
     origin: u16,
     /// Timestamp and marker of the packet that armed §A.1's `bad_seq`: when the
@@ -516,6 +531,9 @@ struct Admission {
     resynced: bool,
     /// Whether another source (SSRC) took over from the previous one.
     new_source: bool,
+    /// Whether that is the source before the previous one: a stray packet, or two
+    /// senders at once, and nothing says what was lost meanwhile.
+    is_back: bool,
     /// Whether this is a late packet from before the source's first one.
     predates_source: bool,
     /// Packets released for reassembly this call, in sequence order (may be
@@ -544,6 +562,8 @@ impl SeqState {
         // §8.2) resyncs without a gap: there is nothing to have lost yet.
         if self.ssrc != Some(ssrc) || !self.started {
             let new_source = self.started;
+            let is_back = new_source && self.previous_ssrc == Some(ssrc);
+            self.previous_ssrc = self.ssrc;
             self.ssrc = Some(ssrc);
             self.started = true;
             self.origin = seq;
@@ -555,6 +575,7 @@ impl SeqState {
             self.validity.probation = MIN_SEQUENTIAL;
             return Admission {
                 new_source,
+                is_back,
                 released: alloc::vec![packet.to_vec()],
                 ..Admission::default()
             };
@@ -725,6 +746,13 @@ struct TrackState {
     /// The parameter sets given so far, to tell whether a picture that lost its
     /// own can still be a random-access point.
     parameter_sets: TrackParameterSets,
+    /// How the source sends the fields of an H.264 frame.
+    fields: FieldPairing,
+    /// Units held, in order, because the first of them may lack a field and the
+    /// source has not shown it yet; at most [`MAX_REORDER_DEPTH`].
+    undecided: VecDeque<ReceivedUnit>,
+    /// Whether a received unit was dropped, and parameter sets with it.
+    lost_a_unit: bool,
     /// The packets that could not be parsed, oldest first, until the hole each
     /// one leaves surfaces. Bounded by the reorder window, after which a hole's
     /// origin no longer matters.
@@ -793,6 +821,16 @@ struct TrackState {
 }
 
 impl TrackState {
+    /// Whether `unit` lost the first of two pictures; `None` while the source has
+    /// not shown whether it sends two in a unit.
+    fn lacks_a_picture(&self, unit: &ReceivedUnit) -> Option<bool> {
+        match unit.head {
+            UnitHead::Unproven | UnitHead::Delimited => self.fields.lacks_a_picture(unit.pictures),
+            UnitHead::First => Some(unit.pictures == UnitPictures::CutField),
+            _ => Some(false),
+        }
+    }
+
     /// Remember AU `seq`'s presentation time, forgetting the AUs that fell
     /// out of the reorder window plus [`MAX_REORDER_DEPTH`].
     fn remember_pts(&mut self, ts: u64, seq: u64) {
@@ -858,6 +896,14 @@ fn wall_seconds(anchor: &SrAnchor, clock_rate: Timescale, au_unwrapped_ts: u64) 
 /// report may name an instant just before the track's first access unit.
 fn extend_near(reference: u64, wire: u32) -> Option<i64> {
     RTP_TIMESTAMP_SPACE.extend_near(i64::try_from(reference).ok()?, u64::from(wire))
+}
+
+/// An access unit read back from its packets, with what is known of its start
+/// and the pictures it holds.
+struct ReceivedUnit {
+    au: ReassembledAu,
+    head: UnitHead,
+    pictures: UnitPictures,
 }
 
 /// An access unit whose duration is not yet known (waiting on the next AU's
@@ -990,7 +1036,7 @@ fn declared_reorder_depth(kind: RtpMediaKind, config: &CodecConfig) -> Option<us
     }
 }
 
-fn seed_param_sets(param_sets: &mut AvcParamSets, config: &CodecConfig) {
+fn seed_param_sets(param_sets: &mut AvcParamSets, fields: &mut FieldPairing, config: &CodecConfig) {
     if let CodecConfig::Avc { config, .. } = config {
         for nal in config
             .config
@@ -1000,6 +1046,7 @@ fn seed_param_sets(param_sets: &mut AvcParamSets, config: &CodecConfig) {
             .chain(config.config.pps.iter().map(|n| n.get()))
         {
             param_sets.observe_nal(nal);
+            fields.observe_nal(nal);
         }
     }
 }
@@ -1122,7 +1169,8 @@ impl RtpStreamDepacketiser {
                 let reorder_depth = declared_reorder_depth(t.kind, &t.config);
                 let awaits_parameter_sets = awaits_parameter_sets(t.kind, &t.config);
                 let mut param_sets = AvcParamSets::new();
-                seed_param_sets(&mut param_sets, &t.config);
+                let mut fields = FieldPairing::default();
+                seed_param_sets(&mut param_sets, &mut fields, &t.config);
                 let mut parameter_sets = TrackParameterSets::default();
                 parameter_sets.configure(&t.config);
                 (
@@ -1138,6 +1186,9 @@ impl RtpStreamDepacketiser {
                         boundaries: UnitBoundaries::new(),
                         head: UnitHead::First,
                         parameter_sets,
+                        fields,
+                        undecided: VecDeque::new(),
+                        lost_a_unit: false,
                         unusable: VecDeque::new(),
                         carried: Vec::new(),
                         last_unwrapped: None,
@@ -1187,7 +1238,7 @@ impl RtpStreamDepacketiser {
             st.declared_duration = declared_au_duration(st.kind, &config, st.clock_rate);
             st.dts
                 .set_declared(declared_reorder_depth(st.kind, &config));
-            seed_param_sets(&mut st.param_sets, &config);
+            seed_param_sets(&mut st.param_sets, &mut st.fields, &config);
             st.parameter_sets.configure(&config);
             st.awaits_parameter_sets = awaits_parameter_sets(st.kind, &config);
             st.config = config;
@@ -1382,14 +1433,22 @@ impl RtpStreamDepacketiser {
 
         let adm = st.seq.admit(st.reorder_depth, &hdr, rtp_packet);
         let mut out = Vec::new();
-        if adm.predates_source && st.boundaries.predates_first_unit(hdr.timestamp, hdr.marker) {
+        if adm.predates_source
+            && !hdr.payload.is_empty()
+            && st.boundaries.predates_first_unit(hdr.timestamp, hdr.marker)
+        {
             st.head = UnitHead::Unproven;
         }
         if adm.new_source {
             Self::end_open_unit(st, loss_events, track_id, &mut out);
+            Self::deliver_decided(st, loss_events, track_id, &mut out, true)?;
             st.boundaries = UnitBoundaries::new();
+            if adm.is_back {
+                st.boundaries.lost(1, None);
+            }
             st.damaged_ts = None;
             st.unusable.clear();
+            st.fields.restart();
         }
         if adm.resynced {
             // The AU under construction straddles the seam (its later
@@ -1405,6 +1464,7 @@ impl RtpStreamDepacketiser {
             let armed = st.seq.armed.take();
             Self::drop_open_unit(st, loss_events, track_id);
             let mut held = Vec::new();
+            Self::deliver_decided(st, loss_events, track_id, &mut held, true)?;
             Self::drain_pending(st, loss_events, track_id, &mut held)?;
             for p in st.pending.drain(..) {
                 loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
@@ -1542,6 +1602,7 @@ impl RtpStreamDepacketiser {
             let step = unwrap_ts(st.last_unwrapped, ts).saturating_sub(last);
             st.last_duration = u32::try_from(step).unwrap_or(0);
         }
+        st.lost_a_unit = true;
         if st.damaged_ts.replace(ts) != Some(ts) {
             loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                 track_id,
@@ -1585,7 +1646,12 @@ impl RtpStreamDepacketiser {
         // `hdr` borrows the packet, which is moved into the AU buffer below.
         let marker = hdr.marker;
         if hdr.payload.is_empty() && !(marker && st.cur_ts == Some(ts)) {
-            return Ok(());
+            // No media, and no word on which unit it is of; but it has a sequence
+            // number, which must not look like a hole inside the open unit.
+            return match st.cur_ts {
+                Some(open) => Self::accumulate(st, rtp_packet, open, false),
+                None => Ok(()),
+            };
         }
         let start = match st.kind {
             RtpMediaKind::H264 => h264::unit_start(hdr.payload),
@@ -1623,6 +1689,22 @@ impl RtpStreamDepacketiser {
             st.head = head;
         }
         st.cur_ts = Some(ts);
+        Self::accumulate(st, rtp_packet, ts, marker)?;
+
+        // The marker bit ends an AU immediately for both payload formats
+        // (RFC 6184 §5.1 for H.264, RFC 3640 §3.1 for AAC). Draining here
+        // rather than waiting for the next packet's timestamp change keeps a
+        // completed AU out of the accumulator a lost packet later would
+        // discard.
+        if marker {
+            Self::drain_complete_or_discard(st, loss_events, track_id, out);
+            st.cur_ts = None;
+        }
+        Ok(())
+    }
+
+    /// Add a packet to the open unit, the one of timestamp `ts`.
+    fn accumulate(st: &mut TrackState, rtp_packet: Vec<u8>, ts: u32, marker: bool) -> Result<()> {
         st.cur_bytes += rtp_packet.len();
         st.cur_pkts.push(rtp_packet);
 
@@ -1639,16 +1721,6 @@ impl RtpStreamDepacketiser {
                 what: "RTP access-unit reassembly",
                 cap: st.limits.max_au_bytes,
             });
-        }
-
-        // The marker bit ends an AU immediately for both payload formats
-        // (RFC 6184 §5.1 for H.264, RFC 3640 §3.1 for AAC). Draining here
-        // rather than waiting for the next packet's timestamp change keeps a
-        // completed AU out of the accumulator a lost packet later would
-        // discard.
-        if marker {
-            Self::drain_complete_or_discard(st, loss_events, track_id, out);
-            st.cur_ts = None;
         }
         Ok(())
     }
@@ -1675,6 +1747,7 @@ impl RtpStreamDepacketiser {
             loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
         }
         if let (Some(ts), Ok(0) | Err(_)) = (ts, emitted) {
+            st.lost_a_unit = true;
             loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                 track_id,
                 pts: to_ticks(unwrap_ts(st.last_unwrapped, ts)),
@@ -1719,6 +1792,7 @@ impl RtpStreamDepacketiser {
 
         Self::end_open_unit(st, loss_events, track_id, &mut out);
         st.unusable.clear();
+        Self::deliver_decided(st, loss_events, track_id, &mut out, true)?;
         Self::drain_pending(st, loss_events, track_id, &mut out)?;
         let samples = derive_dts(st, loss_events, track_id, out, true);
         Self::hand_out(st, samples, result)
@@ -1857,9 +1931,8 @@ impl RtpStreamDepacketiser {
         Ok(())
     }
 
-    /// Reassemble the buffered packets into AUs, then for each: unwrap its
-    /// timestamp and emit the previously-pending AU with `duration` = the
-    /// delta to this AU's timestamp.
+    /// Reassemble the buffered packets into AUs and deliver them, or hold them
+    /// while one is in doubt. Returns how many were not dropped.
     fn drain_complete(
         st: &mut TrackState,
         loss_events: &mut LossLog,
@@ -1885,217 +1958,279 @@ impl RtpStreamDepacketiser {
             }
             RtpMediaKind::Aac => reassemble_audio(&pkts)?,
         };
-        let count = aus.len();
-        for mut au in aus {
-            if st.kind.is_video() {
-                if st.head == UnitHead::Unproven {
-                    au.is_sync = st.parameter_sets.can_start_at(&st.config, &au.data);
-                    loss_events.push_back(RtpLossEvent::UnprovenAccessUnitStart {
-                        track_id,
-                        pts: to_ticks(unwrap_ts(st.last_unwrapped, au.timestamp)),
-                    });
-                }
-                st.parameter_sets.delivered(&st.config, &au.data);
-            }
-            if st.declared_duration.is_none()
-                && let Some(config) = in_band_config(st, &au.data)
-            {
-                st.declared_duration = declared_au_duration(st.kind, &config, st.clock_rate);
-            }
-            let unwrapped = unwrap_ts(st.last_unwrapped, au.timestamp);
-            // The wire timestamp is the *presentation* time (RFC 6184 §5.1 /
-            // RFC 3640 §3.3.1), and RTP carries no second timestamp from which
-            // a decode instant could be recovered. So a step backward means
-            // the stream's presentation order is not its wire (decode) order —
-            // a B-frame reorder — and `dts == pts` would be an unstated
-            // assumption rather than a fact: report it (the samples themselves
-            // are intact). See `RtpLossEvent::NonMonotonicTimestamp`.
-            if let Some(prev) = st.last_unwrapped
-                && unwrapped < prev
-            {
-                loss_events.push_back(RtpLossEvent::NonMonotonicTimestamp {
-                    track_id,
-                    previous_pts: to_ticks(prev),
-                    pts: to_ticks(unwrapped),
-                });
-            }
-            // Track the smallest positive step between consecutive wire
-            // timestamps: the frame-period estimate used when a step goes
-            // backward (see the duration fallback below).
-            if let Some(prev) = st.last_unwrapped {
-                let step = unwrapped as i64 - prev as i64;
-                if step > 0 && st.min_positive_step.is_none_or(|p| step < p) {
-                    st.min_positive_step = Some(step);
-                }
-            }
-            st.last_unwrapped = Some(unwrapped);
-            if st.first_unwrapped.is_none() {
-                st.first_unwrapped = Some(unwrapped);
-                if let Some(anchor) = st.sr_anchor.as_mut()
-                    && !anchor.resolved
-                {
-                    let wire = u32::try_from(anchor.rtp_ts).unwrap_or(0);
-                    if let Some(extended) = extend_near(unwrapped, wire) {
-                        anchor.rtp_ts = extended;
-                    }
-                    anchor.resolved = true;
-                }
-            }
-            if st.kind.is_video()
-                && (st.reordered
-                    || st
-                        .pending
-                        .last()
-                        .is_some_and(|p| unwrapped < p.unwrapped_ts))
-            {
-                if !st.reordered {
-                    let first = st.next_seq - st.pending.len() as u64;
-                    let held: Vec<u64> = st.pending.iter().map(|p| p.unwrapped_ts).collect();
-                    for (i, ts) in held.into_iter().enumerate() {
-                        st.remember_pts(ts, first + i as u64);
-                    }
-                }
-                st.reordered = true;
-                if let Some((_, &pred)) = st.seen_pts.range(..unwrapped).next_back() {
-                    let lag = usize::try_from(st.next_seq - pred).unwrap_or(usize::MAX);
-                    st.au_window = st.au_window.max(lag.min(MAX_REORDER_DEPTH));
-                }
-                let seq = st.next_seq;
-                st.remember_pts(unwrapped, seq);
-                st.next_seq += 1;
-                st.pending.push(PendingAu {
-                    unwrapped_ts: unwrapped,
-                    is_sync: au.is_sync,
-                    data: au.data,
-                });
-                Self::resolve_window(st, loss_events, track_id, out, false)?;
+        let mut count = aus.len();
+        for au in aus {
+            let unit = ReceivedUnit {
+                pictures: match st.kind {
+                    RtpMediaKind::H264 => st.fields.pictures_of(&au.data),
+                    _ => UnitPictures::None,
+                },
+                head: st.head,
+                au,
+            };
+            st.fields.learn(unit.pictures, unit.head == UnitHead::Whole);
+            if st.undecided.is_empty() && st.lacks_a_picture(&unit) == Some(true) {
+                count -= 1;
                 continue;
             }
-            let same_packet_group = st.kind == RtpMediaKind::Aac
-                && st
-                    .pending
-                    .last()
-                    .is_some_and(|p| p.unwrapped_ts == unwrapped);
-            if st.kind.is_video() && !st.pending.is_empty() {
-                let last_ts = st
-                    .pending
-                    .last()
-                    .map(|p| p.unwrapped_ts)
-                    .unwrap_or(unwrapped);
-                let forward = unwrapped.saturating_sub(last_ts);
-                let step = if forward > 0 {
-                    u32::try_from(forward).ok().filter(|&d| d > 0)
-                } else {
-                    (st.last_duration != 0)
-                        .then_some(st.last_duration)
-                        .or(st.declared_duration)
-                };
-                if let Some(step) = step {
-                    if forward > 0 {
-                        st.last_duration = step;
-                    }
-                    for p in st.pending.drain(..) {
-                        let ts = to_ticks(p.unwrapped_ts);
-                        out.push(Sample::new(
-                            p.data,
-                            Some(ts),
-                            Some(ts),
-                            Some(step),
-                            p.is_sync,
-                        )?);
-                    }
-                } else if st.pending.len() > st.limits.max_reorder_window {
-                    let p = st.pending.remove(0);
-                    let ts = to_ticks(p.unwrapped_ts);
-                    out.push(Sample::new(p.data, Some(ts), Some(ts), Some(1), p.is_sync)?);
+            st.undecided.push_back(unit);
+            Self::deliver_decided(st, loss_events, track_id, out, false)?;
+        }
+        Ok(count)
+    }
+
+    /// Deliver, in order, the units held until the source has shown whether one of
+    /// them lost a field. `is_over`: it will not show more, so a unit still in
+    /// doubt goes.
+    fn deliver_decided(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        out: &mut Vec<Sample>,
+        is_over: bool,
+    ) -> Result<()> {
+        while let Some(unit) = st.undecided.front() {
+            let lacks_a_picture = match st.lacks_a_picture(unit) {
+                None if is_over || st.undecided.len() > MAX_REORDER_DEPTH => true,
+                None => break,
+                Some(lacks_a_picture) => lacks_a_picture,
+            };
+            let Some(unit) = st.undecided.pop_front() else {
+                break;
+            };
+            if lacks_a_picture {
+                st.lost_a_unit = true;
+                loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
+                    track_id,
+                    pts: to_ticks(unwrap_ts(st.last_unwrapped, unit.au.timestamp)),
+                });
+            } else {
+                Self::deliver(st, loss_events, track_id, unit, out)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Unwrap the unit's timestamp and emit the previously-pending AU with
+    /// `duration` = the delta to it.
+    fn deliver(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        unit: ReceivedUnit,
+        out: &mut Vec<Sample>,
+    ) -> Result<()> {
+        let ReceivedUnit { mut au, head, .. } = unit;
+        if st.kind.is_video() {
+            if head == UnitHead::Unproven {
+                au.is_sync = st.parameter_sets.can_start_at(&st.config, &au.data);
+                loss_events.push_back(RtpLossEvent::UnprovenAccessUnitStart {
+                    track_id,
+                    pts: to_ticks(unwrap_ts(st.last_unwrapped, au.timestamp)),
+                });
+            } else if au.is_sync && st.lost_a_unit {
+                au.is_sync = st.parameter_sets.are_known_for(&st.config, &au.data);
+            }
+            st.parameter_sets.delivered(&st.config, &au.data);
+        }
+        if st.declared_duration.is_none()
+            && let Some(config) = in_band_config(st, &au.data)
+        {
+            st.declared_duration = declared_au_duration(st.kind, &config, st.clock_rate);
+        }
+        let unwrapped = unwrap_ts(st.last_unwrapped, au.timestamp);
+        // The wire timestamp is the *presentation* time (RFC 6184 §5.1 /
+        // RFC 3640 §3.3.1), and RTP carries no second timestamp from which
+        // a decode instant could be recovered. So a step backward means
+        // the stream's presentation order is not its wire (decode) order —
+        // a B-frame reorder — and `dts == pts` would be an unstated
+        // assumption rather than a fact: report it (the samples themselves
+        // are intact). See `RtpLossEvent::NonMonotonicTimestamp`.
+        if let Some(prev) = st.last_unwrapped
+            && unwrapped < prev
+        {
+            loss_events.push_back(RtpLossEvent::NonMonotonicTimestamp {
+                track_id,
+                previous_pts: to_ticks(prev),
+                pts: to_ticks(unwrapped),
+            });
+        }
+        // Track the smallest positive step between consecutive wire
+        // timestamps: the frame-period estimate used when a step goes
+        // backward (see the duration fallback below).
+        if let Some(prev) = st.last_unwrapped {
+            let step = unwrapped as i64 - prev as i64;
+            if step > 0 && st.min_positive_step.is_none_or(|p| step < p) {
+                st.min_positive_step = Some(step);
+            }
+        }
+        st.last_unwrapped = Some(unwrapped);
+        if st.first_unwrapped.is_none() {
+            st.first_unwrapped = Some(unwrapped);
+            if let Some(anchor) = st.sr_anchor.as_mut()
+                && !anchor.resolved
+            {
+                let wire = u32::try_from(anchor.rtp_ts).unwrap_or(0);
+                if let Some(extended) = extend_near(unwrapped, wire) {
+                    anchor.rtp_ts = extended;
                 }
-            } else if !same_packet_group && !st.pending.is_empty() {
-                let prev_ts = st.pending[0].unwrapped_ts;
-                // Duration = the *forward* step to this AU's presentation
-                // time. On a stream whose presentation order is its wire order
-                // that is exactly the frame period. On a reordered one it is
-                // the distance to the next presentation instant, which is not
-                // a per-frame duration at all — and no online rule can do
-                // better, because RTP carries no decode time and the frame
-                // period is only recoverable once a consecutive presentation
-                // pair has been seen (which a reorder pattern may not show for
-                // a whole GOP). This is reported through
-                // [`RtpLossEvent::NonMonotonicTimestamp`]; a consumer that
-                // needs exact per-frame durations should take the batch
-                // [`crate::rtp::RtpDepacketiser`] path, which sees the whole
-                // stream and can derive the period exactly.
-                let forward = unwrapped.saturating_sub(prev_ts);
-                let count = st.pending.len() as u64;
-                // A step backward (presentation reorder) or a repeated
-                // timestamp has no forward delta; fall back to the smallest
-                // positive step seen, then to the declared frame timing. The
-                // running minimum can be negative on a hostile series, so it is
-                // converted with a checked conversion, not an `as` cast.
-                let delta = if forward > 0 {
-                    Some(forward)
-                } else {
-                    st.min_positive_step
-                        .and_then(|p| u64::try_from(p).ok())
-                        .filter(|&p| p > 0)
-                        .or_else(|| st.declared_duration.map(|d| u64::from(d) * count))
-                };
-                let group: Vec<PendingAu> = st.pending.drain(..).collect();
-                // Per-AU share of an aggregated group. When the group's delta
-                // is smaller than its AU count the timestamps cannot resolve
-                // the AUs (a share would be 0 ticks), so each AU takes the last
-                // real per-AU duration or the declared one instead; with
-                // neither the group has no truthful duration and is not
-                // emitted.
-                let share = delta.map(|d| d / count).filter(|&e| e > 0);
-                match (delta, share) {
-                    (Some(delta), Some(each)) => {
-                        for (index, p) in group.into_iter().enumerate() {
-                            let offset = each * index as u64;
-                            let duration = if index as u64 + 1 == count {
-                                delta - offset
-                            } else {
-                                each
-                            };
-                            let duration = u32::try_from(duration).unwrap_or(u32::MAX);
-                            st.last_duration = duration;
-                            let ts = to_ticks(p.unwrapped_ts.saturating_add(offset));
-                            out.push(Sample::new(
-                                p.data,
-                                Some(ts),
-                                Some(ts),
-                                Some(duration),
-                                p.is_sync,
-                            )?);
-                        }
-                    }
-                    _ => {
-                        let per_au = (st.last_duration != 0)
-                            .then_some(st.last_duration)
-                            .or(st.declared_duration);
-                        if let Some(each) = per_au {
-                            for (index, p) in group.into_iter().enumerate() {
-                                let offset = u64::from(each) * index as u64;
-                                let ts = to_ticks(p.unwrapped_ts.saturating_add(offset));
-                                out.push(Sample::new(
-                                    p.data,
-                                    Some(ts),
-                                    Some(ts),
-                                    Some(each),
-                                    p.is_sync,
-                                )?);
-                            }
-                        }
-                    }
+                anchor.resolved = true;
+            }
+        }
+        if st.kind.is_video()
+            && (st.reordered
+                || st
+                    .pending
+                    .last()
+                    .is_some_and(|p| unwrapped < p.unwrapped_ts))
+        {
+            if !st.reordered {
+                let first = st.next_seq - st.pending.len() as u64;
+                let held: Vec<u64> = st.pending.iter().map(|p| p.unwrapped_ts).collect();
+                for (i, ts) in held.into_iter().enumerate() {
+                    st.remember_pts(ts, first + i as u64);
                 }
             }
+            st.reordered = true;
+            if let Some((_, &pred)) = st.seen_pts.range(..unwrapped).next_back() {
+                let lag = usize::try_from(st.next_seq - pred).unwrap_or(usize::MAX);
+                st.au_window = st.au_window.max(lag.min(MAX_REORDER_DEPTH));
+            }
+            let seq = st.next_seq;
+            st.remember_pts(unwrapped, seq);
+            st.next_seq += 1;
             st.pending.push(PendingAu {
                 unwrapped_ts: unwrapped,
                 is_sync: au.is_sync,
                 data: au.data,
             });
-            st.next_seq += 1;
+            Self::resolve_window(st, loss_events, track_id, out, false)?;
+            return Ok(());
         }
-        Ok(count)
+        let same_packet_group = st.kind == RtpMediaKind::Aac
+            && st
+                .pending
+                .last()
+                .is_some_and(|p| p.unwrapped_ts == unwrapped);
+        if st.kind.is_video() && !st.pending.is_empty() {
+            let last_ts = st
+                .pending
+                .last()
+                .map(|p| p.unwrapped_ts)
+                .unwrap_or(unwrapped);
+            let forward = unwrapped.saturating_sub(last_ts);
+            let step = if forward > 0 {
+                u32::try_from(forward).ok().filter(|&d| d > 0)
+            } else {
+                (st.last_duration != 0)
+                    .then_some(st.last_duration)
+                    .or(st.declared_duration)
+            };
+            if let Some(step) = step {
+                if forward > 0 {
+                    st.last_duration = step;
+                }
+                for p in st.pending.drain(..) {
+                    let ts = to_ticks(p.unwrapped_ts);
+                    out.push(Sample::new(
+                        p.data,
+                        Some(ts),
+                        Some(ts),
+                        Some(step),
+                        p.is_sync,
+                    )?);
+                }
+            } else if st.pending.len() > st.limits.max_reorder_window {
+                let p = st.pending.remove(0);
+                let ts = to_ticks(p.unwrapped_ts);
+                out.push(Sample::new(p.data, Some(ts), Some(ts), Some(1), p.is_sync)?);
+            }
+        } else if !same_packet_group && !st.pending.is_empty() {
+            let prev_ts = st.pending[0].unwrapped_ts;
+            // Duration = the *forward* step to this AU's presentation
+            // time. On a stream whose presentation order is its wire order
+            // that is exactly the frame period. On a reordered one it is
+            // the distance to the next presentation instant, which is not
+            // a per-frame duration at all — and no online rule can do
+            // better, because RTP carries no decode time and the frame
+            // period is only recoverable once a consecutive presentation
+            // pair has been seen (which a reorder pattern may not show for
+            // a whole GOP). This is reported through
+            // [`RtpLossEvent::NonMonotonicTimestamp`]; a consumer that
+            // needs exact per-frame durations should take the batch
+            // [`crate::rtp::RtpDepacketiser`] path, which sees the whole
+            // stream and can derive the period exactly.
+            let forward = unwrapped.saturating_sub(prev_ts);
+            let count = st.pending.len() as u64;
+            // A step backward (presentation reorder) or a repeated
+            // timestamp has no forward delta; fall back to the smallest
+            // positive step seen, then to the declared frame timing. The
+            // running minimum can be negative on a hostile series, so it is
+            // converted with a checked conversion, not an `as` cast.
+            let delta = if forward > 0 {
+                Some(forward)
+            } else {
+                st.min_positive_step
+                    .and_then(|p| u64::try_from(p).ok())
+                    .filter(|&p| p > 0)
+                    .or_else(|| st.declared_duration.map(|d| u64::from(d) * count))
+            };
+            let group: Vec<PendingAu> = st.pending.drain(..).collect();
+            // Per-AU share of an aggregated group. When the group's delta
+            // is smaller than its AU count the timestamps cannot resolve
+            // the AUs (a share would be 0 ticks), so each AU takes the last
+            // real per-AU duration or the declared one instead; with
+            // neither the group has no truthful duration and is not
+            // emitted.
+            let share = delta.map(|d| d / count).filter(|&e| e > 0);
+            match (delta, share) {
+                (Some(delta), Some(each)) => {
+                    for (index, p) in group.into_iter().enumerate() {
+                        let offset = each * index as u64;
+                        let duration = if index as u64 + 1 == count {
+                            delta - offset
+                        } else {
+                            each
+                        };
+                        let duration = u32::try_from(duration).unwrap_or(u32::MAX);
+                        st.last_duration = duration;
+                        let ts = to_ticks(p.unwrapped_ts.saturating_add(offset));
+                        out.push(Sample::new(
+                            p.data,
+                            Some(ts),
+                            Some(ts),
+                            Some(duration),
+                            p.is_sync,
+                        )?);
+                    }
+                }
+                _ => {
+                    let per_au = (st.last_duration != 0)
+                        .then_some(st.last_duration)
+                        .or(st.declared_duration);
+                    if let Some(each) = per_au {
+                        for (index, p) in group.into_iter().enumerate() {
+                            let offset = u64::from(each) * index as u64;
+                            let ts = to_ticks(p.unwrapped_ts.saturating_add(offset));
+                            out.push(Sample::new(
+                                p.data,
+                                Some(ts),
+                                Some(ts),
+                                Some(each),
+                                p.is_sync,
+                            )?);
+                        }
+                    }
+                }
+            }
+        }
+        st.pending.push(PendingAu {
+            unwrapped_ts: unwrapped,
+            is_sync: au.is_sync,
+            data: au.data,
+        });
+        st.next_seq += 1;
+        Ok(())
     }
 }
 

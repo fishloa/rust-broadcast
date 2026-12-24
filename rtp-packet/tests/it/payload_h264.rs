@@ -345,7 +345,10 @@ fn a_unit_with_an_unproven_start_is_judged_by_its_slices() {
         (&[SEI, LATER_IDR], None),
         (&[&[0x65], LATER_IDR], None),
         (&[&[0x44, 0x80], IDR], None),
-        (&[SPS, PPS], None),
+        (&[SPS, PPS], Some(false)),
+        (&[PPS], Some(false)),
+        (&[SEI], Some(false)),
+        (&[&[0x0C, 0xFF]], None),
     ] {
         let mut packets = vec![rtp(1, 1, true, &[0x61, 0x81])];
         for (n, nal) in nals.iter().enumerate() {
@@ -511,4 +514,79 @@ fn a_broken_fragment_run_costs_its_unit_and_is_named() {
         assert_eq!(reassembly.units[0].timestamp, 3);
         assert_eq!(named_timestamps(&reassembly.damage), [Some(2)]);
     }
+}
+
+/// Two fields in one unit, each with a delimiter: the second alone looks whole.
+/// This reader cannot tell a field from a frame, so where the input has units of
+/// two pictures, every single one behind a gap goes, a frame too.
+#[test]
+fn a_lone_picture_behind_a_gap_goes_where_units_hold_two() {
+    let delimiter = [0x09, 0xF0];
+    let first = [0x61, 0x81];
+    let unit = |seq: u16, ts: u32| {
+        [
+            rtp(seq, ts, false, &delimiter),
+            rtp(seq + 1, ts, false, &first),
+            rtp(seq + 2, ts, false, &delimiter),
+            rtp(seq + 3, ts, true, &first),
+        ]
+    };
+    for kept_from in [2, 3] {
+        let mut packets = unit(0, 1).to_vec();
+        packets.extend_from_slice(&unit(4, 2)[kept_from..]);
+        packets.extend(unit(8, 3));
+        let reassembly = reassemble_reporting(&packets).expect("reassemble");
+        let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
+        assert_eq!(timestamps, [1, 3]);
+        assert_eq!(named_timestamps(&reassembly.damage), [None, Some(2)]);
+
+        // A pair seen only after the gap counts as well.
+        let reassembly = reassemble_reporting(&packets[2..]).expect("reassemble");
+        let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
+        assert_eq!(timestamps, [1, 3]);
+    }
+    // One picture to a unit throughout.
+    let apart = [
+        rtp(0, 1, true, &first),
+        rtp(2, 2, false, &delimiter),
+        rtp(3, 2, true, &first),
+    ];
+    let reassembly = reassemble_reporting(&apart).expect("reassemble");
+    assert_eq!(reassembly.units.len(), 2);
+}
+
+/// Losses on both sides of a packet without media are one loss to the unit that
+/// follows, and each gap is reported.
+#[test]
+fn a_padding_packet_between_two_losses_does_not_hide_one() {
+    let packets = [
+        rtp(0, 1, true, &[0x61, 0x81]),
+        rtp(1, 2, false, &[0x61, 0x81]),
+        // 2: the last slice of unit 2. 4: the first slice of unit 3.
+        rtp(3, 2, false, &[]),
+        rtp(5, 3, true, &[0x61, 0x03]),
+        rtp(6, 4, true, &[0x61, 0x84]),
+    ];
+    let reassembly = reassemble_reporting(&packets).expect("reassemble");
+    let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
+    assert_eq!(timestamps, [1, 4]);
+    // Unit 2, cut; packet 4, lost; unit 3, whose first slice that was.
+    assert_eq!(
+        named_timestamps(&reassembly.damage),
+        [Some(2), None, Some(3)]
+    );
+
+    let between_units = [
+        rtp(0, 1, true, &[0x61, 0x81]),
+        rtp(2, 1, false, &[]),
+        rtp(4, 1, false, &[]),
+        rtp(5, 4, true, &[0x61, 0x84]),
+    ];
+    let reassembly = reassemble_reporting(&between_units).expect("reassemble");
+    let ordinals: Vec<_> = reassembly
+        .damage
+        .iter()
+        .map(|d| d.location().ordinal())
+        .collect();
+    assert_eq!(ordinals, [Some(1), Some(2), Some(3)]);
 }

@@ -8,7 +8,7 @@
 //! NAL it came from, never a copy).
 
 use super::boundary::{UnitBoundaries, UnitHead, UnitStart};
-use super::nal::{self, FragHeader, NalFormat, ParseContext, PayloadStep, SlicePlace};
+use super::nal::{self, FragHeader, NalFormat, NalRole, ParseContext, PayloadStep, SlicePlace};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
 use alloc::format;
@@ -47,6 +47,8 @@ pub const NAL_TYPE_PARTITION_A: u8 = 2;
 pub const NAL_TYPE_PARTITION_B: u8 = 3;
 /// NAL type of coded slice data partition C (ITU-T H.264 Table 7-1).
 pub const NAL_TYPE_PARTITION_C: u8 = 4;
+/// NAL type of supplemental enhancement information (ITU-T H.264 Table 7-1).
+pub const NAL_TYPE_SEI: u8 = 6;
 /// NAL type of a sequence parameter set (ITU-T H.264 Table 7-1).
 pub const NAL_TYPE_SPS: u8 = 7;
 /// NAL type of a picture parameter set (ITU-T H.264 Table 7-1).
@@ -253,7 +255,8 @@ fn reassemble_with(
             gap_what: GAP_WHAT,
             unit_start,
             parse_payload: payload_step,
-            slice_of,
+            role,
+            pairs_fields: true,
             make_unit: |timestamp, nals, start_known| {
                 let holds = |kind| {
                     nals.iter()
@@ -298,14 +301,20 @@ pub fn unit_start(payload: &[u8]) -> UnitStart {
     }
 }
 
-/// The place of a NAL unit's slice in its picture (ITU-T H.264 §7.3.3
-/// `first_mb_in_slice`); `None` for a NAL unit that holds none.
-fn slice_of(nal: &[u8]) -> Option<SlicePlace> {
-    let octet = *nal.first()?;
+/// What a NAL unit is to its picture: a slice, placed by its
+/// `first_mb_in_slice` (ITU-T H.264 §7.3.3), or one of those §7.4.1.2.3 puts
+/// before the slices.
+fn role(nal: &[u8]) -> NalRole {
+    let Some(&octet) = nal.first() else {
+        return NalRole::Other;
+    };
     match octet & NAL_TYPE_MASK {
-        NAL_TYPE_NON_IDR | NAL_TYPE_PARTITION_A | NAL_TYPE_IDR => Some(nal::slice_place(&nal[1..])),
-        NAL_TYPE_PARTITION_B | NAL_TYPE_PARTITION_C => Some(SlicePlace::Later),
-        _ => None,
+        NAL_TYPE_NON_IDR | NAL_TYPE_PARTITION_A | NAL_TYPE_IDR => {
+            NalRole::Slice(nal::slice_place(&nal[1..]))
+        }
+        NAL_TYPE_PARTITION_B | NAL_TYPE_PARTITION_C => NalRole::Slice(SlicePlace::Later),
+        NAL_TYPE_SEI | NAL_TYPE_SPS | NAL_TYPE_PPS | NAL_TYPE_AUD => NalRole::BeforeSlices,
+        _ => NalRole::Other,
     }
 }
 

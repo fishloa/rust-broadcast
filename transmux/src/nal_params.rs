@@ -150,6 +150,19 @@ fn codec_of(config: &CodecConfig) -> NalCodec {
     }
 }
 
+/// Whether two parameter-set NAL units are the same but for zero bytes at the
+/// end, which are not part of a NAL unit (ITU-T H.264 and H.265 Annex B
+/// `trailing_zero_8bits`) and which some senders leave on one copy.
+#[cfg(feature = "rtp")]
+fn same_set(a: &[u8], b: &[u8]) -> bool {
+    let trimmed = |nal: &[u8]| {
+        nal.iter()
+            .rposition(|&octet| octet != 0)
+            .map_or(0, |last| last + 1)
+    };
+    a[..trimmed(a)] == b[..trimmed(b)]
+}
+
 /// The parameter sets a depacketised video track has been given: those a
 /// consumer that starts at a sync sample holds, and those in force now.
 #[cfg(feature = "rtp")]
@@ -212,6 +225,24 @@ impl TrackParameterSets {
     /// those a sequence (and in H.265 a video) parameter set, that is in
     /// force and is either in `au` or the configuration's own.
     pub(crate) fn can_start_at(&self, config: &CodecConfig, au: &[u8]) -> bool {
+        self.resolves(config, au, |in_force, configured| {
+            configured.is_some_and(|configured| same_set(in_force, configured))
+        })
+    }
+
+    /// Whether the IDR (H.265: IRAP) picture `au` brings parameter sets, or else
+    /// every one its slices refer to is in force.
+    pub(crate) fn are_known_for(&self, config: &CodecConfig, au: &[u8]) -> bool {
+        let own = ParameterSets::from_access_unit(codec_of(config), au);
+        own.kinds().iter().any(|kind| !kind.is_empty()) || self.resolves(config, au, |_, _| true)
+    }
+
+    fn resolves(
+        &self,
+        config: &CodecConfig,
+        au: &[u8],
+        usable: impl Fn(&[u8], Option<&[u8]>) -> bool,
+    ) -> bool {
         let codec = codec_of(config);
         let nals = iter_length_prefixed_nals(au).unwrap_or_default();
         if !nals.iter().any(|nal| is_keyframe_nal(codec, nal)) {
@@ -226,7 +257,7 @@ impl TrackParameterSets {
                 .or_else(|| {
                     in_force
                         .get(id)
-                        .filter(|nal| configured.get(id) == Some(*nal))
+                        .filter(|nal| usable(nal, configured.get(id)))
                 })
                 .map(<[u8]>::to_vec)
         };
