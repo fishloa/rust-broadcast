@@ -762,3 +762,15 @@ fn a_missing_ftyp_a_future_version_and_a_bad_signature_are_reported_not_refused(
             .is_empty()
     );
 }
+
+#[test]
+fn the_signature_box_is_exactly_four_bytes() {
+    assert!(SignatureBox::parse(&raw_box(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A])).is_ok());
+    assert!(SignatureBox::parse(&raw_box(b"JXL ", &[0x0D, 0x0A, 0x87, 0x0A, 0])).is_err());
+    assert!(SignatureBox::parse(&raw_box(b"JXL ", &[0x0D, 0x0A, 0x87])).is_err());
+    assert!(
+        !SignatureBox::parse(&raw_box(b"JXL ", &[0, 0, 0, 0]))
+            .expect("parse")
+            .is_valid()
+    );
+}

@@ -97,6 +97,13 @@ impl CameraMotionMetadataSampleEntry {
         self
     }
 
+    /// The entry with `trailing` bytes after its last child.
+    #[must_use]
+    pub fn with_trailing(mut self, trailing: Vec<u8>) -> Self {
+        self.trailing = trailing;
+        self
+    }
+
     /// `data_reference_index`.
     #[must_use]
     pub const fn data_reference_index(&self) -> u16 {

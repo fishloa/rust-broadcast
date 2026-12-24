@@ -357,3 +357,16 @@ fn a_size_zero_last_child_stays_size_zero_and_one_before_another_does_not() {
     let again = CameraMotionMetadataSampleEntry::parse(&bytes_of(&built)).expect("reparse");
     assert_eq!(again.children().len(), 2);
 }
+
+#[test]
+fn a_size_zero_child_followed_by_trailing_bytes_is_written_compact() {
+    let mut child = isobmff::box_support::OpaqueBox::new(*b"zzzz", vec![1]);
+    child.to_end = true;
+    let built = CameraMotionMetadataSampleEntry::new()
+        .with_children(vec![child])
+        .with_trailing(vec![5, 6]);
+    let again = CameraMotionMetadataSampleEntry::parse(&bytes_of(&built)).expect("reparse");
+    assert_eq!(again.children().len(), 1);
+    assert_eq!(again.children()[0].data, vec![1]);
+    assert_eq!(again.trailing(), &[5, 6]);
+}
