@@ -677,6 +677,21 @@ aca565924caf016808000003000800000300c840";
         let eight = THREE_LAYERS.replacen("420104", "42010e", 1);
         let sps = test_fixtures::hex_bytes(&eight);
         assert_eq!(crate::sps::hevc_sps_temporal_layers(&sps).unwrap().0, 8);
+        let record = hevc_config_from_sps_pps_vps(None, sps, None, Vec::new())
+            .unwrap()
+            .config;
+        assert_eq!(
+            record.num_temporal_layers, 0,
+            "eight layers do not fit the field: unknown, not a wrapped count"
+        );
+        let seven = THREE_LAYERS.replacen("420104", "42010c", 1);
+        let record =
+            hevc_config_from_sps_pps_vps(None, test_fixtures::hex_bytes(&seven), None, Vec::new());
+        assert_eq!(
+            record.map(|c| c.config.num_temporal_layers).ok(),
+            Some(7),
+            "seven layers is the largest the field holds"
+        );
     }
 
     #[cfg(feature = "vvc")]
