@@ -153,7 +153,7 @@ impl ServerSession {
     /// the events produced.
     pub fn handle_request(&mut self, data: &[u8]) -> Result<(Vec<u8>, Vec<ServerEvent>)> {
         let (message, _consumed) =
-            Message::<Body>::parse(data).map_err(|e| Error::MessageParse {
+            crate::framer::parse_message(data).map_err(|e| Error::MessageParse {
                 what: MessageKind::Request,
                 source: MessageParseError::codec(&e),
             })?;

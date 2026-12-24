@@ -19,7 +19,7 @@ pub type Result<T> = core::result::Result<T, Error>;
 /// that would forge a header or a header terminator once serialized
 /// (RFC 2326 §15.1 `qdtext` excludes CTLs). `header` names the field.
 pub(crate) fn header_value(value: &str, header: &'static str) -> Result<String> {
-    if crate::rfc2326_lex::has_ctl(value) {
+    if crate::lex::has_ctl(value) {
         return Err(Error::HeaderSerialize(HeaderSerializeError::ControlChar(
             format!("{header} header value contains a control character"),
         )));

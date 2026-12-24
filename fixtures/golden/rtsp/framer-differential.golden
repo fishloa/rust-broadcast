@@ -1,0 +1,162 @@
+== client messages-frames
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+media 0 rtp-0
+Response { cseq: 2, method: Options, status: Ok, body: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99] }
+media 1 rtcp
+Response { cseq: 3, method: Options, status: Ok, body: [] }
+Response { cseq: 4, method: Options, status: Ok, body: [] }
+Response { cseq: 5, method: Options, status: Ok, body: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99] }
+media 2 
+splits 1011f0ef69670325
+== client bare-lf-and-cr-heads
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+Response { cseq: 2, method: Options, status: Ok, body: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99] }
+Response { cseq: 3, method: Options, status: Ok, body: [] }
+Response { cseq: 4, method: Options, status: Ok, body: [] }
+media 0 x
+Response { cseq: 5, method: Options, status: Ok, body: [] }
+splits 43d6eaa6446a54fe
+== client garbage-between-frames
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+damage Resynchronised RTSP interleaved junk Some((28, 15))
+media 0 after-junk
+damage Resynchronised RTSP interleaved junk Some((57, 4))
+media 1 again
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+splits 9fc18f84177372c1
+== client garbage-then-message
+damage Resynchronised RTSP interleaved junk Some((0, 60))
+splits 1c8b199f6689f243
+== client garbage-to-the-end
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+splits 4fdebcb504117f44
+== client leading-blank-lines
+damage Resynchronised RTSP interleaved junk Some((0, 63))
+splits 22031af863ecaaa1
+== client frame-header-only
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+splits beaad9360fe68b65
+== client big-frame-small-limits
+media 4 \x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+
+splits 13fca1d88d5745a5
+== client head-over-cap-terminated
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 428, limit: 256 } }
+splits 44e6e78577048ce0
+== client head-over-cap-unterminated
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 317, limit: 256 } }
+splits b3dfc96a0a856fc3
+== client many-header-lines-over-cap
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 497, limit: 256 } }
+splits 4731e07cfb2e91b8
+== client content-length-over-message-cap
+splits cbf29ce484222325
+== client body-then-message-small-limits
+Response { cseq: 1, method: Options, status: Ok, body: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99] }
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+splits 2a09b5cd813427a4
+== client junk-run-over-head-cap
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 300, limit: 256 } }
+splits 64f929203647869c
+== client golden-session-transcript-responses
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+Response { cseq: 3, method: Options, status: Ok, body: [] }
+Response { cseq: 4, method: Options, status: Ok, body: [] }
+Response { cseq: 6, method: Options, status: Ok, body: [] }
+Response { cseq: 7, method: Options, status: Ok, body: [] }
+splits ca43618d282a1631
+== client golden-session-transcript-requests
+splits 9e1845740a6288be
+== client golden-push-wire.golden
+error MessageParse { what: Response, source: Codec { message: "Parse Error" } }
+splits fcbf0706cc107305
+== client golden-pull-broadcast-client.txt
+damage Resynchronised RTSP interleaved junk Some((0, 458))
+splits 0fa183205a736956
+== client golden-pull-multimux.txt
+error MessageParse { what: Response, source: Codec { message: "Parse Error" } }
+splits 7f28057fba607985
+== server messages-frames
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+media 0 rtp-0
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 100\r\n\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abc
+media 1 rtcp
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 3\r\n\r\n
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 4\r\n\r\n
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 5\r\nContent-Length: 100\r\n\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abc
+media 2 
+splits 145108d0b21ad99d
+== server bare-lf-and-cr-heads
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 2\r\nContent-Length: 100\r\n\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abc
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 3\r\n\r\n
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 4\r\n\r\n
+media 0 x
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 5\r\n\r\n
+splits 6747e8a1e44eb4a5
+== server garbage-between-frames
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+error MessageParse { what: Request, source: Codec { message: "syntax error in request line at offset 11, expected literal, in line 'junk bytes here$\0\0'" } }
+splits 79c48e39fdc31c25
+== server garbage-then-message
+request xx!!ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 2\r\n\r\n
+splits aa8a4cf2a1003689
+== server garbage-to-the-end
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+splits 7eafd3f819d7a71d
+== server leading-blank-lines
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 2\r\n\r\n
+splits 2d10c0c2cf5dd236
+== server frame-header-only
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+splits ee4933d5172bd5e2
+== server big-frame-small-limits
+media 4 \x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\x7f\x80\x81\x82\x83\x84\x85\x86\x87\x88\x89\x8a\x8b\x8c\x8d\x8e\x8f\x90\x91\x92\x93\x94\x95\x96\x97\x98\x99\x9a\x9b\x9c\x9d\x9e\x9f\xa0\xa1\xa2\xa3\xa4\xa5\xa6\xa7\xa8\xa9\xaa\xab\xac\xad\xae\xaf\xb0\xb1\xb2\xb3\xb4\xb5\xb6\xb7\xb8\xb9\xba\xbb\xbc\xbd\xbe\xbf\xc0\xc1\xc2\xc3\xc4\xc5\xc6\xc7\xc8\xc9\xca\xcb\xcc\xcd\xce\xcf\xd0\xd1\xd2\xd3\xd4\xd5\xd6\xd7\xd8\xd9\xda\xdb\xdc\xdd\xde\xdf\xe0\xe1\xe2\xe3\xe4\xe5\xe6\xe7\xe8\xe9\xea\xeb\xec\xed\xee\xef\xf0\xf1\xf2\xf3\xf4\xf5\xf6\xf7\xf8\xf9\xfa\xfb\xfc\xfd\xfe\xff\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+
+splits 13fca1d88d5745a5
+== server head-over-cap-terminated
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 441, limit: 256 } }
+splits ebdef6d5fd297949
+== server head-over-cap-unterminated
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 330, limit: 256 } }
+splits d6a7f50dc7a1c0b1
+== server many-header-lines-over-cap
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 510, limit: 256 } }
+splits 199491dce8e42317
+== server content-length-over-message-cap
+error MessageParse { what: Request, source: TooLarge { at_least: 5063, limit: 1024 } }
+splits 97e6a4dbc5224a91
+== server body-then-message-small-limits
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 100\r\n\r\n\x00\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&\'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abc
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 2\r\n\r\n
+splits 03d2015e414bba5f
+== server junk-run-over-head-cap
+request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
+error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 300, limit: 256 } }
+splits a2810a0241e72f3f
+== server golden-session-transcript-responses
+request RTSP/1.0 200 OK\r\nCSeq: 1\r\nPublic: OPTIONS, DESCRIBE, ANNOUNCE, GET_PARAMETER, SET_PARAMETER, SETUP, PLAY, PAUSE, RECORD, TEARDOWN\r\nServer: rtsp-runtime\r\n\r\n
+request RTSP/1.0 200 OK\r\nCSeq: 3\r\nServer: rtsp-runtime\r\nSession: 000000000000abcd;timeout=60\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n
+request RTSP/1.0 200 OK\r\nCSeq: 4\r\nServer: rtsp-runtime\r\nSession: 000000000000abcd\r\n\r\n
+request RTSP/1.0 200 OK\r\nCSeq: 6\r\nServer: rtsp-runtime\r\nSession: 000000000000abcd\r\n\r\n
+request RTSP/1.0 200 OK\r\nCSeq: 7\r\nServer: rtsp-runtime\r\nSession: 000000000000abcd\r\n\r\n
+splits 89657b76e7f060a5
+== server golden-session-transcript-requests
+request OPTIONS rtsp://example.test/stream RTSP/1.0\r\nCSeq: 1\r\nUser-Agent: golden-ua\r\n\r\n
+request DESCRIBE rtsp://example.test/stream RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 2\r\nUser-Agent: golden-ua\r\n\r\n
+request SETUP rtsp://example.test/stream RTSP/1.0\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: golden-ua\r\n\r\n
+request PLAY rtsp://example.test/stream RTSP/1.0\r\nCSeq: 4\r\nSession: 000000000000abcd\r\nUser-Agent: golden-ua\r\n\r\n
+request GET_PARAMETER rtsp://example.test/stream RTSP/1.0\r\nCSeq: 5\r\nSession: 000000000000abcd\r\nUser-Agent: golden-ua\r\n\r\n
+request PAUSE rtsp://example.test/stream RTSP/1.0\r\nCSeq: 6\r\nSession: 000000000000abcd\r\nUser-Agent: golden-ua\r\n\r\n
+request TEARDOWN rtsp://example.test/stream RTSP/1.0\r\nCSeq: 7\r\nSession: 000000000000abcd\r\nUser-Agent: golden-ua\r\n\r\n
+splits 299ff9d9cb9fa9f0
+== server golden-push-wire.golden
+error MessageParse { what: Request, source: Codec { message: "Parse Error" } }
+splits 916c5406a182f993
+== server golden-pull-broadcast-client.txt
+error MessageParse { what: Request, source: Codec { message: "syntax error in request line at offset 30, expected character, in line 'DESCRIBE rtsp://cam.test/live/'" } }
+splits 28652153ffe0e7dd
+== server golden-pull-multimux.txt
+error MessageParse { what: Request, source: Codec { message: "Parse Error" } }
+splits 7a00f078a2c10553
