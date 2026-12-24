@@ -64,7 +64,10 @@ impl Head {
     pub(super) fn fields(&self) -> impl Iterator<Item = (&str, &str)> {
         self.lines()
             .filter_map(|line| scan::halves(line, NAME_END))
-            .map(|(name, value)| (name.trim_end_matches(WHITE_SPACE), value))
+            .map(|(name, value)| {
+                let name = name.trim_end_matches(WHITE_SPACE);
+                (name, value.trim_matches(WHITE_SPACE))
+            })
     }
 
     /// The values of the header lines called `name`, in the order received.
