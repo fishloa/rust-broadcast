@@ -1,6 +1,6 @@
 # RTSP 2.0 (RFC 7826) in `rtsp-runtime`
 
-Status: design for issue #5136, no code yet. `§n` and `App. X` mean RFC 7826, transcribed one file per section in
+Status: accepted design for issue #5136. `§n` and `App. X` mean RFC 7826, transcribed one file per section in
 `private/specs-verified/rtp/rtsp2/`. RTSP 1.0 means RFC 2326, which `rtsp-runtime` implements today.
 
 ## Who speaks RTSP 2.0, and is it worth building?
@@ -282,13 +282,14 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job. PR 3 adds the installation
 there and must first confirm the Linux packages; if they do not work, the job runs on macOS.
 
-After PR 4 the client works by itself against a server known to speak 2.0, so work can pause there.
+After PR 4 the client works by itself against a server known to speak 2.0.
 
-## Questions for the owner
+## Decisions
 
-1. **SRTP and MIKEY.** Leaving them out breaks a MUST in §21.2.2. Recommended: leave them out and document it, since
-   no peer uses them.
-2. **`play.basic`.** The tag claims all normative parts of playback control but not of media delivery (§11.1).
-   Recommended: advertise it once PR 6 lands, because every SETUP in App. A.1 to A.3 requires it.
-3. **The server half.** No crate in the workspace would use it. Recommended: build PRs 5 and 6 after the client ships,
-   as the issue asks for both.
+Settled 2026-12-24:
+
+1. **Scope.** The owner chose the whole design, client and server: PRs 1 to 8.
+2. **SRTP and MIKEY** stay out, which breaks a MUST in §21.2.2. The README says so. Taken from this design's
+   recommendation; no peer was found that uses them.
+3. **`play.basic`** is advertised once PR 6 lands, because every SETUP in App. A.1 to A.3 requires it. Also taken from
+   the recommendation.
