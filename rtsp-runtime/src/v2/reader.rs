@@ -168,7 +168,7 @@ impl HeaderName {
     /// The one field value to parse when a message has the header on several lines, in the order
     /// received (RFC 7826 §5.2). Every `parse` of this module takes this combined value: parsing
     /// the lines one by one loses the order of preference in `Transport`, and keeping one of them
-    /// loses the rest.
+    /// loses the rest. A line with nothing on it adds no element.
     ///
     /// # Errors
     /// [`HeaderFault::Duplicate`] for a second line of a header that is not a list, which joining
