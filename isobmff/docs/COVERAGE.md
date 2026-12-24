@@ -202,7 +202,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 138 | 0 | 53 | 0 |
+| `sample-entries.csv` | 191 | 139 | 0 | 52 | 0 |
 | `sample-entries-boxes.csv` | 100 | 64 | 0 | 36 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 0 | 9 | 0 |
@@ -215,7 +215,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 1027 | 0 | 384 | 155 |
+| **Total** | 1566 | 1028 | 0 | 383 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code

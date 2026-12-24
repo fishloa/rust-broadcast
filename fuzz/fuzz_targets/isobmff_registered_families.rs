@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
-    match selector % 18 {
+    match selector % 19 {
         0 => {
             trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
             trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
@@ -158,6 +158,11 @@ fuzz_target!(|data: &[u8]| {
             if let Ok(file) = jx::JxlFile::parse(body) {
                 let _ = file.assemble_codestream();
             }
+        }
+        18 => {
+            use isobmff::camm;
+            trip::<camm::CammSample>(body);
+            trip::<camm::CameraMotionMetadataSampleEntry>(&boxed(b"camm", body));
         }
         _ => {
             let _ = isobmff::image::ItemProperty::parse_box(body);
