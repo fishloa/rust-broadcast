@@ -42,7 +42,8 @@ Shared, each with one implementation used by both versions:
 
 - **Inbound framer** (extracted). `$` frames are identical in both versions (§14). Today the loop exists twice, in the
   client and in the tokio server codec. It becomes one crate-private `Framer`: head cap, resynchronisation, parse once.
-- **Field lexer** (`rfc2326_lex`, renamed `lex`). The `token` set and LWS rules are the same (§20.1).
+- **Field lexer** (`rfc2326_lex`, renamed `lex`). The `token` set and LWS rules are the same (§20.1). A quoted-pair is
+  not: 2.0 escapes only `\` and `"`, so its `scan` module reads quoted-strings itself.
 - **Message codec** `rtsp-types`; `Method`, `StatusCode`; `RtspLimits`; `broadcast-auth`; TLS; `sdp`; `interleaved`.
 - **401 retry**, extracted so that both clients call it.
 
@@ -163,20 +164,33 @@ Typed model, all with private or checked fields:
 | Header | Type |
 |---|---|
 | `Transport` | Offer: list of `Understood(TransportSpec)` or `Ignored { raw, reason }`. Answer: exactly one spec |
-| `TransportSpec` | `profile` (AVP, AVPF), `delivery` (required), `route`, `ttl`, `layers`, `ssrc: Vec<u32>`, `mode`, `rtcp_mux` |
-| `route` | `Interleaved { rtp, rtcp }` or `Addressed { dest, src }`. App. C.1.1 forbids mixing them, so the type does |
-| Address | optional host (IPv4, IPv6 or name) and optional port, one or two per direction (App. C.1.2) |
+| `TransportSpec` | `profile` (AVP, AVPF), `delivery` (required), `route`, `ttl` and `layers` (multicast only), `ssrc: Vec<u32>`, `rtcp_mux`. `mode` is checked and not stored: PLAY, the default, is the only value §18.54 defines |
+| `route` | `Interleaved` (one or two channels) or `Udp { dest, src }`. App. C.1.1 forbids mixing them, so the type does |
+| Address | a port and an optional host (IPv4, IPv6 or name), one or two per direction. App. C.1.2 makes the port mandatory for RTP |
 | `Session` | `SessionToken` and optional timeout. We create 128-bit random ids (§4.3) and accept the ABNF's 1 to 256 characters |
 | `Range`, `Media-Range` | `TimeRange { format, start, end }`, format NPT, SMPTE (three types), clock or extension. No start and no end is the query form. NPT is exact seconds and nanoseconds, or `now` |
 | `Media-Properties` | One optional value per group (random access, content, retention), `scales`, unknown values kept |
 | `RTP-Info` | Per stream: resolved URL, then per SSRC `seq` and `rtptime` |
 | `Scale`, `Speed` | Exact decimals, never `f64`; zero refused |
 | `Pipelined-Requests` | `PipelineId`, at most 8 digits |
-| `Accept-Ranges`, `Seek-Style`, `Notify-Reason`, feature tags | Enum with an extension token, `name()` and `Display` |
+| `Accept-Ranges`, `Seek-Style`, `Notify-Reason`, feature tags | Enum with an extension token, `name()` and `Display`. Feature tags keep their case: they are names from a registry, not literals of the grammar |
 | `Terminate-Reason`, `Request-Status`, `Retry-After`, `Connection`, `Date`, `Timestamp` | One small type each; `Timestamp` is echoed verbatim (§18.53) |
 
 A client reads best-effort: a missing or unusable header becomes a `Damage` report and playback continues. That is
 needed in practice; see the GStreamer deviations below. A server refuses a malformed request with the RFC's status.
+
+Both are one parser. `parse(value, limits, reading)` calls one function for every broken part: `Reading::BestEffort`
+records it and goes on, `Reading::Strict` returns it as the error. What the RFC tells a receiver to ignore is ignored in
+both. In `Transport`:
+
+- A specification of an offer that is legal and not understood becomes `Ignored`, in both modes. One that is broken is
+  an error in strict reading, and `Ignored` with a report in best effort.
+- An answer has only the one specification, so best effort drops a parameter it cannot use, reports it and keeps the
+  rest. §18.54 would have it ignore the specification; the report lets the client choose.
+- `ssrc` in an offer is dropped and reported as informational, since §18.54 has the server ignore it.
+
+The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a value of their own rather than new
+`RtspLimits` fields, so that a build without `rtsp2` keeps its public API. The engine configurations hold one.
 
 ## 5. Connections, pipelining and feature tags
 
@@ -220,8 +234,8 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 | RTSP over UDP, `rtspu` | Undefined in 2.0; 501 (§4.2) |
 | Tokio adapter for 2.0 | `broadcast-client` drives the sans-IO engine; add one when a user needs it |
 
-**Every number is the caller's.** `RtspLimits` gains caps on sessions, connections, queued requests, streams per session
-and Transport specs per header, each scaled by the profile presets. A new `Rtsp2Timings` holds the response timeout and
+**Every number is the caller's.** `RtspLimits` gains caps on sessions, connections, queued requests and streams per
+session, each scaled by the profile presets; the caps on one header are `v2::HeaderLimits` (section 4). A new `Rtsp2Timings` holds the response timeout and
 100 Continue interval (§10.4) and the linger after TEARDOWN (§10.3). Its one named preset cites those sections.
 
 ## 7. Test plan
@@ -231,14 +245,20 @@ transcription through `test_fixtures::spec_string`, so no RFC text enters the pu
 The examples contain errors the RFC never corrected (its only erratum, 8371, is unrelated and rejected). Each is pinned by
 message with its expected outcome, so a parser cannot pass by being lax:
 
-| Defect | Where |
-|---|---|
-| `Content-Length` disagrees with the printed SDP | A.1, A.2, A.3, A.6 (DESCRIBE answers) |
-| Unclosed quote in `Transport` | A.2 CSeq 3, A.3 CSeq 4 |
-| Trailing `;` | A.1 CSeq 3 (`Transport`), A.3 CSeq 5 (`RTP-Info`) |
-| `Accept-Range` instead of `Accept-Ranges` | A.1, A.2, A.3 |
-| `seq` above 16 bits | A.4 (two answers), A.5 |
-| Time-progressing SETUP answer without `Media-Range` | A.6 |
+| Defect | Where | Best effort (client) | Strict (server) |
+|---|---|---|---|
+| `Content-Length` shorter than the printed SDP | DESCRIBE answers of A.1 (271 for 283), A.2 (271 for 280), A.3 (271 for 282), A.6 (183 for 188) | Not a header fault. The framer believes the header, and 12, 9, 11 and 5 bytes are left over | same |
+| Unclosed quote in `Transport` | A.2 CSeq 3 | `dest_addr` reported and dropped, `src_addr` and `ssrc` kept | `UnterminatedQuote` |
+| Unclosed quote in `Transport`, with SRTP | A.3 CSeq 4 | Refused: `RTP/SAVP` is not understood | `UnterminatedQuote` |
+| Trailing `;` | A.1 CSeq 3 (`Transport`), A.3 CSeq 5 (`RTP-Info`) | Reported, nothing lost | `EmptyElement` |
+| `Accept-Range` instead of `Accept-Ranges` | SETUP answers of A.1 CSeq 3, A.2 CSeq 3, A.3 CSeq 4 | Another header: `Accept-Ranges` is missing | same |
+| `seq` above 16 bits | A.4 (two answers), A.5 | `seq` reported and dropped, `rtptime` kept | `OutOfRange("seq")` |
+| Time-progressing answers without `Media-Range` (§13.3, §18.30) | A.6 SETUP and PLAY | No header is wrong; `MediaProperties::is_time_progressing` tells the engine what to miss | same |
+| `RTP-Info` names SSRCs the SETUP answers did not | A.1, A.2, A.5, A.6 | Both headers read clean, so a client must not drop a stream over it | same |
+
+Two examples outside App. A have errors a later PR meets. The `Date` of the REDIRECT in §13.10 calls a Tuesday a
+Thursday: best effort reports `Conflict("day-name")` and keeps the date, strict refuses. `Time-Limited` in the answer of
+§18.54 has no `Z`: best effort reports it and drops that property.
 
 **Client against server.** Both engines run in memory over every row of the App. B tables, with bytes split at every
 offset. This cannot catch a misreading both halves share, which is what App. A and GStreamer are for.
@@ -254,7 +274,7 @@ Docker daemon was running.
 | OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN in 2.0; `*`; 460; 551 | Client and server basics |
 | Pipelined SETUP, SETUP, PLAY accepted by the server; pipelined SETUPs sent by the client | Pipelining both ways |
 | UDP SETUP with `dest_addr` answered with the 1.0 parameter `server_port` | Interleaved only, not UDP |
-| No `Accept-Ranges`, `Media-Range` or `Seek-Style`; `Range: npt=now-` in a PLAY answer; 1.0-style `RTP-Info`; no `Range` after PAUSE; `Session` kept after TEARDOWN | Proves the client's best-effort reading |
+| No `Accept-Ranges`, `Media-Range` or `Seek-Style`; `Range: npt=now-` in a PLAY answer; 1.0-style `RTP-Info`; no `Range` after PAUSE; `Session` kept after TEARDOWN | Proves the client's best-effort reading. 1.0-style `RTP-Info` has no SSRC and no quotes, so it is refused whole |
 | 551 for `play.basic`; `Supported` unanswered; 400 to GET_PARAMETER header queries and to RECORD | Not feature tags or queries |
 
 Its [implementation record](https://bugzilla.gnome.org/show_bug.cgi?id=781446) says PLAY_NOTIFY, the new REDIRECT and
@@ -271,7 +291,7 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 | # | Content | Exit criteria a wrong implementation fails |
 |---|---|---|
 | 1 | Extract `Framer`, the 401 retry and the start-line version reader; rename the lexer | Public API identical. `Message::parse` is called in one non-test place. Replaying the goldens and an interleaved stream split at every byte offset gives the same events as unsplit, for client and server. `RTSP/2.13`, `RTSP/02.0`, `RTSP/3.0` and `RTSP/12.3` classify correctly |
-| 2 | `v2` header types | All App. A headers match hand-written expected values, not only a round trip. Every defect above gives exactly its pinned outcome. Every "wrong" row of section 4 has an input that `rtsp-types` mishandles and we do not; the test asserts both, so an upstream fix is noticed. Fuzz target runs |
+| 2 | `v2` header types | All App. A headers match hand-written expected values, not only a round trip. Every defect above gives exactly its pinned outcome. Every "wrong" row of section 4 has an input that `rtsp-types` mishandles and we do not; the test asserts both, so an upstream fix is noticed. Two rows have no such input here: the non-drop `smpte` is only documentation there, and white space before the colon is the framer's (PR 1). Fuzz target runs |
 | 3 | `v2::Client`: requests, pipelining, state, keep-alive, reconnect | Fed the server side of A.1, A.2, A.4 and A.5, it emits requests equal to the RFC's by parsed value. Against a real GStreamer server it plays two interleaved streams pipelined and sequentially, receives RTP on both negotiated channels, and outlives the session timeout with RTCP withheld |
 | 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
 | 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |

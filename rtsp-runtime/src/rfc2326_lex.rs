@@ -16,6 +16,7 @@
 //! Implied LWS (RFC 2068 §2.1) is allowed around every separator, so segments
 //! are trimmed of SP/HT/CR/LF. Separator splitting never looks inside a
 //! quoted-string. Everything above this module works on already-split segments.
+//! What RTSP 2.0 (RFC 7826 §20) adds is in [`scan`], behind the feature `rtsp2`.
 //! This is the ONLY module of the crate allowed to tokenise header text by hand
 //! (see `tests/it/no_handroll_guard.rs`).
 
