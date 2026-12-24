@@ -88,10 +88,23 @@ pub(crate) enum Step {
     },
 }
 
+#[cfg(test)]
+thread_local! {
+    static MESSAGE_PARSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// How many times [`parse_message`] ran on this thread.
+#[cfg(test)]
+pub(crate) fn message_parses() -> usize {
+    MESSAGE_PARSES.with(std::cell::Cell::get)
+}
+
 /// The one `Message::parse` of the crate, over a buffer that holds a complete head.
 pub(crate) fn parse_message(
     bytes: &[u8],
 ) -> core::result::Result<(Message<Body>, usize), rtsp_types::ParseError> {
+    #[cfg(test)]
+    MESSAGE_PARSES.with(|n| n.set(n.get() + 1));
     Message::<Body>::parse(bytes)
 }
 
@@ -304,10 +317,12 @@ mod tests {
         ] {
             let wire = with_body(first_line, &body);
             let head_len = wire.len() - BODY_LEN;
+            let before = message_parses();
             let (framer, steps) = drive(side, &wire, 1);
             assert_eq!(steps.len(), 1, "{side:?}");
             assert_eq!(
-                framer.parse_calls, 2,
+                message_parses() - before,
+                2,
                 "{side:?}: one parse learns the length, one takes the message"
             );
             assert!(
