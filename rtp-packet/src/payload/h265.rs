@@ -140,41 +140,56 @@ impl PayloadHeader {
 /// The SDP `a=fmtp` value of an H.265 stream (RFC 7798 §7.1, §7.2.1): the
 /// payload type, then `sprop-vps`, `sprop-sps` and `sprop-pps`, each a
 /// comma-separated list of base64 NAL units, `; `-joined. A parameter with no
-/// NAL unit is left out.
+/// NAL unit is left out, leaving only the payload type when there are none.
 #[must_use]
-pub fn fmtp(payload_type: u8, vps: &[&[u8]], sps: &[&[u8]], pps: &[&[u8]]) -> String {
-    let list = |nals: &[&[u8]]| -> Option<String> {
-        if nals.is_empty() {
-            return None;
-        }
-        Some(
-            nals.iter()
-                .map(|nal| base64_encode(nal))
-                .collect::<Vec<_>>()
-                .join(","),
-        )
-    };
-    let mut out = format!("{payload_type} ");
-    let mut sep = "";
+pub fn fmtp(payload_type: u8, sprop: &SpropParameterSets<'_>) -> String {
+    let mut out = format!("{payload_type}");
     for (name, nals) in [
-        ("sprop-vps", vps),
-        ("sprop-sps", sps),
-        ("sprop-pps", pps),
+        ("sprop-vps", sprop.vps),
+        ("sprop-sps", sprop.sps),
+        ("sprop-pps", sprop.pps),
     ] {
-        if let Some(value) = list(nals) {
-            out.push_str(sep);
-            out.push_str(name);
-            out.push('=');
-            out.push_str(&value);
-            sep = "; ";
+        if nals.is_empty() {
+            continue;
         }
-    }
-    if sep.is_empty() {
-        // No parameter sets: RFC 7798 §7.1 requires none of them, the bare
-        // payload type is a valid (empty) fmtp value.
-        out.truncate(out.trim_end().len());
+        out.push_str("; ");
+        out.push_str(name);
+        out.push('=');
+        for (index, nal) in nals.iter().enumerate() {
+            if index > 0 {
+                out.push(',');
+            }
+            out.push_str(&base64_encode(nal));
+        }
     }
     out
+}
+
+/// The out-of-band parameter sets an H.265 SDP `a=fmtp` carries (RFC 7798
+/// §7.1): `sprop-vps`, `sprop-sps` and `sprop-pps`, each a list of NAL units.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct SpropParameterSets<'a> {
+    /// `sprop-vps`: video parameter set NAL units.
+    pub vps: &'a [&'a [u8]],
+    /// `sprop-sps`: sequence parameter set NAL units.
+    pub sps: &'a [&'a [u8]],
+    /// `sprop-pps`: picture parameter set NAL units.
+    pub pps: &'a [&'a [u8]],
+}
+
+impl<'a> SpropParameterSets<'a> {
+    /// Parameter sets from the three lists.
+    #[must_use]
+    pub fn new(vps: &'a [&'a [u8]], sps: &'a [&'a [u8]], pps: &'a [&'a [u8]]) -> Self {
+        Self { vps, sps, pps }
+    }
+
+    /// No parameter sets.
+    #[must_use]
+    pub fn none() -> Self {
+        Self::default()
+    }
 }
 
 /// The payload of a single NAL unit packet (RFC 7798 §4.4.1): the two-octet
@@ -518,7 +533,7 @@ const MALFORMED_WHAT: &str = "H.265 packet with a malformed payload";
 enum Decoded {
     Nals(Vec<Vec<u8>>),
     Fragment {
-        header: u8,
+        header: [u8; NAL_HEADER_LEN],
         body: Vec<u8>,
         first: bool,
         ends: bool,
@@ -592,7 +607,11 @@ fn parse_payload(context: &ParseContext<'_>, damage: &mut Vec<Damage>) -> Result
             header, body, first, ends, ..
         }) => {
             if first {
-                Ok(PayloadStep::FragmentStart { header, body, ends })
+                Ok(PayloadStep::FragmentStart {
+                    header: header.to_vec(),
+                    body,
+                    ends,
+                })
             } else {
                 Ok(PayloadStep::Fragment { body, ends })
             }
@@ -796,7 +815,7 @@ fn decode_fu(cleaned: &[u8], malformed: &mut bool) -> DecodeOutcome {
     }
     let rebuilt = PayloadHeader::new(header.forbidden, fu_type, header.layer_id, header.tid);
     Ok(Decoded::Fragment {
-        header: rebuilt.octets()[0],
+        header: rebuilt.octets(),
         body: body.to_vec(),
         first,
         ends,
@@ -882,7 +901,8 @@ pub fn reassemble_with_don(
     let mut held: Vec<Reordered> = Vec::new();
     let mut units: Vec<AccessUnit> = Vec::new();
     let mut cur_ts: Option<u32> = None;
-    let mut cur_nals: Vec<(u64, Vec<u8>)> = Vec::new();
+    let mut last_ts: u32 = 0;
+    let mut cur_nals: Vec<(i64, u64, Vec<u8>)> = Vec::new();
     let mut fu_buf: Vec<u8> = Vec::new();
     let mut fu_active = false;
     let mut fu_expected: u16 = 0;
@@ -890,7 +910,6 @@ pub fn reassemble_with_don(
     let mut last_seq: Option<u16> = None;
     let mut don_state = DonState::default();
     let mut order: u64 = 0;
-    let mut out_seq: u64 = 0;
 
     for (index, pkt) in packets.iter().enumerate() {
         let hdr = crate::header::RtpPacket::parse(pkt)?;
@@ -915,6 +934,7 @@ pub fn reassemble_with_don(
             finish_unit(&mut units, &mut cur_nals, ts);
         }
         cur_ts = Some(hdr.timestamp);
+        last_ts = hdr.timestamp;
         let mut malformed = false;
         let DecodedPacket {
             decoded,
@@ -936,7 +956,7 @@ pub fn reassemble_with_don(
                 let mut don = first_don;
                 for (n, nal) in nals.into_iter().enumerate() {
                     let abs = don_state.observe(don);
-                    if let Some(&dond) = donds.get(n) {
+                    if n > 0 && let Some(&dond) = donds.get(n - 1) {
                         don = don
                             .wrapping_add(u16::from(dond))
                             .wrapping_add(1);
@@ -963,7 +983,7 @@ pub fn reassemble_with_don(
                     };
                     fu_abs = don_state.observe(don_value);
                     fu_buf.clear();
-                    fu_buf.push(header);
+                    fu_buf.extend_from_slice(&header);
                     fu_buf.extend_from_slice(&body);
                     if ends {
                         let nal = core::mem::take(&mut fu_buf);
@@ -995,13 +1015,11 @@ pub fn reassemble_with_don(
                 }
             }
         }
-        release_ready(
-            &mut held,
-            &mut cur_nals,
-            &mut out_seq,
-            max_don_diff,
-            max_nalus,
-        );
+        held.sort_by_key(|r| (r.abs_don, r.order));
+        while ready(&held, max_don_diff, max_nalus) {
+            let r = held.remove(0);
+            cur_nals.push((r.abs_don, r.order, r.nal));
+        }
         if hdr.marker && !fu_active {
             finish_unit(&mut units, &mut cur_nals, hdr.timestamp);
             cur_ts = None;
@@ -1009,51 +1027,35 @@ pub fn reassemble_with_don(
     }
     held.sort_by_key(|r| (r.abs_don, r.order));
     for r in held {
-        cur_nals.push((r.order, r.nal));
+        cur_nals.push((r.abs_don, r.order, r.nal));
     }
     if let Some(ts) = cur_ts {
         finish_unit(&mut units, &mut cur_nals, ts);
+    } else if !cur_nals.is_empty() {
+        finish_unit(&mut units, &mut cur_nals, last_ts);
     }
     Ok(Reassembly { units, damage })
 }
 
-/// Release from `held` while the span reaches `max_don_diff` or more than
-/// `max_nalus` units are held, keeping the released units of the current
-/// timestamp in `cur_nals` and handing completed earlier units to `units`.
-fn release_ready(
-    held: &mut Vec<Reordered>,
-    cur_nals: &mut Vec<(u64, Vec<u8>)>,
-    _out_seq: &mut u64,
-    max_don_diff: u16,
-    max_nalus: usize,
-) {
-    loop {
-        let Some(min) = held.iter().map(|r| r.abs_don).min() else {
-            break;
-        };
-        let max = held.iter().map(|r| r.abs_don).max().unwrap_or(min);
-        if held.len() <= max_nalus && max - min < i64::from(max_don_diff) {
-            break;
-        }
-        let position = held
-            .iter()
-            .enumerate()
-            .min_by_key(|(_, r)| (r.abs_don, r.order))
-            .map(|(p, _)| p);
-        let Some(position) = position else {
-            break;
-        };
-        let r = held.remove(position);
-        cur_nals.push((r.order, r.nal));
+/// Whether the de-packetisation buffer holds more than `max_nalus` units, or
+/// a span of at least `max_don_diff` between its smallest and greatest
+/// `AbsDon`; `held` is sorted by `AbsDon`.
+fn ready(held: &[Reordered], max_don_diff: u16, max_nalus: usize) -> bool {
+    if held.len() > max_nalus {
+        return true;
+    }
+    match (held.first(), held.last()) {
+        (Some(min), Some(max)) => max.abs_don - min.abs_don >= i64::from(max_don_diff),
+        _ => false,
     }
 }
 
-fn finish_unit(units: &mut Vec<AccessUnit>, cur_nals: &mut Vec<(u64, Vec<u8>)>, ts: u32) {
+fn finish_unit(units: &mut Vec<AccessUnit>, cur_nals: &mut Vec<(i64, u64, Vec<u8>)>, ts: u32) {
     if cur_nals.is_empty() {
         return;
     }
-    cur_nals.sort_by_key(|(order, _)| *order);
-    let nals: Vec<Vec<u8>> = cur_nals.drain(..).map(|(_, nal)| nal).collect();
+    cur_nals.sort_by_key(|(abs, order, _)| (*abs, *order));
+    let nals: Vec<Vec<u8>> = cur_nals.drain(..).map(|(_, _, nal)| nal).collect();
     units.push(AccessUnit {
         timestamp: ts,
         is_sync: nals_are_sync(&nals),

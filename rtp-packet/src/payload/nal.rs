@@ -30,8 +30,9 @@ pub(crate) enum PayloadStep {
     /// The start of a fragmented NAL unit: its header octet and the first
     /// fragment body, and whether it is also the last fragment.
     FragmentStart {
-        /// Header octet of the fragmented NAL unit.
-        header: u8,
+        /// Header octets of the fragmented NAL unit (one or two, as the
+        /// payload format's NAL unit header).
+        header: Vec<u8>,
         /// First fragment body.
         body: Vec<u8>,
         /// Whether the fragment carries the end of the NAL unit.
@@ -50,8 +51,6 @@ pub(crate) enum PayloadStep {
 pub(crate) struct ParseContext<'a> {
     /// Position of the packet in the input.
     pub(crate) index: usize,
-    /// RTP timestamp of the packet.
-    pub(crate) timestamp: u32,
     /// RTP payload.
     pub(crate) payload: &'a [u8],
 }
@@ -85,6 +84,7 @@ where
     let mut fu_expected: u16 = 0;
     let mut last_seq: Option<u16> = None;
     let mut discarded_ts: Option<u32> = None;
+    let mut orphan_continuation = false;
 
     for (index, pkt) in packets.iter().enumerate() {
         let hdr = RtpPacket::parse(pkt)?;
@@ -111,6 +111,7 @@ where
         {
             fu_expected = sequence;
         }
+        let _ = fu_expected;
         if discarded_ts == Some(hdr.timestamp) {
             continue;
         }
@@ -121,16 +122,12 @@ where
             units.push(make_unit(ts, core::mem::take(&mut cur_nals)));
         }
         cur_ts = Some(hdr.timestamp);
-        let context = ParseContext {
-            index,
-            timestamp: hdr.timestamp,
-            payload,
-        };
+        let context = ParseContext { index, payload };
         match parse_payload(&context, &mut damage)? {
             PayloadStep::Nals(nals) => cur_nals.extend(nals),
             PayloadStep::FragmentStart { header, body, ends } => {
                 fu_buf.clear();
-                fu_buf.push(header);
+                fu_buf.extend_from_slice(&header);
                 fu_buf.extend_from_slice(&body);
                 if ends {
                     cur_nals.push(core::mem::take(&mut fu_buf));
@@ -141,6 +138,7 @@ where
             }
             PayloadStep::Fragment { body, ends } => {
                 if !fu_active || sequence != fu_expected {
+                    orphan_continuation = !fu_active;
                     continue;
                 }
                 fu_buf.extend_from_slice(&body);
@@ -150,11 +148,7 @@ where
                 }
             }
             PayloadStep::Unsupported => {
-                if cur_nals.is_empty() {
-                    cur_ts = None;
-                } else {
-                    cur_nals.clear();
-                }
+                cur_nals.clear();
                 fu_buf.clear();
                 fu_active = false;
                 cur_ts = None;
@@ -163,9 +157,16 @@ where
             }
             PayloadStep::Skip => {}
         }
-        if hdr.marker && !cur_nals.is_empty() && !fu_active {
-            units.push(make_unit(hdr.timestamp, core::mem::take(&mut cur_nals)));
-            cur_ts = None;
+        if orphan_continuation {
+            orphan_continuation = false;
+            damage.push(unit_dropped(gap_what, index));
+            continue;
+        }
+        if hdr.marker && !fu_active {
+            if !cur_nals.is_empty() {
+                units.push(make_unit(hdr.timestamp, core::mem::take(&mut cur_nals)));
+                cur_ts = None;
+            }
         }
     }
     if let Some(ts) = cur_ts

@@ -259,7 +259,9 @@ pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit
                     let ends = fu_header & FU_END_MASK != 0;
                     if fu_header & FU_START_MASK != 0 {
                         Ok(nal::PayloadStep::FragmentStart {
-                            header: (fu_indicator & NAL_FNRI_MASK) | (fu_header & NAL_TYPE_MASK),
+                            header: alloc::vec![
+                                (fu_indicator & NAL_FNRI_MASK) | (fu_header & NAL_TYPE_MASK)
+                            ],
                             body,
                             ends,
                         })

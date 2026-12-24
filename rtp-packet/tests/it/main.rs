@@ -3,6 +3,7 @@ mod fixture_simple;
 mod limits;
 mod payload_aac;
 mod payload_h264;
+mod payload_h265;
 mod payload_klv;
 mod payload_mp2t;
 mod real_browser_fixture;
