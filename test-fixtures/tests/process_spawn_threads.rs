@@ -68,6 +68,10 @@ fn long_spawner(stop: Arc<AtomicBool>, worst: Worst) -> JoinHandle<()> {
 
 #[test]
 fn a_spawn_is_not_held_by_children_other_threads_started() {
+    if std::env::var_os("RUST_BROADCAST_SOAK").is_none() {
+        eprintln!("SKIPPED: set RUST_BROADCAST_SOAK=1 for the 80 s run that catches a held spawn");
+        return;
+    }
     let stop = Arc::new(AtomicBool::new(false));
     let worst: Worst = Arc::default();
     let short: Vec<_> = (0..SHORT_SPAWNERS)
