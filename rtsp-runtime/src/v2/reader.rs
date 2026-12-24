@@ -190,8 +190,16 @@ impl HeaderName {
             if !self.is_list() {
                 return Err(refuse(HeaderFault::Duplicate("header line")));
             }
-            joined.extend_from_slice(LINE_JOINT);
-            joined.extend_from_slice(line.as_ref());
+            let line = line.as_ref();
+            if line.trim_ascii().is_empty() {
+                continue;
+            }
+            if joined.trim_ascii().is_empty() {
+                joined.clear();
+            } else {
+                joined.extend_from_slice(LINE_JOINT);
+            }
+            joined.extend_from_slice(line);
         }
         Ok(joined)
     }

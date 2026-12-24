@@ -182,6 +182,79 @@ fn builtin(kind: Kind) -> Vec<Case> {
     ]
 }
 
+fn request(method: &str, cseq: u32) -> Vec<u8> {
+    format!("{method} rtsp://h/s RTSP/1.0\r\nCSeq: {cseq}\r\n\r\n").into_bytes()
+}
+
+/// Streams only a client reads: what a server sends it that is not a response, and the junk
+/// it resynchronises over.
+fn client_only() -> Vec<Case> {
+    let response = |c, t| message(Kind::Response, c, b"", t);
+    let case = |name: &str, bytes: Vec<u8>| Case {
+        name: name.to_string(),
+        bytes,
+        small: false,
+    };
+    vec![
+        case(
+            "server-requests-with-token-methods",
+            cat(&[
+                &request("GET_PARAMETER", 1),
+                &request("SET_PARAMETER", 2),
+                &request("PLAY_NOTIFY", 3),
+                &request("X-VENDOR.1~", 4),
+                &response(1, Term::Crlf),
+            ]),
+        ),
+        case(
+            "junk-without-dollar-then-messages",
+            cat(&[
+                b"\x00\x01zz\xff",
+                &response(1, Term::Crlf),
+                b"\x02",
+                &request("GET_PARAMETER", 5),
+            ]),
+        ),
+        case(
+            "binary-junk-is-not-a-message",
+            cat(&[
+                b"\x80\x01GET is not a start line\r\nCSeq: 1\r\n\r\n",
+                b"A B RTSP/1.0 200 OK\r\n\r\n",
+                b"GARBAGE\r\n\r\n",
+                &response(2, Term::Crlf),
+            ]),
+        ),
+        case(
+            "bare-lf-head-then-junk-offsets",
+            cat(&[
+                &response(1, Term::Lf),
+                &response(2, Term::Cr),
+                b"\x01\x02\x03",
+                &frame(0, b"x"),
+                &response(3, Term::Lf),
+                b"\x04",
+                &frame(1, b"y"),
+            ]),
+        ),
+        case(
+            "blank-lines-between-messages",
+            cat(&[
+                b"\r\n",
+                &response(1, Term::Crlf),
+                b"\r\n\r\n",
+                &frame(0, b"x"),
+                b"\n",
+                &response(2, Term::Crlf),
+                b"\r\n",
+            ]),
+        ),
+        case(
+            "junk-then-blank-lines-then-message",
+            cat(&[b"\x01\x02\r\n\r\n", &response(1, Term::Crlf)]),
+        ),
+    ]
+}
+
 fn golden_text(name: &str) -> String {
     let path = test_fixtures::path(&format!("golden/rtsp/{name}"));
     std::fs::read_to_string(path).expect("a committed golden")
@@ -369,18 +442,6 @@ struct Outcome {
     split_mismatch: Vec<usize>,
 }
 
-/// The old client reports a run of bytes that is not a start line as junk, and what counts as
-/// junk depends on where a read ended: a start line cut inside its method (`GET_` of
-/// `GET_PARAMETER`) is junk, and a stream with no `$` left in it is discarded whole, messages
-/// included. The server has no such step. Each is pinned by its recorded events, not by
-/// split-invariance.
-const CLIENT_CHUNK_DEPENDENT: [&str; 4] = [
-    "garbage-then-message",
-    "leading-blank-lines",
-    "junk-run-over-head-cap",
-    "golden-session-transcript-requests",
-];
-
 fn replay(label: &str, case: &Case, run: Run) -> Outcome {
     let whole = run(&case.bytes, &[], case.small);
     let mut digest = FNV_OFFSET;
@@ -420,17 +481,13 @@ fn everything() -> (String, Vec<String>) {
     ] {
         let mut cases = builtin(kind);
         cases.extend(golden_messages());
+        if label == "client" {
+            cases.extend(client_only());
+        }
         for case in &cases {
             let outcome = replay(label, case, run);
             record.push_str(&outcome.record);
-            let known = label == "client" && CLIENT_CHUNK_DEPENDENT.contains(&case.name.as_str());
-            if known {
-                assert!(
-                    !outcome.split_mismatch.is_empty(),
-                    "{} is no longer chunk dependent: drop it from the list",
-                    case.name
-                );
-            } else if !outcome.split_mismatch.is_empty() {
+            if !outcome.split_mismatch.is_empty() {
                 mismatches.push(format!(
                     "{label} {}: {} splits differ from the unsplit run, first at {:?}",
                     case.name,

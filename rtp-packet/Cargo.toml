@@ -17,7 +17,7 @@ all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
 
 [dependencies]
-broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false }
+broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-features = false, features = ["base64"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 mpeg-ts    = { path = "../mpeg-ts", version = "0.12.2", default-features = false }
 thiserror  = { version = "2", default-features = false }
@@ -49,6 +49,9 @@ name = "parse_packet"
 
 [[example]]
 name = "build_sender_report"
+
+[[example]]
+name = "h265_fu"
 
 [[example]]
 name = "parse_compound_packet"

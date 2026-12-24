@@ -61,6 +61,7 @@ fn packetise(
     for track in &media.tracks {
         let kind = match &track.spec.config {
             CodecConfig::Avc { .. } => RtpMediaKind::H264,
+            CodecConfig::Hevc { .. } => RtpMediaKind::H265,
             _ => RtpMediaKind::Aac,
         };
         let mut stage = RtpPacketiserStage::new(MTU)
@@ -101,6 +102,14 @@ fn packetise(
     (streams, medias)
 }
 
+fn track_kind(config: &CodecConfig) -> RtpMediaKind {
+    match config {
+        CodecConfig::Avc { .. } => RtpMediaKind::H264,
+        CodecConfig::Hevc { .. } => RtpMediaKind::H265,
+        _ => RtpMediaKind::Aac,
+    }
+}
+
 /// One track's packetised RTP packets.
 struct RtpRunStream {
     kind: RtpMediaKind,
@@ -138,10 +147,7 @@ impl MediaFixture {
                 let original = media
                     .tracks
                     .iter()
-                    .find(|t| {
-                        let is_video = matches!(t.spec.config, CodecConfig::Avc { .. });
-                        is_video == (stream.kind == RtpMediaKind::H264)
-                    })
+                    .find(|t| track_kind(&t.spec.config) == stream.kind)
                     .expect("matching original track");
                 TrackFixture {
                     kind: stream.kind,
@@ -153,6 +159,41 @@ impl MediaFixture {
         Self {
             sdp: String::from_utf8(sdp).expect("utf8 sdp"),
             tracks,
+        }
+    }
+
+    /// The real H.265 capture (`fixtures/rtp/hevc`): the DESCRIBE SDP as the
+    /// document names it, and the captured RTP packets, one interleaved frame
+    /// per packet on channel 0.
+    pub fn hevc_capture() -> Self {
+        let Some(dump) = test_fixtures::require_bytes(
+            "rtp/hevc/ffmpeg-hevc-bframes.rtpdump",
+            "rtsp_host::MediaFixture::hevc_capture",
+        ) else {
+            return Self {
+                sdp: String::new(),
+                tracks: Vec::new(),
+            };
+        };
+        let sdp = String::from_utf8(
+            test_fixtures::require_bytes("rtp/hevc/ffmpeg-hevc-bframes.sdp", "rtsp_host")
+                .expect("hevc sdp"),
+        )
+        .expect("utf8 sdp");
+        let mut packets = Vec::new();
+        let mut at = 0;
+        while at < dump.len() {
+            let len = usize::from(u16::from_be_bytes([dump[at], dump[at + 1]]));
+            packets.push(dump[at + 2..at + 2 + len].to_vec());
+            at += 2 + len;
+        }
+        Self {
+            sdp,
+            tracks: vec![TrackFixture {
+                kind: RtpMediaKind::H265,
+                packets,
+                samples: Vec::new(),
+            }],
         }
     }
 

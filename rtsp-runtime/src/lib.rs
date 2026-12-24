@@ -106,14 +106,14 @@
 //! - Demultiplex interleaved RTP and RTCP from a TCP byte stream:
 //!   [`InterleavedFrame`], [`interleaved::parse_frames`],
 //!   `examples/transport_and_framing.rs`.
-//! - Pull over a real TCP connection with tokio: [`AsyncRtspClient::start_play`],
-//!   [`AsyncRtspServer`], `examples/tcp_play.rs`.
+//! - Pull over a real TCP connection with tokio: `AsyncRtspClient::start_play`,
+//!   `AsyncRtspServer`, `examples/tcp_play.rs`.
 //! - Read and write RTSP 2.0 headers (feature `rtsp2`): the `v2` module,
 //!   `examples/v2_headers.rs`.
-//! - Publish with `ANNOUNCE` and `RECORD`: [`AsyncRtspClient::start_record`];
+//! - Publish with `ANNOUNCE` and `RECORD`: `AsyncRtspClient::start_record`;
 //!   no example yet.
-//! - Connect to an `rtsps://` server: [`tls::TlsClientConfig`],
-//!   [`AsyncRtspClient::connect_tls`]; no example yet.
+//! - Connect to an `rtsps://` server: `tls::TlsClientConfig`,
+//!   `AsyncRtspClient::connect_tls`; no example yet.
 //!
 //! # Choosing limits
 //!
@@ -143,7 +143,7 @@
 //!
 //! RTSP 2.0: `v2` (feature `rtsp2`, header values only).
 //!
-//! Sockets: [`io`] (feature `tokio`, the async client and server), [`tls`]
+//! Sockets: `io` (feature `tokio`, the async client and server), `tls`
 //! (feature `tls`, `rtsps://` configuration and streams).
 //!
 //! Errors: [`error`].
@@ -151,7 +151,7 @@
 //! # Feature flags
 //!
 //! - `serde`: `Serialize` on the public wire and event types.
-//! - `tokio`: [`AsyncRtspClient`] and [`AsyncRtspServer`] over `tokio-util`
+//! - `tokio`: `AsyncRtspClient` and `AsyncRtspServer` over `tokio-util`
 //!   framing; keepalive at half the session timeout.
 //! - `tls`: implies `tokio`; `rtsps://` through `tokio-rustls`.
 //! - `rtsp2`: the RFC 7826 header types of `v2`, over `jiff`; no engine.

@@ -119,7 +119,7 @@ pub enum Error {
     InterleavedFrame(FrameError),
 
     /// A request in a multi-request flow (e.g.
-    /// [`AsyncRtspClient::start_record`](crate::AsyncRtspClient::start_record))
+    /// `AsyncRtspClient::start_record`)
     /// was answered with a non-2xx status.
     #[error("{method:?} rejected with {status:?}")]
     #[non_exhaustive]

@@ -1485,6 +1485,15 @@ fn repeated_header_lines_are_one_value() {
     assert_eq!(once, status.as_bytes());
     let none = H::Range.join_lines::<&str>([]).unwrap_err();
     assert_eq!(none.fault(), &Empty);
+    for lines in [
+        ["", "play.basic"],
+        ["play.basic", ""],
+        [" \t", "play.basic"],
+    ] {
+        let joined = H::Supported.join_lines(lines).unwrap();
+        assert_eq!(joined, b"play.basic", "an empty line adds no element");
+        read(H::Supported, Request, joined, Reading::Strict).unwrap();
+    }
     for &header in H::ALL {
         let both = header.join_lines(["", ""]);
         assert_eq!(both.is_ok(), header.is_list(), "{header}");

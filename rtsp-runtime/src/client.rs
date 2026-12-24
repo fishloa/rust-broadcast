@@ -662,9 +662,10 @@ impl ClientSession {
         // every frame, O(n^2) over a buffer of many small frames (audit
         // run-09 O3).
         let mut pos = 0;
-        let result = self.decode_from(&mut pos, events);
+        let mut grown = 0;
+        let result = self.decode_from(&mut pos, &mut grown, events);
         self.inbound.drain(..pos);
-        self.consumed = self.consumed.saturating_add(pos as u64);
+        self.consumed = self.consumed.saturating_add((pos - grown) as u64);
         result?;
         if self.inbound.len() > self.limits.max_inbound_bytes {
             return Err(Error::MessageParse {
@@ -680,11 +681,38 @@ impl ClientSession {
 
     /// Decodes messages/frames from `self.inbound[*pos..]`, advancing `*pos`
     /// past each one fully consumed (the caller drains `..*pos` afterwards).
-    fn decode_from(&mut self, pos: &mut usize, events: &mut Vec<ClientEvent>) -> Result<()> {
+    /// `grown` is how many of the bytes before `*pos` a head rewrite added, so that offsets count
+    /// what was received.
+    fn decode_from(
+        &mut self,
+        pos: &mut usize,
+        grown: &mut usize,
+        events: &mut Vec<ClientEvent>,
+    ) -> Result<()> {
+        let mut junk: Option<(usize, usize)> = None;
         loop {
-            match self.framer.step(&mut self.inbound, *pos)? {
+            let step = match self.framer.step(&mut self.inbound, *pos) {
+                Ok(step) => step,
+                Err(error) => {
+                    self.report_junk(junk.take(), *grown, events)?;
+                    return Err(error);
+                }
+            };
+            if let Step::Junk { len } = step {
+                junk = Some(match junk {
+                    Some((at, run)) => (at, run + len),
+                    None => (*pos, len),
+                });
+                *pos += len;
+                continue;
+            }
+            if matches!(step, Step::Need | Step::Media { .. } | Step::Message { .. }) {
+                self.report_junk(junk.take(), *grown, events)?;
+            }
+            match step {
                 Step::Need => break,
                 Step::Blank(len) => *pos += len,
+                Step::Junk { .. } => {}
                 Step::Media { frame, consumed } => {
                     events.push(ClientEvent::MediaData {
                         channel: frame.channel,
@@ -692,26 +720,41 @@ impl ClientSession {
                     });
                     *pos += consumed;
                 }
-                Step::Junk { len } => {
-                    let damage = broadcast_core::damage::Damage::new(
-                        broadcast_core::damage::DamageKind::Resynchronised,
-                        broadcast_core::damage::Severity::Degraded,
-                        "RTSP interleaved junk",
-                    )
-                    .with_byte_range(broadcast_core::range::ByteRange::new(
-                        self.consumed.saturating_add(*pos as u64),
-                        len as u64,
-                    ));
-                    self.publish(events, damage)?;
-                    *pos += len;
-                }
-                Step::Message { message, consumed } => {
+                Step::Message {
+                    message,
+                    consumed,
+                    received,
+                } => {
                     *pos += consumed;
+                    *grown += consumed - received;
                     self.process_message(message, events)?;
                 }
             }
         }
         Ok(())
+    }
+
+    /// One report for a whole run of junk, so that how many reads it arrived in and where the
+    /// framer stopped skipping do not show.
+    fn report_junk(
+        &self,
+        junk: Option<(usize, usize)>,
+        grown: usize,
+        events: &mut Vec<ClientEvent>,
+    ) -> Result<()> {
+        let Some((at, len)) = junk else {
+            return Ok(());
+        };
+        let damage = broadcast_core::damage::Damage::new(
+            broadcast_core::damage::DamageKind::Resynchronised,
+            broadcast_core::damage::Severity::Degraded,
+            "RTSP interleaved junk",
+        )
+        .with_byte_range(broadcast_core::range::ByteRange::new(
+            self.consumed.saturating_add((at - grown) as u64),
+            len as u64,
+        ));
+        self.publish(events, damage)
     }
 
     /// Hand one report to the caller's policy: publish it, or end the

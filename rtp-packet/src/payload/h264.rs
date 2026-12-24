@@ -7,13 +7,12 @@
 //! so a caller keeps its own buffer ownership (a fragment is a range of the
 //! NAL it came from, never a copy).
 
+use super::nal::{self, FragHeader, ParseContext, PayloadStep};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
-use crate::header::RtpPacket;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
-use broadcast_core::Parse;
 use broadcast_core::damage::Damage;
 use broadcast_core::error::{BufferTooShort, InvalidValue};
 use broadcast_core::wire::Reader;
@@ -175,21 +174,6 @@ pub struct AccessUnit {
     pub nals: Vec<Vec<u8>>,
 }
 
-fn flush(aus: &mut Vec<AccessUnit>, nals: &mut Vec<Vec<u8>>, timestamp: u32) {
-    if nals.is_empty() {
-        return;
-    }
-    let is_sync = nals.iter().any(|n| {
-        n.first()
-            .is_some_and(|&o| (o & NAL_TYPE_MASK) == NAL_TYPE_IDR)
-    });
-    aus.push(AccessUnit {
-        timestamp,
-        is_sync,
-        nals: core::mem::take(nals),
-    });
-}
-
 /// Reassemble access units from whole RTP packets in sequence order:
 /// single-NAL packets, STAP-A aggregates and FU-A runs (RFC 6184 §5.6-§5.8).
 ///
@@ -222,124 +206,77 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
 ///
 /// As [`reassemble`].
 pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit>> {
-    let mut damage: Vec<Damage> = Vec::new();
-    let mut aus: Vec<AccessUnit> = Vec::new();
-    let mut cur_nals: Vec<Vec<u8>> = Vec::new();
-    let mut cur_ts: Option<u32> = None;
-    let mut fu_buf: Vec<u8> = Vec::new();
-    let mut fu_active = false;
-    let mut last_seq: Option<u16> = None;
-    let mut discarded_ts: Option<u32> = None;
+    nal::reassemble_with(packets, GAP_WHAT, payload_step, |timestamp, nals| {
+        AccessUnit {
+            timestamp,
+            is_sync: nals.iter().any(|n| {
+                n.first()
+                    .is_some_and(|&o| (o & NAL_TYPE_MASK) == NAL_TYPE_IDR)
+            }),
+            nals,
+        }
+    })
+}
 
-    for (index, pkt) in packets.iter().enumerate() {
-        let hdr = RtpPacket::parse(pkt)?;
-        let payload = hdr.payload;
-        let sequence = hdr.sequence_number.get();
-        let gap = last_seq.is_some_and(|previous| previous.wrapping_add(1) != sequence);
-        last_seq = Some(sequence);
-        if gap {
-            let complete = !fu_active && cur_ts.is_some_and(|ts| ts != hdr.timestamp);
-            if !complete {
-                if !cur_nals.is_empty() || fu_active {
-                    damage.push(unit_dropped(GAP_WHAT, index));
-                }
-                cur_nals.clear();
-            }
-            fu_buf.clear();
-            fu_active = false;
+fn payload_step<'a>(
+    context: &ParseContext<'a>,
+    damage: &mut Vec<Damage>,
+) -> Result<PayloadStep<'a>> {
+    let payload = context.payload;
+    match payload[0] & NAL_TYPE_MASK {
+        NAL_TYPE_STAP_B..=NAL_TYPE_MTAP24 | NAL_TYPE_FU_B..=NAL_TYPE_MASK => {
+            damage.push(unit_dropped(UNSUPPORTED_WHAT, context.index));
+            Ok(PayloadStep::Unsupported)
         }
-        if payload.is_empty() {
-            continue;
-        }
-        if discarded_ts == Some(hdr.timestamp) {
-            continue;
-        }
-        let packet_type = payload[0] & NAL_TYPE_MASK;
-        if matches!(
-            packet_type,
-            NAL_TYPE_STAP_B..=NAL_TYPE_MTAP24 | NAL_TYPE_FU_B..=NAL_TYPE_MASK
-        ) {
-            let same_unit = cur_ts == Some(hdr.timestamp);
-            if !same_unit {
-                flush(&mut aus, &mut cur_nals, cur_ts.unwrap_or(hdr.timestamp));
-            }
-            damage.push(unit_dropped(UNSUPPORTED_WHAT, index));
-            cur_nals.clear();
-            fu_buf.clear();
-            fu_active = false;
-            cur_ts = None;
-            discarded_ts = Some(hdr.timestamp);
-            continue;
-        }
-        if let Some(ts) = cur_ts
-            && ts != hdr.timestamp
-            && !cur_nals.is_empty()
-        {
-            flush(&mut aus, &mut cur_nals, ts);
-        }
-        cur_ts = Some(hdr.timestamp);
-
-        match payload[0] & NAL_TYPE_MASK {
-            NAL_TYPE_STAP_A => {
-                let mut off = 1usize;
-                let mut stap_nals: Vec<Vec<u8>> = Vec::new();
-                while off < payload.len() {
-                    if off + STAP_A_SIZE_LEN > payload.len() {
-                        return Err(Error::BufferTooShort(BufferTooShort::new(
-                            off + STAP_A_SIZE_LEN,
-                            payload.len(),
-                            "STAP-A size prefix",
-                        )));
-                    }
-                    let size = Reader::at(payload, off).u16("STAP-A size prefix")? as usize;
-                    off += STAP_A_SIZE_LEN;
-                    let end = off + size;
-                    if end > payload.len() {
-                        return Err(Error::BufferTooShort(BufferTooShort::new(
-                            end,
-                            payload.len(),
-                            "STAP-A NAL",
-                        )));
-                    }
-                    stap_nals.push(payload[off..end].to_vec());
-                    off = end;
-                }
-                cur_nals.extend(stap_nals);
-            }
-            NAL_TYPE_FU_A => {
-                if payload.len() < FU_A_HEADER_LEN {
+        NAL_TYPE_STAP_A => {
+            let mut off = 1usize;
+            let mut stap_nals: Vec<Vec<u8>> = Vec::new();
+            while off < payload.len() {
+                if off + STAP_A_SIZE_LEN > payload.len() {
                     return Err(Error::BufferTooShort(BufferTooShort::new(
-                        FU_A_HEADER_LEN,
+                        off + STAP_A_SIZE_LEN,
                         payload.len(),
-                        "FU-A header",
+                        "STAP-A size prefix",
                     )));
                 }
-                let fu_indicator = payload[0];
-                let fu_header = payload[1];
-                if fu_header & FU_START_MASK != 0 {
-                    fu_buf.clear();
-                    fu_buf.push((fu_indicator & NAL_FNRI_MASK) | (fu_header & NAL_TYPE_MASK));
-                    fu_active = true;
+                let size = Reader::at(payload, off).u16("STAP-A size prefix")? as usize;
+                off += STAP_A_SIZE_LEN;
+                let end = off + size;
+                if end > payload.len() {
+                    return Err(Error::BufferTooShort(BufferTooShort::new(
+                        end,
+                        payload.len(),
+                        "STAP-A NAL",
+                    )));
                 }
-                if !fu_active {
-                    continue;
-                }
-                fu_buf.extend_from_slice(&payload[FU_A_HEADER_LEN..]);
-                if fu_header & FU_END_MASK != 0 {
-                    cur_nals.push(core::mem::take(&mut fu_buf));
-                    fu_active = false;
-                }
+                stap_nals.push(payload[off..end].to_vec());
+                off = end;
             }
-            _ => cur_nals.push(payload.to_vec()),
+            Ok(PayloadStep::Nals(stap_nals))
         }
-
-        if hdr.marker && !cur_nals.is_empty() && !fu_active {
-            flush(&mut aus, &mut cur_nals, hdr.timestamp);
-            cur_ts = None;
+        NAL_TYPE_FU_A => {
+            if payload.len() < FU_A_HEADER_LEN {
+                return Err(Error::BufferTooShort(BufferTooShort::new(
+                    FU_A_HEADER_LEN,
+                    payload.len(),
+                    "FU-A header",
+                )));
+            }
+            let fu_indicator = payload[0];
+            let fu_header = payload[1];
+            let body = &payload[FU_A_HEADER_LEN..];
+            let ends = fu_header & FU_END_MASK != 0;
+            if fu_header & FU_START_MASK != 0 {
+                let rebuilt = (fu_indicator & NAL_FNRI_MASK) | (fu_header & NAL_TYPE_MASK);
+                Ok(PayloadStep::FragmentStart {
+                    header: FragHeader::One(rebuilt),
+                    body,
+                    ends,
+                })
+            } else {
+                Ok(PayloadStep::Fragment { body, ends })
+            }
         }
+        _ => Ok(PayloadStep::Nals(alloc::vec![payload.to_vec()])),
     }
-    if let Some(ts) = cur_ts {
-        flush(&mut aus, &mut cur_nals, ts);
-    }
-    Ok(Reassembly { units: aus, damage })
 }

@@ -142,6 +142,7 @@ paths; every one of them is private-only now.
 | RFC 8285 | RTP header-extension multiplexing | RFC | `rtp-packet` (`rfc8285`) | Full | `private/specs-verified/rtp/rtp-packet/rfc8285_header_ext.md` | |
 | RFC 4585 | RTCP feedback (Generic NACK) | RFC, §6.2.1 | `rist-runtime` | Partial | — | Generic NACK only. |
 | RFC 6184 / RFC 3640 | RTP payload for H.264 / MPEG-4 AAC | RFC | `transmux`, `multimux` | Partial | `private/specs-verified/mpeg/transmux/rtp/rtp-payload-formats.md` | |
+| RFC 7798 | RTP payload for H.265/HEVC | RFC | `rtp-packet`, `transmux`, `broadcast-client`, `multimux` | Partial | `private/specs-verified/rtp/hevc-rtp/rfc7798-extract.md` | Single, AP, FU and PACI packets, `a=fmtp` sprop-vps/sps/pps → `hvcC`, or in-band parameter sets. Not supported: decoding order numbers (`sprop-max-don-diff` > 0) and `tx-mode` MRST/MRMT, which the client refuses by name; the TSCI extension is not interpreted. |
 | RFC 4566 / RFC 8866 | SDP | RFC | `transmux`, `webrtc-runtime`, `multimux` | Reference | — | Built and parsed through the `sdp-types` crate, not hand-rolled. |
 | RFC 2326 | RTSP 1.0 | RFC | `rtsp-runtime` | Partial | `rtsp-runtime/docs/` | Client and server state machines (Appendix A), Transport/Session headers, interleaving, auth. Message codec via `rtsp-types`. |
 | RFC 7826 | RTSP 2.0 | RFC | `rtsp-runtime` (feature `rtsp2`) | Partial | `private/specs-verified/rtp/rtsp2/` | Typed header values only (§4, §18, §20); no client or server yet. SRTP profiles and MIKEY (App. C.1.4) are out of scope. |

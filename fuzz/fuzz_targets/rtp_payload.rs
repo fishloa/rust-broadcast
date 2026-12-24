@@ -1,7 +1,8 @@
 #![no_main]
 
+use broadcast_core::{Parse, Serialize};
 use libfuzzer_sys::fuzz_target;
-use rtp_packet::payload::{aac, h264, klv, mp2t};
+use rtp_packet::payload::{aac, h264, h265, klv, mp2t};
 
 fn packets(data: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -20,6 +21,7 @@ fuzz_target!(|data: &[u8]| {
     };
     let packets = packets(body);
     let _ = h264::reassemble(&packets);
+    let _ = h265::reassemble(&packets);
     let _ = aac::reassemble(&packets);
     let _ = klv::reassemble(&packets);
 
@@ -39,6 +41,31 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(ranges.iter().map(|r| r.len()).sum::<usize>(), body.len());
     }
     let _ = h264::stap_a(&packets);
+    if let Ok(fragments) = h265::fu(body, budget) {
+        let packets: Vec<Vec<u8>> = fragments
+            .iter()
+            .enumerate()
+            .map(|(n, fragment)| {
+                let mut packet = vec![0x80, 0x60, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+                packet[2..4].copy_from_slice(&(n as u16).to_be_bytes());
+                packet.extend_from_slice(&fragment.head);
+                packet.extend_from_slice(&body[fragment.range.clone()]);
+                packet
+            })
+            .collect();
+        let units = h265::reassemble(&packets).unwrap();
+        assert_eq!(units.len(), 1);
+        assert_eq!(units[0].nals, [body]);
+    }
+    if let Ok(payload) = h265::ap(&packets) {
+        assert!(h265::Payload::parse(&payload).is_ok());
+    }
+    if let Ok(parsed) = h265::Payload::parse(body) {
+        assert_eq!(parsed.try_to_bytes().unwrap(), body);
+    }
+    let mut packet = vec![0x80, 0xE0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+    packet.extend_from_slice(body);
+    let _ = h265::reassemble(&[packet]);
     let _ = aac::au_headers_section(body.len());
 
     for check in [mp2t::SyncCheck::First, mp2t::SyncCheck::Every] {

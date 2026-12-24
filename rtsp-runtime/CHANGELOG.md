@@ -9,6 +9,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - `rtsp_runtime::v2` behind the new cargo feature `rtsp2` (off by default): typed RTSP 2.0 (RFC 7826) header values, and no RTSP 2.0 client or server yet (#5136). `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media-Range`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport` (offer and answer) and `Unsupported` parse from a received field value and write their canonical form through `Display`. `Reading::BestEffort` leaves a part that breaks the grammar out and reports it as a `HeaderReport` with its position, which converts to a `Damage`; `Reading::Strict` refuses the header with a `HeaderError` that names it. A legal part that cannot be used is left out and reported in both. `HeaderName::join_lines` combines repeated header lines. `HeaderLimits` holds the caller's caps. SRTP profiles, MIKEY and RTP over its own TCP connections are not implemented. The feature brings `jiff`; without it the crate has the same dependencies and API as before.
 
+### Fixed
+
+- The 1.0 client's events no longer depend on where a TCP read ends (#5146). A server request whose method has an underscore (`GET_PARAMETER`, `SET_PARAMETER`, `PLAY_NOTIFY`, any RFC 2616 token) is a message however it is split, never junk. Junk with no `$` after it no longer discards the messages behind it: the client resumes at the next `$`, plausible request or status line, and a malformed `RTSP/` line behind junk is skipped with it. A start line counts only when it is a whole request line (`Method SP URI SP RTSP/x.y`) or a status line through the status code, so binary junk and a bare token line do not make a message. Line ends between messages are skipped as by the server. `Damage` byte offsets after a head with bare LF or CR line ends count the bytes received, not the rewritten head. A run of junk is one report however many reads it spans within a call; a junk run of a whole head or more is still the framing error. Drops the `memchr` dependency.
+- Documentation builds without the `tokio` feature (links to `AsyncRtspClient`, `AsyncRtspServer`, `io` and `tls` were broken).
+
 ## [0.16.1] - 2026-12-19
 ### Added
 

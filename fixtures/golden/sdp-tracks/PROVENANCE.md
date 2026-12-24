@@ -33,3 +33,10 @@ row moved: the diff is the four `es_id` values in each file and nothing else.
 Both files were re-recorded because `isobmff::AVCConfigurationBox` now carries the bytes after its
 record (`trailing`) and its `Debug` text gains `, trailing: []`. The diff is that insertion in each
 `AVCConfigurationBox` row and nothing else: with it removed, every old row equals its new row.
+
+## Re-pinned for #5132
+
+H.265 (RFC 7798) became playable. `in/multi-pt-second-usable.sdp` used `H265/90000` as an
+unsupported first payload type; that word is now `MPV`, so the fixture still pins "first listed
+PT unsupported, second played". Nothing else in the file changed, its CRLF line endings included,
+and no golden row moved.

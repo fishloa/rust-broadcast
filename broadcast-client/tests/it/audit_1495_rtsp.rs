@@ -141,7 +141,7 @@ fn the_rtpmap_and_fmtp_of_the_listed_payload_type_decide_support() {
         media.fmt = format!("{pt} {RTX_PT}");
         media.attributes.push(Attribute {
             attribute: "rtpmap".to_string(),
-            value: Some(format!("{RTX_PT} H265/90000")),
+            value: Some(format!("{RTX_PT} MPV/90000")),
         });
         media.attributes.push(Attribute {
             attribute: "fmtp".to_string(),

@@ -1,8 +1,9 @@
 //! SDP-described RTP over datagrams (RFC 3550 §5.1, RFC 4566): the streams an out-of-band SDP
 //! declares are played by the media section they belong to, then by RTP payload type within it
 //! (a payload type is scoped to its `m=` section, so two sections may both use 96),
-//! depayloaded with [`RtpStreamDepacketiser`] (RFC 6184 H.264, RFC 3640 AAC) and announced as
-//! one [`Event::Tracks`] before any packet.
+//! depayloaded with [`RtpStreamDepacketiser`] (RFC 6184 H.264, RFC 7798 H.265, RFC 3640 AAC) and
+//! announced as one [`Event::Tracks`] before any packet, except a video section without
+//! out-of-band parameter sets, which is announced when they arrive in band.
 //!
 //! A section is identified by its transport port. A source feeds the ports it is given: a
 //! section on any other port can never receive a packet here, so it is not announced and is
@@ -20,7 +21,11 @@ use broadcast_core::timescale::Timescale;
 use rtp_packet::RtpPacket;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
-use transmux::{RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack, sdp_track};
+use transmux::{
+    RtpLossEvent, RtpStreamDepacketiser, RtpStreamLimits, RtpStreamTrack,
+    avc_access_unit_dimensions, complete_avc_config, complete_hevc_config, sdp_track,
+    unsupported_rtp_mode, video_config_is_complete,
+};
 
 use crate::{Error, Event};
 
@@ -36,8 +41,21 @@ struct Declared {
 
 struct Sections {
     fed: Vec<Declared>,
-    skipped: Vec<u64>,
+    skipped: Vec<Skipped>,
 }
+
+/// A media section that is not fed: its 1-based position and why.
+#[derive(Clone, Copy)]
+struct Skipped {
+    position: u64,
+    why: &'static str,
+}
+
+const PORT_NOT_RECEIVED: &str = "SDP media section on a port this source does not receive";
+/// Reported once per track until its parameter sets arrive: what it drops meanwhile.
+const WAITING_FOR_PARAMETER_SETS: &str =
+    "video access units dropped until the parameter sets a decoder needs arrive";
+const MODE_NOT_READ: &str = "SDP media section in an unsupported RTP mode";
 
 pub(crate) struct SdpRtp {
     declared: Vec<Declared>,
@@ -45,7 +63,11 @@ pub(crate) struct SdpRtp {
     /// The caller's depacketiser bounds, kept for a reset.
     limits: RtpStreamLimits,
     by_section: BTreeMap<(u16, u8), TrackId>,
-    skipped: Vec<u64>,
+    skipped: Vec<Skipped>,
+    /// Video tracks whose parameter sets have not arrived.
+    without_config: BTreeSet<TrackId>,
+    /// Tracks whose waiting for parameter sets has been reported since the last reset.
+    waiting_reported: BTreeSet<TrackId>,
     unknown_reported: BTreeSet<(u16, u8)>,
     announced: bool,
     events: Vec<Event>,
@@ -63,21 +85,32 @@ fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Err
     let mut fed = Vec::new();
     let mut skipped = Vec::new();
     let mut seen = BTreeSet::new();
+    let mut unsupported_mode = None;
     for (media_index, media) in session.medias.iter().enumerate() {
+        let position = u32::try_from(media_index).map_or(u32::MAX, |i| i.saturating_add(1));
         let Some(track) = sdp_track(media) else {
+            if let Some(mode) = unsupported_rtp_mode(media) {
+                unsupported_mode.get_or_insert(mode);
+                skipped.push(Skipped {
+                    position: u64::from(position),
+                    why: MODE_NOT_READ,
+                });
+            }
             continue;
         };
         let Some(payload_type) = track.payload_type else {
             continue;
         };
-        let position = u32::try_from(media_index).map_or(u32::MAX, |i| i.saturating_add(1));
         let port = if media.port == 0 {
             default_port
         } else {
             media.port
         };
         if !ports.contains(&port) {
-            skipped.push(u64::from(position));
+            skipped.push(Skipped {
+                position: u64::from(position),
+                why: PORT_NOT_RECEIVED,
+            });
             continue;
         }
         if fed.len() >= max_tracks {
@@ -96,9 +129,17 @@ fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Err
         });
     }
     if fed.is_empty() {
-        return Err(invalid);
+        return Err(unsupported_mode.map_or(invalid, Error::UnsupportedRtpMode));
     }
     Ok(Sections { fed, skipped })
+}
+
+fn without_config(tracks: &[Declared]) -> BTreeSet<TrackId> {
+    tracks
+        .iter()
+        .filter(|t| !video_config_is_complete(&t.config))
+        .map(|t| t.track_id)
+        .collect()
 }
 
 fn depacketiser(tracks: &[Declared], limits: RtpStreamLimits) -> RtpStreamDepacketiser {
@@ -129,6 +170,8 @@ impl SdpRtp {
                 .iter()
                 .map(|t| ((t.port, t.payload_type), t.track_id))
                 .collect(),
+            without_config: without_config(&tracks),
+            waiting_reported: BTreeSet::new(),
             declared: tracks,
             skipped,
             unknown_reported: BTreeSet::new(),
@@ -143,18 +186,52 @@ impl SdpRtp {
     pub(crate) fn announce(&mut self) {
         if !self.announced {
             self.announced = true;
-            self.events.push(Event::Tracks(self.depa.track_specs()));
-            for &section in &self.skipped {
+            self.announce_tracks();
+            for section in &self.skipped {
                 self.events.push(Event::Damage(
-                    Damage::new(
-                        DamageKind::TrackDropped,
-                        Severity::Degraded,
-                        "SDP media section on a port this source does not receive",
-                    )
-                    .with_ordinal(section),
+                    Damage::new(DamageKind::TrackDropped, Severity::Degraded, section.why)
+                        .with_ordinal(section.position),
                 ));
             }
         }
+    }
+
+    /// Announces the tracks whose configuration a decoder can use: a video section without
+    /// out-of-band parameter sets joins once they arrive in band.
+    fn announce_tracks(&mut self) {
+        let mut specs = self.depa.track_specs();
+        specs.retain(|spec| video_config_is_complete(&spec.config));
+        if !specs.is_empty() {
+            self.events.push(Event::Tracks(specs));
+        }
+    }
+
+    /// Whether `track` has the parameter sets a decoder needs, taken from `sample` when it lacks
+    /// them.
+    fn complete_config(&mut self, track: TrackId, sample: &transmux::Sample) -> bool {
+        if !self.without_config.contains(&track) {
+            return true;
+        }
+        let Some(mut config) = self
+            .declared
+            .iter()
+            .find(|t| t.track_id == track)
+            .map(|t| t.config.clone())
+        else {
+            return true;
+        };
+        if !complete_avc_config(&mut config, sample) || !complete_hevc_config(&mut config, sample) {
+            return false;
+        }
+        if let CodecConfig::Avc { width, height, .. } = &mut config
+            && let Some(dimensions) = avc_access_unit_dimensions(&sample.data)
+        {
+            (*width, *height) = dimensions;
+        }
+        self.without_config.remove(&track);
+        self.depa.set_track_config(track, config);
+        self.announce_tracks();
+        true
     }
 
     pub(crate) fn push(&mut self, port: u16, datagram: &[u8]) {
@@ -224,6 +301,19 @@ impl SdpRtp {
 
     fn emit(&mut self, track: TrackId, samples: Vec<transmux::Sample>) {
         for sample in samples {
+            if !self.complete_config(track, &sample) {
+                if self.waiting_reported.insert(track) {
+                    self.events.push(Event::Damage(
+                        Damage::new(
+                            DamageKind::MediaUnitDropped,
+                            Severity::Degraded,
+                            WAITING_FOR_PARAMETER_SETS,
+                        )
+                        .with_ordinal(u64::from(track.value())),
+                    ));
+                }
+                continue;
+            }
             self.events.push(Event::Sample {
                 track,
                 sample,
@@ -235,6 +325,8 @@ impl SdpRtp {
     pub(crate) fn reset(&mut self) {
         self.flush();
         self.depa = depacketiser(&self.declared, self.limits);
+        self.without_config = without_config(&self.declared);
+        self.waiting_reported.clear();
         self.announced = false;
     }
 

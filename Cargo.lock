@@ -3652,7 +3652,6 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "jiff",
- "memchr",
  "rtsp-types",
  "rustls",
  "rustls-platform-verifier",

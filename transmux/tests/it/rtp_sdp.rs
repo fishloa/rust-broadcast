@@ -103,7 +103,9 @@ fn is_played_encoding_recognises_only_the_played_payloads() {
     assert!(is_played_encoding("video", "h264"));
     assert!(is_played_encoding("video", "H264"));
     assert!(!is_played_encoding("video", "AAC"));
-    assert!(!is_played_encoding("video", "H265"));
+    assert!(is_played_encoding("video", "H265"));
+    assert!(is_played_encoding("video", "h265"));
+    assert!(!is_played_encoding("video", "MPV"));
     assert!(is_played_encoding("audio", "mpeg4-generic"));
     assert!(is_played_encoding("audio", "MPEG4-GENERIC"));
     assert!(!is_played_encoding("audio", "H264"));

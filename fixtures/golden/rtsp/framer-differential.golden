@@ -23,16 +23,20 @@ media 0 after-junk
 damage Resynchronised RTSP interleaved junk Some((57, 4))
 media 1 again
 Response { cseq: 2, method: Options, status: Ok, body: [] }
-splits 9fc18f84177372c1
+splits 0821406ba7ac71f1
 == client garbage-then-message
-damage Resynchronised RTSP interleaved junk Some((0, 60))
-splits 1c8b199f6689f243
+damage Resynchronised RTSP interleaved junk Some((0, 4))
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+splits de7b002cdf4f6285
 == client garbage-to-the-end
 Response { cseq: 1, method: Options, status: Ok, body: [] }
-splits 4fdebcb504117f44
+damage Resynchronised RTSP interleaved junk Some((28, 19))
+splits 80992f1d4f81ed4a
 == client leading-blank-lines
-damage Resynchronised RTSP interleaved junk Some((0, 63))
-splits 22031af863ecaaa1
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+splits 49dcfc56f4d68f28
 == client frame-header-only
 Response { cseq: 1, method: Options, status: Ok, body: [] }
 splits beaad9360fe68b65
@@ -57,7 +61,7 @@ splits 2a09b5cd813427a4
 == client junk-run-over-head-cap
 Response { cseq: 1, method: Options, status: Ok, body: [] }
 error MessageParse { what: Framing, source: HeaderUnterminated { at_least: 300, limit: 256 } }
-splits 64f929203647869c
+splits 10174dd903c34010
 == client golden-session-transcript-responses
 Response { cseq: 1, method: Options, status: Ok, body: [] }
 Response { cseq: 3, method: Options, status: Ok, body: [] }
@@ -66,16 +70,48 @@ Response { cseq: 6, method: Options, status: Ok, body: [] }
 Response { cseq: 7, method: Options, status: Ok, body: [] }
 splits ca43618d282a1631
 == client golden-session-transcript-requests
-splits 9e1845740a6288be
+splits cbf29ce484222325
 == client golden-push-wire.golden
 error MessageParse { what: Response, source: Codec { message: "Parse Error" } }
 splits fcbf0706cc107305
 == client golden-pull-broadcast-client.txt
 damage Resynchronised RTSP interleaved junk Some((0, 458))
-splits 0fa183205a736956
+splits d9907d5d5b369724
 == client golden-pull-multimux.txt
 error MessageParse { what: Response, source: Codec { message: "Parse Error" } }
 splits 7f28057fba607985
+== client server-requests-with-token-methods
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+splits 45e8844d21266b05
+== client junk-without-dollar-then-messages
+damage Resynchronised RTSP interleaved junk Some((0, 5))
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+damage Resynchronised RTSP interleaved junk Some((33, 1))
+splits e9e97db52f8f1df3
+== client binary-junk-is-not-a-message
+damage Resynchronised RTSP interleaved junk Some((0, 42))
+damage MetadataSkipped RTSP response (no CSeq) None
+damage Resynchronised RTSP interleaved junk Some((61, 11))
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+splits 1c0346ae4203b1be
+== client bare-lf-head-then-junk-offsets
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+damage Resynchronised RTSP interleaved junk Some((50, 3))
+media 0 x
+Response { cseq: 3, method: Options, status: Ok, body: [] }
+damage Resynchronised RTSP interleaved junk Some((83, 1))
+media 1 y
+splits 99d57a2420b2bacb
+== client blank-lines-between-messages
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+media 0 x
+Response { cseq: 2, method: Options, status: Ok, body: [] }
+splits c74faa3ae422c8dd
+== client junk-then-blank-lines-then-message
+damage Resynchronised RTSP interleaved junk Some((0, 6))
+Response { cseq: 1, method: Options, status: Ok, body: [] }
+splits 173f46b8f50fe89d
 == server messages-frames
 request ANNOUNCE rtsp://h/s RTSP/1.0\r\nCSeq: 1\r\n\r\n
 media 0 rtp-0
