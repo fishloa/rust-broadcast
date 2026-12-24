@@ -810,6 +810,99 @@ fn no_answer_has_a_time_the_client_cannot_read() {
     refuse(&mut bench, &request("PAUSE", ""), pause.into());
 }
 
+/// §13.4.1: a PLAY without a Range goes on in the format of the last one. That a client uses a format
+/// tells that it can read it, also when its SETUP did not say so.
+#[test]
+fn the_format_the_server_asks_for_is_one_it_takes() {
+    let mut bench = Bench::connected();
+    let id = set_up_with(&mut bench, "", 0, "npt", |transport| {
+        SetupAnswer::new(transport, npt_and_clock(), stored(), MediaExtent::Unchanged).unwrap()
+    });
+    let request = |method: &str, more: &str| {
+        format!("{method} {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n{more}")
+    };
+    let range = "Range: clock=20261224T110000Z-";
+    let error = || ErrorAnswer::new(StatusCode::Forbidden).unwrap();
+    let both = || MediaRange::new([from_npt(0), clock()]);
+    let position = || Position::new(clock(), both()).unwrap();
+    let play = || PlayAnswer::new(clock(), SeekStyle::Rap, MediaExtent::Unchanged).unwrap();
+    // Each answer has the time in the format the event names.
+    let steps: [(String, ServerAnswer); 6] = [
+        // On the first PLAY nothing but its own Range speaks for the format.
+        (
+            request("PLAY", range),
+            PlayErrorAnswer::new(error(), position()).into(),
+        ),
+        (
+            request("PLAY", &format!("{range}\nRequire: a.b")),
+            position().into(),
+        ),
+        (request("PLAY", range), play().into()),
+        (request("PLAY", ""), play().into()),
+        (request("PLAY", "Require: a.b"), position().into()),
+        (
+            request("PAUSE", ""),
+            PauseAnswer::new(clock(), MediaExtent::Unchanged)
+                .unwrap()
+                .into(),
+        ),
+    ];
+    for (text, answer) in steps {
+        bench.send(1, &text);
+        let event = bench.events().pop().unwrap();
+        let (ServerEvent::Play { format, .. }
+        | ServerEvent::PlayRefused { format, .. }
+        | ServerEvent::Pause { format, .. }) = &event
+        else {
+            panic!("{event:?}")
+        };
+        assert_eq!(*format, RangeFormat::Clock, "{text}");
+        if let ServerEvent::PlayRefused { formats, .. } = &event {
+            assert_eq!(*formats, npt_and_clock());
+        }
+        let request = ticket(&event).unwrap();
+        bench.server.respond(request, answer, bench.now).unwrap();
+        let got = one(bench.responses(1));
+        assert!(got.header("Range").unwrap().starts_with("clock="), "{text}");
+    }
+}
+
+/// Media that lost the format of the last PLAY goes on in another.
+#[test]
+fn a_format_the_media_has_lost_is_not_asked_for() {
+    let mut bench = Bench::connected();
+    let answer = |formats: AcceptRanges| {
+        move |transport| {
+            SetupAnswer::new(transport, formats, stored(), MediaExtent::Unchanged).unwrap()
+        }
+    };
+    let id = set_up_with(&mut bench, "", 0, "npt, clock", answer(npt_and_clock()));
+    let named = format!("Session: {id}\n");
+    let text = format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\n{named}Range: clock=20261224T110000Z-");
+    bench.send(1, &text);
+    let request = ticket(&bench.events()[0]).unwrap();
+    let play = PlayAnswer::new(clock(), SeekStyle::Rap, MediaExtent::Unchanged).unwrap();
+    bench.server.respond(request, play, bench.now).unwrap();
+    bench.responses(1);
+    let paused = bench.ask(
+        1,
+        &format!("GET_PARAMETER {MOVIE} RTSP/2.0\nCSeq: 1\n{named}Scale:"),
+    );
+    assert_eq!(paused.status, 200);
+    bench.send(1, &format!("PAUSE {MOVIE} RTSP/2.0\nCSeq: 1\n{named}"));
+    let request = ticket(&bench.events()[0]).unwrap();
+    let pause = PauseAnswer::new(clock(), MediaExtent::Unchanged).unwrap();
+    bench.server.respond(request, pause, bench.now).unwrap();
+    bench.responses(1);
+    set_up_with(&mut bench, &named, 1, "npt", answer(npt()));
+    bench.send(1, &format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\n{named}"));
+    let events = bench.events();
+    let ServerEvent::Play { format, .. } = &events[0] else {
+        panic!("{events:?}")
+    };
+    assert_eq!(*format, RangeFormat::Npt);
+}
+
 /// What the last SETUP says of the media and of the client holds for the session (§18.29).
 #[test]
 fn a_later_setup_brings_the_session_up_to_date() {
@@ -1457,6 +1550,23 @@ fn an_aggregate_is_the_same_for_the_whole_session() {
         bench.server.state(session),
         Some(rtsp_runtime::v2::SessionState::Play)
     );
+    // A fragment of the aggregate names no other resource.
+    let more = format!("{}Session: {id}\n", setup(2, TCP));
+    bench.ask(
+        1,
+        &format!("PAUSE {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}"),
+    );
+    bench.send(1, &more);
+    let events = bench.events();
+    let ServerEvent::Setup {
+        request, offers, ..
+    } = &events[0]
+    else {
+        panic!()
+    };
+    let part = set_up(&offers[0]).with_aggregate(uri("rtsp://example.com/movie/#part"));
+    bench.server.respond(*request, part, bench.now).unwrap();
+    bench.responses(1);
     // The path is case-sensitive, and another port is another server.
     for other in [
         "rtsp://example.com/Movie/",

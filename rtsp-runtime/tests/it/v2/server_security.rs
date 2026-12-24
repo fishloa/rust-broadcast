@@ -117,8 +117,15 @@ fn an_offer_keeps_its_profile_and_its_multicast_scope() {
     ] {
         assert_eq!(offered(transport), Ok(vec![transport.to_owned()]));
     }
-    let half = "RTP/AVP;multicast;dest_addr=\"233.252.0.54:1\"/\"192.0.2.9:2\"";
-    assert_eq!(offered(half), Err(463));
+    // An address that only has a port is that of the client in unicast, and of nobody here.
+    for addresses in [
+        "\"233.252.0.54:1\"/\"192.0.2.9:2\"",
+        "\":5000\"",
+        "\"233.252.0.54:1\"/\":2\"",
+    ] {
+        let transport = format!("RTP/AVP;multicast;dest_addr={addresses}");
+        assert_eq!(offered(&transport), Err(463), "{transport}");
+    }
 }
 
 /// The host cannot send media elsewhere either.

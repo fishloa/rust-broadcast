@@ -1089,6 +1089,105 @@ mod tests {
         assert!(server.sessions.values().next().unwrap().waiters.is_empty());
     }
 
+    /// Each request that waits is looked at when it comes and when it has its turn, however many wait
+    /// with it, and the turns are in the order in which they came.
+    #[test]
+    fn the_line_for_a_session_is_worked_off_once() {
+        const WAITING: u64 = 500;
+        let limits = Rtsp2ServerLimits::for_profile(Profile::Server);
+        let config = ServerConfig::new(limits, Rtsp2ServerTimings::rfc7826()).unwrap();
+        let (mut server, now) = (Server::new(config), Instant::from_millis(1));
+        let first = accept(&mut server, 0, now);
+        server.on_data(first, SETUP, now).unwrap();
+        let id = answer_setup(&mut server, now);
+        let options = format!("OPTIONS rtsp://h/x RTSP/2.0\r\nCSeq: 2\r\nSession: {id}\r\n\r\n");
+        // Those that come later have lower numbers.
+        let order: Vec<_> = (1..=WAITING).rev().map(ConnectionId::new).collect();
+        for connection in &order {
+            accept(&mut server, connection.get(), now);
+            server
+                .on_data(*connection, options.as_bytes(), now)
+                .unwrap();
+        }
+        let looked_at = |server: &Server| server.decisions as u64;
+        assert_eq!(looked_at(&server), 1 + WAITING);
+        let mut answered = Vec::new();
+        while let Some(event) = server.next_event() {
+            let ServerEvent::Options { request, .. } = event else {
+                panic!("{event:?}")
+            };
+            assert!(server.next_event().is_none(), "one at a time");
+            answered.push(request.connection());
+            let answer = OptionsAnswer::new();
+            server.respond(request, answer, now).unwrap();
+        }
+        assert_eq!(answered, order);
+        assert_eq!(looked_at(&server), 2 * WAITING);
+        assert!(server.sessions.values().all(|entry| entry.turn.is_none()));
+    }
+
+    /// Requests that the engine answers itself pass the turn on, and so does a connection that ends.
+    #[test]
+    fn a_turn_that_is_not_used_goes_on() {
+        let (mut server, now) = server();
+        let first = accept(&mut server, 0, now);
+        server.on_data(first, SETUP, now).unwrap();
+        let id = answer_setup(&mut server, now);
+        let of = |method: &str| {
+            let place = if method == "OPTIONS" { "x" } else { "m" };
+            format!("{method} rtsp://h/{place} RTSP/2.0\r\nCSeq: 2\r\nSession: {id}\r\n\r\n")
+        };
+        server.on_data(first, of("PAUSE").as_bytes(), now).unwrap();
+        let methods = ["PLAY", "SET_PARAMETER", "PAUSE", "SET_PARAMETER", "OPTIONS"];
+        for (number, method) in (1..).zip(methods) {
+            let connection = accept(&mut server, number, now);
+            server
+                .on_data(connection, of(method).as_bytes(), now)
+                .unwrap();
+        }
+        server.on_closed(ConnectionId::new(1), now).unwrap();
+        // The first PAUSE is given up, and so is the next one: 2 answers itself.
+        server.on_closed(first, now).unwrap();
+        server.on_closed(ConnectionId::new(3), now).unwrap();
+        let mut asked = Vec::new();
+        while let Some(event) = server.next_event() {
+            asked.extend(match event {
+                ServerEvent::Options { request, .. } => Some(request.connection()),
+                _ => None,
+            });
+        }
+        assert_eq!(asked, [ConnectionId::new(5)]);
+        let session = server.sessions.values().next().unwrap();
+        assert!(session.waiters.is_empty() && session.busy.is_some());
+    }
+
+    /// What a client that has not said who it is can make the server keep: one head.
+    #[test]
+    fn nothing_of_a_refused_body_is_kept() {
+        let verifier = broadcast_auth::Verifier::forwarded_from("X-User", None, Vec::new());
+        let limits = Rtsp2ServerLimits::for_profile(Profile::Device);
+        let config = ServerConfig::new(limits, Rtsp2ServerTimings::rfc7826()).unwrap();
+        let mut server = Server::new(config.with_verifier(verifier));
+        let now = Instant::from_millis(1);
+        let connection = accept(&mut server, 0, now);
+        let head = "SET_PARAMETER * RTSP/2.0\r\nCSeq: 1\r\nContent-Length: 90000\r\n\r\n";
+        server.on_data(connection, head.as_bytes(), now).unwrap();
+        for _ in 0..90 {
+            assert!(
+                server.connections[&connection]
+                    .message_due(&server.config.timings)
+                    .is_some()
+            );
+            server.on_data(connection, &[b'x'; 1000], now).unwrap();
+            assert_eq!(server.connections[&connection].held_bytes(), 0);
+        }
+        assert!(
+            server.connections[&connection]
+                .message_due(&server.config.timings)
+                .is_none()
+        );
+    }
+
     /// Whatever way a session goes, nothing of it stays behind.
     #[test]
     fn a_session_that_is_over_leaves_nothing() {
@@ -1116,6 +1215,7 @@ mod tests {
             assert!(server.streams.is_empty() && server.reserved == 0);
             let entry = &server.connections[&connection];
             assert!(entry.sessions.is_empty() && entry.channels.is_empty());
+            assert!(entry.made.is_empty());
             assert!(entry.pipelines.is_empty());
         }
     }
