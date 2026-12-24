@@ -632,14 +632,34 @@ impl Client {
     /// [`ClientError::Connection`] when the damage policy refuses the report about a message that was
     /// cut off.
     pub fn on_closed(&mut self) -> Result<(), ClientError> {
-        self.end_connection().map_err(ClientError::Connection)
+        let partial = self.holds_partial_message();
+        self.actions.clear();
+        self.end_connection()
+            .and_then(|()| self.report_cut_off(partial))
+            .map_err(ClientError::Connection)
+    }
+
+    fn holds_partial_message(&self) -> bool {
+        let connection = self.connection.as_ref();
+        connection.is_some_and(Connection::holds_partial_message)
+    }
+
+    fn report_cut_off(&mut self, partial: bool) -> crate::Result<()> {
+        if !partial {
+            return Ok(());
+        }
+        const MESSAGE: &str = "RTSP message";
+        self.report(Damage::new(
+            DamageKind::InputTruncated,
+            Severity::Degraded,
+            MESSAGE,
+        ))
     }
 
     fn end_connection(&mut self) -> crate::Result<()> {
         let Some(mut connection) = self.connection.take() else {
             return Ok(());
         };
-        self.actions.clear();
         for (_, pending) in core::mem::take(&mut connection.pending) {
             let Purpose::Caller(request) = pending.purpose else {
                 continue;
@@ -654,16 +674,7 @@ impl Client {
             });
         }
         self.sessions.values_mut().for_each(Entry::disconnected);
-        self.report_junk(connection.take_junk())?;
-        if connection.holds_partial_message() {
-            let cut = Damage::new(
-                DamageKind::InputTruncated,
-                Severity::Degraded,
-                "RTSP message",
-            );
-            self.report(cut)?;
-        }
-        Ok(())
+        self.report_junk(connection.take_junk())
     }
 
     fn give_up(&mut self, reason: Disconnect) -> crate::Result<()> {
@@ -682,8 +693,10 @@ impl Client {
     pub fn on_deadline(&mut self, now: Instant) -> Result<(), ClientError> {
         let answer_due = self.connection.as_ref().and_then(Connection::answer_due);
         if answer_due.is_some_and(|due| due <= now) {
+            let partial = self.holds_partial_message();
             return self
                 .give_up(Disconnect::Unresponsive)
+                .and_then(|()| self.report_cut_off(partial))
                 .map_err(ClientError::Connection);
         }
         self.send_keep_alives(now)

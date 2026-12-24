@@ -2,6 +2,12 @@
 
 mod appendix;
 mod client_appendix;
+mod client_connection;
+mod client_credentials;
+mod client_hostile;
+mod client_keep_alive;
+mod client_sessions;
+mod client_state;
 mod gstreamer;
 mod host;
 mod hostile;

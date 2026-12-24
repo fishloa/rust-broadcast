@@ -63,7 +63,9 @@ fn python() -> Option<OsString> {
     let scratch = scratch_dir("gstreamer-probe");
     let probe = output_bounded(command(&python, &scratch).arg("--probe"), HANG_GUARD);
     let found = match probe {
-        Ok(output) if output.status.success() => Ok(python),
+        Ok(output) if output.status.success() && output.stdout.starts_with(b"GStreamer") => {
+            Ok(python)
+        }
         Ok(output) => Err(format!(
             "{python:?} cannot run GStreamer's RTSP server ({PYTHON_ENV} names another Python): {}",
             String::from_utf8_lossy(&output.stderr)
