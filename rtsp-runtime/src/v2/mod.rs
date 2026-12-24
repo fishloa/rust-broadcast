@@ -11,9 +11,13 @@
 //! (§10.5); sessions that outlive their connection (§10.4); Digest, and Basic and Bearer over TLS
 //! (§19.1); media inside the connection (§14).
 //!
-//! What is missing: every request of the server (PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS) is refused
-//! with 501 and reported, and there is no way yet to find out which version a server speaks. UDP and
-//! multicast are signalled only: the host has the sockets. SRTP is missing altogether (below).
+//! It answers the server too: PLAY_NOTIFY (§13.5), REDIRECT (§13.10) and TEARDOWN (§13.7.2) become
+//! [`Event::Notified`], [`Event::Redirected`] and [`Event::TornDownByServer`], and OPTIONS is answered
+//! with `Public`. Everything else gets the status RFC 7826 has for it, 501 for a method such as
+//! SET_PARAMETER that Table 7 leaves to the client, and is reported.
+//!
+//! What is missing: there is no way yet to find out which version a server speaks. UDP and multicast
+//! are signalled only: the host has the sockets. SRTP is missing altogether (below).
 //!
 //! It is a sans-IO engine. The host has the connection and the clock:
 //!
@@ -27,11 +31,16 @@
 //! A host that stops at [`Action::Close`] has missed nothing, because it comes after the last event.
 //! An [`Event`] takes 64 bytes, and an empty `$` frame four on the wire, so a server can make the host
 //! hold about 16 times what it sent. Nothing caps that but the size of the pieces the host reads: keep
-//! it bounded, and read the events in between.
+//! it bounded, and read the events in between. Answers to the server are capped by
+//! [`Rtsp2Limits::max_unwritten_answers_per_session`]: a server that sends more requests than that before the host
+//! has polled the answers loses the connection.
 //!
 //! What a server leaves out or gets wrong is an [`Event::Damage`], and playback goes on. An unanswered
 //! request is an [`Event::Lost`] when the connection ends, never sent again. A redirection is not
-//! followed: a [`Client`] has one server for life, so its credentials cannot reach another.
+//! followed: a [`Client`] has one server for life, so its credentials cannot reach another. That holds
+//! for a REDIRECT all the more, since nothing proves that the server sent it (§19.1). Its time counts
+//! from the server's own `Date`, so [`Client::set_wall_clock`], which gives the messages of the client
+//! their `Date`, moves no deadline.
 //!
 //! ```
 //! use broadcast_core::Profile;
@@ -156,8 +165,8 @@ mod value;
 
 pub use client::{
     Action, Answer, ChannelOwner, Client, ClientConfig, ClientError, DescribeRequest, Disconnect,
-    Event, ParameterRequest, PlayRequest, RequestId, Security, SessionEnd, SessionKey,
-    SetupRequest, Startup, Withheld,
+    Event, Location, Notification, ParameterRequest, PlayRequest, Redirect, RedirectDue, RequestId,
+    Security, ServerTeardown, SessionEnd, SessionKey, SetupRequest, Startup, Withheld,
 };
 pub use control::{
     Connection, ConnectionOption, Date, FeatureTag, NotifyReason, ProxySupported, RequestStatus,

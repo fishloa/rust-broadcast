@@ -19,6 +19,10 @@ const MAX_SESSIONS: usize = 3;
 const MAX_STREAMS: usize = 3;
 const MAX_REQUESTS: usize = 6;
 const MAX_INBOUND: usize = 8 << 10;
+const OVER_THE_LIMIT: u8 = 2;
+const ANSWERS_PER_SESSION: usize = 5;
+const MAX_ANSWERS: usize = ANSWERS_PER_SESSION * (MAX_SESSIONS + 1);
+const OPERATIONS: u8 = 17;
 const PASSWORD: &str = "fuzz-secret";
 
 // RFC 7826 client engine: a script of host calls and server bytes. Each step is an operation byte and
@@ -34,6 +38,9 @@ struct Run {
     events: Vec<Event>,
     actions: Vec<Action>,
     piece: usize,
+    /// What one connection still takes, so that no frame or message is over `MAX_INBOUND`. One that is
+    /// fits when it comes in one piece and not otherwise.
+    room: Option<usize>,
 }
 
 fn urls() -> &'static [Url; 4] {
@@ -51,6 +58,7 @@ fn config() -> ClientConfig {
     let limits = Rtsp2Limits::for_profile(Profile::Device)
         .with_transport(transport)
         .with_max_sessions(MAX_SESSIONS)
+        .with_max_unwritten_answers_per_session(ANSWERS_PER_SESSION)
         .with_max_streams(MAX_STREAMS);
     ClientConfig::new(&urls()[0], limits, Rtsp2Timings::rfc7826()).expect("limits above zero")
 }
@@ -71,6 +79,25 @@ const ANSWERS: [&str; 12] = [
     "503 Later\r\nRetry-After: 9\r\nConnection: close\r\n",
 ];
 
+const REQUESTS: [&str; 16] = [
+    "OPTIONS * RTSP/2.0\r\nSupported: a\r\nTimestamp: 1.5\r\nProxy-Supported: b\r\n",
+    "OPTIONS rtsp://h/ RTSP/2.0\r\nSession: s\r\nRequire: x\r\n",
+    "OPTIONS * RTSP/1.0\r\nSession: s\r\n",
+    "SET_PARAMETER * RTSP/2.0\r\nSession: s\r\nConnection: close\r\n",
+    "PLAY_NOTIFY rtsp://h/ RTSP/2.0\r\nSession: s\r\nNotify-Reason: end-of-stream\r\nRequest-Status: cseq=1 status=200 reason=\"OK\"\r\n",
+    "PLAY_NOTIFY rtsp://h/a RTSP/2.0\r\nSession: s\r\nNotify-Reason: scale-change\r\nScale: 0\r\n",
+    "PLAY_NOTIFY rtsp://h/ RTSP/2.0\r\nSession: s\r\nNotify-Reason: x\r\n",
+    "PLAY_NOTIFY rtsp://h/ RTSP/2.0\r\nNotify-Reason: end-of-stream\r\n",
+    "REDIRECT rtsp://h/ RTSP/2.0\r\nSession: s\r\nLocation: rtsp://i/\r\nTerminate-Reason: Server-Admin\r\n",
+    "REDIRECT rtsp://h/ RTSP/2.0\r\nSession: s\r\nLocation: rtsp://i/\r\nTerminate-Reason: Server-Admin;time=20131220T102034Z\r\nDate: Fri, 20 Dec 2013 10:20:32 GMT\r\n",
+    "REDIRECT * RTSP/2.0\r\nTerminate-Reason: Server-Admin;time=20131220T102033.5Z\r\nDate: Fri, 20 Dec 2013 10:20:32 GMT\r\n",
+    "REDIRECT * RTSP/2.0\r\nTerminate-Reason: Server-Admin;time=99991231T235959Z\r\nDate: Fri, 20 Dec 2013 10:20:32 GMT\r\n",
+    "REDIRECT * RTSP/2.0\r\nLocation: rtsp://i\r\n",
+    "TEARDOWN rtsp://h/ RTSP/2.0\r\nSession: s\r\nTerminate-Reason: Session-Timeout\r\n",
+    "TEARDOWN rtsp://h/a RTSP/2.0\r\nSession: other\r\n",
+    "TEARDOWN * RTSP/2.0\r\nTerminate-Reason: Internal-Error;user-msg=\"bye\"\r\n",
+];
+
 impl Run {
     fn new(flags: u8, piece: usize) -> Self {
         let mut client = Client::new(config());
@@ -85,6 +112,7 @@ impl Run {
             events: Vec::new(),
             actions: Vec::new(),
             piece,
+            room: (flags & OVER_THE_LIMIT == 0).then_some(MAX_INBOUND),
         }
     }
 
@@ -93,10 +121,12 @@ impl Run {
         let session = self.sessions.get(usize::from(argument & 3)).copied();
         let now = self.now;
         let client = &mut self.client;
-        let made = match (operation % 14, session) {
+        let made = match (operation % OPERATIONS, session) {
             (0, _) => {
                 let security = [Security::Plain, Security::Tls][usize::from(argument & 1)];
-                let _ = client.on_connected(security, now);
+                if client.on_connected(security, now).is_ok() {
+                    self.room = self.room.map(|_| MAX_INBOUND);
+                }
                 None
             }
             (1, _) => {
@@ -109,6 +139,8 @@ impl Run {
                     due.as_nanos().saturating_add(u64::from(argument) << 24),
                 );
                 let _ = client.on_deadline(self.now);
+                let next = client.next_deadline();
+                assert!(next.is_none_or(|next| next > self.now), "{next:?} left due");
                 None
             }
             (3, _) => {
@@ -133,7 +165,7 @@ impl Run {
                 .get_parameter(session, uri, ParameterRequest::new(), now)
                 .ok(),
             (10, Some(session)) => {
-                let _ = client.forget(session);
+                let _ = client.forget(session, now);
                 None
             }
             (11 | 12, _) => {
@@ -146,6 +178,18 @@ impl Run {
                 self.feed(bytes);
                 None
             }
+            (14 | 15, _) => {
+                let request = REQUESTS[usize::from(argument & 15)];
+                let count = 1 + usize::from(argument >> 5);
+                self.feed(format!("{request}CSeq: {argument}\r\n\r\n").repeat(count).as_bytes());
+                None
+            }
+            (16, _) => {
+                let utc = i64::from(argument) << 24;
+                let utc = jiff::Timestamp::from_second(utc).expect("in range");
+                client.set_wall_clock(utc, now);
+                None
+            }
             _ => None,
         };
         if let Some(request) = made {
@@ -155,6 +199,12 @@ impl Run {
     }
 
     fn feed(&mut self, bytes: &[u8]) {
+        if let Some(room) = &mut self.room {
+            let Some(left) = room.checked_sub(bytes.len()) else {
+                return;
+            };
+            *room = left;
+        }
         for piece in bytes.chunks(self.piece) {
             if self.client.on_data(piece, self.now).is_err() {
                 return;
@@ -163,9 +213,14 @@ impl Run {
     }
 
     fn drain(&mut self) {
+        let mut answers = 0;
         while let Some(action) = self.client.poll() {
+            if let Action::Write(bytes) = &action {
+                answers += usize::from(bytes.starts_with(b"RTSP/"));
+            }
             self.actions.push(action);
         }
+        assert!(answers <= MAX_ANSWERS, "{answers} answers waited");
         while let Some(event) = self.client.next_event() {
             match &event {
                 Event::Response { request, .. }
@@ -190,8 +245,8 @@ impl Run {
         for session in self.client.sessions() {
             assert!(self.client.streams(session).len() <= MAX_STREAMS);
         }
-        if self.client.next_deadline().is_some() {
-            assert!(self.client.is_connected());
+        if self.client.next_deadline().is_some() && !self.client.is_connected() {
+            assert!(self.client.sessions().next().is_some(), "only a redirection is due");
         }
     }
 
@@ -208,7 +263,7 @@ impl Run {
 fn run(flags: u8, piece: usize, mut script: &[u8]) -> (Vec<Event>, Vec<Action>) {
     let mut run = Run::new(flags, piece);
     while let [operation, argument, rest @ ..] = script {
-        let taken = match operation % 14 {
+        let taken = match operation % OPERATIONS {
             13 => usize::from(*argument).min(rest.len()),
             12 => rest.len().min(1),
             _ => 0,
@@ -226,6 +281,9 @@ fuzz_target!(|data: &[u8]| {
     };
     let whole = run(flags, usize::MAX, script);
     let pieces = run(flags, usize::from(flags >> 4) + 1, script);
+    if flags & OVER_THE_LIMIT != 0 {
+        return;
+    }
     // Digest answers hold a random number, so with credentials only the number of writes compares.
     assert_eq!(whole.0, pieces.0);
     assert_eq!(whole.1.len(), pieces.1.len());
