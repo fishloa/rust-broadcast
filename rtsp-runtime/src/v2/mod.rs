@@ -24,6 +24,11 @@
 //! | reached [`Client::next_deadline`] | [`Client::on_deadline`] |
 //! | after any of these, and after a request | [`Client::poll`] until it is `None`, writing each [`Action::Write`]; [`Client::next_event`] likewise |
 //!
+//! A host that stops at [`Action::Close`] has missed nothing, because it comes after the last event.
+//! An [`Event`] takes 64 bytes, and an empty `$` frame four on the wire, so a server can make the host
+//! hold about 16 times what it sent. Nothing caps that but the size of the pieces the host reads: keep
+//! it bounded, and read the events in between.
+//!
 //! What a server leaves out or gets wrong is an [`Event::Damage`], and playback goes on. An unanswered
 //! request is an [`Event::Lost`] when the connection ends, never sent again. A redirection is not
 //! followed: a [`Client`] has one server for life, so its credentials cannot reach another.

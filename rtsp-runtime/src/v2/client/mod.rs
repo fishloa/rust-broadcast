@@ -538,8 +538,10 @@ impl Client {
         let Some(authenticator) = self.authenticators.current() else {
             return Ok(None);
         };
-        let context = RequestContext::new(pending.method.as_str(), pending.uri.as_str())
-            .with_body(&pending.body);
+        let mut context = RequestContext::new(pending.method.as_str(), pending.uri.as_str());
+        // `http-auth` 0.1 takes `auth-int` over `auth` when it has a body, and then hashes the body
+        // where RFC 7616 §3.4.3 wants the hash of its hash. Without one it answers `auth` only.
+        context.body = None;
         let value = authenticator.authorization(&context)?;
         let is_digest = value
             .get(..DIGEST.len())

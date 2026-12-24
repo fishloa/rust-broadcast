@@ -7,7 +7,7 @@ use broadcast_auth::Credentials;
 use broadcast_core::damage::DamageKind;
 use rtsp_runtime::v2::{
     CSeq, ClientError, DescribeRequest, Event, ParameterRequest, PlayRequest, Security, SessionEnd,
-    SessionKey, SessionState, Startup,
+    SessionKey, SessionState, Startup, Withheld,
 };
 use url::Url;
 
@@ -671,24 +671,33 @@ fn a_server_with_many_nonces() {
     }
 }
 
-/// RFC 7616 §3.4.3: `auth-int` covers the body, so the body has to be there for it.
+/// The library behind it computes `auth-int` wrongly, so `auth` is taken where there is a choice, and
+/// a server that insists is not sent an answer it can only refuse.
 #[test]
-fn a_challenge_that_covers_the_body_is_answered() {
-    let mut host = with_credentials();
-    let body = ParameterRequest::new()
-        .with_body("text/parameters", "volume: 7\r\n")
-        .unwrap();
-    host.client
-        .set_parameter(None, &uri(SERVER), body, host.now)
-        .unwrap();
-    answer_next(
-        &mut host,
-        401,
-        &FIRST_NONCE.replace("\"auth\"", "\"auth-int\""),
-    );
+fn a_challenge_that_covers_the_body_is_not_answered_wrongly() {
+    let challenged = |qop: &str| {
+        let mut host = with_credentials();
+        host.client.options(None, &uri(SERVER), host.now).unwrap();
+        answer_next(&mut host, 401, &FIRST_NONCE.replace("\"auth\"", qop));
+        host
+    };
+    let mut host = challenged("\"auth,auth-int\"");
     let again = host.sent_one();
-    assert!(again.header("Authorization").unwrap().contains("auth-int"));
-    assert_eq!(again.body, b"volume: 7\r\n");
+    let value = again.header("Authorization").unwrap();
+    assert!(value.contains("qop=auth,"), "{value}");
+
+    let mut host = challenged("\"auth-int\"");
+    assert_eq!(host.sent(), []);
+    assert!(matches!(
+        host.events()[..],
+        [
+            Event::CredentialsWithheld {
+                reason: Withheld::UnusableChallenge,
+                ..
+            },
+            Event::Response { .. }
+        ]
+    ));
 }
 
 /// The timeout in an answer about somebody else's session says nothing about ours.

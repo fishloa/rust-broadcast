@@ -251,6 +251,7 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
 - **Destinations (§18.54, §21.2.1).** A `dest_addr` host other than the connection's peer gets 463. There is no override.
 - **Authentication (§19.1).** The 2.0 client refuses to send Basic credentials on a connection the host has not marked as
   TLS. The count of a Digest nonce goes on across the retries of a pipeline and when the server comes back to a nonce.
+  `qop=auth-int` is not answered: `http-auth` 0.1.10 computes it wrongly (RFC 7616 §3.4.3).
 - **Media.** `Event::Media` names the session and stream that had the channel when the frame arrived; by the time the
   host reads the event the channel may be another's.
 - **End of a connection.** `Action::Close` is given out only after the last event has been read, so a host that stops
