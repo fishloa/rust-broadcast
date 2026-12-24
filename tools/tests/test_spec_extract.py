@@ -163,3 +163,22 @@ def test_every_committed_extract_section_matches_source() -> None:
             assert " ".join(first_nb.split()) == f"{num}. {title}", (first_nb, title_part)
 
             assert _norm_ws(filtered) == _norm_ws(body_lines), (extract_rel, title_part)
+
+
+def test_a_body_line_starting_with_an_rfc_reference_is_kept(tmp_path: Path) -> None:
+    source = tmp_path / "rfc9999.txt"
+    source.write_text(
+        "1.  First\n\n   as defined in\n   RFC 2326 for that purpose.\n"
+        "\nAuthor                       Standards Track                    [Page 1]\n"
+        "\x0c\nRFC 9999                         A Title                  December 2016\n\n"
+        "   After the page break.\n\n2.  Second\n\n   End.\n"
+    )
+    out = tmp_path / "out.md"
+    subprocess.run(
+        [sys.executable, str(SCRIPT), "--source", str(source), "--sections", "1", "--output", str(out)],
+        check=True,
+    )
+    text = out.read_text()
+    assert "   RFC 2326 for that purpose." in text
+    assert "A Title" not in text
+    assert "[Page 1]" not in text
