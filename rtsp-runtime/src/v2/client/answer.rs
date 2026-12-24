@@ -238,10 +238,7 @@ impl Answer {
         } else {
             request_uri.clone()
         };
-        let session = match method {
-            Method::Describe => None,
-            _ => reader.value(HeaderName::Session, Session::parse),
-        };
+        let session = reader.value(HeaderName::Session, Session::parse);
         let closes = reader
             .value(HeaderName::Connection, Connection::parse)
             .is_some_and(|connection| connection.closes());

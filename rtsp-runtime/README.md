@@ -200,9 +200,11 @@ Works: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER, GET_PARAM
 
 Missing: requests of the server (PLAY_NOTIFY, REDIRECT, server TEARDOWN) are refused with 501 and reported, so the client learns of the end of a session by the next request; finding out which version a server speaks; following redirections (the application gets the `Location` and makes a client for it); a `tokio` adapter; SRTP and MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP, so this is not a fully conforming implementation.
 
-What the client reports as `Event::Damage`, and plays on: junk between messages, a response that no request waits for, a header that is broken or mandatory and missing, a changed session timeout, a stream whose transport it cannot use (§18.54 has a specification with an unknown parameter ignored), a request of the server, a message cut off by the end of the connection. What stays an error and ends the connection, not the sessions: a header block or backlog over the caller's limit, and a message the codec refuses. `rtsp-types` keeps the last of several lines of a header that is not a list, so such a repetition is not seen.
+What the client reports as `Event::Damage`, and plays on: junk between messages, a response that no request waits for, a header that is broken or mandatory and missing, a changed session timeout, frames that were not written when the connection ended, a stream whose transport it cannot use (§18.54 has a specification with an unknown parameter ignored), a request of the server, a message cut off by the end of the connection. What stays an error and ends the connection, not the sessions: a header block or backlog over the caller's limit, and a message the codec refuses. `rtsp-types` keeps the last of several lines of a header that is not a list, so such a repetition is not seen.
 
 Checked against GStreamer 1.28.10, the one independent RTSP 2.0 peer that was found: two interleaved streams, pipelined and one by one, held while playing and while paused for several session timeouts, and continued on a new connection. No peer was found for UDP addressing, `Media-Range` or feature tags. Those rest on the text of the RFC and its App. A examples.
+
+Read from the connection in pieces of a bounded size, and read the events in between: a flood of empty `$` frames makes about 16 bytes of events for each byte received, and the engine does not cap them.
 
 ### Headers
 

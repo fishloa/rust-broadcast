@@ -111,9 +111,18 @@ defines as "use 1.0".
 
 One pure function implements App. B, called by the server to decide and by the client to predict (App. B reads the client
 as tracking the server). Inputs: state, event, number of streams, and whether the URI is the aggregate or a stream.
-It is public, `v2::SessionState::on_event`. The client applies it to the requests in the order they were sent, whatever
-order the answers have, and refuses a request that cannot succeed if all before it do. When a server accepts what the
-tables forbid, the server is right.
+It is public, `v2::SessionState::on_event`. The client applies it to the requests in the order they were sent, and
+refuses a request that cannot succeed if all before it do. When a server accepts what the tables forbid, the server is
+right.
+
+§12 has a server answer in the order of the requests, and out-of-order answers come only from different servers behind a
+proxy (§10.2). Pairing is by `CSeq` all the same (§18.20), and the session comes out right in any order: a TEARDOWN of
+one stream that is answered before an earlier request waits for that one's answer to decide whether it was the last.
+A random test against a server written apart from the client checks both orders.
+
+A SETUP is refused (`SessionEnding`) while a TEARDOWN is unanswered that may end the session: the server would make a
+new session of it (§18.33), which nobody would know. For the same reason a 401 does not make the client send a request
+again whose session is gone, or a SETUP that would now arrive behind such a TEARDOWN.
 
 | Topic | 1.0 | 2.0 |
 |---|---|---|
@@ -124,7 +133,7 @@ tables forbid, the server is right.
 | SETUP in Play | accepted | new stream: 455. Known stream: the host allows a transport change or 455 (§13.3.1) |
 | TEARDOWN of one stream | ends the session | Ready: removes the stream. Play with several: 455 (App. B) |
 | End of session | the method decides | the missing `Session` header in the answer decides (§13.7.1). A successful TEARDOWN of the aggregate, or of the only stream, ends it all the same when the header is there, as GStreamer has it: the same section says that such a request destroys the session |
-| 3xx | resets to Init | same, except 304, which changes nothing (App. B.4). The client also sends a TEARDOWN for an established session: §17.3 says it SHOULD, and App. B is informative |
+| 3xx | resets to Init | same, except 304, which changes nothing (App. B.4). The client also tears an established session down: §17.3 says it SHOULD, and App. B is informative. It uses the aggregate control URI if a PLAY or PAUSE with it has succeeded; otherwise it tears the streams down one after another, each after the answer to the one before |
 | 455 | no extra header | must carry `Allow` (§17.4.19) |
 | End of media | not modelled | stays in Play, reported by PLAY_NOTIFY (App. B.4) |
 
@@ -138,11 +147,21 @@ tables forbid, the server is right.
 - OPTIONS: `Public`. SET_PARAMETER and GET_PARAMETER: optional for a client (Table 7), so 501.
 
 **Liveness (§10.5).** The client sends SET_PARAMETER with no body, which every server must support, at half the session
-timeout as today. If a server refuses it, the engine sends OPTIONS with `Session` at once and from then on, since a
-refused request does not count (§13.9). It waits longer only when a 503 has `Retry-After` (§17.5.4). The server
-refreshes a session on any request naming it and on interleaved RTCP; the host reports UDP RTCP through `mark_alive`. On
-expiry the server removes the session and emits an event. Ending a live but idle session is policy, so it is a host
-call, `terminate(session, reason)`. A changed `timeout` in an established session is ignored and reported.
+timeout as today. If a server refuses it, the engine sends OPTIONS with `Session` at once and from then on. It waits
+longer only when a 503 has `Retry-After` (§17.5.4). The server refreshes a session on any request naming it and on
+interleaved RTCP; the host reports UDP RTCP through `mark_alive`. On expiry the server removes the session and emits an
+event. Ending a live but idle session is policy, so it is a host call, `terminate(session, reason)`. A changed `timeout`
+in an established session is ignored and reported; the first one named is taken from whichever answer has it.
+
+*What the client counts as a sign of life.* The RFC says two things: §13.3 and §10.5 have any request with the `Session`
+header count, §13.8 and §13.9 say the timer has been updated when the answer is 200. The client takes the narrower
+reading, since being wrong costs one small request, and the other way round costs the session: a request counts from
+when it was sent, for as long as it is unanswered or once it has succeeded, and not once it has failed. (The server side
+takes the wider one.) An answer is never a sign of life itself. A keep-alive that failed is tried again after a quarter
+of the timeout, which is once more before the timeout.
+
+*Its URI.* §13.1 wants "the media or the aggregated control URI". That is the aggregate once a PLAY or PAUSE with it has
+succeeded, else the first stream of the session that no TEARDOWN is taking away.
 
 ## 4. Headers
 
@@ -231,7 +250,11 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   only when the host adds them. The client sends `Supported`, not `Require: play.basic`, because GStreamer refuses it.
 - **Destinations (§18.54, §21.2.1).** A `dest_addr` host other than the connection's peer gets 463. There is no override.
 - **Authentication (§19.1).** The 2.0 client refuses to send Basic credentials on a connection the host has not marked as
-  TLS.
+  TLS. The count of a Digest nonce goes on across the retries of a pipeline and when the server comes back to a nonce.
+- **Media.** `Event::Media` names the session and stream that had the channel when the frame arrived; by the time the
+  host reads the event the channel may be another's.
+- **End of a connection.** `Action::Close` is given out only after the last event has been read, so a host that stops
+  there has missed nothing. Until then `next_deadline` is in the past.
 
 ## 6. Scope
 
@@ -256,7 +279,8 @@ the profile presets, and holds the `RtspLimits` (head, backlog, unanswered reque
 `HeaderLimits` (section 4). `Rtsp2Timings` holds the response timeout (§10.4); its one named preset cites that section.
 The server adds its cap on connections, its 100 Continue interval (§10.4) and its linger after TEARDOWN (§10.3) in PR 5,
 when something uses them. Events and actions are not capped: the host reads them after every call, and one call makes
-them from the bytes the host gave it.
+them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a host reads the
+connection in pieces of a bounded size.
 
 ## 7. Test plan
 

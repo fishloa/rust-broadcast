@@ -558,3 +558,237 @@ fn a_base_on_another_server_gives_its_path_only() {
         None
     );
 }
+
+// --- Places the tests did not look at ------------------------------------------------
+
+/// Until the server has named the session, a SETUP behind any TEARDOWN could make another one: the
+/// first SETUP may have failed, and the TEARDOWN then took the only stream.
+#[test]
+fn no_setup_behind_any_teardown_while_the_session_has_no_name() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.setup(session, 1);
+    host.client.teardown(session, &track(1), host.now).unwrap();
+    let refused = host
+        .client
+        .setup(session, &track(2), interleaved(4), host.now);
+    assert!(refused.is_err());
+}
+
+fn redirected(host: &mut Host) {
+    let session = host.ready(ID, 2);
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    answer_next(host, 302, "Location: rtsp://other.example/movie");
+}
+
+#[test]
+fn the_clean_up_stops_when_the_session_is_over() {
+    let mut host = Host::connected();
+    redirected(&mut host);
+    answer_next(&mut host, 200, "");
+    assert_eq!(host.sent(), []);
+}
+
+#[test]
+fn the_clean_up_answers_a_401_and_goes_on() {
+    let mut host = with_credentials();
+    redirected(&mut host);
+    answer_next(&mut host, 401, FIRST_NONCE);
+    let again = host.sent_one();
+    assert_eq!(again.uri, track(0).as_str());
+    assert!(again.header("Authorization").is_some());
+    host.answer(again.cseq(), 200, &format!("Session: {ID}"));
+    assert_eq!(host.sent_one().uri, track(1).as_str());
+}
+
+/// RTSP 1.0 knows nothing of the session, whatever its status says.
+#[test]
+fn an_rtsp_1_0_success_is_no_sign_of_life() {
+    let mut host = Host::connected();
+    host.ready(&format!("{ID};timeout=20"), 1);
+    wake(&mut host);
+    let keep_alive = host.sent_one();
+    assert_eq!(keep_alive.header("User-Agent"), Some("rtsp-runtime"));
+    let cseq = keep_alive.cseq();
+    host.receive(format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\n\r\n"));
+    let soon = host.now.checked_add(Duration::from_secs(5));
+    assert_eq!(host.client.next_deadline(), soon);
+}
+
+/// A request that was lost with its connection may never have arrived.
+#[test]
+fn a_lost_request_is_no_sign_of_life() {
+    let mut host = Host::connected();
+    let session = host.ready(&format!("{ID};timeout=20"), 1);
+    host.wait(Duration::from_secs(8));
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    host.client.on_closed().unwrap();
+    host.wait(Duration::from_secs(1));
+    host.connect(Security::Plain);
+    answer_next(&mut host, 500, "");
+    let second_try = host.now.checked_add(Duration::from_secs(5));
+    assert_eq!(host.client.next_deadline(), second_try);
+}
+
+#[test]
+fn the_oldest_request_decides_when_the_server_is_unresponsive() {
+    let mut host = Host::connected();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    let due = host.now.checked_add(Duration::from_secs(10));
+    host.wait(Duration::from_secs(3));
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    assert_eq!(host.client.next_deadline(), due);
+}
+
+#[test]
+fn a_host_that_sees_the_end_itself_has_nothing_to_close() {
+    let mut host = Host::connected();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    wake(&mut host);
+    host.client.on_closed().unwrap();
+    host.events();
+    assert_eq!(host.client.poll(), None);
+    assert_eq!(host.client.next_deadline(), None);
+}
+
+/// More nonces than are kept: the newest is always the one in use.
+#[test]
+fn a_server_with_many_nonces() {
+    let mut host = with_credentials();
+    for number in 0..20 {
+        host.client
+            .describe(&uri(SERVER), DescribeRequest::new(), host.now)
+            .unwrap();
+        answer_next(&mut host, 401, &STALE.replace("n2", &format!("n{number}x")));
+        let again = host.sent_one();
+        assert_eq!(counts(&[again.clone()], &format!("n{number}x")), [1]);
+        host.answer(again.cseq(), 200, "");
+    }
+}
+
+/// RFC 7616 §3.4.3: `auth-int` covers the body, so the body has to be there for it.
+#[test]
+fn a_challenge_that_covers_the_body_is_answered() {
+    let mut host = with_credentials();
+    let body = ParameterRequest::new()
+        .with_body("text/parameters", "volume: 7\r\n")
+        .unwrap();
+    host.client
+        .set_parameter(None, &uri(SERVER), body, host.now)
+        .unwrap();
+    answer_next(
+        &mut host,
+        401,
+        &FIRST_NONCE.replace("\"auth\"", "\"auth-int\""),
+    );
+    let again = host.sent_one();
+    assert!(again.header("Authorization").unwrap().contains("auth-int"));
+    assert_eq!(again.body, b"volume: 7\r\n");
+}
+
+/// The timeout in an answer about somebody else's session says nothing about ours.
+#[test]
+fn the_timeout_of_another_session_is_not_taken() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    play(&mut host, session, &uri(SERVER));
+    let sent = host.sent();
+    host.answer(sent[1].cseq(), 457, &format!("Session: {ID}"));
+    host.answer(sent[0].cseq(), 200, &setup_headers("somebody;timeout=5", 0));
+    let timeout = host.client.session_timeout(session);
+    assert_eq!(timeout, Some(Duration::from_secs(60)));
+}
+
+#[test]
+fn a_fragment_does_not_reach_the_request_line() {
+    let mut host = Host::connected();
+    let with_fragment = uri(&format!("{SERVER}#chapter"));
+    host.client
+        .describe(&with_fragment, DescribeRequest::new(), host.now)
+        .unwrap();
+    assert_eq!(host.sent_one().uri, SERVER);
+}
+
+fn described(headers: &str, status: u16) -> (rtsp_runtime::v2::Answer, Vec<Event>) {
+    let mut host = Host::connected();
+    host.client
+        .describe(&uri(SERVER), DescribeRequest::new(), host.now)
+        .unwrap();
+    answer_next(&mut host, status, headers);
+    let mut events = host.events();
+    let Some(Event::Response { answer, .. }) = events.pop() else {
+        panic!("an answer comes last");
+    };
+    (*answer, events)
+}
+
+/// App. D.1.1 gives the order of the base URIs.
+#[test]
+fn content_base_goes_before_content_location() {
+    let both = "Content-Location: rtsp://example.com/b/\nContent-Base: rtsp://example.com/a/";
+    let control = |headers| {
+        let (answer, reports) = described(headers, 200);
+        assert_eq!(reports, []);
+        answer.control_uri(Some("t")).unwrap().to_string()
+    };
+    assert_eq!(control(both), "rtsp://example.com/a/t");
+    assert_eq!(
+        control("Content-Location: rtsp://example.com/b/"),
+        "rtsp://example.com/b/t"
+    );
+    assert_eq!(control(""), "rtsp://example.com/movie/t");
+}
+
+/// §17.3 wants an absolute URI. A relative one can only mean one thing.
+#[test]
+fn a_relative_location_is_understood() {
+    let (answer, _) = described("Location: ../other", 302);
+    assert_eq!(
+        answer.location().unwrap().as_str(),
+        "rtsp://example.com/other"
+    );
+}
+
+/// §13.3 asks for `Media-Range` in a good answer about media that is still growing.
+#[test]
+fn an_error_need_not_say_what_media_there_is() {
+    let live = "Media-Properties: No-Seeking, Time-Progressing, Time-Duration=0";
+    assert_eq!(described(live, 404).1, []);
+    assert_eq!(
+        damage(&described(live, 200).1),
+        [(DamageKind::MetadataSkipped, "Media-Range")]
+    );
+}
+
+/// Multicast is not unicast, although both are UDP.
+#[test]
+fn a_transport_of_another_delivery_was_not_offered() {
+    use rtsp_runtime::v2::{
+        AcceptRanges, RangeFormat, RtpProfile, SetupRequest, TransportOffer, TransportSpec,
+    };
+    let spec = TransportSpec::unicast(RtpProfile::Avp, None);
+    let request = SetupRequest::new(
+        TransportOffer::new([spec]).unwrap(),
+        AcceptRanges::new([RangeFormat::Npt]).unwrap(),
+    );
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Sequential).unwrap();
+    host.client
+        .setup(session, &track(0), request, host.now)
+        .unwrap();
+    let headers = setup_headers(ID, 0).replace(
+        "RTP/AVP/TCP;unicast;interleaved=0-1",
+        "RTP/AVP;multicast;dest_addr=\"233.252.0.1:7000\"",
+    );
+    answer_next(&mut host, 200, &headers);
+    assert_eq!(
+        damage(&host.events()),
+        [(DamageKind::TrackDropped, "Transport")]
+    );
+}
