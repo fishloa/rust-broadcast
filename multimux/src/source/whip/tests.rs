@@ -610,12 +610,13 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         );
     }
 
-    /// End of input must flush the trailing AU through the whip session:
-    /// AU0 (SPS+PPS+IDR, marker-terminated, held one-AU-late) and AU1 (no
-    /// marker yet, still in reassembly). Before the flush `finish` was a
-    /// no-op: nothing was emitted and the program was never announced.
+    /// End of input must flush the complete AU still held through the whip
+    /// session: AU0 (SPS+PPS+IDR, marker-terminated, held one-AU-late). AU1 has
+    /// no marker in a stream that sets it, so its end never came and it is not
+    /// delivered (#5141). Before the flush `finish` was a no-op: nothing was
+    /// emitted and the program was never announced.
     #[tokio::test]
-    async fn finish_flushes_pending_and_partial_trailing_access_units() {
+    async fn finish_flushes_the_pending_access_unit_and_not_a_partial_one() {
         let (control, resource) = test_control_and_resource();
         let admitted = AdmittedWhip {
             socket: {
@@ -678,7 +679,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         };
         assert_eq!(count(&mut session), 0, "nothing emitted yet");
         session.finish().unwrap();
-        assert_eq!(count(&mut session), 2, "both trailing AUs flushed");
+        assert_eq!(count(&mut session), 1, "the complete AU is flushed");
         session.finish().unwrap();
         assert_eq!(count(&mut session), 0, "finish is idempotent");
     }

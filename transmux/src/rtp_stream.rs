@@ -1499,8 +1499,13 @@ impl RtpStreamDepacketiser {
         Self::drop_unit(st, loss_events, track_id, ts);
     }
 
-    /// Report the unit of `ts` as dropped, once, and discard the rest of it.
+    /// Report the unit of `ts` as dropped, once, and discard the rest of it. Its
+    /// timestamp still measures the unit before it, when nothing else has yet.
     fn drop_unit(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId, ts: u32) {
+        if let (None, Some(last)) = (known_duration(st), st.last_unwrapped) {
+            let step = unwrap_ts(st.last_unwrapped, ts).saturating_sub(last);
+            st.last_duration = u32::try_from(step).unwrap_or(0);
+        }
         if st.damaged_ts.replace(ts) != Some(ts) {
             loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                 track_id,

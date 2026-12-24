@@ -833,6 +833,16 @@ fn timestamps(mut depack: RtpStreamDepacketiser, packets: &[Vec<u8>]) -> (Vec<i6
 
 const ROOMY: usize = 1 << 20;
 
+/// The timestamp of a dropped unit still gives the only whole one its duration.
+#[test]
+fn the_only_whole_unit_before_a_cut_one_is_emitted() {
+    let packets = [slice(0, 0, true, true), slice(1, 3000, false, true)];
+    assert_eq!(
+        timestamps(synthetic(4, ROOMY), &packets),
+        (vec![0], vec![3000])
+    );
+}
+
 /// A packet cut short in transit still shows its marker, and past four octets
 /// its sequence number: set, it ended its unit and the next one is whole.
 #[test]
