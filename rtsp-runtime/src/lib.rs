@@ -167,7 +167,6 @@
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
 
-#[cfg(test)]
 mod auth;
 pub mod client;
 #[cfg(feature = "tokio")]
