@@ -307,3 +307,27 @@ fn a_new_connection_announces_a_session_once() {
     assert_eq!(host.client.next_deadline(), after(&host, HALF));
     let _ = config(SERVER);
 }
+
+/// The caller does not see the answer to a keep-alive, so the event says where the session went.
+#[test]
+fn a_redirected_keep_alive_says_where_to() {
+    let (mut host, session) = session();
+    host.wait(HALF);
+    host.client.on_deadline(host.now).unwrap();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 302, "Location: rtsp://other.example/movie");
+    let news = host.news();
+    let [
+        Event::SessionEnded {
+            session: ended,
+            location: Some(location),
+            ..
+        },
+    ] = &news[..]
+    else {
+        panic!("{news:?}");
+    };
+    assert_eq!(*ended, session);
+    assert_eq!(location.as_str(), "rtsp://other.example/movie");
+    assert_eq!(host.sent_one().method, "TEARDOWN");
+}

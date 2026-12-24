@@ -243,8 +243,8 @@ fn a_redirection_and_a_454_end_the_session() {
             host.answer(cseq, status, "Location: rtsp://other.example/movie");
             let news = host.news();
             assert!(
-                matches!(news[..], [Event::Response { .. }, Event::SessionEnded { reason: told, .. }]
-                    if told == reason),
+                matches!(&news[..], [Event::Response { .. }, Event::SessionEnded { reason: told, .. }]
+                    if *told == reason),
                 "{status}: {news:?}"
             );
             assert_eq!(host.client.state(session), None);

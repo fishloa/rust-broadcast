@@ -112,6 +112,8 @@ pub enum Event {
         session: SessionKey,
         /// Why.
         reason: SessionEnd,
+        /// Where a redirection leads, if the server said.
+        location: Option<Url>,
     },
     /// The server refused the request that keeps a session alive, so the session may time out.
     #[non_exhaustive]

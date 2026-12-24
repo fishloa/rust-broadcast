@@ -271,10 +271,13 @@ impl Client {
         }
     }
 
-    fn end(&mut self, session: SessionKey, reason: SessionEnd) {
+    fn end(&mut self, session: SessionKey, reason: SessionEnd, location: Option<Url>) {
         self.remove(session);
-        self.events
-            .push_back(Event::SessionEnded { session, reason });
+        self.events.push_back(Event::SessionEnded {
+            session,
+            reason,
+            location,
+        });
     }
 
     fn entry(&mut self, session: SessionKey) -> Result<&mut Entry, ClientError> {
@@ -941,6 +944,7 @@ impl Client {
             &self.config.limits.header,
         );
         let end = self.settle(&pending, &mut read, now);
+        let location = read.answer.location().cloned();
 
         // The answer is told even when a report about it ends the connection.
         let mut refused = None;
@@ -961,7 +965,8 @@ impl Client {
             if reason == SessionEnd::Redirected && pending.method != Method::Teardown {
                 self.leave(session, now);
             }
-            self.end(session, reason);
+            let location = location.filter(|_| reason == SessionEnd::Redirected);
+            self.end(session, reason, location);
         } else if pending.purpose == Purpose::KeepAlive && !status.is_success() {
             self.keep_alive_refused(&pending, status, now);
         }
@@ -1004,8 +1009,11 @@ impl Client {
                 if success
                     && matches!(pending.method, Method::Setup | Method::Play | Method::Pause) =>
             {
-                read.reports
-                    .push(skipped(HEADER, "missing", Severity::Informational));
+                let severity = match entry.id {
+                    Some(_) => Severity::Informational,
+                    None => Severity::Degraded,
+                };
+                read.reports.push(skipped(HEADER, "missing", severity));
             }
             _ => {}
         }

@@ -17,8 +17,9 @@
 //! optional `tokio` feature puts both roles on real TCP connections, and `tls`
 //! adds `rtsps://`.
 //!
-//! The optional `rtsp2` feature adds `v2`, the typed header values of RTSP 2.0
-//! (RFC 7826). They are values only: neither engine speaks RTSP 2.0.
+//! The optional `rtsp2` feature adds `v2`: a client engine for RTSP 2.0 (RFC 7826)
+//! and its typed header values. There is no 2.0 server yet, and neither client
+//! falls back to the other version.
 //!
 //! # Quickstart
 //!
@@ -108,6 +109,8 @@
 //!   `examples/transport_and_framing.rs`.
 //! - Pull over a real TCP connection with tokio: `AsyncRtspClient::start_play`,
 //!   `AsyncRtspServer`, `examples/tcp_play.rs`.
+//! - Play from an RTSP 2.0 server (feature `rtsp2`): `v2::Client`,
+//!   `examples/v2_client.rs`.
 //! - Read and write RTSP 2.0 headers (feature `rtsp2`): the `v2` module,
 //!   `examples/v2_headers.rs`.
 //! - Publish with `ANNOUNCE` and `RECORD`: `AsyncRtspClient::start_record`;
@@ -128,7 +131,8 @@
 //! | `Server` | a live origin or HLS server carrying several programs |
 //! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
 //!
-//! The presets: `limits::RtspLimits`, and `v2::HeaderLimits` with `rtsp2`.
+//! The presets: `limits::RtspLimits`, and with `rtsp2` `v2::Rtsp2Limits` and
+//! `v2::HeaderLimits`. `v2::Rtsp2Timings` has the one value RFC 7826 names.
 //!
 //! # Modules
 //!
@@ -141,7 +145,7 @@
 //! `Session` header), [`interleaved`] (`$` framing), [`sdp`] (the SDP builder
 //! and typed view).
 //!
-//! RTSP 2.0: `v2` (feature `rtsp2`, header values only).
+//! RTSP 2.0: `v2` (feature `rtsp2`: the client engine and the header values).
 //!
 //! Sockets: `io` (feature `tokio`, the async client and server), `tls`
 //! (feature `tls`, `rtsps://` configuration and streams).
@@ -154,7 +158,8 @@
 //! - `tokio`: `AsyncRtspClient` and `AsyncRtspServer` over `tokio-util`
 //!   framing; keepalive at half the session timeout.
 //! - `tls`: implies `tokio`; `rtsps://` through `tokio-rustls`.
-//! - `rtsp2`: the RFC 7826 header types of `v2`, over `jiff`; no engine.
+//! - `rtsp2`: the RFC 7826 client engine and header types of `v2`, over `jiff`;
+//!   no server.
 //! - `test-seams`: implies `tokio`; hidden framing seams for the fuzz target,
 //!   not supported API.
 //!

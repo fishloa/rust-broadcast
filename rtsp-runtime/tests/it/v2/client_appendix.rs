@@ -156,8 +156,10 @@ fn npt(millis: u64) -> NptTime {
     NptTime::at(Duration::from_millis(millis)).unwrap()
 }
 
+type Report = (DamageKind, &'static str);
+
 /// The answers read so far, and `what` of every report.
-fn read(host: &mut Host) -> (Vec<(Method, Answer)>, Vec<(DamageKind, &'static str)>) {
+fn read(host: &mut Host) -> (Vec<(Method, Answer)>, Vec<Report>) {
     let mut answers = Vec::new();
     let mut reports = Vec::new();
     for event in host.events() {
@@ -194,9 +196,9 @@ fn describe(host: &mut Host, script: &mut Script, url: &str) -> (Url, Vec<Url>) 
     (answer.control_uri(aggregate).unwrap(), streams.into())
 }
 
-const JUNK: (DamageKind, &str) = (DamageKind::Resynchronised, "RTSP junk");
+const JUNK: Report = (DamageKind::Resynchronised, "RTSP junk");
 
-fn skipped(what: &'static str) -> (DamageKind, &'static str) {
+fn skipped(what: &'static str) -> Report {
     (DamageKind::MetadataSkipped, what)
 }
 

@@ -46,18 +46,19 @@ Shared, each with one implementation used by both versions:
   not: 2.0 escapes only `\` and `"`, so its `scan` module reads quoted-strings itself.
 - **Message codec** `rtsp-types`; `Method`, `StatusCode`; `RtspLimits`; `broadcast-auth`; TLS; `sdp`; `interleaved`.
 - **401 retry**, extracted so that both clients call it.
+- **Receive loop of a client** (`Inlet`, extracted in PR 3): the buffer over the framer, junk runs and byte offsets.
 
 Deliberately not shared: `SessionState`, `TransportSpec`, `SessionHeader`, `SessionId` (64-bit hex, where §4.3
 recommends 128 bits) and `PlayPlan`'s base-URI rule. `PlayPlan` appends a slash to a request-URL base as a 1.0 interop
 choice; 2.0 mandates plain RFC 3986 resolution (App. D.1.1). The rest of the plan is reused, with the base rule passed in.
 
 **Public API.** Everything new is under `rtsp_runtime::v2`, behind a cargo feature `rtsp2`, off by default. It adds one
-dependency, `jiff`, for `Date` and UTC media times, so a 1.0-only user compiles nothing new. Outside `v2` the only
-changes are a `Method::PlayNotify` variant (the enum is `#[non_exhaustive]`) and new `RtspLimits` fields (also
-`#[non_exhaustive]`, filled by the presets).
+dependency, `jiff`, for `Date` and UTC media times, so a 1.0-only user compiles nothing new. Outside `v2` nothing
+changes: the caps on sessions and streams are in `v2::Rtsp2Limits`, which holds an `RtspLimits`, because new
+`RtspLimits` fields would change the API of a build without `rtsp2`. A `Method::PlayNotify` variant would do so too, so
+PR 4 has to choose between that and `Method::Extension`.
 
-**Semver: additive, so a 0.16.z release with no epoch break for dependants.** One visible effect goes in the changelog:
-`Method::try_from("PLAY_NOTIFY")` returns the named variant instead of `Extension`. The 1.0 server still answers it 501.
+**Semver: additive, so a 0.16.z release with no epoch break for dependants.**
 
 ### Engine shape
 
@@ -66,6 +67,8 @@ Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): cl
 
 - `v2::Client`: one server, at most one live connection, many sessions. A request names a caller-held `SessionKey`,
   because a pipelined session has no id yet. Inputs: `on_connected`, `on_data`, `on_closed`. Sessions survive `on_closed`.
+  `open(Startup)` says beforehand whether a session is pipelined, because the first SETUP already has to carry
+  `Pipelined-Requests`. A request is named by a `RequestId`, which a retry after a 401 keeps, where its `CSeq` changes.
 - `v2::Server`: many connections and one session table, because a session may be driven from a new connection (§10.2).
   Inputs: `on_accept(conn, peer, now)`, `on_data(conn, bytes, now)`, `on_closed(conn, now)`.
 - The server answers protocol questions itself. For DESCRIBE, SETUP, PLAY, PAUSE and parameters it emits an event with a
@@ -108,6 +111,9 @@ defines as "use 1.0".
 
 One pure function implements App. B, called by the server to decide and by the client to predict (App. B reads the client
 as tracking the server). Inputs: state, event, number of streams, and whether the URI is the aggregate or a stream.
+It is public, `v2::SessionState::on_event`. The client applies it to the requests in the order they were sent, whatever
+order the answers have, and refuses a request that cannot succeed if all before it do. When a server accepts what the
+tables forbid, the server is right.
 
 | Topic | 1.0 | 2.0 |
 |---|---|---|
@@ -117,8 +123,8 @@ as tracking the server). Inputs: state, event, number of streams, and whether th
 | PLAY or PAUSE on one stream of several | accepted | 460 (§13.4.2, §13.6); with one stream both URIs work (App. A.5) |
 | SETUP in Play | accepted | new stream: 455. Known stream: the host allows a transport change or 455 (§13.3.1) |
 | TEARDOWN of one stream | ends the session | Ready: removes the stream. Play with several: 455 (App. B) |
-| End of session | the method decides | the missing `Session` header in the answer decides (§13.7.1) |
-| 3xx | resets to Init | same, except 304, which changes nothing (App. B.4) |
+| End of session | the method decides | the missing `Session` header in the answer decides (§13.7.1). A successful TEARDOWN of the aggregate, or of the only stream, ends it all the same when the header is there, as GStreamer has it: the same section says that such a request destroys the session |
+| 3xx | resets to Init | same, except 304, which changes nothing (App. B.4). The client also sends a TEARDOWN for an established session: §17.3 says it SHOULD, and App. B is informative |
 | 455 | no extra header | must carry `Allow` (§17.4.19) |
 | End of media | not modelled | stays in Play, reported by PLAY_NOTIFY (App. B.4) |
 
@@ -132,10 +138,11 @@ as tracking the server). Inputs: state, event, number of streams, and whether th
 - OPTIONS: `Public`. SET_PARAMETER and GET_PARAMETER: optional for a client (Table 7), so 501.
 
 **Liveness (§10.5).** The client sends SET_PARAMETER with no body, which every server must support, at half the session
-timeout as today. If a server refuses it, the engine uses OPTIONS with `Session`. The server refreshes a session on any
-request naming it and on interleaved RTCP; the host reports UDP RTCP through `mark_alive`. On expiry the server removes the
-session and emits an event. Ending a live but idle session is policy, so it is a host call, `terminate(session, reason)`.
-A changed `timeout` in an established session is ignored and reported.
+timeout as today. If a server refuses it, the engine sends OPTIONS with `Session` at once and from then on, since a
+refused request does not count (§13.9). It waits longer only when a 503 has `Retry-After` (§17.5.4). The server
+refreshes a session on any request naming it and on interleaved RTCP; the host reports UDP RTCP through `mark_alive`. On
+expiry the server removes the session and emits an event. Ending a live but idle session is policy, so it is a host
+call, `terminate(session, reason)`. A changed `timeout` in an established session is ignored and reported.
 
 ## 4. Headers
 
@@ -193,7 +200,10 @@ keeps the reports made before it, and a report says which list element it is abo
 - `RTP/AVP;unicast;interleaved=0-1` is interleaved: App. C.1.1 has the parameter itself indicate it. Naming UDP as well
   contradicts App. C.2, so that specification is `Ignored`.
 - An answer has only the one specification, so best effort drops a parameter it cannot use, reports it and keeps the
-  rest. §18.54 would have it ignore the specification; the report lets the client choose.
+  rest. The client then does what §18.54 says for an *unknown* parameter: the specification is ignored, so the answer
+  has no transport and the stream is reported as lost. An answer has no other specification to fall back on, but what an
+  unknown parameter changes about the transport is what the client does not know. A *broken* known parameter is left out
+  and the rest is used, as in A.2: its absence has a defined meaning. A transport that was not offered is not used either.
 - `ssrc` in an offer is dropped and reported as informational, since §18.54 has the server ignore it.
 
 The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a value of their own rather than new
@@ -241,9 +251,12 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 | RTSP over UDP, `rtspu` | Undefined in 2.0; 501 (§4.2) |
 | Tokio adapter for 2.0 | `broadcast-client` drives the sans-IO engine; add one when a user needs it |
 
-**Every number is the caller's.** `RtspLimits` gains caps on sessions, connections, queued requests and streams per
-session, each scaled by the profile presets; the caps on one header are `v2::HeaderLimits` (section 4). A new `Rtsp2Timings` holds the response timeout and
-100 Continue interval (§10.4) and the linger after TEARDOWN (§10.3). Its one named preset cites those sections.
+**Every number is the caller's.** `v2::Rtsp2Limits` has the caps on sessions and on streams per session, each scaled by
+the profile presets, and holds the `RtspLimits` (head, backlog, unanswered requests, 401 retries) and the
+`HeaderLimits` (section 4). `Rtsp2Timings` holds the response timeout (§10.4); its one named preset cites that section.
+The server adds its cap on connections, its 100 Continue interval (§10.4) and its linger after TEARDOWN (§10.3) in PR 5,
+when something uses them. Events and actions are not capped: the host reads them after every call, and one call makes
+them from the bytes the host gave it.
 
 ## 7. Test plan
 
@@ -261,6 +274,7 @@ message with its expected outcome, so a parser cannot pass by being lax:
 | `Accept-Range` instead of `Accept-Ranges` | SETUP answers of A.1 CSeq 3, A.2 CSeq 3, A.3 CSeq 4 | Another header: `Accept-Ranges` is missing | same |
 | `seq` of more than five digits | A.4 (two answers), A.5 | `seq` reported and dropped, `rtptime` kept | `Syntax("seq")`. Five digits above 65535 are legal text, so both modes drop them |
 | Time-progressing answers without `Media-Range` (§13.3, §18.30) | A.6 SETUP and PLAY | No header is wrong; `MediaProperties::is_time_progressing` tells the engine what to miss | same |
+| The request for a single stream names `example.com`, every other message of the section `foo.example.com` | A.5, the second PLAY | The client cannot send it: one client, one server. The test compares it with the host put right | not applicable |
 | `RTP-Info` names SSRCs the SETUP answers did not | A.1, A.2, A.3, A.5, A.6 | Both headers read clean, so a client must not drop a stream over it | same |
 
 Examples outside App. A have errors too, pinned the same way:
@@ -277,14 +291,18 @@ offset. This cannot catch a misreading both halves share, which is what App. A a
 
 **Independent peer: GStreamer, and it is partial.** Verified on macOS arm64 with the official PyPI wheels
 (`gstreamer_libs`, `gstreamer_plugins`, `gstreamer_python` 1.28.10) in a virtual environment, driven by a short script of
-our own. It is LGPL and is only run, never read or linked. For Linux CI the distribution packages
-(`gir1.2-gst-rtsp-server-1.0`, `gstreamer1.0-plugins-good`) are the candidate; that is **not yet verified**, because no
-Docker daemon was running.
+our own (`rtsp-runtime/tests/oracle/gstreamer/server.py`). It is LGPL and is only run, never read or linked. PyPI has no
+Linux wheels. The external-oracles job installs the Ubuntu 24.04 packages (GStreamer 1.24.2:
+`gir1.2-gst-rtsp-server-1.0`, `gstreamer1.0-plugins-good`) instead; that is **not yet verified**, because no Docker
+daemon was running for PR 3 either. If they do not work, the job has to run on macOS.
 
 | Observed with GStreamer 1.28.10 | Usable for |
 |---|---|
 | OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN in 2.0; `*`; 460; 551 | Client and server basics |
 | Pipelined SETUP, SETUP, PLAY accepted by the server; pipelined SETUPs sent by the client | Pipelining both ways |
+| A session whose media goes over the connection never expires while it plays, sign of life or not; a paused one does, at its timeout plus some seconds of grace that can be set to 0 | Keep-alive, but only of a paused session |
+| A session outlives its connection; SET_PARAMETER on a new one is accepted, and a new SETUP gives new channels | Reconnection |
+| `Connection: close` in the answer to the TEARDOWN of the last session | The end of a connection announced by the server |
 | UDP SETUP with `dest_addr` answered with the 1.0 parameter `server_port` | Interleaved only, not UDP |
 | No `Accept-Ranges`, `Media-Range` or `Seek-Style`; `Range: npt=now-` in a PLAY answer; 1.0-style `RTP-Info`; no `Range` after PAUSE; `Session` kept after TEARDOWN | Proves the client's best-effort reading. 1.0-style `RTP-Info` has no SSRC and no quotes, so it is refused whole |
 | 551 for `play.basic`; `Supported` unanswered; 400 to GET_PARAMETER header queries and to RECORD | Not feature tags or queries |
@@ -304,15 +322,15 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 |---|---|---|
 | 1 | Extract `Framer`, the 401 retry and the start-line version reader; rename the lexer | Public API identical. `Message::parse` is called in one non-test place. Replaying the goldens and an interleaved stream split at every byte offset gives the same events as unsplit, for client and server. `RTSP/2.13`, `RTSP/02.0`, `RTSP/3.0` and `RTSP/12.3` classify correctly |
 | 2 | `v2` header types | All App. A headers match hand-written expected values, not only a round trip. Every defect above gives exactly its pinned outcome. Every "wrong" row of section 4 has an input that `rtsp-types` mishandles and we do not; the test asserts both, so an upstream fix is noticed. Two rows have no such input here: the non-drop `smpte` is only documentation there, and white space before the colon is the framer's (PR 1). Fuzz target runs |
-| 3 | `v2::Client`: requests, pipelining, state, keep-alive, reconnect | Fed the server side of A.1, A.2, A.4 and A.5, it emits requests equal to the RFC's by parsed value. Against a real GStreamer server it plays two interleaved streams pipelined and sequentially, receives RTP on both negotiated channels, and outlives the session timeout with RTCP withheld |
+| 3 | `v2::Client`: requests, pipelining, state, keep-alive, reconnect | Fed the server side of A.1, A.2, A.4 and A.5, it emits requests equal to the RFC's by parsed value. Against a real GStreamer server it plays two interleaved streams pipelined and sequentially, receives RTP on both negotiated channels, and outlives the session timeout with RTCP withheld: playing, and paused, since only a paused session would expire there without the keep-alive (a control test shows that it does) |
 | 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
 | 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |
 | 6 | Server-initiated requests, expiry, `text/parameters` | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
 | 7 | `Probe` and the accept router | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |
 | 8 | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
 
-GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job. PR 3 adds the installation
-there and must first confirm the Linux packages; if they do not work, the job runs on macOS.
+GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job (`REQUIRE_GSTREAMER`,
+`RUST_BROADCAST_GST_PYTHON`). PR 3 adds the installation there; its first run on Linux is the job itself.
 
 After PR 4 the client works by itself against a server known to speak 2.0.
 
