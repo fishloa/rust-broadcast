@@ -626,6 +626,32 @@ fn a_redirected_connection_without_sessions_is_closed_in_time() {
     assert_eq!(host.client.next_deadline(), None);
 }
 
+/// The session leaves in its time, and with it the last reason for the connection.
+#[test]
+fn a_connection_ends_with_the_time_of_its_last_session() {
+    let (mut host, _, _) = playing(1);
+    host.reply(ask(
+        "REDIRECT",
+        SERVER,
+        Some(ID),
+        &format!("{DATE}\n{TIME}"),
+    ));
+    host.events();
+    while host.client.sessions().next().is_some() {
+        let next = host.client.next_deadline().unwrap();
+        reach(&mut host, next);
+        let sent = host.sent_one();
+        assert!(host.client.is_connected());
+        let is_over = sent.method == "TEARDOWN";
+        let session = format!("Session: {ID}");
+        host.answer(sent.cseq(), 200, if is_over { "" } else { &session });
+    }
+    let events = host.events();
+    assert_eq!(events.len(), 2, "{events:#?}");
+    assert!(is_close(&events[1], Disconnect::Redirected));
+    assert_eq!(host.written(), [Written::Close]);
+}
+
 /// The two may fall together, and neither may be left due.
 #[test]
 fn a_redirect_and_an_unanswered_request_due_at_once() {
@@ -843,6 +869,43 @@ fn a_teardown_of_everything_leaves_a_session_of_the_last_connection() {
     }
 }
 
+/// Nor does its redirection, until the session has had its keep-alive there.
+#[test]
+fn a_scheduled_redirect_is_for_the_sessions_the_server_has_there() {
+    let transport = limits().transport.with_max_pending_requests(1);
+    let limits = limits().with_transport(transport);
+    let config = ClientConfig::new(&uri(SERVER), limits, Rtsp2Timings::rfc7826()).unwrap();
+    let mut host = Host::new(config);
+    host.connect(Security::Plain);
+    host.ready(ID, 1);
+    another(&mut host, OTHER_ID, 5);
+    host.client.on_closed().unwrap();
+    host.connect(Security::Plain);
+    let announced = host.sent_one();
+    let soon = "Terminate-Reason: Server-Admin;time=19960213T143021Z";
+    host.reply(ask("REDIRECT", "*", None, &format!("{DATE}\n{soon}")));
+    host.events();
+    let due = after(&host, Duration::from_secs(1));
+    assert_eq!(host.client.next_deadline(), Some(due));
+    reach(&mut host, due);
+    assert_eq!(host.news().len(), 1, "the one session");
+    let [left] = host.client.sessions().collect::<Vec<_>>()[..] else {
+        panic!("the other session")
+    };
+    let id = host.client.session_id(left).unwrap().to_string();
+    assert_ne!(announced.header("Session"), Some(id.as_str()));
+
+    // Now there is room to tell the server of it, and with that it is on the connection.
+    let teardown = host.sent_one();
+    host.answer(announced.cseq(), 454, "");
+    host.answer(teardown.cseq(), 200, "");
+    host.client.on_deadline(host.now).unwrap();
+    assert_eq!(host.sent_one().header("Session"), Some(id.as_str()));
+    let next = host.client.next_deadline().unwrap();
+    reach(&mut host, next);
+    assert_eq!(host.client.sessions().count(), 0);
+}
+
 /// Both ends may have the same idea at once. The session ends once.
 #[test]
 fn a_teardown_that_crosses_one_of_the_client() {
@@ -965,6 +1028,23 @@ fn an_answer_that_begins_no_session_is_followed_by_nothing() {
         assert_eq!(host.sent(), [], "{status}");
         assert_eq!(host.client.sessions().collect::<Vec<_>>(), [other]);
     }
+}
+
+/// While the host has the session, an answer that names another is a fault to report, and not for the
+/// client to act on.
+#[test]
+fn an_answer_that_names_another_session_is_only_reported() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.setup(session, 1);
+    let sent = host.sent();
+    host.answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
+    host.events();
+    host.answer(sent[1].cseq(), 200, &setup_headers(OTHER_ID, 2));
+    assert_eq!(damage(&host.events()), ["Session"]);
+    assert_eq!(host.written(), []);
+    assert_eq!(host.client.session_id(session).unwrap().as_str(), ID);
 }
 
 /// The server may take a URI for the aggregate that a SETUP then makes a stream. It would take a

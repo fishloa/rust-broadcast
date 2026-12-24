@@ -758,6 +758,7 @@ fn a_new_connection_starts_with_no_answer_waiting() {
     let options = request("OPTIONS", "*", "CSeq: 0");
     for _ in 0..3 {
         host.receive(options.repeat(MOST));
+        assert!(host.client.is_connected());
         host.client.on_closed().unwrap();
         host.connect(Security::Plain);
     }

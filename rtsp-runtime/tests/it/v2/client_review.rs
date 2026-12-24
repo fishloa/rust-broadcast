@@ -421,6 +421,20 @@ fn a_keep_alive_that_cannot_be_sent_is_due_again_later() {
     assert!(host.client.next_deadline().unwrap() > host.now);
 }
 
+/// The failure of one leaves none of the others due.
+#[test]
+fn two_keep_alives_that_cannot_be_sent_are_both_due_again_later() {
+    let last_but_one = CSeq::new(999_999_998).unwrap();
+    let mut host = Host::new(config(SERVER).with_first_cseq(last_but_one));
+    host.connect(Security::Plain);
+    host.ready(ID, 1);
+    host.ready("qrstuvwx", 1);
+    host.now = host.client.next_deadline().unwrap();
+    let failed = host.client.on_deadline(host.now);
+    assert!(matches!(failed, Err(ClientError::NumbersUsedUp("CSeq"))));
+    assert!(host.client.next_deadline().unwrap() > host.now);
+}
+
 #[test]
 fn a_keep_alive_answered_in_rtsp_1_0_is_told_as_refused() {
     let mut host = Host::connected();
