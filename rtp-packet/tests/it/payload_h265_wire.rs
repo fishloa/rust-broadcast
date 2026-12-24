@@ -71,8 +71,8 @@ fn a_paci_carrying_a_single_nal_unit_is_unwrapped() {
 #[test]
 fn a_paci_restores_f_layer_id_and_tid() {
     assert_eq!(
-        nals_of(&[0x65, 0x0B, 0x82, 0x00, 0x77]),
-        [[0x83, 0x0B, 0x77]]
+        nals_of(&[0x65, 0x0B, 0x82, 0x00, 0xF7]),
+        [[0x83, 0x0B, 0xF7]]
     );
 }
 
@@ -92,13 +92,18 @@ fn a_paci_carrying_an_ap_is_unwrapped() {
 #[test]
 fn a_paci_carrying_an_fu_is_unwrapped() {
     let packets = [
-        rtp(1, 100, false, &[0x64, 0x01, 0x62, 0x10, 0xFF, 0x93, 1, 2]),
+        rtp(
+            1,
+            100,
+            false,
+            &[0x64, 0x01, 0x62, 0x10, 0xFF, 0x93, 0x81, 2],
+        ),
         rtp(2, 100, true, &[0x64, 0x01, 0x62, 0x10, 0xFF, 0x53, 3]),
     ];
     let reassembly = run(&packets);
     assert_eq!(
         units(&reassembly),
-        [(100, true, vec![vec![0x26, 0x01, 1, 2, 3]])]
+        [(100, true, vec![vec![0x26, 0x01, 0x81, 2, 3]])]
     );
 }
 
@@ -121,12 +126,12 @@ fn a_nested_paci_is_refused_without_recursion() {
 #[test]
 fn a_fragmented_nal_unit_keeps_a_layer_id_above_31() {
     let packets = [
-        rtp(1, 100, false, &[0x63, 0x09, 0x81, 1, 2]),
+        rtp(1, 100, false, &[0x63, 0x09, 0x81, 0x81, 2]),
         rtp(2, 100, true, &[0x63, 0x09, 0x41, 3]),
     ];
     assert_eq!(
         units(&run(&packets)),
-        [(100, false, vec![vec![0x03, 0x09, 1, 2, 3]])]
+        [(100, false, vec![vec![0x03, 0x09, 0x81, 2, 3]])]
     );
 }
 
@@ -271,7 +276,7 @@ fn a_lost_fragment_costs_its_unit_and_is_reported_once_where_the_gap_shows() {
 /// Joining in the middle of a fragmented NAL unit is not a loss: no packet is
 /// missing from what was received.
 #[test]
-fn a_run_that_opens_inside_a_nal_unit_reports_nothing_and_ends_at_the_marker() {
+fn a_run_that_opens_inside_a_nal_unit_costs_its_unit_and_ends_at_the_marker() {
     let packets = [
         rtp(1, 100, false, &[0x62, 0x01, 0x13, 1]),
         rtp(2, 100, true, &[0x62, 0x01, 0x53, 2]),
@@ -283,7 +288,7 @@ fn a_run_that_opens_inside_a_nal_unit_reports_nothing_and_ends_at_the_marker() {
         units(&reassembly),
         [(200, false, vec![BEFORE.to_vec(), AFTER.to_vec()])]
     );
-    assert!(reassembly.damage.is_empty());
+    assert_eq!(ordinals(&reassembly), [Some(0)]);
 }
 
 /// IRAP pictures are types 16 to 23 (ITU-T H.265 Table 7-1), BLA and CRA
@@ -304,40 +309,43 @@ fn exactly_the_irap_types_are_sync_units() {
 /// A finished FU run leaves no run open: a gap after it, before the next timestamp, costs
 /// nothing, so the run's unit comes back whole and nothing is reported.
 #[test]
-fn a_gap_after_a_finished_fragment_run_costs_nothing() {
+fn a_gap_after_a_finished_fragment_run_costs_the_unit_whose_marker_it_took() {
     let packets = [
-        rtp(1, 200, false, &[0x62, 0x01, 0x93, 1]),
+        rtp(0, 100, true, &BEFORE),
+        rtp(1, 200, false, &[0x62, 0x01, 0x93, 0x81]),
         rtp(2, 200, false, &[0x62, 0x01, 0x53, 2]),
         rtp(4, 300, true, &AFTER),
     ];
     let reassembly = run(&packets);
+    assert_eq!(units(&reassembly), neighbours());
+    assert_eq!(ordinals(&reassembly), [Some(3)]);
     assert_eq!(
-        units(&reassembly),
-        [
-            (200, true, vec![vec![0x26, 0x01, 1, 2]]),
-            (300, false, vec![AFTER.to_vec()])
-        ]
+        reassembly.damage[0]
+            .location()
+            .media_time()
+            .map(|t| t.start()),
+        Some(200)
     );
-    assert!(reassembly.damage.is_empty(), "{:?}", reassembly.damage);
 }
 
 /// A payload that cannot be read closes the FU run it interrupted: a later gap, with no run
 /// and no unit open, is not charged to it.
 #[test]
-fn a_gap_after_a_discarded_fragment_run_is_not_reported() {
+fn a_gap_between_units_is_reported_with_the_unit_it_may_have_beheaded() {
     let packets = [
-        rtp(1, 200, false, &[0x62, 0x01, 0x93, 1]),
+        rtp(1, 200, false, &[0x62, 0x01, 0x93, 0x81]),
         rtp(2, 200, false, &[0x26]),
         rtp(3, 300, true, &AFTER),
         rtp(5, 400, true, &BEFORE),
+        rtp(6, 500, true, &AFTER),
     ];
     let reassembly = run(&packets);
     assert_eq!(
         units(&reassembly),
         [
             (300, false, vec![AFTER.to_vec()]),
-            (400, false, vec![BEFORE.to_vec()])
+            (500, false, vec![AFTER.to_vec()])
         ]
     );
-    assert_eq!(ordinals(&reassembly), [Some(1)]);
+    assert_eq!(ordinals(&reassembly), [Some(1), Some(3)]);
 }

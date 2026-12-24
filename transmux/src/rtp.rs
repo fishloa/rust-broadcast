@@ -1146,7 +1146,7 @@ fn length_prefix_nals(nals: &[Vec<u8>]) -> Vec<u8> {
 /// and reorder detection).
 #[derive(Debug, Clone, Copy)]
 #[cfg(feature = "rtp")]
-pub(crate) struct RtpHeader {
+pub(crate) struct RtpHeader<'a> {
     pub(crate) marker: bool,
     /// 16-bit sequence number (RFC 3550 §5.1), incrementing by one per
     /// packet and wrapping mod 65536 — read by
@@ -1159,17 +1159,19 @@ pub(crate) struct RtpHeader {
     /// restart (a new SSRC is a new source, not a sequence gap; RFC 3550
     /// §8.2).
     pub(crate) ssrc: u32,
+    pub(crate) payload: &'a [u8],
 }
 
 /// Parse and validate the RTP fixed header, rejecting bad versions.
 #[cfg(feature = "rtp")]
-pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader> {
+pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader<'_>> {
     let parsed = RtpPacketWire::parse(pkt).map_err(map_rtp_error)?;
     Ok(RtpHeader {
         marker: parsed.marker,
         sequence: parsed.sequence_number.get(),
         timestamp: parsed.timestamp,
         ssrc: parsed.ssrc.get(),
+        payload: parsed.payload,
     })
 }
 
@@ -1249,6 +1251,11 @@ pub fn packetise_klv(
 pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<rtp_packet::payload::Reassembly<Vec<u8>>> {
     klv::reassemble_reporting(packets).map_err(map_rtp_error)
 }
+
+/// The 16-bit space an RTP sequence number counts in (RFC 3550 §5.1).
+#[cfg(feature = "rtp")]
+pub(crate) const RTP_SEQUENCE_SPACE: broadcast_common::modular::Modulus =
+    broadcast_common::modular::Modulus::new::<16>();
 
 /// The 32-bit space an RTP timestamp counts in (RFC 3550 §5.1).
 #[cfg(feature = "rtp")]
@@ -2314,8 +2321,8 @@ mod tests {
     #[test]
     fn reassemble_video_flushes_on_a_timestamp_change_without_a_marker() {
         let packets = alloc::vec![
-            rtp(0, 1, false, &[0x41, 0x11]),
-            rtp(1, 2, true, &[0x41, 0x22]),
+            rtp(0, 1, false, &[0x41, 0x91]),
+            rtp(1, 2, true, &[0x41, 0xA2]),
         ];
         let aus = reassemble_video(&packets).expect("reassemble").units;
         assert_eq!(aus.len(), 2, "the timestamp change closes the first AU");

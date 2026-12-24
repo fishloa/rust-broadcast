@@ -194,7 +194,7 @@ fn the_ap_builder_refuses_what_an_ap_cannot_carry() {
 fn an_fu_preserves_f_layer_id_and_tid_through_its_fragments() {
     // F 1, Type 19, LayerId 33, TID 3: 1 010011 100001 011.
     let mut nal = vec![0xA7, 0x0B];
-    nal.extend((0..30u8).map(|i| i + 1));
+    nal.extend((0..30u8).map(|i| i + 0x81));
     let fragments = fu(&nal, 7).expect("fragments");
     // Type 49 in the same header: 1 110001 100001 011; then S/E and FuType 19.
     let heads: Vec<[u8; 3]> = fragments.iter().map(|f| f.head).collect();

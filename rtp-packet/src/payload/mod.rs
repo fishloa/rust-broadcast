@@ -10,6 +10,9 @@
 //! * [`st2110_30`] — SMPTE ST 2110-30 PCM audio (`L16`/`L24`, RFC 3551/3190);
 //! * `av3a` (feature `av3a`) — AV3A-AATF audio (T/AI 109.7-2024 §10.1).
 //!
+//! [`boundary`] decides what a run of lost packets leaves known about the
+//! access units around it; H.264, H.265 and `transmux` share it.
+//!
 //! Each module owns the payload layout only. The RTP fixed header (RFC 3550
 //! §5.1) is [`RtpPacket`](crate::RtpPacket), and an adapter that maps a
 //! container's samples onto these formats owns the sample model.
@@ -17,6 +20,7 @@
 pub mod aac;
 #[cfg(feature = "av3a")]
 pub mod av3a;
+pub mod boundary;
 pub mod h264;
 pub mod h265;
 pub mod klv;

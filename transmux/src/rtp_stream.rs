@@ -97,9 +97,10 @@
 //!   is considered for the "closest to the hole" resume choice, then
 //!   immediately collapsed back down — see `SeqState::force_resolve`).
 //! - **Gap** (the buffer's window is exhausted, or end of stream forces a
-//!   decision — [`RtpStreamDepacketiser::flush`]): the access unit under construction, if
-//!   any, is dropped rather than reassembled from a run missing a fragment;
-//!   [`RtpLossEvent::SequenceGap`] is recorded.
+//!   decision — [`RtpStreamDepacketiser::flush`]): [`RtpLossEvent::SequenceGap`]
+//!   is recorded, the access unit under construction is dropped, and so is the
+//!   next one unless it is known to have lost nothing (see "Which access units
+//!   a gap costs").
 //! - **Duplicate or misordered** (behind what the buffer waits for, or already
 //!   sitting in it): discarded silently, exactly as RFC 3550 §A.1's
 //!   fall-through "duplicate or reordered packet" arm treats it. Two costs are
@@ -135,6 +136,39 @@
 //!   is an ordinary source from then on — nothing about the seam bounds it,
 //!   so a run of any length (including one that wraps past the old numbering)
 //!   is delivered in full, and a second seek resyncs the same way.
+//!
+//! ## Which access units a gap costs
+//!
+//! An access unit is emitted only when it is known whole. The decision is
+//! [`rtp_packet::payload::boundary`]'s, the same one the whole-buffer
+//! `reassemble` functions of `rtp-packet` make, from the number of packets lost,
+//! the timestamps and markers around the hole, and what the first packet after
+//! it says about itself (an access unit delimiter, a fragment's start bit, a
+//! slice's `first_mb_in_slice` or `first_slice_segment_in_pic_flag`):
+//!
+//! - the unit that was open when the packets went missing is damaged;
+//! - the next unit is whole when one packet was lost out of an open unit in a
+//!   stream seen to mark its unit ends (it was that unit's last), when the last
+//!   lost packet arrived unusable but with its marker readable and set, or when
+//!   the next packet is an access unit delimiter or an RFC 3640 packet of whole
+//!   AUs;
+//! - otherwise it cannot be known: two lost packets may be the end of one unit
+//!   or the end of one and the start of the next, and a packet lost between two
+//!   units may be a whole unit or a start. A picture that lost only its
+//!   parameter sets looks complete, so such a unit is dropped, not emitted as a
+//!   sync sample a decoder cannot start on;
+//! - at [`RtpStreamDepacketiser::flush`] (and when the SSRC changes) a unit
+//!   without a marker is damaged if the stream marks its unit ends;
+//! - before a source's first packet nothing shows a loss. Its first unit is
+//!   dropped when its first packet says it is not a start, or when a late packet
+//!   of the same unit from before it arrives; otherwise it is emitted.
+//!
+//! Every received access unit that is not emitted is named by
+//! [`RtpLossEvent::DroppedAccessUnit`] (one that outgrew
+//! [`RtpStreamLimits::max_au_bytes`] is the error [`push`](RtpStreamDepacketiser::push)
+//! returns); units of which nothing arrived are
+//! inside the sequence numbers of a [`RtpLossEvent::SequenceGap`]. Packets lost
+//! after the last one received leave no trace.
 //!
 //! ## Where the signal surfaces (design decision)
 //!
@@ -182,8 +216,8 @@ use crate::dts_derive::{DecodeStepDurations, DepthExceeded, DtsDeriver, MAX_REOR
 use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtp::{
-    RTP_TIMESTAMP_SPACE, RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video,
-    reassemble_video_h265,
+    RTP_SEQUENCE_SPACE, RTP_TIMESTAMP_SPACE, RtpHeader, RtpMediaKind, parse_rtp_header,
+    reassemble_audio, reassemble_video, reassemble_video_h265,
 };
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
@@ -194,6 +228,8 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
 use core::num::NonZeroUsize;
+use rtp_packet::payload::boundary::UnitBoundaries;
+use rtp_packet::payload::{aac, h264, h265};
 use rtp_packet::rtcp::SenderReport;
 use rtp_packet::{MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict};
 
@@ -253,6 +289,9 @@ pub struct RtpStreamLimits {
 /// marker.
 const RTP_MARKER_BYTE: usize = 1;
 
+/// Octets of the sequence number in the fixed RTP header (RFC 3550 §5.1).
+const RTP_SEQUENCE_BYTES: core::ops::Range<usize> = 2..4;
+
 /// The marker bit (RFC 3550 §5.1): the last packet of an access unit sets it.
 const RTP_MARKER_BIT: u8 = 0x80;
 
@@ -272,9 +311,8 @@ pub enum RtpLossEvent {
     /// than the bounded reorder window
     /// ([`RtpStreamTrack::with_reorder_depth`]) tolerates; from this
     /// depacketiser's point of view those are indistinguishable, and both
-    /// require the same corrective action. Any access unit under
-    /// construction at the moment the gap was detected was dropped rather
-    /// than reassembled from a run missing a fragment.
+    /// require the same corrective action. Each access unit received in part
+    /// that it cost follows as a [`Self::DroppedAccessUnit`].
     SequenceGap {
         /// The track this gap was observed on.
         track_id: TrackId,
@@ -291,7 +329,10 @@ pub enum RtpLossEvent {
     /// run — RFC 6184 §5.8), or because it carried a packet type the
     /// depacketiser does not decode (STAP-B, MTAP, FU-B, RFC 6184 Table 1).
     /// The first is preceded, in the same [`RtpStreamDepacketiser::push`]
-    /// call, by the `SequenceGap` that triggered the resync.
+    /// call, by the `SequenceGap` that triggered the resync. The unit is named
+    /// by the [`Self::DroppedAccessUnit`] that follows; an H.265 aggregation
+    /// packet that kept some of its NAL units has none, because the unit is
+    /// emitted.
     DamagedAccessUnit {
         /// The track this occurred on.
         track_id: TrackId,
@@ -332,10 +373,12 @@ pub enum RtpLossEvent {
         /// The `dts` it was given.
         dts: i64,
     },
-    /// A fully reassembled access unit was discarded without being emitted:
-    /// the reorder window overflowed the 256-AU bound on AUs whose duration
-    /// could not be resolved, or a sequence resync found held AUs for which no
-    /// duration is known. One event per discarded AU, oldest first.
+    /// An access unit received in whole or in part was discarded without being
+    /// emitted: a loss damaged it or may have taken its start (module docs,
+    /// "Which access units a gap costs"), it could not be reassembled, the
+    /// reorder window overflowed its bound on AUs whose duration could not be resolved, or a sequence
+    /// resync found held AUs for which no duration is known. One event per
+    /// discarded AU, oldest first.
     DroppedAccessUnit {
         /// The track this occurred on.
         track_id: TrackId,
@@ -426,9 +469,15 @@ struct SeqState {
     buffer: ReorderBuffer<Vec<u8>>,
     /// RFC 3550 §A.1's per-source validity state.
     validity: SeqValidity,
+    /// The sequence number of the source's first packet.
+    origin: u16,
+    /// Timestamp and marker of the packet that armed §A.1's `bad_seq`: when the
+    /// next one confirms the restart, this is the packet lost just before it.
+    armed: Option<(u32, bool)>,
 }
 
 /// One [`SeqState::admit`] call's outcome.
+#[derive(Default)]
 struct Admission {
     /// `Some((expected, got))` if a gap was declared as a result — the
     /// caller must drop any access unit under construction.
@@ -439,6 +488,10 @@ struct Admission {
     /// dropped, and the depacketiser's timeline assumptions must be
     /// re-established.
     resynced: bool,
+    /// Whether another source (SSRC) took over from the previous one.
+    new_source: bool,
+    /// Whether this is a late packet from before the source's first one.
+    predates_source: bool,
     /// Packets released for reassembly this call, in sequence order (may be
     /// empty — held for reorder, or a discarded duplicate).
     released: Vec<Vec<u8>>,
@@ -459,12 +512,15 @@ impl SeqState {
     ///    delivered or already given up on).
     /// 4. Otherwise the packet is released, or held if it is ahead of a hole
     ///    that the bounded reorder buffer can still wait out.
-    fn admit(&mut self, reorder_depth: usize, ssrc: u32, seq: u16, packet: &[u8]) -> Admission {
+    fn admit(&mut self, reorder_depth: usize, header: &RtpHeader<'_>, packet: &[u8]) -> Admission {
+        let (ssrc, seq) = (header.ssrc, header.sequence);
         // A new source (first packet ever, or a changed SSRC — RFC 3550
         // §8.2) resyncs without a gap: there is nothing to have lost yet.
         if self.ssrc != Some(ssrc) || !self.started {
+            let new_source = self.started;
             self.ssrc = Some(ssrc);
             self.started = true;
+            self.origin = seq;
             self.buffer.restart(seq.wrapping_add(1));
             // §A.1: "s->max_seq = seq - 1; s->probation = MIN_SEQUENTIAL".
             self.validity.max_seq = seq.wrapping_sub(1);
@@ -472,9 +528,9 @@ impl SeqState {
             self.validity.cycles = 0;
             self.validity.probation = MIN_SEQUENTIAL;
             return Admission {
-                gap: None,
-                resynced: false,
+                new_source,
                 released: alloc::vec![packet.to_vec()],
+                ..Admission::default()
             };
         }
 
@@ -498,11 +554,8 @@ impl SeqState {
                 // far-behind number cannot drag the live run backwards (the
                 // pre-fix bug: one late packet 101 behind resynced
                 // immediately).
-                return Admission {
-                    gap: None,
-                    resynced: false,
-                    released: Vec::new(),
-                };
+                self.armed = Some((header.timestamp, header.marker));
+                return Admission::default();
             }
             SeqVerdict::Valid { restarted: true } => {
                 // §A.1's "two sequential packets ... just re-sync". The
@@ -515,10 +568,11 @@ impl SeqState {
                 // delivered in full, and a later seek resyncs the same
                 // way.
                 self.buffer.restart(seq.wrapping_add(1));
+                self.origin = seq;
                 return Admission {
-                    gap: None,
                     resynced: true,
                     released: alloc::vec![packet.to_vec()],
+                    ..Admission::default()
                 };
             }
             _ => {}
@@ -530,9 +584,8 @@ impl SeqState {
             let mut released = alloc::vec![packet.to_vec()];
             self.drain_contiguous(&mut released);
             return Admission {
-                gap: None,
-                resynced: false,
                 released,
+                ..Admission::default()
             };
         }
         if distance < 0 {
@@ -541,27 +594,19 @@ impl SeqState {
             // declared lost. RFC 3550 §A.1's fall-through "duplicate or
             // reordered packet" arm takes no corrective action.
             return Admission {
-                gap: None,
-                resynced: false,
-                released: Vec::new(),
+                predates_source: RTP_SEQUENCE_SPACE.signed(u64::from(self.origin), u64::from(seq))
+                    < 0,
+                ..Admission::default()
             };
         }
         if self.buffer.holds(distance) {
             // Duplicate of an already-held future packet.
-            return Admission {
-                gap: None,
-                resynced: false,
-                released: Vec::new(),
-            };
+            return Admission::default();
         }
         self.buffer.hold(distance, packet.to_vec());
         if self.buffer.held_len() <= reorder_depth {
             // Still within the bounded window: wait.
-            return Admission {
-                gap: None,
-                resynced: false,
-                released: Vec::new(),
-            };
+            return Admission::default();
         }
         // The buffer's bound is reached (momentarily `reorder_depth + 1`,
         // collapsed back down by `force_resolve` below, never sustained):
@@ -571,8 +616,8 @@ impl SeqState {
             .expect("held is non-empty: just pushed to it");
         Admission {
             gap: Some((expected, got)),
-            resynced: false,
             released,
+            ..Admission::default()
         }
     }
 
@@ -604,18 +649,29 @@ impl SeqState {
     }
 }
 
-/// What an unparseable RTP packet still said about the access unit it ended:
-/// its marker bit lives in the second octet (RFC 3550 §5.1), so it survives
-/// the loss of everything after it.
+/// What an unparseable RTP packet still said about itself in the leading octets
+/// (RFC 3550 §5.1), which survive the loss of everything after them. The packet
+/// leaves a permanent hole.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LostPacketMarker {
-    /// Set: the packet ended its access unit, so the unit after the hole is a
-    /// new one.
-    EndsUnit,
-    /// Clear: its access unit continues after the hole.
-    Continues,
-    /// Too few bytes arrived to read the octet.
-    Unreadable,
+struct UnusablePacket {
+    /// Its sequence number, where those octets arrived.
+    sequence: Option<u16>,
+    /// Its marker bit, where that octet arrived.
+    ended_unit: Option<bool>,
+}
+
+impl UnusablePacket {
+    fn read(packet: &[u8]) -> Self {
+        Self {
+            sequence: packet
+                .get(RTP_SEQUENCE_BYTES)
+                .and_then(|octets| octets.try_into().ok())
+                .map(u16::from_be_bytes),
+            ended_unit: packet
+                .get(RTP_MARKER_BYTE)
+                .map(|octet| octet & RTP_MARKER_BIT != 0),
+        }
+    }
 }
 
 /// Per-track mutable depacketisation state.
@@ -632,16 +688,19 @@ struct TrackState {
     /// [`RtpStreamLimits::max_au_bytes`] can be enforced without re-summing the vec on
     /// every packet.
     cur_bytes: usize,
-    /// RTP timestamp of an access unit a sequence gap already cut in two: the
-    /// packets that keep arriving under it are the rest of that unit, so they
-    /// are discarded instead of reassembled into a partial sample.
+    /// RTP timestamp of an access unit already dropped: the packets that keep
+    /// arriving under it are the rest of that unit, so they are discarded
+    /// instead of reassembled into a partial sample.
     damaged_ts: Option<u32>,
-    /// What each packet that could not be parsed said about the access unit
-    /// it ended, oldest first: every such packet leaves a permanent hole, and
-    /// the holes surface (through the reorder buffer) in the order they were
-    /// made, so the gap that surfaces takes the oldest hint. Bounded by the
-    /// reorder window, after which a hole's origin no longer matters.
-    lost_markers: VecDeque<LostPacketMarker>,
+    /// Which units the packets around a hole belong to.
+    boundaries: UnitBoundaries,
+    /// The packets that could not be parsed, oldest first, until the hole each
+    /// one leaves surfaces. Bounded by the reorder window, after which a hole's
+    /// origin no longer matters.
+    unusable: VecDeque<UnusablePacket>,
+    /// Samples completed by a [`RtpStreamDepacketiser::push`] that then failed,
+    /// handed out by the next call.
+    carried: Vec<Sample>,
     /// Unwrapped 64-bit form of the most recently completed AU's timestamp.
     last_unwrapped: Option<u64>,
     /// Unwrapped 64-bit form of this track's very first completed AU's
@@ -1043,7 +1102,9 @@ impl RtpStreamDepacketiser {
                         cur_pkts: Vec::new(),
                         cur_bytes: 0,
                         damaged_ts: None,
-                        lost_markers: VecDeque::new(),
+                        boundaries: UnitBoundaries::new(),
+                        unusable: VecDeque::new(),
+                        carried: Vec::new(),
                         last_unwrapped: None,
                         first_unwrapped: None,
                         pending: Vec::new(),
@@ -1270,21 +1331,11 @@ impl RtpStreamDepacketiser {
         let hdr = match parse_rtp_header(rtp_packet) {
             Ok(hdr) => hdr,
             Err(err) => {
-                // The packet is lost, but the octet that carries the marker
-                // survives whenever the header is not cut inside its first
-                // two bytes; the sequence gap it leaves uses it to tell
-                // whether the unit after the hole is whole or the rest of
-                // this one.
                 if let Some((_, st)) = tracks.iter_mut().find(|(id, _)| *id == track_id) {
-                    let marker = match rtp_packet.get(RTP_MARKER_BYTE) {
-                        Some(octet) if octet & RTP_MARKER_BIT != 0 => LostPacketMarker::EndsUnit,
-                        Some(_) => LostPacketMarker::Continues,
-                        None => LostPacketMarker::Unreadable,
-                    };
-                    if st.lost_markers.len() >= st.reorder_depth.saturating_add(1) {
-                        st.lost_markers.pop_front();
+                    if st.unusable.len() > st.reorder_depth {
+                        st.unusable.pop_front();
                     }
-                    st.lost_markers.push_back(marker);
+                    st.unusable.push_back(UnusablePacket::read(rtp_packet));
                 }
                 return Err(err);
             }
@@ -1293,10 +1344,17 @@ impl RtpStreamDepacketiser {
             return Ok(Vec::new());
         };
 
-        let adm = st
-            .seq
-            .admit(st.reorder_depth, hdr.ssrc, hdr.sequence, rtp_packet);
+        let adm = st.seq.admit(st.reorder_depth, &hdr, rtp_packet);
         let mut out = Vec::new();
+        if adm.predates_source && st.boundaries.predates_first_unit(hdr.timestamp, hdr.marker) {
+            Self::drop_open_unit(st, loss_events, track_id);
+        }
+        if adm.new_source {
+            Self::end_open_unit(st, loss_events, track_id, &mut out);
+            st.boundaries = UnitBoundaries::new();
+            st.damaged_ts = None;
+            st.unusable.clear();
+        }
         if adm.resynced {
             // The AU under construction straddles the seam (its later
             // fragments belong to a different numbering run), so it is
@@ -1306,6 +1364,10 @@ impl RtpStreamDepacketiser {
             // continuous timeline instead of inheriting a delta computed
             // across the discontinuity (`unwrap_ts` cannot know the two
             // runs' clocks are unrelated — RFC 3550 §5.1).
+            // The packet before this one armed §A.1's `bad_seq` and was
+            // discarded: that is one packet known to be missing.
+            let armed = st.seq.armed.take();
+            Self::drop_open_unit(st, loss_events, track_id);
             let mut held = Vec::new();
             Self::drain_pending(st, loss_events, track_id, &mut held)?;
             for p in st.pending.drain(..) {
@@ -1314,11 +1376,13 @@ impl RtpStreamDepacketiser {
                     pts: to_ticks(p.unwrapped_ts),
                 });
             }
-            st.cur_pkts.clear();
-            st.cur_bytes = 0;
-            st.cur_ts = None;
             st.damaged_ts = None;
-            st.lost_markers.clear();
+            st.unusable.clear();
+            st.boundaries = UnitBoundaries::new();
+            if let Some((timestamp, marker)) = armed {
+                st.boundaries
+                    .lost(1, Some(marker || timestamp != hdr.timestamp));
+            }
             st.last_unwrapped = None;
             st.first_unwrapped = None;
             st.sr_anchor = None;
@@ -1328,48 +1392,137 @@ impl RtpStreamDepacketiser {
             st.au_window = 0;
             st.min_positive_step = None;
             let mut flushed = derive_dts(st, loss_events, track_id, held, true);
-            for pkt in adm.released {
-                Self::push_one(st, loss_events, track_id, pkt, &mut out)?;
-            }
+            let result = Self::push_all(st, loss_events, track_id, adm.released, &mut out);
             flushed.extend(derive_dts(st, loss_events, track_id, out, false));
-            return Ok(flushed);
+            return Self::hand_out(st, flushed, result);
         }
         if let Some((expected, got)) = adm.gap {
-            // The AU under construction, if any, is now known-incomplete:
-            // drop it rather than hand a merged, malformed sample
-            // downstream (issue #779). With nothing under construction (the
-            // previous unit ended on its marker), the lost packet was this
-            // unit's first one, so that unit is incomplete too — and a unit
-            // missing its head is indistinguishable from a complete one.
-            st.damaged_ts = match st.cur_ts.take() {
-                Some(cur) => {
-                    st.lost_markers.pop_front();
-                    Some(cur)
-                }
-                None => {
-                    if st.lost_markers.pop_front() == Some(LostPacketMarker::EndsUnit) {
-                        None
-                    } else {
-                        adm.released
-                            .first()
-                            .and_then(|packet| parse_rtp_header(packet).ok())
-                            .map(|header| header.timestamp)
-                    }
-                }
-            };
-            st.cur_pkts.clear();
-            st.cur_bytes = 0;
-            loss_events.push_back(RtpLossEvent::SequenceGap {
+            Self::note_gap(st, loss_events, track_id, hdr.ssrc, expected, got);
+        }
+        let result = Self::push_all(st, loss_events, track_id, adm.released, &mut out);
+        let samples = derive_dts(st, loss_events, track_id, out, false);
+        Self::hand_out(st, samples, result)
+    }
+
+    /// Return `samples`, or keep them for the next call when this one fails.
+    fn hand_out(
+        st: &mut TrackState,
+        samples: Vec<Sample>,
+        result: Result<()>,
+    ) -> Result<Vec<Sample>> {
+        let samples = if st.carried.is_empty() {
+            samples
+        } else {
+            let mut all = core::mem::take(&mut st.carried);
+            all.extend(samples);
+            all
+        };
+        match result {
+            Ok(()) => Ok(samples),
+            Err(err) => {
+                st.carried = samples;
+                Err(err)
+            }
+        }
+    }
+
+    /// Accumulate every packet of a released run, returning the first failure.
+    fn push_all(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        packets: Vec<Vec<u8>>,
+        out: &mut Vec<Sample>,
+    ) -> Result<()> {
+        let mut result = Ok(());
+        for packet in packets {
+            let pushed = Self::push_one(st, loss_events, track_id, packet, out);
+            result = result.and(pushed);
+        }
+        result
+    }
+
+    /// Declare the packets `expected..got` lost: the open unit is damaged, and
+    /// the next packet decides about its own.
+    fn note_gap(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        ssrc: u32,
+        expected: u16,
+        got: u16,
+    ) {
+        loss_events.push_back(RtpLossEvent::SequenceGap {
+            track_id,
+            ssrc,
+            expected,
+            got,
+        });
+        Self::drop_open_unit(st, loss_events, track_id);
+        let lost = got.wrapping_sub(expected);
+        let last_ended_unit = Self::last_lost_ended_unit(st, lost, got);
+        st.boundaries.lost(lost, last_ended_unit);
+    }
+
+    /// Whether the last of the `lost` packets before `got` ended its unit, when
+    /// it is one that arrived unusable. A packet that did not even show its
+    /// sequence number is taken for the hole only when the hole is one packet.
+    fn last_lost_ended_unit(st: &mut TrackState, lost: u16, got: u16) -> Option<bool> {
+        let last = got.wrapping_sub(1);
+        let found = st
+            .unusable
+            .iter()
+            .position(|packet| packet.sequence == Some(last))
+            .or_else(|| {
+                (lost == 1)
+                    .then(|| st.unusable.iter().position(|p| p.sequence.is_none()))
+                    .flatten()
+            });
+        let ended_unit = found
+            .and_then(|at| st.unusable.remove(at))
+            .and_then(|packet| packet.ended_unit);
+        st.unusable.retain(|packet| {
+            packet.sequence.is_none_or(|sequence| {
+                RTP_SEQUENCE_SPACE.signed(u64::from(got), u64::from(sequence)) > 0
+            })
+        });
+        ended_unit
+    }
+
+    /// Discard the unit under construction and whatever else arrives of it.
+    fn drop_open_unit(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId) {
+        let Some(ts) = st.cur_ts.take() else {
+            return;
+        };
+        st.cur_pkts.clear();
+        st.cur_bytes = 0;
+        Self::drop_unit(st, loss_events, track_id, ts);
+    }
+
+    /// Report the unit of `ts` as dropped, once, and discard the rest of it.
+    fn drop_unit(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId, ts: u32) {
+        if st.damaged_ts.replace(ts) != Some(ts) {
+            loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                 track_id,
-                ssrc: hdr.ssrc,
-                expected,
-                got,
+                pts: to_ticks(unwrap_ts(st.last_unwrapped, ts)),
             });
         }
-        for pkt in adm.released {
-            Self::push_one(st, loss_events, track_id, pkt, &mut out)?;
+    }
+
+    /// End the unit under construction where its source ends: damaged when it is
+    /// known to lack its last packet, complete otherwise.
+    fn end_open_unit(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        out: &mut Vec<Sample>,
+    ) {
+        if st.boundaries.end_is_missing() {
+            Self::drop_open_unit(st, loss_events, track_id);
+        } else if st.cur_ts.is_some() {
+            Self::drain_complete_or_discard(st, loss_events, track_id, out);
+            st.damaged_ts = st.cur_ts.take();
         }
-        Ok(derive_dts(st, loss_events, track_id, out, false))
     }
 
     /// The original single-packet accumulation logic (RTP timestamp /
@@ -1390,10 +1543,20 @@ impl RtpStreamDepacketiser {
         let ts = hdr.timestamp;
         // `hdr` borrows the packet, which is moved into the AU buffer below.
         let marker = hdr.marker;
+        if hdr.payload.is_empty() && !(marker && st.cur_ts == Some(ts)) {
+            return Ok(());
+        }
+        let start = match st.kind {
+            RtpMediaKind::H264 => h264::unit_start(hdr.payload),
+            RtpMediaKind::H265 => h265::unit_start(hdr.payload),
+            RtpMediaKind::Aac => aac::unit_start(hdr.payload),
+        };
+        if st.boundaries.received(ts, marker, start) {
+            Self::drop_unit(st, loss_events, track_id, ts);
+        }
 
-        // A packet continuing an AU a sequence gap already cut in two still
-        // carries that AU's timestamp: it is a fragment of a unit that can
-        // never be reassembled complete, so it is dropped with it.
+        // A packet of a unit already dropped still carries that unit's
+        // timestamp: it is dropped with it.
         if let Some(damaged) = st.damaged_ts {
             if damaged != ts {
                 st.damaged_ts = None;
@@ -1420,13 +1583,13 @@ impl RtpStreamDepacketiser {
 
         // Runaway AU — a dropped final FU-A fragment or a marker bit that
         // never arrives would otherwise grow `cur_pkts` forever (see
-        // `RtpStreamLimits::max_au_bytes`). Drop the partial unit and resync: the next
-        // packet starts a fresh AU exactly as if this were the first packet
-        // ever seen for this track.
+        // `RtpStreamLimits::max_au_bytes`). Drop the partial unit with the rest
+        // of its packets; the next unit starts afresh.
         if st.cur_bytes > st.limits.max_au_bytes {
             st.cur_pkts.clear();
             st.cur_bytes = 0;
             st.cur_ts = None;
+            st.damaged_ts = (!marker).then_some(ts);
             return Err(Error::BufferCapExceeded {
                 what: "RTP access-unit reassembly",
                 cap: st.limits.max_au_bytes,
@@ -1461,8 +1624,16 @@ impl RtpStreamDepacketiser {
         track_id: TrackId,
         out: &mut Vec<Sample>,
     ) {
-        if Self::drain_complete(st, loss_events, track_id, out).is_err() {
+        let ts = st.cur_ts;
+        let emitted = Self::drain_complete(st, loss_events, track_id, out);
+        if emitted.is_err() {
             loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
+        }
+        if let (Some(ts), Ok(0) | Err(_)) = (ts, emitted) {
+            loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
+                track_id,
+                pts: to_ticks(unwrap_ts(st.last_unwrapped, ts)),
+            });
         }
     }
 
@@ -1488,30 +1659,24 @@ impl RtpStreamDepacketiser {
         };
         let mut out = Vec::new();
 
-        if let Some((expected, got, released)) = st.seq.force_resolve() {
+        let mut result = Ok(());
+        while let Some((expected, got, released)) = st.seq.force_resolve() {
             let ssrc = st.seq.ssrc.unwrap_or(0);
-            st.damaged_ts = st.cur_ts.take();
-            st.cur_pkts.clear();
-            st.cur_bytes = 0;
-            loss_events.push_back(RtpLossEvent::SequenceGap {
+            Self::note_gap(st, loss_events, track_id, ssrc, expected, got);
+            result = result.and(Self::push_all(
+                st,
+                loss_events,
                 track_id,
-                ssrc,
-                expected,
-                got,
-            });
-            for pkt in released {
-                Self::push_one(st, loss_events, track_id, pkt, &mut out)?;
-            }
+                released,
+                &mut out,
+            ));
         }
 
-        if !st.cur_pkts.is_empty() {
-            Self::drain_complete_or_discard(st, loss_events, track_id, &mut out);
-            st.cur_ts = None;
-        }
-        st.damaged_ts = None;
-        st.lost_markers.clear();
+        Self::end_open_unit(st, loss_events, track_id, &mut out);
+        st.unusable.clear();
         Self::drain_pending(st, loss_events, track_id, &mut out)?;
-        Ok(derive_dts(st, loss_events, track_id, out, true))
+        let samples = derive_dts(st, loss_events, track_id, out, true);
+        Self::hand_out(st, samples, result)
     }
 
     fn drain_pending(
@@ -1655,7 +1820,7 @@ impl RtpStreamDepacketiser {
         loss_events: &mut LossLog,
         track_id: TrackId,
         out: &mut Vec<Sample>,
-    ) -> Result<()> {
+    ) -> Result<usize> {
         let pkts = core::mem::take(&mut st.cur_pkts);
         st.cur_bytes = 0;
         let aus = match st.kind {
@@ -1675,6 +1840,7 @@ impl RtpStreamDepacketiser {
             }
             RtpMediaKind::Aac => reassemble_audio(&pkts)?,
         };
+        let count = aus.len();
         for au in aus {
             if st.declared_duration.is_none()
                 && let Some(config) = in_band_config(st, &au.data)
@@ -1874,7 +2040,7 @@ impl RtpStreamDepacketiser {
             });
             st.next_seq += 1;
         }
-        Ok(())
+        Ok(count)
     }
 }
 

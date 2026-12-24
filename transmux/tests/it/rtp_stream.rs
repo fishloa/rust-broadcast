@@ -715,7 +715,7 @@ fn duplicates_behind_and_within_the_buffer_are_dropped() {
     // indices of the packets that carried them.
     let (recovered, _) = run_seqs(&pairs);
     assert_eq!(recovered.len(), 7, "one AU per distinct sequence number");
-    let bytes: Vec<u8> = recovered.iter().map(|s| s[5]).collect();
+    let bytes: Vec<u8> = recovered.iter().map(|s| s[6]).collect();
     assert_eq!(
         bytes,
         vec![0u8, 1, 2, 5, 3, 4, 9],
@@ -752,7 +752,7 @@ fn steady_state_wrap_mid_run_loses_nothing() {
     // And the emitted payloads are in wire order, including across the wrap
     // (the identifying byte is the packet's feed index, modulo 256).
     let expected: Vec<Vec<u8>> = (0..RUN)
-        .map(|i| vec![0x00, 0x00, 0x00, 0x02, 0x41, i as u8])
+        .map(|i| vec![0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, i as u8])
         .collect();
     assert_eq!(recovered, expected, "delivery must be uninterrupted");
 }
@@ -775,10 +775,14 @@ fn steady_state_wrap_mid_run_loses_nothing() {
 /// §A.1 `MAX_MISORDER`.
 const MAX_MISORDER: u16 = 100;
 
+/// The leading octet of a slice header with `first_mb_in_slice` 0 (ITU-T H.264
+/// §7.3.3): the picture's first slice.
+const FIRST_SLICE: u8 = 0x80;
+
 /// One single-NAL, marker-set packet at an explicit sequence number and
 /// timestamp, carrying a distinct byte so the sample can be identified.
 fn seq_pkt(seq: u16, ts: u32, byte: u8) -> Vec<u8> {
-    wrap_vpkt(seq, ts, &[0x41, byte])
+    wrap_vpkt(seq, ts, &[0x41, FIRST_SLICE, byte])
 }
 
 /// Feed `(seq, ts)` pairs, returning the recovered sample payload bytes in
@@ -848,7 +852,7 @@ fn one_stray_far_behind_packet_does_not_resync() {
         recovered.len()
     );
     let payloads: Vec<Vec<u8>> = recovered.to_vec();
-    let stray = vec![0x00, 0x00, 0x00, 0x02, 0x41, 8u8];
+    let stray = vec![0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 8u8];
     assert!(
         !payloads.contains(&stray),
         "the stray packet must be discarded, not delivered"
@@ -887,17 +891,17 @@ fn confirmed_backward_seek_resyncs_and_delivers_a_long_run() {
     let first_new = 4;
     assert_eq!(
         recovered[first_new].as_ref(),
-        [0x00, 0x00, 0x00, 0x02, 0x41, 5u8],
+        [0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 5u8],
         "the packet after the arming one must be the new run's second packet"
     );
     assert_eq!(
         recovered[first_new + 1].as_ref(),
-        [0x00, 0x00, 0x00, 0x02, 0x41, 6u8],
+        [0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 6u8],
         "and the third, so the run is delivered contiguously from there"
     );
     assert_eq!(
         recovered[first_new - 1].as_ref(),
-        [0x00, 0x00, 0x00, 0x02, 0x41, 3u8],
+        [0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 3u8],
         "the last pre-seek AU delivered is the fourth packet's"
     );
     // The delivered prefix is the pre-seek packets only. (A `contains` check on its byte
@@ -906,10 +910,10 @@ fn confirmed_backward_seek_resyncs_and_delivers_a_long_run() {
     assert_eq!(
         &recovered[..first_new],
         &[
-            vec![0x00u8, 0x00, 0x00, 0x02, 0x41, 0],
-            vec![0x00u8, 0x00, 0x00, 0x02, 0x41, 1],
-            vec![0x00u8, 0x00, 0x00, 0x02, 0x41, 2],
-            vec![0x00u8, 0x00, 0x00, 0x02, 0x41, 3],
+            vec![0x00u8, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 0],
+            vec![0x00u8, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 1],
+            vec![0x00u8, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 2],
+            vec![0x00u8, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, 3],
         ][..],
         "every pre-seek AU is delivered, the held seam AU included"
     );
@@ -921,7 +925,7 @@ fn confirmed_backward_seek_resyncs_and_delivers_a_long_run() {
         let expected_byte = (5u16.wrapping_add(k as u16)) as u8;
         assert_eq!(
             recovered[first_new + k].as_ref(),
-            [0x00, 0x00, 0x00, 0x02, 0x41, expected_byte],
+            [0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, expected_byte],
             "delivery must continue at output index {}",
             first_new + k
         );
@@ -983,7 +987,7 @@ fn a_second_seek_after_a_first_resyncs_too() {
     let expected: Vec<Vec<u8>> = (0..6u8)
         .chain(7..26u8)
         .chain(27..46u8)
-        .map(|b| vec![0x00, 0x00, 0x00, 0x02, 0x41, b])
+        .map(|b| vec![0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, b])
         .collect();
     assert_eq!(
         recovered, expected,
@@ -1022,7 +1026,7 @@ fn confirmed_forward_jump_restarts_the_source() {
     // and then every following packet of the restarted run (bytes 7..17).
     let expected: Vec<Vec<u8>> = (0..6u8)
         .chain(7..18u8)
-        .map(|b| vec![0x00, 0x00, 0x00, 0x02, 0x41, b])
+        .map(|b| vec![0x00, 0x00, 0x00, 0x03, 0x41, FIRST_SLICE, b])
         .collect();
     assert_eq!(
         recovered, expected,
@@ -1057,13 +1061,14 @@ fn small_forward_gap_is_permissible_loss_not_a_restart() {
         ts += 3000;
     }
 
-    let (recovered, _events) = run_seqs(&pairs);
+    let (recovered, events) = run_seqs(&pairs);
+    let feed_indices: Vec<u8> = recovered.iter().map(|s| s[6]).collect();
     assert_eq!(
-        recovered.len(),
-        10,
-        "a gap under MAX_DROPOUT must not lose the packets after it, got {}",
-        recovered.len()
+        feed_indices,
+        [0, 1, 2, 3, 4, 6, 7, 8, 9],
+        "only the unit whose first packets may be among the lost ones goes"
     );
+    assert_eq!(dropped_pts(&events), [15_000]);
 }
 
 /// A legal misorder within `MAX_MISORDER` is accepted ("duplicate or reordered
@@ -1371,8 +1376,11 @@ fn wild_forward_jump_is_discarded_not_held() {
         test_harness::collect::rtp_limits(),
     );
     for (seq, ts) in [(10u16, 1000u32), (11, 4000), (12, 7000)] {
-        d.push(id, &ssrc_packet(seq, ts, 0x1111, true, &[0x41, seq as u8]))
-            .unwrap();
+        d.push(
+            id,
+            &ssrc_packet(seq, ts, 0x1111, true, &[0x41, FIRST_SLICE, seq as u8]),
+        )
+        .unwrap();
     }
     assert!(
         d.push(id, &ssrc_packet(30_000, 100_000, 0x1111, true, &WILD))
@@ -1381,7 +1389,10 @@ fn wild_forward_jump_is_discarded_not_held() {
         "the wild packet is discarded"
     );
     let mut samples = d
-        .push(id, &ssrc_packet(13, 10_000, 0x1111, true, &[0x41, 13]))
+        .push(
+            id,
+            &ssrc_packet(13, 10_000, 0x1111, true, &[0x41, FIRST_SLICE, 13]),
+        )
         .unwrap();
     samples.extend(d.flush(id).unwrap());
     assert_eq!(samples.len(), 4, "10, 11, 12 and 13");

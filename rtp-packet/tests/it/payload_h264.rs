@@ -132,8 +132,8 @@ fn a_lone_nal_header_is_one_start_and_end_fragment() {
 #[test]
 fn a_timestamp_change_closes_the_unit_without_a_marker() {
     let packets = [
-        rtp(0, 1, false, &[0x41, 0x11]),
-        rtp(1, 2, true, &[0x41, 0x22]),
+        rtp(0, 1, false, &[0x41, 0x91]),
+        rtp(1, 2, true, &[0x41, 0xA2]),
     ];
     let aus = reassemble(&packets).expect("reassemble");
     assert_eq!(aus.len(), 2);
@@ -141,21 +141,26 @@ fn a_timestamp_change_closes_the_unit_without_a_marker() {
     assert!(!aus[0].is_sync);
 }
 
+/// Packet 1 of a three-packet unit is lost: the unit goes whole and is named,
+/// and the next one, whose start is in sequence, comes back.
 #[test]
-fn a_sequence_gap_drops_only_the_unit_it_damaged() {
+fn a_sequence_gap_drops_the_whole_unit_it_damaged_and_no_other() {
     let packets = [
-        rtp(0, 1, false, &[0x41, 0x11]),
+        rtp(0, 1, false, &[0x41, 0x91]),
         rtp(2, 1, true, &[0x41, 0x22]),
-        rtp(3, 2, true, &[0x41, 0x33]),
+        rtp(3, 2, true, &[0x41, 0xB3]),
     ];
-    let aus = reassemble(&packets).expect("reassemble");
-    assert_eq!(aus.len(), 2);
-    assert_eq!(
-        aus[0].nals,
-        [vec![0x41, 0x22]],
-        "the gap cleared the first NAL"
-    );
-    assert_eq!(aus[1].nals, [vec![0x41, 0x33]]);
+    let reassembly = reassemble_reporting(&packets).expect("reassemble");
+    assert_eq!(reassembly.units.len(), 1);
+    assert_eq!(reassembly.units[0].nals, [vec![0x41, 0xB3]]);
+    assert_eq!(named_timestamps(&reassembly.damage), [Some(1)]);
+}
+
+fn named_timestamps(damage: &[broadcast_core::damage::Damage]) -> Vec<Option<i64>> {
+    damage
+        .iter()
+        .map(|d| d.location().media_time().map(|time| time.start()))
+        .collect()
 }
 
 #[test]
@@ -174,7 +179,7 @@ fn a_zero_size_stap_a_entry_is_accepted_and_its_prefix_bounded() {
 }
 
 #[test]
-fn the_fu_header_is_bounded_and_an_orphan_continuation_is_skipped() {
+fn the_fu_header_is_bounded_and_an_orphan_continuation_costs_its_unit() {
     let aus = reassemble(&[rtp(0, 1, true, &[0x7C, 0xC5])]).expect("start+end, empty body");
     assert_eq!(aus[0].nals, [vec![0x65]]);
     assert!(aus[0].is_sync);
@@ -182,18 +187,19 @@ fn the_fu_header_is_bounded_and_an_orphan_continuation_is_skipped() {
         Err(Error::BufferTooShort(e)) => assert_eq!(e.what, "FU-A header"),
         other => panic!("expected the missing FU header, got {other:?}"),
     }
-    let aus = reassemble(&[
+    let orphan = reassemble_reporting(&[
         rtp(0, 1, false, &[0x7C, 0x05, 0xAA]),
         rtp(1, 1, true, &[0x41, 0x01]),
     ])
     .expect("orphan continuation");
-    assert_eq!(aus[0].nals, [vec![0x41, 0x01]]);
+    assert!(orphan.units.is_empty(), "the unit lacks its first NAL unit");
+    assert_eq!(named_timestamps(&orphan.damage), [Some(1)]);
 }
 
 #[test]
 fn fu_a_fragments_reassemble_into_the_original_nal() {
     let mut nal = vec![0x61u8];
-    nal.extend((0..300u16).map(|i| (i * 7) as u8));
+    nal.extend((0..300u16).map(|i| (i * 7) as u8 ^ 0x80));
     let mut packets = Vec::new();
     let fragments = fu_a(&nal, 64).expect("fragment");
     for (n, f) in fragments.iter().enumerate() {
@@ -229,9 +235,9 @@ fn an_empty_packet_between_fragments_is_not_a_loss() {
 #[test]
 fn a_keep_alive_between_access_units_does_not_drop_the_next_unit() {
     let packets = [
-        rtp(1, 1, true, &[0x61, 1]),
+        rtp(1, 1, true, &[0x61, 0x81]),
         rtp(2, 1, false, &[]),
-        rtp(3, 2, true, &[0x61, 2]),
+        rtp(3, 2, true, &[0x61, 0x82]),
     ];
     assert_eq!(reassemble(&packets).expect("reassemble").len(), 2);
 }
@@ -240,11 +246,11 @@ fn a_keep_alive_between_access_units_does_not_drop_the_next_unit() {
 fn unsupported_packet_types_discard_their_access_unit() {
     for packet_type in [25u8, 26, 27, 29, 30, 31] {
         let packets = [
-            rtp(1, 1, true, &[0x61, 1]),
-            rtp(2, 2, false, &[0x61, 2]),
+            rtp(1, 1, true, &[0x61, 0x81]),
+            rtp(2, 2, false, &[0x61, 0x82]),
             rtp(3, 2, false, &[packet_type, 0, 0, 0]),
             rtp(4, 2, true, &[0x61, 3]),
-            rtp(5, 3, true, &[0x61, 4]),
+            rtp(5, 3, true, &[0x61, 0x84]),
         ];
         let aus = reassemble(&packets).expect("reassemble");
         let timestamps: Vec<u32> = aus.iter().map(|au| au.timestamp).collect();
@@ -262,11 +268,11 @@ fn unsupported_packet_types_discard_their_access_unit() {
 fn an_unsupported_packet_type_is_reported_at_the_packet_that_caused_it() {
     for packet_type in [25u8, 26, 27, 29, 30, 31] {
         let packets = [
-            rtp(1, 1, true, &[0x61, 1]),
-            rtp(2, 2, false, &[0x61, 2]),
+            rtp(1, 1, true, &[0x61, 0x81]),
+            rtp(2, 2, false, &[0x61, 0x82]),
             rtp(3, 2, false, &[packet_type, 0, 0, 0]),
             rtp(4, 2, true, &[0x61, 3]),
-            rtp(5, 3, true, &[0x61, 4]),
+            rtp(5, 3, true, &[0x61, 0x84]),
         ];
         let reassembly = reassemble_reporting(&packets).expect("reassemble");
         assert_eq!(reassembly.units.len(), 2, "type {packet_type}");
@@ -280,30 +286,39 @@ fn an_unsupported_packet_type_is_reported_at_the_packet_that_caused_it() {
 
 #[test]
 fn a_gap_that_costs_an_access_unit_is_reported_and_a_clean_run_is_not() {
-    let clean = [rtp(1, 1, true, &[0x61, 1]), rtp(2, 2, true, &[0x61, 2])];
+    let clean = [
+        rtp(1, 1, true, &[0x61, 0x81]),
+        rtp(2, 2, true, &[0x61, 0x82]),
+    ];
     assert!(
         reassemble_reporting(&clean)
             .expect("clean")
             .damage
             .is_empty()
     );
-    let lossy = [rtp(1, 1, false, &[0x61, 1]), rtp(3, 1, true, &[0x61, 2])];
+    let lossy = [
+        rtp(1, 1, false, &[0x61, 0x81]),
+        rtp(3, 1, true, &[0x61, 0x82]),
+    ];
     let reassembly = reassemble_reporting(&lossy).expect("lossy");
     assert_eq!(reassembly.damage.len(), 1);
     assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
 }
 
+/// Without markers nothing tells the end of one unit from the start of the
+/// next, so a gap between two costs both; units clear of it come back.
 #[test]
-fn a_gap_keeps_a_complete_marker_less_access_unit() {
+fn a_gap_in_a_marker_less_stream_costs_the_units_on_both_sides() {
     let packets = [
-        rtp(1, 1, false, &[0x61, 1]),
-        rtp(2, 1, false, &[0x61, 2]),
-        rtp(4, 2, false, &[0x61, 3]),
-        rtp(5, 3, false, &[0x61, 4]),
+        rtp(1, 1, false, &[0x61, 0x81]),
+        rtp(2, 2, false, &[0x61, 0x82]),
+        rtp(4, 3, false, &[0x61, 0x83]),
+        rtp(5, 4, false, &[0x61, 0x84]),
     ];
-    let aus = reassemble(&packets).expect("reassemble");
-    assert_eq!(aus[0].timestamp, 1);
-    assert_eq!(aus[0].nals.len(), 2);
+    let reassembly = reassemble_reporting(&packets).expect("reassemble");
+    let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
+    assert_eq!(timestamps, [1, 4]);
+    assert_eq!(named_timestamps(&reassembly.damage), [Some(2), Some(3)]);
 }
 
 #[test]
@@ -314,17 +329,19 @@ fn the_fmtp_value_carries_the_rfc_6184_parameters_in_order() {
     );
 }
 
-/// A gap that took a NAL unit's first fragment is reported at the packet after
-/// it; opening inside a NAL unit, with nothing missing from what was received,
-/// is not.
+/// A unit that begins inside a NAL unit is discarded and reported, whether a gap
+/// took its start or the input begins there.
 #[test]
-fn a_lost_first_fragment_is_reported_and_a_mid_unit_start_is_not() {
+fn a_unit_without_its_first_fragment_is_reported_with_or_without_a_gap() {
     let tail = |seq| fu_a_packet(seq, 200, FU_END_MASK, &[2]);
-    let with_gap = [rtp(1, 100, true, &[0x41, 1]), tail(3)];
-    let reassembly = reassemble_reporting(&with_gap).expect("reassemble");
-    assert_eq!(reassembly.units.len(), 1);
-    assert_eq!(reassembly.damage.len(), 1);
-    assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
-    let mid_unit = reassemble_reporting(&[tail(3)]).expect("reassemble");
-    assert!(mid_unit.units.is_empty() && mid_unit.damage.is_empty());
+    for (packets, units, ordinal) in [
+        (vec![rtp(1, 100, true, &[0x41, 0x81]), tail(3)], 1, 1),
+        (vec![tail(3)], 0, 0),
+    ] {
+        let reassembly = reassemble_reporting(&packets).expect("reassemble");
+        assert_eq!(reassembly.units.len(), units);
+        assert_eq!(reassembly.damage.len(), 1);
+        assert_eq!(reassembly.damage[0].location().ordinal(), Some(ordinal));
+        assert_eq!(named_timestamps(&reassembly.damage), [Some(200)]);
+    }
 }

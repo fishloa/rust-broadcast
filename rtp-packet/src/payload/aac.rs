@@ -3,6 +3,7 @@
 //! that share one timestamp (§3.2.3.1), and the reassembly that reads both
 //! back.
 
+use super::boundary::UnitStart;
 use crate::error::{Error, Result};
 use crate::header::RtpPacket;
 use alloc::format;
@@ -108,6 +109,47 @@ fn complete_if_exact(aus: &mut Vec<AccessUnit>, pending: &mut Option<Pending>) {
     }
 }
 
+/// The AU sizes a payload's AU-headers section states, and where its AU data
+/// starts (RFC 3640 §3.2.1).
+fn au_sizes(payload: &[u8]) -> Result<(Vec<usize>, usize)> {
+    if payload.len() < AU_HEADERS_LENGTH_LEN {
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            AU_HEADERS_LENGTH_LEN,
+            payload.len(),
+            "AAC AU-headers-length",
+        )));
+    }
+    let headers_bits = Reader::new(payload).u16("AAC AU-headers-length")? as usize;
+    let header_bytes = headers_bits.div_ceil(u8::BITS as usize);
+    let num_headers = headers_bits / (AU_HEADER_LEN * u8::BITS as usize);
+    let off = AU_HEADERS_LENGTH_LEN;
+    if off + header_bytes > payload.len() {
+        return Err(Error::BufferTooShort(BufferTooShort::new(
+            off + header_bytes,
+            payload.len(),
+            "AAC AU headers",
+        )));
+    }
+    let mut sizes = Vec::with_capacity(num_headers);
+    for h in 0..num_headers {
+        let header = Reader::at(payload, off + h * AU_HEADER_LEN).u16("AAC AU headers")?;
+        sizes.push((header >> INDEX_LENGTH) as usize);
+    }
+    Ok((sizes, off + header_bytes))
+}
+
+/// The place of an `AAC-hbr` payload in its RTP access-unit group: a packet that
+/// holds every AU it announces in full depends on no other packet. A packet
+/// short of its announced size is one of several fragments (RFC 3640
+/// §3.2.3.2), and nothing in it says which.
+#[must_use]
+pub fn unit_start(payload: &[u8]) -> UnitStart {
+    match au_sizes(payload) {
+        Ok((sizes, off)) if sizes.iter().sum::<usize>() <= payload.len() - off => UnitStart::Opens,
+        _ => UnitStart::MayOpen,
+    }
+}
+
 /// Reassemble access units from whole RTP packets in sequence order
 /// (RFC 3640 §3.2): packets with several whole AUs, and AUs fragmented across
 /// packets that share one timestamp with the marker on the last (§3.1).
@@ -129,30 +171,7 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     for pkt in packets {
         let hdr = RtpPacket::parse(pkt)?;
         let payload = hdr.payload;
-        if payload.len() < AU_HEADERS_LENGTH_LEN {
-            return Err(Error::BufferTooShort(BufferTooShort::new(
-                AU_HEADERS_LENGTH_LEN,
-                payload.len(),
-                "AAC AU-headers-length",
-            )));
-        }
-        let headers_bits = Reader::new(payload).u16("AAC AU-headers-length")? as usize;
-        let header_bytes = headers_bits.div_ceil(u8::BITS as usize);
-        let num_headers = headers_bits / (AU_HEADER_LEN * u8::BITS as usize);
-        let mut off = AU_HEADERS_LENGTH_LEN;
-        if off + header_bytes > payload.len() {
-            return Err(Error::BufferTooShort(BufferTooShort::new(
-                off + header_bytes,
-                payload.len(),
-                "AAC AU headers",
-            )));
-        }
-        let mut sizes = Vec::with_capacity(num_headers);
-        for h in 0..num_headers {
-            let header = Reader::at(payload, off + h * AU_HEADER_LEN).u16("AAC AU headers")?;
-            sizes.push((header >> INDEX_LENGTH) as usize);
-        }
-        off += header_bytes;
+        let (sizes, mut off) = au_sizes(payload)?;
 
         let sequence = hdr.sequence_number.get();
         if pending
