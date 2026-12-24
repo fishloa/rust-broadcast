@@ -272,3 +272,40 @@ fn a_packet_of_nested_pacis_does_not_end_the_session() {
     let events = play(&fixture.sdp, &frames);
     assert_eq!(samples_of(&events).len(), clean - 1);
 }
+
+fn waiting_reports(events: &[Event]) -> Vec<broadcast_core::damage::Damage> {
+    events
+        .iter()
+        .filter_map(|event| match event {
+            Event::Damage(damage) if damage.what().contains("until the parameter sets") => {
+                Some(damage.clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// Access units that arrive before the sets a decoder needs are dropped, and that is reported
+/// once, not per unit.
+#[test]
+fn access_units_dropped_while_waiting_for_parameter_sets_are_reported_once() {
+    let mut fixture = capture_with_fmtp(|_| None);
+    let Some(track) = fixture.tracks.first_mut() else {
+        return;
+    };
+    let first_unit_end = track
+        .packets
+        .iter()
+        .position(|p| p[1] & 0x80 != 0)
+        .expect("a marker");
+    track.packets.drain(..=first_unit_end);
+    let events = play(&fixture.sdp, &fixture.frames());
+    let reports = waiting_reports(&events);
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(
+        reports[0].kind(),
+        broadcast_core::damage::DamageKind::MediaUnitDropped
+    );
+    assert_eq!(announced(&events), [(640, 360, vec![32, 33, 34])]);
+    assert!(!samples_of(&events).is_empty(), "plays from the next IRAP");
+}

@@ -138,6 +138,32 @@ fn an_h264_sdp_without_parameter_sets_is_announced_from_the_in_band_ones() {
     assert!(samples(&host)[0], "the first delivered sample is the IDR");
 }
 
+/// Units that arrive while the parameter sets are missing are dropped, and that is reported once
+/// per track, not per unit, and not at all once the sets have arrived.
+#[test]
+fn units_dropped_while_waiting_for_parameter_sets_are_reported_once() {
+    let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n\
+               a=rtpmap:96 H264/90000\r\n"
+        .to_string();
+    let mut host = UdpHost::open(URL, config(Some(sdp)));
+    for n in 0..16u16 {
+        host.datagram(&au(1 + n, 1000 + u32::from(n) * 3000, &[0x41, 0xAA, 0xBB]));
+    }
+    host.close_socket();
+    host.advance_to(host.now + 60_000_000);
+    let reports: Vec<_> = damage_of(&host)
+        .into_iter()
+        .filter(|d| d.what().contains("until the parameter sets"))
+        .collect();
+    assert_eq!(reports.len(), 1, "{reports:?}");
+    assert_eq!(
+        reports[0].kind(),
+        broadcast_core::damage::DamageKind::MediaUnitDropped
+    );
+    assert!(samples(&host).is_empty());
+    assert_eq!(host.count(|e| matches!(e, Event::Tracks(_))), 0);
+}
+
 #[test]
 fn only_an_sdp_session_announces_tracks() {
     let with_sdp = UdpHost::open(URL, config(Some(sdp())));

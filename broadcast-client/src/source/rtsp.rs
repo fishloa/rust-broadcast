@@ -162,6 +162,8 @@ pub(crate) struct RtspSource {
     keepalive_wake: Option<Instant>,
     starved_data_fired: bool,
     starved_nodata_fired: bool,
+    /// Tracks whose waiting for parameter sets has been reported on this connection.
+    waiting_reported: BTreeSet<TrackId>,
     wake_pending: Option<Instant>,
     /// The host stopped reading this connection for the read-ahead gate: the
     /// stall timers are held until it resumes.
@@ -266,6 +268,7 @@ impl RtspSource {
             ),
             keepalive_wake: None,
             starved_data_fired: false,
+            waiting_reported: BTreeSet::new(),
             starved_nodata_fired: false,
             wake_pending: None,
             read_paused: false,
@@ -613,6 +616,7 @@ impl RtspSource {
         self.keepalive_wake = None;
         self.starved_data_fired = false;
         self.starved_nodata_fired = false;
+        self.waiting_reported.clear();
     }
 
     fn drop_connection(&mut self, teardown: bool) {
@@ -1097,6 +1101,16 @@ impl RtspSource {
         let produced = !samples.is_empty();
         for sample in samples {
             if !self.try_complete_video_config(track, &sample) {
+                if self.waiting_reported.insert(track) {
+                    self.events.push_back(Event::Damage(
+                        broadcast_core::damage::Damage::new(
+                            broadcast_core::damage::DamageKind::MediaUnitDropped,
+                            broadcast_core::damage::Severity::Degraded,
+                            "video access units dropped until the parameter sets a decoder needs arrive",
+                        )
+                        .with_ordinal(u64::from(track.value())),
+                    ));
+                }
                 continue;
             }
             self.maybe_update_avc_dims(track, &sample);

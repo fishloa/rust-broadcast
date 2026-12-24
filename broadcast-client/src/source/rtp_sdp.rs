@@ -52,6 +52,9 @@ struct Skipped {
 }
 
 const PORT_NOT_RECEIVED: &str = "SDP media section on a port this source does not receive";
+/// Reported once per track until its parameter sets arrive: what it drops meanwhile.
+const WAITING_FOR_PARAMETER_SETS: &str =
+    "video access units dropped until the parameter sets a decoder needs arrive";
 const MODE_NOT_READ: &str = "SDP media section in an unsupported RTP mode";
 
 pub(crate) struct SdpRtp {
@@ -63,6 +66,8 @@ pub(crate) struct SdpRtp {
     skipped: Vec<Skipped>,
     /// Video tracks whose parameter sets have not arrived.
     without_config: BTreeSet<TrackId>,
+    /// Tracks whose waiting for parameter sets has been reported since the last reset.
+    waiting_reported: BTreeSet<TrackId>,
     unknown_reported: BTreeSet<(u16, u8)>,
     announced: bool,
     events: Vec<Event>,
@@ -166,6 +171,7 @@ impl SdpRtp {
                 .map(|t| ((t.port, t.payload_type), t.track_id))
                 .collect(),
             without_config: without_config(&tracks),
+            waiting_reported: BTreeSet::new(),
             declared: tracks,
             skipped,
             unknown_reported: BTreeSet::new(),
@@ -296,6 +302,16 @@ impl SdpRtp {
     fn emit(&mut self, track: TrackId, samples: Vec<transmux::Sample>) {
         for sample in samples {
             if !self.complete_config(track, &sample) {
+                if self.waiting_reported.insert(track) {
+                    self.events.push(Event::Damage(
+                        Damage::new(
+                            DamageKind::MediaUnitDropped,
+                            Severity::Degraded,
+                            WAITING_FOR_PARAMETER_SETS,
+                        )
+                        .with_ordinal(u64::from(track.value())),
+                    ));
+                }
                 continue;
             }
             self.events.push(Event::Sample {
@@ -310,6 +326,7 @@ impl SdpRtp {
         self.flush();
         self.depa = depacketiser(&self.declared, self.limits);
         self.without_config = without_config(&self.declared);
+        self.waiting_reported.clear();
         self.announced = false;
     }
 
