@@ -1,0 +1,179 @@
+//! One connection of the client: its numbers, what was sent over it and not answered, and what of
+//! the received bytes is not used yet.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use broadcast_core::range::ByteRange;
+use broadcast_core::stage::Instant;
+use rtsp_types::headers::HeaderName as WireName;
+use url::Url;
+
+use super::config::ClientConfig;
+use super::event::{ClientError, RequestId, SessionKey};
+use crate::Method;
+use crate::inlet::{Inflow, Inlet};
+use crate::v2::{CSeq, PipelineId, SessionToken, TransportOffer};
+
+/// Whether the bytes of a connection are protected. Only the host can know.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Security {
+    /// TLS with confidentiality (RFC 7826 §19.2).
+    Tls,
+    /// Anything else.
+    Plain,
+}
+
+impl Security {
+    /// A short label.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::Tls => "TLS",
+            Self::Plain => "plain",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Security);
+
+/// On whose behalf a request was sent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Purpose {
+    Caller(RequestId),
+    KeepAlive,
+    /// The TEARDOWN of a session that was redirected. Nothing depends on its answer.
+    Cleanup,
+}
+
+/// A request that has no final answer. It holds what sending it again takes, never the
+/// `Authorization` it was sent with.
+#[derive(Debug)]
+pub(super) struct Pending {
+    pub(super) purpose: Purpose,
+    pub(super) method: Method,
+    pub(super) uri: Arc<Url>,
+    pub(super) session: Option<SessionKey>,
+    /// The identifier in its `Session` header.
+    pub(super) named: Option<SessionToken>,
+    pub(super) headers: Vec<(WireName, String)>,
+    pub(super) body: Vec<u8>,
+    pub(super) offer: Option<TransportOffer>,
+    pub(super) auth_retries: u8,
+    /// `None` when the clock cannot hold it.
+    pub(super) answer_due: Option<Instant>,
+}
+
+impl Pending {
+    /// A request the client makes by itself.
+    pub(super) const fn own(
+        purpose: Purpose,
+        method: Method,
+        uri: Arc<Url>,
+        session: Option<SessionKey>,
+    ) -> Self {
+        Self {
+            purpose,
+            method,
+            uri,
+            session,
+            named: None,
+            headers: Vec::new(),
+            body: Vec::new(),
+            offer: None,
+            auth_retries: 0,
+            answer_due: None,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct Connection {
+    pub(super) security: Security,
+    inlet: Inlet,
+    junk: Option<ByteRange>,
+    next_cseq: Option<CSeq>,
+    next_pipeline: Option<PipelineId>,
+    pub(super) pending: BTreeMap<CSeq, Pending>,
+    pub(super) channels: BTreeMap<u8, (SessionKey, Arc<Url>)>,
+}
+
+impl Connection {
+    pub(super) fn new(security: Security, config: &ClientConfig) -> Self {
+        Self {
+            security,
+            inlet: Inlet::new(&config.limits.transport),
+            junk: None,
+            next_cseq: Some(config.first_cseq),
+            next_pipeline: Some(config.first_pipeline),
+            pending: BTreeMap::new(),
+            channels: BTreeMap::new(),
+        }
+    }
+
+    pub(super) fn peek_cseq(&self) -> Result<CSeq, ClientError> {
+        self.next_cseq.ok_or(ClientError::NumbersUsedUp("CSeq"))
+    }
+
+    pub(super) fn sent(&mut self, cseq: CSeq, pending: Pending) {
+        self.next_cseq = cseq.next();
+        self.pending.insert(cseq, pending);
+    }
+
+    pub(super) fn take_pipeline_id(&mut self) -> Result<PipelineId, ClientError> {
+        let id = self
+            .next_pipeline
+            .ok_or(ClientError::NumbersUsedUp("Pipelined-Requests"))?;
+        self.next_pipeline = id.next();
+        Ok(id)
+    }
+
+    pub(super) fn push(&mut self, data: &[u8]) {
+        self.inlet.push(data);
+    }
+
+    pub(super) fn check_backlog(&self, limit: usize) -> crate::Result<()> {
+        self.inlet.check_backlog(limit)
+    }
+
+    pub(super) fn holds_partial_message(&self) -> bool {
+        !self.inlet.is_empty()
+    }
+
+    pub(super) fn take_junk(&mut self) -> Option<ByteRange> {
+        self.junk.take()
+    }
+
+    /// The next message or frame. Junk before it is in [`take_junk`](Self::take_junk), one range
+    /// however many reads it came in.
+    pub(super) fn next(&mut self) -> crate::Result<Option<Inflow>> {
+        loop {
+            match self.inlet.next()? {
+                Some(Inflow::Junk(more)) => {
+                    self.junk = Some(match self.junk {
+                        Some(run) => {
+                            ByteRange::new(run.offset(), run.len().saturating_add(more.len()))
+                        }
+                        None => more,
+                    });
+                }
+                other => return Ok(other),
+            }
+        }
+    }
+
+    pub(super) fn answer_due(&self) -> Option<Instant> {
+        self.pending
+            .values()
+            .filter_map(|pending| pending.answer_due)
+            .min()
+    }
+
+    /// Frees the channels of a session, or of one stream of it.
+    pub(super) fn forget_channels(&mut self, session: SessionKey, uri: Option<&Url>) {
+        self.channels.retain(|_, (owner, stream)| {
+            *owner != session || uri.is_some_and(|uri| *uri != **stream)
+        });
+    }
+}

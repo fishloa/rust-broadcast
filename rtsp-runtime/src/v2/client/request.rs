@@ -1,0 +1,219 @@
+//! The parts of a request the caller chooses.
+
+use rtsp_types::headers::{self, HeaderName as WireName};
+
+use super::event::ClientError;
+use crate::error::header_value;
+use crate::v2::{
+    AcceptRanges, HeaderFault, HeaderName, Require, Scale, SeekStyle, Speed, TimeRange,
+    TransportOffer,
+};
+
+pub(super) type Headers = Vec<(WireName, String)>;
+
+fn push(headers: &mut Headers, name: WireName, value: Option<impl ToString>) {
+    headers.extend(value.map(|value| (name, value.to_string())));
+}
+
+/// A DESCRIBE (RFC 7826 §13.2).
+#[derive(Debug, Clone, Default)]
+pub struct DescribeRequest {
+    accept: Option<String>,
+    require: Option<Require>,
+}
+
+impl DescribeRequest {
+    /// A request without an `Accept` header.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same request with an `Accept` header, such as `application/sdp`.
+    ///
+    /// # Errors
+    /// [`ClientError::Engine`] when `media_types` holds a control character.
+    pub fn with_accept(mut self, media_types: &str) -> Result<Self, ClientError> {
+        self.accept = Some(header_value(media_types, "Accept")?);
+        Ok(self)
+    }
+
+    /// The same request with features the server must have.
+    #[must_use]
+    pub fn with_require(mut self, require: Require) -> Self {
+        self.require = Some(require);
+        self
+    }
+
+    pub(super) fn into_headers(self) -> Headers {
+        let mut headers = Headers::new();
+        push(&mut headers, headers::ACCEPT, self.accept);
+        push(&mut headers, headers::REQUIRE, self.require);
+        headers
+    }
+}
+
+/// A SETUP (RFC 7826 §13.3): the transports the client can use and the time formats it understands,
+/// both mandatory.
+#[derive(Debug, Clone)]
+pub struct SetupRequest {
+    transport: TransportOffer,
+    accept_ranges: AcceptRanges,
+    require: Option<Require>,
+}
+
+impl SetupRequest {
+    /// A request with the two mandatory headers.
+    #[must_use]
+    pub const fn new(transport: TransportOffer, accept_ranges: AcceptRanges) -> Self {
+        Self {
+            transport,
+            accept_ranges,
+            require: None,
+        }
+    }
+
+    /// The same request with features the server must have.
+    #[must_use]
+    pub fn with_require(mut self, require: Require) -> Self {
+        self.require = Some(require);
+        self
+    }
+
+    pub(super) fn into_parts(self) -> (TransportOffer, Headers) {
+        let mut headers = Headers::new();
+        push(&mut headers, headers::TRANSPORT, Some(&self.transport));
+        push(
+            &mut headers,
+            headers::ACCEPT_RANGES,
+            Some(self.accept_ranges),
+        );
+        push(&mut headers, headers::REQUIRE, self.require);
+        (self.transport, headers)
+    }
+}
+
+/// A PLAY (RFC 7826 §13.4). Without a range the server continues from the pause point, which is the
+/// beginning at first.
+#[derive(Debug, Clone, Default)]
+pub struct PlayRequest {
+    range: Option<TimeRange>,
+    seek_style: Option<SeekStyle>,
+    scale: Option<Scale>,
+    speed: Option<Speed>,
+    require: Option<Require>,
+}
+
+impl PlayRequest {
+    /// A request without a range.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same request for `range`.
+    #[must_use]
+    pub fn with_range(mut self, range: TimeRange) -> Self {
+        self.range = Some(range);
+        self
+    }
+
+    /// The same request with a policy for the start point.
+    #[must_use]
+    pub fn with_seek_style(mut self, seek_style: SeekStyle) -> Self {
+        self.seek_style = Some(seek_style);
+        self
+    }
+
+    /// The same request at another playback rate.
+    #[must_use]
+    pub fn with_scale(mut self, scale: Scale) -> Self {
+        self.scale = Some(scale);
+        self
+    }
+
+    /// The same request at another delivery speed.
+    #[must_use]
+    pub fn with_speed(mut self, speed: Speed) -> Self {
+        self.speed = Some(speed);
+        self
+    }
+
+    /// The same request with features the server must have.
+    #[must_use]
+    pub fn with_require(mut self, require: Require) -> Self {
+        self.require = Some(require);
+        self
+    }
+
+    pub(super) fn into_headers(self) -> Headers {
+        let mut headers = Headers::new();
+        push(&mut headers, headers::RANGE, self.range);
+        push(&mut headers, headers::SEEK_STYLE, self.seek_style);
+        push(&mut headers, headers::SCALE, self.scale);
+        push(&mut headers, headers::SPEED, self.speed);
+        push(&mut headers, headers::REQUIRE, self.require);
+        headers
+    }
+}
+
+/// The headers and body of a SET_PARAMETER or GET_PARAMETER (RFC 7826 §13.8, §13.9).
+#[derive(Debug, Clone, Default)]
+pub struct ParameterRequest {
+    queries: Vec<HeaderName>,
+    content_type: Option<String>,
+    body: Vec<u8>,
+}
+
+impl ParameterRequest {
+    /// A request without parameters, which only shows that the client is alive.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The same request with a body in the format `content_type`, such as `text/parameters`.
+    ///
+    /// # Errors
+    /// [`ClientError::Engine`] when `content_type` holds a control character.
+    pub fn with_body(
+        mut self,
+        content_type: &str,
+        body: impl Into<Vec<u8>>,
+    ) -> Result<Self, ClientError> {
+        self.content_type = Some(header_value(content_type, "Content-Type")?);
+        self.body = body.into();
+        Ok(self)
+    }
+
+    /// The same request asking for the value of a header, by sending it empty.
+    ///
+    /// # Errors
+    /// [`HeaderFault::Conflict`] for a header that §13.8 does not list for this use.
+    pub fn with_query(mut self, header: HeaderName) -> Result<Self, HeaderFault> {
+        match header {
+            HeaderName::AcceptRanges
+            | HeaderName::MediaRange
+            | HeaderName::MediaProperties
+            | HeaderName::Range
+            | HeaderName::RtpInfo => self.queries.push(header),
+            _ => return Err(HeaderFault::Conflict("parameter header")),
+        }
+        Ok(self)
+    }
+
+    pub(super) fn into_parts(self) -> (Headers, Vec<u8>) {
+        let mut headers = Headers::new();
+        for query in self.queries {
+            headers.extend(wire_name(query).map(|name| (name, String::new())));
+        }
+        if !self.body.is_empty() {
+            push(&mut headers, headers::CONTENT_TYPE, self.content_type);
+        }
+        (headers, self.body)
+    }
+}
+
+pub(super) fn wire_name(header: HeaderName) -> Option<WireName> {
+    WireName::from_static_str(header.name()).ok()
+}

@@ -84,6 +84,7 @@
 //! Spec: RFC 7826 §4 (parameters), §18 (headers), §20 (syntax) and App. C (RTP transport), in
 //! `private/specs-verified/rtp/rtsp2/`. Design: `docs/rtsp-runtime/RTSP2-DESIGN.md`.
 
+mod client;
 mod control;
 mod instant;
 mod limits;
@@ -96,12 +97,17 @@ mod state;
 mod transport;
 mod value;
 
+pub use client::{
+    Action, Answer, ChannelOwner, Client, ClientConfig, ClientError, DescribeRequest, Disconnect,
+    Event, ParameterRequest, PlayRequest, RequestId, Security, SessionEnd, SessionKey,
+    SetupRequest, Startup, Withheld,
+};
 pub use control::{
     Connection, ConnectionOption, Date, FeatureTag, NotifyReason, ProxySupported, RequestStatus,
     Require, RetryAfter, Supported, TerminateCause, TerminateReason, Timestamp, Unsupported,
 };
 pub use instant::UtcTime;
-pub use limits::HeaderLimits;
+pub use limits::{HeaderLimits, Rtsp2Limits, Rtsp2Timings};
 pub use media::{
     ContentModification, MediaProperties, MediaProperty, MediaRange, PropertyExtension,
     RandomAccess, Retention, Scale, ScaleSpan, SeekStyle, Speed,

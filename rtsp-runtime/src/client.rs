@@ -45,7 +45,7 @@ const DEFAULT_SESSION_TIMEOUT_SECS: u64 = 60;
 
 /// The keepalive is sent at `timeout / KEEPALIVE_FRACTION_DEN` after the last
 /// activity, so one lost keepalive still leaves time for a retry.
-const KEEPALIVE_FRACTION_DEN: u32 = 2;
+pub(crate) const KEEPALIVE_FRACTION_DEN: u32 = 2;
 
 /// Record of a request the client has sent and is awaiting a response for.
 #[derive(Clone)]
@@ -76,6 +76,11 @@ impl core::fmt::Debug for Pending {
 pub struct RequestBytes(Vec<u8>);
 
 impl RequestBytes {
+    #[cfg(feature = "rtsp2")]
+    pub(crate) const fn new(bytes: Vec<u8>) -> Self {
+        Self(bytes)
+    }
+
     /// The bytes to write to the socket.
     #[must_use]
     pub fn as_slice(&self) -> &[u8] {
