@@ -5,7 +5,7 @@
 //! [`broadcast_client::Session`] (`UdpConfig::sdp`) through the shared session host
 //! (`crate::source::client_host`): the session reads it with `transmux::sdp_track`, routes each
 //! packet to its track by RTP payload type (RFC 3550 §5.1) and depayloads it
-//! (RFC 6184 H.264 / RFC 3640 AAC); the host binds the socket (with an optional multicast join)
+//! (RFC 6184 H.264 / RFC 7798 H.265 / RFC 3640 AAC); the host binds the socket (with an optional multicast join)
 //! and feeds it datagrams.
 
 use std::convert::Infallible;
