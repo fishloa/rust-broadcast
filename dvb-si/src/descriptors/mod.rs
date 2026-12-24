@@ -15,6 +15,7 @@
 //! | DVB `extension_descriptor` (0x7F) bodies | [`extension::ExtensionBody`], [`ExtensionRegistry`] | ETSI EN 300 468 Table 109 |
 //! | MPEG-2 `Extension_descriptor` (0x3F) bodies | [`mpeg2_extension::Mpeg2ExtensionBody`] (MPEG-H 3D audio) | Rec. ITU-T H.222.0 Table 2-110 |
 //! | Private / regional (PDS- or registration-scoped) | [`DescriptorRegistry`] opt-ins: [`logical_channel`], [`nordig`], [`avs2_video`], [`avs2_audio`], [`avs3_video`], [`avs3_audio`], [`tuwa_avs3_video`], [`china_caption_service`], [`atsc_caption_service`] | EACEM / NorDig / GY/T / T/AI / T/UWA / ATSC A/65 |
+//! | DSM-CC stream descriptors (table_id 0x3D) | [`parse_stream_loop`] → [`AnyStreamDescriptor`] | ISO/IEC 13818-6, ARIB STD-B24, TS 102 727 B.2.4 |
 //! | AIT descriptors | [`parse_ait_loop`] → [`AnyAitDescriptor`] | ETSI TS 102 809 Table 38, TS 102 727 |
 //! | INT / UNT / RNT descriptor loops | [`parse_int_loop`] → [`AnyIntDescriptor`], [`parse_unt_loop`] → [`AnyUntDescriptor`], [`parse_rnt_loop`] → [`AnyRntDescriptor`] (SI fall-through where the spec hands back to EN 300 468) | ETSI EN 301 192 Table 19, ETSI TS 102 006 Table 19, ETSI TS 102 323 Table 4 |
 //! | DSM-CC data-carousel descriptors | [`parse_carousel_loop`] → [`AnyCarouselDescriptor`] | ETSI EN 301 192 Table 48, TS 102 006 |
@@ -146,6 +147,7 @@ pub mod sl;
 pub mod smoothing_buffer;
 pub mod std;
 pub mod stereoscopic;
+pub mod stream;
 pub mod stream_identifier;
 pub mod stuffing;
 pub mod subtitling;
@@ -180,6 +182,10 @@ pub use mjd_time::MjdBcdTime;
 pub use private_data_indicator::PrivateDataIndicatorDescriptor;
 pub use registration::RegistrationDescriptor;
 pub use rnt::{AnyRntDescriptor, RntDescriptorIter, RntDescriptorLoop, parse_rnt_loop};
+pub use stream::{
+    AnyStreamDescriptor, StreamDescriptorIter, StreamDescriptorLoop, StreamDescriptorSelector,
+    parse_stream_loop,
+};
 pub use unt::{AnyUntDescriptor, UntDescriptorIter, UntDescriptorLoop, parse_unt_loop};
 
 /// Write a descriptor's 2-byte header — `tag` then a range-checked 8-bit

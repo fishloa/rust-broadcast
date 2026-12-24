@@ -51,6 +51,7 @@ mod services_list;
 mod si_mux_capture;
 mod spec_drift;
 mod spec_labels;
+mod stream_descriptors;
 mod subtitling_descriptor_capture;
 mod table_dispatch;
 mod table_labels;

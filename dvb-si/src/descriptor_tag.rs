@@ -64,6 +64,10 @@ wire_enum! {
         AssociationTag             = 0x14,
         /// `DeferredAssociationTags` (descriptor tag 0x15).
         DeferredAssociationTags    = 0x15,
+        /// `NptReference` (descriptor tag 0x17).
+        NptReference               = 0x17,
+        /// `StreamEvent` (descriptor tag 0x1A).
+        StreamEvent                = 0x1A,
         /// `Mpeg4Video` (descriptor tag 0x1B).
         Mpeg4Video                 = 0x1B,
         /// `Mpeg4Audio` (descriptor tag 0x1C).
@@ -285,6 +289,8 @@ impl DescriptorTag {
             Self::CarouselIdentifier => "carousel_identifier_descriptor",
             Self::AssociationTag => "association_tag_descriptor",
             Self::DeferredAssociationTags => "deferred_association_tags_descriptor",
+            Self::NptReference => "NPT_reference_descriptor",
+            Self::StreamEvent => "stream_event_descriptor",
             Self::Mpeg4Video => "MPEG-4_video_descriptor",
             Self::Mpeg4Audio => "MPEG-4_audio_descriptor",
             Self::Iod => "IOD_descriptor",
