@@ -20,7 +20,8 @@ const MAX_STREAMS: usize = 3;
 const MAX_REQUESTS: usize = 6;
 const MAX_INBOUND: usize = 8 << 10;
 const OVER_THE_LIMIT: u8 = 2;
-const MAX_ANSWERS: usize = 20;
+const ANSWERS_PER_SESSION: usize = 5;
+const MAX_ANSWERS: usize = ANSWERS_PER_SESSION * (MAX_SESSIONS + 1);
 const OPERATIONS: u8 = 17;
 const PASSWORD: &str = "fuzz-secret";
 
@@ -57,7 +58,7 @@ fn config() -> ClientConfig {
     let limits = Rtsp2Limits::for_profile(Profile::Device)
         .with_transport(transport)
         .with_max_sessions(MAX_SESSIONS)
-        .with_max_unwritten_answers(MAX_ANSWERS)
+        .with_max_unwritten_answers_per_session(ANSWERS_PER_SESSION)
         .with_max_streams(MAX_STREAMS);
     ClientConfig::new(&urls()[0], limits, Rtsp2Timings::rfc7826()).expect("limits above zero")
 }
