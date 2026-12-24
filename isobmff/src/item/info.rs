@@ -58,6 +58,8 @@ pub enum ItemType {
     /// `unci`: an uncompressed image item (ISO/IEC 23001-17 4.3,
     /// layout evidence-grounded on GPAC 26.07; see `uncv` and `de-facto/isobmff/uncv.md`).
     Unci,
+    /// A JPEG 2000 coded image item (ITU-T T.815 6.2).
+    J2k1,
     /// Any other registered or private type.
     Other([u8; BOX_TYPE_SIZE]),
 }
@@ -97,6 +99,7 @@ impl ItemType {
             Self::Mski => *b"mski",
             Self::Unci => *b"unci",
             Self::Rgan => *b"rgan",
+            Self::J2k1 => crate::j2k::J2K1,
             Self::Other(fourcc) => fourcc,
         }
     }
@@ -129,6 +132,7 @@ impl ItemType {
             b"mski" => Self::Mski,
             b"unci" => Self::Unci,
             b"rgan" => Self::Rgan,
+            b"j2k1" => Self::J2k1,
             _ => Self::Other(fourcc),
         }
     }
@@ -176,6 +180,7 @@ impl ItemType {
             Self::Mski => "mski",
             Self::Unci => "unci",
             Self::Rgan => "rgan",
+            Self::J2k1 => "j2k1",
             Self::Other(_) => "other",
         }
     }

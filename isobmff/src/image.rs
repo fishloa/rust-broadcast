@@ -1876,6 +1876,8 @@ pub enum ItemProperty {
     Irot(ImageRotation),
     /// `lsel`: layer selection.
     Lsel(LayerSelectorProperty),
+    /// `j2kH`: the JPEG 2000 header (ITU-T T.815 6.3).
+    J2kH(crate::j2k::J2kHeaderBox),
     /// `imir`: image mirroring.
     Imir(ImageMirror),
     /// `hvcC`: HEVC decoder configuration.
@@ -1994,6 +1996,7 @@ impl ItemProperty {
             Self::Clap(_) => CLAP,
             Self::Irot(_) => IROT,
             Self::Lsel(_) => LSEL,
+            Self::J2kH(_) => crate::j2k::J2KH,
             Self::Imir(_) => IMIR,
             Self::HvcC(_) => HVCC,
             Self::AvcC(_) => AVCC,
@@ -2102,6 +2105,11 @@ impl ItemProperty {
     pub fn parse_box(bytes: &[u8]) -> Result<Self> {
         let item = crate::box_types::parse_box(bytes)?.0;
         let body = item.body;
+        if item.four_cc() == crate::j2k::J2KH
+            && let Some(header) = crate::j2k::typed_property(item.bytes)
+        {
+            return Ok(Self::J2kH(header));
+        }
         match &item.four_cc() {
             b"ispe" => Ok(Self::Ispe(ImageSpatialExtentsProperty::parse(item.bytes)?)),
             b"pasp" => Ok(Self::Pasp(PixelAspectRatioBox::parse(body)?)),
@@ -2280,6 +2288,7 @@ impl Serialize for ItemProperty {
             Self::AuxC(value) => value.serialized_len(),
             Self::Irot(value) => value.serialized_len(),
             Self::Lsel(value) => value.serialized_len(),
+            Self::J2kH(value) => value.serialized_len(),
             Self::Imir(value) => value.serialized_len(),
             Self::HvcC(value) => value.serialized_len(),
             Self::AvcC(value) => value.serialized_len(),
@@ -2344,6 +2353,7 @@ impl Serialize for ItemProperty {
             Self::AuxC(value) => value.serialize_into(buf),
             Self::Irot(value) => value.serialize_into(buf),
             Self::Lsel(value) => value.serialize_into(buf),
+            Self::J2kH(value) => value.serialize_into(buf),
             Self::Imir(value) => value.serialize_into(buf),
             Self::HvcC(value) => value.serialize_into(buf),
             Self::AvcC(value) => value.serialize_into(buf),

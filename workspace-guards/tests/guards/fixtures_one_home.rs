@@ -67,6 +67,9 @@ const TOPIC_DIRS: &[&str] = &[
     "candidates",
     "golden",
     "misb",
+    "camm",
+    "j2k",
+    "jxl",
 ];
 
 fn skip_dir(name: &str) -> bool {
