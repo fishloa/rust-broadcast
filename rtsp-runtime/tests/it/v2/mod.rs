@@ -23,6 +23,7 @@ mod properties;
 mod rtsp_types_gaps;
 mod server_appendix;
 mod server_connections;
+mod server_example;
 mod server_model;
 mod server_requests;
 mod server_security;
