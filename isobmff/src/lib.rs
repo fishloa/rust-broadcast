@@ -275,6 +275,7 @@ pub mod isma;
 pub mod item;
 pub mod item_reader;
 pub mod item_writer;
+pub mod j2k;
 pub mod jp2;
 pub mod jxl;
 pub mod limits;

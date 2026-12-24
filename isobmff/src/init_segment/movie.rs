@@ -698,6 +698,7 @@ pub(super) fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntry
         | SampleEntryVariant::ThreeGppH263(_)
         | SampleEntryVariant::RestrictedVideo(_)
         | SampleEntryVariant::Mjpeg(_)
+        | SampleEntryVariant::J2ki(_)
         | SampleEntryVariant::Uncv(_)
         | SampleEntryVariant::Vp08(_)
         | SampleEntryVariant::Ffv1(_)

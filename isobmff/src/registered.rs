@@ -169,6 +169,8 @@ registered_code_enum! {
         Hevs => b"hevs", "hevs", "HEVC image sequence brand (ISO/IEC 23008-12:2025)";
         Hevx => b"hevx", "hevx", "HEVC image sequence brand (ISO/IEC 23008-12:2025)";
         Jpeg => b"jpeg", "jpeg", "JPEG image brand (ISO/IEC 23008-12:2025)";
+        J2ki => b"j2ki", "j2ki", "JPEG 2000 image brand (ITU-T T.815 6.5)";
+        J2is => b"j2is", "j2is", "JPEG 2000 image sequence brand (ITU-T T.815 7.6)";
         Jpgs => b"jpgs", "jpgs", "JPEG image sequence brand (ISO/IEC 23008-12:2025)";
         Vvic => b"vvic", "vvic", "VVC image brand (ISO/IEC 23008-12:2025)";
         Vvis => b"vvis", "vvis", "VVC image sequence brand (ISO/IEC 23008-12:2025)";

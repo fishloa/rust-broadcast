@@ -35,6 +35,7 @@ mod init_segment_sweep;
 mod item_layer;
 mod item_layer_2025;
 mod item_reader_degrade;
+mod j2k;
 mod jxl;
 mod largesize_truncation;
 mod meta_track;
