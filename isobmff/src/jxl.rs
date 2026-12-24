@@ -19,7 +19,8 @@
 //! over-long `jxli` varint, say), is kept as read.
 //!
 //! A box may state its length as `size` 0 or in the 64-bit form; `djxl` reads
-//! both (libjxl's writer uses neither). The typed boxes keep that choice in
+//! both, and libjxl's writer uses the 64-bit form when its size estimate is
+//! large. The typed boxes keep that choice in
 //! [`BoxForm`] so the file writes back as it was.
 //!
 //! JPEG XL as a whole is a recorded exception to the two-source rule: the
@@ -882,7 +883,7 @@ impl JxlBox {
 
 /// How a top-level box states its length: `size` of 0 (to the end of the
 /// file, only for the last box) or the 64-bit `largesize` form. `djxl` reads
-/// both (libjxl's writer uses neither), so a file's choice is kept for the
+/// both and libjxl writes the second, so a file's choice is kept for the
 /// rewrite.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
