@@ -303,7 +303,7 @@ fn interlaced(name: &'static str, together: bool, delimited: bool) -> Capture {
     const GOP: u32 = 8;
     const FRAME_TICKS: u32 = 3600;
     let slice = |frame: u32, field: Option<bool>, first_mb: u64| {
-        let idr = frame % GOP == 0 && field != Some(true);
+        let idr = frame.is_multiple_of(GOP) && field != Some(true);
         let mut w = crate::bit_writer::BitWriter::new();
         w.ue(first_mb);
         w.ue(7);
@@ -336,7 +336,7 @@ fn interlaced(name: &'static str, together: bool, delimited: bool) -> Capture {
             if delimited {
                 nals.push(vec![0x09, 0xF0]);
             }
-            if frame % GOP == 0 && n == 0 {
+            if frame.is_multiple_of(GOP) && n == 0 {
                 nals.extend([sps(), pps()]);
             }
             nals.extend([slice(frame, field, 0), slice(frame, field, 8)]);
@@ -519,9 +519,8 @@ fn truth(
         } else if start == first
             || arrived[start - 1]
             || (capture.kind == RtpMediaKind::H264 && unit.nals[0][0] & 0x1F == 9)
+            || is_known_to_follow(start)
         {
-            Want::Whole
-        } else if is_known_to_follow(start) {
             Want::Whole
         } else {
             Want::Unproven
