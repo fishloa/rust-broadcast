@@ -2,13 +2,11 @@
 //! `fixtures/rtp/hevc` (ffmpeg through MediaMTX and GPAC; PROVENANCE there)
 //! and the RFC 7798 edge cases.
 
-use broadcast_core::damage::{DamageKind, Severity};
+use broadcast_core::{Parse, Serialize};
 use rtp_packet::Error;
 use rtp_packet::payload::h265::{
-    AccessUnit, AggregationUnit, FU_END_MASK, FU_START_MASK, FU_TYPE_MASK, NAL_LAYER_ID_MASK,
-    NAL_TID_MASK, NAL_TYPE_AP, NAL_TYPE_FU, NAL_TYPE_IDR_N_LP, NAL_TYPE_IDR_W_RADL, NAL_TYPE_MASK,
-    Payload, SpropParameterSets, ap, fmtp, fu, fu_payload, payload_header, reassemble,
-    reassemble_reporting, reassemble_with_don, single,
+    AggregationPacket, NAL_TYPE_AP, NAL_TYPE_FU, PACI_PHES_MAX, Paci, Payload, PayloadHeader,
+    SingleNalUnit, SpropParameterSets, Structure, ap, fmtp, fu, reassemble, reassemble_reporting,
 };
 
 const LEN_PREFIX: usize = 2;
@@ -121,226 +119,100 @@ fn both_real_captures_reassemble_to_the_source_access_units() {
     }
 }
 
+/// Three NAL units of different sizes, the longest not last.
+fn three_units() -> [Vec<u8>; 3] {
+    [
+        vec![0x40, 0x01, 0xAA],
+        vec![0x42, 0x01, 0xBB, 0xB1, 0xB2],
+        vec![0x44, 0x03, 0xCC],
+    ]
+}
+
 #[test]
 fn an_ap_joins_three_units_and_unwraps_back() {
-    let a = vec![0x40, 0x01, 0xAA];
-    let b = vec![0x42, 0x01, 0xBB];
-    let c = vec![0x44, 0x03, 0xCC];
-    let units = [
-        AggregationUnit::new(a.clone()),
-        AggregationUnit::new(b.clone()),
-        AggregationUnit::new(c.clone()),
+    let units = three_units();
+    let payload = ap(&units).expect("AP");
+    let by_hand = [
+        0x60, 0x01, 0x00, 0x03, 0x40, 0x01, 0xAA, 0x00, 0x05, 0x42, 0x01, 0xBB, 0xB1, 0xB2, 0x00,
+        0x03, 0x44, 0x03, 0xCC,
     ];
-    let payload = ap(&units, None).expect("AP");
-    assert_eq!(payload[0] >> 1, NAL_TYPE_AP);
-    assert_eq!(payload[1], 0x01, "TID 1, LayerId 0");
-    let packets = [rtp(1, 100, true, &payload)];
-    let aus = reassemble(&packets).expect("reassemble");
+    assert_eq!(payload, by_hand);
+    let aus = reassemble(&[rtp(1, 100, true, &payload)]).expect("reassemble");
     assert_eq!(aus.len(), 1);
-    assert_eq!(aus[0].nals, [a, b, c]);
+    assert_eq!(aus[0].nals, units);
+}
+
+/// RFC 7798 §4.4.2: F of any unit, lowest LayerId, lowest TID. The three come
+/// from three different units.
+#[test]
+fn an_ap_header_takes_any_f_and_the_lowest_layer_and_tid() {
+    let header = |f, layer, tid| {
+        PayloadHeader::new(f, 1, layer, tid)
+            .and_then(|h| h.try_to_bytes())
+            .expect("header")
+    };
+    let units = [
+        header(false, 40, 5),
+        header(true, 45, 4),
+        header(false, 50, 2),
+    ];
+    let payload = ap(&units).expect("AP");
+    let got = PayloadHeader::parse(&payload).expect("header");
+    assert_eq!(
+        got,
+        PayloadHeader::new(true, NAL_TYPE_AP, 40, 2).expect("header")
+    );
+    let clear = ap(&[header(false, 0, 1), header(false, 0, 1)]).expect("AP");
+    assert!(!PayloadHeader::parse(&clear).expect("header").forbidden());
 }
 
 #[test]
-fn an_ap_header_takes_the_lowest_layer_and_tid() {
-    let u1 = vec![0x40, 0x05, 0xAA];
-    let u2 = vec![0x42, 0x11, 0xBB];
-    let payload = ap(&[AggregationUnit::new(u1), AggregationUnit::new(u2)], None).expect("AP");
-    let header = payload_header([payload[0], payload[1]]);
-    assert_eq!(header.layer_id, 0);
-    assert_eq!(header.tid, 1);
-}
-
-#[test]
-fn an_ap_of_fewer_than_two_units_is_refused() {
-    assert!(matches!(ap(&[], None), Err(Error::InvalidValue(_))));
+fn the_ap_builder_refuses_what_an_ap_cannot_carry() {
+    let nal = vec![0x40u8, 0x01, 1];
+    assert!(matches!(ap::<Vec<u8>>(&[]), Err(Error::InvalidValue(_))));
+    assert!(matches!(ap(&[nal.clone()]), Err(Error::InvalidValue(_))));
     assert!(matches!(
-        ap(&[AggregationUnit::new(vec![0x40, 0x01, 1])], None),
+        ap(&[nal.clone(), vec![0x40]]),
+        Err(Error::BufferTooShort(_))
+    ));
+    let nested = ap(&[nal.clone(), nal.clone()]).expect("AP");
+    assert!(matches!(
+        ap(&[nal.clone(), nested]),
         Err(Error::InvalidValue(_))
     ));
+    let mut longest = vec![0u8; usize::from(u16::MAX)];
+    longest[0] = 0x40;
+    assert!(ap(&[nal.clone(), longest.clone()]).is_ok());
+    longest.push(0);
+    assert!(matches!(ap(&[nal, longest]), Err(Error::FieldOverflow(_))));
 }
 
 #[test]
-fn an_ap_length_past_the_end_is_damage_for_its_unit_only() {
-    let good = vec![0x40, 0x01, 0xAA];
-    let mut bad = ap(
-        &[
-            AggregationUnit::new(vec![0x40, 0x01, 0x11]),
-            AggregationUnit::new(vec![0x40, 0x01, 0x22]),
-        ],
-        None,
-    )
-    .expect("AP");
-    let last = bad.len();
-    bad[last - 4..last - 2].copy_from_slice(&500u16.to_be_bytes());
-    let packets = [
-        rtp(1, 100, true, &good),
-        rtp(2, 200, true, &bad),
-        rtp(3, 300, true, &good),
-    ];
-    let reassembly = reassemble_reporting(&packets).expect("reassemble");
-    let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
-    assert_eq!(timestamps, [100, 300], "neighbours intact");
-    assert_eq!(reassembly.damage.len(), 1);
-    assert_eq!(reassembly.damage[0].kind(), DamageKind::MediaUnitDropped);
-    assert_eq!(reassembly.damage[0].severity(), Severity::Degraded);
-    assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
-}
-
-type Named = (u32, bool, Vec<Vec<u8>>);
-
-fn units_of(reassembly: &rtp_packet::payload::Reassembly<AccessUnit>) -> Vec<Named> {
-    reassembly
-        .units
-        .iter()
-        .map(|au| (au.timestamp, au.is_sync, au.nals.clone()))
-        .collect()
-}
-
-/// One FU-fragmented IDR NAL (40 body bytes in 4 fragments of 10) at
-/// timestamp 200, between two single-NAL units at timestamps 100 and 300.
-fn fu_run() -> (Vec<u8>, Vec<Vec<u8>>) {
-    let idr = {
-        let mut nal = vec![0x26u8, 0x01];
-        nal.extend((0..40u8).map(|i| i + 1));
-        nal
-    };
-    let fragments = fu(&idr, 10).expect("fragments");
-    assert_eq!(fragments.len(), 4);
-    let packets: Vec<Vec<u8>> = fragments
-        .iter()
-        .map(|f| fu_payload(&idr, f, None).expect("payload"))
-        .collect();
-    (idr, packets)
-}
-
-#[test]
-fn an_fu_with_its_start_lost_damages_its_unit_and_keeps_the_neighbours() {
-    let (_, fu_packets) = fu_run();
-    let (before, after) = (vec![0x40, 0x01, 0xAA], vec![0x40, 0x01, 0xBB]);
-    let mut packets = vec![rtp(1, 100, true, &before)];
-    for (n, payload) in fu_packets.iter().enumerate().skip(1) {
-        let marker = n + 1 == fu_packets.len();
-        packets.push(rtp(
-            u16::try_from(n + 2).expect("seq"),
-            200,
-            marker,
-            payload,
-        ));
-    }
-    packets.push(rtp(10, 300, true, &after));
-    let reassembly = reassemble_reporting(&packets).expect("reassemble");
-
-    assert_eq!(
-        units_of(&reassembly),
-        [(100, false, vec![before]), (300, false, vec![after])],
-        "the lost start costs the unit at 200 and nothing else"
-    );
-    // The gap (seq 1 lost) discards the unit under construction; the
-    // continuation fragments at seq 3.. (timestamp 200) are orphans and add
-    // no NAL, so the only damage is the gap.
-    assert_eq!(reassembly.damage.len(), 1);
-    assert_eq!(reassembly.damage[0].kind(), DamageKind::MediaUnitDropped);
-    assert_eq!(reassembly.damage[0].location().ordinal(), Some(4));
-}
-
-#[test]
-fn an_fu_with_its_middle_lost_damages_its_unit_and_keeps_the_neighbours() {
-    let (idr, fu_packets) = fu_run();
-    let (before, after) = (vec![0x40, 0x01, 0xAA], vec![0x40, 0x01, 0xBB]);
-    let mut packets = vec![rtp(1, 100, true, &before)];
-    let mut seq = 2u16;
-    for (n, payload) in fu_packets.iter().enumerate() {
-        if n == 2 {
-            seq += 1;
-            continue;
-        }
-        let marker = n + 1 == fu_packets.len();
-        packets.push(rtp(seq, 200, marker, payload));
-        seq += 1;
-    }
-    packets.push(rtp(seq, 300, true, &after));
-    let reassembly = reassemble_reporting(&packets).expect("reassemble");
-    let expected = [(100, false, vec![before]), (300, false, vec![after])];
-    assert_eq!(units_of(&reassembly), expected);
-    // Gap at n=2 discards the open FU run (damage at seq 4), and the
-    // continuation at seq 4 is then an orphan (damage at seq 5).
-    assert_eq!(reassembly.damage.len(), 2);
-    let ordinals: Vec<Option<u64>> = reassembly
-        .damage
-        .iter()
-        .map(|d| d.location().ordinal())
-        .collect();
-    assert_eq!(ordinals, [Some(3), Some(4)]);
-    let _ = idr;
-}
-
-#[test]
-fn an_fu_with_its_end_lost_damages_its_unit_and_keeps_the_neighbours() {
-    let (_, fu_packets) = fu_run();
-    let (before, after) = (vec![0x40, 0x01, 0xAA], vec![0x40, 0x01, 0xBB]);
-    let mut packets = vec![rtp(1, 100, true, &before)];
-    for (n, payload) in fu_packets.iter().enumerate().take(3) {
-        packets.push(rtp(u16::try_from(n + 2).expect("seq"), 200, false, payload));
-    }
-    packets.push(rtp(6, 300, true, &after));
-    let reassembly = reassemble_reporting(&packets).expect("reassemble");
-    assert_eq!(
-        units_of(&reassembly),
-        [(100, false, vec![before]), (300, false, vec![after])]
-    );
-    assert_eq!(reassembly.damage.len(), 1);
-    assert_eq!(reassembly.damage[0].kind(), DamageKind::MediaUnitDropped);
-}
-
-#[test]
-fn an_fu_with_start_and_end_both_set_is_malformed() {
-    let good = vec![0x40, 0x01, 0xAA];
-    let bad = vec![
-        (NAL_TYPE_FU << 1),
-        0x01,
-        FU_START_MASK | FU_END_MASK | 19,
-        0xAA,
-    ];
-    let packets = [
-        rtp(1, 100, true, &good),
-        rtp(2, 200, true, &bad),
-        rtp(3, 300, true, &good),
-    ];
-    let reassembly = reassemble_reporting(&packets).expect("reassemble");
-    assert_eq!(
-        units_of(&reassembly),
-        [(100, false, vec![good.clone()]), (300, false, vec![good])]
-    );
-    assert_eq!(reassembly.damage.len(), 1);
-    assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
-}
-
-#[test]
-fn an_fu_preserves_layer_id_and_tid_through_its_fragments() {
-    let mut nal = vec![(19 << 1) & NAL_TYPE_MASK, (5 << 3) | 3];
+fn an_fu_preserves_f_layer_id_and_tid_through_its_fragments() {
+    // F 1, Type 19, LayerId 33, TID 3: 1 010011 100001 011.
+    let mut nal = vec![0xA7, 0x0B];
     nal.extend((0..30u8).map(|i| i + 1));
     let fragments = fu(&nal, 7).expect("fragments");
-    assert!(fragments.len() > 1);
-    for fragment in &fragments {
-        let header = payload_header(fragment.header());
-        assert_eq!(header.unit_type, NAL_TYPE_FU);
-        assert_eq!(header.layer_id, 5);
-        assert_eq!(header.tid, 3);
-        assert_eq!(fragment.fu_header() & FU_TYPE_MASK, 19);
-        assert_eq!(fragment.header()[1] & NAL_LAYER_ID_MASK, 5 << 3);
-        assert_eq!(fragment.header()[1] & NAL_TID_MASK, 3);
-    }
-    let mut packets = Vec::new();
-    let count = fragments.len();
-    for (n, fragment) in fragments.iter().enumerate() {
-        let payload = fu_payload(&nal, fragment, None).expect("payload");
-        packets.push(rtp(
-            u16::try_from(n + 1).expect("seq"),
-            7,
-            n + 1 == count,
-            &payload,
-        ));
-    }
+    // Type 49 in the same header: 1 110001 100001 011; then S/E and FuType 19.
+    let heads: Vec<[u8; 3]> = fragments.iter().map(|f| f.head).collect();
+    assert_eq!(
+        heads,
+        [
+            [0xE3, 0x0B, 0x93],
+            [0xE3, 0x0B, 0x13],
+            [0xE3, 0x0B, 0x13],
+            [0xE3, 0x0B, 0x13],
+            [0xE3, 0x0B, 0x53],
+        ]
+    );
+    let packets: Vec<Vec<u8>> = fragments
+        .iter()
+        .enumerate()
+        .map(|(n, f)| {
+            let payload = [&f.head[..], &nal[f.range.clone()]].concat();
+            rtp(n as u16, 7, n + 1 == fragments.len(), &payload)
+        })
+        .collect();
     let aus = reassemble(&packets).expect("reassemble");
     assert_eq!(aus.len(), 1);
     assert_eq!(aus[0].nals, [nal]);
@@ -348,87 +220,152 @@ fn an_fu_preserves_layer_id_and_tid_through_its_fragments() {
 }
 
 #[test]
-fn a_single_nal_unit_packet_round_trips_and_flags_irap() {
-    let idr = vec![(NAL_TYPE_IDR_W_RADL << 1), 0x01, 0xAB, 0xCD];
-    let payload = single(&idr, None).expect("single");
-    assert_eq!(payload, idr, "the payload is the NAL unit itself");
-    let trailing = vec![(1 << 1), 0x01, 0x11, 0x22];
-    let packets = [
-        rtp(1, 90, true, &payload),
-        rtp(2, 180, true, &single(&trailing, None).expect("single")),
-    ];
-    let aus = reassemble(&packets).expect("reassemble");
-    assert_eq!(aus.len(), 2);
-    assert!(aus[0].is_sync, "IDR_W_RADL");
-    assert!(!aus[1].is_sync, "TRAIL_R");
-    let idr_n_lp = vec![(NAL_TYPE_IDR_N_LP << 1), 0x01, 0x01];
-    assert!(reassemble(&[rtp(1, 1, true, &idr_n_lp)]).expect("reassemble")[0].is_sync);
+fn the_fu_splitter_refuses_what_an_fu_cannot_carry() {
+    let nal = [0x26u8, 0x01, 1, 2, 3, 4];
+    assert_eq!(fu(&nal, 3).expect("two fragments").len(), 2);
+    for (nal, budget) in [(&nal[..], 4), (&nal[..], 0), (&[0x62, 0x01, 1, 2, 3], 1)] {
+        assert!(
+            matches!(fu(nal, budget), Err(Error::InvalidValue(_))),
+            "{nal:02x?} at {budget}"
+        );
+    }
+    assert!(matches!(fu(&[0x26], 1), Err(Error::BufferTooShort(_))));
 }
 
+/// Every payload of both captures parses, serialises back to the same bytes,
+/// and a changed field changes them.
 #[test]
-fn don_reordering_restores_decoding_order() {
-    let nals: Vec<Vec<u8>> = (0..4u8).map(|n| vec![0x02, 0x01, n]).collect();
-    let don = |n: u16| single(&nals[usize::from(n)], Some(100 + n)).expect("single");
-    let packets = [
-        rtp(1, 1, false, &don(0)),
-        rtp(2, 1, false, &don(2)),
-        rtp(3, 1, false, &don(1)),
-        rtp(4, 1, true, &don(3)),
-    ];
-    let reassembly = reassemble_with_don(&packets, 4, 8).expect("reassemble");
-    assert!(reassembly.damage.is_empty());
-    assert_eq!(reassembly.units.len(), 1, "damage={:?}", reassembly.damage);
-    assert_eq!(reassembly.units[0].nals, nals);
-}
-
-#[test]
-fn every_capture_payload_reparses_to_the_same_bytes_and_a_changed_field_changes_them() {
-    let mut kinds = [0usize; 64];
+fn every_capture_payload_round_trips() {
+    let mut fragments = 0;
+    let mut aggregates = 0;
     for name in [
         "rtp/hevc/ffmpeg-hevc-bframes.rtpdump",
         "rtp/hevc/gpac-hevc-bframes.rtpdump",
     ] {
         let Some(packets) = rtpdump(name) else { return };
         for packet in &packets {
-            let header = <rtp_packet::RtpPacket as broadcast_core::Parse>::parse(packet)
-                .expect("rtp header");
-            let payload = header.payload;
-            let parsed = Payload::parse(payload, false).expect("parse payload");
-            assert_eq!(parsed.to_bytes().expect("serialize"), payload, "{name}");
-            kinds[usize::from((payload[0] >> 1) & 0x3f)] += 1;
-            let mut changed = parsed.clone();
-            match &mut changed {
-                Payload::Fragment { fu_header, .. } => *fu_header ^= FU_TYPE_MASK & 1,
-                Payload::Aggregation { units, .. } => {
-                    let first = units[0].nal().to_vec();
-                    let mut flipped = first.clone();
-                    flipped[1] ^= 1;
-                    units[0] = AggregationUnit::new(flipped);
+            let payload = rtp_packet::RtpPacket::parse(packet).expect("rtp").payload;
+            let parsed = Payload::parse(payload).expect("parse payload");
+            assert_eq!(parsed.try_to_bytes().expect("serialize"), payload, "{name}");
+            match &parsed {
+                Payload::Structure(Structure::Fragment(_)) => fragments += 1,
+                Payload::Structure(Structure::Aggregation(ap)) => {
+                    aggregates += 1;
+                    let fewer = AggregationPacket::new(ap.units()[..2].to_vec()).expect("AP");
+                    let changed = Payload::Structure(Structure::Aggregation(fewer));
+                    assert_ne!(changed.try_to_bytes().expect("serialize"), payload);
                 }
-                Payload::Single { body, .. } => body.push(0xEE),
-                other => panic!("unexpected capture payload {other:?}"),
+                _ => {}
             }
-            assert_ne!(
-                changed.to_bytes().expect("serialize"),
-                payload,
-                "{name}: a changed field changes the bytes"
-            );
         }
     }
-    assert!(kinds[49] > 0 && kinds[48] > 0, "FU and AP both seen");
+    assert!(fragments > 0 && aggregates > 0, "FU and AP both seen");
+}
+
+/// `F` 1, `Type` 50, `LayerId` 33, `TID` 3, then every PACI field set: `A` 1,
+/// `cType` 1, `PHSsize` 2, `F0..2` 101, `Y` 1.
+/// `1 110010 100001 011`, `1 000001 00010 101 1`.
+const PACI_ALL_FIELDS: [u8; 8] = [0xE5, 0x0B, 0x82, 0x2B, 0x11, 0x22, 0x33, 0x44];
+
+#[test]
+fn a_paci_serialises_back_to_the_same_bytes_with_every_field_set() {
+    let parsed = Payload::parse(&PACI_ALL_FIELDS).expect("PACI");
+    let Payload::Paci(paci) = &parsed else {
+        panic!("expected a PACI, got {parsed}");
+    };
+    assert!(paci.temporal_scalability());
+    assert_eq!(paci.phes(), [0x11, 0x22]);
+    let Structure::Single(single) = paci.payload() else {
+        panic!("expected a single NAL unit");
+    };
+    assert_eq!(
+        single.header(),
+        PayloadHeader::new(true, 1, 33, 3).expect("header")
+    );
+    assert_eq!(single.body(), [0x33, 0x44]);
+    assert_eq!(parsed.try_to_bytes().expect("serialize"), PACI_ALL_FIELDS);
 }
 
 #[test]
-fn the_fmtp_value_carries_the_rfc_7798_parameters() {
+fn the_paci_builder_writes_figure_11_and_bounds_the_phes() {
+    let nal = [0x26u8, 0x01, 0xDE, 0xAD, 0xBE];
+    let single = || Structure::Single(SingleNalUnit::new(&nal).expect("NAL"));
+    let paci = Paci::new(single(), true, &[0xA1, 0xA2, 0xC0]).expect("PACI");
+    assert_eq!(
+        Payload::Paci(paci).try_to_bytes().expect("serialize"),
+        [0x64, 0x01, 0x26, 0x38, 0xA1, 0xA2, 0xC0, 0xDE, 0xAD, 0xBE]
+    );
+    let longest = [0u8; PACI_PHES_MAX];
+    let paci = Payload::Paci(Paci::new(single(), false, &longest).expect("PACI"));
+    let bytes = paci.try_to_bytes().expect("serialize");
+    // PHSsize 31: 0 010011 11111 000 0.
+    assert_eq!(bytes[2..4], [0x27, 0xF0]);
+    assert_eq!(Payload::parse(&bytes).expect("parse"), paci);
+    assert!(matches!(
+        Paci::new(single(), false, &[0u8; PACI_PHES_MAX + 1]),
+        Err(Error::InvalidValue(_))
+    ));
+}
+
+/// A buffer longer than the payload is written only as far as the payload.
+#[test]
+fn serialising_into_a_buffer_checks_and_keeps_to_the_payload_length() {
+    let units = three_units();
+    let units = units.iter().map(Vec::as_slice).collect();
+    let payload = Payload::Structure(Structure::Aggregation(
+        AggregationPacket::new(units).expect("AP"),
+    ));
+    let len = payload.serialized_len();
+    let mut buf = vec![0xEE; len + 2];
+    assert_eq!(payload.serialize_into(&mut buf).expect("write"), len);
+    assert_eq!(buf[len..], [0xEE, 0xEE]);
+    assert!(matches!(
+        payload.serialize_into(&mut buf[..len - 1]),
+        Err(Error::OutputBufferTooSmall(_))
+    ));
+}
+
+#[test]
+fn a_header_field_wider_than_its_bits_is_refused() {
+    assert!(PayloadHeader::new(true, 63, 63, 7).is_ok());
+    for (unit_type, layer, tid) in [(64, 0, 0), (0, 64, 0), (0, 0, 8)] {
+        assert!(matches!(
+            PayloadHeader::new(false, unit_type, layer, tid),
+            Err(Error::FieldOverflow(_))
+        ));
+    }
+    assert_eq!(
+        PayloadHeader::new(false, NAL_TYPE_FU, 63, 7)
+            .and_then(|h| h.try_to_bytes())
+            .expect("header"),
+        [0x63, 0xFF]
+    );
+}
+
+#[test]
+fn payload_names_are_the_rfc_7798_structures() {
+    let name = |bytes: &[u8]| Payload::parse(bytes).expect("payload").to_string();
+    assert_eq!(name(&[0x26, 0x01, 1]), "single NAL unit packet");
+    assert_eq!(name(&[0x60, 1, 0, 2, 0x40, 1, 0, 2, 0x42, 1]), "AP");
+    assert_eq!(name(&[0x62, 0x01, 0x93, 1]), "FU");
+    assert_eq!(name(&PACI_ALL_FIELDS), "PACI");
+}
+
+/// RFC 4566 §6: `a=fmtp:<format> <format specific parameters>`, the two
+/// separated by a space and nothing else.
+#[test]
+fn the_fmtp_value_is_the_payload_type_a_space_and_the_parameters() {
     let vps = [0x40u8, 0x01, 0x0C];
     let sps = [0x42u8, 0x01, 0x01];
-    let pps = [0x44u8, 0x01, 0xC1];
-    let (vs, ss, ps) = ([&vps[..]], [&sps[..]], [&pps[..]]);
-    let sets = SpropParameterSets::new(&vs, &ss, &ps);
-    let value = fmtp(96, &sets);
-    assert!(value.starts_with("96; sprop-vps="), "{value}");
-    assert!(value.contains("; sprop-sps="), "{value}");
-    assert!(value.contains("; sprop-pps="), "{value}");
-    let none = SpropParameterSets::none();
-    assert_eq!(fmtp(96, &none), "96");
+    let (pps, pps2) = ([0x44u8, 0x01, 0xC1], [0x44u8, 0x01, 0xC2]);
+    let (vs, ss, ps) = ([&vps[..]], [&sps[..]], [&pps[..], &pps2[..]]);
+    assert_eq!(
+        fmtp(96, &SpropParameterSets::new(&vs, &ss, &ps)).as_deref(),
+        Some("96 sprop-vps=QAEM; sprop-sps=QgEB; sprop-pps=RAHB,RAHC")
+    );
+    assert_eq!(
+        fmtp(96, &SpropParameterSets::new(&[], &ss, &[])).as_deref(),
+        Some("96 sprop-sps=QgEB")
+    );
+    assert_eq!(fmtp(96, &SpropParameterSets::default()), None);
 }

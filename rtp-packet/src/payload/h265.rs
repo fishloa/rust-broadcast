@@ -1,186 +1,733 @@
-//! H.265 over RTP — RFC 7798: the single NAL unit packet (§4.4.1), the
+//! H.265 over RTP, RFC 7798: the single NAL unit packet (§4.4.1), the
 //! aggregation packet AP (§4.4.2), the fragmentation unit FU (§4.4.3), the
-//! PACI carrying packet (§4.4.4), the DONL/DOND decoding order fields (§4.6)
-//! and the access-unit reassembly that reads them back
-//! (`private/specs-verified/ietf/specs/rfc7798_rtp_hevc.txt`, extracted to
-//! `private/specs-verified/rtp/hevc-rtp/rfc7798-extract.md`).
+//! PACI carrying packet (§4.4.4) and the access-unit reassembly that reads
+//! them back (`private/specs-verified/ietf/specs/rfc7798_rtp_hevc.txt`,
+//! extracted to `private/specs-verified/rtp/hevc-rtp/rfc7798-extract.md`).
 //!
-//! Sans-IO and codec-agnostic beyond the two-octet NAL unit header (F, Type,
-//! LayerId, TID: RFC 7798 §1.1.4): a NAL unit goes in as a byte slice and
-//! comes out as a payload, so a caller keeps its own buffer ownership.
+//! Sans-IO and codec-agnostic beyond the two-octet NAL unit header (§1.1.4): a
+//! NAL unit goes in as a byte slice and comes out as a payload or a list of
+//! payload ranges, so a caller keeps its own buffer ownership.
 //!
-//! When the caller declares `sprop-max-don-diff` greater than 0 the packets
-//! carry the DONL/DOND decoding order fields and may arrive out of decoding
-//! order: [`reassemble_with_don`] reorders them by absolute decoding order
-//! number (RFC 7798 §4.6, §6), holding up to the caller's bound.
+//! # Not supported
+//!
+//! Streams whose transmission order is not the decoding order: a session with
+//! `sprop-max-don-diff` greater than 0 carries DONL and DOND fields (§4.6)
+//! that this module does not read, and `tx-mode` `MRST` or `MRMT` splits one
+//! bitstream over several RTP streams (§1.1.3). Nothing in a payload says that
+//! the DONL is there, so the caller must check the session description and must
+//! not pass such a stream to [`reassemble`]. The PHES of a PACI is carried
+//! verbatim; the TSCI extension inside it (§4.5) is not interpreted.
 
-use super::nal::{self, ParseContext, PayloadStep};
+use super::nal::{self, FragHeader, ParseContext, PayloadStep};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
-use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 use broadcast_common::base64::base64_encode;
-use broadcast_core::Parse;
+use broadcast_core::bits::{BitError, BitReader, BitWriter};
 use broadcast_core::damage::Damage;
 use broadcast_core::error::InvalidValue;
+use broadcast_core::len::{fit_u16, need_in, need_out};
+use broadcast_core::wire::{Reader, Writer};
+use broadcast_core::{Parse, Serialize};
 use core::ops::Range;
 
-/// Payload header first octet of a PACI packet (Type 50, F=0).
-const RTP_PAYLOAD_PACI_TYPE_OCTET: u8 = (NAL_TYPE_PACI << 1) & NAL_TYPE_MASK;
-/// `F` (forbidden_zero_bit) mask of the payload header's first octet.
-pub const NAL_FORBIDDEN_MASK: u8 = 0x80;
-/// `Type` (`nal_unit_type`) mask of the first octet.
-pub const NAL_TYPE_MASK: u8 = 0x7E;
-/// `LayerId` (`nuh_layer_id`) mask of the second octet.
-pub const NAL_LAYER_ID_MASK: u8 = 0xF8;
-/// `TID` (`nuh_temporal_id_plus1`) mask of the second octet.
-pub const NAL_TID_MASK: u8 = 0x07;
-/// Length of the two-octet NAL unit header / payload header (RFC 7798 §1.1.4).
+/// Length of the two-octet NAL unit header and payload header (RFC 7798
+/// §1.1.4).
 pub const NAL_HEADER_LEN: usize = 2;
-/// Aggregation packet payload header Type (RFC 7798 §4.4.2).
+/// Payload header Type of an aggregation packet (RFC 7798 §4.4.2).
 pub const NAL_TYPE_AP: u8 = 48;
-/// Fragmentation unit payload header Type (RFC 7798 §4.4.3).
+/// Payload header Type of a fragmentation unit (RFC 7798 §4.4.3).
 pub const NAL_TYPE_FU: u8 = 49;
-/// PACI carrying packet payload header Type (RFC 7798 §4.4.4).
+/// Payload header Type of a PACI carrying packet (RFC 7798 §4.4.4).
 pub const NAL_TYPE_PACI: u8 = 50;
-/// Highest `nal_unit_type` of a NAL unit proper; 48..=63 are NAL-unit-like
-/// structures (RFC 7798 §6).
+/// Highest `nal_unit_type` of a NAL unit; 48 to 63 are NAL-unit-like
+/// structures that never reach a decoder (RFC 7798 §6).
 pub const NAL_TYPE_MAX_UNIT: u8 = 47;
-/// Type of a coded slice of an IDR picture with no leading pictures (ITU-T
-/// H.265 Table 7-1).
-pub const NAL_TYPE_IDR_W_RADL: u8 = 19;
-/// Type of a coded slice of an IDR picture with leading pictures (ITU-T H.265
-/// Table 7-1).
-pub const NAL_TYPE_IDR_N_LP: u8 = 20;
-/// First IRAP picture type: BLA_W_LP (ITU-T H.265 Table 7-1).
-pub const NAL_TYPE_BLA_W_LP: u8 = 16;
-/// Last IRAP picture type (CRA_NUT, ITU-T H.265 Table 7-1).
-pub const NAL_TYPE_RSV_IRAP_VCL23: u8 = 23;
-/// FU header `S` (start) bit (RFC 7798 §4.4.3 Figure 10).
-pub const FU_START_MASK: u8 = 0x80;
-/// FU header `E` (end) bit (RFC 7798 §4.4.3 Figure 10).
-pub const FU_END_MASK: u8 = 0x40;
-/// FU header `FuType` mask (RFC 7798 §4.4.3 Figure 10).
-pub const FU_TYPE_MASK: u8 = 0x3F;
-/// Width of the DONL/DOND decoding order field (RFC 7798 §4.6).
-pub const DON_LEN: usize = 2;
-/// Width of an AP aggregation unit's NALU size field (RFC 7798 §4.4.2).
-pub const AP_SIZE_LEN: usize = 2;
+/// First IRAP picture type, `BLA_W_LP` (ITU-T H.265 Table 7-1).
+pub const NAL_TYPE_IRAP_FIRST: u8 = 16;
+/// Last IRAP picture type, `RSV_IRAP_VCL23` (ITU-T H.265 Table 7-1).
+pub const NAL_TYPE_IRAP_LAST: u8 = 23;
 /// The payload header and FU header that lead every FU payload.
 pub const FU_HEADER_LEN: usize = NAL_HEADER_LEN + 1;
-/// Payload header and the A/cType/PHSsize/F/Y octet that lead a PACI (§4.4.4).
-pub const PACI_HEADER_LEN: usize = NAL_HEADER_LEN + 1;
-/// Largest `PHSsize` a PACI may declare (RFC 7798 §4.4.4: at most 32 octets).
-pub const PACI_PHES_MAX: usize = 32;
-/// `PHSsize` bits of the PACI's third octet.
-const PACI_PHSSIZE_MASK: u8 = 0x1F;
-/// `cType` bits of the PACI's third octet.
-const PACI_CTYPE_MASK: u8 = 0x7E;
-/// `A` bit (the PACI payload's `F`) of the PACI's third octet.
-const PACI_A_MASK: u8 = 0x80;
-/// A DON step at or beyond this distance steps backward (RFC 7798 §4.6).
-const DON_BACKWARD_STEP: u32 = (u16::MAX as u32) >> 1;
-/// The DON modulus, one past the largest `u16`.
-const DON_MODULUS: u32 = (u16::MAX as u32) + 1;
-/// Shift of a header's `LayerId` in the second octet.
-const LAYER_ID_SHIFT: u32 = 3;
-/// Shift of a header's `Type` in the first octet.
-const TYPE_SHIFT: u32 = 1;
-/// Smallest number of aggregation units an AP carries (RFC 7798 §4.4.2).
+/// Width of an aggregation unit's NALU size field (RFC 7798 §4.4.2).
+pub const AP_SIZE_LEN: usize = 2;
+/// Length of the A, cType, PHSsize, F0, F1, F2 and Y fields of a PACI (RFC
+/// 7798 §4.4.4 Figure 11: 1 + 6 + 5 + 3 + 1 bits).
+pub const PACI_FIELDS_LEN: usize = 2;
+/// Largest PHES the five-bit `PHSsize` field can state (RFC 7798 §4.4.4).
+pub const PACI_PHES_MAX: usize = 31;
+
+const PACI_HEADER_LEN: usize = NAL_HEADER_LEN + PACI_FIELDS_LEN;
+const TYPE_BITS: u32 = 6;
+const LAYER_ID_BITS: u32 = 6;
+const TID_BITS: u32 = 3;
+const PHSSIZE_BITS: u32 = 5;
 const AP_UNITS_MIN: usize = 2;
-/// Index of the FU header octet after the payload header.
-const FU_HEADER_INDEX: usize = NAL_HEADER_LEN;
-/// Index of the PACI control octet after the payload header.
-const PACI_CONTROL_INDEX: usize = NAL_HEADER_LEN;
 
-/// Split a payload header (two octets) into its `F`, `Type`, `LayerId` and
-/// `TID` fields (RFC 7798 §1.1.4).
-#[must_use]
-pub fn payload_header(octets: [u8; NAL_HEADER_LEN]) -> PayloadHeader {
-    PayloadHeader {
-        forbidden: octets[0] & NAL_FORBIDDEN_MASK,
-        unit_type: (octets[0] & NAL_TYPE_MASK) >> TYPE_SHIFT,
-        layer_id: (octets[1] & NAL_LAYER_ID_MASK) >> LAYER_ID_SHIFT,
-        tid: octets[1] & NAL_TID_MASK,
-    }
-}
-
-/// The two-octet NAL unit header (RFC 7798 §1.1.4).
+/// The two-octet NAL unit header, which is also the payload header of every
+/// packet: `F` (1 bit), `Type` (6), `LayerId` (6) and `TID` (3) (RFC 7798
+/// §1.1.4 Figure 1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct PayloadHeader {
-    /// `F` bit, kept as its mask bit (0 or `0x80`).
-    pub forbidden: u8,
-    /// `nal_unit_type`.
-    pub unit_type: u8,
-    /// `nuh_layer_id`.
-    pub layer_id: u8,
-    /// `nuh_temporal_id_plus1`.
-    pub tid: u8,
+    forbidden: bool,
+    unit_type: u8,
+    layer_id: u8,
+    tid: u8,
 }
 
 impl PayloadHeader {
-    /// A header from its fields; `forbidden` is masked to its bit, `unit_type`
-    /// to six bits, `layer_id` to six bits and `tid` to three.
-    #[must_use]
-    pub fn new(forbidden: u8, unit_type: u8, layer_id: u8, tid: u8) -> Self {
-        Self {
-            forbidden: forbidden & NAL_FORBIDDEN_MASK,
-            unit_type: unit_type & (NAL_TYPE_MASK >> 1),
-            layer_id: layer_id & (NAL_LAYER_ID_MASK >> LAYER_ID_SHIFT),
-            tid: tid & NAL_TID_MASK,
-        }
+    /// A header from its fields.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::FieldOverflow`] for a value wider than its field.
+    pub fn new(forbidden: bool, unit_type: u8, layer_id: u8, tid: u8) -> Result<Self> {
+        let header = Self {
+            forbidden,
+            unit_type,
+            layer_id,
+            tid,
+        };
+        header.octets()?;
+        Ok(header)
     }
 
-    /// The two wire octets.
+    /// `F`, the `forbidden_zero_bit`.
     #[must_use]
-    pub fn octets(&self) -> [u8; NAL_HEADER_LEN] {
-        let first = (self.forbidden & NAL_FORBIDDEN_MASK)
-            | ((self.unit_type << TYPE_SHIFT) & NAL_TYPE_MASK);
-        let second =
-            ((self.layer_id << LAYER_ID_SHIFT) & NAL_LAYER_ID_MASK) | (self.tid & NAL_TID_MASK);
-        [first, second]
+    pub fn forbidden(&self) -> bool {
+        self.forbidden
     }
 
-    /// Whether `unit_type` is an IRAP picture type (BLA_W_LP..=RSV_IRAP_VCL23).
+    /// `Type`, the `nal_unit_type`.
+    #[must_use]
+    pub fn unit_type(&self) -> u8 {
+        self.unit_type
+    }
+
+    /// `LayerId`, the `nuh_layer_id`.
+    #[must_use]
+    pub fn layer_id(&self) -> u8 {
+        self.layer_id
+    }
+
+    /// `TID`, the `nuh_temporal_id_plus1`.
+    #[must_use]
+    pub fn tid(&self) -> u8 {
+        self.tid
+    }
+
+    /// Whether the type is an IRAP picture (`BLA_W_LP` to `RSV_IRAP_VCL23`,
+    /// ITU-T H.265 Table 7-1), a point where decoding can start.
     #[must_use]
     pub fn is_irap(&self) -> bool {
-        (NAL_TYPE_BLA_W_LP..=NAL_TYPE_RSV_IRAP_VCL23).contains(&self.unit_type)
+        (NAL_TYPE_IRAP_FIRST..=NAL_TYPE_IRAP_LAST).contains(&self.unit_type)
+    }
+
+    fn octets(&self) -> Result<[u8; NAL_HEADER_LEN]> {
+        let mut out = [0u8; NAL_HEADER_LEN];
+        self.write(&mut BitWriter::new(&mut out))?;
+        Ok(out)
+    }
+
+    fn write(&self, bits: &mut BitWriter<'_>) -> Result<()> {
+        bits.write_field::<Error>(u64::from(self.forbidden), 1, "HEVC F")?;
+        bits.write_field::<Error>(u64::from(self.unit_type), TYPE_BITS, "HEVC Type")?;
+        bits.write_field::<Error>(u64::from(self.layer_id), LAYER_ID_BITS, "HEVC LayerId")?;
+        bits.write_field::<Error>(u64::from(self.tid), TID_BITS, "HEVC TID")
+    }
+
+    fn with_type(self, unit_type: u8) -> Self {
+        Self { unit_type, ..self }
     }
 }
 
-/// The SDP `a=fmtp` value of an H.265 stream (RFC 7798 §7.1, §7.2.1): the
-/// payload type, then `sprop-vps`, `sprop-sps` and `sprop-pps`, each a
-/// comma-separated list of base64 NAL units, `; `-joined. A parameter with no
-/// NAL unit is left out, leaving only the payload type when there are none.
-#[must_use]
-pub fn fmtp(payload_type: u8, sprop: &SpropParameterSets<'_>) -> String {
-    let mut out = format!("{payload_type}");
-    for (name, nals) in [
-        ("sprop-vps", sprop.vps),
-        ("sprop-sps", sprop.sps),
-        ("sprop-pps", sprop.pps),
-    ] {
-        if nals.is_empty() {
-            continue;
+impl<'a> Parse<'a> for PayloadHeader {
+    type Error = Error;
+
+    /// Reads the header that leads `bytes`; what follows it is not looked at.
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        need_in(bytes, NAL_HEADER_LEN, "HEVC NAL unit header")?;
+        let mut bits = BitReader::new(bytes);
+        Ok(Self {
+            forbidden: read_flag(&mut bits, "HEVC F")?,
+            unit_type: read_u8(&mut bits, TYPE_BITS, "HEVC Type")?,
+            layer_id: read_u8(&mut bits, LAYER_ID_BITS, "HEVC LayerId")?,
+            tid: read_u8(&mut bits, TID_BITS, "HEVC TID")?,
+        })
+    }
+}
+
+impl Serialize for PayloadHeader {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        NAL_HEADER_LEN
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        need_out(buf, NAL_HEADER_LEN, "HEVC NAL unit header")?;
+        self.write(&mut BitWriter::new(buf))?;
+        Ok(NAL_HEADER_LEN)
+    }
+}
+
+fn read_flag(bits: &mut BitReader<'_>, what: &'static str) -> Result<bool> {
+    bits.read_bool(what).map_err(BitError::into_error)
+}
+
+fn read_u8(bits: &mut BitReader<'_>, width: u32, what: &'static str) -> Result<u8> {
+    let value = bits
+        .read_bits(width, what)
+        .map_err(BitError::into_error::<Error>)?;
+    u8::try_from(value).map_err(|_| invalid(what, value, "wider than one octet"))
+}
+
+fn invalid(field: &'static str, value: u64, reason: &'static str) -> Error {
+    Error::InvalidValue(InvalidValue::new(field, value, reason))
+}
+
+fn nal_unit_header(nal: &[u8]) -> Result<PayloadHeader> {
+    let header = PayloadHeader::parse(nal)?;
+    if header.unit_type > NAL_TYPE_MAX_UNIT {
+        return Err(invalid(
+            "nal_unit_type",
+            u64::from(header.unit_type),
+            "48 to 63 are payload structures, not NAL units",
+        ));
+    }
+    Ok(header)
+}
+
+/// A single NAL unit packet: the NAL unit's own header is the payload header
+/// (RFC 7798 §4.4.1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SingleNalUnit<'a> {
+    header: PayloadHeader,
+    body: &'a [u8],
+}
+
+impl<'a> SingleNalUnit<'a> {
+    /// The packet that carries `nal`, a whole NAL unit with its header.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BufferTooShort`] for a NAL unit without its two-octet header
+    /// and [`Error::InvalidValue`] for a type above [`NAL_TYPE_MAX_UNIT`].
+    pub fn new(nal: &'a [u8]) -> Result<Self> {
+        Ok(Self {
+            header: nal_unit_header(nal)?,
+            body: &nal[NAL_HEADER_LEN..],
+        })
+    }
+
+    /// The NAL unit's header.
+    #[must_use]
+    pub fn header(&self) -> PayloadHeader {
+        self.header
+    }
+
+    /// The NAL unit after its header.
+    #[must_use]
+    pub fn body(&self) -> &'a [u8] {
+        self.body
+    }
+}
+
+/// An aggregation packet: two or more NAL units of one access unit (RFC 7798
+/// §4.4.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AggregationPacket<'a> {
+    header: PayloadHeader,
+    units: Vec<&'a [u8]>,
+}
+
+impl<'a> AggregationPacket<'a> {
+    /// The packet that carries `units`, whole NAL units in decoding order. Its
+    /// header takes the `F` of any unit and the lowest `LayerId` and `TID` of
+    /// them all (RFC 7798 §4.4.2).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] for fewer than two units or a unit whose type
+    /// is above [`NAL_TYPE_MAX_UNIT`], [`Error::BufferTooShort`] for a unit
+    /// without its header and [`Error::FieldOverflow`] for one longer than the
+    /// 16-bit size field can state.
+    pub fn new(units: Vec<&'a [u8]>) -> Result<Self> {
+        let mut header: Option<PayloadHeader> = None;
+        for unit in &units {
+            let next = nal_unit_header(unit)?;
+            fit_u16(unit.len(), "HEVC AP NALU size")?;
+            header = Some(header.map_or(next, |lowest| PayloadHeader {
+                forbidden: lowest.forbidden || next.forbidden,
+                unit_type: lowest.unit_type,
+                layer_id: lowest.layer_id.min(next.layer_id),
+                tid: lowest.tid.min(next.tid),
+            }));
         }
-        out.push_str("; ");
-        out.push_str(name);
-        out.push('=');
-        for (index, nal) in nals.iter().enumerate() {
-            if index > 0 {
-                out.push(',');
+        let header = header
+            .filter(|_| units.len() >= AP_UNITS_MIN)
+            .ok_or_else(|| too_few_units(units.len()))?;
+        Ok(Self {
+            header: header.with_type(NAL_TYPE_AP),
+            units,
+        })
+    }
+
+    /// The payload header (Type 48).
+    #[must_use]
+    pub fn header(&self) -> PayloadHeader {
+        self.header
+    }
+
+    /// The NAL units in order, each with its header.
+    #[must_use]
+    pub fn units(&self) -> &[&'a [u8]] {
+        &self.units
+    }
+
+    fn parse_body(header: PayloadHeader, body: &'a [u8]) -> Result<Self> {
+        let mut reader = Reader::new(body);
+        let mut units = Vec::new();
+        while reader.remaining() > 0 {
+            let size = usize::from(reader.u16("HEVC AP NALU size")?);
+            let unit = reader.bytes(size, "HEVC AP NAL unit")?;
+            nal_unit_header(unit)?;
+            units.push(unit);
+        }
+        if units.len() < AP_UNITS_MIN {
+            return Err(too_few_units(units.len()));
+        }
+        Ok(Self { header, units })
+    }
+}
+
+fn too_few_units(count: usize) -> Error {
+    invalid(
+        "HEVC AP aggregation units",
+        count as u64,
+        "an aggregation packet carries at least two",
+    )
+}
+
+/// A fragmentation unit: part of one NAL unit (RFC 7798 §4.4.3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FragmentationUnit<'a> {
+    header: PayloadHeader,
+    start: bool,
+    end: bool,
+    fu_type: u8,
+    body: &'a [u8],
+}
+
+impl<'a> FragmentationUnit<'a> {
+    /// The payload header (Type 49, the `F`, `LayerId` and `TID` of the
+    /// fragmented NAL unit).
+    #[must_use]
+    pub fn header(&self) -> PayloadHeader {
+        self.header
+    }
+
+    /// `S`: this fragment starts the NAL unit.
+    #[must_use]
+    pub fn is_start(&self) -> bool {
+        self.start
+    }
+
+    /// `E`: this fragment ends the NAL unit.
+    #[must_use]
+    pub fn is_end(&self) -> bool {
+        self.end
+    }
+
+    /// The header of the fragmented NAL unit, rebuilt from the payload header
+    /// and `FuType`.
+    #[must_use]
+    pub fn nal_header(&self) -> PayloadHeader {
+        self.header.with_type(self.fu_type)
+    }
+
+    /// The bytes of the NAL unit this fragment carries.
+    #[must_use]
+    pub fn body(&self) -> &'a [u8] {
+        self.body
+    }
+
+    fn parse_body(header: PayloadHeader, body: &'a [u8]) -> Result<Self> {
+        need_in(body, 1, "HEVC FU header")?;
+        let mut bits = BitReader::new(body);
+        let start = read_flag(&mut bits, "HEVC FU S")?;
+        let end = read_flag(&mut bits, "HEVC FU E")?;
+        let fu_type = read_u8(&mut bits, TYPE_BITS, "HEVC FuType")?;
+        if start && end {
+            return Err(invalid(
+                "HEVC FU S and E",
+                u64::from(body[0]),
+                "a whole NAL unit is never sent in one FU",
+            ));
+        }
+        if fu_type > NAL_TYPE_MAX_UNIT {
+            return Err(invalid(
+                "HEVC FuType",
+                u64::from(fu_type),
+                "48 to 63 are payload structures, not NAL units",
+            ));
+        }
+        need_in(body, 1 + 1, "HEVC FU payload")?;
+        Ok(Self {
+            header,
+            start,
+            end,
+            fu_type,
+            body: &body[1..],
+        })
+    }
+
+    fn fu_header(&self) -> Result<u8> {
+        fu_header_octet(self.start, self.end, self.fu_type)
+    }
+}
+
+fn fu_header_octet(start: bool, end: bool, fu_type: u8) -> Result<u8> {
+    let mut octet = [0u8; 1];
+    let mut bits = BitWriter::new(&mut octet);
+    bits.write_field::<Error>(u64::from(start), 1, "HEVC FU S")?;
+    bits.write_field::<Error>(u64::from(end), 1, "HEVC FU E")?;
+    bits.write_field::<Error>(u64::from(fu_type), TYPE_BITS, "HEVC FuType")?;
+    Ok(octet[0])
+}
+
+/// The payload structures that carry NAL units, alone in a packet or inside a
+/// PACI (RFC 7798 §4.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Structure<'a> {
+    /// A single NAL unit packet (§4.4.1).
+    Single(SingleNalUnit<'a>),
+    /// An aggregation packet (§4.4.2).
+    Aggregation(AggregationPacket<'a>),
+    /// A fragmentation unit (§4.4.3).
+    Fragment(FragmentationUnit<'a>),
+}
+
+impl<'a> Structure<'a> {
+    /// The structure's RFC 7798 name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Single(_) => "single NAL unit packet",
+            Self::Aggregation(_) => "AP",
+            Self::Fragment(_) => "FU",
+        }
+    }
+
+    /// The structure's payload header.
+    #[must_use]
+    pub fn header(&self) -> PayloadHeader {
+        match self {
+            Self::Single(single) => single.header,
+            Self::Aggregation(ap) => ap.header,
+            Self::Fragment(fu) => fu.header,
+        }
+    }
+
+    fn parse_body(header: PayloadHeader, body: &'a [u8]) -> Result<Self> {
+        match header.unit_type {
+            0..=NAL_TYPE_MAX_UNIT => Ok(Self::Single(SingleNalUnit { header, body })),
+            NAL_TYPE_AP => AggregationPacket::parse_body(header, body).map(Self::Aggregation),
+            NAL_TYPE_FU => FragmentationUnit::parse_body(header, body).map(Self::Fragment),
+            other => Err(invalid(
+                "HEVC payload structure type",
+                u64::from(other),
+                "neither a NAL unit, an AP nor an FU",
+            )),
+        }
+    }
+
+    fn body_len(&self) -> usize {
+        match self {
+            Self::Single(single) => single.body.len(),
+            Self::Aggregation(ap) => ap.units.iter().map(|unit| AP_SIZE_LEN + unit.len()).sum(),
+            Self::Fragment(fu) => 1 + fu.body.len(),
+        }
+    }
+
+    fn write_body(&self, buf: &mut [u8]) -> Result<()> {
+        let mut writer = Writer::new(buf);
+        match self {
+            Self::Single(single) => writer.bytes(single.body, "HEVC NAL unit")?,
+            Self::Aggregation(ap) => {
+                for unit in &ap.units {
+                    writer.u16(
+                        fit_u16(unit.len(), "HEVC AP NALU size")?,
+                        "HEVC AP NALU size",
+                    )?;
+                    writer.bytes(unit, "HEVC AP NAL unit")?;
+                }
             }
-            out.push_str(&base64_encode(nal));
+            Self::Fragment(fu) => {
+                writer.u8(fu.fu_header()?, "HEVC FU header")?;
+                writer.bytes(fu.body, "HEVC FU payload")?;
+            }
         }
+        Ok(())
     }
-    out
 }
 
-/// The out-of-band parameter sets an H.265 SDP `a=fmtp` carries (RFC 7798
-/// §7.1): `sprop-vps`, `sprop-sps` and `sprop-pps`, each a list of NAL units.
+broadcast_core::impl_spec_display!(Structure<'_>);
+
+/// A PACI carrying packet: another structure with a payload header extension
+/// in front of it (RFC 7798 §4.4.4 Figure 11).
+///
+/// The carried structure's own header is not in the packet: `A` holds its `F`,
+/// `cType` its `Type`, and the packet's payload header its `LayerId` and
+/// `TID`. A PACI cannot carry another PACI (§4.4.4: a single NAL unit, an FU
+/// or an AP).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Paci<'a> {
+    forbidden: bool,
+    extensions: [bool; PACI_EXTENSION_FLAGS],
+    reserved_y: bool,
+    phes: &'a [u8],
+    payload: Structure<'a>,
+}
+
+const PACI_EXTENSION_FLAGS: usize = 3;
+
+impl<'a> Paci<'a> {
+    /// The packet that carries `payload` behind `phes`. `temporal_scalability`
+    /// is `F0`: the PHES starts with a TSCI (RFC 7798 §4.5).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] for a PHES longer than [`PACI_PHES_MAX`].
+    pub fn new(payload: Structure<'a>, temporal_scalability: bool, phes: &'a [u8]) -> Result<Self> {
+        if phes.len() > PACI_PHES_MAX {
+            return Err(invalid(
+                "HEVC PACI PHSsize",
+                phes.len() as u64,
+                "the five-bit field states at most 31 octets",
+            ));
+        }
+        Ok(Self {
+            forbidden: false,
+            extensions: [temporal_scalability, false, false],
+            reserved_y: false,
+            phes,
+            payload,
+        })
+    }
+
+    /// `F0`: the PHES starts with a temporal scalability support extension.
+    #[must_use]
+    pub fn temporal_scalability(&self) -> bool {
+        self.extensions[0]
+    }
+
+    /// The payload header extension structure, verbatim.
+    #[must_use]
+    pub fn phes(&self) -> &'a [u8] {
+        self.phes
+    }
+
+    /// The carried structure, its payload header restored.
+    #[must_use]
+    pub fn payload(&self) -> &Structure<'a> {
+        &self.payload
+    }
+
+    fn parse_body(header: PayloadHeader, body: &'a [u8]) -> Result<Self> {
+        need_in(body, PACI_FIELDS_LEN, "HEVC PACI fields")?;
+        let mut bits = BitReader::new(body);
+        let inner = PayloadHeader {
+            forbidden: read_flag(&mut bits, "HEVC PACI A")?,
+            unit_type: read_u8(&mut bits, TYPE_BITS, "HEVC PACI cType")?,
+            ..header
+        };
+        let phes_len = usize::from(read_u8(&mut bits, PHSSIZE_BITS, "HEVC PACI PHSsize")?);
+        let mut extensions = [false; PACI_EXTENSION_FLAGS];
+        for flag in &mut extensions {
+            *flag = read_flag(&mut bits, "HEVC PACI F0..2")?;
+        }
+        let reserved_y = read_flag(&mut bits, "HEVC PACI Y")?;
+        let rest = &body[PACI_FIELDS_LEN..];
+        need_in(rest, phes_len, "HEVC PACI PHES")?;
+        let (phes, rest) = rest.split_at(phes_len);
+        Ok(Self {
+            forbidden: header.forbidden,
+            extensions,
+            reserved_y,
+            phes,
+            payload: Structure::parse_body(inner, rest)?,
+        })
+    }
+
+    fn header(&self) -> PayloadHeader {
+        PayloadHeader {
+            forbidden: self.forbidden,
+            ..self.payload.header().with_type(NAL_TYPE_PACI)
+        }
+    }
+
+    fn write_fields(&self, buf: &mut [u8]) -> Result<()> {
+        let inner = self.payload.header();
+        let mut bits = BitWriter::new(buf);
+        bits.write_field::<Error>(u64::from(inner.forbidden), 1, "HEVC PACI A")?;
+        bits.write_field::<Error>(u64::from(inner.unit_type), TYPE_BITS, "HEVC PACI cType")?;
+        bits.write_field::<Error>(self.phes.len() as u64, PHSSIZE_BITS, "HEVC PACI PHSsize")?;
+        for flag in self.extensions {
+            bits.write_field::<Error>(u64::from(flag), 1, "HEVC PACI F0..2")?;
+        }
+        bits.write_field::<Error>(u64::from(self.reserved_y), 1, "HEVC PACI Y")
+    }
+}
+
+/// One RTP packet's H.265 payload (RFC 7798 §4.4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Payload<'a> {
+    /// A single NAL unit packet, an AP or an FU.
+    Structure(Structure<'a>),
+    /// One of those behind a payload header extension.
+    Paci(Paci<'a>),
+}
+
+impl Payload<'_> {
+    /// The payload structure's RFC 7798 name.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Structure(structure) => structure.name(),
+            Self::Paci(_) => "PACI",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(Payload<'_>);
+
+impl<'a> Parse<'a> for Payload<'a> {
+    type Error = Error;
+
+    fn parse(bytes: &'a [u8]) -> Result<Self> {
+        let header = PayloadHeader::parse(bytes)?;
+        let body = &bytes[NAL_HEADER_LEN..];
+        if header.unit_type == NAL_TYPE_PACI {
+            Paci::parse_body(header, body).map(Self::Paci)
+        } else {
+            Structure::parse_body(header, body).map(Self::Structure)
+        }
+    }
+}
+
+impl Serialize for Payload<'_> {
+    type Error = Error;
+
+    fn serialized_len(&self) -> usize {
+        match self {
+            Self::Structure(structure) => NAL_HEADER_LEN + structure.body_len(),
+            Self::Paci(paci) => PACI_HEADER_LEN + paci.phes.len() + paci.payload.body_len(),
+        }
+    }
+
+    fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        let len = self.serialized_len();
+        need_out(buf, len, "HEVC RTP payload")?;
+        let (head, body) = buf[..len].split_at_mut(NAL_HEADER_LEN);
+        match self {
+            Self::Structure(structure) => {
+                structure.header().serialize_into(head)?;
+                structure.write_body(body)?;
+            }
+            Self::Paci(paci) => {
+                paci.header().serialize_into(head)?;
+                let (fields, rest) = body.split_at_mut(PACI_FIELDS_LEN);
+                paci.write_fields(fields)?;
+                let (phes, rest) = rest.split_at_mut(paci.phes.len());
+                phes.copy_from_slice(paci.phes);
+                paci.payload.write_body(rest)?;
+            }
+        }
+        Ok(len)
+    }
+}
+
+/// The payload of an aggregation packet that carries `nals` (RFC 7798
+/// §4.4.2).
+///
+/// # Errors
+///
+/// As [`AggregationPacket::new`].
+pub fn ap<N: AsRef<[u8]>>(nals: &[N]) -> Result<Vec<u8>> {
+    let units = nals.iter().map(AsRef::as_ref).collect();
+    Payload::Structure(Structure::Aggregation(AggregationPacket::new(units)?)).try_to_bytes()
+}
+
+/// One FU packet's share of a NAL unit (RFC 7798 §4.4.3): the octets that lead
+/// the payload and the range of the NAL unit that follows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct FuFragment {
+    /// The payload header and the FU header.
+    pub head: [u8; FU_HEADER_LEN],
+    /// Where this fragment's bytes sit in the NAL unit passed to [`fu`] (the
+    /// NAL unit header is never part of a fragment).
+    pub range: Range<usize>,
+}
+
+/// Split one NAL unit into FU fragments of at most `budget` body bytes each
+/// (RFC 7798 §4.4.3).
+///
+/// # Errors
+///
+/// [`Error::BufferTooShort`] for a NAL unit without its two-octet header, and
+/// [`Error::InvalidValue`] for a zero `budget`, a type above
+/// [`NAL_TYPE_MAX_UNIT`], or a NAL unit that fits one fragment: a whole NAL
+/// unit is sent as a single NAL unit packet, never as one FU.
+pub fn fu(nal: &[u8], budget: usize) -> Result<Vec<FuFragment>> {
+    let header = nal_unit_header(nal)?;
+    if budget == 0 {
+        return Err(invalid(
+            "HEVC FU budget",
+            0,
+            "a fragment needs at least one body byte",
+        ));
+    }
+    let body_len = nal.len() - NAL_HEADER_LEN;
+    if body_len <= budget {
+        return Err(invalid(
+            "HEVC FU budget",
+            budget as u64,
+            "the NAL unit fits one packet and must not be fragmented",
+        ));
+    }
+    let [first, second] = header.with_type(NAL_TYPE_FU).octets()?;
+    let chunks = super::chunks(body_len, budget);
+    let last = chunks.len() - 1;
+    chunks
+        .into_iter()
+        .enumerate()
+        .map(|(n, body)| {
+            Ok(FuFragment {
+                head: [
+                    first,
+                    second,
+                    fu_header_octet(n == 0, n == last, header.unit_type)?,
+                ],
+                range: body.start + NAL_HEADER_LEN..body.end + NAL_HEADER_LEN,
+            })
+        })
+        .collect()
+}
+
+/// The parameter sets an H.265 `a=fmtp` carries out of band, each a list of
+/// NAL units (RFC 7798 §7.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct SpropParameterSets<'a> {
@@ -198,668 +745,36 @@ impl<'a> SpropParameterSets<'a> {
     pub fn new(vps: &'a [&'a [u8]], sps: &'a [&'a [u8]], pps: &'a [&'a [u8]]) -> Self {
         Self { vps, sps, pps }
     }
-
-    /// No parameter sets.
-    #[must_use]
-    pub fn none() -> Self {
-        Self::default()
-    }
 }
 
-/// The payload of a single NAL unit packet (RFC 7798 §4.4.1): the two-octet
-/// payload header, the conditional DONL, and the NAL unit payload data.
-///
-/// `don` is whether `sprop-max-don-diff` is greater than 0 (the DONL field
-/// MUST be present then and MUST NOT be present otherwise).
-///
-/// # Errors
-///
-/// [`Error::InvalidValue`] when `don` is set and `nal` is too short to hold
-/// its header and the DONL, or [`Error::InvalidValue`] for an empty NAL.
-pub fn single(nal: &[u8], don: Option<u16>) -> Result<Vec<u8>> {
-    if nal.len() < NAL_HEADER_LEN {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                NAL_HEADER_LEN,
-                nal.len(),
-                "HEVC NAL unit header",
-            ),
-        ));
-    }
-    let mut out = Vec::with_capacity(nal.len() + if don.is_some() { DON_LEN } else { 0 });
-    out.extend_from_slice(&nal[..NAL_HEADER_LEN]);
-    if let Some(don) = don {
-        out.extend_from_slice(&don.to_be_bytes());
-    }
-    out.extend_from_slice(&nal[NAL_HEADER_LEN..]);
-    Ok(out)
-}
-
-/// One aggregation unit of an AP: a single NAL unit, optionally with the DOND
-/// field before it (RFC 7798 §4.4.2 Figure 5 and Figure 8).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct AggregationUnit {
-    nal: Vec<u8>,
-    dond: Option<u8>,
-}
-
-impl AggregationUnit {
-    /// A unit without a DOND field (the first unit of the packet, or any unit
-    /// when `sprop-max-don-diff` is 0).
-    #[must_use]
-    pub fn new(nal: Vec<u8>) -> Self {
-        Self { nal, dond: None }
-    }
-
-    /// A unit after the first: its DON is the preceding unit's plus `dond + 1`
-    /// modulo 65536.
-    #[must_use]
-    pub fn with_dond(nal: Vec<u8>, dond: u8) -> Self {
-        Self {
-            nal,
-            dond: Some(dond),
-        }
-    }
-
-    /// The NAL unit, including its two-octet header.
-    #[must_use]
-    pub fn nal(&self) -> &[u8] {
-        &self.nal
-    }
-
-    /// The `DOND` field, when the unit carries one.
-    #[must_use]
-    pub fn dond(&self) -> Option<u8> {
-        self.dond
-    }
-}
-
-/// The payload of an aggregation packet (RFC 7798 §4.4.2): the payload header
-/// with Type 48, the conditional DONL, and two or more aggregation units.
-///
-/// The header's `F` is set if any NAL's is, its `LayerId` the lowest of the
-/// units, its `TID` the lowest of the units, as §4.4.2 requires.
-///
-/// # Errors
-///
-/// [`Error::InvalidValue`] for fewer than two units, an empty unit, or a NAL
-/// longer than the 16-bit size field can state; [`Error::BufferTooShort`] for a
-/// unit shorter than its two-octet NAL header.
-pub fn ap(units: &[AggregationUnit], don: Option<u16>) -> Result<Vec<u8>> {
-    if units.len() < AP_UNITS_MIN {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "h265_ap_units",
-            units.len() as u64,
-            "an aggregation packet carries two or more aggregation units",
-        )));
-    }
-    let mut forbidden = 0u8;
-    let mut layer_id = u8::MAX;
-    let mut tid = u8::MAX;
-    let mut total = NAL_HEADER_LEN + if don.is_some() { DON_LEN } else { 0 };
-    for (position, unit) in units.iter().enumerate() {
-        if unit.nal.len() < NAL_HEADER_LEN {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    NAL_HEADER_LEN,
-                    unit.nal.len(),
-                    "HEVC NAL unit header",
-                ),
-            ));
-        }
-        let header = payload_header([unit.nal[0], unit.nal[1]]);
-        forbidden |= header.forbidden;
-        layer_id = layer_id.min(header.layer_id);
-        tid = tid.min(header.tid);
-        let dond_len = usize::from(position > 0 && unit.dond.is_some());
-        total += dond_len + AP_SIZE_LEN + unit.nal.len();
-    }
-    let mut out = Vec::with_capacity(total);
-    let head = PayloadHeader::new(
-        forbidden,
-        NAL_TYPE_AP,
-        if layer_id == u8::MAX { 0 } else { layer_id },
-        if tid == u8::MAX { 0 } else { tid },
-    );
-    out.extend_from_slice(&head.octets());
-    if let Some(don) = don {
-        out.extend_from_slice(&don.to_be_bytes());
-    }
-    for (position, unit) in units.iter().enumerate() {
-        if position > 0
-            && let Some(dond) = unit.dond
-        {
-            out.push(dond);
-        }
-        let size = u16::try_from(unit.nal.len()).map_err(|_| {
-            Error::InvalidValue(InvalidValue::new(
-                "h265_ap_nal_size",
-                unit.nal.len() as u64,
-                "exceeds the 16-bit NALU size field",
-            ))
-        })?;
-        out.extend_from_slice(&size.to_be_bytes());
-        out.extend_from_slice(&unit.nal);
-    }
-    Ok(out)
-}
-
-/// One FU packet's share of a fragmented NAL unit (RFC 7798 §4.4.3): the
-/// payload header (Type 49, the NAL's F/LayerId/TID), the FU header and the
-/// fragment body.
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct FuFragment {
-    header: [u8; NAL_HEADER_LEN],
-    fu_header: u8,
-    range: Range<usize>,
-    first: bool,
-    last: bool,
-}
-
-impl FuFragment {
-    /// The payload header: the fragmented NAL's F, LayerId and TID, Type 49.
-    #[must_use]
-    pub fn header(&self) -> [u8; NAL_HEADER_LEN] {
-        self.header
-    }
-
-    /// The FU header: `S`, `E` and the fragmented NAL's `FuType`.
-    #[must_use]
-    pub fn fu_header(&self) -> u8 {
-        self.fu_header
-    }
-
-    /// Where this fragment's bytes sit in the NAL passed to [`fu`] (the
-    /// two-octet NAL header is never part of a fragment).
-    #[must_use]
-    pub fn range(&self) -> Range<usize> {
-        self.range.clone()
-    }
-
-    /// Whether this is the NAL's first fragment (`S` set).
-    #[must_use]
-    pub fn is_first(&self) -> bool {
-        self.first
-    }
-
-    /// Whether this is the NAL's last fragment (`E` set).
-    #[must_use]
-    pub fn is_last(&self) -> bool {
-        self.last
-    }
-}
-
-/// The payload of one FU packet carrying `fragment` (RFC 7798 §4.4.3): the
-/// payload header, the FU header, the DONL when `don` is given and `S` is set,
-/// and the fragment bytes.
-///
-/// `don` MUST be `Some` on the first fragment and `None` on later ones when
-/// `sprop-max-don-diff` is greater than 0 (RFC 7798 §4.4.3).
-///
-/// # Errors
-///
-/// [`Error::InvalidValue`] when `don` is given on a fragment that does not
-/// start the NAL unit, or when the fragment's range lies beyond `nal`.
-pub fn fu_payload(nal: &[u8], fragment: &FuFragment, don: Option<u16>) -> Result<Vec<u8>> {
-    if don.is_some() && !fragment.first {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "h265_fu_don",
-            u64::from(fragment.fu_header),
-            "the DONL field is present only on an FU with S set",
-        )));
-    }
-    if fragment.range.end > nal.len() {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "h265_fu_range",
-            fragment.range.end as u64,
-            "fragment range lies beyond the NAL unit",
-        )));
-    }
-    let body_len = fragment.range.len();
-    let mut out =
-        Vec::with_capacity(FU_HEADER_LEN + if don.is_some() { DON_LEN } else { 0 } + body_len);
-    out.extend_from_slice(&fragment.header);
-    out.push(fragment.fu_header);
-    if let Some(don) = don {
-        out.extend_from_slice(&don.to_be_bytes());
-    }
-    out.extend_from_slice(&nal[fragment.range.clone()]);
-    Ok(out)
-}
-
-const fn fu_type_of(header: PayloadHeader) -> u8 {
-    header.unit_type
-}
-
-/// Split one NAL unit into FU fragments of at most `budget` body bytes each
-/// (RFC 7798 §4.4.3).
-///
-/// A NAL unit whose body is at most `budget` bytes is returned as one fragment
-/// with both `S` and `E` set, which RFC 7798 §4.4.3 does not allow as an FU:
-/// the caller puts such a NAL in a single NAL unit packet instead.
-///
-/// # Errors
-///
-/// [`Error::BufferTooShort`] for a NAL shorter than its two-octet header, and
-/// [`Error::InvalidValue`] for a zero `budget`.
-pub fn fu(nal: &[u8], budget: usize) -> Result<Vec<FuFragment>> {
-    if nal.len() < NAL_HEADER_LEN {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                NAL_HEADER_LEN,
-                nal.len(),
-                "HEVC NAL unit header",
-            ),
-        ));
-    }
-    if budget == 0 {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "h265_fu_budget",
-            0,
-            "a fragment needs at least one body byte",
-        )));
-    }
-    let header = payload_header([nal[0], nal[1]]);
-    let fu_hdr = PayloadHeader::new(header.forbidden, NAL_TYPE_FU, header.layer_id, header.tid);
-    let fu_header_octets = fu_hdr.octets();
-    let fu_type = fu_type_of(header);
-    let chunks = super::chunks(nal.len() - NAL_HEADER_LEN, budget);
-    let count = chunks.len();
-    Ok(chunks
-        .into_iter()
-        .enumerate()
-        .map(|(f, body)| {
-            let first = f == 0;
-            let last = f == count - 1;
-            let mut fu_header = fu_type;
-            if first {
-                fu_header |= FU_START_MASK;
-            }
-            if last {
-                fu_header |= FU_END_MASK;
-            }
-            FuFragment {
-                header: fu_header_octets,
-                fu_header,
-                range: body.start + NAL_HEADER_LEN..body.end + NAL_HEADER_LEN,
-                first,
-                last,
-            }
-        })
-        .collect())
-}
-
-/// The payload of a PACI packet (RFC 7798 §4.4.4): the payload header with
-/// Type 50, the `A`/`cType`/`PHSsize`/`F0..2`/`Y` octet, the PHES (`phes`,
-/// whose length is `PHSsize`) and the inner packet's bytes after its own
-/// two-octet header.
-///
-/// The inner payload may be a single NAL unit packet, an FU or an AP (RFC 7798
-/// §4.4.4.1); its two-octet header is not repeated: its `F` bit becomes `A`,
-/// its `Type` becomes `cType`, and its `LayerId`/`TID` are copied into the
-/// PACI's payload header. The PHES is carried verbatim; only the TSCI extension
-/// (`F0`, §4.5) is defined by the RFC.
-///
-/// # Errors
-///
-/// [`Error::BufferTooShort`] for an inner payload shorter than its two-octet
-/// header, and [`Error::InvalidValue`] for a PHES longer than
-/// [`PACI_PHES_MAX`] octets.
-pub fn paci(inner: &[u8], phes: &[u8]) -> Result<Vec<u8>> {
-    if inner.len() < NAL_HEADER_LEN {
-        return Err(Error::BufferTooShort(
-            broadcast_core::error::BufferTooShort::new(
-                NAL_HEADER_LEN,
-                inner.len(),
-                "HEVC inner payload header",
-            ),
-        ));
-    }
-    if phes.len() > PACI_PHES_MAX {
-        return Err(Error::InvalidValue(InvalidValue::new(
-            "h265_paci_phssize",
-            phes.len() as u64,
-            "PACI PHSsize is at most 32 octets",
-        )));
-    }
-    let header = payload_header([inner[0], inner[1]]);
-    let mut out = Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner.len() - NAL_HEADER_LEN);
-    let paci_hdr = PayloadHeader::new(0, NAL_TYPE_PACI, header.layer_id, header.tid);
-    out.extend_from_slice(&paci_hdr.octets());
-    let a_bit = if header.forbidden != 0 {
-        PACI_A_MASK
-    } else {
-        0
-    };
-    let phes_len = u8::try_from(phes.len()).map_err(|_| {
-        Error::InvalidValue(InvalidValue::new(
-            "h265_paci_phssize",
-            phes.len() as u64,
-            "PACI PHSsize is at most 32 octets",
-        ))
-    })?;
-    let third =
-        a_bit | ((header.unit_type << 1) & PACI_CTYPE_MASK) | (phes_len & PACI_PHSSIZE_MASK);
-    out.push(third);
-    out.extend_from_slice(phes);
-    out.extend_from_slice(&inner[NAL_HEADER_LEN..]);
-    Ok(out)
-}
-
-/// One parsed RFC 7798 payload: a single NAL unit packet (§4.4.1), an
-/// aggregation packet (§4.4.2), a fragmentation unit (§4.4.3) or a PACI
-/// carrying packet (§4.4.4, its PHES kept verbatim and its inner payload
-/// unwrapped).
-#[derive(Debug, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub enum Payload {
-    /// A single NAL unit packet: the two-octet payload header, the
-    /// conditional DONL and the NAL payload data (the unit without its
-    /// header).
-    Single {
-        /// The two payload header octets.
-        header: [u8; NAL_HEADER_LEN],
-        /// The DONL field, when `sprop-max-don-diff` is greater than 0.
-        don: Option<u16>,
-        /// The payload data after the header and DONL.
-        body: Vec<u8>,
-    },
-    /// An aggregation packet: its payload header, conditional DONL and
-    /// aggregation units.
-    Aggregation {
-        /// The two payload header octets (Type 48).
-        header: [u8; NAL_HEADER_LEN],
-        /// The DONL field, when `sprop-max-don-diff` is greater than 0.
-        don: Option<u16>,
-        /// The aggregation units in order.
-        units: Vec<AggregationUnit>,
-    },
-    /// A fragmentation unit: its payload header, the FU header, the DONL on
-    /// a starting fragment and the fragment bytes.
-    Fragment {
-        /// The two payload header octets (Type 49).
-        header: [u8; NAL_HEADER_LEN],
-        /// The FU header (`S`, `E`, `FuType`).
-        fu_header: u8,
-        /// The DONL field: `Some` only on a starting fragment under
-        /// `sprop-max-don-diff` greater than 0.
-        don: Option<u16>,
-        /// The fragment body.
-        body: Vec<u8>,
-    },
-    /// A PACI carrying packet: its payload header, the A/cType/PHSsize/F/Y
-    /// octet, the PHES and the unwrapped inner payload.
-    Paci {
-        /// The payload header octets (Type 50).
-        header: [u8; NAL_HEADER_LEN],
-        /// The A/cType/PHSsize/F0..2/Y octet.
-        control: u8,
-        /// The payload header extension structure, verbatim.
-        phes: Vec<u8>,
-        /// The inner payload with its two-octet header restored.
-        inner: Box<Payload>,
-    },
-}
-
-impl Payload {
-    /// The RFC 7798 payload structure's token.
-    #[must_use]
-    pub fn name(&self) -> &'static str {
-        match self {
-            Self::Single { .. } => "single",
-            Self::Aggregation { .. } => "aggregation",
-            Self::Fragment { .. } => "fragment",
-            Self::Paci { .. } => "paci",
-        }
-    }
-
-    /// Parse a payload under the `sprop-max-don-diff` regime `use_don`
-    /// (whether it is greater than 0, so DONL/DOND are present).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::BufferTooShort`] or [`Error::InvalidValue`] for a payload
-    /// that does not fit its structure.
-    pub fn parse(payload: &[u8], use_don: bool) -> Result<Self> {
-        if payload.len() < NAL_HEADER_LEN {
-            return Err(Error::BufferTooShort(
-                broadcast_core::error::BufferTooShort::new(
-                    NAL_HEADER_LEN,
-                    payload.len(),
-                    "HEVC payload header",
-                ),
-            ));
-        }
-        let header = [payload[0], payload[1]];
-        let unit_type = payload_header(header).unit_type;
-        match unit_type {
-            NAL_TYPE_AP => {
-                let mut off = NAL_HEADER_LEN;
-                let don = if use_don {
-                    let value = payload
-                        .get(off..off + DON_LEN)
-                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
-                        .ok_or_else(|| short(off + DON_LEN, payload.len(), "HEVC AP DONL"))?;
-                    off += DON_LEN;
-                    Some(value)
-                } else {
-                    None
-                };
-                let mut units = Vec::new();
-                while off < payload.len() {
-                    let dond = if use_don && !units.is_empty() {
-                        let value = *payload
-                            .get(off)
-                            .ok_or_else(|| short(off + 1, payload.len(), "HEVC AP DOND"))?;
-                        off += 1;
-                        Some(value)
-                    } else {
-                        None
-                    };
-                    let size = payload
-                        .get(off..off + AP_SIZE_LEN)
-                        .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
-                        .ok_or_else(|| short(off + AP_SIZE_LEN, payload.len(), "HEVC AP size"))?;
-                    off += AP_SIZE_LEN;
-                    let nal = payload
-                        .get(off..off + size)
-                        .ok_or_else(|| short(off + size, payload.len(), "HEVC AP NAL"))?
-                        .to_vec();
-                    off += size;
-                    units.push(match dond {
-                        Some(dond) => AggregationUnit::with_dond(nal, dond),
-                        None => AggregationUnit::new(nal),
-                    });
-                }
-                Ok(Self::Aggregation { header, don, units })
-            }
-            NAL_TYPE_FU => {
-                if payload.len() < FU_HEADER_LEN {
-                    return Err(short(FU_HEADER_LEN, payload.len(), "HEVC FU header"));
-                }
-                let fu_header = payload[FU_HEADER_INDEX];
-                let mut off = FU_HEADER_LEN;
-                let don = if use_don && fu_header & FU_START_MASK != 0 {
-                    let value = payload
-                        .get(off..off + DON_LEN)
-                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
-                        .ok_or_else(|| short(off + DON_LEN, payload.len(), "HEVC FU DONL"))?;
-                    off += DON_LEN;
-                    Some(value)
-                } else {
-                    None
-                };
-                Ok(Self::Fragment {
-                    header,
-                    fu_header,
-                    don,
-                    body: payload[off..].to_vec(),
-                })
-            }
-            NAL_TYPE_PACI => {
-                if payload.len() < PACI_HEADER_LEN {
-                    return Err(short(PACI_HEADER_LEN, payload.len(), "HEVC PACI header"));
-                }
-                let control = payload[PACI_CONTROL_INDEX];
-                let phs_size = usize::from(control & PACI_PHSSIZE_MASK);
-                if phs_size > PACI_PHES_MAX {
-                    return Err(Error::InvalidValue(InvalidValue::new(
-                        "h265_paci_phssize",
-                        phs_size as u64,
-                        "PACI PHSsize is at most 32 octets",
-                    )));
-                }
-                let phes = payload
-                    .get(PACI_HEADER_LEN..PACI_HEADER_LEN + phs_size)
-                    .ok_or_else(|| short(PACI_HEADER_LEN + phs_size, payload.len(), "PACI PHES"))?
-                    .to_vec();
-                let inner_type = (control & PACI_CTYPE_MASK) >> 1;
-                let forbidden = if control & PACI_A_MASK != 0 {
-                    NAL_FORBIDDEN_MASK
-                } else {
-                    0
-                };
-                let mut inner = Vec::with_capacity(payload.len() - PACI_HEADER_LEN);
-                inner.push(forbidden | ((inner_type << 1) & NAL_TYPE_MASK));
-                inner.push(payload[1] & (NAL_LAYER_ID_MASK | NAL_TID_MASK));
-                inner.extend_from_slice(&payload[PACI_HEADER_LEN + phs_size..]);
-                let inner = Self::parse(&inner, use_don)?;
-                Ok(Self::Paci {
-                    header,
-                    control,
-                    phes,
-                    inner: Box::new(inner),
-                })
-            }
-            _ => {
-                let mut off = NAL_HEADER_LEN;
-                let don = if use_don {
-                    let value = payload
-                        .get(off..off + DON_LEN)
-                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
-                        .ok_or_else(|| short(off + DON_LEN, payload.len(), "HEVC DONL"))?;
-                    off += DON_LEN;
-                    Some(value)
-                } else {
-                    None
-                };
-                Ok(Self::Single {
-                    header,
-                    don,
-                    body: payload[off..].to_vec(),
-                })
-            }
-        }
-    }
-
-    /// The wire bytes of this payload (the exact inverse of [`Self::parse`]).
-    ///
-    /// # Errors
-    ///
-    /// [`Error::InvalidValue`] when a NAL unit is longer than the 16-bit AP
-    /// size field can state, or a PACI PHES exceeds [`PACI_PHES_MAX`].
-    pub fn to_bytes(&self) -> Result<Vec<u8>> {
-        match self {
-            Self::Single { header, don, body } => {
-                let mut out = Vec::with_capacity(NAL_HEADER_LEN + DON_LEN + body.len());
-                out.extend_from_slice(header);
-                if let Some(don) = don {
-                    out.extend_from_slice(&don.to_be_bytes());
-                }
-                out.extend_from_slice(body);
-                Ok(out)
-            }
-            Self::Aggregation { header, don, units } => {
-                let mut out = Vec::new();
-                out.extend_from_slice(header);
-                if let Some(don) = don {
-                    out.extend_from_slice(&don.to_be_bytes());
-                }
-                for (position, unit) in units.iter().enumerate() {
-                    if position > 0
-                        && let Some(dond) = unit.dond()
-                    {
-                        out.push(dond);
-                    }
-                    let size = u16::try_from(unit.nal().len()).map_err(|_| {
-                        Error::InvalidValue(InvalidValue::new(
-                            "h265_ap_nal_size",
-                            unit.nal().len() as u64,
-                            "exceeds the 16-bit NALU size field",
-                        ))
-                    })?;
-                    out.extend_from_slice(&size.to_be_bytes());
-                    out.extend_from_slice(unit.nal());
-                }
-                Ok(out)
-            }
-            Self::Fragment {
-                header,
-                fu_header,
-                don,
-                body,
-            } => {
-                let mut out = Vec::with_capacity(FU_HEADER_LEN + DON_LEN + body.len());
-                out.extend_from_slice(header);
-                out.push(*fu_header);
-                if let Some(don) = don {
-                    out.extend_from_slice(&don.to_be_bytes());
-                }
-                out.extend_from_slice(body);
-                Ok(out)
-            }
-            Self::Paci {
-                header,
-                control,
-                phes,
-                inner,
-            } => {
-                if phes.len() > PACI_PHES_MAX {
-                    return Err(Error::InvalidValue(InvalidValue::new(
-                        "h265_paci_phssize",
-                        phes.len() as u64,
-                        "PACI PHSsize is at most 32 octets",
-                    )));
-                }
-                let inner_bytes = inner.to_bytes()?;
-                let mut out = Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner_bytes.len());
-                out.push(RTP_PAYLOAD_PACI_TYPE_OCTET);
-                out.push(header[1]);
-                out.push(*control);
-                out.extend_from_slice(phes);
-                out.extend_from_slice(&inner_bytes[NAL_HEADER_LEN..]);
-                Ok(out)
-            }
-        }
-    }
-}
-
-broadcast_core::impl_spec_display!(Payload);
-
-fn short(need: usize, have: usize, what: &'static str) -> Error {
-    Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(need, have, what))
+/// The SDP `a=fmtp` value of an H.265 stream (RFC 7798 §7.1, §7.2.1): the
+/// payload type, a space, then `sprop-vps`, `sprop-sps` and `sprop-pps`, each
+/// a comma-separated list of base64 NAL units, `; `-joined. A parameter with
+/// no NAL unit is left out; `None` when there is no parameter to state, since
+/// an `a=fmtp` line then has nothing to say.
+#[must_use]
+pub fn fmtp(payload_type: u8, sprop: &SpropParameterSets<'_>) -> Option<String> {
+    let parameters: Vec<String> = [
+        ("sprop-vps", sprop.vps),
+        ("sprop-sps", sprop.sps),
+        ("sprop-pps", sprop.pps),
+    ]
+    .into_iter()
+    .filter(|(_, nals)| !nals.is_empty())
+    .map(|(name, nals)| {
+        let values: Vec<String> = nals.iter().map(|nal| base64_encode(nal)).collect();
+        format!("{name}={}", values.join(","))
+    })
+    .collect();
+    (!parameters.is_empty()).then(|| format!("{payload_type} {}", parameters.join("; ")))
 }
 
 const GAP_WHAT: &str = "H.265 access unit with a lost RTP packet";
-const MALFORMED_WHAT: &str = "H.265 packet with a malformed payload";
-
-/// What one decoded payload is: the NAL units it contributed, or a fragment.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Decoded {
-    Nals(Vec<Vec<u8>>),
-    Fragment {
-        header: [u8; NAL_HEADER_LEN],
-        body: Vec<u8>,
-        first: bool,
-        ends: bool,
-        don: Option<u16>,
-    },
-}
+const MALFORMED_WHAT: &str = "H.265 access unit with a malformed RTP payload";
 
 /// One access unit read back from its RTP packets.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct AccessUnit {
     /// The raw 32-bit RTP timestamp of the unit's packets (RFC 3550 §5.1).
     pub timestamp: u32,
@@ -869,17 +784,20 @@ pub struct AccessUnit {
     pub nals: Vec<Vec<u8>>,
 }
 
-/// Reassemble access units from whole RTP packets in transmission order, with
-/// `sprop-max-don-diff` equal to 0: single NAL unit packets, APs, FUs and PACI
-/// packets (RFC 7798 §4.4, §6).
+/// Reassemble access units from whole RTP packets in sequence order: single
+/// NAL unit packets, APs, FU runs, and any of them in a PACI (RFC 7798 §4.4,
+/// §6). The stream must not carry decoding order numbers (see the
+/// [module documentation](self#not-supported)).
 ///
 /// A unit ends at a marker bit or a timestamp change. A sequence-number gap
-/// discards the unit under construction (and any open FU run) unless that unit
-/// is already complete, so one lost packet costs exactly the unit it damaged.
-/// A malformed payload (an AP whose size fields overrun it, an FU shorter than
-/// its headers, an FU with both `S` and `E` set, a continuation FU with no
-/// start) discards the unit under construction and is reported as damage; the
-/// stream continues. A fragmented NAL unit is delivered only whole.
+/// discards what was collected of the unit under construction (and any open FU
+/// run) unless that unit is already complete (no FU run open and a timestamp
+/// other than the arriving packet's). A packet with an empty payload is
+/// received, not lost: it advances the sequence tracking and carries no media.
+/// A malformed payload, or one of a type RFC 7798 does not define (51 to 63),
+/// costs its whole access unit: every packet of that timestamp is discarded
+/// rather than delivered with a NAL unit missing. A continuation FU with no
+/// preceding start is skipped.
 ///
 /// # Errors
 ///
@@ -888,530 +806,54 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
     reassemble_reporting(packets).map(|reassembly| reassembly.units)
 }
 
-/// [`reassemble`], with a [`Damage`] report for every access unit a lost or
-/// malformed packet cost.
+/// [`reassemble`], with a [`Damage`] report for every access unit a malformed
+/// payload or a sequence-number gap cost.
 ///
 /// # Errors
 ///
 /// As [`reassemble`].
 pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit>> {
-    nal::reassemble_with(packets, GAP_WHAT, parse_payload, |timestamp, nals| {
+    nal::reassemble_with(packets, GAP_WHAT, payload_step, |timestamp, nals| {
         AccessUnit {
             timestamp,
-            is_sync: nals_are_sync(&nals),
+            is_sync: nals
+                .iter()
+                .any(|nal| PayloadHeader::parse(nal).is_ok_and(|header| header.is_irap())),
             nals,
         }
     })
 }
 
-fn nals_are_sync(nals: &[Vec<u8>]) -> bool {
-    nals.iter().any(|nal| {
-        nal.get(..NAL_HEADER_LEN)
-            .is_some_and(|h| payload_header([h[0], h[1]]).is_irap())
-    })
-}
-
-fn parse_payload(context: &ParseContext<'_>, damage: &mut Vec<Damage>) -> Result<PayloadStep> {
-    let mut malformed = false;
-    let DecodedPacket { decoded, .. } = decode_one(context.payload, false, &mut malformed)?;
-    match decoded {
-        Ok(Decoded::Nals(nals)) if nals.is_empty() => Ok(PayloadStep::Skip),
-        Ok(Decoded::Nals(nals)) => Ok(PayloadStep::Nals(nals)),
-        Ok(Decoded::Fragment {
-            header,
-            first,
-            ends,
-            ..
-        }) => {
-            let body = nal::FragmentBody::Payload(FU_HEADER_LEN..context.payload.len());
-            if first {
-                Ok(PayloadStep::FragmentStart {
-                    header: nal::FragHeader::Two(header),
-                    body,
-                    ends,
-                })
-            } else {
-                Ok(PayloadStep::Fragment { body, ends })
-            }
-        }
-        Err(()) => {
-            damage.push(unit_dropped(MALFORMED_WHAT, context.index));
-            Ok(PayloadStep::Skip)
-        }
-    }
-}
-
-/// The result of decoding one payload: `Err(())` is malformed.
-type DecodeOutcome = core::result::Result<Decoded, ()>;
-
-/// One decoded payload with the DONL/DOND fields it carried, if any: the
-/// first unit's DONL and each later aggregation unit's DOND.
-#[derive(Debug, Clone)]
-struct DecodedPacket {
-    decoded: DecodeOutcome,
-    don: Option<(u16, Vec<u8>)>,
-}
-
-/// The decoding order fields of one payload: its DONL and DOND list.
-type DonFields = (u16, Vec<u8>);
-
-fn decode_one(payload: &[u8], use_don: bool, malformed: &mut bool) -> Result<DecodedPacket> {
-    if payload.len() < NAL_HEADER_LEN {
-        *malformed = true;
-        return Ok(DecodedPacket {
-            decoded: Err(()),
-            don: None,
-        });
-    }
-    let header = payload_header([payload[0], payload[1]]);
-    Ok(match header.unit_type {
-        NAL_TYPE_AP => {
-            let Some((cleaned, don)) = strip_aggregate_don(payload, use_don) else {
-                *malformed = true;
-                return Ok(DecodedPacket {
-                    decoded: Err(()),
-                    don: None,
-                });
-            };
-            let mut malformed_ap = false;
-            let decoded = decode_ap(&cleaned, &mut malformed_ap);
-            *malformed |= malformed_ap;
-            DecodedPacket { decoded, don }
-        }
-        NAL_TYPE_FU => {
-            let Some((cleaned, don)) = strip_fu_don(payload, use_don) else {
-                *malformed = true;
-                return Ok(DecodedPacket {
-                    decoded: Err(()),
-                    don: None,
-                });
-            };
-            let mut malformed_fu = false;
-            let decoded = decode_fu(&cleaned, &mut malformed_fu);
-            *malformed |= malformed_fu;
-            DecodedPacket { decoded, don }
-        }
-        NAL_TYPE_PACI => {
-            let mut inner_malformed = false;
-            let packet = decode_paci(payload, use_don, &mut inner_malformed);
-            *malformed |= inner_malformed;
-            packet
-        }
-        t if t > NAL_TYPE_PACI => {
-            *malformed = true;
-            DecodedPacket {
-                decoded: Err(()),
-                don: None,
-            }
-        }
-        _ => {
-            let Some((cleaned, don)) = strip_unit_don(payload, use_don) else {
-                *malformed = true;
-                return Ok(DecodedPacket {
-                    decoded: Err(()),
-                    don: None,
-                });
-            };
-            let mut nal = Vec::with_capacity(cleaned.len());
-            nal.extend_from_slice(&cleaned[..NAL_HEADER_LEN]);
-            nal.extend_from_slice(&cleaned[NAL_HEADER_LEN..]);
-            DecodedPacket {
-                decoded: Ok(Decoded::Nals(alloc::vec![nal])),
-                don,
-            }
-        }
-    })
-}
-
-fn strip_unit_don(payload: &[u8], use_don: bool) -> Option<(Vec<u8>, Option<DonFields>)> {
-    if !use_don {
-        return Some((payload.to_vec(), None));
-    }
-    if payload.len() < NAL_HEADER_LEN + DON_LEN {
-        return None;
-    }
-    let don = u16::from_be_bytes([payload[NAL_HEADER_LEN], payload[NAL_HEADER_LEN + 1]]);
-    let mut cleaned = Vec::with_capacity(payload.len() - DON_LEN);
-    cleaned.extend_from_slice(&payload[..NAL_HEADER_LEN]);
-    cleaned.extend_from_slice(&payload[NAL_HEADER_LEN + DON_LEN..]);
-    Some((cleaned, Some((don, Vec::new()))))
-}
-
-fn strip_aggregate_don(payload: &[u8], use_don: bool) -> Option<(Vec<u8>, Option<DonFields>)> {
-    if !use_don {
-        return Some((payload.to_vec(), None));
-    }
-    if payload.len() < NAL_HEADER_LEN + DON_LEN {
-        return None;
-    }
-    let first = u16::from_be_bytes([payload[NAL_HEADER_LEN], payload[NAL_HEADER_LEN + 1]]);
-    let mut off = NAL_HEADER_LEN + DON_LEN;
-    let mut cleaned = Vec::with_capacity(payload.len() - DON_LEN);
-    cleaned.extend_from_slice(&payload[..NAL_HEADER_LEN]);
-    let mut donds = Vec::new();
-    let mut first_unit = true;
-    while off < payload.len() {
-        if !first_unit {
-            donds.push(*payload.get(off)?);
-            off += 1;
-        }
-        if off + AP_SIZE_LEN > payload.len() {
-            return None;
-        }
-        let size = usize::from(u16::from_be_bytes([payload[off], payload[off + 1]]));
-        let end = off.checked_add(AP_SIZE_LEN)?.checked_add(size)?;
-        if end > payload.len() {
-            return None;
-        }
-        cleaned.extend_from_slice(&payload[off..end]);
-        off = end;
-        first_unit = false;
-    }
-    Some((cleaned, Some((first, donds))))
-}
-
-fn strip_fu_don(payload: &[u8], use_don: bool) -> Option<(Vec<u8>, Option<DonFields>)> {
-    if payload.len() < FU_HEADER_LEN {
-        return None;
-    }
-    if !use_don || payload[FU_HEADER_INDEX] & FU_START_MASK == 0 {
-        return Some((payload.to_vec(), None));
-    }
-    if payload.len() < FU_HEADER_LEN + DON_LEN {
-        return None;
-    }
-    let don = u16::from_be_bytes([payload[FU_HEADER_LEN], payload[FU_HEADER_LEN + 1]]);
-    let mut cleaned = Vec::with_capacity(payload.len() - DON_LEN);
-    cleaned.extend_from_slice(&payload[..FU_HEADER_LEN]);
-    cleaned.extend_from_slice(&payload[FU_HEADER_LEN + DON_LEN..]);
-    Some((cleaned, Some((don, Vec::new()))))
-}
-
-fn decode_ap(cleaned: &[u8], malformed: &mut bool) -> DecodeOutcome {
-    let mut off = NAL_HEADER_LEN;
-    let mut nals = Vec::new();
-    while off < cleaned.len() {
-        if off + AP_SIZE_LEN > cleaned.len() {
-            *malformed = true;
-            return Err(());
-        }
-        let size = usize::from(u16::from_be_bytes([cleaned[off], cleaned[off + 1]]));
-        off += AP_SIZE_LEN;
-        let end = off + size;
-        if end > cleaned.len() || size < NAL_HEADER_LEN {
-            *malformed = true;
-            return Err(());
-        }
-        nals.push(cleaned[off..end].to_vec());
-        off = end;
-    }
-    if nals.len() < AP_UNITS_MIN {
-        *malformed = true;
-        return Err(());
-    }
-    Ok(Decoded::Nals(nals))
-}
-
-fn decode_fu(cleaned: &[u8], malformed: &mut bool) -> DecodeOutcome {
-    if cleaned.len() < FU_HEADER_LEN {
-        *malformed = true;
-        return Err(());
-    }
-    let header = payload_header([cleaned[0], cleaned[1]]);
-    let fu_header = cleaned[FU_HEADER_INDEX];
-    let first = fu_header & FU_START_MASK != 0;
-    let ends = fu_header & FU_END_MASK != 0;
-    let fu_type = fu_header & FU_TYPE_MASK;
-    if first && ends {
-        *malformed = true;
-        return Err(());
-    }
-    let body = &cleaned[FU_HEADER_LEN..];
-    if body.is_empty() {
-        *malformed = true;
-        return Err(());
-    }
-    let rebuilt = PayloadHeader::new(header.forbidden, fu_type, header.layer_id, header.tid);
-    Ok(Decoded::Fragment {
-        header: rebuilt.octets(),
-        body: body.to_vec(),
-        first,
-        ends,
-        don: None,
-    })
-}
-
-fn decode_paci(payload: &[u8], use_don: bool, malformed: &mut bool) -> DecodedPacket {
-    let fail = || DecodedPacket {
-        decoded: Err(()),
-        don: None,
-    };
-    if payload.len() < PACI_HEADER_LEN {
-        *malformed = true;
-        return fail();
-    }
-    let third = payload[PACI_CONTROL_INDEX];
-    let phs_size = usize::from(third & PACI_PHSSIZE_MASK);
-    if phs_size > PACI_PHES_MAX || payload.len() < PACI_HEADER_LEN + phs_size {
-        *malformed = true;
-        return fail();
-    }
-    let inner_type = (third & PACI_CTYPE_MASK) >> 1;
-    let forbidden = if third & PACI_A_MASK != 0 {
-        NAL_FORBIDDEN_MASK
-    } else {
-        0
-    };
-    let mut inner = Vec::with_capacity(payload.len() - PACI_HEADER_LEN);
-    inner.push(forbidden | ((inner_type << 1) & NAL_TYPE_MASK));
-    inner.push(payload[1] & (NAL_LAYER_ID_MASK | NAL_TID_MASK));
-    inner.extend_from_slice(&payload[PACI_HEADER_LEN + phs_size..]);
-    match decode_one(&inner, use_don, &mut false) {
-        Ok(decoded) => decoded,
+fn payload_step<'a>(
+    context: &ParseContext<'a>,
+    damage: &mut Vec<Damage>,
+) -> Result<PayloadStep<'a>> {
+    let structure = match Payload::parse(context.payload) {
+        Ok(Payload::Structure(structure)) => structure,
+        Ok(Payload::Paci(paci)) => paci.payload,
         Err(_) => {
-            *malformed = true;
-            fail()
+            damage.push(unit_dropped(MALFORMED_WHAT, context.index));
+            return Ok(PayloadStep::Unsupported);
         }
-    }
-}
-
-/// One NAL unit placed by its absolute decoding order number.
-struct Reordered {
-    abs_don: i64,
-    order: u64,
-    nal: Vec<u8>,
-}
-
-/// Reassemble access units from whole RTP packets when `sprop-max-don-diff` is
-/// greater than 0: every packet carries DONL/DOND fields and the packets may
-/// arrive out of decoding order (RFC 7798 §4.6, §6).
-///
-/// Each packet's NAL units are parsed as in [`reassemble_reporting`], and each
-/// NAL unit's `AbsDon` is derived from its DON as §4.6 states. The units are
-/// held in the de-packetisation buffer. `max_don_diff` is the SDP's
-/// `sprop-max-don-diff` and `max_nalus` is the buffer bound in NAL units
-/// (`sprop-depack-buf-nalus`): while the buffer holds more than `max_nalus` NAL
-/// units, or the span between its greatest and smallest `AbsDon` is at least
-/// `max_don_diff`, it releases the one with the smallest `AbsDon`. At the end
-/// of the packets everything held is released, in increasing `AbsDon` order,
-/// ties kept in transmission order.
-///
-/// Each released NAL unit is delivered in the access unit of its own RTP
-/// timestamp. A unit is delivered once it is complete: when a packet carrying
-/// a different timestamp arrives after its last packet was received (its
-/// higher-timestamp units cannot arrive later in a monotonic timestamp
-/// stream), or, when a timestamp repeats out of order, when releasing a unit
-/// has passed every packet received so far. The final units are delivered at
-/// the end, by timestamp.
-///
-/// A malformed packet, or one whose required DONL/DOND is missing, is reported
-/// as damage and skipped.
-///
-/// # Errors
-///
-/// The RTP header's own error for an unparseable packet.
-pub fn reassemble_with_don(
-    packets: &[Vec<u8>],
-    max_don_diff: u16,
-    max_nalus: usize,
-) -> Result<Reassembly<AccessUnit>> {
-    let mut damage: Vec<Damage> = Vec::new();
-    let mut held: Vec<Reordered> = Vec::new();
-    let mut units: Vec<AccessUnit> = Vec::new();
-    let mut cur_ts: Option<u32> = None;
-    let mut last_ts: u32 = 0;
-    let mut cur_nals: Vec<(i64, u64, Vec<u8>)> = Vec::new();
-    let mut fu_buf: Vec<u8> = Vec::new();
-    let mut fu_active = false;
-    let mut fu_expected: u16 = 0;
-    let mut fu_abs: i64 = 0;
-    let mut last_seq: Option<u16> = None;
-    let mut don_state = DonState::default();
-    let mut order: u64 = 0;
-
-    for (index, pkt) in packets.iter().enumerate() {
-        let hdr = crate::header::RtpPacket::parse(pkt)?;
-        let payload = hdr.payload;
-        let sequence = hdr.sequence_number.get();
-        let gap = last_seq.is_some_and(|previous| previous.wrapping_add(1) != sequence);
-        last_seq = Some(sequence);
-        if gap {
-            if fu_active || !cur_nals.is_empty() {
-                damage.push(unit_dropped(GAP_WHAT, index));
-            }
-            fu_buf.clear();
-            fu_active = false;
-            cur_nals.clear();
+    };
+    Ok(match structure {
+        Structure::Single(single) => {
+            let mut nal = Vec::with_capacity(NAL_HEADER_LEN + single.body.len());
+            nal.extend_from_slice(&single.header.octets()?);
+            nal.extend_from_slice(single.body);
+            PayloadStep::Nals(alloc::vec![nal])
         }
-        if payload.is_empty() {
-            continue;
+        Structure::Aggregation(ap) => {
+            PayloadStep::Nals(ap.units.iter().map(|unit| unit.to_vec()).collect())
         }
-        if let Some(ts) = cur_ts
-            && ts != hdr.timestamp
-        {
-            finish_unit(&mut units, &mut cur_nals, ts);
-        }
-        cur_ts = Some(hdr.timestamp);
-        last_ts = hdr.timestamp;
-        let mut malformed = false;
-        let DecodedPacket {
-            decoded,
-            don: don_fields,
-        } = decode_one(payload, true, &mut malformed)?;
-        let (decoded, don_fields) = match decoded {
-            Ok(decoded) => (decoded, don_fields),
-            Err(()) => {
-                damage.push(unit_dropped(MALFORMED_WHAT, index));
-                continue;
-            }
-        };
-        match decoded {
-            Decoded::Nals(nals) => {
-                let Some((first_don, donds)) = don_fields else {
-                    damage.push(unit_dropped(MALFORMED_WHAT, index));
-                    continue;
-                };
-                let mut don = first_don;
-                for (n, nal) in nals.into_iter().enumerate() {
-                    let abs = don_state.observe(don);
-                    if n > 0
-                        && let Some(&dond) = donds.get(n - 1)
-                    {
-                        don = don.wrapping_add(u16::from(dond)).wrapping_add(1);
-                    }
-                    order += 1;
-                    held.push(Reordered {
-                        abs_don: abs,
-                        order,
-                        nal,
-                    });
-                }
-            }
-            Decoded::Fragment {
-                header,
-                body,
-                first,
-                ends,
-                don,
-            } => {
-                if first {
-                    let Some(don_value) = don else {
-                        damage.push(unit_dropped(MALFORMED_WHAT, index));
-                        continue;
-                    };
-                    fu_abs = don_state.observe(don_value);
-                    fu_buf.clear();
-                    fu_buf.extend_from_slice(&header);
-                    fu_buf.extend_from_slice(&body);
-                    if ends {
-                        let nal = core::mem::take(&mut fu_buf);
-                        fu_active = false;
-                        order += 1;
-                        held.push(Reordered {
-                            abs_don: fu_abs,
-                            order,
-                            nal,
-                        });
-                    } else {
-                        fu_active = true;
-                        fu_expected = sequence.wrapping_add(1);
-                    }
-                } else if fu_active && sequence == fu_expected {
-                    fu_buf.extend_from_slice(&body);
-                    if ends {
-                        let nal = core::mem::take(&mut fu_buf);
-                        fu_active = false;
-                        order += 1;
-                        held.push(Reordered {
-                            abs_don: fu_abs,
-                            order,
-                            nal,
-                        });
-                    } else {
-                        fu_expected = sequence.wrapping_add(1);
-                    }
-                }
-            }
-        }
-        held.sort_by_key(|r| (r.abs_don, r.order));
-        while ready(&held, max_don_diff, max_nalus) {
-            let r = held.remove(0);
-            cur_nals.push((r.abs_don, r.order, r.nal));
-        }
-        if hdr.marker && !fu_active {
-            finish_unit(&mut units, &mut cur_nals, hdr.timestamp);
-            cur_ts = None;
-        }
-    }
-    held.sort_by_key(|r| (r.abs_don, r.order));
-    for r in held {
-        cur_nals.push((r.abs_don, r.order, r.nal));
-    }
-    if let Some(ts) = cur_ts {
-        finish_unit(&mut units, &mut cur_nals, ts);
-    } else if !cur_nals.is_empty() {
-        finish_unit(&mut units, &mut cur_nals, last_ts);
-    }
-    Ok(Reassembly { units, damage })
-}
-
-/// Whether the de-packetisation buffer holds more than `max_nalus` units, or
-/// a span of at least `max_don_diff` between its smallest and greatest
-/// `AbsDon`; `held` is sorted by `AbsDon`.
-fn ready(held: &[Reordered], max_don_diff: u16, max_nalus: usize) -> bool {
-    if held.len() > max_nalus {
-        return true;
-    }
-    match (held.first(), held.last()) {
-        (Some(min), Some(max)) => max.abs_don - min.abs_don >= i64::from(max_don_diff),
-        _ => false,
-    }
-}
-
-fn finish_unit(units: &mut Vec<AccessUnit>, cur_nals: &mut Vec<(i64, u64, Vec<u8>)>, ts: u32) {
-    if cur_nals.is_empty() {
-        return;
-    }
-    cur_nals.sort_by_key(|(abs, order, _)| (*abs, *order));
-    let nals: Vec<Vec<u8>> = cur_nals.drain(..).map(|(_, _, nal)| nal).collect();
-    units.push(AccessUnit {
-        timestamp: ts,
-        is_sync: nals_are_sync(&nals),
-        nals,
-    });
-}
-
-/// The DON arithmetic of RFC 7798 §4.6: `AbsDon` from the previous DON and
-/// `AbsDon`.
-#[derive(Default)]
-struct DonState {
-    last: Option<u16>,
-    abs: i64,
-}
-
-impl DonState {
-    fn observe(&mut self, don: u16) -> i64 {
-        let abs = match self.last {
-            None => i64::from(don),
-            Some(prev) => {
-                let step = if don == prev {
-                    0
-                } else if don > prev {
-                    if don - prev < DON_BACKWARD_STEP as u16 {
-                        i64::from(don - prev)
-                    } else {
-                        -(i64::from(prev) + i64::from(DON_MODULUS as u16) - i64::from(don))
-                    }
-                } else if prev - don >= DON_BACKWARD_STEP as u16 {
-                    i64::from(DON_MODULUS as u16) - i64::from(prev) + i64::from(don)
-                } else {
-                    -(i64::from(prev) - i64::from(don))
-                };
-                self.abs + step
-            }
-        };
-        self.last = Some(don);
-        self.abs = abs;
-        abs
-    }
+        Structure::Fragment(fu) if fu.start => PayloadStep::FragmentStart {
+            header: FragHeader::Two(fu.nal_header().octets()?),
+            body: fu.body,
+            ends: fu.end,
+        },
+        Structure::Fragment(fu) => PayloadStep::Fragment {
+            body: fu.body,
+            ends: fu.end,
+        },
+    })
 }

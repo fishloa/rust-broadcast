@@ -40,17 +40,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut idr = vec![0x28, 0x01];
     idr.extend((0..1800u32).map(|i| (i % 251) as u8));
 
-    let aggregate = h265::ap(
-        &[
-            h265::AggregationUnit::new(vps.clone()),
-            h265::AggregationUnit::new(sps.clone()),
-            h265::AggregationUnit::new(pps.clone()),
-        ],
-        None,
-    )?;
-    let mut payloads = vec![aggregate];
+    let mut payloads = vec![h265::ap(&[&vps, &sps, &pps])?];
     for fragment in h265::fu(&idr, BUDGET)? {
-        payloads.push(h265::fu_payload(&idr, &fragment, None)?);
+        payloads.push([&fragment.head[..], &idr[fragment.range]].concat());
     }
     let last = payloads.len() - 1;
     let packets = payloads
