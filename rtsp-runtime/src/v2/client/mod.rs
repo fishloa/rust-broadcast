@@ -1,24 +1,7 @@
 //! The RTSP 2.0 client engine (RFC 7826): requests, pipelining, the state of each session,
 //! keep-alive and reconnection, without a socket and without a clock.
 //!
-//! A [`Client`] talks to one server over at most one connection at a time, and may have several
-//! sessions, which outlive the connection. The host
-//!
-//! 1. opens a connection and says so with [`on_connected`](Client::on_connected),
-//! 2. does what [`poll`](Client::poll) returns until it returns nothing, after every call,
-//! 3. passes received bytes to [`on_data`](Client::on_data) and the end of the connection to
-//!    [`on_closed`](Client::on_closed),
-//! 4. calls [`on_deadline`](Client::on_deadline) at [`next_deadline`](Client::next_deadline), and
-//! 5. reads [`next_event`](Client::next_event) until it returns nothing.
-//!
-//! # What this client reports
-//!
-//! [`Event::Damage`] says what was left out: junk between messages, a response that no request
-//! waits for, a header that is broken or that RFC 7826 makes mandatory and is missing, a `Session`
-//! that is not the one asked about, a changed session timeout, a stream whose transport cannot be
-//! used, a request of the server, a message cut off by the end of the connection. Playback goes on
-//! after each of them. What stays an error is a received stream that cannot be followed any more:
-//! a header block or a backlog over the caller's limit, and a message the codec refuses.
+//! The host's side of it, and what works, is described in [`crate::v2`].
 
 mod answer;
 mod config;
@@ -81,7 +64,18 @@ enum KeepAlive {
     Options,
 }
 
-/// The client side of RTSP 2.0 for one server. See the [module](self).
+/// The client side of RTSP 2.0 for one server: at most one connection at a time, and sessions that
+/// outlive it. [`crate::v2`] shows how a host drives it.
+///
+/// # What it reports
+///
+/// [`Event::Damage`] says what was left out: junk between messages, a response that no request waits
+/// for, a header that is broken or that RFC 7826 makes mandatory and is missing, a `Session` that is
+/// not the one asked about, a changed session timeout, a stream whose transport cannot be used, a
+/// request of the server, a message cut off by the end of the connection. Playback goes on after each
+/// of them, unless [`ClientConfig::with_damage_policy`] says otherwise. What stays an error is a
+/// received stream that cannot be followed any more: a header block or a backlog over the caller's
+/// limit, and a message the codec refuses. It ends the connection and keeps the sessions.
 #[derive(Debug)]
 pub struct Client {
     config: ClientConfig,
