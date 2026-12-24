@@ -13,6 +13,7 @@ mod client_review;
 mod client_sessions;
 mod client_state;
 mod gstreamer;
+mod gstreamer_client;
 mod host;
 mod hostile;
 mod properties;

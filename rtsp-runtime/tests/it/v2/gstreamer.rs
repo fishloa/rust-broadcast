@@ -36,38 +36,41 @@ use super::host::{config, interleaved, uri};
 
 const REQUIRE: &str = "REQUIRE_GSTREAMER";
 const PYTHON_ENV: &str = "RUST_BROADCAST_GST_PYTHON";
-const HANG_GUARD: Duration = Duration::from_secs(30);
+pub const HANG_GUARD: Duration = Duration::from_secs(30);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(2);
 /// Several timeouts, so that several keep-alives are needed.
 const HOLD: Duration = Duration::from_secs(7);
 const FRAMES: usize = 5;
 
-fn server_script() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/gstreamer/server.py")
-}
+const SERVER_SCRIPT: &str = "server.py";
 
-fn command(python: &OsString, scratch: &Scratch) -> Command {
+pub fn command(python: &OsString, script: &str, scratch: &Scratch) -> Command {
+    let scripts = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/oracle/gstreamer");
     let mut command = Command::new(python);
     command
         .arg("-I")
-        .arg(server_script())
+        .arg(scripts.join(script))
         .env("GST_REGISTRY", scratch.join("registry.bin"));
     command
 }
 
-fn python() -> Option<OsString> {
+/// The Python that can run `script`.
+pub fn python(script: &str) -> Option<OsString> {
     let python = match std::env::var_os(PYTHON_ENV) {
         Some(_) => tool("gst-python"),
         None => tool("python3"),
     };
     let scratch = scratch_dir("gstreamer-probe");
-    let probe = output_bounded(command(&python, &scratch).arg("--probe"), HANG_GUARD);
+    let probe = output_bounded(
+        command(&python, script, &scratch).arg("--probe"),
+        HANG_GUARD,
+    );
     let found = match probe {
         Ok(output) if output.status.success() && output.stdout.starts_with(b"GStreamer") => {
             Ok(python)
         }
         Ok(output) => Err(format!(
-            "{python:?} cannot run GStreamer's RTSP server ({PYTHON_ENV} names another Python): {}",
+            "{python:?} cannot run GStreamer in {script} ({PYTHON_ENV} names another Python): {}",
             String::from_utf8_lossy(&output.stderr)
                 .lines()
                 .last()
@@ -107,7 +110,7 @@ struct Server {
 }
 
 /// The value of `"name": value` in a flat JSON object.
-fn field(line: &str, name: &str) -> Option<String> {
+pub fn field(line: &str, name: &str) -> Option<String> {
     let (_, value) = line.split_once(&format!("\"{name}\": "))?;
     let value = value.split([',', '}']).next()?;
     Some(value.trim_matches('"').to_owned())
@@ -117,7 +120,7 @@ impl Server {
     fn start(python: &OsString) -> Self {
         let scratch = scratch_dir("gstreamer-server");
         let mut process = spawn_group(
-            command(python, &scratch)
+            command(python, SERVER_SCRIPT, &scratch)
                 .arg("--session-timeout")
                 .arg(SESSION_TIMEOUT.as_secs().to_string())
                 .stdin(Stdio::piped())
@@ -322,7 +325,9 @@ impl Player {
 
 /// Plays two streams past several session timeouts, and tears the session down.
 fn plays_two_streams(startup: Startup) {
-    let Some(python) = python() else { return };
+    let Some(python) = python(SERVER_SCRIPT) else {
+        return;
+    };
     let server = Server::start(&python);
     let mut player = Player::new(&server);
     let (aggregate, streams) = player.describe(&server);
@@ -433,7 +438,9 @@ fn two_streams_set_up_in_a_pipeline_play_past_the_session_timeout() {
 /// session, so it is the keep-alive that holds it.
 #[test]
 fn without_the_keep_alive_the_server_ends_a_paused_session() {
-    let Some(python) = python() else { return };
+    let Some(python) = python(SERVER_SCRIPT) else {
+        return;
+    };
     let server = Server::start(&python);
     let mut player = Player::new(&server);
     let (aggregate, streams) = player.describe(&server);
@@ -456,7 +463,9 @@ fn without_the_keep_alive_the_server_ends_a_paused_session() {
 /// server where it is now.
 #[test]
 fn a_paused_session_goes_on_over_a_new_connection() {
-    let Some(python) = python() else { return };
+    let Some(python) = python(SERVER_SCRIPT) else {
+        return;
+    };
     let server = Server::start(&python);
     let mut player = Player::new(&server);
     let (aggregate, streams) = player.describe(&server);
