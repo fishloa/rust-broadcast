@@ -5,8 +5,8 @@ use core::time::Duration;
 
 use super::reader::{HeaderFault, Reader, header_value};
 use super::value::DeltaSeconds;
-use crate::rfc2326_lex::scan;
-use crate::rfc2326_lex::{PARAM_SEP, VALUE_SEP};
+use crate::lex::scan;
+use crate::lex::{PARAM_SEP, VALUE_SEP};
 
 /// The session timeout when the server names none (RFC 7826 §18.49).
 pub const DEFAULT_SESSION_TIMEOUT: Duration = Duration::from_secs(60);

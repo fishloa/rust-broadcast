@@ -12,6 +12,7 @@ mod io_timeouts;
 mod k2_server;
 mod limits;
 mod no_handroll_guard;
+mod one_message_parse;
 mod secret_debug;
 mod send_sync;
 mod session_edge_cases;

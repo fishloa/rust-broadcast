@@ -6,9 +6,9 @@ use core::fmt;
 use super::range::{TimeRange, UtcTime};
 use super::reader::{HeaderFault, Reader, header_value, open_token, quoted, set_once, write_list};
 use super::value::{Decimal, ExtensionToken, writable};
-use crate::rfc2326_lex::is_token;
-use crate::rfc2326_lex::scan;
-use crate::rfc2326_lex::{RANGE_SEP, VALUE_SEP};
+use crate::lex::is_token;
+use crate::lex::scan;
+use crate::lex::{RANGE_SEP, VALUE_SEP};
 
 const SPAN_SEP: char = ':';
 

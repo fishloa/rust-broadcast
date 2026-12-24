@@ -4,9 +4,9 @@ use core::fmt;
 use core::time::Duration;
 
 use super::reader::{HeaderFault, Reader, header_value, quoted};
-use crate::rfc2326_lex::VALUE_SEP;
-use crate::rfc2326_lex::scan;
-use crate::rfc2326_lex::{has_ctl, is_token};
+use crate::lex::VALUE_SEP;
+use crate::lex::scan;
+use crate::lex::{has_ctl, is_token};
 
 const DECIMAL_RADIX: u32 = 10;
 /// Fraction digits of `POS-FLOAT`, `npt-sec` and `utc-clock` (§20.1, §20.2.1).

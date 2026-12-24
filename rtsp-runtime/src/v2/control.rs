@@ -13,8 +13,8 @@ use super::value::{
     CSeq, DeltaSeconds, ExtensionToken, Parameter, read_decimal, writable, write_fraction,
 };
 use crate::StatusCode;
-use crate::rfc2326_lex::scan::{self, Cursor};
-use crate::rfc2326_lex::{PARAM_SEP, VALUE_SEP};
+use crate::lex::scan::{self, Cursor};
+use crate::lex::{PARAM_SEP, VALUE_SEP};
 
 /// A feature tag (RFC 7826 §4.5, registered in §22.1). Tags are compared as written.
 #[non_exhaustive]

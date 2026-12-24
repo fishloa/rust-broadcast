@@ -8,8 +8,8 @@ use super::reader::{HeaderFault, Reader, header_value, open_token, write_list};
 use super::value::{
     ExtensionToken, LONG_DIGITS, LONG_MAX, read_decimal, read_fraction, write_fraction,
 };
-use crate::rfc2326_lex::scan;
-use crate::rfc2326_lex::{RANGE_SEP, VALUE_SEP};
+use crate::lex::scan;
+use crate::lex::{RANGE_SEP, VALUE_SEP};
 
 const TIME_SEP: char = ':';
 const DECIMAL_POINT: char = '.';
@@ -576,9 +576,7 @@ impl ExtensionRange {
         let RangeFormat::Extension(format) = RangeFormat::try_from(format)? else {
             return Err(HeaderFault::Conflict("extension-format"));
         };
-        if value
-            .is_some_and(|value| crate::rfc2326_lex::has_ctl(value) || !scan::is_range_value(value))
-        {
+        if value.is_some_and(|value| crate::lex::has_ctl(value) || !scan::is_range_value(value)) {
             return Err(HeaderFault::Syntax("range-value"));
         }
         Ok(Self {

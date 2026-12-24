@@ -42,7 +42,7 @@ Shared, each with one implementation used by both versions:
 
 - **Inbound framer** (extracted). `$` frames are identical in both versions (§14). Today the loop exists twice, in the
   client and in the tokio server codec. It becomes one crate-private `Framer`: head cap, resynchronisation, parse once.
-- **Field lexer** (`rfc2326_lex`, renamed `lex`). The `token` set and LWS rules are the same (§20.1). A quoted-pair is
+- **Field lexer** (`lex`). The `token` set and LWS rules are the same (§20.1). A quoted-pair is
   not: 2.0 escapes only `\` and `"`, so its `scan` module reads quoted-strings itself.
 - **Message codec** `rtsp-types`; `Method`, `StatusCode`; `RtspLimits`; `broadcast-auth`; TLS; `sdp`; `interleaved`.
 - **401 retry**, extracted so that both clients call it.

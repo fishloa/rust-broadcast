@@ -8,8 +8,8 @@ use broadcast_core::error::{InvalidField, LimitExceeded, WireError};
 use broadcast_core::len::check_limit;
 
 use super::limits::HeaderLimits;
-use crate::rfc2326_lex::LIST_SEP;
-use crate::rfc2326_lex::scan::{self, QuoteFault};
+use crate::lex::LIST_SEP;
+use crate::lex::scan::{self, QuoteFault};
 
 /// The headers this module has a type for (RFC 7826 §18). Names compare without case (§20).
 #[non_exhaustive]

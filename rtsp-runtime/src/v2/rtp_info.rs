@@ -10,8 +10,8 @@ use super::reader::{
     set_once, write_list,
 };
 use super::value::Parameter;
-use crate::rfc2326_lex::scan::{self, Cursor};
-use crate::rfc2326_lex::{PARAM_SEP, VALUE_SEP};
+use crate::lex::scan::{self, Cursor};
+use crate::lex::{PARAM_SEP, VALUE_SEP};
 
 const URL: &str = "url";
 const SSRC: &str = "ssrc";

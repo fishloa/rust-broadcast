@@ -6,9 +6,9 @@ use core::net::{Ipv4Addr, Ipv6Addr};
 use core::num::NonZeroU32;
 
 use super::reader::{HeaderFault, Reader, header_value, quote_fault, quoted, set_once, write_list};
-use crate::rfc2326_lex::is_token;
-use crate::rfc2326_lex::scan;
-use crate::rfc2326_lex::{LIST_SEP, PARAM_SEP, RANGE_SEP, SLASH, VALUE_SEP};
+use crate::lex::is_token;
+use crate::lex::scan;
+use crate::lex::{LIST_SEP, PARAM_SEP, RANGE_SEP, SLASH, VALUE_SEP};
 
 const PROTOCOL: &str = "RTP";
 const TCP: &str = "TCP";
