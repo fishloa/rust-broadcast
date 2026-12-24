@@ -359,6 +359,46 @@ fn the_end_of_a_connection_lets_the_next_request_in_the_session_go_on() {
     assert_eq!(bench.server.state(session), Some(SessionState::Ready));
 }
 
+/// Whatever ends the connection that has the turn: the host, too much input, or time.
+#[test]
+fn the_turn_passes_on_however_a_connection_ends() {
+    for reason in [
+        ConnectionEnd::Host,
+        ConnectionEnd::Overrun,
+        ConnectionEnd::Incomplete,
+    ] {
+        let transport = limits().engine.transport.with_max_inbound_bytes(1000);
+        let engine = limits().engine.with_transport(transport);
+        let bounds = limits().with_engine(engine).with_max_queued_requests(2);
+        let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
+        let mut bench = Bench::new(counted(config));
+        bench.accept(1);
+        let (_, id) = bench.ready(1, 1);
+        bench.accept(2);
+        bench.send(1, &request("PLAY", MOVIE, 1, &id));
+        bench.send(2, &request("TEARDOWN", MOVIE, 2, &id));
+        assert_eq!(bench.responses(2), []);
+        match reason {
+            ConnectionEnd::Host => bench.server.disconnect(conn(1), bench.now).unwrap(),
+            ConnectionEnd::Overrun => {
+                bench.send(1, "OPTIONS * RTSP/2.0\nCSeq: 3");
+                bench.feed(1, &[b'x'; 1001]);
+            }
+            _ => {
+                bench.feed(1, b"OPT");
+                bench.wait(Duration::from_secs(10));
+            }
+        }
+        let got = bench.responses(2);
+        assert_eq!(got.last().map(|got| got.status), Some(200), "{reason}");
+        let ended = bench.events().into_iter().find_map(|event| match event {
+            ServerEvent::Disconnected { reason, .. } => Some(reason),
+            _ => None,
+        });
+        assert_eq!(ended, Some(reason));
+    }
+}
+
 /// A client that keeps one connection busy does not keep another one from its turn.
 #[test]
 fn a_waiting_connection_goes_before_the_next_request_of_the_first() {
@@ -504,6 +544,25 @@ fn a_pipeline_is_bound_by_the_setup_that_makes_the_session() {
     assert_ne!(got.session(), Some(&*id), "a new session");
 }
 
+/// The number of a connection may come again, and the same identifier on it is another binding.
+#[test]
+fn a_binding_goes_with_its_connection() {
+    let mut bench = Bench::connected();
+    let id = bench.ask(1, &pipelined(&setup(0, TCP), "5"));
+    let id = id.session().unwrap().to_owned();
+    bench.server.on_closed(conn(1), bench.now).unwrap();
+    bench.accept(1);
+    let other = bench.ask(1, &pipelined(&setup(0, TCP), "5"));
+    let other = other.session().unwrap().to_owned();
+    assert_ne!(other, id);
+    bench.ask(1, &request("TEARDOWN", MOVIE, 1, &id));
+    let got = bench.ask(
+        1,
+        &pipelined(&format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 2\n"), "5"),
+    );
+    assert_eq!((got.status, got.session()), (200, Some(&*other)));
+}
+
 /// "A binding MUST NOT be created, if the request failed to create an RTSP session."
 #[test]
 fn a_pipeline_whose_setup_fails_has_no_session() {
@@ -573,6 +632,52 @@ fn a_100_goes_out_every_five_seconds_for_each_request_that_waits() {
     assert!(got.iter().all(|got| got.status == 200));
 }
 
+/// A 100 is in RTSP 2.0 and has a CSeq, so a request in 1.0 and one without a number get none.
+#[test]
+fn a_100_is_for_requests_that_can_have_one() {
+    let mut bench = Bench::connected();
+    for text in [
+        &*format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"),
+        "OPTIONS * RTSP/1.0\nCSeq: 2",
+        "OPTIONS * RTSP/2.0\nX: 3",
+        "OPTIONS * RTSP/3.0\nCSeq: 4",
+    ] {
+        bench.send(1, text);
+    }
+    bench.wait(Duration::from_secs(5));
+    let got: Vec<_> = bench
+        .responses(1)
+        .iter()
+        .map(super::bench::Got::cseq)
+        .collect();
+    assert_eq!(got, [1, 4]);
+    bench.serve();
+    let got: Vec<_> = bench.responses(1).iter().map(|got| got.status).collect();
+    assert_eq!(got, [200, 505, 400, 505]);
+}
+
+/// What follows the last request of a connection is not looked at while that waits.
+#[test]
+fn nothing_behind_the_last_request_is_read() {
+    let mut bench = Bench::connected();
+    let describe = format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\n");
+    for (first, second, answers) in [
+        ("\r\n", "OPTIONS * RTSP/2.0\nX: y\r\n\r\n", 2),
+        ("Connection: close\r\n\r\n", "", 1),
+    ] {
+        let options = "OPTIONS * RTSP/2.0\r\nCSeq: 2\r\n\r\n".repeat(20);
+        let all = format!("{describe}{first}{second}$\0\0\x01a{options}");
+        bench.feed(1, all.as_bytes());
+        assert_eq!(bench.pending(), 1);
+        assert_eq!(bench.responses(1), []);
+        assert!(bench.stopped.is_empty());
+        bench.serve();
+        assert_eq!(bench.responses(1).len(), answers);
+        assert!(bench.closed.remove(&conn(1)));
+        bench.accept(1);
+    }
+}
+
 #[test]
 fn a_connection_with_a_session_is_never_idle_and_one_without_ends() {
     let mut bench = Bench::connected();
@@ -604,6 +709,24 @@ fn a_connection_with_a_session_is_never_idle_and_one_without_ends() {
         "{last:?}"
     );
     assert_eq!(bench.server.next_deadline(), None);
+}
+
+/// The time runs from the answer, however long that took, and nothing read is no sign of life.
+#[test]
+fn an_idle_connection_has_its_time_from_the_last_answer() {
+    let mut bench = Bench::connected();
+    bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"));
+    bench.wait(Duration::from_secs(60));
+    answer_one(&mut bench);
+    bench.responses(1);
+    bench.wait(Duration::from_secs(5));
+    bench.feed(1, b"");
+    bench.wait(Duration::from_millis(4_999));
+    bench.responses(1);
+    assert!(bench.closed.is_empty());
+    bench.wait(Duration::from_millis(1));
+    bench.responses(1);
+    assert!(bench.closed.contains(&conn(1)));
 }
 
 /// The session leaves a connection by a request over another.

@@ -480,7 +480,6 @@ impl Server {
                 if entry.is_stopped {
                     entry.is_stopped = false;
                     entry.heard_at = now;
-                    entry.active_at = now;
                     self.actions
                         .push_back(ServerAction::ResumeReading(connection));
                 }
@@ -844,4 +843,88 @@ impl Server {
 
 fn wide(count: usize) -> u64 {
     count as u64
+}
+
+#[cfg(test)]
+mod tests {
+    use broadcast_core::Profile;
+
+    use super::*;
+
+    const SETUP: &[u8] = b"SETUP rtsp://h/m RTSP/2.0\r\nCSeq: 1\r\nAccept-Ranges: npt\r\n\
+        Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n";
+
+    fn server() -> (Server, Instant) {
+        let limits = Rtsp2ServerLimits::for_profile(Profile::Device);
+        let config = ServerConfig::new(limits, Rtsp2ServerTimings::rfc7826()).unwrap();
+        (Server::new(config), Instant::from_millis(1))
+    }
+
+    fn accept(server: &mut Server, number: u64, now: Instant) -> ConnectionId {
+        let connection = ConnectionId::new(number);
+        let peer = "192.0.2.1:1".parse().unwrap();
+        server
+            .on_accept(connection, peer, Security::Plain, now)
+            .unwrap();
+        connection
+    }
+
+    fn answer_setup(server: &mut Server, now: Instant) -> String {
+        let Some(ServerEvent::Setup {
+            request, offers, ..
+        }) = server.next_event()
+        else {
+            panic!("a SETUP")
+        };
+        let properties = "Immutable";
+        let limits = crate::v2::HeaderLimits::for_profile(Profile::Device);
+        let strict = crate::v2::Reading::Strict;
+        let properties = crate::v2::MediaProperties::parse(properties, &limits, strict).unwrap();
+        let formats = crate::v2::AcceptRanges::new([crate::v2::RangeFormat::Npt]).unwrap();
+        let answer = SetupAnswer::new(
+            offers[0].clone(),
+            formats,
+            properties.into_parts().0,
+            MediaExtent::Unchanged,
+        );
+        server.respond(request, answer.unwrap(), now).unwrap();
+        let session = server.sessions().next().unwrap();
+        server.session_id(session).unwrap().to_string()
+    }
+
+    /// A client that knows a busy session cannot make the server remember connections that are over.
+    #[test]
+    fn connections_that_waited_and_ended_are_forgotten() {
+        let (mut server, now) = server();
+        let first = accept(&mut server, 0, now);
+        server.on_data(first, SETUP, now).unwrap();
+        let id = answer_setup(&mut server, now);
+        let pause = format!("PAUSE rtsp://h/m RTSP/2.0\r\nCSeq: 2\r\nSession: {id}\r\n\r\n");
+        server.on_data(first, pause.as_bytes(), now).unwrap();
+        for number in 1..50 {
+            let connection = accept(&mut server, number, now);
+            server.on_data(connection, pause.as_bytes(), now).unwrap();
+            let waiting = server.sessions.values().next().unwrap().waiters.len();
+            assert_eq!(waiting, 1);
+            server.on_closed(connection, now).unwrap();
+        }
+        assert!(server.sessions.values().next().unwrap().waiters.is_empty());
+    }
+
+    /// Once the last request of a connection is there, what comes after it is not kept.
+    #[test]
+    fn nothing_is_kept_after_the_last_request() {
+        let (mut server, now) = server();
+        let connection = accept(&mut server, 0, now);
+        let last = "DESCRIBE rtsp://h/m RTSP/2.0\r\nCSeq: 1\r\nConnection: close\r\n\r\n";
+        server.on_data(connection, last.as_bytes(), now).unwrap();
+        for _ in 0..100 {
+            server.on_data(connection, &[b'x'; 1000], now).unwrap();
+        }
+        assert_eq!(server.connections[&connection].inlet.len(), 0);
+        assert!(matches!(
+            server.next_event(),
+            Some(ServerEvent::Describe { .. })
+        ));
+    }
 }

@@ -563,10 +563,10 @@ jobs:
         env:
           REQUIRE_FFMPEG: "1"
         run: "cargo test -p transmux --all-features --locked --test it -- display_demux::"
-      # The RTSP 2.0 client plays from GStreamer's RTSP server, run by the distribution's Python
-      # (rtsp-runtime/tests/oracle/gstreamer/server.py). PyPI has GStreamer wheels for macOS and
+      # The RTSP 2.0 client plays from GStreamer's RTSP server, and GStreamer's client from the RTSP
+      # 2.0 server, both run by the distribution's Python (rtsp-runtime/tests/oracle/gstreamer). PyPI has GStreamer wheels for macOS and
       # Windows only.
-      - name: Install GStreamer's RTSP server and its Python bindings
+      - name: Install GStreamer's RTSP server and client and its Python bindings
         run: |
           set -euo pipefail
           sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=5 install -y \
