@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - H.265 over RTP (RFC 7798): `RtpMediaKind::H265`; SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` that carries every stated set (`hevc_config_from_fmtp`/`hevc_config_from_sprop`); in-band parameter sets when the SDP has none (`complete_hevc_config`, `video_config_is_complete`, `hevc_sps_dimensions`); the packetiser stage's H.265 single NAL unit and FU output; IRAP sync flags; decode-timestamp derivation through `dts_derive`; and `sdp_media` rendering.
 - `UnsupportedRtpMode` and `unsupported_rtp_mode`: why an SDP section of a played codec is not playable. H.265 with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by `sdp_track` and named here.
 
+- `RtpLossEvent::UnprovenAccessUnitStart`: an access unit was emitted whose slices are all there but whose delimiter, SEI or parameter sets may have been lost with the packets before it.
+
 ### Changed
 
 - `RtpLossEvent::DroppedAccessUnit` names every received access unit the RTP depacketiser does not emit, by its presentation time, including those a sequence gap, an unsupported packet or a failed reassembly cost (one over `max_au_bytes` is the error `push` returns).
@@ -18,7 +20,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `RtpStreamDepacketiser` emits only access units known whole (#5141). Two packets lost across a unit boundary, or a unit's first packet lost near the end of the stream, left the next unit without its head and marked sync: an IRAP or IDR picture without its parameter sets. The unit after a gap is now emitted only when it is known to have lost nothing (the rule is in the module documentation, "Which access units a gap costs") and is otherwise dropped and reported, also when it was whole but that cannot be shown. The same goes for a unit that a source joins in the middle, that ends without its marker at `flush` or an SSRC change, that follows a renumbering inside it, or that outgrew `max_au_bytes` and went on.
+- `RtpStreamDepacketiser` emits an access unit only when all its slices arrived (#5141). A unit whose last packets were lost, or that a source joined after its first slice, that ended without its marker at `flush` or an SSRC change, that began in the packet a renumbering discards, or that outgrew `max_au_bytes` and went on, could be emitted in part. The unit after a gap is emitted when its first slice is the picture's first; it used to be dropped or emitted depending on where the gap lay, so one lost packet often cost the next, intact picture too.
+- A picture emitted after a gap without its parameter sets is a sync sample only when the track's configuration holds the sets its slices refer to and they have not been replaced in band since. It used to be marked sync in any case.
+- `TsMuxStage` puts the configuration's parameter sets in front of a sync picture that lacks any kind of them; it looked for an SPS only, so an H.265 picture without its VPS, or one without its PPS, got none.
 - `flush` resolves every hole still in the reorder buffer. It resolved the first one and silently discarded the packets behind the next.
 - One lost AAC packet costs its own access units only; the next packet was dropped with it.
 - Packets released in one call by a filled hole are all used when one of them fails with `BufferCapExceeded`; the ones after it, and the samples completed before it, were lost. The samples come with the next call.
