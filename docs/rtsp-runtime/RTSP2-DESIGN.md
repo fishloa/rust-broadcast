@@ -61,7 +61,7 @@ choice; 2.0 mandates plain RFC 3986 resolution (App. D.1.1). The rest of the pla
 dependency, `jiff`, for `Date` and UTC media times, so a 1.0-only user compiles nothing new. Outside `v2` nothing
 changes: the caps on sessions and streams are in `v2::Rtsp2Limits`, which holds an `RtspLimits`, because new
 `RtspLimits` fields would change the API of a build without `rtsp2`. A `Method::PlayNotify` variant would do so too, so
-PR 4 has to choose between that and `Method::Extension`.
+there is none: `v2` knows the method by its name, and the host never sees it as a method but as a typed event.
 
 **Semver: additive, so a 0.16.z release with no epoch break for dependants.**
 
@@ -87,8 +87,9 @@ Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): cl
 - An error to a PLAY has to tell the position of the session (§13.4.1: `Range`, and `Media-Range` for media that is
   retained), which only the host knows. So a PLAY that the engine refuses in an existing session is an event as well,
   `PlayRefused`, answered with a `Position`, and the host's own errors to a PLAY are a `PlayErrorAnswer` with one.
-- Wall time enters through `set_wall_clock(utc, now)`. A message that must carry `Date` (§13.5.2, §13.10) is a typed
-  error until it is set.
+- Wall time enters through `set_wall_clock(utc, now)`. At the client it only gives requests and answers their `Date`,
+  which §18.21 recommends to whoever has a clock; until it is set there is none. A message of the server that must carry
+  `Date` (§13.5.2, §13.10) is a typed error until it is set.
 
 ## 2. Choosing a version
 
@@ -154,12 +155,39 @@ again whose session is gone, or a SETUP that would now arrive behind such a TEAR
 
 **Server-to-client requests** are answered by the client engine, then reported:
 
-- PLAY_NOTIFY: 200 and an event for the three defined reasons, 465 for an unknown one (§13.5).
-- REDIRECT: 200 and an event. Without a `time` the session ends at once. With one, the deadline is `time` minus `Date`,
-  both the server's, added to our monotonic clock, so clock skew does not matter. The engine never follows it by itself:
-  these requests are unauthenticated (§19.1), so the target is the host's decision.
-- TEARDOWN: ends the named session. With `*` and no `Session` it ends every session on the connection (§13.7.2).
-- OPTIONS: `Public`. SET_PARAMETER and GET_PARAMETER: optional for a client (Table 7), so 501.
+- PLAY_NOTIFY: 200 and an event for the three defined reasons, 465 for an unknown one (§13.5). `Request-Status` names a
+  PLAY by its `CSeq`, which the host never sees, so the event has the `RequestId` too, for the last PLAY that succeeded.
+- REDIRECT: 200 and an event. Without a `time` the session ends at once, and without a TEARDOWN: the server takes the 200
+  for the end (§13.10). With one, the deadline is `time` minus `Date`, both the server's, added to our monotonic clock, so
+  clock skew does not matter; then the client sends TEARDOWN (App. B, "RedP reached"). It outlives the connection, so
+  `next_deadline` can name it while there is none. The last REDIRECT counts. The engine never follows it by itself: these
+  requests are unauthenticated (§19.1), so the target is the host's decision.
+- REDIRECT without `Session` is for the connection and every session on it, one the server names later included. An
+  immediate one gives unanswered requests back as lost, since §13.10 has them redirected too.
+- The client closes a redirected connection, as §13.10 asks, once no session is left and no request is unanswered.
+- TEARDOWN: ends the named session. With `*` and no `Session` it ends every session on the connection, the unanswered
+  requests and the connection (§13.7.2). For one stream of several it is 460, since the RFC does not allow it.
+- "On the connection" are the sessions the server has heard of on it. After a reconnection that is not all of them until
+  each has had its keep-alive.
+- OPTIONS: `Public`. SET_PARAMETER and GET_PARAMETER: optional for a client (Table 7), so 501, which carries `Public` too
+  (§18, Figures 3 and 5).
+- Refusals, in this order: 400 without a usable `CSeq`; 505, in RTSP/1.0, for a 1.0 request (App. H); 501; 551 for a
+  `Require` that the features the host announces do not meet, 400 for one that cannot be read whole; 454 for a `Session`
+  that is unknown, unreadable, or missing where it is mandatory (§17.4.18 has all three); 400 for a PLAY_NOTIFY without a
+  usable `Notify-Reason`. An unreadable `Session` never passes for none, which would widen a REDIRECT or TEARDOWN to
+  everything.
+- Any other missing header is a report, and the request is obeyed: the RFC has the server send them and no status for the
+  client to answer their absence with, and refusing would lose the news. A `time` without a usable `Date` cannot be placed,
+  so that redirection is immediate, which is in time whatever the server meant.
+- An answer repeats `Timestamp` and `Proxy-Supported`, answers `Supported`, and has the `Session` of the request, except in a
+  454 and after a TEARDOWN, where §13.7.1 has its absence say that the session is over.
+- A request that comes again is another request (§10.1 forbids repeating one): a second TEARDOWN is a 454.
+- The answers bypass the client's own request queue and its cap. Those the host has not polled are capped by
+  `Rtsp2Limits::max_unwritten_answers_per_session`, preset to the 10 per session that §10.2 recommends as the most outstanding
+  requests, and as many for none. One more ends the connection and keeps the sessions. Dropping a request instead would
+  leave the server without an answer, and holding it back would hold back the answers behind it.
+- A server that ends a session while the rest of its pipeline is on the way begins another for it, because the binding of
+  §18.33 went with the session. The client tears that one down.
 
 **Liveness (§10.5).** The client sends SET_PARAMETER with no body, which every server must support, at half the session
 timeout as today. If a server refuses it, the engine sends OPTIONS with `Session` at once and from then on. It waits
@@ -309,10 +337,11 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 
 **Every number is the caller's.** `v2::Rtsp2Limits` has the caps on sessions and on streams per session, each scaled by
 the profile presets, and holds the `RtspLimits` (head, backlog, unanswered requests, 401 retries) and the
-`HeaderLimits` (section 4). `Rtsp2Timings` holds the response timeout (§10.4); its one named preset cites that section.
+`HeaderLimits` (section 4), and the cap on answers that wait to be written (section 3). `Rtsp2Timings` holds the response
+timeout (§10.4); its one named preset cites that section.
 `Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection and queued
 requests; `Rtsp2ServerTimings` has the 100 Continue interval (§10.4), the time for the next part of a message and the
-linger (§10.3). Events and actions are not capped: the host reads them after every call, and one call makes
+linger (§10.3). Events are not capped: the host reads them after every call, and one call makes
 them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a host reads the
 connection in pieces of a bounded size.
 
@@ -339,7 +368,7 @@ Examples outside App. A have errors too, pinned the same way:
 
 | Defect | Where | Best effort | Strict |
 |---|---|---|---|
-| `Date` calls a Tuesday a Thursday | REDIRECT in §13.10 | `Conflict("day-name")` reported, the date kept | same: the text is legal |
+| `Date` calls a Tuesday a Thursday, a Monday a Tuesday | REDIRECT in §13.10, PLAY_NOTIFY in §13.5.2 and §13.5.3 | `Conflict("day-name")` reported, the date kept | same: the text is legal |
 | `Time-Limited` without `Z` | answer in §18.54 | reported, that property dropped | `Syntax("utc-time")` |
 | `Time-Limited=20141224T1500Z`, without seconds | §4.4.3 | the same | the same |
 | `seq=232433` | PLAY answer in §14 | as App. A | as App. A |
@@ -382,7 +411,7 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 | 1 | Extract `Framer`, the 401 retry and the start-line version reader; rename the lexer | Public API identical. `Message::parse` is called in one non-test place. Replaying the goldens and an interleaved stream split at every byte offset gives the same events as unsplit, for client and server. `RTSP/2.13`, `RTSP/02.0`, `RTSP/3.0` and `RTSP/12.3` classify correctly |
 | 2 | `v2` header types | All App. A headers match hand-written expected values, not only a round trip. Every defect above gives exactly its pinned outcome. Every "wrong" row of section 4 has an input that `rtsp-types` mishandles and we do not; the test asserts both, so an upstream fix is noticed. Two rows have no such input here: the non-drop `smpte` is only documentation there, and white space before the colon is the framer's (PR 1). Fuzz target runs |
 | 3 | `v2::Client`: requests, pipelining, state, keep-alive, reconnect | Fed the server side of A.1, A.2, A.4 and A.5, it emits requests equal to the RFC's by parsed value. Against a real GStreamer server it plays two interleaved streams pipelined and sequentially, receives RTP on both negotiated channels, and outlives the session timeout with RTCP withheld: playing, and paused, since only a paused session would expire there without the keep-alive (a control test shows that it does) |
-| 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
+| 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS, and the client's `Date` | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
 | 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |
 | 6 | Server-initiated requests, expiry, `text/parameters` | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
 | 7 | `Probe` and the accept router | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |

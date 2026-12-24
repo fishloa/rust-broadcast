@@ -90,6 +90,9 @@ const MAX_STREAMS_SERVER: usize = 128;
 /// Headend: a whole multiplex as one aggregate.
 const MAX_STREAMS_HEADEND: usize = 1024;
 
+/// RFC 7826 §10.2: at most 10 requests outstanding for a session, so at most that many answers wait.
+const MAX_UNWRITTEN_ANSWERS_PER_SESSION: usize = 10;
+
 /// What an RTSP 2.0 engine may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -105,6 +108,14 @@ pub struct Rtsp2Limits {
     pub max_sessions: usize,
     /// Most media streams in one session.
     pub max_streams: usize,
+    /// Most answers to requests of the peer that the host has not polled yet, for each session that
+    /// exists and for the requests that name none (RFC 7826 §10.2 allows a number of outstanding
+    /// requests per session). The cap grows and shrinks with the sessions, and never passes this number
+    /// times `max_sessions + 1`, which is what the answers can hold at most. The peer that sends more
+    /// loses the connection and keeps its sessions. An answer is about as long as its request and what
+    /// the host has the client say of itself. The host cannot poll while it hands in one read, so a
+    /// read may carry this many requests for every session.
+    pub max_unwritten_answers_per_session: usize,
 }
 
 impl Rtsp2Limits {
@@ -127,6 +138,7 @@ impl Rtsp2Limits {
                 MAX_STREAMS_SERVER,
                 MAX_STREAMS_HEADEND,
             ),
+            max_unwritten_answers_per_session: MAX_UNWRITTEN_ANSWERS_PER_SESSION,
         }
     }
 
@@ -158,6 +170,13 @@ impl Rtsp2Limits {
         self
     }
 
+    /// Replace [`Self::max_unwritten_answers_per_session`].
+    #[must_use]
+    pub const fn with_max_unwritten_answers_per_session(mut self, per_session: usize) -> Self {
+        self.max_unwritten_answers_per_session = per_session;
+        self
+    }
+
     /// Reject limits no engine can run with.
     ///
     /// # Errors
@@ -167,6 +186,10 @@ impl Rtsp2Limits {
         let caps = [
             (self.max_sessions, "max_sessions"),
             (self.max_streams, "max_streams"),
+            (
+                self.max_unwritten_answers_per_session,
+                "max_unwritten_answers_per_session",
+            ),
         ];
         match caps.into_iter().find(|(value, _)| *value == 0) {
             Some((_, field)) => Err(crate::Error::InvalidLimits { field }),

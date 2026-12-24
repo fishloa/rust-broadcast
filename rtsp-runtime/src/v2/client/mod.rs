@@ -7,9 +7,12 @@ mod answer;
 mod config;
 mod connection;
 mod event;
+mod incoming;
 mod ledger;
 mod nonces;
+mod read;
 mod request;
+mod serve;
 mod session;
 
 use core::time::Duration;
@@ -21,6 +24,7 @@ use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::error::{InvalidField, LimitExceeded, WireError};
 use broadcast_core::range::ByteRange;
 use broadcast_core::stage::Instant;
+use broadcast_net::mono_utc::MonoUtc;
 use rtsp_types::{Message, Request, Response, Version, headers};
 use url::Url;
 
@@ -31,6 +35,7 @@ pub use event::{
     Action, ChannelOwner, ClientError, Disconnect, Event, RequestId, SessionEnd, SessionKey,
     Withheld,
 };
+pub use incoming::{Location, Notification, Redirect, RedirectDue, ServerTeardown};
 pub use request::{DescribeRequest, ParameterRequest, PlayRequest, SetupRequest};
 pub use session::Startup;
 
@@ -74,7 +79,7 @@ enum KeepAlive {
 /// [`Event::Damage`] says what was left out: junk between messages, a response that no request waits
 /// for, a header that is broken or that RFC 7826 makes mandatory and is missing, a `Session` that is
 /// not the one asked about, a changed session timeout, a stream whose transport cannot be used, a
-/// request of the server, a message cut off by the end of the connection. Playback goes on after each
+/// request of the server that was refused or that lacks what RFC 7826 wants in it, a message cut off by the end of the connection. Playback goes on after each
 /// of them, unless [`ClientConfig::with_damage_policy`] says otherwise. What stays an error is a
 /// received stream that cannot be followed any more: a header block or a backlog over the caller's
 /// limit, and a message the codec refuses. It ends the connection and keeps the sessions.
@@ -88,10 +93,20 @@ pub struct Client {
     keep_alive: KeepAlive,
     next_session: u64,
     next_request: u64,
-    actions: VecDeque<Action>,
+    writes: VecDeque<Outbound>,
+    /// How many of `writes` are answers to the server.
+    unwritten_answers: usize,
     /// Since when the host is to close the connection.
     closing: Option<Instant>,
     events: VecDeque<Event>,
+    wall_clock: Option<MonoUtc>,
+}
+
+/// Bytes the host has not polled yet.
+#[derive(Debug)]
+struct Outbound {
+    bytes: RequestBytes,
+    is_answer: bool,
 }
 
 fn skipped(what: &'static str, why: &'static str, severity: Severity) -> Damage {
@@ -137,10 +152,23 @@ impl Client {
             keep_alive: KeepAlive::SetParameter,
             next_session: 0,
             next_request: 0,
-            actions: VecDeque::new(),
+            writes: VecDeque::new(),
+            unwritten_answers: 0,
             closing: None,
             events: VecDeque::new(),
+            wall_clock: None,
         }
+    }
+
+    /// The time of day, for the `Date` header, which RFC 7826 §18.21 wants from whoever has a clock.
+    /// Until it is set the client sends none. Nothing else depends on it: a wrong clock moves no
+    /// deadline. Set it again when the clock of the host is adjusted.
+    pub fn set_wall_clock(&mut self, utc: jiff::Timestamp, now: Instant) {
+        self.wall_clock = Some(MonoUtc::new(now, utc));
+    }
+
+    fn date(&self, now: Instant) -> Option<Date> {
+        Date::new(self.wall_clock?.utc_at(now)).ok()
     }
 
     /// What to answer a 401 with. They go to the server of this client only, and on a connection
@@ -205,11 +233,14 @@ impl Client {
     /// The next thing the host has to do with the connection. [`Action::Close`] waits until
     /// [`next_event`](Self::next_event) has nothing left.
     pub fn poll(&mut self) -> Option<Action> {
-        let action = self.actions.pop_front();
-        if action.is_none() && self.events.is_empty() {
-            return self.closing.take().map(|_| Action::Close);
+        if let Some(write) = self.writes.pop_front() {
+            self.unwritten_answers -= usize::from(write.is_answer);
+            return Some(Action::Write(write.bytes));
         }
-        action
+        if !self.events.is_empty() {
+            return None;
+        }
+        self.closing.take().map(|_| Action::Close)
     }
 
     /// The next thing that happened. They pile up until they are read.
@@ -218,12 +249,16 @@ impl Client {
     }
 
     /// When to call [`on_deadline`](Self::on_deadline), at the latest. It may be in the past until
-    /// `on_deadline` has dealt with it, and then it is `None` or later than the `now` given. `None`
-    /// while nothing is due, which is always so without a connection: an [`Action::Close`] still to
-    /// be polled is the host's business through [`poll`](Self::poll).
+    /// `on_deadline` has dealt with it, and then it is `None` or later than the `now` given. Without a
+    /// connection only a redirection of a session can be due, and an [`Action::Close`] still to be
+    /// polled never is: that is the host's business through [`poll`](Self::poll).
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        let connection = self.connection.as_ref()?;
+        let on_connection = self.connection.as_ref().and_then(|c| self.due_on(c));
+        on_connection.into_iter().chain(self.redirect_due()).min()
+    }
+
+    fn due_on(&self, connection: &Connection) -> Option<Instant> {
         let keep_alive = self
             .sessions
             .values()
@@ -258,16 +293,19 @@ impl Client {
     /// Drops a session without telling the server, which keeps it until it times out. For a session
     /// that was never set up, or that is known to be gone. No event follows.
     ///
-    /// A SETUP that is in flight is not taken back: if the server creates the session, nobody tells
-    /// it to end, and it stays until its timeout. Wait for the answer and tear the session down to
-    /// avoid that.
+    /// A SETUP that is in flight is not taken back. If the server creates a session for it, the client
+    /// tears that down.
+    ///
+    /// Forgetting the last session of a connection that a REDIRECT has taken effect on closes the
+    /// connection, as its ending would ([`Disconnect::Redirected`]); `now` is the time of that.
     ///
     /// # Errors
-    /// [`ClientError::UnknownSession`].
-    pub fn forget(&mut self, session: SessionKey) -> Result<(), ClientError> {
+    /// [`ClientError::UnknownSession`]; [`ClientError::Connection`] as in
+    /// [`on_closed`](Self::on_closed), the session being forgotten all the same.
+    pub fn forget(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
         self.entry(session)?;
         self.remove(session);
-        Ok(())
+        self.close_if_left(now).map_err(ClientError::Connection)
     }
 
     fn remove(&mut self, session: SessionKey) {
@@ -277,7 +315,7 @@ impl Client {
         }
     }
 
-    fn end(&mut self, session: SessionKey, reason: SessionEnd, location: Option<Url>) {
+    fn end(&mut self, session: SessionKey, reason: SessionEnd, location: Option<Location>) {
         self.remove(session);
         self.events.push_back(Event::SessionEnded {
             session,
@@ -387,6 +425,10 @@ impl Client {
     /// Ends the session, or takes the stream `uri` out of it, which is possible while it does not
     /// play.
     ///
+    /// After a REDIRECT has taken effect on the connection, ending the last session closes it once
+    /// the answer is in ([`Disconnect::Redirected`]), however long after: the connection is on its way
+    /// out, and a SETUP that RFC 7826 §10.3 would allow next needs a new one.
+    ///
     /// # Errors
     /// Any [`ClientError`]; nothing was sent.
     pub fn teardown(
@@ -448,9 +490,15 @@ impl Client {
             return Err(ClientError::NotConnected);
         }
         let bytes = InterleavedFrame::slice_to_bytes(channel, payload)?;
-        self.actions
-            .push_back(Action::Write(RequestBytes::new(bytes)));
+        self.push_write(bytes);
         Ok(())
+    }
+
+    fn push_write(&mut self, bytes: Vec<u8>) {
+        self.writes.push_back(Outbound {
+            bytes: RequestBytes::new(bytes),
+            is_answer: false,
+        });
     }
 
     fn request(&mut self, outgoing: Outgoing<'_>, now: Instant) -> Result<RequestId, ClientError> {
@@ -531,7 +579,7 @@ impl Client {
 
     fn send(&mut self, pending: Pending, now: Instant) -> Result<(), ClientError> {
         let authorization = self.authorization(&pending)?;
-        let written = self.write(&pending, authorization)?;
+        let written = self.write(&pending, authorization, now)?;
         self.sent(pending, written, now);
         Ok(())
     }
@@ -562,13 +610,18 @@ impl Client {
         &mut self,
         pending: &Pending,
         authorization: Option<String>,
+        now: Instant,
     ) -> Result<Written, ClientError> {
+        let date = self.date(now);
         let connection = self.connection.as_mut().ok_or(ClientError::NotConnected)?;
         let cseq = connection.peek_cseq()?;
         let mut request = Request::builder(pending.method.to_wire(), Version::V2_0)
             .request_uri(Url::clone(&pending.uri))
             .header(headers::CSEQ, cseq.to_string())
             .header(headers::USER_AGENT, self.config.user_agent.clone());
+        if let Some(date) = date {
+            request = request.header(headers::DATE, date.to_string());
+        }
         let entry = pending.session.and_then(|key| self.sessions.get_mut(&key));
         let mut named = pending.named.clone();
         if let Some(entry) = entry {
@@ -610,8 +663,7 @@ impl Client {
                 ..pending
             };
             connection.sent(written.cseq, pending);
-            self.actions
-                .push_back(Action::Write(RequestBytes::new(written.bytes)));
+            self.push_write(written.bytes);
         }
     }
 
@@ -632,7 +684,8 @@ impl Client {
             return Err(ClientError::TlsRequired);
         }
         self.closing = None;
-        self.discard_actions().map_err(ClientError::Connection)?;
+        self.end_redirected(now);
+        self.discard_writes().map_err(ClientError::Connection)?;
         self.connection = Some(Connection::new(security, &self.config));
         self.send_keep_alives(now)
     }
@@ -650,7 +703,7 @@ impl Client {
         self.closing = None;
         self.end_connection()
             .and_then(|()| self.report_cut_off(partial))
-            .and_then(|()| self.discard_actions())
+            .and_then(|()| self.discard_writes())
             .map_err(ClientError::Connection)
     }
 
@@ -673,9 +726,10 @@ impl Client {
 
     /// Drops what was not written. The requests are lost by themselves, and the answers to the server
     /// are worth nothing to a new connection.
-    fn discard_actions(&mut self) -> crate::Result<()> {
-        let is_frame = |action: &Action| matches!(action, Action::Write(bytes) if bytes.first() == Some(&FRAME_MAGIC));
-        let frames = self.actions.drain(..).filter(is_frame).count();
+    fn discard_writes(&mut self) -> crate::Result<()> {
+        let is_frame = |write: &Outbound| write.bytes.first() == Some(&FRAME_MAGIC);
+        let frames = self.writes.drain(..).filter(is_frame).count();
+        self.unwritten_answers = 0;
         if frames == 0 {
             return Ok(());
         }
@@ -703,6 +757,7 @@ impl Client {
                 method: pending.method,
             });
         }
+        self.keep_schedule(&connection);
         self.sessions.values_mut().for_each(Entry::disconnected);
         self.report_junk(connection.take_junk())
     }
@@ -715,20 +770,24 @@ impl Client {
     }
 
     /// Does what is due at `now`: gives up a connection on which a request has waited too long for its
-    /// answer, else keeps sessions alive.
+    /// answer, ends the sessions a REDIRECT has set a time for, and keeps the others alive.
     ///
     /// # Errors
     /// What sending a request may fail with, and [`ClientError::Connection`] as in
     /// [`on_closed`](Self::on_closed).
     pub fn on_deadline(&mut self, now: Instant) -> Result<(), ClientError> {
         let answer_due = self.connection.as_ref().and_then(Connection::answer_due);
-        if answer_due.is_some_and(|due| due <= now) {
+        let given_up = if answer_due.is_some_and(|due| due <= now) {
             let partial = self.holds_partial_message();
-            return self
-                .give_up(Disconnect::Unresponsive, now)
+            self.give_up(Disconnect::Unresponsive, now)
                 .and_then(|()| self.report_cut_off(partial))
-                .map_err(ClientError::Connection);
-        }
+        } else {
+            Ok(())
+        };
+        self.end_redirected(now);
+        given_up
+            .and(self.close_if_left(now))
+            .map_err(ClientError::Connection)?;
         self.send_keep_alives(now)
     }
 
@@ -740,13 +799,14 @@ impl Client {
             .filter(|(at, _)| *at <= now)
             .collect();
         due.sort_unstable();
+        let mut sent = Ok(());
         for (_, session) in due {
             if !self.connection.as_ref().is_some_and(|c| self.has_room(c)) {
                 break;
             }
-            self.send_keep_alive(session, now)?;
+            sent = sent.and(self.send_keep_alive(session, now));
         }
-        Ok(())
+        sent
     }
 
     fn send_keep_alive(&mut self, session: SessionKey, now: Instant) -> Result<(), ClientError> {
@@ -808,13 +868,16 @@ impl Client {
                 Some(Inflow::Message(Message::Response(response))) => {
                     self.on_response(response, now)?;
                 }
-                Some(Inflow::Message(Message::Request(request))) => self.on_request(&request)?,
+                Some(Inflow::Message(Message::Request(request))) => {
+                    self.on_request(&request, now)?
+                }
                 Some(Inflow::Message(Message::Data(data))) => {
                     let frame = InterleavedFrame::new(data.channel_id(), data.into_body());
                     self.on_frame(frame);
                 }
                 Some(Inflow::Junk(_)) | None => {}
             }
+            self.close_if_left(now)?;
         }
         Ok(())
     }
@@ -836,30 +899,6 @@ impl Client {
         };
         let junk = Damage::new(DamageKind::Resynchronised, Severity::Degraded, "RTSP junk");
         self.report(junk.with_byte_range(range))
-    }
-
-    /// Requests of the server are not supported yet, and every one is refused with 501 (RFC 7826
-    /// §13). One without a `CSeq` cannot be answered with one: 400 (§17.4.1).
-    fn on_request(&mut self, request: &Request<Vec<u8>>) -> crate::Result<()> {
-        let cseq = request
-            .header(&headers::CSEQ)
-            .and_then(|value| self.cseq(value.as_str()));
-        let status = match cseq {
-            Some(_) => StatusCode::NotImplemented,
-            None => StatusCode::BadRequest,
-        };
-        let mut response = Response::builder(Version::V2_0, status.to_wire());
-        if let Some(cseq) = cseq {
-            response = response.header(headers::CSEQ, cseq.to_string());
-        }
-        let bytes = serialize(&Message::from(response.build(Vec::new())))?;
-        self.actions
-            .push_back(Action::Write(RequestBytes::new(bytes)));
-        self.report(skipped(
-            "RTSP request from the server",
-            "not implemented",
-            Severity::Informational,
-        ))
     }
 
     fn cseq(&self, text: &str) -> Option<CSeq> {
@@ -895,7 +934,13 @@ impl Client {
             return self.report(unusable("no request waits for it"));
         };
         if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
-            entry.answered(cseq, speaks_2_0 && status.is_success());
+            let succeeded = speaks_2_0 && status.is_success();
+            entry.answered(cseq, succeeded);
+            if let (true, Method::Play, Purpose::Caller(request)) =
+                (succeeded, &pending.method, pending.purpose)
+            {
+                entry.played = Some((cseq, request));
+            }
         }
         if !speaks_2_0 {
             self.answered_in_1_0(&pending, status);
@@ -970,7 +1015,7 @@ impl Client {
         };
         let withheld = match authorization {
             Ok(Some(authorization)) => {
-                let Ok(written) = self.write(&pending, Some(authorization)) else {
+                let Ok(written) = self.write(&pending, Some(authorization), now) else {
                     return Some(pending);
                 };
                 pending.auth_retries = pending.auth_retries.saturating_add(1);
@@ -1033,6 +1078,8 @@ impl Client {
             }
             let location = location.filter(|_| reason == SessionEnd::Redirected);
             self.end(session, reason, location);
+        } else if let Some(id) = self.unwanted(&pending, read.session.as_ref(), status) {
+            self.leave_next(Some(id), vec![pending.uri], None, now);
         } else if pending.purpose == Purpose::KeepAlive && !status.is_success() {
             self.keep_alive_refused(&pending, status, now);
         } else if pending.purpose == Purpose::Cleanup {
@@ -1061,6 +1108,24 @@ impl Client {
         Ok(())
     }
 
+    /// The session a pipelined request has made for one that ended meanwhile, by the host or by the
+    /// server: the server drops the `Pipelined-Requests` binding with the session (RFC 7826 §18.33), so
+    /// the requests behind it begin another, which nobody would know.
+    fn unwanted(
+        &self,
+        pending: &Pending,
+        session: Option<&Session>,
+        status: StatusCode,
+    ) -> Option<SessionToken> {
+        let is_gone = pending
+            .session
+            .is_some_and(|key| !self.sessions.contains_key(&key));
+        let may_begin = matches!(pending.method, Method::Setup | Method::Play);
+        let id = session?.id();
+        let is_new = pending.named.is_none() && self.session_named(id).is_none();
+        (is_gone && may_begin && is_new && status.is_success()).then(|| id.clone())
+    }
+
     /// Brings the session up to date with an answer, and says whether that ended it.
     fn settle(
         &mut self,
@@ -1070,6 +1135,14 @@ impl Client {
     ) -> Option<(SessionKey, SessionEnd)> {
         const HEADER: &str = "Session";
         let session = pending.session?;
+        // One identifier is one session on the server: two sessions here with it would end together
+        // there, and a TEARDOWN of one would end the other.
+        let is_taken = read.session.as_ref().is_some_and(|header| {
+            let others = self.sessions.iter().filter(|(key, _)| **key != session);
+            others
+                .into_iter()
+                .any(|(_, other)| other.id.as_ref() == Some(header.id()))
+        });
         let entry = self.sessions.get_mut(&session)?;
         let answer = &read.answer;
         let status = answer.status();
@@ -1080,7 +1153,13 @@ impl Client {
         match (&read.session, &entry.id) {
             (Some(header), None) => {
                 let exists = success || !is_setup && status != StatusCode::SessionNotFound;
-                entry.id = exists.then(|| header.id().clone());
+                if exists && is_taken {
+                    is_ours = false;
+                    let why = "the identifier of another session";
+                    read.reports.push(skipped(HEADER, why, Severity::Degraded));
+                } else {
+                    entry.id = exists.then(|| header.id().clone());
+                }
             }
             (Some(header), Some(id)) if header.id() != id => {
                 is_ours = false;
@@ -1226,8 +1305,8 @@ impl Client {
         let Some(entry) = self.sessions.get(&session) else {
             return;
         };
-        let (uris, aggregate) = match &entry.aggregate {
-            Some(aggregate) => (vec![Arc::clone(aggregate)], None),
+        let (uris, aggregate) = match entry.confirmed_aggregate() {
+            Some(aggregate) => (vec![aggregate], None),
             None => (
                 entry.ledger.possible_streams(),
                 entry.ledger.unconfirmed_aggregate(),

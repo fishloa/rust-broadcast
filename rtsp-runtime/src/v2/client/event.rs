@@ -7,6 +7,7 @@ use broadcast_core::damage::Damage;
 use url::Url;
 
 use super::answer::Answer;
+use super::incoming::{Location, Notification, Redirect, ServerTeardown};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::v2::state::{Refusal, SessionState};
@@ -115,8 +116,8 @@ pub enum Event {
         session: SessionKey,
         /// Why.
         reason: SessionEnd,
-        /// Where a redirection leads, if the server said.
-        location: Option<Box<Url>>,
+        /// Where a redirection leads, if the server said; see [`Location`] for the credentials it may hold.
+        location: Option<Box<Location>>,
     },
     /// The server refused the request that keeps a session alive, so the session may time out.
     #[non_exhaustive]
@@ -134,6 +135,41 @@ pub enum Event {
         request: RequestId,
         /// Why.
         reason: Withheld,
+    },
+    /// The server sent a PLAY_NOTIFY (RFC 7826 §13.5). The session stays in
+    /// [`SessionState::Play`], whatever has ended.
+    #[non_exhaustive]
+    Notified {
+        /// The session.
+        session: SessionKey,
+        /// What it says.
+        notification: Box<Notification>,
+    },
+    /// The server sent a REDIRECT (RFC 7826 §13.10). The client does not follow it. When it
+    /// [takes effect](Redirect::due), each session it is about ends with
+    /// [`SessionEnd::Redirected`]. Another one, for the same session or for the connection, takes its
+    /// place.
+    ///
+    /// Once a redirection has taken effect the connection is on its way out: it is closed
+    /// ([`Disconnect::Redirected`]) as soon as no request waits and no session of it is left, however
+    /// much later the last one goes, and so is the answer to a TEARDOWN of that last session. RFC 7826
+    /// §10.3 would let a host set up another session on the connection in between; to do that, set
+    /// it up before the last one ends, or connect again.
+    #[non_exhaustive]
+    Redirected {
+        /// The session, or `None` for the connection and every session on it.
+        session: Option<SessionKey>,
+        /// Where to, when and why.
+        redirect: Box<Redirect>,
+    },
+    /// The server sent a TEARDOWN (RFC 7826 §13.7.2). An [`Event::SessionEnded`] follows for each
+    /// session.
+    #[non_exhaustive]
+    TornDownByServer {
+        /// The session, or `None` for the connection and every session on it.
+        session: Option<SessionKey>,
+        /// Why.
+        teardown: Box<ServerTeardown>,
     },
     /// The client gave up the connection; [`Action::Close`] says so to the host.
     Disconnected(Disconnect),
@@ -157,7 +193,10 @@ pub enum SessionEnd {
     TornDown,
     /// The server does not know it: 454 (RFC 7826 §17.4.18).
     NotFound,
-    /// A request in it was answered with a redirection. The client tears it down as a whole
+    /// The server sent a TEARDOWN (RFC 7826 §13.7.2).
+    TerminatedByServer,
+    /// The server sent a REDIRECT, or answered a request in the session with a redirection. After a
+    /// REDIRECT without a time the server has ended the session itself. Otherwise the client tears it down as a whole
     /// (RFC 7826 §17.3): by the aggregate control URI if a request with it has succeeded, else stream
     /// by stream, each after the answer to the one before. What the connection does not live to see is
     /// left to the server's timeout.
@@ -171,6 +210,7 @@ impl SessionEnd {
         match self {
             Self::TornDown => "torn down",
             Self::NotFound => "session not found",
+            Self::TerminatedByServer => "terminated by the server",
             Self::Redirected => "redirected",
         }
     }
@@ -210,6 +250,15 @@ pub enum Disconnect {
     Unresponsive,
     /// The server announced `Connection: close` (RFC 7826 §18.12).
     ServerCloses,
+    /// The server ended every session of the connection (RFC 7826 §13.7.2).
+    ServerTerminates,
+    /// The server redirected the connection, or every session on it, and no request waits for an
+    /// answer any more (RFC 7826 §13.10).
+    Redirected,
+    /// The server sent more requests than
+    /// [`Rtsp2Limits::max_unwritten_answers_per_session`](crate::v2::Rtsp2Limits::max_unwritten_answers_per_session) while their
+    /// answers were not polled (RFC 7826 §10.2).
+    TooManyRequests,
 }
 
 impl Disconnect {
@@ -219,6 +268,9 @@ impl Disconnect {
         match self {
             Self::Unresponsive => "server unresponsive",
             Self::ServerCloses => "server closes",
+            Self::ServerTerminates => "server ends every session",
+            Self::Redirected => "redirected",
+            Self::TooManyRequests => "too many requests of the server",
         }
     }
 }

@@ -54,6 +54,16 @@ impl Message {
         format!("{} {role}{}", self.section, cseq.trim())
     }
 
+    /// The message as it goes over the wire, folds included.
+    pub fn wire(&self) -> Vec<u8> {
+        let mut wire = format!("{}\r\n", self.start_line);
+        for (name, value) in &self.headers {
+            wire.push_str(&format!("{name}:{value}\r\n"));
+        }
+        wire.push_str("\r\n");
+        wire.into_bytes()
+    }
+
     fn body_len(&self) -> usize {
         self.body.iter().map(|line| line.len() + 2).sum()
     }
@@ -70,10 +80,15 @@ fn message_start(line: &str) -> Option<usize> {
 
 pub fn appendix_a(who: &str) -> Option<Vec<Message>> {
     let text = test_fixtures::spec_string(APPENDICES, who)?;
+    Some(messages(&text, "Appendix A.  ", "Appendix B.  "))
+}
+
+/// The messages printed from the line that starts with `from` to the one that starts with `to`.
+pub fn messages(text: &str, from: &str, to: &str) -> Vec<Message> {
     let lines = text
         .lines()
-        .skip_while(|line| !line.starts_with("Appendix A.  "))
-        .take_while(|line| !line.starts_with("Appendix B.  "));
+        .skip_while(|line| !line.starts_with(from))
+        .take_while(|line| !line.starts_with(to));
     let mut messages: Vec<Message> = Vec::new();
     let mut section = String::new();
     let mut column = None;
@@ -105,6 +120,13 @@ pub fn appendix_a(who: &str) -> Option<Vec<Message>> {
             continue;
         }
         let message = messages.last_mut().unwrap();
+        // One example of §13.5 has its headers a column further right than its start line.
+        let start = if message.headers.is_empty() {
+            line.len() - line.trim_start().len()
+        } else {
+            start
+        };
+        column = Some(start);
         let line = &line[start..];
         if !message.body.is_empty() || line.starts_with("v=") {
             message.body.push(line.to_owned());
@@ -117,7 +139,7 @@ pub fn appendix_a(who: &str) -> Option<Vec<Message>> {
             message.headers.push((name.to_owned(), value.to_owned()));
         }
     }
-    Some(messages)
+    messages
 }
 
 /// What one header must give.

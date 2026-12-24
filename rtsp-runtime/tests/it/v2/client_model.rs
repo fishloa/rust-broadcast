@@ -36,21 +36,21 @@ impl Random {
 }
 
 #[derive(Debug, Default)]
-struct ServerSession {
-    plays: bool,
-    streams: Vec<String>,
+pub struct ServerSession {
+    pub plays: bool,
+    pub streams: Vec<String>,
 }
 
 #[derive(Debug, Default)]
-struct Server {
-    sessions: BTreeMap<String, ServerSession>,
+pub struct Server {
+    pub sessions: BTreeMap<String, ServerSession>,
     /// The bindings of `Pipelined-Requests` on this connection.
-    pipelines: BTreeMap<String, String>,
+    pub pipelines: BTreeMap<String, String>,
     created: usize,
 }
 
 impl Server {
-    fn handle(&mut self, request: &Sent, random: &mut Random) -> Vec<u8> {
+    pub fn handle(&mut self, request: &Sent, random: &mut Random) -> Vec<u8> {
         let cseq = request.cseq();
         let pipeline = request.header("Pipelined-Requests").map(str::to_owned);
         let named = request.header("Session").map(str::to_owned);

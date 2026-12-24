@@ -30,7 +30,7 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | IETF RFC 2326 "Real Time Streaming Protocol" | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`, transcribed in `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`) | Appendix A state machines, §10 methods listed above, §10.12 interleaved framing, §12.37 `Session`, §12.39 `Transport`, §14 authentication, CSeq (§12.17) | Partial | See the methods table below |
-| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §10, §12, §13, §18, §20, App. B | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Partial: no SRTP or MIKEY | The client refuses requests of the server with 501, and the server sends none and does not expire sessions; see [RTSP 2.0](#rtsp-20) |
+| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §10, §12, §13, §18, §20, App. B | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Partial: no SRTP or MIKEY | The client answers PLAY_NOTIFY, REDIRECT, TEARDOWN and OPTIONS of a server; the server sends no requests yet and does not expire sessions; see [RTSP 2.0](#rtsp-20) |
 | IETF RFC 7617 / RFC 7616 / RFC 6750 (Basic, Digest, Bearer) | not vendored, unverified here | Client side, and the RTSP 2.0 server, via `broadcast-auth` | Full | The RTSP 1.0 server session has no authentication |
 | IETF RFC 8866 (SDP) | RFC 8866 (vendored) | Lossy typed view (`sdp::SdpDescription::parse`) and DESCRIBE body builder (`sdp::session_description`) | Typed view + builder | Parse with `sdp::SdpDescription::parse`; no `sdp-types` type is in the public API |
 | IETF RFC 3550 (RTP/RTCP) | RFC 3550 | Interleaved payload is carried as bytes | Typed-opaque | Decode with `rtp-packet` (`rtp_packet::rtcp` for RTCP) |
@@ -198,11 +198,23 @@ assert_eq!(requests, 2);
 
 Works: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER, GET_PARAMETER; pipelining with `Pipelined-Requests`; several sessions on one connection, bounded by the caller; the App. B state of each, with a request that cannot succeed refused before it is sent; keep-alive by SET_PARAMETER at half the session timeout, or OPTIONS where that is refused; sessions that outlive the connection; answers paired by `CSeq` in any order; Digest anywhere, Basic and Bearer only on a connection the host marks as TLS; interleaved media. UDP and multicast are signalled, and the sockets are the host's.
 
-Missing: requests of the server (PLAY_NOTIFY, REDIRECT, server TEARDOWN) are refused with 501 and reported, so the client learns of the end of a session by the next request; finding out which version a server speaks; following redirections (the application gets the `Location` and makes a client for it); a `tokio` adapter; SRTP and MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP, so this is not a fully conforming implementation.
+The server asks too, and the client answers before the host hears of it:
 
-What the client reports as `Event::Damage`, and plays on: junk between messages, a response that no request waits for, a header that is broken or mandatory and missing, a changed session timeout, frames that were not written when the connection ended, a stream whose transport it cannot use (§18.54 has a specification with an unknown parameter ignored), a request of the server, a message cut off by the end of the connection. What stays an error and ends the connection, not the sessions: a header block or backlog over the caller's limit, and a message the codec refuses. `rtsp-types` keeps the last of several lines of a header that is not a list, so such a repetition is not seen.
+| The server sends | The client answers | The host gets |
+|---|---|---|
+| PLAY_NOTIFY: end of stream, new media properties, new scale | 200; 465 for another reason | `Event::Notified` with every header, typed, and for the end of a stream the `RequestId` of the PLAY that ended |
+| REDIRECT for a session, or for the connection and every session on it | 200 | `Event::Redirected`, then `Event::SessionEnded` when it takes effect: at once, or at the server's `time` less the server's `Date` on the host's monotonic clock, when the client also sends TEARDOWN |
+| TEARDOWN of a session, or of everything (`*`) | 200; 460 for one stream of several | `Event::TornDownByServer` with the reason, then `Event::SessionEnded` |
+| OPTIONS | 200 with `Public` | nothing |
+| SET_PARAMETER, GET_PARAMETER, anything else | 501 with `Public` | a report |
 
-Checked against GStreamer 1.28.10, the one independent RTSP 2.0 peer that was found: two interleaved streams, pipelined and one by one, held while playing and while paused for several session timeouts, and continued on a new connection. No peer was found for UDP addressing, `Media-Range` or feature tags. Those rest on the text of the RFC and its App. A examples.
+An unknown session is answered 454, an unmet `Require` 551 with `Unsupported`, a request without `CSeq` 400, one in RTSP 1.0 505. The client never goes to the `Location` of a REDIRECT: nothing proves who sent it (§19.1), and its credentials are for one server. The answers take no place among the client's own requests. `Rtsp2Limits::max_unwritten_answers_per_session` caps those the host has not polled, and a server that goes over it loses the connection, not the sessions.
+
+Missing: finding out which version a server speaks; following redirections (the application gets the `Location` and makes a client for it); a `tokio` adapter; SRTP and MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP, so this is not a fully conforming implementation.
+
+What the client reports as `Event::Damage`, and plays on: junk between messages, a response that no request waits for, a header that is broken or mandatory and missing, a changed session timeout, frames that were not written when the connection ended, a stream whose transport it cannot use (§18.54 has a specification with an unknown parameter ignored), a request of the server that was refused or that lacks a header RFC 7826 wants in it, a message cut off by the end of the connection. What stays an error and ends the connection, not the sessions: a header block or backlog over the caller's limit, and a message the codec refuses. `rtsp-types` keeps the last of several lines of a header that is not a list, so such a repetition is not seen.
+
+Checked against GStreamer 1.28.10, the one independent RTSP 2.0 peer that was found: two interleaved streams, pipelined and one by one, held while playing and while paused for several session timeouts, and continued on a new connection. No peer was found for PLAY_NOTIFY, REDIRECT, a TEARDOWN by the server, UDP addressing, `Media-Range` or feature tags. Those rest on the text of the RFC and its examples (§13.5, §13.10, App. A).
 
 Read from the connection in pieces of a bounded size, and read the events in between: a flood of empty `$` frames makes about 16 bytes of events for each byte received, and the engine does not cap them.
 

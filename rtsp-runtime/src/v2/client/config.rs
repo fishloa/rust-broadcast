@@ -85,8 +85,10 @@ impl ClientConfig {
         self
     }
 
-    /// The features to announce in OPTIONS requests (RFC 7826 §18.51); without this the header is
-    /// left out. `play.basic` stands for all of RFC 7826, which this client does not have yet.
+    /// The features to announce in OPTIONS requests and to a server that asks (RFC 7826 §18.51), and
+    /// to accept in its `Require`. Without this the client announces none and answers every `Require`
+    /// with 551. `play.basic` stands for all of RFC 7826, which this client does not have: SRTP is
+    /// missing.
     #[must_use]
     pub fn with_supported(mut self, supported: Supported) -> Self {
         self.supported = Some(supported);

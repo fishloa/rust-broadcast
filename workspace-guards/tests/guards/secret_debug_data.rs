@@ -156,6 +156,11 @@ pub const TABLE: &[Crate] = &[
                 "`request` is a RequestId, a counter",
             ),
             (
+                "src/v2/client/incoming.rs",
+                "Notification",
+                "`request` is a RequestId, a counter, and `request_status` the status of that request as the server tells it",
+            ),
+            (
                 "src/v2/client/ledger.rs",
                 "Step",
                 "`request` is a RequestId, a counter",
