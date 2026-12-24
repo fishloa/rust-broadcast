@@ -11,6 +11,7 @@ use url::Url;
 
 use super::config::ClientConfig;
 use super::event::{ChannelOwner, ClientError, RequestId, SessionKey};
+use super::session::Schedule;
 use crate::Method;
 use crate::inlet::{Inflow, Inlet};
 use crate::v2::{CSeq, PipelineId, SessionToken, TransportOffer};
@@ -104,6 +105,11 @@ pub(super) struct Connection {
     next_pipeline: Option<PipelineId>,
     pub(super) pending: BTreeMap<CSeq, Pending>,
     pub(super) channels: BTreeMap<u8, ChannelOwner>,
+    /// The server redirects the connection and every session on it, also one it names later.
+    pub(super) redirect: Option<Schedule>,
+    /// A redirection took effect: nothing new is expected here, and the client closes the connection
+    /// once nothing uses it.
+    pub(super) leaving: bool,
 }
 
 impl Connection {
@@ -116,6 +122,8 @@ impl Connection {
             next_pipeline: Some(config.first_pipeline),
             pending: BTreeMap::new(),
             channels: BTreeMap::new(),
+            redirect: None,
+            leaving: false,
         }
     }
 

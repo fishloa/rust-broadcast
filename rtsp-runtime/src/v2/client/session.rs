@@ -7,6 +7,7 @@ use std::sync::Arc;
 use broadcast_core::stage::Instant;
 use url::Url;
 
+use super::event::RequestId;
 use super::ledger::Ledger;
 use crate::client::KEEPALIVE_FRACTION_DEN;
 use crate::v2::{CSeq, DEFAULT_SESSION_TIMEOUT, PipelineId, SessionState, SessionToken};
@@ -34,6 +35,13 @@ impl Startup {
 
 broadcast_core::impl_spec_display!(Startup);
 
+/// A redirection that is still to take effect.
+#[derive(Debug, Clone)]
+pub(super) struct Schedule {
+    pub(super) at: Instant,
+    pub(super) location: Option<Url>,
+}
+
 #[derive(Debug)]
 pub(super) struct Entry {
     pub(super) startup: Startup,
@@ -57,6 +65,9 @@ pub(super) struct Entry {
     pub(super) unannounced: bool,
     /// The aggregate control URI, from a PLAY or PAUSE that succeeded and named no stream.
     pub(super) aggregate: Option<Arc<Url>>,
+    /// The last PLAY that succeeded, by the number a PLAY_NOTIFY calls it.
+    pub(super) played: Option<(CSeq, RequestId)>,
+    pub(super) redirect: Option<Schedule>,
 }
 
 impl Entry {
@@ -74,7 +85,14 @@ impl Entry {
             hold_until: None,
             unannounced: false,
             aggregate: None,
+            played: None,
+            redirect: None,
         }
+    }
+
+    /// Whether the server has the session, and has it on the current connection.
+    pub(super) const fn is_managed(&self) -> bool {
+        self.id.is_some() && !self.unannounced
     }
 
     pub(super) fn timeout(&self) -> Duration {

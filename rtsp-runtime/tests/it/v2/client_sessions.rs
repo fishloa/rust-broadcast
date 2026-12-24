@@ -469,12 +469,12 @@ fn missing_headers_are_reported() {
 }
 
 #[test]
-fn a_request_of_the_server_is_answered_501_between_two_answers() {
+fn requests_the_client_does_not_have_between_two_answers() {
     let mut host = Host::connected();
     let (session, _, sent) = pipeline(&mut host);
     let mut wire = answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
     wire.extend_from_slice(
-        b"REDIRECT rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 5\r\nSession: abcdefgh\r\n\r\n\
+        b"GET_PARAMETER rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 5\r\nSession: abcdefgh\r\n\r\n\
           OPTIONS * RTSP/2.0\r\n\r\n",
     );
     wire.extend(answer(sent[1].cseq(), 200, &setup_headers(ID, 2)));
@@ -493,8 +493,9 @@ fn a_request_of_the_server_is_answered_501_between_two_answers() {
     assert_eq!(
         written,
         [
-            "RTSP/2.0 501 Not Implemented\r\nCSeq: 5\r\n\r\n",
-            "RTSP/2.0 400 Bad Request\r\n\r\n",
+            "RTSP/2.0 501 Not Implemented\r\nCSeq: 5\r\nPublic: OPTIONS, PLAY_NOTIFY, REDIRECT, TEARDOWN\r\n\
+             Session: abcdefgh\r\nUser-Agent: rtsp-runtime\r\n\r\n",
+            "RTSP/2.0 400 Bad Request\r\nUser-Agent: rtsp-runtime\r\n\r\n",
         ]
     );
     let request = (DamageKind::MetadataSkipped, "RTSP request from the server");

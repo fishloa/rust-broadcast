@@ -240,6 +240,12 @@ impl Date {
         self.0.timestamp()
     }
 
+    /// How long after this date `time` is, or nothing when it is not after it. Both may be times that a
+    /// [`jiff::Timestamp`] cannot hold.
+    pub(super) fn until(self, time: UtcTime) -> Duration {
+        time.after(self.0)
+    }
+
     /// RFC 5322 §3.3 wants the day of the week to be the one of the date. The date of the REDIRECT
     /// example in RFC 7826 §13.10 has the wrong one, and it is the date that is kept.
     fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {

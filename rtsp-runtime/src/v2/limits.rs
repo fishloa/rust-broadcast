@@ -90,6 +90,23 @@ const MAX_STREAMS_SERVER: usize = 128;
 /// Headend: a whole multiplex as one aggregate.
 const MAX_STREAMS_HEADEND: usize = 1024;
 
+/// RFC 7826 §10.2: an agent should not have more than 10 requests outstanding per session, and as many
+/// that belong to none.
+const OUTSTANDING_REQUESTS_RFC7826: usize = 10;
+
+const fn outstanding_requests(sessions: usize) -> usize {
+    OUTSTANDING_REQUESTS_RFC7826 * (sessions + 1)
+}
+
+/// Embedded: what RFC 7826 §10.2 grants the peer for the sessions of the preset.
+const MAX_UNWRITTEN_ANSWERS_EMBEDDED: usize = outstanding_requests(MAX_SESSIONS_EMBEDDED);
+/// Device: the same.
+const MAX_UNWRITTEN_ANSWERS_DEVICE: usize = outstanding_requests(MAX_SESSIONS_DEVICE);
+/// Server: the same.
+const MAX_UNWRITTEN_ANSWERS_SERVER: usize = outstanding_requests(MAX_SESSIONS_SERVER);
+/// Headend: the same.
+const MAX_UNWRITTEN_ANSWERS_HEADEND: usize = outstanding_requests(MAX_SESSIONS_HEADEND);
+
 /// What an RTSP 2.0 engine may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -105,6 +122,10 @@ pub struct Rtsp2Limits {
     pub max_sessions: usize,
     /// Most media streams in one session.
     pub max_streams: usize,
+    /// Most answers to requests of the peer that the host has not polled yet. The peer that sends more
+    /// loses the connection and keeps its sessions. An answer is about as long as its request
+    /// and what the host has the client say of itself.
+    pub max_unwritten_answers: usize,
 }
 
 impl Rtsp2Limits {
@@ -126,6 +147,12 @@ impl Rtsp2Limits {
                 MAX_STREAMS_DEVICE,
                 MAX_STREAMS_SERVER,
                 MAX_STREAMS_HEADEND,
+            ),
+            max_unwritten_answers: profile.select(
+                MAX_UNWRITTEN_ANSWERS_EMBEDDED,
+                MAX_UNWRITTEN_ANSWERS_DEVICE,
+                MAX_UNWRITTEN_ANSWERS_SERVER,
+                MAX_UNWRITTEN_ANSWERS_HEADEND,
             ),
         }
     }
@@ -158,6 +185,13 @@ impl Rtsp2Limits {
         self
     }
 
+    /// Replace [`Self::max_unwritten_answers`].
+    #[must_use]
+    pub const fn with_max_unwritten_answers(mut self, max_unwritten_answers: usize) -> Self {
+        self.max_unwritten_answers = max_unwritten_answers;
+        self
+    }
+
     /// Reject limits no engine can run with.
     ///
     /// # Errors
@@ -167,6 +201,7 @@ impl Rtsp2Limits {
         let caps = [
             (self.max_sessions, "max_sessions"),
             (self.max_streams, "max_streams"),
+            (self.max_unwritten_answers, "max_unwritten_answers"),
         ];
         match caps.into_iter().find(|(value, _)| *value == 0) {
             Some((_, field)) => Err(crate::Error::InvalidLimits { field }),

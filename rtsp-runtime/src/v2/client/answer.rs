@@ -1,25 +1,19 @@
 //! A response with its headers read, best effort: one that is missing or cannot be used is a report,
 //! never a failure.
 
-use broadcast_core::damage::{Damage, DamageKind, Severity};
-use broadcast_core::error::{InvalidField, WireError};
+use broadcast_core::damage::Damage;
 use rtsp_types::Response;
 use rtsp_types::headers::{self, HeaderName as WireName};
 use url::Url;
 
-use super::request::wire_name;
-use crate::lex::LIST_SEP;
-use crate::lex::scan;
-use crate::play::on_connected_authority;
-use crate::sdp::{resolve_control, same_authority};
+use super::read::HeaderReader;
+use crate::sdp::resolve_control;
 use crate::v2::{
-    AcceptRanges, Connection, Date, HeaderError, HeaderFault, HeaderLimits, HeaderName,
-    MediaProperties, MediaRange, Parsed, Reading, RetryAfter, RtpInfo, Scale, SeekStyle, Session,
-    Speed, Supported, TimeRange, TransportAnswer, TransportOffer, TransportSpec, Unsupported,
+    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, RetryAfter, RtpInfo,
+    Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
+    Unsupported,
 };
 use crate::{Method, StatusCode};
-
-const NOT_USED: &str = "header";
 
 /// The final answer to a request (RFC 7826 §8). A header the server left out, or wrote so that it
 /// cannot be used, is `None`; [`Event::Damage`](super::Event::Damage) says which it was, as far as
@@ -58,164 +52,6 @@ pub(super) struct ReadAnswer {
     pub(super) reports: Vec<Damage>,
 }
 
-struct HeaderReader<'r> {
-    response: &'r Response<Vec<u8>>,
-    limits: &'r HeaderLimits,
-    reports: Vec<Damage>,
-}
-
-fn dropped(header: &'static str, why: &'static str, severity: Severity) -> Damage {
-    Damage::new(DamageKind::MetadataSkipped, severity, header)
-        .with_cause(WireError::InvalidField(InvalidField::new(NOT_USED, why)))
-}
-
-impl HeaderReader<'_> {
-    fn text(&self, name: &WireName) -> Option<&str> {
-        self.response.header(name).map(|value| value.as_str())
-    }
-
-    fn typed<T>(
-        &mut self,
-        header: HeaderName,
-        parse: impl FnOnce(String, &HeaderLimits, Reading) -> Result<Parsed<T>, HeaderError>,
-    ) -> Option<Parsed<T>> {
-        let text = self.text(&wire_name(header)?)?.to_owned();
-        match parse(text, self.limits, Reading::BestEffort) {
-            Ok(parsed) => Some(parsed),
-            Err(error) => {
-                let earlier = error.reports();
-                let is_told = earlier.iter().any(|report| {
-                    report.fault() == error.fault() && report.element() == error.element()
-                });
-                self.reports
-                    .extend(earlier.iter().cloned().map(Damage::from));
-                if !is_told {
-                    self.reports.push(error.into());
-                }
-                None
-            }
-        }
-    }
-
-    fn value<T>(
-        &mut self,
-        header: HeaderName,
-        parse: impl FnOnce(String, &HeaderLimits, Reading) -> Result<Parsed<T>, HeaderError>,
-    ) -> Option<T> {
-        let (value, reports) = self.typed(header, parse)?.into_parts();
-        self.reports.extend(reports.into_iter().map(Damage::from));
-        Some(value)
-    }
-
-    fn missing(&mut self, header: &'static str) {
-        self.reports
-            .push(dropped(header, "missing", Severity::Informational));
-    }
-
-    /// `Public` and `Allow` (RFC 7826 §18.6, §18.39).
-    fn methods(&mut self, name: &WireName) -> Vec<Method> {
-        let Some(text) = self.text(name) else {
-            return Vec::new();
-        };
-        let listed = scan::split_list(text, LIST_SEP);
-        if listed.len() > self.limits.max_list_items {
-            let what = if *name == headers::ALLOW {
-                "Allow"
-            } else {
-                "Public"
-            };
-            self.reports
-                .push(dropped(what, "too many methods", Severity::Degraded));
-            return Vec::new();
-        }
-        listed
-            .into_iter()
-            .filter_map(|method| Method::try_from(method).ok())
-            .collect()
-    }
-
-    /// The specification in use, or `None` with a report when the stream cannot be received.
-    ///
-    /// §18.54 has every parameter of a specification understood, or the specification ignored. That
-    /// holds here too, although an answer has no other one to fall back on: what an unknown
-    /// parameter changes about the transport is exactly what the client does not know. A known
-    /// parameter that is broken is another matter, since its absence is defined: it is left out.
-    fn transport(&mut self, offer: &TransportOffer) -> Option<TransportSpec> {
-        const HEADER: &str = HeaderName::Transport.name();
-        let lost = |cause| {
-            let lost = Damage::new(DamageKind::TrackDropped, Severity::Degraded, HEADER);
-            match cause {
-                Some(cause) => lost.with_cause(cause),
-                None => lost,
-            }
-        };
-        let Some(parsed) = self.typed(HeaderName::Transport, TransportAnswer::parse) else {
-            self.reports.push(lost(None));
-            return None;
-        };
-        let (answer, reports) = parsed.into_parts();
-        let mut unknown = None;
-        for report in reports {
-            let is_unknown = matches!(report.fault(), HeaderFault::NotUnderstood(_));
-            let report = Damage::from(report);
-            if is_unknown {
-                unknown = unknown.or(Some(lost(report.cause())));
-            } else {
-                self.reports.push(report);
-            }
-        }
-        if let Some(unknown) = unknown {
-            self.reports.push(unknown);
-            return None;
-        }
-        let spec = answer.spec();
-        let offered = offer.understood().any(|offered| {
-            offered.route().name() == spec.route().name() && offered.delivery() == spec.delivery()
-        });
-        if !offered {
-            let cause = InvalidField::new(HEADER, "not one of the offered transports");
-            self.reports
-                .push(lost(Some(WireError::InvalidField(cause))));
-            return None;
-        }
-        Some(spec.clone())
-    }
-
-    /// The absolute URI of a header that holds one. The value is not repeated in the report.
-    fn uri(&mut self, name: &WireName, what: &'static str, request_uri: &Url) -> Option<Url> {
-        let uri = request_uri.join(self.text(name)?.trim());
-        if uri.is_err() {
-            self.reports
-                .push(dropped(what, "not a URI", Severity::Degraded));
-        }
-        uri.ok()
-    }
-
-    /// The base of the control URIs of a description (RFC 7826 App. D.1.1). A base on another server,
-    /// as one behind address translation announces, gives its path only.
-    fn base(&mut self, request_uri: &Url) -> Url {
-        const FIELDS: [(WireName, &str); 2] = [
-            (headers::CONTENT_BASE, "Content-Base"),
-            (headers::CONTENT_LOCATION, "Content-Location"),
-        ];
-        for (name, what) in FIELDS {
-            let Some(base) = self.uri(&name, what, request_uri) else {
-                continue;
-            };
-            if same_authority(&base, request_uri) {
-                return base;
-            }
-            self.reports.push(dropped(
-                what,
-                "names another server",
-                Severity::Informational,
-            ));
-            return on_connected_authority(request_uri, &base);
-        }
-        request_uri.clone()
-    }
-}
-
 impl Answer {
     /// `offer` is that of the SETUP this answers.
     pub(super) fn read(
@@ -226,11 +62,7 @@ impl Answer {
         offer: Option<&TransportOffer>,
         limits: &HeaderLimits,
     ) -> ReadAnswer {
-        let mut reader = HeaderReader {
-            response: &response,
-            limits,
-            reports: Vec::new(),
-        };
+        let mut reader = HeaderReader::new(response.as_ref(), limits);
         let success = status.is_success();
         let described = success && *method == Method::Describe;
         let base = if described {
@@ -239,9 +71,7 @@ impl Answer {
             request_uri.clone()
         };
         let session = reader.value(HeaderName::Session, Session::parse);
-        let closes = reader
-            .value(HeaderName::Connection, Connection::parse)
-            .is_some_and(|connection| connection.closes());
+        let closes = reader.closes();
         let answer = Answer {
             status,
             reason: response.reason_phrase().to_owned(),
@@ -270,7 +100,7 @@ impl Answer {
             body: Vec::new(),
         };
         answer.report_missing(method, &mut reader);
-        let reports = reader.reports;
+        let reports = reader.into_reports();
         ReadAnswer {
             answer: Answer {
                 body: response.into_body(),
@@ -286,11 +116,7 @@ impl Answer {
     /// report already. `Session` and `Transport` are looked at where they are used.
     fn report_missing(&self, method: &Method, reader: &mut HeaderReader<'_>) {
         let success = self.status.is_success();
-        let mut need = |header: WireName, name: &'static str| {
-            if reader.response.header(&header).is_none() {
-                reader.missing(name);
-            }
-        };
+        let mut need = |header: WireName, name| reader.need(&header, name);
         if self.is_redirect() {
             need(headers::LOCATION, "Location");
         }

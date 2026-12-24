@@ -12,6 +12,7 @@ use super::host::{Host, SERVER, answer, limits, setup_headers, uri};
 const ID: &str = "abcdefgh";
 const MAX_HEAD: usize = 4 << 10;
 const MAX_INBOUND: usize = 16 << 10;
+const FLOOD: usize = 500;
 
 /// A client with SETUP, SETUP, PLAY and an OPTIONS sent.
 fn host() -> Host {
@@ -19,7 +20,9 @@ fn host() -> Host {
         .transport
         .with_max_head_bytes(MAX_HEAD)
         .with_max_inbound_bytes(MAX_INBOUND);
-    let bounds = limits().with_transport(transport);
+    let bounds = limits()
+        .with_transport(transport)
+        .with_max_unwritten_answers(FLOOD);
     let config = ClientConfig::new(&uri(SERVER), bounds, Rtsp2Timings::rfc7826()).unwrap();
     let mut host = Host::new(config);
     host.connect(Security::Plain);
@@ -50,6 +53,8 @@ fn outcome(wire: &[u8], cuts: &[usize]) -> Vec<String> {
         }));
         if fed.is_err() {
             lines.push("the connection failed".to_owned());
+        }
+        if !host.client.is_connected() {
             break;
         }
     }
@@ -75,7 +80,11 @@ fn session_wire() -> Vec<u8> {
     wire.extend(answer(2, 100, ""));
     wire.extend_from_slice(b"$\0\0\x04RTP!$\x01\0\0");
     wire.extend_from_slice(
-        b"REDIRECT rtsp://example.com/movie/ RTSP/2.0\nCSeq: 7\nSession: abcdefgh\n\n",
+        b"SET_PARAMETER rtsp://example.com/movie/ RTSP/2.0\nCSeq: 7\nSession: abcdefgh\n\n\
+          REDIRECT * RTSP/2.0\r\nCSeq: 8\r\nLocation: rtsp://b.example.com\r\n\
+          Date: Fri, 20 Dec 2013 10:20:32 GMT\r\n\
+          Terminate-Reason: Server-Admin;time=20131220T102037Z\r\n\r\n\
+          TEARDOWN * RTSP/2.0\nCSeq: 9\nSession: hijklmno\n\n",
     );
     wire.extend_from_slice(b"\0\x01\x02 junk");
     wire.extend(answer(
@@ -85,6 +94,11 @@ fn session_wire() -> Vec<u8> {
     ));
     wire.extend_from_slice(
         b"RTSP/2.0 200 OK\r\nCSeq: 3\r\nPublic: OPTIONS\r\nContent-Length: 5\r\n\r\na\r\n\nb",
+    );
+    wire.extend_from_slice(
+        b"PLAY_NOTIFY rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 9\r\nSession: abcdefgh\r\n\
+          Notify-Reason: end-of-stream\r\nRequest-Status: cseq=2 status=200 reason=\"OK\"\r\n\
+          Range: npt=-7\r\nRTP-Info: url=\"track0\" ssrc=0000000A:seq=9\r\n\r\n",
     );
     wire.extend_from_slice(b"$\x02\0\x02hi");
     wire
@@ -106,7 +120,16 @@ fn every_split_gives_the_same_events_and_output() {
             .count(),
         2
     );
-    assert_eq!(whole.iter().filter(|l| l.contains(" 501 ")).count(), 1);
+    for (what, count) in [
+        (" 501 ", 1),
+        (" 454 ", 1),
+        ("Redirected", 1),
+        ("Notified", 1),
+    ] {
+        assert_eq!(whole.iter().filter(|l| l.contains(what)).count(), count);
+    }
+    let redirected = whole.iter().any(|line| line == "Some(Instant(6000000000))");
+    assert!(redirected, "five seconds from now: {whole:#?}");
     assert!(whole.last().unwrap().contains("Play"));
     for cut in 1..wire.len() {
         assert_eq!(outcome(&wire, &[cut]), whole, "cut at {cut}");
@@ -206,7 +229,7 @@ fn is_head_cap(error: &MessageParseError) -> bool {
 fn a_flood_of_answers_requests_and_frames_leaves_nothing_behind() {
     let mut host = host();
     let mut wire = Vec::new();
-    for number in 0..500 {
+    for number in 0..u32::try_from(FLOOD).unwrap() {
         wire.extend(answer(100 + number, 200, &setup_headers("hostile", 0)));
         wire.extend_from_slice(b"PLAY_NOTIFY * RTSP/2.0\r\nCSeq: 1\r\n\r\n$\x07\0\0");
     }
@@ -215,8 +238,8 @@ fn a_flood_of_answers_requests_and_frames_leaves_nothing_behind() {
     host.receive(&wire);
     assert_eq!(host.client.sessions().count(), sessions);
     assert_eq!(host.client.next_deadline(), deadline);
-    assert_eq!(host.actions().len(), 500);
-    assert_eq!(host.events().len(), 1500);
+    assert_eq!(host.actions().len(), FLOOD);
+    assert_eq!(host.events().len(), 3 * FLOOD);
     assert_eq!(host.client.channel_owner(0), None);
 }
 
