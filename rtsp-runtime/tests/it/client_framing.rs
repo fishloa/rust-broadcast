@@ -164,6 +164,7 @@ fn bytes_that_only_look_like_a_start_line_do_not_make_a_message() {
         b"A B C RTSP/1.0 200 OK\r\n\r\n",
         b"\x80\x01GET is not a start line\r\nCSeq: 1\r\n\r\n",
         b"GET  rtsp://h/s RTSP/1.0\r\n\r\n",
+        b"GET  RTSP/1.0\r\n\r\n",
         b"RTSP/1.x 200 OK\r\n\r\n",
         b"RTSP/1.0 2x0 OK\r\n\r\n",
     ] {
