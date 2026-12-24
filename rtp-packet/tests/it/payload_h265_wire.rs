@@ -71,8 +71,8 @@ fn a_paci_carrying_a_single_nal_unit_is_unwrapped() {
 #[test]
 fn a_paci_restores_f_layer_id_and_tid() {
     assert_eq!(
-        nals_of(&[0x65, 0x0B, 0x82, 0x00, 0x77]),
-        [[0x83, 0x0B, 0x77]]
+        nals_of(&[0x65, 0x0B, 0x82, 0x00, 0xF7]),
+        [[0x83, 0x0B, 0xF7]]
     );
 }
 
@@ -92,13 +92,18 @@ fn a_paci_carrying_an_ap_is_unwrapped() {
 #[test]
 fn a_paci_carrying_an_fu_is_unwrapped() {
     let packets = [
-        rtp(1, 100, false, &[0x64, 0x01, 0x62, 0x10, 0xFF, 0x93, 1, 2]),
+        rtp(
+            1,
+            100,
+            false,
+            &[0x64, 0x01, 0x62, 0x10, 0xFF, 0x93, 0x81, 2],
+        ),
         rtp(2, 100, true, &[0x64, 0x01, 0x62, 0x10, 0xFF, 0x53, 3]),
     ];
     let reassembly = run(&packets);
     assert_eq!(
         units(&reassembly),
-        [(100, true, vec![vec![0x26, 0x01, 1, 2, 3]])]
+        [(100, true, vec![vec![0x26, 0x01, 0x81, 2, 3]])]
     );
 }
 
@@ -121,12 +126,12 @@ fn a_nested_paci_is_refused_without_recursion() {
 #[test]
 fn a_fragmented_nal_unit_keeps_a_layer_id_above_31() {
     let packets = [
-        rtp(1, 100, false, &[0x63, 0x09, 0x81, 1, 2]),
+        rtp(1, 100, false, &[0x63, 0x09, 0x81, 0x81, 2]),
         rtp(2, 100, true, &[0x63, 0x09, 0x41, 3]),
     ];
     assert_eq!(
         units(&run(&packets)),
-        [(100, false, vec![vec![0x03, 0x09, 1, 2, 3]])]
+        [(100, false, vec![vec![0x03, 0x09, 0x81, 2, 3]])]
     );
 }
 
@@ -271,7 +276,7 @@ fn a_lost_fragment_costs_its_unit_and_is_reported_once_where_the_gap_shows() {
 /// Joining in the middle of a fragmented NAL unit is not a loss: no packet is
 /// missing from what was received.
 #[test]
-fn a_run_that_opens_inside_a_nal_unit_reports_nothing_and_ends_at_the_marker() {
+fn a_run_that_opens_inside_a_nal_unit_costs_its_unit_and_ends_at_the_marker() {
     let packets = [
         rtp(1, 100, false, &[0x62, 0x01, 0x13, 1]),
         rtp(2, 100, true, &[0x62, 0x01, 0x53, 2]),
@@ -283,7 +288,7 @@ fn a_run_that_opens_inside_a_nal_unit_reports_nothing_and_ends_at_the_marker() {
         units(&reassembly),
         [(200, false, vec![BEFORE.to_vec(), AFTER.to_vec()])]
     );
-    assert!(reassembly.damage.is_empty());
+    assert_eq!(ordinals(&reassembly), [Some(0)]);
 }
 
 /// IRAP pictures are types 16 to 23 (ITU-T H.265 Table 7-1), BLA and CRA
@@ -304,29 +309,31 @@ fn exactly_the_irap_types_are_sync_units() {
 /// A finished FU run leaves no run open: a gap after it, before the next timestamp, costs
 /// nothing, so the run's unit comes back whole and nothing is reported.
 #[test]
-fn a_gap_after_a_finished_fragment_run_costs_nothing() {
+fn a_gap_after_a_finished_fragment_run_costs_the_unit_whose_marker_it_took() {
     let packets = [
-        rtp(1, 200, false, &[0x62, 0x01, 0x93, 1]),
+        rtp(0, 100, true, &BEFORE),
+        rtp(1, 200, false, &[0x62, 0x01, 0x93, 0x81]),
         rtp(2, 200, false, &[0x62, 0x01, 0x53, 2]),
         rtp(4, 300, true, &AFTER),
     ];
     let reassembly = run(&packets);
+    assert_eq!(units(&reassembly), neighbours());
+    assert_eq!(ordinals(&reassembly), [Some(3)]);
     assert_eq!(
-        units(&reassembly),
-        [
-            (200, true, vec![vec![0x26, 0x01, 1, 2]]),
-            (300, false, vec![AFTER.to_vec()])
-        ]
+        reassembly.damage[0]
+            .location()
+            .media_time()
+            .map(|t| t.start()),
+        Some(200)
     );
-    assert!(reassembly.damage.is_empty(), "{:?}", reassembly.damage);
 }
 
 /// A payload that cannot be read closes the FU run it interrupted: a later gap, with no run
 /// and no unit open, is not charged to it.
 #[test]
-fn a_gap_after_a_discarded_fragment_run_is_not_reported() {
+fn a_gap_after_a_discarded_fragment_run_costs_no_unit_and_is_reported() {
     let packets = [
-        rtp(1, 200, false, &[0x62, 0x01, 0x93, 1]),
+        rtp(1, 200, false, &[0x62, 0x01, 0x93, 0x81]),
         rtp(2, 200, false, &[0x26]),
         rtp(3, 300, true, &AFTER),
         rtp(5, 400, true, &BEFORE),
@@ -339,5 +346,84 @@ fn a_gap_after_a_discarded_fragment_run_is_not_reported() {
             (400, false, vec![BEFORE.to_vec()])
         ]
     );
-    assert_eq!(ordinals(&reassembly), [Some(1)]);
+    let reports: Vec<_> = reassembly
+        .damage
+        .iter()
+        .map(|d| (d.kind(), d.severity(), d.location().ordinal()))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            (DamageKind::MediaUnitDropped, Severity::Degraded, Some(1)),
+            (DamageKind::MediaUnitDropped, Severity::Degraded, Some(3)),
+            (
+                DamageKind::MediaUnitDamaged,
+                Severity::Informational,
+                Some(3)
+            ),
+        ],
+        "the discarded unit, the lost packet, and the unit it may have been part of"
+    );
+}
+
+/// As for H.264; a unit that brings its VPS, SPS and PPS is a random-access
+/// point whatever went before.
+#[test]
+fn a_unit_with_an_unproven_start_is_judged_by_its_slices() {
+    const IDR: &[u8] = &[0x26, 0x01, 0x80];
+    const LATER_IDR: &[u8] = &[0x26, 0x01, 0x40];
+    const VPS: &[u8] = &[0x40, 0x01, 0x0C];
+    const SPS: &[u8] = &[0x42, 0x01, 0x01];
+    const PPS: &[u8] = &[0x44, 0x01, 0xC1];
+    for (nals, want) in [
+        (&[IDR][..], Some(false)),
+        (&[IDR, LATER_IDR], Some(false)),
+        (&[VPS, SPS, PPS, IDR], Some(true)),
+        (&[SPS, PPS, IDR], Some(false)),
+        (&[VPS, PPS, IDR], Some(false)),
+        (&[VPS, SPS, IDR], Some(false)),
+        (&[LATER_IDR], None),
+        (&[PPS, LATER_IDR], None),
+        (&[&[0x26, 0x01], LATER_IDR], None),
+        (&[VPS, SPS, PPS], Some(false)),
+        (&[&[0x4E, 0x01, 0x05]], Some(false)),
+        (&[&[0x50, 0x01, 0x05]], None),
+    ] {
+        let mut packets = vec![rtp(1, 100, true, &BEFORE)];
+        for (n, nal) in nals.iter().enumerate() {
+            packets.push(rtp(3 + n as u16, 200, n + 1 == nals.len(), nal));
+        }
+        let reassembly = run(&packets);
+        let unit = reassembly.units.get(1);
+        assert_eq!(unit.map(|au| au.is_sync), want, "{nals:02X?}");
+    }
+}
+
+#[test]
+fn the_payload_says_where_it_sits_in_its_unit() {
+    use rtp_packet::payload::boundary::UnitStart::{Continues, MayOpen, Opens};
+    use rtp_packet::payload::h265::unit_start;
+    for (payload, want) in [
+        (&[0x46u8, 0x01, 0x50][..], Opens),
+        (
+            &[0x60, 0x01, 0, 3, 0x46, 0x01, 0x50, 0, 3, 0x02, 0x01, 0x80],
+            Opens,
+        ),
+        (&[0x40, 0x01, 0x0C], MayOpen),
+        (&[0x02, 0x01, 0x80], MayOpen),
+        (&[0x02, 0x01, 0x40], Continues),
+        (&[0x26, 0x01, 0x40], Continues),
+        (&[0x4E, 0x01, 0x05], MayOpen),
+        (
+            &[0x60, 0x01, 0, 3, 0x02, 0x01, 0x40, 0, 3, 0x02, 0x01, 0x40],
+            Continues,
+        ),
+        (&[0x62, 0x01, 0x93, 0x80], MayOpen),
+        (&[0x62, 0x01, 0x93, 0x40], Continues),
+        (&[0x62, 0x01, 0x13, 0x80], Continues),
+        (&[0x64, 0x01, 0x46, 0x00, 0x50], Opens),
+        (&[0x02], MayOpen),
+    ] {
+        assert_eq!(unit_start(payload), want, "{payload:02X?}");
+    }
 }

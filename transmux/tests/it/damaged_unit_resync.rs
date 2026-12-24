@@ -15,6 +15,7 @@ use transmux::{RtpMediaKind, Sample};
 
 use broadcast_core::ids::TrackId;
 
+const RTP_HEADER_LEN: usize = 12;
 const MARKER_BIT_BYTE: usize = 1;
 const MARKER_BIT: u8 = 0x80;
 
@@ -238,7 +239,7 @@ fn rtp_video_malformed_packets_in_the_middle_are_skipped_and_reported() {
     // a second truncated packet.
     let second = mid + 3;
     damaged[second].truncate(3);
-    let damaged_aus: BTreeSet<usize> = [aus[mid], aus[second]].into_iter().collect();
+    let mut damaged_aus: BTreeSet<usize> = [aus[mid], aus[second]].into_iter().collect();
     let got = depacketise(RtpMediaKind::H264, damaged, &media);
     assert_eq!(
         got.degraded,
@@ -251,11 +252,17 @@ fn rtp_video_malformed_packets_in_the_middle_are_skipped_and_reported() {
             },
         ]
     );
-    assert_only_the_damaged_access_units_are_lost(
-        &got.tracks[0].samples,
-        &clean.tracks[0].samples,
-        &damaged_aus,
-    );
+    // The first damaged packet held only its unit's delimiter, which no slice
+    // needs, so that picture is delivered without it (#5141).
+    const ACCESS_UNIT_DELIMITER: u8 = 9;
+    let shortened = aus[mid];
+    assert_ne!(aus[mid - 1], shortened, "premise: a unit's first packet");
+    assert_eq!(packets[mid][RTP_HEADER_LEN] & 0x1F, ACCESS_UNIT_DELIMITER);
+    let delimiter_len = 4 + packets[mid].len() - RTP_HEADER_LEN;
+    let mut expected = clean.tracks[0].samples.clone();
+    expected[shortened].data = expected[shortened].data.slice(delimiter_len..);
+    damaged_aus.remove(&shortened);
+    assert_only_the_damaged_access_units_are_lost(&got.tracks[0].samples, &expected, &damaged_aus);
 }
 
 #[test]

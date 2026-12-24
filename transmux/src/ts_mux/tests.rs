@@ -1231,3 +1231,37 @@ fn vvc_video_descriptor_carries_vui_flags_and_hdr_wcg_tag() {
     assert_eq!(d.video_properties_tag, 1, "BT2100_PQ_YCC");
     assert!(d.temporal_layer_subset.is_none());
 }
+
+/// A sync picture that brings some of its parameter sets (the first of them were
+/// lost on the way in) gets the configuration's in front of its own; one that
+/// brings all of them, or is not a sync picture, is untouched.
+#[test]
+fn a_sync_picture_that_lacks_a_kind_of_parameter_set_gets_them_all() {
+    const VPS: &[u8] = &[0x40, 0x01, 0x0C];
+    const SPS: &[u8] = &[0x42, 0x01, 0x01];
+    const PPS: &[u8] = &[0x44, 0x01, 0xC1];
+    const IDR: &[u8] = &[0x26, 0x01, 0x80];
+    let sets = [VPS.to_vec(), SPS.to_vec(), PPS.to_vec()];
+    let run = |nals: &[&[u8]], is_sync: bool| {
+        let mut sample = Vec::new();
+        for nal in nals {
+            sample.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            sample.extend_from_slice(nal);
+        }
+        let au = pacing::build_annexb_au(
+            &sample,
+            is_sync,
+            &sets,
+            |n| nal_unit_type(NalCodec::Hevc, n),
+            |n| nal_unit_type(NalCodec::Hevc, n) == Some(HEVC_NAL_AUD),
+        )
+        .expect("Annex B");
+        broadcast_bitstream::annexb::iter_annexb_nals(&au)
+            .map(<[u8]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(run(&[IDR], true), [VPS, SPS, PPS, IDR]);
+    assert_eq!(run(&[SPS, PPS, IDR], true), [VPS, SPS, PPS, SPS, PPS, IDR]);
+    assert_eq!(run(&[VPS, SPS, PPS, IDR], true), [VPS, SPS, PPS, IDR]);
+    assert_eq!(run(&[SPS, PPS, IDR], false), [SPS, PPS, IDR]);
+}

@@ -235,12 +235,13 @@ mod rtmp_play_peer;
 mod rtmp_spoke_equivalence;
 #[cfg(feature = "rtp")]
 mod rtp;
+#[cfg(feature = "rtp")]
+mod rtp_loss_matrix;
 mod rtp_pacing_fixture;
 #[cfg(feature = "std")]
 #[path = "support/rtp_run.rs"]
 mod rtp_run;
 mod rtp_sdp;
-#[cfg(feature = "rtp")]
 mod rtp_stream;
 #[cfg(feature = "rtp")]
 mod rtp_stream_paff;

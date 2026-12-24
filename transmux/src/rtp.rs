@@ -84,6 +84,8 @@ use broadcast_core::{Parse, Serialize};
 use bytes::Bytes;
 #[cfg(feature = "rtp")]
 use rtp_packet::RtpPacket as RtpPacketWire;
+#[cfg(feature = "rtp")]
+use rtp_packet::payload::boundary::UnitHead;
 #[cfg(all(feature = "std", feature = "rtp"))]
 use rtp_packet::payload::mp2t::MAX_PAYLOAD;
 #[cfg(feature = "rtp")]
@@ -1090,8 +1092,9 @@ pub(crate) struct ReassembledAu {
 #[cfg(feature = "rtp")]
 pub(crate) fn reassemble_video(
     packets: &[Vec<u8>],
+    first: UnitHead,
 ) -> Result<rtp_packet::payload::Reassembly<ReassembledAu>> {
-    Ok(h264::reassemble_reporting(packets)
+    Ok(h264::reassemble_from(packets, first)
         .map_err(map_rtp_error)?
         .map(|au| ReassembledAu {
             timestamp: au.timestamp,
@@ -1105,8 +1108,9 @@ pub(crate) fn reassemble_video(
 #[cfg(feature = "rtp")]
 pub(crate) fn reassemble_video_h265(
     packets: &[Vec<u8>],
+    first: UnitHead,
 ) -> Result<rtp_packet::payload::Reassembly<ReassembledAu>> {
-    Ok(rtp_packet::payload::h265::reassemble_reporting(packets)
+    Ok(rtp_packet::payload::h265::reassemble_from(packets, first)
         .map_err(map_rtp_error)?
         .map(|au| ReassembledAu {
             timestamp: au.timestamp,
@@ -1146,7 +1150,7 @@ fn length_prefix_nals(nals: &[Vec<u8>]) -> Vec<u8> {
 /// and reorder detection).
 #[derive(Debug, Clone, Copy)]
 #[cfg(feature = "rtp")]
-pub(crate) struct RtpHeader {
+pub(crate) struct RtpHeader<'a> {
     pub(crate) marker: bool,
     /// 16-bit sequence number (RFC 3550 §5.1), incrementing by one per
     /// packet and wrapping mod 65536 — read by
@@ -1159,17 +1163,19 @@ pub(crate) struct RtpHeader {
     /// restart (a new SSRC is a new source, not a sequence gap; RFC 3550
     /// §8.2).
     pub(crate) ssrc: u32,
+    pub(crate) payload: &'a [u8],
 }
 
 /// Parse and validate the RTP fixed header, rejecting bad versions.
 #[cfg(feature = "rtp")]
-pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader> {
+pub(crate) fn parse_rtp_header(pkt: &[u8]) -> Result<RtpHeader<'_>> {
     let parsed = RtpPacketWire::parse(pkt).map_err(map_rtp_error)?;
     Ok(RtpHeader {
         marker: parsed.marker,
         sequence: parsed.sequence_number.get(),
         timestamp: parsed.timestamp,
         ssrc: parsed.ssrc.get(),
+        payload: parsed.payload,
     })
 }
 
@@ -1249,6 +1255,11 @@ pub fn packetise_klv(
 pub fn depacketise_klv(packets: &[Vec<u8>]) -> Result<rtp_packet::payload::Reassembly<Vec<u8>>> {
     klv::reassemble_reporting(packets).map_err(map_rtp_error)
 }
+
+/// The 16-bit space an RTP sequence number counts in (RFC 3550 §5.1).
+#[cfg(feature = "rtp")]
+pub(crate) const RTP_SEQUENCE_SPACE: broadcast_common::modular::Modulus =
+    broadcast_common::modular::Modulus::new::<16>();
 
 /// The 32-bit space an RTP timestamp counts in (RFC 3550 §5.1).
 #[cfg(feature = "rtp")]
@@ -2165,7 +2176,7 @@ mod tests {
         let idr = [0x65u8, 0xAA]; // nal_ref_idc=3, type=5 (IDR)
         let non = [0x41u8, 0xBB]; // nal_ref_idc=2, type=1 (non-IDR)
         let packets = alloc::vec![pkt(1, 1000, true, &idr), pkt(2, 4000, true, &non)];
-        let aus = reassemble_video(&packets).unwrap().units;
+        let aus = reassemble_video(&packets, UnitHead::First).unwrap().units;
         assert_eq!(aus.len(), 2);
         assert_eq!(aus[0].timestamp, 1000);
         assert!(aus[0].is_sync, "IDR AU must be sync");
@@ -2314,10 +2325,12 @@ mod tests {
     #[test]
     fn reassemble_video_flushes_on_a_timestamp_change_without_a_marker() {
         let packets = alloc::vec![
-            rtp(0, 1, false, &[0x41, 0x11]),
-            rtp(1, 2, true, &[0x41, 0x22]),
+            rtp(0, 1, false, &[0x41, 0x91]),
+            rtp(1, 2, true, &[0x41, 0xA2]),
         ];
-        let aus = reassemble_video(&packets).expect("reassemble").units;
+        let aus = reassemble_video(&packets, UnitHead::First)
+            .expect("reassemble")
+            .units;
         assert_eq!(aus.len(), 2, "the timestamp change closes the first AU");
         assert_eq!(aus[0].timestamp, 1);
         assert_eq!(aus[1].timestamp, 2);
@@ -2325,12 +2338,12 @@ mod tests {
 
     #[test]
     fn reassemble_video_accepts_a_zero_size_stap_a_and_bounds_its_prefix() {
-        let aus = reassemble_video(&[rtp(0, 1, true, &[0x18, 0x00, 0x00])])
+        let aus = reassemble_video(&[rtp(0, 1, true, &[0x18, 0x00, 0x00])], UnitHead::First)
             .expect("a zero-size aggregate entry is accepted")
             .units;
         assert_eq!(aus.len(), 1);
 
-        match reassemble_video(&[rtp(0, 1, true, &[0x18, 0x00])]) {
+        match reassemble_video(&[rtp(0, 1, true, &[0x18, 0x00])], UnitHead::First) {
             Err(Error::BufferTooShort(e)) => assert_eq!(e.what, "STAP-A size prefix"),
             _ => panic!("expected the truncated STAP-A prefix"),
         }
@@ -2338,13 +2351,13 @@ mod tests {
 
     #[test]
     fn reassemble_video_bounds_the_fu_a_header() {
-        let aus = reassemble_video(&[rtp(0, 1, true, &[0x7C, 0xC5])])
+        let aus = reassemble_video(&[rtp(0, 1, true, &[0x7C, 0xC5])], UnitHead::First)
             .expect("a start+end fragment with an empty body is valid")
             .units;
         assert_eq!(aus.len(), 1);
         assert_eq!(aus[0].data, alloc::vec![0, 0, 0, 1, 0x65]);
 
-        match reassemble_video(&[rtp(0, 1, true, &[0x7C])]) {
+        match reassemble_video(&[rtp(0, 1, true, &[0x7C])], UnitHead::First) {
             Err(Error::BufferTooShort(e)) => assert_eq!(e.what, "FU-A header"),
             _ => panic!("expected the missing FU header"),
         }

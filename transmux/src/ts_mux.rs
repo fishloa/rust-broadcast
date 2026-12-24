@@ -108,7 +108,7 @@ use broadcast_bitstream::annexb::{
     NAL_LENGTH_SIZE, iter_length_prefixed_nals, length_prefixed_to_annexb,
 };
 use broadcast_bitstream::codec_config_ext::EsdsBoxCodecInfo;
-use broadcast_bitstream::nal::{AVC_NAL_SPS, NAL_TYPE_MASK, NalCodec, nal_unit_type};
+use broadcast_bitstream::nal::{NAL_TYPE_MASK, NalCodec, nal_unit_type};
 use broadcast_core::ids::TrackId;
 use isobmff::mp4esds::{EsdsBox, OTI_MPEG1_AUDIO, OTI_MPEG2_AUDIO};
 use isobmff::nalu_types::HEVC_SPS_NUT;
@@ -489,8 +489,6 @@ const VVC_NAL_OPI: u8 = 12;
 /// `PPS_NUT` — picture parameter set (type 16); the last parameter set that
 /// precedes the slices of an access unit.
 const VVC_NAL_PPS: u8 = 16;
-/// `SPS_NUT` — sequence parameter set (type 15).
-const VVC_NAL_SPS: u8 = 15;
 /// `AUD_NUT` — access unit delimiter (type 20).
 const VVC_NAL_AUD: u8 = 20;
 /// Highest VCL `nal_unit_type` (`RSV_IRAP_11`); types above it are non-VCL.

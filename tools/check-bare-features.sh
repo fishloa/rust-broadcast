@@ -112,39 +112,57 @@ while read -r c has_std is_nostd; do
     fi
     if [ "$is_nostd" = "nostd" ] && [ "$has_std" = "std" ]; then
         echo "::group::$c (--no-default-features, no std)"
-        run cargo check -p "$c" --lib --tests --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
+        run cargo check -p "$c" --lib --no-default-features --locked || { echo "::error::$c fails bare without std"; fail=1; }
+        run cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c test modules fail bare without std"; fail=1; }
         echo "::endgroup::"
     fi
 done <<< "$members"
 
-# Every non-`default` feature of one crate, built one invocation at a time. The
-# feature list comes from the manifest via cargo metadata so a new feature is
-# covered without editing this script.
+# Every non-`default` feature of one crate, built by itself, without `std` and
+# (when the crate has one) with it. The feature list comes from the manifest via
+# cargo metadata so a new feature is covered without editing this script.
+#
+# The library is checked in an invocation of its own. In one `--lib --tests`
+# invocation cargo builds the library with the features the dev-dependencies ask
+# for: broadcast-bitstream's test-harness pulls in transmux, which turns `h264`
+# back on, so `hevc` was never compiled alone (#5145, and #4873 before it).
 check_each_feature_alone() {
-    local c=$1 f
-    local feats
-    mapfile -t feats < <(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
+    local c=$1 f set
+    local feats=() sets
+    while IFS= read -r f; do
+        feats+=("$f")
+    done < <(cargo metadata --no-deps --format-version 1 --locked | python3 -c '
 import json, sys
 for p in json.load(sys.stdin)["packages"]:
     if p["name"] == sys.argv[1]:
         print("\n".join(sorted(f for f in p["features"] if f != "default")))
 ' "$c")
-    for f in ${feats[@]+"${feats[@]}"}; do
+    if [ "${#feats[@]}" -eq 0 ]; then
+        echo "::error::$c: no feature list read"
+        fail=1
+        return
+    fi
+    for f in "${feats[@]}"; do
         mine || continue
-        echo "::group::$c (--no-default-features --features $f)"
-        run cargo check -p "$c" --lib --tests --no-default-features --features "$f" --locked \
-            || { echo "::error::$c fails with only '$f'"; fail=1; }
-        echo "::endgroup::"
+        sets=("$f")
+        if [ "$f" != std ] && [[ " ${feats[*]} " == *" std "* ]]; then
+            sets+=("std,$f")
+        fi
+        for set in "${sets[@]}"; do
+            echo "::group::$c (--no-default-features --features $set)"
+            run cargo check -p "$c" --lib --no-default-features --features "$set" --locked \
+                || { echo "::error::$c lib fails with only '$set'"; fail=1; }
+            run cargo check -p "$c" --tests --no-default-features --features "$set" --locked \
+                || { echo "::error::$c test modules fail with only '$set'"; fail=1; }
+            echo "::endgroup::"
+        done
     done
 }
 
-# The per-feature `--tests` lane can hide an import gated on the wrong feature:
-# a dev-dependency of this crate may enable that feature, so the crate's own
-# lib still compiles. Build the lib alone with the no-aac audio combinations
-# that used to be rescued by such a dev-dependency (#4873).
+# The no-aac audio combinations that a dev-dependency used to rescue (#4873).
 check_bitstream_no_aac_audio() {
     local c=broadcast-bitstream f
-    for f in ac3 ac3,dts,mpeg-audio dts,mpeg-audio; do
+    for f in ac3,dts,mpeg-audio dts,mpeg-audio; do
         mine || continue
         echo "::group::$c (--lib --no-default-features --features $f)"
         run cargo check -p "$c" --lib --no-default-features --features "$f" --locked \
