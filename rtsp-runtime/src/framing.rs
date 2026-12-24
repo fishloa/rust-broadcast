@@ -11,8 +11,6 @@
 //! rewritten to CRLF here, inside the same cap, before it reaches the parser.
 //! All header and body interpretation stays in `rtsp_types`.
 
-use memchr::memmem;
-
 use crate::error::{Error, MessageKind, Result};
 
 /// Longest terminator pair (`\r\n\r\n`); a resumed scan reaches back this much
@@ -115,56 +113,188 @@ pub(crate) fn head_end(buf: &[u8], scanned: usize, max_head: usize) -> Result<Op
     Ok(Some(Head { end, canonical }))
 }
 
-/// The version token every RTSP start line carries (`RTSP/x.y`, RFC 2326
-/// §6.1).
+/// The version token every RTSP start line carries (`RTSP/x.y`, RFC 2326 §6.1).
 const VERSION_PREFIX: &[u8] = b"RTSP/";
 
-/// Longest start-line prefix this check reads before calling the bytes junk:
-/// longer than any `METHOD` (RFC 2326 §10).
-const MAX_TOKEN: usize = 32;
+/// Digits of a status code (RFC 2326 §7.1.1 `Status-Code`).
+const STATUS_CODE_DIGITS: usize = 3;
 
-/// The end of the first line of `buf`, if it holds one.
-fn line_end(buf: &[u8]) -> Option<usize> {
-    let crlf = memmem::find(buf, b"\r\n");
-    let lf = memchr::memchr(b'\n', buf);
-    match (crlf, lf) {
-        (Some(a), Some(b)) => Some(a.min(b)),
-        (a, b) => a.or(b),
-    }
+/// A byte of an RFC 2616 §2.2 `token` (the `Method` of RFC 2326 §6.1 is one, so
+/// `GET_PARAMETER` and any extension method qualify).
+fn is_token_byte(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric()
+        || matches!(
+            byte,
+            b'!' | b'#'
+                | b'$'
+                | b'%'
+                | b'&'
+                | b'\''
+                | b'*'
+                | b'+'
+                | b'-'
+                | b'.'
+                | b'^'
+                | b'_'
+                | b'`'
+                | b'|'
+                | b'~'
+        )
 }
 
-/// Whether the first line names the RTSP version as one of its tokens.
-fn line_names_version(line: &[u8]) -> bool {
-    line.split(|b| *b == b' ' || *b == b'\t')
-        .any(|token| token.starts_with(VERSION_PREFIX))
+/// A byte of a `Request-URI` as far as framing goes: visible, and not a space.
+fn is_uri_byte(byte: u8) -> bool {
+    byte.is_ascii_graphic()
 }
 
-/// Whether `buf` begins with something that can be an RTSP start line
-/// (`METHOD SP ... RTSP/x.y` or `RTSP/x.y SP code`).
-///
-/// `Some(false)` is the resynchronisation signal: a `$`-frame stream may carry
-/// junk where a message head was expected, and a player scans forward to the
-/// next frame instead of giving up. `None` means "not decided yet" — the
-/// buffer ends inside the start line, so the caller waits for more bytes.
-pub(crate) fn start_line_is_message(buf: &[u8]) -> Option<bool> {
-    if let Some(end) = line_end(buf) {
-        return Some(line_names_version(&buf[..end]));
-    }
-    for byte in buf.iter().take(MAX_TOKEN) {
-        match *byte {
-            b' ' | b'\t' => return Some(true),
-            b'\r' | b'\n' => return Some(false),
-            _ if byte.is_ascii_alphanumeric() || matches!(*byte, b'-' | b'/' | b'.') => {}
-            _ => return Some(false),
+/// What the bytes read so far say about a start line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    /// A plausible request line or status line: parsing takes over.
+    Message,
+    /// Cannot become one.
+    Junk,
+    /// Could still become one; read more.
+    More,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    Method,
+    Uri { len: usize },
+    Literal { at: usize },
+    Major { digits: usize, request: bool },
+    Minor { request: bool },
+    RequestEnd,
+    StatusSpace,
+    Code { digits: usize },
+    CodeEnd,
+    Decided,
+}
+
+/// Recognises `Method SP Request-URI SP RTSP/x.y` or `RTSP/x.y SP ddd` one byte at a time,
+/// resuming where the last call stopped, so a start line arriving byte by byte is read once.
+/// The line is judged to its end (request) or through the status code (response), which is what
+/// keeps binary junk from passing for a message: a bare token line, as `GARBAGE\r\n`, is junk,
+/// and so is `D E RTSP/1.0 200 OK`, which has the shape of a request line only up to its tail.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StartLine {
+    pos: usize,
+    phase: Phase,
+    #[cfg(test)]
+    pub(crate) examined: usize,
+}
+
+impl StartLine {
+    pub(crate) fn new() -> Self {
+        Self {
+            pos: 0,
+            phase: Phase::Method,
+            #[cfg(test)]
+            examined: 0,
         }
     }
-    // A start line this long with neither a space nor a line end cannot be
-    // one: every method is followed by a space well inside this bound.
-    if buf.len() < MAX_TOKEN {
-        None
-    } else {
-        Some(false)
+
+    /// Reads `buf[self.pos..]`; `buf` is always the same buffer, grown, from its first byte.
+    pub(crate) fn advance(&mut self, buf: &[u8]) -> Verdict {
+        while self.pos < buf.len() {
+            if self.phase == Phase::Decided {
+                return Verdict::Message;
+            }
+            let byte = buf[self.pos];
+            #[cfg(test)]
+            {
+                self.examined += 1;
+            }
+            let next = match self.phase {
+                Phase::Method => match byte {
+                    b' ' if self.pos > 0 => Some(Phase::Uri { len: 0 }),
+                    b'/' if &buf[..self.pos] == &VERSION_PREFIX[..VERSION_PREFIX.len() - 1] => {
+                        Some(Phase::Major {
+                            digits: 0,
+                            request: false,
+                        })
+                    }
+                    _ if is_token_byte(byte) => Some(Phase::Method),
+                    _ => None,
+                },
+                Phase::Uri { len } => match byte {
+                    b' ' if len > 0 => Some(Phase::Literal { at: 0 }),
+                    _ if is_uri_byte(byte) && byte != b' ' => Some(Phase::Uri { len: len + 1 }),
+                    _ => None,
+                },
+                Phase::Literal { at } => {
+                    if byte != VERSION_PREFIX[at] {
+                        None
+                    } else if at + 1 == VERSION_PREFIX.len() {
+                        Some(Phase::Major {
+                            digits: 0,
+                            request: true,
+                        })
+                    } else {
+                        Some(Phase::Literal { at: at + 1 })
+                    }
+                }
+                Phase::Major { digits, request } => match byte {
+                    b'.' if digits > 0 => Some(Phase::Minor { request }),
+                    b'0'..=b'9' => Some(Phase::Major {
+                        digits: digits + 1,
+                        request,
+                    }),
+                    _ => None,
+                },
+                Phase::Minor { request } => match byte {
+                    b'0'..=b'9' if request => Some(Phase::RequestEnd),
+                    b'0'..=b'9' => Some(Phase::StatusSpace),
+                    _ => None,
+                },
+                Phase::RequestEnd => match byte {
+                    b'0'..=b'9' => Some(Phase::RequestEnd),
+                    b'\r' | b'\n' => Some(Phase::Decided),
+                    _ => None,
+                },
+                Phase::StatusSpace => match byte {
+                    b' ' => Some(Phase::Code { digits: 0 }),
+                    b'0'..=b'9' => Some(Phase::StatusSpace),
+                    _ => None,
+                },
+                Phase::Code { digits } => match byte {
+                    b'0'..=b'9' if digits + 1 == STATUS_CODE_DIGITS => Some(Phase::CodeEnd),
+                    b'0'..=b'9' => Some(Phase::Code { digits: digits + 1 }),
+                    _ => None,
+                },
+                Phase::CodeEnd => match byte {
+                    b' ' | b'\r' | b'\n' => Some(Phase::Decided),
+                    _ => None,
+                },
+                Phase::Decided => Some(Phase::Decided),
+            };
+            let Some(next) = next else {
+                return Verdict::Junk;
+            };
+            self.phase = next;
+            self.pos += 1;
+        }
+        if self.phase == Phase::Decided {
+            Verdict::Message
+        } else {
+            Verdict::More
+        }
     }
+}
+
+/// The first offset at or after `from` where something that can start a message or a frame may
+/// begin: a `$`, the start of a run of token bytes (a request line starts at one), the version
+/// token `RTSP/` wherever it sits (a status line glued to junk), or a proper prefix of it ending
+/// the buffer. One pass, so a junk run costs its length once however it arrives.
+pub(crate) fn next_candidate(buf: &[u8], from: usize) -> Option<usize> {
+    (from..buf.len()).find(|&at| {
+        let rest = &buf[at..];
+        buf[at] == crate::interleaved::MAGIC
+            || (is_token_byte(buf[at]) && (at == 0 || !is_token_byte(buf[at - 1])))
+            || rest.starts_with(VERSION_PREFIX)
+            || (rest.len() < VERSION_PREFIX.len() && VERSION_PREFIX.starts_with(rest))
+    })
 }
 
 #[cfg(test)]
@@ -276,31 +406,6 @@ mod tests {
                 assert_eq!(found, Some(end), "chunk size {chunk}");
             }
         }
-    }
-
-    #[test]
-    fn a_start_line_is_recognised_and_junk_is_not() {
-        assert_eq!(
-            start_line_is_message(b"OPTIONS rtsp://h/s RTSP/1.0\r\n"),
-            Some(true)
-        );
-        assert_eq!(start_line_is_message(b"RTSP/1.0 200 OK\r\n"), Some(true));
-        assert_eq!(start_line_is_message(b"garbage!$"), Some(false));
-        assert_eq!(start_line_is_message(b"garbage$"), Some(false));
-        assert_eq!(start_line_is_message(b"$\x00\x00\x01"), Some(false));
-        assert_eq!(
-            start_line_is_message(b"GARBAGE\r\n\r\n"),
-            Some(false),
-            "a token line without the version is junk, not a request"
-        );
-        assert_eq!(
-            start_line_is_message(&vec![b'A'; 70 * 1024]),
-            Some(false),
-            "a long unterminated run with no separator is junk"
-        );
-        assert_eq!(start_line_is_message(b"OPT"), None);
-        assert_eq!(start_line_is_message(b"RTS"), None);
-        assert_eq!(start_line_is_message(b""), None);
     }
 
     #[test]
