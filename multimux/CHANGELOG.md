@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Fixed
+
+- Client-session host loop (`client_host`): a wake that fell between the session's last poll and the clock read that follows it was forgotten without the session being polled, and the session never announces the same deadline twice, so a due RTSP keepalive waited for the next message or the read window. A wake is now dropped only once the session has been polled at or after it (#5140).
+
 
 ## [0.24.1] - 2026-12-20
 ### Fixed

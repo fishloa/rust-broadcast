@@ -1495,3 +1495,36 @@ fn an_arrival_time_alignment_is_reported() {
         broadcast_core::damage::Severity::Informational
     );
 }
+
+#[test]
+fn a_slow_keepalive_reply_does_not_postpone_the_next_keepalive() {
+    let mut s = server();
+    s.session_timeout = Some(2);
+    let mut host = connected(quiet_config(), s);
+    host.silent = true;
+    host.advance_to(SEC);
+    assert_eq!(
+        host.sent_methods().iter().filter(|m| *m == OPTIONS).count(),
+        1
+    );
+    let request = host
+        .actions
+        .iter()
+        .rev()
+        .find_map(|a| match a {
+            Action::Send { bytes, .. } => Some(bytes.clone()),
+            _ => None,
+        })
+        .expect("the keepalive request");
+    let replies = host.server.feed(&request);
+    host.advance_to(SEC + SEC / 2);
+    for reply in replies {
+        host.deliver(&reply);
+    }
+    host.advance_to(2 * SEC);
+    assert_eq!(
+        host.sent_methods().iter().filter(|m| *m == OPTIONS).count(),
+        2,
+        "the keepalive is due one interval after the request, not after its answer"
+    );
+}

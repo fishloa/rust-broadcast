@@ -672,7 +672,6 @@ impl RtspSource {
     ) {
         if self.phase == Phase::Playing {
             self.stale_replayed = false;
-            self.note_written(now);
             return;
         }
         let Phase::Awaiting(req) = self.phase else {
