@@ -1071,6 +1071,38 @@ fn a_session_begun_by_the_rest_of_a_pipeline_is_torn_down() {
     }
 }
 
+/// A 3xx for another request of the session ends it; the SETUP still in flight then begins a session
+/// on the server that nobody owns, and the client tears it down on the URI and with the id it names.
+#[test]
+fn a_setup_in_flight_behind_a_3xx_begins_a_session_that_is_torn_down() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    host.setup(session, 1);
+    let sent = host.sent();
+    host.answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    let options = host.sent_one();
+    host.answer(
+        options.cseq(),
+        301,
+        &format!("Session: {ID}\nLocation: rtsp://other.example/movie"),
+    );
+    assert_eq!(host.client.state(session), None);
+    host.events();
+    host.sent();
+
+    host.answer(sent[1].cseq(), 200, &setup_headers(OTHER_ID, 2));
+    let teardown = host.sent_one();
+    assert_eq!(
+        (&*teardown.method, &*teardown.uri),
+        ("TEARDOWN", track(1).as_str())
+    );
+    assert_eq!(teardown.header("Session"), Some(OTHER_ID));
+}
+
 /// Only a success begins a session, and one that is known has its owner.
 #[test]
 fn an_answer_that_begins_no_session_is_followed_by_nothing() {
