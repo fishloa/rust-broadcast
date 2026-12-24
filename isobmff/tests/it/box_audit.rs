@@ -833,9 +833,9 @@ fn bytes_past_a_boxs_declared_fields_are_carried_or_refused() {
 /// rewrite of the file stays byte-exact. A box leaves this list when it carries
 /// or refuses.
 const PINNED_REWRITES_PAST_FIELDS: &[&str] = &[
-    "clap", "ctts", "elng", "elst", "frma", "hmhd", "iinf", "iloc", "iods", "kind", "mdhd", "mehd",
-    "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "sgpd", "smhd",
-    "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
+    "clap", "co64", "ctts", "elng", "elst", "frma", "hmhd", "iinf", "iloc", "iods", "kind", "mdhd",
+    "mehd", "mfhd", "mfro", "mvhd", "nmhd", "pasp", "pitm", "prft", "saio", "sbgp", "schi", "sgpd",
+    "smhd", "srat", "ssix", "stco", "stsc", "stss", "stts", "tfdt", "tkhd", "trex", "vmhd",
 ];
 
 #[test]
@@ -873,12 +873,12 @@ fn typed_boxes_without_a_committed_occurrence_are_the_pinned_list() {
 /// Typed boxes no committed fixture carries. A box belongs here until a real
 /// file that uses it is committed; then it leaves this list.
 const PINNED_NO_OCCURRENCE: &[&str] = &[
-    "co64", "cslg", "mdcv", "stz2", "subs", "ssrt", "dmix", "ludt", "labl", "stvi", "leva", "pdin",
-    "trep", "csgp", "stdp", "padb", "stsg", "brnd", "ipro", "uri ", "uriI", "xml ", "bxml", "keyd",
-    "loca", "setu", "tyco", "imda", "stri", "strd", "vvhd", "etyp", "otyp", "strk", "csch", "spki",
-    "rinf", "cinf", "scrb", "ardi", "aelm", "aedb", "aepp", "aepr", "aesb", "aesd", "assp", "amve",
-    "cclv", "stsh", "rsot", "trpy", "nump", "tpyl", "totl", "npck", "tpay", "maxr", "dmed", "dimm",
-    "drep", "tmin", "tmax", "pmax", "dmax", "payt", "tssy", "rssr", "srpp", "rtpx", "rcsr", "tPAT",
-    "tPMT", "tsti", "istm", "hinf", "fiin", "paen", "fpar", "fecr", "fire", "segr", "gitn", "feci",
-    "extr", "fdpa", "fdsa", "ID32", "ccid", "cvru", "lrcu", "suep", "cstb", "evti", "wmpi",
+    "cslg", "mdcv", "stz2", "subs", "ssrt", "dmix", "ludt", "labl", "stvi", "leva", "pdin", "trep",
+    "csgp", "stdp", "padb", "stsg", "brnd", "ipro", "uri ", "uriI", "xml ", "bxml", "keyd", "loca",
+    "setu", "tyco", "imda", "stri", "strd", "vvhd", "etyp", "otyp", "strk", "csch", "spki", "rinf",
+    "cinf", "scrb", "ardi", "aelm", "aedb", "aepp", "aepr", "aesb", "aesd", "assp", "amve", "cclv",
+    "stsh", "rsot", "trpy", "nump", "tpyl", "totl", "npck", "tpay", "maxr", "dmed", "dimm", "drep",
+    "tmin", "tmax", "pmax", "dmax", "payt", "tssy", "rssr", "srpp", "rtpx", "rcsr", "tPAT", "tPMT",
+    "tsti", "istm", "hinf", "fiin", "paen", "fpar", "fecr", "fire", "segr", "gitn", "feci", "extr",
+    "fdpa", "fdsa", "ID32", "ccid", "cvru", "lrcu", "suep", "cstb", "evti", "wmpi",
 ];

@@ -581,6 +581,9 @@ mod tests {
     async fn rtsp_sends_a_keepalive_when_the_server_declares_a_timeout() {
         let seen_keepalive = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let keepalive_flag = seen_keepalive.clone();
+        let started = std::time::Instant::now();
+        let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let server_log = log.clone();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind loopback");
@@ -592,6 +595,10 @@ mod tests {
             serve_requests_answering_keepalives(
                 sock,
                 move |method, cseq| {
+                    server_log
+                        .lock()
+                        .unwrap()
+                        .push(format!("{:?} {method} {cseq}", started.elapsed()));
                     if method == KEEPALIVE_METHOD {
                         seen_keepalive.store(true, std::sync::atomic::Ordering::SeqCst);
                     }
@@ -646,10 +653,15 @@ mod tests {
             }
         })
         .await;
+        let run_ended = run.is_finished();
+        let server_ended = server.is_finished();
         run.abort();
         server.abort();
-        observed.expect(
-            "the client must have sent a GET_PARAMETER keepalive within the 2s session timeout",
+        assert!(
+            observed.is_ok(),
+            "the client must have sent a GET_PARAMETER keepalive within the 2s session timeout; \
+             run ended: {run_ended}, server ended: {server_ended}, requests the server answered: {:?}",
+            log.lock().unwrap()
         );
     }
 

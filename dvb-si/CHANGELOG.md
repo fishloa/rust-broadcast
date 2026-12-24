@@ -1,6 +1,16 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- `descriptors::stream::StreamEventDescriptor` (tag 0x1A, the HbbTV/MHP "do it now" trigger and scheduled stream event) and `NptReferenceDescriptor` (tag 0x17), both dispatched by `AnyDescriptor` and `DescriptorTag`. The 33-bit NPT and the scale fields keep the unsigned wire bit pattern (the standards disagree on signedness) with `*_signed()` views; reserved runs round-trip as read. 0x16, 0x18 and 0x19 stay `Unknown`.
+- `descriptors::stream::{AnyStreamDescriptor, parse_stream_loop, StreamDescriptorLoop}`: the descriptor list of a `table_id` 0x3D section in its own tag space, so ARIB's tag 0x40 there is carried as `Unknown`, never read as `network_name`.
+- `DsmccSection::stream_descriptors` and `stream_descriptor_selector`; `StreamDescriptorSelector` types the `table_id_extension` per TS 102 727 Table B.32 (do-it-now event id, NPT references, other stream descriptors, reserved), lossless from and to `u16`.
+- Example `stream_events`.
+
+### Documentation
+
+- Coverage counts: 118 auto-dispatched descriptors; the descriptor 0x16-0x1A allocation row is split per tag.
 
 ## [17.4.0] - 2026-12-19
 ### Added

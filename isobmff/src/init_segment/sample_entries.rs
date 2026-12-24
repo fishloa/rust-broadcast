@@ -1001,6 +1001,9 @@ pub enum SampleEntryVariant {
     /// Text metadata (`mett`) or simple text (`stxt`) sample entry —
     /// §12.3.3, §12.5.3. The entry's `codec_type` records which.
     Text(Box<crate::meta_track::TextMetaDataSampleEntry>),
+    /// Camera Motion Metadata sample entry (`camm`) — the CAMM
+    /// specification.
+    Camm(Box<crate::camm::CameraMotionMetadataSampleEntry>),
     /// URI metadata sample entry (`urim`) — §12.3.3.
     Urim(Box<crate::meta_track::UriMetaDataSampleEntry>),
     /// CMAF Addressable Resource Index sample entry (`cari`) — ISO/IEC
@@ -1041,6 +1044,8 @@ pub enum SampleEntryVariant {
     IncompleteAudio(Box<crate::transform::IncompleteAudioSampleEntry>),
     /// The JPEG image sequence entry (`mjpg`) — ISO/IEC 23008-12:2025 H.3.3.
     Mjpeg(Box<crate::image_sequence::MjpegSampleEntry>),
+    /// The JPEG 2000 image sequence entry (`j2ki`) — ITU-T T.815 7.3.
+    J2ki(Box<crate::j2k::J2kSampleEntry>),
     /// A NAL-unit video entry (`mvc1`…, `svc1`, `mvd1`…, `a3d1`…, `hvc2`, …)
     /// — ISO/IEC 14496-15:2017 clauses 5, 6, 8, 9, 10 and F.
     NaluVideo(Box<crate::nalu_sample_entry::NaluVideoSampleEntry>),
@@ -1134,6 +1139,7 @@ impl SampleEntryVariant {
             | Self::ThreeGppH263(_)
             | Self::RestrictedVideo(_)
             | Self::Mjpeg(_)
+            | Self::J2ki(_)
             | Self::NaluVideo(_)
             | Self::Uncv(_)
             | Self::Vp08(_)
@@ -1174,6 +1180,7 @@ impl SampleEntryVariant {
             Self::Wvtt(_)
             | Self::ClosedCaption(_)
             | Self::Urim(_)
+            | Self::Camm(_)
             | Self::Cari(_)
             | Self::Mebx(_)
             | Self::Rgan(_)
@@ -1326,6 +1333,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialized_len(),
             SampleEntryVariant::Text(e) => e.serialized_len(),
             SampleEntryVariant::Urim(e) => e.serialized_len(),
+            SampleEntryVariant::Camm(e) => e.serialized_len(),
             SampleEntryVariant::Cari(e) => e.serialized_len(),
             SampleEntryVariant::Mebx(e) => e.serialized_len(),
             SampleEntryVariant::QuickTimeSound(e) => e.serialized_len(),
@@ -1340,6 +1348,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Transform(e) => e.serialized_len(),
             SampleEntryVariant::IncompleteAudio(e) => e.serialized_len(),
             SampleEntryVariant::Mjpeg(e) => e.serialized_len(),
+            SampleEntryVariant::J2ki(e) => e.serialized_len(),
             SampleEntryVariant::NaluVideo(e) => e.serialized_len(),
             SampleEntryVariant::Mp4s(e) => e.serialized_len(),
             SampleEntryVariant::DvbIndex(e) => e.serialized_len(),
@@ -1389,6 +1398,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialize_into(buf),
             SampleEntryVariant::Text(e) => e.serialize_into(buf),
             SampleEntryVariant::Urim(e) => e.serialize_into(buf),
+            SampleEntryVariant::Camm(e) => e.serialize_into(buf),
             SampleEntryVariant::Cari(e) => e.serialize_into(buf),
             SampleEntryVariant::Mebx(e) => e.serialize_into(buf),
             SampleEntryVariant::QuickTimeSound(e) => e.serialize_into(buf),
@@ -1403,6 +1413,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Transform(e) => e.serialize_into(buf),
             SampleEntryVariant::IncompleteAudio(e) => e.serialize_into(buf),
             SampleEntryVariant::Mjpeg(e) => e.serialize_into(buf),
+            SampleEntryVariant::J2ki(e) => e.serialize_into(buf),
             SampleEntryVariant::NaluVideo(e) => e.serialize_into(buf),
             SampleEntryVariant::Mp4s(e) => e.serialize_into(buf),
             SampleEntryVariant::DvbIndex(e) => e.serialize_into(buf),
@@ -1629,6 +1640,10 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"urim" => SampleEntryVariant::Urim(Box::new(
             crate::meta_track::UriMetaDataSampleEntry::parse_box(box_bytes)?,
         )),
+        b"camm" => match crate::camm::CameraMotionMetadataSampleEntry::parse_box(box_bytes) {
+            Ok(entry) => SampleEntryVariant::Camm(Box::new(entry)),
+            Err(_) => opaque_sample_entry(box_bytes, codec)?,
+        },
         b"cari" => SampleEntryVariant::Cari(Box::new(
             <crate::cmaf_ari::CmafAriMetaDataSampleEntry as broadcast_core::Parse>::parse(
                 box_bytes,
@@ -1680,6 +1695,10 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"icpa" => SampleEntryVariant::IncompleteAudio(Box::new(
             crate::transform::IncompleteAudioSampleEntry::parse_box(box_bytes)?,
         )),
+        b"j2ki" => match crate::j2k::J2kSampleEntry::parse_box(box_bytes) {
+            Ok(entry) => SampleEntryVariant::J2ki(Box::new(entry)),
+            Err(_) => opaque_sample_entry(box_bytes, codec)?,
+        },
         b"mjpg" => SampleEntryVariant::Mjpeg(Box::new(
             crate::image_sequence::MjpegSampleEntry::parse_box(box_bytes)?,
         )),

@@ -102,7 +102,7 @@ const TYP_OPACITY: u16 = 1;
 const TYP_PREMULTIPLIED: u16 = 2;
 const TYP_UNSPECIFIED: u16 = u16::MAX;
 
-fn emit(
+pub(crate) fn emit(
     buf: &mut [u8],
     fourcc: &[u8; BOX_TYPE_SIZE],
     need: usize,

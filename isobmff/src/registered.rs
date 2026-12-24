@@ -169,6 +169,8 @@ registered_code_enum! {
         Hevs => b"hevs", "hevs", "HEVC image sequence brand (ISO/IEC 23008-12:2025)";
         Hevx => b"hevx", "hevx", "HEVC image sequence brand (ISO/IEC 23008-12:2025)";
         Jpeg => b"jpeg", "jpeg", "JPEG image brand (ISO/IEC 23008-12:2025)";
+        J2ki => b"j2ki", "j2ki", "JPEG 2000 image brand (ITU-T T.815 6.5)";
+        J2is => b"j2is", "j2is", "JPEG 2000 image sequence brand (ITU-T T.815 7.6)";
         Jpgs => b"jpgs", "jpgs", "JPEG image sequence brand (ISO/IEC 23008-12:2025)";
         Vvic => b"vvic", "vvic", "VVC image brand (ISO/IEC 23008-12:2025)";
         Vvis => b"vvis", "vvis", "VVC image sequence brand (ISO/IEC 23008-12:2025)";
@@ -244,6 +246,7 @@ registered_code_enum! {
         Cdm4 => b"cdm4", "cdm4", "WAVE CDM4 HDR10 video CMAF media profile brand (CTA-5001-E Table 1)";
         Ca3a => b"ca3a", "ca3a", "AVS3 audio CMAF track brand (T/AI 109.7 clause 6.1.1)";
         Iamf => b"iamf", "iamf", "IAMF ISOBMFF encapsulation brand (IAMF v2.0.0, ISO-BMFF IAMF Encapsulation, General Requirements & Brands)";
+        Jxl => b"jxl ", "jxl", "JPEG XL container brand (libjxl and cjxl output; ISO/IEC 18181-2 not held, see private/specs-verified/jpeg-xl/isobmff/jxl-container-evidence.md)";
         Qt => b"qt  ", "qt", "QuickTime brand (QuickTime File Format)";
         Av01 => b"av01", "av01", "AV1 image brand (AV1 ISOBMFF binding)";
         B3ge6 => b"3ge6", "3ge6", "3GPP Release 6 extended-presentation brand (ETSI TS 126 244)";

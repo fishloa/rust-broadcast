@@ -374,6 +374,8 @@ pub enum TimedMetadataEntry<'a> {
     Uri(&'a crate::meta_track::UriMetaDataSampleEntry),
     /// `mebx` — [`BoxedMetaDataSampleEntry`](crate::meta_track::BoxedMetaDataSampleEntry).
     Boxed(&'a crate::meta_track::BoxedMetaDataSampleEntry),
+    /// `camm` — [`CameraMotionMetadataSampleEntry`](crate::camm::CameraMotionMetadataSampleEntry).
+    Camm(&'a crate::camm::CameraMotionMetadataSampleEntry),
 }
 
 impl TimedMetadataEntry<'_> {
@@ -385,6 +387,7 @@ impl TimedMetadataEntry<'_> {
             Self::Text(entry) => entry.codec_type(),
             Self::Uri(_) => crate::meta_track::URIM,
             Self::Boxed(_) => crate::meta_track::MEBX,
+            Self::Camm(_) => crate::camm::CAMM,
         }
     }
 
@@ -452,6 +455,9 @@ impl SampleEntryInfo {
             }
             crate::init_segment::SampleEntryVariant::Mebx(entry) => {
                 Some(TimedMetadataEntry::Boxed(entry))
+            }
+            crate::init_segment::SampleEntryVariant::Camm(entry) => {
+                Some(TimedMetadataEntry::Camm(entry))
             }
             _ => None,
         }

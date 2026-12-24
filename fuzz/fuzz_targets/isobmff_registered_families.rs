@@ -50,7 +50,7 @@ fuzz_target!(|data: &[u8]| {
         return;
     };
     use isobmff::{dece, dvb_file as dvb, jp2, oma_drm as oma, uncv};
-    match selector % 17 {
+    match selector % 20 {
         0 => {
             trip::<dvb::DvbSampleToGroupBox>(&boxed(b"dstg", body));
             trip::<dvb::DvbSampleGroupDescriptionBox>(&boxed(b"dsgd", body));
@@ -142,6 +142,33 @@ fuzz_target!(|data: &[u8]| {
                     .expect("a parsed clsf serializes");
                 assert_eq!(&out[..n], &boxed(b"clsf", body)[..]);
             }
+        }
+        17 => {
+            use isobmff::jxl as jx;
+            trip::<jx::SignatureBox>(&boxed(b"JXL ", body));
+            trip::<jx::LevelBox>(&boxed(b"jxll", body));
+            trip::<jx::CodestreamBox>(&boxed(b"jxlc", body));
+            trip::<jx::PartBox>(&boxed(b"jxlp", body));
+            trip::<jx::FrameIndexBox>(&boxed(b"jxli", body));
+            trip::<jx::ReconstructionBox>(&boxed(b"jbrd", body));
+            trip::<jx::BrotliBox>(&boxed(b"brob", body));
+            trip::<jx::ExifBox>(&boxed(b"Exif", body));
+            trip::<jx::JxlFile>(body);
+            if let Ok(file) = jx::JxlFile::parse(body) {
+                let _ = file.assemble_codestream();
+            }
+        }
+        18 => {
+            use isobmff::camm;
+            trip::<camm::CammSample>(body);
+            trip::<camm::CameraMotionMetadataSampleEntry>(&boxed(b"camm", body));
+        }
+        19 => {
+            use isobmff::j2k;
+            trip::<j2k::J2kLayersBox>(&boxed(b"j2kL", body));
+            trip::<j2k::J2kHeaderBox>(&boxed(b"j2kH", body));
+            trip::<j2k::J2kPrefixBox>(&boxed(b"j2kP", body));
+            trip::<j2k::J2kSampleEntry>(&boxed(b"j2ki", body));
         }
         _ => {
             let _ = isobmff::image::ItemProperty::parse_box(body);
