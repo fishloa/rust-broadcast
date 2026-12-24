@@ -3,11 +3,12 @@
 //! so the limit is in the conversion.
 
 use core::fmt;
+use core::time::Duration;
 
-use jiff::Timestamp;
 use jiff::civil::DateTime;
 use jiff::fmt::rfc2822::DateTimeParser;
 use jiff::tz::Offset;
+use jiff::{SignedDuration, Timestamp};
 
 use super::reader::HeaderFault;
 use super::value::{read_fraction, write_fraction};
@@ -157,11 +158,20 @@ impl UtcTime {
     /// [`HeaderFault::OutOfRange`] for the two values a [`jiff::Timestamp`] cannot hold: a leap
     /// second, and the last day or so of the year 9999.
     pub fn timestamp(self) -> Result<Timestamp, HeaderFault> {
-        let nanos = core::time::Duration::from_nanos(u64::from(self.nanos));
+        let nanos = Duration::from_nanos(u64::from(self.nanos));
         self.second
             .timestamp()?
             .checked_add(nanos)
             .map_err(|_| HeaderFault::OutOfRange("timestamp"))
+    }
+
+    /// The time since `earlier`, or nothing when that is not earlier.
+    pub(super) fn after(self, earlier: UtcSecond) -> Duration {
+        let seconds = |second: UtcSecond| SignedDuration::from_secs(i64::from(second.leap));
+        let since = self.second.civil.duration_since(earlier.civil) + seconds(self.second)
+            - seconds(earlier)
+            + SignedDuration::new(0, self.nanos.cast_signed());
+        Duration::try_from(since).unwrap_or_default()
     }
 
     pub(super) fn read(text: &str) -> Result<Self, HeaderFault> {

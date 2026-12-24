@@ -469,12 +469,12 @@ fn missing_headers_are_reported() {
 }
 
 #[test]
-fn a_request_of_the_server_is_answered_501_between_two_answers() {
+fn requests_the_client_does_not_have_between_two_answers() {
     let mut host = Host::connected();
     let (session, _, sent) = pipeline(&mut host);
     let mut wire = answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
     wire.extend_from_slice(
-        b"REDIRECT rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 5\r\nSession: abcdefgh\r\n\r\n\
+        b"GET_PARAMETER rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 5\r\nSession: abcdefgh\r\n\r\n\
           OPTIONS * RTSP/2.0\r\n\r\n",
     );
     wire.extend(answer(sent[1].cseq(), 200, &setup_headers(ID, 2)));
@@ -493,8 +493,9 @@ fn a_request_of_the_server_is_answered_501_between_two_answers() {
     assert_eq!(
         written,
         [
-            "RTSP/2.0 501 Not Implemented\r\nCSeq: 5\r\n\r\n",
-            "RTSP/2.0 400 Bad Request\r\n\r\n",
+            "RTSP/2.0 501 Not Implemented\r\nCSeq: 5\r\nPublic: OPTIONS, PLAY_NOTIFY, REDIRECT, TEARDOWN\r\n\
+             Session: abcdefgh\r\nUser-Agent: rtsp-runtime\r\n\r\n",
+            "RTSP/2.0 400 Bad Request\r\nUser-Agent: rtsp-runtime\r\n\r\n",
         ]
     );
     let request = (DamageKind::MetadataSkipped, "RTSP request from the server");
@@ -599,7 +600,7 @@ fn the_limits_on_sessions_streams_and_requests() {
     };
     let third = host.client.open(Startup::Pipelined).unwrap_err();
     assert_eq!(over(third), ("sessions", 2, 3));
-    host.client.forget(other).unwrap();
+    host.client.forget(other, host.now).unwrap();
     host.client.open(Startup::Pipelined).unwrap();
 
     host.setup(session, 0);
@@ -718,4 +719,31 @@ fn a_header_with_nothing_usable_is_reported_once_per_element() {
     );
     let info = (DamageKind::MetadataSkipped, "RTP-Info");
     assert_eq!(damage(&host.events()), [info, info]);
+}
+
+/// A server that gives a second session the identifier of the first has one session, whatever the
+/// client calls them: ending one of them on the server ends both, so the client does not keep two. The
+/// SETUP that asks for another is refused its identifier, and said so.
+#[test]
+fn an_identifier_in_use_is_not_given_to_a_second_session() {
+    let mut host = Host::connected();
+    let first = host.ready(ID, 1);
+    let second = host.client.open(Startup::Sequential).unwrap();
+    host.setup(second, 1);
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &setup_headers(ID, 2));
+    let events = host.events();
+    let said = events
+        .iter()
+        .any(|event| matches!(event, Event::Damage(damage) if damage.what() == "Session"));
+    assert!(said, "{events:#?}");
+    assert_eq!(
+        host.client
+            .session_id(first)
+            .map(ToString::to_string)
+            .as_deref(),
+        Some(ID)
+    );
+    assert_eq!(host.client.session_id(second), None);
+    assert_eq!(host.client.state(second), Some(SessionState::Init));
 }

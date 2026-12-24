@@ -56,7 +56,7 @@ jiff = { version = "1", default-features = false, features = ["std"], optional =
 [features]
 default = []
 # RTSP 2.0 (RFC 7826): the typed headers and the client engine of `v2`.
-rtsp2 = ["dep:jiff"]
+rtsp2 = ["dep:jiff", "broadcast-net/jiff"]
 # Exposes the server codec's framing to the fuzz target (`fuzz_support`).
 test-seams = ["tokio"]
 # Derive serde on the public wire/event types.

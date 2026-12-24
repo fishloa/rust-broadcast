@@ -189,7 +189,7 @@ fn each_session_has_its_own_time_and_the_earliest_counts() {
     host.wait(Duration::from_secs(2));
     host.client.on_deadline(host.now).unwrap();
     assert_eq!(host.sent_one().header("Session"), Some("shortone"));
-    host.client.forget(short).unwrap();
+    host.client.forget(short, host.now).unwrap();
     assert_eq!(host.client.next_deadline(), first_due);
 }
 

@@ -152,23 +152,26 @@ pub(crate) fn arm(cmd: &mut Command, child_write: OwnedFd) {
 fn watcher() -> Option<&'static OwnedFd> {
     WATCHER
         .get_or_init(|| {
-            let (read, write) = rustix::pipe::pipe().ok()?;
-            let _ = rustix::io::fcntl_setfd(&read, rustix::io::FdFlags::CLOEXEC);
-            let _ = rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC);
-            let mut command = Command::new("/bin/sh");
-            command
-                .arg("-c")
-                .arg(WATCHER_SCRIPT)
-                // The watcher outlives the test process, so it must not hold
-                // the process's stdout/stderr - a piped stderr would make the
-                // test harness wait for the watcher to exit. Only its stdin
-                // is the pipe the test process writes events to.
-                .stdin(Stdio::from(read))
-                .stdout(Stdio::null())
-                .stderr(Stdio::null());
+            let (write, mut child) = super::serialised(|| {
+                let (read, write) = rustix::pipe::pipe().ok()?;
+                let _ = rustix::io::fcntl_setfd(&read, rustix::io::FdFlags::CLOEXEC);
+                let _ = rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC);
+                let mut command = Command::new("/bin/sh");
+                command
+                    .arg("-c")
+                    .arg(WATCHER_SCRIPT)
+                    // The watcher outlives the test process, so it must not hold
+                    // the process's stdout/stderr - a piped stderr would make the
+                    // test harness wait for the watcher to exit. Only its stdin
+                    // is the pipe the test process writes events to.
+                    .stdin(Stdio::from(read))
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::null());
+                let child = command.spawn().ok()?;
+                Some((write, child))
+            })?;
             // The outer shell exits as soon as it has started the background
             // subshell; waiting for it reaps it at once and leaves no zombie.
-            let mut child = command.spawn().ok()?;
             let _ = child.wait();
             Some(write)
         })
@@ -279,19 +282,20 @@ mod tests {
             ran += 1;
             let mut victim = Command::new("/bin/sh");
             victim.arg("-c").arg("sleep 600 & wait").process_group(0);
-            let mut victim = victim.spawn().expect("spawn the victim group");
+            let mut victim =
+                crate::process::spawn_raw(&mut victim).expect("spawn the victim group");
             let pgid = victim.id();
 
             let (read, write) = rustix::pipe::pipe().expect("pipe");
             let _ = rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC);
-            let mut watcher = Command::new(shell)
+            let mut watcher = Command::new(shell);
+            watcher
                 .arg("-c")
                 .arg(WATCHER_SCRIPT)
                 .stdin(Stdio::from(read))
                 .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .expect("spawn the watcher");
+                .stderr(Stdio::null());
+            let mut watcher = crate::process::spawn_raw(&mut watcher).expect("spawn the watcher");
             watcher.wait().expect("reap the outer watcher shell");
             let line = format!("A {pgid}\n");
             let _ = rustix::io::write(&write, line.as_bytes());

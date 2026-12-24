@@ -2,6 +2,7 @@
 //! `rtsp-types`.
 
 use core::time::Duration;
+use std::collections::BTreeMap;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
@@ -80,6 +81,59 @@ impl Sent {
     }
 }
 
+/// An answer of the client to a request of the server.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Reply {
+    pub version: rtsp_types::Version,
+    pub status: u16,
+    pub headers: BTreeMap<String, String>,
+    pub body: String,
+}
+
+impl Reply {
+    pub fn header(&self, name: &str) -> Option<&str> {
+        self.headers.get(name).map(String::as_str)
+    }
+}
+
+/// What the client wrote, in order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Written {
+    Request(Sent),
+    Reply(Reply),
+    Close,
+}
+
+impl Written {
+    pub fn read(bytes: &[u8]) -> Self {
+        let (message, used) = rtsp_types::Message::<Vec<u8>>::parse(bytes).expect("a message");
+        assert_eq!(used, bytes.len(), "one whole message");
+        match message {
+            rtsp_types::Message::Response(response) => Self::Reply(Reply {
+                version: response.version(),
+                status: u16::from(response.status()),
+                headers: response
+                    .headers()
+                    .map(|(name, value)| (name.to_string(), value.as_str().to_owned()))
+                    .collect(),
+                body: String::from_utf8(response.into_body()).unwrap(),
+            }),
+            _ => Self::Request(Sent::read(bytes)),
+        }
+    }
+}
+
+/// A request of the server, with its headers one per line.
+pub fn request(method: &str, uri: &str, headers: &str) -> Vec<u8> {
+    let mut text = format!("{method} {uri} RTSP/2.0\r\n");
+    for line in headers.lines() {
+        text.push_str(line.trim_start());
+        text.push_str("\r\n");
+    }
+    text.push_str("\r\n");
+    text.into_bytes()
+}
+
 pub struct Host {
     pub client: Client,
     pub now: Instant,
@@ -109,6 +163,27 @@ impl Host {
 
     pub fn actions(&mut self) -> Vec<Action> {
         core::iter::from_fn(|| self.client.poll()).collect()
+    }
+
+    /// Everything written since the last call.
+    pub fn written(&mut self) -> Vec<Written> {
+        let read = |action| match action {
+            Action::Write(bytes) => Written::read(&bytes),
+            Action::Close => Written::Close,
+            other => panic!("{other:?}"),
+        };
+        self.actions().into_iter().map(read).collect()
+    }
+
+    /// The one answer the client gives to `request`, which must be all it writes.
+    pub fn reply(&mut self, request: impl AsRef<[u8]>) -> Reply {
+        self.receive(request);
+        let mut written = self.written();
+        assert_eq!(written.len(), 1, "{written:#?}");
+        match written.remove(0) {
+            Written::Reply(reply) => reply,
+            other => panic!("{other:?}"),
+        }
     }
 
     /// The requests written since the last call. Anything else the client wants fails.
