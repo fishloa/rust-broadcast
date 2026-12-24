@@ -249,10 +249,9 @@ fn escape(bytes: &[u8]) -> String {
 }
 
 fn client_run(bytes: &[u8], cuts: &[usize], small: bool) -> Vec<String> {
-    let mut session = crate::client::ClientSession::new(crate::config::RtspClientConfig::new(
-        limits(small),
-    ))
-    .expect("a session");
+    let mut session =
+        crate::client::ClientSession::new(crate::config::RtspClientConfig::new(limits(small)))
+            .expect("a session");
     for _ in 0..PENDING_REQUESTS {
         session.options("rtsp://h/s").expect("a request");
     }
@@ -322,7 +321,10 @@ fn without_buffered_length(line: String) -> String {
 }
 
 fn coalesce(lines: Vec<String>) -> Vec<String> {
-    let lines = lines.into_iter().map(without_buffered_length).collect::<Vec<_>>();
+    let lines = lines
+        .into_iter()
+        .map(without_buffered_length)
+        .collect::<Vec<_>>();
     let mut out: Vec<String> = Vec::new();
     let mut last: Option<(u64, u64)> = None;
     for line in lines {

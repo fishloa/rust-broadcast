@@ -308,10 +308,7 @@ mod tests {
         for v in ["PLAY", "a b", "a,b", "q\"x", "back\\slash", "", " lead"] {
             assert_eq!(unquote(&emit_value(v).unwrap()).unwrap().0, v, "{v:?}");
         }
-        assert!(matches!(
-            unquote("\"open"),
-            Err(crate::lex::LexError(..))
-        ));
+        assert!(matches!(unquote("\"open"), Err(crate::lex::LexError(..))));
         assert!(matches!(
             emit_value("a\r\nb"),
             Err(crate::lex::LexError(..))

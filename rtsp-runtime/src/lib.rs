@@ -175,19 +175,19 @@ mod codec;
 pub mod config;
 pub mod error;
 mod framer;
-mod framing;
 #[cfg(all(test, feature = "tokio"))]
 mod framer_differential;
+mod framing;
 #[cfg(feature = "test-seams")]
 #[doc(hidden)]
 pub mod fuzz_support;
 pub mod interleaved;
 #[cfg(feature = "tokio")]
 pub mod io;
+mod lex;
 pub mod limits;
 mod method;
 pub mod play;
-mod lex;
 pub mod sdp;
 pub mod server;
 mod server_config;

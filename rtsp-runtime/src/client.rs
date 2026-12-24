@@ -794,15 +794,13 @@ impl ClientSession {
                     && pending.method == Method::Options
                     && let Some(public) = header_value(response.header(&headers::PUBLIC))
                 {
-                    self.public_methods = crate::lex::split_outside_quotes(
-                        public,
-                        crate::lex::LIST_SEP,
-                    )
-                    .into_iter()
-                    .map(crate::lex::trim_lws)
-                    .filter(|m| !m.is_empty())
-                    .map(str::to_string)
-                    .collect();
+                    self.public_methods =
+                        crate::lex::split_outside_quotes(public, crate::lex::LIST_SEP)
+                            .into_iter()
+                            .map(crate::lex::trim_lws)
+                            .filter(|m| !m.is_empty())
+                            .map(str::to_string)
+                            .collect();
                 }
 
                 // Capture Session id + timeout (typically from SETUP). Recoverable
@@ -968,23 +966,9 @@ impl ClientSession {
             None => return Ok(None),
         };
 
-        let challenge = header_value(response.header(&headers::WWW_AUTHENTICATE))
-            .ok_or(Error::MissingAuthChallenge)?;
-        let stale = broadcast_auth::is_stale_challenge(challenge, self.limits.max_auth_challenges);
-
-        // Always rebuild the authenticator from THIS challenge. A server can
-        // rotate its nonce per session or per time window without setting
-        // `stale=true` (RFC 2326 §14 doesn't require it); gating the rebuild
-        // on `stale` meant a rotated-but-not-stale nonce got signed with the
-        // old value, failed again, and was then abandoned instead of retried
-        // with the fresh one.
-        self.authenticator = Some(Authenticator::from_challenge(challenge, creds)?);
-        // Guard: if this pending request was already retried once and it's
-        // still a 401 with no `stale=true`, give up so the caller sees it
-        // (wrong credentials). `stale=true` is the server's explicit signal
-        // that the credentials were fine and only the nonce needs refreshing,
-        // so it earns one more retry, never an unbounded series.
-        if already >= self.limits.max_auth_retries || (already > 0 && !stale) {
+        let plan = crate::auth::plan_retry(response, creds, already, &self.limits)?;
+        self.authenticator = Some(plan.authenticator);
+        if !plan.retry {
             return Ok(None);
         }
 
@@ -1015,29 +999,11 @@ impl ClientSession {
         }))
     }
 
-    /// Re-derives the body and every replayable header (e.g. Content-Type,
-    /// Accept/Transport/Range) for an auth replay from the previously-sent
-    /// request. `CSeq`, `Session` and `Authorization` are excluded because
-    /// `assemble` sets them itself for the retry, and `Content-Length` is
-    /// excluded because `RequestBuilder::build` recomputes it from `body`.
     fn replay_extra(&self, old_cseq: u32) -> (Vec<u8>, Vec<(headers::HeaderName, String)>) {
-        let Some(p) = self.pending.get(&old_cseq) else {
-            return (Vec::new(), Vec::new());
-        };
-        let hop_by_hop = [
-            headers::CSEQ,
-            headers::SESSION,
-            headers::AUTHORIZATION,
-            headers::USER_AGENT,
-            headers::CONTENT_LENGTH,
-        ];
-        let extra = p
-            .request
-            .headers()
-            .filter(|(name, _)| !hop_by_hop.iter().any(|h| h == *name))
-            .map(|(name, value)| (name.clone(), value.as_str().to_string()))
-            .collect();
-        (p.request.body().clone(), extra)
+        self.pending
+            .get(&old_cseq)
+            .map(|p| crate::auth::replay_parts(&p.request))
+            .unwrap_or_default()
     }
 }
 
@@ -1342,7 +1308,8 @@ mod tests {
         for i in 0..FRAMES {
             let payload = vec![(i % 251) as u8; PAYLOAD];
             wire.extend(
-                crate::interleaved::InterleavedFrame::slice_to_bytes((i % 2) as u8, &payload).unwrap(),
+                crate::interleaved::InterleavedFrame::slice_to_bytes((i % 2) as u8, &payload)
+                    .unwrap(),
             );
         }
         let split = wire.len() - 100; // last frame arrives in two pieces
