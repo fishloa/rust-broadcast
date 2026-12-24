@@ -1640,9 +1640,10 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"urim" => SampleEntryVariant::Urim(Box::new(
             crate::meta_track::UriMetaDataSampleEntry::parse_box(box_bytes)?,
         )),
-        b"camm" => SampleEntryVariant::Camm(Box::new(
-            crate::camm::CameraMotionMetadataSampleEntry::parse_box(box_bytes)?,
-        )),
+        b"camm" => match crate::camm::CameraMotionMetadataSampleEntry::parse_box(box_bytes) {
+            Ok(entry) => SampleEntryVariant::Camm(Box::new(entry)),
+            Err(_) => opaque_sample_entry(box_bytes, codec)?,
+        },
         b"cari" => SampleEntryVariant::Cari(Box::new(
             <crate::cmaf_ari::CmafAriMetaDataSampleEntry as broadcast_core::Parse>::parse(
                 box_bytes,
@@ -1694,9 +1695,10 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         b"icpa" => SampleEntryVariant::IncompleteAudio(Box::new(
             crate::transform::IncompleteAudioSampleEntry::parse_box(box_bytes)?,
         )),
-        b"j2ki" => {
-            SampleEntryVariant::J2ki(Box::new(crate::j2k::J2kSampleEntry::parse_box(box_bytes)?))
-        }
+        b"j2ki" => match crate::j2k::J2kSampleEntry::parse_box(box_bytes) {
+            Ok(entry) => SampleEntryVariant::J2ki(Box::new(entry)),
+            Err(_) => opaque_sample_entry(box_bytes, codec)?,
+        },
         b"mjpg" => SampleEntryVariant::Mjpeg(Box::new(
             crate::image_sequence::MjpegSampleEntry::parse_box(box_bytes)?,
         )),

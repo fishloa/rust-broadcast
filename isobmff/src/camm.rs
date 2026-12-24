@@ -226,7 +226,7 @@ impl GpsFixType {
     }
 }
 
-broadcast_core::impl_spec_display!(GpsFixType);
+broadcast_core::impl_spec_display!(GpsFixType, Other);
 
 /// A type 6 packet: a GPS measurement with its accuracy and velocity.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -434,7 +434,16 @@ impl CammPacket {
     }
 }
 
-broadcast_core::impl_spec_display!(CammPacket);
+impl core::fmt::Display for CammPacket {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Unknown { packet_type, .. } => {
+                write!(f, "{}(0x{packet_type:04X})", self.name())
+            }
+            other => f.write_str(other.name()),
+        }
+    }
+}
 
 fn vector(reader: &mut Reader<'_>) -> Result<[f32; VECTOR_LEN]> {
     let mut out = [0.0f32; VECTOR_LEN];

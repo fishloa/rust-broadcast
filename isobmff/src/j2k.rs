@@ -269,12 +269,18 @@ impl Serialize for J2kHeaderChild {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        self.write_child(buf, true)
+    }
+}
+
+impl J2kHeaderChild {
+    fn write_child(&self, buf: &mut [u8], is_last: bool) -> Result<usize> {
         match self {
             Self::Channels(b) => b.serialize_into(buf),
             Self::Components(b) => b.serialize_into(buf),
             Self::Palette(b) => b.serialize_into(buf),
             Self::Layers(b) => b.serialize_into(buf),
-            Self::Other(b) => b.serialize_into(buf),
+            Self::Other(b) => b.serialize_child_into(buf, is_last),
         }
     }
 }
@@ -378,8 +384,10 @@ impl Serialize for J2kHeaderBox {
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
         emit(buf, &J2KH, self.serialized_len(), |buf, cursor| {
-            for child in &self.children {
-                *cursor += child.serialize_into(&mut buf[*cursor..])?;
+            let last = self.children.len().saturating_sub(1);
+            for (i, child) in self.children.iter().enumerate() {
+                let is_last = i == last && self.trailing.is_empty();
+                *cursor += child.write_child(&mut buf[*cursor..], is_last)?;
             }
             put(buf, cursor, &self.trailing);
             Ok(())
@@ -482,10 +490,16 @@ impl Serialize for J2kEntryChild {
     }
 
     fn serialize_into(&self, buf: &mut [u8]) -> Result<usize> {
+        self.write_child(buf, true)
+    }
+}
+
+impl J2kEntryChild {
+    fn write_child(&self, buf: &mut [u8], is_last: bool) -> Result<usize> {
         match self {
             Self::Header(b) => b.serialize_into(buf),
             Self::Prefix(b) => b.serialize_into(buf),
-            Self::Other(b) => b.serialize_into(buf),
+            Self::Other(b) => b.serialize_child_into(buf, is_last),
         }
     }
 }
@@ -595,8 +609,10 @@ impl Serialize for J2kSampleEntry {
         need_out(buf, need, "J2kSampleEntry")?;
         let mut cursor = crate::box_types::write_box_header(buf, &J2KI, need)?;
         cursor += self.visual.serialize_body_into(&mut buf[cursor..])?;
-        for child in &self.children {
-            cursor += child.serialize_into(&mut buf[cursor..])?;
+        let last = self.children.len().saturating_sub(1);
+        for (i, child) in self.children.iter().enumerate() {
+            let is_last = i == last && self.visual.trailing.is_empty();
+            cursor += child.write_child(&mut buf[cursor..], is_last)?;
         }
         put(buf, &mut cursor, &self.visual.trailing);
         Ok(cursor)
