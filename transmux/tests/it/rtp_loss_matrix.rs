@@ -1737,6 +1737,16 @@ fn replay(
     units: &[usize],
     lost: std::ops::Range<usize>,
 ) -> (Vec<i64>, Vec<i64>, Vec<i64>) {
+    let roomy = test_harness::collect::rtp_limits().max_au_bytes;
+    replay_bounded(capture, units, lost, roomy)
+}
+
+fn replay_bounded(
+    capture: &Capture,
+    units: &[usize],
+    lost: std::ops::Range<usize>,
+    max_au_bytes: usize,
+) -> (Vec<i64>, Vec<i64>, Vec<i64>) {
     let mut depack = RtpStreamDepacketiser::new(
         vec![RtpStreamTrack::new(
             TRACK,
@@ -1744,7 +1754,9 @@ fn replay(
             capture.config.clone(),
             transmux::VIDEO_CLOCK_TIMESCALE,
         )],
-        test_harness::collect::rtp_limits().with_reorder_depth(0),
+        test_harness::collect::rtp_limits()
+            .with_reorder_depth(0)
+            .with_max_au_bytes(max_au_bytes),
     );
     let times = |samples: Vec<transmux::Sample>| -> Vec<i64> {
         let pts = samples.iter().map(|s| s.timing.and_then(|t| t.pts()));
@@ -1822,6 +1834,31 @@ fn a_lone_field_waits_for_the_stream_to_show_how_it_sends_fields() {
     assert_eq!((all, dropped), (vec![0, 3], vec![2]), "nothing told");
 }
 
+/// The units held while the stream has not shown how it sends fields count
+/// against the caller's `max_au_bytes`: at the bound the oldest is dropped.
+#[test]
+fn units_held_for_the_field_question_stay_within_max_au_bytes() {
+    let together = interlaced("fields-together", true, false);
+    let frame = (0..together.units.len())
+        .find(|&n| together.units[n].nals.len() == 2)
+        .expect("a frame");
+    let pair = 4;
+    let bytes = |unit: usize| -> usize {
+        together.units[unit].nals.iter().map(|nal| nal.len() + 4).sum()
+    };
+    let mut units = vec![frame, pair];
+    units.extend([frame; 8]);
+    let roomy = test_harness::collect::rtp_limits().max_au_bytes;
+    let (before, _, dropped) = replay_bounded(&together, &units, 2..4, roomy);
+    assert!(before.len() <= 1, "{} while they all wait", before.len());
+    assert_eq!(dropped, [1]);
+    let bound = 3 * bytes(frame);
+    let (before, after, dropped) = replay_bounded(&together, &units, 2..4, bound);
+    assert_eq!(dropped, [1], "the field is reported, once");
+    assert!(before.len() >= 5, "{} came before the end", before.len());
+    assert_eq!(before.len() + after.len(), 9, "every frame is delivered");
+}
+
 /// Padding inside a unit is no hole in it, and takes part in no fragment.
 #[test]
 fn padding_inside_an_aac_unit_leaves_it_whole() {
@@ -1866,4 +1903,44 @@ fn a_stray_source_between_two_losses_does_not_hide_them() {
     assert_eq!(unproven, [6000]);
     let (emitted, dropped, _) = run(false);
     assert!(!emitted.contains(&6000) && dropped.contains(&6000));
+}
+
+fn four_slice_stream_with_strays(units: u32, every: usize, mid: bool) -> Vec<Vec<u8>> {
+    let mut packets = Vec::new();
+    let mut seq = 0u16;
+    let mut stray_seq = 500u16;
+    let mut n = 0usize;
+    for unit in 0..units {
+        for k in 0..4u32 {
+            n += 1;
+            if n % every == 0 && (mid || k == 0) {
+                packets.push(from_source(9, stray_seq, 77_000, true, true));
+                stray_seq = stray_seq.wrapping_add(1);
+            }
+            packets.push(from_source(1, seq, unit * 3000, k == 3, k == 0));
+            seq = seq.wrapping_add(1);
+        }
+    }
+    packets
+}
+
+/// A stray packet of another source is a source change as far as the reader can
+/// tell (RFC 3550 §8.2): it costs the unit it interrupts and no other, and one
+/// between two units costs none. The stream's marker knowledge survives it.
+#[test]
+fn strays_cost_only_the_unit_they_interrupt() {
+    const UNITS: u32 = 500;
+    const EVERY: usize = 66;
+    let strays = |mid: bool| {
+        let packets = four_slice_stream_with_strays(UNITS, EVERY, mid);
+        let (_, dropped, _) = timestamps(synthetic(4, ROOMY), &packets);
+        dropped.into_iter().collect::<BTreeSet<_>>()
+    };
+    assert!(strays(false).is_empty());
+    let interrupted = strays(true);
+    let expected: BTreeSet<i64> = (1..=usize::try_from(UNITS).unwrap() * 4)
+        .filter(|n| n % EVERY == 0 && (n - 1) % 4 != 0)
+        .map(|n| ((n - 1) / 4) as i64 * 3000)
+        .collect();
+    assert_eq!(interrupted, expected);
 }

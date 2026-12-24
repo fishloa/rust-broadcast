@@ -171,7 +171,17 @@
 //! parameter sets in force) is therefore dropped, unless the source has been seen
 //! to send fields as units of their own and never two in one. While it has shown
 //! neither, that unit and those behind it are held, at most sixteen, until a unit
-//! known whole does; if none comes it is dropped.
+//! known whole does; if none comes it is dropped. The held units count against
+//! [`RtpStreamLimits::max_au_bytes`] together: when they reach it, the oldest is
+//! resolved as undecided, dropped and reported. A live consumer therefore sees a
+//! pause of up to sixteen units, or that many bytes, and then a burst, only for
+//! field-coded H.264 after a gap.
+//!
+//! Another SSRC is a new source (RFC 3550 §8.2), and the reader cannot tell a
+//! stray packet from a restart. The unit a stray interrupts is dropped, and so is
+//! what the first source sends of it afterwards, and the source's marker and
+//! field knowledge starts over; a stray between two units costs none. That is one
+//! unit per stray, no more.
 //!
 //! An IDR (H.265: IRAP) picture emitted with an unproven start is a sync sample
 //! only if a consumer can start there: every parameter set its slices refer to,
@@ -749,7 +759,8 @@ struct TrackState {
     /// How the source sends the fields of an H.264 frame.
     fields: FieldPairing,
     /// Units held, in order, because the first of them may lack a field and the
-    /// source has not shown it yet; at most [`MAX_REORDER_DEPTH`].
+    /// source has not shown it yet; at most [`MAX_REORDER_DEPTH`] and
+    /// [`RtpStreamLimits::max_au_bytes`] together.
     undecided: VecDeque<ReceivedUnit>,
     /// Whether a received unit was dropped, and parameter sets with it.
     lost_a_unit: bool,
@@ -821,6 +832,11 @@ struct TrackState {
 }
 
 impl TrackState {
+    /// Bytes of the units held until the source shows how it sends fields.
+    fn undecided_bytes(&self) -> usize {
+        self.undecided.iter().map(|unit| unit.au.data.len()).sum()
+    }
+
     /// Whether `unit` lost the first of two pictures; `None` while the source has
     /// not shown whether it sends two in a unit.
     fn lacks_a_picture(&self, unit: &ReceivedUnit) -> Option<bool> {
@@ -1992,6 +2008,7 @@ impl RtpStreamDepacketiser {
         while let Some(unit) = st.undecided.front() {
             let lacks_a_picture = match st.lacks_a_picture(unit) {
                 None if is_over || st.undecided.len() > MAX_REORDER_DEPTH => true,
+                None if st.undecided_bytes() > st.limits.max_au_bytes => true,
                 None => break,
                 Some(lacks_a_picture) => lacks_a_picture,
             };
