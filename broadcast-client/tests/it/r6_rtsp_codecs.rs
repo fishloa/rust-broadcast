@@ -16,8 +16,6 @@ fn ts(us: u64) -> Instant {
 
 const PCMA_STATIC_PAYLOAD: u8 = 8;
 const HEVC_PAYLOAD: u8 = 96;
-const HEVC_SPROP: &str =
-    "96 sprop-vps=QAEMAf//AWAAAAMAgAAAAwAAAwB4lcwJ;sprop-sps=QgEBAWAAAAMAgAAAAwAAAwB4oAeCAFB/FliZ";
 const IDLE_SECS: u64 = 120;
 
 fn fixture() -> &'static MediaFixture {
@@ -35,10 +33,9 @@ fn write(session: &sdp_types::Session) -> String {
     String::from_utf8(out).unwrap()
 }
 
-fn hevc_media() -> Media {
+fn mpv_media() -> Media {
     let mut m = Media::new(MediaType::Video, 0, TransportProto::RtpAvp, HEVC_PAYLOAD);
-    m.add_attribute_with_value("rtpmap", "96 H265/90000");
-    m.add_attribute_with_value("fmtp", HEVC_SPROP);
+    m.add_attribute_with_value("rtpmap", "96 MPV/90000");
     m.add_attribute_with_value("control", "trackID=1");
     m
 }
@@ -75,9 +72,9 @@ fn dropped(events: &[Event]) -> Vec<TrackId> {
 }
 
 #[test]
-fn an_hevc_only_sdp_ends_with_one_fatal_unsupported_codec_and_no_reconnect_loop() {
+fn an_unsupported_codec_only_sdp_ends_with_one_fatal_unsupported_codec_and_no_reconnect_loop() {
     let mut session = parsed();
-    session.medias = vec![hevc_media()];
+    session.medias = vec![mpv_media()];
     let mut host = Host::new(
         BASE_URL,
         test_harness::client::config(),
@@ -92,7 +89,7 @@ fn an_hevc_only_sdp_ends_with_one_fatal_unsupported_codec_and_no_reconnect_loop(
         fatal,
         vec![(
             ErrorKind::UnsupportedCodec {
-                fourcc: "H265".to_string()
+                fourcc: "MPV".to_string()
             },
             true
         )]

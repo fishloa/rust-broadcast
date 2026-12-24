@@ -405,5 +405,7 @@ fn the_hevc_owner_rebuilds_the_fixture_record_from_its_parameter_sets() {
     assert_eq!(built.chroma_format_idc, record.chroma_format_idc);
     assert_eq!(built.bit_depth_luma_minus8, record.bit_depth_luma_minus8);
     assert_eq!(built.length_size_minus_one, record.length_size_minus_one);
+    assert_eq!(built.num_temporal_layers, record.num_temporal_layers);
+    assert_eq!(built.temporal_id_nested, record.temporal_id_nested);
     assert_eq!(built.arrays.len(), 3, "VPS, SPS and PPS arrays");
 }

@@ -202,6 +202,60 @@ pub fn avc_config_from_fmtp(fmtp: &str) -> Result<AVCConfigurationBox> {
     avc_config_from_sprop(sprop)
 }
 
+/// Parse the SDP `sprop-vps`, `sprop-sps` and `sprop-pps` values (RFC 7798
+/// §7.1: comma-separated base64 NAL units for each parameter) into an `hvcC`
+/// configuration box that carries every one of them.
+///
+/// The SPS is required (the first decides profile, tier, level and chroma).
+/// Base64 decoding is lenient about padding so senders that omit trailing `=`
+/// still parse.
+pub fn hevc_config_from_sprop(
+    vps: Option<&str>,
+    sps: &str,
+    pps: Option<&str>,
+) -> Result<isobmff::hevc_config::HEVCConfigurationBox> {
+    let decode = |value: Option<&str>, what: &'static str| -> Result<Vec<Vec<u8>>> {
+        value
+            .into_iter()
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(|token| {
+                broadcast_common::base64::base64_decode_lenient(token)
+                    .ok()
+                    .filter(|nal| nal.len() >= broadcast_bitstream::nal::HEVC_NAL_HEADER_LEN)
+                    .ok_or(Error::InvalidInput(what))
+            })
+            .collect()
+    };
+    let mut sets = crate::nal_params::HevcParameterSets::default();
+    for (nals, what) in [
+        (decode(vps, "sprop-vps NAL")?, "sprop-vps NAL"),
+        (decode(Some(sps), "sprop-sps NAL")?, "sprop-sps NAL"),
+        (decode(pps, "sprop-pps NAL")?, "sprop-pps NAL"),
+    ] {
+        for nal in nals {
+            if !sets.insert(&nal) {
+                return Err(Error::InvalidInput(what));
+            }
+        }
+    }
+    sets.into_config()
+}
+
+/// Parse a full SDP `a=fmtp:<pt> <parameters>` H.265 value (RFC 7798 §7.1)
+/// into an `hvcC` configuration box from its `sprop-vps`, `sprop-sps` and
+/// `sprop-pps` parameters. Missing `sprop-sps` is `Error::InvalidInput`.
+pub fn hevc_config_from_fmtp(fmtp: &str) -> Result<isobmff::hevc_config::HEVCConfigurationBox> {
+    let sps = fmtp_param(fmtp, "sprop-sps")
+        .ok_or(Error::InvalidInput("fmtp has no sprop-sps parameter"))?;
+    hevc_config_from_sprop(
+        fmtp_param(fmtp, "sprop-vps"),
+        sps,
+        fmtp_param(fmtp, "sprop-pps"),
+    )
+}
+
 /// Parse a full SDP `a=fmtp:<pt> <parameters>` AAC value (RFC 3640 §4.1) into
 /// `CodecConfig::Aac`, extracting `config` via [`fmtp_param`] and delegating
 /// to [`aac_config_from_asc_hex`].
@@ -239,8 +293,8 @@ pub fn rtpmap_clock_rate(rtpmap: &str) -> Option<u32> {
 mod track;
 #[cfg(feature = "std")]
 pub use track::{
-    SdpTrack, attribute_of_payload, first_encoding_name, is_played_encoding, rtpmap_encoding_name,
-    sdp_track,
+    SdpTrack, UnsupportedRtpMode, attribute_of_payload, first_encoding_name, is_played_encoding,
+    rtpmap_encoding_name, sdp_track, unsupported_rtp_mode,
 };
 
 #[cfg(test)]

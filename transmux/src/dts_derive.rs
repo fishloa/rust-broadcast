@@ -75,6 +75,7 @@
 
 use alloc::vec::Vec;
 
+use isobmff::hevc_config::HEVCConfigurationBox;
 use isobmff::nalu_types::HEVC_SPS_NUT;
 
 use crate::ir::{CodecConfig, Sample, SampleTiming};
@@ -114,6 +115,10 @@ pub(crate) struct DtsDeriver {
     held: Vec<Sample>,
     window: Vec<i64>,
     last_dts: Option<i64>,
+    /// The last decode timestamp issued before [`Self::restart`], which the new
+    /// run must stay above.
+    #[cfg(feature = "rtp")]
+    floor: Option<i64>,
     anchored: bool,
     #[cfg(feature = "rtp")]
     field_coded: bool,
@@ -138,6 +143,8 @@ impl DtsDeriver {
             held: Vec::new(),
             window: Vec::new(),
             last_dts: None,
+            #[cfg(feature = "rtp")]
+            floor: None,
             anchored: false,
             #[cfg(feature = "rtp")]
             field_coded: false,
@@ -173,6 +180,25 @@ impl DtsDeriver {
         }
     }
 
+    /// Start a new run at the next sample with the depth its own SPS declares,
+    /// after the samples held so far have left with the depth assumed for them.
+    /// For a stream whose first SPS arrives in band, possibly after samples
+    /// that could only be probed.
+    #[cfg(feature = "rtp")]
+    pub(crate) fn restart(
+        &mut self,
+        depth: usize,
+        period: Option<i64>,
+        out: &mut Vec<Sample>,
+        exceeded: &mut Vec<DepthExceeded>,
+    ) {
+        self.drain(period, out, exceeded);
+        let floor = self.last_dts;
+        self.reset_run();
+        self.floor = floor;
+        self.set_declared(Some(depth));
+    }
+
     pub(crate) fn feed(
         &mut self,
         sample: Sample,
@@ -205,13 +231,22 @@ impl DtsDeriver {
         out: &mut Vec<Sample>,
         exceeded: &mut Vec<DepthExceeded>,
     ) {
+        self.drain(period, out, exceeded);
+        self.reset_run();
+    }
+
+    fn drain(
+        &mut self,
+        period: Option<i64>,
+        out: &mut Vec<Sample>,
+        exceeded: &mut Vec<DepthExceeded>,
+    ) {
         if self.depth.is_none() {
             self.settle_probe(period, out, exceeded);
         }
         if !self.anchored && !self.held.is_empty() {
             self.anchor(period, false, out);
         }
-        self.reset_run();
     }
 
     pub(crate) fn reset_run(&mut self) {
@@ -219,6 +254,10 @@ impl DtsDeriver {
         self.held.clear();
         self.window.clear();
         self.last_dts = None;
+        #[cfg(feature = "rtp")]
+        {
+            self.floor = None;
+        }
         self.anchored = false;
         self.last_wire_pts = None;
         self.saw_backward = false;
@@ -338,6 +377,14 @@ impl DtsDeriver {
                     .filter(|&d| d > 0)
             })
             .unwrap_or(1);
+        #[cfg(feature = "rtp")]
+        let step = match self.floor {
+            Some(floor) if origin > floor => {
+                let room = (origin - floor) / i64::try_from(depth + 1).unwrap_or(i64::MAX);
+                step.min(room.max(1))
+            }
+            _ => step,
+        };
         let held = core::mem::take(&mut self.held);
         let last = held.len().saturating_sub(1);
         if self.presentation_order_is_wire_order() {
@@ -379,34 +426,57 @@ impl DtsDeriver {
     }
 }
 
-/// Ticks of the VUI `time_scale` clock per frame: a frame spans two field
+/// Ticks of the H.264 VUI `time_scale` clock per frame: a frame spans two field
 /// ticks (ITU-T H.264 §E.2.1, `time_scale / (2 * num_units_in_tick)`).
 const VUI_UNITS_PER_FRAME: u64 = 2;
 
-/// The frame period, in ticks of `clock`, that an H.264 SPS declares in its VUI
-/// `timing_info` (`2 * num_units_in_tick / time_scale`, ITU-T H.264 §E.2.1).
-/// With `fixed_frame_rate_flag` 0 it is the stream's nominal period rather than
-/// a constraint, which is still its own declaration. `None` when the config is
-/// not H.264 or declares no timing.
+/// The frame period, in ticks of `clock`, that the SPS declares in its VUI
+/// timing. H.264 counts fields, so a frame is two ticks of the declared clock
+/// (`2 * num_units_in_tick / time_scale`, ITU-T H.264 §E.2.1); with
+/// `fixed_frame_rate_flag` 0 it is the stream's nominal period rather than a
+/// constraint, which is still its own declaration. H.265 counts pictures, so
+/// one access unit is one tick (`vui_num_units_in_tick / vui_time_scale`, ITU-T
+/// H.265 §E.3.1). `None` for another codec or when no timing is declared.
 pub(crate) fn declared_frame_period(
     config: &CodecConfig,
     clock: broadcast_core::timescale::Timescale,
 ) -> Option<u32> {
-    let CodecConfig::Avc { config, .. } = config else {
-        return None;
+    let (units_per_frame, time_scale) = match config {
+        CodecConfig::Avc { config, .. } => {
+            let sps = config.config.sps.first()?;
+            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get())
+                .ok()
+                .flatten()?;
+            (
+                VUI_UNITS_PER_FRAME * u64::from(timing.num_units_in_tick()),
+                timing.time_scale(),
+            )
+        }
+        CodecConfig::Hevc { config, .. } => {
+            let timing = broadcast_bitstream::sps::decode_hevc_vui_timing(first_hevc_sps(config)?)
+                .ok()
+                .flatten()?;
+            (u64::from(timing.num_units_in_tick()), timing.time_scale())
+        }
+        _ => return None,
     };
-    let sps = config.config.sps.first()?;
-    let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get())
-        .ok()
-        .flatten()?;
-    if timing.num_units_in_tick() == 0 || timing.time_scale() == 0 {
+    if units_per_frame == 0 || time_scale == 0 {
         return None;
     }
-    let num = u64::from(clock) * VUI_UNITS_PER_FRAME * u64::from(timing.num_units_in_tick());
-    let den = u64::from(timing.time_scale());
+    let num = u64::from(clock).checked_mul(units_per_frame)?;
+    let den = u64::from(time_scale);
     u32::try_from((num + (den >> 1)) / den)
         .ok()
         .filter(|&ticks| ticks > 0)
+}
+
+fn first_hevc_sps(config: &HEVCConfigurationBox) -> Option<&[u8]> {
+    let array = config
+        .config
+        .arrays
+        .iter()
+        .find(|array| array.nal_unit_type == HEVC_SPS_NUT)?;
+    Some(array.nalus.first()?.get())
 }
 
 /// The reorder depth, in pictures, that the stream's own SPS fixes: for H.264
@@ -424,16 +494,10 @@ pub(crate) fn declared_reorder_depth(config: &CodecConfig) -> Option<usize> {
             usize::try_from(depth).ok()
         }
         CodecConfig::Hevc { config, .. } => {
-            let sps = config
-                .config
-                .arrays
-                .iter()
-                .find(|array| array.nal_unit_type == HEVC_SPS_NUT)?
-                .nalus
-                .first()?;
-            let depth = broadcast_bitstream::sps::decode_hevc_reorder_depth(sps.get())
-                .ok()?
-                .depth();
+            let depth =
+                broadcast_bitstream::sps::decode_hevc_reorder_depth(first_hevc_sps(config)?)
+                    .ok()?
+                    .depth();
             usize::try_from(depth).ok()
         }
         _ => None,

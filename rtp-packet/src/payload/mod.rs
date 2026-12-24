@@ -2,6 +2,7 @@
 //! payload, bytes in and bytes out, with no media model.
 //!
 //! * [`h264`] — H.264 single-NAL, STAP-A and FU-A packetisation (RFC 6184);
+//! * [`h265`] — H.265 single, aggregation and fragmentation packets (RFC 7798);
 //! * [`aac`] — MPEG-4 generic AU headers, mode `AAC-hbr` (RFC 3640);
 //! * [`klv`] — SMPTE ST 336 KLV units (RFC 6597);
 //! * [`mp2t`] — MPEG-2 transport stream packets (RFC 2250 §2);
@@ -17,8 +18,10 @@ pub mod aac;
 #[cfg(feature = "av3a")]
 pub mod av3a;
 pub mod h264;
+pub mod h265;
 pub mod klv;
 pub mod mp2t;
+pub(crate) mod nal;
 pub mod st2110_20;
 pub mod st2110_30;
 

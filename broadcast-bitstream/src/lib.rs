@@ -358,7 +358,7 @@ pub use nal::{
 #[cfg(feature = "h264")]
 pub use nal::{avc_pps_ids, avc_slice_pps_id, avc_sps_id};
 #[cfg(feature = "hevc")]
-pub use nal::{hevc_pps_ids, hevc_slice_pps_id, hevc_sps_id};
+pub use nal::{hevc_pps_id, hevc_pps_ids, hevc_slice_pps_id, hevc_sps_id, hevc_vps_id};
 #[cfg(feature = "h264")]
 pub use slice_header::{
     AvcFieldInfo, AvcParamSets, AvcPicture, AvcSliceHeader, AvcSliceHeaderLen, AvcSlicePps,

@@ -18,8 +18,6 @@ fn ts(us: u64) -> Instant {
 
 const PCMA_STATIC_PAYLOAD: u8 = 8;
 const HEVC_PAYLOAD: u8 = 96;
-const HEVC_SPROP: &str =
-    "96 sprop-vps=QAEMAf//AWAAAAMAgAAAAwAAAwB4lcwJ;sprop-sps=QgEBAWAAAAMAgAAAAwAAAwB4oAeCAFB/FliZ";
 
 fn fixture() -> &'static MediaFixture {
     static FIXTURE: OnceLock<MediaFixture> = OnceLock::new();
@@ -39,8 +37,11 @@ fn pcma() -> Media {
 
 fn hevc() -> Media {
     let mut m = Media::new(MediaType::Video, 0, TransportProto::RtpAvp, HEVC_PAYLOAD);
-    m.add_attribute_with_value("rtpmap", "96 H265/90000");
-    m.add_attribute_with_value("fmtp", HEVC_SPROP);
+    m.add_attribute_with_value("rtpmap", "96 H264/90000");
+    m.add_attribute_with_value(
+        "fmtp",
+        "96 packetization-mode=2; sprop-parameter-sets=Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==",
+    );
     m.add_attribute_with_value("control", "trackID=9");
     m
 }

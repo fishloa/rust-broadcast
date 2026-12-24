@@ -42,7 +42,6 @@ use alloc::vec::Vec;
 use crate::annexb::{iter_annexb_nals, iter_length_prefixed_nals};
 #[cfg(feature = "h264")]
 use crate::bitreader::SLICE_PEEK_BYTES;
-#[cfg(any(feature = "h264", feature = "hevc"))]
 use crate::bitreader::SPS_PEEK_BYTES;
 use crate::bitreader::{BitReader, PPS_PEEK_BYTES};
 use crate::rbsp::{EMULATION_BYTE_RUN_LEN, EMULATION_PREVENTION_BYTE};
@@ -494,19 +493,15 @@ pub fn nal_unit_type(codec: NalCodec, nal: &[u8]) -> Option<u8> {
 }
 
 /// `u(8)` `profile_idc` at the start of an H.264 SPS (ITU-T H.264 §7.3.2.1.1).
-#[cfg(feature = "h264")]
 const AVC_PROFILE_IDC_BITS: usize = 8;
 /// `constraint_set0..5_flags` (6) and `reserved_zero_2bits` (2), which together
 /// are `u(8)` (§7.3.2.1.1).
-#[cfg(feature = "h264")]
 const AVC_CONSTRAINT_FLAGS_BITS: usize = 8;
 /// `u(8)` `level_idc` (§7.3.2.1.1).
-#[cfg(feature = "h264")]
 const AVC_LEVEL_IDC_BITS: usize = 8;
 /// RBSP bytes of an H.264 SPS prefix that are unescaped to reach
 /// `seq_parameter_set_id`: 24 fixed bits then three Exp-Golomb codes, none of
 /// which looks past bit 130.
-#[cfg(feature = "h264")]
 const AVC_SPS_ID_PREFIX_BYTES: usize = SPS_PEEK_BYTES;
 /// RBSP bytes of an H.264 slice NAL prefix that are unescaped to reach
 /// `pic_parameter_set_id`: three Exp-Golomb codes, at most bit 130 (the bound
@@ -516,11 +511,13 @@ const AVC_SLICE_HEADER_PREFIX_BYTES: usize = SLICE_PEEK_BYTES;
 /// RBSP bytes of an H.264 PPS prefix that are unescaped to reach
 /// `seq_parameter_set_id`: two Exp-Golomb codes, at most bit 66.
 const AVC_PPS_ID_PREFIX_BYTES: usize = PPS_PEEK_BYTES;
-/// Largest `sps_seq_parameter_set_id` / `pps_pic_parameter_set_id` /
-/// `pps_seq_parameter_set_id` an H.265 stream codes in `ue(v)` (§7.4.3.2.1:
-/// 0..=15).
+/// Largest `sps_seq_parameter_set_id` / `pps_seq_parameter_set_id` an H.265
+/// stream codes in `ue(v)` (ITU-T H.265 §7.4.3.2.1, §7.4.3.3.1: 0..=15).
 #[cfg(feature = "hevc")]
-const HEVC_PARAMETER_SET_ID_MAX: u64 = 15;
+const HEVC_SPS_ID_MAX: u64 = 15;
+/// Largest `pps_pic_parameter_set_id` (ITU-T H.265 §7.4.3.3.1: 0..=63).
+#[cfg(feature = "hevc")]
+const HEVC_PPS_ID_MAX: u64 = 63;
 /// Bytes of an H.265 parameter set's RBSP prefix that are unescaped to reach
 /// its first two Exp-Golomb codes: they never look past bit 130.
 #[cfg(feature = "hevc")]
@@ -535,18 +532,32 @@ const HEVC_SPS_MAX_SUB_LAYERS_MINUS1_BITS: usize = 3;
 /// parameter-set header interleaves the layer's own fields (§7.3.1.2).
 #[cfg(feature = "hevc")]
 const HEVC_BASE_LAYER_ID: u8 = 0;
-/// The bit of header byte 0 that is the low bit of `nuh_layer_id`.
+/// The bit of header byte 0 that is the high bit of `nuh_layer_id`.
 #[cfg(feature = "hevc")]
-const HEVC_NAL_LAYER_ID_LOW_BIT: u8 = 0x01;
+const HEVC_NAL_LAYER_ID_HIGH_BIT: u8 = 0x01;
+/// Shift of the low five bits of `nuh_layer_id` in header byte 1.
+#[cfg(feature = "hevc")]
+const HEVC_NAL_LAYER_ID_LOW_BITS_SHIFT: u8 = 3;
 
-/// One `ue(v)` parameter-set id as a `u8`, `None` above its codec's maximum
-/// (H.264's ids are 0..=255, which a `u8` holds whole; H.265's are 0..=15).
+/// Whether an H.265 NAL unit's `nuh_layer_id` is 0 (§7.3.1.2), `None` when the
+/// header is not whole.
 #[cfg(feature = "hevc")]
-fn parameter_set_id(value: u64) -> Option<u8> {
-    (value <= HEVC_PARAMETER_SET_ID_MAX)
-        .then(|| u8::try_from(value).ok())
-        .flatten()
+fn hevc_is_base_layer(nal: &[u8]) -> Option<bool> {
+    let [b0, b1, ..] = nal else { return None };
+    Some(
+        b0 & HEVC_NAL_LAYER_ID_HIGH_BIT == HEVC_BASE_LAYER_ID
+            && b1 >> HEVC_NAL_LAYER_ID_LOW_BITS_SHIFT == HEVC_BASE_LAYER_ID,
+    )
 }
+
+/// One `ue(v)` parameter-set id as a `u8`, `None` above `max`.
+#[cfg(feature = "hevc")]
+fn parameter_set_id(value: u64, max: u64) -> Option<u8> {
+    (value <= max).then(|| u8::try_from(value).ok()).flatten()
+}
+
+/// Largest `seq_parameter_set_id` (ITU-T H.264 §7.4.2.1.1).
+const AVC_SPS_ID_MAX: u64 = 31;
 
 /// `seq_parameter_set_id` of an H.264 SPS NAL unit (header included), read
 /// from the SPS's own RBSP prefix; `None` when it does not decode (ITU-T H.264
@@ -555,7 +566,6 @@ fn parameter_set_id(value: u64) -> Option<u8> {
 /// `profile_idc`(8), `constraint_set0..5_flags`(6), `reserved_zero_2bits`(2)
 /// and `level_idc`(8) precede the id, so only the first 32 RBSP bytes are
 /// read.
-#[cfg(feature = "h264")]
 pub fn avc_sps_id(nal: &[u8]) -> Option<u8> {
     let end = nal.len().min(AVC_NAL_HEADER_LEN + AVC_SPS_ID_PREFIX_BYTES);
     let body = nal.get(AVC_NAL_HEADER_LEN..end)?;
@@ -617,7 +627,7 @@ pub fn avc_slice_pps_id(nal: &[u8]) -> Option<u8> {
 /// (ITU-T H.265 §7.3.2.2.1).
 #[cfg(feature = "hevc")]
 pub fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
-    if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+    if !hevc_is_base_layer(nal)? {
         return None;
     }
     let body = nal.get(HEVC_NAL_HEADER_LEN..)?;
@@ -632,7 +642,39 @@ pub fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
         .ok()? as u8;
     r.read_flag("sps_temporal_id_nesting_flag").ok()?;
     crate::sps::decode_ptl(&mut r, true, max_sub_layers_minus1).ok()?;
-    parameter_set_id(r.read_ue("sps_seq_parameter_set_id").ok()?)
+    parameter_set_id(r.read_ue("sps_seq_parameter_set_id").ok()?, HEVC_SPS_ID_MAX)
+}
+
+/// `vps_video_parameter_set_id` of an H.265 VPS NAL unit (2-byte header
+/// included): the `u(4)` after the header, 0..=15 (ITU-T H.265 §7.3.2.1,
+/// §7.4.3.1). `None` when the NAL unit ends before it or is not base-layer.
+#[cfg(feature = "hevc")]
+pub fn hevc_vps_id(nal: &[u8]) -> Option<u8> {
+    if !hevc_is_base_layer(nal)? {
+        return None;
+    }
+    let mut r =
+        BitReader::with_unescape_prefix(nal.get(HEVC_NAL_HEADER_LEN..)?, "H.265 VPS").ok()?;
+    u8::try_from(
+        r.read_bits(HEVC_SPS_VPS_ID_BITS, "vps_video_parameter_set_id")
+            .ok()?,
+    )
+    .ok()
+}
+
+/// `pps_pic_parameter_set_id` of an H.265 PPS NAL unit (2-byte header
+/// included): the first `ue(v)`, 0..=63 (ITU-T H.265 §7.3.2.3.1, §7.4.3.3.1).
+/// `None` when it does not decode, is out of range or the NAL is not
+/// base-layer. [`hevc_pps_ids`] also reads the SPS id the PPS refers to.
+#[cfg(feature = "hevc")]
+pub fn hevc_pps_id(nal: &[u8]) -> Option<u8> {
+    if !hevc_is_base_layer(nal)? {
+        return None;
+    }
+    let end = nal.len().min(HEVC_NAL_HEADER_LEN + PPS_PEEK_BYTES);
+    let body = nal.get(HEVC_NAL_HEADER_LEN..end)?;
+    let mut r = BitReader::with_unescape_prefix(body, "H.265 PPS").ok()?;
+    parameter_set_id(r.read_ue("pps_pic_parameter_set_id").ok()?, HEVC_PPS_ID_MAX)
 }
 
 /// `(pps_pic_parameter_set_id, pps_seq_parameter_set_id)` of an H.265 PPS NAL
@@ -640,14 +682,14 @@ pub fn hevc_sps_id(nal: &[u8]) -> Option<u8> {
 /// is not base-layer (ITU-T H.265 §7.3.2.3.1).
 #[cfg(feature = "hevc")]
 pub fn hevc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
-    if nal.first()? & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+    if !hevc_is_base_layer(nal)? {
         return None;
     }
     let end = nal.len().min(HEVC_NAL_HEADER_LEN + PPS_PEEK_BYTES);
     let body = nal.get(HEVC_NAL_HEADER_LEN..end)?;
     let mut r = BitReader::with_unescape_prefix(body, "H.265 PPS").ok()?;
-    let pps_id = parameter_set_id(r.read_ue("pps_pic_parameter_set_id").ok()?)?;
-    let sps_id = parameter_set_id(r.read_ue("pps_seq_parameter_set_id").ok()?)?;
+    let pps_id = parameter_set_id(r.read_ue("pps_pic_parameter_set_id").ok()?, HEVC_PPS_ID_MAX)?;
+    let sps_id = parameter_set_id(r.read_ue("pps_seq_parameter_set_id").ok()?, HEVC_SPS_ID_MAX)?;
     Some((pps_id, sps_id))
 }
 
@@ -657,7 +699,7 @@ pub fn hevc_pps_ids(nal: &[u8]) -> Option<(u8, u8)> {
 #[cfg(feature = "hevc")]
 pub fn hevc_slice_pps_id(nal: &[u8]) -> Option<u8> {
     let t = nal_unit_type(NalCodec::Hevc, nal)?;
-    if t > HEVC_LAST_VCL || nal[0] & HEVC_NAL_LAYER_ID_LOW_BIT != HEVC_BASE_LAYER_ID {
+    if t > HEVC_LAST_VCL || hevc_is_base_layer(nal) != Some(true) {
         return None;
     }
     let end = nal.len().min(HEVC_NAL_HEADER_LEN + HEVC_ID_PREFIX_BYTES);
@@ -670,7 +712,10 @@ pub fn hevc_slice_pps_id(nal: &[u8]) -> Option<u8> {
     if (HEVC_IRAP_FIRST..=HEVC_LAST_VCL).contains(&t) {
         r.read_flag("no_output_of_prior_pics_flag").ok()?;
     }
-    parameter_set_id(r.read_ue("slice_pic_parameter_set_id").ok()?)
+    parameter_set_id(
+        r.read_ue("slice_pic_parameter_set_id").ok()?,
+        HEVC_PPS_ID_MAX,
+    )
 }
 
 /// One H.264 sequence parameter set NAL unit (type 7), NAL header included.
@@ -736,21 +781,50 @@ impl From<AvcPictureParameterSet> for isobmff::AvcPps {
 }
 
 /// The in-band SPS (type 7) and PPS (type 8) NAL units of a 4-byte
-/// length-prefixed H.264 access unit, in order. Empty lists if the buffer is
-/// malformed or carries none.
+/// length-prefixed H.264 access unit. Empty lists if the buffer is malformed
+/// or carries none.
+///
+/// One set per `seq_parameter_set_id` (0..=31, ITU-T H.264 §7.4.2.1.1) and per
+/// `pic_parameter_set_id` (0..=255, §7.4.2.2), a later one replacing an earlier
+/// one of the same id, so the lists hold at most 32 and 256 sets however many
+/// the unit carries. A set whose id does not decode or is out of range is
+/// ignored.
 pub fn avc_access_unit_parameter_sets(
     au: &[u8],
 ) -> (Vec<AvcSequenceParameterSet>, Vec<AvcPictureParameterSet>) {
-    let mut sps = Vec::new();
-    let mut pps = Vec::new();
+    let mut sps: Vec<(u8, AvcSequenceParameterSet)> = Vec::new();
+    let mut pps: Vec<(u8, AvcPictureParameterSet)> = Vec::new();
     for nal in iter_length_prefixed_nals(au).unwrap_or_default() {
         match parameter_set_kind(NalCodec::Avc, nal) {
-            Some(ParameterSetKind::Sps) => sps.push(AvcSequenceParameterSet::new(nal.to_vec())),
-            Some(ParameterSetKind::Pps) => pps.push(AvcPictureParameterSet::new(nal.to_vec())),
+            Some(ParameterSetKind::Sps) => {
+                if let Some(id) = avc_sps_id(nal).filter(|&id| u64::from(id) <= AVC_SPS_ID_MAX) {
+                    keep_by_id(&mut sps, id, AvcSequenceParameterSet::new(nal.to_vec()));
+                }
+            }
+            Some(ParameterSetKind::Pps) => {
+                if let Some(id) = pps_pic_parameter_set_id(NalCodec::Avc, nal)
+                    .and_then(|id| u8::try_from(id).ok())
+                {
+                    keep_by_id(&mut pps, id, AvcPictureParameterSet::new(nal.to_vec()));
+                }
+            }
             _ => {}
         }
     }
-    (sps, pps)
+    (
+        sps.into_iter().map(|(_, set)| set).collect(),
+        pps.into_iter().map(|(_, set)| set).collect(),
+    )
+}
+
+/// Keeps `set` under `id`, in place of an earlier one with the same id (the
+/// id names the set a later slice refers to, so the latest wins) and in
+/// first-seen order otherwise; at most one entry per id.
+fn keep_by_id<T>(kept: &mut Vec<(u8, T)>, id: u8, set: T) {
+    match kept.iter_mut().find(|(kept_id, _)| *kept_id == id) {
+        Some(slot) => slot.1 = set,
+        None => kept.push((id, set)),
+    }
 }
 
 /// Whether a single NAL unit is an IDR/IRAP VCL type (a random-access keyframe
@@ -2543,5 +2617,117 @@ mod tests {
                 assert!(!parameter_set_is_valid(NalCodec::Hevc, &hevc));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod parameter_set_id_tests {
+    use super::*;
+    use alloc::vec;
+    use test_fixtures::bits::BitWriter;
+
+    fn avc_sps(id: u64) -> Vec<u8> {
+        let mut s = BitWriter::new();
+        s.u(8, 66).u(8, 0).u(8, 30).ue(id).bit(true);
+        let mut nal = vec![0x67u8];
+        nal.extend_from_slice(&s.trailing());
+        nal
+    }
+
+    fn avc_pps(id: u64) -> Vec<u8> {
+        let mut s = BitWriter::new();
+        s.ue(id).ue(0).bit(true);
+        let mut nal = vec![0x68u8];
+        nal.extend_from_slice(&s.trailing());
+        nal
+    }
+
+    fn length_prefixed(nals: &[Vec<u8>]) -> Vec<u8> {
+        let mut au = Vec::new();
+        for nal in nals {
+            au.extend_from_slice(&(nal.len() as u32).to_be_bytes());
+            au.extend_from_slice(nal);
+        }
+        au
+    }
+
+    #[test]
+    fn avc_au_keeps_one_set_per_id_however_many_it_carries() {
+        let mut nals = Vec::new();
+        for round in 0..50u8 {
+            for id in 0..=AVC_SPS_ID_MAX {
+                let mut sps = avc_sps(id);
+                sps.push(round);
+                nals.push(sps);
+            }
+            for id in 0..=255u64 {
+                let mut pps = avc_pps(id);
+                pps.push(round);
+                nals.push(pps);
+            }
+        }
+        let (sps, pps) = avc_access_unit_parameter_sets(&length_prefixed(&nals));
+        assert_eq!(sps.len(), 32);
+        assert_eq!(pps.len(), 256);
+        assert!(
+            sps.iter().all(|s| s.as_bytes().last() == Some(&49)),
+            "the latest set of each id wins"
+        );
+    }
+
+    #[test]
+    fn avc_au_ignores_sets_whose_id_does_not_decode_or_is_out_of_range() {
+        let stunted = vec![0x67u8];
+        let beyond = avc_sps(AVC_SPS_ID_MAX + 1);
+        let (sps, pps) = avc_access_unit_parameter_sets(&length_prefixed(&[
+            stunted,
+            beyond,
+            vec![0x68u8],
+            avc_sps(3),
+            avc_pps(7),
+        ]));
+        assert_eq!(sps.len(), 1);
+        assert_eq!(avc_sps_id(sps[0].as_bytes()), Some(3));
+        assert_eq!(pps.len(), 1);
+    }
+
+    #[test]
+    fn avc_au_keeps_sets_of_distinct_ids_in_stream_order() {
+        let (sps, _) =
+            avc_access_unit_parameter_sets(&length_prefixed(&[avc_sps(5), avc_sps(2), avc_sps(5)]));
+        let ids: Vec<_> = sps.iter().map(|s| avc_sps_id(s.as_bytes())).collect();
+        assert_eq!(ids, [Some(5), Some(2)]);
+    }
+
+    #[cfg(feature = "hevc")]
+    #[test]
+    fn hevc_ids_cover_the_whole_legal_range() {
+        let mut vps = vec![0x40u8, 0x01];
+        vps.push(0xF0 | 0x0C);
+        assert_eq!(hevc_vps_id(&vps), Some(15));
+        assert_eq!(hevc_vps_id(&[0x40, 0x01]), None);
+        assert_eq!(hevc_vps_id(&[0x40, 0x09, 0x10]), None, "not base layer");
+        for id in [0u64, 1, 15, 16, 63] {
+            let mut s = BitWriter::new();
+            s.ue(id).ue(0).bit(true);
+            let mut pps = vec![0x44u8, 0x01];
+            pps.extend_from_slice(&s.trailing());
+            assert_eq!(hevc_pps_ids(&pps), Some((id as u8, 0)), "pps id {id}");
+        }
+        let mut s = BitWriter::new();
+        s.ue(64).ue(0).bit(true);
+        let mut pps = vec![0x44u8, 0x01];
+        pps.extend_from_slice(&s.trailing());
+        assert_eq!(hevc_pps_ids(&pps), None, "above 63");
+        assert_eq!(hevc_pps_id(&pps), None, "above 63");
+        let mut s = BitWriter::new();
+        s.ue(63).ue(40).bit(true);
+        let mut pps = vec![0x44u8, 0x01];
+        pps.extend_from_slice(&s.trailing());
+        assert_eq!(
+            hevc_pps_id(&pps),
+            Some(63),
+            "the id does not depend on the SPS id"
+        );
     }
 }

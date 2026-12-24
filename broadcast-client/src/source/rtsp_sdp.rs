@@ -1,4 +1,4 @@
-//! DESCRIBE SDP to per-track init (RFC 4566 media sections, RFC 6184 / RFC 3640 fmtp).
+//! DESCRIBE SDP to per-track init (RFC 4566 media sections, RFC 6184 / RFC 7798 / RFC 3640 fmtp).
 
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -9,7 +9,10 @@ use broadcast_core::timescale::Timescale;
 use rtsp_runtime::PlayPlan;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
-use transmux::{SdpTrack, first_encoding_name, is_played_encoding, sdp_track};
+use transmux::{
+    SdpTrack, UnsupportedRtpMode, first_encoding_name, is_played_encoding, sdp_track,
+    unsupported_rtp_mode,
+};
 use url::Url;
 
 const FIRST_CHANNEL: u8 = 0;
@@ -18,6 +21,15 @@ pub(crate) struct ParsedSdp {
     pub(crate) plan: PlayPlan,
     pub(crate) tracks: Vec<TrackInit>,
     pub(crate) skipped: Vec<SkippedMedia>,
+    pub(crate) unsupported_modes: Vec<UnsupportedMode>,
+}
+
+/// A skipped section of a played codec whose RTP mode is not read, by its position among all `m=`
+/// lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct UnsupportedMode {
+    pub(crate) media_index: usize,
+    pub(crate) mode: UnsupportedRtpMode,
 }
 
 /// A media section the client does not play, by its position among all `m=` lines. `codec` is the
@@ -33,7 +45,10 @@ pub(crate) struct SkippedMedia {
 
 pub(crate) enum SdpError {
     Unparsable,
-    NothingPlayable { skipped: Vec<SkippedMedia> },
+    NothingPlayable {
+        skipped: Vec<SkippedMedia>,
+        unsupported_modes: Vec<UnsupportedMode>,
+    },
 }
 
 pub(crate) struct TrackInit {
@@ -49,7 +64,7 @@ pub(crate) struct TrackInit {
     pub(crate) dropped: bool,
 }
 
-/// Parses the SDP into the supported (H.264 video, AAC audio) tracks in media order, at most
+/// Parses the SDP into the supported (H.264 and H.265 video, AAC audio) tracks in media order, at most
 /// `max_tracks`, planned through [`PlayPlan`] (interleaved RTP channels 0, 2, 4, ..., RTCP the
 /// RTP channel plus one, and the aggregate control URL of RFC 2326 C.1.1). A media section the
 /// client cannot play (another codec or media type, a missing or unusable fmtp), whose
@@ -67,6 +82,7 @@ pub(crate) fn parse_tracks(
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut described: Vec<SkippedMedia> = Vec::new();
     let mut skipped: Vec<SkippedMedia> = Vec::new();
+    let mut unsupported_modes: Vec<UnsupportedMode> = Vec::new();
     let plan = PlayPlan::from_describe_selecting(
         request_url,
         content_base,
@@ -77,6 +93,9 @@ pub(crate) fn parse_tracks(
         |media_index, media| {
             let info = skipped_media(media_index, media);
             described.push(info.clone());
+            if let Some(mode) = unsupported_rtp_mode(media) {
+                unsupported_modes.push(UnsupportedMode { media_index, mode });
+            }
             match sdp_track(media) {
                 Some(track) if track.payload_type.is_some() => {
                     candidates.push(Candidate { media_index, track });
@@ -125,12 +144,16 @@ pub(crate) fn parse_tracks(
         });
     }
     if tracks.is_empty() {
-        return Err(SdpError::NothingPlayable { skipped });
+        return Err(SdpError::NothingPlayable {
+            skipped,
+            unsupported_modes,
+        });
     }
     Ok(ParsedSdp {
         plan,
         tracks,
         skipped,
+        unsupported_modes,
     })
 }
 
@@ -170,7 +193,7 @@ mod golden {
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
         ) {
             Err(SdpError::Unparsable) => out.push_str("unparsable\n"),
-            Err(SdpError::NothingPlayable { skipped }) => {
+            Err(SdpError::NothingPlayable { skipped, .. }) => {
                 writeln!(out, "nothing-playable skipped={skipped:?}").unwrap();
             }
             Ok(parsed) => {
@@ -229,7 +252,7 @@ mod golden {
                         .collect::<Vec<_>>()
                         .join(",")
                 }
-                Err(SdpError::NothingPlayable { skipped }) => {
+                Err(SdpError::NothingPlayable { skipped, .. }) => {
                     for s in &skipped {
                         skipped_indices.insert(s.media_index);
                     }
@@ -340,7 +363,7 @@ a=control:streamid=0\r\n";
     fn a_control_on_another_authority_is_skipped_and_reported() {
         let foreign = H264_MEDIA.replace("streamid=0", "rtsp://other.example/x");
         match plan_for(&sdp(&foreign), None) {
-            Err(SdpError::NothingPlayable { skipped }) => {
+            Err(SdpError::NothingPlayable { skipped, .. }) => {
                 assert_eq!(skipped.len(), 1);
                 assert_eq!(skipped[0].media_index, 0);
             }

@@ -61,6 +61,10 @@ pub enum Error {
     /// A [`crate::Config`] field holds a value no session can run with.
     #[error("invalid config: {0}")]
     InvalidConfig(ConfigField),
+    /// Every media section of `udp.sdp` that names a played codec is sent in an RTP mode the
+    /// client does not read (RFC 7798 §7.1).
+    #[error("no playable SDP media section: unsupported RTP mode ({0})")]
+    UnsupportedRtpMode(transmux::UnsupportedRtpMode),
 }
 
 /// Which [`crate::Config`] field failed validation.

@@ -39,6 +39,7 @@ mod dash_source_kind;
 mod dash_static;
 mod extra_headers;
 mod g6_restart_clears_seg_failures;
+mod hevc_rtsp;
 mod hls;
 mod hls_keys;
 mod hls_live_silent;

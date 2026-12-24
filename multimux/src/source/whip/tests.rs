@@ -567,12 +567,10 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         };
         let mut session = WhipIngestSession::new(admitted);
 
-        // SPS only (type 7, 4 bytes -- the minimum `avc_config_from_sps_pps`
-        // reads profile/compat/level from), no PPS: real (small,
-        // hand-built-for-the-test) NAL header + profile/level bytes --
-        // `try_capture_config` only reads the type nibble, never decodes the
-        // RBSP any further than that.
-        let sps_only = [0u8, 0, 0, 4, 0x67, 0x42, 0x00, 0x1F];
+        // SPS only (type 7): NAL header, profile/compat/level and a
+        // `seq_parameter_set_id` of 0 (`1` as `ue(v)`), the least a set needs
+        // to be kept, no PPS.
+        let sps_only = [0u8, 0, 0, 5, 0x67, 0x42, 0x00, 0x1F, 0x80];
         let sample = Sample::new(
             bytes::Bytes::copy_from_slice(&sps_only),
             None,
@@ -594,8 +592,8 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
 
         // Now a real SPS+PPS pair (types 7 and 8).
         let mut both = Vec::new();
-        both.extend_from_slice(&4u32.to_be_bytes());
-        both.extend_from_slice(&[0x67, 0x42, 0x00, 0x1F]);
+        both.extend_from_slice(&5u32.to_be_bytes());
+        both.extend_from_slice(&[0x67, 0x42, 0x00, 0x1F, 0x80]);
         both.extend_from_slice(&2u32.to_be_bytes());
         both.extend_from_slice(&[0x68, 0xCE]);
         let sample = Sample::new(bytes::Bytes::copy_from_slice(&both), None, None, None, true)
@@ -658,7 +656,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
         };
         let now = stage::Instant::ZERO;
         session
-            .feed(&rtp(1, 1000, false, &[0x67, 0x42, 0x00, 0x1F]), now)
+            .feed(&rtp(1, 1000, false, &[0x67, 0x42, 0x00, 0x1F, 0x80]), now)
             .unwrap();
         session
             .feed(&rtp(2, 1000, false, &[0x68, 0xCE]), now)
