@@ -6,7 +6,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 
-use rtsp_runtime::v2::{Event, PlayRequest, Security, SessionKey, SessionState, Startup};
+use rtsp_runtime::v2::{Action, Event, PlayRequest, Security, SessionKey, SessionState, Startup};
 
 use super::host::{Host, SERVER, Sent, answer, interleaved, track, uri};
 
@@ -271,4 +271,77 @@ fn client_and_server_agree_after_every_exchange() {
 #[test]
 fn they_agree_when_the_answers_come_in_any_order() {
     agree(false);
+}
+
+const JUMPS: [u64; 4] = [0, 400, 20_000, 700_000];
+
+impl World {
+    /// What the host does with the client: write, and on `Close` start over on a new connection.
+    fn serve_whatever_comes(&mut self) {
+        for action in self.host.actions() {
+            match action {
+                Action::Write(bytes) => {
+                    let answer = self.server.handle(&Sent::read(&bytes), &mut self.random);
+                    self.unread.push_back(answer);
+                }
+                Action::Close => {
+                    self.unread.clear();
+                    self.server.pipelines.clear();
+                    let _ = self.host.client.on_closed();
+                    self.host.connect(Security::Plain);
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        self.host.events();
+    }
+
+    fn assert_settled(&self, what: &str) {
+        let now = self.host.now;
+        let after = self.host.client.next_deadline();
+        assert!(
+            after.is_none_or(|after| after > now),
+            "still due at {after:?} after {what}({now:?}): {:#?}",
+            self.log
+        );
+    }
+
+    /// The host's loop, over a clock that stands still or jumps: whatever `on_deadline` did or
+    /// failed to do, nothing is due when it returns.
+    fn tick(&mut self) {
+        let jump = JUMPS[self.random.below(JUMPS.len())];
+        self.host.wait(core::time::Duration::from_millis(jump));
+        let now = self.host.now;
+        for _ in 0..8 {
+            if self.host.client.next_deadline().is_none_or(|due| due > now) {
+                break;
+            }
+            let _ = self.host.client.on_deadline(now);
+            self.assert_settled("on_deadline");
+            self.serve_whatever_comes();
+        }
+        let _ = self.host.client.on_deadline(now);
+        self.assert_settled("an unneeded on_deadline");
+        self.serve_whatever_comes();
+    }
+}
+
+/// After `on_deadline(now)`, `next_deadline` is `None` or later than `now`, in every state, whether
+/// the clock stands still or jumps past every timeout; a host looping on it would never leave else.
+#[test]
+fn no_deadline_is_left_due_after_on_deadline() {
+    for seed in 1..=RUNS {
+        let mut world = World::new(seed);
+        for _ in 0..STEPS {
+            world.request();
+            world.serve_whatever_comes();
+            if world.random.one_in(2) {
+                world.tick();
+            }
+            if world.random.one_in(3) {
+                world.read_answers(true);
+                world.serve_whatever_comes();
+            }
+        }
+    }
 }

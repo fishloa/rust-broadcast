@@ -217,14 +217,13 @@ impl Client {
         self.events.pop_front()
     }
 
-    /// When to call [`on_deadline`](Self::on_deadline), at the latest. It may be in the past, and stays
-    /// what it is until it is dealt with. `None` while nothing is due, which is always so without a
-    /// connection, unless [`Action::Close`] is still to be polled.
+    /// When to call [`on_deadline`](Self::on_deadline), at the latest. It may be in the past until
+    /// `on_deadline` has dealt with it, and then it is `None` or later than the `now` given. `None`
+    /// while nothing is due, which is always so without a connection: an [`Action::Close`] still to
+    /// be polled is the host's business through [`poll`](Self::poll).
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        let Some(connection) = &self.connection else {
-            return self.closing;
-        };
+        let connection = self.connection.as_ref()?;
         let keep_alive = self
             .sessions
             .values()
