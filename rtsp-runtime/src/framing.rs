@@ -116,9 +116,6 @@ pub(crate) fn head_end(buf: &[u8], scanned: usize, max_head: usize) -> Result<Op
 /// The version token every RTSP start line carries (`RTSP/x.y`, RFC 2326 §6.1).
 const VERSION_PREFIX: &[u8] = b"RTSP/";
 
-/// Digits of a status code (RFC 2326 §7.1.1 `Status-Code`).
-const STATUS_CODE_DIGITS: usize = 3;
-
 /// A byte of an RFC 2616 §2.2 `token` (the `Method` of RFC 2326 §6.1 is one, so
 /// `GET_PARAMETER` and any extension method qualify).
 fn is_token_byte(byte: u8) -> bool {
@@ -163,20 +160,19 @@ enum Phase {
     Method,
     Uri { len: usize },
     Literal { at: usize },
-    Major { digits: usize, request: bool },
-    Minor { request: bool },
+    Major { digits: usize },
+    Minor,
     RequestEnd,
-    StatusSpace,
-    Code { digits: usize },
-    CodeEnd,
     Decided,
 }
 
 /// Recognises `Method SP Request-URI SP RTSP/x.y` or `RTSP/x.y SP ddd` one byte at a time,
 /// resuming where the last call stopped, so a start line arriving byte by byte is read once.
-/// The line is judged to its end (request) or through the status code (response), which is what
-/// keeps binary junk from passing for a message: a bare token line, as `GARBAGE\r\n`, is junk,
-/// and so is `D E RTSP/1.0 200 OK`, which has the shape of a request line only up to its tail.
+/// A line starting `RTSP/` is a status line (RFC 2326 §7.1) and goes to the parser, which refuses
+/// a malformed one. Anything else is a message only as a whole request line, judged to its end,
+/// which is what keeps binary junk from passing for one: a bare token line, as `GARBAGE\r\n`,
+/// is junk, and so is `D E RTSP/1.0 200 OK`, which has the shape of a request line only up to
+/// its tail.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct StartLine {
     pos: usize,
@@ -210,10 +206,7 @@ impl StartLine {
                 Phase::Method => match byte {
                     b' ' if self.pos > 0 => Some(Phase::Uri { len: 0 }),
                     b'/' if buf[..self.pos] == VERSION_PREFIX[..VERSION_PREFIX.len() - 1] => {
-                        Some(Phase::Major {
-                            digits: 0,
-                            request: false,
-                        })
+                        Some(Phase::Decided)
                     }
                     _ if is_token_byte(byte) => Some(Phase::Method),
                     _ => None,
@@ -227,44 +220,23 @@ impl StartLine {
                     if byte != VERSION_PREFIX[at] {
                         None
                     } else if at + 1 == VERSION_PREFIX.len() {
-                        Some(Phase::Major {
-                            digits: 0,
-                            request: true,
-                        })
+                        Some(Phase::Major { digits: 0 })
                     } else {
                         Some(Phase::Literal { at: at + 1 })
                     }
                 }
-                Phase::Major { digits, request } => match byte {
-                    b'.' if digits > 0 => Some(Phase::Minor { request }),
-                    b'0'..=b'9' => Some(Phase::Major {
-                        digits: digits + 1,
-                        request,
-                    }),
+                Phase::Major { digits } => match byte {
+                    b'.' if digits > 0 => Some(Phase::Minor),
+                    b'0'..=b'9' => Some(Phase::Major { digits: digits + 1 }),
                     _ => None,
                 },
-                Phase::Minor { request } => match byte {
-                    b'0'..=b'9' if request => Some(Phase::RequestEnd),
-                    b'0'..=b'9' => Some(Phase::StatusSpace),
+                Phase::Minor => match byte {
+                    b'0'..=b'9' => Some(Phase::RequestEnd),
                     _ => None,
                 },
                 Phase::RequestEnd => match byte {
                     b'0'..=b'9' => Some(Phase::RequestEnd),
                     b'\r' | b'\n' => Some(Phase::Decided),
-                    _ => None,
-                },
-                Phase::StatusSpace => match byte {
-                    b' ' => Some(Phase::Code { digits: 0 }),
-                    b'0'..=b'9' => Some(Phase::StatusSpace),
-                    _ => None,
-                },
-                Phase::Code { digits } => match byte {
-                    b'0'..=b'9' if digits + 1 == STATUS_CODE_DIGITS => Some(Phase::CodeEnd),
-                    b'0'..=b'9' => Some(Phase::Code { digits: digits + 1 }),
-                    _ => None,
-                },
-                Phase::CodeEnd => match byte {
-                    b' ' | b'\r' | b'\n' => Some(Phase::Decided),
                     _ => None,
                 },
                 Phase::Decided => Some(Phase::Decided),

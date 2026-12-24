@@ -163,10 +163,6 @@ fn bytes_that_only_look_like_a_start_line_do_not_make_a_message() {
         &b"GARBAGE\r\n\r\n"[..],
         b"A B C RTSP/1.0 200 OK\r\n\r\n",
         b"\x80\x01GET is not a start line\r\nCSeq: 1\r\n\r\n",
-        b"GET  rtsp://h/s RTSP/1.0\r\n\r\n",
-        b"GET  RTSP/1.0\r\n\r\n",
-        b"RTSP/1.x 200 OK\r\n\r\n",
-        b"RTSP/1.0 2x0 OK\r\n\r\n",
     ] {
         let mut wire = junk.to_vec();
         wire.extend_from_slice(&response(1, "\r\n"));
@@ -353,4 +349,26 @@ fn a_clean_stream_still_reports_nothing() {
         whole(&wire)
     );
     let _ = session();
+}
+
+#[test]
+fn a_malformed_status_line_is_a_framing_failure_not_junk() {
+    let wire = b"RTSP/9 nonsense\r\n\r\n";
+    let lines = every_split_agrees(wire, crate::support::limits);
+    assert!(
+        lines
+            .last()
+            .is_some_and(|l| l.starts_with("error MessageParse")),
+        "{lines:?}"
+    );
+}
+
+#[test]
+fn a_request_line_needs_a_uri_and_single_spaces() {
+    let wire = b"GET  RTSP/1.0\r\n\r\n";
+    let lines = every_split_agrees(wire, crate::support::limits);
+    assert!(
+        lines[0].ends_with(" 0+5"),
+        "junk up to the status-line start: {lines:?}"
+    );
 }
