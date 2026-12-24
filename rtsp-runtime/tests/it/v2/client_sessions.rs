@@ -663,3 +663,32 @@ fn a_damage_report_names_its_cause() {
         .collect();
     assert_eq!(causes.len(), 1, "broken is not also missing: {causes:?}");
 }
+
+#[test]
+fn a_new_transport_gives_the_old_channels_back() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    host.client
+        .setup(session, &track(0), interleaved(6), host.now)
+        .unwrap();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &setup_headers(ID, 6));
+    assert_eq!(host.client.streams(session), [track(0)]);
+    assert_eq!(host.client.channel_owner(6).unwrap().uri(), &track(0));
+    assert_eq!(host.client.channel_owner(0), None);
+}
+
+#[test]
+fn a_header_with_nothing_usable_is_reported_once_per_element() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    play(&mut host, session);
+    let cseq = host.sent_one().cseq();
+    host.answer(
+        cseq,
+        200,
+        &format!("{PLAYING}\nRTP-Info: url=a;seq=1, url=b;seq=2"),
+    );
+    let info = (DamageKind::MetadataSkipped, "RTP-Info");
+    assert_eq!(damage(&host.events()), [info, info]);
+}

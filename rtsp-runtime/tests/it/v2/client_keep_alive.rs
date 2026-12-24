@@ -271,18 +271,42 @@ fn an_overloaded_server_is_left_alone_as_long_as_it_asks() {
     }
 }
 
-/// With no room for another request the keep-alive waits, without a deadline that would spin.
-#[test]
-fn a_keep_alive_waits_for_room() {
+/// Two sessions on a new connection with room for one request: the first keep-alive is written.
+fn crowded() -> (Host, [SessionKey; 2]) {
     let bounds = limits().with_transport(limits().transport.with_max_pending_requests(1));
     let timings = Rtsp2Timings::rfc7826();
     let config = rtsp_runtime::v2::ClientConfig::new(&uri(SERVER), bounds, timings).unwrap();
     let mut host = Host::new(config);
     host.connect(Security::Plain);
-    host.ready("first;timeout=20", 1);
-    host.ready("second;timeout=20", 1);
+    let first = host.ready("first;timeout=20", 1);
+    let second = host.ready("second;timeout=20", 1);
     host.client.on_closed().unwrap();
     host.connect(Security::Plain);
+    (host, [first, second])
+}
+
+/// §10.4: a keep-alive is for a session "if no other request will be sent".
+#[test]
+fn a_request_of_the_session_announces_it_too() {
+    let (mut host, [_, second]) = crowded();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, "");
+    host.client
+        .play(second, &uri(SERVER), PlayRequest::new(), host.now)
+        .unwrap();
+    let play = host.sent_one();
+    host.answer(
+        play.cseq(),
+        200,
+        "Session: second\nRange: npt=0-\nSeek-Style: RAP",
+    );
+    assert_eq!(host.client.next_deadline(), after(&host, HALF));
+}
+
+/// With no room for another request the keep-alive waits, without a deadline that would spin.
+#[test]
+fn a_keep_alive_waits_for_room() {
+    let (mut host, _) = crowded();
     let first = host.sent_one();
     let answer_due = after(&host, Duration::from_secs(10));
     assert_eq!(

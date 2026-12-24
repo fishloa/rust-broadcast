@@ -301,3 +301,33 @@ fn a_frame_goes_out_between_the_messages() {
     assert_eq!(actions.len(), 3);
     assert!(host.client.send_frame(1, &[0; 65_536]).is_err());
 }
+
+/// A SETUP that succeeded without naming the session leaves nothing the next connection can use.
+#[test]
+fn a_session_the_server_never_named_does_not_outlive_the_connection() {
+    let mut host = Host::connected();
+    let session = host.client.open(Startup::Pipelined).unwrap();
+    host.setup(session, 0);
+    let cseq = host.sent_one().cseq();
+    let nameless = setup_headers(ID, 0).replace(&format!("Session: {ID}\n"), "");
+    host.answer(cseq, 200, &nameless);
+    assert_eq!(host.client.state(session), Some(SessionState::Ready));
+    host.client.on_closed().unwrap();
+    assert_eq!(host.client.state(session), Some(SessionState::Init));
+    assert!(host.client.streams(session).is_empty());
+}
+
+/// The keep-alive in front of it is the client's own business, the request behind it is not.
+#[test]
+fn a_request_behind_a_keep_alive_is_lost_and_told() {
+    let mut host = Host::connected();
+    host.ready(ID, 1);
+    host.wait(Duration::from_secs(30));
+    host.client.on_deadline(host.now).unwrap();
+    let options = host.client.options(None, &uri(SERVER), host.now).unwrap();
+    assert_eq!(host.sent().len(), 2);
+    host.client.on_closed().unwrap();
+    let events = host.events();
+    assert_eq!(lost(&events), [(options, Method::Options)]);
+    assert_eq!(events.len(), 1);
+}
