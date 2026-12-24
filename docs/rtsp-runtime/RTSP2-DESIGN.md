@@ -232,7 +232,7 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 
 | Left out | Reason |
 |---|---|
-| Proxy role (§15), `Via`, `Proxy-Require` (§18.37: its tags do "not apply to the endpoint"), proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
+| Proxy role (§15), `Via`, `Proxy-Require` (§18.37: its tags are for proxies, never for an endpoint), proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
 | Caching (§16) and conditional requests (`If-*`, `MTag`) | No cache in the workspace; optional for an endpoint |
 | SAVP, SAVPF and MIKEY (App. C.1.4) | No SRTP playback in the workspace and no peer. **§21.2.2 requires both of agents that support RTP, so we would not be fully conforming, and the README must say so.** Such specs are ignored or get 461 |
 | RTP over its own TCP connections (App. C.2.2) | Needs RFC 4571 framing and has no known user. Ignored or 461 |

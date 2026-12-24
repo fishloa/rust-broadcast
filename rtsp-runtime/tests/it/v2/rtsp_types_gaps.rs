@@ -199,3 +199,19 @@ fn white_space_before_the_colon_is_refused_by_the_codec() {
     let wire = b"RTSP/2.0 200 OK\r\nCSeq : 1\r\n\r\n";
     assert!(rtsp_types::Message::<Vec<u8>>::parse(wire).is_err());
 }
+
+#[test]
+fn the_codec_joins_repeated_header_lines_as_we_do() {
+    let lines = ["RTP/AVP;multicast", "RTP/AVP;unicast"];
+    let wire = format!(
+        "RTSP/2.0 200 OK\r\nCSeq: 1\r\nTransport: {}\r\nTransport: {}\r\n\r\n",
+        lines[0], lines[1]
+    );
+    let (message, _) = rtsp_types::Message::<Vec<u8>>::parse(wire.as_bytes()).unwrap();
+    let rtsp_types::Message::Response(message) = message else {
+        panic!("a response");
+    };
+    let joined = message.header(&theirs::TRANSPORT).unwrap();
+    let ours = HeaderName::Transport.join_lines(lines).unwrap();
+    assert_eq!(joined.as_str().as_bytes(), ours);
+}
