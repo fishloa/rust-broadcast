@@ -195,11 +195,11 @@ pub(crate) fn retire(pgid: u32) {
     tell('D', pgid);
 }
 
-/// `kill(-pgid, SIGKILL)`.
 /// macOS can miss a child being forked when the signal lands, so a group is
 /// killed again after this long.
 const FORK_RACE_WAIT: std::time::Duration = std::time::Duration::from_millis(5);
 
+/// `kill(-pgid, SIGKILL)`.
 fn kill_group_raw(pgid: u32) {
     if let Some(pid) = rustix::process::Pid::from_raw(pgid as i32) {
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
