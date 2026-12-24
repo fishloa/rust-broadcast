@@ -166,7 +166,8 @@ fn a_malformed_payload_discards_its_whole_access_unit() {
 /// the units that read, with the slices around them, and reports the packet.
 #[test]
 fn an_aggregation_packet_that_breaks_the_rules_keeps_the_units_that_parsed() {
-    let cases: [(&str, &[u8], &[&[u8]]); 6] = [
+    type Case<'a> = (&'a str, &'a [u8], &'a [&'a [u8]]);
+    let cases: [Case<'_>; 6] = [
         (
             "one unit",
             &[0x60, 0x01, 0, 3, 0x02, 0x01, 1],
