@@ -184,6 +184,13 @@ impl fmt::Display for DeltaSeconds {
 pub struct CSeq(u32);
 
 impl CSeq {
+    /// Where §18.20 recommends a connection to start.
+    pub(super) const FIRST: Self = Self(0);
+
+    pub(super) fn next(self) -> Option<Self> {
+        Self::new(self.0.checked_add(1)?).ok()
+    }
+
     /// Sequence number `number`.
     ///
     /// # Errors
@@ -227,6 +234,12 @@ impl fmt::Display for CSeq {
 pub struct PipelineId(u32);
 
 impl PipelineId {
+    pub(super) const FIRST: Self = Self(1);
+
+    pub(super) fn next(self) -> Option<Self> {
+        Self::new(self.0.checked_add(1)?).ok()
+    }
+
     /// Identifier `id`.
     ///
     /// # Errors

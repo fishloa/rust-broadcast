@@ -12,16 +12,16 @@ The [crate-root guide](https://docs.rs/rtsp-runtime) has the quickstart, the `Ho
 rtsp-runtime = "0.16"                                       # sans-IO core
 rtsp-runtime = { version = "0.16", features = ["tokio"] }   # + real sockets
 rtsp-runtime = { version = "0.16", features = ["tls"] }     # + rtsps:// (TLS)
-rtsp-runtime = { version = "0.16", features = ["rtsp2"] }   # + RTSP 2.0 header types
+rtsp-runtime = { version = "0.16", features = ["rtsp2"] }   # + RTSP 2.0 client
 ```
 
 ## What it does / what it does not
 
 **Does:** run the RFC 2326 Appendix A session state machines (`Init`, `Ready`, `Playing`, `Recording`) on both sides; build outbound requests (OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, ANNOUNCE, RECORD, GET_PARAMETER) with an incrementing `CSeq` and match responses back to them; parse and serialize the `Transport` (§12.39) and `Session` (§12.37) headers; frame and de-frame `$`-channel interleaved RTP/RTCP (§10.12); answer `401` challenges with Basic, Digest or Bearer credentials, including `stale=true` nonce refresh; and manage the keepalive timeout. The client's inbound buffer is bounded by the caller's `RtspLimits::max_inbound_bytes`. The server rejects a method that is illegal in the current state with `455`, allocates a `Session` id on SETUP (from a caller-supplied CSPRNG), and echoes the first offered transport.
 
-**Does not:** open sockets in the core (feed bytes in, get bytes and events out), parse RTP or RTCP payloads (use `rtp-packet`, which also holds the `rtcp` module), generate DESCRIBE SDP bodies itself (build one with `sdp::session_description` and pass it to `RtspServerConfig::with_describe_sdp`), challenge clients on the server side (the server session has no authentication; put a `broadcast-auth` `Verifier` in your own layer), or speak RTSP 2.0 (the feature `rtsp2` has the RFC 7826 header types and no client or server yet; see [RTSP 2.0](#rtsp-20)). `SdpDescription` is nonetheless a lossy typed view for callers that need to inspect a body; the client and server do not parse SDP into `sdp-types`. The client has no SET_PARAMETER builder, and server-initiated REDIRECT is not modelled.
+**Does not:** open sockets in the core (feed bytes in, get bytes and events out), parse RTP or RTCP payloads (use `rtp-packet`, which also holds the `rtcp` module), generate DESCRIBE SDP bodies itself (build one with `sdp::session_description` and pass it to `RtspServerConfig::with_describe_sdp`), challenge clients on the server side (the server session has no authentication; put a `broadcast-auth` `Verifier` in your own layer), or speak RTSP 2.0 as a server (the feature `rtsp2` has an RFC 7826 client; see [RTSP 2.0](#rtsp-20)). `SdpDescription` is nonetheless a lossy typed view for callers that need to inspect a body; the client and server do not parse SDP into `sdp-types`. The client has no SET_PARAMETER builder, and server-initiated REDIRECT is not modelled.
 
-Checked against outside implementations: the server session answers ffmpeg (TCP-interleaved and UDP, with and without Digest) and mediamtx as RTSP clients, and the client plays from mediamtx; the tests live in `multimux` (`rtsp_server_ffmpeg`, `push_rtsp`) and `broadcast-client` (`e2e_mediamtx_rtsp`) and skip loudly when the tools are absent.
+Checked against outside implementations: the RTSP 2.0 client plays from GStreamer 1.28.10; the server session answers ffmpeg (TCP-interleaved and UDP, with and without Digest) and mediamtx as RTSP clients, and the client plays from mediamtx; the tests live in `multimux` (`rtsp_server_ffmpeg`, `push_rtsp`) and `broadcast-client` (`e2e_mediamtx_rtsp`) and skip loudly when the tools are absent.
 
 Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media server, test servers, and tools that need to drive a camera session deterministically.
 
@@ -30,7 +30,7 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | IETF RFC 2326 "Real Time Streaming Protocol" | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`, transcribed in `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`) | Appendix A state machines, §10 methods listed above, §10.12 interleaved framing, §12.37 `Session`, §12.39 `Transport`, §14 authentication, CSeq (§12.17) | Partial | See the methods table below |
-| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §18, §20 | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Header types only; no SRTP or MIKEY | No client or server yet |
+| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §10, §12, §13, §18, §20, App. B | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Partial: client only; no SRTP or MIKEY | Requests of the server are refused with 501; see [RTSP 2.0](#rtsp-20) |
 | IETF RFC 7617 / RFC 7616 / RFC 6750 (Basic, Digest, Bearer) | not vendored, unverified here | Client side via `broadcast-auth` | Full | Server side has no authentication |
 | IETF RFC 8866 (SDP) | RFC 8866 (vendored) | Lossy typed view (`sdp::SdpDescription::parse`) and DESCRIBE body builder (`sdp::session_description`) | Typed view + builder | Parse with `sdp::SdpDescription::parse`; no `sdp-types` type is in the public API |
 | IETF RFC 3550 (RTP/RTCP) | RFC 3550 | Interleaved payload is carried as bytes | Typed-opaque | Decode with `rtp-packet` (`rtp_packet::rtcp` for RTCP) |
@@ -51,7 +51,7 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 | `serde` | no | `Serialize` on the public wire and event types. |
 | `tokio` | no | `AsyncRtspClient` / `AsyncRtspServer` (`tokio_util` `Framed` adapters; framing bounds from the caller's `RtspLimits`; `broadcast_net::timeouts::Timeouts`; keepalive at half the session timeout). |
 | `tls` | no | Implies `tokio`; adds `rtsps://` via `tokio-rustls`. |
-| `rtsp2` | no | The RTSP 2.0 header types of `rtsp_runtime::v2`, without an engine; brings `jiff`. They have no `serde` implementations, because deserializing would bypass their checks. |
+| `rtsp2` | no | The RTSP 2.0 client engine and header types of `rtsp_runtime::v2`; brings `jiff`. The types have no `serde` implementations, because deserializing would bypass their checks. |
 | `test-seams` | no | Implies `tokio`; exposes hidden `fuzz_support` framing seams. Not part of the supported API. |
 
 The core is `std` and uses no async runtime. The crate has `#![forbid(unsafe_code)]`.
@@ -124,7 +124,7 @@ client.handle_data_strict(&resp).unwrap();
 assert_eq!(client.state(), SessionState::Init);
 ```
 
-Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with `--features rtsp2`, `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
+Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with `--features rtsp2`, `v2_client` and `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
 
 ## What is implemented
 
@@ -155,7 +155,58 @@ which no media section could be set up.
 
 ## RTSP 2.0
 
-The feature `rtsp2` adds `rtsp_runtime::v2`: a typed value for each structured header of RFC 7826 that a playback client or server uses. **It is not an RTSP 2.0 client or server.** Those follow in later releases; until then `ClientSession` and `ServerSession` speak RTSP 1.0 only.
+The feature `rtsp2` adds `rtsp_runtime::v2`, with a client engine and a typed value for each structured header of RFC 7826 that playback uses. **There is no RTSP 2.0 server yet**, and almost no server in the field speaks 2.0: no IP camera is known to. `v2::Client` speaks 2.0 only and `ClientSession` 1.0 only; choosing between them is the application's job.
+
+### Client
+
+```rust
+# #[cfg(feature = "rtsp2")]
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+use broadcast_core::{Profile, stage::Instant};
+use rtsp_runtime::v2::{
+    AcceptRanges, Client, ClientConfig, InterleavedChannels, PlayRequest, RangeFormat, Rtsp2Limits,
+    Rtsp2Timings, RtpProfile, Security, SetupRequest, Startup, TransportOffer, TransportSpec,
+};
+
+let url = url::Url::parse("rtsp://example.com/movie/")?;
+let limits = Rtsp2Limits::for_profile(Profile::Device).with_max_sessions(1);
+let mut client = Client::new(ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826())?);
+
+let now = Instant::from_millis(0);          // the host's clock; the engine never reads one
+client.on_connected(Security::Plain, now)?; // the host opened the connection
+
+// SETUP and PLAY go out together, before the server has named the session.
+let session = client.open(Startup::Pipelined)?;
+let channels = InterleavedChannels::new(0, 1)?;
+let offer = TransportOffer::new([TransportSpec::interleaved(RtpProfile::Avp, channels)])?;
+let setup = SetupRequest::new(offer, AcceptRanges::new([RangeFormat::Npt])?);
+client.setup(session, &url.join("video")?, setup, now)?;
+client.play(session, &url, PlayRequest::new(), now)?;
+
+let mut requests = 0;
+while let Some(action) = client.poll() {
+    requests += 1; // write `Action::Write` to the connection
+}
+assert_eq!(requests, 2);
+// Then `on_data` with what arrives, `next_event` for what it means, and `on_deadline` at
+// `next_deadline`, which keeps the session alive.
+# Ok(())
+# }
+# #[cfg(not(feature = "rtsp2"))]
+# fn main() {}
+```
+
+Works: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER, GET_PARAMETER; pipelining with `Pipelined-Requests`; several sessions on one connection, bounded by the caller; the App. B state of each, with a request that cannot succeed refused before it is sent; keep-alive by SET_PARAMETER at half the session timeout, or OPTIONS where that is refused; sessions that outlive the connection; answers paired by `CSeq` in any order; Digest anywhere, Basic and Bearer only on a connection the host marks as TLS; interleaved media. UDP and multicast are signalled, and the sockets are the host's.
+
+Missing: requests of the server (PLAY_NOTIFY, REDIRECT, server TEARDOWN) are refused with 501 and reported, so the client learns of the end of a session by the next request; finding out which version a server speaks; following redirections (the application gets the `Location` and makes a client for it); a `tokio` adapter; SRTP and MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP, so this is not a fully conforming implementation.
+
+What the client reports as `Event::Damage`, and plays on: junk between messages, a response that no request waits for, a header that is broken or mandatory and missing, a changed session timeout, frames that were not written when the connection ended, a stream whose transport it cannot use (§18.54 has a specification with an unknown parameter ignored), a request of the server, a message cut off by the end of the connection. What stays an error and ends the connection, not the sessions: a header block or backlog over the caller's limit, and a message the codec refuses. `rtsp-types` keeps the last of several lines of a header that is not a list, so such a repetition is not seen.
+
+Checked against GStreamer 1.28.10, the one independent RTSP 2.0 peer that was found: two interleaved streams, pipelined and one by one, held while playing and while paused for several session timeouts, and continued on a new connection. No peer was found for UDP addressing, `Media-Range` or feature tags. Those rest on the text of the RFC and its App. A examples.
+
+Read from the connection in pieces of a bounded size, and read the events in between: a flood of empty `$` frames makes about 16 bytes of events for each byte received, and the engine does not cap them.
+
+### Headers
 
 ```rust
 # #[cfg(feature = "rtsp2")]
@@ -182,7 +233,7 @@ assert_eq!(refused.to_string(), "invalid Transport header: transport parameter: 
 
 There: `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media-Range`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport`, `Unsupported`. `examples/v2_headers.rs` carries the headers of a SETUP and a PLAY from one side to the other.
 
-Not there: the connection and session engines, version negotiation, and the SRTP profiles with MIKEY, which RFC 7826 §21.2.2 requires of an agent that supports RTP. `RTP/SAVP` offers and RTP over its own TCP connections are read as specifications to ignore.
+`RTP/SAVP` offers and RTP over its own TCP connections are read as specifications to ignore.
 
 What the header reader reports (`HeaderReport` with the position in the list, which converts to a `Damage`): in best-effort reading every parameter, list element or property that breaks the grammar and is left out; in both modes a legal part it cannot use, a `Date` whose weekday is wrong (the date is kept), and an `ssrc` in a `Transport` offer. What stays an error: a value over a `HeaderLimits` cap, one that is not UTF-8 or holds a control character, a broken single value, a list with no usable element, and a `Transport` answer for a transport that is not implemented. The error names the first fault and keeps the reports.
 

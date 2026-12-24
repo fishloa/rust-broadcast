@@ -20,11 +20,11 @@ use super::typed::{Side, Typed, read};
 
 const APPENDICES: &str = "rtp/rtsp2/rfc7826-23-references-and-appendices.md";
 
-struct Message {
-    section: String,
-    start_line: String,
-    headers: Vec<(String, String)>,
-    body: Vec<String>,
+pub struct Message {
+    pub section: String,
+    pub start_line: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<String>,
 }
 
 impl Message {
@@ -36,7 +36,7 @@ impl Message {
         }
     }
 
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
             .find(|(n, _)| n.eq_ignore_ascii_case(name))
@@ -67,7 +67,7 @@ fn message_start(line: &str) -> Option<usize> {
     (is_party(from) && is_party(to)).then(|| line.len() - start.len())
 }
 
-fn appendix_a(who: &str) -> Option<Vec<Message>> {
+pub fn appendix_a(who: &str) -> Option<Vec<Message>> {
     let text = test_fixtures::spec_string(APPENDICES, who)?;
     let lines = text
         .lines()

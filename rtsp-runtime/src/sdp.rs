@@ -191,6 +191,19 @@ pub fn control_url(base: &url::Url) -> crate::Result<String> {
     Ok(url.to_string())
 }
 
+/// Whether two URLs name the same server: scheme, host and port, a port left out being the
+/// scheme's own.
+pub(crate) fn same_authority(a: &url::Url, b: &url::Url) -> bool {
+    fn port(url: &url::Url) -> u16 {
+        url.port().unwrap_or(if url.scheme() == "rtsps" {
+            crate::RTSPS_DEFAULT_PORT
+        } else {
+            crate::RTSP_DEFAULT_PORT
+        })
+    }
+    a.scheme() == b.scheme() && a.host() == b.host() && port(a) == port(b)
+}
+
 /// Resolve a per-media / session `a=control` value to a SETUP URI (RFC 2326
 /// §C.1.1): an aggregate control value (`"*"`) is an empty embedded URL that
 /// inherits the whole base, and a missing value takes the base too (the RFC
@@ -203,26 +216,12 @@ pub fn resolve_control(
     base: &url::Url,
     control: Option<&str>,
 ) -> Option<String> {
-    fn default_port(scheme: &str) -> u16 {
-        if scheme == "rtsps" {
-            crate::RTSPS_DEFAULT_PORT
-        } else {
-            crate::RTSP_DEFAULT_PORT
-        }
-    }
-    let same_authority = |u: &url::Url| {
-        let rp = request_url
-            .port()
-            .unwrap_or(default_port(request_url.scheme()));
-        let up = u.port().unwrap_or(default_port(u.scheme()));
-        u.scheme() == request_url.scheme() && u.host() == request_url.host() && up == rp
-    };
     match control {
         None | Some("*") => Some(base.to_string()),
         Some(c) => base
             .join(c)
             .ok()
-            .filter(|u| same_authority(u))
+            .filter(|u| same_authority(request_url, u))
             .map(|u| u.to_string()),
     }
 }

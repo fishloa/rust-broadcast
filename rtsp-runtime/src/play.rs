@@ -120,7 +120,7 @@ fn control_of(attributes: &[SdpAttribute]) -> Option<&str> {
 
 /// `base` with the scheme, host and port of `request_url`: the path and query a server
 /// announced, on the authority the caller actually connected to.
-fn on_connected_authority(request_url: &url::Url, base: &url::Url) -> url::Url {
+pub(crate) fn on_connected_authority(request_url: &url::Url, base: &url::Url) -> url::Url {
     let mut rebased = request_url.clone();
     rebased.set_path(base.path());
     rebased.set_query(base.query());

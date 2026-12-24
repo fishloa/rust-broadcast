@@ -1766,6 +1766,11 @@ pub const TABLE: &[Crate] = &[
             // generic data-carrying ADT; its `name()` labels only the form).
             "HeaderFault",
             "Interval",
+            // `v2::Client`: what the host does and what happened, both data-carrying,
+            // and a structured thiserror error.
+            "Action",
+            "Event",
+            "ClientError",
         ],
         expected: None,
         min_enums: None,

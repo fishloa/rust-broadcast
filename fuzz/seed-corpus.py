@@ -443,6 +443,45 @@ def seed_dash_session(check_only: bool) -> int:
     return len(blobs)
 
 
+# `rtsp2_client`: flags, then pairs of an operation and an argument byte, as `Run::step` reads them.
+# An answer (11) takes its number from the high half of the argument.
+def rtsp2_client_scenarios() -> dict[str, bytes]:
+    connect, close, deadline, open_, setup, play, pause, teardown = range(8)
+    answer, frame = 11, 13
+    started = [
+        *(connect, 0, open_, 0, setup, 0x10, setup, 0x20, play, 0x00),
+        *(answer, 0x00, answer, 0x11, answer, 0x22),
+    ]
+    rtp = [frame, 8, 0x24, 0, 0, 4, 0x80, 96, 0, 1]
+    scripts = {
+        "pipelined_play_and_teardown": [
+            0, *started, *rtp, deadline, 0, answer, 0x33, pause, 0, answer, 0x42, teardown, 0,
+            answer, 0x53,
+        ],
+        "sequential": [
+            0, connect, 0, open_, 1, setup, 0x10, answer, 0x00, setup, 0x20, answer, 0x11,
+        ],
+        "reconnect": [0, *started, close, 0, connect, 0, answer, 0x03, play, 0, answer, 0x12],
+        "digest": [0x31, connect, 0, open_, 0, setup, 0x10, answer, 0x07, answer, 0x10],
+        "basic_over_tls": [0x21, connect, 1, open_, 0, setup, 0x10, answer, 0x08, answer, 0x10],
+        "keep_alive_refused": [0, *started, deadline, 0, answer, 0x3A, answer, 0x43],
+        "redirected": [0, *started, pause, 0, answer, 0x36],
+        "unresponsive": [0, *started, play, 0, deadline, 255, deadline, 255, deadline, 255],
+    }
+    return {name: bytes(script) for name, script in scripts.items()}
+
+
+def seed_rtsp2_client(check_only: bool) -> int:
+    if check_only:
+        return 0
+    out = CORPUS_ROOT / "rtsp2_client"
+    out.mkdir(parents=True, exist_ok=True)
+    scenarios = rtsp2_client_scenarios()
+    for name, blob in scenarios.items():
+        (out / f"scenario_{name}").write_bytes(blob)
+    return len(scenarios)
+
+
 # `rtsp2_headers`: a selector byte (the header, in the order of the target's `pick!` table) then one
 # RTSP 2.0 header value.
 RTSP2_HEADER_VALUES: tuple[tuple[str, ...], ...] = (
@@ -866,6 +905,7 @@ def legacy(check_only: bool) -> list[str]:
         ("dash_client_static", seed_dash_client),
         ("dash_client_live", seed_dash_client_live),
         ("dash_session", seed_dash_session),
+        ("rtsp2_client", seed_rtsp2_client),
         ("rtsp2_headers", seed_rtsp2_headers),
         ("dash_sequence", seed_dash_sequence),
     ):

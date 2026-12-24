@@ -1,14 +1,70 @@
-//! RTSP 2.0 (RFC 7826): the typed headers, behind the cargo feature `rtsp2`.
+//! RTSP 2.0 (RFC 7826), behind the cargo feature `rtsp2`: a client engine and the typed headers.
 //!
-//! **There is no RTSP 2.0 client or server here yet**, only the header values one is built from.
-//! The engines of this crate ([`ClientSession`](crate::ClientSession),
-//! [`ServerSession`](crate::ServerSession)) speak RTSP 1.0.
+//! [`Client`] speaks RTSP 2.0 and nothing else, and [`ClientSession`](crate::ClientSession) speaks
+//! 1.0: neither falls back to the other. **There is no RTSP 2.0 server here yet.**
+//!
+//! # The client
+//!
+//! What it does: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER and GET_PARAMETER;
+//! several sessions over one connection; SETUP and PLAY in one round trip (§12); the state of each
+//! session (App. B), with requests that cannot succeed refused before they are sent; keep-alive
+//! (§10.5); sessions that outlive their connection (§10.4); Digest, and Basic and Bearer over TLS
+//! (§19.1); media inside the connection (§14).
+//!
+//! What is missing: every request of the server (PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS) is refused
+//! with 501 and reported, and there is no way yet to find out which version a server speaks. UDP and
+//! multicast are signalled only: the host has the sockets. SRTP is missing altogether (below).
+//!
+//! It is a sans-IO engine. The host has the connection and the clock:
+//!
+//! | The host | calls |
+//! |---|---|
+//! | has a connection, or lost it | [`Client::on_connected`], [`Client::on_closed`] |
+//! | received bytes, in pieces of any size | [`Client::on_data`] |
+//! | reached [`Client::next_deadline`] | [`Client::on_deadline`] |
+//! | after any of these, and after a request | [`Client::poll`] until it is `None`, writing each [`Action::Write`]; [`Client::next_event`] likewise |
+//!
+//! A host that stops at [`Action::Close`] has missed nothing, because it comes after the last event.
+//! An [`Event`] takes 64 bytes, and an empty `$` frame four on the wire, so a server can make the host
+//! hold about 16 times what it sent. Nothing caps that but the size of the pieces the host reads: keep
+//! it bounded, and read the events in between.
+//!
+//! What a server leaves out or gets wrong is an [`Event::Damage`], and playback goes on. An unanswered
+//! request is an [`Event::Lost`] when the connection ends, never sent again. A redirection is not
+//! followed: a [`Client`] has one server for life, so its credentials cannot reach another.
+//!
+//! ```
+//! use broadcast_core::Profile;
+//! use broadcast_core::stage::Instant;
+//! use rtsp_runtime::v2::{
+//!     Action, Client, ClientConfig, DescribeRequest, Event, Rtsp2Limits, Rtsp2Timings, Security,
+//! };
+//!
+//! let url = url::Url::parse("rtsp://example.com/movie")?;
+//! let limits = Rtsp2Limits::for_profile(Profile::Device);
+//! let mut client = Client::new(ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826())?);
+//!
+//! let now = Instant::from_millis(0);
+//! client.on_connected(Security::Plain, now)?;
+//! let request = client.describe(&url, DescribeRequest::new(), now)?;
+//! let Some(Action::Write(bytes)) = client.poll() else { panic!("a request to write") };
+//! assert!(bytes.starts_with(b"DESCRIBE rtsp://example.com/movie RTSP/2.0\r\n"));
+//!
+//! client.on_data(b"RTSP/2.0 404 Not Found\r\nCSeq: 0\r\n\r\n", now)?;
+//! let Some(Event::Response { request: answered, answer, .. }) = client.next_event() else {
+//!     panic!("an answer")
+//! };
+//! assert_eq!((answered, answer.status().code()), (request, 404));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # The headers
 //!
 //! Every type has a `parse` for a received field value and writes the canonical value through
 //! `Display`. All of them are checked values: a header built or parsed here holds no control
 //! character, so writing it cannot start another header.
 //!
-//! # Reading
+//! ## Reading
 //!
 //! [`Reading`] picks what a broken part does. [`Reading::BestEffort`], for a client, leaves it out
 //! and adds a [`HeaderReport`] to the [`Parsed`] result. [`Reading::Strict`], for a server, stops
@@ -52,7 +108,7 @@
 //! # Ok::<(), rtsp_runtime::v2::HeaderError>(())
 //! ```
 //!
-//! # Types
+//! ## Types
 //!
 //! | Header | Type |
 //! |---|---|
@@ -81,9 +137,11 @@
 //! such a `Transport` specification is kept as [`OfferEntry::Ignored`]. RFC 7826 §21.2.2 requires
 //! SRTP of every agent that supports RTP, so this is not a fully conforming implementation.
 //!
-//! Spec: RFC 7826 §4 (parameters), §18 (headers), §20 (syntax) and App. C (RTP transport), in
+//! Spec: RFC 7826 §4 (parameters), §10 (connections), §12 (pipelining), §13 (methods), §17 (status
+//! codes), §18 (headers), §20 (syntax), App. B (states) and App. C (RTP transport), in
 //! `private/specs-verified/rtp/rtsp2/`. Design: `docs/rtsp-runtime/RTSP2-DESIGN.md`.
 
+mod client;
 mod control;
 mod instant;
 mod limits;
@@ -92,15 +150,21 @@ mod range;
 mod reader;
 mod rtp_info;
 mod session;
+mod state;
 mod transport;
 mod value;
 
+pub use client::{
+    Action, Answer, ChannelOwner, Client, ClientConfig, ClientError, DescribeRequest, Disconnect,
+    Event, ParameterRequest, PlayRequest, RequestId, Security, SessionEnd, SessionKey,
+    SetupRequest, Startup, Withheld,
+};
 pub use control::{
     Connection, ConnectionOption, Date, FeatureTag, NotifyReason, ProxySupported, RequestStatus,
     Require, RetryAfter, Supported, TerminateCause, TerminateReason, Timestamp, Unsupported,
 };
 pub use instant::UtcTime;
-pub use limits::HeaderLimits;
+pub use limits::{HeaderLimits, Rtsp2Limits, Rtsp2Timings};
 pub use media::{
     ContentModification, MediaProperties, MediaProperty, MediaRange, PropertyExtension,
     RandomAccess, Retention, Scale, ScaleSpan, SeekStyle, Speed,
@@ -112,6 +176,7 @@ pub use range::{
 pub use reader::{HeaderError, HeaderFault, HeaderName, HeaderReport, Parsed, Reading};
 pub use rtp_info::{RtpInfo, SsrcInfo, StreamInfo};
 pub use session::{DEFAULT_SESSION_TIMEOUT, Session, SessionToken};
+pub use state::{Refusal, SessionEvent, SessionState, Target, Transition};
 pub use transport::{
     Address, AddressPair, Delivery, Host, HostName, IgnoredSpec, InterleavedChannels, OfferEntry,
     Route, RtpProfile, TransportAnswer, TransportOffer, TransportSpec,

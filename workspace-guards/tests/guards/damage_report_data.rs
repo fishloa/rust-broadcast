@@ -52,7 +52,7 @@ pub const READERS: &[Reader] = &[
     // as `ClientEvent::Damage`; a dropped media section converts to a report.
     Reader {
         name: "rtsp-runtime",
-        reports: &["ClientEvent"],
+        reports: &["ClientEvent", "Event"],
     },
     // Lane dm3: the SRT delivery engine reports every packet run TSBPD gave
     // up on (too late, gap skipped, peer drop request) and every datum it
