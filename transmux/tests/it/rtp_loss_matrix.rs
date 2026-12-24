@@ -1408,7 +1408,10 @@ fn a_late_packet_from_before_the_first_shows_the_first_unit_is_incomplete() {
         (whole.clone(), vec![], vec![])
     );
     let duplicate = slice(10, 3000, false, true);
-    assert_eq!(run(true, duplicate), (whole, vec![], vec![]));
+    assert_eq!(run(true, duplicate), (whole.clone(), vec![], vec![]));
+    let mut padding = slice(9, 3000, false, true);
+    padding.truncate(RTP_HEADER);
+    assert_eq!(run(true, padding), (whole, vec![], vec![]));
 }
 
 /// An AAC packet of whole access units depends on no other, so one lost packet
