@@ -87,6 +87,7 @@ example_args() {
             echo "fixtures/ts/hevc/main10.ts" ;;
         isobmff/heif_info) echo "fixtures/heif/thumb.heic" ;;
         isobmff/camm_info) echo "fixtures/camm/camm-mapillary.mp4" ;;
+        isobmff/j2k_info) echo "fixtures/j2k/j2ka.heif" ;;
         isobmff/jxl_info) echo "fixtures/jxl/idx.jxl" ;;
         isobmff/build_avif) echo "fixtures/avif/plain.avif" ;;
         isobmff/heif_2025) echo "fixtures/heif/groups.mp4" ;;

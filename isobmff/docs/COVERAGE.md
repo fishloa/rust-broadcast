@@ -186,10 +186,10 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | Table | Codes | Typed | Held, untyped | Not held | Not applicable |
 |---|---:|---:|---:|---:|---:|
 | `aux-info-types.csv` | 7 | 2 | 0 | 5 | 0 |
-| `boxes.csv` | 281 | 203 | 0 | 54 | 24 |
+| `boxes.csv` | 281 | 205 | 0 | 52 | 24 |
 | `boxes-qt.csv` | 16 | 7 | 0 | 2 | 7 |
 | `boxes-udta.csv` | 42 | 24 | 0 | 18 | 0 |
-| `brands.csv` | 291 | 179 | 0 | 112 | 0 |
+| `brands.csv` | 291 | 181 | 0 | 110 | 0 |
 | `checksum-types.csv` | 2 | 0 | 0 | 0 | 2 |
 | `color-types.csv` | 5 | 5 | 0 | 0 | 0 |
 | `data-references.csv` | 4 | 4 | 0 | 0 | 0 |
@@ -197,12 +197,12 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `handlers.csv` | 49 | 40 | 0 | 9 | 0 |
 | `item-properties.csv` | 85 | 57 | 0 | 28 | 0 |
 | `item-references.csv` | 19 | 18 | 0 | 1 | 0 |
-| `item-types.csv` | 27 | 22 | 0 | 5 | 0 |
+| `item-types.csv` | 27 | 23 | 0 | 4 | 0 |
 | `key-namespaces.csv` | 4 | 4 | 0 | 0 | 0 |
 | `knownduplicates.csv` | 0 | 0 | 0 | 0 | 0 |
 | `multiview-attributes.csv` | 14 | 11 | 0 | 0 | 3 |
 | `oti.csv` | 55 | 0 | 0 | 0 | 55 |
-| `sample-entries.csv` | 191 | 139 | 0 | 52 | 0 |
+| `sample-entries.csv` | 191 | 140 | 0 | 51 | 0 |
 | `sample-entries-boxes.csv` | 100 | 64 | 0 | 36 | 0 |
 | `sample-entries-qt.csv` | 59 | 45 | 0 | 14 | 0 |
 | `sample-groups.csv` | 67 | 58 | 0 | 9 | 0 |
@@ -215,7 +215,7 @@ structure this crate parses). A code in no list, or in two, fails the test.
 | `track-selection.csv` | 18 | 17 | 0 | 1 | 0 |
 | `uncv-profiles.csv` | 17 | 0 | 0 | 0 | 17 |
 | `unlisted.csv` | 61 | 46 | 0 | 8 | 7 |
-| **Total** | 1566 | 1028 | 0 | 383 | 155 |
+| **Total** | 1566 | 1034 | 0 | 377 | 155 |
 
 Trailing spaces are trimmed in these tables: a four-CC such as `rap ` is shown as
 `rap` and space-padded back to four bytes for its proof. Duplicate CSV rows (one code

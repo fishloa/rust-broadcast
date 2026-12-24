@@ -122,6 +122,7 @@
 //! - [`jp2`] — JPEG 2000 boxes.
 //! - [`jxl`] — JPEG XL container boxes.
 //! - [`camm`] — the Camera Motion Metadata (CAMM) track.
+//! - [`j2k`] — JPEG 2000 in HEIF and ISOBMFF (ITU-T T.815).
 //!
 //! **Protection and streaming signalling**.
 //! - [`cenc`] — CENC encryption boxes, sample encryption and key rotation.

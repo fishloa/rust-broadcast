@@ -817,6 +817,32 @@ fn prove_jxl_box(code: &str) -> Option<std::result::Result<(), String>> {
     })
 }
 
+/// The two T.815 boxes that are MP4RA `boxes` rows, each parsed from the bytes
+/// it wrote and written back.
+fn prove_j2k_box(code: &str) -> Option<std::result::Result<(), String>> {
+    use isobmff::j2k;
+    macro_rules! trip {
+        ($ty:ty, $value:expr) => {{
+            let bytes = bytes_of(&$value);
+            match <$ty>::parse(&bytes) {
+                Ok(again) if bytes_of(&again) == bytes => Ok(()),
+                Ok(_) => Err(format!("{code}: no byte-exact round trip")),
+                Err(e) => Err(format!("{code}: {e:?}")),
+            }
+        }};
+    }
+    Some(match code {
+        "j2kH" => trip!(
+            j2k::J2kHeaderBox,
+            j2k::J2kHeaderBox::new(vec![j2k::J2kHeaderChild::Layers(j2k::J2kLayersBox::new(
+                vec![j2k::J2kLayer::new(1, 2, 3)]
+            ))])
+        ),
+        "j2kP" => trip!(j2k::J2kPrefixBox, j2k::J2kPrefixBox::new(vec![0xFF, 0x4F])),
+        _ => return None,
+    })
+}
+
 /// One minimal instance of each #4258 lane g4 box, parsed and written back.
 fn g4_box_bytes(code: &str) -> Option<Vec<u8>> {
     Some(match code {
@@ -952,6 +978,9 @@ fn prove_box(code: &str) -> std::result::Result<(), String> {
     if let Some(result) = prove_jxl_box(code) {
         return result;
     }
+    if let Some(result) = prove_j2k_box(code) {
+        return result;
+    }
     if let Some(result) = prove_dece_box(code) {
         return result;
     }
@@ -1077,7 +1106,7 @@ const VISUAL_ENTRIES: &[&str] = &[
     "icpv", "dav1", "dva1", "dvav", "mvc1", "mvc2", "mvc3", "mvc4", "svc1", "svc2", "svcM", "mvd1",
     "mvd2", "mvd3", "mvd4", "a3d1", "a3d2", "a3d3", "a3d4", "hvc2", "hev2", "hvt1", "lhv1", "lht1",
     "hvc3", "hev3", "hvt2", "hvt3", "lhe1", "evc1", "evm1", "evs1", "evs2", "mjpg", "vvs1", "vvcN",
-    "vp08", "FFV1", "vc-1", "avst",
+    "vp08", "FFV1", "vc-1", "avst", "j2ki",
 ];
 const AUDIO_ENTRIES: &[&str] = &[
     "mp4a", "enca", "ac-3", "ec-3", "ac-4", "Opus", "fLaC", "mha1", "mha2", "mhm1", "mhm2", "dtsc",

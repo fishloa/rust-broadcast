@@ -97,6 +97,10 @@ name = "camm_info"
 required-features = ["std"]
 
 [[example]]
+name = "j2k_info"
+required-features = ["std"]
+
+[[example]]
 name = "jxl_info"
 required-features = ["std"]
 
