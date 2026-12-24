@@ -19,6 +19,7 @@ const MAX_SESSIONS: usize = 3;
 const MAX_STREAMS: usize = 3;
 const MAX_REQUESTS: usize = 6;
 const MAX_INBOUND: usize = 8 << 10;
+const OVER_THE_LIMIT: u8 = 2;
 const MAX_ANSWERS: usize = 20;
 const OPERATIONS: u8 = 17;
 const PASSWORD: &str = "fuzz-secret";
@@ -36,6 +37,9 @@ struct Run {
     events: Vec<Event>,
     actions: Vec<Action>,
     piece: usize,
+    /// What one connection still takes, so that no frame or message is over `MAX_INBOUND`. One that is
+    /// fits when it comes in one piece and not otherwise.
+    room: Option<usize>,
 }
 
 fn urls() -> &'static [Url; 4] {
@@ -107,6 +111,7 @@ impl Run {
             events: Vec::new(),
             actions: Vec::new(),
             piece,
+            room: (flags & OVER_THE_LIMIT == 0).then_some(MAX_INBOUND),
         }
     }
 
@@ -118,7 +123,9 @@ impl Run {
         let made = match (operation % OPERATIONS, session) {
             (0, _) => {
                 let security = [Security::Plain, Security::Tls][usize::from(argument & 1)];
-                let _ = client.on_connected(security, now);
+                if client.on_connected(security, now).is_ok() {
+                    self.room = self.room.map(|_| MAX_INBOUND);
+                }
                 None
             }
             (1, _) => {
@@ -191,6 +198,12 @@ impl Run {
     }
 
     fn feed(&mut self, bytes: &[u8]) {
+        if let Some(room) = &mut self.room {
+            let Some(left) = room.checked_sub(bytes.len()) else {
+                return;
+            };
+            *room = left;
+        }
         for piece in bytes.chunks(self.piece) {
             if self.client.on_data(piece, self.now).is_err() {
                 return;
@@ -267,6 +280,9 @@ fuzz_target!(|data: &[u8]| {
     };
     let whole = run(flags, usize::MAX, script);
     let pieces = run(flags, usize::from(flags >> 4) + 1, script);
+    if flags & OVER_THE_LIMIT != 0 {
+        return;
+    }
     // Digest answers hold a random number, so with credentials only the number of writes compares.
     assert_eq!(whole.0, pieces.0);
     assert_eq!(whole.1.len(), pieces.1.len());
