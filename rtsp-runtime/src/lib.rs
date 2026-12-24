@@ -174,6 +174,7 @@ pub mod client;
 mod codec;
 pub mod config;
 pub mod error;
+mod framer;
 mod framing;
 #[cfg(all(test, feature = "tokio"))]
 mod framer_differential;
@@ -186,7 +187,7 @@ pub mod io;
 pub mod limits;
 mod method;
 pub mod play;
-mod rfc2326_lex;
+mod lex;
 pub mod sdp;
 pub mod server;
 mod server_config;

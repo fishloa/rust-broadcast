@@ -6,12 +6,11 @@ use std::future::Future;
 use std::time::Duration;
 
 use bytes::{Buf, BytesMut};
-use rtsp_types::Message;
 use tokio_util::codec::{Decoder, Encoder};
 
 use crate::client::{ClientEvent, ClientSession};
-use crate::error::{Error, MessageKind, MessageParseError, Result};
-use crate::interleaved::{InterleavedFrame, MAGIC};
+use crate::error::{Error, Result};
+use crate::framer::{Framer, Side, Step};
 use crate::limits::RtspLimits;
 
 /// Runs `fut` for at most `limit`; expiry is `Error::Timeout { what }`.
@@ -87,34 +86,27 @@ pub(crate) enum ServerFrame {
     Media { channel: u8, data: bytes::Bytes },
 }
 
-/// Frames a request stream. A bounded framing check (`framing::head_end`, an
-/// incremental `memchr` search resumed from the last scanned offset) finds the
-/// blank line ending the header block and enforces the caller's head cap on the
-/// bytes buffered before it; only then is `rtsp_types::Message::parse` called,
-/// once, and its `Incomplete(Some(n))` body need is remembered so a body is not
-/// re-parsed until it can possibly be complete. This is not protocol parsing:
-/// every header and body decision is `rtsp_types`'.
+/// Frames a request stream through the shared [`Framer`]; the parsed message is dropped and
+/// the request handed up as the bytes `ServerSession::handle_request` takes.
 #[derive(Debug)]
 pub(crate) struct ServerCodec {
-    limits: RtspLimits,
-    /// Buffer length below which a re-parse cannot succeed yet (body wait).
-    skip_until: usize,
-    /// How much of the buffer the terminator search already covered.
-    scanned: usize,
-    /// `Message::parse` calls made (test instrumentation).
-    #[cfg(test)]
-    parse_calls: usize,
+    framer: Framer,
 }
 
 impl ServerCodec {
     pub(crate) fn new(limits: RtspLimits) -> Self {
         Self {
-            limits,
-            skip_until: 0,
-            scanned: 0,
-            #[cfg(test)]
-            parse_calls: 0,
+            framer: Framer::new(Side::Server, &limits),
         }
+    }
+}
+
+#[cfg(test)]
+impl std::ops::Deref for ServerCodec {
+    type Target = Framer;
+
+    fn deref(&self) -> &Framer {
+        &self.framer
     }
 }
 
@@ -123,88 +115,21 @@ impl Decoder for ServerCodec {
     type Error = Error;
 
     fn decode(&mut self, src: &mut BytesMut) -> Result<Option<ServerFrame>> {
-        let blank = src
-            .iter()
-            .take_while(|byte| matches!(**byte, b'\r' | b'\n'))
-            .count();
-        if blank > 0 {
-            src.advance(blank);
-            self.scanned = 0;
-            self.skip_until = 0;
-        }
-        if src.is_empty() {
-            return Ok(None);
-        }
-        if src[0] == MAGIC {
-            return match InterleavedFrame::parse(src)? {
-                Some((frame, used)) => {
-                    src.advance(used);
-                    Ok(Some(ServerFrame::Media {
+        loop {
+            match self.framer.step(src, 0)? {
+                Step::Need => return Ok(None),
+                Step::Blank(len) => src.advance(len),
+                Step::Junk { len } => src.advance(len),
+                Step::Media { frame, consumed } => {
+                    src.advance(consumed);
+                    return Ok(Some(ServerFrame::Media {
                         channel: frame.channel,
                         data: frame.payload,
-                    }))
+                    }));
                 }
-                None => Ok(None),
-            };
-        }
-        if src.len() < self.skip_until {
-            return Ok(None);
-        }
-        match crate::framing::head_end(src, self.scanned, self.limits.max_head_bytes)? {
-            None => {
-                self.scanned = src.len();
-                return Ok(None);
-            }
-            Some(head) => {
-                if let Some(canonical) = head.canonical {
-                    let mut rewritten = BytesMut::with_capacity(src.len() + canonical.len());
-                    rewritten.extend_from_slice(&canonical);
-                    rewritten.extend_from_slice(&src[head.end..]);
-                    *src = rewritten;
+                Step::Message { consumed, .. } => {
+                    return Ok(Some(ServerFrame::Request(src.split_to(consumed).to_vec())));
                 }
-            }
-        }
-        #[cfg(test)]
-        {
-            self.parse_calls += 1;
-        }
-        match Message::<Vec<u8>>::parse(src) {
-            Ok((_, used)) => {
-                self.skip_until = 0;
-                self.scanned = 0;
-                Ok(Some(ServerFrame::Request(src.split_to(used).to_vec())))
-            }
-            Err(rtsp_types::ParseError::Incomplete(Some(more))) => {
-                let want = src.len().saturating_add(more.get());
-                if want > self.limits.max_message_bytes {
-                    return Err(Error::MessageParse {
-                        what: MessageKind::Request,
-                        source: MessageParseError::TooLarge {
-                            at_least: want,
-                            limit: self.limits.max_message_bytes,
-                        },
-                    });
-                }
-                self.skip_until = want;
-                Ok(None)
-            }
-            Err(rtsp_types::ParseError::Incomplete(None)) => {
-                if src.len() > self.limits.max_head_bytes {
-                    return Err(Error::MessageParse {
-                        what: MessageKind::Request,
-                        source: MessageParseError::TooLarge {
-                            at_least: src.len(),
-                            limit: self.limits.max_head_bytes,
-                        },
-                    });
-                }
-                Ok(None)
-            }
-            Err(error @ (rtsp_types::ParseError::Error | rtsp_types::ParseError::Invalid(_))) => {
-                Err(Error::MessageParse {
-                    what: MessageKind::Request,
-                    source: MessageParseError::codec(&error),
-                })
             }
         }
     }
@@ -221,6 +146,8 @@ impl Encoder<Vec<u8>> for ServerCodec {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::error::{MessageKind, MessageParseError};
+    use crate::interleaved::MAGIC;
 
     const RESPONSE: &[u8] = b"RTSP/1.0 200 OK\r\nCSeq: 1\r\nPublic: OPTIONS, DESCRIBE\r\n\r\n";
 

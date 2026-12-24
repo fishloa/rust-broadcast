@@ -31,7 +31,7 @@ use broadcast_core::stage::Instant;
 use rtsp_types::{Message, Request, Version, headers};
 
 use crate::error::{Error, MessageKind, MessageParseError, Result};
-use crate::interleaved::{self, MAGIC};
+use crate::framer::{Framer, Side, Step};
 use crate::session_id::SessionId;
 use crate::state::{SessionState, client_next_state};
 use crate::transport::Transport;
@@ -209,10 +209,7 @@ pub struct ClientSession {
     session_warnings: Vec<String>,
     /// Total `Session` warnings ever recorded (the list keeps only the latest).
     session_warning_total: usize,
-    /// How much of `inbound` the header-terminator search already covered.
-    scanned: usize,
-    /// `inbound` length below which a re-parse cannot succeed (body wait).
-    skip_until: usize,
+    framer: Framer,
     /// The most recent `WWW-Authenticate` (else `Proxy-Authenticate`) value seen on any response.
     last_challenge: Option<String>,
     /// `Content-Base` (else `Content-Location`) of the most recent successful DESCRIBE response.
@@ -254,8 +251,7 @@ impl ClientSession {
             last_uri: None,
             session_warnings: Vec::new(),
             session_warning_total: 0,
-            scanned: 0,
-            skip_until: 0,
+            framer: Framer::new(Side::Client, &config.limits),
             last_challenge: None,
             content_base: None,
             redirect_location: None,
@@ -686,49 +682,17 @@ impl ClientSession {
     /// past each one fully consumed (the caller drains `..*pos` afterwards).
     fn decode_from(&mut self, pos: &mut usize, events: &mut Vec<ClientEvent>) -> Result<()> {
         loop {
-            let rest = &self.inbound[*pos..];
-            if rest.is_empty() {
-                break;
-            }
-            if rest[0] == MAGIC {
-                // Interleaved frame path.
-                match interleaved::InterleavedFrame::parse(rest)? {
-                    Some((frame, consumed)) => {
-                        events.push(ClientEvent::MediaData {
-                            channel: frame.channel,
-                            data: frame.payload,
-                        });
-                        *pos += consumed;
-                    }
-                    None => break, // need more bytes
+            match self.framer.step(&mut self.inbound, *pos)? {
+                Step::Need => break,
+                Step::Blank(len) => *pos += len,
+                Step::Media { frame, consumed } => {
+                    events.push(ClientEvent::MediaData {
+                        channel: frame.channel,
+                        data: frame.payload,
+                    });
+                    *pos += consumed;
                 }
-                continue;
-            }
-
-            // Neither a `$` frame nor a message head: a message starts with a
-            // token (`OPTIONS`, `RTSP/1.0`, ...), so anything else is junk
-            // between frames. A player can resynchronise on the next `$`; the
-            // bytes jumped over are reported rather than silently dropped, and
-            // only a buffer with no frame left in it is discarded whole.
-            match crate::framing::start_line_is_message(rest) {
-                Some(true) => {}
-                None => break,
-                Some(false) => {
-                    let next = rest.iter().position(|b| *b == MAGIC);
-                    let skipped = next.unwrap_or(rest.len());
-                    // A run of junk longer than a whole header block means
-                    // this is not an interleaved stream with a gap in it: the
-                    // framing is gone, which is the one thing a player cannot
-                    // scan past.
-                    if skipped >= self.limits.max_head_bytes {
-                        return Err(Error::MessageParse {
-                            what: MessageKind::Framing,
-                            source: MessageParseError::HeaderUnterminated {
-                                at_least: skipped,
-                                limit: self.limits.max_head_bytes,
-                            },
-                        });
-                    }
+                Step::Junk { len } => {
                     let damage = broadcast_core::damage::Damage::new(
                         broadcast_core::damage::DamageKind::Resynchronised,
                         broadcast_core::damage::Severity::Degraded,
@@ -736,55 +700,14 @@ impl ClientSession {
                     )
                     .with_byte_range(broadcast_core::range::ByteRange::new(
                         self.consumed.saturating_add(*pos as u64),
-                        skipped as u64,
+                        len as u64,
                     ));
                     self.publish(events, damage)?;
-                    *pos += skipped;
-                    if next.is_none() {
-                        break;
-                    }
-                    continue;
+                    *pos += len;
                 }
-            }
-
-            // RTSP message path. `framing::head_end` is a bounded framing check
-            // (header cap, parse once per message), not protocol parsing.
-            if rest.len() < self.skip_until {
-                break;
-            }
-            match crate::framing::head_end(rest, self.scanned, self.limits.max_head_bytes)? {
-                None => {
-                    self.scanned = rest.len();
-                    break;
-                }
-                Some(head) => {
-                    if let Some(canonical) = head.canonical {
-                        let start = *pos;
-                        self.inbound.splice(start..start + head.end, canonical);
-                    }
-                }
-            }
-            let rest = &self.inbound[*pos..];
-            match Message::<Body>::parse(rest) {
-                Ok((message, consumed)) => {
+                Step::Message { message, consumed } => {
                     *pos += consumed;
-                    self.scanned = 0;
-                    self.skip_until = 0;
                     self.process_message(message, events)?;
-                }
-                Err(rtsp_types::ParseError::Incomplete(needed)) => {
-                    if let Some(more) = needed {
-                        self.skip_until = rest.len().saturating_add(more.get());
-                    }
-                    break;
-                }
-                Err(
-                    error @ (rtsp_types::ParseError::Error | rtsp_types::ParseError::Invalid(_)),
-                ) => {
-                    return Err(Error::MessageParse {
-                        what: MessageKind::Response,
-                        source: MessageParseError::codec(&error),
-                    });
                 }
             }
         }
@@ -871,12 +794,12 @@ impl ClientSession {
                     && pending.method == Method::Options
                     && let Some(public) = header_value(response.header(&headers::PUBLIC))
                 {
-                    self.public_methods = crate::rfc2326_lex::split_outside_quotes(
+                    self.public_methods = crate::lex::split_outside_quotes(
                         public,
-                        crate::rfc2326_lex::LIST_SEP,
+                        crate::lex::LIST_SEP,
                     )
                     .into_iter()
-                    .map(crate::rfc2326_lex::trim_lws)
+                    .map(crate::lex::trim_lws)
                     .filter(|m| !m.is_empty())
                     .map(str::to_string)
                     .collect();
@@ -1419,7 +1342,7 @@ mod tests {
         for i in 0..FRAMES {
             let payload = vec![(i % 251) as u8; PAYLOAD];
             wire.extend(
-                interleaved::InterleavedFrame::slice_to_bytes((i % 2) as u8, &payload).unwrap(),
+                crate::interleaved::InterleavedFrame::slice_to_bytes((i % 2) as u8, &payload).unwrap(),
             );
         }
         let split = wire.len() - 100; // last frame arrives in two pieces
