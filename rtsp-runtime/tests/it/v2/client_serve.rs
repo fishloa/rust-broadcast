@@ -21,6 +21,7 @@ use super::host::{
 };
 
 pub const ID: &str = "abcdefgh";
+pub const OTHER_ID: &str = "qrstuvwx";
 const PLAYING: &str = "Session: abcdefgh\nRange: npt=0-\nSeek-Style: RAP";
 const REQUEST: &str = "RTSP request from the server";
 const PUBLIC: &str = "OPTIONS, PLAY_NOTIFY, REDIRECT, TEARDOWN";
@@ -340,11 +341,11 @@ fn a_notification_is_about_the_session_it_names_and_the_uri_it_gives() {
     let second = host.client.open(Startup::Sequential).unwrap();
     host.setup(second, 4);
     let cseq = host.sent_one().cseq();
-    host.answer(cseq, 200, &setup_headers("qrstuvwx", 8));
-    let theirs = play(&mut host, second, "qrstuvwx");
+    host.answer(cseq, 200, &setup_headers(OTHER_ID, 8));
+    let theirs = play(&mut host, second, OTHER_ID);
     for (id, session, target) in [
         (ID, first, track(1)),
-        ("qrstuvwx", second, uri(SERVER)),
+        (OTHER_ID, second, uri(SERVER)),
         (ID, first, uri(SERVER)),
     ] {
         let headers = format!(
@@ -405,6 +406,19 @@ fn refusals() -> Vec<Refusal> {
             400,
             &[session()],
         );
+    }
+    for method in ["OPTIONS", "TEARDOWN"] {
+        let missing = ("Unsupported", "x-new".to_owned());
+        add(
+            method,
+            "*",
+            &cseq("Require: x-new"),
+            551,
+            core::slice::from_ref(&missing),
+        );
+        let unknown = ("Session", OTHER_ID.to_owned());
+        let headers = cseq(&format!("Session: {OTHER_ID}\nRequire: x-new"));
+        add(method, SERVER, &headers, 551, &[missing, unknown]);
     }
     // 454: §17.4.18 has it for an identifier that is missing, invalid or out of date.
     for method in ["OPTIONS", "PLAY_NOTIFY", "REDIRECT", "TEARDOWN"] {
@@ -529,6 +543,9 @@ fn a_request_in_rtsp_1_0_is_answered_505_in_1_0() {
     assert_eq!(reply.header("Content-Length"), Some(length.as_str()));
     assert_eq!(damage(&host.events()), [REQUEST]);
     assert_eq!(host.client.state(session), Some(SessionState::Play));
+
+    let reply = host.reply("OPTIONS * RTSP/1.0\r\n\r\n");
+    assert_eq!((reply.version, reply.status), (Version::V1_0, 400));
 }
 
 // --- What every answer has ----------------------------------------------------------------------
@@ -763,6 +780,21 @@ fn a_new_connection_starts_with_no_answer_waiting() {
         host.connect(Security::Plain);
     }
     assert_eq!(host.written(), []);
+}
+
+/// §10.2: ten for each session, and ten that belong to none.
+#[test]
+fn the_presets_allow_what_the_rfc_calls_reasonable() {
+    use broadcast_core::Profile;
+    for profile in [
+        Profile::Embedded,
+        Profile::Device,
+        Profile::Server,
+        Profile::Headend,
+    ] {
+        let limits = rtsp_runtime::v2::Rtsp2Limits::for_profile(profile);
+        assert_eq!(limits.max_unwritten_answers, 10 * limits.max_sessions + 10);
+    }
 }
 
 #[test]

@@ -11,10 +11,9 @@ use rtsp_runtime::v2::{
 };
 use url::Url;
 
-use super::client_serve::{ID, damage, date, example, exchange, play, playing};
+use super::client_serve::{ID, OTHER_ID, damage, date, example, exchange, play, playing};
 use super::host::{Host, SERVER, Written, config, limits, request, setup_headers, track, uri};
 
-const OTHER_ID: &str = "qrstuvwx";
 const ELSEWHERE: &str = "rtsp://other.example.net:8001/movie/";
 
 /// 100 seconds before [`TIME`].
@@ -380,6 +379,10 @@ fn the_last_redirect_counts() {
     say(&mut host, "19960213T143032Z", "rtsp://g/", None);
     assert_eq!(next(&host), at(12));
 
+    say(&mut host, "99991231T000000Z", "rtsp://h/", None);
+    assert_eq!(next(&host), keep_alive);
+    say(&mut host, "19960213T143032Z", "rtsp://g/", None);
+
     reach(&mut host, at(12).unwrap());
     let events = host.events();
     assert_eq!(
@@ -412,6 +415,20 @@ fn a_location_in_quotes_and_one_that_is_none() {
             let (_, redirected) = redirect(&events[reported.len()]);
             assert_eq!(redirected.location().map(Url::as_str), location, "{value}");
         }
+    }
+}
+
+/// Relative to what is redirected, else to the server.
+#[test]
+fn a_relative_location() {
+    for (target, location) in [
+        ("rtsp://example.com/a/b", "rtsp://example.com/a/c"),
+        ("*", "rtsp://example.com/movie/c"),
+    ] {
+        let (mut host, _, _) = playing(1);
+        host.reply(ask("REDIRECT", target, None, "Location: c"));
+        let events = news(&mut host);
+        assert_eq!(redirect(&events[0]).1.location(), Some(&uri(location)));
     }
 }
 
