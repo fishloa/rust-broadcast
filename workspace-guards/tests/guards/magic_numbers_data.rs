@@ -809,7 +809,18 @@ pub const TABLE: &[Crate] = &[
     },
     Crate {
         name: "rtsp-runtime",
-        allow: &[],
+        allow: &[
+            (
+                "src/v2/value.rs",
+                "pub const ZERO: Self = Self { units: 0, nanos: 0 };",
+                "associated-const idiom, as `Duration::ZERO`",
+            ),
+            (
+                "src/v2/value.rs",
+                "pub const ONE: Self = Self { units: 1, nanos: 0 };",
+                "associated-const idiom, as `Decimal::ZERO`",
+            ),
+        ],
     },
     Crate {
         name: "rtmp-runtime",

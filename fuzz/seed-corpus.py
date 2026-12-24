@@ -443,6 +443,61 @@ def seed_dash_session(check_only: bool) -> int:
     return len(blobs)
 
 
+# `rtsp2_headers`: a selector byte (the header, in the order of the target's `pick!` table) then one
+# RTSP 2.0 header value.
+RTSP2_HEADER_VALUES: tuple[tuple[str, ...], ...] = (
+    ("npt, smpte-25, clock, x-frames",),
+    ("42",),
+    ("close, x-option",),
+    ("Tue, 04 Mar 2025 09:08:07 +0000", "4 mar 2025 09:08 GMT (note)"),
+    (
+        'Random-Access=1.5, Dynamic, Time-Limited=20250304T090807.5Z, Scales="-2, 0.5:4", x-a="b, c"',
+        "No-Seeking, Time-Progressing, Time-Duration=0.0",
+    ),
+    ("npt=1-2.5, clock=20250304T090807Z-, smpte-25=1:2:3:4.05-1:2:4",),
+    ("media-properties-update",),
+    ("1234",),
+    ("proxy-a, proxy-b",),
+    ('cseq=7 status=404 reason="not here"',),
+    ("play.basic, setup.rtp.rtcp.mux",),
+    ("Tue, 04 Mar 2025 09:08:07 GMT", "30"),
+    ("-2.5",),
+    ("First-Prior",),
+    ("abcDEF$-_.+09;timeout=90",),
+    ("0.5 - 2.5",),
+    ("play.scale, x-tag",),
+    ('Server-Admin;time=20250304T090807Z;user-msg="back \\"soon\\"";x=[::1]',),
+    ("npt=1:02:03.4-now", "smpte=1:02:03:04.05-", "clock=-20250304T090807Z", 'bytes="a":1-2'),
+    ("12.345 0.5",),
+    (
+        'RTP/AVP/UDP;unicast;dest_addr=":7000"/":7001";src_addr="[::1]:7002"/"a.example:7003";'
+        'ssrc=0000000A/0000000B;mode="PLAY"',
+        "RTP/AVP/TCP;unicast;interleaved=2-3;client_port=1-2",
+    ),
+    ("play.speed",),
+    (
+        'url="rtsp://h/a" ssrc=0000000A:seq=1;rtptime=2 ssrc=0000000B:seq=3, url="b" ssrc=0000000C:x="y"',
+    ),
+    (
+        'RTP/AVPF;multicast;dest_addr="233.252.0.1:7000";ttl=3;layers=2;RTCP-mux, '
+        "RTP/SAVP;unicast;MIKEY=AAAA, RTP/AVP/TCP;unicast;interleaved=0-1",
+    ),
+)
+
+
+def seed_rtsp2_headers(check_only: bool) -> int:
+    if check_only:
+        return 0
+    out = CORPUS_ROOT / "rtsp2_headers"
+    out.mkdir(parents=True, exist_ok=True)
+    count = 0
+    for selector, values in enumerate(RTSP2_HEADER_VALUES):
+        for index, value in enumerate(values):
+            (out / f"scenario_{selector:02}_{index}").write_bytes(bytes([selector]) + value.encode())
+            count += 1
+    return count
+
+
 # `transmux_ll_hls_segmenter` / `transmux_segmenters`: 5-byte header (layout: tracks-1 in bits 0-1,
 # bit 2+i = track i is audio, bit 7 = B-frame reorder; timescale index per track in 2-bit groups;
 # pending-sample limit; start-time selector; flags: bits 0-1 segment target, bits 2-4 part target or
@@ -811,6 +866,7 @@ def legacy(check_only: bool) -> list[str]:
         ("dash_client_static", seed_dash_client),
         ("dash_client_live", seed_dash_client_live),
         ("dash_session", seed_dash_session),
+        ("rtsp2_headers", seed_rtsp2_headers),
         ("dash_sequence", seed_dash_sequence),
     ):
         count = fn(check_only)

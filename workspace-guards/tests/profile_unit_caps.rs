@@ -447,6 +447,10 @@ fn check_runtimes(run: &mut Run) {
     run.non_media("RtspLimits::max_inbound_bytes", &rtsp, |l| {
         l.max_inbound_bytes
     });
+    let rtsp2 = run.all(rtsp_runtime::v2::HeaderLimits::for_profile);
+    run.non_media("v2::HeaderLimits::max_value_bytes", &rtsp2, |l| {
+        l.max_value_bytes
+    });
 
     let ssai = run.all(ssai_runtime::SessionLimits::for_profile);
     run.non_media("ssai SessionLimits::max_decision_text_bytes", &ssai, |l| {

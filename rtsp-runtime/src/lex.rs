@@ -16,6 +16,7 @@
 //! Implied LWS (RFC 2068 §2.1) is allowed around every separator, so segments
 //! are trimmed of SP/HT/CR/LF. Separator splitting never looks inside a
 //! quoted-string. Everything above this module works on already-split segments.
+//! What RTSP 2.0 (RFC 7826 §20) adds is in [`scan`], behind the feature `rtsp2`.
 //! This is the ONLY module of the crate allowed to tokenise header text by hand
 //! (see `tests/it/no_handroll_guard.rs`).
 
@@ -284,6 +285,414 @@ pub(crate) fn range(
         return err(format!("{what}: {v:?} is a reversed range"));
     }
     Ok((lo, hi))
+}
+
+/// What RFC 7826 §20 adds to the shared rules above
+/// (`private/specs-verified/rtp/rtsp2/rfc7826-20-syntax-abnf.md`). The `token` set and LWS are the
+/// same; a quoted-pair escapes only `\` and `"`, white space is legal only where the grammar says
+/// SWS or LWS, and number fields have fixed digit counts.
+#[cfg(feature = "rtsp2")]
+pub(crate) mod scan {
+    use super::{BACKSLASH, DQUOTE, HEX_RADIX, SLASH, VALUE_SEP, has_balanced_quotes, is_token};
+    use std::borrow::Cow;
+
+    const SP: char = ' ';
+    const HT: char = '\t';
+    const PORT_SEP: char = ':';
+    const IP_LITERAL_CLOSE: char = ']';
+    const CRLF: &str = "\r\n";
+    /// The digits of a `ssrc` (RFC 7826 §20.2.3 `ssrc = 8HEX`).
+    const SSRC_DIGITS: usize = 8;
+    /// The hex digits after the `%` of a `pct-encoded` (RFC 3986 §2.1).
+    const PCT_DIGITS: usize = 2;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum QuoteFault {
+        Unterminated,
+        Malformed,
+    }
+
+    /// One field value with every fold and HT replaced by SP (RFC 7826 §20.1), trimmed. `None`
+    /// when a control character is left, which includes a line break that is not a fold.
+    pub(crate) fn unfold(value: &str) -> Option<Cow<'_, str>> {
+        if !value.contains(|c: char| c.is_ascii_control()) {
+            return Some(Cow::Borrowed(value.trim_matches(SP)));
+        }
+        let mut out = String::with_capacity(value.len());
+        let mut rest = value;
+        while let Some(c) = rest.chars().next() {
+            if let Some(after) = rest.strip_prefix(CRLF) {
+                let text = after.trim_start_matches([SP, HT]);
+                if text.len() == after.len() {
+                    return None;
+                }
+                out.push(SP);
+                rest = text;
+                continue;
+            }
+            match c {
+                HT => out.push(SP),
+                c if c.is_ascii_control() => return None,
+                c => out.push(c),
+            }
+            rest = &rest[c.len_utf8()..];
+        }
+        Some(Cow::Owned(out.trim_matches(SP).to_owned()))
+    }
+
+    /// `text` split at every `sep` outside a quoted-string, each piece trimmed. When the quotes do
+    /// not balance there is no telling which `sep` is quoted, so every one splits and the damage
+    /// stays inside the piece that has it.
+    pub(crate) fn split_list(text: &str, sep: char) -> Vec<&str> {
+        let pieces = if has_balanced_quotes(text) {
+            super::split_outside_quotes(text, sep)
+        } else {
+            text.split(sep).collect()
+        };
+        pieces.into_iter().map(|p| p.trim_matches(SP)).collect()
+    }
+
+    /// `name [EQUAL value]` with SWS around the `=`; `None` when the name is not a token.
+    pub(crate) fn name_value(text: &str) -> Option<(&str, Option<&str>)> {
+        let (name, value) = match text.split_once(VALUE_SEP) {
+            Some((name, value)) => (name, Some(value.trim_matches(SP))),
+            None => (text, None),
+        };
+        let name = name.trim_matches(SP);
+        is_token(name).then_some((name, value))
+    }
+
+    /// The text before and after the first `sep`.
+    pub(crate) fn halves(text: &str, sep: char) -> Option<(&str, &str)> {
+        text.split_once(sep)
+    }
+
+    /// `transport-id`: tokens around `/`, with no white space (RFC 7826 §20.2.3).
+    pub(crate) fn slashed_tokens(text: &str) -> Option<Vec<&str>> {
+        let tokens: Vec<_> = text.split(SLASH).collect();
+        tokens.iter().all(|token| is_token(token)).then_some(tokens)
+    }
+
+    /// `host [":" port] / ":" port`: the host and the port. The `:` inside an IP literal is not a
+    /// separator.
+    pub(crate) fn host_port(text: &str) -> (&str, Option<&str>) {
+        match text.rsplit_once(PORT_SEP) {
+            Some((host, port)) if !port.contains(IP_LITERAL_CLOSE) => (host, Some(port)),
+            _ => (text, None),
+        }
+    }
+
+    /// `1*DIGIT`.
+    pub(crate) fn is_digits(text: &str) -> bool {
+        !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
+    }
+
+    /// `1*max_digits DIGIT`, with no white space.
+    pub(crate) fn number(text: &str, max_digits: usize) -> Option<u64> {
+        if text.len() > max_digits || !is_digits(text) {
+            return None;
+        }
+        text.parse().ok()
+    }
+
+    /// `ssrc = 8HEX`.
+    pub(crate) fn ssrc(text: &str) -> Option<u32> {
+        if text.len() != SSRC_DIGITS || !text.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return None;
+        }
+        u32::from_str_radix(text, HEX_RADIX).ok()
+    }
+
+    fn is_safe(c: char) -> bool {
+        matches!(c, '$' | '-' | '_' | '.' | '+')
+    }
+
+    /// The characters of `session-id`: `ALPHA / DIGIT / safe`.
+    pub(crate) fn is_session_text(text: &str) -> bool {
+        text.chars()
+            .all(|c| c.is_ascii_alphanumeric() || is_safe(c))
+    }
+
+    fn is_rtsp_unreserved(c: char) -> bool {
+        c.is_ascii_alphanumeric() || is_safe(c) || matches!(c, '!' | '*' | '\'' | '(' | ')')
+    }
+
+    /// `1*rtsp-unreserved`.
+    pub(crate) fn is_rtsp_unreserved_text(text: &str) -> bool {
+        !text.is_empty() && text.chars().all(is_rtsp_unreserved)
+    }
+
+    /// `1*(rtsp-unreserved / quoted-string / ":")`.
+    pub(crate) fn is_range_value(text: &str) -> bool {
+        !text.is_empty() && is_quoted_or(text, |c| is_rtsp_unreserved(c) || c == ':')
+    }
+
+    /// That `text` is a mix of complete quoted-strings and characters other than white space.
+    pub(crate) fn check_quotes(text: &str) -> Result<(), QuoteFault> {
+        let mut cursor = Cursor::new(text);
+        while let Some(c) = cursor.peek() {
+            if c == DQUOTE {
+                cursor.quoted()?;
+            } else if c == SP {
+                return Err(QuoteFault::Malformed);
+            } else {
+                cursor.advance(c);
+            }
+        }
+        Ok(())
+    }
+
+    fn is_quoted_or(text: &str, bare: impl Fn(char) -> bool) -> bool {
+        let mut cursor = Cursor::new(text);
+        while let Some(c) = cursor.peek() {
+            if c == DQUOTE {
+                if cursor.quoted().is_err() {
+                    return false;
+                }
+            } else if bare(c) {
+                cursor.advance(c);
+            } else {
+                return false;
+            }
+        }
+        true
+    }
+
+    fn pct_encoding_is_whole(text: &str) -> bool {
+        text.split('%').skip(1).all(|after| {
+            after
+                .as_bytes()
+                .get(..PCT_DIGITS)
+                .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+        })
+    }
+
+    fn is_reg_name_char(c: char) -> bool {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '.' | '_' | '~' | '%' | '!' | '$' | '&' | '\'')
+            || matches!(c, '(' | ')' | '*' | '+' | ',' | ';' | '=')
+    }
+
+    /// A non-empty `reg-name` (RFC 3986 §3.2.2).
+    pub(crate) fn is_reg_name(text: &str) -> bool {
+        !text.is_empty() && text.chars().all(is_reg_name_char) && pct_encoding_is_whole(text)
+    }
+
+    /// The characters of a URI reference without a fragment (RFC 3986 §2, `RTSP-REQ-Ref`).
+    pub(crate) fn is_uri_text(text: &str) -> bool {
+        text.chars()
+            .all(|c| is_reg_name_char(c) || matches!(c, ':' | '/' | '?' | '[' | ']' | '@'))
+            && pct_encoding_is_whole(text)
+    }
+
+    /// `text` as a quoted-string. The caller has checked that it holds no control character.
+    pub(crate) fn quote(text: &str) -> String {
+        let mut out = String::with_capacity(text.len() + DQUOTE.len_utf8() + DQUOTE.len_utf8());
+        out.push(DQUOTE);
+        for c in text.chars() {
+            if matches!(c, DQUOTE | BACKSLASH) {
+                out.push(BACKSLASH);
+            }
+            out.push(c);
+        }
+        out.push(DQUOTE);
+        out
+    }
+
+    /// The text between the first character of `text`, a DQUOTE, and its last, another one. Only
+    /// `Request-Status` is written this way: its `Reason-Phrase` may hold a bare DQUOTE and has no
+    /// quoted-pair.
+    pub(crate) fn between_outer_quotes(text: &str) -> Option<&str> {
+        text.strip_prefix(DQUOTE)?.strip_suffix(DQUOTE)
+    }
+
+    /// The whole of `text` as one quoted-string, unescaped.
+    pub(crate) fn unquote_whole(text: &str) -> Option<Result<String, QuoteFault>> {
+        let mut cursor = Cursor::new(text);
+        if cursor.peek() != Some(DQUOTE) {
+            return None;
+        }
+        Some(cursor.quoted().and_then(|value| {
+            if cursor.is_end() {
+                Ok(value)
+            } else {
+                Err(QuoteFault::Malformed)
+            }
+        }))
+    }
+
+    /// An RFC 5322 date-time without its comments, or `None` when one is not closed.
+    pub(crate) fn without_comments(text: &str) -> Option<String> {
+        let mut out = String::with_capacity(text.len());
+        let mut depth: usize = 0;
+        let mut chars = text.chars();
+        while let Some(c) = chars.next() {
+            match c {
+                BACKSLASH if depth > 0 => {
+                    chars.next()?;
+                }
+                '(' => depth = depth.checked_add(1)?,
+                ')' if depth > 0 => {
+                    depth -= 1;
+                    out.push(SP);
+                }
+                c if depth == 0 => out.push(c),
+                _ => {}
+            }
+        }
+        (depth == 0).then_some(out)
+    }
+
+    /// Whether the time-of-day of a comment-free RFC 5322 date-time names `second`: the number
+    /// after its second colon.
+    pub(crate) fn names_second(text: &str, second: u8) -> bool {
+        const COLON: char = ':';
+        halves(text, COLON)
+            .and_then(|(_, rest)| halves(rest, COLON))
+            .map(|(_, rest)| rest.trim_start_matches(SP))
+            .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+            .is_some_and(|digits| digits.parse() == Ok(second))
+    }
+
+    /// Reads a field value from left to right, for the grammars that splitting cannot express.
+    #[derive(Debug, Clone)]
+    pub(crate) struct Cursor<'a> {
+        rest: &'a str,
+    }
+
+    impl<'a> Cursor<'a> {
+        pub(crate) fn new(text: &'a str) -> Self {
+            Cursor { rest: text }
+        }
+
+        pub(crate) fn peek(&self) -> Option<char> {
+            self.rest.chars().next()
+        }
+
+        pub(crate) fn is_end(&self) -> bool {
+            self.rest.is_empty()
+        }
+
+        pub(crate) fn rest(&self) -> &'a str {
+            self.rest
+        }
+
+        fn advance(&mut self, c: char) {
+            self.rest = &self.rest[c.len_utf8()..];
+        }
+
+        /// Skips SWS and says whether there was any.
+        pub(crate) fn skip_ws(&mut self) -> bool {
+            let after = self.rest.trim_start_matches(SP);
+            let skipped = after.len() != self.rest.len();
+            self.rest = after;
+            skipped
+        }
+
+        /// `SWS sep SWS`; leaves the cursor in place when `sep` is not there.
+        pub(crate) fn separator(&mut self, sep: char) -> bool {
+            match self.rest.trim_start_matches(SP).strip_prefix(sep) {
+                Some(after) => {
+                    self.rest = after.trim_start_matches(SP);
+                    true
+                }
+                None => false,
+            }
+        }
+
+        /// Everything up to white space or one of `stops`.
+        pub(crate) fn run(&mut self, stops: &[char]) -> &'a str {
+            let end = self
+                .rest
+                .find(|c: char| c == SP || stops.contains(&c))
+                .unwrap_or(self.rest.len());
+            let (run, after) = self.rest.split_at(end);
+            self.rest = after;
+            run
+        }
+
+        /// A quoted-string with its quotes, or a [`Self::run`].
+        pub(crate) fn value(&mut self, stops: &[char]) -> Result<&'a str, QuoteFault> {
+            if self.peek() != Some(DQUOTE) {
+                return Ok(self.run(stops));
+            }
+            let start = self.rest;
+            self.quoted()?;
+            Ok(start.strip_suffix(self.rest).unwrap_or(start))
+        }
+
+        /// `word` in any case, as a whole run before `=`, then the `=`.
+        pub(crate) fn assignment(&mut self, word: &str) -> bool {
+            let mut ahead = self.clone();
+            let found =
+                ahead.run(&[VALUE_SEP]).eq_ignore_ascii_case(word) && ahead.separator(VALUE_SEP);
+            if found {
+                *self = ahead;
+            }
+            found
+        }
+
+        /// A quoted-string at the cursor, unescaped.
+        pub(crate) fn quoted(&mut self) -> Result<String, QuoteFault> {
+            let mut chars = self.rest.chars();
+            if chars.next() != Some(DQUOTE) {
+                return Err(QuoteFault::Malformed);
+            }
+            let mut out = String::new();
+            loop {
+                match chars.next() {
+                    None => return Err(QuoteFault::Unterminated),
+                    Some(DQUOTE) => break,
+                    Some(BACKSLASH) => match chars.next() {
+                        Some(c @ (DQUOTE | BACKSLASH)) => out.push(c),
+                        Some(_) => return Err(QuoteFault::Malformed),
+                        None => return Err(QuoteFault::Unterminated),
+                    },
+                    Some(c) => out.push(c),
+                }
+            }
+            self.rest = chars.as_str();
+            Ok(out)
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn unfolding_replaces_folds_and_tabs_and_refuses_other_controls() {
+            assert_eq!(unfold(" a\r\n \t b\tc ").as_deref(), Some("a b c"));
+            assert_eq!(unfold("a  b").as_deref(), Some("a  b"));
+            for bad in ["a\r\nb", "a\r\n", "a\nb", "a\rb", "a\0", "\x7f", "a\n b"] {
+                assert_eq!(unfold(bad), None, "{bad:?}");
+            }
+        }
+
+        #[test]
+        fn a_quoted_pair_escapes_only_a_quote_and_a_backslash() {
+            assert_eq!(unquote_whole(r#""a\"b\\c""#), Some(Ok("a\"b\\c".into())));
+            assert_eq!(unquote_whole(r#""a\bc""#), Some(Err(QuoteFault::Malformed)));
+            assert_eq!(unquote_whole(r#""a\"#), Some(Err(QuoteFault::Unterminated)));
+            assert_eq!(unquote_whole(r#""a" b"#), Some(Err(QuoteFault::Malformed)));
+            assert_eq!(unquote_whole("a"), None);
+            assert_eq!(unquote_whole(&quote("q\"\\ é")), Some(Ok("q\"\\ é".into())));
+        }
+
+        #[test]
+        fn an_unbalanced_quote_splits_at_every_separator() {
+            assert_eq!(split_list(r#"a="x;y" ; b"#, ';'), [r#"a="x;y""#, "b"]);
+            assert_eq!(split_list(r#"a="x;y ; b"#, ';'), [r#"a="x"#, "y", "b"]);
+        }
+
+        #[test]
+        fn uri_text_wants_whole_percent_escapes_and_no_fragment() {
+            assert!(is_uri_text("rtsp://[::1]:554/a;b?c=%2F"));
+            for bad in ["a%2", "a%zz", "a#b", "a b", "a\"b", "é", "a%é"] {
+                assert!(!is_uri_text(bad), "{bad:?}");
+            }
+        }
+    }
 }
 
 #[cfg(test)]

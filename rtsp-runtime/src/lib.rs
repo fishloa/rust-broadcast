@@ -17,6 +17,9 @@
 //! optional `tokio` feature puts both roles on real TCP connections, and `tls`
 //! adds `rtsps://`.
 //!
+//! The optional `rtsp2` feature adds `v2`, the typed header values of RTSP 2.0
+//! (RFC 7826). They are values only: neither engine speaks RTSP 2.0.
+//!
 //! # Quickstart
 //!
 //! A client talking to a server entirely in memory (no socket):
@@ -103,12 +106,14 @@
 //! - Demultiplex interleaved RTP and RTCP from a TCP byte stream:
 //!   [`InterleavedFrame`], [`interleaved::parse_frames`],
 //!   `examples/transport_and_framing.rs`.
-//! - Pull over a real TCP connection with tokio: [`AsyncRtspClient::start_play`],
-//!   [`AsyncRtspServer`], `examples/tcp_play.rs`.
-//! - Publish with `ANNOUNCE` and `RECORD`: [`AsyncRtspClient::start_record`];
+//! - Pull over a real TCP connection with tokio: `AsyncRtspClient::start_play`,
+//!   `AsyncRtspServer`, `examples/tcp_play.rs`.
+//! - Read and write RTSP 2.0 headers (feature `rtsp2`): the `v2` module,
+//!   `examples/v2_headers.rs`.
+//! - Publish with `ANNOUNCE` and `RECORD`: `AsyncRtspClient::start_record`;
 //!   no example yet.
-//! - Connect to an `rtsps://` server: [`tls::TlsClientConfig`],
-//!   [`AsyncRtspClient::connect_tls`]; no example yet.
+//! - Connect to an `rtsps://` server: `tls::TlsClientConfig`,
+//!   `AsyncRtspClient::connect_tls`; no example yet.
 //!
 //! # Choosing limits
 //!
@@ -123,7 +128,7 @@
 //! | `Server` | a live origin or HLS server carrying several programs |
 //! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
 //!
-//! The presets: `limits::RtspLimits`.
+//! The presets: `limits::RtspLimits`, and `v2::HeaderLimits` with `rtsp2`.
 //!
 //! # Modules
 //!
@@ -136,7 +141,9 @@
 //! `Session` header), [`interleaved`] (`$` framing), [`sdp`] (the SDP builder
 //! and typed view).
 //!
-//! Sockets: [`io`] (feature `tokio`, the async client and server), [`tls`]
+//! RTSP 2.0: `v2` (feature `rtsp2`, header values only).
+//!
+//! Sockets: `io` (feature `tokio`, the async client and server), `tls`
 //! (feature `tls`, `rtsps://` configuration and streams).
 //!
 //! Errors: [`error`].
@@ -144,9 +151,10 @@
 //! # Feature flags
 //!
 //! - `serde`: `Serialize` on the public wire and event types.
-//! - `tokio`: [`AsyncRtspClient`] and [`AsyncRtspServer`] over `tokio-util`
+//! - `tokio`: `AsyncRtspClient` and `AsyncRtspServer` over `tokio-util`
 //!   framing; keepalive at half the session timeout.
 //! - `tls`: implies `tokio`; `rtsps://` through `tokio-rustls`.
+//! - `rtsp2`: the RFC 7826 header types of `v2`, over `jiff`; no engine.
 //! - `test-seams`: implies `tokio`; hidden framing seams for the fuzz target,
 //!   not supported API.
 //!
@@ -158,7 +166,8 @@
 //! data), §12.17 (`CSeq`), §12.37 (`Session`), §12.39 (`Transport`), §14
 //! (authentication), Appendix C.1.1 (control URLs)
 //! (`private/specs-verified/ietf/specs/rfc2326_rtsp.txt`, transcribed in
-//! `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`); RFC 8866 for SDP.
+//! `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`); RFC 8866 for SDP;
+//! RFC 7826 for `v2` (`private/specs-verified/rtp/rtsp2/`).
 #![forbid(unsafe_code)]
 #![cfg_attr(docsrs, feature(doc_cfg))]
 #![deny(missing_docs)]
@@ -201,6 +210,8 @@ mod test_support;
 #[cfg(feature = "tls")]
 pub mod tls;
 pub mod transport;
+#[cfg(feature = "rtsp2")]
+pub mod v2;
 
 pub use client::{ClientEvent, ClientSession, HandleOutcome, RequestBytes, RtpInfoEntry};
 #[cfg(feature = "tokio")]

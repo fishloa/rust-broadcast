@@ -1,4 +1,5 @@
 mod client_accessors;
+mod client_framing;
 mod client_push_methods;
 mod damage_report;
 mod dependency_features;
@@ -18,3 +19,5 @@ mod send_sync;
 mod session_edge_cases;
 mod support;
 mod transport_session;
+#[cfg(feature = "rtsp2")]
+mod v2;

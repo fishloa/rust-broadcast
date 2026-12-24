@@ -24,6 +24,7 @@ rustup install nightly      # libFuzzer needs nightly rustc
 | `bbframe`               | `dvb_bbframe::header::Bbheader::parse` + `up_iter` + `CarryOverExtractor` |
 | `sec_rtmp_server_post_hs` | RTMP `ServerSession` after a valid handshake, with `connect`/`createStream`/`publish` then arbitrary chunk bytes; dictionary `fuzz/dictionaries/dict.rtmp` |
 | `sec_srt_link`          | SRT HSv5 handshake to `NegotiatedParams`, then `Link` receive (ARQ/TSBPD/DROPREQ) and send/NAK/ACK paths: input records carry a datagram length up to 63 bytes and a monotonic clock step, with optional `send` per record |
+| `rtsp2_headers`         | every `rtsp_runtime::v2` header (RFC 7826 §18): strict and best-effort reading agree, no control character is written, the written form is a fixed point |
 | `rtsp_headers`          | `rtsp_runtime::{Transport, SessionHeader}` parse + canonical round-trip invariants |
 | `roundtrip`             | parse → serialize → re-parse: asserts serialized bytes are idempotent |
 | `isobmff_reader`        | `isobmff::Reader` over an arbitrary file image: every step served from the input with small `Limits`, both sample orders and both source kinds; no panic |

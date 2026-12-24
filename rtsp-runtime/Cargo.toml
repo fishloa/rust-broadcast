@@ -23,7 +23,6 @@ broadcast-common = { path = "../broadcast-common", version = "15.3.0", default-f
 broadcast-net = { path = "../broadcast-net", version = "0.2.1", default-features = false, features = ["url"] }
 broadcast-core = { path = "../broadcast-core", version = "0.1.2", default-features = false }
 thiserror  = "2"
-memchr     = "2"
 serde      = { version = "1", optional = true, default-features = false, features = ["derive", "alloc"] }
 # The session description `sdp::session_description` renders (RFC 4566 §5).
 # `sdp-types` 0.3 is `std`-only (it writes through `std::io::Write`), and this
@@ -51,9 +50,13 @@ bytes         = { version = "1", default-features = false, features = ["std"] }
 # Send pacing for interleaved RTP in the tokio adapter (#5019): the sans-IO
 # pacer sits beside the PCR pacer in buffering-runtime; the core needs none.
 buffering-runtime = { path = "../buffering-runtime", version = "0.7.1", default-features = false, optional = true }
+# RFC 7826 dates and UTC media times (feature `rtsp2`).
+jiff = { version = "1", default-features = false, features = ["std"], optional = true }
 
 [features]
 default = []
+# RTSP 2.0 (RFC 7826): the typed headers of `v2`.
+rtsp2 = ["dep:jiff"]
 # Exposes the server codec's framing to the fuzz target (`fuzz_support`).
 test-seams = ["tokio"]
 # Derive serde on the public wire/event types.
@@ -67,9 +70,14 @@ tls   = ["tokio", "dep:tokio-rustls", "dep:rustls", "dep:rustls-platform-verifie
 tokio     = { version = "1", features = ["net", "io-util", "rt", "rt-multi-thread", "macros", "time", "sync", "test-util"] }
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
+test-alloc = { path = "../test-alloc" }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "v2_headers"
+required-features = ["rtsp2"]
 
 [[example]]
 name = "tcp_play"
