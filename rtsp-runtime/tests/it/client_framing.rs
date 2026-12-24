@@ -364,11 +364,38 @@ fn a_malformed_status_line_is_a_framing_failure_not_junk() {
 }
 
 #[test]
+fn a_malformed_status_line_behind_junk_is_more_junk() {
+    for bad in [
+        "RTSP/9 nonsense\r\n",
+        "RTSP/1.0 20x\r\n",
+        "RTSP/.0 200 OK\r\n",
+        "RTSP/1. 200 OK\r\n",
+        "RTSP/x",
+    ] {
+        let mut wire = vec![0x00, 0xFF];
+        wire.extend_from_slice(bad.as_bytes());
+        wire.extend(frame(2, b"media"));
+        wire.extend(response(1, "\r\n"));
+        let lines = every_split_agrees(&wire, crate::support::limits);
+        assert!(
+            !lines.iter().any(|l| l.starts_with("error")),
+            "{bad:?}: {lines:?}"
+        );
+        assert_eq!(
+            lines.iter().filter(|l| !is_damage(l)).count(),
+            2,
+            "the frame and the response both arrive after {bad:?}: {lines:?}"
+        );
+    }
+}
+
+#[test]
 fn a_request_line_needs_a_uri_and_single_spaces() {
     let wire = b"GET  RTSP/1.0\r\n\r\n";
     let lines = every_split_agrees(wire, crate::support::limits);
+    assert_eq!(lines.len(), 1, "one run of junk, nothing else: {lines:?}");
     assert!(
-        lines[0].ends_with(" 0+5"),
-        "junk up to the status-line start: {lines:?}"
+        is_damage(&lines[0]) && lines[0].ends_with(&format!(" 0+{}", wire.len())),
+        "the whole line is junk: {lines:?}"
     );
 }

@@ -25,8 +25,9 @@ pub(crate) enum Side {
     /// has no cap of its own (the caller bounds the buffer), and a parse failure is a response
     /// error.
     Client,
-    /// Reads requests. Bytes that cannot start a message go to the parser and fail there, a message past `max_message_bytes` is
-    /// refused as soon as its `Content-Length` says so, and a parse failure is a request error.
+    /// Reads requests. Bytes that cannot start a message go to the parser and fail there, a
+    /// message past `max_message_bytes` is refused as soon as its `Content-Length` says so, and
+    /// a parse failure is a request error.
     Server,
 }
 
@@ -142,7 +143,7 @@ impl Framer {
             max_message_bytes: limits.max_message_bytes,
             skip_until: 0,
             scanned: 0,
-            line: framing::StartLine::new(),
+            line: framing::StartLine::new(false),
             junk_run: 0,
             growth: 0,
             #[cfg(test)]
@@ -159,7 +160,7 @@ impl Framer {
         self.skip_until = 0;
         #[cfg(test)]
         let examined = self.line.examined;
-        self.line = framing::StartLine::new();
+        self.line = framing::StartLine::new(self.junk_run > 0);
         #[cfg(test)]
         {
             self.line.examined = examined;
