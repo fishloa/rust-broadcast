@@ -293,9 +293,8 @@ impl Client {
     /// Drops a session without telling the server, which keeps it until it times out. For a session
     /// that was never set up, or that is known to be gone. No event follows.
     ///
-    /// A SETUP that is in flight is not taken back: if the server creates the session, nobody tells
-    /// it to end, and it stays until its timeout. Wait for the answer and tear the session down to
-    /// avoid that.
+    /// A SETUP that is in flight is not taken back. If the server creates a session for it, the client
+    /// tears that down.
     ///
     /// # Errors
     /// [`ClientError::UnknownSession`].
@@ -1071,6 +1070,8 @@ impl Client {
             }
             let location = location.filter(|_| reason == SessionEnd::Redirected);
             self.end(session, reason, location);
+        } else if let Some(id) = self.unwanted(&pending, read.session.as_ref(), status) {
+            self.leave_next(Some(id), vec![pending.uri], None, now);
         } else if pending.purpose == Purpose::KeepAlive && !status.is_success() {
             self.keep_alive_refused(&pending, status, now);
         } else if pending.purpose == Purpose::Cleanup {
@@ -1097,6 +1098,24 @@ impl Client {
             return self.give_up(Disconnect::ServerCloses, now);
         }
         Ok(())
+    }
+
+    /// The session a pipelined request has made for one that ended meanwhile, by the host or by the
+    /// server: the server drops the `Pipelined-Requests` binding with the session (RFC 7826 §18.33), so
+    /// the requests behind it begin another, which nobody would know.
+    fn unwanted(
+        &self,
+        pending: &Pending,
+        session: Option<&Session>,
+        status: StatusCode,
+    ) -> Option<SessionToken> {
+        let is_gone = pending
+            .session
+            .is_some_and(|key| !self.sessions.contains_key(&key));
+        let may_begin = matches!(pending.method, Method::Setup | Method::Play);
+        let id = session?.id();
+        let is_new = pending.named.is_none() && self.session_named(id).is_none();
+        (is_gone && may_begin && is_new && status.is_success()).then(|| id.clone())
     }
 
     /// Brings the session up to date with an answer, and says whether that ended it.
@@ -1264,8 +1283,8 @@ impl Client {
         let Some(entry) = self.sessions.get(&session) else {
             return;
         };
-        let (uris, aggregate) = match &entry.aggregate {
-            Some(aggregate) => (vec![Arc::clone(aggregate)], None),
+        let (uris, aggregate) = match entry.confirmed_aggregate() {
+            Some(aggregate) => (vec![aggregate], None),
             None => (
                 entry.ledger.possible_streams(),
                 entry.ledger.unconfirmed_aggregate(),

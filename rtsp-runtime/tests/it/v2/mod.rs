@@ -11,6 +11,7 @@ mod client_ownership;
 mod client_redirect;
 mod client_review;
 mod client_serve;
+mod client_serve_model;
 mod client_sessions;
 mod client_state;
 mod gstreamer;

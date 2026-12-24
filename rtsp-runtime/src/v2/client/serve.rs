@@ -252,7 +252,7 @@ impl Client {
         self.cseq(request.header(&headers::CSEQ)?.as_str())
     }
 
-    fn session_named(&self, id: &SessionToken) -> Option<SessionKey> {
+    pub(super) fn session_named(&self, id: &SessionToken) -> Option<SessionKey> {
         let mut sessions = self.sessions.iter();
         let (key, _) = sessions.find(|(_, entry)| entry.id.as_ref() == Some(id))?;
         Some(*key)

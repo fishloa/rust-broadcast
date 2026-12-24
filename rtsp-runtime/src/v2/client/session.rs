@@ -142,7 +142,14 @@ impl Entry {
     /// URI"): the aggregate if it is known, else the first stream that no TEARDOWN is taking away.
     pub(super) fn control_uri(&self) -> Option<Arc<Url>> {
         let stream = || self.ledger.projected().streams.into_iter().next();
-        self.aggregate.clone().or_else(stream)
+        self.confirmed_aggregate().or_else(stream)
+    }
+
+    /// The aggregate control URI, unless a SETUP has since made a stream of what passed for it.
+    pub(super) fn confirmed_aggregate(&self) -> Option<Arc<Url>> {
+        let aggregate = self.aggregate.as_ref()?;
+        let is_stream = self.ledger.possible_streams().contains(aggregate);
+        (!is_stream).then(|| Arc::clone(aggregate))
     }
 
     /// Whether a SETUP sent now may arrive after the session has ended, and make another.

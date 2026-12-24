@@ -904,3 +904,96 @@ fn late_answers_of_an_ended_session_bring_nothing_back() {
     assert_eq!(host.client.channel_owner(2), None);
     assert_eq!(host.written(), []);
 }
+
+/// §18.33: the server drops the binding of a pipeline with its session, so what is behind it begins
+/// another. Nobody asked for that one, and it might even play.
+#[test]
+fn a_session_begun_by_the_rest_of_a_pipeline_is_torn_down() {
+    for by_the_host in [false, true] {
+        let mut host = Host::connected();
+        let session = host.client.open(Startup::Pipelined).unwrap();
+        host.setup(session, 0);
+        host.setup(session, 1);
+        host.client
+            .play(session, &uri(SERVER), PlayRequest::new(), host.now)
+            .unwrap();
+        let sent = host.sent();
+        host.answer(sent[0].cseq(), 200, &setup_headers(ID, 0));
+        if by_the_host {
+            host.client.forget(session).unwrap();
+        } else {
+            host.reply(ask(
+                "TEARDOWN",
+                SERVER,
+                Some(ID),
+                "Terminate-Reason: Server-Admin",
+            ));
+        }
+        host.events();
+
+        host.answer(sent[1].cseq(), 200, &setup_headers(OTHER_ID, 2));
+        let first = host.sent_one();
+        assert_eq!(
+            (&*first.method, &*first.uri),
+            ("TEARDOWN", track(1).as_str())
+        );
+        assert_eq!(first.header("Session"), Some(OTHER_ID));
+        let playing = format!("Session: {OTHER_ID}\nRange: npt=0-\nSeek-Style: RAP");
+        host.answer(sent[2].cseq(), 200, &playing);
+        let second = host.sent_one();
+        assert_eq!((&*second.method, &*second.uri), ("TEARDOWN", SERVER));
+        assert_eq!(second.header("Session"), Some(OTHER_ID));
+        host.answer(first.cseq(), 455, "Allow: TEARDOWN");
+        host.answer(second.cseq(), 200, "");
+        assert_eq!(host.written(), []);
+        assert_eq!(news(&mut host).len(), 2, "the two answers");
+        assert_eq!(host.client.sessions().count(), 0);
+    }
+}
+
+/// Only a success begins a session, and one that is known has its owner.
+#[test]
+fn an_answer_that_begins_no_session_is_followed_by_nothing() {
+    for (status, id) in [(200, OTHER_ID), (454, "hijklmno"), (500, "hijklmno")] {
+        let mut host = Host::connected();
+        let other = another(&mut host, OTHER_ID, 5);
+        let session = host.client.open(Startup::Pipelined).unwrap();
+        host.setup(session, 0);
+        let cseq = host.sent_one().cseq();
+        host.client.forget(session).unwrap();
+        host.answer(cseq, status, &setup_headers(id, 0));
+        assert_eq!(host.sent(), [], "{status}");
+        assert_eq!(host.client.sessions().collect::<Vec<_>>(), [other]);
+    }
+}
+
+/// The server may take a URI for the aggregate that a SETUP then makes a stream. It would take a
+/// TEARDOWN of it for one of that stream.
+#[test]
+fn a_stream_is_not_taken_for_the_aggregate_it_once_was() {
+    let mut host = Host::connected();
+    let session = host.ready(ID, 1);
+    let was_aggregate = track(1);
+    let now = host.now;
+    host.client.pause(session, &was_aggregate, now).unwrap();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &format!("Session: {ID}\nRange: npt=0-"));
+    host.setup(session, 1);
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &setup_headers(ID, 2));
+    host.reply(ask(
+        "REDIRECT",
+        SERVER,
+        Some(ID),
+        &format!("{DATE}\n{TIME}"),
+    ));
+    host.events();
+    let due = after(&host, TO_GO);
+    reach(&mut host, due);
+    let mut torn_down = Vec::new();
+    while let Some(Written::Request(sent)) = host.written().pop() {
+        torn_down.push(sent.uri.clone());
+        host.answer(sent.cseq(), 200, &format!("Session: {ID}"));
+    }
+    assert_eq!(torn_down, [track(0), track(1)].map(String::from));
+}

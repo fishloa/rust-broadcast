@@ -44,7 +44,7 @@ broadcast_core::impl_spec_display!(Security);
 pub(super) enum Purpose {
     Caller(RequestId),
     KeepAlive,
-    /// The TEARDOWN of a session that was redirected. Nothing depends on its answer.
+    /// The TEARDOWN of a session that was redirected or that nobody wants. Nothing depends on its answer.
     Cleanup,
 }
 

@@ -63,7 +63,10 @@ fn exchange(client: &mut Client, now: Instant) -> Result<(), Failure> {
             Action::Write(bytes) => {
                 let request = String::from_utf8(bytes.into_bytes())?;
                 println!("-> {}", request.lines().next().unwrap_or_default());
-                received.extend(server(&request));
+                // The rest are the client's own answers.
+                if !request.starts_with("RTSP/") {
+                    received.extend(server(&request));
+                }
             }
             other => println!("-> {other:?}"),
         }
@@ -136,6 +139,33 @@ fn main() -> Result<(), Failure> {
     client.on_deadline(now)?;
     exchange(&mut client, now)?;
 
+    // The server has something to say: the media has ended, and it goes away in 60 seconds. The client
+    // answers by itself.
+    let end = "PLAY_NOTIFY rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 1\r\nSession: Kx3dV8tQpL\r\n\
+        Notify-Reason: end-of-stream\r\nRequest-Status: cseq=3 status=200 reason=\"OK\"\r\n\
+        Range: npt=-60\r\nRTP-Info: url=\"video\" ssrc=0D12F123:seq=14783\r\n\r\n";
+    let move_on = "REDIRECT rtsp://example.com/movie/ RTSP/2.0\r\nCSeq: 2\r\nSession: Kx3dV8tQpL\r\n\
+        Location: rtsp://b.example.com/movie/\r\nDate: Thu, 24 Dec 2026 12:00:00 GMT\r\n\
+        Terminate-Reason: Server-Admin;time=20261224T120100Z\r\n\r\n";
+    client.on_data(end.as_bytes(), now)?;
+    client.on_data(move_on.as_bytes(), now)?;
+    exchange(&mut client, now)?;
+    while let Some(event) = client.next_event() {
+        match event {
+            Event::Notified { notification, .. } => {
+                let range = notification.range().map(ToString::to_string);
+                println!("<- {}: {range:?}", notification.reason());
+            }
+            // Whether to go there, and with which credentials, is for the application to say.
+            Event::Redirected { redirect, .. } => {
+                let location = redirect.location().map(Url::as_str);
+                println!("<- moves to {location:?}, {:?}", redirect.due());
+            }
+            _ => {}
+        }
+    }
+
+    // This application leaves at once. Otherwise the client does so when the time comes.
     client.teardown(session, &aggregate, now)?;
     exchange(&mut client, now)?;
     while let Some(event) = client.next_event() {
