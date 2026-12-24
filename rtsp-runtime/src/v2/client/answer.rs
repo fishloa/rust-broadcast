@@ -83,9 +83,15 @@ impl HeaderReader<'_> {
         match parse(text, self.limits, Reading::BestEffort) {
             Ok(parsed) => Some(parsed),
             Err(error) => {
-                let earlier = error.reports().iter().cloned().map(Damage::from);
-                self.reports.extend(earlier);
-                self.reports.push(error.into());
+                let earlier = error.reports();
+                let is_told = earlier.iter().any(|report| {
+                    report.fault() == error.fault() && report.element() == error.element()
+                });
+                self.reports
+                    .extend(earlier.iter().cloned().map(Damage::from));
+                if !is_told {
+                    self.reports.push(error.into());
+                }
                 None
             }
         }

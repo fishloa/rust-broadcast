@@ -2,6 +2,7 @@
 
 mod appendix;
 mod client_appendix;
+mod gstreamer;
 mod host;
 mod hostile;
 mod properties;
