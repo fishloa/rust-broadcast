@@ -666,7 +666,10 @@ fn a_server_with_many_nonces() {
             .unwrap();
         answer_next(&mut host, 401, &STALE.replace("n2", &format!("n{number}x")));
         let again = host.sent_one();
-        assert_eq!(counts(&[again.clone()], &format!("n{number}x")), [1]);
+        assert_eq!(
+            counts(core::slice::from_ref(&again), &format!("n{number}x")),
+            [1]
+        );
         host.answer(again.cseq(), 200, "");
     }
 }
