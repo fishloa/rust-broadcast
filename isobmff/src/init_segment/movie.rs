@@ -732,6 +732,7 @@ pub(super) fn sample_entry_media_kind(entry: &SampleEntryVariant) -> SampleEntry
         | SampleEntryVariant::Metx(_)
         | SampleEntryVariant::Text(_)
         | SampleEntryVariant::Urim(_)
+        | SampleEntryVariant::Camm(_)
         | SampleEntryVariant::Cari(_)
         | SampleEntryVariant::Mebx(_)
         | SampleEntryVariant::Rgan(_)

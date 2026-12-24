@@ -121,6 +121,7 @@
 //! - [`compressed`] — compressed-audio sample-entry helpers.
 //! - [`jp2`] — JPEG 2000 boxes.
 //! - [`jxl`] — JPEG XL container boxes.
+//! - [`camm`] — the Camera Motion Metadata (CAMM) track.
 //!
 //! **Protection and streaming signalling**.
 //! - [`cenc`] — CENC encryption boxes, sample encryption and key rotation.
@@ -227,6 +228,7 @@ pub mod avs3;
 pub mod avs3_audio;
 pub mod box_support;
 pub mod box_types;
+pub mod camm;
 pub mod cenc;
 pub mod cmaf_ari;
 pub mod cmaf_brands;

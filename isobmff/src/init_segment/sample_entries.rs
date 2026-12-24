@@ -1001,6 +1001,9 @@ pub enum SampleEntryVariant {
     /// Text metadata (`mett`) or simple text (`stxt`) sample entry —
     /// §12.3.3, §12.5.3. The entry's `codec_type` records which.
     Text(Box<crate::meta_track::TextMetaDataSampleEntry>),
+    /// Camera Motion Metadata sample entry (`camm`) — the CAMM
+    /// specification.
+    Camm(Box<crate::camm::CameraMotionMetadataSampleEntry>),
     /// URI metadata sample entry (`urim`) — §12.3.3.
     Urim(Box<crate::meta_track::UriMetaDataSampleEntry>),
     /// CMAF Addressable Resource Index sample entry (`cari`) — ISO/IEC
@@ -1174,6 +1177,7 @@ impl SampleEntryVariant {
             Self::Wvtt(_)
             | Self::ClosedCaption(_)
             | Self::Urim(_)
+            | Self::Camm(_)
             | Self::Cari(_)
             | Self::Mebx(_)
             | Self::Rgan(_)
@@ -1326,6 +1330,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialized_len(),
             SampleEntryVariant::Text(e) => e.serialized_len(),
             SampleEntryVariant::Urim(e) => e.serialized_len(),
+            SampleEntryVariant::Camm(e) => e.serialized_len(),
             SampleEntryVariant::Cari(e) => e.serialized_len(),
             SampleEntryVariant::Mebx(e) => e.serialized_len(),
             SampleEntryVariant::QuickTimeSound(e) => e.serialized_len(),
@@ -1389,6 +1394,7 @@ impl Serialize for SampleEntryVariant {
             SampleEntryVariant::Rgan(e) => e.serialize_into(buf),
             SampleEntryVariant::Text(e) => e.serialize_into(buf),
             SampleEntryVariant::Urim(e) => e.serialize_into(buf),
+            SampleEntryVariant::Camm(e) => e.serialize_into(buf),
             SampleEntryVariant::Cari(e) => e.serialize_into(buf),
             SampleEntryVariant::Mebx(e) => e.serialize_into(buf),
             SampleEntryVariant::QuickTimeSound(e) => e.serialize_into(buf),
@@ -1628,6 +1634,9 @@ pub fn sample_entry_variant(box_bytes: &[u8]) -> Result<SampleEntryVariant> {
         )),
         b"urim" => SampleEntryVariant::Urim(Box::new(
             crate::meta_track::UriMetaDataSampleEntry::parse_box(box_bytes)?,
+        )),
+        b"camm" => SampleEntryVariant::Camm(Box::new(
+            crate::camm::CameraMotionMetadataSampleEntry::parse_box(box_bytes)?,
         )),
         b"cari" => SampleEntryVariant::Cari(Box::new(
             <crate::cmaf_ari::CmafAriMetaDataSampleEntry as broadcast_core::Parse>::parse(
