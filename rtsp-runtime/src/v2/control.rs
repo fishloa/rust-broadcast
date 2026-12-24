@@ -54,6 +54,12 @@ open_token!(
     [PlayBasic, PlayScale, PlaySpeed, SetupRtpRtcpMux]
 );
 
+impl fmt::Display for FeatureTag {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 macro_rules! feature_tags {
     ($(#[$doc:meta])* $ty:ident, $empty:literal) => {
         $(#[$doc])*
@@ -147,6 +153,12 @@ open_token!(
     str::eq_ignore_ascii_case,
     [Close]
 );
+
+impl fmt::Display for ConnectionOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// The `Connection` header (RFC 7826 §18.12).
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -331,6 +343,12 @@ open_token!(
     str::eq_ignore_ascii_case,
     [EndOfStream, MediaPropertiesUpdate, ScaleChange]
 );
+
+impl fmt::Display for NotifyReason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 header_value!(NotifyReason, NotifyReason);
 
 const STATUS_DIGITS: usize = 3;
@@ -455,6 +473,12 @@ open_token!(
     str::eq_ignore_ascii_case,
     [SessionTimeout, ServerAdmin, InternalError]
 );
+
+impl fmt::Display for TerminateCause {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 const TIME: &str = "time";
 const USER_MSG: &str = "user-msg";

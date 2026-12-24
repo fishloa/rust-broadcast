@@ -28,6 +28,7 @@ pub const TABLE: &[Crate] = &[
     plain("rmt-flute"),
     plain("rtmp-runtime"),
     plain("rtp-packet"),
+    plain("rtsp-runtime"),
     plain("scte104"),
     plain("scte35-splice"),
     plain("srt-runtime"),

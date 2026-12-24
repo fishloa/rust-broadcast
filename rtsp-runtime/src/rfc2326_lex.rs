@@ -292,11 +292,13 @@ pub(crate) fn range(
 /// SWS or LWS, and number fields have fixed digit counts.
 #[cfg(feature = "rtsp2")]
 pub(crate) mod scan {
-    use super::{BACKSLASH, DQUOTE, HEX_RADIX, VALUE_SEP, has_balanced_quotes, is_token};
+    use super::{BACKSLASH, DQUOTE, HEX_RADIX, SLASH, VALUE_SEP, has_balanced_quotes, is_token};
     use std::borrow::Cow;
 
     const SP: char = ' ';
     const HT: char = '\t';
+    const PORT_SEP: char = ':';
+    const IP_LITERAL_CLOSE: char = ']';
     const CRLF: &str = "\r\n";
     /// The digits of a `ssrc` (RFC 7826 §20.2.3 `ssrc = 8HEX`).
     const SSRC_DIGITS: usize = 8;
@@ -362,6 +364,21 @@ pub(crate) mod scan {
     /// The text before and after the first `sep`.
     pub(crate) fn halves(text: &str, sep: char) -> Option<(&str, &str)> {
         text.split_once(sep)
+    }
+
+    /// `transport-id`: tokens around `/`, with no white space (RFC 7826 §20.2.3).
+    pub(crate) fn slashed_tokens(text: &str) -> Option<Vec<&str>> {
+        let tokens: Vec<_> = text.split(SLASH).collect();
+        tokens.iter().all(|token| is_token(token)).then_some(tokens)
+    }
+
+    /// `host [":" port] / ":" port`: the host and the port. The `:` inside an IP literal is not a
+    /// separator.
+    pub(crate) fn host_port(text: &str) -> (&str, Option<&str>) {
+        match text.rsplit_once(PORT_SEP) {
+            Some((host, port)) if !port.contains(IP_LITERAL_CLOSE) => (host, Some(port)),
+            _ => (text, None),
+        }
     }
 
     /// `1*max_digits DIGIT`, with no white space.

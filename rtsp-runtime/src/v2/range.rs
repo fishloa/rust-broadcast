@@ -19,7 +19,7 @@ const SECONDS_PER_HOUR: u64 = 3600;
 /// Digits of every clock field: `npt-mm-comp`, `npt-ss-comp` and the fields of `smpte-time`.
 const FIELD_DIGITS: usize = 2;
 const LAST_SEXAGESIMAL: u8 = 59;
-const LAST_TWO_DIGIT: u8 = 99;
+const HIGHEST_FIELD: u8 = 99;
 
 /// A time format token (RFC 7826 §20.2.3 `range-unit`).
 #[non_exhaustive]
@@ -61,6 +61,12 @@ open_token!(
     str::eq_ignore_ascii_case,
     [Npt, Smpte, Smpte30Drop, Smpte25, Clock]
 );
+
+impl fmt::Display for RangeFormat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 
 /// The `Accept-Ranges` header (RFC 7826 §18.5): the time formats its sender can use.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -323,7 +329,7 @@ impl SmpteTime {
     /// # Errors
     /// [`HeaderFault::OutOfRange`] for a field its two digits or the clock do not allow.
     pub const fn new(hours: u8, minutes: u8, seconds: u8) -> Result<Self, HeaderFault> {
-        if hours > LAST_TWO_DIGIT || minutes > LAST_SEXAGESIMAL || seconds > LAST_SEXAGESIMAL {
+        if hours > HIGHEST_FIELD || minutes > LAST_SEXAGESIMAL || seconds > LAST_SEXAGESIMAL {
             return Err(HeaderFault::OutOfRange("smpte-time"));
         }
         Ok(Self {
@@ -342,7 +348,7 @@ impl SmpteTime {
     /// # Errors
     /// [`HeaderFault::OutOfRange`] above 99 for either.
     pub const fn with_frames(self, frames: u8, subframes: u8) -> Result<Self, HeaderFault> {
-        if frames > LAST_TWO_DIGIT || subframes > LAST_TWO_DIGIT {
+        if frames > HIGHEST_FIELD || subframes > HIGHEST_FIELD {
             return Err(HeaderFault::OutOfRange("smpte-time"));
         }
         Ok(Self {
@@ -463,9 +469,9 @@ impl SmpteRange {
 const DATE_DIGITS: usize = 8;
 const CLOCK_DIGITS: usize = 6;
 const FIRST_YEAR: i16 = 0;
-/// Weights of the fields inside `YYYYMMDD` and `hhmmss`.
-const TWO_FIELDS: u64 = 10_000;
-const ONE_FIELD: u64 = 100;
+/// Decimal weights of the first and the second field inside `YYYYMMDD` and `hhmmss`.
+const LEADING_FIELD_WEIGHT: u64 = 10_000;
+const MIDDLE_FIELD_WEIGHT: u64 = 100;
 
 /// An absolute media time (RFC 7826 §4.4.3): UTC, `YYYYMMDDThhmmss[.fraction]Z`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -491,11 +497,10 @@ impl UtcTime {
 
     pub(super) fn read(text: &str) -> Result<Self, HeaderFault> {
         const WHAT: &str = "utc-time";
-        const DATE_TIME_SEP: [char; 2] = ['T', 't'];
         const ZULU: [char; 2] = ['Z', 'z'];
         let (date, clock) = text
             .strip_suffix(ZULU)
-            .and_then(|local| local.split_once(DATE_TIME_SEP))
+            .and_then(|local| scan::halves(local, 'T').or_else(|| scan::halves(local, 't')))
             .ok_or(HeaderFault::Syntax(WHAT))?;
         let (clock, nanos) = match scan::halves(clock, DECIMAL_POINT) {
             Some((clock, fraction)) => (
@@ -519,11 +524,12 @@ fn civil(at: jiff::Timestamp) -> jiff::civil::DateTime {
 
 /// `date` is `YYYYMMDD` and `clock` is `hhmmss`, each read as one number.
 fn instant(date: u64, clock: u64, nanos: u32) -> Option<UtcTime> {
-    let first = |number: u64| i8::try_from(number / TWO_FIELDS).ok();
-    let middle = |number: u64| i8::try_from(number / ONE_FIELD % ONE_FIELD).ok();
-    let last = |number: u64| i8::try_from(number % ONE_FIELD).ok();
+    let first = |number: u64| i8::try_from(number / LEADING_FIELD_WEIGHT).ok();
+    let middle =
+        |number: u64| i8::try_from(number / MIDDLE_FIELD_WEIGHT % MIDDLE_FIELD_WEIGHT).ok();
+    let last = |number: u64| i8::try_from(number % MIDDLE_FIELD_WEIGHT).ok();
     let local = jiff::civil::DateTime::new(
-        i16::try_from(date / TWO_FIELDS).ok()?,
+        i16::try_from(date / LEADING_FIELD_WEIGHT).ok()?,
         middle(date)?,
         last(date)?,
         first(clock)?,

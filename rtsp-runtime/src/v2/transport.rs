@@ -208,10 +208,7 @@ impl Address {
     }
 
     fn read(text: &str) -> Result<Self, HeaderFault> {
-        let (host, port) = match text.rsplit_once(PORT_SEP) {
-            Some((host, port)) if !port.contains(IPV6_CLOSE) => (host, Some(port)),
-            _ => (text, None),
-        };
+        let (host, port) = scan::host_port(text);
         let host = match host {
             "" => None,
             host => {
@@ -681,10 +678,7 @@ enum LowerTransport {
 
 /// `transport-id`, in which no white space is allowed (RFC 7826 §20.2.3).
 fn read_id(id: &str) -> Result<(RtpProfile, LowerTransport), HeaderFault> {
-    let parts: Vec<_> = id.split(SLASH).collect();
-    if !parts.iter().all(|part| is_token(part)) {
-        return Err(HeaderFault::Syntax("transport-id"));
-    }
+    let parts = scan::slashed_tokens(id).ok_or(HeaderFault::Syntax("transport-id"))?;
     let (protocol, profile, lower) = match parts.as_slice() {
         [protocol, profile] => (protocol, profile, UDP),
         [protocol, profile, lower] => (protocol, profile, *lower),

@@ -542,8 +542,8 @@ macro_rules! header_value {
 }
 pub(super) use header_value;
 
-/// The parts of an enum with an extension token that follow from its `name()`: `as_str`, the
-/// reader, and `Display`. The enum's RFC names compare as `$same` says.
+/// The parts of an enum with an extension token that follow from its `name()`: `as_str` and
+/// the reader. The enum's RFC names compare as `$same` says.
 macro_rules! open_token {
     ($ty:ident, $what:literal, $same:expr, [$($known:ident),+ $(,)?]) => {
         impl $ty {
@@ -571,12 +571,6 @@ macro_rules! open_token {
             /// The value `text` names; a token RFC 7826 does not define is the extension.
             fn try_from(text: &str) -> Result<Self, $crate::v2::HeaderFault> {
                 Self::from_token(text)
-            }
-        }
-
-        impl core::fmt::Display for $ty {
-            fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-                f.write_str(self.as_str())
             }
         }
     };

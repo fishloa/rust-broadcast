@@ -177,6 +177,12 @@ open_token!(
     str::eq_ignore_ascii_case,
     [Rap, CoRap, FirstPrior, Next]
 );
+
+impl fmt::Display for SeekStyle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
 header_value!(SeekStyle, SeekStyle);
 
 /// The `Media-Range` header (RFC 7826 §18.30): the ranges the media has now, lowest first. It can
@@ -387,7 +393,7 @@ impl fmt::Display for ScaleSpan {
 /// A property RFC 7826 does not define (`media-prop-ext`). A receiver ignores one it does not know.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PropertyExtension {
-    name: String,
+    identifier: String,
     value: Option<String>,
 }
 
@@ -398,23 +404,26 @@ impl PropertyExtension {
     /// [`HeaderFault::Conflict`] when RFC 7826 defines `name`, [`HeaderFault::Syntax`] when it is
     /// not a token or the value holds a control character.
     pub fn new(name: impl Into<String>, value: Option<String>) -> Result<Self, HeaderFault> {
-        let name = name.into();
-        if !is_token(&name) {
+        let identifier = name.into();
+        if !is_token(&identifier) {
             return Err(HeaderFault::Syntax("media-prop-ext"));
         }
-        if PROPERTY_NAMES.iter().any(|p| p.eq_ignore_ascii_case(&name)) {
+        if PROPERTY_NAMES
+            .iter()
+            .any(|p| p.eq_ignore_ascii_case(&identifier))
+        {
             return Err(HeaderFault::Conflict("media-prop-ext"));
         }
         let value = value
             .map(|value| writable(value, "media-prop-ext"))
             .transpose()?;
-        Ok(Self { name, value })
+        Ok(Self { identifier, value })
     }
 
     /// The name.
     #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn identifier(&self) -> &str {
+        &self.identifier
     }
 
     /// The value, unquoted.
@@ -435,7 +444,7 @@ impl PropertyExtension {
 
 impl fmt::Display for PropertyExtension {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)?;
+        f.write_str(&self.identifier)?;
         match &self.value {
             None => Ok(()),
             Some(bare) if scan::is_rtsp_unreserved_text(bare) => write!(f, "{VALUE_SEP}{bare}"),

@@ -1762,6 +1762,10 @@ pub const TABLE: &[Crate] = &[
             // config choice, not a protocol token — its labels are `name()`-less
             // by design (a seed is not a spec field).
             "SessionIdSource",
+            // `v2`: a structured thiserror reason, and the two ends of a range (a
+            // generic data-carrying ADT; its `name()` labels only the form).
+            "HeaderFault",
+            "Interval",
         ],
         expected: None,
         min_enums: None,

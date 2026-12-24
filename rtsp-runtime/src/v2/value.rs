@@ -14,16 +14,20 @@ const FRACTION_DIGITS: usize = 9;
 const DECIMAL_POINT: char = '.';
 /// Integer digits of `POS-FLOAT` (§20.1).
 const DECIMAL_INTEGER_DIGITS: usize = 12;
+/// The largest number of [`DECIMAL_INTEGER_DIGITS`] digits (§20.1).
 const DECIMAL_MAX_UNITS: u64 = 999_999_999_999;
 const NANOS_PER_UNIT: u32 = 1_000_000_000;
 /// Digits of `cseq-nr` (§20.2.3).
 const CSEQ_DIGITS: usize = 9;
+/// The largest `cseq-nr` (§20.2.3).
 const CSEQ_MAX: u32 = 999_999_999;
 /// Digits of `startup-id` (§20.2.3).
 const PIPELINE_ID_DIGITS: usize = 8;
+/// The largest `startup-id` (§20.2.3).
 const PIPELINE_ID_MAX: u32 = 99_999_999;
 /// Digits of `delta-seconds` (§20.2.3), of `npt-sec` and of `npt-hh` (§20.2.1).
 pub(super) const LONG_DIGITS: usize = 19;
+/// The largest number of [`LONG_DIGITS`] digits (§20.2.1, §20.2.3).
 pub(super) const LONG_MAX: u64 = 9_999_999_999_999_999_999;
 
 /// `1*max_digits DIGIT ["." 1*9DIGIT]` as units and billionths.
@@ -279,7 +283,7 @@ impl ExtensionToken {
 /// A parameter RFC 7826 leaves open: the `generic-param` of §20.1, `name[=value]`.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Parameter {
-    name: String,
+    identifier: String,
     value: Option<String>,
 }
 
@@ -289,11 +293,14 @@ impl Parameter {
     /// # Errors
     /// [`HeaderFault::Syntax`] when `name` is not a token.
     pub fn flag(name: impl Into<String>) -> Result<Self, HeaderFault> {
-        let name = name.into();
-        if !is_token(&name) {
+        let identifier = name.into();
+        if !is_token(&identifier) {
             return Err(HeaderFault::Syntax("generic-param"));
         }
-        Ok(Self { name, value: None })
+        Ok(Self {
+            identifier,
+            value: None,
+        })
     }
 
     /// `name=value`. The value is any text without control characters, and is quoted on the wire
@@ -311,8 +318,8 @@ impl Parameter {
 
     /// The name.
     #[must_use]
-    pub fn name(&self) -> &str {
-        &self.name
+    pub fn identifier(&self) -> &str {
+        &self.identifier
     }
 
     /// The value, unquoted.
@@ -323,7 +330,10 @@ impl Parameter {
 
     /// This parameter, unless the header already gives `reserved` names a meaning.
     pub(super) fn unless_named(self, reserved: &[&str]) -> Result<Self, HeaderFault> {
-        if reserved.iter().any(|r| r.eq_ignore_ascii_case(&self.name)) {
+        if reserved
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(&self.identifier))
+        {
             return Err(HeaderFault::Conflict("generic-param"));
         }
         Ok(self)
@@ -343,7 +353,7 @@ impl Parameter {
 
 impl fmt::Display for Parameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.name)?;
+        f.write_str(&self.identifier)?;
         match &self.value {
             None => Ok(()),
             Some(value) if is_token(value) => write!(f, "{VALUE_SEP}{value}"),
