@@ -168,8 +168,8 @@ impl<T> FieldScan<'_, T> {
         if let Some(known) = self.has_pairs {
             return Ok(known);
         }
-        let found = self.format.pairs_fields
-            && has_units_of_two_pictures(self.packets, self.format)?;
+        let found =
+            self.format.pairs_fields && has_units_of_two_pictures(self.packets, self.format)?;
         self.has_pairs = Some(found);
         Ok(found)
     }

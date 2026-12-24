@@ -1844,7 +1844,11 @@ fn units_held_for_the_field_question_stay_within_max_au_bytes() {
         .expect("a frame");
     let pair = 4;
     let bytes = |unit: usize| -> usize {
-        together.units[unit].nals.iter().map(|nal| nal.len() + 4).sum()
+        together.units[unit]
+            .nals
+            .iter()
+            .map(|nal| nal.len() + 4)
+            .sum()
     };
     let mut units = vec![frame, pair];
     units.extend([frame; 8]);
@@ -1911,7 +1915,11 @@ fn another_source_does_not_inherit_how_the_last_sent_fields() {
             dropped.push(pts / 3600);
         }
     }
-    assert_eq!(dropped, Vec::<i64>::new(), "the field after the loss is whole");
+    assert_eq!(
+        dropped,
+        Vec::<i64>::new(),
+        "the field after the loss is whole"
+    );
     assert!(delivered >= 4, "{delivered} delivered");
 }
 
