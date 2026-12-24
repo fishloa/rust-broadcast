@@ -242,7 +242,10 @@ pub fn hevc_config_from_sprop(
     let vps_nal = vps_nals.drain(..).next();
     let pps_nal = pps_nals.drain(..).next();
     broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
-        vps_nal, sps_nal, pps_nal, Vec::new(),
+        vps_nal,
+        sps_nal,
+        pps_nal,
+        Vec::new(),
     )
     .map_err(Into::into)
 }

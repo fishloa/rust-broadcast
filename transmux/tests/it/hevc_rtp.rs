@@ -229,7 +229,9 @@ fn both_captures_yield_the_source_hvcc_and_evenly_spaced_presentation_times() {
 
 #[test]
 fn an_h265_stream_round_trips_through_the_packetiser_at_several_mtus() {
-    let Some(capture) = load("ffmpeg") else { return };
+    let Some(capture) = load("ffmpeg") else {
+        return;
+    };
     let media = media_of(&capture.sdp);
     let track = sdp_track(&media).expect("playable track");
     let CodecConfig::Hevc { config, .. } = &track.config else {

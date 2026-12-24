@@ -40,7 +40,10 @@ fn pcma() -> Media {
 fn hevc() -> Media {
     let mut m = Media::new(MediaType::Video, 0, TransportProto::RtpAvp, HEVC_PAYLOAD);
     m.add_attribute_with_value("rtpmap", "96 H264/90000");
-    m.add_attribute_with_value("fmtp", "96 packetization-mode=2; sprop-parameter-sets=Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==");
+    m.add_attribute_with_value(
+        "fmtp",
+        "96 packetization-mode=2; sprop-parameter-sets=Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==",
+    );
     m.add_attribute_with_value("control", "trackID=9");
     m
 }

@@ -715,8 +715,9 @@ fn fragment_fu_h265(
     for fragment in rtp_packet::payload::h265::fu(nal, per_packet).map_err(map_rtp_error)? {
         let marker = fragment.is_last() && au_is_last_nal;
         let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
-        let mut header =
-            bytes::BytesMut::with_capacity(rtp_hdr.len() + rtp_packet::payload::h265::FU_HEADER_LEN);
+        let mut header = bytes::BytesMut::with_capacity(
+            rtp_hdr.len() + rtp_packet::payload::h265::FU_HEADER_LEN,
+        );
         header.extend_from_slice(&rtp_hdr);
         header.extend_from_slice(&fragment.header());
         header.extend_from_slice(&[fragment.fu_header()]);

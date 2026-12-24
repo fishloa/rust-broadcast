@@ -5,10 +5,10 @@
 use broadcast_core::damage::{DamageKind, Severity};
 use rtp_packet::Error;
 use rtp_packet::payload::h265::{
-    AccessUnit, AggregationUnit, FU_END_MASK, FU_START_MASK, FU_TYPE_MASK,
-    NAL_LAYER_ID_MASK, NAL_TID_MASK, Payload, NAL_TYPE_AP, NAL_TYPE_FU, NAL_TYPE_IDR_N_LP,
-    NAL_TYPE_IDR_W_RADL, NAL_TYPE_MASK, SpropParameterSets, ap, fmtp, fu, fu_payload,
-    payload_header, reassemble, reassemble_reporting, reassemble_with_don, single,
+    AccessUnit, AggregationUnit, FU_END_MASK, FU_START_MASK, FU_TYPE_MASK, NAL_LAYER_ID_MASK,
+    NAL_TID_MASK, NAL_TYPE_AP, NAL_TYPE_FU, NAL_TYPE_IDR_N_LP, NAL_TYPE_IDR_W_RADL, NAL_TYPE_MASK,
+    Payload, SpropParameterSets, ap, fmtp, fu, fu_payload, payload_header, reassemble,
+    reassemble_reporting, reassemble_with_don, single,
 };
 
 const LEN_PREFIX: usize = 2;
@@ -57,7 +57,9 @@ fn source_access_units() -> Vec<Vec<Vec<u8>>> {
         }
     }
     for (n, &start) in starts.iter().enumerate() {
-        let mut end = starts.get(n + 1).map_or(bytes.len(), |&next| next - START_CODE.len());
+        let mut end = starts
+            .get(n + 1)
+            .map_or(bytes.len(), |&next| next - START_CODE.len());
         while end > start && bytes[end - 1] == 0 {
             end -= 1;
         }
@@ -220,7 +222,12 @@ fn an_fu_with_its_start_lost_damages_its_unit_and_keeps_the_neighbours() {
     let mut packets = vec![rtp(1, 100, true, &before)];
     for (n, payload) in fu_packets.iter().enumerate().skip(1) {
         let marker = n + 1 == fu_packets.len();
-        packets.push(rtp(u16::try_from(n + 2).expect("seq"), 200, marker, payload));
+        packets.push(rtp(
+            u16::try_from(n + 2).expect("seq"),
+            200,
+            marker,
+            payload,
+        ));
     }
     packets.push(rtp(10, 300, true, &after));
     let reassembly = reassemble_reporting(&packets).expect("reassemble");
@@ -255,10 +262,7 @@ fn an_fu_with_its_middle_lost_damages_its_unit_and_keeps_the_neighbours() {
     }
     packets.push(rtp(seq, 300, true, &after));
     let reassembly = reassemble_reporting(&packets).expect("reassemble");
-    let expected = [
-        (100, false, vec![before]),
-        (300, false, vec![after]),
-    ];
+    let expected = [(100, false, vec![before]), (300, false, vec![after])];
     assert_eq!(units_of(&reassembly), expected);
     // Gap at n=2 discards the open FU run (damage at seq 4), and the
     // continuation at seq 4 is then an orphan (damage at seq 5).
@@ -293,7 +297,12 @@ fn an_fu_with_its_end_lost_damages_its_unit_and_keeps_the_neighbours() {
 #[test]
 fn an_fu_with_start_and_end_both_set_is_malformed() {
     let good = vec![0x40, 0x01, 0xAA];
-    let bad = vec![(NAL_TYPE_FU << 1), 0x01, FU_START_MASK | FU_END_MASK | 19, 0xAA];
+    let bad = vec![
+        (NAL_TYPE_FU << 1),
+        0x01,
+        FU_START_MASK | FU_END_MASK | 19,
+        0xAA,
+    ];
     let packets = [
         rtp(1, 100, true, &good),
         rtp(2, 200, true, &bad),
@@ -327,7 +336,12 @@ fn an_fu_preserves_layer_id_and_tid_through_its_fragments() {
     let count = fragments.len();
     for (n, fragment) in fragments.iter().enumerate() {
         let payload = fu_payload(&nal, fragment, None).expect("payload");
-        packets.push(rtp(u16::try_from(n + 1).expect("seq"), 7, n + 1 == count, &payload));
+        packets.push(rtp(
+            u16::try_from(n + 1).expect("seq"),
+            7,
+            n + 1 == count,
+            &payload,
+        ));
     }
     let aus = reassemble(&packets).expect("reassemble");
     assert_eq!(aus.len(), 1);
@@ -355,9 +369,7 @@ fn a_single_nal_unit_packet_round_trips_and_flags_irap() {
 
 #[test]
 fn don_reordering_restores_decoding_order() {
-    let nals: Vec<Vec<u8>> = (0..4u8)
-        .map(|n| vec![0x02, 0x01, n])
-        .collect();
+    let nals: Vec<Vec<u8>> = (0..4u8).map(|n| vec![0x02, 0x01, n]).collect();
     let don = |n: u16| single(&nals[usize::from(n)], Some(100 + n)).expect("single");
     let packets = [
         rtp(1, 1, false, &don(0)),

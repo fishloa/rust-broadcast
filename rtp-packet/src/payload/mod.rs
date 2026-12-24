@@ -19,9 +19,9 @@ pub mod aac;
 pub mod av3a;
 pub mod h264;
 pub mod h265;
-pub(crate) mod nal;
 pub mod klv;
 pub mod mp2t;
+pub(crate) mod nal;
 pub mod st2110_20;
 pub mod st2110_30;
 

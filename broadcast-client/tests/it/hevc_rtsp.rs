@@ -54,11 +54,7 @@ fn an_hevc_only_sdp_plays_its_captured_packets() {
 fn an_unsupported_codec_still_ends_with_one_fatal_unsupported_codec() {
     let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n\
         m=video 0 RTP/AVP 96\r\na=rtpmap:96 MPV/90000\r\na=control:trackID=1\r\n";
-    let mut host = Host::new(
-        BASE_URL,
-        test_harness::client::config(),
-        Server::new(sdp),
-    );
+    let mut host = Host::new(BASE_URL, test_harness::client::config(), Server::new(sdp));
     host.connect();
     host.advance(IDLE_SECS * SEC);
     let events = host.events();

@@ -316,7 +316,9 @@ pub fn ap(units: &[AggregationUnit], don: Option<u16>) -> Result<Vec<u8>> {
         out.extend_from_slice(&don.to_be_bytes());
     }
     for (position, unit) in units.iter().enumerate() {
-        if position > 0 && let Some(dond) = unit.dond {
+        if position > 0
+            && let Some(dond) = unit.dond
+        {
             out.push(dond);
         }
         let size = u16::try_from(unit.nal.len()).map_err(|_| {
@@ -513,7 +515,11 @@ pub fn paci(inner: &[u8], phes: &[u8]) -> Result<Vec<u8>> {
     let mut out = Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner.len() - NAL_HEADER_LEN);
     out.push((NAL_TYPE_PACI << 1) & NAL_TYPE_MASK);
     out.push(((header.layer_id << 3) & NAL_LAYER_ID_MASK) | (header.tid & NAL_TID_MASK));
-    let a_bit = if header.forbidden != 0 { PACI_A_MASK } else { 0 };
+    let a_bit = if header.forbidden != 0 {
+        PACI_A_MASK
+    } else {
+        0
+    };
     let phes_len = u8::try_from(phes.len()).map_err(|_| {
         Error::InvalidValue(InvalidValue::new(
             "h265_paci_phssize",
@@ -521,7 +527,8 @@ pub fn paci(inner: &[u8], phes: &[u8]) -> Result<Vec<u8>> {
             "PACI PHSsize is at most 32 octets",
         ))
     })?;
-    let third = a_bit | ((header.unit_type << 1) & PACI_CTYPE_MASK) | (phes_len & PACI_PHSSIZE_MASK);
+    let third =
+        a_bit | ((header.unit_type << 1) & PACI_CTYPE_MASK) | (phes_len & PACI_PHSSIZE_MASK);
     out.push(third);
     out.extend_from_slice(phes);
     out.extend_from_slice(&inner[NAL_HEADER_LEN..]);
@@ -747,7 +754,9 @@ impl Payload {
                     out.extend_from_slice(&don.to_be_bytes());
                 }
                 for (position, unit) in units.iter().enumerate() {
-                    if position > 0 && let Some(dond) = unit.dond() {
+                    if position > 0
+                        && let Some(dond) = unit.dond()
+                    {
                         out.push(dond);
                     }
                     let size = u16::try_from(unit.nal().len()).map_err(|_| {
@@ -791,8 +800,7 @@ impl Payload {
                     )));
                 }
                 let inner_bytes = inner.to_bytes()?;
-                let mut out =
-                    Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner_bytes.len());
+                let mut out = Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner_bytes.len());
                 out.push(RTP_PAYLOAD_PACI_TYPE_OCTET);
                 out.push(header[1]);
                 out.push(*control);
@@ -887,7 +895,11 @@ fn parse_payload(context: &ParseContext<'_>, damage: &mut Vec<Damage>) -> Result
         Ok(Decoded::Nals(nals)) if nals.is_empty() => Ok(PayloadStep::Skip),
         Ok(Decoded::Nals(nals)) => Ok(PayloadStep::Nals(nals)),
         Ok(Decoded::Fragment {
-            header, body, first, ends, ..
+            header,
+            body,
+            first,
+            ends,
+            ..
         }) => {
             if first {
                 Ok(PayloadStep::FragmentStart {
@@ -1239,10 +1251,10 @@ pub fn reassemble_with_don(
                 let mut don = first_don;
                 for (n, nal) in nals.into_iter().enumerate() {
                     let abs = don_state.observe(don);
-                    if n > 0 && let Some(&dond) = donds.get(n - 1) {
-                        don = don
-                            .wrapping_add(u16::from(dond))
-                            .wrapping_add(1);
+                    if n > 0
+                        && let Some(&dond) = donds.get(n - 1)
+                    {
+                        don = don.wrapping_add(u16::from(dond)).wrapping_add(1);
                     }
                     order += 1;
                     held.push(Reordered {

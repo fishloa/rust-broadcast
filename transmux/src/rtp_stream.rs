@@ -892,7 +892,9 @@ fn declared_au_duration(
 /// observed. Audio never reorders.
 fn declared_reorder_depth(kind: RtpMediaKind, config: &CodecConfig) -> Option<usize> {
     match kind {
-        RtpMediaKind::H264 | RtpMediaKind::H265 => crate::dts_derive::declared_reorder_depth(config),
+        RtpMediaKind::H264 | RtpMediaKind::H265 => {
+            crate::dts_derive::declared_reorder_depth(config)
+        }
         _ => None,
     }
 }
