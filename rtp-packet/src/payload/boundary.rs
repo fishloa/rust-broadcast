@@ -41,7 +41,7 @@
 //! forbids relying on it).
 //!
 //! The first packet of a source has no predecessor, so nothing shows a loss
-//! before it ([`UnitHead::First`]). Its unit is discarded when it holds slices
+//! before it ([`UnitHead::First`]), unless it opens a unit by definition. Its unit is discarded when it holds slices
 //! and none of them is the picture's first, and delivered without a report
 //! otherwise.
 //!
@@ -173,8 +173,11 @@ impl UnitBoundaries {
             None if self.started => UnitHead::Whole,
             None => match judged {
                 Some(head) => head,
-                None if start == UnitStart::Continues => UnitHead::Lost,
-                None => UnitHead::First,
+                None => match start {
+                    UnitStart::Opens => UnitHead::Whole,
+                    UnitStart::MayOpen => UnitHead::First,
+                    UnitStart::Continues => UnitHead::Lost,
+                },
             },
         };
         if loss.is_none() {
@@ -238,8 +241,8 @@ mod tests {
     /// A source whose first unit was marked, with a packet of unit `B` in hand.
     fn marked_and_open() -> UnitBoundaries {
         let mut b = UnitBoundaries::new();
-        assert!(!b.received(A, true, UnitStart::MayOpen));
-        assert!(!b.received(B, false, UnitStart::MayOpen));
+        assert_eq!(b.received(A, true, UnitStart::MayOpen), UnitHead::First);
+        assert_eq!(b.received(B, false, UnitStart::MayOpen), UnitHead::Whole);
         b
     }
 
@@ -247,40 +250,45 @@ mod tests {
     fn one_packet_lost_from_an_open_unit_spares_the_next() {
         let mut b = marked_and_open();
         b.lost(1, None);
-        assert!(!b.received(C, true, UnitStart::MayOpen));
+        assert_eq!(b.received(C, true, UnitStart::MayOpen), UnitHead::Whole);
     }
 
     #[test]
-    fn a_loss_that_may_reach_the_next_unit_condemns_it() {
+    fn a_loss_that_may_reach_the_next_unit_leaves_its_start_unproven() {
         let mut two = marked_and_open();
         two.lost(2, None);
-        assert!(two.received(C, true, UnitStart::MayOpen));
+        assert_eq!(
+            two.received(C, true, UnitStart::MayOpen),
+            UnitHead::Unproven
+        );
 
         let mut between_units = UnitBoundaries::new();
-        assert!(!between_units.received(A, true, UnitStart::MayOpen));
+        let _ = between_units.received(A, true, UnitStart::MayOpen);
         between_units.lost(1, None);
-        assert!(between_units.received(B, true, UnitStart::MayOpen));
+        let head = between_units.received(B, true, UnitStart::MayOpen);
+        assert_eq!(head, UnitHead::Unproven);
 
         let mut inside = marked_and_open();
         inside.lost(1, None);
-        assert!(inside.received(B, true, UnitStart::Opens), "the same unit");
+        let same = inside.received(B, true, UnitStart::Opens);
+        assert_eq!(same, UnitHead::Lost, "the same unit");
     }
 
     #[test]
     fn the_payload_and_a_readable_lost_marker_decide_before_the_count() {
-        for (packets, ended, start, headless) in [
-            (2, None, UnitStart::Opens, false),
-            (2, Some(false), UnitStart::Opens, false),
-            (2, Some(true), UnitStart::MayOpen, false),
-            (1, Some(false), UnitStart::MayOpen, true),
-            (1, None, UnitStart::Continues, true),
-            (1, Some(true), UnitStart::Continues, true),
+        for (packets, ended, start, head) in [
+            (2, None, UnitStart::Opens, UnitHead::Whole),
+            (2, Some(false), UnitStart::Opens, UnitHead::Whole),
+            (2, Some(true), UnitStart::MayOpen, UnitHead::Whole),
+            (1, Some(false), UnitStart::MayOpen, UnitHead::Unproven),
+            (1, None, UnitStart::Continues, UnitHead::Lost),
+            (1, Some(true), UnitStart::Continues, UnitHead::Lost),
         ] {
             let mut b = marked_and_open();
             b.lost(packets, ended);
             assert_eq!(
                 b.received(C, true, start),
-                headless,
+                head,
                 "{packets} {ended:?} {start}"
             );
         }
@@ -289,10 +297,11 @@ mod tests {
     #[test]
     fn the_marker_is_no_evidence_before_it_is_seen_or_after_it_is_contradicted() {
         let one_lost_spares_the_next = |mut b: UnitBoundaries| {
-            assert!(!b.received(B, false, UnitStart::MayOpen));
+            let _ = b.received(B, false, UnitStart::MayOpen);
             let trusted = b.end_is_missing();
             b.lost(1, None);
-            assert_eq!(!b.received(C, false, UnitStart::MayOpen), trusted);
+            let head = b.received(C, false, UnitStart::MayOpen);
+            assert_eq!(head == UnitHead::Whole, trusted);
             trusted
         };
         let mut marked = UnitBoundaries::new();
@@ -320,16 +329,25 @@ mod tests {
 
     #[test]
     fn a_first_packet_is_a_start_unless_it_says_otherwise() {
-        for (start, headless) in [
-            (UnitStart::Opens, false),
-            (UnitStart::MayOpen, false),
-            (UnitStart::Continues, true),
+        for (start, head) in [
+            (UnitStart::Opens, UnitHead::Whole),
+            (UnitStart::MayOpen, UnitHead::First),
+            (UnitStart::Continues, UnitHead::Lost),
         ] {
-            assert_eq!(UnitBoundaries::new().received(A, false, start), headless);
+            assert_eq!(UnitBoundaries::new().received(A, false, start), head);
         }
         let mut b = UnitBoundaries::new();
         let _ = b.received(A, false, UnitStart::MayOpen);
-        assert!(!b.received(A, true, UnitStart::Continues), "the second one");
+        let second = b.received(A, true, UnitStart::Continues);
+        assert_eq!(second, UnitHead::Whole);
+    }
+
+    #[test]
+    fn a_judged_start_counts_for_the_first_packet_only() {
+        let mut b = UnitBoundaries::resuming(UnitHead::Unproven);
+        let first = b.received(A, true, UnitStart::Continues);
+        assert_eq!(first, UnitHead::Unproven);
+        assert_eq!(b.received(B, true, UnitStart::MayOpen), UnitHead::Whole);
     }
 
     #[test]
@@ -348,9 +366,13 @@ mod tests {
     }
 
     #[test]
-    fn unit_start_labels() {
+    fn labels() {
         assert_eq!(UnitStart::Opens.to_string(), "opens the unit");
         assert_eq!(UnitStart::MayOpen.to_string(), "may open the unit");
         assert_eq!(UnitStart::Continues.to_string(), "continues the unit");
+        assert_eq!(UnitHead::Whole.to_string(), "whole");
+        assert_eq!(UnitHead::First.to_string(), "first of its source");
+        assert_eq!(UnitHead::Unproven.to_string(), "unproven");
+        assert_eq!(UnitHead::Lost.to_string(), "lost");
     }
 }

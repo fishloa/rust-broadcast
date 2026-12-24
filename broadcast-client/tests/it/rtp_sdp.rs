@@ -214,7 +214,7 @@ fn a_clean_sequence_reports_no_damage() {
 }
 
 #[test]
-fn a_lost_sequence_number_is_reported_with_the_unit_it_cost_and_playback_continues() {
+fn a_lost_sequence_number_is_one_report_at_the_gap_and_playback_continues() {
     let mut host = UdpHost::open(URL, config(Some(sdp())));
     host.datagram(&au(1, 1000, &[0x65, 0xAA, 0xBB]));
     for seq in 3..=WINDOW_PAST_THE_GAP {
@@ -224,7 +224,12 @@ fn a_lost_sequence_number_is_reported_with_the_unit_it_cost_and_playback_continu
     assert_eq!(damage.len(), 2, "{damage:?}");
     assert_eq!(damage[0].what(), "RTP packet run (lost)");
     assert_eq!(damage[0].location().ordinal(), Some(2));
-    // Packet 2 was a unit of its own or the start of the next one: not known.
+    // Packet 2 was a unit of its own or came before the next one's slice: not
+    // known, so that unit plays and is named at a lower severity.
+    assert_eq!(
+        damage[1].severity(),
+        broadcast_core::damage::Severity::Informational
+    );
     let unit = damage[1].location();
     assert!(unit.track().is_some());
     let time = unit.media_time().expect("the unit is named by its time");

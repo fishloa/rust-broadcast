@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
-use broadcast_core::damage::Damage;
+use broadcast_core::damage::{Damage, Severity};
 use broadcast_core::ids::TrackId;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
@@ -25,7 +25,6 @@ struct Unit {
     timestamp: u32,
     packets: std::ops::Range<usize>,
     nals: Vec<Vec<u8>>,
-    data: Vec<u8>,
     is_sync: bool,
 }
 
@@ -125,18 +124,12 @@ fn load(name: &'static str, kind: RtpMediaKind) -> Option<Capture> {
         assert!(is_marked(&of_unit[len - 1]));
         assert!(of_unit[..len - 1].iter().all(|p| !is_marked(p)));
         let nals = nals_on_the_wire(kind, of_unit);
-        let mut data = Vec::new();
-        for nal in &nals {
-            data.extend_from_slice(&u32::try_from(nal.len()).expect("len").to_be_bytes());
-            data.extend_from_slice(nal);
-        }
         unit_of.extend(std::iter::repeat_n(units.len(), len));
         units.push(Unit {
             timestamp: ts,
             packets: at..at + len,
             is_sync: nals.iter().any(|nal| is_sync_slice(kind, nal)),
             nals,
-            data,
         });
         at += len;
     }
@@ -230,102 +223,116 @@ fn the_ground_truth_is_the_encoders_stream() {
     }
 }
 
-/// What the packets that arrive leave to be known, from their positions alone.
-struct Truth {
-    /// Units no lost packet belonged to and that must come back.
-    whole: BTreeSet<usize>,
-    /// Units no lost packet belonged to whose start cannot be shown.
-    unknown: BTreeSet<usize>,
-    /// Units that lost a packet and had one arrive.
-    damaged: BTreeSet<usize>,
-    /// The first unit, when it lost only packets before the first one received
-    /// and what is left of it could itself be a whole unit.
-    undetectable: Option<usize>,
-    /// Lost packets that have a received one on each side.
-    inner_losses: Vec<usize>,
+/// How a unit must come back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Want {
+    /// Whole, without a report.
+    Whole,
+    /// Whole, reported: a loss before it may have been its own.
+    Unproven,
+    /// From this packet on, reported: every slice arrived, and only NAL units
+    /// before the first one are missing.
+    From(usize),
+    /// As `From`, but before the first packet of all, where nothing shows it.
+    Unseen(usize),
+    /// Not at all, and named: a slice, or part of one, is missing.
+    Dropped,
 }
 
-/// `arrived[n]`: whether packet `n` is used. Packets before the first one used
+/// Whether `packet` starts at a NAL unit, not inside a fragmented one.
+fn starts_a_nal(kind: RtpMediaKind, packet: &[u8]) -> bool {
+    let payload = &packet[RTP_HEADER..];
+    match kind {
+        RtpMediaKind::H265 => (payload[0] >> 1) & 0x3F != 49 || payload[2] & 0x80 != 0,
+        _ => payload[0] & 0x1F != 28 || payload[1] & 0x80 != 0,
+    }
+}
+
+/// What must come of each unit that had a packet arrive, from the packet
+/// positions alone, and the lost packets that have a received one on each side.
+/// `arrived[n]`: whether packet `n` is used; those before the first one used
 /// count as lost.
-fn truth(capture: &Capture, arrived: &[bool]) -> Truth {
-    let mut truth = Truth {
-        whole: BTreeSet::new(),
-        unknown: BTreeSet::new(),
-        damaged: BTreeSet::new(),
-        undetectable: None,
-        inner_losses: Vec::new(),
-    };
+fn truth(capture: &Capture, arrived: &[bool]) -> (BTreeMap<usize, Want>, Vec<usize>) {
+    let mut wants = BTreeMap::new();
     let first = arrived.iter().position(|a| *a);
     let last = arrived.iter().rposition(|a| *a);
     let (Some(first), Some(last)) = (first, last) else {
-        return truth;
+        return (wants, Vec::new());
     };
-    truth.inner_losses = (first..last).filter(|&n| !arrived[n]).collect();
     for (n, unit) in capture.units.iter().enumerate() {
-        let got = unit.packets.clone().filter(|&p| arrived[p]).count();
-        if got == 0 {
+        let Some(from) = unit.packets.clone().find(|&p| arrived[p]) else {
             continue;
-        }
-        if got < unit.packets.len() {
-            let only_before = unit.packets.clone().all(|p| arrived[p] == (p >= first));
-            let payload = &capture.packets[first][RTP_HEADER..];
-            let could_start = match capture.kind {
-                RtpMediaKind::H265 => (payload[0] >> 1) & 0x3F != 49 || payload[2] & 0x80 != 0,
-                _ => payload[0] & 0x1F != 28 || payload[1] & 0x80 != 0,
-            };
-            // The end of the last unit is only missed once a marker was seen.
-            if only_before && unit.packets.contains(&first) && could_start {
-                truth.undetectable = Some(n);
-            } else {
-                truth.damaged.insert(n);
-            }
-            continue;
-        }
+        };
         let start = unit.packets.start;
-        if start == first || arrived[start - 1] {
-            truth.whole.insert(n);
-            continue;
-        }
-        let lost = (0..start).rev().take_while(|&p| !arrived[p]).count();
-        let before = start - lost;
-        let cut_unit_was_open =
-            before > first && capture.unit_of[before - 1] == capture.unit_of[start - 1];
-        let marker_seen = (first..before).any(|p| arrived[p] && is_marked(&capture.packets[p]));
-        let contradiction = (first..before).any(|p| {
-            p > first
-                && arrived[p]
-                && arrived[p - 1]
-                && capture.unit_of[p] != capture.unit_of[p - 1]
-                && !is_marked(&capture.packets[p - 1])
-        });
-        assert!(!contradiction, "the captures mark every unit");
-        if lost == 1 && cut_unit_was_open && marker_seen {
-            truth.whole.insert(n);
+        let slices = |nals: &[Vec<u8>]| -> Vec<Vec<u8>> {
+            let slices = nals.iter().filter(|nal| is_slice(capture.kind, nal));
+            slices.cloned().collect()
+        };
+        let want = if !(from..unit.packets.end).all(|p| arrived[p]) {
+            Want::Dropped
+        } else if from > start {
+            let rest = &capture.packets[from..unit.packets.end];
+            let has_every_slice = starts_a_nal(capture.kind, &rest[0])
+                && slices(&nals_on_the_wire(capture.kind, rest)) == slices(&unit.nals);
+            match has_every_slice {
+                true if from == first => Want::Unseen(from),
+                true => Want::From(from),
+                false => Want::Dropped,
+            }
+        } else if start == first || arrived[start - 1] {
+            Want::Whole
         } else {
-            truth.unknown.insert(n);
-        }
+            let lost = (0..start).rev().take_while(|&p| !arrived[p]).count();
+            let before = start - lost;
+            let cut_unit_was_open =
+                before > first && capture.unit_of[before - 1] == capture.unit_of[start - 1];
+            let marker_seen = (first..before).any(|p| arrived[p] && is_marked(&capture.packets[p]));
+            if lost == 1 && cut_unit_was_open && marker_seen {
+                Want::Whole
+            } else {
+                Want::Unproven
+            }
+        };
+        wants.insert(n, want);
     }
-    truth
+    let inner = (first..last).filter(|&n| !arrived[n]).collect();
+    (wants, inner)
 }
 
-#[derive(Debug, Default, PartialEq, Eq)]
+fn length_prefixed(nals: &[Vec<u8>]) -> Vec<u8> {
+    nals.iter()
+        .flat_map(|nal| {
+            let mut out = u32::try_from(nal.len())
+                .expect("len")
+                .to_be_bytes()
+                .to_vec();
+            out.extend_from_slice(nal);
+            out
+        })
+        .collect()
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct Tally {
     runs: usize,
-    /// Units emitted with other bytes than the source's, and how many of those
-    /// were marked sync.
+    /// Units no lost packet belonged to that did not come back.
+    whole_lost: usize,
+    /// Units that lost only what precedes their first slice, and came back so.
+    without_prefix: usize,
+    /// The same, not coming back.
+    without_prefix_lost: usize,
+    /// Units emitted that are neither the source's nor the source's less its
+    /// leading non-slice NAL units.
     corrupt: usize,
-    corrupt_sync: usize,
-    /// The same for a first unit whose loss nothing on the wire shows.
-    undetectable: usize,
-    /// Whole units, known to be whole, that did not come back.
-    missing: usize,
-    /// Whole units dropped because their start may be lost.
-    unknown: usize,
-    /// Units emitted though their start may be lost (they happened to be whole).
+    /// Units emitted whole with a report that their start is unproven.
     unproven: usize,
-    /// Units that lost a packet, or were dropped, without a report.
+    /// Units without their prefix because the capture's own first packet went:
+    /// nothing shows it.
+    unseen: usize,
+    /// Units dropped, or delivered with an unproven start, and not named; and
+    /// lost packets in no reported gap.
     unreported: usize,
-    /// Reports about a unit that was emitted.
+    /// Reports that contradict what came of the unit.
     false_reports: usize,
     wrong_sync: usize,
     bad_dts: usize,
@@ -336,6 +343,10 @@ struct Outcome {
     units: Vec<(u32, Vec<u8>, bool)>,
     /// Timestamps of units reported as dropped.
     dropped: BTreeSet<u32>,
+    /// Timestamps of units reported as delivered with an unproven start.
+    unproven: BTreeSet<u32>,
+    /// Whether the reader knows only the parameter sets a unit brings itself.
+    own_sets_only: bool,
     /// Packets inside a reported gap.
     in_gaps: BTreeSet<usize>,
 }
@@ -343,40 +354,62 @@ struct Outcome {
 impl Tally {
     fn add(&mut self, capture: &Capture, arrived: &[bool], outcome: &Outcome) {
         self.runs += 1;
-        let truth = truth(capture, arrived);
-        let by_timestamp: BTreeMap<u32, usize> = capture
-            .units
-            .iter()
-            .enumerate()
-            .map(|(n, u)| (u.timestamp, n))
-            .collect();
-        let mut emitted = BTreeSet::new();
+        let (wants, inner_losses) = truth(capture, arrived);
+        let mut emitted: BTreeMap<u32, (&[u8], bool)> = BTreeMap::new();
         for (ts, data, is_sync) in &outcome.units {
-            let n = by_timestamp[ts];
-            assert!(emitted.insert(n), "{}: unit {n} came twice", capture.name);
+            let twice = emitted.insert(*ts, (data, *is_sync));
+            assert!(twice.is_none(), "{}: {ts} came twice", capture.name);
+        }
+        for (&n, &want) in &wants {
             let unit = &capture.units[n];
-            if *data != unit.data {
-                if truth.undetectable == Some(n) {
-                    self.undetectable += 1;
-                } else {
-                    self.corrupt += 1;
-                    self.corrupt_sync += usize::from(*is_sync);
+            let ts = unit.timestamp;
+            let (dropped, unproven) = (
+                outcome.dropped.contains(&ts),
+                outcome.unproven.contains(&ts),
+            );
+            let Some((data, is_sync)) = emitted.remove(&ts) else {
+                match want {
+                    Want::Whole | Want::Unproven => self.whole_lost += 1,
+                    Want::From(_) | Want::Unseen(_) => self.without_prefix_lost += 1,
+                    Want::Dropped => {}
                 }
+                self.unreported += usize::from(!dropped);
+                self.false_reports += usize::from(unproven);
+                continue;
+            };
+            self.false_reports += usize::from(dropped);
+            let nals = match want {
+                Want::From(at) | Want::Unseen(at) => {
+                    nals_on_the_wire(capture.kind, &capture.packets[at..unit.packets.end])
+                }
+                _ => unit.nals.clone(),
+            };
+            if want == Want::Dropped || data != length_prefixed(&nals) {
+                self.corrupt += 1;
+                continue;
             }
-            self.wrong_sync += usize::from(*is_sync != unit.is_sync);
-            self.unproven += usize::from(truth.unknown.contains(&n));
-            self.false_reports += usize::from(outcome.dropped.contains(ts));
-        }
-        self.missing += truth.whole.difference(&emitted).count();
-        for &n in truth.unknown.union(&truth.damaged) {
-            if !emitted.contains(&n) {
-                self.unknown += usize::from(truth.unknown.contains(&n));
-                self.unreported +=
-                    usize::from(!outcome.dropped.contains(&capture.units[n].timestamp));
+            match want {
+                Want::From(_) => self.without_prefix += 1,
+                Want::Unseen(_) => self.unseen += 1,
+                Want::Unproven => self.unproven += 1,
+                Want::Whole | Want::Dropped => {}
             }
+            let reported = matches!(want, Want::From(_) | Want::Unproven);
+            self.unreported += usize::from(reported && !unproven);
+            // A late packet can show what `Unseen` says nothing shows.
+            let silent = want == Want::Whole;
+            self.false_reports += usize::from(silent && unproven);
+            // Every set the captures use is in their SDP, and never changes.
+            let kinds: BTreeSet<u8> = nals.iter().map(|nal| nal[0]).collect();
+            let brings_sets = match capture.kind {
+                RtpMediaKind::H265 => [0x40, 0x42, 0x44].iter().all(|kind| kinds.contains(kind)),
+                _ => [0x67, 0x68].iter().all(|kind| kinds.contains(kind)),
+            };
+            let can_start = !unproven || !outcome.own_sets_only || brings_sets;
+            self.wrong_sync += usize::from(is_sync != (unit.is_sync && can_start));
         }
-        self.unreported += truth
-            .inner_losses
+        self.corrupt += emitted.len();
+        self.unreported += inner_losses
             .iter()
             .filter(|n| !outcome.in_gaps.contains(n))
             .count();
@@ -401,6 +434,8 @@ fn stream(capture: &Capture, order: &[usize], tally: &mut Tally) -> Outcome {
     let mut outcome = Outcome {
         units: Vec::new(),
         dropped: BTreeSet::new(),
+        unproven: BTreeSet::new(),
+        own_sets_only: false,
         in_gaps: BTreeSet::new(),
     };
     let mut last_dts = i64::MIN;
@@ -427,6 +462,10 @@ fn stream(capture: &Capture, order: &[usize], tally: &mut Tally) -> Outcome {
                 let ts = u32::try_from(pts).expect("the first timestamp window");
                 assert!(outcome.dropped.insert(ts), "unit {ts} reported twice");
             }
+            RtpLossEvent::UnprovenAccessUnitStart { pts, .. } => {
+                let ts = u32::try_from(pts).expect("the first timestamp window");
+                assert!(outcome.unproven.insert(ts), "unit {ts} reported twice");
+            }
             _ => {}
         }
     }
@@ -436,25 +475,13 @@ fn stream(capture: &Capture, order: &[usize], tally: &mut Tally) -> Outcome {
 /// The whole-buffer `reassemble_reporting` of the capture's format.
 fn whole_buffer(capture: &Capture, order: &[usize]) -> Outcome {
     let packets: Vec<Vec<u8>> = order.iter().map(|&n| capture.packets[n].clone()).collect();
-    let prefixed = |nals: &[Vec<u8>]| {
-        nals.iter()
-            .flat_map(|nal| {
-                let mut out = u32::try_from(nal.len())
-                    .expect("len")
-                    .to_be_bytes()
-                    .to_vec();
-                out.extend_from_slice(nal);
-                out
-            })
-            .collect::<Vec<u8>>()
-    };
     let (units, damage): (Vec<_>, Vec<Damage>) = match capture.kind {
         RtpMediaKind::H265 => {
             let r = rtp_packet::payload::h265::reassemble_reporting(&packets).expect("reassemble");
             let units = r.units.iter();
             (
                 units
-                    .map(|u| (u.timestamp, prefixed(&u.nals), u.is_sync))
+                    .map(|u| (u.timestamp, length_prefixed(&u.nals), u.is_sync))
                     .collect(),
                 r.damage,
             )
@@ -464,7 +491,7 @@ fn whole_buffer(capture: &Capture, order: &[usize]) -> Outcome {
             let units = r.units.iter();
             (
                 units
-                    .map(|u| (u.timestamp, prefixed(&u.nals), u.is_sync))
+                    .map(|u| (u.timestamp, length_prefixed(&u.nals), u.is_sync))
                     .collect(),
                 r.damage,
             )
@@ -473,6 +500,8 @@ fn whole_buffer(capture: &Capture, order: &[usize]) -> Outcome {
     let mut outcome = Outcome {
         units,
         dropped: BTreeSet::new(),
+        unproven: BTreeSet::new(),
+        own_sets_only: true,
         in_gaps: BTreeSet::new(),
     };
     for report in &damage {
@@ -482,7 +511,11 @@ fn whole_buffer(capture: &Capture, order: &[usize]) -> Outcome {
         }
         if let Some(time) = report.location().media_time() {
             let ts = u32::try_from(time.start()).expect("a raw timestamp");
-            assert!(outcome.dropped.insert(ts), "unit {ts} reported twice");
+            let named = match report.severity() {
+                Severity::Informational => &mut outcome.unproven,
+                _ => &mut outcome.dropped,
+            };
+            assert!(named.insert(ts), "unit {ts} reported twice");
         }
     }
     outcome
@@ -496,7 +529,7 @@ fn without(capture: &Capture, lost: std::ops::Range<usize>) -> (Vec<usize>, Vec<
     (order, arrived)
 }
 
-/// `(capture, whole units given up as unknown when 1, 2 or 3 packets are lost
+/// `(capture, whole units reported as unproven when 1, 2 or 3 packets are lost
 /// together)`, summed over every position.
 ///
 /// One packet: each single-packet unit followed by another (the lost packet
@@ -506,7 +539,7 @@ fn without(capture: &Capture, lost: std::ops::Range<usize>) -> (Vec<usize>, Vec<
 ///
 /// Two or three packets: every unit but the first, once, when the loss ends
 /// right before it: nothing says whether it had an earlier packet.
-const UNKNOWN: [(&str, [usize; 3]); 5] = [
+const UNPROVEN: [(&str, [usize; 3]); 5] = [
     ("hevc/ffmpeg-hevc-bframes", [2, 74, 74]),
     ("hevc/gpac-hevc-bframes", [1, 74, 74]),
     ("ippp", [159, 179, 179]),
@@ -514,9 +547,20 @@ const UNKNOWN: [(&str, [usize; 3]); 5] = [
     ("ibbbp-nopyramid", [135, 179, 179]),
 ];
 
+/// Units that lost their parameter sets and nothing else: each IDR or IRAP
+/// picture but the first that has them in a packet of their own, once per run
+/// length (the loss ends with that packet). GPAC sends them in the SDP only.
+const WITHOUT_PREFIX: [(&str, [usize; 3]); 5] = [
+    ("hevc/ffmpeg-hevc-bframes", [2, 2, 2]),
+    ("hevc/gpac-hevc-bframes", [0, 0, 0]),
+    ("ippp", [3, 3, 3]),
+    ("ibbbp-pyramid", [3, 3, 3]),
+    ("ibbbp-nopyramid", [3, 3, 3]),
+];
+
 /// The one loss nothing on the wire shows: the first packet of the capture,
 /// parameter sets in an aggregation packet of their own.
-const UNDETECTABLE: [(&str, [usize; 3]); 5] = [
+const UNSEEN: [(&str, [usize; 3]); 5] = [
     ("hevc/ffmpeg-hevc-bframes", [1, 0, 0]),
     ("hevc/gpac-hevc-bframes", [0, 0, 0]),
     ("ippp", [1, 0, 0]),
@@ -545,8 +589,9 @@ fn every_adjacent_loss(run: impl Fn(&Capture, &[usize], &mut Tally) -> Outcome, 
             println!("{what} {} x{lost}: {tally:?}", capture.name);
             let want = Tally {
                 runs: capture.packets.len() + 1 - lost,
-                unknown: pinned(&UNKNOWN, &capture, lost),
-                undetectable: pinned(&UNDETECTABLE, &capture, lost),
+                unproven: pinned(&UNPROVEN, &capture, lost),
+                without_prefix: pinned(&WITHOUT_PREFIX, &capture, lost),
+                unseen: pinned(&UNSEEN, &capture, lost),
                 ..Tally::default()
             };
             if tally != want {
@@ -616,37 +661,28 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
             let start = order[0];
             late_starts += usize::from(arrived[..start].iter().any(|a| *a));
             arrived[..start].fill(false);
-            let mut tally = Tally::default();
-            let outcome = stream(capture, &order, &mut tally);
-            tally.add(capture, &arrived, &outcome);
-            let bad = Tally {
-                runs: 1,
-                unknown: tally.unknown,
-                undetectable: 0,
-                ..Tally::default()
+            let before = total;
+            let outcome = stream(capture, &order, &mut total);
+            total.add(capture, &arrived, &outcome);
+            let good = Tally {
+                runs: total.runs,
+                without_prefix: total.without_prefix,
+                unproven: total.unproven,
+                unseen: total.unseen,
+                ..before
             };
-            if tally != bad {
-                println!("{} seed {seed}: {tally:?}", capture.name);
+            if total != good {
+                println!("{} seed {seed}: {before:?} -> {total:?}", capture.name);
             }
-            total.runs += 1;
-            total.corrupt += tally.corrupt;
-            total.corrupt_sync += tally.corrupt_sync;
-            total.undetectable += tally.undetectable;
-            total.missing += tally.missing;
-            total.unknown += tally.unknown;
-            total.unproven += tally.unproven;
-            total.unreported += tally.unreported;
-            total.false_reports += tally.false_reports;
-            total.wrong_sync += tally.wrong_sync;
-            total.bad_dts += tally.bad_dts;
         }
     }
     println!("random: {total:?}, {late_starts} late starts");
-    assert!(late_starts > 0 && total.unknown > 0);
+    assert!(late_starts > 0 && total.unproven > 0 && total.without_prefix > 0);
     let want = Tally {
         runs: captures.len() * usize::try_from(SEEDS).expect("small"),
-        unknown: total.unknown,
-        undetectable: total.undetectable,
+        without_prefix: total.without_prefix,
+        unproven: total.unproven,
+        unseen: total.unseen,
         ..Tally::default()
     };
     assert_eq!(total, want);
@@ -810,25 +846,30 @@ fn synthetic(reorder_depth: usize, max_au_bytes: usize) -> RtpStreamDepacketiser
     )
 }
 
-/// The timestamps emitted and the timestamps reported dropped. A packet the
-/// depacketiser refuses is an error the caller continues past.
-fn timestamps(mut depack: RtpStreamDepacketiser, packets: &[Vec<u8>]) -> (Vec<i64>, Vec<i64>) {
+/// The timestamps emitted, dropped, and emitted with an unproven start.
+type Timestamps = (Vec<i64>, Vec<i64>, Vec<i64>);
+
+/// Run `packets`. One the depacketiser refuses is an error the caller continues
+/// past.
+fn timestamps(mut depack: RtpStreamDepacketiser, packets: &[Vec<u8>]) -> Timestamps {
     let mut samples = Vec::new();
     for packet in packets {
         samples.extend(depack.push(TRACK, packet).unwrap_or_default());
     }
     samples.extend(depack.flush(TRACK).expect("flush"));
-    let mut dropped = Vec::new();
+    let (mut dropped, mut unproven) = (Vec::new(), Vec::new());
     while let Some(event) = depack.poll_loss_event() {
-        if let RtpLossEvent::DroppedAccessUnit { pts, .. } = event {
-            dropped.push(pts);
+        match event {
+            RtpLossEvent::DroppedAccessUnit { pts, .. } => dropped.push(pts),
+            RtpLossEvent::UnprovenAccessUnitStart { pts, .. } => unproven.push(pts),
+            _ => {}
         }
     }
     let emitted = samples
         .iter()
         .map(|s| s.timing.and_then(|t| t.pts()).expect("pts"))
         .collect();
-    (emitted, dropped)
+    (emitted, dropped, unproven)
 }
 
 const ROOMY: usize = 1 << 20;
@@ -839,7 +880,7 @@ fn the_only_whole_unit_before_a_cut_one_is_emitted() {
     let packets = [slice(0, 0, true, true), slice(1, 3000, false, true)];
     assert_eq!(
         timestamps(synthetic(4, ROOMY), &packets),
-        (vec![0], vec![3000])
+        (vec![0], vec![3000], vec![])
     );
 }
 
@@ -847,43 +888,44 @@ fn the_only_whole_unit_before_a_cut_one_is_emitted() {
 /// its sequence number: set, it ended its unit and the next one is whole.
 #[test]
 fn a_packet_that_arrives_cut_short_still_says_whether_it_ended_its_unit() {
-    let whole = |tail: &[u8]| {
-        vec![
+    let run = |cut: &[u8], next_is_first: bool, also_lost: Option<usize>| {
+        let mut packets = vec![
             slice(0, 0, true, true),
             slice(1, 3000, false, true),
             slice(2, 3000, false, false),
-            tail.to_vec(),
-            slice(4, 6000, true, true),
+            cut.to_vec(),
+            slice(4, 6000, true, next_is_first),
             slice(5, 9000, true, true),
-        ]
+        ];
+        if let Some(at) = also_lost {
+            packets.remove(at);
+        }
+        timestamps(synthetic(4, ROOMY), &packets)
     };
     let ended = slice(3, 3000, true, false);
     let began = slice(3, 6000, false, true);
     for len in [2, 4, 11] {
-        let both = (vec![0, 6000, 9000], vec![3000]);
-        assert_eq!(timestamps(synthetic(4, ROOMY), &whole(&ended[..len])), both);
-        let neither = (vec![0, 9000], vec![3000, 6000]);
         assert_eq!(
-            timestamps(synthetic(4, ROOMY), &whole(&began[..len])),
-            neither,
-            "a clear marker, {len} octets"
+            run(&ended[..len], true, None),
+            (vec![0, 6000, 9000], vec![3000], vec![])
+        );
+        assert_eq!(
+            run(&began[..len], false, None),
+            (vec![0, 9000], vec![3000, 6000], vec![]),
+            "the lost packet held the first slice, {len} octets"
+        );
+        assert_eq!(
+            run(&began[..len], true, None),
+            (vec![0, 6000, 9000], vec![3000], vec![6000]),
+            "it held something else of that unit, {len} octets"
         );
     }
     // Two packets missing, the last of them cut short: only its own number shows
     // that it is the one before the next unit.
-    let two_lost = |cut: Vec<u8>| {
-        let mut packets = whole(&cut);
-        packets.remove(2);
-        timestamps(synthetic(4, ROOMY), &packets)
-    };
-    assert_eq!(
-        two_lost(ended[..4].to_vec()),
-        (vec![0, 6000, 9000], vec![3000])
-    );
-    assert_eq!(
-        two_lost(ended[..2].to_vec()),
-        (vec![0, 9000], vec![3000, 6000])
-    );
+    let whole = (vec![0, 6000, 9000], vec![3000], vec![]);
+    assert_eq!(run(&ended[..4], true, Some(2)), whole);
+    let unproven = (vec![0, 6000, 9000], vec![3000], vec![6000]);
+    assert_eq!(run(&ended[..2], true, Some(2)), unproven);
 }
 
 #[test]
@@ -899,38 +941,37 @@ fn a_source_that_ends_inside_a_unit_does_not_deliver_it() {
     ];
     assert_eq!(
         timestamps(synthetic(4, ROOMY), &packets),
-        (vec![0, 6000, 12_000], vec![3000, 9000]),
+        (vec![0, 6000, 12_000], vec![3000, 9000], vec![]),
         "3000 lost its end with its source, 9000 was joined inside"
     );
 }
 
-/// RFC 3550 §A.1 discards the packet that announces a renumbering, so the unit
-/// it began cannot be delivered; one it ended, or a unit of its own, costs the
-/// next one nothing.
+/// RFC 3550 §A.1 discards the packet that announces a renumbering. The unit it
+/// began is delivered only if its first slice was not in it; one it ended, or a
+/// unit of its own, costs the next one nothing.
 #[test]
 fn a_renumbered_source_does_not_begin_with_a_beheaded_unit() {
     let before = [0u16, 1, 2, 3].map(|n| slice(5000 + n, u32::from(n) * 3000, true, true));
-    let after = |first_ts: u32, first_marker: bool| {
+    let after = |first_ts: u32, first_marker: bool, next_is_first: bool| {
         let mut packets = before.to_vec();
         packets.extend([
             slice(9, first_ts, first_marker, true),
-            slice(10, 90_000, true, true),
+            slice(10, 90_000, true, next_is_first),
             slice(11, 93_000, true, true),
         ]);
         timestamps(synthetic(4, ROOMY), &packets)
     };
+    let whole = vec![0, 3000, 6000, 9000, 90_000, 93_000];
     assert_eq!(
-        after(90_000, false),
-        (vec![0, 3000, 6000, 9000, 93_000], vec![90_000])
+        after(90_000, false, false),
+        (vec![0, 3000, 6000, 9000, 93_000], vec![90_000], vec![])
     );
     assert_eq!(
-        after(87_000, true),
-        (vec![0, 3000, 6000, 9000, 90_000, 93_000], vec![])
+        after(90_000, false, true),
+        (whole.clone(), vec![], vec![90_000])
     );
-    assert_eq!(
-        after(87_000, false),
-        (vec![0, 3000, 6000, 9000, 90_000, 93_000], vec![])
-    );
+    assert_eq!(after(87_000, true, true), (whole.clone(), vec![], vec![]));
+    assert_eq!(after(87_000, false, true), (whole, vec![], vec![]));
 }
 
 /// The rest of a unit that outgrew the caller's bound is not a unit of its own,
@@ -947,7 +988,7 @@ fn a_unit_over_the_bound_takes_its_rest_and_nothing_else() {
         slice(5, 6000, true, true),
         slice(6, 9000, true, true),
     ];
-    let want = (vec![0, 6000, 9000], vec![]);
+    let want = (vec![0, 6000, 9000], vec![], vec![]);
     assert_eq!(timestamps(synthetic(8, bound), &in_order), want);
     // Packet 1 last: it releases the other five at once.
     let mut late = in_order.to_vec();
@@ -957,12 +998,12 @@ fn a_unit_over_the_bound_takes_its_rest_and_nothing_else() {
 }
 
 /// A packet from before the first one received shows that the first unit lacks
-/// its start, if it is of that unit.
+/// something, if it is of that unit. Without its first slice the unit goes.
 #[test]
-fn a_late_packet_from_before_the_first_shows_the_first_unit_is_beheaded() {
-    let run = |late: Vec<u8>| {
+fn a_late_packet_from_before_the_first_shows_the_first_unit_is_incomplete() {
+    let run = |first_is_first: bool, late: Vec<u8>| {
         let packets = [
-            slice(10, 3000, false, true),
+            slice(10, 3000, false, first_is_first),
             late,
             slice(11, 3000, true, false),
             slice(12, 6000, true, true),
@@ -970,16 +1011,21 @@ fn a_late_packet_from_before_the_first_shows_the_first_unit_is_beheaded() {
         ];
         timestamps(synthetic(4, ROOMY), &packets)
     };
+    let whole = vec![3000, 6000, 9000];
     assert_eq!(
-        run(slice(9, 3000, false, true)),
-        (vec![6000, 9000], vec![3000])
+        run(false, slice(9, 3000, false, true)),
+        (vec![6000, 9000], vec![3000], vec![])
     );
     assert_eq!(
-        run(slice(9, 0, true, true)),
-        (vec![3000, 6000, 9000], vec![])
+        run(true, slice(9, 3000, false, true)),
+        (whole.clone(), vec![], vec![3000])
+    );
+    assert_eq!(
+        run(true, slice(9, 0, true, true)),
+        (whole.clone(), vec![], vec![])
     );
     let duplicate = slice(10, 3000, false, true);
-    assert_eq!(run(duplicate), (vec![3000, 6000, 9000], vec![]));
+    assert_eq!(run(true, duplicate), (whole, vec![], vec![]));
 }
 
 /// An AAC packet of whole access units depends on no other, so one lost packet
@@ -1012,6 +1058,176 @@ fn a_lost_aac_packet_does_not_cost_the_next_one() {
     );
     assert_eq!(
         timestamps(depack, &packets),
-        (vec![0, 1024, 3072, 4096, 5120], vec![])
+        (vec![0, 1024, 3072, 4096, 5120], vec![], vec![])
     );
+}
+
+/// Whether each random-access picture the capture has comes back as a sync
+/// sample when the packets of `lost` are missing. `None` for one that does not.
+fn sync_flags(
+    capture: &Capture,
+    depack: &mut RtpStreamDepacketiser,
+    packets: &[Vec<u8>],
+    lost: &[usize],
+) -> Vec<Option<bool>> {
+    let mut samples = Vec::new();
+    for (n, packet) in packets.iter().enumerate() {
+        if !lost.contains(&n) {
+            samples.extend(depack.push(TRACK, packet).expect("push"));
+        }
+    }
+    samples.extend(depack.flush(TRACK).expect("flush"));
+    let random_access = capture.units.iter().filter(|unit| unit.is_sync);
+    random_access
+        .map(|unit| {
+            samples
+                .iter()
+                .find(|s| s.timing.and_then(|t| t.pts()) == Some(i64::from(unit.timestamp)))
+                .map(|s| s.flags.is_sync)
+        })
+        .collect()
+}
+
+/// A picture that lost its parameter sets is a sync sample only while the sets a
+/// consumer holds are the ones it needs.
+#[test]
+fn a_picture_without_its_parameter_sets_is_a_sync_sample_only_if_the_track_has_them() {
+    for capture in captures() {
+        let sets: Vec<usize> = capture
+            .units
+            .iter()
+            .filter(|unit| unit.is_sync)
+            .map(|unit| unit.packets.start)
+            .collect();
+        if capture.name.contains("gpac") {
+            continue; // Its parameter sets are in the SDP only.
+        }
+        let encoding = match capture.kind {
+            RtpMediaKind::H265 => "H265",
+            _ => "H264",
+        };
+        let depacketiser = |config: CodecConfig| {
+            RtpStreamDepacketiser::new(
+                vec![RtpStreamTrack::new(
+                    TRACK,
+                    capture.kind,
+                    config,
+                    transmux::VIDEO_CLOCK_TIMESCALE,
+                )],
+                test_harness::collect::rtp_limits(),
+            )
+        };
+        let pending = || config_without_parameter_sets(encoding);
+        let count = sets.len();
+        assert!(count >= 3, "{}", capture.name);
+        let all_but = |n: usize, flag: Option<bool>| {
+            let mut flags = vec![Some(true); count];
+            flags[n] = flag;
+            flags
+        };
+        let whole = vec![Some(true); count];
+        let packets = &capture.packets;
+        let run = |config, packets: &[Vec<u8>], lost: &[usize]| {
+            sync_flags(&capture, &mut depacketiser(config), packets, lost)
+        };
+
+        // From the SDP, or from an earlier picture.
+        assert_eq!(run(capture.config.clone(), packets, &sets[1..2]), whole);
+        assert_eq!(run(pending(), packets, &sets[1..2]), whole);
+
+        // Joined inside the first picture: no set has arrived when the second
+        // one comes without its own.
+        let mut lost: Vec<usize> = (0..=sets[0] + 1).collect();
+        lost.push(sets[1]);
+        let mut want = all_but(1, Some(false));
+        want[0] = None;
+        assert_eq!(run(pending(), packets, &lost), want, "{}", capture.name);
+
+        // The second picture brings another picture parameter set of the same id;
+        // the third loses its own. A decoder that starts there would use the
+        // configuration's.
+        let mut changed = packets.clone();
+        let last_set = changed[sets[1]].len() - 2;
+        changed[sets[1]][last_set] ^= 0x10;
+        let flags = run(capture.config.clone(), &changed, &sets[2..3]);
+        assert_eq!(flags, all_but(2, Some(false)), "{}", capture.name);
+    }
+}
+
+/// What a muxer makes of a sync sample that brings no parameter sets: MPEG-TS
+/// puts the configuration's in front of it, so a receiver can start there.
+#[test]
+fn a_sync_sample_without_its_sets_is_a_ts_random_access_point() {
+    for capture in captures() {
+        let sets: Vec<usize> = capture
+            .units
+            .iter()
+            .filter(|unit| unit.is_sync)
+            .map(|unit| unit.packets.start)
+            .collect();
+        let mut depack = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TRACK,
+                capture.kind,
+                capture.config.clone(),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+            )],
+            test_harness::collect::rtp_limits(),
+        );
+        let mut samples = Vec::new();
+        for (n, packet) in capture.packets.iter().enumerate() {
+            if n != sets[1] {
+                samples.extend(depack.push(TRACK, packet).expect("push"));
+            }
+        }
+        samples.extend(depack.flush(TRACK).expect("flush"));
+        let track = transmux::TrackSpec::new(
+            TRACK,
+            transmux::VIDEO_CLOCK_TIMESCALE,
+            capture.config.clone(),
+        );
+        let ts = ts_of(track, samples);
+        let back = test_harness::collect::media_from_ts(&ts).expect("demux");
+        let kinds: &[u8] = match capture.kind {
+            RtpMediaKind::H265 => &[0x40, 0x42, 0x44],
+            _ => &[0x67, 0x68],
+        };
+        let mut points = 0;
+        for sample in back.tracks[0].samples.iter().filter(|s| s.flags.is_sync) {
+            let nals = broadcast_bitstream::annexb::iter_length_prefixed_nals(&sample.data)
+                .expect("NAL units");
+            for kind in kinds {
+                assert!(nals.iter().any(|nal| nal[0] == *kind), "{}", capture.name);
+            }
+            points += 1;
+        }
+        let lost_a_slice = usize::from(capture.name.contains("gpac"));
+        assert_eq!(points, sets.len() - lost_a_slice, "{}", capture.name);
+    }
+}
+
+fn ts_of(track: transmux::TrackSpec, samples: Vec<transmux::Sample>) -> Vec<u8> {
+    use broadcast_core::stage::{Instant, Stage};
+    use transmux::mux_stage::{MuxInput, MuxOutput};
+    let mut stage =
+        transmux::TsMuxStage::new(None, u64::MAX, test_harness::limits::ts_max_pcr_fill());
+    let id = track.track_id;
+    let mut out = Vec::new();
+    let mut inputs = vec![MuxInput::Track(Box::new(track))];
+    inputs.extend(
+        samples
+            .into_iter()
+            .map(|sample| MuxInput::Sample { track: id, sample }),
+    );
+    for input in inputs {
+        stage.feed(input, Instant::ZERO).expect("feed");
+        while let Some(MuxOutput::Bytes(bytes)) = stage.poll() {
+            out.extend_from_slice(&bytes);
+        }
+    }
+    stage.finish().expect("finish");
+    while let Some(MuxOutput::Bytes(bytes)) = stage.poll() {
+        out.extend_from_slice(&bytes);
+    }
+    out
 }

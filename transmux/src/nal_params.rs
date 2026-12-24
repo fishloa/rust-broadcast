@@ -534,7 +534,7 @@ mod tests {
         let (sps, pps_out) = avc_access_unit_parameter_sets(&au);
         assert_eq!(
             sps,
-            alloc::vec![AvcSequenceParameterSet::new(REAL_AVC_SPS.to_vec())]
+            alloc::vec![AvcSequenceParameterSet::new(REAL_AVC_SPS.to_vec()).into()]
         );
         assert_eq!(
             pps_out,
@@ -756,9 +756,10 @@ mod tests {
                 nals.push(hevc_pps(id, round));
             }
         }
-        let sets = ParameterSets::from_access_unit(&length_prefixed_au(
-            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-        ));
+        let sets = ParameterSets::from_access_unit(
+            NalCodec::Hevc,
+            &length_prefixed_au(&nals.iter().map(Vec::as_slice).collect::<Vec<_>>()),
+        );
         assert_eq!(sets.vps.kept.len(), 16);
         assert_eq!(sets.sps.kept.len(), 16);
         assert_eq!(sets.pps.kept.len(), 64);
@@ -777,9 +778,10 @@ mod tests {
         nals.push(hevc_pps(64, 0));
         nals.push(hevc_sps(16, 0));
         nals.push(alloc::vec![0x42]);
-        let sets = ParameterSets::from_access_unit(&length_prefixed_au(
-            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-        ));
+        let sets = ParameterSets::from_access_unit(
+            NalCodec::Hevc,
+            &length_prefixed_au(&nals.iter().map(Vec::as_slice).collect::<Vec<_>>()),
+        );
         assert!(sets.vps.is_empty() && sets.sps.is_empty() && sets.pps.is_empty());
     }
 
@@ -791,9 +793,10 @@ mod tests {
             hevc_pps(5, 1),
             hevc_pps(63, 0),
         ];
-        let sets = ParameterSets::from_access_unit(&length_prefixed_au(
-            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-        ));
+        let sets = ParameterSets::from_access_unit(
+            NalCodec::Hevc,
+            &length_prefixed_au(&nals.iter().map(Vec::as_slice).collect::<Vec<_>>()),
+        );
         let kept: Vec<(u8, u8)> = sets
             .pps
             .kept
@@ -801,5 +804,62 @@ mod tests {
             .map(|(id, nal)| (*id, *nal.last().expect("tail")))
             .collect();
         assert_eq!(kept, [(5, 1), (2, 0), (63, 0)]);
+    }
+
+    /// SPS 0 and PPS 0 and 1, the latter with SPS 0; an IDR slice of each PPS.
+    #[cfg(feature = "rtp")]
+    const PPS_0: &[u8] = &[0x68, 0xEE, 0x3C, 0x80];
+    #[cfg(feature = "rtp")]
+    const PPS_1: &[u8] = &[0x68, 0x5B, 0x8F, 0x20];
+    #[cfg(feature = "rtp")]
+    const PPS_0_OF_SPS_1: &[u8] = &[0x68, 0xA7, 0x8F, 0x20];
+    #[cfg(feature = "rtp")]
+    const IDR_OF_PPS_0: &[u8] = &[0x65, 0x88, 0x84];
+    #[cfg(feature = "rtp")]
+    const IDR_OF_PPS_1: &[u8] = &[0x65, 0x88, 0x44];
+
+    #[cfg(feature = "rtp")]
+    #[test]
+    fn a_consumer_starts_only_where_it_has_every_set_the_slices_name() {
+        assert_eq!(broadcast_bitstream::avc_sps_id(REAL_AVC_SPS), Some(0));
+        assert_eq!(broadcast_bitstream::avc_pps_ids(PPS_0), Some((0, 0)));
+        assert_eq!(broadcast_bitstream::avc_pps_ids(PPS_1), Some((1, 0)));
+        assert_eq!(
+            broadcast_bitstream::avc_pps_ids(PPS_0_OF_SPS_1),
+            Some((0, 1))
+        );
+        let slice_pps = broadcast_bitstream::avc_slice_pps_id;
+        assert_eq!(slice_pps(IDR_OF_PPS_0), Some(0));
+        assert_eq!(slice_pps(IDR_OF_PPS_1), Some(1));
+
+        let config = CodecConfig::Avc {
+            config: broadcast_bitstream::avc_config_from_sps_pps(
+                alloc::vec![AvcSequenceParameterSet::new(REAL_AVC_SPS.to_vec()).into()],
+                alloc::vec![AvcPictureParameterSet::new(PPS_0.to_vec()).into()],
+            )
+            .expect("record"),
+            width: 0,
+            height: 0,
+        };
+        let mut sets = TrackParameterSets::default();
+        sets.configure(&config);
+        let starts = |sets: &TrackParameterSets, nals: &[&[u8]]| {
+            sets.can_start_at(&config, &length_prefixed_au(nals))
+        };
+        assert!(starts(&sets, &[IDR_OF_PPS_0]));
+        assert!(!starts(&sets, &[IDR_OF_PPS_1]), "never stated");
+        assert!(!starts(&sets, &[IDR_OF_PPS_0, IDR_OF_PPS_1]), "one of two");
+        assert!(starts(&sets, &[PPS_1, IDR_OF_PPS_1]), "brought along");
+        assert!(!starts(&sets, &[PPS_0_OF_SPS_1, IDR_OF_PPS_0]), "no SPS 1");
+        assert!(!starts(&sets, &[&[0x61, 0x88, 0x84]]), "not an IDR picture");
+
+        // In force, but not in the configuration a consumer starts from.
+        sets.delivered(&config, &length_prefixed_au(&[PPS_1, IDR_OF_PPS_1]));
+        assert!(!starts(&sets, &[IDR_OF_PPS_1]));
+        assert!(starts(&sets, &[IDR_OF_PPS_0]));
+        sets.delivered(&config, &length_prefixed_au(&[PPS_0_OF_SPS_1]));
+        assert!(!starts(&sets, &[IDR_OF_PPS_0]), "PPS 0 was replaced");
+        sets.delivered(&config, &length_prefixed_au(&[PPS_0]));
+        assert!(starts(&sets, &[IDR_OF_PPS_0]), "and put back");
     }
 }

@@ -331,23 +331,70 @@ fn a_gap_after_a_finished_fragment_run_costs_the_unit_whose_marker_it_took() {
 /// A payload that cannot be read closes the FU run it interrupted: a later gap, with no run
 /// and no unit open, is not charged to it.
 #[test]
-fn a_gap_between_units_is_reported_with_the_unit_it_may_have_beheaded() {
+fn a_gap_after_a_discarded_fragment_run_costs_no_unit_and_is_reported() {
     let packets = [
         rtp(1, 200, false, &[0x62, 0x01, 0x93, 0x81]),
         rtp(2, 200, false, &[0x26]),
         rtp(3, 300, true, &AFTER),
         rtp(5, 400, true, &BEFORE),
-        rtp(6, 500, true, &AFTER),
     ];
     let reassembly = run(&packets);
     assert_eq!(
         units(&reassembly),
         [
             (300, false, vec![AFTER.to_vec()]),
-            (500, false, vec![AFTER.to_vec()])
+            (400, false, vec![BEFORE.to_vec()])
         ]
     );
-    assert_eq!(ordinals(&reassembly), [Some(1), Some(3)]);
+    let reports: Vec<_> = reassembly
+        .damage
+        .iter()
+        .map(|d| (d.kind(), d.severity(), d.location().ordinal()))
+        .collect();
+    assert_eq!(
+        reports,
+        [
+            (DamageKind::MediaUnitDropped, Severity::Degraded, Some(1)),
+            (DamageKind::MediaUnitDropped, Severity::Degraded, Some(3)),
+            (
+                DamageKind::MediaUnitDamaged,
+                Severity::Informational,
+                Some(3)
+            ),
+        ],
+        "the discarded unit, the lost packet, and the unit it may have been part of"
+    );
+}
+
+/// As for H.264; a unit that brings its VPS, SPS and PPS is a random-access
+/// point whatever went before.
+#[test]
+fn a_unit_with_an_unproven_start_is_judged_by_its_slices() {
+    const IDR: &[u8] = &[0x26, 0x01, 0x80];
+    const LATER_IDR: &[u8] = &[0x26, 0x01, 0x40];
+    const VPS: &[u8] = &[0x40, 0x01, 0x0C];
+    const SPS: &[u8] = &[0x42, 0x01, 0x01];
+    const PPS: &[u8] = &[0x44, 0x01, 0xC1];
+    for (nals, want) in [
+        (&[IDR][..], Some(false)),
+        (&[IDR, LATER_IDR], Some(false)),
+        (&[VPS, SPS, PPS, IDR], Some(true)),
+        (&[SPS, PPS, IDR], Some(false)),
+        (&[VPS, PPS, IDR], Some(false)),
+        (&[VPS, SPS, IDR], Some(false)),
+        (&[LATER_IDR], None),
+        (&[PPS, LATER_IDR], None),
+        (&[&[0x26, 0x01], LATER_IDR], None),
+        (&[VPS, SPS, PPS], None),
+    ] {
+        let mut packets = vec![rtp(1, 100, true, &BEFORE)];
+        for (n, nal) in nals.iter().enumerate() {
+            packets.push(rtp(3 + n as u16, 200, n + 1 == nals.len(), nal));
+        }
+        let reassembly = run(&packets);
+        let unit = reassembly.units.get(1);
+        assert_eq!(unit.map(|au| au.is_sync), want, "{nals:02X?}");
+    }
 }
 
 #[test]

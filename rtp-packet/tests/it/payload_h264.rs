@@ -306,10 +306,10 @@ fn a_gap_that_costs_an_access_unit_is_reported_and_a_clean_run_is_not() {
     assert_eq!(reassembly.damage[0].location().ordinal(), Some(1));
 }
 
-/// Without markers nothing tells the end of one unit from the start of the
-/// next, so a gap between two costs both; units clear of it come back.
+/// Without markers nothing says whether the unit before a gap lost its end, so
+/// it goes; the one after it has its first slice and comes back, reported.
 #[test]
-fn a_gap_in_a_marker_less_stream_costs_the_units_on_both_sides() {
+fn a_gap_in_a_marker_less_stream_costs_the_unit_before_it() {
     let packets = [
         rtp(1, 1, false, &[0x61, 0x81]),
         rtp(2, 2, false, &[0x61, 0x82]),
@@ -318,8 +318,84 @@ fn a_gap_in_a_marker_less_stream_costs_the_units_on_both_sides() {
     ];
     let reassembly = reassemble_reporting(&packets).expect("reassemble");
     let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
-    assert_eq!(timestamps, [1, 4]);
+    assert_eq!(timestamps, [1, 3, 4]);
     assert_eq!(named_timestamps(&reassembly.damage), [Some(2), Some(3)]);
+    let severities: Vec<Severity> = reassembly.damage.iter().map(|d| d.severity()).collect();
+    assert_eq!(severities, [Severity::Degraded, Severity::Informational]);
+}
+
+/// What a unit after a gap must have to be delivered, and when it is a
+/// random-access point.
+#[test]
+fn a_unit_with_an_unproven_start_is_judged_by_its_slices() {
+    const IDR: &[u8] = &[0x65, 0x88];
+    const LATER_IDR: &[u8] = &[0x65, 0x48];
+    const SPS: &[u8] = &[0x67, 0x64];
+    const PPS: &[u8] = &[0x68, 0xEE];
+    const SEI: &[u8] = &[0x06, 0x05];
+    for (nals, want) in [
+        (&[IDR][..], Some(false)),
+        (&[IDR, LATER_IDR], Some(false)),
+        (&[SPS, PPS, IDR], Some(true)),
+        (&[PPS, IDR], Some(false)),
+        (&[SPS, IDR], Some(false)),
+        (&[SEI, IDR], Some(false)),
+        (&[LATER_IDR], None),
+        (&[LATER_IDR, IDR], None),
+        (&[SEI, LATER_IDR], None),
+        (&[&[0x65], LATER_IDR], None),
+        (&[&[0x44, 0x80], IDR], None),
+        (&[SPS, PPS], None),
+    ] {
+        let mut packets = vec![rtp(1, 1, true, &[0x61, 0x81])];
+        for (n, nal) in nals.iter().enumerate() {
+            packets.push(rtp(3 + n as u16, 2, n + 1 == nals.len(), nal));
+        }
+        let reassembly = reassemble_reporting(&packets).expect("reassemble");
+        let unit = reassembly.units.get(1);
+        assert_eq!(unit.map(|au| au.is_sync), want, "{nals:02X?}");
+        if let Some(unit) = unit {
+            assert_eq!(unit.nals, nals);
+        }
+        let report = reassembly.damage.last().expect("a report");
+        assert_eq!(
+            report.location().media_time().map(|time| time.start()),
+            Some(2)
+        );
+        let severity = match want {
+            Some(_) => Severity::Informational,
+            None => Severity::Degraded,
+        };
+        assert_eq!(report.severity(), severity, "{nals:02X?}");
+    }
+}
+
+/// Arbitrary slice order (Baseline): without a loss no unit goes, the first one
+/// included; at the start of the input a unit without its picture's first slice
+/// does.
+#[test]
+fn slices_in_any_order_cost_nothing_without_a_loss() {
+    let first = [0x65, 0x88];
+    let later = [0x65, 0x48];
+    let ordered = [
+        rtp(1, 1, false, &later),
+        rtp(2, 1, true, &first),
+        rtp(3, 2, false, &later),
+        rtp(4, 2, true, &first),
+        rtp(5, 3, false, &first),
+        // One packet lost here: the marked end of 3.
+        rtp(7, 4, false, &later),
+        rtp(8, 4, true, &first),
+    ];
+    let reassembly = reassemble_reporting(&ordered).expect("reassemble");
+    let timestamps: Vec<u32> = reassembly.units.iter().map(|au| au.timestamp).collect();
+    assert_eq!(timestamps, [1, 2, 4]);
+    assert_eq!(named_timestamps(&reassembly.damage), [Some(3)]);
+
+    let joined = [rtp(1, 1, true, &later), rtp(2, 2, true, &first)];
+    let reassembly = reassemble_reporting(&joined).expect("reassemble");
+    assert_eq!(reassembly.units.len(), 1);
+    assert_eq!(named_timestamps(&reassembly.damage), [Some(1)]);
 }
 
 #[test]
@@ -356,16 +432,16 @@ fn the_payload_says_where_it_sits_in_its_unit() {
         (&[0x67, 0x64], MayOpen),
         (&[0x06, 0x05], MayOpen),
         (&[0x65, 0x88], MayOpen),
-        (&[0x65, 0x48], Continues),
+        (&[0x65, 0x48], MayOpen),
         (&[0x41, 0x9A], MayOpen),
-        (&[0x41, 0x7A], Continues),
-        (&[0x42, 0x7A], Continues),
+        (&[0x41, 0x7A], MayOpen),
+        (&[0x42, 0x7A], MayOpen),
         (&[0x43, 0x80], Continues),
         (&[0x44, 0x80], Continues),
         (&[0x18, 0, 2, 0x67, 0x64], MayOpen),
-        (&[0x18, 0, 2, 0x41, 0x48], Continues),
+        (&[0x18, 0, 2, 0x43, 0x48], Continues),
         (&[0x7C, 0x85, 0x88], MayOpen),
-        (&[0x7C, 0x85, 0x48], Continues),
+        (&[0x7C, 0x85, 0x48], MayOpen),
         (&[0x7C, 0x05, 0x88], Continues),
         (&[0x7C, 0x45, 0x88], Continues),
         (&[0x7C], MayOpen),
@@ -412,8 +488,8 @@ fn a_gap_before_a_delimiter_is_reported_and_costs_nothing() {
         rtp(4, 3, true, &[0x61, 0x83]),
     ];
     let reassembly = reassemble_reporting(&packets).expect("reassemble");
-    assert_eq!(reassembly.units.len(), 1);
-    assert_eq!(named_timestamps(&reassembly.damage), [Some(3)]);
+    assert_eq!(reassembly.units.len(), 2);
+    assert_eq!(named_timestamps(&reassembly.damage), [None, Some(3)]);
 }
 
 /// A sender that breaks a fragment run off without a sequence gap damages the
