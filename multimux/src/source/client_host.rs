@@ -321,6 +321,10 @@ impl SessionStep {
                 ConfigField::RoutesInput,
                 format!("{}: {}: {e}", labels.what, field.name()),
             ),
+            Error::UnsupportedRtpMode(mode) => crate::config::invalid(
+                ConfigField::RoutesInput,
+                format!("{}: unsupported RTP mode ({mode})", labels.what),
+            ),
             other => MultimuxError::Connect {
                 reason: format!("{}: {other}", labels.what),
             },
@@ -1183,6 +1187,46 @@ mod tests {
             matches!(
                 &error,
                 MultimuxError::ConfigInvalid { field, .. } if *field == ConfigField::RoutesInput
+            ),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_fixed_sdp_in_an_unsupported_rtp_mode_is_a_config_error_not_a_retried_connect() {
+        let mut config = broadcast_client::Config::for_profile(
+            broadcast_core::Profile::Server,
+            broadcast_client::SourceKind::Auto,
+        )
+        .into_relay();
+        config.kind = broadcast_client::SourceKind::Rtp;
+        config.udp.sdp = Some(
+            "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 5004 RTP/AVP 96\r\n\
+             a=rtpmap:96 H265/90000\r\na=fmtp:96 sprop-max-don-diff=2\r\n"
+                .to_string(),
+        );
+        let labels = SessionLabels::new("rtp", crate::source::default_timeouts());
+        let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(std::time::Duration::from_secs(1))
+                .with_part_target(Duration::from_millis(250))
+                .with_window_segments(8),
+        ));
+        let error = SessionStep::open(
+            "rtp://127.0.0.1:5004",
+            config,
+            None,
+            labels,
+            route_handle,
+            false,
+        )
+        .err()
+        .expect("the session refuses the SDP");
+        assert!(
+            matches!(
+                &error,
+                MultimuxError::ConfigInvalid { field, reason }
+                    if *field == ConfigField::RoutesInput && reason.contains("sprop-max-don-diff")
             ),
             "{error:?}"
         );
