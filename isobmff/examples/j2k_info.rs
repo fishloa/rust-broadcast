@@ -7,16 +7,21 @@
 
 mod support;
 
+use std::path::Path;
+
+use broadcast_common::bounded::{Limit, read_file_bounded};
 use isobmff::ItemType;
 use isobmff::image::ItemProperty;
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
+
+const FILE_LIMIT: Limit = Limit::new("still image", 16 * 1024 * 1024);
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let Some(path) = std::env::args().nth(1) else {
         eprintln!("usage: j2k_info <FILE>");
         std::process::exit(2);
     };
-    let bytes = std::fs::read(&path)?;
+    let bytes = read_file_bounded(Path::new(&path), FILE_LIMIT)?;
     let image = load(&bytes)?;
     if let Some(brands) = image.brands() {
         println!(

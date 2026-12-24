@@ -602,6 +602,7 @@ impl Serialize for CammSample {
                 }
             }
             CammPacket::Gps(gps) => {
+                let [east, north, up] = gps.velocity;
                 writer.u64_le(gps.time_gps_epoch.to_bits(), "CAMM time_gps_epoch")?;
                 writer.i32_le(gps.fix_type.value(), "CAMM gps_fix_type")?;
                 writer.u64_le(gps.latitude.to_bits(), "CAMM latitude")?;
@@ -610,9 +611,9 @@ impl Serialize for CammSample {
                     gps.altitude,
                     gps.horizontal_accuracy,
                     gps.vertical_accuracy,
-                    gps.velocity[0],
-                    gps.velocity[1],
-                    gps.velocity[2],
+                    east,
+                    north,
+                    up,
                     gps.speed_accuracy,
                 ] {
                     writer.u32_le(value.to_bits(), "CAMM float")?;

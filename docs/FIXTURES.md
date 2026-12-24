@@ -21,6 +21,9 @@ The only directories permitted directly under either tier (the guard
 | `mp4` | ISO BMFF files: progressive, fragmented, CMAF, LL-CMAF |
 | `heif` | HEIF still images and image collections (ISO/IEC 23008-12) |
 | `avif` | AVIF still images, grids, alpha and HDR (AV1 Image File Format) |
+| `j2k` | JPEG 2000 in HEIF and ISOBMFF items and sequences (ITU-T T.815) |
+| `jxl` | JPEG XL container files (ISO/IEC 18181-2) |
+| `camm` | Camera Motion Metadata (CAMM) tracks |
 | `mkv` | Matroska and WebM |
 | `flv` | FLV files |
 | `mxf` | MXF files |
