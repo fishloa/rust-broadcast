@@ -20,6 +20,7 @@ use super::typed::{Side, Typed, read};
 
 const APPENDICES: &str = "rtp/rtsp2/rfc7826-23-references-and-appendices.md";
 
+#[derive(Clone)]
 pub struct Message {
     pub section: String,
     pub start_line: String,
