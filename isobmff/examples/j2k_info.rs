@@ -29,7 +29,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         let size = image.image_size(item.id());
-        println!("item {} j2k1 size {size:?}", item.id().value());
+        println!("item {} j2k1 size {size:?}", item.id().get());
         for associated in item.properties() {
             let ItemProperty::J2kH(header) = associated.property() else {
                 continue;
