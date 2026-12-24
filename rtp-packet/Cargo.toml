@@ -51,6 +51,9 @@ name = "parse_packet"
 name = "build_sender_report"
 
 [[example]]
+name = "h265_fu"
+
+[[example]]
 name = "parse_compound_packet"
 
 [[example]]

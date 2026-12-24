@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `payload::h265`: H.265 over RTP (RFC 7798): single NAL unit packets (§4.4.1), aggregation packets (§4.4.2), fragmentation units (§4.4.3), PACI unwrapped to its inner payload (§4.4.4), DONL/DOND fields (§4.6) with `reassemble_with_don` reordering, access-unit reassembly reporting every lost or malformed piece as `Damage`, and an `a=fmtp` renderer with `sprop-vps`/`sprop-sps`/`sprop-pps` (§7). Shared NAL reassembly (`payload::nal`) now serves both H.264 and H.265.
 
 ## [0.11.1] - 2026-12-17
 ### Added

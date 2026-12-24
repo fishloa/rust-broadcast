@@ -1,7 +1,7 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
-use rtp_packet::payload::{aac, h264, klv, mp2t};
+use rtp_packet::payload::{aac, h264, h265, klv, mp2t};
 
 fn packets(data: &[u8]) -> Vec<Vec<u8>> {
     let mut out = Vec::new();
@@ -20,6 +20,8 @@ fuzz_target!(|data: &[u8]| {
     };
     let packets = packets(body);
     let _ = h264::reassemble(&packets);
+    let _ = h265::reassemble(&packets);
+    let _ = h265::reassemble_with_don(&packets, u16::from(budget), usize::from(budget) + 1);
     let _ = aac::reassemble(&packets);
     let _ = klv::reassemble(&packets);
 
@@ -39,6 +41,17 @@ fuzz_target!(|data: &[u8]| {
         assert_eq!(ranges.iter().map(|r| r.len()).sum::<usize>(), body.len());
     }
     let _ = h264::stap_a(&packets);
+    if let Ok(fragments) = h265::fu(body, budget) {
+        for fragment in &fragments {
+            assert!(fragment.range().end <= body.len());
+            let _ = h265::fu_payload(body, fragment, None);
+        }
+    }
+    if let Ok(parsed) = h265::Payload::parse(body, budget & 1 == 1) {
+        if let Ok(bytes) = parsed.to_bytes() {
+            assert_eq!(h265::Payload::parse(&bytes, budget & 1 == 1).ok(), Some(parsed));
+        }
+    }
     let _ = aac::au_headers_section(body.len());
 
     for check in [mp2t::SyncCheck::First, mp2t::SyncCheck::Every] {

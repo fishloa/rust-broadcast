@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- An RTSP pull whose only video is H.265 (RFC 7798) now plays, through `transmux`'s H.265 RTP payload format and SDP parsing.
 
 ## [0.24.1] - 2026-12-20
 ### Fixed

@@ -765,8 +765,9 @@ A section that is not played is reported once per source as a non-fatal `TrackDr
 ends with ONE fatal `UnsupportedCodec { fourcc: <encoding name> }`; the source closes its connection and
 `reconnect()` is ignored afterwards. Other nothing-playable SDPs (no codec named, a played codec with an unusable
 `fmtp`, unparsable) stay ordinary failed attempts. The old audit test that required a reconnect loop for
-PCMU+application media now asserts the fatal error. H.265 over RTP is NOT cheap: `transmux::RtpMediaKind` has
-only H.264 and AAC, so an RFC 7798 depayloader is a follow-up in transmux.
+PCMU+application media now asserts the fatal error. H.265 over RTP (RFC 7798) is played:
+`transmux::RtpMediaKind` has H.264, H.265 and AAC, and `sdp_track` reads `H265/90000` with
+`sprop-vps`/`sprop-sps`/`sprop-pps` (or in-band parameter sets when the SDP has none).
 
 ### F9b: Config validation
 

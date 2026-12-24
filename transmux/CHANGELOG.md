@@ -6,6 +6,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- H.265 over RTP (RFC 7798): `RtpMediaKind::H265`, SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` (`hevc_config_from_fmtp`/`hevc_config_from_sprop`), in-band parameter sets when the SDP has none, the packetiser's H.265 FU output, IRAP sync flags, decode-timestamp derivation through `dts_derive`, and `sdp_media` rendering.
 
 ## [0.35.4] - 2026-12-22
 ### Added

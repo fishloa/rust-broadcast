@@ -17,6 +17,7 @@
 use super::nal::{self, ParseContext, PayloadStep};
 use super::{Reassembly, unit_dropped};
 use crate::error::{Error, Result};
+use alloc::boxed::Box;
 use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -26,6 +27,8 @@ use broadcast_core::damage::Damage;
 use broadcast_core::error::InvalidValue;
 use core::ops::Range;
 
+/// Payload header first octet of a PACI packet (Type 50, F=0).
+const RTP_PAYLOAD_PACI_TYPE_OCTET: u8 = (NAL_TYPE_PACI << 1) & NAL_TYPE_MASK;
 /// `F` (forbidden_zero_bit) mask of the payload header's first octet.
 pub const NAL_FORBIDDEN_MASK: u8 = 0x80;
 /// `Type` (`nal_unit_type`) mask of the first octet.
@@ -523,6 +526,286 @@ pub fn paci(inner: &[u8], phes: &[u8]) -> Result<Vec<u8>> {
     out.extend_from_slice(phes);
     out.extend_from_slice(&inner[NAL_HEADER_LEN..]);
     Ok(out)
+}
+
+/// One parsed RFC 7798 payload: a single NAL unit packet (§4.4.1), an
+/// aggregation packet (§4.4.2), a fragmentation unit (§4.4.3) or a PACI
+/// carrying packet (§4.4.4, its PHES kept verbatim and its inner payload
+/// unwrapped).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Payload {
+    /// A single NAL unit packet: the two-octet payload header, the
+    /// conditional DONL and the NAL payload data (the unit without its
+    /// header).
+    Single {
+        /// The two payload header octets.
+        header: [u8; NAL_HEADER_LEN],
+        /// The DONL field, when `sprop-max-don-diff` is greater than 0.
+        don: Option<u16>,
+        /// The payload data after the header and DONL.
+        body: Vec<u8>,
+    },
+    /// An aggregation packet: its payload header, conditional DONL and
+    /// aggregation units.
+    Aggregation {
+        /// The two payload header octets (Type 48).
+        header: [u8; NAL_HEADER_LEN],
+        /// The DONL field, when `sprop-max-don-diff` is greater than 0.
+        don: Option<u16>,
+        /// The aggregation units in order.
+        units: Vec<AggregationUnit>,
+    },
+    /// A fragmentation unit: its payload header, the FU header, the DONL on
+    /// a starting fragment and the fragment bytes.
+    Fragment {
+        /// The two payload header octets (Type 49).
+        header: [u8; NAL_HEADER_LEN],
+        /// The FU header (`S`, `E`, `FuType`).
+        fu_header: u8,
+        /// The DONL field: `Some` only on a starting fragment under
+        /// `sprop-max-don-diff` greater than 0.
+        don: Option<u16>,
+        /// The fragment body.
+        body: Vec<u8>,
+    },
+    /// A PACI carrying packet: its payload header, the A/cType/PHSsize/F/Y
+    /// octet, the PHES and the unwrapped inner payload.
+    Paci {
+        /// The payload header octets (Type 50).
+        header: [u8; NAL_HEADER_LEN],
+        /// The A/cType/PHSsize/F0..2/Y octet.
+        control: u8,
+        /// The payload header extension structure, verbatim.
+        phes: Vec<u8>,
+        /// The inner payload with its two-octet header restored.
+        inner: Box<Payload>,
+    },
+}
+
+impl Payload {
+    /// Parse a payload under the `sprop-max-don-diff` regime `use_don`
+    /// (whether it is greater than 0, so DONL/DOND are present).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::BufferTooShort`] or [`Error::InvalidValue`] for a payload
+    /// that does not fit its structure.
+    pub fn parse(payload: &[u8], use_don: bool) -> Result<Self> {
+        if payload.len() < NAL_HEADER_LEN {
+            return Err(Error::BufferTooShort(
+                broadcast_core::error::BufferTooShort::new(
+                    NAL_HEADER_LEN,
+                    payload.len(),
+                    "HEVC payload header",
+                ),
+            ));
+        }
+        let header = [payload[0], payload[1]];
+        let unit_type = payload_header(header).unit_type;
+        match unit_type {
+            NAL_TYPE_AP => {
+                let mut off = NAL_HEADER_LEN;
+                let don = if use_don {
+                    let value = payload
+                        .get(off..off + DON_LEN)
+                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                        .ok_or_else(|| short(off + DON_LEN, payload.len(), "HEVC AP DONL"))?;
+                    off += DON_LEN;
+                    Some(value)
+                } else {
+                    None
+                };
+                let mut units = Vec::new();
+                while off < payload.len() {
+                    let dond = if use_don && !units.is_empty() {
+                        let value = *payload
+                            .get(off)
+                            .ok_or_else(|| short(off + 1, payload.len(), "HEVC AP DOND"))?;
+                        off += 1;
+                        Some(value)
+                    } else {
+                        None
+                    };
+                    let size = payload
+                        .get(off..off + AP_SIZE_LEN)
+                        .map(|b| usize::from(u16::from_be_bytes([b[0], b[1]])))
+                        .ok_or_else(|| short(off + AP_SIZE_LEN, payload.len(), "HEVC AP size"))?;
+                    off += AP_SIZE_LEN;
+                    let nal = payload
+                        .get(off..off + size)
+                        .ok_or_else(|| short(off + size, payload.len(), "HEVC AP NAL"))?
+                        .to_vec();
+                    off += size;
+                    units.push(match dond {
+                        Some(dond) => AggregationUnit::with_dond(nal, dond),
+                        None => AggregationUnit::new(nal),
+                    });
+                }
+                Ok(Self::Aggregation { header, don, units })
+            }
+            NAL_TYPE_FU => {
+                if payload.len() < FU_HEADER_LEN {
+                    return Err(short(FU_HEADER_LEN, payload.len(), "HEVC FU header"));
+                }
+                let fu_header = payload[2];
+                let mut off = FU_HEADER_LEN;
+                let don = if use_don && fu_header & FU_START_MASK != 0 {
+                    let value = payload
+                        .get(off..off + DON_LEN)
+                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                        .ok_or_else(|| short(off + DON_LEN, payload.len(), "HEVC FU DONL"))?;
+                    off += DON_LEN;
+                    Some(value)
+                } else {
+                    None
+                };
+                Ok(Self::Fragment {
+                    header,
+                    fu_header,
+                    don,
+                    body: payload[off..].to_vec(),
+                })
+            }
+            NAL_TYPE_PACI => {
+                if payload.len() < PACI_HEADER_LEN {
+                    return Err(short(PACI_HEADER_LEN, payload.len(), "HEVC PACI header"));
+                }
+                let control = payload[2];
+                let phs_size = usize::from(control & PACI_PHSSIZE_MASK);
+                if phs_size > PACI_PHES_MAX {
+                    return Err(Error::InvalidValue(InvalidValue::new(
+                        "h265_paci_phssize",
+                        phs_size as u64,
+                        "PACI PHSsize is at most 32 octets",
+                    )));
+                }
+                let phes = payload
+                    .get(PACI_HEADER_LEN..PACI_HEADER_LEN + phs_size)
+                    .ok_or_else(|| short(PACI_HEADER_LEN + phs_size, payload.len(), "PACI PHES"))?
+                    .to_vec();
+                let inner_type = (control & PACI_CTYPE_MASK) >> 1;
+                let forbidden = if control & PACI_A_MASK != 0 {
+                    NAL_FORBIDDEN_MASK
+                } else {
+                    0
+                };
+                let mut inner = Vec::with_capacity(payload.len() - PACI_HEADER_LEN);
+                inner.push(forbidden | ((inner_type << 1) & NAL_TYPE_MASK));
+                inner.push(payload[1] & (NAL_LAYER_ID_MASK | NAL_TID_MASK));
+                inner.extend_from_slice(&payload[PACI_HEADER_LEN + phs_size..]);
+                let inner = Self::parse(&inner, use_don)?;
+                Ok(Self::Paci {
+                    header,
+                    control,
+                    phes,
+                    inner: Box::new(inner),
+                })
+            }
+            _ => {
+                let mut off = NAL_HEADER_LEN;
+                let don = if use_don {
+                    let value = payload
+                        .get(off..off + DON_LEN)
+                        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+                        .ok_or_else(|| short(off + DON_LEN, payload.len(), "HEVC DONL"))?;
+                    off += DON_LEN;
+                    Some(value)
+                } else {
+                    None
+                };
+                Ok(Self::Single {
+                    header,
+                    don,
+                    body: payload[off..].to_vec(),
+                })
+            }
+        }
+    }
+
+    /// The wire bytes of this payload (the exact inverse of [`Self::parse`]).
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidValue`] when a NAL unit is longer than the 16-bit AP
+    /// size field can state, or a PACI PHES exceeds [`PACI_PHES_MAX`].
+    pub fn to_bytes(&self) -> Result<Vec<u8>> {
+        match self {
+            Self::Single { header, don, body } => {
+                let mut out = Vec::with_capacity(NAL_HEADER_LEN + DON_LEN + body.len());
+                out.extend_from_slice(header);
+                if let Some(don) = don {
+                    out.extend_from_slice(&don.to_be_bytes());
+                }
+                out.extend_from_slice(body);
+                Ok(out)
+            }
+            Self::Aggregation { header, don, units } => {
+                let mut out = Vec::new();
+                out.extend_from_slice(header);
+                if let Some(don) = don {
+                    out.extend_from_slice(&don.to_be_bytes());
+                }
+                for (position, unit) in units.iter().enumerate() {
+                    if position > 0 && let Some(dond) = unit.dond() {
+                        out.push(dond);
+                    }
+                    let size = u16::try_from(unit.nal().len()).map_err(|_| {
+                        Error::InvalidValue(InvalidValue::new(
+                            "h265_ap_nal_size",
+                            unit.nal().len() as u64,
+                            "exceeds the 16-bit NALU size field",
+                        ))
+                    })?;
+                    out.extend_from_slice(&size.to_be_bytes());
+                    out.extend_from_slice(unit.nal());
+                }
+                Ok(out)
+            }
+            Self::Fragment {
+                header,
+                fu_header,
+                don,
+                body,
+            } => {
+                let mut out = Vec::with_capacity(FU_HEADER_LEN + DON_LEN + body.len());
+                out.extend_from_slice(header);
+                out.push(*fu_header);
+                if let Some(don) = don {
+                    out.extend_from_slice(&don.to_be_bytes());
+                }
+                out.extend_from_slice(body);
+                Ok(out)
+            }
+            Self::Paci {
+                header,
+                control,
+                phes,
+                inner,
+            } => {
+                if phes.len() > PACI_PHES_MAX {
+                    return Err(Error::InvalidValue(InvalidValue::new(
+                        "h265_paci_phssize",
+                        phes.len() as u64,
+                        "PACI PHSsize is at most 32 octets",
+                    )));
+                }
+                let inner_bytes = inner.to_bytes()?;
+                let mut out =
+                    Vec::with_capacity(PACI_HEADER_LEN + phes.len() + inner_bytes.len());
+                out.push(RTP_PAYLOAD_PACI_TYPE_OCTET);
+                out.push(header[1]);
+                out.push(*control);
+                out.extend_from_slice(phes);
+                out.extend_from_slice(&inner_bytes[NAL_HEADER_LEN..]);
+                Ok(out)
+            }
+        }
+    }
+}
+
+fn short(need: usize, have: usize, what: &'static str) -> Error {
+    Error::BufferTooShort(broadcast_core::error::BufferTooShort::new(need, have, what))
 }
 
 const GAP_WHAT: &str = "H.265 access unit with a lost RTP packet";

@@ -4,7 +4,7 @@
 //! Generic NACK, and optionally the RFC 8285 one-byte and two-byte extension
 //! elements. Every structure parses and serializes byte for byte. Beside the
 //! headers it holds the RTP payload formats as bytes in and bytes out (H.264
-//! per RFC 6184, AAC per RFC 3640, KLV per RFC 6597, MPEG-2 TS per RFC 2250,
+//! per RFC 6184, H.265 per RFC 7798, AAC per RFC 3640, KLV per RFC 6597, MPEG-2 TS per RFC 2250,
 //! SMPTE ST 2110-20 video and ST 2110-30 audio, and AV3A audio), the RFC 3550 Appendix A.1 sequence validity check, and a
 //! reorder buffer.
 //!
@@ -70,6 +70,9 @@
 //! - Packetise H.264 with STAP-A and FU-A and reassemble it:
 //!   [`payload::h264::stap_a`], [`payload::h264::fu_a`],
 //!   [`payload::h264::reassemble`], `examples/h264_fu_a.rs`.
+//! - Packetise H.265 with AP and FU and reassemble it:
+//!   [`payload::h265::ap`], [`payload::h265::fu`],
+//!   [`payload::h265::reassemble`], `examples/h265_fu.rs`.
 //! - Put packets back in order and skip a hole: [`ReorderBuffer`],
 //!   [`SeqValidity`], `examples/reorder_and_nack.rs`.
 //! - Ask for a retransmission: [`rtcp::GenericNack`], [`rtcp::NackFci`],
@@ -93,7 +96,7 @@
 //! RTCP: [`rtcp`] (reports, SDES, BYE, APP, feedback and compound packets,
 //! with its own error type).
 //!
-//! Payload formats: [`payload`] (H.264, AAC, KLV, MPEG-2 TS, ST 2110-20,
+//! Payload formats: [`payload`] (H.264, H.265, AAC, KLV, MPEG-2 TS, ST 2110-20,
 //! ST 2110-30 and, with `av3a`, AV3A).
 //!
 //! # Feature flags
@@ -111,7 +114,7 @@
 //! `private/specs-verified/rtp/rtp-packet/rtp-header.md` and
 //! `private/specs-verified/rtp/rtcp-packet/rtcp.md`); RFC 8285 §4.2 and §4.3
 //! (`private/specs-verified/rtp/rtp-packet/rfc8285_header_ext.md`); RFC 4585
-//! §6.2.1; RFC 5506; RFC 6184; RFC 3640; RFC 6597; RFC 2250 §2; SMPTE ST
+//! §6.2.1; RFC 5506; RFC 6184; RFC 7798; RFC 3640; RFC 6597; RFC 2250 §2; SMPTE ST
 //! 2110-20:2022 and RFC 4175; SMPTE ST 2110-30:2025, RFC 3190 and RFC 3551; T/AI
 //! 109.7-2024 clause 10.1 and T/AI 109.3-2023 Annex A for AV3A.
 #![cfg_attr(not(feature = "std"), no_std)]

@@ -158,6 +158,8 @@ const PAIR_WINDOW_LEN: usize = 2;
 pub enum RtpMediaKind {
     /// H.264/AVC video (RFC 6184).
     H264,
+    /// H.265/HEVC video (RFC 7798).
+    H265,
     /// AAC audio, mode `AAC-hbr` (RFC 3640).
     Aac,
 }
@@ -166,9 +168,15 @@ impl RtpMediaKind {
     /// Spec/SDP media token (`"video"` / `"audio"`).
     pub fn name(&self) -> &'static str {
         match self {
-            RtpMediaKind::H264 => "video",
+            RtpMediaKind::H264 | RtpMediaKind::H265 => "video",
             RtpMediaKind::Aac => "audio",
         }
+    }
+
+    /// Whether this is a video payload format (H.264 or H.265).
+    #[must_use]
+    pub fn is_video(&self) -> bool {
+        matches!(self, RtpMediaKind::H264 | RtpMediaKind::H265)
     }
 }
 
@@ -387,7 +395,7 @@ impl RtpPacketiserStage {
             });
         }
         let (kind, pt) = match &spec.config {
-            CodecConfig::Avc { .. } => {
+            CodecConfig::Avc { .. } | CodecConfig::Hevc { .. } => {
                 // A caller-supplied base is used only if nothing has claimed
                 // it; allocation then continues from there, so a third video
                 // track gets its own type instead of colliding with the second.
@@ -404,7 +412,12 @@ impl RtpPacketiserStage {
                         ),
                     ))?,
                 };
-                (RtpMediaKind::H264, pt)
+                let kind = if matches!(spec.config, CodecConfig::Hevc { .. }) {
+                    RtpMediaKind::H265
+                } else {
+                    RtpMediaKind::H264
+                };
+                (kind, pt)
             }
             CodecConfig::Aac { .. } => {
                 let pt = match self.next_audio_pt.take() {
@@ -454,7 +467,7 @@ impl RtpPacketiserStage {
         Ok(())
     }
 
-    /// Packetise one AVC access unit.
+    /// Packetise one video access unit.
     fn video_packets(
         &mut self,
         index: usize,
@@ -466,15 +479,27 @@ impl RtpPacketiserStage {
         // generic audio stream and does not apply here.
         let pt = self.tracks[index].pt;
         let mut packets = Vec::new();
-        push_video_nals(
-            &sample.data,
-            pt,
-            self.mtu,
-            self.ssrc,
-            &mut self.tracks[index].seq,
-            timestamp,
-            &mut packets,
-        )?;
+        if self.tracks[index].kind == RtpMediaKind::H265 {
+            push_h265_nals(
+                &sample.data,
+                pt,
+                self.mtu,
+                self.ssrc,
+                &mut self.tracks[index].seq,
+                timestamp,
+                &mut packets,
+            )?;
+        } else {
+            push_video_nals(
+                &sample.data,
+                pt,
+                self.mtu,
+                self.ssrc,
+                &mut self.tracks[index].seq,
+                timestamp,
+                &mut packets,
+            )?;
+        }
         Ok(packets)
     }
 
@@ -555,7 +580,7 @@ impl Stage for RtpPacketiserStage {
             return Err(Error::UnannouncedTrack { track });
         };
         let packets = match self.tracks[index].kind {
-            RtpMediaKind::H264 => {
+            RtpMediaKind::H264 | RtpMediaKind::H265 => {
                 let timestamp = self.tracks[index].timestamp(&sample, VIDEO_CLOCK_TIMESCALE);
                 self.video_packets(index, &sample, timestamp)?
             }
@@ -624,6 +649,86 @@ fn push_video_nals(
     Ok(())
 }
 
+/// Append one H.265 access unit's packets to `packets`: single NAL unit
+/// packets (RFC 7798 §4.4.1) or FU fragmentation (RFC 7798 §4.4.3) of a NAL
+/// larger than `mtu`.
+#[cfg(feature = "rtp")]
+fn push_h265_nals(
+    sample_data: &Bytes,
+    pt: u8,
+    mtu: usize,
+    ssrc: u32,
+    seq: &mut SeqCounter,
+    timestamp: u32,
+    packets: &mut Vec<RtpPacket>,
+) -> Result<()> {
+    let nals = split_length_prefixed(sample_data)?;
+    if nals.is_empty() {
+        return Ok(());
+    }
+    let last_nal = nals.len() - 1;
+    for (n, nal) in nals.iter().enumerate() {
+        let is_last_nal = n == last_nal;
+        if nal.len() + RTP_HEADER_LEN <= mtu {
+            let header = rtp_header(pt, is_last_nal, seq.next(), timestamp, ssrc);
+            let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
+            let payload = sample_data.slice(nal_offset..nal_offset + nal.len());
+            packets.push(RtpPacket { header, payload });
+        } else {
+            fragment_fu_h265(
+                nal,
+                sample_data,
+                pt,
+                is_last_nal,
+                mtu,
+                seq,
+                timestamp,
+                ssrc,
+                packets,
+            )?;
+        }
+    }
+    Ok(())
+}
+
+/// Fragment one H.265 NAL into FU packets (RFC 7798 §4.4.3).
+#[cfg(feature = "rtp")]
+fn fragment_fu_h265(
+    nal: &[u8],
+    sample_data: &Bytes,
+    pt: u8,
+    au_is_last_nal: bool,
+    mtu: usize,
+    seq: &mut SeqCounter,
+    timestamp: u32,
+    ssrc: u32,
+    out: &mut Vec<RtpPacket>,
+) -> Result<()> {
+    let per_packet = mtu
+        .checked_sub(RTP_HEADER_LEN + rtp_packet::payload::h265::FU_HEADER_LEN)
+        .filter(|&b| b > 0)
+        .ok_or(Error::invalid_config(
+            "mtu",
+            "too small for H.265 FU fragmentation",
+        ))?;
+    let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
+    for fragment in rtp_packet::payload::h265::fu(nal, per_packet).map_err(map_rtp_error)? {
+        let marker = fragment.is_last() && au_is_last_nal;
+        let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
+        let mut header =
+            bytes::BytesMut::with_capacity(rtp_hdr.len() + rtp_packet::payload::h265::FU_HEADER_LEN);
+        header.extend_from_slice(&rtp_hdr);
+        header.extend_from_slice(&fragment.header());
+        header.extend_from_slice(&[fragment.fu_header()]);
+        let range = fragment.range();
+        out.push(RtpPacket {
+            header: header.freeze(),
+            payload: sample_data.slice(nal_offset + range.start..nal_offset + range.end),
+        });
+    }
+    Ok(())
+}
+
 /// The optional leading STAP-A packet aggregating an AVC track's SPS+PPS
 /// parameter sets (RFC 6184 §5.7.1), or `None` when the record carries none.
 #[cfg(feature = "rtp")]
@@ -670,17 +775,24 @@ pub fn packetise_video_sample(
     ssrc: u32,
     stap_a: bool,
 ) -> Result<Vec<RtpPacket>> {
-    let CodecConfig::Avc { config, .. } = &spec.config else {
-        return Err(Error::InvalidInput(
-            "packetise_video_sample takes an AVC track",
-        ));
-    };
     let mut seq = SeqCounter::new(0);
     let mut packets = Vec::new();
-    if stap_a && let Some(packet) = stap_a_packet(config, pt, ssrc, &mut seq, 0)? {
-        packets.push(packet);
+    match &spec.config {
+        CodecConfig::Avc { config, .. } => {
+            if stap_a && let Some(packet) = stap_a_packet(config, pt, ssrc, &mut seq, 0)? {
+                packets.push(packet);
+            }
+            push_video_nals(&sample.data, pt, mtu, ssrc, &mut seq, 0, &mut packets)?;
+        }
+        CodecConfig::Hevc { .. } => {
+            push_h265_nals(&sample.data, pt, mtu, ssrc, &mut seq, 0, &mut packets)?;
+        }
+        _ => {
+            return Err(Error::InvalidInput(
+                "packetise_video_sample takes an AVC or HEVC track",
+            ));
+        }
     }
-    push_video_nals(&sample.data, pt, mtu, ssrc, &mut seq, 0, &mut packets)?;
     Ok(packets)
 }
 
@@ -879,6 +991,7 @@ fn asc_bytes(esds: &isobmff::mp4esds::EsdsBox) -> Result<&[u8]> {
 pub fn sdp_media(spec: &TrackSpec, pt: u8) -> Result<SdpMedia> {
     match &spec.config {
         CodecConfig::Avc { config, .. } => Ok(sdp_video(pt, &config.config)),
+        CodecConfig::Hevc { config, .. } => Ok(sdp_video_h265(pt, &config.config)),
         CodecConfig::Aac {
             esds,
             channel_count,
@@ -888,7 +1001,7 @@ pub fn sdp_media(spec: &TrackSpec, pt: u8) -> Result<SdpMedia> {
             Ok(sdp_audio(pt, spec.timescale.get(), *channel_count, asc))
         }
         _ => Err(Error::InvalidInput(
-            "only AVC video and AAC audio have an RTP payload format in this crate",
+            "only AVC, HEVC video and AAC audio have an RTP payload format in this crate",
         )),
     }
 }
@@ -918,6 +1031,33 @@ fn sdp_video(pt: u8, config: &isobmff::avc_config::AVCDecoderConfigurationRecord
         "fmtp",
         rtp_packet::payload::h264::fmtp(pt, &profile_level_id, &sprop),
     );
+    media
+}
+
+/// SDP media section for an H.265 video stream (RFC 7798 §7.2.1): `rtpmap`
+/// `H265/90000` and an `a=fmtp` carrying the `hvcC` record's parameter sets as
+/// `sprop-vps`/`sprop-sps`/`sprop-pps`.
+#[cfg(feature = "std")]
+fn sdp_video_h265(
+    pt: u8,
+    config: &isobmff::hevc_config::HEVCDecoderConfigurationRecord,
+) -> SdpMedia {
+    use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT};
+    let whole = |kind: u8| -> Vec<&[u8]> {
+        config
+            .arrays
+            .iter()
+            .filter(|array| array.nal_unit_type == kind)
+            .flat_map(|array| array.nalus.iter().map(|n| n.get()))
+            .collect()
+    };
+    let vps = whole(HEVC_VPS_NUT);
+    let sps = whole(HEVC_SPS_NUT);
+    let pps = whole(HEVC_PPS_NUT);
+    let sets = rtp_packet::payload::h265::SpropParameterSets::new(&vps, &sps, &pps);
+    let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, pt.to_string());
+    media.add_attribute_with_value("rtpmap", format!("{pt} H265/{VIDEO_CLOCK_RATE}"));
+    media.add_attribute_with_value("fmtp", rtp_packet::payload::h265::fmtp(pt, &sets));
     media
 }
 
@@ -952,6 +1092,21 @@ pub(crate) fn reassemble_video(
     packets: &[Vec<u8>],
 ) -> Result<rtp_packet::payload::Reassembly<ReassembledAu>> {
     Ok(h264::reassemble_reporting(packets)
+        .map_err(map_rtp_error)?
+        .map(|au| ReassembledAu {
+            timestamp: au.timestamp,
+            is_sync: au.is_sync,
+            data: length_prefix_nals(&au.nals),
+        }))
+}
+
+/// H.265 access-unit reassembly (RFC 7798 §4.4) from [`rtp_packet::payload::h265`],
+/// each unit's NALs length-prefixed into an IR video sample.
+#[cfg(feature = "rtp")]
+pub(crate) fn reassemble_video_h265(
+    packets: &[Vec<u8>],
+) -> Result<rtp_packet::payload::Reassembly<ReassembledAu>> {
+    Ok(rtp_packet::payload::h265::reassemble_reporting(packets)
         .map_err(map_rtp_error)?
         .map(|au| ReassembledAu {
             timestamp: au.timestamp,

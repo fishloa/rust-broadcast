@@ -183,6 +183,7 @@ use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtp::{
     RTP_TIMESTAMP_SPACE, RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video,
+    reassemble_video_h265,
 };
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
@@ -867,7 +868,7 @@ fn declared_au_duration(
     clock_rate: Timescale,
 ) -> Option<u32> {
     let ticks = match (kind, config) {
-        (RtpMediaKind::H264, config) => {
+        (RtpMediaKind::H264 | RtpMediaKind::H265, config) => {
             return crate::dts_derive::declared_frame_period(config, clock_rate);
         }
         (RtpMediaKind::Aac, CodecConfig::Aac { esds, .. }) => {
@@ -891,7 +892,7 @@ fn declared_au_duration(
 /// observed. Audio never reorders.
 fn declared_reorder_depth(kind: RtpMediaKind, config: &CodecConfig) -> Option<usize> {
     match kind {
-        RtpMediaKind::H264 => crate::dts_derive::declared_reorder_depth(config),
+        RtpMediaKind::H264 | RtpMediaKind::H265 => crate::dts_derive::declared_reorder_depth(config),
         _ => None,
     }
 }
@@ -925,7 +926,7 @@ fn derive_dts(
     raw: Vec<Sample>,
     finish: bool,
 ) -> Vec<Sample> {
-    if st.kind != RtpMediaKind::H264 {
+    if st.kind == RtpMediaKind::Aac {
         return raw;
     }
     let period = known_duration(st).map(i64::from);
@@ -1482,9 +1483,9 @@ impl RtpStreamDepacketiser {
         track_id: TrackId,
         out: &mut Vec<Sample>,
     ) -> Result<()> {
-        if st.reordered && st.kind == RtpMediaKind::H264 {
+        if st.reordered && st.kind.is_video() {
             Self::resolve_window(st, loss_events, track_id, out, true)?;
-        } else if st.kind == RtpMediaKind::H264 {
+        } else if st.kind.is_video() {
             let step = (st.last_duration != 0)
                 .then_some(st.last_duration)
                 .or(st.declared_duration);
@@ -1628,6 +1629,13 @@ impl RtpStreamDepacketiser {
                 }
                 reassembly.units
             }
+            RtpMediaKind::H265 => {
+                let reassembly = reassemble_video_h265(&pkts)?;
+                for _ in &reassembly.damage {
+                    loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
+                }
+                reassembly.units
+            }
             RtpMediaKind::Aac => reassemble_audio(&pkts)?,
         };
         for au in aus {
@@ -1670,7 +1678,7 @@ impl RtpStreamDepacketiser {
                     anchor.resolved = true;
                 }
             }
-            if st.kind == RtpMediaKind::H264
+            if st.kind.is_video()
                 && (st.reordered
                     || st
                         .pending
@@ -1705,7 +1713,7 @@ impl RtpStreamDepacketiser {
                     .pending
                     .last()
                     .is_some_and(|p| p.unwrapped_ts == unwrapped);
-            if st.kind == RtpMediaKind::H264 && !st.pending.is_empty() {
+            if st.kind.is_video() && !st.pending.is_empty() {
                 let last_ts = st
                     .pending
                     .last()

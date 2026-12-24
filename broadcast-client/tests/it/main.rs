@@ -22,6 +22,7 @@ mod audit_r7_init;
 mod audit_r7_rtsp;
 mod audit_r7_ts;
 mod audit_r8_segments;
+mod hevc_rtsp;
 mod auth;
 #[cfg(feature = "test-seams")]
 mod buffer;

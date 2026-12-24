@@ -202,6 +202,64 @@ pub fn avc_config_from_fmtp(fmtp: &str) -> Result<AVCConfigurationBox> {
     avc_config_from_sprop(sprop)
 }
 
+/// Parse an SDP `sprop-vps`/`sprop-sps`/`sprop-pps` value (RFC 7798 §7.1:
+/// comma-separated base64 NAL units for each parameter) into an `hvcC`
+/// configuration box.
+///
+/// The SPS is required (it decides profile, tier, level and chroma); one VPS
+/// and one PPS join it when the SDP names them. Base64 decoding is lenient
+/// about padding so senders that omit trailing `=` still parse.
+pub fn hevc_config_from_sprop(
+    vps: Option<&str>,
+    sps: &str,
+    pps: Option<&str>,
+) -> Result<isobmff::hevc_config::HEVCConfigurationBox> {
+    let decode = |value: Option<&str>, what: &'static str| -> Result<Vec<Vec<u8>>> {
+        let mut out = Vec::new();
+        if let Some(value) = value {
+            for token in value.split(',') {
+                let token = token.trim();
+                if token.is_empty() {
+                    continue;
+                }
+                let nal = broadcast_common::base64::base64_decode_lenient(token)
+                    .map_err(|_| Error::InvalidInput(what))?;
+                if nal.len() < 2 {
+                    return Err(Error::InvalidInput(what));
+                }
+                out.push(nal);
+            }
+        }
+        Ok(out)
+    };
+    let mut vps_nals = decode(vps, "sprop-vps NAL")?;
+    let mut sps_nals = decode(Some(sps), "sprop-sps NAL")?;
+    let mut pps_nals = decode(pps, "sprop-pps NAL")?;
+    let sps_nal = sps_nals
+        .drain(..)
+        .next()
+        .ok_or(Error::InvalidInput("sprop-sps has no NAL unit"))?;
+    let vps_nal = vps_nals.drain(..).next();
+    let pps_nal = pps_nals.drain(..).next();
+    broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
+        vps_nal, sps_nal, pps_nal, Vec::new(),
+    )
+    .map_err(Into::into)
+}
+
+/// Parse a full SDP `a=fmtp:<pt> <parameters>` H.265 value (RFC 7798 §7.1)
+/// into an `hvcC` configuration box from its `sprop-vps`, `sprop-sps` and
+/// `sprop-pps` parameters. Missing `sprop-sps` is `Error::InvalidInput`.
+pub fn hevc_config_from_fmtp(fmtp: &str) -> Result<isobmff::hevc_config::HEVCConfigurationBox> {
+    let sps = fmtp_param(fmtp, "sprop-sps")
+        .ok_or(Error::InvalidInput("fmtp has no sprop-sps parameter"))?;
+    hevc_config_from_sprop(
+        fmtp_param(fmtp, "sprop-vps"),
+        sps,
+        fmtp_param(fmtp, "sprop-pps"),
+    )
+}
+
 /// Parse a full SDP `a=fmtp:<pt> <parameters>` AAC value (RFC 3640 §4.1) into
 /// `CodecConfig::Aac`, extracting `config` via [`fmtp_param`] and delegating
 /// to [`aac_config_from_asc_hex`].

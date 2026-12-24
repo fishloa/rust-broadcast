@@ -6,7 +6,7 @@ use broadcast_core::damage::{DamageKind, Severity};
 use rtp_packet::Error;
 use rtp_packet::payload::h265::{
     AccessUnit, AggregationUnit, FU_END_MASK, FU_START_MASK, FU_TYPE_MASK,
-    NAL_LAYER_ID_MASK, NAL_TID_MASK, NAL_TYPE_AP, NAL_TYPE_FU, NAL_TYPE_IDR_N_LP,
+    NAL_LAYER_ID_MASK, NAL_TID_MASK, Payload, NAL_TYPE_AP, NAL_TYPE_FU, NAL_TYPE_IDR_N_LP,
     NAL_TYPE_IDR_W_RADL, NAL_TYPE_MASK, SpropParameterSets, ap, fmtp, fu, fu_payload,
     payload_header, reassemble, reassemble_reporting, reassemble_with_don, single,
 };
@@ -369,6 +369,43 @@ fn don_reordering_restores_decoding_order() {
     assert!(reassembly.damage.is_empty());
     assert_eq!(reassembly.units.len(), 1, "damage={:?}", reassembly.damage);
     assert_eq!(reassembly.units[0].nals, nals);
+}
+
+#[test]
+fn every_capture_payload_reparses_to_the_same_bytes_and_a_changed_field_changes_them() {
+    let mut kinds = [0usize; 64];
+    for name in [
+        "rtp/hevc/ffmpeg-hevc-bframes.rtpdump",
+        "rtp/hevc/gpac-hevc-bframes.rtpdump",
+    ] {
+        let Some(packets) = rtpdump(name) else { return };
+        for packet in &packets {
+            let header = <rtp_packet::RtpPacket as broadcast_core::Parse>::parse(packet)
+                .expect("rtp header");
+            let payload = header.payload;
+            let parsed = Payload::parse(payload, false).expect("parse payload");
+            assert_eq!(parsed.to_bytes().expect("serialize"), payload, "{name}");
+            kinds[usize::from((payload[0] >> 1) & 0x3f)] += 1;
+            let mut changed = parsed.clone();
+            match &mut changed {
+                Payload::Fragment { fu_header, .. } => *fu_header ^= FU_TYPE_MASK & 1,
+                Payload::Aggregation { units, .. } => {
+                    let first = units[0].nal().to_vec();
+                    let mut flipped = first.clone();
+                    flipped[1] ^= 1;
+                    units[0] = AggregationUnit::new(flipped);
+                }
+                Payload::Single { body, .. } => body.push(0xEE),
+                other => panic!("unexpected capture payload {other:?}"),
+            }
+            assert_ne!(
+                changed.to_bytes().expect("serialize"),
+                payload,
+                "{name}: a changed field changes the bytes"
+            );
+        }
+    }
+    assert!(kinds[49] > 0 && kinds[48] > 0, "FU and AP both seen");
 }
 
 #[test]

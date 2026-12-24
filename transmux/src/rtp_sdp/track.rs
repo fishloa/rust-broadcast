@@ -1,12 +1,16 @@
 //! One SDP media section read as a playable track (RFC 4566 §5.14/§6, RFC 3551 §3, RFC 6184 §8,
 //! RFC 3640 §4.1); `std` because the section is an `SdpMedia`.
 
-use super::{aac_config_from_fmtp, avc_config_from_fmtp, fmtp_param, rtpmap_clock_rate};
+use super::{
+    aac_config_from_fmtp, avc_config_from_fmtp, fmtp_param, hevc_config_from_fmtp,
+    rtpmap_clock_rate,
+};
 use crate::pipeline::CodecConfig;
 use alloc::vec::Vec;
 use broadcast_common::sdp::SdpMedia;
 use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
+use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 
 /// `configurationVersion` of the placeholder `avcC` of a track whose parameter sets arrive in-band.
 const AVC_CONFIGURATION_VERSION: u8 = 1;
@@ -20,6 +24,7 @@ const RTP_PAYLOAD_TYPE_MAX: u8 = 127;
 const MEDIA_VIDEO: &str = "video";
 const MEDIA_AUDIO: &str = "audio";
 const ENCODING_H264: &str = "H264";
+const ENCODING_H265: &str = "H265";
 const ENCODING_AAC: &str = "MPEG4-GENERIC";
 
 /// One SDP media section read as a playable track: the single interpretation of an `m=` line plus
@@ -49,9 +54,13 @@ pub fn attribute_of_payload<'a>(
     name: &str,
     payload_type: &str,
 ) -> Option<&'a str> {
-    media
-        .attribute_values(name)
-        .find(|value| value.split_whitespace().next() == Some(payload_type))
+    media.attribute_values(name).find(|value| {
+        value
+            .split_whitespace()
+            .next()
+            .and_then(|first| first.split(';').next())
+            == Some(payload_type)
+    })
 }
 
 /// The encoding name of an `a=rtpmap:<pt> <encoding name>/<clock rate>[/<parameters>]` value
@@ -75,11 +84,14 @@ pub fn first_encoding_name(media: &SdpMedia) -> Option<&str> {
 }
 
 /// Whether `encoding_name` is the payload format [`sdp_track`] plays for `media_type` (`video`:
-/// H.264, RFC 6184; `audio`: `MPEG4-GENERIC`, RFC 3640). Encoding names are case-insensitive
-/// (RFC 4566 §6).
+/// H.264, RFC 6184, or H.265, RFC 7798; `audio`: `MPEG4-GENERIC`, RFC 3640). Encoding names are
+/// case-insensitive (RFC 4566 §6).
 pub fn is_played_encoding(media_type: &str, encoding_name: &str) -> bool {
     match media_type {
-        MEDIA_VIDEO => encoding_name.eq_ignore_ascii_case(ENCODING_H264),
+        MEDIA_VIDEO => {
+            encoding_name.eq_ignore_ascii_case(ENCODING_H264)
+                || encoding_name.eq_ignore_ascii_case(ENCODING_H265)
+        }
         MEDIA_AUDIO => encoding_name.eq_ignore_ascii_case(ENCODING_AAC),
         _ => false,
     }
@@ -99,6 +111,41 @@ fn pending_avc_config() -> CodecConfig {
             bit_depth_luma_minus8: None,
             bit_depth_chroma_minus8: None,
             sps_ext: Vec::new(),
+        }),
+        width: UNKNOWN_DIMENSION,
+        height: UNKNOWN_DIMENSION,
+    }
+}
+
+/// Configuration version of an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.2).
+const HEVC_CONFIGURATION_VERSION: u8 = 1;
+/// Length-size field of an `hvcC` record (`lengthSizeMinusOne = 3`).
+const HEVC_LENGTH_SIZE_MINUS_ONE: u8 = 3;
+/// Temporal nesting of a placeholder `hvcC`.
+const HEVC_TEMPORAL_ID_NESTED_FALSE: bool = false;
+
+fn pending_hevc_config() -> CodecConfig {
+    CodecConfig::Hevc {
+        config: HEVCConfigurationBox::new(HEVCDecoderConfigurationRecord {
+            reserved: isobmff::HvcCReserved::default(),
+            configuration_version: HEVC_CONFIGURATION_VERSION,
+            general_profile_space: 0,
+            general_tier_flag: false,
+            general_profile_idc: 1,
+            general_profile_compatibility_flags: 0,
+            general_constraint_indicator_flags: 0,
+            general_level_idc: 0,
+            min_spatial_segmentation_idc: 0,
+            parallelism_type: 0,
+            chroma_format_idc: 1,
+            bit_depth_luma_minus8: 0,
+            bit_depth_chroma_minus8: 0,
+            avg_frame_rate: 0,
+            constant_frame_rate: 0,
+            num_temporal_layers: 1,
+            temporal_id_nested: HEVC_TEMPORAL_ID_NESTED_FALSE,
+            length_size_minus_one: HEVC_LENGTH_SIZE_MINUS_ONE,
+            arrays: Vec::new(),
         }),
         width: UNKNOWN_DIMENSION,
         height: UNKNOWN_DIMENSION,
@@ -154,6 +201,43 @@ fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
                 None => DEFAULT_CLOCK_RATE_HZ,
             };
             (RtpMediaKind::H264, config, clock)
+        }
+        MEDIA_VIDEO if encoding_is(ENCODING_H265) => {
+            let config = match fmtp {
+                None => encoding.map(|_| pending_hevc_config())?,
+                Some(fmtp) if fmtp_param(fmtp, "sprop-sps").is_none() => pending_hevc_config(),
+                Some(fmtp) => match hevc_config_from_fmtp(fmtp) {
+                    Ok(hevc) => {
+                        let (width, height) = hevc
+                            .config
+                            .arrays
+                            .iter()
+                            .find(|array| array.nal_unit_type == isobmff::nalu_types::HEVC_SPS_NUT)
+                            .and_then(|array| array.nalus.first())
+                            .and_then(|sps| {
+                                broadcast_bitstream::sps::decode_hevc_sps(sps.get()).ok()
+                            })
+                            .map_or((UNKNOWN_DIMENSION, UNKNOWN_DIMENSION), |info| {
+                                (
+                                    u16::try_from(info.width()).unwrap_or(UNKNOWN_DIMENSION),
+                                    u16::try_from(info.height()).unwrap_or(UNKNOWN_DIMENSION),
+                                )
+                            });
+                        CodecConfig::Hevc {
+                            config: hevc,
+                            width,
+                            height,
+                        }
+                    }
+                    Err(_) => return None,
+                },
+            };
+            let clock = match parsed_clock {
+                Some(c) => c,
+                None if rtpmap_present => return None,
+                None => DEFAULT_CLOCK_RATE_HZ,
+            };
+            (RtpMediaKind::H265, config, clock)
         }
         MEDIA_AUDIO if encoding_is(ENCODING_AAC) => {
             let fmtp = fmtp?;
@@ -230,7 +314,7 @@ mod tests {
     #[test]
     fn the_first_listed_payload_type_with_a_supported_mapping_is_played() {
         let m = media(&format!(
-            "m=video 0 RTP/AVP 97 96\r\na=rtpmap:97 H265/90000\r\na=rtpmap:96 H264/90000\r\n\
+            "m=video 0 RTP/AVP 97 96\r\na=rtpmap:97 MPV/90000\r\na=rtpmap:96 H264/90000\r\n\
              a=fmtp:96 packetization-mode=1; sprop-parameter-sets={SPROP}\r\n"
         ));
         let track = sdp_track(&m).unwrap();
@@ -276,7 +360,7 @@ mod tests {
     fn another_codec_or_media_type_is_not_playable() {
         for body in [
             "m=audio 0 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\n",
-            "m=video 0 RTP/AVP 98\r\na=rtpmap:98 H265/90000\r\n",
+            "m=video 0 RTP/AVP 98\r\na=rtpmap:98 MPV/90000\r\n",
             "m=text 0 RTP/AVP 98\r\na=rtpmap:98 t140/1000\r\n",
         ] {
             assert_eq!(sdp_track(&media(body)), None, "{body}");

@@ -37,8 +37,8 @@ fn write(session: &sdp_types::Session) -> String {
 
 fn hevc_media() -> Media {
     let mut m = Media::new(MediaType::Video, 0, TransportProto::RtpAvp, HEVC_PAYLOAD);
-    m.add_attribute_with_value("rtpmap", "96 H265/90000");
-    m.add_attribute_with_value("fmtp", HEVC_SPROP);
+    m.add_attribute_with_value("rtpmap", "96 H264/90000");
+    m.add_attribute_with_value("fmtp", "96 packetization-mode=2; sprop-parameter-sets=Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==");
     m.add_attribute_with_value("control", "trackID=1");
     m
 }
@@ -92,7 +92,7 @@ fn an_hevc_only_sdp_ends_with_one_fatal_unsupported_codec_and_no_reconnect_loop(
         fatal,
         vec![(
             ErrorKind::UnsupportedCodec {
-                fourcc: "H265".to_string()
+                fourcc: "H264".to_string()
             },
             true
         )]
