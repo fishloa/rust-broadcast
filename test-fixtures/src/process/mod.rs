@@ -27,8 +27,8 @@ use std::io;
 use std::net::{SocketAddr, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Output, Stdio};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Duration;
 
 use wait_timeout::ChildExt;
@@ -39,6 +39,39 @@ mod watchdog;
 pub mod xsd;
 
 pub use crate::scratch::{Scratch, ScratchFile, scratch_dir, scratch_file};
+
+/// Held around every spawn this module makes, and nothing else.
+///
+/// On macOS std's `Command::spawn` creates its exec-status pipe and only afterwards marks it
+/// close-on-exec. A child that another thread forks in between inherits the write end and keeps it
+/// until it exits, and `spawn()` returns only when that pipe closes: a spawn then waits for an
+/// unrelated tool, before any deadline of ours has started. The same holds for the handshake pipe of
+/// [`spawn_group`]. With the lock no two spawns of this module overlap, so none can inherit the pipe
+/// of another. The lock covers the descriptors and the `fork`/`exec`, which return as soon as the
+/// child has run its `pre_exec` hook and `exec`ed; nothing waits for a child to run or to exit under
+/// it. A spawn made outside this module, by a test or a library with its own `Command`, is not
+/// serialised and can still fork in that window.
+static SPAWN: Mutex<()> = Mutex::new(());
+
+/// Runs `spawn` while no other spawn of this module runs. A panic in another spawn leaves the data
+/// as it was (there is none), so a poisoned lock is taken as it is.
+pub(crate) fn serialised<T>(spawn: impl FnOnce() -> T) -> T {
+    let _only = SPAWN.lock().unwrap_or_else(PoisonError::into_inner);
+    spawn()
+}
+
+/// `cmd.output()` with the spawn serialised.
+fn output_of(cmd: &mut Command) -> io::Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    serialised(|| cmd.spawn())?.wait_with_output()
+}
+
+/// `cmd.status()` with the spawn serialised.
+fn status_of(cmd: &mut Command) -> io::Result<std::process::ExitStatus> {
+    serialised(|| cmd.spawn())?.wait()
+}
 
 /// Makes each bounded run's capture files unique within the process.
 static UNIQUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -131,7 +164,7 @@ pub fn spawn_group(cmd: &mut Command) -> io::Result<KillOnDrop> {
     }
     #[cfg(not(unix))]
     {
-        cmd.spawn().map(KillOnDrop)
+        serialised(|| cmd.spawn()).map(KillOnDrop)
     }
 }
 
@@ -140,14 +173,17 @@ pub fn spawn_group(cmd: &mut Command) -> io::Result<KillOnDrop> {
 /// leader, so `child.id()` is always the new group's pgid.
 #[cfg(unix)]
 fn spawn_in_group(cmd: &mut Command) -> io::Result<Child> {
-    let (read, write) = rustix::pipe::pipe()?;
-    rustix::io::fcntl_setfd(&read, rustix::io::FdFlags::CLOEXEC)?;
-    rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC)?;
-    let child_write = rustix::io::dup(&write)?;
-    watchdog::make_inheritable(&child_write);
-    watchdog::arm(cmd, child_write);
-    let mut child = cmd.spawn()?;
-    drop(write);
+    let (read, mut child) = serialised(|| {
+        let (read, write) = rustix::pipe::pipe()?;
+        rustix::io::fcntl_setfd(&read, rustix::io::FdFlags::CLOEXEC)?;
+        rustix::io::fcntl_setfd(&write, rustix::io::FdFlags::CLOEXEC)?;
+        let child_write = rustix::io::dup(&write)?;
+        watchdog::make_inheritable(&child_write);
+        watchdog::arm(cmd, child_write);
+        let child = cmd.spawn()?;
+        drop(write);
+        io::Result::Ok((read, child))
+    })?;
     watchdog::await_group(&mut child, &read)?;
     Ok(child)
 }
@@ -156,7 +192,7 @@ fn spawn_in_group(cmd: &mut Command) -> io::Result<Child> {
 /// whose lifetime a test already bounds, or a child a test intends to kill
 /// itself. Prefer [`spawn_group`].
 pub fn spawn_raw(cmd: &mut Command) -> io::Result<Child> {
-    cmd.spawn()
+    serialised(|| cmd.spawn())
 }
 
 /// Kill the process group `pgid` (a [`spawn_group`] child's pid) with
@@ -222,11 +258,12 @@ pub struct ParentTied {
 
 impl Drop for ParentTied {
     fn drop(&mut self) {
-        let _ = std::process::Command::new("kill")
-            .args(["-9", &self.pid.to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
+        let _ = status_of(
+            Command::new("kill")
+                .args(["-9", &self.pid.to_string()])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null()),
+        );
         self.stdin.take();
         let deadline = std::time::Instant::now() + PROBE_DEADLINE;
         loop {
@@ -239,12 +276,13 @@ impl Drop for ParentTied {
 }
 
 fn process_exited(pid: u32) -> bool {
-    std::process::Command::new("kill")
-        .args(["-0", &pid.to_string()])
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|status| !status.success())
+    status_of(
+        Command::new("kill")
+            .args(["-0", &pid.to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .is_ok_and(|status| !status.success())
 }
 
 /// Spawn `cmd`'s program under the one stdin-EOF watchdog. `stdout` and
@@ -360,19 +398,14 @@ pub fn tool_path(name: &str) -> Option<PathBuf> {
 /// `mediastreamvalidator --version`). `name` is resolved through [`tool()`].
 #[must_use]
 pub fn tool_available(name: &str, arg: &str) -> bool {
-    Command::new(self::tool(name))
-        .arg(arg)
-        .output()
-        .is_ok_and(|o| o.status.success())
+    output_of(Command::new(self::tool(name)).arg(arg)).is_ok_and(|o| o.status.success())
 }
 
 /// Like [`tool_available`], but also accepts a tool that prints its version and
 /// exits non-zero (e.g. `srt-live-transmit -version`).
 #[must_use]
 pub fn tool_available_lenient(name: &str, arg: &str) -> bool {
-    Command::new(self::tool(name))
-        .arg(arg)
-        .output()
+    output_of(Command::new(self::tool(name)).arg(arg))
         .is_ok_and(|o| o.status.success() || !o.stdout.is_empty() || !o.stderr.is_empty())
 }
 
@@ -851,12 +884,22 @@ mod tests {
             );
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        let comm = std::process::Command::new("ps")
-            .args(["-p", &pid.to_string(), "-o", "comm="])
-            .output()
-            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
-            .unwrap_or_default();
+        let comm = super::output_of(std::process::Command::new("ps").args([
+            "-p",
+            &pid.to_string(),
+            "-o",
+            "comm=",
+        ]))
+        .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+        .unwrap_or_default();
         assert_ne!(comm, "sleep", "PID {pid} was reused");
+    }
+
+    #[test]
+    fn a_panic_under_the_spawn_lock_does_not_poison_the_next_spawn() {
+        let panicked = std::panic::catch_unwind(|| serialised(|| panic!("a spawn that panics")));
+        assert!(panicked.is_err());
+        assert_eq!(serialised(|| 7), 7);
     }
 
     #[test]
