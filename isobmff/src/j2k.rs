@@ -22,6 +22,11 @@
 //! are carried as read, and a child that would not write back to its own
 //! bytes stays opaque.
 //!
+//! The rules T.815 6.3.2 to 6.3.4 put on the children of `j2kH` (which boxes a
+//! header may hold, how often, and how they relate to the codestream) are not
+//! checked: a header that breaks them is read and written back as it is, and
+//! no finding is reported.
+//!
 //! The item data and each sample are one Contiguous Codestream box
 //! ([`crate::jp2::ContiguousCodestreamBox`]) by 6.2 and 7.2, but libheif
 //! writes the bare codestream; this module types neither.
