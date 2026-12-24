@@ -3,7 +3,7 @@
 ## [Unreleased]
 ### Added
 
-- An RTSP pull whose only video is H.265 (RFC 7798) now plays, through `transmux`'s H.265 RTP payload format and SDP parsing.
+- An RTSP or SDP-described RTP pull whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band. A section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by name.
 
 ## [0.24.1] - 2026-12-20
 ### Fixed

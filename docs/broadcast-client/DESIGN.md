@@ -767,7 +767,10 @@ ends with ONE fatal `UnsupportedCodec { fourcc: <encoding name> }`; the source c
 `fmtp`, unparsable) stay ordinary failed attempts. The old audit test that required a reconnect loop for
 PCMU+application media now asserts the fatal error. H.265 over RTP (RFC 7798) is played:
 `transmux::RtpMediaKind` has H.264, H.265 and AAC, and `sdp_track` reads `H265/90000` with
-`sprop-vps`/`sprop-sps`/`sprop-pps` (or in-band parameter sets when the SDP has none).
+`sprop-vps`/`sprop-sps`/`sprop-pps`. When the SDP does not state all three, the track is announced once an access unit
+carries them. H.265 with decoding order numbers (`sprop-max-don-diff` greater than 0) or a `tx-mode` other than `SRST`
+is not read: `sdp_track` refuses the section, `transmux::unsupported_rtp_mode` names the reason, and the client reports
+`ErrorKind::UnsupportedRtpMode` (fatal when nothing else plays), never samples with DONL fields inside.
 
 ### F9b: Config validation
 

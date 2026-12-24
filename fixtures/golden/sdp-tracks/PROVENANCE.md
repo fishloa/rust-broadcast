@@ -37,7 +37,6 @@ record (`trailing`) and its `Debug` text gains `, trailing: []`. The diff is tha
 ## Re-pinned for #5132
 
 H.265 (RFC 7798) became playable. `in/multi-pt-second-usable.sdp` used `H265/90000` as an
-unsupported first payload type; its first payload type is now `MPV/90000`, so the fixture still
-pins "first listed PT unsupported, second played". Every other row is unchanged;
-`broadcast-client.txt` gains the `H265` rows only for that fixture's first PT no longer being
-playable.
+unsupported first payload type; that word is now `MPV`, so the fixture still pins "first listed
+PT unsupported, second played". Nothing else in the file changed, its CRLF line endings included,
+and no golden row moved.

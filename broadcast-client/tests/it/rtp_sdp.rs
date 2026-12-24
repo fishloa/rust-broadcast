@@ -252,3 +252,69 @@ fn two_sections_this_socket_cannot_tell_apart_are_refused() {
         ))
     ));
 }
+
+/// The captured H.265 packets and their SDP with `fmtp` in place of the stated parameters.
+fn hevc(fmtp: &str) -> Option<(String, Vec<Vec<u8>>)> {
+    let dump = test_fixtures::require_bytes("rtp/hevc/ffmpeg-hevc-bframes.rtpdump", "rtp_sdp")?;
+    let mut packets = Vec::new();
+    let mut rest = &dump[..];
+    while let Some((len, tail)) = rest.split_first_chunk::<2>() {
+        let (packet, tail) = tail.split_at(usize::from(u16::from_be_bytes(*len)));
+        packets.push(packet.to_vec());
+        rest = tail;
+    }
+    let sdp = format!(
+        "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n\
+         a=rtpmap:96 H265/90000\r\n{fmtp}"
+    );
+    Some((sdp, packets))
+}
+
+#[test]
+fn an_h265_sdp_without_parameter_sets_is_announced_from_the_in_band_ones() {
+    let Some((sdp, packets)) = hevc("") else {
+        return;
+    };
+    let mut host = UdpHost::open(URL, config(Some(sdp)));
+    let tracks = |host: &UdpHost| {
+        host.events
+            .iter()
+            .filter_map(|t| match &t.event {
+                Event::Tracks(specs) => Some(specs.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(tracks(&host).is_empty(), "nothing a decoder could use yet");
+    for packet in &packets {
+        host.datagram(packet);
+    }
+    let tracks = tracks(&host);
+    assert_eq!(tracks.len(), 1);
+    let transmux::pipeline::CodecConfig::Hevc {
+        config,
+        width,
+        height,
+    } = &tracks[0][0].config
+    else {
+        panic!("expected an hvcC config");
+    };
+    assert_eq!((*width, *height), (640, 360));
+    assert_eq!(config.config.arrays.len(), 3);
+    let samples = samples(&host);
+    assert!(samples.len() > 60 && samples[0], "{}", samples.len());
+}
+
+#[test]
+fn an_sdp_whose_only_section_is_in_an_unsupported_rtp_mode_is_refused_by_name() {
+    let Some((sdp, _)) = hevc("a=fmtp:96 sprop-max-don-diff=2\r\n") else {
+        return;
+    };
+    let refused = Session::open(Url::parse(URL).unwrap(), config(Some(sdp)), ts(0));
+    assert!(matches!(
+        refused,
+        Err(Error::UnsupportedRtpMode(
+            transmux::UnsupportedRtpMode::H265DecodingOrder
+        ))
+    ));
+}

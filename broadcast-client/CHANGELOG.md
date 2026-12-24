@@ -8,7 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- An RTSP source whose only video is H.265 (RFC 7798) now plays: `sdp_track` reads `H265/90000`, and the RTP depacketiser uses `payload::h265`. An SDP whose only media is H.265 no longer ends with `UnsupportedCodec`.
+- An RTSP source, or an RTP source with an SDP, whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band.
+- `ErrorKind::UnsupportedRtpMode` and `Error::UnsupportedRtpMode`: an H.265 section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused and named. It is fatal when nothing else plays.
+
+### Fixed
+
+- An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.
 
 ## [0.10.3] - 2026-12-19
 ### Changed

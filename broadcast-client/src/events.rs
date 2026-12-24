@@ -487,6 +487,18 @@ pub enum ErrorKind {
         /// The codec's four-character code.
         fourcc: String,
     },
+    /// An SDP media section names a codec the client plays, sent in an RTP mode it does not read, so
+    /// its packets would come out wrong: H.265 with decoding order numbers or over several RTP
+    /// streams (RFC 7798 §7.1). Fatal when the DESCRIBE leaves nothing else to play; otherwise
+    /// non-fatal, right after the section's [`ErrorKind::TrackDropped`], and the other sections
+    /// play.
+    UnsupportedRtpMode {
+        /// The 1-based position of the `m=` line among all media lines of the SDP, as in
+        /// [`ErrorKind::TrackDropped`].
+        track_id: TrackId,
+        /// The mode the section states.
+        mode: transmux::UnsupportedRtpMode,
+    },
     /// The main HLS playlist carries a track whose id is at or above
     /// [`AUDIO_TRACK_ID_OFFSET`], the range reserved for separate audio renditions. That track
     /// and its samples are dropped (reported once per session); the other tracks play.
@@ -835,6 +847,7 @@ impl ErrorKind {
                 | Self::InitDecodeFailed
                 | Self::DecryptFailed
                 | Self::UnsupportedCodec { .. }
+                | Self::UnsupportedRtpMode { .. }
                 | Self::TrackIdReserved { .. }
         )
     }
@@ -852,6 +865,7 @@ impl ErrorKind {
             Self::BadKey => "bad_key",
             Self::DecryptFailed => "decrypt_failed",
             Self::UnsupportedCodec { .. } => "unsupported_codec",
+            Self::UnsupportedRtpMode { .. } => "unsupported_rtp_mode",
             Self::TrackIdReserved { .. } => "track_id_reserved",
             Self::TrackDropped { .. } => "track_dropped",
             Self::UnknownRenderedTrack { .. } => "unknown_rendered_track",

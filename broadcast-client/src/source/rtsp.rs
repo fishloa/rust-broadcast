@@ -26,7 +26,9 @@ use url::{Host, Url};
 use crate::events::{Action, ErrorKind, Event, RequestPhase, Status};
 use crate::redirect;
 use crate::source::fetch::retry::ReconnectTimer;
-use crate::source::rtsp_sdp::{ParsedSdp, SdpError, SkippedMedia, TrackInit, parse_tracks};
+use crate::source::rtsp_sdp::{
+    ParsedSdp, SdpError, SkippedMedia, TrackInit, UnsupportedMode, parse_tracks,
+};
 use broadcast_auth::{AuthDecision, AuthState};
 use broadcast_core::stage::Instant;
 use broadcast_net::backoff::mix_seed;
@@ -51,6 +53,21 @@ fn challenge_headers<'a>(lines: impl Iterator<Item = &'a str>) -> HeaderMap {
         }
     }
     map
+}
+
+/// The 1-based position of an SDP media section, as `TrackDropped` names it.
+fn section_id(media_index: usize) -> TrackId {
+    TrackId::new(u32::try_from(media_index.saturating_add(1)).unwrap_or(u32::MAX))
+}
+
+fn unsupported_mode_event(section: &UnsupportedMode, fatal: bool) -> Event {
+    Event::Error {
+        kind: ErrorKind::UnsupportedRtpMode {
+            track_id: section_id(section.media_index),
+            mode: section.mode,
+        },
+        fatal,
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -813,11 +830,20 @@ impl RtspSource {
             plan,
             tracks,
             skipped,
+            unsupported_modes,
         } = match parsed {
             Ok(parsed) => parsed,
             Err(SdpError::Unparsable) => return false,
-            Err(SdpError::NothingPlayable { skipped }) => {
-                self.report_dropped(&skipped);
+            Err(SdpError::NothingPlayable {
+                skipped,
+                unsupported_modes,
+            }) => {
+                self.report_dropped(&skipped, &[]);
+                if let Some(first) = unsupported_modes.first() {
+                    self.events.push_back(unsupported_mode_event(first, true));
+                    self.close();
+                    return true;
+                }
                 let codec = skipped
                     .iter()
                     .find(|m| m.codec_unsupported)
@@ -833,13 +859,15 @@ impl RtspSource {
                 return true;
             }
         };
-        self.report_dropped(&skipped);
+        self.report_dropped(&skipped, &unsupported_modes);
         self.plan = Some(plan);
         self.tracks = tracks;
         self.send(Req::Setup(0))
     }
 
-    fn report_dropped(&mut self, skipped: &[SkippedMedia]) {
+    /// One non-fatal `TrackDropped` for each section skipped and not reported
+    /// before, followed by its RTP mode when `modes` names it.
+    fn report_dropped(&mut self, skipped: &[SkippedMedia], modes: &[UnsupportedMode]) {
         let current: BTreeSet<(usize, Option<String>)> = skipped
             .iter()
             .map(|media| (media.media_index, media.codec.clone()))
@@ -851,15 +879,17 @@ impl RtspSource {
             {
                 continue;
             }
-            let position = media.media_index.saturating_add(1);
             self.events.push_back(Event::Error {
                 kind: ErrorKind::TrackDropped {
-                    track_id: TrackId::new(u32::try_from(position).unwrap_or(u32::MAX)),
+                    track_id: section_id(media.media_index),
                     stream_type: None,
                     fourcc: None,
                 },
                 fatal: false,
             });
+            if let Some(mode) = modes.iter().find(|m| m.media_index == media.media_index) {
+                self.events.push_back(unsupported_mode_event(mode, false));
+            }
         }
         self.reported_drops = current;
     }
@@ -1067,7 +1097,7 @@ impl RtspSource {
         }
         let produced = !samples.is_empty();
         for sample in samples {
-            if !self.try_complete_avc_config(track, &sample) {
+            if !self.try_complete_video_config(track, &sample) {
                 continue;
             }
             self.maybe_update_avc_dims(track, &sample);
@@ -1106,19 +1136,17 @@ impl RtspSource {
         }
     }
 
-    fn try_complete_avc_config(&mut self, track: TrackId, sample: &Sample) -> bool {
+    fn try_complete_video_config(&mut self, track: TrackId, sample: &Sample) -> bool {
         let Some(track_init) = self.tracks.iter_mut().find(|t| t.track_id == track) else {
             return true;
         };
-        let was_complete = match &track_init.config {
-            CodecConfig::Avc { config, .. } => !config.config.sps.is_empty(),
-            _ => true,
-        };
-        if !transmux::complete_avc_config(&mut track_init.config, sample) {
-            return false;
-        }
-        if was_complete {
+        if transmux::video_config_is_complete(&track_init.config) {
             return true;
+        }
+        if !transmux::complete_avc_config(&mut track_init.config, sample)
+            || !transmux::complete_hevc_config(&mut track_init.config, sample)
+        {
+            return false;
         }
         let config = track_init.config.clone();
         if let Some(depa) = &mut self.depa {
@@ -1142,11 +1170,8 @@ impl RtspSource {
                 .as_ref()
                 .map(RtpStreamDepacketiser::track_specs)
                 .unwrap_or_default();
-            // Hardware decoders reject an empty avcC.
-            specs.retain(|spec| match &spec.config {
-                CodecConfig::Avc { config, .. } => !config.config.sps.is_empty(),
-                _ => true,
-            });
+            // Hardware decoders reject an empty avcC or hvcC.
+            specs.retain(|spec| transmux::video_config_is_complete(&spec.config));
             if !specs.is_empty() {
                 self.events.push_back(Event::Tracks(specs));
             }
@@ -1713,7 +1738,7 @@ mod tests {
         au.extend_from_slice(nal);
         let sample = Sample::timed(au, 0, 0, None);
         assert!(
-            !source.try_complete_avc_config(TrackId::new(1), &sample),
+            !source.try_complete_video_config(TrackId::new(1), &sample),
             "an SPS without a PPS is not a usable config"
         );
         match &source.tracks[0].config {
