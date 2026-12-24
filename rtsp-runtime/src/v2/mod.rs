@@ -92,6 +92,7 @@ mod range;
 mod reader;
 mod rtp_info;
 mod session;
+mod state;
 mod transport;
 mod value;
 
@@ -112,6 +113,7 @@ pub use range::{
 pub use reader::{HeaderError, HeaderFault, HeaderName, HeaderReport, Parsed, Reading};
 pub use rtp_info::{RtpInfo, SsrcInfo, StreamInfo};
 pub use session::{DEFAULT_SESSION_TIMEOUT, Session, SessionToken};
+pub use state::{Refusal, SessionEvent, SessionState, Target, Transition};
 pub use transport::{
     Address, AddressPair, Delivery, Host, HostName, IgnoredSpec, InterleavedChannels, OfferEntry,
     Route, RtpProfile, TransportAnswer, TransportOffer, TransportSpec,
