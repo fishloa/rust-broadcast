@@ -37,6 +37,9 @@ pub const CHECKSUM_LEN: usize = 4;
 /// Byte offsets in the DSM-CC section header.
 const EXTENSION_ID_OFFSET: usize = 3;
 
+/// `table_id` of a DSM-CC section carrying stream descriptors.
+pub const TABLE_ID_STREAM_DESCRIPTORS: u8 = 0x3D;
+
 /// A DSM-CC section — minimal wrapper that validates header framing
 /// and carries the raw payload.
 #[derive(Debug, Clone, Eq)]
@@ -103,6 +106,27 @@ impl<'a> DsmccSection<'a> {
             reserved_b1: ReservedOnes::FILL,
             reserved_b5: ReservedOnes::FILL,
         }
+    }
+}
+
+impl<'a> DsmccSection<'a> {
+    /// The stream descriptor list of a `table_id` 0x3D section, walked in the
+    /// stream descriptor tag space (ARIB STD-B24 vol. 3 Table 7-4, TS 102 727
+    /// B.2.4.3); `None` for any other `table_id`.
+    #[must_use]
+    pub fn stream_descriptors(&self) -> Option<crate::descriptors::StreamDescriptorLoop<'a>> {
+        (self.table_id == TABLE_ID_STREAM_DESCRIPTORS)
+            .then(|| crate::descriptors::StreamDescriptorLoop::new(self.payload))
+    }
+
+    /// The `table_id_extension` of a `table_id` 0x3D section typed per TS 102
+    /// 727 Table B.32; `None` for any other `table_id`.
+    #[must_use]
+    pub fn stream_descriptor_selector(
+        &self,
+    ) -> Option<crate::descriptors::StreamDescriptorSelector> {
+        (self.table_id == TABLE_ID_STREAM_DESCRIPTORS)
+            .then(|| crate::descriptors::StreamDescriptorSelector::from_u16(self.extension_id))
     }
 }
 
