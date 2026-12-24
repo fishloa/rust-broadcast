@@ -16,21 +16,21 @@ const MAX_SESSIONS: usize = 3;
 const STREAMS: u8 = 3;
 const CHANNELS_PER_SESSION: u8 = 20;
 
-struct Random(u64);
+pub struct Random(u64);
 
 impl Random {
-    fn new(seed: u64) -> Self {
+    pub fn new(seed: u64) -> Self {
         Self(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1)
     }
 
-    fn below(&mut self, limit: usize) -> usize {
+    pub fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         usize::try_from(self.0 % limit as u64).unwrap()
     }
 
-    fn one_in(&mut self, limit: usize) -> bool {
+    pub fn one_in(&mut self, limit: usize) -> bool {
         self.below(limit) == 0
     }
 }
