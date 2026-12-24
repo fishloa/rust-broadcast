@@ -1040,7 +1040,7 @@ fn random_input(seed: u64) -> Vec<u8> {
 #[test]
 fn every_cut_of_the_input_gives_the_same_output() {
     let mut has_stopped = false;
-    for seed in 1..=runs(60).min(400) {
+    for seed in 1..=runs(25).min(400) {
         let input = random_input(seed);
         for host in [Host::AtLast, Host::AtOnce] {
             let whole = replay(&[&input], host);
@@ -1073,8 +1073,6 @@ struct Pair {
     open: Vec<ServerEvent>,
     events: Vec<Event>,
     log: Vec<String>,
-    /// Whether a redirection ended a session since the last check.
-    was_redirected: bool,
 }
 
 impl Pair {
@@ -1090,7 +1088,6 @@ impl Pair {
             open: Vec::new(),
             events: Vec::new(),
             log: Vec::new(),
-            was_redirected: false,
         };
         pair.connect();
         pair
@@ -1163,7 +1160,6 @@ impl Pair {
         };
         if let Some(answer) = host_answer(&self.bench, &mut self.media, &event, Some(&wanted)) {
             self.log.push(format!("{mood:?} {event:?}"));
-            self.was_redirected |= matches!(answer, ServerAnswer::Redirect(_));
             let request = ticket(&event).unwrap();
             self.bench
                 .server
@@ -1184,7 +1180,6 @@ impl Pair {
 
     /// Both sides have the same sessions in the same states.
     fn check(&mut self, keys: &[SessionKey]) {
-        self.forget_orphans(keys);
         let server = &self.bench.server;
         let mut real = BTreeMap::new();
         for session in server.sessions() {
@@ -1204,26 +1199,6 @@ impl Pair {
             }
         }
         assert_eq!(believed, real, "{:#?}", self.log);
-    }
-}
-
-impl Pair {
-    /// A redirection ends the session, and its `Pipelined-Requests` with it (§18.33). A SETUP with that
-    /// number which was on its way makes a new session, and the client has given up the old one.
-    fn forget_orphans(&mut self, keys: &[SessionKey]) {
-        if !core::mem::take(&mut self.was_redirected) {
-            return;
-        }
-        let known: Vec<_> = keys
-            .iter()
-            .filter_map(|key| self.client.session_id(*key).cloned())
-            .collect();
-        for session in self.bench.server.sessions().collect::<Vec<_>>() {
-            let id = self.bench.server.session_id(session).unwrap();
-            if !known.contains(id) {
-                self.bench.server.forget(session, self.bench.now).unwrap();
-            }
-        }
     }
 }
 

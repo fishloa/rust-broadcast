@@ -1,6 +1,7 @@
 #![no_main]
 
 use std::collections::BTreeSet;
+use std::net::SocketAddr;
 
 use broadcast_auth::{Credentials, Verifier};
 use broadcast_core::Profile;
@@ -10,7 +11,7 @@ use rtsp_runtime::v2::{
     AcceptRanges, ConnectionId, ContentModification, DescribeAnswer, ErrorAnswer, Interval,
     MediaExtent, MediaProperties, MediaRange, NptTime, OptionsAnswer, ParameterAnswer,
     PauseAnswer, PlayAnswer, PlayErrorAnswer, Position, RandomAccess, RangeFormat, RedirectAnswer,
-    Redirection, Retention, RtpInfo, Rtsp2ServerLimits, Rtsp2ServerTimings, Security, SeekStyle,
+    Redirection, Retention, RtpInfo, Rtsp2ServerLimits, Rtsp2ServerTimings, Security, SeekStyle, SessionAccess,
     Server, ServerAction, ServerAnswer, ServerConfig, ServerEvent, SetupAnswer, Ticket, TimeRange,
 };
 use rtsp_runtime::{RtspLimits, StatusCode};
@@ -64,7 +65,7 @@ fn npt(seconds: u64) -> TimeRange {
     TimeRange::Npt(Interval::From(at))
 }
 
-fn config(has_verifier: bool) -> ServerConfig {
+fn config(flags: u8) -> ServerConfig {
     let transport = RtspLimits::for_profile(Profile::Device)
         .with_max_head_bytes(MAX_HEAD)
         .with_max_message_bytes(MAX_INBOUND)
@@ -87,11 +88,18 @@ fn config(has_verifier: bool) -> ServerConfig {
         bytes.fill(count);
         Ok(())
     });
-    if !has_verifier {
-        return config;
+    match flags & 3 {
+        1 => {
+            let verifier = Verifier::new(Credentials::bearer(TOKEN), "r").expect("a verifier");
+            config.with_verifier(verifier)
+        }
+        2 => {
+            let proxy = "192.0.2.0/24".parse().expect("a network");
+            config.with_verifier(Verifier::forwarded_from("X-User", None, vec![proxy]))
+        }
+        3 => config.with_session_access(SessionAccess::SameAddress),
+        _ => config,
     }
-    let verifier = Verifier::new(Credentials::bearer(TOKEN), "r").expect("a verifier");
-    config.with_verifier(verifier)
 }
 
 fn ticket(event: &ServerEvent) -> Option<Ticket> {
@@ -158,7 +166,7 @@ fn answer(event: &ServerEvent, argument: u8) -> Option<ServerAnswer> {
 impl Run {
     fn new(flags: u8, piece: usize) -> Self {
         Self {
-            server: Server::new(config(flags & 1 != 0)),
+            server: Server::new(config(flags)),
             now: Instant::from_millis(1),
             open: BTreeSet::new(),
             questions: Vec::new(),
@@ -174,7 +182,7 @@ impl Run {
         let now = self.now;
         match operation % OPERATIONS {
             0 => {
-                let peer = "192.0.2.1:5000".parse().expect("an address");
+                let peer = SocketAddr::from(([192, 0, 2, argument >> 6 & 1], 5000));
                 let security = [Security::Tls, Security::Plain][usize::from(argument >> 7)];
                 let _ = self.server.on_accept(connection, peer, security, now);
             }
@@ -221,7 +229,10 @@ impl Run {
                 let id = id.map_or_else(|| "nobody".to_owned(), ToString::to_string);
                 let request = REQUESTS[usize::from(argument >> 2) % REQUESTS.len()];
                 let request = request.replace('@', &id);
-                let text = format!("{request}CSeq: 1\r\nAuthorization: Bearer {TOKEN}\r\n\r\n");
+                let user = argument & 1;
+                let text = format!(
+                    "{request}CSeq: 1\r\nX-User: {user}\r\nAuthorization: Bearer {TOKEN}\r\n\r\n"
+                );
                 self.feed(connection, text.as_bytes());
             }
             _ => self.feed(connection, bytes),
@@ -258,6 +269,7 @@ impl Run {
         for session in self.server.sessions() {
             let streams = self.server.streams(session).len();
             assert!((1..=MAX_STREAMS).contains(&streams));
+            assert!(self.server.last_heard(session) <= Some(self.now));
         }
     }
 

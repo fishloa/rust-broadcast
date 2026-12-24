@@ -26,6 +26,7 @@ use super::bench::{from_npt, limits, npt, stored, ticket, whole};
 use super::gstreamer::{HANG_GUARD, command, field, python};
 
 const CLIENT_SCRIPT: &str = "client.py";
+const WRITE_TIME: Duration = Duration::from_secs(5);
 const PACKET_TIME: Duration = Duration::from_millis(20);
 const PACKETS: usize = 10;
 /// The payload type of each stream, in the order of the description.
@@ -149,6 +150,7 @@ impl TcpHost {
             socket.set_nonblocking(false).unwrap();
             let pause = Duration::from_millis(2);
             socket.set_read_timeout(Some(pause)).unwrap();
+            socket.set_write_timeout(Some(WRITE_TIME)).unwrap();
             let id = ConnectionId::new(self.accepted);
             self.accepted += 1;
             self.server

@@ -90,6 +90,7 @@
 //! | reached [`Server::next_deadline`] | [`Server::on_deadline`] |
 //! | read an event with a [`Ticket`] | [`Server::respond`], at once or later |
 //! | has a packet for an interleaved stream | [`Server::send_rtp`], [`Server::send_rtcp`] |
+//! | received RTCP over UDP | [`Server::mark_alive`] |
 //! | after any of these | [`Server::next_event`] and [`Server::poll`] until they are `None` |
 //!
 //! | Event | Answer |
@@ -114,13 +115,21 @@
 //!
 //! - Media goes to the address of the client, or to a multicast group that the host agrees to; any
 //!   other destination is 463 (§21.2.1). There is no way around it.
-//! - Whoever knows a session identifier controls the session, from any address (§21.1). It has 128
-//!   random bits and is in no event and no `Debug`, but it crosses the network: only TLS hides it.
+//! - With [`ServerConfig::with_verifier`] a session belongs to the user who made it (§21.1). For anybody
+//!   else it is not there: 454. **Without one the session identifier is the only protection**: whoever
+//!   knows it controls the session, from any address, TEARDOWN included. It has 128 random bits and is
+//!   in no event and no `Debug`, but it crosses the network, and only TLS hides it.
+//!   [`ServerConfig::with_session_access`] ties a session to the address that made it, and every
+//!   question says who asks ([`Requester`]), to compare with [`Server::owner`].
+//! - A request is let in or refused by its head. The body of one that is refused is not kept.
 //! - A message whose end two readers could see in different places (another line end than CRLF, a line
 //!   that is no header, a `Content-Length` that is repeated or no plain number) is answered with 400
 //!   and is the last of its connection.
-//! - Every [`Rtsp2ServerLimits`] cap is the caller's. Two things are the host's: to do what
-//!   [`ServerAction::StopReading`] says, and not to read from a client that does not take its answers.
+//! - Every [`Rtsp2ServerLimits`] cap is the caller's. Four things are the host's: to do what
+//!   [`ServerAction::StopReading`] says; to bound what waits to be written to a client and drop one
+//!   that does not read; to [forget](Server::forget) the sessions that were not
+//!   [heard of](Server::last_heard) for the timeout; and to let an answer that `respond` refuses cost
+//!   one request, not the server. `examples/v2_server.rs` does all four.
 //!
 //! ```
 //! use broadcast_core::Profile;
