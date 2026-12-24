@@ -1127,6 +1127,14 @@ impl Client {
     ) -> Option<(SessionKey, SessionEnd)> {
         const HEADER: &str = "Session";
         let session = pending.session?;
+        // One identifier is one session on the server: two sessions here with it would end together
+        // there, and a TEARDOWN of one would end the other.
+        let is_taken = read.session.as_ref().is_some_and(|header| {
+            let others = self.sessions.iter().filter(|(key, _)| **key != session);
+            others
+                .into_iter()
+                .any(|(_, other)| other.id.as_ref() == Some(header.id()))
+        });
         let entry = self.sessions.get_mut(&session)?;
         let answer = &read.answer;
         let status = answer.status();
@@ -1137,7 +1145,13 @@ impl Client {
         match (&read.session, &entry.id) {
             (Some(header), None) => {
                 let exists = success || !is_setup && status != StatusCode::SessionNotFound;
-                entry.id = exists.then(|| header.id().clone());
+                if exists && is_taken {
+                    is_ours = false;
+                    let why = "the identifier of another session";
+                    read.reports.push(skipped(HEADER, why, Severity::Degraded));
+                } else {
+                    entry.id = exists.then(|| header.id().clone());
+                }
             }
             (Some(header), Some(id)) if header.id() != id => {
                 is_ours = false;

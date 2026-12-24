@@ -720,3 +720,30 @@ fn a_header_with_nothing_usable_is_reported_once_per_element() {
     let info = (DamageKind::MetadataSkipped, "RTP-Info");
     assert_eq!(damage(&host.events()), [info, info]);
 }
+
+/// A server that gives a second session the identifier of the first has one session, whatever the
+/// client calls them: ending one of them on the server ends both, so the client does not keep two. The
+/// SETUP that asks for another is refused its identifier, and said so.
+#[test]
+fn an_identifier_in_use_is_not_given_to_a_second_session() {
+    let mut host = Host::connected();
+    let first = host.ready(ID, 1);
+    let second = host.client.open(Startup::Sequential).unwrap();
+    host.setup(second, 1);
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &setup_headers(ID, 2));
+    let events = host.events();
+    let said = events
+        .iter()
+        .any(|event| matches!(event, Event::Damage(damage) if damage.what() == "Session"));
+    assert!(said, "{events:#?}");
+    assert_eq!(
+        host.client
+            .session_id(first)
+            .map(ToString::to_string)
+            .as_deref(),
+        Some(ID)
+    );
+    assert_eq!(host.client.session_id(second), None);
+    assert_eq!(host.client.state(second), Some(SessionState::Init));
+}
