@@ -16,16 +16,16 @@ fuzz_target!(|data: &[u8]| {
     };
     let chunk = usize::from(split).max(1).min(body.len().max(1));
     let limits = rtsp_runtime::RtspLimits::for_profile(broadcast_core::Profile::Headend)
-            .with_max_head_bytes(64 * 1024)
-            .with_max_message_bytes(MAX_MESSAGE_BYTES)
-            .with_max_inbound_bytes(1024 * 1024)
-            .with_max_pending_requests(64)
-            .with_max_session_warnings(16)
-            .with_min_keepalive_interval(core::time::Duration::from_secs(1))
-            .with_max_pending_media_frames(1024)
-            .with_max_drain_items(64)
-            .with_max_auth_retries(3)
-            .with_max_auth_challenges(16);
+        .with_max_head_bytes(64 * 1024)
+        .with_max_message_bytes(MAX_MESSAGE_BYTES)
+        .with_max_inbound_bytes(1024 * 1024)
+        .with_max_pending_requests(64)
+        .with_max_session_warnings(16)
+        .with_min_keepalive_interval(core::time::Duration::from_secs(1))
+        .with_max_pending_media_frames(1024)
+        .with_max_drain_items(64)
+        .with_max_auth_retries(3)
+        .with_max_auth_challenges(16);
     let mut framing = ServerFraming::new(limits);
     let mut client = rtsp_runtime::ClientSession::new(rtsp_runtime::RtspClientConfig::new(limits))
         .expect("limits the profile preset validates");

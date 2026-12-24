@@ -41,13 +41,13 @@ impl Side {
 
 /// A buffer the framer reads from and may rewrite the head of.
 pub(crate) trait Inbound {
-    fn bytes(&self) -> &[u8];
-    /// Replaces `bytes()[at..at + old_len]` with `canonical`.
+    fn as_slice(&self) -> &[u8];
+    /// Replaces `as_slice()[at..at + old_len]` with `canonical`.
     fn rewrite_head(&mut self, at: usize, old_len: usize, canonical: Vec<u8>);
 }
 
 impl Inbound for Vec<u8> {
-    fn bytes(&self) -> &[u8] {
+    fn as_slice(&self) -> &[u8] {
         self
     }
 
@@ -57,7 +57,7 @@ impl Inbound for Vec<u8> {
 }
 
 impl Inbound for BytesMut {
-    fn bytes(&self) -> &[u8] {
+    fn as_slice(&self) -> &[u8] {
         self
     }
 
@@ -150,7 +150,7 @@ impl Framer {
     /// The next thing in `buf[pos..]`. A caller consumes what the step names and calls again;
     /// `buf` is only ever rewritten inside the head that step is reading.
     pub(crate) fn step<B: Inbound>(&mut self, buf: &mut B, pos: usize) -> Result<Step> {
-        let rest = &buf.bytes()[pos..];
+        let rest = &buf.as_slice()[pos..];
         if self.side == Side::Server {
             let blank = rest
                 .iter()
@@ -199,7 +199,7 @@ impl Framer {
                 }
             }
         }
-        let rest = &buf.bytes()[pos..];
+        let rest = &buf.as_slice()[pos..];
         #[cfg(test)]
         {
             self.parse_calls += 1;
