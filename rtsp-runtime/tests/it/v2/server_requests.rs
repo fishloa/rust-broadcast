@@ -184,6 +184,11 @@ fn a_request_that_is_wrong_and_whole_does_not_end_the_connection() {
             400,
             Some(1),
         ),
+        (
+            "DESCRIBE rtsp://example.com/mo\x01vie RTSP/2.0\nCSeq: 1",
+            400,
+            Some(1),
+        ),
         ("OPTIONS rtsp://[::1 RTSP/2.0\nCSeq: 1", 400, Some(1)),
         ("OPTIONS /movie RTSP/2.0\nCSeq: 1", 400, Some(1)),
         (

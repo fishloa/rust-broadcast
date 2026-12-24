@@ -942,6 +942,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_stream_that_was_taken_out_leaves_nothing() {
+        let (mut server, now) = server();
+        let connection = accept(&mut server, 0, now);
+        server.on_data(connection, SETUP, now).unwrap();
+        let id = answer_setup(&mut server, now);
+        let session = server.sessions().next().unwrap();
+        server.sessions.get_mut(&session).unwrap().aggregate =
+            Some(Url::parse("rtsp://h/all").unwrap());
+        let more = String::from_utf8_lossy(SETUP).replace("/m ", "/n ");
+        let more = more.replace("CSeq", &format!("Session: {id}\r\nCSeq"));
+        server.on_data(connection, more.as_bytes(), now).unwrap();
+        answer_setup(&mut server, now);
+        assert_eq!(server.streams.len(), 2);
+        let teardown = format!("TEARDOWN rtsp://h/n RTSP/2.0\r\nCSeq: 2\r\nSession: {id}\r\n\r\n");
+        server
+            .on_data(connection, teardown.as_bytes(), now)
+            .unwrap();
+        assert_eq!(server.streams.len(), 1);
+        assert_eq!(server.connections[&connection].channels.len(), 2);
+    }
+
     /// Once the last request of a connection is there, what comes after it is not kept.
     #[test]
     fn nothing_is_kept_after_the_last_request() {

@@ -41,7 +41,7 @@ fn next_line(rest: &str) -> Option<(&str, &str)> {
     loop {
         let end = from + rest[from..].find(CRLF)?;
         let next = end + CRLF.len();
-        if end > 0 && rest[next..].starts_with(WHITE_SPACE) {
+        if rest[next..].starts_with(WHITE_SPACE) {
             from = next;
             continue;
         }

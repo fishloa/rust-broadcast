@@ -332,8 +332,8 @@ impl Server {
             None => (StreamHandle(self.next_stream), true),
         };
         let offers = self.usable(ticket.connection, &offer, stream)?;
-        self.next_session += u64::from(is_new_session);
-        self.next_stream += u64::from(is_new_stream);
+        self.next_session += 1;
+        self.next_stream += 1;
         let event = ServerEvent::Setup {
             request: ticket,
             session,

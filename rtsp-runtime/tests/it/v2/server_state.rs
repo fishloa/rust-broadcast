@@ -184,6 +184,8 @@ fn every_row_of_the_state_tables_and_every_gap_in_them() {
             if let (Some(id), Some(named)) = (id, got.session()) {
                 assert_eq!(named, id, "{what}");
             }
+            // §18, Figure 2: `Allow` is not applicable to the others.
+            assert_eq!(got.header("Allow").is_some(), row.status == 455, "{what}");
             if row.status == 455 {
                 // "to make error recovery possible": not the method that was refused, and PAUSE,
                 // which leads to the state where it works.
@@ -341,6 +343,23 @@ fn a_transport_may_change_while_playing_if_the_host_does_that() {
     assert!(transport.contains("interleaved=8-9"), "{transport}");
     assert_eq!(bench.server.state(session), Some(Play));
     assert_eq!(bench.server.streams(session).len(), 2);
+}
+
+/// A 455 of the host's tells what its state allows, too.
+#[test]
+fn a_455_of_the_host_has_the_methods_of_the_state() {
+    for (state, setup) in [(Ready, true), (Play, false)] {
+        let Case { mut bench, session } = case(state, 1);
+        let id = session.map(|(_, id)| id);
+        bench.send(1, &request("PAUSE", At::Prs, "", id.as_deref()));
+        let ticket = ticket(&bench.events()[0]).unwrap();
+        let status = rtsp_runtime::StatusCode::MethodNotValidInThisState;
+        let error = ErrorAnswer::new(status).unwrap();
+        bench.server.respond(ticket, error, bench.now).unwrap();
+        let allow = bench.responses(1)[0].list("Allow");
+        assert_eq!(allow.contains("SETUP"), setup, "{state}");
+        assert!(allow.contains("TEARDOWN") && !allow.contains("PAUSE"));
+    }
 }
 
 /// §13.3: "If a SETUP request on a session fails for any reason, the session state, as well as

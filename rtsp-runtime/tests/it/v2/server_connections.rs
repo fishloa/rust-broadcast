@@ -884,6 +884,14 @@ fn a_forgotten_session_answers_454_and_its_open_request_too() {
     assert!(matches!(late, Err(ServerError::UnknownRequest(_))));
     let twice = bench.server.forget(session, bench.now);
     assert!(matches!(twice, Err(ServerError::UnknownSession(_))));
+    // What waited behind that request has its turn.
+    let (session, id) = bench.ready(1, 1);
+    bench.send(1, &request("PAUSE", MOVIE, 1, &id));
+    bench.send(1, "OPTIONS * RTSP/2.0\nCSeq: 2");
+    bench.server.forget(session, bench.now).unwrap();
+    let got: Vec<_> = bench.responses(1).iter().map(|got| got.status).collect();
+    assert_eq!(got, [454, 200]);
+    bench.events();
     // Its channels are free.
     assert_eq!(bench.ask(1, "OPTIONS * RTSP/2.0\nCSeq: 2").status, 200);
     let got = bench.ask(1, &setup(0, TCP));

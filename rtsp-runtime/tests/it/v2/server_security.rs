@@ -159,6 +159,13 @@ fn an_answer_keeps_to_the_offer() {
         TransportSpec::unicast(udp.profile(), None),
         TransportSpec::multicast(udp.profile(), Some(ports("192.0.2.53"))),
         TransportSpec::multicast(udp.profile(), None),
+        TransportSpec::multicast(
+            udp.profile(),
+            Some(AddressPair::new(
+                Address::new(Host::try_from("233.252.0.1").unwrap(), 1),
+                Address::new(Host::try_from("192.0.2.9").unwrap(), 2),
+            )),
+        ),
         tcp.clone().with_rtcp_mux(),
         TransportSpec::interleaved(
             rtsp_runtime::v2::RtpProfile::Avpf,
