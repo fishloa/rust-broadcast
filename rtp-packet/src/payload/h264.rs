@@ -380,3 +380,60 @@ fn payload_step<'a>(
         _ => Ok(PayloadStep::Nals(alloc::vec![payload.to_vec()])),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use core::cell::Cell;
+
+    std::thread_local! {
+        static PARSED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    fn counted<'a>(
+        context: &ParseContext<'a>,
+        damage: &mut Vec<Damage>,
+    ) -> Result<PayloadStep<'a>> {
+        PARSED.with(|parsed| parsed.set(parsed.get() + 1));
+        payload_step(context, damage)
+    }
+
+    fn packet(seq: u16, ts: u32, payload: &[u8]) -> Vec<u8> {
+        let mut p = alloc::vec![0x80u8, 0x80 | 96];
+        p.extend_from_slice(&seq.to_be_bytes());
+        p.extend_from_slice(&ts.to_be_bytes());
+        p.extend_from_slice(&[0; 4]);
+        p.extend_from_slice(payload);
+        p
+    }
+
+    #[test]
+    fn units_after_gaps_ask_whether_the_input_has_field_pairs_once() {
+        const UNITS: usize = 200;
+        let slice = [NAL_TYPE_NON_IDR, 0x80, 0];
+        let packets: Vec<Vec<u8>> = (0..UNITS)
+            .map(|n| packet((n * 3) as u16, n as u32 * 3000, &slice))
+            .collect();
+        PARSED.with(|parsed| parsed.set(0));
+        let out = nal::reassemble_with(
+            &packets,
+            UnitBoundaries::new(),
+            &NalFormat {
+                gap_what: GAP_WHAT,
+                unit_start,
+                parse_payload: counted,
+                role,
+                pairs_fields: true,
+                make_unit: |timestamp, nals, _| AccessUnit {
+                    timestamp,
+                    is_sync: false,
+                    nals,
+                },
+            },
+        )
+        .expect("reassemble");
+        assert_eq!(out.units.len(), UNITS);
+        let parsed = PARSED.with(Cell::get);
+        assert_eq!(parsed, 2 * UNITS, "one pass to read, one scan of the input");
+    }
+}

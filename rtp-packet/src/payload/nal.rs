@@ -155,6 +155,26 @@ fn has_units_of_two_pictures<T>(packets: &[Vec<u8>], format: &NalFormat<T>) -> R
     Ok(false)
 }
 
+/// Whether the input has units of two pictures, found by one scan of it the
+/// first time a unit needs to know.
+struct FieldScan<'a, T> {
+    packets: &'a [Vec<u8>],
+    format: &'a NalFormat<T>,
+    has_pairs: Option<bool>,
+}
+
+impl<T> FieldScan<'_, T> {
+    fn has_pairs(&mut self) -> Result<bool> {
+        if let Some(known) = self.has_pairs {
+            return Ok(known);
+        }
+        let found = self.format.pairs_fields
+            && has_units_of_two_pictures(self.packets, self.format)?;
+        self.has_pairs = Some(found);
+        Ok(found)
+    }
+}
+
 /// Whether a unit whose NAL units are `nals` is delivered, given what is known
 /// of its start ([`super::boundary`]). `has_field_pairs`: whether the input has
 /// units of two pictures, asked only when it matters.
@@ -299,6 +319,11 @@ pub(crate) fn reassemble_with<T>(
     let mut last_seq: Option<u16> = None;
     let mut discarded_ts: Option<u32> = None;
     let mut unreported_gap: Option<usize> = None;
+    let mut scan = FieldScan {
+        packets,
+        format,
+        has_pairs: None,
+    };
 
     for (index, pkt) in packets.iter().enumerate() {
         let hdr = RtpPacket::parse(pkt)?;
@@ -333,7 +358,7 @@ pub(crate) fn reassemble_with<T>(
             damage.push(unit_dropped(GAP_ONLY_WHAT, at));
         }
         if open.timestamp.is_some_and(|ts| ts != timestamp) {
-            close(&mut open, index, packets, format, &mut units, &mut damage)?;
+            close(&mut open, index, &mut scan, &mut units, &mut damage)?;
         }
         if discarded_ts == Some(timestamp) {
             continue;
@@ -355,7 +380,7 @@ pub(crate) fn reassemble_with<T>(
             continue;
         }
         if hdr.marker && open.fragments.is_none() {
-            close(&mut open, index, packets, format, &mut units, &mut damage)?;
+            close(&mut open, index, &mut scan, &mut units, &mut damage)?;
         }
     }
     let last = packets.len().saturating_sub(1);
@@ -367,7 +392,7 @@ pub(crate) fn reassemble_with<T>(
     {
         damage.push(named_unit_dropped(format.gap_what, last, cut));
     }
-    close(&mut open, last, packets, format, &mut units, &mut damage)?;
+    close(&mut open, last, &mut scan, &mut units, &mut damage)?;
     Ok(Reassembly { units, damage })
 }
 
@@ -375,8 +400,7 @@ pub(crate) fn reassemble_with<T>(
 fn close<T>(
     open: &mut OpenUnit,
     index: usize,
-    packets: &[Vec<u8>],
-    format: &NalFormat<T>,
+    scan: &mut FieldScan<'_, T>,
     units: &mut Vec<T>,
     damage: &mut Vec<Damage>,
 ) -> Result<()> {
@@ -388,8 +412,8 @@ fn close<T>(
         damage.push(named_unit_dropped(UNFINISHED_WHAT, index, timestamp));
     } else if !ended.nals.is_empty() {
         let head = ended.head.unwrap_or(UnitHead::Whole);
-        let has_field_pairs =
-            || Ok(format.pairs_fields && has_units_of_two_pictures(packets, format)?);
+        let format = scan.format;
+        let has_field_pairs = || scan.has_pairs();
         let nals = &ended.nals;
         if !is_delivered(head, nals, format.unit_start, format.role, has_field_pairs)? {
             damage.push(named_unit_dropped(format.gap_what, ended.first, timestamp));
