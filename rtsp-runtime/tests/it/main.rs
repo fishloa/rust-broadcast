@@ -19,3 +19,5 @@ mod send_sync;
 mod session_edge_cases;
 mod support;
 mod transport_session;
+#[cfg(feature = "rtsp2")]
+mod v2;

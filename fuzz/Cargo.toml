@@ -51,7 +51,7 @@ broadcast-smooth = { path = "../broadcast-smooth" }
 media-doctor  = { path = "../media-doctor" }
 broadcast-auth = { path = "../broadcast-auth" }
 rtmp-runtime  = { path = "../rtmp-runtime" }
-rtsp-runtime  = { path = "../rtsp-runtime", features = ["test-seams"] }
+rtsp-runtime  = { path = "../rtsp-runtime", features = ["test-seams", "rtsp2"] }
 media-plane   = { path = "../media-plane" }
 ttml-subtitle = { path = "../ttml-subtitle" }
 broadcast-loudness = { path = "../broadcast-loudness" }
@@ -343,6 +343,12 @@ doc  = false
 [[bin]]
 name = "dash_interface2_receiver"
 path = "fuzz_targets/dash_interface2_receiver.rs"
+test = false
+doc  = false
+
+[[bin]]
+name = "rtsp2_headers"
+path = "fuzz_targets/rtsp2_headers.rs"
 test = false
 doc  = false
 

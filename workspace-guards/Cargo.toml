@@ -43,7 +43,7 @@ mpeg-ps = { path = "../mpeg-ps", version = "0.12.2" }
 multimux = { path = "../multimux", version = "0.24.0" }
 smooth-runtime = { path = "../smooth-runtime", version = "0.6.2" }
 rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.2" }
-rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.1" }
+rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.1", features = ["rtsp2"] }
 scte35-splice = { path = "../scte35-splice", version = "9.2.0" }
 srt-runtime = { path = "../srt-runtime", version = "0.14.1", features = ["tokio"] }
 st2022 = { path = "../st2022", version = "0.7.1" }

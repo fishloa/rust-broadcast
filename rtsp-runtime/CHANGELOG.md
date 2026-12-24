@@ -5,6 +5,9 @@ All notable changes to `rtsp-runtime` are documented here. The format follows
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `rtsp_runtime::v2` behind the new cargo feature `rtsp2` (off by default): typed RTSP 2.0 (RFC 7826) header values, and no RTSP 2.0 client or server yet (#5136). `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media-Range`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport` (offer and answer) and `Unsupported` parse from a received field value and write their canonical form through `Display`. `Reading::BestEffort` leaves a part that breaks the grammar out and reports it as a `HeaderReport` with its position, which converts to a `Damage`; `Reading::Strict` refuses the header with a `HeaderError` that names it. A legal part that cannot be used is left out and reported in both. `HeaderName::join_lines` combines repeated header lines. `HeaderLimits` holds the caller's caps. SRTP profiles, MIKEY and RTP over its own TCP connections are not implemented. The feature brings `jiff`; without it the crate has the same dependencies and API as before.
 
 ### Fixed
 
