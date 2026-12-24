@@ -50,13 +50,17 @@ pub fn avc_access_unit_dimensions(au: &[u8]) -> Option<(u16, u16)> {
 /// parameter sets out of band (`sprop-parameter-sets`) or §5.1 in band as
 /// STAP-A ahead of an IDR, and a sender may use either.
 pub fn complete_avc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
+    complete_avc_config_from(config, sample.data.as_ref())
+}
+
+fn complete_avc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
     let CodecConfig::Avc { config: avc, .. } = config else {
         return true;
     };
     if !avc.config.sps.is_empty() {
         return true;
     }
-    let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(sample.data.as_ref());
+    let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(au);
     if sps.is_empty() || pps.is_empty() {
         return false;
     }
@@ -257,7 +261,17 @@ pub fn complete_hevc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
     complete_hevc_config_from(config, sample.data.as_ref())
 }
 
-pub(crate) fn complete_hevc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
+/// [`complete_avc_config`] or [`complete_hevc_config`] on the bytes of an access
+/// unit, by the codec `config` names.
+#[cfg(feature = "rtp")]
+pub(crate) fn complete_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
+    match config {
+        CodecConfig::Avc { .. } => complete_avc_config_from(config, au),
+        _ => complete_hevc_config_from(config, au),
+    }
+}
+
+fn complete_hevc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
     if video_config_is_complete(config) {
         return true;
     }

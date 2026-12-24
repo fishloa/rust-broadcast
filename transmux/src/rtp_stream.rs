@@ -754,7 +754,7 @@ struct TrackState {
     /// SPS/PPS known for this track (config plus in-band), to read
     /// `field_pic_flag` from slice headers.
     param_sets: AvcParamSets,
-    /// An H.265 track configured without its parameter sets, until an access
+    /// A video track configured without its parameter sets, until an access
     /// unit brings them.
     awaits_parameter_sets: bool,
     /// Decode-step duration assignment for the emitted video samples.
@@ -982,11 +982,11 @@ fn sample_is_field_picture(param_sets: &mut AvcParamSets, sample: &Sample) -> bo
 /// The configuration `au` completes, for a track that waits for one.
 fn in_band_config(st: &TrackState, au: &[u8]) -> Option<CodecConfig> {
     let mut config = st.awaits_parameter_sets.then(|| st.config.clone())?;
-    crate::nal_params::complete_hevc_config_from(&mut config, au).then_some(config)
+    crate::nal_params::complete_config_from(&mut config, au).then_some(config)
 }
 
 /// Take the reorder depth from the first access unit that carries the
-/// parameter sets, for an H.265 track whose configuration came without them.
+/// parameter sets, for a video track whose configuration came without them.
 /// The configuration itself stays the caller's to set.
 fn learn_in_band_reorder_depth(
     st: &mut TrackState,
@@ -1005,7 +1005,7 @@ fn learn_in_band_reorder_depth(
 }
 
 fn awaits_parameter_sets(kind: RtpMediaKind, config: &CodecConfig) -> bool {
-    kind == RtpMediaKind::H265 && !crate::nal_params::video_config_is_complete(config)
+    kind.is_video() && !crate::nal_params::video_config_is_complete(config)
 }
 
 /// Run a track's freshly emitted samples through its decode-timestamp

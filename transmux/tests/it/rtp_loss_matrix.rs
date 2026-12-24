@@ -642,6 +642,7 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
         }
     }
     println!("random: {total:?}, {late_starts} late starts");
+    assert!(late_starts > 0 && total.unknown > 0);
     let want = Tally {
         runs: captures.len() * usize::try_from(SEEDS).expect("small"),
         unknown: total.unknown,
@@ -649,4 +650,133 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
         ..Tally::default()
     };
     assert_eq!(total, want);
+}
+
+/// Without parameter sets in the SDP the reorder depth and frame period come
+/// from the in-band ones: the decode and presentation times are the ones the
+/// SDP's own sets give, from the first access unit on.
+#[test]
+fn in_band_parameter_sets_give_the_stated_timing() {
+    let times = |capture: &Capture, config: &CodecConfig, from: usize| {
+        let mut depack = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TRACK,
+                capture.kind,
+                config.clone(),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+            )],
+            test_harness::collect::rtp_limits(),
+        );
+        let mut samples = Vec::new();
+        for packet in &capture.packets[capture.units[from].packets.start..] {
+            samples.extend(depack.push(TRACK, packet).expect("push"));
+        }
+        samples.extend(depack.flush(TRACK).expect("flush"));
+        samples
+            .iter()
+            .map(|s| s.timing.expect("timed"))
+            .map(|t| (t.dts().expect("dts"), t.pts().expect("pts")))
+            .collect::<Vec<_>>()
+    };
+    for capture in captures() {
+        let encoding = match capture.kind {
+            RtpMediaKind::H265 => "H265",
+            _ => "H264",
+        };
+        let pending = config_without_parameter_sets(encoding);
+        if capture.name.contains("gpac") {
+            continue; // Its parameter sets are in the SDP only.
+        }
+        let want = times(&capture, &capture.config, 0);
+        let got = times(&capture, &pending, 0);
+        let late = got.iter().filter(|(dts, pts)| dts > pts).count();
+        assert_eq!(late, 0, "{}: dts > pts", capture.name);
+        assert_eq!(got, want, "{}", capture.name);
+
+        // Joined before the second picture that brings the sets.
+        let second = (1..capture.units.len())
+            .find(|&n| capture.units[n].nals.len() > 1)
+            .expect("a second IDR or IRAP picture");
+        for joined_at in [1, second / 2, second - 3] {
+            let got = times(&capture, &pending, joined_at);
+            assert_eq!(got.len(), capture.units.len() - joined_at);
+            assert!(got.windows(2).all(|w| w[0].0 < w[1].0), "{}", capture.name);
+            assert!(
+                got[second - joined_at..].iter().all(|(d, p)| d <= p),
+                "{} joined at {joined_at}: {:?}",
+                capture.name,
+                &got[second - joined_at..][..12]
+            );
+        }
+    }
+}
+
+/// An encoder that chooses its B-frames opens a quiet scene with a run of
+/// P-frames: the captured stream with the B-frames of its first GOP left out and
+/// the packets renumbered. The start shows no reordering, so only the in-band
+/// SPS says how deep it goes.
+#[test]
+fn reordering_that_starts_late_is_known_from_the_in_band_sps() {
+    const FIRST_GOP: usize = 40;
+    for capture in captures() {
+        if !capture.units[0]
+            .nals
+            .iter()
+            .any(|nal| !is_slice(capture.kind, nal))
+            || capture.name == "ippp"
+        {
+            continue;
+        }
+        let mut newest = None;
+        let mut packets = Vec::new();
+        for (n, unit) in capture.units.iter().enumerate() {
+            let forward = newest.is_none_or(|newest| unit.timestamp > newest);
+            if forward || n >= FIRST_GOP {
+                newest = newest.max(Some(unit.timestamp));
+                for packet in &capture.packets[unit.packets.clone()] {
+                    let mut packet = packet.clone();
+                    let number = u16::try_from(packets.len()).expect("short");
+                    packet[2..4].copy_from_slice(&number.to_be_bytes());
+                    packets.push(packet);
+                }
+            }
+        }
+        let encoding = match capture.kind {
+            RtpMediaKind::H265 => "H265",
+            _ => "H264",
+        };
+        let mut depack = RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TRACK,
+                capture.kind,
+                config_without_parameter_sets(encoding),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+            )],
+            test_harness::collect::rtp_limits(),
+        );
+        let mut samples = Vec::new();
+        for packet in &packets {
+            samples.extend(depack.push(TRACK, packet).expect("push"));
+        }
+        samples.extend(depack.flush(TRACK).expect("flush"));
+        let late = samples
+            .iter()
+            .map(|s| s.timing.expect("timed"))
+            .filter(|t| t.dts() > t.pts())
+            .count();
+        assert_eq!(late, 0, "{}: samples with dts > pts", capture.name);
+    }
+}
+
+fn config_without_parameter_sets(encoding: &str) -> CodecConfig {
+    let sdp = format!(
+        "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\na=rtpmap:96 {encoding}/90000\r\n"
+    );
+    let media = rtsp_runtime::sdp::SdpDescription::parse(&sdp)
+        .expect("parse sdp")
+        .medias
+        .remove(0);
+    let config = sdp_track(&media).expect("a playable track").config;
+    assert!(!transmux::video_config_is_complete(&config));
+    config
 }
