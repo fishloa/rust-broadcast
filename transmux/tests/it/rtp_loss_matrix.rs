@@ -1977,7 +1977,7 @@ fn four_slice_stream_with_strays(units: u32, every: usize, mid: bool) -> Vec<Vec
     for unit in 0..units {
         for k in 0..4u32 {
             n += 1;
-            if n % every == 0 && (mid || k == 0) {
+            if n.is_multiple_of(every) && (mid || k == 0) {
                 packets.push(from_source(9, stray_seq, 77_000, true, true));
                 stray_seq = stray_seq.wrapping_add(1);
             }
@@ -2003,7 +2003,7 @@ fn strays_cost_only_the_unit_they_interrupt() {
     assert!(strays(false).is_empty());
     let interrupted = strays(true);
     let expected: BTreeSet<i64> = (1..=usize::try_from(UNITS).unwrap() * 4)
-        .filter(|n| n % EVERY == 0 && (n - 1) % 4 != 0)
+        .filter(|n| n.is_multiple_of(EVERY) && !(n - 1).is_multiple_of(4))
         .map(|n| ((n - 1) / 4) as i64 * 3000)
         .collect();
     assert_eq!(interrupted, expected);
