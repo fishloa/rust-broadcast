@@ -6,8 +6,12 @@
 
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
 use broadcast_bitstream::nal::{AVC_NAL_SPS, NalCodec, nal_unit_type};
+use isobmff::hevc_config::HEVCConfigurationBox;
+use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT, HevcNalUnit};
 
+use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample};
+use alloc::vec::Vec;
 
 /// Output-rectangle `(width, height)` of an H.264 SPS NAL, clamped to `u16`.
 ///
@@ -64,6 +68,148 @@ pub fn complete_avc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
     };
     *avc = record;
     true
+}
+
+/// Output-rectangle `(width, height)` of an H.265 SPS NAL, clamped to `u16`,
+/// by the rule of [`avc_sps_dimensions`].
+pub fn hevc_sps_dimensions(sps: &[u8]) -> Option<(u16, u16)> {
+    let info = broadcast_bitstream::sps::decode_hevc_sps(sps).ok()?;
+    Some((
+        u16::try_from(info.width()).unwrap_or(u16::MAX),
+        u16::try_from(info.height()).unwrap_or(u16::MAX),
+    ))
+}
+
+/// H.265 parameter sets by kind, each a whole NAL unit.
+#[derive(Default)]
+pub(crate) struct HevcParameterSets {
+    pub(crate) vps: Vec<Vec<u8>>,
+    pub(crate) sps: Vec<Vec<u8>>,
+    pub(crate) pps: Vec<Vec<u8>>,
+}
+
+impl HevcParameterSets {
+    fn of_kind(&mut self, kind: u8) -> Option<&mut Vec<Vec<u8>>> {
+        match kind {
+            HEVC_VPS_NUT => Some(&mut self.vps),
+            HEVC_SPS_NUT => Some(&mut self.sps),
+            HEVC_PPS_NUT => Some(&mut self.pps),
+            _ => None,
+        }
+    }
+
+    fn from_access_unit(au: &[u8]) -> Self {
+        let mut sets = Self::default();
+        for nal in iter_length_prefixed_nals(au).unwrap_or_default() {
+            if let Some(list) =
+                nal_unit_type(NalCodec::Hevc, nal).and_then(|kind| sets.of_kind(kind))
+                && !list.iter().any(|kept| kept == nal)
+            {
+                list.push(nal.to_vec());
+            }
+        }
+        sets
+    }
+
+    fn fill_missing_from(&mut self, config: &HEVCConfigurationBox) {
+        for array in &config.config.arrays {
+            if let Some(list) = self.of_kind(array.nal_unit_type)
+                && list.is_empty()
+            {
+                list.extend(array.nalus.iter().map(|nal| nal.get().to_vec()));
+            }
+        }
+    }
+
+    /// The `hvcC` that carries every set; the first SPS decides its profile,
+    /// tier, level and chroma format.
+    pub(crate) fn into_config(self) -> Result<HEVCConfigurationBox> {
+        let Self { vps, sps, pps } = self;
+        let first_sps = sps
+            .first()
+            .cloned()
+            .ok_or(Error::InvalidInput("no H.265 SPS"))?;
+        let mut config = broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
+            vps.first().cloned(),
+            first_sps,
+            pps.first().cloned(),
+            Vec::new(),
+        )?;
+        for (kind, sets) in [
+            (HEVC_VPS_NUT, vps),
+            (HEVC_SPS_NUT, sps),
+            (HEVC_PPS_NUT, pps),
+        ] {
+            if let Some(array) = config
+                .config
+                .arrays
+                .iter_mut()
+                .find(|array| array.nal_unit_type == kind)
+            {
+                array.nalus = sets.into_iter().map(HevcNalUnit::new).collect();
+            }
+        }
+        Ok(config)
+    }
+}
+
+/// Completes an H.265 track's configuration from an in-band access unit, as
+/// [`complete_avc_config`] does for H.264: `true` when `config` holds a VPS, an
+/// SPS and a PPS, taken from the session description or from `sample` (RFC 7798
+/// §7.1 lets a sender state none, some or all of them out of band). A set
+/// `sample` carries replaces the stated ones of its kind. Unknown dimensions
+/// are read from the SPS. `true` for a track of another codec.
+pub fn complete_hevc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
+    complete_hevc_config_from(config, sample.data.as_ref())
+}
+
+pub(crate) fn complete_hevc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
+    if video_config_is_complete(config) {
+        return true;
+    }
+    let CodecConfig::Hevc {
+        config: hevc,
+        width,
+        height,
+    } = config
+    else {
+        return true;
+    };
+    let mut sets = HevcParameterSets::from_access_unit(au);
+    sets.fill_missing_from(hevc);
+    if sets.vps.is_empty() || sets.pps.is_empty() {
+        return false;
+    }
+    let dimensions = sets.sps.first().and_then(|sps| hevc_sps_dimensions(sps));
+    let (Some((sps_width, sps_height)), Ok(record)) = (dimensions, sets.into_config()) else {
+        return false;
+    };
+    *hevc = record;
+    *width = sps_width;
+    *height = sps_height;
+    true
+}
+
+/// Whether a video track's configuration holds the parameter sets a decoder
+/// needs: an SPS for H.264; a VPS, an SPS and a PPS for H.265. `true` for every
+/// other codec.
+#[must_use]
+pub fn video_config_is_complete(config: &CodecConfig) -> bool {
+    match config {
+        CodecConfig::Avc { config, .. } => !config.config.sps.is_empty(),
+        CodecConfig::Hevc { config, .. } => {
+            [HEVC_VPS_NUT, HEVC_SPS_NUT, HEVC_PPS_NUT]
+                .iter()
+                .all(|&kind| {
+                    config
+                        .config
+                        .arrays
+                        .iter()
+                        .any(|array| array.nal_unit_type == kind && !array.nalus.is_empty())
+                })
+        }
+        _ => true,
+    }
 }
 
 #[cfg(test)]

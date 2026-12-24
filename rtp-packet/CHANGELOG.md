@@ -8,7 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- `payload::h265`: H.265 over RTP (RFC 7798): single NAL unit packets (§4.4.1), aggregation packets (§4.4.2), fragmentation units (§4.4.3), PACI unwrapped to its inner payload (§4.4.4), DONL/DOND fields (§4.6) with `reassemble_with_don` reordering, access-unit reassembly reporting every lost or malformed piece as `Damage`, and an `a=fmtp` renderer with `sprop-vps`/`sprop-sps`/`sprop-pps` (§7). Shared NAL reassembly (`payload::nal`) now serves both H.264 and H.265.
+- `payload::h265`: H.265 over RTP (RFC 7798): single NAL unit packets (§4.4.1), aggregation packets (§4.4.2), fragmentation units (§4.4.3) and any of them behind a payload header extension (PACI, §4.4.4; a PACI in a PACI is refused), as a typed `Payload` with `Parse`/`Serialize` and the builders `ap` and `fu`; access-unit reassembly, where a malformed payload or a lost packet costs its access unit and is reported as `Damage`; and the `a=fmtp` renderer with `sprop-vps`/`sprop-sps`/`sprop-pps` (§7). Decoding order numbers (`sprop-max-don-diff` greater than 0, §4.6) and multi-stream transmission (`tx-mode` `MRST`/`MRMT`) are not supported, and the TSCI extension (§4.5) is carried, not interpreted.
+
+### Changed
+
+- `payload::h264::reassemble_reporting` reports a sequence gap that cost a unit its first packets even when nothing of that unit had arrived yet: the arriving packet is a fragment with no start. Such a loss was silent. A run that merely opens inside a NAL unit still reports nothing, and the units delivered are unchanged. The reassembly loop is now shared with H.265.
 
 ## [0.11.1] - 2026-12-17
 ### Added

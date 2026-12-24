@@ -170,7 +170,10 @@ fn an_ap_header_takes_any_f_and_the_lowest_layer_and_tid() {
 fn the_ap_builder_refuses_what_an_ap_cannot_carry() {
     let nal = vec![0x40u8, 0x01, 1];
     assert!(matches!(ap::<Vec<u8>>(&[]), Err(Error::InvalidValue(_))));
-    assert!(matches!(ap(&[nal.clone()]), Err(Error::InvalidValue(_))));
+    assert!(matches!(
+        ap(core::slice::from_ref(&nal)),
+        Err(Error::InvalidValue(_))
+    ));
     assert!(matches!(
         ap(&[nal.clone(), vec![0x40]]),
         Err(Error::BufferTooShort(_))

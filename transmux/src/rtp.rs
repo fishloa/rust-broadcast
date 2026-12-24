@@ -158,10 +158,10 @@ const PAIR_WINDOW_LEN: usize = 2;
 pub enum RtpMediaKind {
     /// H.264/AVC video (RFC 6184).
     H264,
-    /// H.265/HEVC video (RFC 7798).
-    H265,
     /// AAC audio, mode `AAC-hbr` (RFC 3640).
     Aac,
+    /// H.265/HEVC video (RFC 7798).
+    H265,
 }
 
 impl RtpMediaKind {
@@ -713,15 +713,12 @@ fn fragment_fu_h265(
         ))?;
     let nal_offset = nal.as_ptr() as usize - sample_data.as_ptr() as usize;
     for fragment in rtp_packet::payload::h265::fu(nal, per_packet).map_err(map_rtp_error)? {
-        let marker = fragment.is_last() && au_is_last_nal;
+        let range = fragment.range;
+        let marker = range.end == nal.len() && au_is_last_nal;
         let rtp_hdr = rtp_header(pt, marker, seq.next(), timestamp, ssrc);
-        let mut header = bytes::BytesMut::with_capacity(
-            rtp_hdr.len() + rtp_packet::payload::h265::FU_HEADER_LEN,
-        );
+        let mut header = bytes::BytesMut::with_capacity(rtp_hdr.len() + fragment.head.len());
         header.extend_from_slice(&rtp_hdr);
-        header.extend_from_slice(&fragment.header());
-        header.extend_from_slice(&[fragment.fu_header()]);
-        let range = fragment.range();
+        header.extend_from_slice(&fragment.head);
         out.push(RtpPacket {
             header: header.freeze(),
             payload: sample_data.slice(nal_offset + range.start..nal_offset + range.end),
@@ -1058,7 +1055,9 @@ fn sdp_video_h265(
     let sets = rtp_packet::payload::h265::SpropParameterSets::new(&vps, &sps, &pps);
     let mut media = SdpMedia::rtp_avp(SdpMediaType::Video, pt.to_string());
     media.add_attribute_with_value("rtpmap", format!("{pt} H265/{VIDEO_CLOCK_RATE}"));
-    media.add_attribute_with_value("fmtp", rtp_packet::payload::h265::fmtp(pt, &sets));
+    if let Some(fmtp) = rtp_packet::payload::h265::fmtp(pt, &sets) {
+        media.add_attribute_with_value("fmtp", fmtp);
+    }
     media
 }
 

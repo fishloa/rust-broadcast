@@ -823,11 +823,14 @@ fn hevc_and_dolby_muxer_outputs_are_unchanged() {
     assert!(bad.is_empty(), "output changed: {bad:?}");
 }
 
+/// The `ts/hevc/main.ts` rows other than `ts` were re-pinned for #5132, when
+/// `temporalIdNested` of the `hvcC` started to follow the SPS. One byte of each
+/// file changed, `0x0B` to `0x0F`: with it put back, each hash is the old one.
 const CODEC_MUX_GOLDEN: &[(&str, u64)] = &[
-    ("ts/hevc/main.ts:progressive", 0x7bb81fa5b4a58807),
-    ("ts/hevc/main.ts:mkv", 0x80f5898fe0c52344),
+    ("ts/hevc/main.ts:progressive", 0xdacd0d3ca55255db),
+    ("ts/hevc/main.ts:mkv", 0xb004d88c23fb3f80),
     ("ts/hevc/main.ts:ts", 0xd23cfa1eeeb4653a),
-    ("ts/hevc/main.ts:cmaf", 0x43ac09fe8616a876),
+    ("ts/hevc/main.ts:cmaf", 0xa91aa0ac0460d4fa),
     ("ts/dolby/ac3.ts:progressive", 0x89dd710415beb811),
     ("ts/dolby/ac3.ts:mkv", 0xce08b347c090b364),
     ("ts/dolby/ac3.ts:ts", 0x4264345c1902e667),

@@ -11,6 +11,7 @@ use broadcast_common::sdp::SdpMedia;
 use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
+use isobmff::nalu_types::HEVC_SPS_NUT;
 
 /// `configurationVersion` of the placeholder `avcC` of a track whose parameter sets arrive in-band.
 const AVC_CONFIGURATION_VERSION: u8 = 1;
@@ -26,6 +27,8 @@ const MEDIA_AUDIO: &str = "audio";
 const ENCODING_H264: &str = "H264";
 const ENCODING_H265: &str = "H265";
 const ENCODING_AAC: &str = "MPEG4-GENERIC";
+/// `tx-mode` of one bitstream in one RTP stream, the value when none is stated (RFC 7798 §7.1).
+const TX_MODE_SRST: &str = "SRST";
 
 /// One SDP media section read as a playable track: the single interpretation of an `m=` line plus
 /// its `a=rtpmap`/`a=fmtp`/`a=control` attributes shared by every RTSP pull, raw RTP/UDP and
@@ -34,8 +37,9 @@ const ENCODING_AAC: &str = "MPEG4-GENERIC";
 pub struct SdpTrack {
     /// Payload format of the chosen payload type.
     pub kind: crate::rtp::RtpMediaKind,
-    /// Codec configuration from the chosen payload type's `a=fmtp`; a placeholder `avcC` with no
-    /// parameter sets when an H.264 section carries none (RFC 6184 §8.2.1 allows them in-band).
+    /// Codec configuration from the chosen payload type's `a=fmtp`; a placeholder `avcC` or `hvcC`
+    /// with no parameter sets when an H.264 or H.265 section carries none (RFC 6184 §8.2.1 and RFC
+    /// 7798 §7.1 allow them in-band).
     pub config: CodecConfig,
     /// RTP clock rate in Hz, from the chosen payload type's `a=rtpmap` (RFC 4566 §6).
     pub clock_rate: Timescale,
@@ -117,12 +121,8 @@ fn pending_avc_config() -> CodecConfig {
     }
 }
 
-/// Configuration version of an `hvcC` record (ISO/IEC 14496-15:2017 §8.3.3.1.2).
+/// `configurationVersion` of the placeholder `hvcC` of a track whose parameter sets arrive in-band.
 const HEVC_CONFIGURATION_VERSION: u8 = 1;
-/// Length-size field of an `hvcC` record, the workspace's one NAL length prefix size (minus one).
-const HEVC_LENGTH_SIZE: u8 = broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE;
-/// Temporal nesting of a placeholder `hvcC`.
-const HEVC_TEMPORAL_ID_NESTED_FALSE: bool = false;
 
 fn pending_hevc_config() -> CodecConfig {
     CodecConfig::Hevc {
@@ -131,25 +131,76 @@ fn pending_hevc_config() -> CodecConfig {
             configuration_version: HEVC_CONFIGURATION_VERSION,
             general_profile_space: 0,
             general_tier_flag: false,
-            general_profile_idc: 1,
+            general_profile_idc: 0,
             general_profile_compatibility_flags: 0,
             general_constraint_indicator_flags: 0,
             general_level_idc: 0,
             min_spatial_segmentation_idc: 0,
             parallelism_type: 0,
-            chroma_format_idc: 1,
+            chroma_format_idc: 0,
             bit_depth_luma_minus8: 0,
             bit_depth_chroma_minus8: 0,
             avg_frame_rate: 0,
             constant_frame_rate: 0,
-            num_temporal_layers: 1,
-            temporal_id_nested: HEVC_TEMPORAL_ID_NESTED_FALSE,
-            length_size_minus_one: HEVC_LENGTH_SIZE,
+            num_temporal_layers: 0,
+            temporal_id_nested: false,
+            length_size_minus_one: broadcast_bitstream::annexb::NAL_LENGTH_SIZE_MINUS_ONE,
             arrays: Vec::new(),
         }),
         width: UNKNOWN_DIMENSION,
         height: UNKNOWN_DIMENSION,
     }
+}
+
+/// Why a media section of a played codec cannot be played: its RTP stream is sent in a mode the
+/// depacketiser does not read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+#[non_exhaustive]
+pub enum UnsupportedRtpMode {
+    /// H.265 with `sprop-max-don-diff` greater than 0 (RFC 7798 §7.1): the payloads carry decoding
+    /// order numbers and may be sent out of decoding order (§4.6).
+    H265DecodingOrder,
+    /// H.265 with a `tx-mode` other than `SRST` (RFC 7798 §7.1): one bitstream over several RTP
+    /// streams.
+    H265MultiStream,
+}
+
+impl UnsupportedRtpMode {
+    /// Stable label: the SDP parameter that states the mode.
+    #[must_use]
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::H265DecodingOrder => "h265 sprop-max-don-diff",
+            Self::H265MultiStream => "h265 tx-mode",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(UnsupportedRtpMode);
+
+fn h265_unsupported_mode(fmtp: &str) -> Option<UnsupportedRtpMode> {
+    if fmtp_param(fmtp, "tx-mode").is_some_and(|mode| !mode.eq_ignore_ascii_case(TX_MODE_SRST)) {
+        return Some(UnsupportedRtpMode::H265MultiStream);
+    }
+    fmtp_param(fmtp, "sprop-max-don-diff")
+        .is_some_and(|diff| diff.parse::<u32>() != Ok(0))
+        .then_some(UnsupportedRtpMode::H265DecodingOrder)
+}
+
+/// The mode that keeps [`sdp_track`] from playing `media`, when that is why it does not: the first
+/// listed payload type of a played codec whose `a=fmtp` states one. `None` for a playable section
+/// and for one that is not playable for another reason.
+pub fn unsupported_rtp_mode(media: &SdpMedia) -> Option<UnsupportedRtpMode> {
+    if sdp_track(media).is_some() || media.media_type.as_str() != MEDIA_VIDEO {
+        return None;
+    }
+    media.formats.split_whitespace().find_map(|payload_type| {
+        attribute_of_payload(media, "rtpmap", payload_type)
+            .and_then(rtpmap_encoding_name)
+            .filter(|name| name.eq_ignore_ascii_case(ENCODING_H265))?;
+        h265_unsupported_mode(attribute_of_payload(media, "fmtp", payload_type)?)
+    })
 }
 
 fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
@@ -203,34 +254,28 @@ fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
             (RtpMediaKind::H264, config, clock)
         }
         MEDIA_VIDEO if encoding_is(ENCODING_H265) => {
+            if fmtp.and_then(h265_unsupported_mode).is_some() {
+                return None;
+            }
             let config = match fmtp {
                 None => encoding.map(|_| pending_hevc_config())?,
                 Some(fmtp) if fmtp_param(fmtp, "sprop-sps").is_none() => pending_hevc_config(),
-                Some(fmtp) => match hevc_config_from_fmtp(fmtp) {
-                    Ok(hevc) => {
-                        let (width, height) = hevc
-                            .config
-                            .arrays
-                            .iter()
-                            .find(|array| array.nal_unit_type == isobmff::nalu_types::HEVC_SPS_NUT)
-                            .and_then(|array| array.nalus.first())
-                            .and_then(|sps| {
-                                broadcast_bitstream::sps::decode_hevc_sps(sps.get()).ok()
-                            })
-                            .map_or((UNKNOWN_DIMENSION, UNKNOWN_DIMENSION), |info| {
-                                (
-                                    u16::try_from(info.width()).unwrap_or(UNKNOWN_DIMENSION),
-                                    u16::try_from(info.height()).unwrap_or(UNKNOWN_DIMENSION),
-                                )
-                            });
-                        CodecConfig::Hevc {
-                            config: hevc,
-                            width,
-                            height,
-                        }
+                Some(fmtp) => {
+                    let config = hevc_config_from_fmtp(fmtp).ok()?;
+                    let (width, height) = config
+                        .config
+                        .arrays
+                        .iter()
+                        .find(|array| array.nal_unit_type == HEVC_SPS_NUT)
+                        .and_then(|array| array.nalus.first())
+                        .and_then(|sps| crate::nal_params::hevc_sps_dimensions(sps.get()))
+                        .unwrap_or((UNKNOWN_DIMENSION, UNKNOWN_DIMENSION));
+                    CodecConfig::Hevc {
+                        config,
+                        width,
+                        height,
                     }
-                    Err(_) => return None,
-                },
+                }
             };
             let clock = match parsed_clock {
                 Some(c) => c,
@@ -279,10 +324,13 @@ fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
 ///
 /// Of the payload types the `m=` line lists (RFC 4566 §5.14), the first whose own `a=rtpmap` and
 /// `a=fmtp` (RFC 4566 §6; matched by payload type, never "the first attribute of the section")
-/// describe a supported payload format is the one played: H.264 video (RFC 6184 §8.1) or
-/// `MPEG4-GENERIC` AAC audio (RFC 3640 §4.1). A payload type with no `a=rtpmap` is a static or
+/// describe a supported payload format is the one played: H.264 video (RFC 6184 §8.1), H.265 video
+/// (RFC 7798 §7.1) or `MPEG4-GENERIC` AAC audio (RFC 3640 §4.1). A payload type with no `a=rtpmap` is a static or
 /// unannounced one (RFC 3551 §3) and is taken to be the section's own media type. H.264 without
-/// `sprop-parameter-sets` yields a placeholder `avcC` (parameter sets arrive in-band); AAC needs
+/// `sprop-parameter-sets`, or H.265 without `sprop-sps`, yields a placeholder configuration record
+/// (parameter sets arrive in-band: [`crate::complete_avc_config`],
+/// [`crate::complete_hevc_config`]); an H.265 mode that is not read is named by
+/// [`unsupported_rtp_mode`]. AAC needs
 /// its `config` and an explicit `indexDeltaLength=3` (RFC 3640 §3.3.6 fixes AAC-hbr at 13/3/3; the
 /// §4.1 default of 0 would make every AU after the first in a packet 13 bits wide, which the
 /// depacketiser's 16-bit AU headers cannot read). `None` when no listed payload type is playable.

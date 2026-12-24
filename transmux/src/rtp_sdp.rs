@@ -32,9 +32,6 @@ use isobmff::avc_config::AVCConfigurationBox;
 use isobmff::mp4esds::{AUDIO_ES_ID, EsdsBox, OTI_MPEG4_AUDIO, STREAM_TYPE_AUDIO};
 use isobmff::nalu_types::{AvcPps, AvcSps};
 
-/// Length of an HEVC NAL unit / payload header (RFC 7798 §1.1.4).
-const HEVC_NAL_HEADER_LEN: usize = 2;
-
 /// `SLConfigDescriptor` `predefined = 2` (MP4 storage) — ISO/IEC 14496-14 §3.1.2.
 /// AAC sample size is always 16 bits in the sample entry (fMP4/CMAF convention).
 const AAC_SAMPLE_SIZE_BITS: u16 = 16;
@@ -205,52 +202,38 @@ pub fn avc_config_from_fmtp(fmtp: &str) -> Result<AVCConfigurationBox> {
     avc_config_from_sprop(sprop)
 }
 
-/// Parse an SDP `sprop-vps`/`sprop-sps`/`sprop-pps` value (RFC 7798 §7.1:
-/// comma-separated base64 NAL units for each parameter) into an `hvcC`
-/// configuration box.
+/// Parse the SDP `sprop-vps`, `sprop-sps` and `sprop-pps` values (RFC 7798
+/// §7.1: comma-separated base64 NAL units for each parameter) into an `hvcC`
+/// configuration box that carries every one of them.
 ///
-/// The SPS is required (it decides profile, tier, level and chroma); one VPS
-/// and one PPS join it when the SDP names them. Base64 decoding is lenient
-/// about padding so senders that omit trailing `=` still parse.
+/// The SPS is required (the first decides profile, tier, level and chroma).
+/// Base64 decoding is lenient about padding so senders that omit trailing `=`
+/// still parse.
 pub fn hevc_config_from_sprop(
     vps: Option<&str>,
     sps: &str,
     pps: Option<&str>,
 ) -> Result<isobmff::hevc_config::HEVCConfigurationBox> {
     let decode = |value: Option<&str>, what: &'static str| -> Result<Vec<Vec<u8>>> {
-        let mut out = Vec::new();
-        if let Some(value) = value {
-            for token in value.split(',') {
-                let token = token.trim();
-                if token.is_empty() {
-                    continue;
-                }
-                let nal = broadcast_common::base64::base64_decode_lenient(token)
-                    .map_err(|_| Error::InvalidInput(what))?;
-                if nal.len() < HEVC_NAL_HEADER_LEN {
-                    return Err(Error::InvalidInput(what));
-                }
-                out.push(nal);
-            }
-        }
-        Ok(out)
+        value
+            .into_iter()
+            .flat_map(|list| list.split(','))
+            .map(str::trim)
+            .filter(|token| !token.is_empty())
+            .map(|token| {
+                broadcast_common::base64::base64_decode_lenient(token)
+                    .ok()
+                    .filter(|nal| nal.len() >= broadcast_bitstream::nal::HEVC_NAL_HEADER_LEN)
+                    .ok_or(Error::InvalidInput(what))
+            })
+            .collect()
     };
-    let mut vps_nals = decode(vps, "sprop-vps NAL")?;
-    let mut sps_nals = decode(Some(sps), "sprop-sps NAL")?;
-    let mut pps_nals = decode(pps, "sprop-pps NAL")?;
-    let sps_nal = sps_nals
-        .drain(..)
-        .next()
-        .ok_or(Error::InvalidInput("sprop-sps has no NAL unit"))?;
-    let vps_nal = vps_nals.drain(..).next();
-    let pps_nal = pps_nals.drain(..).next();
-    broadcast_bitstream::codec_config_ext::hevc_config_from_sps_pps_vps(
-        vps_nal,
-        sps_nal,
-        pps_nal,
-        Vec::new(),
-    )
-    .map_err(Into::into)
+    crate::nal_params::HevcParameterSets {
+        vps: decode(vps, "sprop-vps NAL")?,
+        sps: decode(Some(sps), "sprop-sps NAL")?,
+        pps: decode(pps, "sprop-pps NAL")?,
+    }
+    .into_config()
 }
 
 /// Parse a full SDP `a=fmtp:<pt> <parameters>` H.265 value (RFC 7798 §7.1)
@@ -303,8 +286,8 @@ pub fn rtpmap_clock_rate(rtpmap: &str) -> Option<u32> {
 mod track;
 #[cfg(feature = "std")]
 pub use track::{
-    SdpTrack, attribute_of_payload, first_encoding_name, is_played_encoding, rtpmap_encoding_name,
-    sdp_track,
+    SdpTrack, UnsupportedRtpMode, attribute_of_payload, first_encoding_name, is_played_encoding,
+    rtpmap_encoding_name, sdp_track, unsupported_rtp_mode,
 };
 
 #[cfg(test)]
