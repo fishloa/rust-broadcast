@@ -264,10 +264,8 @@ impl Connection {
     }
 
     pub(super) fn idle_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
-        let is_idle = self.sessions.is_empty()
-            && self.queue.is_empty()
-            && !self.is_stopped
-            && !self.holds_partial_message();
+        let is_idle =
+            self.sessions.is_empty() && self.queue.is_empty() && !self.holds_partial_message();
         is_idle.then(|| self.active_at.checked_add(timings.linger))?
     }
 

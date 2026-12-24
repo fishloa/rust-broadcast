@@ -776,6 +776,34 @@ fn a_message_that_stops_half_way_ends_the_connection() {
     );
 }
 
+/// What came after the last request is nobody's message, so nothing of it is late.
+#[test]
+fn bytes_behind_the_last_request_do_not_end_the_connection() {
+    let mut bench = Bench::connected();
+    let last = format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\nConnection: close\r\n\r\n");
+    bench.feed(1, format!("{last}OPTIONS").as_bytes());
+    bench.wait(Duration::from_secs(60));
+    bench.serve();
+    let got: Vec<_> = bench.responses(1).iter().map(|got| got.status).collect();
+    assert_eq!(got, [100, 200]);
+}
+
+/// A message on its way is a sign of life, however short a silence may be.
+#[test]
+fn a_connection_is_not_idle_in_the_middle_of_a_message() {
+    let timings = Rtsp2ServerTimings::rfc7826().with_linger(Duration::from_secs(1));
+    let mut bench = Bench::new(counted(ServerConfig::new(limits(), timings).unwrap()));
+    bench.accept(1);
+    bench.feed(1, b"OPTIONS * RT");
+    bench.wait(Duration::from_secs(9));
+    bench.feed(1, b"SP/2.0\r\nCSeq: 1\r\n\r\n");
+    assert_eq!(bench.responses(1)[0].status, 200);
+    assert!(bench.closed.is_empty());
+    bench.wait(Duration::from_secs(1));
+    bench.responses(1);
+    assert!(bench.closed.contains(&conn(1)));
+}
+
 /// While the server does not read, the rest of a message cannot come.
 #[test]
 fn a_message_is_not_late_while_the_reading_is_stopped() {

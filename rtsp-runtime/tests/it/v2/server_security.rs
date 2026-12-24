@@ -307,6 +307,27 @@ fn a_connection_without_a_free_channel_gives_461() {
     );
 }
 
+#[test]
+fn the_last_channel_can_be_had() {
+    let engine = limits().engine.with_max_streams(300);
+    let config = ServerConfig::new(limits().with_engine(engine), Rtsp2ServerTimings::rfc7826());
+    let mut bench = Bench::new(counted(config.unwrap()));
+    bench.accept(1);
+    let mut session = String::new();
+    let lone = "RTP/AVP/TCP;unicast;interleaved=0";
+    for stream in 0..=255 {
+        let got = bench.ask(1, &format!("{}{session}", setup(stream, lone)));
+        let transport = got.header("Transport").unwrap();
+        assert!(
+            transport.contains(&format!("interleaved={stream};")),
+            "{transport}"
+        );
+        session = format!("Session: {}\n", got.session().unwrap());
+    }
+    let more = setup(0, lone).replace("track0", "track256");
+    assert_eq!(bench.ask(1, &format!("{more}{session}")).status, 461);
+}
+
 // --- Session identifiers ----------------------------------------------------
 
 #[test]
