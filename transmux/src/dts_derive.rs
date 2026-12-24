@@ -392,40 +392,18 @@ pub(crate) fn declared_frame_period(
     config: &CodecConfig,
     clock: broadcast_core::timescale::Timescale,
 ) -> Option<u32> {
-    let (units, scale) = match config {
-        CodecConfig::Avc { config, .. } => {
-            let sps = config.config.sps.first()?;
-            let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get())
-                .ok()
-                .flatten()?;
-            (
-                u64::from(timing.num_units_in_tick()) * VUI_UNITS_PER_FRAME,
-                u64::from(timing.time_scale()),
-            )
-        }
-        CodecConfig::Hevc { config, .. } => {
-            let sps = config
-                .config
-                .arrays
-                .iter()
-                .find(|array| array.nal_unit_type == HEVC_SPS_NUT)?
-                .nalus
-                .first()?;
-            let timing = broadcast_bitstream::sps::decode_hevc_vui_timing(sps.get())
-                .ok()
-                .flatten()?;
-            (
-                u64::from(timing.num_units_in_tick()) * VUI_UNITS_PER_FRAME,
-                u64::from(timing.time_scale()),
-            )
-        }
-        _ => return None,
+    let CodecConfig::Avc { config, .. } = config else {
+        return None;
     };
-    if units == 0 || scale == 0 {
+    let sps = config.config.sps.first()?;
+    let timing = broadcast_bitstream::sps::decode_avc_vui_timing(sps.get())
+        .ok()
+        .flatten()?;
+    if timing.num_units_in_tick() == 0 || timing.time_scale() == 0 {
         return None;
     }
-    let num = u64::from(clock) * units;
-    let den = scale;
+    let num = u64::from(clock) * VUI_UNITS_PER_FRAME * u64::from(timing.num_units_in_tick());
+    let den = u64::from(timing.time_scale());
     u32::try_from((num + (den >> 1)) / den)
         .ok()
         .filter(|&ticks| ticks > 0)

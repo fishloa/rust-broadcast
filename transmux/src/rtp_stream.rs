@@ -868,7 +868,7 @@ fn declared_au_duration(
     clock_rate: Timescale,
 ) -> Option<u32> {
     let ticks = match (kind, config) {
-        (RtpMediaKind::H264 | RtpMediaKind::H265, config) => {
+        (RtpMediaKind::H264, config) => {
             return crate::dts_derive::declared_frame_period(config, clock_rate);
         }
         (RtpMediaKind::Aac, CodecConfig::Aac { esds, .. }) => {
