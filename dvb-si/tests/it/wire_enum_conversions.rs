@@ -84,6 +84,8 @@ fn descriptor_tag() {
         (0x13, DescriptorTag::CarouselIdentifier),
         (0x14, DescriptorTag::AssociationTag),
         (0x15, DescriptorTag::DeferredAssociationTags),
+        (0x17, DescriptorTag::NptReference),
+        (0x1A, DescriptorTag::StreamEvent),
         (0x1B, DescriptorTag::Mpeg4Video),
         (0x1C, DescriptorTag::Mpeg4Audio),
         (0x1D, DescriptorTag::Iod),
