@@ -915,6 +915,19 @@ pub(super) fn read_hevc_sps_head(r: &mut BitReader) -> Result<(HevcPtl, u64, u8)
     Ok((ptl, sps_id, sps_max_sub_layers_minus1))
 }
 
+/// The temporal layers (`sps_max_sub_layers_minus1 + 1`) and
+/// `sps_temporal_id_nesting_flag` of an H.265 SPS NAL unit (2-byte NAL header
+/// included), ITU-T H.265 §7.3.2.2.1.
+#[cfg(all(feature = "hevc", feature = "isobmff"))]
+pub(crate) fn hevc_sps_temporal_layers(sps_bytes: &[u8]) -> Result<(u8, bool)> {
+    need_in(sps_bytes, HEVC_NAL_HEADER_LEN, "HEVC SPS header")?;
+    let mut r = BitReader::with_unescape(&sps_bytes[HEVC_NAL_HEADER_LEN..], "HEVC SPS")?;
+    let _ = r.read_bits(U4_BITS, "sps_video_parameter_set_id")?;
+    let max_sub_layers_minus1 = r.read_bits(U3_BITS, "sps_max_sub_layers_minus1")? as u8;
+    let nesting = r.read_flag("sps_temporal_id_nesting_flag")?;
+    Ok((max_sub_layers_minus1 + 1, nesting))
+}
+
 /// The `sps_seq_parameter_set_id` of an H.265 SPS NAL unit (2-byte NAL header
 /// included), `None` when the NAL unit ends or breaks before it.
 #[cfg(feature = "hevc")]

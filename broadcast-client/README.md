@@ -89,18 +89,21 @@ TLS and certificate validation, the session only sees plaintext) and reports the
 `Session::on_connected(conn)` or `Session::on_closed(conn, Some(error), now)`. It then writes the
 bytes of every `Action::Send { conn, bytes }` and feeds what it reads to `Session::on_data`.
 
-The handshake is DESCRIBE, one SETUP per SDP media (H.264 video and AAC audio; interleaved
+The handshake is DESCRIBE, one SETUP per SDP media (H.264 and H.265 video, AAC audio; interleaved
 channels 0-1, 2-3, ...), then PLAY. Track ids are the 1-based order of the played media. A relative
 `a=control` resolves against the DESCRIBE `Content-Base` (else `Content-Location`, else the request URL
 with a trailing `/`); an absolute control for another scheme, host or port skips that section, as does any
-media the client cannot play (PCMU audio, H.265, application data); each skipped section is reported once
+media the client cannot play (PCMU audio, application data); each skipped section is reported once
 per DESCRIBE as a non-fatal `ErrorKind::TrackDropped` (`track_id` is the 1-based position of the `m=` line, not
 the id of an announced track; the same media is not reported again on a reconnect to the same SDP, a different
 SDP reports its own drops). An SDP
-with nothing playable left fails: when a skipped section names an unsupported codec by `a=rtpmap` (H.265,
-PCMU, ...) the failure is ONE fatal `ErrorKind::UnsupportedCodec { fourcc }` (the `rtpmap` encoding name) and
-the session goes silent instead of reconnecting; a section that names no codec, or a played codec with an
-unusable `a=fmtp` (an H.264 section with no `a=fmtp` at all is playable: the parameter sets arrive in-band, RFC 6184), or an SDP that does not parse, is an ordinary failed attempt (backoff and retry). At most
+with nothing playable left fails: when a skipped section names an unsupported codec by `a=rtpmap` (PCMU,
+...) the failure is ONE fatal `ErrorKind::UnsupportedCodec { fourcc }` (the `rtpmap` encoding name) and
+the session goes silent instead of reconnecting; an H.265 section with decoding order numbers
+(`sprop-max-don-diff` greater than 0) or a `tx-mode` other than `SRST` (RFC 7798) is not read and ends the same way with
+`ErrorKind::UnsupportedRtpMode { track_id, mode }` (non-fatal, after its `TrackDropped`, when other sections play); a section that names no codec, or a played codec with an
+unusable `a=fmtp` (an H.264 or H.265 section with no `a=fmtp` at all is playable: the parameter sets arrive in-band, RFC 6184 and RFC 7798, and
+the track is announced when they do), or an SDP that does not parse, is an ordinary failed attempt (backoff and retry). At most
 16 sections are played; a SETUP reply that repeats or overlaps an earlier track's
 interleaved channels, or carries no `Transport`, fails the connection. `Event::Tracks` is
 emitted before the first sample of every connection, `Event::Sample { join: None }` per access

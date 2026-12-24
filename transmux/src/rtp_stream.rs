@@ -178,11 +178,12 @@
 //! that is a decision for whoever builds that cross-container layer, not one
 //! this module should presume.
 
-use crate::dts_derive::{DecodeStepDurations, DtsDeriver, MAX_REORDER_DEPTH};
+use crate::dts_derive::{DecodeStepDurations, DepthExceeded, DtsDeriver, MAX_REORDER_DEPTH};
 use crate::error::{Error, Result};
 use crate::pipeline::{CodecConfig, Sample, TrackSpec};
 use crate::rtp::{
     RTP_TIMESTAMP_SPACE, RtpMediaKind, parse_rtp_header, reassemble_audio, reassemble_video,
+    reassemble_video_h265,
 };
 use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec::Vec;
@@ -694,6 +695,9 @@ struct TrackState {
     /// SPS/PPS known for this track (config plus in-band), to read
     /// `field_pic_flag` from slice headers.
     param_sets: AvcParamSets,
+    /// An H.265 track configured without its parameter sets, until an access
+    /// unit brings them.
+    awaits_parameter_sets: bool,
     /// Decode-step duration assignment for the emitted video samples.
     timing: DecodeStepDurations,
 }
@@ -855,11 +859,9 @@ fn to_ticks(uw: u64) -> i64 {
 }
 
 /// Per-AU duration, in `clock_rate` ticks, that the stream's own config
-/// declares. H.264: the SPS VUI `timing_info` frame period
-/// `2 * num_units_in_tick / time_scale` (ITU-T H.264 §E.2.1); with
-/// `fixed_frame_rate_flag` 0 it is the stream's nominal period rather than a
-/// constraint, which is still its own declaration and is used only after every
-/// observed duration. AAC: `AudioSpecificConfig::samples_per_frame` scaled from the
+/// declares. Video: the SPS VUI frame period
+/// (`crate::dts_derive::declared_frame_period`), used only after every observed
+/// duration. AAC: `AudioSpecificConfig::samples_per_frame` scaled from the
 /// ASC sampling rate to the RTP clock rate. `None` when nothing is declared.
 fn declared_au_duration(
     kind: RtpMediaKind,
@@ -867,7 +869,7 @@ fn declared_au_duration(
     clock_rate: Timescale,
 ) -> Option<u32> {
     let ticks = match (kind, config) {
-        (RtpMediaKind::H264, config) => {
+        (RtpMediaKind::H264 | RtpMediaKind::H265, config) => {
             return crate::dts_derive::declared_frame_period(config, clock_rate);
         }
         (RtpMediaKind::Aac, CodecConfig::Aac { esds, .. }) => {
@@ -891,7 +893,9 @@ fn declared_au_duration(
 /// observed. Audio never reorders.
 fn declared_reorder_depth(kind: RtpMediaKind, config: &CodecConfig) -> Option<usize> {
     match kind {
-        RtpMediaKind::H264 => crate::dts_derive::declared_reorder_depth(config),
+        RtpMediaKind::H264 | RtpMediaKind::H265 => {
+            crate::dts_derive::declared_reorder_depth(config)
+        }
         _ => None,
     }
 }
@@ -916,6 +920,35 @@ fn sample_is_field_picture(param_sets: &mut AvcParamSets, sample: &Sample) -> bo
         .unwrap_or(false)
 }
 
+/// The configuration `au` completes, for a track that waits for one.
+fn in_band_config(st: &TrackState, au: &[u8]) -> Option<CodecConfig> {
+    let mut config = st.awaits_parameter_sets.then(|| st.config.clone())?;
+    crate::nal_params::complete_hevc_config_from(&mut config, au).then_some(config)
+}
+
+/// Take the reorder depth from the first access unit that carries the
+/// parameter sets, for an H.265 track whose configuration came without them.
+/// The configuration itself stays the caller's to set.
+fn learn_in_band_reorder_depth(
+    st: &mut TrackState,
+    sample: &Sample,
+    out: &mut Vec<Sample>,
+    exceeded: &mut Vec<DepthExceeded>,
+) {
+    let Some(config) = in_band_config(st, &sample.data) else {
+        return;
+    };
+    st.awaits_parameter_sets = false;
+    if let Some(depth) = declared_reorder_depth(st.kind, &config) {
+        let period = known_duration(st).map(i64::from);
+        st.dts.restart(depth, period, out, exceeded);
+    }
+}
+
+fn awaits_parameter_sets(kind: RtpMediaKind, config: &CodecConfig) -> bool {
+    kind == RtpMediaKind::H265 && !crate::nal_params::video_config_is_complete(config)
+}
+
 /// Run a track's freshly emitted samples through its decode-timestamp
 /// derivation (video only; see [`crate::dts_derive`]).
 fn derive_dts(
@@ -925,13 +958,15 @@ fn derive_dts(
     raw: Vec<Sample>,
     finish: bool,
 ) -> Vec<Sample> {
-    if st.kind != RtpMediaKind::H264 {
+    if st.kind == RtpMediaKind::Aac {
         return raw;
     }
     let period = known_duration(st).map(i64::from);
     let mut out = Vec::with_capacity(raw.len());
     let mut exceeded = Vec::new();
     for s in raw {
+        learn_in_band_reorder_depth(st, &s, &mut out, &mut exceeded);
+        let period = known_duration(st).map(i64::from);
         if sample_is_field_picture(&mut st.param_sets, &s) {
             st.dts.declare_field_coded();
         }
@@ -995,6 +1030,7 @@ impl RtpStreamDepacketiser {
             .map(|t| {
                 let declared_duration = declared_au_duration(t.kind, &t.config, t.clock_rate);
                 let reorder_depth = declared_reorder_depth(t.kind, &t.config);
+                let awaits_parameter_sets = awaits_parameter_sets(t.kind, &t.config);
                 let mut param_sets = AvcParamSets::new();
                 seed_param_sets(&mut param_sets, &t.config);
                 (
@@ -1024,6 +1060,7 @@ impl RtpStreamDepacketiser {
                         seq: SeqState::default(),
                         dts: DtsDeriver::new(reorder_depth),
                         param_sets,
+                        awaits_parameter_sets,
                         timing: DecodeStepDurations::new(limits.max_reorder_window),
                     },
                 )
@@ -1055,6 +1092,7 @@ impl RtpStreamDepacketiser {
             st.dts
                 .set_declared(declared_reorder_depth(st.kind, &config));
             seed_param_sets(&mut st.param_sets, &config);
+            st.awaits_parameter_sets = awaits_parameter_sets(st.kind, &config);
             st.config = config;
         }
     }
@@ -1482,9 +1520,9 @@ impl RtpStreamDepacketiser {
         track_id: TrackId,
         out: &mut Vec<Sample>,
     ) -> Result<()> {
-        if st.reordered && st.kind == RtpMediaKind::H264 {
+        if st.reordered && st.kind.is_video() {
             Self::resolve_window(st, loss_events, track_id, out, true)?;
-        } else if st.kind == RtpMediaKind::H264 {
+        } else if st.kind.is_video() {
             let step = (st.last_duration != 0)
                 .then_some(st.last_duration)
                 .or(st.declared_duration);
@@ -1628,9 +1666,21 @@ impl RtpStreamDepacketiser {
                 }
                 reassembly.units
             }
+            RtpMediaKind::H265 => {
+                let reassembly = reassemble_video_h265(&pkts)?;
+                for _ in &reassembly.damage {
+                    loss_events.push_back(RtpLossEvent::DamagedAccessUnit { track_id });
+                }
+                reassembly.units
+            }
             RtpMediaKind::Aac => reassemble_audio(&pkts)?,
         };
         for au in aus {
+            if st.declared_duration.is_none()
+                && let Some(config) = in_band_config(st, &au.data)
+            {
+                st.declared_duration = declared_au_duration(st.kind, &config, st.clock_rate);
+            }
             let unwrapped = unwrap_ts(st.last_unwrapped, au.timestamp);
             // The wire timestamp is the *presentation* time (RFC 6184 §5.1 /
             // RFC 3640 §3.3.1), and RTP carries no second timestamp from which
@@ -1670,7 +1720,7 @@ impl RtpStreamDepacketiser {
                     anchor.resolved = true;
                 }
             }
-            if st.kind == RtpMediaKind::H264
+            if st.kind.is_video()
                 && (st.reordered
                     || st
                         .pending
@@ -1705,7 +1755,7 @@ impl RtpStreamDepacketiser {
                     .pending
                     .last()
                     .is_some_and(|p| p.unwrapped_ts == unwrapped);
-            if st.kind == RtpMediaKind::H264 && !st.pending.is_empty() {
+            if st.kind.is_video() && !st.pending.is_empty() {
                 let last_ts = st
                     .pending
                     .last()

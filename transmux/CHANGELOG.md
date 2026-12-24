@@ -6,6 +6,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- H.265 over RTP (RFC 7798): `RtpMediaKind::H265`; SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` that carries every stated set (`hevc_config_from_fmtp`/`hevc_config_from_sprop`); in-band parameter sets when the SDP has none (`complete_hevc_config`, `video_config_is_complete`, `hevc_sps_dimensions`); the packetiser stage's H.265 single NAL unit and FU output; IRAP sync flags; decode-timestamp derivation through `dts_derive`; and `sdp_media` rendering.
+- `UnsupportedRtpMode` and `unsupported_rtp_mode`: why an SDP section of a played codec is not playable. H.265 with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by `sdp_track` and named here.
+
+### Changed
+
+- An H.265 track whose SPS declares VUI timing now has a known frame period (`vui_num_units_in_tick / vui_time_scale`), as H.264 already had. The Matroska demuxer uses it for a track without `DefaultDuration`, in place of a period observed from the file's rounded millisecond timestamps.
+
+### Fixed
+
+- H.265 parameter sets collected from an access unit or an SDP are kept one per parameter-set id (VPS and SPS 0..=15, PPS 0..=63, ITU-T H.265 §7.4.3), a later set replacing an earlier one of its id and a set whose id does not decode left out. Every set used to be compared with every kept one, so one access unit of distinct tiny parameter sets in aggregation packets cost seconds.
+- An H.265 section that states a VPS and a PPS but no SPS keeps them for the in-band SPS to complete; they were discarded and the track never played.
+
 
 ## [0.35.4] - 2026-12-22
 ### Added

@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- An RTSP source, or an RTP source with an SDP, whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band.
+- `ErrorKind::UnsupportedRtpMode` and `Error::UnsupportedRtpMode`: an H.265 section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused and named. It is fatal when nothing else plays.
+
 ### Fixed
+
+- Video access units dropped while the parameter sets a decoder needs have not arrived (an RTP source with an SDP, or an RTSP source, that states none) are reported once per track as `Damage`, not silently.
+- An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.
 
 - RTSP keepalive: a response to a request sent while playing no longer counts as session activity. Only requests refresh the session (RFC 2326 §12.37), so a slow keepalive reply used to push the next keepalive back by the reply's latency; with a reply later than half the declared session timeout the spacing could pass the timeout (#5140).
 
