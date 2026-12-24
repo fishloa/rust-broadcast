@@ -312,12 +312,11 @@ pub(crate) mod scan {
     /// One field value with every fold and HT replaced by SP (RFC 7826 §20.1), trimmed. `None`
     /// when a control character is left, which includes a line break that is not a fold.
     pub(crate) fn unfold(value: &str) -> Option<Cow<'_, str>> {
-        let trimmed = value.trim_matches([SP, HT]);
-        if !trimmed.contains(|c: char| c.is_ascii_control()) {
-            return Some(Cow::Borrowed(trimmed));
+        if !value.contains(|c: char| c.is_ascii_control()) {
+            return Some(Cow::Borrowed(value.trim_matches(SP)));
         }
-        let mut out = String::with_capacity(trimmed.len());
-        let mut rest = trimmed;
+        let mut out = String::with_capacity(value.len());
+        let mut rest = value;
         while let Some(c) = rest.chars().next() {
             if let Some(after) = rest.strip_prefix(CRLF) {
                 let text = after.trim_start_matches([SP, HT]);

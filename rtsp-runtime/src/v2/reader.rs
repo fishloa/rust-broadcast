@@ -174,7 +174,7 @@ pub enum HeaderFault {
     /// The header needs a value and has none.
     #[error("no value")]
     Empty,
-    /// Two separators in a row, or one at the end.
+    /// Two separators in a row, or one at an end. Reported once per list.
     #[error("an empty element")]
     EmptyElement,
     /// A quoted-string without its closing quote.
@@ -198,9 +198,6 @@ pub enum HeaderFault {
     /// The part cannot be combined with another one that is present.
     #[error("{0}: contradicts another part")]
     Conflict(&'static str),
-    /// Every element was left out.
-    #[error("no usable element")]
-    NothingUsable,
     /// A [`HeaderLimits`] value was exceeded.
     #[error(transparent)]
     Limit(#[from] LimitExceeded),
@@ -216,7 +213,6 @@ impl HeaderFault {
             Self::Empty => (VALUE, "no value"),
             Self::EmptyElement => (VALUE, "an empty element"),
             Self::UnterminatedQuote => (VALUE, "an unterminated quoted-string"),
-            Self::NothingUsable => (VALUE, "no usable element"),
             Self::Syntax(part) => (part, "not the RFC 7826 syntax"),
             Self::OutOfRange(part) => (part, "value out of range"),
             Self::Duplicate(part) => (part, "given more than once"),
@@ -254,12 +250,12 @@ impl HeaderError {
 impl From<HeaderError> for Damage {
     /// For a client that goes on without the header.
     fn from(error: HeaderError) -> Self {
-        Damage::new(
-            DamageKind::MetadataSkipped,
-            Severity::Degraded,
-            error.header.name(),
-        )
-        .with_cause(error.fault.wire_error())
+        let kind = match error.fault {
+            HeaderFault::Limit(_) => DamageKind::LimitReached,
+            _ => DamageKind::MetadataSkipped,
+        };
+        Damage::new(kind, Severity::Degraded, error.header.name())
+            .with_cause(error.fault.wire_error())
     }
 }
 
@@ -372,9 +368,16 @@ impl Reader<'_> {
         }
     }
 
-    /// The non-empty elements of a `,` separated list.
+    /// The non-empty elements of a `,` separated list; none for an empty text.
     pub(super) fn elements<'a>(&mut self, text: &'a str) -> Result<Vec<&'a str>, HeaderFault> {
-        self.pieces(text, LIST_SEP, self.limits.max_list_items, "list elements")
+        if text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let elements = self.pieces(text, LIST_SEP, self.limits.max_list_items, "list elements")?;
+        if elements.is_empty() {
+            return Err(HeaderFault::EmptyElement);
+        }
+        Ok(elements)
     }
 
     /// The non-empty pieces around `sep`, at most the caller's number of parameters.
@@ -395,7 +398,7 @@ impl Reader<'_> {
     ) -> Result<Vec<&'a str>, HeaderFault> {
         let mut pieces = scan::split_list(text, sep);
         within(pieces.len(), limit, what)?;
-        for _ in pieces.iter().filter(|piece| piece.is_empty()) {
+        if pieces.iter().any(|piece| piece.is_empty()) {
             self.leave_out(HeaderFault::EmptyElement)?;
         }
         pieces.retain(|piece| !piece.is_empty());
@@ -408,22 +411,26 @@ impl Reader<'_> {
         within(*count, self.limits.max_parameters, "parameters")
     }
 
-    /// Every element of a list that `read` accepts. A list that had elements and lost them all is
-    /// an error, because an empty value means something else (a query).
+    /// Every element of a list that `read` accepts. A list of which none is left is an error, the
+    /// first one met, because an empty value means something else (a query).
     pub(super) fn list<T>(
         &mut self,
         text: &str,
         mut read: impl FnMut(&str, &mut Self) -> Result<T, HeaderFault>,
     ) -> Result<Vec<T>, HeaderFault> {
         let mut out = Vec::new();
+        let mut first_fault = None;
         for element in self.elements(text)? {
-            let value = read(element, self);
-            if let Some(value) = self.keep(value)? {
-                out.push(value);
+            match read(element, self) {
+                Ok(value) => out.push(value),
+                Err(fault) => {
+                    self.leave_out(fault)?;
+                    first_fault = first_fault.or(Some(fault));
+                }
             }
         }
-        if out.is_empty() && !text.is_empty() {
-            return Err(HeaderFault::NothingUsable);
+        if out.is_empty() {
+            return Err(first_fault.unwrap_or(HeaderFault::Empty));
         }
         Ok(out)
     }
