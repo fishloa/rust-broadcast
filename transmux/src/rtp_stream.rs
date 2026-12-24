@@ -180,8 +180,8 @@
 //! Another SSRC is a new source (RFC 3550 §8.2), and the reader cannot tell a
 //! stray packet from a restart. The unit a stray interrupts is dropped, and so is
 //! what the first source sends of it afterwards, and the source's marker and
-//! field knowledge starts over; a stray between two units costs none. That is one
-//! unit per stray, no more.
+//! field knowledge starts over; a stray between two units costs none. With many
+//! strays mixed in, a cut unit has been seen to pass (#5153).
 //!
 //! An IDR (H.265: IRAP) picture emitted with an unproven start is a sync sample
 //! only if a consumer can start there: every parameter set its slices refer to,
