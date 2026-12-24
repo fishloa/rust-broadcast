@@ -111,6 +111,15 @@ fn load(name: &'static str, kind: RtpMediaKind) -> Option<Capture> {
         .remove(0);
     let config = sdp_track(&media).expect("a playable track").config;
     let packets = sized_nals(&dump);
+    Some(capture_of(name, kind, config, packets))
+}
+
+fn capture_of(
+    name: &'static str,
+    kind: RtpMediaKind,
+    config: CodecConfig,
+    packets: Vec<Vec<u8>>,
+) -> Capture {
     let mut units: Vec<Unit> = Vec::new();
     let mut unit_of = Vec::new();
     let mut at = 0;
@@ -140,14 +149,73 @@ fn load(name: &'static str, kind: RtpMediaKind) -> Option<Capture> {
             .windows(2)
             .all(|w| sequence(&w[1]) == sequence(&w[0]).wrapping_add(1))
     );
-    Some(Capture {
+    Capture {
         name,
         kind,
         config,
         packets,
         units,
         unit_of,
-    })
+    }
+}
+
+/// An H.264 elementary stream of four slices a picture, which none of the
+/// captures has, put one NAL unit to a packet; as it is, or with an access unit
+/// delimiter in front of each picture.
+fn sliced(name: &'static str, delimited: bool) -> Capture {
+    const DELIMITER: [u8; 2] = [0x09, 0xF0];
+    const FRAME_TICKS: usize = 9000;
+    let is_a_slice = |nal: &[u8]| is_slice(RtpMediaKind::H264, nal);
+    let stream = test_fixtures::read("crypto/sample-aes-h264/clear.h264");
+    let mut pictures: Vec<Vec<Vec<u8>>> = Vec::new();
+    for nal in broadcast_bitstream::annexb::iter_annexb_nals(&stream) {
+        // A slice's first bit is set when it is its picture's first.
+        let after_a_slice = pictures
+            .last()
+            .and_then(|nals| nals.last())
+            .is_none_or(|last| is_a_slice(last));
+        if after_a_slice && (!is_a_slice(nal) || nal[1] & 0x80 != 0) {
+            pictures.push(match delimited {
+                true => vec![DELIMITER.to_vec()],
+                false => Vec::new(),
+            });
+        }
+        pictures.last_mut().expect("a picture").push(nal.to_vec());
+    }
+    let mut packets: Vec<Vec<u8>> = Vec::new();
+    for (picture, nals) in pictures.iter().enumerate() {
+        let slices = nals.iter().filter(|nal| is_a_slice(nal)).count();
+        assert_eq!(slices, 4, "premise: four slices a picture");
+        let time = u32::try_from((picture + 1) * FRAME_TICKS).expect("short");
+        for (n, nal) in nals.iter().enumerate() {
+            let number = u16::try_from(packets.len()).expect("short");
+            let mut packet = vec![0x80, if n + 1 == nals.len() { 0xE0 } else { 0x60 }];
+            packet.extend_from_slice(&number.to_be_bytes());
+            packet.extend_from_slice(&time.to_be_bytes());
+            packet.extend_from_slice(&[0, 0, 0, 1]);
+            packet.extend_from_slice(nal);
+            packets.push(packet);
+        }
+    }
+    let mut config = config_without_parameter_sets("H264");
+    let first = transmux::Sample::new(
+        length_prefixed(&pictures[0]),
+        Some(0),
+        Some(0),
+        Some(1),
+        true,
+    )
+    .expect("sample");
+    assert!(transmux::complete_avc_config(&mut config, &first));
+    capture_of(name, RtpMediaKind::H264, config, packets)
+}
+
+/// The captures, and the sliced stream.
+fn sources() -> Vec<Capture> {
+    let mut sources = captures();
+    sources.push(sliced("sliced", false));
+    sources.push(sliced("sliced-delimited", true));
+    sources
 }
 
 fn captures() -> Vec<Capture> {
@@ -279,7 +347,10 @@ fn truth(capture: &Capture, arrived: &[bool]) -> (BTreeMap<usize, Want>, Vec<usi
                 true => Want::From(from),
                 false => Want::Dropped,
             }
-        } else if start == first || arrived[start - 1] {
+        } else if start == first
+            || arrived[start - 1]
+            || (capture.kind == RtpMediaKind::H264 && unit.nals[0][0] & 0x1F == 9)
+        {
             Want::Whole
         } else {
             let lost = (0..start).rev().take_while(|&p| !arrived[p]).count();
@@ -403,7 +474,9 @@ impl Tally {
             let kinds: BTreeSet<u8> = nals.iter().map(|nal| nal[0]).collect();
             let brings_sets = match capture.kind {
                 RtpMediaKind::H265 => [0x40, 0x42, 0x44].iter().all(|kind| kinds.contains(kind)),
-                _ => [0x67, 0x68].iter().all(|kind| kinds.contains(kind)),
+                _ => [7, 8]
+                    .iter()
+                    .all(|kind| kinds.iter().any(|octet| octet & 0x1F == *kind)),
             };
             let can_start = !unproven || !outcome.own_sets_only || brings_sets;
             self.wrong_sync += usize::from(is_sync != (unit.is_sync && can_start));
@@ -539,33 +612,41 @@ fn without(capture: &Capture, lost: std::ops::Range<usize>) -> (Vec<usize>, Vec<
 ///
 /// Two or three packets: every unit but the first, once, when the loss ends
 /// right before it: nothing says whether it had an earlier packet.
-const UNPROVEN: [(&str, [usize; 3]); 5] = [
+const UNPROVEN: [(&str, [usize; 3]); 7] = [
     ("hevc/ffmpeg-hevc-bframes", [2, 74, 74]),
     ("hevc/gpac-hevc-bframes", [1, 74, 74]),
     ("ippp", [159, 179, 179]),
     ("ibbbp-pyramid", [135, 179, 179]),
     ("ibbbp-nopyramid", [135, 179, 179]),
+    ("sliced", [1, 11, 11]),
+    ("sliced-delimited", [0, 0, 0]),
 ];
 
 /// Units that lost their parameter sets and nothing else: each IDR or IRAP
 /// picture but the first that has them in a packet of their own, once per run
-/// length (the loss ends with that packet). GPAC sends them in the SDP only.
-const WITHOUT_PREFIX: [(&str, [usize; 3]); 5] = [
+/// length (the loss ends with that packet). GPAC sends them in the SDP only. In
+/// the sliced stream each set is a packet, and so is each delimiter.
+const WITHOUT_PREFIX: [(&str, [usize; 3]); 7] = [
     ("hevc/ffmpeg-hevc-bframes", [2, 2, 2]),
     ("hevc/gpac-hevc-bframes", [0, 0, 0]),
     ("ippp", [3, 3, 3]),
     ("ibbbp-pyramid", [3, 3, 3]),
     ("ibbbp-nopyramid", [3, 3, 3]),
+    ("sliced", [1, 2, 2]),
+    ("sliced-delimited", [11, 12, 13]),
 ];
 
 /// The one loss nothing on the wire shows: the first packet of the capture,
-/// parameter sets in an aggregation packet of their own.
-const UNSEEN: [(&str, [usize; 3]); 5] = [
+/// parameter sets in an aggregation packet of their own (in the sliced stream
+/// its first ones).
+const UNSEEN: [(&str, [usize; 3]); 7] = [
     ("hevc/ffmpeg-hevc-bframes", [1, 0, 0]),
     ("hevc/gpac-hevc-bframes", [0, 0, 0]),
     ("ippp", [1, 0, 0]),
     ("ibbbp-pyramid", [1, 0, 0]),
     ("ibbbp-nopyramid", [1, 0, 0]),
+    ("sliced", [1, 1, 1]),
+    ("sliced-delimited", [1, 1, 1]),
 ];
 
 fn pinned(table: &[(&str, [usize; 3])], capture: &Capture, lost: usize) -> usize {
@@ -578,7 +659,7 @@ fn pinned(table: &[(&str, [usize; 3])], capture: &Capture, lost: usize) -> usize
 
 fn every_adjacent_loss(run: impl Fn(&Capture, &[usize], &mut Tally) -> Outcome, what: &str) {
     let mut failures = Vec::new();
-    for capture in captures() {
+    for capture in sources() {
         for lost in 1..=3 {
             let mut tally = Tally::default();
             for at in 0..=capture.packets.len() - lost {
@@ -632,7 +713,7 @@ fn random_loss_reordering_and_duplicates_cost_only_what_they_must() {
     const SEEDS: u64 = 150;
     const DELAY: usize = 8;
     let (mut total, mut late_starts) = (Tally::default(), 0);
-    let captures = captures();
+    let captures = sources();
     for capture in &captures {
         for seed in 0..SEEDS {
             let mut random = Random(seed);
@@ -1041,23 +1122,8 @@ fn a_lost_aac_packet_does_not_cost_the_next_one() {
             packet
         })
         .collect();
-    let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/48000/2\r\na=fmtp:97 streamtype=5; mode=AAC-hbr; config=1190; sizeLength=13; indexLength=3; indexDeltaLength=3\r\n";
-    let media = rtsp_runtime::sdp::SdpDescription::parse(sdp)
-        .expect("parse sdp")
-        .medias
-        .remove(0);
-    let track = sdp_track(&media).expect("a playable track");
-    let depack = RtpStreamDepacketiser::new(
-        vec![RtpStreamTrack::new(
-            TRACK,
-            RtpMediaKind::Aac,
-            track.config,
-            track.clock_rate,
-        )],
-        test_harness::collect::rtp_limits(),
-    );
     assert_eq!(
-        timestamps(depack, &packets),
+        timestamps(aac_depacketiser(), &packets),
         (vec![0, 1024, 3072, 4096, 5120], vec![], vec![])
     );
 }
@@ -1230,4 +1296,46 @@ fn ts_of(track: transmux::TrackSpec, samples: Vec<transmux::Sample>) -> Vec<u8> 
         out.extend_from_slice(&bytes);
     }
     out
+}
+
+/// After a gap nothing says which fragment of an AAC access unit a packet holds,
+/// so the unit goes and is named, whether or not the first one came.
+#[test]
+fn a_fragmented_aac_unit_after_a_gap_is_dropped_and_named() {
+    let packet = |seq: u8, frame: u8, marker: bool, size: u8, data: &[u8]| {
+        let mut packet = vec![0x80, if marker { 0xE1 } else { 0x61 }, 0, seq];
+        packet.extend_from_slice(&(u32::from(frame) * 1024).to_be_bytes());
+        packet.extend_from_slice(&[0, 0, 0, 1, 0, 16, 0, size << 3]);
+        packet.extend_from_slice(data);
+        packet
+    };
+    let packets = [
+        packet(0, 0, true, 2, &[1, 2]),
+        packet(1, 1, true, 2, &[1, 2]),
+        packet(3, 3, false, 4, &[1, 2]),
+        packet(4, 3, true, 4, &[3, 4]),
+        packet(5, 4, true, 2, &[1, 2]),
+    ];
+    assert_eq!(
+        timestamps(aac_depacketiser(), &packets),
+        (vec![0, 1024, 4096], vec![3072], vec![])
+    );
+}
+
+fn aac_depacketiser() -> RtpStreamDepacketiser {
+    let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/48000/2\r\na=fmtp:97 streamtype=5; mode=AAC-hbr; config=1190; sizeLength=13; indexLength=3; indexDeltaLength=3\r\n";
+    let media = rtsp_runtime::sdp::SdpDescription::parse(sdp)
+        .expect("parse sdp")
+        .medias
+        .remove(0);
+    let track = sdp_track(&media).expect("a playable track");
+    RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TRACK,
+            RtpMediaKind::Aac,
+            track.config,
+            track.clock_rate,
+        )],
+        test_harness::collect::rtp_limits(),
+    )
 }
