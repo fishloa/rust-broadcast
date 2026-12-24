@@ -18,8 +18,6 @@ fn ts(us: u64) -> Instant {
 
 const PCMA_STATIC_PAYLOAD: u8 = 8;
 const HEVC_PAYLOAD: u8 = 96;
-const HEVC_SPROP: &str =
-    "96 sprop-vps=QAEMAf//AWAAAAMAgAAAAwAAAwB4lcwJ;sprop-sps=QgEBAWAAAAMAgAAAAwAAAwB4oAeCAFB/FliZ";
 
 fn fixture() -> &'static MediaFixture {
     static FIXTURE: OnceLock<MediaFixture> = OnceLock::new();

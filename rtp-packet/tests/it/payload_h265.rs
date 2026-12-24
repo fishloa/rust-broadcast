@@ -83,8 +83,6 @@ fn source_access_units() -> Vec<Vec<Vec<u8>>> {
     units
 }
 
-const AUD_NUT: u8 = 35;
-
 fn is_vcl(unit_type: u8) -> bool {
     unit_type < 32
 }

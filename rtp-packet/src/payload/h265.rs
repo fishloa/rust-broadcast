@@ -869,16 +869,13 @@ pub fn reassemble(packets: &[Vec<u8>]) -> Result<Vec<AccessUnit>> {
 ///
 /// As [`reassemble`].
 pub fn reassemble_reporting(packets: &[Vec<u8>]) -> Result<Reassembly<AccessUnit>> {
-    nal::reassemble_with(
-        packets,
-        GAP_WHAT,
-        |context, damage| parse_payload(context, damage),
-        |timestamp, nals| AccessUnit {
+    nal::reassemble_with(packets, GAP_WHAT, parse_payload, |timestamp, nals| {
+        AccessUnit {
             timestamp,
             is_sync: nals_are_sync(&nals),
             nals,
-        },
-    )
+        }
+    })
 }
 
 fn nals_are_sync(nals: &[Vec<u8>]) -> bool {
@@ -974,7 +971,7 @@ fn decode_one(payload: &[u8], use_don: bool, malformed: &mut bool) -> Result<Dec
             *malformed |= inner_malformed;
             packet
         }
-        48..=63 => {
+        t if t > NAL_TYPE_PACI => {
             *malformed = true;
             DecodedPacket {
                 decoded: Err(()),

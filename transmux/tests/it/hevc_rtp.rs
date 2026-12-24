@@ -141,7 +141,9 @@ fn sample_nals(sample: &transmux::Sample) -> Vec<Vec<u8>> {
     out
 }
 
-fn parameter_set_arrays(track: &transmux::SdpTrack) -> Vec<(bool, u8, Vec<Vec<u8>>)> {
+type NalArray = (bool, u8, Vec<Vec<u8>>);
+
+fn parameter_set_arrays(track: &transmux::SdpTrack) -> Vec<NalArray> {
     let CodecConfig::Hevc { config, .. } = &track.config else {
         panic!("expected an hvcC config");
     };
@@ -180,7 +182,7 @@ fn both_captures_yield_the_source_hvcc_and_evenly_spaced_presentation_times() {
             .expect("PPS")
             .clone(),
     ];
-    let mut hvcc_from_each: Vec<Vec<(bool, u8, Vec<Vec<u8>>)>> = Vec::new();
+    let mut hvcc_from_each: Vec<Vec<NalArray>> = Vec::new();
     for prefix in ["ffmpeg", "gpac"] {
         let Some(capture) = load(prefix) else { return };
         let media = media_of(&capture.sdp);

@@ -162,11 +162,9 @@ where
             damage.push(unit_dropped(gap_what, index));
             continue;
         }
-        if hdr.marker && !fu_active {
-            if !cur_nals.is_empty() {
-                units.push(make_unit(hdr.timestamp, core::mem::take(&mut cur_nals)));
-                cur_ts = None;
-            }
+        if hdr.marker && !fu_active && !cur_nals.is_empty() {
+            units.push(make_unit(hdr.timestamp, core::mem::take(&mut cur_nals)));
+            cur_ts = None;
         }
     }
     if let Some(ts) = cur_ts
