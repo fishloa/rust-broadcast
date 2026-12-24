@@ -231,15 +231,11 @@ impl Server {
         if !have_common(&answer.accept_ranges, &ask.accept_ranges) {
             return Err(AnswerError::NoCommonFormat);
         }
-        let key = canonical(&ask.uri);
         let aggregate = answer.aggregate.as_ref().map(canonical);
         let Some(session) = self.sessions.get(&ask.session) else {
             return Ok(());
         };
         if aggregate.is_some() && aggregate != session.aggregate {
-            return Err(AnswerError::Aggregate);
-        }
-        if ask.is_new_stream && session.aggregate.as_ref() == Some(&key) {
             return Err(AnswerError::Aggregate);
         }
         if session.state != SessionState::Play {

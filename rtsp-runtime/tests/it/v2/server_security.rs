@@ -104,6 +104,23 @@ fn an_ipv6_client_is_known_by_its_address() {
     }
 }
 
+/// What an offer says besides the address reaches the host.
+#[test]
+fn an_offer_keeps_its_profile_and_its_multicast_scope() {
+    let group =
+        "RTP/AVPF/UDP;multicast;dest_addr=\"[ff15::9]:3456\"/\"[ff15::9]:3457\";ttl=16;layers=3";
+    for transport in [
+        group,
+        "RTP/AVPF/TCP;unicast;interleaved=2-3",
+        "RTP/AVPF/UDP;unicast;dest_addr=\"192.0.2.53:4588\"",
+        "RTP/AVP/UDP;multicast",
+    ] {
+        assert_eq!(offered(transport), Ok(vec![transport.to_owned()]));
+    }
+    let half = "RTP/AVP;multicast;dest_addr=\"233.252.0.54:1\"/\"192.0.2.9:2\"";
+    assert_eq!(offered(half), Err(463));
+}
+
 /// The host cannot send media elsewhere either.
 #[test]
 fn an_answer_keeps_to_the_offer() {
@@ -493,6 +510,19 @@ fn a_request_that_waits_is_not_taken_for_a_replay() {
     let status = |got: Vec<Got>| got.iter().map(|got| got.status).collect::<Vec<_>>();
     assert_eq!(status(bench.responses(1)), [200]);
     assert_eq!(status(bench.responses(2)), [200]);
+}
+
+/// A proxy that has authenticated the client says who it is, and only from its own address.
+#[test]
+fn a_verifier_sees_the_address_of_the_peer() {
+    let options = "OPTIONS * RTSP/2.0\nCSeq: 1\nX-Forwarded-User: alice";
+    for (peer, status) in [("192.0.2.53:1", 200), ("192.0.2.54:1", 401)] {
+        let trusted = vec!["192.0.2.53/32".parse().unwrap()];
+        let verifier = Verifier::forwarded_from("X-Forwarded-User", None, trusted);
+        let mut bench = Bench::new(config().with_verifier(verifier));
+        bench.accept_from(1, peer, Security::Plain);
+        assert_eq!(bench.ask(1, options).status, status, "{peer}");
+    }
 }
 
 /// §19.1: Basic "MUST be using a TLS connection".

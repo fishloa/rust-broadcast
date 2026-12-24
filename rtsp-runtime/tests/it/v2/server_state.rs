@@ -190,6 +190,7 @@ fn every_row_of_the_state_tables_and_every_gap_in_them() {
                 let allow = got.list("Allow");
                 assert!(!allow.contains(row.method), "{what}{allow:?}");
                 assert!(allow.contains("PAUSE"), "{what}{allow:?}");
+                assert!(!allow.contains("SETUP"), "not in Play: {what}{allow:?}");
             }
             let session = match session {
                 Some((session, _)) => session,

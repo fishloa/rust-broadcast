@@ -71,7 +71,7 @@ fn mandatory<T>(header: HeaderName, value: Option<T>) -> Result<T, Reply> {
 /// The session a request is about.
 struct Context {
     session: Option<SessionHandle>,
-    /// A `Pipelined-Requests` that leads to no session yet.
+    /// The `Pipelined-Requests` that led to it, or that a new one is to be bound to.
     pipeline: Option<u64>,
 }
 
@@ -221,7 +221,7 @@ impl Server {
         let session = entry.and_then(|entry| entry.pipelines.get(&number).copied());
         Ok(Context {
             session,
-            pipeline: Some(number).filter(|_| session.is_none()),
+            pipeline: Some(number),
         })
     }
 

@@ -911,6 +911,37 @@ mod tests {
         assert!(server.sessions.values().next().unwrap().waiters.is_empty());
     }
 
+    /// Whatever way a session goes, nothing of it stays behind.
+    #[test]
+    fn a_session_that_is_over_leaves_nothing() {
+        let (mut server, now) = server();
+        let connection = accept(&mut server, 0, now);
+        for ends_by_client in [true, false] {
+            let setup =
+                String::from_utf8_lossy(SETUP).replace("CSeq", "Pipelined-Requests: 1\r\nCSeq");
+            server.on_data(connection, setup.as_bytes(), now).unwrap();
+            let id = answer_setup(&mut server, now);
+            let entry = &server.connections[&connection];
+            assert_eq!((entry.channels.len(), entry.pipelines.len()), (2, 1));
+            let session = server.sessions().next().unwrap();
+            if ends_by_client {
+                let teardown =
+                    format!("TEARDOWN rtsp://h/m RTSP/2.0\r\nCSeq: 2\r\nSession: {id}\r\n\r\n");
+                server
+                    .on_data(connection, teardown.as_bytes(), now)
+                    .unwrap();
+            } else {
+                server.forget(session, now).unwrap();
+            }
+            while server.next_event().is_some() {}
+            assert!(server.sessions.is_empty() && server.tokens.is_empty());
+            assert!(server.streams.is_empty() && server.reserved == 0);
+            let entry = &server.connections[&connection];
+            assert!(entry.sessions.is_empty() && entry.channels.is_empty());
+            assert!(entry.pipelines.is_empty());
+        }
+    }
+
     /// Once the last request of a connection is there, what comes after it is not kept.
     #[test]
     fn nothing_is_kept_after_the_last_request() {

@@ -14,8 +14,8 @@ use rtsp_runtime::v2::{
 use rtsp_runtime::{Method, StatusCode};
 
 use super::bench::{
-    Bench, Got, MOVIE, config, conn, from_npt, limits, npt, play, position, set_up, setup, stored,
-    ticket, track, uri, whole,
+    Bench, Got, MOVIE, config, conn, from_npt, limits, npt, play, position, rtp_info, set_up,
+    setup, stored, ticket, track, uri, whole,
 };
 
 const TCP: &str = "RTP/AVP/TCP;unicast;interleaved=0-1";
@@ -179,6 +179,11 @@ fn a_request_that_is_wrong_and_whole_does_not_end_the_connection() {
         ("OPTIONS  * RTSP/2.0\nCSeq: 1", 400, Some(1)),
         ("OPTIONS\t*\tRTSP/2.0\nCSeq: 1", 400, Some(1)),
         ("OPT;IONS * RTSP/2.0\nCSeq: 1", 400, Some(1)),
+        (
+            "DESCRIBE rtsp://example.com/mo\tvie RTSP/2.0\nCSeq: 1",
+            400,
+            Some(1),
+        ),
         ("OPTIONS rtsp://[::1 RTSP/2.0\nCSeq: 1", 400, Some(1)),
         ("OPTIONS /movie RTSP/2.0\nCSeq: 1", 400, Some(1)),
         (
@@ -694,6 +699,271 @@ fn a_play_without_a_range_gets_a_format_both_sides_have() {
     }
 }
 
+/// A session of one stream that `answer` sets up, with the time formats the client names.
+fn set_up_with(
+    bench: &mut Bench,
+    more: &str,
+    stream: u8,
+    formats: &str,
+    answer: impl FnOnce(rtsp_runtime::v2::TransportSpec) -> SetupAnswer,
+) -> String {
+    let text =
+        setup(stream, TCP).replace("Accept-Ranges: npt", &format!("Accept-Ranges: {formats}"));
+    bench.send(1, &format!("{text}{more}"));
+    let events = bench.events();
+    let ServerEvent::Setup {
+        request, offers, ..
+    } = &events[0]
+    else {
+        panic!("{events:?}")
+    };
+    let answer = answer(offers[0].clone()).with_aggregate(uri(MOVIE));
+    bench.server.respond(*request, answer, bench.now).unwrap();
+    one(bench.responses(1)).session().unwrap().to_owned()
+}
+
+fn clock() -> TimeRange {
+    let noon = "2026-12-24T12:00:00Z".parse().unwrap();
+    TimeRange::Clock(Interval::From(
+        rtsp_runtime::v2::UtcTime::new(noon).unwrap(),
+    ))
+}
+
+fn npt_and_clock() -> AcceptRanges {
+    AcceptRanges::new([RangeFormat::Npt, RangeFormat::Clock]).unwrap()
+}
+
+/// §18.5: `Accept-Ranges` of the SETUP says what the client can read "in PLAY and PAUSE responses".
+#[test]
+fn no_answer_has_a_time_the_client_cannot_read() {
+    let mut bench = Bench::connected();
+    let id = set_up_with(&mut bench, "", 0, "npt", |transport| {
+        SetupAnswer::new(transport, npt_and_clock(), stored(), MediaExtent::Unchanged).unwrap()
+    });
+    let both = || MediaRange::new([from_npt(0), clock()]);
+    let request = |method: &str, more: &str| {
+        format!("{method} {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n{more}")
+    };
+    let position = || Position::new(clock(), both()).unwrap();
+    let error = || ErrorAnswer::new(StatusCode::Forbidden).unwrap();
+    let extent = MediaExtent::Unchanged;
+    let play = PlayAnswer::new(clock(), SeekStyle::Rap, extent.clone()).unwrap();
+    let pause = PauseAnswer::new(clock(), extent.clone()).unwrap();
+    let change = |transport: rtsp_runtime::v2::TransportSpec| {
+        let answer = SetupAnswer::new(transport, npt(), stored(), extent.clone()).unwrap();
+        answer
+            .with_change_point(clock(), rtp_info(&track(0)))
+            .unwrap()
+    };
+    let refuse = |bench: &mut Bench, text: &str, wrong: ServerAnswer| {
+        bench.send(1, text);
+        let event = bench.events().pop().unwrap();
+        let request = ticket(&event).unwrap();
+        let refused = bench.server.respond(request, wrong, bench.now);
+        assert!(
+            matches!(refused, Err(ServerError::Answer(AnswerError::RangeFormat))),
+            "{text}: {refused:?}"
+        );
+        let (request, answer) = super::bench::movie(&bench.server, &event).unwrap();
+        bench.server.respond(request, answer, bench.now).unwrap();
+        bench.responses(1);
+    };
+    refuse(&mut bench, &request("PLAY", ""), play.into());
+    refuse(
+        &mut bench,
+        &request("PLAY", ""),
+        PlayErrorAnswer::new(error(), position()).into(),
+    );
+    refuse(
+        &mut bench,
+        &request("PLAY", "Require: a.b"),
+        position().into(),
+    );
+    let channels = rtsp_runtime::v2::InterleavedChannels::new(0, 1).unwrap();
+    let transport =
+        rtsp_runtime::v2::TransportSpec::interleaved(rtsp_runtime::v2::RtpProfile::Avp, channels);
+    let again = format!("{}Session: {id}\n", setup(0, TCP));
+    refuse(&mut bench, &again, change(transport).into());
+    refuse(&mut bench, &request("PAUSE", ""), pause.into());
+}
+
+/// What the last SETUP says of the media and of the client holds for the session (§18.29).
+#[test]
+fn a_later_setup_brings_the_session_up_to_date() {
+    let mut bench = Bench::connected();
+    let id = set_up_with(&mut bench, "", 0, "npt", |transport| {
+        SetupAnswer::new(transport, npt(), stored(), MediaExtent::Unchanged).unwrap()
+    });
+    let only_clock = || AcceptRanges::new([RangeFormat::Clock]).unwrap();
+    let extent = || MediaExtent::Now(MediaRange::new([clock()]));
+    let named = format!("Session: {id}\n");
+    set_up_with(&mut bench, &named, 1, "clock", |transport| {
+        SetupAnswer::new(transport, only_clock(), progressing(), extent()).unwrap()
+    });
+    let request = |more: &str| format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n{more}");
+    bench.send(1, &request("Range: npt=0-"));
+    let event = bench.events().pop().unwrap();
+    assert!(
+        matches!(&event, ServerEvent::PlayRefused { status, .. } if status.code() == 456),
+        "{event:?}"
+    );
+    let position = Position::new(clock(), MediaRange::new([clock()])).unwrap();
+    bench
+        .server
+        .respond(ticket(&event).unwrap(), position, bench.now)
+        .unwrap();
+    assert_eq!(
+        one(bench.responses(1)).header("Accept-Ranges"),
+        Some("clock")
+    );
+
+    bench.send(1, &request(""));
+    let event = bench.events().pop().unwrap();
+    assert!(matches!(
+        event,
+        ServerEvent::Play {
+            format: RangeFormat::Clock,
+            ..
+        }
+    ));
+    let play = |extent| PlayAnswer::new(clock(), SeekStyle::Next, extent).unwrap();
+    let request = ticket(&event).unwrap();
+    let stale = bench
+        .server
+        .respond(request, play(MediaExtent::Unchanged), bench.now);
+    let missing = |refused: &Result<(), ServerError>| {
+        matches!(
+            refused,
+            Err(ServerError::Answer(AnswerError::Missing(
+                HeaderName::MediaRange
+            )))
+        )
+    };
+    assert!(missing(&stale), "{stale:?}");
+    // In every format the media has.
+    let other = bench
+        .server
+        .respond(request, play(MediaExtent::Now(whole())), bench.now);
+    assert!(missing(&other), "{other:?}");
+    bench
+        .server
+        .respond(request, play(extent()), bench.now)
+        .unwrap();
+}
+
+/// §18.29 again: `Media-Properties` in the answer to a PLAY.
+#[test]
+fn a_play_answer_may_change_the_properties() {
+    let mut bench = Bench::connected();
+    let (_, id) = bench.ready(1, 1);
+    bench.send(1, &format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}"));
+    let request = ticket(&bench.events()[0]).unwrap();
+    let live = play().with_media_properties(progressing());
+    let refused = bench.server.respond(request, live, bench.now);
+    assert!(refused.is_err(), "live media without a Media-Range");
+    let extent = MediaExtent::Now(whole());
+    let live = PlayAnswer::new(from_npt(0), SeekStyle::Next, extent).unwrap();
+    let live = live.with_media_properties(progressing());
+    bench.server.respond(request, live, bench.now).unwrap();
+    let got = one(bench.responses(1));
+    assert!(
+        got.header("Media-Properties")
+            .unwrap()
+            .contains("Time-Progressing")
+    );
+    bench.send(
+        1,
+        &format!("PAUSE {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}"),
+    );
+    let request = ticket(&bench.events()[0]).unwrap();
+    let stale = bench
+        .server
+        .respond(request, super::bench::paused(), bench.now);
+    assert!(stale.is_err(), "it is live now");
+}
+
+/// §13.4.1: "the format used in any previous PLAY request within the session SHOULD be used".
+#[test]
+fn the_format_of_the_last_play_goes_on() {
+    let mut bench = Bench::connected();
+    let id = set_up_with(&mut bench, "", 0, "npt, clock", |transport| {
+        SetupAnswer::new(transport, npt_and_clock(), stored(), MediaExtent::Unchanged).unwrap()
+    });
+    let play = PlayAnswer::new(clock(), SeekStyle::Rap, MediaExtent::Unchanged).unwrap();
+    for more in ["Range: clock=20261224T120000Z-", ""] {
+        bench.send(
+            1,
+            &format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n{more}"),
+        );
+        let event = bench.events().pop().unwrap();
+        assert!(
+            matches!(
+                event,
+                ServerEvent::Play {
+                    format: RangeFormat::Clock,
+                    ..
+                }
+            ),
+            "{event:?}"
+        );
+        let request = ticket(&event).unwrap();
+        bench
+            .server
+            .respond(request, play.clone(), bench.now)
+            .unwrap();
+    }
+}
+
+/// The host sees a URI without what is not the resource's, and every media type there is.
+#[test]
+fn what_the_host_sees_of_a_describe() {
+    let mut bench = Bench::connected();
+    bench.send(
+        1,
+        "DESCRIBE rtsp://alice:hunter2@example.com/movie?a=b#part RTSP/2.0\nCSeq: 1\n\
+         Accept: application/sdp;q=0.5\nAccept: application/example",
+    );
+    let events = bench.events();
+    let ServerEvent::Describe { uri, accept, .. } = &events[0] else {
+        panic!("{events:?}")
+    };
+    assert_eq!(uri.as_str(), "rtsp://example.com/movie?a=b");
+    let accept = accept.as_deref();
+    assert_eq!(accept, Some("application/sdp;q=0.5, application/example"));
+    // A query names a resource, at the root as well.
+    let mut bench = Bench::connected();
+    bench.send(1, "OPTIONS rtsp://example.com/?camera=2 RTSP/2.0\nCSeq: 1");
+    assert!(matches!(bench.events()[0], ServerEvent::Options { .. }));
+}
+
+/// §4.2: 554 for `rtsp` and 322 for `rtsps`.
+#[test]
+fn a_port_that_is_the_schemes_own_may_be_left_out() {
+    for (scheme, own, other) in [("rtsp", 554, 322), ("rtsps", 322, 554)] {
+        let mut bench = Bench::connected();
+        let secure = |text: &str| text.replace("rtsp://", &format!("{scheme}://"));
+        bench.send(1, &secure(&setup(0, TCP)));
+        let events = bench.events();
+        let ServerEvent::Setup {
+            request, offers, ..
+        } = &events[0]
+        else {
+            panic!()
+        };
+        let answer = set_up(&offers[0]).with_aggregate(uri(&secure(MOVIE)));
+        bench.server.respond(*request, answer, bench.now).unwrap();
+        let id = one(bench.responses(1)).session().unwrap().to_owned();
+        for (port, status) in [(own, 200), (other, 404)] {
+            let there = secure(MOVIE).replace("example.com", &format!("example.com:{port}"));
+            let got = bench.ask(
+                1,
+                &format!("PAUSE {there} RTSP/2.0\nCSeq: 1\nSession: {id}"),
+            );
+            assert_eq!(got.status, status, "{there}");
+        }
+    }
+}
+
 #[test]
 fn a_play_event_has_what_the_client_asked_for() {
     let mut bench = Bench::connected();
@@ -902,6 +1172,24 @@ fn an_answer_without_its_mandatory_headers_cannot_be_built() {
         assert_eq!(Position::new(range.clone(), whole()).map(drop), implicit);
         assert_eq!(ParameterAnswer::new().with_range(range).map(drop), implicit);
     }
+    // Other formats have an open start as well, and a list may hold a format without a value.
+    let smpte = rtsp_runtime::v2::SmpteRange::new(
+        rtsp_runtime::v2::SmpteRate::Unnamed,
+        Interval::Until(rtsp_runtime::v2::SmpteTime::new(0, 1, 0).unwrap()),
+    );
+    let noon = rtsp_runtime::v2::UtcTime::new("2026-12-24T12:00:00Z".parse().unwrap()).unwrap();
+    for range in [
+        TimeRange::Smpte(smpte.unwrap()),
+        TimeRange::Clock(Interval::Until(noon)),
+        TimeRange::Extension(rtsp_runtime::v2::ExtensionRange::new("frames", None).unwrap()),
+    ] {
+        let pause = PauseAnswer::new(range.clone(), Unchanged).map(drop);
+        assert_eq!(pause, Err(AnswerError::ImplicitStart), "{range}");
+    }
+    let half = MediaRange::new([from_npt(0), TimeRange::Npt(Interval::Query)]);
+    let half = PauseAnswer::new(from_npt(0), Now(half)).map(drop);
+    assert_eq!(half, Err(missing(HeaderName::MediaRange)));
+
     let empty = Now(MediaRange::query());
     let no_range = Err(missing(HeaderName::MediaRange));
     let play = PlayAnswer::new(from_npt(0), SeekStyle::Rap, empty.clone());

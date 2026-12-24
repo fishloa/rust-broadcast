@@ -84,16 +84,12 @@ impl Head {
             .map(|(_, value)| value)
     }
 
+    /// A continuation line that continues nothing is no header either.
     fn is_well_formed(&self) -> bool {
-        let is_folded = |rest: &str| rest.starts_with(WHITE_SPACE);
-        !self
-            .0
-            .split_once(CRLF)
-            .is_some_and(|(_, rest)| is_folded(rest))
-            && self.lines().all(|line| {
-                scan::halves(line, NAME_END)
-                    .is_some_and(|(name, _)| is_token(name.trim_end_matches(WHITE_SPACE)))
-            })
+        self.lines().all(|line| {
+            scan::halves(line, NAME_END)
+                .is_some_and(|(name, _)| is_token(name.trim_end_matches(WHITE_SPACE)))
+        })
     }
 
     /// `None` when there is no telling.

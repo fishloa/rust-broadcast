@@ -43,8 +43,7 @@ pub enum AnswerError {
     /// [`ErrorAnswer::range_format`] (RFC 7826 §13.3).
     #[error("no time format in common with the client")]
     NoCommonFormat,
-    /// Another aggregate control URI than that of the session, or one that is the URI of a stream of
-    /// several.
+    /// Another aggregate control URI than that of the session.
     #[error("not the aggregate control URI of the session")]
     Aggregate,
     /// A `Location` with nothing but a host (RFC 7826 §17.3).
