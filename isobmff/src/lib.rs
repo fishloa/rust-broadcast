@@ -120,6 +120,7 @@
 //! - [`codec_entry`] — the shared codec-entry representation.
 //! - [`compressed`] — compressed-audio sample-entry helpers.
 //! - [`jp2`] — JPEG 2000 boxes.
+//! - [`jxl`] — JPEG XL container boxes.
 //!
 //! **Protection and streaming signalling**.
 //! - [`cenc`] — CENC encryption boxes, sample encryption and key rotation.
@@ -273,6 +274,7 @@ pub mod item;
 pub mod item_reader;
 pub mod item_writer;
 pub mod jp2;
+pub mod jxl;
 pub mod limits;
 pub mod meta_track;
 pub mod metadata;
