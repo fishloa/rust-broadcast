@@ -1675,7 +1675,7 @@ SKIP_EXT = frozenset(
     [".md", ".txt", ".csv", ".py", ".sh", ".log", ".json", ".tsv", ".docx", ".pdf", ".yuv", ".framemd5", ".js", ".prom", ".pem", ".der", ".odf", ".mpp", ".png", ".jp2", ".jpg", ".hex", ".toml", ".yml", ".yaml", ".lock", ".sha256", ".oracle"]
 )
 SKIP_NAMES = frozenset(["LICENSE", "NOTICE", "notice", "PROVENANCE.md", "README", "COPYING"])
-MP4_EXT = frozenset([".mp4", ".m4a", ".m4v", ".m4s", ".mov", ".heic", ".heif", ".avif", ".cmfv", ".cmfa", ".3gp"])
+MP4_EXT = frozenset([".mp4", ".m4a", ".m4v", ".m4s", ".mov", ".heic", ".heif", ".avif", ".jxl", ".cmfv", ".cmfa", ".3gp"])
 PCAP_MAGIC = (b"\xd4\xc3\xb2\xa1", b"\xa1\xb2\xc3\xd4", b"\x4d\x3c\xb2\xa1", b"\xa1\xb2\x3c\x4d")
 
 

@@ -108,11 +108,11 @@ fn descriptor_tag_toml_matches_enum() {
         }
     }
 
-    // tripwire: 52 MPEG (incl. 0x3F Extension_descriptor) + 64 DVB = 116
+    // tripwire: 54 MPEG (incl. 0x3F Extension_descriptor, 0x17 and 0x1A) + 64 DVB = 118
     assert_eq!(
         code_set.len(),
-        116,
-        "DescriptorTag list has {} entries, expected 116",
+        118,
+        "DescriptorTag list has {} entries, expected 118",
         code_set.len()
     );
 

@@ -120,6 +120,9 @@
 //! - [`codec_entry`] — the shared codec-entry representation.
 //! - [`compressed`] — compressed-audio sample-entry helpers.
 //! - [`jp2`] — JPEG 2000 boxes.
+//! - [`jxl`] — JPEG XL container boxes.
+//! - [`camm`] — the Camera Motion Metadata (CAMM) track.
+//! - [`j2k`] — JPEG 2000 in HEIF and ISOBMFF (ITU-T T.815).
 //!
 //! **Protection and streaming signalling**.
 //! - [`cenc`] — CENC encryption boxes, sample encryption and key rotation.
@@ -226,6 +229,7 @@ pub mod avs3;
 pub mod avs3_audio;
 pub mod box_support;
 pub mod box_types;
+pub mod camm;
 pub mod cenc;
 pub mod cmaf_ari;
 pub mod cmaf_brands;
@@ -272,7 +276,9 @@ pub mod isma;
 pub mod item;
 pub mod item_reader;
 pub mod item_writer;
+pub mod j2k;
 pub mod jp2;
+pub mod jxl;
 pub mod limits;
 pub mod meta_track;
 pub mod metadata;

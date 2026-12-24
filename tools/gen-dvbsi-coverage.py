@@ -732,7 +732,7 @@ STANDARDS = [
         "id": "ISO/IEC 13818-6",
         "title": "DSM-CC (data/object carousel)",
         "edition": "as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not vendored)",
-        "scope": "DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier + association_tag descriptors",
+        "scope": "DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier, association_tag and stream_event descriptors",
         "match": ["ISO/IEC 13818-6"],
     },
     {
