@@ -101,7 +101,7 @@ const PACI_CONTROL_INDEX: usize = NAL_HEADER_LEN;
 pub fn payload_header(octets: [u8; NAL_HEADER_LEN]) -> PayloadHeader {
     PayloadHeader {
         forbidden: octets[0] & NAL_FORBIDDEN_MASK,
-        unit_type: (octets[0] & NAL_TYPE_MASK) >> 1,
+        unit_type: (octets[0] & NAL_TYPE_MASK) >> TYPE_SHIFT,
         layer_id: (octets[1] & NAL_LAYER_ID_MASK) >> LAYER_ID_SHIFT,
         tid: octets[1] & NAL_TID_MASK,
     }
@@ -138,9 +138,9 @@ impl PayloadHeader {
     #[must_use]
     pub fn octets(&self) -> [u8; NAL_HEADER_LEN] {
         let first = (self.forbidden & NAL_FORBIDDEN_MASK)
-            | (self.unit_type.wrapping_shl(TYPE_SHIFT) & NAL_TYPE_MASK);
-        let second = (self.layer_id.wrapping_shl(LAYER_ID_SHIFT) & NAL_LAYER_ID_MASK)
-            | (self.tid & NAL_TID_MASK);
+            | ((self.unit_type << TYPE_SHIFT) & NAL_TYPE_MASK);
+        let second =
+            ((self.layer_id << LAYER_ID_SHIFT) & NAL_LAYER_ID_MASK) | (self.tid & NAL_TID_MASK);
         [first, second]
     }
 
@@ -429,6 +429,10 @@ pub fn fu_payload(nal: &[u8], fragment: &FuFragment, don: Option<u16>) -> Result
     Ok(out)
 }
 
+const fn fu_type_of(header: PayloadHeader) -> u8 {
+    header.unit_type
+}
+
 /// Split one NAL unit into FU fragments of at most `budget` body bytes each
 /// (RFC 7798 §4.4.3).
 ///
@@ -460,7 +464,7 @@ pub fn fu(nal: &[u8], budget: usize) -> Result<Vec<FuFragment>> {
     let header = payload_header([nal[0], nal[1]]);
     let fu_hdr = PayloadHeader::new(header.forbidden, NAL_TYPE_FU, header.layer_id, header.tid);
     let fu_header_octets = fu_hdr.octets();
-    let fu_type = fu_header_octets[0] & FU_TYPE_MASK;
+    let fu_type = fu_type_of(header);
     let chunks = super::chunks(nal.len() - NAL_HEADER_LEN, budget);
     let count = chunks.len();
     Ok(chunks
