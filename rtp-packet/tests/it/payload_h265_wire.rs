@@ -349,3 +349,32 @@ fn a_gap_between_units_is_reported_with_the_unit_it_may_have_beheaded() {
     );
     assert_eq!(ordinals(&reassembly), [Some(1), Some(3)]);
 }
+
+#[test]
+fn the_payload_says_where_it_sits_in_its_unit() {
+    use rtp_packet::payload::boundary::UnitStart::{Continues, MayOpen, Opens};
+    use rtp_packet::payload::h265::unit_start;
+    for (payload, want) in [
+        (&[0x46u8, 0x01, 0x50][..], Opens),
+        (
+            &[0x60, 0x01, 0, 3, 0x46, 0x01, 0x50, 0, 3, 0x02, 0x01, 0x80],
+            Opens,
+        ),
+        (&[0x40, 0x01, 0x0C], MayOpen),
+        (&[0x02, 0x01, 0x80], MayOpen),
+        (&[0x02, 0x01, 0x40], Continues),
+        (&[0x26, 0x01, 0x40], Continues),
+        (&[0x4E, 0x01, 0x05], MayOpen),
+        (
+            &[0x60, 0x01, 0, 3, 0x02, 0x01, 0x40, 0, 3, 0x02, 0x01, 0x40],
+            Continues,
+        ),
+        (&[0x62, 0x01, 0x93, 0x80], MayOpen),
+        (&[0x62, 0x01, 0x93, 0x40], Continues),
+        (&[0x62, 0x01, 0x13, 0x80], Continues),
+        (&[0x64, 0x01, 0x46, 0x00, 0x50], Opens),
+        (&[0x02], MayOpen),
+    ] {
+        assert_eq!(unit_start(payload), want, "{payload:02X?}");
+    }
+}

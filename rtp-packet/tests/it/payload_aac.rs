@@ -142,3 +142,14 @@ fn the_fmtp_value_carries_the_rfc_3640_aac_hbr_parameters() {
         "97 streamtype=5; profile-level-id=1; mode=AAC-hbr; config=1210; sizeLength=13; indexLength=3; indexDeltaLength=3"
     );
 }
+
+#[test]
+fn a_packet_of_whole_access_units_stands_alone_and_a_fragment_does_not() {
+    use rtp_packet::payload::aac::unit_start;
+    use rtp_packet::payload::boundary::UnitStart;
+    let size = |n: u16| (n << 3).to_be_bytes();
+    let two = [&[0, 32][..], &size(2), &size(1), &[1, 2, 3]].concat();
+    assert_eq!(unit_start(&two), UnitStart::Opens);
+    assert_eq!(unit_start(&two[..two.len() - 1]), UnitStart::MayOpen);
+    assert_eq!(unit_start(&[0]), UnitStart::MayOpen);
+}

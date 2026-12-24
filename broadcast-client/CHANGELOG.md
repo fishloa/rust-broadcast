@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Video access units dropped while the parameter sets a decoder needs have not arrived (an RTP source with an SDP, or an RTSP source, that states none) are reported once per track as `Damage`, not silently.
+- An RTP source with an SDP reports each access unit it received and could not deliver as `Damage`, with its track and presentation time; only the lost packets were reported (#5141).
 - An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.
 
 - RTSP keepalive: a response to a request sent while playing no longer counts as session activity. Only requests refresh the session (RFC 2326 §12.37), so a slow keepalive reply used to push the next keepalive back by the reply's latency; with a reply later than half the declared session timeout the spacing could pass the timeout (#5140).

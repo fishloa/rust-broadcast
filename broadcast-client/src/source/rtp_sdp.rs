@@ -15,7 +15,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use broadcast_core::Parse;
-use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use rtp_packet::RtpPacket;
@@ -280,6 +280,21 @@ impl SdpRtp {
                     Severity::Degraded,
                     "access unit (lost after a sequence gap)",
                 ),
+                RtpLossEvent::DroppedAccessUnit { track_id, pts } => {
+                    let dropped = Damage::new(
+                        DamageKind::MediaUnitDropped,
+                        Severity::Degraded,
+                        "access unit (incomplete, or its start may be lost)",
+                    )
+                    .with_track(track_id);
+                    let specs = self.depa.track_specs();
+                    match specs.iter().find(|spec| spec.track_id == track_id) {
+                        Some(spec) => {
+                            dropped.with_media_time(MediaTimeRange::at(spec.timescale, pts))
+                        }
+                        None => dropped,
+                    }
+                }
                 _ => continue,
             };
             self.events.push(Event::Damage(damage));

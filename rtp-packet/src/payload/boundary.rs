@@ -157,3 +157,132 @@ impl UnitBoundaries {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alloc::string::ToString;
+
+    const A: u32 = 100;
+    const B: u32 = 200;
+    const C: u32 = 300;
+
+    /// A source whose first unit was marked, with a packet of unit `B` in hand.
+    fn marked_and_open() -> UnitBoundaries {
+        let mut b = UnitBoundaries::new();
+        assert!(!b.received(A, true, UnitStart::MayOpen));
+        assert!(!b.received(B, false, UnitStart::MayOpen));
+        b
+    }
+
+    #[test]
+    fn one_packet_lost_from_an_open_unit_spares_the_next() {
+        let mut b = marked_and_open();
+        b.lost(1, None);
+        assert!(!b.received(C, true, UnitStart::MayOpen));
+    }
+
+    #[test]
+    fn a_loss_that_may_reach_the_next_unit_condemns_it() {
+        let mut two = marked_and_open();
+        two.lost(2, None);
+        assert!(two.received(C, true, UnitStart::MayOpen));
+
+        let mut between_units = UnitBoundaries::new();
+        assert!(!between_units.received(A, true, UnitStart::MayOpen));
+        between_units.lost(1, None);
+        assert!(between_units.received(B, true, UnitStart::MayOpen));
+
+        let mut inside = marked_and_open();
+        inside.lost(1, None);
+        assert!(inside.received(B, true, UnitStart::Opens), "the same unit");
+    }
+
+    #[test]
+    fn the_payload_and_a_readable_lost_marker_decide_before_the_count() {
+        for (packets, ended, start, headless) in [
+            (2, None, UnitStart::Opens, false),
+            (2, Some(false), UnitStart::Opens, false),
+            (2, Some(true), UnitStart::MayOpen, false),
+            (1, Some(false), UnitStart::MayOpen, true),
+            (1, None, UnitStart::Continues, true),
+            (1, Some(true), UnitStart::Continues, true),
+        ] {
+            let mut b = marked_and_open();
+            b.lost(packets, ended);
+            assert_eq!(
+                b.received(C, true, start),
+                headless,
+                "{packets} {ended:?} {start}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_marker_is_no_evidence_before_it_is_seen_or_after_it_is_contradicted() {
+        let one_lost_spares_the_next = |mut b: UnitBoundaries| {
+            assert!(!b.received(B, false, UnitStart::MayOpen));
+            let trusted = b.end_is_missing();
+            b.lost(1, None);
+            assert_eq!(!b.received(C, false, UnitStart::MayOpen), trusted);
+            trusted
+        };
+        let mut marked = UnitBoundaries::new();
+        let _ = marked.received(A, true, UnitStart::MayOpen);
+        assert!(one_lost_spares_the_next(marked.clone()));
+
+        assert!(!one_lost_spares_the_next(UnitBoundaries::new()));
+
+        let mut went_on = marked.clone();
+        let _ = went_on.received(A, true, UnitStart::MayOpen);
+        assert!(!one_lost_spares_the_next(went_on));
+
+        let mut ended_unmarked = marked;
+        let _ = ended_unmarked.received(50, false, UnitStart::MayOpen);
+        assert!(!one_lost_spares_the_next(ended_unmarked));
+    }
+
+    #[test]
+    fn a_loss_is_not_a_contradiction_of_the_marker() {
+        let mut b = marked_and_open();
+        b.lost(1, None);
+        let _ = b.received(C, false, UnitStart::MayOpen);
+        assert!(b.end_is_missing());
+    }
+
+    #[test]
+    fn a_first_packet_is_a_start_unless_it_says_otherwise() {
+        for (start, headless) in [
+            (UnitStart::Opens, false),
+            (UnitStart::MayOpen, false),
+            (UnitStart::Continues, true),
+        ] {
+            assert_eq!(UnitBoundaries::new().received(A, false, start), headless);
+        }
+        let mut b = UnitBoundaries::new();
+        let _ = b.received(A, false, UnitStart::MayOpen);
+        assert!(!b.received(A, true, UnitStart::Continues), "the second one");
+    }
+
+    #[test]
+    fn a_late_packet_beheads_only_the_first_unit_and_only_while_it_is_open() {
+        let mut b = UnitBoundaries::new();
+        assert!(!b.predates_first_unit(A, false));
+        let _ = b.received(A, false, UnitStart::MayOpen);
+        assert!(b.predates_first_unit(A, false));
+        assert!(!b.predates_first_unit(A, true), "it ended another unit");
+        assert!(!b.predates_first_unit(B, false), "it is of another unit");
+        let mut lossy = b.clone();
+        lossy.lost(1, None);
+        assert!(!lossy.predates_first_unit(A, false));
+        let _ = b.received(B, false, UnitStart::MayOpen);
+        assert!(!b.predates_first_unit(B, false));
+    }
+
+    #[test]
+    fn unit_start_labels() {
+        assert_eq!(UnitStart::Opens.to_string(), "opens the unit");
+        assert_eq!(UnitStart::MayOpen.to_string(), "may open the unit");
+        assert_eq!(UnitStart::Continues.to_string(), "continues the unit");
+    }
+}

@@ -4,9 +4,10 @@
 
 use broadcast_core::damage::{DamageKind, Severity};
 use rtp_packet::Error;
+use rtp_packet::payload::boundary::UnitStart;
 use rtp_packet::payload::h264::{
     FU_END_MASK, FU_START_MASK, NAL_TYPE_FU_A, NAL_TYPE_IDR, NAL_TYPE_MASK, NAL_TYPE_STAP_A,
-    STAP_A_SIZE_LEN, fu_a, reassemble, reassemble_reporting, stap_a,
+    STAP_A_SIZE_LEN, fu_a, reassemble, reassemble_reporting, stap_a, unit_start,
 };
 
 const LEN_PREFIX: usize = 2;
@@ -343,5 +344,95 @@ fn a_unit_without_its_first_fragment_is_reported_with_or_without_a_gap() {
         assert_eq!(reassembly.damage.len(), 1);
         assert_eq!(reassembly.damage[0].location().ordinal(), Some(ordinal));
         assert_eq!(named_timestamps(&reassembly.damage), [Some(200)]);
+    }
+}
+
+#[test]
+fn the_payload_says_where_it_sits_in_its_unit() {
+    use UnitStart::{Continues, MayOpen, Opens};
+    for (payload, want) in [
+        (&[0x09u8, 0xF0][..], Opens),
+        (&[0x18, 0, 2, 0x09, 0xF0, 0, 2, 0x65, 0x88], Opens),
+        (&[0x67, 0x64], MayOpen),
+        (&[0x06, 0x05], MayOpen),
+        (&[0x65, 0x88], MayOpen),
+        (&[0x65, 0x48], Continues),
+        (&[0x41, 0x9A], MayOpen),
+        (&[0x41, 0x7A], Continues),
+        (&[0x42, 0x7A], Continues),
+        (&[0x43, 0x80], Continues),
+        (&[0x44, 0x80], Continues),
+        (&[0x18, 0, 2, 0x67, 0x64], MayOpen),
+        (&[0x18, 0, 2, 0x41, 0x48], Continues),
+        (&[0x7C, 0x85, 0x88], MayOpen),
+        (&[0x7C, 0x85, 0x48], Continues),
+        (&[0x7C, 0x05, 0x88], Continues),
+        (&[0x7C, 0x45, 0x88], Continues),
+        (&[0x7C], MayOpen),
+        (&[0x18, 0], MayOpen),
+        (&[], MayOpen),
+    ] {
+        assert_eq!(unit_start(payload), want, "{payload:02X?}");
+    }
+}
+
+/// The whole-buffer reader drops the last unit when the stream marks its ends
+/// and that one has none, or when a fragment run never ended.
+#[test]
+fn a_last_unit_without_its_end_is_dropped_and_named() {
+    let unmarked = [
+        rtp(1, 1, true, &[0x61, 0x81]),
+        rtp(2, 2, false, &[0x61, 0x82]),
+    ];
+    let unfinished = [fu_a_packet(1, 2, FU_START_MASK, &[0x81])];
+    for (packets, units) in [(&unmarked[..], 1), (&unfinished[..], 0)] {
+        let reassembly = reassemble_reporting(packets).expect("reassemble");
+        assert_eq!(reassembly.units.len(), units);
+        assert_eq!(named_timestamps(&reassembly.damage), [Some(2)]);
+    }
+}
+
+/// A gap that took only whole units, seen because the next one opens with a
+/// delimiter, is reported though it names none; an empty packet after the gap
+/// does not decide about the unit that follows it.
+#[test]
+fn a_gap_before_a_delimiter_is_reported_and_costs_nothing() {
+    let packets = [
+        rtp(1, 1, true, &[0x61, 0x81]),
+        rtp(3, 3, false, &[0x09, 0xF0]),
+        rtp(4, 3, true, &[0x61, 0x83]),
+    ];
+    let reassembly = reassemble_reporting(&packets).expect("reassemble");
+    assert_eq!(reassembly.units.len(), 2);
+    assert_eq!(named_timestamps(&reassembly.damage), [None]);
+
+    let packets = [
+        rtp(1, 1, true, &[0x61, 0x81]),
+        rtp(3, 1, false, &[]),
+        rtp(4, 3, true, &[0x61, 0x83]),
+    ];
+    let reassembly = reassemble_reporting(&packets).expect("reassemble");
+    assert_eq!(reassembly.units.len(), 1);
+    assert_eq!(named_timestamps(&reassembly.damage), [Some(3)]);
+}
+
+/// A sender that breaks a fragment run off without a sequence gap damages the
+/// unit all the same.
+#[test]
+fn a_broken_fragment_run_costs_its_unit_and_is_named() {
+    for middle in [
+        fu_a_packet(2, 2, FU_START_MASK, &[0x82]),
+        rtp(2, 2, false, &[0x61, 0x02]),
+    ] {
+        let packets = [
+            fu_a_packet(1, 2, FU_START_MASK, &[0x81]),
+            middle,
+            fu_a_packet(3, 2, FU_END_MASK, &[3]),
+            rtp(4, 3, true, &[0x61, 0x83]),
+        ];
+        let reassembly = reassemble_reporting(&packets).expect("reassemble");
+        assert_eq!(reassembly.units.len(), 1);
+        assert_eq!(reassembly.units[0].timestamp, 3);
+        assert_eq!(named_timestamps(&reassembly.damage), [Some(2)]);
     }
 }

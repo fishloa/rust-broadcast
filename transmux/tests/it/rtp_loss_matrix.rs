@@ -780,3 +780,228 @@ fn config_without_parameter_sets(encoding: &str) -> CodecConfig {
     assert!(!transmux::video_config_is_complete(&config));
     config
 }
+
+/// A synthetic H.264 packet; `first` states `first_mb_in_slice` 0.
+fn slice(seq: u16, ts: u32, marker: bool, first: bool) -> Vec<u8> {
+    from_source(1, seq, ts, marker, first)
+}
+
+fn from_source(ssrc: u32, seq: u16, ts: u32, marker: bool, first: bool) -> Vec<u8> {
+    let mut packet = vec![0x80, if marker { 0xE0 } else { 0x60 }];
+    packet.extend_from_slice(&seq.to_be_bytes());
+    packet.extend_from_slice(&ts.to_be_bytes());
+    packet.extend_from_slice(&ssrc.to_be_bytes());
+    packet.extend_from_slice(&[0x65, if first { 0x88 } else { 0x08 }, seq.to_be_bytes()[1]]);
+    packet
+}
+
+fn synthetic(reorder_depth: usize, max_au_bytes: usize) -> RtpStreamDepacketiser {
+    RtpStreamDepacketiser::new(
+        vec![
+            RtpStreamTrack::new(
+                TRACK,
+                RtpMediaKind::H264,
+                config_without_parameter_sets("H264"),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+            )
+            .with_reorder_depth(reorder_depth),
+        ],
+        test_harness::collect::rtp_limits().with_max_au_bytes(max_au_bytes),
+    )
+}
+
+/// The timestamps emitted and the timestamps reported dropped. A packet the
+/// depacketiser refuses is an error the caller continues past.
+fn timestamps(mut depack: RtpStreamDepacketiser, packets: &[Vec<u8>]) -> (Vec<i64>, Vec<i64>) {
+    let mut samples = Vec::new();
+    for packet in packets {
+        samples.extend(depack.push(TRACK, packet).unwrap_or_default());
+    }
+    samples.extend(depack.flush(TRACK).expect("flush"));
+    let mut dropped = Vec::new();
+    while let Some(event) = depack.poll_loss_event() {
+        if let RtpLossEvent::DroppedAccessUnit { pts, .. } = event {
+            dropped.push(pts);
+        }
+    }
+    let emitted = samples
+        .iter()
+        .map(|s| s.timing.and_then(|t| t.pts()).expect("pts"))
+        .collect();
+    (emitted, dropped)
+}
+
+const ROOMY: usize = 1 << 20;
+
+/// A packet cut short in transit still shows its marker, and past four octets
+/// its sequence number: set, it ended its unit and the next one is whole.
+#[test]
+fn a_packet_that_arrives_cut_short_still_says_whether_it_ended_its_unit() {
+    let whole = |tail: &[u8]| {
+        vec![
+            slice(0, 0, true, true),
+            slice(1, 3000, false, true),
+            slice(2, 3000, false, false),
+            tail.to_vec(),
+            slice(4, 6000, true, true),
+            slice(5, 9000, true, true),
+        ]
+    };
+    let ended = slice(3, 3000, true, false);
+    let began = slice(3, 6000, false, true);
+    for len in [2, 4, 11] {
+        let both = (vec![0, 6000, 9000], vec![3000]);
+        assert_eq!(timestamps(synthetic(4, ROOMY), &whole(&ended[..len])), both);
+        let neither = (vec![0, 9000], vec![3000, 6000]);
+        assert_eq!(
+            timestamps(synthetic(4, ROOMY), &whole(&began[..len])),
+            neither,
+            "a clear marker, {len} octets"
+        );
+    }
+    // Two packets missing, the last of them cut short: only its own number shows
+    // that it is the one before the next unit.
+    let two_lost = |cut: Vec<u8>| {
+        let mut packets = whole(&cut);
+        packets.remove(2);
+        timestamps(synthetic(4, ROOMY), &packets)
+    };
+    assert_eq!(
+        two_lost(ended[..4].to_vec()),
+        (vec![0, 6000, 9000], vec![3000])
+    );
+    assert_eq!(
+        two_lost(ended[..2].to_vec()),
+        (vec![0, 9000], vec![3000, 6000])
+    );
+}
+
+#[test]
+fn a_source_that_ends_inside_a_unit_does_not_deliver_it() {
+    let packets = [
+        from_source(1, 0, 0, true, true),
+        from_source(1, 1, 3000, false, true),
+        from_source(2, 700, 6000, false, true),
+        from_source(2, 701, 6000, true, false),
+        from_source(3, 90, 9000, false, false),
+        from_source(3, 91, 9000, true, false),
+        from_source(3, 92, 12_000, true, true),
+    ];
+    assert_eq!(
+        timestamps(synthetic(4, ROOMY), &packets),
+        (vec![0, 6000, 12_000], vec![3000, 9000]),
+        "3000 lost its end with its source, 9000 was joined inside"
+    );
+}
+
+/// RFC 3550 §A.1 discards the packet that announces a renumbering, so the unit
+/// it began cannot be delivered; one it ended, or a unit of its own, costs the
+/// next one nothing.
+#[test]
+fn a_renumbered_source_does_not_begin_with_a_beheaded_unit() {
+    let before = [0u16, 1, 2, 3].map(|n| slice(5000 + n, u32::from(n) * 3000, true, true));
+    let after = |first_ts: u32, first_marker: bool| {
+        let mut packets = before.to_vec();
+        packets.extend([
+            slice(9, first_ts, first_marker, true),
+            slice(10, 90_000, true, true),
+            slice(11, 93_000, true, true),
+        ]);
+        timestamps(synthetic(4, ROOMY), &packets)
+    };
+    assert_eq!(
+        after(90_000, false),
+        (vec![0, 3000, 6000, 9000, 93_000], vec![90_000])
+    );
+    assert_eq!(
+        after(87_000, true),
+        (vec![0, 3000, 6000, 9000, 90_000, 93_000], vec![])
+    );
+    assert_eq!(
+        after(87_000, false),
+        (vec![0, 3000, 6000, 9000, 90_000, 93_000], vec![])
+    );
+}
+
+/// The rest of a unit that outgrew the caller's bound is not a unit of its own,
+/// and packets released in the same call are not lost with the error.
+#[test]
+fn a_unit_over_the_bound_takes_its_rest_and_nothing_else() {
+    let bound = 2 * slice(0, 0, false, true).len();
+    let in_order = [
+        slice(0, 0, true, true),
+        slice(1, 3000, false, true),
+        slice(2, 3000, false, false),
+        slice(3, 3000, false, true),
+        slice(4, 3000, true, true),
+        slice(5, 6000, true, true),
+        slice(6, 9000, true, true),
+    ];
+    let want = (vec![0, 6000, 9000], vec![]);
+    assert_eq!(timestamps(synthetic(8, bound), &in_order), want);
+    // Packet 1 last: it releases the other five at once.
+    let mut late = in_order.to_vec();
+    let first = late.remove(1);
+    late.push(first);
+    assert_eq!(timestamps(synthetic(8, bound), &late), want);
+}
+
+/// A packet from before the first one received shows that the first unit lacks
+/// its start, if it is of that unit.
+#[test]
+fn a_late_packet_from_before_the_first_shows_the_first_unit_is_beheaded() {
+    let run = |late: Vec<u8>| {
+        let packets = [
+            slice(10, 3000, false, true),
+            late,
+            slice(11, 3000, true, false),
+            slice(12, 6000, true, true),
+            slice(13, 9000, true, true),
+        ];
+        timestamps(synthetic(4, ROOMY), &packets)
+    };
+    assert_eq!(
+        run(slice(9, 3000, false, true)),
+        (vec![6000, 9000], vec![3000])
+    );
+    assert_eq!(
+        run(slice(9, 0, true, true)),
+        (vec![3000, 6000, 9000], vec![])
+    );
+    let duplicate = slice(10, 3000, false, true);
+    assert_eq!(run(duplicate), (vec![3000, 6000, 9000], vec![]));
+}
+
+/// An AAC packet of whole access units depends on no other, so one lost packet
+/// costs one packet's audio.
+#[test]
+fn a_lost_aac_packet_does_not_cost_the_next_one() {
+    let packets: Vec<Vec<u8>> = (0u8..6)
+        .filter(|n| *n != 2)
+        .map(|n| {
+            let mut packet = vec![0x80, 0xE1, 0, n];
+            packet.extend_from_slice(&(u32::from(n) * 1024).to_be_bytes());
+            packet.extend_from_slice(&[0, 0, 0, 1, 0, 16, 0, 2 << 3, n, n]);
+            packet
+        })
+        .collect();
+    let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=audio 0 RTP/AVP 97\r\na=rtpmap:97 mpeg4-generic/48000/2\r\na=fmtp:97 streamtype=5; mode=AAC-hbr; config=1190; sizeLength=13; indexLength=3; indexDeltaLength=3\r\n";
+    let media = rtsp_runtime::sdp::SdpDescription::parse(sdp)
+        .expect("parse sdp")
+        .medias
+        .remove(0);
+    let track = sdp_track(&media).expect("a playable track");
+    let depack = RtpStreamDepacketiser::new(
+        vec![RtpStreamTrack::new(
+            TRACK,
+            RtpMediaKind::Aac,
+            track.config,
+            track.clock_rate,
+        )],
+        test_harness::collect::rtp_limits(),
+    );
+    assert_eq!(
+        timestamps(depack, &packets),
+        (vec![0, 1024, 3072, 4096, 5120], vec![])
+    );
+}
