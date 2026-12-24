@@ -58,7 +58,7 @@ fn show(bytes: &[u8]) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let file = std::fs::File::open(test_fixtures::path("dsmcc-stream/stream-descriptors.ts"))?;
+    let file = std::fs::File::open(test_fixtures::path("si/dsmcc-stream/stream-descriptors.ts"))?;
     let mut sections = SectionReassembler::default();
     for packet in PacketReader::new(file, READ_CHUNK_LEN, RESYNC) {
         let packet = packet?;

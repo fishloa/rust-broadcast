@@ -1,4 +1,4 @@
-# Fixture provenance — `fixtures/dsmcc-stream/`
+# Fixture provenance — `fixtures/si/dsmcc-stream/`
 
 ## `stream-descriptors.bin` / `stream-descriptors.xml`
 

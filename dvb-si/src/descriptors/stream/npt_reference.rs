@@ -9,7 +9,7 @@
 //! value ranges from ETSI TS 102 727 V1.1.1 B.2.4.2.1 / B.2.4.2.4
 //! (`private/specs-verified/dvb/dvb-si/ts-102-727-b.2.4-stream-descriptors.md`).
 //! No capture carries one; the fixture is built with `tstabcomp`
-//! (`fixtures/dsmcc-stream/PROVENANCE.md`). Evidence note:
+//! (`fixtures/si/dsmcc-stream/PROVENANCE.md`). Evidence note:
 //! `private/specs-verified/dvb/dvb-si/dsm-cc-stream-descriptors-evidence.md`.
 //!
 //! Signedness: ARIB types `NPT_Reference`, `scaleNumerator` and

@@ -202,7 +202,7 @@ fn tsduck_test_062_tag_0x40_is_not_network_name() {
 
 #[test]
 fn tstabcomp_built_sections_carry_every_value() {
-    let data = test_fixtures::read("dsmcc-stream/stream-descriptors.bin");
+    let data = test_fixtures::read("si/dsmcc-stream/stream-descriptors.bin");
     let mut sections = Vec::new();
     let mut rest = &data[..];
     while !rest.is_empty() {
