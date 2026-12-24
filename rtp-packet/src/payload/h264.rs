@@ -384,17 +384,15 @@ fn payload_step<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use core::cell::Cell;
+    use core::sync::atomic::{AtomicUsize, Ordering};
 
-    std::thread_local! {
-        static PARSED: Cell<usize> = const { Cell::new(0) };
-    }
+    static PARSED: AtomicUsize = AtomicUsize::new(0);
 
     fn counted<'a>(
         context: &ParseContext<'a>,
         damage: &mut Vec<Damage>,
     ) -> Result<PayloadStep<'a>> {
-        PARSED.with(|parsed| parsed.set(parsed.get() + 1));
+        PARSED.fetch_add(1, Ordering::Relaxed);
         payload_step(context, damage)
     }
 
@@ -414,7 +412,7 @@ mod tests {
         let packets: Vec<Vec<u8>> = (0..UNITS)
             .map(|n| packet((n * 3) as u16, n as u32 * 3000, &slice))
             .collect();
-        PARSED.with(|parsed| parsed.set(0));
+        PARSED.store(0, Ordering::Relaxed);
         let out = nal::reassemble_with(
             &packets,
             UnitBoundaries::new(),
@@ -433,7 +431,28 @@ mod tests {
         )
         .expect("reassemble");
         assert_eq!(out.units.len(), UNITS);
-        let parsed = PARSED.with(Cell::get);
+        let parsed = PARSED.load(Ordering::Relaxed);
         assert_eq!(parsed, 2 * UNITS, "one pass to read, one scan of the input");
+    }
+
+    const SPS: [u8; 4] = [NAL_TYPE_SPS, 0x42, 0xC0, 0x1E];
+    const LATER_SLICE: [u8; 3] = [NAL_TYPE_IDR, 0x40, 0];
+
+    fn unmarked(seq: u16, ts: u32, payload: &[u8]) -> Vec<u8> {
+        let mut p = packet(seq, ts, payload);
+        p[1] &= 0x7F;
+        p
+    }
+
+    #[test]
+    fn a_unit_opened_by_a_parameter_set_lacks_no_slice_whichever_comes_first() {
+        let set_then_slice = [unmarked(0, 0, &SPS), packet(1, 0, &LATER_SLICE)];
+        let out = reassemble_reporting(&set_then_slice).expect("reassemble");
+        assert_eq!(out.units.len(), 1, "no loss: {:?}", out.damage);
+        assert!(out.damage.is_empty());
+
+        let slice_alone = [packet(1, 0, &LATER_SLICE)];
+        let out = reassemble_reporting(&slice_alone).expect("reassemble");
+        assert!(out.units.is_empty(), "its first slice may be lost");
     }
 }

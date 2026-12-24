@@ -161,8 +161,8 @@
 //! - at [`RtpStreamDepacketiser::flush`] (and when the SSRC changes) a unit
 //!   without a marker is dropped if the stream marks its unit ends;
 //! - before a source's first packet nothing shows a loss. Its first unit is
-//!   dropped when it holds slices and not the picture's first; otherwise it is
-//!   emitted, and reported if a late packet of the same unit from before it
+//!   dropped when it opens with a slice and lacks the picture's first; otherwise it
+//!   is emitted, and reported if a late packet of the same unit from before it
 //!   arrives.
 //!
 //! The two fields of an H.264 frame may share one access unit, and then the

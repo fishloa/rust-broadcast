@@ -181,7 +181,6 @@ impl<T> FieldScan<'_, T> {
 fn is_delivered(
     head: UnitHead,
     nals: &[Vec<u8>],
-    unit_start: fn(&[u8]) -> UnitStart,
     role: fn(&[u8]) -> NalRole,
     has_field_pairs: impl FnOnce() -> Result<bool>,
 ) -> Result<bool> {
@@ -191,7 +190,9 @@ fn is_delivered(
         UnitHead::Lost => return Ok(false),
         UnitHead::First => {
             let mut slices = slices.peekable();
-            let is_opened = nals.first().map(|nal| unit_start(nal)) == Some(UnitStart::Opens);
+            let is_opened = nals
+                .first()
+                .is_some_and(|nal| role(nal) == NalRole::BeforeSlices);
             // In any order the slices of one picture can come; not so where a
             // unit holds two.
             return Ok(match slices.peek() {
@@ -415,7 +416,7 @@ fn close<T>(
         let format = scan.format;
         let has_field_pairs = || scan.has_pairs();
         let nals = &ended.nals;
-        if !is_delivered(head, nals, format.unit_start, format.role, has_field_pairs)? {
+        if !is_delivered(head, nals, format.role, has_field_pairs)? {
             damage.push(named_unit_dropped(format.gap_what, ended.first, timestamp));
             return Ok(());
         }

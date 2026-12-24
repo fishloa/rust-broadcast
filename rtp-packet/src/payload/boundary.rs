@@ -47,9 +47,11 @@
 //! forbids relying on it).
 //!
 //! The first packet of a source has no predecessor, so nothing shows a loss
-//! before it ([`UnitHead::First`]). Its unit is discarded when it holds slices
-//! without a delimiter in front, and none of them is the picture's first; it is
-//! delivered without a report otherwise.
+//! before it ([`UnitHead::First`]). Its unit is discarded when it opens with a
+//! slice and none of its slices is the picture's first; it is delivered without a
+//! report otherwise. One that opens with a delimiter, a parameter set or SEI lost
+//! no slice in front of it: those go before all slices of a picture (ITU-T H.264
+//! §7.4.1.2.3, H.265 §7.4.2.4.4).
 //!
 //! # Field pictures
 //!
@@ -69,8 +71,9 @@
 //! slice that is not the picture's first is no proof of loss there. Without a
 //! loss nothing is discarded: a unit is judged by its slices only after a gap or
 //! at the start of a source, and at the start one picture's first slice anywhere
-//! in the unit is enough. After a gap, a unit with an unproven start that opens
-//! with another slice is discarded, whole or not.
+//! in the unit is enough, or something that goes before slices in front. After a
+//! gap, a unit with an unproven start whose first slice is another one is
+//! discarded, whole or not.
 
 /// What a packet's payload says about its place in its access unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
