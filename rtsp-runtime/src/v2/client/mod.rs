@@ -258,6 +258,10 @@ impl Client {
     /// Drops a session without telling the server, which keeps it until it times out. For a session
     /// that was never set up, or that is known to be gone. No event follows.
     ///
+    /// A SETUP that is in flight is not taken back: if the server creates the session, nobody tells
+    /// it to end, and it stays until its timeout. Wait for the answer and tear the session down to
+    /// avoid that.
+    ///
     /// # Errors
     /// [`ClientError::UnknownSession`].
     pub fn forget(&mut self, session: SessionKey) -> Result<(), ClientError> {

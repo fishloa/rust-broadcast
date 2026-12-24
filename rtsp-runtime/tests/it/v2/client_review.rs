@@ -893,3 +893,35 @@ fn a_redirected_session_whose_play_failed_is_torn_down_stream_by_stream() {
     host.answer(second.cseq(), 200, "");
     assert_eq!(host.sent(), []);
 }
+
+/// Only `max_auth_challenges` answers are kept: a nonce that fell out of them is counted from one
+/// again, and the store does not grow with the nonces of a server that never repeats one.
+#[test]
+fn a_nonce_beyond_the_bound_is_forgotten() {
+    let mut host = with_credentials();
+    let challenge = |nonce: &str| {
+        format!("WWW-Authenticate: Digest realm=\"r\", nonce=\"{nonce}\", qop=\"auth\"")
+    };
+    let describe = |host: &mut Host| {
+        host.client
+            .describe(&uri(SERVER), DescribeRequest::new(), host.now)
+            .unwrap();
+    };
+    describe(&mut host);
+    answer_next(&mut host, 401, &challenge("old"));
+    let held = host.sent_one();
+    assert_eq!(counts(core::slice::from_ref(&held), "old"), [1]);
+
+    for number in 0..=super::host::limits().transport.max_auth_challenges {
+        describe(&mut host);
+        answer_next(&mut host, 401, &challenge(&format!("n{number}")));
+        let again = host.sent_one();
+        host.answer(again.cseq(), 200, "");
+    }
+    host.answer(
+        held.cseq(),
+        401,
+        &challenge("old").replace("qop", "stale=true, qop"),
+    );
+    assert_eq!(counts(&host.sent(), "old"), [1]);
+}

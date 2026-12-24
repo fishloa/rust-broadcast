@@ -360,3 +360,24 @@ fn a_redirected_keep_alive_says_where_to() {
     assert_eq!(location.as_str(), "rtsp://other.example/movie");
     assert_eq!(host.sent_one().method, "TEARDOWN");
 }
+
+/// Answers that come in another order than the requests were sent do not move the last sign of life
+/// back: the session lives from the later request.
+#[test]
+fn a_late_answer_to_an_earlier_request_does_not_move_the_sign_of_life_back() {
+    let (mut host, session) = session();
+    host.wait(Duration::from_secs(2));
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    let earlier = host.sent_one();
+    host.wait(Duration::from_secs(3));
+    host.client
+        .options(Some(session), &uri(SERVER), host.now)
+        .unwrap();
+    let later = host.sent_one();
+    let alive = after(&host, HALF);
+    host.answer(later.cseq(), 200, &format!("Session: {ID}"));
+    host.answer(earlier.cseq(), 200, &format!("Session: {ID}"));
+    assert_eq!(host.client.next_deadline(), alive);
+}
