@@ -301,7 +301,8 @@ pub fn unit_start(payload: &[u8]) -> UnitStart {
 /// The place of a NAL unit's slice in its picture (ITU-T H.264 §7.3.3
 /// `first_mb_in_slice`); `None` for a NAL unit that holds none.
 fn slice_of(nal: &[u8]) -> Option<SlicePlace> {
-    match nal.first()? & NAL_TYPE_MASK {
+    let octet = *nal.first()?;
+    match octet & NAL_TYPE_MASK {
         NAL_TYPE_NON_IDR | NAL_TYPE_PARTITION_A | NAL_TYPE_IDR => Some(nal::slice_place(&nal[1..])),
         NAL_TYPE_PARTITION_B | NAL_TYPE_PARTITION_C => Some(SlicePlace::Later),
         _ => None,

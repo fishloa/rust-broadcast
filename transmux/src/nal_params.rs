@@ -534,7 +534,7 @@ mod tests {
         let (sps, pps_out) = avc_access_unit_parameter_sets(&au);
         assert_eq!(
             sps,
-            alloc::vec![AvcSequenceParameterSet::new(REAL_AVC_SPS.to_vec()).into()]
+            alloc::vec![AvcSequenceParameterSet::new(REAL_AVC_SPS.to_vec())]
         );
         assert_eq!(
             pps_out,
