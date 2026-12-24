@@ -63,8 +63,10 @@ use rustix::io::Errno;
 /// watcher for a leaked tool. A background command of a non-interactive
 /// shell gets `/dev/null` as its stdin, and dash (Ubuntu's `/bin/sh`) applies
 /// that before an explicit `<&0`, so the pipe is first copied to fd 3 and the
-/// subshell reads it from there (`<&3`). stdout/stderr are the `/dev/null`
-/// given to the outer shell, inherited by the subshell.
+/// subshell reads it from there (`<&3`). The kill is repeated because macOS
+/// can miss a child that a group member is forking at that instant: the child
+/// joins the group after the signal and survives as an orphan. stdout/stderr
+/// are the `/dev/null` given to the outer shell, inherited by the subshell.
 const WATCHER_SCRIPT: &str = r#"exec 3<&0
 (live=''
 while IFS=' ' read -r op pid; do
@@ -79,8 +81,11 @@ while IFS=' ' read -r op pid; do
       ;;
   esac
 done
-for p in $live; do
-  kill -9 "-$p" 2>/dev/null
+for pass in 1 2 3 4 5; do
+  for p in $live; do
+    kill -9 "-$p" 2>/dev/null
+  done
+  sleep 0.1
 done
 ) <&3 3<&- &
 "#;
@@ -191,8 +196,14 @@ pub(crate) fn retire(pgid: u32) {
 }
 
 /// `kill(-pgid, SIGKILL)`.
+/// macOS can miss a child being forked when the signal lands, so a group is
+/// killed again after this long.
+const FORK_RACE_WAIT: std::time::Duration = std::time::Duration::from_millis(5);
+
 fn kill_group_raw(pgid: u32) {
     if let Some(pid) = rustix::process::Pid::from_raw(pgid as i32) {
+        let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
+        std::thread::sleep(FORK_RACE_WAIT);
         let _ = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
     }
 }
