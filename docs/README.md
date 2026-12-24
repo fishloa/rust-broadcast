@@ -57,6 +57,7 @@ fails instead of skipping, and restores private fixtures with
 
 | Document | What it is |
 |---|---|
+| [rtsp-runtime/RTSP2-DESIGN.md](rtsp-runtime/RTSP2-DESIGN.md) | RTSP 2.0 in `rtsp-runtime`: who speaks it, scope, structure, test plan and pull request sequence (#5136). |
 | [history/ROADMAP.md](history/ROADMAP.md) | The media-server expansion plan (backlog filed 2026-07). |
 | [IDEAS.md](IDEAS.md) | Products that could be built on top of the workspace. |
 | [stories/](stories/) | Per-story design notes from earlier work. |

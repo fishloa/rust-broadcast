@@ -1,0 +1,295 @@
+# RTSP 2.0 (RFC 7826) in `rtsp-runtime`
+
+Status: accepted design for issue #5136. `§n` and `App. X` mean RFC 7826, transcribed one file per section in
+`private/specs-verified/rtp/rtsp2/`. RTSP 1.0 means RFC 2326, which `rtsp-runtime` implements today.
+
+## Who speaks RTSP 2.0, and is it worth building?
+
+**Almost nobody. One independent implementation was found that runs: GStreamer, partial on both sides.** Checked
+2026-12-24:
+
+| Party | Evidence | RTSP 2.0? |
+|---|---|---|
+| IP cameras | [ONVIF Streaming Specification 26.06](https://www.onvif.org/specs/2606/ONVIF-Streaming-Spec-v2606.pdf) §5.2.2 requires RTSP per RFC 2326 of every device and client. RFC 7826 appears only as further reading on keep-alive. | No |
+| European IPTV | ETSI TS 102 034 V2.1.1 (`private/specs/etsi_ts_102_034_v02.01.01_dvb_mpeg2_ts_over_ip.pdf`) profiles RFC 2326. It predates RFC 7826 by some months, and no later edition was looked for. | No |
+| mediamtx 1.21.1 / gortsplib | [gortsplib's README](https://github.com/bluenviron/gortsplib) lists RFC 7826. Run here, it closes the connection on any `RTSP/2.0` request, with no response. | No |
+| retina (Rust client) | [README](https://github.com/scottlamb/retina): the RTSP/2.0 box is unticked. | No |
+| GStreamer 1.28.10 | Run here, client and server play to each other over 2.0. 2.0 is opt-in in `rtspsrc` (`default-rtsp-version`, default 1.0). | Partly (see "Test plan") |
+
+For a camera, IPTV or broadcast user the feature adds no reachable device today. What it does buy: interoperation with
+GStreamer-based systems that opt in, one round trip less at start-up, notifications a 1.0 server cannot send, and
+readiness if ONVIF ever moves. That supports a small, conforming playback core behind an opt-in feature. It does not
+support proxies, caching, MIKEY, or changing any default from 1.0.
+
+Inside this workspace only the client half has a user (`broadcast-client`). `multimux` pushes with ANNOUNCE and RECORD,
+which 2.0 removed (App. I.1), so its push stays on 1.0 for good, and no crate serves RTSP playback. The server half is
+justified by the issue and by testing: no independent peer covers the server-to-client half of the protocol.
+
+## 1. Structure: separate engines over shared parts
+
+**Decision: a new `v2` module with its own client and server engines. The 1.0 engines keep their API and behaviour.**
+
+A version parameter was rejected because the two engines have different shapes, not different constants:
+
+| | 1.0 engine today | 2.0 requires |
+|---|---|---|
+| Unit | one session = one connection | sessions outlive connections, and a connection carries several (§10.2, §18.49) |
+| Direction | server requests are ignored by the client | both sides send and answer requests at any time (§10.2, §13) |
+| States | Init, Ready, Playing, Recording | Init, Ready, Play, plus the number of streams (App. B) |
+| Server answers | built by the engine alone | need content facts: Media-Properties, Range, Seek-Style, RTP-Info (§13.3, §13.4) |
+
+Shared, each with one implementation used by both versions:
+
+- **Inbound framer** (extracted). `$` frames are identical in both versions (§14). Today the loop exists twice, in the
+  client and in the tokio server codec. It becomes one crate-private `Framer`: head cap, resynchronisation, parse once.
+- **Field lexer** (`rfc2326_lex`, renamed `lex`). The `token` set and LWS rules are the same (§20.1).
+- **Message codec** `rtsp-types`; `Method`, `StatusCode`; `RtspLimits`; `broadcast-auth`; TLS; `sdp`; `interleaved`.
+- **401 retry**, extracted so that both clients call it.
+
+Deliberately not shared: `SessionState`, `TransportSpec`, `SessionHeader`, `SessionId` (64-bit hex, where §4.3
+recommends 128 bits) and `PlayPlan`'s base-URI rule. `PlayPlan` appends a slash to a request-URL base as a 1.0 interop
+choice; 2.0 mandates plain RFC 3986 resolution (App. D.1.1). The rest of the plan is reused, with the base rule passed in.
+
+**Public API.** Everything new is under `rtsp_runtime::v2`, behind a cargo feature `rtsp2`, off by default. It adds one
+dependency, `jiff`, for `Date` and UTC media times, so a 1.0-only user compiles nothing new. Outside `v2` the only
+changes are a `Method::PlayNotify` variant (the enum is `#[non_exhaustive]`) and new `RtspLimits` fields (also
+`#[non_exhaustive]`, filled by the presets).
+
+**Semver: additive, so a 0.16.z release with no epoch break for dependants.** One visible effect goes in the changelog:
+`Method::try_from("PLAY_NOTIFY")` returns the named variant instead of `Extension`. The 1.0 server still answers it 501.
+
+### Engine shape
+
+Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): clock last, `next_deadline`/`on_deadline`,
+`poll() -> Option<Action>` (`Write`, `Close`) and `next_event()`.
+
+- `v2::Client`: one server, at most one live connection, many sessions. A request names a caller-held `SessionKey`,
+  because a pipelined session has no id yet. Inputs: `on_connected`, `on_data`, `on_closed`. Sessions survive `on_closed`.
+- `v2::Server`: many connections and one session table, because a session may be driven from a new connection (§10.2).
+  Inputs: `on_accept(conn, peer, now)`, `on_data(conn, bytes, now)`, `on_closed(conn, now)`.
+- The server answers protocol questions itself. For DESCRIBE, SETUP, PLAY, PAUSE and parameters it emits an event with a
+  request handle, and the host replies through typed answers (`SetupAnswer`, `PlayAnswer`, ...). Their constructors take
+  the headers the RFC makes mandatory, so an answer without them cannot be built.
+- Wall time enters through `set_wall_clock(utc, now)`. A message that must carry `Date` (§13.5.2, §13.10) is a typed
+  error until it is set.
+
+## 2. Choosing a version
+
+**Client: the caller chooses; the library has no default and never downgrades silently.** `v2::Probe` sends
+`OPTIONS <resource URI> RTSP/2.0` without credentials. The absolute URI asks the server, where `*` would ask the next
+hop (§7.1).
+
+| Answer | Result | Basis |
+|---|---|---|
+| `RTSP/2.x`, any status but 505 | `V2`: the connection becomes a `v2::Client` | App. H |
+| `RTSP/1.0`, any status, or any 505 | `V1`: the caller may continue on this connection with a 1.0 `ClientSession` | App. H |
+| Closed, reset or silent until the caller's timeout | `NoAnswer`: only the caller decides whether to reconnect with 1.0 | not covered by the RFC |
+
+`NoAnswer` is not theoretical: mediamtx does exactly this, and GStreamer's 2.0-preferring client then fails instead of
+falling back. An on-path attacker can force `V1` or `NoAnswer`, which re-enables Basic over plaintext, so the outcome is
+a typed value the host sees and can refuse.
+
+**Server: one accept router reads the first start line, bounded by the head cap, and gives the connection to the 1.0 or
+2.0 engine.** `AcceptVersions` names which are served. It must run before `rtsp-types`, whose parser accepts only
+`RTSP/1.0` and `RTSP/2.0` and turns anything else into a framing error, so a 505 cannot be produced after it.
+
+- A version not served gets 505 with a text body naming the served versions (§17.5.6), and no session is created. The
+  connection stays open, so a probing client can continue.
+- A 1.0 request never gets a 2.0 response (App. H), so its 505 says `RTSP/1.0`. Any other unserved major gets the highest
+  version served.
+- Major and minor are separate integers and leading zeros are ignored (§4.1). A minor above 0 with major 2 is 2.0.
+- The first request that is not refused fixes the connection's version. A later request in the other version gets 505.
+
+The bare 1.0 `ServerSession` is unchanged: it answers a 2.0 request with an `RTSP/1.0` status line, which App. H already
+defines as "use 1.0".
+
+## 3. State machine
+
+One pure function implements App. B, called by the server to decide and by the client to predict (App. B reads the client
+as tracking the server). Inputs: state, event, number of streams, and whether the URI is the aggregate or a stream.
+
+| Topic | 1.0 | 2.0 |
+|---|---|---|
+| ANNOUNCE, RECORD | supported | removed: 501 with `Public` (App. I.1, §13, §18 Figure 3) |
+| PLAY in Play | keeps state | replaces the current range at once, or extends it when the start is implicit (§13.4.3) |
+| PAUSE in Ready | 455 | 200 with the pause point (§13.6) |
+| PLAY or PAUSE on one stream of several | accepted | 460 (§13.4.2, §13.6); with one stream both URIs work (App. A.5) |
+| SETUP in Play | accepted | new stream: 455. Known stream: the host allows a transport change or 455 (§13.3.1) |
+| TEARDOWN of one stream | ends the session | Ready: removes the stream. Play with several: 455 (App. B) |
+| End of session | the method decides | the missing `Session` header in the answer decides (§13.7.1) |
+| 3xx | resets to Init | same, except 304, which changes nothing (App. B.4) |
+| 455 | no extra header | must carry `Allow` (§17.4.19) |
+| End of media | not modelled | stays in Play, reported by PLAY_NOTIFY (App. B.4) |
+
+**Server-to-client requests** are answered by the client engine, then reported:
+
+- PLAY_NOTIFY: 200 and an event for the three defined reasons, 465 for an unknown one (§13.5).
+- REDIRECT: 200 and an event. Without a `time` the session ends at once. With one, the deadline is `time` minus `Date`,
+  both the server's, added to our monotonic clock, so clock skew does not matter. The engine never follows it by itself:
+  these requests are unauthenticated (§19.1), so the target is the host's decision.
+- TEARDOWN: ends the named session. With `*` and no `Session` it ends every session on the connection (§13.7.2).
+- OPTIONS: `Public`. SET_PARAMETER and GET_PARAMETER: optional for a client (Table 7), so 501.
+
+**Liveness (§10.5).** The client sends SET_PARAMETER with no body, which every server must support, at half the session
+timeout as today. If a server refuses it, the engine uses OPTIONS with `Session`. The server refreshes a session on any
+request naming it and on interleaved RTCP; the host reports UDP RTCP through `mark_alive`. On expiry the server removes the
+session and emits an event. Ending a live but idle session is policy, so it is a host call, `terminate(session, reason)`.
+A changed `timeout` in an established session is ignored and reported.
+
+## 4. Headers
+
+**Decision: `rtsp-types` keeps the message (start line, header block, body). `v2` owns every structured header it uses,
+over the one lexer.** Findings are from reading `rtsp-types` 0.2.0 (MIT); PR 2 turns each into a test.
+
+| `rtsp-types` 0.2.0 | Verdict for 2.0 |
+|---|---|
+| `Require`, `Supported`, `Unsupported`, `Scale`, `Speed`, `Accept`, `Content-Type`, `Content-Length` | Correct for our use |
+| Every literal name and value | Wrong: compared by exact case, but ABNF strings are case-insensitive (§20) |
+| `Transport` | Wrong: cannot parse `ssrc=A/B`, which its own serializer writes and App. A.6 uses. One bad spec fails the whole list, where §18.54 says to ignore that spec. Addresses are untyped strings |
+| `Range` | Wrong: white space around `=` is refused or misrouted; `npt=1:2:3:4-` is accepted with the `:4` dropped; `smpte` is documented as non-drop, where §4.4.1 makes it 30 drop |
+| `Media-Range`, `Media-Properties`, `RTP-Info` | Wrong: an empty value, the GET_PARAMETER query form, cannot be written, and the last two cannot be parsed |
+| `Media-Properties` | Also wrong: numbers accept `inf`, `NaN` and `1e3` |
+| `RTP-Info` | Also wrong: a relative URL fails the header (§18.45 allows it, relative to the request URI) |
+| `Session` | Wrong: `Timeout=` and `timeout = 60` are silently lost |
+| `Terminate-Reason`, `Request-Status`, `Connection`, `Timestamp`, `Retry-After`, `Date`, `Proxy-Supported` | Missing: header names only |
+| Message framing | White space before the colon is legal (§20.1) but refused. The shared framer normalises it, as it does bare LF today |
+
+`rtsp-types` also sorts headers by name and merges duplicates, so a whole message cannot be reproduced byte for byte.
+The round-trip rule is therefore the one the 1.0 headers use: parse, serialize, parse gives an equal value, and the
+serialized form is a fixed point.
+
+Typed model, all with private or checked fields:
+
+| Header | Type |
+|---|---|
+| `Transport` | Offer: list of `Understood(TransportSpec)` or `Ignored { raw, reason }`. Answer: exactly one spec |
+| `TransportSpec` | `profile` (AVP, AVPF), `delivery` (required), `route`, `ttl`, `layers`, `ssrc: Vec<u32>`, `mode`, `rtcp_mux` |
+| `route` | `Interleaved { rtp, rtcp }` or `Addressed { dest, src }`. App. C.1.1 forbids mixing them, so the type does |
+| Address | optional host (IPv4, IPv6 or name) and optional port, one or two per direction (App. C.1.2) |
+| `Session` | `SessionToken` and optional timeout. We create 128-bit random ids (§4.3) and accept the ABNF's 1 to 256 characters |
+| `Range`, `Media-Range` | `TimeRange { format, start, end }`, format NPT, SMPTE (three types), clock or extension. No start and no end is the query form. NPT is exact seconds and nanoseconds, or `now` |
+| `Media-Properties` | One optional value per group (random access, content, retention), `scales`, unknown values kept |
+| `RTP-Info` | Per stream: resolved URL, then per SSRC `seq` and `rtptime` |
+| `Scale`, `Speed` | Exact decimals, never `f64`; zero refused |
+| `Pipelined-Requests` | `PipelineId`, at most 8 digits |
+| `Accept-Ranges`, `Seek-Style`, `Notify-Reason`, feature tags | Enum with an extension token, `name()` and `Display` |
+| `Terminate-Reason`, `Request-Status`, `Retry-After`, `Connection`, `Date`, `Timestamp` | One small type each; `Timestamp` is echoed verbatim (§18.53) |
+
+A client reads best-effort: a missing or unusable header becomes a `Damage` report and playback continues. That is
+needed in practice; see the GStreamer deviations below. A server refuses a malformed request with the RFC's status.
+
+## 5. Connections, pipelining and feature tags
+
+- **Pipelining (§12, §18.33).** The client can queue SETUP, SETUP, PLAY under one `PipelineId`, unique per connection, and
+  switches to `Session` once the id is known. The server binds the id on the first successful SETUP, drops the binding
+  with the session, and ignores the header when `Session` is present. If a pipelined SETUP fails, the PLAY still runs:
+  the client reports each outcome and does not send PAUSE by itself.
+- **Order (§12).** The server handles one request per connection at a time and answers in order. While the host works on
+  one, later requests wait in a bounded queue; when it is full the engine asks the host to stop reading. Responses to our
+  own requests bypass the queue, or both sides could deadlock (§10.2).
+- **`CSeq`** is one series per direction and connection (§18.20). The client pairs by number, never by order.
+- **Reconnect (§10.4).** Unanswered requests are returned to the caller as lost, never resent by the engine. On a new
+  connection the engine sends one keep-alive per session, so the server learns which connection to use.
+- **Server requests** go to the connection that last carried the session. With none, the call fails and nothing is
+  queued (§10.2).
+- **Bodies (§5.3, §9.2).** We always send `Content-Type` and `Content-Length` with a body. A server answers 415 to an
+  unsupported parameter format, discards an unexpected body, and handles `text/parameters` (App. F).
+- **Feature tags (§11).** An unknown `Require` tag gets 551 with `Unsupported`, and `Supported` is answered whenever it is
+  received. The server accepts and advertises `play.basic` from PR 6, when the playback
+  side is complete. `play.scale`, `play.speed` and `setup.rtp.rtcp.mux` are offered
+  only when the host adds them. The client sends `Supported`, not `Require: play.basic`, because GStreamer refuses it.
+- **Destinations (§18.54, §21.2.1).** A `dest_addr` host other than the connection's peer gets 463. There is no override.
+- **Authentication (§19.1).** The 2.0 client refuses to send Basic credentials on a connection the host has not marked as
+  TLS.
+
+## 6. Scope
+
+**In:** DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, PLAY_NOTIFY, REDIRECT, SET_PARAMETER and GET_PARAMETER; RTP/AVP
+and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the host owns the sockets); sections 1 to 5.
+
+**Out:**
+
+| Left out | Reason |
+|---|---|
+| Proxy role (§15), `Via`, proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
+| Caching (§16) and conditional requests (`If-*`, `MTag`) | No cache in the workspace; optional for an endpoint |
+| SAVP, SAVPF and MIKEY (App. C.1.4) | No SRTP playback in the workspace and no peer. **§21.2.2 requires both of agents that support RTP, so we would not be fully conforming, and the README must say so.** Such specs are ignored or get 461 |
+| RTP over its own TCP connections (App. C.2.2) | Needs RFC 4571 framing and has no known user. Ignored or 461 |
+| Executing Scale and Speed | The host's job; the headers are typed and passed through |
+| RTCP-driven rate adaptation (App. C.1.6.3) | Belongs to the media sender |
+| RTSP over UDP, `rtspu` | Undefined in 2.0; 501 (§4.2) |
+| Tokio adapter for 2.0 | `broadcast-client` drives the sans-IO engine; add one when a user needs it |
+
+**Every number is the caller's.** `RtspLimits` gains caps on sessions, connections, queued requests, streams per session
+and Transport specs per header, each scaled by the profile presets. A new `Rtsp2Timings` holds the response timeout and
+100 Continue interval (§10.4) and the linger after TEARDOWN (§10.3). Its one named preset cites those sections.
+
+## 7. Test plan
+
+**App. A as fixtures.** App. A holds 61 RTSP messages in seven exchanges. Tests read them at run time from the private
+transcription through `test_fixtures::spec_string`, so no RFC text enters the public tree, and unfold the RFC's layout.
+The examples contain errors the RFC never corrected (its only erratum, 8371, is unrelated and rejected). Each is pinned by
+message with its expected outcome, so a parser cannot pass by being lax:
+
+| Defect | Where |
+|---|---|
+| `Content-Length` disagrees with the printed SDP | A.1, A.2, A.3, A.6 (DESCRIBE answers) |
+| Unclosed quote in `Transport` | A.2 CSeq 3, A.3 CSeq 4 |
+| Trailing `;` | A.1 CSeq 3 (`Transport`), A.3 CSeq 5 (`RTP-Info`) |
+| `Accept-Range` instead of `Accept-Ranges` | A.1, A.2, A.3 |
+| `seq` above 16 bits | A.4 (two answers), A.5 |
+| Time-progressing SETUP answer without `Media-Range` | A.6 |
+
+**Client against server.** Both engines run in memory over every row of the App. B tables, with bytes split at every
+offset. This cannot catch a misreading both halves share, which is what App. A and GStreamer are for.
+
+**Independent peer: GStreamer, and it is partial.** Verified on macOS arm64 with the official PyPI wheels
+(`gstreamer_libs`, `gstreamer_plugins`, `gstreamer_python` 1.28.10) in a virtual environment, driven by a short script of
+our own. It is LGPL and is only run, never read or linked. For Linux CI the distribution packages
+(`gir1.2-gst-rtsp-server-1.0`, `gstreamer1.0-plugins-good`) are the candidate; that is **not yet verified**, because no
+Docker daemon was running.
+
+| Observed with GStreamer 1.28.10 | Usable for |
+|---|---|
+| OPTIONS, DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN in 2.0; `*`; 460; 551 | Client and server basics |
+| Pipelined SETUP, SETUP, PLAY accepted by the server; pipelined SETUPs sent by the client | Pipelining both ways |
+| UDP SETUP with `dest_addr` answered with the 1.0 parameter `server_port` | Interleaved only, not UDP |
+| No `Accept-Ranges`, `Media-Range` or `Seek-Style`; `Range: npt=now-` in a PLAY answer; 1.0-style `RTP-Info`; no `Range` after PAUSE; `Session` kept after TEARDOWN | Proves the client's best-effort reading |
+| 551 for `play.basic`; `Supported` unanswered; 400 to GET_PARAMETER header queries and to RECORD | Not feature tags or queries |
+
+Its [implementation record](https://bugzilla.gnome.org/show_bug.cgi?id=781446) says PLAY_NOTIFY, the new REDIRECT and
+server TEARDOWN were left out. **So no independent peer was found for PLAY_NOTIFY, REDIRECT, server TEARDOWN, UDP
+addressing, Media-Range or capability negotiation.** Those rest on the RFC text and our own two halves, and the README
+must say so. mediamtx is the real `NoAnswer` peer for the version probe.
+
+Also: a fuzz target for the 2.0 headers and one for each engine's `on_data`.
+
+## 8. Pull requests
+
+Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must pass without `GOLDEN_UPDATE`.
+
+| # | Content | Exit criteria a wrong implementation fails |
+|---|---|---|
+| 1 | Extract `Framer`, the 401 retry and the start-line version reader; rename the lexer | Public API identical. `Message::parse` is called in one non-test place. Replaying the goldens and an interleaved stream split at every byte offset gives the same events as unsplit, for client and server. `RTSP/2.13`, `RTSP/02.0`, `RTSP/3.0` and `RTSP/12.3` classify correctly |
+| 2 | `v2` header types | All App. A headers match hand-written expected values, not only a round trip. Every defect above gives exactly its pinned outcome. Every "wrong" row of section 4 has an input that `rtsp-types` mishandles and we do not; the test asserts both, so an upstream fix is noticed. Fuzz target runs |
+| 3 | `v2::Client`: requests, pipelining, state, keep-alive, reconnect | Fed the server side of A.1, A.2, A.4 and A.5, it emits requests equal to the RFC's by parsed value. Against a real GStreamer server it plays two interleaved streams pipelined and sequentially, receives RTP on both negotiated channels, and outlives the session timeout with RTCP withheld |
+| 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
+| 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |
+| 6 | Server-initiated requests, expiry, `text/parameters` | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
+| 7 | `Probe` and the accept router | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |
+| 8 | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
+
+GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job. PR 3 adds the installation
+there and must first confirm the Linux packages; if they do not work, the job runs on macOS.
+
+After PR 4 the client works by itself against a server known to speak 2.0.
+
+## Decisions
+
+Settled 2026-12-24:
+
+1. **Scope.** The owner chose the whole design, client and server: PRs 1 to 8.
+2. **SRTP and MIKEY** stay out, which breaks a MUST in §21.2.2. The README says so. Taken from this design's
+   recommendation; no peer was found that uses them.
+3. **`play.basic`** is advertised once PR 6 lands, because every SETUP in App. A.1 to A.3 requires it. Also taken from
+   the recommendation.
