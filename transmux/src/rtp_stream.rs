@@ -1592,7 +1592,7 @@ impl RtpStreamDepacketiser {
             .and(Self::drain_pending(st, loss_events, track_id, &mut out));
         let mut samples = derive_dts(st, loss_events, track_id, out, true);
         let anchor = st.sr_anchor.take_if(|anchor| anchor.ssrc == takeover.ssrc);
-        let (epoch, first) = (st.last_unwrapped, st.first_unwrapped);
+        let (epoch, first) = (st.last_unwrapped.or(st.epoch_near), st.first_unwrapped);
         Self::restart_timeline(st, loss_events, track_id);
         st.sr_anchor = anchor;
         st.epoch_near = epoch;

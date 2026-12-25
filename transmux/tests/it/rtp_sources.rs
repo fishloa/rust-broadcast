@@ -1294,3 +1294,62 @@ fn a_sequence_restart_does_not_keep_the_report_of_the_old_run() {
         "the old run's report still ties the track to the wallclock"
     );
 }
+
+/// Packets of `ssrc` that start no unit: the second slice of each of two-slice
+/// units, so nothing a source gives before it is replaced is a whole unit.
+fn headless_run(kind: RtpMediaKind, ssrc: u32, count: u32, stamp: u32) -> Vec<Wire> {
+    let first_seq = u16::try_from(ssrc * 13_001 % 65_536).unwrap();
+    (0..count)
+        .filter_map(|n| unit(kind, ssrc, first_seq, n, 2).pop())
+        .map(|wire| match wire {
+            Wire::Rtp(mut packet) => {
+                packet.bytes[4..8].copy_from_slice(&stamp.to_be_bytes());
+                Wire::Rtp(packet)
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// A source that is replaced before it has given a unit leaves the clock of the
+/// one before it to the next: the third source, on the first one's clock, goes
+/// on from it without a step, a wrap included, whether it is a new source or
+/// the first one come back.
+#[test]
+fn a_source_that_gave_no_unit_does_not_lose_the_clock_before_it() {
+    for kind in [RtpMediaKind::H264, RtpMediaKind::H265] {
+        for comes_back in [false, true] {
+            let old_start = WRAP - 50_000;
+            let old = stamped_run(kind, 1, 0, OLD_UNITS, old_start, false, 1);
+            let old_stamps = stamps_of(kind, old_start, OLD_UNITS, false, 1);
+            let old_last = unwrapped_by_rule(&old_stamps, None).pop();
+            let third = if comes_back { 1 } else { 3 };
+            let base = (old_start + u64::from(OLD_UNITS + 3) * u64::from(step(kind))) % WRAP;
+            let mut wire = old;
+            wire.extend(headless_run(kind, 2, 12, 777));
+            wire.extend(stamped_run(
+                kind, third, OLD_UNITS, NEW_UNITS, base, false, 1,
+            ));
+            let (seen, _) = trace(kind, &wire);
+            let after: Vec<&Seen> = seen.iter().filter(|s| s.id.unit >= OLD_UNITS).collect();
+            let placed = unwrapped_by_rule(&stamps_of(kind, base, NEW_UNITS, false, 1), old_last);
+            assert!(
+                !after.is_empty(),
+                "{kind:?}: nothing came out of the third source"
+            );
+            assert!(
+                seen.iter().all(|s| s.id.ssrc != 2),
+                "{kind:?}: the second source gave a unit"
+            );
+            for s in &after {
+                let index = usize::try_from(s.id.unit - OLD_UNITS).unwrap();
+                assert_eq!(
+                    i128::from(s.pts),
+                    placed[index],
+                    "{kind:?} comes back {comes_back}: {:?}",
+                    s.id
+                );
+            }
+        }
+    }
+}
