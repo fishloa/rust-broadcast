@@ -367,7 +367,8 @@ fn whole_in_one(kind: RtpMediaKind, packet: &Packet, slices: usize) -> Packet {
             bytes.extend(whole.concat());
         }
         _ => {
-            let (stap, nal): (&[u8], fn(usize) -> Vec<u8>) = match kind {
+            type Slice = fn(usize) -> Vec<u8>;
+            let (stap, nal): (&[u8], Slice) = match kind {
                 RtpMediaKind::H265 => (&[0x60, 0x01], |k| {
                     vec![0x02, 0x01, if k == 0 { 0x88 } else { 0x08 }]
                 }),

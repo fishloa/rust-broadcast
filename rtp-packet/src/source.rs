@@ -63,18 +63,25 @@ use core::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 use crate::seq::{MAX_DROPOUT, MAX_MISORDER, MIN_SEQUENTIAL, SEQ_SPACE};
 
 /// Every profile: RFC 3550 §A.1's `MIN_SEQUENTIAL`.
-const SOURCE_PROBATION: NonZeroU8 = NonZeroU8::new(MIN_SEQUENTIAL).expect("non-zero");
+const SOURCE_PROBATION: u8 = MIN_SEQUENTIAL;
 /// Every profile: the packets of a new source may be this far apart, the
 /// reorder depth of the RTP depacketiser's own presets.
-const SOURCE_SEQUENCE_WINDOW: NonZeroU16 = NonZeroU16::new(16).expect("non-zero");
+const SOURCE_SEQUENCE_WINDOW: u16 = 16;
 /// Every profile: a followed source, its successor and strays beside them.
-const SOURCE_CANDIDATES: NonZeroUsize = NonZeroUsize::new(4).expect("non-zero");
+const SOURCE_CANDIDATES: usize = 4;
 /// Every profile: as many packets as [`SOURCE_SILENCE`], so a lone successor
 /// loses nothing however long it waits.
-const SOURCE_HELD_PACKETS: NonZeroUsize = NonZeroUsize::new(128).expect("non-zero");
+const SOURCE_HELD_PACKETS: usize = 128;
 /// Every profile: 128 packets, longer than an ordinary picture and about a
 /// second of a 1.3 Mbit/s Transport Stream.
-const SOURCE_SILENCE: NonZeroU32 = NonZeroU32::new(128).expect("non-zero");
+const SOURCE_SILENCE: u32 = 128;
+
+/// What the quota is multiplied by when a source that was left comes back, and
+/// divided by when the followed one has long been alone.
+const QUOTA_STEP: u32 = 2;
+/// The part of a source's packets that goes when the bound is reached: one in
+/// this many.
+const TRIMMED_PART: usize = 2;
 
 /// The caller's bounds for a [`SourceSelector`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -104,11 +111,11 @@ impl SourceLimits {
     #[must_use]
     pub const fn for_profile(_profile: broadcast_core::Profile) -> Self {
         Self {
-            probation: SOURCE_PROBATION,
-            sequence_window: SOURCE_SEQUENCE_WINDOW,
-            candidates: SOURCE_CANDIDATES,
-            held_packets: SOURCE_HELD_PACKETS,
-            silence: SOURCE_SILENCE,
+            probation: NonZeroU8::MIN.saturating_add(SOURCE_PROBATION - 1),
+            sequence_window: NonZeroU16::MIN.saturating_add(SOURCE_SEQUENCE_WINDOW - 1),
+            candidates: NonZeroUsize::MIN.saturating_add(SOURCE_CANDIDATES - 1),
+            held_packets: NonZeroUsize::MIN.saturating_add(SOURCE_HELD_PACKETS - 1),
+            silence: NonZeroU32::MIN.saturating_add(SOURCE_SILENCE - 1),
         }
     }
 
@@ -412,7 +419,7 @@ impl<T> SourceSelector<T> {
             self.calm = 0;
             let probation = u32::from(self.limits.probation.get());
             if self.quota > probation {
-                self.quota = (self.quota / 2).max(probation);
+                self.quota = (self.quota / QUOTA_STEP).max(probation);
             } else {
                 for known in &mut self.known {
                     known.left = false;
@@ -508,7 +515,7 @@ impl<T> SourceSelector<T> {
             .find(|known| known.ssrc == ssrc && known.left)
         {
             known.left = false;
-            self.quota = self.quota.saturating_mul(2).min(silence);
+            self.quota = self.quota.saturating_mul(QUOTA_STEP).min(silence);
         }
     }
 
@@ -571,7 +578,7 @@ impl<T> SourceSelector<T> {
                 self.discard(index, discarded);
                 continue;
             }
-            let excess = candidate.held.len() / 2;
+            let excess = candidate.held.len() / TRIMMED_PART;
             candidate.held.drain(..excess);
             candidate.resumes = true;
             count(discarded, candidate.ssrc, excess);

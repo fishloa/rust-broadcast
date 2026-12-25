@@ -463,7 +463,7 @@ const UDP_REORDER_WAIT_SERVER: Duration = Duration::from_millis(100);
 const UDP_REORDER_WAIT_HEADEND: Duration = Duration::from_millis(100);
 /// Every profile: [`crate::udp::SSRC_PROBATION`].
 const UDP_SOURCE_PROBATION: core::num::NonZeroU8 =
-    core::num::NonZeroU8::new(crate::udp::SSRC_PROBATION).expect("non-zero");
+    core::num::NonZeroU8::MIN.saturating_add(crate::udp::SSRC_PROBATION - 1);
 
 /// Embedded: 5 s to reach an SRT listener. No run-time cost: a timing or retry count.
 const SRT_CONNECT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
