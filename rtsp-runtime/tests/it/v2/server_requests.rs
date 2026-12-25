@@ -312,7 +312,11 @@ fn the_common_headers() {
             "{line}"
         );
         assert_eq!(got.header("Timestamp"), Some("17.25"), "{line}");
-        assert_eq!(got.header("Supported"), Some("play.scale"), "{line}");
+        assert_eq!(
+            got.header("Supported"),
+            Some("play.basic, play.scale"),
+            "{line}"
+        );
         assert_eq!(got.header("Proxy-Supported"), Some("c.d, e.f"), "{line}");
         // §18.37: what is in Proxy-Require does not apply to the endpoint.
         assert_eq!(got.header("Unsupported"), None, "{line}");
@@ -481,33 +485,13 @@ fn a_session_nobody_knows_is_454_for_every_method_but_describe() {
     assert_eq!((got.status, got.session()), (200, None));
 }
 
-/// §13.8, §13.9: parameters in a body need a format both know, and there is none yet.
+/// The bodies of GET_PARAMETER and SET_PARAMETER are in `server_parameters`.
 #[test]
-fn a_parameter_body_is_415_and_any_other_body_is_discarded() {
-    let body = "Content-Type: text/parameters\nContent-Length: 8\n\njitter\r\n";
-    for method in ["SET_PARAMETER", "GET_PARAMETER"] {
-        let mut bench = Bench::connected();
-        let (_, id) = bench.ready(1, 1);
-        let head = format!("{method} {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n");
-        bench.feed(
-            1,
-            (head + body)
-                .replace("\r\n", "\n")
-                .replace('\n', "\r\n")
-                .as_bytes(),
-        );
-        let got = one(bench.responses(1));
-        assert_eq!((got.status, got.session()), (415, Some(&*id)));
-    }
+fn a_body_where_none_belongs_is_discarded() {
     let mut bench = Bench::connected();
-    let head = format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1\n");
-    bench.feed(
-        1,
-        (head + body)
-            .replace("\r\n", "\n")
-            .replace('\n', "\r\n")
-            .as_bytes(),
-    );
+    let body = "Content-Type: text/parameters\r\nContent-Length: 8\r\n\r\njitter\r\n";
+    let head = format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\n");
+    bench.feed(1, (head + body).as_bytes());
     bench.serve();
     assert_eq!(one(bench.responses(1)).status, 200);
 }

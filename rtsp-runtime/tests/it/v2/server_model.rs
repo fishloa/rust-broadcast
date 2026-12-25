@@ -69,6 +69,19 @@ struct Session {
     made_on: Option<u64>,
     /// The time formats of the media, by the last SETUP.
     media: Formats,
+    /// §10.5: since when nobody was heard of, in seconds.
+    silent_since: u64,
+}
+
+/// §18.49, without a `timeout` in the SETUP answer.
+const TIMEOUT: u64 = 60;
+
+impl Session {
+    /// The design: the time of a session does not count while it plays over a connection that is there.
+    fn is_carried(&self) -> bool {
+        let on = |stream: &Stream| matches!(stream.carrier, Some(Carrier::On(_)));
+        self.state == State::Play && self.streams.iter().any(on)
+    }
 }
 
 /// Which time formats: NPT, clock.
@@ -98,10 +111,17 @@ enum Fault {
     ForeignHost,
     RangeFormat,
     RangeSyntax,
+    /// Parameters in a format that nobody has.
     Body,
+    /// Parameters that are not what their format says.
+    BadBody,
+    /// A parameter that is not there, that is there, and that is there and fixed.
+    Unknown,
+    Volume,
+    Length,
 }
 
-const FAULTS: [Fault; 11] = [
+const FAULTS: [Fault; 15] = [
     Fault::NoCseq,
     Fault::Version,
     Fault::Method,
@@ -113,6 +133,10 @@ const FAULTS: [Fault; 11] = [
     Fault::RangeFormat,
     Fault::RangeSyntax,
     Fault::Body,
+    Fault::BadBody,
+    Fault::Unknown,
+    Fault::Volume,
+    Fault::Length,
 ];
 
 /// What the host makes of a request that gets that far.
@@ -162,6 +186,7 @@ struct Model {
     sessions: BTreeMap<usize, Session>,
     made: usize,
     pipelines: BTreeMap<(u64, usize, u64), usize>,
+    clock: u64,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -182,10 +207,9 @@ impl Model {
             // App. H, §17.4.1, §13.
             Fault::Version => return expected(505, None),
             Fault::NoCseq => return expected(400, None),
-            Fault::Method => return expected(501, None),
             _ => {}
         }
-        let names_a_session = request.method != "DESCRIBE";
+        let names_a_session = request.method != "DESCRIBE" || request.fault == Fault::Method;
         let named = match &request.naming {
             // §21.1: to another user it is not there.
             Naming::Session(number) => match self.sessions.get(number) {
@@ -199,6 +223,14 @@ impl Model {
             }
             Naming::Nothing => Some(None),
         };
+        // §10.5: "RTSP requests with a Session header", whatever becomes of them.
+        let heard = named.flatten().filter(|_| names_a_session);
+        if let Some(session) = heard.and_then(|number| self.sessions.get_mut(&number)) {
+            session.silent_since = self.clock;
+        }
+        if request.fault == Fault::Method {
+            return expected(501, None);
+        }
         let session = if names_a_session {
             // §18.49: 454 "MUST be returned if the session identifier is invalid". A feature that is
             // not there is told first or last, the RFC does not say; the server says 551 first.
@@ -223,11 +255,22 @@ impl Model {
                 Some(number) => self.control(request, number),
                 None => expected(454, None),
             },
-            // §13.9: no format for parameters is supported.
-            "SET_PARAMETER" | "GET_PARAMETER" if request.fault == Fault::Body => {
-                expected(415, session)
-            }
-            "SET_PARAMETER" | "GET_PARAMETER" => expected(200, session),
+            "SET_PARAMETER" | "GET_PARAMETER" => match (request.method, request.fault) {
+                // §13.8, §13.9.
+                (_, Fault::Body) => expected(415, session),
+                // App. F.
+                (_, Fault::BadBody) => expected(400, session),
+                (method, fault @ (Fault::Unknown | Fault::Volume | Fault::Length)) => {
+                    let status = match (method, fault) {
+                        (_, Fault::Unknown) => 451,
+                        ("SET_PARAMETER", Fault::Length) => 458,
+                        _ => 200,
+                    };
+                    self.ask_host(request, session)
+                        .unwrap_or(expected(status, session))
+                }
+                _ => expected(200, session),
+            },
             "OPTIONS" => {
                 let streams = session.map(|number| &self.sessions[&number].streams);
                 let is_known = match request.uri {
@@ -341,6 +384,7 @@ impl Model {
                     user: request.user,
                     made_on: Some(connection),
                     media: request.media,
+                    silent_since: self.clock,
                 };
                 self.sessions.insert(number, session);
                 if let Naming::Pipeline(id) = request.naming {
@@ -413,6 +457,7 @@ impl Model {
     fn close(&mut self, connection: u64) {
         self.pipelines.retain(|(on, ..), _| *on != connection);
         for session in self.sessions.values_mut() {
+            let was_carried = session.is_carried();
             if session.connection == Some(connection) {
                 session.connection = None;
             }
@@ -424,7 +469,23 @@ impl Model {
                     stream.carrier = Some(Carrier::Gone);
                 }
             }
+            if was_carried && !session.is_carried() {
+                session.silent_since = self.clock;
+            }
         }
+    }
+
+    /// App. B.4: "The server will time out the session after the period of time specified".
+    fn wait(&mut self, seconds: u64) {
+        self.clock += seconds;
+        let is_over = |session: &Session| {
+            !session.is_carried() && self.clock - session.silent_since >= TIMEOUT
+        };
+        let sessions = self.sessions.iter();
+        let over: Vec<_> = sessions
+            .filter_map(|(number, session)| is_over(session).then_some(*number))
+            .collect();
+        over.into_iter().for_each(|number| self.end(number));
     }
 }
 
@@ -675,7 +736,9 @@ impl World {
                 method == "SETUP"
             }
             Fault::RangeFormat | Fault::RangeSyntax => method == "PLAY",
-            Fault::Body => method.ends_with("PARAMETER"),
+            Fault::Body | Fault::BadBody | Fault::Unknown | Fault::Volume | Fault::Length => {
+                method.ends_with("PARAMETER")
+            }
             _ => true,
         };
         Request {
@@ -756,8 +819,18 @@ impl World {
             Fault::Feature => text.push_str("Require: x.y\r\n"),
             Fault::RangeFormat => text.push_str("Range: smpte=0:10:00-\r\n"),
             Fault::RangeSyntax => text.push_str("Range: npt\r\n"),
-            Fault::Body => {
-                text.push_str("Content-Type: text/parameters\r\nContent-Length: 3\r\n\r\na\r\n");
+            Fault::Body | Fault::BadBody | Fault::Unknown | Fault::Volume | Fault::Length => {
+                let (content_type, body) = match request.fault {
+                    Fault::Body => ("application/json", "{}"),
+                    Fault::BadBody => ("text/parameters", "no line end"),
+                    Fault::Unknown => ("text/parameters", "nothing: 1\r\nvolume: 2\r\n"),
+                    Fault::Volume => ("Text/Parameters;charset=utf-8", "volume: 3\r\n"),
+                    _ => ("text/parameters", "length: 3\r\n"),
+                };
+                text.push_str(&format!(
+                    "Content-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ));
                 return text;
             }
             _ => {}
@@ -904,10 +977,12 @@ impl World {
         self.check_states();
     }
 
-    /// Time passes: connections without a session go, and nothing else happens.
+    /// Time passes: connections without a session go, and sessions without a client.
     fn wait(&mut self) {
-        let time = Duration::from_secs([1, 9, 30][self.random.below(3)]);
-        self.bench.wait(time);
+        let time = [1, 9, 29, 30, 59, 60][self.random.below(6)];
+        self.log.push(format!("{time} s pass"));
+        self.bench.wait(Duration::from_secs(time));
+        self.model.wait(time);
         for number in self.open.clone() {
             assert_eq!(self.bench.responses(number), []);
             if self.bench.closed.contains(&conn(number)) {
@@ -938,7 +1013,8 @@ fn server_and_model_agree_after_every_step() {
         statuses.extend(world.statuses);
     }
     let wanted = [
-        200, 302, 400, 403, 404, 415, 454, 455, 456, 459, 460, 461, 463, 464, 501, 503, 505, 551,
+        200, 302, 400, 403, 404, 415, 451, 454, 455, 456, 458, 459, 460, 461, 463, 464, 501, 503,
+        505, 551,
     ];
     assert_eq!(statuses, BTreeSet::from(wanted), "all of them came up");
 }

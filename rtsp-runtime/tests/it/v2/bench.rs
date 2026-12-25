@@ -385,6 +385,11 @@ fn unknown<'n>(
     names.filter(is_unknown).cloned()
 }
 
+fn values(names: &[ParameterName]) -> TextParameters {
+    let values = names.iter();
+    TextParameters::new(values.map(|name| TextParameter::new(name.clone(), "3").unwrap()))
+}
+
 /// A server of one movie with tracks, that never changes a transport while it plays.
 pub fn movie(_: &Server, event: &ServerEvent) -> Option<(Ticket, ServerAnswer)> {
     let is_there = |uri: &Url| uri.as_str().starts_with(MOVIE.trim_end_matches('/'));
@@ -430,12 +435,15 @@ pub fn movie(_: &Server, event: &ServerEvent) -> Option<(Ticket, ServerAnswer)> 
                 SetParameterAnswer::new().into()
             }
         }
+        ServerEvent::GetParameter {
+            parameters,
+            queries,
+            ..
+        } if queries.is_empty() => ParameterAnswer::new()
+            .with_parameters(values(parameters))
+            .into(),
         ServerEvent::GetParameter { parameters, .. } => ParameterAnswer::new()
-            .with_parameters(TextParameters::new(
-                parameters
-                    .iter()
-                    .map(|name| TextParameter::new(name.clone(), "3").unwrap()),
-            ))
+            .with_parameters(values(parameters))
             .with_accept_ranges(npt())
             .with_media_range(whole())
             .with_media_properties(stored())

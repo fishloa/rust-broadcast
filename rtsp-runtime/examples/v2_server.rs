@@ -5,8 +5,11 @@
 //! and ends.
 //!
 //! What one client does wrong ends that request or that connection, never the server: a client that
-//! does not read is dropped once [`MAX_UNSENT`] bytes wait for it, and a session nobody was heard of
-//! for [`SILENCE`] is forgotten.
+//! does not read is dropped once [`MAX_UNSENT`](common::MAX_UNSENT) bytes wait for it, and a session
+//! ends when nobody was heard of for its timeout.
+//!
+//! The server speaks up too: every [`UPDATE_TIME`] it tells who listens how far the tone has come
+//! (PLAY_NOTIFY), and when it stops it says so to everybody (TEARDOWN).
 
 use core::time::Duration;
 use std::collections::BTreeMap;
@@ -18,9 +21,10 @@ use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    ConnectionId, DEFAULT_SESSION_TIMEOUT, ErrorAnswer, Rtsp2ServerLimits, Rtsp2ServerTimings,
-    Security, Server, ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionState,
-    StreamHandle, Ticket,
+    ConnectionId, DeltaSeconds, ErrorAnswer, Interval, MediaRange, Notice, NptTime,
+    Rtsp2ServerLimits, Rtsp2ServerTimings, Security, Server, ServerAction, ServerAnswer,
+    ServerConfig, ServerEvent, SessionHandle, SessionState, TerminateCause, TerminateReason,
+    Ticket, TimeRange,
 };
 
 // The tests load this file and `v2_common` once each, so the module is theirs there.
@@ -30,32 +34,39 @@ pub(crate) mod common;
 #[cfg(test)]
 use crate::v2::common;
 use common::{
-    Failure, LAST_WORDS, PACKET_TIME, PATH, POLL, Peer, Tone, answer, is_for_later, ticket, watch,
+    Failure, LAST_WORDS, PACKET_TIME, PATH, POLL, Peer, Tone, answer, is_for_later, live, ticket,
+    watch,
 };
 
-/// The session timeout that a client goes by when it is told none, and the time a keep-alive may take.
-pub(crate) const SILENCE: Duration =
-    DEFAULT_SESSION_TIMEOUT.saturating_add(Duration::from_secs(10));
+/// What the server tells its clients, in seconds.
+pub(crate) const SESSION_TIMEOUT: u64 = 60;
+/// The time a keep-alive may take on its way.
+pub(crate) const GRACE: Duration = Duration::from_secs(10);
+/// RFC 7826 §13.5.2 recommends to tell the state of live media about every five minutes.
+const UPDATE_TIME: Duration = Duration::from_secs(300);
 
 struct Host {
     server: Server,
     peers: BTreeMap<ConnectionId, Peer>,
     accepted: u64,
     started: Clock,
-    silence: Duration,
 }
 
 impl Host {
-    fn new(silence: Duration) -> Result<Self, Failure> {
+    fn new(timeout: u64, grace: Duration) -> Result<Self, Failure> {
         // Every bound comes from the caller: a preset, and what the application changes about it.
         let limits = Rtsp2ServerLimits::for_profile(Profile::Device).with_max_connections(16);
-        let config = ServerConfig::new(limits, Rtsp2ServerTimings::rfc7826())?;
+        let timings = Rtsp2ServerTimings::rfc7826().with_session_grace(grace);
+        let config = ServerConfig::new(limits, timings)?
+            .with_server_header("v2_server example")?
+            .with_session_timeout(DeltaSeconds::new(timeout)?)?;
+        let mut server = Server::new(config);
+        server.set_wall_clock(jiff::Timestamp::now(), Instant::after_epoch(Duration::ZERO));
         Ok(Self {
-            server: Server::new(config.with_server_header("v2_server example")?),
+            server,
             peers: BTreeMap::new(),
             accepted: 0,
             started: Clock::now(),
-            silence,
         })
     }
 
@@ -122,20 +133,6 @@ impl Host {
         let _ = self.server.on_closed(connection, self.now());
     }
 
-    /// The host keeps the clock of the sessions: a client that has gone does not say so.
-    fn forget_the_silent(&mut self) {
-        let now = self.now();
-        let is_silent = |session: &_| {
-            let heard = self.server.last_heard(*session);
-            heard.is_some_and(|heard| now.saturating_duration_since(heard) > self.silence)
-        };
-        let silent: Vec<_> = self.server.sessions().filter(is_silent).collect();
-        for session in silent {
-            println!("server: nothing was heard of session {session}");
-            let _ = self.server.forget(session, now);
-        }
-    }
-
     fn answer(&mut self) {
         while let Some(event) = self.server.next_event() {
             if let Some(request) = ticket(&event) {
@@ -152,6 +149,12 @@ impl Host {
                 ServerEvent::SessionEnded {
                     session, reason, ..
                 } => println!("server: session {session} is over: {reason}"),
+                ServerEvent::Answered { method, status, .. } => {
+                    println!("server: {method} was answered with {}", status.code());
+                }
+                ServerEvent::Unanswered { method, reason, .. } => {
+                    println!("server: {method} has no answer: {reason}");
+                }
                 ServerEvent::Refused { status, .. } => {
                     println!("server: refused with {}", status.code());
                 }
@@ -178,11 +181,50 @@ impl Host {
         }
     }
 
-    fn streams_that_play(&self) -> Vec<StreamHandle> {
+    fn sessions_that_play(&self) -> Vec<SessionHandle> {
         let plays = |session: &_| self.server.state(*session) == Some(SessionState::Play);
-        let sessions = self.server.sessions().filter(plays);
-        let streams = sessions.flat_map(|session| self.server.streams(session));
-        streams.map(|(stream, _)| stream).collect()
+        self.server.sessions().filter(plays).collect()
+    }
+
+    fn send(&mut self, packet: &[u8]) {
+        for session in self.sessions_that_play() {
+            for (stream, _) in self.server.streams(session) {
+                // The connection of a stream may be gone while its session is not.
+                let _ = self.server.send_rtp(stream, packet);
+            }
+        }
+    }
+
+    /// Tells everybody who listens how far the tone has come. One who has no connection hears of it with
+    /// the next answer.
+    fn update(&mut self) -> Result<(), Failure> {
+        let here = NptTime::at(self.started.elapsed())?;
+        let here = TimeRange::Npt(Interval::From(here));
+        let media = MediaRange::new([here.clone()]);
+        let notice = Notice::media_properties_update(live(), media, here)?;
+        for session in self.sessions_that_play() {
+            let _ = self.server.notify(session, notice.clone(), self.now());
+        }
+        Ok(())
+    }
+
+    /// Ends every session, and gives the clients some time to hear of it.
+    fn stop(&mut self) -> Result<(), Failure> {
+        let reason = TerminateReason::new(TerminateCause::ServerAdmin);
+        let reason = reason.with_user_message("The tone is over.")?;
+        for connection in self.server.connections().collect::<Vec<_>>() {
+            let _ = self
+                .server
+                .terminate_connection(connection, &reason, self.now());
+        }
+        let until = Clock::now() + LAST_WORDS;
+        while !self.peers.is_empty() && Clock::now() < until {
+            self.write();
+            self.read();
+            self.answer();
+            std::thread::park_timeout(POLL);
+        }
+        Ok(())
     }
 
     fn write(&mut self) {
@@ -213,33 +255,34 @@ impl Host {
 
 pub(crate) fn serve(
     listener: &TcpListener,
-    silence: Duration,
+    timeout: u64,
+    grace: Duration,
     is_done: impl Fn() -> bool,
 ) -> Result<(), Failure> {
     listener.set_nonblocking(true)?;
-    let mut host = Host::new(silence)?;
+    let mut host = Host::new(timeout, grace)?;
     let mut tone = Tone {
         sequence: 0,
         timestamp: 0,
     };
     let mut next_packet = Clock::now();
+    let mut next_update = Clock::now() + UPDATE_TIME;
     while !is_done() {
         host.accept(listener);
         host.read();
-        host.forget_the_silent();
         host.answer();
         if Clock::now() >= next_packet {
             next_packet += PACKET_TIME;
-            let packet = tone.next();
-            for stream in host.streams_that_play() {
-                // The connection of a stream may be gone while its session is not.
-                let _ = host.server.send_rtp(stream, &packet);
-            }
+            host.send(&tone.next());
+        }
+        if Clock::now() >= next_update {
+            next_update += UPDATE_TIME;
+            host.update()?;
         }
         host.write();
         std::thread::park_timeout(POLL);
     }
-    Ok(())
+    host.stop()
 }
 
 /// The server and a client in one program.
@@ -247,7 +290,7 @@ pub(crate) fn demonstrate() -> Result<(), Failure> {
     let listener = TcpListener::bind("127.0.0.1:0")?;
     let address = listener.local_addr()?;
     let client = std::thread::spawn(move || watch(address));
-    serve(&listener, SILENCE, || client.is_finished())?;
+    serve(&listener, SESSION_TIMEOUT, GRACE, || client.is_finished())?;
     client.join().map_err(|_| "the client panicked")?
 }
 
@@ -257,5 +300,5 @@ pub(crate) fn main() -> Result<(), Failure> {
     };
     let listener = TcpListener::bind(address)?;
     println!("rtsp://{}{PATH}", listener.local_addr()?);
-    serve(&listener, SILENCE, || false)
+    serve(&listener, SESSION_TIMEOUT, GRACE, || false)
 }
