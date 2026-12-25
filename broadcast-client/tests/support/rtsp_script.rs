@@ -13,10 +13,14 @@ pub const V1: &str = "RTSP/1.0";
 pub const V2: &str = "RTSP/2.0";
 pub const URL: &str = "rtsp://a.test:8554/live";
 const STEP: u64 = 100_000;
+/// How much a host reads from a connection at once.
+const READ: usize = 64 * 1024;
 const RUNAWAY_LIMIT: usize = 100_000;
 const MAX_CONNECTS: usize = 500;
 
 pub struct Request {
+    /// When the host sent it, in microseconds.
+    pub at: u64,
     pub host: String,
     pub connection: usize,
     pub head: String,
@@ -176,6 +180,7 @@ impl Player {
             let head = String::from_utf8_lossy(&self.inbound[..end]).into_owned();
             self.inbound.drain(..end + 4);
             let request = Request {
+                at: self.now,
                 host: self.host.clone(),
                 connection: self.connects.len(),
                 head,
@@ -217,7 +222,15 @@ impl Player {
                 Action::ResumeRead { .. } => {
                     self.paused = false;
                     let unread = std::mem::take(&mut self.unread);
-                    self.give(&unread);
+                    let mut pieces = unread.chunks(READ);
+                    while let Some(piece) = pieces.next() {
+                        if self.paused {
+                            self.unread.extend_from_slice(piece);
+                            pieces.for_each(|rest| self.unread.extend_from_slice(rest));
+                            break;
+                        }
+                        self.give(piece);
+                    }
                 }
                 _ => {}
             }

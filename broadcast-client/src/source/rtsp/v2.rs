@@ -12,7 +12,6 @@ use alloc::boxed::Box;
 use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
-use core::time::Duration;
 
 use broadcast_auth::{AuthState, Credentials};
 use broadcast_core::ids::TrackId;
@@ -37,7 +36,6 @@ const CONTROL: &str = "control";
 const SDP_TYPE: &str = "application/sdp";
 const NEXT_CHANNEL: u8 = 1;
 /// A sign of life goes out at half the session timeout, as both engines have it (RFC 7826 §10.5).
-const KEEP_ALIVE_FRACTION: u32 = 2;
 
 /// The server a version was found for.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -55,16 +53,6 @@ impl Server {
             port: effective_port(url),
         }
     }
-}
-
-/// The host does not read the connection, or only just began to again: an answer it has not handed in
-/// says nothing about the server, so the engine's response timeout is not asked. The session is kept
-/// alive meanwhile as in 1.0, by requests on the timer alone.
-#[derive(Debug, Clone, Copy)]
-struct Hold {
-    next_keep_alive: Option<Instant>,
-    /// Set when reading resumes: what waited in the socket has one response time to come in.
-    until: Option<Instant>,
 }
 
 pub(super) enum Wire {
@@ -97,8 +85,6 @@ pub(super) struct Version {
     credentials: Option<Credentials>,
     /// The server has announced that it moves the session: however the connection ends, the pull does.
     redirected: bool,
-    redirect_at: Option<Instant>,
-    hold: Option<Hold>,
 }
 
 impl Version {
@@ -111,14 +97,11 @@ impl Version {
             clock: now,
             credentials: None,
             redirected: false,
-            redirect_at: None,
-            hold: None,
         }
     }
 
     pub(super) fn forget_connection(&mut self) {
         self.wire = Wire::V1;
-        self.hold = None;
     }
 
     pub(super) const fn is_switching(&self) -> bool {
@@ -260,7 +243,6 @@ impl RtspSource {
     pub(super) fn begin_version(&mut self, now: Instant) -> bool {
         self.version.clock = now;
         self.version.redirected = false;
-        self.version.redirect_at = None;
         let Some(settings) = self.version.policy.settings().copied() else {
             return false;
         };
@@ -582,12 +564,7 @@ impl RtspSource {
             };
             self.handle_2_0(event, now, auth.as_deref_mut());
         }
-        if let Wire::V2(engine) = &self.version.wire {
-            let is_overdue = engine.client.next_deadline().is_some_and(|due| due <= now);
-            let resumed = self.version.hold.is_some_and(|hold| hold.until.is_some());
-            if resumed && !is_overdue {
-                self.version.hold = None;
-            }
+        if self.is_2_0() {
             self.arm_keepalive_wake(now);
         }
     }
@@ -619,7 +596,6 @@ impl RtspSource {
                 let after = due.map(|due| due.saturating_duration_since(now));
                 let location = redirect.location().map(|location| stripped(location.url()));
                 self.version.redirected = true;
-                self.version.redirect_at = due;
                 self.events
                     .push_back(Event::RtspNotice(RtspNotice::Redirect { location, after }));
             }
@@ -823,73 +799,14 @@ impl RtspSource {
 
     /// The host stopped or resumed reading the connection.
     pub(super) fn hold_answers_2_0(&mut self, paused: bool, now: Instant) {
-        let Wire::V2(engine) = &self.version.wire else {
+        let Wire::V2(engine) = &mut self.version.wire else {
             return;
         };
-        let next_keep_alive = match self.version.hold {
-            Some(hold) => hold.next_keep_alive,
-            None => engine.client.next_deadline(),
-        };
-        let timings = self.version.policy.settings().map(|s| s.timings);
-        let until = timings
-            .filter(|_| !paused)
-            .and_then(|timings| now.checked_add(timings.response_timeout));
-        self.version.hold = Some(Hold {
-            next_keep_alive,
-            until,
-        });
+        engine.client.set_reading(!paused, now);
         self.arm_keepalive_wake(now);
     }
 
-    /// Does what is due while the answers cannot be read. `false` when they can be waited for again.
-    fn keep_alive_held(&mut self, now: Instant) -> bool {
-        let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
-        let Some(hold) = self.version.hold else {
-            return false;
-        };
-        if is_due(self.version.redirect_at) {
-            self.connection_over(now);
-            return true;
-        }
-        if is_due(hold.until) {
-            self.version.hold = None;
-            return false;
-        }
-        let Wire::V2(engine) = &mut self.version.wire else {
-            return false;
-        };
-        if is_due(hold.next_keep_alive) {
-            let floor = self.version.policy.settings().map_or(Duration::ZERO, |s| {
-                s.limits.transport.min_keepalive_interval
-            });
-            let interval = engine
-                .client
-                .session_timeout(engine.session)
-                .map_or(floor, |timeout| (timeout / KEEP_ALIVE_FRACTION).max(floor));
-            self.version.hold = Some(Hold {
-                next_keep_alive: now.checked_add(interval),
-                ..hold
-            });
-            let session = Some(engine.session);
-            if engine
-                .client
-                .options(session, &engine.aggregate, now)
-                .is_err()
-            {
-                self.drop_connection(true);
-                self.after_connection_end(now);
-                return true;
-            }
-        }
-        self.pump_2_0(now, None);
-        true
-    }
-
     pub(super) fn deadline_2_0(&self) -> Option<Instant> {
-        if let Some(hold) = self.version.hold {
-            let due = [hold.next_keep_alive, hold.until, self.version.redirect_at];
-            return due.into_iter().flatten().min();
-        }
         match &self.version.wire {
             Wire::V2(engine) => engine.client.next_deadline(),
             _ => None,
@@ -899,9 +816,6 @@ impl RtspSource {
     pub(super) fn keep_alive_2_0(&mut self, now: Instant) {
         self.version.clock = now;
         if self.keepalive_wake.is_some_and(|wake| now < wake) {
-            return;
-        }
-        if self.keep_alive_held(now) {
             return;
         }
         let Wire::V2(engine) = &mut self.version.wire else {

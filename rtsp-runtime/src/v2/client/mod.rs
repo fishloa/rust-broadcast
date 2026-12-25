@@ -100,6 +100,8 @@ pub struct Client {
     closing: Option<Instant>,
     events: VecDeque<Event>,
     wall_clock: Option<MonoUtc>,
+    /// The host reads the connection. When it does not, no answer is late.
+    reading: bool,
 }
 
 /// Bytes the host has not polled yet.
@@ -157,6 +159,7 @@ impl Client {
             closing: None,
             events: VecDeque::new(),
             wall_clock: None,
+            reading: true,
         }
     }
 
@@ -169,6 +172,24 @@ impl Client {
 
     fn date(&self, now: Instant) -> Option<Date> {
         Date::new(self.wall_clock?.utc_at(now)).ok()
+    }
+
+    /// The host stops reading the connection, or reads it again. While it does not, no answer is late
+    /// and the connection is not given up; the sessions are kept alive at their rhythm, and the
+    /// keep-alives that go out are kept as one record per session, however many they are, so that
+    /// neither the room for the host's requests nor the memory is used up. When reading resumes, what
+    /// waits in the connection has one response time to arrive, in any number and order.
+    pub fn set_reading(&mut self, reading: bool, now: Instant) {
+        if self.reading == reading {
+            return;
+        }
+        self.reading = reading;
+        if reading {
+            let due = now.checked_add(self.config.timings.response_timeout);
+            if let Some(connection) = &mut self.connection {
+                connection.rearm(due);
+            }
+        }
     }
 
     /// What to answer a 401 with. They go to the server of this client only, and on a connection
@@ -284,7 +305,8 @@ impl Client {
             .filter_map(Entry::keep_alive_due)
             .min()
             .filter(|_| self.has_room(connection));
-        connection.answer_due().into_iter().chain(keep_alive).min()
+        let answer = connection.answer_due().filter(|_| self.reading);
+        answer.into_iter().chain(keep_alive).min()
     }
 
     fn has_room(&self, connection: &Connection) -> bool {
@@ -672,18 +694,30 @@ impl Client {
     }
 
     fn sent(&mut self, pending: Pending, written: Written, now: Instant) {
-        if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
-            entry.sent(written.cseq, now);
+        let reading = self.reading;
+        let Some(connection) = &mut self.connection else {
+            return;
+        };
+        let silent = pending.session.filter(|key| {
+            !reading && pending.purpose == Purpose::KeepAlive && connection.can_run(*key)
+        });
+        let entry = pending.session.and_then(|key| self.sessions.get_mut(&key));
+        if let Some(entry) = entry {
+            match silent {
+                Some(_) => entry.sent_silently(now),
+                None => entry.sent(written.cseq, now),
+            }
         }
-        if let Some(connection) = &mut self.connection {
-            let pending = Pending {
-                named: written.named,
-                answer_due: now.checked_add(self.config.timings.response_timeout),
-                ..pending
-            };
-            connection.sent(written.cseq, pending);
-            self.push_write(written.bytes);
+        let pending = Pending {
+            named: written.named,
+            answer_due: now.checked_add(self.config.timings.response_timeout),
+            ..pending
+        };
+        match silent {
+            Some(session) => connection.sent_silent(session, written.cseq, &pending, now),
+            None => connection.sent(written.cseq, pending),
         }
+        self.push_write(written.bytes);
     }
 
     // --- Connections and time -----------------------------------------------
@@ -795,7 +829,11 @@ impl Client {
     /// What sending a request may fail with, and [`ClientError::Connection`] as in
     /// [`on_closed`](Self::on_closed).
     pub fn on_deadline(&mut self, now: Instant) -> Result<(), ClientError> {
-        let answer_due = self.connection.as_ref().and_then(Connection::answer_due);
+        let answer_due = self
+            .connection
+            .as_ref()
+            .and_then(Connection::answer_due)
+            .filter(|_| self.reading);
         let given_up = if answer_due.is_some_and(|due| due <= now) {
             let partial = self.holds_partial_message();
             self.give_up(Disconnect::Unresponsive, now)
@@ -948,12 +986,22 @@ impl Client {
             }
             return Ok(());
         }
-        let Some(pending) = connection.pending.remove(&cseq) else {
-            return self.report(unusable("no request waits for it"));
+        if status.is_informational() && speaks_2_0 && connection.in_run(cseq) {
+            return Ok(());
+        }
+        let (pending, silent) = match connection.pending.remove(&cseq) {
+            Some(pending) => (pending, None),
+            None => match connection.answer_silent(cseq) {
+                Some(answer) => (answer.pending, Some((answer.sent_at, answer.run_ended))),
+                None => return self.report(unusable("no request waits for it")),
+            },
         };
         if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
             let succeeded = speaks_2_0 && status.is_success();
-            entry.answered(cseq, succeeded);
+            match silent {
+                Some((sent_at, run_ended)) => entry.answered_silent(succeeded, sent_at, run_ended),
+                None => entry.answered(cseq, succeeded),
+            }
             if let (true, Method::Play, Purpose::Caller(request)) =
                 (succeeded, &pending.method, pending.purpose)
             {

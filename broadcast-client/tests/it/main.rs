@@ -87,6 +87,8 @@ mod rtsp2_gstreamer;
 #[cfg(feature = "rtsp2")]
 mod rtsp2_mediamtx;
 #[cfg(feature = "rtsp2")]
+mod rtsp2_pause;
+#[cfg(feature = "rtsp2")]
 mod rtsp2_session;
 mod rtsp_avsync;
 mod rtsp_chunking;
