@@ -283,17 +283,18 @@ fn totals() -> Totals {
 /// CENC svc-L1T2 set adds three more clips of 8 samples each. The GPAC AC-4
 /// MP4 (`fixtures/ts/ac4/gpac-ac4.mp4`, #5061) adds 1 file, 1 track and 88
 /// samples. The `mapillary_tools` CAMM file (`fixtures/camm/camm-mapillary.mp4`)
-/// adds 1 file, 2 tracks and 12 samples (5 video, 7 CAMM); no existing file's
-/// result changed.
+/// adds 1 file, 2 tracks and 12 samples (5 video, 7 CAMM). The one-frame clip
+/// (`fixtures/mp4/one-frame.mp4`, #5191) adds 1 file, 1 track and 1 sample; no
+/// existing file's result changed.
 const EXPECTED: Totals = Totals {
-    files: 609,
-    movie_reads: 609,
+    files: 610,
+    movie_reads: 610,
     item_reads: 27,
-    tracks: 487,
-    samples: 276_907,
+    tracks: 488,
+    samples: 276_908,
     items: 179,
     properties: 573,
-    digest: 13_076_557_860_301_590_016,
+    digest: 4_238_364_468_205_655_961,
 };
 
 #[test]
