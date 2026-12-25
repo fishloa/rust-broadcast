@@ -1137,22 +1137,22 @@ fn every_cut_of_the_input_gives_the_same_output() {
 // --- v2::Client against v2::Server ------------------------------------------
 
 /// The two engines with a pipe each way.
-struct Pair {
-    bench: Bench,
+pub struct Pair {
+    pub bench: Bench,
     media: Media,
-    client: Client,
+    pub client: Client,
     connection: u64,
     is_up: bool,
     to_server: Vec<u8>,
     to_client: Vec<u8>,
     /// Questions the host has not answered yet.
     open: Vec<ServerEvent>,
-    events: Vec<Event>,
+    pub events: Vec<Event>,
     log: Vec<String>,
 }
 
 impl Pair {
-    fn new(config: ServerConfig) -> Self {
+    pub fn new(config: ServerConfig) -> Self {
         let mut pair = Self {
             bench: Bench::new(config),
             media: Media::new(),
@@ -1244,7 +1244,7 @@ impl Pair {
         }
     }
 
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for _ in 0..200 {
             self.flow(usize::MAX);
             while !self.open.is_empty() {

@@ -19,6 +19,8 @@ use rtsp_runtime::v2::{
 use rtsp_runtime::{InterleavedFrame, StatusCode};
 use url::Url;
 
+use super::host::Sent;
+
 pub const MOVIE: &str = "rtsp://example.com/movie/";
 pub const PEER: &str = "192.0.2.53:40000";
 pub const SDP: &str = "v=0\r\ns=movie\r\n";
@@ -172,6 +174,28 @@ impl Bench {
         read_all(&self.written.remove(&conn(number)).unwrap_or_default())
     }
 
+    /// What the server asked a client since the last call, and answered it.
+    pub fn asked(&mut self, number: u64) -> (Vec<Sent>, Vec<Got>) {
+        self.drain();
+        let written = self.written.remove(&conn(number)).unwrap_or_default();
+        let (responses, requests, frames) = sort_out(&written);
+        assert_eq!(frames, []);
+        (requests, responses)
+    }
+
+    /// Takes everything that was written, unread.
+    pub fn drop_written(&mut self) {
+        self.drain();
+        self.written.clear();
+    }
+
+    /// The one request of the server since the last call, with nothing else.
+    pub fn asked_one(&mut self, number: u64) -> Sent {
+        let (mut requests, responses) = self.asked(number);
+        assert_eq!((requests.len(), responses.len()), (1, 0), "{requests:#?}");
+        requests.remove(0)
+    }
+
     /// The bytes written to a client since the last call.
     pub fn responses_into(&mut self, number: u64, bytes: &mut Vec<u8>) {
         self.drain();
@@ -274,8 +298,18 @@ pub fn setup(stream: u8, transport: &str) -> String {
     )
 }
 
-pub fn read_all(mut bytes: &[u8]) -> (Vec<Got>, Vec<(u8, Vec<u8>)>) {
+pub fn read_all(bytes: &[u8]) -> (Vec<Got>, Vec<(u8, Vec<u8>)>) {
+    let (responses, requests, frames) = sort_out(bytes);
+    assert_eq!(requests, [], "nobody expects a request here");
+    (responses, frames)
+}
+
+type Sorted = (Vec<Got>, Vec<Sent>, Vec<(u8, Vec<u8>)>);
+
+/// Responses, requests of the server, and frames.
+fn sort_out(mut bytes: &[u8]) -> Sorted {
     let mut responses = Vec::new();
+    let mut requests = Vec::new();
     let mut frames = Vec::new();
     while !bytes.is_empty() {
         if bytes[0] == b'$' {
@@ -288,7 +322,9 @@ pub fn read_all(mut bytes: &[u8]) -> (Vec<Got>, Vec<(u8, Vec<u8>)>) {
         }
         let (message, used) = rtsp_types::Message::<Vec<u8>>::parse(bytes).expect("a response");
         let rtsp_types::Message::Response(response) = message else {
-            panic!("not a response: {message:?}");
+            requests.push(Sent::read(&bytes[..used]));
+            bytes = &bytes[used..];
+            continue;
         };
         responses.push(Got {
             status: u16::from(response.status()),
@@ -301,7 +337,7 @@ pub fn read_all(mut bytes: &[u8]) -> (Vec<Got>, Vec<(u8, Vec<u8>)>) {
         });
         bytes = &bytes[used..];
     }
-    (responses, frames)
+    (responses, requests, frames)
 }
 
 pub fn from_npt(seconds: u64) -> TimeRange {

@@ -21,21 +21,26 @@ use super::client_appendix::wire;
 
 const CLIENT: &str = "192.0.2.53:41000";
 
-fn limits() -> HeaderLimits {
+pub fn limits() -> HeaderLimits {
     HeaderLimits::for_profile(Profile::Device)
 }
 
 macro_rules! typed {
     ($ty:ty, $value:expr) => {
-        <$ty>::parse($value, &limits(), Reading::BestEffort)
-            .unwrap()
-            .into_parts()
-            .0
+        <$ty>::parse(
+            $value,
+            &$crate::v2::server_appendix::limits(),
+            Reading::BestEffort,
+        )
+        .unwrap()
+        .into_parts()
+        .0
     };
 }
+pub(super) use typed;
 
 /// A header value as the typed value it stands for.
-fn meaning(name: &str, value: &str) -> String {
+pub fn meaning(name: &str, value: &str) -> String {
     macro_rules! print {
         ($ty:ty) => {
             format!("{:?}", typed!($ty, value))
@@ -52,6 +57,11 @@ fn meaning(name: &str, value: &str) -> String {
         "rtp-info" => print!(RtpInfo),
         "supported" => print!(Supported),
         "session" => print!(rtsp_runtime::v2::Session),
+        "notify-reason" => print!(rtsp_runtime::v2::NotifyReason),
+        "request-status" => print!(rtsp_runtime::v2::RequestStatus),
+        "media-range" => print!(MediaRange),
+        "scale" => print!(rtsp_runtime::v2::Scale),
+        "terminate-reason" => print!(rtsp_runtime::v2::TerminateReason),
         "pipelined-requests" => value.trim().parse::<u64>().unwrap().to_string(),
         "server" | "content-type" | "content-base" | "location" => value.trim().to_owned(),
         other => panic!("no meaning for {other}"),
