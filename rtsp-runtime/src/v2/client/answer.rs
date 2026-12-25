@@ -191,7 +191,7 @@ impl Answer {
     /// When the description or the media changed last (RFC 7826 §18.27).
     #[must_use]
     pub fn last_modified(&self) -> Option<Date> {
-        self.last_modified.map(|at| at.0)
+        self.last_modified.map(LastModified::date)
     }
 
     /// Where a redirection leads. A [`Client`](super::Client) talks to one server and does not follow

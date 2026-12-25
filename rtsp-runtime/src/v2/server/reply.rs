@@ -143,7 +143,7 @@ impl Reply {
         };
         // §18.27: never after the time of the message, and without a clock nobody knows.
         let last_modified = self.last_modified.zip(date);
-        let last_modified = last_modified.map(|(at, now)| at.0.min(now));
+        let last_modified = last_modified.map(|(at, now)| at.date().min(now));
         let common = [
             echo.cseq.map(|cseq| (headers::CSEQ, cseq.to_string())),
             Some((headers::SERVER, server.to_owned())),

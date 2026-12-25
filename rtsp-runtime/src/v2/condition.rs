@@ -155,9 +155,21 @@ macro_rules! date {
     ($(#[$doc:meta])* $ty:ident) => {
         $(#[$doc])*
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-        pub struct $ty(pub Date);
+        pub struct $ty(Date);
 
         impl $ty {
+            /// The header with this date.
+            #[must_use]
+            pub const fn new(date: Date) -> Self {
+                Self(date)
+            }
+
+            /// The date.
+            #[must_use]
+            pub const fn date(self) -> Date {
+                self.0
+            }
+
             fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
                 Date::read(text, cx).map(Self)
             }

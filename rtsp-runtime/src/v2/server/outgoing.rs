@@ -152,9 +152,8 @@ impl Server {
             if let Some((properties, _)) = news.media() {
                 entry.properties = properties.clone();
             }
-            match (news, &mut entry.played) {
-                (News::Scale { scale, .. }, Some(played)) => played.scale = *scale,
-                _ => {}
+            if let (News::Scale { scale, .. }, Some(played)) = (news, &mut entry.played) {
+                played.scale = *scale;
             }
         }
         // From here on it is what the client does that counts.

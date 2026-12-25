@@ -411,5 +411,5 @@ fn a_setup_has_one_condition_on_tags_and_a_strong_one() {
         Some(&IfMatch::new([tag("y")]).unwrap())
     );
     assert_eq!(conditions.if_none_match(), None);
-    assert_eq!(conditions.if_modified_since().unwrap().0, date(NOON));
+    assert_eq!(conditions.if_modified_since().unwrap().date(), date(NOON));
 }
