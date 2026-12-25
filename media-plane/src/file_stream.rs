@@ -126,8 +126,9 @@ pub struct FileStreamLimits {
     /// Distinct presentation times kept to measure the frame period; above
     /// the deepest decoder reorder of the streams played.
     pub pts_window: usize,
-    /// The most samples one drain of a paced session hands out before the
-    /// controller loop gets control back. A stall (a slow disk, a busy
+    /// The most samples one drain of a paced session (the polls from one
+    /// call to the one that returns `None`) hands out before the controller
+    /// loop gets control back; the next drain starts a fresh budget. A stall (a slow disk, a busy
     /// blocking pool) makes a whole stretch of the file due at once; without
     /// a bound a single drain could publish all of it, and any ring sized to
     /// absorb that would have to be sized to the file.

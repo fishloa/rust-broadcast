@@ -1447,11 +1447,9 @@ fn play_host(
     chunk: usize,
     run_for: Duration,
 ) -> Played {
-    let by_range = matches!(
-        container,
-        StreamContainer::Mp4 | StreamContainer::Matroska
-    );
-    let mut session = StreamingFileSession::new(container, ProgramId::new(0), looping, true, limits);
+    let by_range = matches!(container, StreamContainer::Mp4 | StreamContainer::Matroska);
+    let mut session =
+        StreamingFileSession::new(container, ProgramId::new(0), looping, true, limits);
     let mut played = Played {
         samples: Vec::new(),
         damage: 0,
@@ -1527,16 +1525,21 @@ fn play_host(
         played.peak_queued = played.peak_queued.max(session.queued_sample_bytes());
         let released = (played.samples.len(), played.damage) != before;
         let moved = if !acted && !released && !session.drained() {
-            let target = session
-                .next_due()
-                .map_or(now.checked_add(Duration::from_millis(1)).expect("clock"), |due| due.max(now));
+            let target = session.next_due().map_or(
+                now.checked_add(Duration::from_millis(1)).expect("clock"),
+                |due| due.max(now),
+            );
             let moved = target > now;
             now = target;
             moved
         } else {
             true
         };
-        busy = if acted || released || moved { 0 } else { busy + 1 };
+        busy = if acted || released || moved {
+            0
+        } else {
+            busy + 1
+        };
         played.busy_peak = played.busy_peak.max(busy);
         assert!(
             busy <= HOST_BUSY_LIMIT,
@@ -1584,7 +1587,11 @@ fn a_paced_file_plays_to_its_end_when_a_drain_holds_more_than_its_sample_cap() {
         bytes.len(),
         LONG_RUN,
     );
-    assert_whole(&played, usize::try_from(expected).expect("count"), "big flv");
+    assert_whole(
+        &played,
+        usize::try_from(expected).expect("count"),
+        "big flv",
+    );
 }
 
 /// The second pass continues each track's timeline: it starts after the
@@ -1649,7 +1656,10 @@ fn every_container_plays_paced_past_the_cap_to_its_end_and_through_one_loop() {
             bytes.len(),
             LONG_RUN,
         );
-        assert!(once.samples.len() > CAP * 4, "{name}: needs more than the cap");
+        assert!(
+            once.samples.len() > CAP * 4,
+            "{name}: needs more than the cap"
+        );
         assert!(once.drained, "{name}: stuck after {}", once.samples.len());
         let looped = play_host(
             &bytes,
@@ -1685,7 +1695,11 @@ fn a_paced_mpeg2_program_stream_with_a_low_bitrate_plays_past_the_default_cap() 
         bytes.len(),
         LONG_RUN,
     );
-    assert!(played.drained, "stuck after {} samples", played.samples.len());
+    assert!(
+        played.drained,
+        "stuck after {} samples",
+        played.samples.len()
+    );
     assert!(played.samples.len() > 256 * 2);
 }
 
@@ -1796,6 +1810,10 @@ fn a_looped_file_of_one_frame_takes_the_time_of_that_frame_per_pass() {
         video <= expected + per_second && video + per_second >= expected,
         "one frame of 40 ms per pass: {video} passes in {RUN_SECS} s, expected about {expected}"
     );
-    assert!(played.peak_queued < MIB, "memory stays flat: {}", played.peak_queued);
+    assert!(
+        played.peak_queued < MIB,
+        "memory stays flat: {}",
+        played.peak_queued
+    );
     assert_eq!(played.damage, 0);
 }

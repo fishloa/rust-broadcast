@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Fixed
+
+- `StreamingFileSession`: a paced session no longer stops for ever once `max_samples_per_drain` samples are due between two feeds (#5191). A drain that stops at the cap starts the next with a fresh budget, with no feed, and `next_due` answers the current clock time while the cap, not the clock, holds samples back, so a host wakes at once and never spins. An ordinary H.264 + AAC FLV or a low-bitrate TS played 8 parts and then nothing.
+- A paced session releases a sample only once the pass's wall-clock start has been reached; a second pass whose start lay ahead of the clock released its first sample early, so a looped file of one frame replayed as fast as the host could poll. The first sample of a pass is now due at the start of its pass (`next_due` says so before it is released), and a pass takes the wall-clock time of its media.
+- A looped file whose pass has no length (every sample at one time and no sample duration: a single FLV or TS frame, or all `stts` deltas zero) ends its loop after the first pass with a `Damage` (`TimelineRepaired`, degraded) instead of replaying without end.
 
 ## [0.16.2] - 2026-12-19
 ### Changed
