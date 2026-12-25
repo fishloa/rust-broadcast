@@ -86,7 +86,8 @@ meanwhile), finishes with final polls and an `#EXT-X-ENDLIST`, and hands the
 lock to the next run of the same archive without releasing it.
 `fs::enforce_retention` prunes an archive no recorder writes any more.
 `fs::FsArchive` is the read half with its own parsed-playlist cache, bounded
-by the caller's `CacheLimits`.
+by the caller's `CacheLimits`, and a small index entry for every period, so a
+segment lookup reads at most one playlist however long the archive is.
 
 ## Features
 

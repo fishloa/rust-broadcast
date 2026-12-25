@@ -277,20 +277,42 @@ fn log_events(source: &mut CmafSource) {
     }
     let sender = source.sender();
     while let Some(event) = sender.next_event() {
-        match &event {
-            CmafSenderEvent::Uploaded { .. } => tracing::debug!(?event, "dashif cmaf push"),
-            CmafSenderEvent::Stopped { status } => {
-                tracing::error!(%status, "dashif cmaf push stopped: the receiver refused the credentials");
-            }
-            CmafSenderEvent::TrackFailed { track, status } => {
-                tracing::error!(
-                    track,
-                    status = status.map(|s| s.as_u16()),
-                    "dashif cmaf push: the receiver refused the track's CMAF header; nothing of the track goes up until it takes one"
-                );
-            }
-            other => tracing::warn!(event = ?other, "dashif cmaf push"),
+        log_event(&event);
+    }
+}
+
+fn log_event(event: &CmafSenderEvent) {
+    let redacted = |url: &url::Url| crate::redact::redact_destination(url.as_str());
+    match event {
+        CmafSenderEvent::Uploaded { track, url } => {
+            tracing::debug!(event = "Uploaded", track, url = %redacted(url), "dashif cmaf push");
         }
+        CmafSenderEvent::GaveUp { track, url, status } => {
+            tracing::warn!(
+                event = "GaveUp",
+                track,
+                url = %redacted(url),
+                status = status.map(|s| s.as_u16()),
+                "dashif cmaf push"
+            );
+        }
+        CmafSenderEvent::TrackRefused { track } => {
+            tracing::warn!(event = "TrackRefused", track, "dashif cmaf push");
+        }
+        CmafSenderEvent::ManifestUnrenderable => {
+            tracing::warn!(event = "ManifestUnrenderable", "dashif cmaf push");
+        }
+        CmafSenderEvent::Stopped { status } => {
+            tracing::error!(%status, "dashif cmaf push stopped: the receiver refused the credentials");
+        }
+        CmafSenderEvent::TrackFailed { track, status } => {
+            tracing::error!(
+                track,
+                status = status.map(|s| s.as_u16()),
+                "dashif cmaf push: the receiver refused the track's CMAF header; nothing of the track goes up until it takes one"
+            );
+        }
+        _ => tracing::warn!(event = "other", "dashif cmaf push"),
     }
 }
 
@@ -299,6 +321,33 @@ mod tests {
     use super::*;
     use broadcast_core::stage::Instant;
     use dash_runtime::ingest::interface2::sender::ResponseHead;
+
+    #[cfg(all(feature = "whip", feature = "whep"))]
+    #[test]
+    fn no_event_logs_the_secrets_of_its_url() {
+        let url = || {
+            url::Url::parse("https://admin:hunter2@cdn.example/app/STREAMKEY123/v/1?token=abc")
+                .expect("url")
+        };
+        let events = [
+            CmafSenderEvent::Uploaded {
+                track: Some("v".into()),
+                url: url(),
+            },
+            CmafSenderEvent::GaveUp {
+                track: None,
+                url: url(),
+                status: Some(http::StatusCode::NOT_FOUND),
+            },
+        ];
+        let logs = crate::testutil::logged(|| events.iter().for_each(log_event));
+        assert_eq!(
+            logs.matches("https://cdn.example/<redacted>").count(),
+            events.len(),
+            "{logs}"
+        );
+        crate::testutil::assert_no_push_secret(&logs);
+    }
 
     const WALL: i64 = 1_765_000_000;
     const SCALE: u32 = 90_000;

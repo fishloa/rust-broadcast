@@ -3128,8 +3128,7 @@ mod origin_tests {
                     queue_timeout: QUEUE,
                     ..HttpLimits::default()
                 });
-            let budget =
-                limit::BudgetLimitLayer::new(BOUND, 1, QUEUE).with_idle_write_timeout(IDLE);
+            let budget = limit::BudgetLimitLayer::new(BOUND, 1, QUEUE);
             router_with_budget(Arc::new(state), budget)
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
@@ -3137,7 +3136,13 @@ mod origin_tests {
             .expect("bind loopback");
         let addr = listener.local_addr().expect("addr");
         let token = tokio_util::sync::CancellationToken::new();
-        let server = tokio::spawn(serve_hyper_util(listener, app, token.clone()));
+        let policy = ServeConfig::from_limits(HttpLimits::default().with_idle_write_timeout(IDLE));
+        let server = tokio::spawn(serve_hyper_util_with_config(
+            listener,
+            app,
+            token.clone(),
+            policy,
+        ));
 
         let mut socket = tokio::net::TcpStream::connect(addr).await.expect("connect");
         use tokio::io::{AsyncReadExt, AsyncWriteExt};

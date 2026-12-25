@@ -47,8 +47,10 @@ pub mod admin;
 pub mod limit;
 #[cfg(not(all(test, feature = "whip", feature = "whep")))]
 mod limit;
+mod refusal_log;
 pub(crate) mod resource;
 pub mod supervisor;
+mod write_stall;
 
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
@@ -161,9 +163,14 @@ pub struct HttpLimits {
     /// with `503` (issue #1083, B) — see `limit::BudgetLimitLayer::new`.
     /// Config-surfaced so an operator can tighten or loosen it.
     pub queue_timeout: Duration,
-    /// How long a response body may make no progress before its permit is
-    /// released — see [`DEFAULT_IDLE_WRITE_TIMEOUT`]. Applies even when hyper
-    /// never polls the body (an h2 stream with a zero send window, #4953).
+    /// How long a client may take nothing of a response before its connection
+    /// is closed, which frees its connection slot and every request permit on
+    /// it — see [`DEFAULT_IDLE_WRITE_TIMEOUT`]. It is measured in bytes at the
+    /// socket, up to the last byte of the last response, and runs only while
+    /// the origin has bytes to write (#5186). A client must also take
+    /// [`MIN_WRITE_BYTES_PER_SEC`] averaged over this time. On HTTP/2 it
+    /// applies to each stream as well, so one whose flow-control window stays
+    /// shut ends its connection (#4953).
     pub idle_write_timeout: Duration,
     /// How long an h2 connection may stay open with no active stream, even if
     /// it keeps answering PINGs (#4954).
@@ -255,9 +262,11 @@ pub const DEFAULT_MAX_REQUEST_BODY_BYTES: usize = 16 * 1024;
 /// reader and the limit itself cannot drift.
 pub const DEFAULT_QUEUE_TIMEOUT: Duration = limit::DEFAULT_QUEUE_TIMEOUT;
 
-/// Default response-body idle-write deadline — re-exported from `limit` so
+/// Default write-stall deadline — re-exported from `limit` so
 /// `Config` and the layer use the same value.
 pub const DEFAULT_IDLE_WRITE_TIMEOUT: Duration = limit::IDLE_WRITE_TIMEOUT;
+
+pub use write_stall::MIN_WRITE_BYTES_PER_SEC;
 
 /// Default h2 connection idle deadline (#4954): an h2 peer that keeps a
 /// connection open without any active stream is closed after this long.
@@ -545,8 +554,7 @@ pub(crate) fn budget_layer_for(limits: HttpLimits) -> limit::BudgetLimitLayer {
         limits.max_concurrent_requests,
         limits.max_blocking_reloads_per_route,
         limits.queue_timeout,
-    )
-    .with_idle_write_timeout(limits.idle_write_timeout);
+    );
     match limits.max_concurrent_requests_per_ip {
         Some(share) => layer.with_max_per_peer(share),
         None => layer,
@@ -620,7 +628,8 @@ pub const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
 /// rather than parked in the kernel backlog.
 pub const MAX_CONNECTIONS: usize = 1024;
 
-/// Hard cap on concurrent live connections from one peer IP. A single host
+/// Hard cap on concurrent live connections from one peer IP, where an IPv6 peer
+/// is its /64 prefix (one host can use every address in it). A single host
 /// otherwise holds every [`MAX_CONNECTIONS`] slot (and every pool permit the
 /// bodies they never read) and stops every route; a connection past this cap
 /// is closed at `accept`, like the global one. The per-IP table is pruned as
@@ -697,6 +706,8 @@ pub(crate) struct ServeConfig {
     max_connections: usize,
     max_per_ip: usize,
     h2_idle: Duration,
+    idle_write: Duration,
+    refusal_log_interval: Duration,
 }
 
 impl ServeConfig {
@@ -709,6 +720,8 @@ impl ServeConfig {
             max_connections: MAX_CONNECTIONS,
             max_per_ip: MAX_CONNECTIONS_PER_IP,
             h2_idle: limits.h2_idle_timeout,
+            idle_write: limits.idle_write_timeout,
+            refusal_log_interval: crate::defaults::DAMAGE_LOG_INTERVAL,
         }
     }
 }
@@ -718,6 +731,10 @@ impl ServeConfig {
     pub(crate) fn with_drain(mut self, drain: Duration) -> Self {
         self.drain = drain;
         self
+    }
+
+    pub(crate) fn idle_write(&self) -> Duration {
+        self.idle_write
     }
 }
 
@@ -761,6 +778,8 @@ pub(crate) struct ServeOptions {
     pub max_per_ip: usize,
     pub live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub h2_idle: Duration,
+    pub idle_write: Duration,
+    pub refusal_log_interval: Duration,
     pub sniff_peeks: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
@@ -774,6 +793,8 @@ impl ServeOptions {
             max_per_ip: MAX_CONNECTIONS_PER_IP,
             live_tasks: None,
             h2_idle: DEFAULT_H2_IDLE_TIMEOUT,
+            idle_write: DEFAULT_IDLE_WRITE_TIMEOUT,
+            refusal_log_interval: crate::defaults::DAMAGE_LOG_INTERVAL,
             sniff_peeks: None,
         }
     }
@@ -815,6 +836,8 @@ where
         max_connections: opts.max_connections,
         max_per_ip: opts.max_per_ip,
         h2_idle: opts.h2_idle,
+        idle_write: opts.idle_write,
+        refusal_log_interval: opts.refusal_log_interval,
     };
     serve_impl_with_task_gauge(
         listener,
@@ -830,8 +853,8 @@ where
 
 /// Drop a peer's entry once it holds no permit: the per-IP table is bounded by
 /// the addresses connected right now, not every address ever seen.
-fn retain_connected_peers(
-    table: &mut std::collections::HashMap<std::net::IpAddr, Arc<tokio::sync::Semaphore>>,
+fn retain_connected_peers<K: Eq + std::hash::Hash>(
+    table: &mut std::collections::HashMap<K, Arc<tokio::sync::Semaphore>>,
     max_connections_per_ip: usize,
 ) {
     table.retain(|_, sem| sem.available_permits() < max_connections_per_ip);
@@ -871,6 +894,7 @@ where
     let max_connections = config.max_connections;
     let max_connections_per_ip = config.max_per_ip;
     let h2_idle = config.h2_idle;
+    let idle_write = config.idle_write;
     let connection_token = token.clone();
     use std::net::SocketAddr;
     use std::sync::Arc;
@@ -882,10 +906,12 @@ where
     let make_service = Arc::new(make_service);
     let conns = Arc::new(tokio::sync::Semaphore::new(max_connections));
     let per_ip_conns = parking_lot::Mutex::new(std::collections::HashMap::<
-        std::net::IpAddr,
+        limit::PeerKey,
         Arc<tokio::sync::Semaphore>,
     >::new());
     let mut tasks = tokio::task::JoinSet::new();
+    let refusals = Arc::new(parking_lot::Mutex::new(refusal_log::RefusalLog::default()));
+    let mut refusal_summary = tokio::time::interval(config.refusal_log_interval);
 
     loop {
         // Reap finished connection tasks continuously (never `join_next` only
@@ -908,6 +934,10 @@ where
 
         let accepted = tokio::select! {
             () = token.cancelled() => break,
+            _ = refusal_summary.tick() => {
+                refusals.lock().summarise();
+                continue;
+            }
             accepted = accept_source(Arc::clone(&listener)) => accepted,
         };
         let (stream, remote_addr) = match accepted {
@@ -929,7 +959,9 @@ where
         let permit = match conns.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
-                tracing::warn!("origin: connection cap reached; closing the accepted socket");
+                refusals
+                    .lock()
+                    .note(refusal_log::Refusal::ConnectionCap, remote_addr.ip());
                 drop(stream);
                 continue;
             }
@@ -940,17 +972,19 @@ where
         // task), so it is released exactly when that connection closes.
         let ip_permit = {
             let mut table = per_ip_conns.lock();
-            let sem =
-                Arc::clone(table.entry(remote_addr.ip()).or_insert_with(|| {
-                    Arc::new(tokio::sync::Semaphore::new(max_connections_per_ip))
-                }));
+            let sem = Arc::clone(
+                table
+                    .entry(limit::PeerKey::from(remote_addr))
+                    .or_insert_with(|| {
+                        Arc::new(tokio::sync::Semaphore::new(max_connections_per_ip))
+                    }),
+            );
             match sem.try_acquire_owned() {
                 Ok(p) => p,
                 Err(_) => {
-                    tracing::warn!(
-                        peer = %remote_addr.ip(),
-                        "origin: per-IP connection cap reached; closing the accepted socket"
-                    );
+                    refusals
+                        .lock()
+                        .note(refusal_log::Refusal::PeerCap, remote_addr.ip());
                     drop(stream);
                     continue;
                 }
@@ -962,6 +996,7 @@ where
             gauge.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let sniff_peeks = sniff_peeks.clone();
+        let refusals = Arc::clone(&refusals);
         let closing_token = connection_token.clone();
         tasks.spawn(async move {
             let _permit = permit;
@@ -1001,7 +1036,7 @@ where
                     }
                     let compared = read.min(H2_PREFACE.len());
                     if prefix[..compared] != H2_PREFACE[..compared] {
-                        return Ok(true);
+                        return Ok(false);
                     }
                     if compared == H2_PREFACE.len() {
                         return Ok(true);
@@ -1013,7 +1048,10 @@ where
             let is_h2 = match sniff {
                 Ok(Ok(value)) => value,
                 Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "origin: protocol sniff failed; closing connection");
+                    tracing::debug!(error = %e, "origin: protocol sniff failed");
+                    refusals
+                        .lock()
+                        .note(refusal_log::Refusal::SniffFailed, remote_addr.ip());
                     return;
                 }
                 Err(_) => return,
@@ -1021,44 +1059,53 @@ where
             let shutdown = limit::ConnectionShutdown::new();
             let stalled = shutdown.clone();
             let activity = Arc::new(std::sync::atomic::AtomicIsize::new(0));
-            let svc = limit::WithConnectionShutdown::new(svc, shutdown, Arc::clone(&activity));
-            let io = TokioIo::new(stream);
+            let svc = limit::WithConnectionShutdown::new(
+                svc,
+                shutdown,
+                Arc::clone(&activity),
+                idle_write,
+            );
+            write_stall::report_progress_early(&stream);
+            let io = TokioIo::new(write_stall::StallGuard::new(stream, idle_write));
             let mut conn = Box::pin(builder.serve_connection(io, TowerToHyperService::new(svc)));
             let closing = closing_token;
-            // A stalled response cancels the connection (resetting the h2
-            // stream and dropping its pinned body). Shutdown and h2 idleness
-            // instead call `graceful_shutdown`, which sends GOAWAY and drains
-            // in-flight streams rather than cutting them.
-            if is_h2 {
-                // Idle means ZERO open streams for the whole interval, not
-                // merely no new request: a long download must survive.
+            // A stalled h2 stream cancels the connection (resetting the stream
+            // and dropping its pinned body), also while it drains. Shutdown
+            // and h2 idleness instead call `graceful_shutdown`, which sends
+            // GOAWAY and drains in-flight streams rather than cutting them.
+            let serve = async {
                 loop {
-                    let mut idle = Box::pin(tokio::time::sleep(h2_idle));
+                    let idle = tokio::time::sleep(h2_idle);
                     tokio::select! {
-                        () = stalled.cancelled() => return,
-                        () = closing.cancelled() => {
-                            conn.as_mut().graceful_shutdown();
-                            let _ = conn.await;
-                            return;
-                        }
+                        () = closing.cancelled() => break,
                         result = conn.as_mut() => { let _ = result; return; }
-                        () = &mut idle => {
+                        // Idle means ZERO open streams at the end of the
+                        // interval, not merely no new request: a long download
+                        // must survive.
+                        () = idle, if is_h2 => {
                             if activity.load(std::sync::atomic::Ordering::Acquire) == 0 {
-                                conn.as_mut().graceful_shutdown();
-                                let _ = conn.await;
+                                break;
+                            }
+                        }
+                    }
+                }
+                conn.as_mut().graceful_shutdown();
+                // The h2 GOAWAY handshake waits for a PING answer, which a
+                // peer that reads nothing never sends.
+                loop {
+                    tokio::select! {
+                        result = conn.as_mut() => { let _ = result; return; }
+                        () = tokio::time::sleep(idle_write), if is_h2 => {
+                            if activity.load(std::sync::atomic::Ordering::Acquire) == 0 {
                                 return;
                             }
                         }
                     }
                 }
-            }
+            };
             tokio::select! {
                 () = stalled.cancelled() => {}
-                () = closing.cancelled() => {
-                    conn.as_mut().graceful_shutdown();
-                    let _ = conn.await;
-                }
-                result = conn.as_mut() => { let _ = result; }
+                () = serve => {}
             }
         });
     }
@@ -1137,6 +1184,8 @@ where
         max_connections: opts.max_connections,
         max_per_ip: opts.max_per_ip,
         h2_idle: opts.h2_idle,
+        idle_write: opts.idle_write,
+        refusal_log_interval: opts.refusal_log_interval,
     };
     serve_impl_with_task_gauge(
         listener,
