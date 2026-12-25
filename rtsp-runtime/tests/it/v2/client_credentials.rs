@@ -357,6 +357,45 @@ fn an_rtsps_server_needs_tls() {
     }
 }
 
+#[test]
+fn a_challenge_of_an_earlier_connection_is_answered_from_the_first_request() {
+    let digest = DIGEST.split_once(": ").unwrap().1;
+    let basic = BASIC.split_once(": ").unwrap().1;
+    for (challenge, security, is_sent) in [
+        (digest, Security::Plain, true),
+        (basic, Security::Tls, true),
+        (basic, Security::Plain, false),
+    ] {
+        let mut host = Host::new(config(SERVER));
+        host.client
+            .set_credentials_for(Credentials::new(USER, PASSWORD), challenge)
+            .unwrap();
+        host.connect(security);
+        describe(&mut host);
+        let first = host.sent_one();
+        let has = first.header("Authorization").is_some();
+        assert_eq!(has, is_sent, "{challenge} over {security}");
+    }
+}
+
+#[test]
+fn credentials_that_cannot_answer_the_earlier_challenge_are_set_all_the_same() {
+    let mut host = Host::new(config(SERVER));
+    let refused = host
+        .client
+        .set_credentials_for(Credentials::new(USER, PASSWORD), "Negotiate");
+    assert!(
+        matches!(refused, Err(ClientError::Engine(_))),
+        "{refused:?}"
+    );
+    host.connect(Security::Plain);
+    describe(&mut host);
+    let first = host.sent_one();
+    assert_eq!(first.header("Authorization"), None);
+    host.answer(first.cseq(), 401, DIGEST);
+    assert!(host.sent_one().header("Authorization").is_some());
+}
+
 // --- `qop=auth-int` (RFC 7616 §3.4.3, §3.4.4) ---------------------------------
 
 const ORACLE_AUTH: &str = "7001798096d6db7e64c2bfb07d2fe2e3913edecb9be534ec08965c57e4574c81";

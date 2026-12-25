@@ -895,9 +895,21 @@ fn rtsp_cseq(request: &[u8]) -> u32 {
         .unwrap_or(0)
 }
 
+const RTSP2_REQUESTS: [&str; 5] = [
+    "PLAY_NOTIFY * RTSP/2.0\r\nCSeq: 1\r\nSession: 1\r\nNotify-Reason: end-of-stream\r\n\r\n",
+    "PLAY_NOTIFY * RTSP/2.0\r\nCSeq: 2\r\nSession: 1\r\nNotify-Reason: media-properties-update\r\n\r\n",
+    "REDIRECT * RTSP/2.0\r\nCSeq: 3\r\nSession: 1\r\nLocation: rtsp://other/x\r\nTerminate-Reason: Server-Admin\r\n\r\n",
+    "TEARDOWN * RTSP/2.0\r\nCSeq: 4\r\nSession: 1\r\nTerminate-Reason: Session-Timeout\r\n\r\n",
+    "RTSP/2.0 200 OK\r\nCSeq: 1\r\nSession: 1\r\n\r\n",
+];
+
 fn rtsp_reply(request: &[u8], status: u16) -> Vec<u8> {
     let cseq = rtsp_cseq(request);
     let text = String::from_utf8_lossy(request);
+    let v2 = text.lines().next().is_some_and(|l| l.ends_with("RTSP/2.0"));
+    if v2 {
+        return rtsp2_reply(&text, cseq, status);
+    }
     let is_describe = text.starts_with("DESCRIBE");
     let is_setup = text.starts_with("SETUP");
     let transport = text
@@ -918,6 +930,39 @@ fn rtsp_reply(request: &[u8], status: u16) -> Vec<u8> {
         let sdp = &rtp_seed().sdp;
         head.push_str(&format!(
             "Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
+            sdp.len()
+        ));
+    } else {
+        head.push_str("\r\n");
+    }
+    head.into_bytes()
+}
+
+fn rtsp2_reply(text: &str, cseq: u32, status: u16) -> Vec<u8> {
+    let method = text.split_whitespace().next().unwrap_or_default();
+    let transport = text
+        .lines()
+        .find_map(|l| l.strip_prefix("Transport:"))
+        .map(|v| v.trim().to_string())
+        .unwrap_or_default();
+    let mut head = format!("RTSP/2.0 {status} X\r\nCSeq: {cseq}\r\n");
+    if status == 401 {
+        head.push_str(&format!("WWW-Authenticate: {STALE_CHALLENGE}\r\n"));
+    }
+    if status == 200 {
+        match method {
+            "OPTIONS" => head.push_str("Public: OPTIONS, DESCRIBE, SETUP, PLAY, TEARDOWN\r\n"),
+            "SETUP" => head.push_str(&format!(
+                "Session: 1;timeout=10\r\nTransport: {transport}\r\nAccept-Ranges: npt\r\nMedia-Properties: No-Seeking, Time-Progressing, Time-Duration=0.0\r\n"
+            )),
+            "PLAY" => head.push_str("Session: 1\r\nRange: npt=0.000-\r\n"),
+            _ => {}
+        }
+    }
+    if method == "DESCRIBE" && status == 200 {
+        let sdp = &rtp_seed().sdp;
+        head.push_str(&format!(
+            "Content-Base: rtsp://example/live/\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{sdp}",
             sdp.len()
         ));
     } else {
@@ -967,13 +1012,24 @@ fn rtsp_pump(
     }
 }
 
+fn rtsp_version_policy(byte: u8) -> broadcast_client::rtsp_version::RtspVersionPolicy {
+    use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
+    let settings = Rtsp2Settings::preset(broadcast_core::Profile::Device);
+    match byte % 3 {
+        0 => RtspVersionPolicy::Rtsp1Only,
+        1 => RtspVersionPolicy::Rtsp2Preferred(settings),
+        _ => RtspVersionPolicy::Rtsp2Only(settings),
+    }
+}
+
 fn drive_rtsp(url: &str, data: &[u8]) {
     let (header, data) = split_header(data);
-    let mut session =
-        match Session::open(Url::parse(url).unwrap(), config_from(header), Instant::ZERO) {
-            Ok(s) => s,
-            Err(_) => return,
-        };
+    let (policy, data) = data.split_first().map_or((&0, data), |(p, d)| (p, d));
+    let config = config_from(header).with_rtsp_version(rtsp_version_policy(*policy));
+    let mut session = match Session::open(Url::parse(url).unwrap(), config, Instant::ZERO) {
+        Ok(s) => s,
+        Err(_) => return,
+    };
     let mut watch = Watch::default();
     let mut now = 0u64;
     let mut conns: Vec<ConnId> = Vec::new();
@@ -995,7 +1051,10 @@ fn drive_rtsp(url: &str, data: &[u8]) {
             }
             3 => {
                 if let Some(conn) = conn {
-                    session.on_data(conn, chunk, Instant::from_micros(now));
+                    let table = usize::from(chunk.get(2).copied().unwrap_or(0));
+                    let request = (table % 2 == 0)
+                        .then(|| RTSP2_REQUESTS[second % RTSP2_REQUESTS.len()].as_bytes());
+                    session.on_data(conn, request.unwrap_or(chunk), Instant::from_micros(now));
                 }
             }
             4 => {

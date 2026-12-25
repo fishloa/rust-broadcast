@@ -1,0 +1,246 @@
+## play, keep-alives with GET_PARAMETER, close
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(20000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(40000000000))
+send ConnId(1) GET_PARAMETER rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(60000000000))
+send ConnId(1) TEARDOWN rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 7\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+Close { conn: ConnId(1) }
+## play, keep-alives with OPTIONS refused
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(20000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(40000000000))
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(60000000000))
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+## basic authentication
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(30000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event AuthRequired { scheme: Basic, realm: Some("cam"), origin: Url { scheme: "rtsp", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("cam.test")), port: None, path: "/live/", query: None, fragment: None }, resource_metadata: None }
+event Status(WaitingForCredentials)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+## Digest, keep-alives, reconnect, close
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000001, cnonce="*", qop=auth, response="*"\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=1", nonce="*", algorithm=MD5, nc=00000002, cnonce="*", qop=auth, response="*"\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=2", nonce="*", algorithm=MD5, nc=00000003, cnonce="*", qop=auth, response="*"\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(20000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000004, cnonce="*", qop=auth, response="*"\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000005, cnonce="*", qop=auth, response="*"\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(40000000000))
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000006, cnonce="*", qop=auth, response="*"\r\nCSeq: 7\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(60000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000001, cnonce="*", qop=auth, response="*"\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86450000000000))
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=1", nonce="*", algorithm=MD5, nc=00000002, cnonce="*", qop=auth, response="*"\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/trackID=2", nonce="*", algorithm=MD5, nc=00000003, cnonce="*", qop=auth, response="*"\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(70000000000))
+send ConnId(2) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000004, cnonce="*", qop=auth, response="*"\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) TEARDOWN rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Digest username="admin", realm="cam", uri="rtsp://cam.test/live/", nonce="*", algorithm=MD5, nc=00000005, cnonce="*", qop=auth, response="*"\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+Close { conn: ConnId(2) }
+## a 401 that closes the connection
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(90000000000))
+send ConnId(2) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event AuthRequired { scheme: Basic, realm: Some("cam"), origin: Url { scheme: "rtsp", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("cam.test")), port: None, path: "/live/", query: None, fragment: None }, resource_metadata: None }
+event Status(WaitingForCredentials)
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+## wrong credentials
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event AuthRequired { scheme: Basic, realm: Some("cam"), origin: Url { scheme: "rtsp", cannot_be_a_base: false, username: "", password: None, host: Some(Domain("cam.test")), port: None, path: "/live/", query: None, fragment: None }, resource_metadata: None }
+event Status(WaitingForCredentials)
+event AuthRejected { status: 401 }
+event Status(WaitingForCredentials)
+## 301 redirect
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+Close { conn: ConnId(1) }
+TcpConnect { conn: ConnId(2), host: "other.test", port: 8554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://other.test:8554/live2/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://other.test:8554/live2/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://other.test:8554/live2/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(30000000000))
+send ConnId(2) PLAY rtsp://other.test:8554/live2/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+## one SETUP refused
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event Damage(Damage { kind: TrackDropped, severity: Degraded, location: DamageLocation { byte_range: None, track: None, media_time: None, ordinal: Some(2), count: None }, what: "RTSP media section", fourcc: None, cause: None, recoverable_bytes: false })
+event Error { kind: TrackDropped { track_id: 2, stream_type: None, fourcc: None }, fatal: false }
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }])
+## server closes, reconnect, play again
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(1000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(25000000000))
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+event Damage(Damage { kind: TimelineRepaired, severity: Informational, location: DamageLocation { byte_range: None, track: None, media_time: None, ordinal: None, count: None }, what: "RTSP A/V alignment", fourcc: None, cause: None, recoverable_bytes: false })
+event Status(Live)
+event AvSync(Provisional)
+sample 1 dts Some(-14400) pts Some(0) 3835 bytes, sync true
+sample 2 dts Some(0) pts Some(0) 314 bytes, sync true
+sample 2 dts Some(1024) pts Some(1024) 367 bytes, sync true
+sample 2 dts Some(2048) pts Some(2048) 222 bytes, sync true
+sample 2 dts Some(3072) pts Some(3072) 249 bytes, sync true
+sample 2 dts Some(4096) pts Some(4096) 310 bytes, sync true
+sample 2 dts Some(5120) pts Some(5120) 308 bytes, sync true
+sample 2 dts Some(6144) pts Some(6144) 251 bytes, sync true
+sample 2 dts Some(7168) pts Some(7168) 251 bytes, sync true
+sample 2 dts Some(8192) pts Some(8192) 281 bytes, sync true
+sample 2 dts Some(9216) pts Some(9216) 289 bytes, sync true
+sample 2 dts Some(10240) pts Some(10240) 292 bytes, sync true
+sample 2 dts Some(11264) pts Some(11264) 281 bytes, sync true
+sample 2 dts Some(12288) pts Some(12288) 307 bytes, sync true
+sample 2 dts Some(13312) pts Some(13312) 291 bytes, sync true
+sample 2 dts Some(14336) pts Some(14336) 241 bytes, sync true
+sample 2 dts Some(15360) pts Some(15360) 319 bytes, sync true
+sample 2 dts Some(16384) pts Some(16384) 320 bytes, sync true
+sample 2 dts Some(17408) pts Some(17408) 233 bytes, sync true
+sample 2 dts Some(18432) pts Some(18432) 257 bytes, sync true
+sample 1 dts Some(-7200) pts Some(14400) 498 bytes, sync false
+sample 1 dts Some(0) pts Some(7200) 83 bytes, sync false
+sample 1 dts Some(3600) pts Some(3600) 52 bytes, sync false
+sample 1 dts Some(7200) pts Some(10800) 43 bytes, sync false
+sample 1 dts Some(10800) pts Some(28800) 449 bytes, sync false
+sample 1 dts Some(14400) pts Some(21600) 87 bytes, sync false
+sample 2 dts Some(19456) pts Some(19456) 259 bytes, sync true
+event Status(Reconnecting { attempt: 0 })
+event Status(Establishing)
+event Discontinuity
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+## 404 on DESCRIBE, backoff
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+Close { conn: ConnId(1) }
+WakeAt(Instant(2000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(25000000000))
+Close { conn: ConnId(2) }
+WakeAt(Instant(13485855381))
+TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(3) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(45000000000))
+Close { conn: ConnId(3) }
+WakeAt(Instant(37794240554))
+TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(4) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(75000000000))
+Close { conn: ConnId(4) }
+WakeAt(Instant(69829446375))
+TcpConnect { conn: ConnId(5), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(5) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(115000000000))
+Close { conn: ConnId(5) }
+WakeAt(Instant(109852358301))
+event Status(Establishing)
+event Status(NotFound)
+event Status(Reconnecting { attempt: 1 })
+event Status(Establishing)
+event Status(NotFound)
+event Status(Reconnecting { attempt: 2 })
+event Status(Establishing)
+event Status(NotFound)
+event Status(Reconnecting { attempt: 3 })
+event Status(Establishing)
+event Status(NotFound)
+event Status(Reconnecting { attempt: 4 })
+event Status(Establishing)
+event Status(NotFound)
+event Status(Reconnecting { attempt: 5 })
+## stall, TEARDOWN and reconnect
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) TEARDOWN rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+Close { conn: ConnId(1) }
+WakeAt(Instant(17000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+event Status(Reconnecting { attempt: 1 })
+## silent server, start timeout
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+Close { conn: ConnId(1) }
+WakeAt(Instant(22000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+event Status(Establishing)
+event Status(Reconnecting { attempt: 1 })
+## rtsps
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 322, tls: true, identity: None }
+send ConnId(1) DESCRIBE rtsps://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsps://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsps://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsps://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])
+## answers cut into pieces
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+event Status(Establishing)
+event Tracks([TrackSpec { track_id: 1, timescale: 90000, config: Avc { config: AVCConfigurationBox { config: AVCDecoderConfigurationRecord { configuration_version: 1, profile_indication: 77, profile_compatibility: 64, level_indication: 13, length_size_minus_one: 3, sps: [AvcSps([103, 77, 64, 13, 236, 160, 160, 253, 128, 136, 0, 0, 3, 0, 8, 0, 0, 3, 1, 144, 120, 161, 76, 176])], pps: [AvcPps([104, 235, 227, 203, 32])], chroma_format: None, bit_depth_luma_minus8: None, bit_depth_chroma_minus8: None, sps_ext: [] }, reserved: AvcCReserved { length_size: 63, num_sps: 7, chroma_format: 63, bit_depth_luma: 31, bit_depth_chroma: 31 }, trailing: [] }, width: 320, height: 240 }, source_pid: None, es_info_descriptors: [], program_number: None, display: Some(DisplayGeometry { coded_width: 320, coded_height: 240, output_rect: PictureRect { left: 0, top: 0, width: 320, height: 240 }, default_display_rect: None, aspect_ratio: Some(Square), overscan_appropriate: None, video_signal: None, mpeg2: false }) }, TrackSpec { track_id: 2, timescale: 44100, config: Aac { esds: EsdsBox { es_descriptor: ESDescriptor { es_id: 1, stream_dependence_flag: false, url_flag: false, ocr_stream_flag: false, stream_priority: 0, depends_on_es_id: None, url: None, ocr_es_id: None, decoder_config: Some(DecoderConfigDescriptor { object_type_indication: ObjectTypeIndication(64), stream_type: StreamType(5), up_stream: false, reserved: Reserved(1), buffer_size_db: 0, max_bitrate: 0, avg_bitrate: 0, decoder_specific_info: Some(DecoderSpecificInfo { data: [18, 8], size_width: 4 }), unknown_descriptors: [], size_width: 4 }), sl_config: Some(SLConfigDescriptor { body: [2], size_width: 4 }), unknown_descriptors: [], size_width: 4 } }, channel_count: 1, sample_rate: 44100, sample_size: 16 }, source_pid: None, es_info_descriptors: [], program_number: None, display: None }])

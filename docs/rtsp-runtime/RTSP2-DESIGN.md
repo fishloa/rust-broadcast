@@ -161,6 +161,31 @@ defines as "use 1.0".
   client reports in its own way; the verdict never depends on them, nor on how the bytes were cut. No more than
   `max_inbound_bytes` are looked at. Once there is an outcome every call is `Over`.
 
+### As built (PR 8)
+
+`broadcast-client` feature `rtsp2` (off by default; turns on `rtsp-runtime/rtsp2`) adds `Config::rtsp_version`, an
+`RtspVersionPolicy` (`Rtsp1Only` the default, `Rtsp2Preferred`, `Rtsp2Only`). The design of the client side is in
+[`docs/broadcast-client/DESIGN.md`](../broadcast-client/DESIGN.md) (BC-4b).
+
+- **Downgrade.** `V1` continues on the same connection with a 1.0 `ClientSession` started at `next_cseq` and fed the
+  `leftover` bytes; `NoAnswer` closes and one new connection is 1.0 without a probe. Both are reported in
+  `Event::RtspVersion` with the reason, `Rtsp2Only` turns them into `ErrorKind::RtspVersionUnavailable` (fatal for an
+  answer, retried by the reconnect rules for `NoAnswer`).
+- **Memory.** What a server answered is kept for that server (scheme, host, port), until a connection to it fails before
+  a sample. `NoAnswer` is not kept, since silence proves nothing: the next reconnect probes again, at the price of one more
+  connection for each reconnect to a server such as mediamtx. The written rule is in `broadcast_client::rtsp_version`.
+- **Reuse.** One engine per connection, sequential startup. Track selection, SETUP channels, the depacketiser, the
+  aligner and the timers are the 1.0 source's; only the requests and the reading of answers differ. RTP-Info is matched
+  by the resolved stream URI. REDIRECT is never followed, it ends the pull with `ErrorKind::RtspRedirected`.
+- **Changes in this crate.** `Answer::www_authenticate()` (the challenge of a 401), needed to ask the host for
+  credentials with the one 401 flow of the client; `Client::set_credentials_for()`, which answers a challenge of an earlier
+  connection, for a server that closes after each 401; `Answer::rtp_info_1_0()`, the RTP-Info of RFC 2326 that GStreamer's
+  server writes in 2.0.
+- **Evidence.** Against GStreamer's server, H.264+AAC and H.265+AAC give the same stamps within a track, sizes, key flags
+  and payload hashes over 1.0 and 2.0, and the same placement of the tracks (`AvSync::RtpInfo`) to one tick of the audio track,
+  which is the rounding of their offset: every run starts at random RTP timestamps; Digest plays in 2.0 and wrong credentials end as in 1.0. Against mediamtx, which closes the connection on a 2.0
+  request, `Rtsp2Preferred` plays in 1.0 and asks again on a reconnect, `Rtsp2Only` ends in the typed error.
+
 ## 3. State machine
 
 One pure function implements App. B, called by the server to decide and by the client to predict (App. B reads the client
@@ -617,7 +642,7 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 | 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |
 | 6 | Server-initiated requests, expiry, `text/parameters` (done) | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
 | 7 | `Probe` and the accept router (done) | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |
-| 8 | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
+| 8 (done) | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
 
 GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job (`REQUIRE_GSTREAMER`,
 `RUST_BROADCAST_GST_PYTHON`). PR 3 adds the installation there; its first run on Linux is the job itself.

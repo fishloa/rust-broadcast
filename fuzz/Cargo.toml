@@ -56,7 +56,7 @@ media-plane   = { path = "../media-plane" }
 ttml-subtitle = { path = "../ttml-subtitle" }
 broadcast-loudness = { path = "../broadcast-loudness" }
 buffering-runtime    = { path = "../buffering-runtime" }
-broadcast-client     = { path = "../broadcast-client" }
+broadcast-client     = { path = "../broadcast-client", features = ["rtsp2"] }
 dvb-csa        = { path = "../dvb-csa" }
 dvb-mabr       = { path = "../dvb-mabr" }
 st2022         = { path = "../st2022" }

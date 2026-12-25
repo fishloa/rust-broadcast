@@ -305,6 +305,8 @@ impl Session {
                 config.loss_event_bound()?,
                 config.rtsp_limits,
                 config.max_sdp_tracks,
+                #[cfg(feature = "rtsp2")]
+                config.rtsp_version,
             )?))
         } else {
             None
