@@ -1,5 +1,7 @@
 use broadcast_core::Profile;
-use std::time::{Duration, Instant};
+use test_harness::growth::assert_linear;
+
+const REPORT_CAP: usize = 1000;
 
 fn playlist(groups: usize) -> String {
     let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n");
@@ -14,18 +16,12 @@ fn playlist(groups: usize) -> String {
 
 #[test]
 fn check_hls_playlist_groups_are_linear() {
-    let text = playlist(4_000);
     let limits = broadcast_hls::limits::Limits::for_profile(Profile::Server);
-    let mut report = media_doctor::Report::with_cap(1000);
-    let started = Instant::now();
-    media_doctor::check_hls_playlist(&text, &mut report, &limits);
-    let elapsed = started.elapsed();
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "checking {} groups took {elapsed:?}",
-        4_000
-    );
-    assert!(report.findings().is_empty(), "{:#?}", report.findings());
+    assert_linear("checking n rendition groups", 250, playlist, |text| {
+        let mut report = media_doctor::Report::with_cap(REPORT_CAP);
+        media_doctor::check_hls_playlist(&text, &mut report, &limits);
+        assert!(report.findings().is_empty(), "{:#?}", report.findings());
+    });
 }
 
 #[test]

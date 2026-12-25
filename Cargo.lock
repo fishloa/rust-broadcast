@@ -538,6 +538,7 @@ dependencies = [
  "serde_json",
  "test-alloc",
  "test-fixtures",
+ "test-harness",
  "thiserror 2.0.21",
 ]
 
@@ -3661,6 +3662,7 @@ dependencies = [
  "sha2 0.11.1",
  "test-alloc",
  "test-fixtures",
+ "test-harness",
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
@@ -4336,6 +4338,7 @@ dependencies = [
  "mpeg-ts",
  "rtmp-runtime",
  "rtsp-runtime",
+ "rustix",
  "smooth-runtime",
  "srt-runtime",
  "test-alloc",

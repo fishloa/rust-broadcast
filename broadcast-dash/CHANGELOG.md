@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `inherit::resolve_segment_info_borrowed`, `BorrowedSegmentInfo` and `Inherited`: the effective Segment information with the `SegmentTimeline`, the `SegmentURL` list, the template strings and the `Initialization`/`RepresentationIndex` URLs borrowed from the document, so a check that only reads them does not copy them for each Representation (#5179).
+
+### Changed
+
+- `resolve_segment_info` is built on that resolver and clones each inherited timeline, list or string once, at the end; the per-level inheritance pass and the intermediate copies of a URL list are gone. Its result is unchanged (#5179).
 
 ## [0.5.1] - 2026-12-17
 ### Added
