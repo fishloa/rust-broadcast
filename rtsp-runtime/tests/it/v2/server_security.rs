@@ -813,7 +813,10 @@ fn the_work_is_proportional_to_the_input() {
         input.push_str(&"b".repeat(size));
         input.into_bytes()
     };
-    const SIZE: usize = 40_000;
+    const SIZE: usize = 20_000;
+    const GROWTH: usize = 16;
+    /// Between linear (16 times) and quadratic (256 times) cost, with room for a busy machine.
+    const LIMIT: u32 = 64;
     type Make<'a> = &'a dyn Fn(usize) -> Vec<u8>;
     let makers: [(&str, Make<'_>); 9] = [
         ("short headers", &head("a:\r\n")),
@@ -828,11 +831,11 @@ fn the_work_is_proportional_to_the_input() {
     ];
     for (what, make) in makers {
         for piece in [64, 1 << 20] {
-            let (one, four) = (time(make, SIZE, piece), time(make, 4 * SIZE, piece));
+            let (one, many) = (time(make, SIZE, piece), time(make, GROWTH * SIZE, piece));
             let grace = Duration::from_millis(30);
             assert!(
-                four < one * 9 + grace,
-                "{what} by {piece}: {one:?}, then {four:?}"
+                many < one * LIMIT + grace,
+                "{what} by {piece}: {one:?}, then {many:?}"
             );
         }
     }
