@@ -17,16 +17,11 @@ fn playlist(groups: usize) -> String {
 #[test]
 fn check_hls_playlist_groups_are_linear() {
     let limits = broadcast_hls::limits::Limits::for_profile(Profile::Server);
-    assert_linear(
-        "checking n rendition groups",
-        250,
-        playlist,
-        |text| {
-            let mut report = media_doctor::Report::with_cap(REPORT_CAP);
-            media_doctor::check_hls_playlist(&text, &mut report, &limits);
-            assert!(report.findings().is_empty(), "{:#?}", report.findings());
-        },
-    );
+    assert_linear("checking n rendition groups", 250, playlist, |text| {
+        let mut report = media_doctor::Report::with_cap(REPORT_CAP);
+        media_doctor::check_hls_playlist(&text, &mut report, &limits);
+        assert!(report.findings().is_empty(), "{:#?}", report.findings());
+    });
 }
 
 #[test]

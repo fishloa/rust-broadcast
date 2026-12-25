@@ -77,4 +77,3 @@ fn alternative_event_work_is_linear_in_refresh_count() {
         |(mut client, mpds)| refresh_all(&mut client, &mpds),
     );
 }
-

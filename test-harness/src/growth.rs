@@ -128,15 +128,20 @@ mod tests {
     #[test]
     #[should_panic(expected = "not linear")]
     fn fast_quadratic_work_fails() {
-        assert_linear("tiny pairs", 2, |n| n, |n| {
-            let mut c = 0usize;
-            for a in 0..n {
-                for b in 0..n {
-                    c = c.wrapping_add(black_box(a ^ b));
+        assert_linear(
+            "tiny pairs",
+            2,
+            |n| n,
+            |n| {
+                let mut c = 0usize;
+                for a in 0..n {
+                    for b in 0..n {
+                        c = c.wrapping_add(black_box(a ^ b));
+                    }
                 }
-            }
-            black_box(c);
-        });
+                black_box(c);
+            },
+        );
     }
 
     #[test]

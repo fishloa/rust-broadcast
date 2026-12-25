@@ -95,12 +95,7 @@ fn alternative_event_state_does_not_grow_with_refresh_count() {
     let large = run(400, EVENTS_PER_REFRESH);
     eprintln!(
         "retained_heap_bytes: refreshes=100 {}, refreshes=400 {}; events={}/{}; refused={}/{}",
-        small.held,
-        large.held,
-        small.tracked,
-        large.tracked,
-        small.refused,
-        large.refused
+        small.held, large.held, small.tracked, large.tracked, small.refused, large.refused
     );
     assert!(
         large.held <= small.held.saturating_mul(2),
