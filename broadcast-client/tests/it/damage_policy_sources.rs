@@ -169,10 +169,12 @@ fn rtsp_2_0(policy: &DamagePolicy) -> Outcome {
 type Kind = (&'static str, fn(&DamagePolicy) -> Outcome);
 
 fn kinds() -> Vec<Kind> {
-    let mut kinds: Vec<Kind> = vec![("ts over http", ts_http), ("rtsp 1.0", rtsp_1_0)];
-    #[cfg(feature = "rtsp2")]
-    kinds.push(("rtsp 2.0", rtsp_2_0));
-    kinds
+    Vec::from([
+        ("ts over http", ts_http as fn(&DamagePolicy) -> Outcome),
+        ("rtsp 1.0", rtsp_1_0),
+        #[cfg(feature = "rtsp2")]
+        ("rtsp 2.0", rtsp_2_0),
+    ])
 }
 
 #[test]
