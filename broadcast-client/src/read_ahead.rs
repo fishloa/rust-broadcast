@@ -621,4 +621,32 @@ mod tests {
         gate.settle();
         assert!(gate.resume_due(ms(0)));
     }
+
+    #[test]
+    fn what_a_forgotten_segment_held_does_not_count_against_the_next_request() {
+        let mut gate = tracker(Pull::Segments);
+        gate.set_in_flight(CAP);
+        gate.set_in_flight(0);
+        gate.settle();
+        gate.set_in_flight(CAP / 2);
+        assert!(
+            !gate.pause_due(ms(0)),
+            "the bytes of the forgotten segment came back"
+        );
+    }
+
+    #[test]
+    fn a_player_standing_still_at_the_end_of_a_new_timeline_is_the_end_when_it_repeats_its_position()
+     {
+        let mut gate = tracker(Pull::Connection);
+        gate.player_at(1, ms(0));
+        gate.reset_timeline();
+        gate.on_bytes(CAP as usize);
+        gate.frame(0, 900);
+        gate.on_bytes(CAP as usize);
+        gate.player_at(1, ms(1_000));
+        gate.pause(ms(1_000));
+        assert!(!gate.resume_due(ms(1_099)));
+        assert!(gate.resume_due(ms(1_100)));
+    }
 }

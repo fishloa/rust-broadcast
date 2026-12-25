@@ -14,6 +14,24 @@ const RTSP_LOCATION: &str = "rtsp://leaked:pw0rd@other.test:8554/live2/";
 const RTSP_CLEAN: &str = "rtsp://other.test:8554/live2/";
 const CONTENT_BASE: &str = "rtsp://leaked:pw0rd@cam.test/live/";
 
+const SPELLINGS: [&str; 3] = ["leaked:pw0rd@", ":pw0rd@", "leaked@"];
+
+thread_local! {
+    static SPELLING: std::cell::Cell<&'static str> = const { std::cell::Cell::new(SPELLINGS[0]) };
+}
+
+fn every_spelling(test: fn()) {
+    for spelling in SPELLINGS {
+        SPELLING.with(|s| s.set(spelling));
+        test();
+    }
+}
+
+fn u(text: &str) -> &'static str {
+    let spelling = SPELLING.with(std::cell::Cell::get);
+    Box::leak(text.replace("leaked:pw0rd@", spelling).into_boxed_str())
+}
+
 fn leaks(text: &str) -> bool {
     text.contains(LEAKED_USER) || text.contains(LEAKED_PASSWORD) || text.contains('@')
 }
@@ -37,11 +55,15 @@ fn rtsp_leaks(host: &Host) -> Vec<String> {
 }
 
 #[test]
+fn user_information_in_an_rtsp_redirect_stays_out_of_every_request_every_spelling() {
+    every_spelling(user_information_in_an_rtsp_redirect_stays_out_of_every_request);
+}
+
 fn user_information_in_an_rtsp_redirect_stays_out_of_every_request() {
     let fixture = MediaFixture::load();
     let mut server = Server::new(&fixture.sdp);
     server.describe_status = Some(302);
-    server.describe_location = Some(RTSP_LOCATION.to_string());
+    server.describe_location = Some(u(RTSP_LOCATION).to_string());
     let mut host = Host::new(BASE_URL, quiet_config(), server);
     host.connect();
     host.server.describe_status = None;
@@ -62,10 +84,14 @@ fn user_information_in_an_rtsp_redirect_stays_out_of_every_request() {
 }
 
 #[test]
+fn user_information_in_an_rtsp_content_base_stays_out_of_setup_every_spelling() {
+    every_spelling(user_information_in_an_rtsp_content_base_stays_out_of_setup);
+}
+
 fn user_information_in_an_rtsp_content_base_stays_out_of_setup() {
     let fixture = MediaFixture::load();
     let mut server = Server::new(&fixture.sdp);
-    server.content_base = Some(CONTENT_BASE.to_string());
+    server.content_base = Some(u(CONTENT_BASE).to_string());
     let mut host = Host::new(BASE_URL, quiet_config(), server);
     host.connect();
     assert!(
@@ -96,30 +122,34 @@ fn http_redirect(kind: SourceKind, url: &str, location: &str, clean: &str) {
 }
 
 #[test]
+fn user_information_in_an_http_redirect_stays_out_of_every_request_every_spelling() {
+    every_spelling(user_information_in_an_http_redirect_stays_out_of_every_request);
+}
+
 fn user_information_in_an_http_redirect_stays_out_of_every_request() {
     let cases = [
         (
             SourceKind::TsHttp,
             "http://example.test/live.ts",
-            "http://leaked:pw0rd@other.test/live.ts",
+            u("http://leaked:pw0rd@other.test/live.ts"),
             "http://other.test/live.ts",
         ),
         (
             SourceKind::Hls,
             "http://example.test/index.m3u8",
-            "http://leaked:pw0rd@other.test/index.m3u8",
+            u("http://leaked:pw0rd@other.test/index.m3u8"),
             "http://other.test/index.m3u8",
         ),
         (
             SourceKind::Dash,
             "http://example.test/manifest.mpd",
-            "http://leaked:pw0rd@other.test/manifest.mpd",
+            u("http://leaked:pw0rd@other.test/manifest.mpd"),
             "http://other.test/manifest.mpd",
         ),
         (
             SourceKind::Smooth,
             "http://example.test/Manifest",
-            "http://leaked:pw0rd@other.test/Manifest",
+            u("http://leaked:pw0rd@other.test/Manifest"),
             "http://other.test/Manifest",
         ),
     ];
@@ -168,14 +198,19 @@ fn asked_and_told(kind: SourceKind, url: &str, routes: Routes) -> Vec<String> {
 }
 
 #[test]
+fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request_every_spelling() {
+    every_spelling(user_information_in_a_playlist_or_manifest_stays_out_of_every_request);
+}
+
 fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
     let segment = test_fixtures::read("ts/h264-aac.ts");
     let dash = |name: &str| test_fixtures::read(&format!("dash/segmentlist/{name}"));
     let mpd = String::from_utf8(dash("list.mpd")).expect("an MPD is text");
     let period = mpd.find("<Period").expect("the MPD has a Period");
     let mpd_with_base = format!(
-        "{}<BaseURL>http://leaked:pw0rd@dash.test/segmentlist/</BaseURL>{}",
+        "{}<BaseURL>{}dash.test/segmentlist/</BaseURL>{}",
         &mpd[..period],
+        u("http://leaked:pw0rd@"),
         &mpd[period..]
     );
     let hls = |lines: &str| vec![(HLS_URL.to_string(), media_playlist(lines))];
@@ -185,7 +220,9 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
             SourceKind::Hls,
             HLS_URL,
             [
-                hls("#EXTINF:4,\nhttp://leaked:pw0rd@o.test/s.ts\n#EXT-X-ENDLIST\n"),
+                hls(u(
+                    "#EXTINF:4,\nhttp://leaked:pw0rd@o.test/s.ts\n#EXT-X-ENDLIST\n",
+                )),
                 vec![("http://o.test/s.ts".to_string(), segment)],
             ]
             .concat(),
@@ -195,28 +232,30 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
             "HLS key",
             SourceKind::Hls,
             HLS_URL,
-            hls(
+            hls(u(
                 "#EXT-X-KEY:METHOD=AES-128,URI=\"http://leaked:pw0rd@o.test/k.bin\"\n\
                  #EXTINF:4,\ns.ts\n#EXT-X-ENDLIST\n",
-            ),
+            )),
             "http://o.test/k.bin",
         ),
         (
             "HLS map",
             SourceKind::Hls,
             HLS_URL,
-            hls("#EXT-X-MAP:URI=\"http://leaked:pw0rd@o.test/init.mp4\"\n\
-                 #EXTINF:4,\ns.m4s\n#EXT-X-ENDLIST\n"),
+            hls(u(
+                "#EXT-X-MAP:URI=\"http://leaked:pw0rd@o.test/init.mp4\"\n\
+                 #EXTINF:4,\ns.m4s\n#EXT-X-ENDLIST\n",
+            )),
             "http://o.test/init.mp4",
         ),
         (
             "HLS part",
             SourceKind::Hls,
             HLS_URL,
-            hls(
+            hls(u(
                 "#EXT-X-PART-INF:PART-TARGET=1.0\n#EXT-X-SERVER-CONTROL:PART-HOLD-BACK=3.0\n\
                  #EXT-X-PART:DURATION=1.0,URI=\"http://leaked:pw0rd@o.test/p.ts\",INDEPENDENT=YES\n",
-            ),
+            )),
             "http://o.test/p.ts",
         ),
         (
@@ -225,11 +264,14 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
             MASTER_URL,
             vec![(
                 MASTER_URL.to_string(),
-                b"#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,\
+                u(
+                    "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,\
                   AUTOSELECT=YES,URI=\"http://leaked:pw0rd@o.test/a.m3u8\"\n\
                   #EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"a\"\n\
-                  http://leaked:pw0rd@o.test/v.m3u8\n"
-                    .to_vec(),
+                  http://leaked:pw0rd@o.test/v.m3u8\n",
+                )
+                .as_bytes()
+                .to_vec(),
             )],
             "http://o.test/a.m3u8",
         ),
@@ -265,17 +307,21 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
 }
 
 #[test]
+fn user_information_in_an_absolute_control_url_stays_out_of_setup_and_play_every_spelling() {
+    every_spelling(user_information_in_an_absolute_control_url_stays_out_of_setup_and_play);
+}
+
 fn user_information_in_an_absolute_control_url_stays_out_of_setup_and_play() {
     let fixture = MediaFixture::load();
     let sdp = fixture
         .sdp
         .replace(
             "a=control:trackID=",
-            "a=control:rtsp://leaked:pw0rd@cam.test/live/trackID=",
+            u("a=control:rtsp://leaked:pw0rd@cam.test/live/trackID="),
         )
         .replacen(
             "m=",
-            "a=control:rtsp://leaked:pw0rd@cam.test/live/\r\nm=",
+            u("a=control:rtsp://leaked:pw0rd@cam.test/live/\r\nm="),
             1,
         );
     let mut host = Host::new(BASE_URL, quiet_config(), Server::new(&sdp));
@@ -298,6 +344,10 @@ fn user_information_in_an_absolute_control_url_stays_out_of_setup_and_play() {
 
 #[cfg(feature = "rtsp2")]
 #[test]
+fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request_every_spelling() {
+    every_spelling(user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request);
+}
+
 fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request() {
     use crate::support::rtsp_script::{Player, Reply, Request, SEC, URL, V2, fixture, ok, status};
     use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
@@ -305,7 +355,7 @@ fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request() {
     let (sdp, _) = fixture();
     let sdp = sdp.replace(
         "a=control:trackID=",
-        "a=control:rtsp://leaked:pw0rd@b.test:8554/live2/trackID=",
+        u("a=control:rtsp://leaked:pw0rd@b.test:8554/live2/trackID="),
     );
     let config = quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(
         Rtsp2Settings::preset(broadcast_core::Profile::Device),
@@ -316,7 +366,7 @@ fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request() {
                 V2,
                 302,
                 r,
-                "Location: rtsp://leaked:pw0rd@b.test:8554/live2\r\n",
+                u("Location: rtsp://leaked:pw0rd@b.test:8554/live2\r\n"),
             )
         } else {
             ok(V2, r, &sdp)
