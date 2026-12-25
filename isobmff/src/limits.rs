@@ -94,7 +94,8 @@ pub struct Limits {
     pub max_top_level_boxes: u64,
     /// Maximum boxes typed or kept in one top-level structure (`moov` or
     /// `moof`), counted over every nesting level of its containers (`trak`,
-    /// `mdia`, `minf`, `stbl`, `mvex`, `udta`, `meta`, `traf`, ...) and
+    /// `mdia`, `minf`, `stbl`, `mvex`, `udta`, `meta`, `traf`, `iprp`, `ipco`, ...), the
+    /// sample entries of `stsd` and their children included, and
     /// including children kept opaque, so many tracks with many children each
     /// cannot multiply it.
     ///
@@ -252,7 +253,7 @@ const PRESET_MAX_TOP_LEVEL_BOXES_DEVICE: u64 = 1 << 20;
 const PRESET_MAX_TOP_LEVEL_BOXES_SERVER: u64 = 1 << 20;
 /// Headend: 1 048 576 top-level boxes, the packager's value.
 const PRESET_MAX_TOP_LEVEL_BOXES_HEADEND: u64 = 1 << 20;
-/// Embedded: 4096 boxes in one `moov` or `moof`. The busiest fixture holds under 400, and the most expensive box measured (an unknown child of `stbl`) costs about 450 bytes of heap, so a full structure costs under 2 MB.
+/// Embedded: 4096 boxes in one `moov` or `moof`. The busiest fixture holds 131, and the most expensive box measured (an unknown child of `stbl`) costs about 450 bytes of heap, so a full structure costs under 2 MB.
 const PRESET_MAX_STRUCTURE_BOXES_EMBEDDED: u32 = 1 << 12;
 /// Device: 32 768 boxes, under 15 MB of heap at 450 bytes a box.
 const PRESET_MAX_STRUCTURE_BOXES_DEVICE: u32 = 1 << 15;

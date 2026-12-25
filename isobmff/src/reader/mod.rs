@@ -166,8 +166,8 @@ fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
     )))
 }
 
-/// The report for a run of `trak` or `traf` boxes past the caller's cap: one
-/// for the run, its length the ordinal.
+/// The report for the children of one structure left out because its box
+/// budget was spent: one for all of them, the number of boxes skipped its count.
 fn over_cap(
     box_type: [u8; BOX_TYPE_SIZE],
     offset: u64,
@@ -182,7 +182,7 @@ fn over_cap(
     .with_byte_range(crate::reader::helpers::to_core_range(ByteRange::new(
         offset, 0,
     )))
-    .with_ordinal(skipped)
+    .with_count(skipped)
 }
 
 /// The report for a track whose sample data is in another file: its samples

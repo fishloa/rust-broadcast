@@ -130,7 +130,7 @@ fn drive(bytes: &[u8], limits: Limits, mode: Mode) -> Run {
                 Ok(Step::Damage(damage)) => {
                     if damage.kind() == DamageKind::LimitReached && damage.what() == OVER_LIMIT {
                         run.over
-                            .push(damage.location().ordinal().expect("count of the run"));
+                            .push(damage.location().count().expect("count of the run"));
                     }
                 }
                 Ok(Step::Done) => break,
@@ -435,4 +435,146 @@ fn inject_meta_children(file: &[u8], add: &[u8], n: usize) -> Vec<u8> {
         }
     }
     out
+}
+
+fn inject_skip(level: &[u8], path: &[(&[u8; 4], usize)], add: &[u8], n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut done = false;
+    for (kind, bytes) in kids(level) {
+        if !done && &kind == path[0].0 {
+            done = true;
+            let body = body_of(&bytes);
+            let skip = path[0].1;
+            let mut inner = body[..skip].to_vec();
+            if path.len() == 1 {
+                inner.extend_from_slice(&body[skip..]);
+                for _ in 0..n {
+                    inner.extend_from_slice(add);
+                }
+            } else {
+                inner.extend_from_slice(&inject_skip(&body[skip..], &path[1..], add, n));
+            }
+            out.extend_from_slice(&boxed(&kind, &inner));
+        } else {
+            out.extend_from_slice(&bytes);
+        }
+    }
+    assert!(done);
+    out
+}
+
+const SINF_UNKNOWN_CHILDREN: usize = 64;
+
+fn moov_with(file: &[u8], path: &[(&[u8; 4], usize)], add: &[u8], n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (kind, bytes) in kids(file) {
+        if &kind == b"moov" {
+            out.extend_from_slice(&boxed(
+                b"moov",
+                &inject_skip(&body_of(&bytes), path, add, n),
+            ));
+        } else {
+            out.extend_from_slice(&bytes);
+        }
+    }
+    out
+}
+
+fn entry_path(entry: &'static [u8; 4], fixed: usize) -> Vec<(&'static [u8; 4], usize)> {
+    vec![
+        (b"trak", 0),
+        (b"mdia", 0),
+        (b"minf", 0),
+        (b"stbl", 0),
+        (b"stsd", 8),
+        (entry, fixed),
+    ]
+}
+
+#[test]
+fn children_of_a_sample_entry_are_counted_in_the_budget() {
+    let _serial = SERIAL.lock().unwrap();
+    let small = boxed(b"xxxx", &[]);
+    let nested = |outer: &[u8; 4]| boxed(outer, &small.repeat(SINF_UNKNOWN_CHILDREN));
+    let schi = boxed(
+        b"sinf",
+        &boxed(b"schi", &small.repeat(SINF_UNKNOWN_CHILDREN)),
+    );
+    let video = "mp4/frag/h264-high.frag.mp4";
+    let opus = "mp4/frag/opus.frag.mp4";
+    let mut stsd = entry_path(b"avc1", 78);
+    stsd.pop();
+    let rows: Vec<(&str, &str, Vec<(&[u8; 4], usize)>, Vec<u8>, usize)> = vec![
+        (
+            "avc1 + unknown",
+            video,
+            entry_path(b"avc1", 78),
+            small.clone(),
+            1,
+        ),
+        (
+            "avc1 + sinf/schi + unknown",
+            video,
+            entry_path(b"avc1", 78),
+            schi,
+            SINF_UNKNOWN_CHILDREN,
+        ),
+        (
+            "Opus + unknown",
+            opus,
+            entry_path(b"Opus", 28),
+            small.clone(),
+            1,
+        ),
+        (
+            "Opus + wave + unknown",
+            opus,
+            entry_path(b"Opus", 28),
+            nested(b"wave"),
+            SINF_UNKNOWN_CHILDREN,
+        ),
+        ("stsd + unknown entry", video, stsd, small.clone(), 1),
+    ];
+    for (name, fixture_name, path, add, per) in rows {
+        let file = test_fixtures::read(fixture_name);
+        let mut peaks = Vec::new();
+        for multiple in MULTIPLES {
+            let count = multiple * TABLE_BUDGET as usize / per;
+            let bytes = moov_with(&file, &path, &add, count);
+            let run = drive(&bytes, budgeted(TABLE_BUDGET), Mode::default());
+            assert_eq!(run.over.len(), 1, "{name} x{multiple}: {:?}", run.over);
+            assert!(run.error.is_none(), "{name} x{multiple}: {:?}", run.error);
+            let direct = MovieBox::parse_with(&box_of(&bytes, b"moov"), &budgeted(TABLE_BUDGET));
+            assert!(
+                matches!(direct, Err(Error::LimitExceeded(_))),
+                "{name} x{multiple}: {direct:?}"
+            );
+            peaks.push(run.peak);
+        }
+        assert!(
+            peaks[2] <= peaks[0] + HEAP_SLACK,
+            "{name}: heap grew with the excess, {peaks:?}"
+        );
+    }
+}
+
+#[test]
+fn properties_of_a_file_level_meta_are_counted_in_the_budget() {
+    let _serial = SERIAL.lock().unwrap();
+    let still = test_fixtures::read("heif/plain.heic");
+    let small = boxed(b"xxxx", &[]);
+    let path: Vec<(&[u8; 4], usize)> = vec![(b"meta", 4), (b"iprp", 0), (b"ipco", 0)];
+    let mut peaks = Vec::new();
+    for multiple in MULTIPLES {
+        let count = multiple * TABLE_BUDGET as usize;
+        let bytes = inject_skip(&still, &path, &small, count);
+        let (peak, error, skipped) = item_load(&bytes, budgeted(TABLE_BUDGET));
+        assert!(error.is_none(), "x{multiple}: {error:?}");
+        assert_eq!(skipped.len(), 1, "x{multiple}");
+        peaks.push(peak);
+    }
+    assert!(
+        peaks[2] <= peaks[0] + HEAP_SLACK,
+        "heap grew with the excess: {peaks:?}"
+    );
 }

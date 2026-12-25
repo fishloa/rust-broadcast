@@ -583,13 +583,32 @@ type BudgetedChildren<'a> = (
 );
 
 /// Containers whose children are counted against a [`BoxBudget`].
-const COUNTED_CONTAINERS: [[u8; BOX_TYPE_SIZE]; 17] = [
+const COUNTED_CONTAINERS: [[u8; BOX_TYPE_SIZE]; 20] = [
     *b"moov", *b"trak", *b"mdia", *b"minf", *b"stbl", *b"dinf", *b"edts", *b"mvex", *b"udta",
-    *b"meta", *b"ilst", *b"tref", *b"moof", *b"traf", *b"sinf", *b"schi", *b"mfra",
+    *b"meta", *b"ilst", *b"tref", *b"moof", *b"traf", *b"sinf", *b"schi", *b"mfra", *b"wave",
+    *b"iprp", *b"ipco",
 ];
 
 /// Four-CC of the Meta Box, a FullBox.
 const META_BOX: [u8; BOX_TYPE_SIZE] = *b"meta";
+
+/// Four-CC of the Sample Description Box, a FullBox with an entry count.
+const STSD_BOX: [u8; BOX_TYPE_SIZE] = *b"stsd";
+
+/// Bytes of the Sample Description Box before its first entry: the FullBox
+/// header and the entry count.
+const STSD_PREFIX_SIZE: usize = crate::box_types::FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
+
+/// Where the child boxes of a sample entry can start in its body: after the
+/// sample entry base, after the visual fields, and after the audio fields of
+/// version 0, 1 and 2.
+const ENTRY_CHILDREN_AT: [usize; 5] = [
+    crate::meta_track::SAMPLE_ENTRY_FIXED_LEN,
+    crate::sample_entries::VISUAL_SAMPLE_ENTRY_SIZE,
+    crate::quicktime::sound::V0_FIXED_LEN,
+    crate::quicktime::sound::V1_FIXED_LEN,
+    crate::quicktime::sound::V2_FIXED_LEN,
+];
 
 /// Boxes in `item` and the containers inside it, stopping once the count passes
 /// `stop`. Nothing is allocated.
@@ -600,27 +619,55 @@ pub(crate) fn count_boxes(
 ) -> u64 {
     let mut count = 1u64;
     let four_cc = item.four_cc();
-    if depth == 0 || !COUNTED_CONTAINERS.contains(&four_cc) {
+    if depth == 0 || !(COUNTED_CONTAINERS.contains(&four_cc) || four_cc == STSD_BOX) {
         return count;
     }
-    let body = if four_cc == META_BOX {
-        item.body
-            .get(crate::box_types::FULLBOX_EXTRA_SIZE..)
-            .unwrap_or_default()
-    } else {
-        item.body
+    let skip = match four_cc {
+        META_BOX => crate::box_types::FULLBOX_EXTRA_SIZE,
+        STSD_BOX => STSD_PREFIX_SIZE,
+        _ => 0,
     };
+    let body = item.body.get(skip..).unwrap_or_default();
     for child in crate::box_types::BoxIter::new(body).map_while(core::result::Result::ok) {
-        count = count.saturating_add(count_boxes(
-            &child,
-            depth - 1,
-            stop.map(|stop| stop.saturating_sub(count)),
-        ));
+        let remaining = stop.map(|stop| stop.saturating_sub(count));
+        let inside = if four_cc == STSD_BOX {
+            count_entry_boxes(&child, depth - 1, remaining)
+        } else {
+            count_boxes(&child, depth - 1, remaining)
+        };
+        count = count.saturating_add(inside);
         if stop.is_some_and(|stop| count > stop) {
             break;
         }
     }
     count
+}
+
+/// Boxes in one sample entry and its children. The entry's own fields come
+/// first and their length depends on the entry, so the children are counted
+/// from every offset they can start at and the largest count stands.
+fn count_entry_boxes(entry: &crate::box_types::BoxItem<'_>, depth: u32, stop: Option<u64>) -> u64 {
+    let mut most = 0u64;
+    if depth > 0 {
+        for at in ENTRY_CHILDREN_AT {
+            let mut inside = 0u64;
+            let children = entry.body.get(at..).unwrap_or_default();
+            for child in
+                crate::box_types::BoxIter::new(children).map_while(core::result::Result::ok)
+            {
+                inside = inside.saturating_add(count_boxes(
+                    &child,
+                    depth - 1,
+                    stop.map(|stop| stop.saturating_sub(inside)),
+                ));
+                if stop.is_some_and(|stop| inside > stop) {
+                    break;
+                }
+            }
+            most = most.max(inside);
+        }
+    }
+    most.saturating_add(1)
 }
 
 /// One container's children, walking strictly unless the sink degrades.
