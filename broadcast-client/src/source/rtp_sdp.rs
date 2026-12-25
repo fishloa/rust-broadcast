@@ -152,6 +152,58 @@ fn depacketiser(tracks: &[Declared], limits: RtpStreamLimits) -> RtpStreamDepack
     )
 }
 
+/// The report of one loss `depa` recorded, for every source that reads RTP through an SDP.
+pub(crate) fn loss_damage(depa: &RtpStreamDepacketiser, loss: RtpLossEvent) -> Option<Damage> {
+    let at_time = |damage: Damage, track: TrackId, pts: i64| {
+        let damage = damage.with_track(track);
+        match depa.track_specs().iter().find(|s| s.track_id == track) {
+            Some(spec) => damage.with_media_time(MediaTimeRange::at(spec.timescale, pts)),
+            None => damage,
+        }
+    };
+    Some(match loss {
+        RtpLossEvent::SequenceGap { expected, .. } => Damage::new(
+            DamageKind::MediaUnitDropped,
+            Severity::Degraded,
+            "RTP packet run (lost)",
+        )
+        .with_ordinal(u64::from(expected)),
+        RtpLossEvent::DamagedAccessUnit { .. } => Damage::new(
+            DamageKind::MediaUnitDropped,
+            Severity::Degraded,
+            "access unit (lost after a sequence gap)",
+        ),
+        RtpLossEvent::DroppedAccessUnit { track_id, pts } => at_time(
+            Damage::new(
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "access unit (incomplete)",
+            ),
+            track_id,
+            pts,
+        ),
+        RtpLossEvent::UnprovenAccessUnitStart { track_id, pts } => at_time(
+            Damage::new(
+                DamageKind::MediaUnitDamaged,
+                Severity::Informational,
+                "access unit (what precedes its first slice may be lost)",
+            ),
+            track_id,
+            pts,
+        ),
+        RtpLossEvent::SourcePacketsDiscarded {
+            track_id, packets, ..
+        } => Damage::new(
+            DamageKind::MediaUnitDropped,
+            Severity::Informational,
+            "RTP packets of a source that is not followed",
+        )
+        .with_track(track_id)
+        .with_ordinal(u64::from(packets)),
+        _ => return None,
+    })
+}
+
 impl SdpRtp {
     pub(crate) fn new(
         sdp: &str,
@@ -268,58 +320,9 @@ impl SdpRtp {
     /// says a sequence number never arrived.
     fn take_losses(&mut self) {
         while let Some(loss) = self.depa.poll_loss_event() {
-            let damage = match loss {
-                RtpLossEvent::SequenceGap { expected, .. } => Damage::new(
-                    DamageKind::MediaUnitDropped,
-                    Severity::Degraded,
-                    "RTP packet run (lost)",
-                )
-                .with_ordinal(u64::from(expected)),
-                RtpLossEvent::DamagedAccessUnit { .. } => Damage::new(
-                    DamageKind::MediaUnitDropped,
-                    Severity::Degraded,
-                    "access unit (lost after a sequence gap)",
-                ),
-                RtpLossEvent::DroppedAccessUnit { track_id, pts } => self.at_time(
-                    Damage::new(
-                        DamageKind::MediaUnitDropped,
-                        Severity::Degraded,
-                        "access unit (incomplete)",
-                    ),
-                    track_id,
-                    pts,
-                ),
-                RtpLossEvent::UnprovenAccessUnitStart { track_id, pts } => self.at_time(
-                    Damage::new(
-                        DamageKind::MediaUnitDamaged,
-                        Severity::Informational,
-                        "access unit (what precedes its first slice may be lost)",
-                    ),
-                    track_id,
-                    pts,
-                ),
-                RtpLossEvent::SourcePacketsDiscarded {
-                    track_id, packets, ..
-                } => Damage::new(
-                    DamageKind::MediaUnitDropped,
-                    Severity::Informational,
-                    "RTP packets of a source that is not followed",
-                )
-                .with_track(track_id)
-                .with_ordinal(u64::from(packets)),
-                _ => continue,
-            };
-            self.events.push(Event::Damage(damage));
-        }
-    }
-
-    /// `damage` located at the access unit `pts` of `track`.
-    fn at_time(&self, damage: Damage, track: TrackId, pts: i64) -> Damage {
-        let damage = damage.with_track(track);
-        let specs = self.depa.track_specs();
-        match specs.iter().find(|spec| spec.track_id == track) {
-            Some(spec) => damage.with_media_time(MediaTimeRange::at(spec.timescale, pts)),
-            None => damage,
+            if let Some(damage) = loss_damage(&self.depa, loss) {
+                self.events.push(Event::Damage(damage));
+            }
         }
     }
 

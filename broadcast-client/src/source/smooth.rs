@@ -84,7 +84,6 @@ fn engine_config(url: &Url, config: &Config) -> Result<SmoothClientConfig, Error
         config.isobmff_limits,
         (config.smooth.clone()).with_max_queued_output_bytes(config.output_bound()?),
     )
-    .with_damage_policy(config.damage_policy.clone())
     .with_max_fragment_failures(config.max_segment_failures)
     .with_max_manifest_failures(config.max_key_failures)
     .with_video_quality(QualitySelector::new(move |qualities| {
@@ -312,15 +311,6 @@ impl SmoothSource {
             Output::Retry(retry) => self.schedule_retry(retry),
             Output::Ended => self.events.push_back(Event::Status(Status::Ended)),
             Output::Fatal(error) => {
-                if let SmoothError::Damage(ref refused) = error {
-                    self.events
-                        .push_back(Event::Damage(refused.damage().clone()));
-                    self.events.push_back(Event::Error {
-                        kind: ErrorKind::DamageRefused,
-                        fatal: true,
-                    });
-                    return;
-                }
                 let (kind, fatal) = fatal_error_kind(&error);
                 self.events.push_back(Event::Error { kind, fatal });
             }

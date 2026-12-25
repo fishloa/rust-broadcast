@@ -60,12 +60,10 @@ pub struct Config {
     /// the oldest are released unaligned. Default 256, the value the aligner
     /// used before it became the caller's.
     pub rtp_align_held_samples: usize,
-    /// What each damage report means: `Report` (the default for everything)
-    /// keeps playing and publishes [`crate::Event::Damage`]; `Fail`
-    /// ends the session with a [`transmux::Error::Damage`] carrying the same
-    /// report. The library chooses no policy: this is the caller's decision
-    /// (`docs/API-CONVENTIONS.md` § Best-effort reading). A [`crate::Session`] ignores this field and
-    /// builds every source from [`crate::Config::damage_policy`].
+    /// A second say on each damage report: a [`crate::Session`] of any source refuses a report that
+    /// this policy or [`crate::Config::damage_policy`] refuses, so the stricter one wins and a
+    /// setting made here is never lost. Set [`crate::Config::damage_policy`]: it is the policy of
+    /// the session, and this field is to go in the next breaking release (issue #5170).
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Failed attempts in a row, with no media played in between, after which the session gives up
     /// with one fatal `Event::Error` (`ErrorKind::ReconnectAttemptsExhausted`) instead of retrying.
@@ -234,7 +232,8 @@ impl Config {
         self
     }
 
-    /// Set what each damage report means (see [`Config::damage_policy`]).
+    /// Set the second damage policy (see [`Config::damage_policy`]); prefer
+    /// [`crate::Config::with_damage_policy`].
     #[must_use]
     pub fn with_damage_policy(
         mut self,

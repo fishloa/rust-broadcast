@@ -255,11 +255,9 @@ impl Session {
         if let Some(creds) = userinfo {
             auth.set_credentials(creds);
         }
-        let mut ts_http = config.ts_http.clone();
-        ts_http.damage_policy = config.damage_policy.clone();
         let source = TsHttpSource::with_seed(
             parsed.clone(),
-            ts_http.clone(),
+            config.ts_http.clone(),
             Instant::from_micros(now_us),
             Session::jitter_seed(now_us),
             HoldLimits::from_config(&config),
@@ -290,7 +288,7 @@ impl Session {
         let rtmp = if is_rtmp_scheme {
             Some(Box::new(RtmpSource::new(
                 &parsed,
-                &ts_http,
+                &config.ts_http,
                 config.rtmp_play,
                 config.profile,
                 now_us,
@@ -301,7 +299,7 @@ impl Session {
         let mut rtsp = if is_rtsp_scheme {
             Some(Box::new(RtspSource::new(
                 &parsed,
-                &ts_http,
+                &config.ts_http,
                 config.max_redirects,
                 now,
                 config.loss_event_bound()?,
@@ -977,6 +975,9 @@ impl Session {
     fn feed_released(&mut self, released: crate::source::datagram::Released, now_us: u64) {
         for damage in released.damage {
             self.publish_damage(damage);
+            if self.closed {
+                return;
+            }
         }
         self.feed_payloads(&released.tail, now_us);
         if released.discontinuity {
@@ -992,6 +993,9 @@ impl Session {
             self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
             self.source.on_data(payload, Instant::from_micros(now_us));
             self.drain_source();
+            if self.closed {
+                return;
+            }
             let pcr = self.source.take_last_pcr();
             self.buffer.on_chunk(now_us, payload.len(), pcr);
             let evs = self.buffer.drain();
@@ -1001,23 +1005,26 @@ impl Session {
         }
     }
 
-    /// Hand one report to the caller's policy: publish it, or end the session
-    /// at it with a fatal [`Event::Error`] after the report itself.
+    /// Hand one report to the caller's policy: publish it, or end the session at it. Every report
+    /// of every source comes here and no engine is given a policy of its own, so a refused one
+    /// reads the same everywhere: what was queued before it, the report, one fatal
+    /// [`Event::Error`], and nothing after.
     fn publish_damage(&mut self, damage: broadcast_core::damage::Damage) {
-        let refused = self.config.damage_policy.admit(damage);
+        let refused = self
+            .config
+            .damage_policy
+            .admit(damage)
+            .and_then(|damage| self.config.ts_http.damage_policy.admit(damage));
         match refused {
-            Ok(damage) => self.emit(Event::Damage(damage)),
+            Ok(damage) => self.events.push_back(Event::Damage(damage)),
             Err(error) => {
-                let now = Instant::from_micros(self.now_us);
-                // Closing discards whatever the queue still held, so the
-                // session closes first and the two events a host must see are
-                // queued after it: the report, then the stop.
-                self.close(now);
-                self.emit(Event::Damage(error.damage().clone()));
-                self.emit(Event::Error {
+                self.shut(Instant::from_micros(self.now_us));
+                self.events.push_back(Event::Damage(error.into_damage()));
+                self.events.push_back(Event::Error {
                     kind: crate::events::ErrorKind::DamageRefused,
                     fatal: true,
                 });
+                self.events.seal();
             }
         }
     }
@@ -1413,6 +1420,12 @@ impl Session {
         if self.closed {
             return;
         }
+        self.shut(now);
+        self.events.clear();
+    }
+
+    /// Close every connection and take no more input; the queued events stay.
+    fn shut(&mut self, now: Instant) {
         self.closed = true;
         let mut seen: BTreeSet<ConnId> = BTreeSet::new();
         let mut order: Vec<ConnId> = Vec::new();
@@ -1454,7 +1467,6 @@ impl Session {
         self.conn_auth.clear();
         self.live_conn = None;
         self.clear_read_ahead(now);
-        self.events.clear();
     }
 
     fn flush_rtsp(&mut self) {
@@ -1489,6 +1501,13 @@ impl Session {
     }
 
     fn screen_passthrough(&mut self, mut e: Event) {
+        if self.closed {
+            return;
+        }
+        if let Event::Damage(damage) = e {
+            self.publish_damage(damage);
+            return;
+        }
         self.note_read_ahead(&e);
         match &mut e {
             Event::Tracks(specs) => {
@@ -1597,6 +1616,13 @@ impl Session {
     }
 
     fn emit(&mut self, e: Event) {
+        if self.closed {
+            return;
+        }
+        if let Event::Damage(damage) = e {
+            self.publish_damage(damage);
+            return;
+        }
         self.note_read_ahead(&e);
         match &e {
             Event::Tracks(specs) => {
@@ -1726,7 +1752,9 @@ impl Session {
     }
 
     fn drain_source(&mut self) {
-        while let Some(item) = self.source.poll_item() {
+        while !self.closed
+            && let Some(item) = self.source.poll_item()
+        {
             let Some(e) = item else {
                 self.buffer.on_demux_discontinuity(self.now_us);
                 self.playout.reset();
@@ -1772,7 +1800,9 @@ impl Session {
         for e in evs {
             self.events.push_back(e);
         }
-        while let Some(ta) = self.source.poll_action() {
+        while !self.closed
+            && let Some(ta) = self.source.poll_action()
+        {
             self.map_source_action(ta);
         }
         self.sync_expected();

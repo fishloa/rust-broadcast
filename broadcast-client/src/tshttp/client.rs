@@ -2,7 +2,6 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use core::time::Duration;
 
-use broadcast_core::damage::DamagePolicy;
 use transmux::{DemuxEvent, StreamingTsDemux, TsDemuxLimits};
 
 use crate::tshttp::config::Config;
@@ -19,48 +18,21 @@ pub struct TsHttpClient {
     opens: u64,
     /// The caller's PES unit ceiling, carried across a reconnect's fresh demux.
     ts_demux: TsDemuxLimits,
-    /// The caller's decision about each damage report, kept here so a drain
-    /// applies it without borrowing the event queue as well.
-    damage_policy: DamagePolicy,
 }
 
-/// What one demux drain produced.
-struct Drained {
-    /// At least one sample was produced.
-    sampled: bool,
-    /// The damage policy refused a report: the session stops with this error.
-    refused: bool,
-}
-
-/// Drain `demux` into `events`, applying `policy` to every damage report.
-fn drain_demux(
-    demux: &mut StreamingTsDemux,
-    policy: &DamagePolicy,
-    events: &mut VecDeque<Event>,
-) -> Drained {
-    let mut drained = Drained {
-        sampled: false,
-        refused: false,
-    };
+/// Drain `demux` into `events`; `true` when it produced at least one sample.
+fn drain_demux(demux: &mut StreamingTsDemux, events: &mut VecDeque<Event>) -> bool {
+    let mut sampled = false;
     while let Some(event) = demux.poll_event() {
         match event {
-            DemuxEvent::Damage(damage) => match policy.admit(damage) {
-                Ok(damage) => events.push_back(Event::Damage(damage)),
-                Err(error) => {
-                    // The session stops here: nothing the same drain held back
-                    // is delivered after the refusal.
-                    drained.refused = true;
-                    events.push_back(Event::DemuxError(transmux::Error::Damage(error)));
-                    break;
-                }
-            },
+            DemuxEvent::Damage(damage) => events.push_back(Event::Damage(damage)),
             other => {
-                drained.sampled |= matches!(other, DemuxEvent::Sample { .. });
+                sampled |= matches!(other, DemuxEvent::Sample { .. });
                 events.push_back(Event::Demux(Box::new(other)));
             }
         }
     }
-    drained
+    sampled
 }
 
 impl TsHttpClient {
@@ -78,7 +50,6 @@ impl TsHttpClient {
         seed: u64,
     ) -> Result<Self, super::config::ConfigError> {
         let ts_demux = config.ts_demux;
-        let damage_policy = config.damage_policy.clone();
         let policy = TsHttpPolicy::with_seed(url, config, now, seed)?;
         let opens = policy.open_count();
         Ok(Self {
@@ -86,7 +57,6 @@ impl TsHttpClient {
             demux: StreamingTsDemux::new(ts_demux),
             opens,
             ts_demux,
-            damage_policy,
         })
     }
 
@@ -100,16 +70,9 @@ impl TsHttpClient {
 
     fn flush_demux(&mut self, now: Instant) {
         let finished = self.demux.finish();
-        let drained = drain_demux(
-            &mut self.demux,
-            &self.damage_policy,
-            self.policy.events_mut(),
-        );
-        if drained.sampled {
+        let sampled = drain_demux(&mut self.demux, self.policy.events_mut());
+        if sampled {
             self.policy.on_sample(now);
-        }
-        if drained.refused {
-            self.policy.stop();
         }
         if let Err(error) = finished {
             self.policy.push_event(Event::DemuxError(error));
@@ -148,19 +111,11 @@ impl TsHttpClient {
             return;
         }
         let fed = self.demux.feed(chunk);
-        let drained = drain_demux(
-            &mut self.demux,
-            &self.damage_policy,
-            self.policy.events_mut(),
-        );
-        if drained.refused {
-            self.policy.stop();
-            return;
-        }
+        let sampled = drain_demux(&mut self.demux, self.policy.events_mut());
         if let Err(error) = fed {
             self.policy.push_event(Event::DemuxError(error));
         }
-        self.policy.on_bytes(chunk.len(), now, drained.sampled);
+        self.policy.on_bytes(chunk.len(), now, sampled);
     }
 
     /// Body ended (T7, T8).
@@ -193,21 +148,13 @@ impl TsHttpClient {
     /// Advance timers (T6, T10-T12, T15).
     pub fn on_deadline(&mut self, now: Instant) {
         let demux = &mut self.demux;
-        let damage_policy = &self.damage_policy;
         let mut error = None;
-        let mut refused = false;
         self.policy.on_deadline_with(now, |events| {
             if let Err(e) = demux.finish() {
                 error = Some(e);
             }
-            let drained = drain_demux(demux, damage_policy, events);
-            refused = drained.refused;
-            drained.sampled
+            drain_demux(demux, events)
         });
-        if refused {
-            self.policy.stop();
-            return;
-        }
         if let (Some(error), false) = (error, self.policy.is_ended()) {
             self.policy.push_event(Event::DemuxError(error));
         }

@@ -18,10 +18,10 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use rtsp_runtime::sdp::SdpDescription;
 use rtsp_runtime::v2::{
-    AcceptRanges, Action as ClientAction, Answer, Client, ClientConfig, ClientError,
-    DescribeRequest, Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe,
-    ProbeAction, ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile,
-    Security, SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
+    AcceptRanges, Action as ClientAction, Answer, Client, ClientConfig, DescribeRequest,
+    Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe, ProbeAction,
+    ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile, Security,
+    SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
 };
 use rtsp_runtime::{Method, StatusCode};
 use url::Url;
@@ -202,9 +202,7 @@ impl RtspSource {
 
     fn client_config(&self) -> Option<ClientConfig> {
         let settings = self.version.policy.settings()?;
-        ClientConfig::new(&self.request_url, settings.limits, settings.timings)
-            .ok()
-            .map(|config| config.with_damage_policy(self.damage_policy.clone()))
+        ClientConfig::new(&self.request_url, settings.limits, settings.timings).ok()
     }
 
     fn security(&self) -> Security {
@@ -410,9 +408,7 @@ impl RtspSource {
         }
         self.remember(RtspVersion::V1);
         self.chosen(RtspVersion::V1, reason);
-        let config = rtsp_runtime::RtspClientConfig::new(self.limits)
-            .with_damage_policy(self.damage_policy.clone())
-            .with_initial_cseq(next_cseq);
+        let config = rtsp_runtime::RtspClientConfig::new(self.limits).with_initial_cseq(next_cseq);
         let Ok(mut client) = rtsp_runtime::ClientSession::new(config) else {
             self.invalid_limits();
             return;
@@ -457,32 +453,11 @@ impl RtspSource {
             Wire::V2(engine) => {
                 let result = engine.client.on_data(bytes, now);
                 self.pump_2_0(now, Some(auth));
-                if let Err(error) = result {
-                    self.v2_error(&error, conn, now);
+                if result.is_err() && self.conn == Some(conn) {
+                    self.connection_lost(now);
                 }
                 Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
-        }
-    }
-
-    fn v2_error(&mut self, error: &ClientError, conn: crate::ConnId, now: Instant) {
-        let refused = match error {
-            ClientError::Engine(rtsp_runtime::Error::Damage(refused))
-            | ClientError::Connection(rtsp_runtime::Error::Damage(refused)) => Some(refused),
-            _ => None,
-        };
-        if let Some(refused) = refused.filter(|_| self.phase != Phase::Closed) {
-            self.events
-                .push_back(Event::Damage(refused.damage().clone()));
-            self.events.push_back(Event::Error {
-                kind: ErrorKind::DamageRefused,
-                fatal: true,
-            });
-            self.close();
-            return;
-        }
-        if self.conn == Some(conn) {
-            self.connection_lost(now);
         }
     }
 

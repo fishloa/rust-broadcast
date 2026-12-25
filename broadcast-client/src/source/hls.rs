@@ -150,8 +150,7 @@ impl HlsSource {
                 config.isobmff_limits,
             )
             .with_max_queued_output_bytes(config.output_bound()?)
-            .with_variant_policy(config.variant_policy.clone())
-            .with_damage_policy(config.damage_policy.clone()),
+            .with_variant_policy(config.variant_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
@@ -604,16 +603,6 @@ impl HlsSource {
         false
     }
 
-    /// A damage report the caller's own policy refused: publish the report and
-    /// stop for good, rather than retrying onto the same damage. `true` once
-    /// the source has stopped.
-    fn refused(&mut self, refused: &broadcast_core::damage::DamageError) -> bool {
-        self.events
-            .push_back(Event::Damage(refused.damage().clone()));
-        self.go_fatal(ErrorKind::DamageRefused);
-        true
-    }
-
     fn go_fatal(&mut self, kind: ErrorKind) {
         self.events.push_back(Event::Error { kind, fatal: true });
         self.fatal = true;
@@ -656,10 +645,6 @@ impl HlsSource {
                 if !self.report(ErrorKind::InitDecodeFailed) {
                     self.retry_init_later(now);
                 }
-                return;
-            }
-            if let Err(CoreError::Damage(refused)) = &result {
-                self.refused(refused);
                 return;
             }
             if let Err(e) = &result
@@ -768,10 +753,6 @@ impl HlsSource {
         self.pump_core();
         self.drain_outputs();
         match verdict {
-            Some(Err(CoreError::Damage(refused))) => {
-                self.refused(&refused);
-                return;
-            }
             Some(Ok(FailureVerdict::GiveUp { last })) => {
                 self.give_up(purpose, last);
                 return;

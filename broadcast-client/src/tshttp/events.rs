@@ -60,11 +60,9 @@ pub enum Event {
     Demux(Box<DemuxEvent>),
     /// Content the demuxer skipped, altered or repaired — the one
     /// [`broadcast_core::damage::Damage`] report, delivered in order with the
-    /// events around it. Whether a report also stops the session is the
-    /// caller's
-    /// [`Config::damage_policy`](crate::tshttp::Config::damage_policy); with
-    /// `Fail` the session ends with this report inside
-    /// [`Event::DemuxError`].
+    /// events around it. Whether a report also stops the session is decided by the
+    /// [`Session`](crate::Session), in one place for every source
+    /// ([`crate::Config::damage_policy`]).
     Damage(broadcast_core::damage::Damage),
     /// Stall notice (T11).
     StallNotice {
