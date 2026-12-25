@@ -1555,8 +1555,10 @@ impl RtpStreamDepacketiser {
         }
     }
 
-    /// End the followed source as at [`Self::flush`], without closing the
-    /// timeline, and follow `takeover` with the packets held of it.
+    /// End the followed source as at [`Self::flush`]: every unit it still
+    /// holds comes out first. Its timestamps mean nothing to the source that
+    /// takes over, which follows with the packets held of it on a timeline of
+    /// its own.
     fn take_over(
         st: &mut TrackState,
         loss_events: &mut LossLog,
@@ -1566,14 +1568,18 @@ impl RtpStreamDepacketiser {
         let mut out = Vec::new();
         let mut result = Self::resolve_holes(st, loss_events, track_id, &mut out);
         Self::end_open_unit(st, loss_events, track_id, &mut out, true);
-        result = result.and(Self::deliver_decided(
-            st,
-            loss_events,
-            track_id,
-            &mut out,
-            true,
-        ));
-        let mut samples = derive_dts(st, loss_events, track_id, out, false);
+        result = result
+            .and(Self::deliver_decided(
+                st,
+                loss_events,
+                track_id,
+                &mut out,
+                true,
+            ))
+            .and(Self::drain_pending(st, loss_events, track_id, &mut out));
+        let mut samples = derive_dts(st, loss_events, track_id, out, true);
+        Self::restart_timeline(st, loss_events, track_id);
+        st.dts = DtsDeriver::new(declared_reorder_depth(st.kind, &st.config));
         st.marks_ends = st.boundaries.marks_ends().or(st.marks_ends);
         st.boundaries = UnitBoundaries::new();
         if takeover.resumes {
@@ -1599,6 +1605,26 @@ impl RtpStreamDepacketiser {
             Self::anchor(st, &sr);
         }
         Self::hand_out(st, samples, result)
+    }
+
+    /// Forget what the timestamps so far say: the next source's clock has no
+    /// relation to them (RFC 3550 §5.1), so its units are timed as those of a
+    /// stream's start. Units still waiting for a duration are told dropped.
+    fn restart_timeline(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId) {
+        for p in st.pending.drain(..) {
+            loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
+                track_id,
+                pts: to_ticks(p.unwrapped_ts),
+            });
+        }
+        st.last_unwrapped = None;
+        st.first_unwrapped = None;
+        st.sr_anchor = None;
+        st.reordered = false;
+        st.seen_pts.clear();
+        st.next_seq = 0;
+        st.au_window = 0;
+        st.min_positive_step = None;
     }
 
     /// Declare every hole the reorder buffer still waits for lost.
@@ -1649,12 +1675,6 @@ impl RtpStreamDepacketiser {
             let mut held = Vec::new();
             Self::deliver_decided(st, loss_events, track_id, &mut held, true)?;
             Self::drain_pending(st, loss_events, track_id, &mut held)?;
-            for p in st.pending.drain(..) {
-                loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
-                    track_id,
-                    pts: to_ticks(p.unwrapped_ts),
-                });
-            }
             st.damaged_ts = None;
             st.unusable.clear();
             st.boundaries = UnitBoundaries::new();
@@ -1662,14 +1682,7 @@ impl RtpStreamDepacketiser {
                 st.boundaries
                     .lost(1, Some(marker || timestamp != hdr.timestamp));
             }
-            st.last_unwrapped = None;
-            st.first_unwrapped = None;
-            st.sr_anchor = None;
-            st.reordered = false;
-            st.seen_pts.clear();
-            st.next_seq = 0;
-            st.au_window = 0;
-            st.min_positive_step = None;
+            Self::restart_timeline(st, loss_events, track_id);
             let mut flushed = derive_dts(st, loss_events, track_id, held, true);
             let result = Self::push_all(st, loss_events, track_id, adm.released, &mut out);
             flushed.extend(derive_dts(st, loss_events, track_id, out, false));

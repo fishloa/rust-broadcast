@@ -866,3 +866,225 @@ fn every_packet_sent_is_delivered_or_reported_exactly_once() {
         }
     }
 }
+
+const OLD_UNITS: u32 = 40;
+const NEW_UNITS: u32 = 60;
+const WRAP: u64 = 1 << 32;
+
+/// Wire positions to timestamp positions: video with two reordered pictures
+/// between its references, or in order.
+fn presentation_slot(position: u32, reordered: bool) -> u32 {
+    const GROUP: u32 = 4;
+    const SLOTS: [u32; 4] = [0, 3, 1, 2];
+    if reordered {
+        position / GROUP * GROUP + SLOTS[(position % GROUP) as usize]
+    } else {
+        position
+    }
+}
+
+/// `count` single-packet units of `ssrc`, numbered from `first`, the n-th
+/// stamped `base` plus its presentation slot.
+fn stamped_run(
+    kind: RtpMediaKind,
+    ssrc: u32,
+    first: u32,
+    count: u32,
+    base: u64,
+    reordered: bool,
+) -> Vec<Wire> {
+    let first_seq = u16::try_from(ssrc * 13_001 % 65_536).unwrap();
+    (0..count)
+        .flat_map(|n| {
+            let slot = u64::from(presentation_slot(n, reordered)) * u64::from(step(kind));
+            let stamp = u32::try_from((base + slot) % WRAP).unwrap();
+            unit(kind, ssrc, first_seq, first + n, 1)
+                .into_iter()
+                .map(move |wire| match wire {
+                    Wire::Rtp(mut packet) => {
+                        packet.bytes[4..8].copy_from_slice(&stamp.to_be_bytes());
+                        Wire::Rtp(packet)
+                    }
+                    other => other,
+                })
+        })
+        .collect()
+}
+
+struct Seen {
+    id: UnitId,
+    pts: i64,
+    dts: i64,
+    after: usize,
+}
+
+fn trace(kind: RtpMediaKind, wire: &[Wire]) -> (Vec<Seen>, usize) {
+    let mut depacketiser = depacketiser(kind, limits());
+    let mut seen = Vec::new();
+    let mut note = |samples: Vec<transmux::Sample>, after: usize| {
+        for sample in samples {
+            let marks = marks(kind, &sample.data);
+            let timing = sample.timing.unwrap();
+            seen.push(Seen {
+                id: UnitId {
+                    ssrc: u32::from(marks[0][0]) - 1,
+                    unit: (u32::from(marks[0][1]) - 1) * DIGIT + u32::from(marks[0][2]) - 1,
+                },
+                pts: timing.pts().unwrap(),
+                dts: timing.dts().unwrap(),
+                after,
+            });
+        }
+    };
+    let mut pushed = 0;
+    for event in wire {
+        if let Wire::Rtp(packet) = event {
+            pushed += 1;
+            note(depacketiser.push(TRACK, &packet.bytes).unwrap(), pushed);
+        }
+    }
+    note(depacketiser.flush(TRACK).unwrap(), pushed + 1);
+    (seen, pushed)
+}
+
+struct Change {
+    name: &'static str,
+    old_start: fn() -> u64,
+    new_base: fn(old_last: u64) -> u64,
+}
+
+const CHANGES: [Change; 8] = [
+    Change {
+        name: "a little earlier",
+        old_start: || 10_000_000,
+        new_base: |last| last - 30_000,
+    },
+    Change {
+        name: "far earlier",
+        old_start: || 10_000_000,
+        new_base: |last| (last + WRAP - 1_500_000_000) % WRAP,
+    },
+    Change {
+        name: "a little later",
+        old_start: || 10_000_000,
+        new_base: |last| last + 30_000,
+    },
+    Change {
+        name: "far later",
+        old_start: || 10_000_000,
+        new_base: |last| last + 1_500_000_000,
+    },
+    Change {
+        name: "after a wrap it did not reach",
+        old_start: || WRAP - 200_000,
+        new_base: |_| 5_000,
+    },
+    Change {
+        name: "before a wrap the old one passed",
+        old_start: || WRAP - 60_000,
+        new_base: |_| WRAP - 300_000,
+    },
+    Change {
+        name: "a little later across a wrap",
+        old_start: || WRAP - 130_000,
+        new_base: |last| (last + 20_000) % WRAP,
+    },
+    Change {
+        name: "a little earlier, before a wrap",
+        old_start: || WRAP - 90_000,
+        new_base: |last| (last + WRAP - 40_000) % WRAP,
+    },
+];
+
+/// How many packets after the one that completed each unit it came out, for the
+/// units numbered from `first_unit`, after `before` packets of others.
+fn lags(seen: &[Seen], first_unit: u32, before: u32) -> Vec<(UnitId, usize)> {
+    seen.iter()
+        .filter(|s| s.id.unit >= first_unit)
+        .map(|s| {
+            let fed = usize::try_from(s.id.unit - first_unit + before).unwrap() + 1;
+            (s.id, s.after.saturating_sub(fed))
+        })
+        .collect()
+}
+
+/// What is wrong, if anything, with the way `kind` leaves one source for another.
+fn change_problems(kind: RtpMediaKind, reordered: bool, change: &Change) -> Vec<String> {
+    let context = format!("{kind:?} reordered {reordered}, {}", change.name);
+    let mut problems = Vec::new();
+    let old_start = (change.old_start)();
+    let old_last = old_start + u64::from(OLD_UNITS - 1) * u64::from(step(kind));
+    let new_base = (change.new_base)(old_last % WRAP);
+    let old = stamped_run(kind, 1, 0, OLD_UNITS, old_start, reordered);
+    let new = stamped_run(kind, 2, OLD_UNITS, NEW_UNITS, new_base, reordered);
+    let (alone, _) = trace(kind, &new);
+    let mut wire = old;
+    wire.extend(new);
+    let (seen, _) = trace(kind, &wire);
+
+    let first_new = seen
+        .iter()
+        .position(|s| s.id.ssrc == 2)
+        .unwrap_or(seen.len());
+    if seen[first_new..].iter().any(|s| s.id.ssrc != 2) || first_new != OLD_UNITS as usize {
+        problems.push(format!(
+            "{context}: the old source's units do not all come out first"
+        ));
+    }
+    let new_seen = &seen[first_new..];
+    if new_seen.len() != alone.len() {
+        problems.push(format!(
+            "{context}: {} units came out, {} alone",
+            new_seen.len(),
+            alone.len()
+        ));
+        return problems;
+    }
+    if let Some((got, want)) = new_seen
+        .iter()
+        .zip(&alone)
+        .find(|(got, want)| (got.id, got.pts, got.dts) != (want.id, want.pts, want.dts))
+    {
+        problems.push(format!(
+            "{context}: {:?} is timed pts {} dts {}, as a stream's start pts {} dts {}",
+            got.id, got.pts, got.dts, want.pts, want.dts
+        ));
+    }
+    let takeover = new_seen.iter().map(|s| s.after).min().unwrap_or(0);
+    let start_lag = lags(&alone, OLD_UNITS, 0)
+        .into_iter()
+        .map(|(_, lag)| lag)
+        .max()
+        .unwrap_or(0);
+    let held = lags(&seen, OLD_UNITS, OLD_UNITS)
+        .into_iter()
+        .filter(|(id, _)| usize::try_from(id.unit).unwrap() + 1 >= takeover)
+        .map(|(_, lag)| lag)
+        .max()
+        .unwrap_or(0);
+    if held > start_lag {
+        problems.push(format!(
+            "{context}: a unit is held for {held} packets, a stream's start holds {start_lag}"
+        ));
+    }
+    problems
+}
+
+/// A change of source starts a timeline of its own: what the old source holds
+/// comes out first, and the new source is timed, and held back, as a stream
+/// that begins, whichever way its clock moved.
+#[test]
+fn a_change_of_source_starts_a_new_timeline() {
+    let mut problems = Vec::new();
+    for kind in KINDS {
+        for reordered in [false, true] {
+            if reordered && kind == RtpMediaKind::Aac {
+                continue;
+            }
+            for change in &CHANGES {
+                problems.extend(change_problems(kind, reordered, change));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
