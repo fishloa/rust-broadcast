@@ -24,8 +24,8 @@ use super::{Server, wide};
 use crate::StatusCode;
 use crate::start_version::Family;
 use crate::v2::{
-    CSeq, HeaderLimits, HeaderName, MediaRange, Reading, RtpInfo, Session as SessionHeader,
-    SessionEnd, SessionEvent, TerminateReason,
+    CSeq, HeaderLimits, HeaderName, MediaRange, Reading, RtpInfo, Security,
+    Session as SessionHeader, SessionEnd, SessionEvent, TerminateReason,
 };
 
 /// A request that is about to be written.
@@ -240,8 +240,8 @@ impl Server {
     /// # Errors
     /// Nothing was sent and nothing has changed. [`ServerError::UnknownSession`],
     /// [`ServerError::NoConnection`], in which case [`forget`](Self::forget) ends it without telling,
-    /// [`ServerError::NoWallClock`] for a `reason` with a time, and [`ServerError::Limit`] and
-    /// [`ServerError::NumbersUsedUp`] as for [`notify`](Self::notify).
+    /// [`ServerError::NoWallClock`] for a `reason` with a time, and [`ServerError::NumbersUsedUp`].
+    /// Never [`ServerError::Limit`]: however little a client answers, its sessions can be ended.
     pub fn terminate(
         &mut self,
         session: SessionHandle,
@@ -301,9 +301,16 @@ impl Server {
     fn reach(&self, session: SessionHandle) -> Result<(ConnectionId, &Session), ServerError> {
         let entry = self.sessions.get(&session);
         let entry = entry.ok_or(ServerError::UnknownSession(session))?;
+        let entry_security = entry.security;
         let is_reachable = |connection: &ConnectionId| {
             let connection = self.connections.get(connection);
-            connection.is_some_and(super::connection::Connection::is_reachable)
+            // §19.3.1: what is about a session made over TLS goes over TLS, or not at all.
+            let is_safe = |entry: &&super::connection::Connection| {
+                entry.security == Security::Tls || entry_security != Security::Tls
+            };
+            connection
+                .filter(is_safe)
+                .is_some_and(super::connection::Connection::is_reachable)
         };
         let connection = entry.connection.filter(is_reachable);
         let connection = connection.ok_or(ServerError::NoConnection(session))?;
@@ -347,6 +354,9 @@ impl Server {
             request = request.header(name, value);
         }
         let bytes = crate::client::serialize(&Message::from(request.build(Vec::new())))?;
+        if outline.method == ServerMethod::Teardown {
+            self.displace(connection);
+        }
 
         let id = ServerRequestId(self.next_request);
         self.next_request += 1;
@@ -356,6 +366,7 @@ impl Server {
             session: outline.session,
             consequence: outline.consequence,
             waits_since: now,
+            sent_at: now,
         };
         if let Some(entry) = self.connections.get_mut(&connection) {
             entry.next_cseq = cseq.next();
@@ -366,25 +377,30 @@ impl Server {
         Ok(id)
     }
 
-    /// A TEARDOWN does not count in its session: it is the last request there is, and has to be
-    /// possible when a client answers nothing.
+    /// Whether there is room for a request. A TEARDOWN has its own, which is always there: see
+    /// [`displace`](Self::displace).
     fn check_room(
         &self,
         unanswered: &BTreeMap<CSeq, Unanswered>,
         outline: &Outline,
     ) -> Result<(), LimitExceeded> {
         const REQUESTS: &str = "unanswered requests";
+        if outline.method == ServerMethod::Teardown {
+            return Ok(());
+        }
         let limits = &self.config.limits;
-        let session = outline
-            .session
-            .filter(|_| outline.method != ServerMethod::Teardown);
-        let own = |entry: &&Unanswered| session.is_some() && entry.session == session;
+        let others = || {
+            let all = unanswered.values();
+            all.filter(|entry| entry.method != ServerMethod::Teardown)
+        };
+        let own =
+            |entry: &&Unanswered| outline.session.is_some() && entry.session == outline.session;
         let counts = [
             (
-                unanswered.values().filter(own).count(),
+                others().filter(own).count(),
                 limits.max_unanswered_requests_per_session,
             ),
-            (unanswered.len(), limits.max_unanswered_requests()),
+            (others().count(), limits.max_unanswered_requests()),
         ];
         match counts.into_iter().find(|(count, limit)| count >= limit) {
             Some((count, limit)) => {
@@ -392,6 +408,25 @@ impl Server {
                 Err(LimitExceeded::new(REQUESTS, wide(limit), value))
             }
             None => Ok(()),
+        }
+    }
+
+    /// Makes room for a TEARDOWN by giving up the oldest one. Its session is over whatever the client
+    /// says, so nothing depends on the answer.
+    fn displace(&mut self, connection: ConnectionId) {
+        let most = self.config.limits.max_unanswered_requests_per_session;
+        let Some(entry) = self.connections.get_mut(&connection) else {
+            return;
+        };
+        let teardowns = entry.unanswered.iter();
+        let teardowns = teardowns.filter(|(_, entry)| entry.method == ServerMethod::Teardown);
+        if teardowns.clone().count() < most {
+            return;
+        }
+        let oldest = teardowns.min_by_key(|(_, entry)| entry.request);
+        let oldest = oldest.map(|(cseq, _)| *cseq);
+        if let Some(oldest) = oldest.and_then(|cseq| entry.unanswered.remove(&cseq)) {
+            self.tell_unanswered(connection, &oldest, NoAnswer::Displaced);
         }
     }
 
@@ -468,8 +503,9 @@ impl Server {
         if entry.answer_due(&timings).is_none_or(|due| due > now) {
             return false;
         }
+        let is_stopped = entry.stopped_at.is_some();
         let is_late = |_: &CSeq, request: &mut Unanswered| {
-            let due = request.waits_since.checked_add(timings.response_timeout);
+            let due = request.due(&timings, is_stopped);
             due.is_some_and(|due| due <= now)
         };
         let late: Vec<_> = entry.unanswered.extract_if(.., is_late).collect();

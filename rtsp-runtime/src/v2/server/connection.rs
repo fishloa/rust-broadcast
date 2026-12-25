@@ -221,6 +221,21 @@ pub(super) struct Unanswered {
     pub(super) consequence: Consequence,
     /// From when its time counts.
     pub(super) waits_since: Instant,
+    pub(super) sent_at: Instant,
+}
+
+impl Unanswered {
+    /// When it has waited too long. While the host was asked to stop reading an answer cannot come, so
+    /// only the limit counts, which a client cannot move.
+    pub(super) fn due(&self, timings: &Rtsp2ServerTimings, is_stopped: bool) -> Option<Instant> {
+        let limit = self.sent_at.checked_add(timings.response_limit);
+        let timeout = self.waits_since.checked_add(timings.response_timeout);
+        timeout
+            .filter(|_| !is_stopped)
+            .into_iter()
+            .chain(limit)
+            .min()
+    }
 }
 
 pub(super) struct Connection {
@@ -387,15 +402,13 @@ impl Connection {
         is_idle.then(|| self.active_at.checked_add(timings.linger))?
     }
 
-    /// When the first request of the server has waited too long. While the host was asked to stop
-    /// reading an answer cannot come, and nobody can be blamed for that.
+    /// When the first request of the server has waited too long.
     pub(super) fn answer_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
-        if self.stopped_at.is_some() {
-            return None;
-        }
+        let is_stopped = self.stopped_at.is_some();
         let waiting = self.unanswered.values();
-        let first = waiting.map(|request| request.waits_since).min()?;
-        first.checked_add(timings.response_timeout)
+        waiting
+            .filter_map(|request| request.due(timings, is_stopped))
+            .min()
     }
 
     /// The answers can come again, and the time when they could not does not count.

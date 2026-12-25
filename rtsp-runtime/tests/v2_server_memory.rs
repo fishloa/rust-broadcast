@@ -182,52 +182,52 @@ fn never_answers() {
     assert!(host.wakes <= 600, "{} wakes", host.wakes);
 }
 
-/// §10.4 has a requester wait after a 100, so a client can keep a notice open, but not the server busy.
+/// §10.4 has a requester wait after a 100, so a client can keep a notice open, but neither for longer than
+/// the caller allows nor the server busy.
 fn puts_off_for_ever() {
+    const LIMIT: u32 = 60;
     let mut host = Host::new(limits());
     let (session, id) = host.playing();
     let keep_alive = format!("SET_PARAMETER {STREAM} RTSP/2.0\r\nCSeq: 3\r\nSession: {id}\r\n\r\n");
-    let now = host.now;
-    host.server.notify(session, &ended(), now).unwrap();
-    host.drain();
     let before = ALLOC.live();
-    for _ in 0..3_000 {
-        host.pass(9 * SECOND);
-        host.send("RTSP/2.0 100 Continue\r\nCSeq: 0\r\n\r\n");
-        host.send(&keep_alive);
-        assert_eq!(host.drain(), 0);
+    for cseq in 0..500 {
+        let now = host.now;
+        host.server.notify(session, &ended(), now).unwrap();
+        host.drain();
+        for _ in 0..LIMIT / 9 {
+            host.pass(9 * SECOND);
+            host.send(&format!("RTSP/2.0 100 Continue\r\nCSeq: {cseq}\r\n\r\n"));
+            host.send(&keep_alive);
+            assert_eq!(host.drain(), 0);
+        }
+        host.pass(LIMIT % 9 * SECOND);
+        assert_eq!(host.drain(), 1, "given up at the limit");
     }
     assert!(ALLOC.live() <= before + PER_REQUEST);
-    assert_eq!(host.wakes, 0);
+    assert_eq!(host.wakes, 500);
 }
 
-/// The client makes a session, the host ends it, and the client says nothing to that.
+/// The client makes a session, the host ends it, and the client says nothing to that. Every one of them
+/// can be ended, and what waits for its answer is what the caller allows.
 fn is_terminated_again_and_again() {
     let mut host = Host::new(limits());
     let reason = TerminateReason::new(TerminateCause::ServerAdmin);
-    let most = limits().max_sessions_per_connection + 1;
-    let most = most * limits().max_unanswered_requests_per_session;
+    let most = limits().max_unanswered_requests_per_session;
     let before = ALLOC.live();
-    let mut ended = 0;
-    let mut refused = 0;
+    let mut outcomes = 0;
     for _ in 0..5_000 {
         let (session, _) = host.set_up();
-        let now = host.now;
-        match host.server.terminate(session, &reason, now) {
-            Ok(_) => ended += 1,
-            // Too much is unanswered: the host ends it without telling.
-            Err(_) => {
-                refused += 1;
-                host.server.forget(session, now).unwrap();
-            }
-        }
-        host.pass(Duration::from_millis(100));
         host.drain();
+        let now = host.now;
+        host.server.terminate(session, &reason, now).unwrap();
+        host.pass(Duration::from_millis(100));
+        // The end of the session, and what became of an older request.
+        outcomes += host.drain() - 1;
         let held = ALLOC.live().saturating_sub(before);
-        assert!(held <= most * PER_REQUEST, "{held} bytes held");
+        assert!(held <= (most + 4) * PER_REQUEST, "{held} bytes held");
         assert_eq!(host.server.sessions().count(), 0);
     }
-    assert!(ended > 1_000 && refused > 1_000, "{ended} {refused}");
+    assert_eq!(outcomes, 5_000 - most);
 }
 
 /// Answers nobody waits for, in one piece as large as the server takes and byte by byte.

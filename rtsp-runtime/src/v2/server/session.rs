@@ -8,8 +8,8 @@ use url::Url;
 use super::event::{ConnectionId, Requester, StreamHandle, Ticket};
 use crate::lex::scan;
 use crate::v2::{
-    AcceptRanges, CSeq, MediaProperties, RangeFormat, Route, Scale, SessionEvent, SessionState,
-    SessionToken, Target, TransportSpec,
+    AcceptRanges, CSeq, MediaProperties, RangeFormat, Route, Scale, Security, SessionEvent,
+    SessionState, SessionToken, Target, TransportSpec,
 };
 use crate::{RTSP_DEFAULT_PORT, RTSPS_DEFAULT_PORT};
 
@@ -69,6 +69,8 @@ pub(super) struct Session {
     pub(super) control: Option<Url>,
     /// Who made it.
     pub(super) owner: Requester,
+    /// What protected the connection it was made over.
+    pub(super) security: Security,
     /// The connection it was made over, which may be gone.
     pub(super) made_on: ConnectionId,
     /// When the client showed last that it is there (§10.5).

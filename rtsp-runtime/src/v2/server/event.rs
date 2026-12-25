@@ -470,11 +470,16 @@ broadcast_core::impl_spec_display!(ConnectionEnd);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum NoAnswer {
     /// The client took longer than
-    /// [`Rtsp2ServerTimings::response_timeout`](super::Rtsp2ServerTimings::response_timeout). The
+    /// [`Rtsp2ServerTimings::response_timeout`](super::Rtsp2ServerTimings::response_timeout), or put the
+    /// answer off for [`response_limit`](super::Rtsp2ServerTimings::response_limit). The
     /// connection goes on, except after a request that ends it.
     TimedOut,
     /// The connection ended.
     ConnectionEnded,
+    /// A TEARDOWN whose answer nobody waits for any more, because more of them followed than
+    /// [`Rtsp2ServerLimits::max_unanswered_requests_per_session`](super::Rtsp2ServerLimits::max_unanswered_requests_per_session)
+    /// allows. The session it was about is over all the same.
+    Displaced,
 }
 
 impl NoAnswer {
@@ -484,6 +489,7 @@ impl NoAnswer {
         match self {
             Self::TimedOut => "timed out",
             Self::ConnectionEnded => "connection ended",
+            Self::Displaced => "displaced",
         }
     }
 }
@@ -517,7 +523,8 @@ pub enum ServerError {
     #[error("stream {0} does not play")]
     NotPlaying(StreamHandle),
     /// There is no connection to send a request of this session over, or the client reads no more
-    /// requests on it. Nothing was sent, and nothing will be (RFC 7826 §10.2).
+    /// requests on it, or the session was made over TLS and is controlled over a connection without
+    /// (RFC 7826 §19.3.1). Nothing was sent, and nothing will be (RFC 7826 §10.2).
     #[error("session {0} has no connection")]
     NoConnection(SessionHandle),
     /// The server or the client is about to close the connection.

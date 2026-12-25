@@ -18,7 +18,8 @@ use super::{ConnectionId, Server};
 use crate::StatusCode;
 use crate::v2::{
     AcceptRanges, CSeq, Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat,
-    Route, Scale, SessionEnd, SessionEvent, SessionState, Target, TimeRange, TransportSpec,
+    Route, Scale, Security, SessionEnd, SessionEvent, SessionState, Target, TimeRange,
+    TransportSpec,
 };
 
 /// What an answer does once it is known to fit.
@@ -352,6 +353,8 @@ impl Server {
         now: Instant,
     ) {
         if let Some(token) = token {
+            let security = self.connections.get(&connection);
+            let security = security.map_or(Security::Plain, |entry| entry.security);
             self.tokens.insert(token.clone(), ask.session);
             let session = Session {
                 token,
@@ -359,6 +362,7 @@ impl Server {
                 streams: Vec::new(),
                 aggregate: answer.aggregate.as_ref().map(canonical),
                 owner: ask.requester.clone(),
+                security,
                 made_on: connection,
                 control: answer.aggregate.clone(),
                 heard_at: now,

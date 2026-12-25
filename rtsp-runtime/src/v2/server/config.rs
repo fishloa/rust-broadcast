@@ -102,7 +102,8 @@ pub struct Rtsp2ServerLimits {
     /// Most requests of the server to the client that wait for their answer, in one session. Another
     /// is refused. A connection has as many again for each of the sessions that
     /// `max_sessions_per_connection` allows, and once more for what is about no session or about one
-    /// that is over.
+    /// that is over. TEARDOWN has as many of its own and is never refused: one more gives up the oldest
+    /// ([`NoAnswer::Displaced`](super::NoAnswer::Displaced)).
     pub max_unanswered_requests_per_session: usize,
     /// The bounds on the parameters in the body of a request (RFC 7826 App. F).
     pub parameters: ParameterLimits,
@@ -209,7 +210,7 @@ impl Rtsp2ServerLimits {
         self
     }
 
-    /// Most unanswered requests on one connection.
+    /// Most unanswered requests on one connection, without the TEARDOWNs.
     pub(super) const fn max_unanswered_requests(&self) -> usize {
         let shares = self.max_sessions_per_connection.saturating_add(1);
         self.max_unanswered_requests_per_session
@@ -252,6 +253,9 @@ const LINGER_RFC7826: Duration = Duration::from_secs(10);
 
 /// RFC 7826 §10.4: a requester waits at least 10 seconds for a response.
 const RESPONSE_TIMEOUT_RFC7826: Duration = Duration::from_secs(10);
+/// RFC 7826 has no bound for a client that puts an answer off, by 100 (Continue) or by keeping the server
+/// from reading it. This is the time after which §18.49 lets a server give up a session.
+const RESPONSE_LIMIT_RFC7826: Duration = DEFAULT_SESSION_TIMEOUT;
 /// RFC 7826 §10.5: the timeout is all that the server waits for a sign of life. It has no grace.
 const SESSION_GRACE_RFC7826: Duration = Duration::ZERO;
 
@@ -268,6 +272,10 @@ pub struct Rtsp2ServerTimings {
     /// How long the client may take to answer a request of the server, or to follow an interim answer
     /// to a PLAY_NOTIFY up.
     pub response_timeout: Duration,
+    /// How long the answer to a request of the server may take in all, from when the request was sent.
+    /// `response_timeout` begins again with an interim answer to a PLAY_NOTIFY and does not go on while
+    /// the reading is stopped, and a client can bring about both. This goes on whatever happens.
+    pub response_limit: Duration,
     /// How much longer than its timeout a session is kept without a sign of life, for one that was sent
     /// in time and is late. It may be zero.
     pub session_grace: Duration,
@@ -282,6 +290,7 @@ impl Rtsp2ServerTimings {
             message_timeout: MESSAGE_TIMEOUT_RFC7826,
             linger: LINGER_RFC7826,
             response_timeout: RESPONSE_TIMEOUT_RFC7826,
+            response_limit: RESPONSE_LIMIT_RFC7826,
             session_grace: SESSION_GRACE_RFC7826,
         }
     }
@@ -314,6 +323,13 @@ impl Rtsp2ServerTimings {
         self
     }
 
+    /// Replace [`Self::response_limit`].
+    #[must_use]
+    pub const fn with_response_limit(mut self, response_limit: Duration) -> Self {
+        self.response_limit = response_limit;
+        self
+    }
+
     /// Replace [`Self::session_grace`].
     #[must_use]
     pub const fn with_session_grace(mut self, session_grace: Duration) -> Self {
@@ -327,6 +343,7 @@ impl Rtsp2ServerTimings {
             (self.message_timeout, "message_timeout"),
             (self.linger, "linger"),
             (self.response_timeout, "response_timeout"),
+            (self.response_limit, "response_limit"),
         ];
         match times.into_iter().find(|(time, _)| time.is_zero()) {
             Some((_, field)) => Err(crate::Error::InvalidLimits { field }),

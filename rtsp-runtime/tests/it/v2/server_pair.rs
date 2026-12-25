@@ -27,6 +27,8 @@ const STEPS: usize = 250;
 const NOON: &str = "2026-12-24T12:00:00Z";
 /// §10.4, for either side.
 const RESPONSE_TIMEOUT: u64 = 10;
+/// The design: how long an answer may take in all, whatever the client does.
+const RESPONSE_LIMIT: u64 = 60;
 /// The requests of the test itself, which the client does not know of, and those that the server does
 /// not know of.
 const FOREIGN: u32 = 500_000;
@@ -46,6 +48,17 @@ enum Asked {
     TeardownAll,
 }
 
+/// Such a request, and what decides how long it waits.
+#[derive(Debug, Clone, Copy)]
+struct Open {
+    what: Asked,
+    /// The session it is about.
+    session: Option<usize>,
+    /// Since when its time counts, and since when there is no way around it.
+    since: u64,
+    sent: u64,
+}
+
 /// One connection as the server has it.
 #[derive(Debug, Default)]
 struct Line {
@@ -57,8 +70,7 @@ struct Line {
     is_leaving: bool,
     /// Requests that were delivered and not answered.
     waiting: VecDeque<(u32, Request, usize)>,
-    /// With the session it is about, and when it was sent.
-    asked: BTreeMap<u32, (Asked, Option<usize>, u64)>,
+    asked: BTreeMap<u32, Open>,
     /// How many requests went out.
     sent: u32,
     /// How the server has to close it.
@@ -135,12 +147,14 @@ impl Referee {
         let late: Vec<_> = self
             .lines
             .iter_mut()
-            .filter(|(_, line)| line.stopped_at.is_none())
             .flat_map(|(connection, line)| {
-                let late = line
-                    .asked
-                    .extract_if(.., |_, (_, _, at)| now - *at >= RESPONSE_TIMEOUT);
-                late.map(|(_, (asked, _, _))| (*connection, asked))
+                let is_read = line.stopped_at.is_none();
+                let is_late = move |_: &u32, open: &mut Open| {
+                    is_read && now - open.since >= RESPONSE_TIMEOUT
+                        || now - open.sent >= RESPONSE_LIMIT
+                };
+                let late = line.asked.extract_if(.., is_late);
+                late.map(|(_, open)| (*connection, open.what))
             })
             .collect();
         for (connection, asked) in late {
@@ -525,7 +539,7 @@ impl World {
                     let clock = self.referee.model.clock;
                     let since = line.stopped_at.take().unwrap();
                     let asked = line.asked.values_mut();
-                    asked.for_each(|(_, _, at)| *at += clock - since.max(*at));
+                    asked.for_each(|open| open.since += clock - since.max(open.since));
                     self.say(format!("the server reads {connection} again"));
                 }
                 other => panic!("{other:?}"),
@@ -691,7 +705,7 @@ impl World {
         if bytes.starts_with(b"RTSP/") {
             let got = read_all(&bytes).0.remove(0);
             let line = self.referee.lines.get_mut(&number).unwrap();
-            if let Some((asked, _, _)) = line.asked.remove(&got.cseq()) {
+            if let Some(Open { what: asked, .. }) = line.asked.remove(&got.cseq()) {
                 match asked {
                     Asked::TeardownAll => self.referee.agreed(number, asked),
                     _ if got.status == 200 => self.referee.agreed(number, asked),
@@ -1085,7 +1099,7 @@ impl World {
             // §10.2: ten for a session.
             Err(ServerError::Limit(_)) => {
                 let line = &self.referee.lines[&connection.unwrap()];
-                let own = line.asked.values().filter(|(_, of, _)| *of == Some(at));
+                let own = line.asked.values().filter(|open| open.session == Some(at));
                 assert_eq!(own.count(), 10);
             }
             Err(other) => panic!("{other:?}"),
@@ -1115,7 +1129,20 @@ impl World {
         let line = self.referee.lines.get_mut(&number).unwrap();
         // The numbers of a connection count from 0 (§18.20).
         let cseq = line.next_cseq();
-        line.asked.insert(cseq, (asked, session, clock));
+        let open = Open {
+            what: asked,
+            session,
+            since: clock,
+            sent: clock,
+        };
+        // The design: the oldest TEARDOWN makes room for one more than ten.
+        let teardowns = line.asked.iter();
+        let teardowns = teardowns.filter(|(_, open)| open.what == Asked::Teardown);
+        let teardowns: Vec<_> = teardowns.map(|(cseq, _)| *cseq).collect();
+        if matches!(asked, Asked::Teardown | Asked::TeardownAll) && teardowns.len() >= 10 {
+            line.asked.remove(&teardowns[0]);
+        }
+        line.asked.insert(cseq, open);
     }
 
     /// The host sends a packet of every stream that plays, which the client only counts.

@@ -78,7 +78,8 @@ Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): cl
   Inputs: `on_accept(conn, peer, security, now)`, `on_data(conn, bytes, now)`, `on_closed(conn, now)`. `security` is
   there because Basic and Bearer may come over TLS only (§19.1). The host names connections; sessions and streams have
   handles of the server's, so that the identifier on the wire, which is a secret, is in no event. Each question says who
-  asks (`Requester`: the peer, and the user if there is a verifier). A URI in an event hides its query in `Debug`, because
+  asks (`Requester`: the peer, and the user if there is a verifier). No `Debug` output of either engine prints a message
+  body or the value of a parameter, only how long it is. A URI in an event hides its query in `Debug`, because
   a signed URL has its signature there.
 - The server answers protocol questions itself. For DESCRIBE, SETUP, PLAY, PAUSE and parameters it emits an event with a
   request handle, and the host replies through typed answers (`SetupAnswer`, `PlayAnswer`, ...). Their constructors take
@@ -355,7 +356,7 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   (§10.2). When the queue is full the engine scans past the requests that are not taken up yet, by their
   `Content-Length`, takes the responses out from between them, and leaves the requests and frames where they are. It does
   so up to `max_inbound_bytes`, and only there does the reading stop. The time an answer has does not count while it is
-  stopped, since none can come.
+  stopped, since none can come, up to `response_limit`.
 - **Admission.** Everything that decides whether a request is let in is in its head: `CSeq`, the URI, `Timestamp` and the
   credentials. So the engine decides when the head is complete, and passes over the body of a request it refuses without
   keeping it. A stranger can make it hold one head. No verifier here needs the body: they do not offer `qop=auth-int`.
@@ -377,7 +378,10 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
 - **Their answers** are paired by number on the connection the request went to, and each request has exactly one outcome,
   `Answered` with the status or `Unanswered`. No answer within `response_timeout` (§10.4) is `Unanswered`, and the
   connection goes on: closing it would hurt its other sessions, so that is the host's. A 100 gives a PLAY_NOTIFY its whole
-  time again, and no other request, or a client could put a REDIRECT off for ever. An answer that is late, comes twice or
+  time again, and no other request. Whatever a client does, `response_limit` from when the request was sent is the end:
+  interim answers do not move it, nor does a client that asks so much that the reading is stopped nearly all the time,
+  which would put a REDIRECT off for ever otherwise. The RFC has no number for it; the preset has the 60 seconds after
+  which §18.49 lets a server give up a session. An answer that is late, comes twice or
   has a wrong number is `Damage`. One in RTSP/1.0 is taken, and reported, because GStreamer has no other.
 - **What the answers change.** A TEARDOWN has ended the session when it is sent, whatever the client says. An immediate
   REDIRECT ends it with the 2xx (§13.10), and also without an answer, as §13.10 allows "against misbehaving clients"; a
@@ -388,7 +392,11 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   "all sessions and pending requests being managed via the connection"). After a `TEARDOWN *` nothing the client asks is
   answered, and a session it names there ends too.
 - **How many** requests may be unanswered is the caller's, for a session and, from that, for a connection. A TEARDOWN
-  counts for the connection only, so that a session of a client that answers nothing can still be ended.
+  has as many places of its own and is never refused, so that a session of a client that answers nothing, or puts every
+  notice off, can still be ended. One more than that gives up the oldest TEARDOWN (`NoAnswer::Displaced`): its session is
+  over whatever the client says.
+- **Over TLS or not at all (§19.3.1).** What is about a session that was made over TLS is only sent over TLS. When its
+  client used it last over a connection without, the call fails as it does without a connection.
 - **Bodies (§5.3, §9.2).** We always send `Content-Type` and `Content-Length` with a body. A server answers 415 to an
   unsupported parameter format, a missing `Content-Type` or a `Content-Encoding` (§18.15), and discards an unexpected
   body.
@@ -451,7 +459,7 @@ timeout (§10.4); its one named preset cites that section.
 `Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection, queued requests
 and unanswered requests to the client, and the `ParameterLimits`. Its presets have their own numbers for sessions, head,
 message and backlog, which follow the profile: a client talks to one server and a server to thousands of clients.
-`Rtsp2ServerTimings` has the 100 Continue interval and the response timeout (§10.4), the time for the next part of a
+`Rtsp2ServerTimings` has the 100 Continue interval, the response timeout (§10.4) and its limit, the time for the next part of a
 message and the linger (§10.3), and the grace of a session. Events are not capped: the host reads them after every call,
 and one call makes them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a
 host reads the connection in pieces of a bounded size.

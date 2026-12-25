@@ -9,10 +9,10 @@ use rtsp_runtime::v2::{
     AcceptRanges, CSeq, ConnectionEnd, ConnectionRedirect, ContentModification, Decimal,
     FeatureTag, HeaderFault, HeaderName, Interval, MediaExtent, MediaProperties, MediaRange,
     NoAnswer, Notice, NptTime, PlayAnswer, RandomAccess, RangeFormat, Reading, Retention, RtpInfo,
-    Rtsp2ServerTimings, Scale, SeekStyle, ServerConfig, ServerError, ServerEvent, ServerMethod,
-    ServerRequestError, ServerRequestId, SessionEnd, SessionHandle, SessionRedirect, SessionState,
-    SetupAnswer, SsrcInfo, StreamInfo, Supported, TerminateCause, TerminateReason, TimeRange,
-    UtcTime,
+    Rtsp2ServerTimings, Scale, Security, SeekStyle, ServerConfig, ServerError, ServerEvent,
+    ServerMethod, ServerRequestError, ServerRequestId, SessionEnd, SessionHandle, SessionRedirect,
+    SessionState, SetupAnswer, SsrcInfo, StreamInfo, Supported, TerminateCause, TerminateReason,
+    TimeRange, UtcTime,
 };
 
 use super::bench::{
@@ -20,6 +20,7 @@ use super::bench::{
     ticket, track, uri, whole,
 };
 use super::client_serve::example;
+use super::host::Sent;
 use super::server_appendix::{meaning, typed};
 
 const TCP: &str = "RTP/AVP/TCP;unicast;interleaved=0-1";
@@ -1405,21 +1406,143 @@ fn a_client_that_never_answers_is_asked_so_much_and_no_more() {
         let third = bench.server.notify(session, &ended(&[0]), now);
         assert_eq!(over(third), ("unanswered requests", 2, 3));
     }
-    // A session can always be ended: this one counts for the connection.
-    bench.server.terminate(first, &at_once(), now).unwrap();
-    bench.server.terminate(second, &at_once(), now).unwrap();
     let all = ConnectionRedirect::new(in_an_hour());
+    for _ in 0..2 {
+        let sent = bench.server.redirect_connection(conn(1), &all, now);
+        sent.unwrap();
+    }
     let seventh = bench.server.redirect_connection(conn(1), &all, now);
     assert_eq!(over(seventh), ("unanswered requests", 6, 7));
     assert_eq!(bench.asked(1).0.len(), 6);
     // An answer makes room, and so does the time.
     bench.reply(1, 3, 200);
-    bench
-        .server
-        .redirect_connection(conn(1), &all, now)
-        .unwrap();
+    let sent = bench.server.redirect_connection(conn(1), &all, now);
+    sent.unwrap();
     bench.wait(RESPONSE_TIMEOUT);
     assert_eq!(unanswered(&bench.events()).len(), 6);
+}
+
+/// Whatever the client holds back, each of its sessions can be ended and it is told so. Of the answers
+/// to that the server waits for the last ones only.
+#[test]
+fn a_session_can_always_be_ended() {
+    let mut bench = Bench::new(bounded(2, 2));
+    bench.accept(1);
+    set_clock(&mut bench);
+    let mut teardowns = Vec::new();
+    let mut cseqs = Vec::new();
+    for round in 0..6 {
+        let (session, _) = bench.playing(1, 1);
+        let now = bench.now;
+        while bench.server.notify(session, &ended(&[0]), now).is_ok() {}
+        // Every notice there was is put off, so none of them ever makes room.
+        cseqs.extend(bench.asked(1).0.iter().map(Sent::cseq));
+        for cseq in &cseqs {
+            bench.reply(1, *cseq, 100);
+        }
+        bench.events();
+        teardowns.push(bench.server.terminate(session, &at_once(), now).unwrap());
+        assert_eq!(bench.server.state(session), None);
+        assert_eq!(bench.asked_one(1).method, "TEARDOWN");
+        let displaced = unanswered(&bench.events());
+        let oldest = teardowns[..=round].iter().rev().nth(2);
+        let wanted = oldest.map(|oldest| (*oldest, NoAnswer::Displaced));
+        assert_eq!(displaced, Vec::from_iter(wanted));
+    }
+}
+
+/// A client can put a notice off by 100 (Continue), and any request by sending so much that the server
+/// stops reading. Neither goes on for longer than the caller allows.
+#[test]
+fn an_answer_cannot_be_put_off_for_ever() {
+    const LIMIT: Duration = Duration::from_secs(25);
+    let timings = Rtsp2ServerTimings::rfc7826().with_response_limit(LIMIT);
+    let mut bench = Bench::new(counted(ServerConfig::new(limits(), timings).unwrap()));
+    bench.accept(1);
+    let (session, _) = bench.playing(1, 1);
+    let sent = bench.server.notify(session, &ended(&[0]), bench.now);
+    let sent = sent.unwrap();
+    bench.asked(1);
+    for _ in 0..4 {
+        bench.wait(Duration::from_secs(6));
+        bench.reply(1, 0, 100);
+        assert_eq!(bench.events(), []);
+    }
+    bench.wait(Duration::from_secs(1) - MOMENT);
+    assert_eq!(bench.events(), []);
+    bench.wait(MOMENT);
+    assert_eq!(unanswered(&bench.events()), [(sent, NoAnswer::TimedOut)]);
+}
+
+/// The client asks and asks while the host answers one question a second, so the server hardly ever
+/// reads. The redirection takes place all the same.
+#[test]
+fn a_flood_does_not_put_a_redirection_off() {
+    const LIMIT: u64 = 60;
+    let engine = limits().engine;
+    let transport = engine.transport.with_max_inbound_bytes(2_000);
+    let bounds = limits()
+        .with_max_queued_requests(2)
+        .with_engine(engine.with_transport(transport));
+    let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
+    let mut bench = Bench::new(counted(config));
+    bench.accept(1);
+    set_clock(&mut bench);
+    let (session, _) = bench.ready(1, 1);
+    let now = bench.now;
+    let redirect = elsewhere(at_once());
+    bench.server.redirect(session, &redirect, now).unwrap();
+    let flood = format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1\nX: {}", "x".repeat(900));
+    let mut questions = std::collections::VecDeque::new();
+    for second in 1..=LIMIT {
+        while !bench.stopped.contains(&conn(1)) {
+            bench.send(1, &flood);
+            bench.drop_written();
+        }
+        questions.extend(bench.events().iter().filter_map(ticket));
+        assert!(bench.server.state(session).is_some(), "{second}");
+        bench.wait(Duration::from_secs(1));
+        if bench.server.state(session).is_some() {
+            let answer = rtsp_runtime::v2::DescribeAnswer::new("text/plain", "x").unwrap();
+            let question = questions.pop_front().unwrap();
+            bench.server.respond(question, answer, bench.now).unwrap();
+            bench.drop_written();
+        }
+    }
+    assert_eq!(bench.server.state(session), None);
+    assert_eq!(ends(&bench.events()), [(session, SessionEnd::Redirected)]);
+}
+
+/// §19.3.1: a request about a session that was made over TLS "MUST be sent in a TLS secured connection",
+/// the one of the last request, or not at all.
+#[test]
+fn a_session_made_over_tls_is_told_nothing_without() {
+    let mut bench = with_clock();
+    bench.accept_from(2, super::bench::PEER, Security::Tls);
+    let (session, id) = bench.playing(2, 1);
+    let now = bench.now;
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
+    bench.asked_one(2);
+    bench.reply(2, 0, 200);
+    let keep_alive = request("SET_PARAMETER", MOVIE, 5, &id);
+    assert_eq!(bench.ask(1, &keep_alive).status, 200);
+    let refused = [
+        bench.server.notify(session, &ended(&[0]), now),
+        bench.server.redirect(session, &elsewhere(at_once()), now),
+        bench.server.terminate(session, &at_once(), now),
+    ];
+    for refused in refused {
+        assert!(matches!(refused, Err(ServerError::NoConnection(of)) if of == session));
+    }
+    assert_eq!(bench.asked(1).0.len(), 0);
+    assert_eq!(bench.ask(2, &keep_alive).status, 200);
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
+    // One that was made without may go on over TLS.
+    let (session, id) = bench.playing(1, 1);
+    let keep_alive = request("SET_PARAMETER", MOVIE, 5, &id);
+    bench.asked(2);
+    assert_eq!(bench.ask(2, &keep_alive).status, 200);
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
 }
 
 /// Every `CSeq` is used once: there are nine digits (§20.2.3), and then no more requests.
@@ -1652,7 +1775,8 @@ fn no_answer_is_late_that_could_not_be_read() {
     let bounds = limits()
         .with_max_queued_requests(1)
         .with_engine(engine.with_transport(transport));
-    let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
+    let timings = Rtsp2ServerTimings::rfc7826().with_response_limit(Duration::from_secs(3_600));
+    let config = ServerConfig::new(bounds, timings).unwrap();
     let mut bench = Bench::new(counted(config));
     bench.accept(1);
     let (session, id) = bench.playing(1, 1);
