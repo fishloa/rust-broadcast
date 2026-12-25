@@ -16,7 +16,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Feature `rtsp2` (off by default): an RTSP source can play in RTSP 2.0 (RFC 7826) under a caller-set `RtspVersionPolicy` (`Rtsp1Only`, `Rtsp2Preferred`, `Rtsp2Only`; `Config::rtsp_version`, `Config::with_rtsp_version`), through the same `Action`s and sample path as 1.0. `Event::RtspVersion` reports the version, the reason and whether it is a downgrade; `Event::RtspNotice` reports end of stream, media property and scale changes, a `REDIRECT` (never followed) and a server `TEARDOWN`; `ErrorKind::{RtspVersionUnavailable, RtspCredentialsWithheld, RtspRedirected}`. With 1.0 only the bytes sent are those of the build without the feature (`tests/it/rtsp_wire_transcript.rs` against a transcript recorded from the previous release). What a server answered is remembered per scheme, host and port; silence is not, so a reconnect to a server that closes on a 2.0 request probes again. Every reconnect waits for the backoff but the one 1.0 connection after a failed 2.0 attempt (#5136).
 - An RTSP source, or an RTP source with an SDP, whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band.
 - `ErrorKind::UnsupportedRtpMode` and `Error::UnsupportedRtpMode`: an H.265 section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused and named. It is fatal when nothing else plays.
-- `Session::media_idle`: how long an HLS, DASH or Smooth session has gone without a byte of media it could expect, for a host's stall timeout; `None` for every other source. The time between two live segments, a closed read-ahead gate, awaited credentials and a first manifest that is still arriving do not count (#5193).
 
 ### Fixed
 
@@ -39,9 +38,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - RTSP keepalive: a response to a request sent while playing no longer counts as session activity. Only requests refresh the session (RFC 2326 §12.37), so a slow keepalive reply used to push the next keepalive back by the reply's latency; with a reply later than half the declared session timeout the spacing could pass the timeout (#5140).
 
-### Changed
-
-- **`Session::payload_bytes` counts media only (#5193).** For HLS, DASH and Smooth it no longer counts playlists, manifests, initialization segments, indexes, keys, clock answers and the bodies of refused requests, and for RTSP no longer the answers, keep-alives and RTCP; for RTMP, where it stayed 0, it counts the media messages. A host that ends a session when the counter stops moving was kept waiting for ever by a live manifest that yields no media. With the new meaning the counter of a segment pull rests between two segments and while the read-ahead gate is closed: such a host should use `Session::media_idle` for those sources, as `multimux` does. TS over HTTP, UDP, RTP and SRT are unchanged.
 
 ## [0.10.3] - 2026-12-19
 ### Changed
