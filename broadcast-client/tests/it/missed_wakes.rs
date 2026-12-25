@@ -421,10 +421,10 @@ fn rtp_with_an_sdp_that_never_starts_is_given_up_at_the_start_timeout() {
     let nothing = |_: &mut Rtp| {};
     let rtcp = |rtp: &mut Rtp| rtp.datagram(RTCP_SENDER_REPORT, &[0; 16]);
     let undecodable = |rtp: &mut Rtp| rtp.datagram(0x80 | H264, &[0x41, 0x88, 0xBB]);
-    let cases: [(&str, &str, &dyn Fn(&mut Rtp)); 3] = [
-        ("silence", SPROP, &nothing),
-        ("RTCP only", SPROP, &rtcp),
-        ("no parameter sets", "", &undecodable),
+    let cases: [(&str, &str, fn(&mut Rtp)); 3] = [
+        ("silence", SPROP, nothing),
+        ("RTCP only", SPROP, rtcp),
+        ("no parameter sets", "", undecodable),
     ];
     for (name, sprop, feed) in cases {
         let mut rtp = Rtp::open(sprop);
