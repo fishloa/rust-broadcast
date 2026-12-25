@@ -348,6 +348,7 @@ fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request_every_spe
     every_spelling(user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request);
 }
 
+#[cfg(feature = "rtsp2")]
 fn user_information_in_an_rtsp_2_0_redirect_stays_out_of_every_request() {
     use crate::support::rtsp_script::{Player, Reply, Request, SEC, URL, V2, fixture, ok, status};
     use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};

@@ -818,8 +818,10 @@ fn rtsp_without(version: &str, cap: u64, behind: Behind) -> Rig {
     rig
 }
 
-fn lagging_sources() -> Vec<(String, Box<dyn Fn(u64) -> Rig>)> {
-    let mut sources: Vec<(String, Box<dyn Fn(u64) -> Rig>)> = Vec::new();
+type Opener = Box<dyn Fn(u64) -> Rig>;
+
+fn lagging_sources() -> Vec<(String, Opener)> {
+    let mut sources: Vec<(String, Opener)> = Vec::new();
     for behind in Behind::ALL {
         sources.push((
             format!("TS over HTTP, audio {behind:?}"),
