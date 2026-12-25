@@ -73,13 +73,13 @@ impl Head {
         StartVersion::parse_token(first.as_bytes())
     }
 
-    /// The status, if this is the head of a response in RTSP 2.0.
-    pub(super) fn status(&self) -> Option<StatusCode> {
-        let version = self.response_version()?;
+    /// The status and the version, if this is the head of a response in RTSP 2.0 or 1.0.
+    pub(super) fn status(&self) -> Option<(StatusCode, Family)> {
+        let family = self.response_version()?.family();
         let code = self.start_line().split(' ').nth(1)?;
         let code = scan::number(code, STATUS_DIGITS).filter(|_| code.len() == STATUS_DIGITS)?;
         let status = StatusCode::from_code(u16::try_from(code).ok()?).ok()?;
-        (version.family() == Family::Rtsp2).then_some(status)
+        (family != Family::Other).then_some((status, family))
     }
 
     fn lines(&self) -> impl Iterator<Item = &str> {

@@ -410,7 +410,8 @@ pub enum ServerEvent {
         reason: ConnectionEnd,
     },
     /// Something was passed over: a response that cannot be used, or that no request waits for, such as
-    /// one that comes after [`ServerEvent::Unanswered`], or again.
+    /// one that comes after [`ServerEvent::Unanswered`], or again. Or an answer is in RTSP/1.0, which is
+    /// taken all the same and follows as [`ServerEvent::Answered`].
     #[non_exhaustive]
     Damage {
         /// Where it came from.

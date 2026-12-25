@@ -22,6 +22,7 @@ use super::request::{
 use super::session::{Session, Stream, canonical};
 use super::{Server, wide};
 use crate::StatusCode;
+use crate::start_version::Family;
 use crate::v2::{
     CSeq, HeaderLimits, HeaderName, MediaRange, Reading, RtpInfo, Session as SessionHeader,
     SessionEnd, SessionEvent, TerminateReason,
@@ -402,24 +403,34 @@ impl Server {
         let Some(entry) = self.connections.get_mut(&connection) else {
             return;
         };
-        let (cseq, status) = match read {
+        let (cseq, status, family) = match read {
             Ok(read) => read,
             Err(why) => return self.pass_over(connection, why),
         };
-        let Some(waiting) = entry.unanswered.get_mut(&cseq) else {
+        if !entry.unanswered.contains_key(&cseq) {
             const WHY: InvalidField = InvalidField::new("CSeq", "no request waits for it");
             return self.pass_over(connection, WHY);
+        }
+        // GStreamer 1.28.10 answers every request in RTSP/1.0. The number says what it answers.
+        if family == Family::Rtsp1 {
+            const WHY: InvalidField = InvalidField::new("status line", "in RTSP/1.0");
+            self.pass_over(connection, WHY);
+        }
+        let entry = self.connections.get_mut(&connection);
+        let Some(unanswered) = entry.map(|entry| &mut entry.unanswered) else {
+            return;
         };
         if status.is_informational() {
             // §13.10 has a client that puts a REDIRECT off gain nothing by it, and a TEARDOWN has
             // happened already.
-            if waiting.method == ServerMethod::PlayNotify {
+            let waiting = unanswered.get_mut(&cseq);
+            if let Some(waiting) = waiting.filter(|w| w.method == ServerMethod::PlayNotify) {
                 waiting.answer_due = now.checked_add(self.config.timings.response_timeout);
                 self.reschedule(connection);
             }
             return;
         }
-        let Some(answered) = entry.unanswered.remove(&cseq) else {
+        let Some(answered) = unanswered.remove(&cseq) else {
             return;
         };
         self.events.push_back(ServerEvent::Answered {
@@ -544,11 +555,13 @@ impl Server {
     }
 }
 
-fn read_answer(head: &Head, limits: &HeaderLimits) -> Result<(CSeq, StatusCode), InvalidField> {
+type ReadAnswer = Result<(CSeq, StatusCode, Family), InvalidField>;
+
+fn read_answer(head: &Head, limits: &HeaderLimits) -> ReadAnswer {
     const STATUS: InvalidField = InvalidField::new("status line", "not one of RTSP/2.0");
     const CSEQ: InvalidField = InvalidField::new("CSeq", "missing or no number");
-    let status = head.status().ok_or(STATUS)?;
+    let (status, family) = head.status().ok_or(STATUS)?;
     let value = CSeq::HEADER.join_lines(head.values(CSeq::HEADER.name()));
     let cseq = value.and_then(|value| CSeq::parse(value, limits, Reading::Strict));
-    Ok((*cseq.map_err(|_| CSEQ)?.value(), status))
+    Ok((*cseq.map_err(|_| CSEQ)?.value(), status, family))
 }

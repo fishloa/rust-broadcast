@@ -867,7 +867,7 @@ fn a_wrong_answer_is_none() {
         "RTSP/2.0 200 OK",
         "RTSP/2.0 200 OK\nCSeq: x",
         "RTSP/2.0 200 OK\nCSeq: 0\nCSeq: 0",
-        "RTSP/1.0 200 OK\nCSeq: 0",
+        "RTSP/3.0 200 OK\nCSeq: 0",
         "RTSP/2.0 2000 OK\nCSeq: 0",
         "RTSP/2.0 99 OK\nCSeq: 0",
         "RTSP/2.0 0200 OK\nCSeq: 0",
@@ -888,6 +888,26 @@ fn a_wrong_answer_is_none() {
     bench.feed(1, format!("{body}{options}").as_bytes());
     assert_eq!(answered(&bench.events()), [(sent, 200)]);
     assert_eq!(bench.responses(1)[0].status, 200);
+}
+
+/// As GStreamer does it, which has no other version for its answers: taken, and told.
+#[test]
+fn an_answer_in_rtsp_1_0_is_one() {
+    let mut bench = with_clock();
+    let (session, _) = bench.playing(1, 1);
+    let now = bench.now;
+    let redirect = elsewhere(at_once());
+    let sent = bench.server.redirect(session, &redirect, now).unwrap();
+    bench.asked_one(1);
+    bench.send(1, "RTSP/1.0 200 OK\nCSeq: 0");
+    let events = bench.events();
+    assert_eq!(
+        (answered(&events), damages(&events)),
+        (vec![(sent, 200)], 1)
+    );
+    assert_eq!(ends(&events), [(session, SessionEnd::Redirected)]);
+    bench.send(1, "RTSP/1.0 200 OK\nCSeq: 0");
+    assert_eq!(damages(&bench.events()), 1);
 }
 
 /// An answer that comes after its time, or again, changes nothing.
