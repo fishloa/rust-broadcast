@@ -6,6 +6,7 @@
 //! [`Action::TcpConnect`] / [`Action::Send`] and reacts to the host's `on_connected` / `on_data` /
 //! `on_closed`. The reconnect and stall policy is the TS-over-HTTP one (same [`TsConfig`]).
 
+use alloc::borrow::Cow;
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -180,8 +181,8 @@ pub(crate) struct RtspSource {
     version: v2::Version,
 }
 
-fn control_uri<'a>(plan: Option<&'a PlayPlan>, request_uri: &'a str) -> &'a str {
-    plan.map_or(request_uri, PlayPlan::play_uri)
+fn control_uri<'a>(plan: Option<&'a PlayPlan>, request_uri: &'a str) -> Cow<'a, str> {
+    redirect::request_uri(plan.map_or(request_uri, PlayPlan::play_uri))
 }
 
 fn effective_port(url: &Url) -> u16 {
@@ -220,9 +221,7 @@ impl RtspSource {
             Some(Host::Ipv6(a)) => a.to_string(),
             None => String::new(),
         };
-        let mut request_url = url.clone();
-        let _ = request_url.set_username("");
-        let _ = request_url.set_password(None);
+        let request_url = redirect::request_url(url.clone());
         let mut me = Self {
             rtp_limits: {
                 let mut limits = cfg.rtp;
@@ -672,7 +671,7 @@ impl RtspSource {
                 && self.client.session_id().is_some()
                 && let Ok(bytes) = self
                     .client
-                    .teardown(control_uri(self.plan.as_ref(), &self.uri))
+                    .teardown(&control_uri(self.plan.as_ref(), &self.uri))
             {
                 self.actions.push_back(Action::Send { conn, bytes });
             }
@@ -701,9 +700,11 @@ impl RtspSource {
                 };
                 let (uri, transport) = (setup.control.clone(), setup.transport.clone());
                 let _ = self.client.take_negotiated_transport();
-                self.client.setup(&uri, &transport)
+                self.client.setup(&redirect::request_uri(&uri), &transport)
             }
-            Req::Play => self.client.play(control_uri(self.plan.as_ref(), &self.uri)),
+            Req::Play => self
+                .client
+                .play(&control_uri(self.plan.as_ref(), &self.uri)),
         };
         match built {
             Ok(bytes) => {
@@ -1116,7 +1117,7 @@ impl RtspSource {
             .iter()
             .filter_map(|entry| {
                 let rtptime = entry.rtptime?;
-                let uri = Url::parse(&entry.uri).ok()?;
+                let uri = redirect::request_url(Url::parse(&entry.uri).ok()?);
                 let track = self
                     .tracks
                     .iter()

@@ -77,6 +77,7 @@ impl<P: PurposeKind, X> Req<P, X> {
         body_limit: usize,
         extra: X,
     ) -> Self {
+        let url = redirect::request_url(url);
         Self {
             purpose,
             original_url: url.to_string(),

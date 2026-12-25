@@ -1,5 +1,7 @@
 //! Redirect handling.
 
+use alloc::borrow::Cow;
+
 use broadcast_net::url_ref;
 use http::HeaderMap;
 use url::Url;
@@ -14,12 +16,25 @@ const SCHEME_RTSPS: &str = "rtsps";
 /// Smooth Streaming HTTP pulls.
 pub const REDIRECT_STATUSES: [u16; 5] = [301, 302, 303, 307, 308];
 
-/// `url` without the user information a server put in it: a redirect target is the server's
-/// word, not the caller's credentials, and is never sent in a request URI.
-fn without_userinfo(mut url: Url) -> Url {
+/// `url` as a request carries it: without user information. A redirect target, a playlist or
+/// manifest entry, a `Content-Base` or an `a=control` is the server's word, not the caller's
+/// credentials; those are taken from the source URL when the session opens. Every request the
+/// crate makes gets its URL here.
+pub(crate) fn request_url(mut url: Url) -> Url {
     let _ = url.set_username("");
     let _ = url.set_password(None);
     url
+}
+
+/// [`request_url`] of an RTSP request URI or an announced URL held as text. Text that is no URL,
+/// or carries no user information, is returned byte for byte: a server may match its own spelling.
+pub(crate) fn request_uri(text: &str) -> Cow<'_, str> {
+    match Url::parse(text) {
+        Ok(url) if !url.username().is_empty() || url.password().is_some() => {
+            Cow::Owned(request_url(url).into())
+        }
+        _ => Cow::Borrowed(text),
+    }
 }
 
 /// Resolve a redirect target. Only `http` and `https` targets are followed, and an `https`
@@ -35,7 +50,7 @@ pub fn resolve(req_url: &Url, headers: &HeaderMap, taken: u32, max: u32) -> Opti
         SCHEME_HTTP => req_url.scheme() != SCHEME_HTTPS,
         _ => false,
     };
-    allowed.then(|| without_userinfo(target))
+    allowed.then(|| request_url(target))
 }
 
 /// Resolve an RTSP redirect `Location`. Only `rtsp` and `rtsps` targets with a host are
@@ -52,7 +67,7 @@ pub fn resolve_rtsp(req_url: &Url, location: &str, taken: u32, max: u32) -> Opti
         SCHEME_RTSP => req_url.scheme() != SCHEME_RTSPS,
         _ => false,
     };
-    allowed.then(|| without_userinfo(target))
+    allowed.then(|| request_url(target))
 }
 
 #[cfg(test)]

@@ -1579,7 +1579,11 @@ fn master_selection(selection: &ManifestSelection) -> MasterSelection {
                 .is_some_and(|url| Url::parse(url).is_ok())
         })
         .map(|v| {
-            let uri = v.init_url.as_deref().and_then(|url| Url::parse(url).ok());
+            let uri = v
+                .init_url
+                .as_deref()
+                .and_then(|url| Url::parse(url).ok())
+                .map(crate::redirect::request_url);
             VariantInfo::new(uri, v.bandwidth)
                 .with_resolution_opt(v.resolution)
                 .with_codecs_opt(v.codecs.clone())
@@ -1598,7 +1602,10 @@ fn master_selection(selection: &ManifestSelection) -> MasterSelection {
             info.language = a.language.clone();
             info.default = a.default;
             info.autoselect = a.autoselect;
-            info.url = a.init_url.clone();
+            info.url = a
+                .init_url
+                .as_deref()
+                .map(|url| crate::redirect::request_uri(url).into_owned());
             info
         })
         .collect();

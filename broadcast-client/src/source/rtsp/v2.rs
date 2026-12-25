@@ -138,13 +138,6 @@ fn withheld_of(reason: Withheld) -> RtspWithheld {
     }
 }
 
-fn stripped(url: &Url) -> Url {
-    let mut url = url.clone();
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url
-}
-
 impl RtspSource {
     pub(super) const fn is_2_0(&self) -> bool {
         matches!(self.version.wire, Wire::V2(_))
@@ -592,7 +585,9 @@ impl RtspSource {
                     _ => None,
                 };
                 let after = due.map(|due| due.saturating_duration_since(now));
-                let location = redirect.location().map(|location| stripped(location.url()));
+                let location = redirect
+                    .location()
+                    .map(|location| crate::redirect::request_url(location.url().clone()));
                 self.version.redirected = true;
                 self.events
                     .push_back(Event::RtspNotice(RtspNotice::Redirect { location, after }));
@@ -766,18 +761,19 @@ impl RtspSource {
             self.note_rtp_info_entries(answer.rtp_info_1_0());
             return;
         };
-        let times: Vec<(TrackId, u32)> =
-            info.streams()
-                .iter()
-                .filter_map(|stream| {
-                    let url = stream.resolve(answer.request_uri()).ok()?;
-                    let rtptime = stream.ssrcs().iter().find_map(|ssrc| ssrc.rtptime())?;
-                    let track = self.tracks.iter().find(|track| {
-                        Url::parse(&track.setup_uri).is_ok_and(|setup| setup == url)
-                    })?;
-                    Some((track.track_id, rtptime))
-                })
-                .collect();
+        let times: Vec<(TrackId, u32)> = info
+            .streams()
+            .iter()
+            .filter_map(|stream| {
+                let url = crate::redirect::request_url(stream.resolve(answer.request_uri()).ok()?);
+                let rtptime = stream.ssrcs().iter().find_map(|ssrc| ssrc.rtptime())?;
+                let track = self
+                    .tracks
+                    .iter()
+                    .find(|track| Url::parse(&track.setup_uri).is_ok_and(|setup| setup == url))?;
+                Some((track.track_id, rtptime))
+            })
+            .collect();
         self.aligner.note_rtp_info(&times);
     }
 

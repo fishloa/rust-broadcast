@@ -1055,7 +1055,19 @@ impl HlsSource {
     fn drain_queued_outputs(&mut self) {
         while let Some(output) = self.client.next_output() {
             match output {
-                Output::Master(selection) => self.events.push_back(Event::Variants(selection)),
+                Output::Master(mut selection) => {
+                    for variant in &mut selection.variants {
+                        variant.uri = variant.uri.take().map(crate::redirect::request_url);
+                    }
+                    for url in selection
+                        .renditions
+                        .iter_mut()
+                        .filter_map(|r| r.url.as_mut())
+                    {
+                        *url = crate::redirect::request_uri(url).into_owned();
+                    }
+                    self.events.push_back(Event::Variants(selection));
+                }
                 Output::Tracks(specs) => {
                     let (kept, rejected): (Vec<_>, Vec<_>) = specs
                         .into_iter()

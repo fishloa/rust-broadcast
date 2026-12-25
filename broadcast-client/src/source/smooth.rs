@@ -271,7 +271,7 @@ impl SmoothSource {
         let req = Req {
             kind,
             id,
-            url,
+            url: crate::redirect::request_url(url),
             body: Vec::new(),
             status: None,
             started_us: now,
