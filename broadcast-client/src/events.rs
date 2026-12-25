@@ -38,7 +38,8 @@ pub enum SourceKind {
     Hls,
     /// MPEG-DASH (MPD) on `dash-runtime`, static and dynamic presentations.
     Dash,
-    /// RTSP 1.0 with RTP interleaved over the RTSP TCP connection (`rtsp://` and `rtsps://`).
+    /// RTSP with RTP interleaved over the RTSP TCP connection (`rtsp://` and `rtsps://`): version 1.0, or 2.0
+    /// with the feature `rtsp2` and `Config::rtsp_version`.
     Rtsp,
     /// MPEG-TS in plain UDP datagrams (`udp://`), unicast or multicast.
     Udp,

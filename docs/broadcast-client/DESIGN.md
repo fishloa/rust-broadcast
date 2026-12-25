@@ -1094,17 +1094,30 @@ bytes sent are those of the build without the feature (`tests/it/rtsp_wire_trans
 recorded from the release before). `RtspSource` keeps one monolith: `source/rtsp.rs` is the 1.0 source with a handful of
 hooks, `source/rtsp/v2.rs` is everything that differs in 2.0.
 
-- **Wire states.** `Wire::{V1, Probing(Probe), V2(Engine)}` per connection; `Known::{Nothing, V1, V2}` per session. The probe
+- **Wire states.** `Wire::{V1, Probing(Probe), V2(Engine)}` per connection. The probe
   is the `Awaiting(Describe)` phase, bounded by `ts_http.start_timeout` (no new number).
 - **Version policy.** Table, downgrade warning and the re-probe rule are in the module docs of `rtsp_version`. Credentials are
   held until the version is known; `v2::Client` answers Digest itself and refuses Basic on a plain connection (reported,
   not sent).
+- **What is remembered.** The version a server *answered* in, per scheme, host and port, for as many servers as one chain
+  of redirects can visit (`max_redirects` + 1). `NoAnswer` is not remembered: it allows 1.0 for the one connection that
+  follows. The price is one more connection for every reconnect to a server such as mediamtx, which closes on a 2.0
+  request; the gain is that a lost packet, a restart or one dropped probe never pins the pull to 1.0.
+- **Reconnects.** Every one goes through the reconnect timer and gives `Status::Reconnecting`. The single exception is the
+  1.0 connection right after a 2.0 attempt that lost its connection finding out (`switch_to_1_0`): it goes to the same server,
+  not back to the original URL, and a 1.0 connection never leads to another, so a chain of `n` redirects makes at most
+  `2 * (n + 1)` connections for each wait.
+- **A host that does not read.** While `Action::PauseRead` holds, and for one response timeout after `ResumeRead`, an
+  unread answer is no sign of a dead server: the engine's response timeout is not asked and `OPTIONS` keeps the session alive
+  at half its timeout, as in 1.0. In both versions `max_pending_requests` unread answers end the connection.
+- **RTP-Info.** Read as RFC 7826 writes it, else as RFC 2326 does: GStreamer's server (1.28) uses the 1.0 form in 2.0.
 - **Sharing.** 2.0 answers are fed to the same `on_response` as 1.0 ones (status and body), `Media` frames to `on_media`;
   SDP and track selection, channel allocation, RTP-Info use, the aligner, keep-alive timing, stall and start timers and the
   reconnect timer are one implementation. Differences: SETUP URIs are resolved with `Answer::control_uri`, keep-alive is the
   engine's own deadline, TEARDOWN is `Client::teardown`.
 - **Server requests.** `PLAY_NOTIFY` end-of-stream flushes, tears down and reconnects; a `REDIRECT` is reported
-  (`RtspNotice::Redirect`, userinfo removed) and ends the pull with `ErrorKind::RtspRedirected` once the session ends; a server
+  (`RtspNotice::Redirect`, userinfo removed) and ends the pull with `ErrorKind::RtspRedirected` once it is due or the
+  connection ends, whichever is first; a server
   `TEARDOWN` is reported and reconnects.
 - **Not done.** UDP transport (the 1.0 source has none), session resumption on reconnect, pipelined startup, multimux
   support: `multimux` builds its configuration with `Config::new`, so it plays 1.0 as before; to offer the policy it would need

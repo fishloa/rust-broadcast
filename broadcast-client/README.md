@@ -147,7 +147,7 @@ dependencies and the bytes sent are those of RTSP 1.0.
 | `RtspVersionPolicy` | Behaviour |
 |---|---|
 | `Rtsp1Only` (what a `Config` that says nothing has) | RTSP 1.0, no probe, the bytes of the build without the feature |
-| `Rtsp2Preferred(Rtsp2Settings)` | an `OPTIONS` in 2.0 without credentials first; 2.0 plays when answered in 2.0, 1.0 plays on the same connection when answered in 1.x or 505, and on a new connection when the server closes, is silent or cannot be read |
+| `Rtsp2Preferred(Rtsp2Settings)` | an `OPTIONS` in 2.0 without credentials first; 2.0 plays when answered in 2.0, 1.0 plays on the same connection when answered in 1.x or 505, and on one new connection when the server closes, is silent or cannot be read |
 | `Rtsp2Only(Rtsp2Settings)` | the same probe; a 1.x answer or 505 ends the pull with a fatal `ErrorKind::RtspVersionUnavailable`, no answer ends it with the same error, not fatal, so the reconnect rules retry |
 
 `Event::RtspVersion(RtspVersionChosen)` names the version, why (`RtspVersionReason`) and whether it is a
@@ -155,15 +155,27 @@ downgrade; a session with 1.0 only never emits it. A downgrade is something an a
 cause (answering first in 1.0, or dropping the probe), after which Basic credentials cross a plain
 connection in the clear; use `rtsps://` where credentials matter and `Rtsp2Only` where 1.0 must not be
 played. Credentials are not sent before the version is known, and in 2.0 Basic is sent over TLS only
-(`ErrorKind::RtspCredentialsWithheld` otherwise). The version found is remembered for the lifetime of the
-`Session`; a connection that fails before its first sample, and a remembered 2.0 server that answers in
-1.x, forget it (the rule is written in `rtsp_version`).
+(`ErrorKind::RtspCredentialsWithheld` otherwise). What a server
+answered is remembered for that server (scheme, host and port) for the lifetime of the `Session`, until a
+connection to it fails before its first sample. No answer is not remembered: the next reconnect probes
+again, which costs one more connection each time with a server that closes on a 2.0 request, as mediamtx
+does. The rule is written in `rtsp_version`.
+
+```rust
+use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
+use broadcast_client::{Config, SourceKind};
+use broadcast_core::Profile;
+
+let settings = Rtsp2Settings::preset(Profile::Device);
+let config = Config::for_profile(Profile::Device, SourceKind::Rtsp)
+    .with_rtsp_version(RtspVersionPolicy::Rtsp2Preferred(settings));
+```
 
 2.0 plays through the same `Action`s and the same sample path as 1.0 (track selection, depacketisation,
 A/V alignment, stall and reconnect rules): DESCRIBE, SETUP with interleaved TCP, PLAY, keep-alive,
 Digest, and TEARDOWN on close. A server's `PLAY_NOTIFY` is reported as `Event::RtspNotice` (end of stream
 also reconnects); a `REDIRECT` is reported with its `Location` (credentials removed) and never followed, and
-the pull ends with `ErrorKind::RtspRedirected`; a `TEARDOWN` by the server reconnects. As in 1.0 there is
+the pull ends with `ErrorKind::RtspRedirected`, also when the connection ends before the redirection is due; a `TEARDOWN` by the server reconnects. As in 1.0 there is
 no UDP transport.
 
 HLS (BC-3a): a single media playlist, or a master playlist with the variant chosen by
@@ -619,6 +631,7 @@ host that wants a remote MP4 index drives `RangeReader` alongside its session.
 | Feature | Default | Effect |
 |---|---|---|
 | `serde` | no | `Serialize` on `TsHttpConfig`, `TracksHold`, `ReadAhead` and `ConfigError`, forwarded to `broadcast-common`, `broadcast-core`, `broadcast-net`, `transmux` and `buffering-runtime`. `TsHttpConfig` is serialize-only. |
+| `rtsp2` | no | RTSP 2.0 (RFC 7826) for RTSP sources under `Config::rtsp_version`, through `rtsp-runtime`'s `rtsp2`. |
 | `test-seams` | no | Hidden hooks for this crate's own test suites (renamed from `__test-seams`). Not public API. |
 
 The crate is `std`-only and has no `std` feature.

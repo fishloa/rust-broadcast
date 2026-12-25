@@ -166,20 +166,23 @@ defines as "use 1.0".
 [`docs/broadcast-client/DESIGN.md`](../broadcast-client/DESIGN.md) (BC-4b).
 
 - **Downgrade.** `V1` continues on the same connection with a 1.0 `ClientSession` started at `next_cseq` and fed the
-  `leftover` bytes; `NoAnswer` closes and the next connection is 1.0 without a probe. Both are reported in
+  `leftover` bytes; `NoAnswer` closes and one new connection is 1.0 without a probe. Both are reported in
   `Event::RtspVersion` with the reason, `Rtsp2Only` turns them into `ErrorKind::RtspVersionUnavailable` (fatal for an
   answer, retried by the reconnect rules for `NoAnswer`).
-- **Memory.** The version found is kept for the `Session`; a connection that fails before a sample forgets it, a
-  remembered 2.0 answered in 1.x forgets it at once; the written rule is in `broadcast_client::rtsp_version`.
+- **Memory.** What a server answered is kept for that server (scheme, host, port), until a connection to it fails before
+  a sample. `NoAnswer` is not kept, since silence proves nothing: the next reconnect probes again, at the price of one more
+  connection for each reconnect to a server such as mediamtx. The written rule is in `broadcast_client::rtsp_version`.
 - **Reuse.** One engine per connection, sequential startup. Track selection, SETUP channels, the depacketiser, the
   aligner and the timers are the 1.0 source's; only the requests and the reading of answers differ. RTP-Info is matched
   by the resolved stream URI. REDIRECT is never followed, it ends the pull with `ErrorKind::RtspRedirected`.
-- **One change in this crate.** `Answer::www_authenticate()` (the challenge of a 401), needed to ask the host for
-  credentials with the one 401 flow of the client.
-- **Evidence.** Against GStreamer's server, H.264+AAC and H.265+AAC give the same sizes, key flags and payload hashes over
-  1.0 and 2.0, with timestamps within 16 ticks (the A/V aligner uses Sender Report arrival, which differs between any two
-  runs); Digest plays in 2.0 and wrong credentials end as in 1.0. Against mediamtx, which closes the connection on a 2.0
-  request, `Rtsp2Preferred` plays in 1.0 and remembers it, `Rtsp2Only` ends in the typed error.
+- **Changes in this crate.** `Answer::www_authenticate()` (the challenge of a 401), needed to ask the host for
+  credentials with the one 401 flow of the client; `Client::set_credentials_for()`, which answers a challenge of an earlier
+  connection, for a server that closes after each 401; `Answer::rtp_info_1_0()`, the RTP-Info of RFC 2326 that GStreamer's
+  server writes in 2.0.
+- **Evidence.** Against GStreamer's server, H.264+AAC and H.265+AAC give the same stamps within a track, sizes, key flags
+  and payload hashes over 1.0 and 2.0, and the same placement of the tracks (`AvSync::RtpInfo`) to one tick of the audio track,
+  which is the rounding of their offset: every run starts at random RTP timestamps; Digest plays in 2.0 and wrong credentials end as in 1.0. Against mediamtx, which closes the connection on a 2.0
+  request, `Rtsp2Preferred` plays in 1.0 and asks again on a reconnect, `Rtsp2Only` ends in the typed error.
 
 ## 3. State machine
 

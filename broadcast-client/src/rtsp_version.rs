@@ -10,7 +10,7 @@
 //! | Policy | Server answers in 2.0 | Server answers in 1.x, or 505 | No answer (closed, silent, unreadable) |
 //! |---|---|---|---|
 //! | [`RtspVersionPolicy::Rtsp1Only`] | not asked | 1.0 | 1.0 |
-//! | [`RtspVersionPolicy::Rtsp2Preferred`] | 2.0 | 1.0, a downgrade | 1.0 on a new connection, a downgrade |
+//! | [`RtspVersionPolicy::Rtsp2Preferred`] | 2.0 | 1.0, a downgrade | 1.0 on one new connection, a downgrade |
 //! | [`RtspVersionPolicy::Rtsp2Only`] | 2.0 | fatal [`crate::ErrorKind::RtspVersionUnavailable`] | the same error, not fatal: the connection is retried by the reconnect rules |
 //!
 //! # A downgrade is something an attacker on the path can cause
@@ -30,15 +30,26 @@
 //!
 //! # When the version is looked for again
 //!
-//! The version found is remembered for the lifetime of the [`crate::Session`], and reconnects use it
-//! without a probe, except that:
+//! What a server **answered** is remembered for the lifetime of the [`crate::Session`], and reconnects to
+//! it use that without a probe ([`RtspVersionReason::Remembered`]). A server is a scheme, a host and a
+//! port: another one, such as the target of a `302`, is asked for itself. Exceptions:
 //!
-//! - a connection that fails before it has produced a sample forgets it, so the next connection
-//!   probes again (a server that was replaced or upgraded is found, and a probe is not a cost paid on
-//!   every healthy reconnect);
-//! - a server that answers a remembered 2.0 request in 1.x forgets it at once;
-//! - a [`RtspVersionReason::NoAnswer`] downgrade is remembered like any other, so a server such as
-//!   mediamtx, which closes the connection on a 2.0 request, is not asked again on every reconnect.
+//! - a connection that fails before it has produced a sample makes the session forget the version of its
+//!   server, so the next one probes again and a server that was replaced or upgraded is found;
+//! - a server that answers a 2.0 request in 1.x is a 1.0 server from then on
+//!   ([`RtspVersionReason::Answered1`]), whatever it answered before;
+//! - silence is no answer: [`RtspVersionReason::NoAnswer`] allows 1.0 for the one connection that follows,
+//!   and the next reconnect probes again. A lost packet, a restart or an attacker who drops one probe
+//!   therefore costs one connection in 1.0 and not all that follow. The price is one more connection for
+//!   every reconnect to a server that closes on a 2.0 request, as mediamtx does.
+//!
+//! # How often a server is connected to
+//!
+//! Every reconnect waits as [`crate::TsHttpConfig::backoff`] and
+//! [`crate::TsHttpConfig::min_reconnect_interval`] say, and is told with
+//! [`crate::Status::Reconnecting`]. One connection does not wait: the one in 1.0 that follows a 2.0
+//! attempt which found out that the server does not speak it and lost its connection doing so. A 1.0
+//! connection never leads to another such one.
 
 use rtsp_runtime::v2::{NoAnswerReason, Rtsp2Limits, Rtsp2Timings, V1Cause};
 
@@ -139,13 +150,14 @@ broadcast_core::impl_spec_display!(RtspVersionPolicy);
 pub enum RtspVersionReason {
     /// The server answered the 2.0 probe in 2.0.
     Answered2,
-    /// The server answered the probe in `RTSP/1.x`.
+    /// The server answered the probe, or another 2.0 request, in `RTSP/1.x`.
     Answered1,
     /// The server answered the probe with 505 (version not supported).
     VersionNotSupported,
     /// Nothing answered the probe: the connection closed, the time passed or the answer was not RTSP.
+    /// Good for this connection only.
     NoAnswer(NoAnswerReason),
-    /// An earlier connection of this session found the version, and this one did not ask again.
+    /// The server answered an earlier connection of this session, and this one did not ask again.
     Remembered,
 }
 
@@ -208,7 +220,7 @@ pub enum RtspNotice {
     /// A `PLAY_NOTIFY` for a new scale.
     ScaleChanged,
     /// The server moves the session. The pull ends with [`crate::ErrorKind::RtspRedirected`] when the
-    /// redirection takes effect.
+    /// redirection takes effect, or before that when the connection ends for any reason.
     #[non_exhaustive]
     Redirect {
         /// Where, without credentials, if the server said.
