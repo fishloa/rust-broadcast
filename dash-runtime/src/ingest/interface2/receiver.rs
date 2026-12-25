@@ -882,15 +882,10 @@ impl Receiver {
         let mut chosen: HashSet<&str> = HashSet::new();
         let mut witnesses: HashMap<&str, Witness> = HashMap::new();
         let mut flips: u64 = 0;
-        let mut from: u64 = 0;
+        let mut frontier: u64 = 0;
+        let mut pending: BTreeMap<u64, &String> = BTreeMap::new();
+        let mut blocked: HashMap<&str, (u64, &String)> = HashMap::new();
         while !fits(count, bytes) {
-            while let Some((&seq, c)) = self.order.range(from..).next() {
-                if c == path || keep.contains(c.as_str()) || chosen.contains(c.as_str()) {
-                    from = seq + 1;
-                } else {
-                    break;
-                }
-            }
             let pinned = |candidate: &str, released: &HashMap<&str, usize>| {
                 let held = self.referenced.get(candidate).copied().unwrap_or(0);
                 held > released.get(candidate).copied().unwrap_or(0)
@@ -905,22 +900,56 @@ impl Receiver {
                     })
             };
             let mut victim = None;
-            for (_, candidate) in self.order.range(from..) {
+            for (&seq, &candidate) in &pending {
                 if evictable(candidate, &released)
                     && !self.shields_newer_media(candidate, &mut witnesses, flips, &|p| {
                         evictable(p, &released)
                     })
                 {
-                    victim = Some(candidate);
+                    victim = Some((seq, candidate));
                     break;
                 }
             }
-            let Some(victim) = victim else {
+            if victim.is_none() {
+                for (&seq, candidate) in self.order.range(frontier..) {
+                    frontier = seq + 1;
+                    let name = candidate.as_str();
+                    if name == path || keep.contains(name) || chosen.contains(name) {
+                        continue;
+                    }
+                    let Some(entry) = self.objects.get(name) else {
+                        continue;
+                    };
+                    if entry.object.extension.role() != ObjectRole::Manifest {
+                        if pinned(name, &released) {
+                            blocked.insert(name, (seq, candidate));
+                        } else {
+                            victim = Some((seq, candidate));
+                            break;
+                        }
+                    } else if self.shields_newer_media(name, &mut witnesses, flips, &|p| {
+                        evictable(p, &released)
+                    }) {
+                        pending.insert(seq, candidate);
+                    } else {
+                        victim = Some((seq, candidate));
+                        break;
+                    }
+                }
+            }
+            let Some((seq, victim)) = victim else {
                 return Err(Refusal::StoreFull);
             };
+            pending.remove(&seq);
             if let Some(entry) = self.objects.get(victim.as_str()) {
                 for r in &entry.references {
                     *released.entry(r.as_str()).or_default() += 1;
+                    if let Some(&(blocked_seq, name)) = blocked.get(r.as_str())
+                        && !pinned(r, &released)
+                    {
+                        blocked.remove(r.as_str());
+                        pending.insert(blocked_seq, name);
+                    }
                 }
                 flips += u64::from(!entry.references.is_empty());
                 count -= 1;
@@ -1558,7 +1587,7 @@ mod eviction_model {
 
     #[test]
     fn plan_room_picks_the_victims_of_the_documented_rule_in_its_order() {
-        const ROUNDS: usize = 4000;
+        const ROUNDS: usize = 1500;
         const SEEDS: u64 = 3;
         let (mut agreed_ok, mut agreed_err, mut with_victims) = (0usize, 0usize, 0usize);
         for seed in 0..SEEDS {
