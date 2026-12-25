@@ -228,14 +228,14 @@ pub fn hevc_config_from_sprop(
             })
             .collect()
     };
-    let mut sets = crate::nal_params::HevcParameterSets::default();
+    let mut sets = crate::nal_params::ParameterSets::default();
     for (nals, what) in [
         (decode(vps, "sprop-vps NAL")?, "sprop-vps NAL"),
         (decode(Some(sps), "sprop-sps NAL")?, "sprop-sps NAL"),
         (decode(pps, "sprop-pps NAL")?, "sprop-pps NAL"),
     ] {
         for nal in nals {
-            if !sets.insert(&nal) {
+            if !sets.insert(broadcast_bitstream::nal::NalCodec::Hevc, &nal) {
                 return Err(Error::InvalidInput(what));
             }
         }

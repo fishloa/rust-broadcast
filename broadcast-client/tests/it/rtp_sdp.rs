@@ -221,9 +221,19 @@ fn a_lost_sequence_number_is_one_report_at_the_gap_and_playback_continues() {
         host.datagram(&au(seq, u32::from(seq) * 3000, &[0x41, 0xAA, 0xBB]));
     }
     let damage = damage_of(&host);
-    assert_eq!(damage.len(), 1, "{damage:?}");
+    assert_eq!(damage.len(), 2, "{damage:?}");
     assert_eq!(damage[0].what(), "RTP packet run (lost)");
     assert_eq!(damage[0].location().ordinal(), Some(2));
+    // Packet 2 was a unit of its own or came before the next one's slice: not
+    // known, so that unit plays and is named at a lower severity.
+    assert_eq!(
+        damage[1].severity(),
+        broadcast_core::damage::Severity::Informational
+    );
+    let unit = damage[1].location();
+    assert!(unit.track().is_some());
+    let time = unit.media_time().expect("the unit is named by its time");
+    assert_eq!((time.timescale().get(), time.start()), (90_000, 3 * 3000));
     assert!(
         !samples(&host).is_empty(),
         "playback continued past the gap"
@@ -261,9 +271,16 @@ fn a_reconnect_flushes_the_access_units_still_held() {
     host.advance_to(host.now + 60_000_000);
     assert_eq!(
         samples(&host),
-        vec![true, false],
-        "both trailing units flushed"
+        vec![true],
+        "the complete unit is flushed, the one without its end is not"
     );
+    let damage = damage_of(&host);
+    assert_eq!(damage.len(), 1, "{damage:?}");
+    let time = damage[0]
+        .location()
+        .media_time()
+        .expect("named by its time");
+    assert_eq!(time.start(), 4000);
 }
 
 #[test]

@@ -5,7 +5,9 @@
 //! [`broadcast_bitstream::nal`].
 
 use broadcast_bitstream::annexb::iter_length_prefixed_nals;
-use broadcast_bitstream::nal::{AVC_NAL_SPS, NalCodec, nal_unit_type};
+use broadcast_bitstream::nal::{AVC_NAL_PPS, AVC_NAL_SPS, NalCodec, nal_unit_type};
+#[cfg(feature = "rtp")]
+use broadcast_bitstream::nal::{is_keyframe_nal, is_vcl_nal};
 use isobmff::hevc_config::HEVCConfigurationBox;
 use isobmff::nalu_types::{HEVC_PPS_NUT, HEVC_SPS_NUT, HEVC_VPS_NUT, HevcNalUnit};
 
@@ -50,13 +52,17 @@ pub fn avc_access_unit_dimensions(au: &[u8]) -> Option<(u16, u16)> {
 /// parameter sets out of band (`sprop-parameter-sets`) or §5.1 in band as
 /// STAP-A ahead of an IDR, and a sender may use either.
 pub fn complete_avc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
+    complete_avc_config_from(config, sample.data.as_ref())
+}
+
+fn complete_avc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
     let CodecConfig::Avc { config: avc, .. } = config else {
         return true;
     };
     if !avc.config.sps.is_empty() {
         return true;
     }
-    let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(sample.data.as_ref());
+    let (sps, pps) = broadcast_bitstream::avc_access_unit_parameter_sets(au);
     if sps.is_empty() || pps.is_empty() {
         return false;
     }
@@ -87,7 +93,7 @@ const HEVC_VPS_SPS_ID_MAX: u8 = 15;
 const HEVC_PPS_ID_MAX: u8 = 63;
 
 /// The whole NAL units of one parameter-set kind, one per parameter-set id.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct KeyedSets {
     kept: Vec<(u8, Vec<u8>)>,
 }
@@ -108,6 +114,21 @@ impl KeyedSets {
         self.kept.is_empty()
     }
 
+    #[cfg(feature = "rtp")]
+    fn get(&self, id: u8) -> Option<&[u8]> {
+        self.kept
+            .iter()
+            .find(|(kept_id, _)| *kept_id == id)
+            .map(|(_, nal)| nal.as_slice())
+    }
+
+    #[cfg(feature = "rtp")]
+    fn replace_with(&mut self, newer: &Self) {
+        for (id, nal) in &newer.kept {
+            self.insert(*id, nal.clone());
+        }
+    }
+
     fn first(&self) -> Option<&Vec<u8>> {
         self.kept.first().map(|(_, nal)| nal)
     }
@@ -117,23 +138,187 @@ impl KeyedSets {
     }
 }
 
-/// H.265 parameter sets by kind, each a whole NAL unit, at most one per
-/// parameter-set id (VPS and SPS 0..=15, PPS 0..=63): a later set replaces an
-/// earlier one of its id, and a set whose id does not decode is not kept.
+/// VPS, SPS and PPS.
+#[cfg(feature = "rtp")]
+const PARAMETER_SET_KINDS: usize = 3;
+
+#[cfg(feature = "rtp")]
+fn codec_of(config: &CodecConfig) -> NalCodec {
+    match config {
+        CodecConfig::Hevc { .. } => NalCodec::Hevc,
+        _ => NalCodec::Avc,
+    }
+}
+
+/// Whether two parameter-set NAL units are the same but for zero bytes at the
+/// end, which are not part of a NAL unit (ITU-T H.264 and H.265 Annex B
+/// `trailing_zero_8bits`) and which some senders leave on one copy.
+#[cfg(feature = "rtp")]
+fn same_set(a: &[u8], b: &[u8]) -> bool {
+    let trimmed = |nal: &[u8]| {
+        nal.iter()
+            .rposition(|&octet| octet != 0)
+            .map_or(0, |last| last + 1)
+    };
+    a[..trimmed(a)] == b[..trimmed(b)]
+}
+
+/// The parameter sets a depacketised video track has been given: those a
+/// consumer that starts at a sync sample holds, and those in force now.
+#[cfg(feature = "rtp")]
 #[derive(Default)]
-pub(crate) struct HevcParameterSets {
+pub(crate) struct TrackParameterSets {
+    /// The sets of the track's configuration: the stated ones, or without a
+    /// complete stated configuration the ones of the first access unit that
+    /// completed it, from which a consumer builds its own.
+    configured: ParameterSets,
+    configured_is_complete: bool,
+    in_force: ParameterSets,
+}
+
+#[cfg(feature = "rtp")]
+impl TrackParameterSets {
+    /// Take the sets of a track configuration.
+    pub(crate) fn configure(&mut self, config: &CodecConfig) {
+        let mut stated = ParameterSets::default();
+        match config {
+            CodecConfig::Avc { config, .. } => {
+                let record = &config.config;
+                let sps = record.sps.iter().map(|nal| nal.get());
+                for nal in sps.chain(record.pps.iter().map(|nal| nal.get())) {
+                    stated.insert(NalCodec::Avc, nal);
+                }
+            }
+            CodecConfig::Hevc { config, .. } => {
+                for nal in config.config.arrays.iter().flat_map(|a| a.nalus.iter()) {
+                    stated.insert(NalCodec::Hevc, nal.get());
+                }
+            }
+            _ => {}
+        }
+        self.configured_is_complete = stated.is_complete(codec_of(config));
+        let mut in_force = stated.clone();
+        in_force.replace_with(&self.in_force);
+        self.in_force = in_force;
+        self.configured = stated;
+    }
+
+    /// Note the sets of an access unit that goes to the consumer.
+    pub(crate) fn delivered(&mut self, config: &CodecConfig, au: &[u8]) {
+        let sets = ParameterSets::from_access_unit(codec_of(config), au);
+        if sets.kinds().iter().all(|kind| kind.is_empty()) {
+            return;
+        }
+        self.in_force.replace_with(&sets);
+        if !self.configured_is_complete {
+            let mut joined = self.configured.clone();
+            joined.replace_with(&sets);
+            if joined.is_complete(codec_of(config)) {
+                self.configured = joined;
+                self.configured_is_complete = true;
+            }
+        }
+    }
+
+    /// Whether a consumer that holds the track's configuration can start
+    /// decoding at `au`: it is an IDR (H.265: IRAP) picture, its slices name picture parameter sets, and
+    /// those a sequence (and in H.265 a video) parameter set, that is in
+    /// force and is either in `au` or the configuration's own.
+    pub(crate) fn can_start_at(&self, config: &CodecConfig, au: &[u8]) -> bool {
+        self.resolves(config, au, |in_force, configured| {
+            configured.is_some_and(|configured| same_set(in_force, configured))
+        })
+    }
+
+    /// Whether the IDR (H.265: IRAP) picture `au` brings parameter sets, or else
+    /// every one its slices refer to is in force.
+    pub(crate) fn are_known_for(&self, config: &CodecConfig, au: &[u8]) -> bool {
+        let own = ParameterSets::from_access_unit(codec_of(config), au);
+        own.kinds().iter().any(|kind| !kind.is_empty()) || self.resolves(config, au, |_, _| true)
+    }
+
+    fn resolves(
+        &self,
+        config: &CodecConfig,
+        au: &[u8],
+        usable: impl Fn(&[u8], Option<&[u8]>) -> bool,
+    ) -> bool {
+        let codec = codec_of(config);
+        let nals = iter_length_prefixed_nals(au).unwrap_or_default();
+        if !nals.iter().any(|nal| is_keyframe_nal(codec, nal)) {
+            return false;
+        }
+        let own = ParameterSets::from_access_unit(codec, au);
+        let [own_vps, own_sps, own_pps] = own.kinds();
+        let [vps, sps, pps] = self.in_force.kinds();
+        let [configured_vps, configured_sps, configured_pps] = self.configured.kinds();
+        let set = |own: &KeyedSets, in_force: &KeyedSets, configured: &KeyedSets, id: u8| {
+            own.get(id)
+                .or_else(|| {
+                    in_force
+                        .get(id)
+                        .filter(|nal| usable(nal, configured.get(id)))
+                })
+                .map(<[u8]>::to_vec)
+        };
+        let resolves = |pps_id: u8| {
+            let picture = set(own_pps, pps, configured_pps, pps_id)?;
+            let sps_id = match codec {
+                NalCodec::Hevc => broadcast_bitstream::hevc_pps_ids(&picture)?.1,
+                _ => broadcast_bitstream::avc_pps_ids(&picture)?.1,
+            };
+            let sequence = set(own_sps, sps, configured_sps, sps_id)?;
+            if codec == NalCodec::Hevc {
+                // Both NAL units open with the u(4) VPS id (ITU-T H.265
+                // §7.3.2.1, §7.3.2.2.1).
+                let vps_id = broadcast_bitstream::hevc_vps_id(&sequence)?;
+                set(own_vps, vps, configured_vps, vps_id)?;
+            }
+            Some(())
+        };
+        let mut picture_parameter_sets = nals
+            .into_iter()
+            .filter(|nal| is_vcl_nal(codec, nal))
+            .filter_map(|nal| match codec {
+                // `None` for a segment that is not the picture's first.
+                NalCodec::Hevc => broadcast_bitstream::hevc_slice_pps_id(nal).map(Some),
+                _ => Some(broadcast_bitstream::avc_slice_pps_id(nal)),
+            })
+            .peekable();
+        picture_parameter_sets.peek().is_some()
+            && picture_parameter_sets.all(|id| id.and_then(resolves).is_some())
+    }
+}
+
+/// Parameter sets by kind, each a whole NAL unit, at most one per parameter-set
+/// id (H.265 VPS and SPS 0..=15, PPS 0..=63; H.264 SPS 0..=31, PPS 0..=255, no
+/// VPS): a later set replaces an
+/// earlier one of its id, and a set whose id does not decode is not kept.
+#[derive(Clone, Default)]
+pub(crate) struct ParameterSets {
     pub(crate) vps: KeyedSets,
     pub(crate) sps: KeyedSets,
     pub(crate) pps: KeyedSets,
 }
 
-impl HevcParameterSets {
-    /// Keeps `nal` when it is a VPS, SPS or PPS whose id decodes in range;
-    /// `false` otherwise.
-    pub(crate) fn insert(&mut self, nal: &[u8]) -> bool {
-        let Some(kind) = nal_unit_type(NalCodec::Hevc, nal) else {
+impl ParameterSets {
+    /// Keeps `nal` when it is a parameter set of `codec` whose id decodes in
+    /// range; `false` otherwise.
+    pub(crate) fn insert(&mut self, codec: NalCodec, nal: &[u8]) -> bool {
+        let Some(kind) = nal_unit_type(codec, nal) else {
             return false;
         };
+        if codec == NalCodec::Avc {
+            let (list, id) = match kind {
+                AVC_NAL_SPS => (&mut self.sps, broadcast_bitstream::avc_sps_id(nal)),
+                AVC_NAL_PPS => (
+                    &mut self.pps,
+                    broadcast_bitstream::avc_pps_ids(nal).map(|(pps_id, _)| pps_id),
+                ),
+                _ => return false,
+            };
+            return id.inspect(|&id| list.insert(id, nal.to_vec())).is_some();
+        }
         let (list, id, max) = match kind {
             HEVC_VPS_NUT => (
                 &mut self.vps,
@@ -161,12 +346,32 @@ impl HevcParameterSets {
         }
     }
 
-    fn from_access_unit(au: &[u8]) -> Self {
+    fn from_access_unit(codec: NalCodec, au: &[u8]) -> Self {
         let mut sets = Self::default();
         for nal in iter_length_prefixed_nals(au).unwrap_or_default() {
-            sets.insert(nal);
+            sets.insert(codec, nal);
         }
         sets
+    }
+
+    #[cfg(feature = "rtp")]
+    fn kinds(&self) -> [&KeyedSets; PARAMETER_SET_KINDS] {
+        [&self.vps, &self.sps, &self.pps]
+    }
+
+    #[cfg(feature = "rtp")]
+    fn replace_with(&mut self, newer: &Self) {
+        self.vps.replace_with(&newer.vps);
+        self.sps.replace_with(&newer.sps);
+        self.pps.replace_with(&newer.pps);
+    }
+
+    /// Whether there is a set of every kind `codec` decodes with.
+    #[cfg(feature = "rtp")]
+    fn is_complete(&self, codec: NalCodec) -> bool {
+        (codec != NalCodec::Hevc || !self.vps.is_empty())
+            && !self.sps.is_empty()
+            && !self.pps.is_empty()
     }
 
     /// Adds the sets `config` states whose id no set already held carries.
@@ -178,7 +383,7 @@ impl HevcParameterSets {
             .flat_map(|array| array.nalus.iter())
         {
             let mut stated = Self::default();
-            if stated.insert(nal.get()) {
+            if stated.insert(NalCodec::Hevc, nal.get()) {
                 self.keep_unseen(stated);
             }
         }
@@ -257,7 +462,17 @@ pub fn complete_hevc_config(config: &mut CodecConfig, sample: &Sample) -> bool {
     complete_hevc_config_from(config, sample.data.as_ref())
 }
 
-pub(crate) fn complete_hevc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
+/// [`complete_avc_config`] or [`complete_hevc_config`] on the bytes of an access
+/// unit, by the codec `config` names.
+#[cfg(feature = "rtp")]
+pub(crate) fn complete_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
+    match config {
+        CodecConfig::Avc { .. } => complete_avc_config_from(config, au),
+        _ => complete_hevc_config_from(config, au),
+    }
+}
+
+fn complete_hevc_config_from(config: &mut CodecConfig, au: &[u8]) -> bool {
     if video_config_is_complete(config) {
         return true;
     }
@@ -269,7 +484,7 @@ pub(crate) fn complete_hevc_config_from(config: &mut CodecConfig, au: &[u8]) -> 
     else {
         return true;
     };
-    let mut sets = HevcParameterSets::from_access_unit(au);
+    let mut sets = ParameterSets::from_access_unit(NalCodec::Hevc, au);
     sets.fill_missing_from(hevc);
     if sets.vps.is_empty() || sets.pps.is_empty() {
         return false;
@@ -572,9 +787,10 @@ mod tests {
                 nals.push(hevc_pps(id, round));
             }
         }
-        let sets = HevcParameterSets::from_access_unit(&length_prefixed_au(
-            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-        ));
+        let sets = ParameterSets::from_access_unit(
+            NalCodec::Hevc,
+            &length_prefixed_au(&nals.iter().map(Vec::as_slice).collect::<Vec<_>>()),
+        );
         assert_eq!(sets.vps.kept.len(), 16);
         assert_eq!(sets.sps.kept.len(), 16);
         assert_eq!(sets.pps.kept.len(), 64);
@@ -593,9 +809,10 @@ mod tests {
         nals.push(hevc_pps(64, 0));
         nals.push(hevc_sps(16, 0));
         nals.push(alloc::vec![0x42]);
-        let sets = HevcParameterSets::from_access_unit(&length_prefixed_au(
-            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-        ));
+        let sets = ParameterSets::from_access_unit(
+            NalCodec::Hevc,
+            &length_prefixed_au(&nals.iter().map(Vec::as_slice).collect::<Vec<_>>()),
+        );
         assert!(sets.vps.is_empty() && sets.sps.is_empty() && sets.pps.is_empty());
     }
 
@@ -607,9 +824,10 @@ mod tests {
             hevc_pps(5, 1),
             hevc_pps(63, 0),
         ];
-        let sets = HevcParameterSets::from_access_unit(&length_prefixed_au(
-            &nals.iter().map(Vec::as_slice).collect::<Vec<_>>(),
-        ));
+        let sets = ParameterSets::from_access_unit(
+            NalCodec::Hevc,
+            &length_prefixed_au(&nals.iter().map(Vec::as_slice).collect::<Vec<_>>()),
+        );
         let kept: Vec<(u8, u8)> = sets
             .pps
             .kept
@@ -617,5 +835,62 @@ mod tests {
             .map(|(id, nal)| (*id, *nal.last().expect("tail")))
             .collect();
         assert_eq!(kept, [(5, 1), (2, 0), (63, 0)]);
+    }
+
+    /// SPS 0 and PPS 0 and 1, the latter with SPS 0; an IDR slice of each PPS.
+    #[cfg(feature = "rtp")]
+    const PPS_0: &[u8] = &[0x68, 0xEE, 0x3C, 0x80];
+    #[cfg(feature = "rtp")]
+    const PPS_1: &[u8] = &[0x68, 0x5B, 0x8F, 0x20];
+    #[cfg(feature = "rtp")]
+    const PPS_0_OF_SPS_1: &[u8] = &[0x68, 0xA7, 0x8F, 0x20];
+    #[cfg(feature = "rtp")]
+    const IDR_OF_PPS_0: &[u8] = &[0x65, 0x88, 0x84];
+    #[cfg(feature = "rtp")]
+    const IDR_OF_PPS_1: &[u8] = &[0x65, 0x88, 0x44];
+
+    #[cfg(feature = "rtp")]
+    #[test]
+    fn a_consumer_starts_only_where_it_has_every_set_the_slices_name() {
+        assert_eq!(broadcast_bitstream::avc_sps_id(REAL_AVC_SPS), Some(0));
+        assert_eq!(broadcast_bitstream::avc_pps_ids(PPS_0), Some((0, 0)));
+        assert_eq!(broadcast_bitstream::avc_pps_ids(PPS_1), Some((1, 0)));
+        assert_eq!(
+            broadcast_bitstream::avc_pps_ids(PPS_0_OF_SPS_1),
+            Some((0, 1))
+        );
+        let slice_pps = broadcast_bitstream::avc_slice_pps_id;
+        assert_eq!(slice_pps(IDR_OF_PPS_0), Some(0));
+        assert_eq!(slice_pps(IDR_OF_PPS_1), Some(1));
+
+        let config = CodecConfig::Avc {
+            config: broadcast_bitstream::avc_config_from_sps_pps(
+                alloc::vec![AvcSequenceParameterSet::new(REAL_AVC_SPS.to_vec()).into()],
+                alloc::vec![AvcPictureParameterSet::new(PPS_0.to_vec()).into()],
+            )
+            .expect("record"),
+            width: 0,
+            height: 0,
+        };
+        let mut sets = TrackParameterSets::default();
+        sets.configure(&config);
+        let starts = |sets: &TrackParameterSets, nals: &[&[u8]]| {
+            sets.can_start_at(&config, &length_prefixed_au(nals))
+        };
+        assert!(starts(&sets, &[IDR_OF_PPS_0]));
+        assert!(!starts(&sets, &[IDR_OF_PPS_1]), "never stated");
+        assert!(!starts(&sets, &[IDR_OF_PPS_0, IDR_OF_PPS_1]), "one of two");
+        assert!(starts(&sets, &[PPS_1, IDR_OF_PPS_1]), "brought along");
+        assert!(!starts(&sets, &[PPS_0_OF_SPS_1, IDR_OF_PPS_0]), "no SPS 1");
+        assert!(!starts(&sets, &[&[0x61, 0x88, 0x84]]), "not an IDR picture");
+
+        // In force, but not in the configuration a consumer starts from.
+        sets.delivered(&config, &length_prefixed_au(&[PPS_1, IDR_OF_PPS_1]));
+        assert!(!starts(&sets, &[IDR_OF_PPS_1]));
+        assert!(starts(&sets, &[IDR_OF_PPS_0]));
+        sets.delivered(&config, &length_prefixed_au(&[PPS_0_OF_SPS_1]));
+        assert!(!starts(&sets, &[IDR_OF_PPS_0]), "PPS 0 was replaced");
+        sets.delivered(&config, &length_prefixed_au(&[PPS_0]));
+        assert!(starts(&sets, &[IDR_OF_PPS_0]), "and put back");
     }
 }

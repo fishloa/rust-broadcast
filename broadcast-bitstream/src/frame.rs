@@ -177,7 +177,7 @@ pub trait FrameSync {
     }
 }
 
-#[cfg(any(feature = "ac3", feature = "ac4", feature = "dts"))]
+#[cfg(any(feature = "ac3", feature = "dts"))]
 /// Is `prefix` a leading part of (or equal to) `sync`?
 fn is_sync_prefix(prefix: &[u8], sync: &[u8]) -> bool {
     prefix.iter().zip(sync).all(|(a, b)| a == b)

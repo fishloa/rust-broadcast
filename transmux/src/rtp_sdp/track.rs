@@ -127,7 +127,7 @@ const HEVC_CONFIGURATION_VERSION: u8 = 1;
 /// The placeholder `hvcC` of an H.265 track whose SPS arrives in band, holding the VPS and PPS its
 /// session description does state (RFC 7798 §7.1) so the in-band SPS completes them.
 fn pending_hevc_config(fmtp: Option<&str>) -> CodecConfig {
-    let mut stated = crate::nal_params::HevcParameterSets::default();
+    let mut stated = crate::nal_params::ParameterSets::default();
     for key in ["sprop-vps", "sprop-pps"] {
         for token in fmtp
             .and_then(|fmtp| fmtp_param(fmtp, key))
@@ -135,7 +135,7 @@ fn pending_hevc_config(fmtp: Option<&str>) -> CodecConfig {
             .flat_map(|list| list.split(','))
         {
             if let Ok(nal) = broadcast_common::base64::base64_decode_lenient(token.trim()) {
-                stated.insert(&nal);
+                stated.insert(broadcast_bitstream::nal::NalCodec::Hevc, &nal);
             }
         }
     }

@@ -15,7 +15,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::vec::Vec;
 
 use broadcast_core::Parse;
-use broadcast_core::damage::{Damage, DamageKind, Severity};
+use broadcast_core::damage::{Damage, DamageKind, MediaTimeRange, Severity};
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use rtp_packet::RtpPacket;
@@ -280,9 +280,37 @@ impl SdpRtp {
                     Severity::Degraded,
                     "access unit (lost after a sequence gap)",
                 ),
+                RtpLossEvent::DroppedAccessUnit { track_id, pts } => self.at_time(
+                    Damage::new(
+                        DamageKind::MediaUnitDropped,
+                        Severity::Degraded,
+                        "access unit (incomplete)",
+                    ),
+                    track_id,
+                    pts,
+                ),
+                RtpLossEvent::UnprovenAccessUnitStart { track_id, pts } => self.at_time(
+                    Damage::new(
+                        DamageKind::MediaUnitDamaged,
+                        Severity::Informational,
+                        "access unit (what precedes its first slice may be lost)",
+                    ),
+                    track_id,
+                    pts,
+                ),
                 _ => continue,
             };
             self.events.push(Event::Damage(damage));
+        }
+    }
+
+    /// `damage` located at the access unit `pts` of `track`.
+    fn at_time(&self, damage: Damage, track: TrackId, pts: i64) -> Damage {
+        let damage = damage.with_track(track);
+        let specs = self.depa.track_specs();
+        match specs.iter().find(|spec| spec.track_id == track) {
+            Some(spec) => damage.with_media_time(MediaTimeRange::at(spec.timescale, pts)),
+            None => damage,
         }
     }
 

@@ -40,6 +40,7 @@ pub(crate) use stream::*;
 mod emit;
 use drive::{drive_forward, drive_seekable};
 mod error;
+#[cfg(feature = "cenc")]
 use args::redact_key_spec;
 pub use args::*;
 pub use emit::Emit;

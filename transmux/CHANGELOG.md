@@ -11,12 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - H.265 over RTP (RFC 7798): `RtpMediaKind::H265`; SDP `H265/90000` with `sprop-vps`/`sprop-sps`/`sprop-pps` to an `hvcC` that carries every stated set (`hevc_config_from_fmtp`/`hevc_config_from_sprop`); in-band parameter sets when the SDP has none (`complete_hevc_config`, `video_config_is_complete`, `hevc_sps_dimensions`); the packetiser stage's H.265 single NAL unit and FU output; IRAP sync flags; decode-timestamp derivation through `dts_derive`; and `sdp_media` rendering.
 - `UnsupportedRtpMode` and `unsupported_rtp_mode`: why an SDP section of a played codec is not playable. H.265 with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by `sdp_track` and named here.
 
+- `RtpLossEvent::UnprovenAccessUnitStart`: an access unit was emitted whose slices are all there but whose delimiter, SEI or parameter sets may have been lost with the packets before it.
+
 ### Changed
 
+- `RtpLossEvent::DroppedAccessUnit` names every received access unit the RTP depacketiser does not emit, by its presentation time, including those a sequence gap, an unsupported packet or a failed reassembly cost (one over `max_au_bytes` is the error `push` returns).
 - An H.265 track whose SPS declares VUI timing now has a known frame period (`vui_num_units_in_tick / vui_time_scale`), as H.264 already had. The Matroska demuxer uses it for a track without `DefaultDuration`, in place of a period observed from the file's rounded millisecond timestamps.
 
 ### Fixed
 
+- `RtpStreamDepacketiser` emits an access unit only when all its slices arrived (#5141). A unit whose last packets were lost, or that a source joined after its first slice, that ended without its marker at `flush` or an SSRC change, that began in the packet a renumbering discards, or that outgrew `max_au_bytes` and went on, could be emitted in part. The unit after a gap is emitted when its first slice is the picture's first; it used to be dropped or emitted depending on where the gap lay, so one lost packet often cost the next, intact picture too. In field-coded H.264 a unit that holds one field is emitted there only if the stream sends each field in a unit of its own; until it has shown that, the unit and up to fifteen behind it wait, or as many as `max_au_bytes` holds; at that bound the oldest is dropped and reported, so a live consumer sees a pause and then a burst, for field-coded streams after a gap only. A stray packet of another SSRC costs the unit it interrupts and no other. In that case, and without parameter sets, an intact field can still be dropped.
+- A picture emitted after a gap without its parameter sets is a sync sample only when the track's configuration holds the sets its slices refer to and they have not been replaced in band since (zero bytes at the end of a set do not count). It used to be marked sync in any case. The same goes for one that brings no sets and follows a dropped unit, if a set it needs never arrived. A set that changed in the lost packets cannot be seen: the picture is then emitted, and marked, by the old one.
+- `TsMuxStage` puts the configuration's parameter sets in front of a sync picture that lacks any kind of them; it looked for an SPS only, so an H.265 picture without its VPS, or one without its PPS, got none.
+- `flush` resolves every hole still in the reorder buffer. It resolved the first one and silently discarded the packets behind the next.
+- One lost AAC packet costs its own access units only; the next packet was dropped with it.
+- Packets released in one call by a filled hole are all used when one of them fails with `BufferCapExceeded`; the ones after it, and the samples completed before it, were lost. The samples come with the next call.
+- An H.264 track whose SDP has no `sprop-parameter-sets` takes its reorder depth and frame period from the in-band SPS, as H.265 does. The depth was measured on the first eight access units, so a stream whose B-frames start later got samples with `dts` after `pts`.
+- The `cli` feature builds without `cenc` (#5145).
 - H.265 parameter sets collected from an access unit or an SDP are kept one per parameter-set id (VPS and SPS 0..=15, PPS 0..=63, ITU-T H.265 §7.4.3), a later set replacing an earlier one of its id and a set whose id does not decode left out. Every set used to be compared with every kept one, so one access unit of distinct tiny parameter sets in aggregation packets cost seconds.
 - An H.265 section that states a VPS and a PPS but no SPS keeps them for the in-band SPS to complete; they were discarded and the track never played.
 

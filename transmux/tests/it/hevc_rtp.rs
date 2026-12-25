@@ -512,7 +512,8 @@ fn a_malformed_packet_costs_its_picture_and_is_reported() {
     let config = sdp_track(&section("a=rtpmap:96 H265/90000\r\n"))
         .expect("playable")
         .config;
-    let slice = |picture: u8, slice: u8| vec![0x02, 0x01, picture, slice];
+    let slice =
+        |picture: u8, slice: u8| vec![0x02, 0x01, u8::from(slice == 0) << 7 | picture, slice];
     let mut packets = Vec::new();
     for picture in 0..4u8 {
         for n in 0..3u8 {
@@ -549,7 +550,13 @@ fn a_malformed_packet_costs_its_picture_and_is_reported() {
     }
     assert_eq!(
         events,
-        [transmux::RtpLossEvent::DamagedAccessUnit { track_id: TRACK }]
+        [
+            transmux::RtpLossEvent::DamagedAccessUnit { track_id: TRACK },
+            transmux::RtpLossEvent::DroppedAccessUnit {
+                track_id: TRACK,
+                pts: 3600
+            },
+        ]
     );
 }
 
