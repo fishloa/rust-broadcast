@@ -47,6 +47,7 @@ pub mod admin;
 pub mod limit;
 #[cfg(not(all(test, feature = "whip", feature = "whep")))]
 mod limit;
+mod refusal_log;
 pub(crate) mod resource;
 pub mod supervisor;
 mod write_stall;
@@ -706,6 +707,7 @@ pub(crate) struct ServeConfig {
     max_per_ip: usize,
     h2_idle: Duration,
     idle_write: Duration,
+    refusal_log_interval: Duration,
 }
 
 impl ServeConfig {
@@ -719,6 +721,7 @@ impl ServeConfig {
             max_per_ip: MAX_CONNECTIONS_PER_IP,
             h2_idle: limits.h2_idle_timeout,
             idle_write: limits.idle_write_timeout,
+            refusal_log_interval: crate::defaults::DAMAGE_LOG_INTERVAL,
         }
     }
 }
@@ -776,6 +779,7 @@ pub(crate) struct ServeOptions {
     pub live_tasks: Option<Arc<std::sync::atomic::AtomicUsize>>,
     pub h2_idle: Duration,
     pub idle_write: Duration,
+    pub refusal_log_interval: Duration,
     pub sniff_peeks: Option<Arc<std::sync::atomic::AtomicUsize>>,
 }
 
@@ -790,6 +794,7 @@ impl ServeOptions {
             live_tasks: None,
             h2_idle: DEFAULT_H2_IDLE_TIMEOUT,
             idle_write: DEFAULT_IDLE_WRITE_TIMEOUT,
+            refusal_log_interval: crate::defaults::DAMAGE_LOG_INTERVAL,
             sniff_peeks: None,
         }
     }
@@ -832,6 +837,7 @@ where
         max_per_ip: opts.max_per_ip,
         h2_idle: opts.h2_idle,
         idle_write: opts.idle_write,
+        refusal_log_interval: opts.refusal_log_interval,
     };
     serve_impl_with_task_gauge(
         listener,
@@ -904,6 +910,8 @@ where
         Arc<tokio::sync::Semaphore>,
     >::new());
     let mut tasks = tokio::task::JoinSet::new();
+    let refusals = Arc::new(parking_lot::Mutex::new(refusal_log::RefusalLog::default()));
+    let mut refusal_summary = tokio::time::interval(config.refusal_log_interval);
 
     loop {
         // Reap finished connection tasks continuously (never `join_next` only
@@ -926,6 +934,10 @@ where
 
         let accepted = tokio::select! {
             () = token.cancelled() => break,
+            _ = refusal_summary.tick() => {
+                refusals.lock().summarise();
+                continue;
+            }
             accepted = accept_source(Arc::clone(&listener)) => accepted,
         };
         let (stream, remote_addr) = match accepted {
@@ -947,7 +959,9 @@ where
         let permit = match conns.clone().try_acquire_owned() {
             Ok(p) => p,
             Err(_) => {
-                tracing::warn!("origin: connection cap reached; closing the accepted socket");
+                refusals
+                    .lock()
+                    .note(refusal_log::Refusal::ConnectionCap, remote_addr.ip());
                 drop(stream);
                 continue;
             }
@@ -968,10 +982,9 @@ where
             match sem.try_acquire_owned() {
                 Ok(p) => p,
                 Err(_) => {
-                    tracing::warn!(
-                        peer = %remote_addr.ip(),
-                        "origin: per-IP connection cap reached; closing the accepted socket"
-                    );
+                    refusals
+                        .lock()
+                        .note(refusal_log::Refusal::PeerCap, remote_addr.ip());
                     drop(stream);
                     continue;
                 }
@@ -983,6 +996,7 @@ where
             gauge.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         let sniff_peeks = sniff_peeks.clone();
+        let refusals = Arc::clone(&refusals);
         let closing_token = connection_token.clone();
         tasks.spawn(async move {
             let _permit = permit;
@@ -1034,7 +1048,10 @@ where
             let is_h2 = match sniff {
                 Ok(Ok(value)) => value,
                 Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "origin: protocol sniff failed; closing connection");
+                    tracing::debug!(error = %e, "origin: protocol sniff failed");
+                    refusals
+                        .lock()
+                        .note(refusal_log::Refusal::SniffFailed, remote_addr.ip());
                     return;
                 }
                 Err(_) => return,
@@ -1167,6 +1184,7 @@ where
         max_per_ip: opts.max_per_ip,
         h2_idle: opts.h2_idle,
         idle_write: opts.idle_write,
+        refusal_log_interval: opts.refusal_log_interval,
     };
     serve_impl_with_task_gauge(
         listener,

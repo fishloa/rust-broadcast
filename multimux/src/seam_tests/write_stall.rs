@@ -457,6 +457,57 @@ async fn a_connection_with_nothing_to_write_is_not_closed() {
     }
 }
 
+/// A flood of refused connections is one line for each reason at once and one
+/// summary for each interval, whose counts add up to every refusal.
+#[tokio::test]
+async fn refused_connections_are_logged_once_and_then_counted() {
+    const REFUSED: usize = 40;
+    for (reason, max_connections, max_per_ip) in [
+        ("per-IP connection cap reached", 100, 1),
+        ("\"connection cap reached", 1, 100),
+    ] {
+        let (log, _guard) = crate::source::damage_log_tests::capture();
+        let mut opts = options();
+        opts.max_connections = max_connections;
+        opts.max_per_ip = max_per_ip;
+        opts.refusal_log_interval = Duration::from_millis(200);
+        let origin = serve(opts, 4, SMALL).await;
+        let mut held = connect(origin.addr, SMALL).await;
+        held.write_all(b"GET /late/0 HTTP/1.1\r\nHost: x\r\n\r\n")
+            .await
+            .expect("request");
+        let mut byte = [0u8; 1];
+        held.read_exact(&mut byte)
+            .await
+            .expect("the held client is served");
+        for _ in 0..REFUSED {
+            let mut c = connect(origin.addr, SMALL).await;
+            assert!(!matches!(c.read(&mut byte).await, Ok(n) if n > 0));
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let lines: Vec<String> = log
+            .all_lines()
+            .into_iter()
+            .filter(|l| l.contains(reason))
+            .collect();
+        let counted: usize = lines
+            .iter()
+            .filter_map(|l| {
+                l.split("count=")
+                    .nth(1)?
+                    .split(' ')
+                    .next()?
+                    .parse::<usize>()
+                    .ok()
+            })
+            .sum();
+        assert!(lines[0].contains("127.0.0.1"), "{lines:?}");
+        assert_eq!(1 + counted, REFUSED, "{lines:?}");
+        assert!(lines.len() < REFUSED / 2, "{lines:?}");
+        origin.stop().await;
+    }
+}
+
 /// The connection cap counts an IPv6 /64 as one peer, and each IPv4 client of a
 /// dual-stack listener (an IPv4-mapped address) as its own.
 #[tokio::test]
