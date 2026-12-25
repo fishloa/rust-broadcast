@@ -42,6 +42,7 @@ struct Declared {
 struct Sections {
     fed: Vec<Declared>,
     skipped: Vec<Skipped>,
+    skipped_more: usize,
 }
 
 /// A media section that is not fed: its 1-based position and why.
@@ -51,6 +52,8 @@ struct Skipped {
     why: &'static str,
 }
 
+const SKIPPED_NOT_ITEMISED: &str =
+    "SDP media sections this source does not feed, not reported one by one";
 const PORT_NOT_RECEIVED: &str = "SDP media section on a port this source does not receive";
 /// Reported once per track until its parameter sets arrive: what it drops meanwhile.
 const WAITING_FOR_PARAMETER_SETS: &str =
@@ -64,6 +67,8 @@ pub(crate) struct SdpRtp {
     limits: RtpStreamLimits,
     by_section: BTreeMap<(u16, u8), TrackId>,
     skipped: Vec<Skipped>,
+    /// Skipped sections past `max_tracks`, reported as one count.
+    skipped_more: usize,
     /// Video tracks whose parameter sets have not arrived.
     without_config: BTreeSet<TrackId>,
     /// Tracks whose waiting for parameter sets has been reported since the last reset.
@@ -76,6 +81,23 @@ pub(crate) struct SdpRtp {
     dropped: u64,
 }
 
+fn note_skipped(
+    skipped: &mut Vec<Skipped>,
+    more: &mut usize,
+    max_tracks: usize,
+    position: u32,
+    why: &'static str,
+) {
+    if skipped.len() < max_tracks {
+        skipped.push(Skipped {
+            position: u64::from(position),
+            why,
+        });
+    } else {
+        *more = more.saturating_add(1);
+    }
+}
+
 fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Error> {
     let invalid = Error::InvalidConfig(crate::error::ConfigField::UdpSdp);
     let session = rtsp_runtime::sdp::SdpDescription::parse(sdp).map_err(|_| invalid.clone())?;
@@ -83,7 +105,8 @@ fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Err
         return Err(invalid);
     };
     let mut fed = Vec::new();
-    let mut skipped = Vec::new();
+    let mut skipped: Vec<Skipped> = Vec::new();
+    let mut skipped_more = 0usize;
     let mut seen = BTreeSet::new();
     let mut unsupported_mode = None;
     for (media_index, media) in session.medias.iter().enumerate() {
@@ -91,10 +114,13 @@ fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Err
         let Some(track) = sdp_track(media) else {
             if let Some(mode) = unsupported_rtp_mode(media) {
                 unsupported_mode.get_or_insert(mode);
-                skipped.push(Skipped {
-                    position: u64::from(position),
-                    why: MODE_NOT_READ,
-                });
+                note_skipped(
+                    &mut skipped,
+                    &mut skipped_more,
+                    max_tracks,
+                    position,
+                    MODE_NOT_READ,
+                );
             }
             continue;
         };
@@ -107,10 +133,13 @@ fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Err
             media.port
         };
         if !ports.contains(&port) {
-            skipped.push(Skipped {
-                position: u64::from(position),
-                why: PORT_NOT_RECEIVED,
-            });
+            note_skipped(
+                &mut skipped,
+                &mut skipped_more,
+                max_tracks,
+                position,
+                PORT_NOT_RECEIVED,
+            );
             continue;
         }
         if fed.len() >= max_tracks {
@@ -131,7 +160,11 @@ fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Err
     if fed.is_empty() {
         return Err(unsupported_mode.map_or(invalid, Error::UnsupportedRtpMode));
     }
-    Ok(Sections { fed, skipped })
+    Ok(Sections {
+        fed,
+        skipped,
+        skipped_more,
+    })
 }
 
 fn without_config(tracks: &[Declared]) -> BTreeSet<TrackId> {
@@ -214,6 +247,7 @@ impl SdpRtp {
         let Sections {
             fed: tracks,
             skipped,
+            skipped_more,
         } = declared(sdp, max_tracks, ports)?;
         Ok(Self {
             depa: depacketiser(&tracks, limits),
@@ -226,6 +260,7 @@ impl SdpRtp {
             waiting_reported: BTreeSet::new(),
             declared: tracks,
             skipped,
+            skipped_more,
             unknown_reported: BTreeSet::new(),
             announced: false,
             events: Vec::new(),
@@ -243,6 +278,16 @@ impl SdpRtp {
                 self.events.push(Event::Damage(
                     Damage::new(DamageKind::TrackDropped, Severity::Degraded, section.why)
                         .with_ordinal(section.position),
+                ));
+            }
+            if self.skipped_more > 0 {
+                self.events.push(Event::Damage(
+                    Damage::new(
+                        DamageKind::TrackDropped,
+                        Severity::Degraded,
+                        SKIPPED_NOT_ITEMISED,
+                    )
+                    .with_count(u64::try_from(self.skipped_more).unwrap_or(u64::MAX)),
                 ));
             }
         }
@@ -410,6 +455,34 @@ mod tests {
              a=fmtp:96 streamtype=5;profile-level-id=1;mode=AAC-hbr;sizelength=13;indexlength=3;\
              indexdeltalength=3;config=1210\r\n"
         )
+    }
+
+    #[test]
+    fn sections_skipped_past_the_track_limit_are_reported_as_one_count() {
+        const OTHER_PORT: u16 = 9999;
+        const SKIPPED: usize = 20_000;
+        const MAX_TRACKS: usize = 4;
+        let mut text = String::from("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n");
+        for _ in 0..SKIPPED {
+            text.push_str(&format!(
+                "m=video {OTHER_PORT} RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
+            ));
+        }
+        text.push_str(&format!(
+            "m=video {VIDEO_PORT} RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
+        ));
+        let mut sdp_rtp = SdpRtp::new(&text, limits(), MAX_TRACKS, &[VIDEO_PORT]).expect("sdp");
+        sdp_rtp.announce();
+        let counts: Vec<Option<u64>> = sdp_rtp
+            .take_events()
+            .into_iter()
+            .filter_map(|event| match event {
+                Event::Damage(damage) => Some(damage.location().count()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(counts.len(), MAX_TRACKS + 1);
+        assert_eq!(counts.last(), Some(&Some((SKIPPED - MAX_TRACKS) as u64)));
     }
 
     fn packet(seq: u16, timestamp: u32, payload_type: u8, payload: &[u8]) -> Vec<u8> {
