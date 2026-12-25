@@ -186,7 +186,6 @@ impl RtspSource {
 
     /// The connection failed before a sample: the server is asked again, and by the backoff.
     pub(super) fn forget_server(&mut self) {
-        self.version.switch = None;
         self.version.forget(&Server::of(&self.request_url));
     }
 
@@ -857,5 +856,33 @@ impl RtspSource {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn server(host: &str) -> Server {
+        Server::of(&Url::parse(&format!("rtsp://{host}/")).unwrap())
+    }
+
+    #[test]
+    fn the_servers_remembered_are_no_more_than_a_chain_of_redirects_can_visit() {
+        let mut version = Version::new(RtspVersionPolicy::Rtsp1Only, Instant::from_millis(0));
+        for host in ["a", "b", "c", "d"] {
+            version.remember(server(host), RtspVersion::V2, 3);
+        }
+        assert_eq!(version.remembered.len(), 3);
+        assert_eq!(version.known(&server("a")), None, "the oldest went first");
+        for host in ["b", "c", "d"] {
+            assert_eq!(version.known(&server(host)), Some(RtspVersion::V2));
+        }
+        version.remember(server("c"), RtspVersion::V1, 3);
+        assert_eq!(version.remembered.len(), 3, "a server is held once");
+        assert_eq!(version.known(&server("c")), Some(RtspVersion::V1));
+        assert_eq!(version.known(&server("b")), Some(RtspVersion::V2));
+        version.remember(server("e"), RtspVersion::V2, 0);
+        assert_eq!(version.remembered.len(), 1, "never fewer than one");
     }
 }
