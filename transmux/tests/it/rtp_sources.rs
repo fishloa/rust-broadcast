@@ -750,33 +750,44 @@ fn a_report_of_another_source_does_not_move_the_wallclock() {
     const OTHER: TrackId = TrackId::new(2);
     let kind = RtpMediaKind::Aac;
     let clock = broadcast_core::timescale!(48_000);
-    let offset = |reports: &[(u32, u32)], restart: bool| {
-        let mut depacketiser = RtpStreamDepacketiser::new(
-            [TRACK, OTHER]
-                .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
-                .into(),
-            test_harness::collect::rtp_limits().with_source(limits()),
-        );
-        for id in [TRACK, OTHER] {
-            for wire in run_of(kind, 1, 0..5, 1) {
-                let Wire::Rtp(packet) = wire else { continue };
-                depacketiser.push(id, &packet.bytes).unwrap();
+    let report_of = |ssrc: u32, seconds: u32| sender_report(ssrc, seconds, 1_000_000);
+    let timed =
+        |reports: &[(u32, u32)], during: &[(u32, u32)], late: &[(u32, u32)], restart: bool| {
+            let mut depacketiser = RtpStreamDepacketiser::new(
+                [TRACK, OTHER]
+                    .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
+                    .into(),
+                test_harness::collect::rtp_limits().with_source(limits()),
+            );
+            for id in [TRACK, OTHER] {
+                for wire in run_of(kind, 1, 0..5, 1) {
+                    let Wire::Rtp(packet) = wire else { continue };
+                    depacketiser.push(id, &packet.bytes).unwrap();
+                }
             }
-        }
-        depacketiser.push_rtcp(OTHER, &sender_report(1, 100, 1_000_000));
-        for &(ssrc, seconds) in reports {
-            let report = sender_report(ssrc, seconds, 1_000_000);
-            assert!(depacketiser.push_rtcp(TRACK, &report));
-        }
-        if restart {
-            for wire in run_of(kind, 2, 0..5, 1) {
-                let Wire::Rtp(packet) = wire else { continue };
-                depacketiser.push(TRACK, &packet.bytes).unwrap();
+            depacketiser.push_rtcp(OTHER, &sender_report(1, 100, 1_000_000));
+            for &(ssrc, seconds) in reports {
+                let report = report_of(ssrc, seconds);
+                assert!(depacketiser.push_rtcp(TRACK, &report));
             }
-        }
-        let times = depacketiser.sync_start_decode_times();
-        times.iter().find(|(id, _)| *id == TRACK).unwrap().1
-    };
+            if restart {
+                for (n, wire) in run_of(kind, 2, 0..5, 1).into_iter().enumerate() {
+                    let Wire::Rtp(packet) = wire else { continue };
+                    depacketiser.push(TRACK, &packet.bytes).unwrap();
+                    if n == 0 {
+                        for &(ssrc, seconds) in during {
+                            assert!(depacketiser.push_rtcp(TRACK, &report_of(ssrc, seconds)));
+                        }
+                    }
+                }
+            }
+            for &(ssrc, seconds) in late {
+                assert!(depacketiser.push_rtcp(TRACK, &report_of(ssrc, seconds)));
+            }
+            let times = depacketiser.sync_start_decode_times();
+            times.iter().find(|(id, _)| *id == TRACK).unwrap().1
+        };
+    let offset = |reports: &[(u32, u32)], restart: bool| timed(reports, &[], &[], restart);
     let second = 48_000;
     assert_eq!(offset(&[(1, 102)], false), 2 * second);
     assert_eq!(
@@ -795,5 +806,40 @@ fn a_report_of_another_source_does_not_move_the_wallclock() {
         offset(&[(1, 102), (2, 107)], true),
         7 * second,
         "the new one's"
+    );
+    assert_eq!(
+        offset(&[(2, 107)], true),
+        7 * second,
+        "the new one's, when the old one never reported"
+    );
+    assert_eq!(
+        timed(&[(1, 102)], &[(2, 107)], &[], true),
+        7 * second,
+        "the new one's, while it is on probation"
+    );
+    assert_eq!(
+        timed(&[(1, 102)], &[], &[(2, 107)], true),
+        7 * second,
+        "the new one's, once followed"
+    );
+    assert_eq!(
+        timed(&[(1, 102), (2, 105), (2, 107)], &[], &[], true),
+        7 * second,
+        "the latest of two of the new one"
+    );
+    assert_eq!(
+        timed(&[(1, 102), (2, 107)], &[], &[(1, 900)], true),
+        7 * second,
+        "the old one's, after the change"
+    );
+    assert_eq!(
+        timed(&[(2, 107)], &[], &[], false),
+        7 * second,
+        "before the change, the only one there is"
+    );
+    assert_eq!(
+        timed(&[], &[(2, 107)], &[], true),
+        7 * second,
+        "the new one's, while on probation, when the old one never reported"
     );
 }
