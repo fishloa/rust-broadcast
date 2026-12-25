@@ -1225,6 +1225,9 @@ fn derive_dts(
             st.dts.declare_field_coded();
         }
         st.dts.feed(s, period, &mut out, &mut exceeded);
+        if st.dts.held_bytes() > st.limits.max_au_bytes {
+            st.dts.release_held(period, &mut out, &mut exceeded);
+        }
     }
     if finish {
         st.dts.finish(period, &mut out, &mut exceeded);
@@ -1241,6 +1244,9 @@ fn derive_dts(
         let mut timed = Vec::with_capacity(out.len());
         for s in out {
             st.timing.push(s, &mut timed);
+            while st.timing.held_bytes() > st.limits.max_au_bytes {
+                st.timing.release_oldest(&mut timed);
+            }
         }
         if finish {
             st.timing.finish(&mut timed);
@@ -3123,6 +3129,39 @@ mod tests {
             .is_err()
         });
         assert_eq!(tripped, Some(7), "the eighth fragment passes 16 KiB");
+    }
+
+    /// #5208: the start-of-run probe held eight units whatever their size.
+    #[test]
+    fn the_start_of_run_probe_counts_against_the_access_unit_cap() {
+        const PICTURE: usize = 1000;
+        const CAP: usize = 2500;
+        const PICTURES: u16 = 12;
+        const TICKS: u32 = 3600;
+        let mut d = RtpStreamDepacketiser::new(
+            alloc::vec![RtpStreamTrack::new(
+                TrackId::new(1),
+                RtpMediaKind::H264,
+                dummy_avc(),
+                timescale(90_000),
+            )],
+            crate::rtp_stream::test_rtp_limits().with_max_au_bytes(CAP),
+        );
+        let mut nal = alloc::vec![0x65u8];
+        nal.extend(core::iter::repeat_n(0xAB, PICTURE));
+        let mut first_sample_after = None;
+        let mut samples = 0usize;
+        for i in 0..PICTURES {
+            let out = d
+                .push(TrackId::new(1), &vpkt(i, u32::from(i) * TICKS, true, &nal))
+                .expect("push");
+            samples += out.len();
+            if samples > 0 && first_sample_after.is_none() {
+                first_sample_after = Some(i);
+            }
+        }
+        let first = first_sample_after.expect("samples leave the probe");
+        assert!(first < 4, "first sample left after picture {first}");
     }
 
     #[test]

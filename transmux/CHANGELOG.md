@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `RtpStreamDepacketiser`: the access units held by the start-of-run decode-time probe (8 to 16) and by the decode-step duration pass count against `RtpStreamLimits::max_au_bytes`, as the other held units do (#5208). Past it the oldest are released early with the depth or step measured so far, where they were held whatever their size.
 - `RtpStreamDepacketiser` no longer holds AAC access units of one RTP timestamp without a limit (#5182). A group is held up to `max_reorder_window` units and `max_au_bytes` bytes; past either, the units are emitted spaced by the known unit duration and the group goes on from there, so a sender whose timestamp stands still plays. With no duration known, each is a `RtpLossEvent::DroppedAccessUnit`. 1220 MiB of units under one timestamp held 1240 MiB and now hold at most 2 MiB. A group whose timestamps give it no usable duration, which used to vanish, is reported the same way.
 - Reordered video waiting for its presentation order counts against `max_au_bytes` as well as `max_reorder_window` (#5182): past it the oldest unit is emitted early, with its own presentation time. 16 MiB units with falling timestamps held 272 MiB and now hold 64 MiB.
 - `sdp_track`, `unsupported_rtp_mode`: the `a=rtpmap` and `a=fmtp` lines of an SDP section are read once into a table by payload type and a payload type repeated on the `m=` line is looked at once, so a 256 KiB hostile SDP no longer takes 20 s (#5183). `attribute_of_payload` behaves as before.
