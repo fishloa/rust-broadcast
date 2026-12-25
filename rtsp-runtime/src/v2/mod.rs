@@ -4,6 +4,28 @@
 //! [`Client`] and [`Server`] speak RTSP 2.0 and nothing else, [`ClientSession`](crate::ClientSession)
 //! and [`ServerSession`](crate::ServerSession) speak 1.0: none falls back to the other version.
 //!
+//! # Which version?
+//!
+//! The library never picks one for you and never downgrades silently.
+//!
+//! - **A client** asks with a [`Probe`]: `OPTIONS <resource> RTSP/2.0`, without credentials, on the new
+//!   connection. [`ProbeOutcome::V2`] hands the connection over as a [`Client`] that has read the answer
+//!   (its CSeq goes on). [`ProbeOutcome::V1`] (an answer in RTSP/1.0, or a 505) leaves the connection
+//!   usable for 1.0: start a [`ClientSession`](crate::ClientSession) with
+//!   `RtspClientConfig::with_initial_cseq(next_cseq)` and read `leftover` before the socket.
+//!   `AsyncRtspClient::from_stream_after` (feature `tokio`) takes `leftover` for the async client.
+//!   [`ProbeOutcome::NoAnswer`] (closed, silent until the caller's timeout, unreadable, too much) is
+//!   what a server such as mediamtx gives, which closes at once: a read of zero bytes must be reported
+//!   with [`Probe::on_closed`]. Whether to try 1.0 on a new connection is the host's. An attacker on the path
+//!   can make a server look like `V1` or `NoAnswer`, so a host that refuses to fall back to Basic over
+//!   plaintext must refuse it here.
+//! - **A server** puts a [`Router`] in front of each accepted connection. It reads the first start line
+//!   (bounded by the head cap), says [`RouterEvent::Chosen`], and then passes every byte on: to a
+//!   [`ServerSession`](crate::ServerSession) (one for each 1.0 connection, [`RouterEvent::Rtsp1Request`]
+//!   one request at a time) or to the one [`Server`] ([`RouterEvent::Rtsp2Bytes`]). A version not in
+//!   [`AcceptVersions`] gets a 505 in the version of the request, naming what is served, and the
+//!   connection stays open for a probing client, for as many refusals as the caller allows. `examples/v2_router.rs` serves both on one port.
+//!
 //! # The client
 //!
 //! What it does: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER and GET_PARAMETER;
@@ -17,7 +39,7 @@
 //! with `Public`. Everything else gets the status RFC 7826 has for it, 501 for a method such as
 //! SET_PARAMETER that Table 7 leaves to the client, and is reported.
 //!
-//! What is missing: there is no way yet to find out which version a server speaks. UDP and multicast
+//! Which version a server speaks is found out by [`Probe`] (below). UDP and multicast
 //! are signalled only: the host has the sockets. SRTP is missing altogether (below).
 //!
 //! It is a sans-IO engine. The host has the connection and the clock:
@@ -252,8 +274,10 @@ mod control;
 mod instant;
 mod limits;
 mod media;
+mod probe;
 mod range;
 mod reader;
+mod router;
 mod rtp_info;
 mod server;
 mod session;
@@ -276,11 +300,18 @@ pub use media::{
     ContentModification, MediaProperties, MediaProperty, MediaRange, PropertyExtension,
     RandomAccess, Retention, Scale, ScaleSpan, SeekStyle, Speed,
 };
+pub use probe::{
+    NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeError, ProbeOutcome, V1Cause,
+};
 pub use range::{
     AcceptRanges, ExtensionRange, Interval, NptPosition, NptTime, RangeFormat, SmpteRange,
     SmpteRate, SmpteTime, TimeRange,
 };
 pub use reader::{HeaderError, HeaderFault, HeaderName, HeaderReport, Parsed, Reading};
+pub use router::{
+    Abandon, AcceptVersions, Router, RouterAction, RouterConfig, RouterError, RouterEvent,
+    RtspVersion,
+};
 pub use rtp_info::{RtpInfo, SsrcInfo, StreamInfo};
 pub use server::{
     AnswerError, ConnectionEnd, ConnectionId, DescribeAnswer, ErrorAnswer, MediaExtent,

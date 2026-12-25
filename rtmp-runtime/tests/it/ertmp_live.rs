@@ -174,6 +174,7 @@ impl MediaMtx {
                  hls: no\n\
                  webrtc: no\n\
                  srt: no\n\
+                 moq: no\n\
                  api: no\n\
                  paths:\n\
                  \x20\x20all_others:\n"

@@ -200,6 +200,12 @@ impl StartLine {
         }
     }
 
+    /// How many bytes were read before the last verdict: after [`Verdict::Junk`], where the byte is
+    /// that decided it.
+    pub(crate) fn position(&self) -> usize {
+        self.pos
+    }
+
     /// Reads `buf[self.pos..]`; `buf` is always the same buffer, grown, from its first byte.
     pub(crate) fn advance(&mut self, buf: &[u8]) -> Verdict {
         while self.pos < buf.len() {

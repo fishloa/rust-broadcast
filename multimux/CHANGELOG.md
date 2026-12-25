@@ -8,6 +8,7 @@
 
 - An `rtp` input whose fixed SDP is in an RTP mode the client does not read (H.265 `sprop-max-don-diff` above 0 or `tx-mode` other than `SRST`) is a `ConfigInvalid` error again, given up at once, not a connect failure retried for ever.
 - Client-session host loop (`client_host`): a wake that fell between the session's last poll and the clock read that follows it was forgotten without the session being polled, and the session never announces the same deadline twice, so a due RTSP keepalive waited for the next message or the read window. A wake is now dropped only once the session has been polled at or after it (#5140).
+- The package no longer contains `auto.crt` and `auto.key`, a stray self-signed test pair that a test tool wrote and nothing used.
 
 
 ## [0.24.1] - 2026-12-20

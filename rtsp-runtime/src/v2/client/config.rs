@@ -28,10 +28,10 @@ pub(super) fn request_uri(uri: &Url) -> Result<Url, ClientError> {
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
     pub(super) server: Url,
-    pub(super) limits: Rtsp2Limits,
+    pub(in crate::v2) limits: Rtsp2Limits,
     pub(super) timings: Rtsp2Timings,
     pub(super) user_agent: String,
-    pub(super) first_cseq: CSeq,
+    pub(in crate::v2) first_cseq: CSeq,
     pub(super) first_pipeline: PipelineId,
     pub(super) supported: Option<Supported>,
     pub(super) damage_policy: DamagePolicy,

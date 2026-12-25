@@ -170,7 +170,7 @@ impl MediaMtx {
         std::fs::write(&config_path, config).expect("write mediamtx config");
 
         let mut command = Command::new(test_fixtures::process::tool("mediamtx"));
-        command.arg(&config_path);
+        command.arg(&config_path).current_dir(&config_dir);
         let server =
             spawn_tied_to_parent(&command, Stdio::null(), Stdio::null()).expect("spawn mediamtx");
 

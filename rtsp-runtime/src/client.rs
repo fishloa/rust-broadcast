@@ -674,7 +674,7 @@ impl ClientSession {
                 Inflow::Message(message) => self.process_message(message, events)?,
             }
         }
-        self.inlet.check_backlog(self.limits.max_inbound_bytes)
+        self.inlet.check_backlog()
     }
 
     /// Hand one report to the caller's policy: publish it, or end the

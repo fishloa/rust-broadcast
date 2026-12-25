@@ -14,6 +14,8 @@ use crate::error::{Error, MessageKind, MessageParseError, Result};
 use crate::framing;
 use crate::interleaved::{InterleavedFrame, MAGIC};
 use crate::limits::RtspLimits;
+#[cfg(feature = "rtsp2")]
+use crate::start_version::{StartVersion, start_line_version, with_codec_version};
 
 type Body = Vec<u8>;
 
@@ -38,6 +40,19 @@ impl Side {
             Side::Server => MessageKind::Request,
         }
     }
+}
+
+/// Which version numbers a reader takes. `rtsp-types` knows `RTSP/1.0` and `RTSP/2.0` only, so the
+/// others are written as one of the two before it reads the message.
+#[cfg(feature = "rtsp2")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Versions {
+    /// The two the codec knows, as they are.
+    Exact,
+    /// Any minor number of major 1 and 2, leading zeros ignored (RFC 7826 §4.1).
+    Known,
+    /// Every version there is; [`Framer::version`] says which it was.
+    Any,
 }
 
 /// A buffer the framer reads from and may rewrite the head of.
@@ -128,6 +143,15 @@ pub(crate) struct Framer {
     junk_run: usize,
     /// Bytes a head rewrite added to the message being read.
     growth: usize,
+    /// Bytes a head rewrite took from the message being read.
+    shrink: usize,
+    #[cfg(feature = "rtsp2")]
+    versions: Versions,
+    /// The version the message being read, or the last one read, was received with.
+    #[cfg(feature = "rtsp2")]
+    version: Option<StartVersion>,
+    #[cfg(feature = "rtsp2")]
+    has_read_version: bool,
     #[cfg(test)]
     pub(crate) parse_calls: usize,
     #[cfg(test)]
@@ -147,6 +171,13 @@ impl Framer {
             line: framing::StartLine::new(false),
             junk_run: 0,
             growth: 0,
+            shrink: 0,
+            #[cfg(feature = "rtsp2")]
+            versions: Versions::Exact,
+            #[cfg(feature = "rtsp2")]
+            version: None,
+            #[cfg(feature = "rtsp2")]
+            has_read_version: false,
             #[cfg(test)]
             parse_calls: 0,
             #[cfg(test)]
@@ -167,6 +198,48 @@ impl Framer {
             self.line.examined = examined;
         }
         self.growth = 0;
+        self.shrink = 0;
+        #[cfg(feature = "rtsp2")]
+        {
+            self.has_read_version = false;
+        }
+    }
+
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn with_versions(mut self, versions: Versions) -> Self {
+        self.versions = versions;
+        self
+    }
+
+    /// The version of the last message, as it was received.
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn version(&self) -> Option<StartVersion> {
+        self.version
+    }
+
+    #[cfg(feature = "rtsp2")]
+    fn read_version<B: Inbound>(&mut self, buf: &mut B, pos: usize) {
+        if self.versions == Versions::Exact {
+            return;
+        }
+        let rest = &buf.as_slice()[pos..];
+        let end = rest.iter().position(|b| matches!(b, b'\r' | b'\n'));
+        let line = &rest[..end.unwrap_or(rest.len())];
+        let Some(version) = start_line_version(line) else {
+            return;
+        };
+        if !self.has_read_version {
+            self.version = Some(version);
+            self.has_read_version = true;
+        }
+        let old = line.len();
+        let Some(canonical) = with_codec_version(line, self.versions == Versions::Any) else {
+            return;
+        };
+        self.growth += canonical.len().saturating_sub(old);
+        self.shrink += old.saturating_sub(canonical.len());
+        self.scanned = 0;
+        buf.rewrite_head(pos, old, canonical);
     }
 
     #[cfg(test)]
@@ -184,7 +257,7 @@ impl Framer {
             .count();
         if blank > 0 {
             if self.side == Side::Client && self.junk_run > 0 {
-                return self.junk(blank);
+                return self.junk(blank, 1);
             }
             self.restart();
             return Ok(Step::Blank(blank));
@@ -207,15 +280,17 @@ impl Framer {
             });
         }
         if self.side == Side::Client {
-            match self.line.advance(rest) {
+            let within_cap = &rest[..rest.len().min(self.max_head_bytes.saturating_add(1))];
+            match self.line.advance(within_cap) {
                 framing::Verdict::Message => {}
-                framing::Verdict::More if rest.len() > self.max_head_bytes => {
+                framing::Verdict::More if within_cap.len() > self.max_head_bytes => {
                     return Err(self.too_long(rest.len()));
                 }
                 framing::Verdict::More => return Ok(Step::Need),
                 framing::Verdict::Junk => {
                     let len = framing::next_candidate(rest, 1).unwrap_or(rest.len());
-                    return self.junk(len);
+                    let decided = self.line.position() + 1;
+                    return self.junk(len, decided);
                 }
             }
         }
@@ -238,6 +313,8 @@ impl Framer {
                 }
             }
         }
+        #[cfg(feature = "rtsp2")]
+        self.read_version(buf, pos);
         let rest = &buf.as_slice()[pos..];
         #[cfg(test)]
         {
@@ -245,7 +322,10 @@ impl Framer {
         }
         match parse_message(rest) {
             Ok((message, consumed)) => {
-                let received = consumed - self.growth;
+                if self.side == Side::Server && consumed > self.max_message_bytes {
+                    return Err(self.too_large(consumed, self.max_message_bytes));
+                }
+                let received = consumed + self.shrink - self.growth;
                 self.junk_run = 0;
                 self.restart();
                 Ok(Step::Message {
@@ -257,26 +337,14 @@ impl Framer {
             Err(rtsp_types::ParseError::Incomplete(Some(more))) => {
                 let want = rest.len().saturating_add(more.get());
                 if self.side == Side::Server && want > self.max_message_bytes {
-                    return Err(Error::MessageParse {
-                        what: self.side.kind(),
-                        source: MessageParseError::TooLarge {
-                            at_least: want,
-                            limit: self.max_message_bytes,
-                        },
-                    });
+                    return Err(self.too_large(want, self.max_message_bytes));
                 }
                 self.skip_until = want;
                 Ok(Step::Need)
             }
             Err(rtsp_types::ParseError::Incomplete(None)) => {
                 if self.side == Side::Server && rest.len() > self.max_head_bytes {
-                    return Err(Error::MessageParse {
-                        what: self.side.kind(),
-                        source: MessageParseError::TooLarge {
-                            at_least: rest.len(),
-                            limit: self.max_head_bytes,
-                        },
-                    });
+                    return Err(self.too_large(rest.len(), self.max_head_bytes));
                 }
                 Ok(Step::Need)
             }
@@ -286,6 +354,13 @@ impl Framer {
                     source: MessageParseError::codec(&error),
                 })
             }
+        }
+    }
+
+    fn too_large(&self, at_least: usize, limit: usize) -> Error {
+        Error::MessageParse {
+            what: self.side.kind(),
+            source: MessageParseError::TooLarge { at_least, limit },
         }
     }
 
@@ -299,15 +374,20 @@ impl Framer {
         }
     }
 
-    /// Skips `len` junk bytes. Junk adding up to a whole header block since the last frame or
-    /// message means this is not an interleaved stream with a gap in it: the framing is gone,
-    /// which is the one thing a player cannot scan past.
-    fn junk(&mut self, len: usize) -> Result<Step> {
-        let run = self.junk_run.saturating_add(len);
-        if run >= self.max_head_bytes {
-            return Err(self.too_long(run));
+    /// Skips `len` junk bytes, of which the first `decided` were read as one. Junk adding up to a
+    /// whole header block since the last frame or message means this is not an interleaved stream
+    /// with a gap in it: the framing is gone, which is the one thing a player cannot scan past.
+    /// What fits before that is reported first, as it is when the same bytes come one at a time.
+    fn junk(&mut self, len: usize, decided: usize) -> Result<Step> {
+        let room = self
+            .max_head_bytes
+            .saturating_sub(self.junk_run)
+            .saturating_sub(1);
+        if len.min(decided) > room {
+            return Err(self.too_long(self.junk_run.saturating_add(len)));
         }
-        self.junk_run = run;
+        let len = len.min(room);
+        self.junk_run += len;
         self.restart();
         Ok(Step::Junk { len })
     }

@@ -33,7 +33,7 @@ use crate::PlaySession;
 use broadcast_core::stage;
 use broadcast_net::timeouts::Timeouts;
 use tokio::net::TcpStream;
-use tokio_util::codec::Framed;
+use tokio_util::codec::{Framed, FramedParts};
 
 use crate::client::{ClientEvent, ClientSession};
 use crate::codec::{ClientCodec, ServerCodec, ServerFrame, bounded};
@@ -163,11 +163,22 @@ where
 {
     /// Wraps an already-connected stream (plain or TLS) with `config`.
     pub fn from_stream(stream: S, config: RtspClientIoConfig) -> Self {
+        Self::from_stream_after(stream, config, &[])
+    }
+
+    /// Wraps a stream on which `received` was read already: those bytes are read first, before the
+    /// stream is. This is how a connection goes on in RTSP 1.0 after a version probe (feature
+    /// `rtsp2`): `received` is the `leftover` of its outcome, and
+    /// [`RtspClientConfig::with_initial_cseq`](crate::RtspClientConfig::with_initial_cseq) takes its
+    /// `next_cseq`.
+    pub fn from_stream_after(stream: S, config: RtspClientIoConfig, received: &[u8]) -> Self {
         std::sync::LazyLock::force(&NOW_EPOCH);
         let timeouts = config.timeouts;
         let limits = config.session.limits();
+        let mut parts = FramedParts::new::<Vec<u8>>(stream, ClientCodec::new(config.session));
+        parts.read_buf.extend_from_slice(received);
         AsyncRtspClient {
-            framed: Framed::new(stream, ClientCodec::new(config.session)),
+            framed: Framed::from_parts(parts),
             pending_media: VecDeque::new(),
             deferred_error: None,
             timeouts,

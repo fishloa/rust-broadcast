@@ -182,7 +182,7 @@ suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite rist-runtime -p rist-runtime "${common[@]}" --test it -- "${nocap[@]}" librist_main_interop
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
   srt_wire rtsp_avsync
-suite rtsp-runtime -p rtsp-runtime "${common[@]}" --test it -- "${nocap[@]}" v2::gstreamer
+suite rtsp-runtime -p rtsp-runtime "${common[@]}" --test it -- "${nocap[@]}" v2::gstreamer v2::version_peers
 suite media-doctor-xsd -p media-doctor "${common[@]}" --test it -- "${nocap[@]}" \
   dvb_dash::xmllint_oracle
 suite rtmp-runtime -p rtmp-runtime "${common[@]}" --test it -- "${nocap[@]}" ffmpeg_publish::

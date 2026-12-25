@@ -21,7 +21,7 @@ rtsp-runtime = { version = "0.16", features = ["rtsp2"] }   # + RTSP 2.0
 
 **Does not:** open sockets in the core (feed bytes in, get bytes and events out), parse RTP or RTCP payloads (use `rtp-packet`, which also holds the `rtcp` module), generate DESCRIBE SDP bodies itself (build one with `sdp::session_description` and pass it to `RtspServerConfig::with_describe_sdp`), or challenge clients in the RTSP 1.0 server session (put a `broadcast-auth` `Verifier` in your own layer; `v2::Server` takes one). RTSP 2.0 is a feature of its own: see [RTSP 2.0](#rtsp-20). `SdpDescription` is nonetheless a lossy typed view for callers that need to inspect a body; the client and server do not parse SDP into `sdp-types`. The client has no SET_PARAMETER builder, and server-initiated REDIRECT is not modelled.
 
-Checked against outside implementations: the RTSP 2.0 client plays from GStreamer 1.28.10, and its client from the RTSP 2.0 server; the 1.0 server session answers ffmpeg (TCP-interleaved and UDP, with and without Digest) and mediamtx as RTSP clients, and the client plays from mediamtx; the tests live in `multimux` (`rtsp_server_ffmpeg`, `push_rtsp`) and `broadcast-client` (`e2e_mediamtx_rtsp`) and skip loudly when the tools are absent.
+Checked against outside implementations: the RTSP 2.0 client plays from GStreamer 1.28.10, and its client from the RTSP 2.0 server; the version probe finds GStreamer to speak 2.0 and mediamtx to close the connection; the 1.0 server session answers ffmpeg (TCP-interleaved and UDP, with and without Digest) and mediamtx as RTSP clients, and the client plays from mediamtx; the tests live in `multimux` (`rtsp_server_ffmpeg`, `push_rtsp`) and `broadcast-client` (`e2e_mediamtx_rtsp`) and skip loudly when the tools are absent.
 
 Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media server, test servers, and tools that need to drive a camera session deterministically.
 
@@ -124,7 +124,7 @@ client.handle_data_strict(&resp).unwrap();
 assert_eq!(client.state(), SessionState::Init);
 ```
 
-Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with `--features rtsp2`, `v2_client`, `v2_server` (a TCP server that plays a tone) and `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
+Runnable programs: `client_server_loopback`, `transport_and_framing`, `play_plan`, `client_auth` and, with `--features tokio`, `tcp_play`, or, with `--features rtsp2`, `v2_client`, `v2_server` (a TCP server that plays a tone), `v2_router` (the same on one port for RTSP 1.0 and 2.0 clients) and `v2_headers` (`cargo run -p rtsp-runtime --example <name>`).
 
 ## What is implemented
 
@@ -155,7 +155,7 @@ which no media section could be set up.
 
 ## RTSP 2.0
 
-The feature `rtsp2` adds `rtsp_runtime::v2`, with a client engine, a server engine and a typed value for each structured header of RFC 7826 that playback uses. Almost nothing in the field speaks 2.0: no IP camera is known to. `v2::Client` and `v2::Server` speak 2.0 only, `ClientSession` and `ServerSession` 1.0 only; choosing between them is the application's job.
+The feature `rtsp2` adds `rtsp_runtime::v2`, with a client engine, a server engine and a typed value for each structured header of RFC 7826 that playback uses. Almost nothing in the field speaks 2.0: no IP camera is known to. `v2::Client` and `v2::Server` speak 2.0 only, `ClientSession` and `ServerSession` 1.0 only; choosing between them is the application's job: `v2::Probe` asks a server which it speaks (a typed `V2`, `V1` or `NoAnswer`, never a silent downgrade, and an attacker on the path can force the last two), and `v2::Router` reads the first line of an accepted connection and hands it, every byte included, to a `ServerSession` or the `v2::Server`, answering 505 in the right version for the other.
 
 ### Client
 

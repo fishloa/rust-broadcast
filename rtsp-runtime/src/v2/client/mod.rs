@@ -858,8 +858,7 @@ impl Client {
         while let Some(connection) = &mut self.connection {
             let found = connection.next();
             if matches!(found, Ok(None)) {
-                let limit = self.config.limits.transport.max_inbound_bytes;
-                return connection.check_backlog(limit);
+                return connection.check_backlog();
             }
             let junk = connection.take_junk();
             self.report_junk(junk)?;

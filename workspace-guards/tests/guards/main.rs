@@ -45,6 +45,7 @@ mod one_test_helper_home;
 mod oracle_tool_runner;
 mod panic_idioms;
 mod panic_idioms_data;
+mod private_keys;
 mod public_fields;
 mod public_fields_data;
 mod public_test_seams;

@@ -113,6 +113,8 @@
 //!   `examples/v2_client.rs`.
 //! - Serve RTSP 2.0 clients (feature `rtsp2`): `v2::Server`,
 //!   `examples/v2_server.rs`.
+//! - Find out which RTSP version a server speaks, or serve both on one port (feature `rtsp2`):
+//!   `v2::Probe`, `v2::Router`, `examples/v2_router.rs`.
 //! - Read and write RTSP 2.0 headers (feature `rtsp2`): the `v2` module,
 //!   `examples/v2_headers.rs`.
 //! - Publish with `ANNOUNCE` and `RECORD`: `AsyncRtspClient::start_record`;
