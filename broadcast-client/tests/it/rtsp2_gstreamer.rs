@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use broadcast_client::rtsp_version::{
-    Rtsp2Settings, RtspNotice, RtspVersion, RtspVersionPolicy, RtspVersionReason,
+    Rtsp2Settings, RtspVersion, RtspVersionPolicy, RtspVersionReason,
 };
-use broadcast_client::{Config, ErrorKind, Event, Status};
+use broadcast_client::{Config, Event, Status};
 use broadcast_core::Profile;
 use support::gstreamer::{Server, python};
 use support::rtsp_tcp::TcpHost;
@@ -22,10 +22,12 @@ const MIN_SAMPLES: usize = 30;
 /// ticks differ between any two runs, over the same version too.
 const STAMP_JITTER: i64 = 16;
 
+type Stamped = (i64, i64, usize, bool, u64);
+
 #[derive(Debug, PartialEq)]
 struct Played {
     config: Vec<String>,
-    samples: BTreeMap<u32, Vec<(i64, i64, usize, bool, u64)>>,
+    samples: BTreeMap<u32, Vec<Stamped>>,
 }
 
 fn digest(bytes: &[u8]) -> u64 {
@@ -78,7 +80,7 @@ fn play(url: &str, policy: RtspVersionPolicy) -> (Played, Vec<Event>) {
         .last()
         .into_iter()
         .collect();
-    let mut samples: BTreeMap<u32, Vec<(i64, i64, usize, bool, u64)>> = BTreeMap::new();
+    let mut samples: BTreeMap<u32, Vec<Stamped>> = BTreeMap::new();
     let mut base: BTreeMap<u32, (i64, i64)> = BTreeMap::new();
     for event in played {
         let Event::Sample { track, sample, .. } = event else {
@@ -116,7 +118,7 @@ fn same_over_both_versions(mount: &str) {
     assert_eq!(chosen[0].version, RtspVersion::V2);
     assert_eq!(chosen[0].reason, RtspVersionReason::Answered2);
     assert!(!chosen[0].downgrade);
-    let _ = &server.version;
+    eprintln!("{}", server.version);
     let count: usize = one.samples.values().map(Vec::len).sum();
     assert!(count >= MIN_SAMPLES, "only {count} samples over 1.0");
     assert_eq!(one.samples.len(), 2, "video and audio");
@@ -140,8 +142,6 @@ fn same_over_both_versions(mount: &str) {
             );
         }
     }
-    let _ = RtspNotice::EndOfStream;
-    let _ = ErrorKind::RtspRedirected;
 }
 
 #[test]

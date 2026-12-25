@@ -284,11 +284,6 @@ impl Host2 {
         }
     }
 
-    pub fn advance_to(&mut self, us: u64) {
-        self.now = us;
-        self.drain();
-    }
-
     pub fn run_for(&mut self, us: u64) {
         let end = self.now + us;
         let step = 100_000;

@@ -6,7 +6,7 @@ use crate::support;
 use broadcast_client::rtsp_version::{
     Rtsp2Settings, RtspNotice, RtspVersion, RtspVersionPolicy, RtspVersionReason,
 };
-use broadcast_client::{Config, ErrorKind, Event, Status};
+use broadcast_client::{Config, Event, Status};
 use broadcast_core::Profile;
 use support::rtsp_host::{MediaFixture, quiet_config};
 use support::rtsp2_peer::{Act, BASE, Host2};
@@ -73,14 +73,6 @@ fn a_probe_answered_in_2_0_plays_in_2_0() {
     );
     assert!(samples(&host) > 0, "{:?}", host.names());
     assert!(host.names().is_empty(), "{:?}", host.names());
-    let _ = (
-        SEC,
-        BASE,
-        Act::Answer,
-        ErrorKind::RtspRedirected,
-        RtspNotice::TornDown,
-        Status::Live,
-    );
 }
 
 fn short_start(mut config: Config) -> Config {
@@ -531,13 +523,12 @@ fn a_server_that_gives_two_streams_the_same_channels_fails_the_connection() {
 
 #[test]
 fn a_stream_controlled_from_another_host_is_dropped_and_the_rest_plays() {
-    let (mut host, fixture) = started(preferred());
+    let (mut host, _) = started(preferred());
     host.peer.sdp = host
         .peer
         .sdp
         .replacen("trackID=1", "rtsp://elsewhere.test/x", 1);
     host.drain();
-    let _ = &fixture;
     assert_eq!(host.peer.count("SETUP"), 1);
     assert!(
         host.peer.log[2].uri.ends_with("trackID=2"),
