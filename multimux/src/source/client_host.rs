@@ -315,6 +315,9 @@ pub(crate) struct SessionStep {
     tls: TlsHost,
     wakes: std::collections::BTreeSet<u64>,
     polled_at: u64,
+    /// The last time the session was given: what it measures an exchange it starts from.
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    told_at: u64,
     route_handle: std::sync::Arc<crate::route::RouteHandle>,
     feed_si: bool,
     media_seen: bool,
@@ -399,6 +402,8 @@ impl SessionStep {
             tls: TlsHost::default(),
             wakes: std::collections::BTreeSet::new(),
             polled_at: 0,
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
+            told_at: 0,
             route_handle,
             feed_si,
             media_seen: false,
@@ -478,6 +483,10 @@ impl SessionStep {
         while let Some(action) = self.session.poll(now) {
             self.perform(action).await?;
         }
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
+        {
+            self.told_at = now.as_micros();
+        }
         Ok(())
     }
 
@@ -496,7 +505,7 @@ impl SessionStep {
                         reason: format!("{}: {reason}", self.labels.what),
                     })?;
                 #[cfg(all(test, feature = "whip", feature = "whep"))]
-                self.sent.insert(conn, (url.to_string(), self.polled_at));
+                self.sent.insert(conn, (url.to_string(), self.told_at));
                 let tx = self.tx.clone();
                 let task = tokio::spawn(fetch(request, conn, tx));
                 self.requests.insert(conn, task.abort_handle());
@@ -609,6 +618,10 @@ impl SessionStep {
 
     fn apply(&mut self, message: Message) -> bool {
         let now = self.now();
+        #[cfg(all(test, feature = "whip", feature = "whep"))]
+        {
+            self.told_at = now.as_micros();
+        }
         match message {
             Message::Response {
                 conn,
