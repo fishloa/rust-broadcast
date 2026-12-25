@@ -150,8 +150,7 @@ impl HlsSource {
                 config.isobmff_limits,
             )
             .with_max_queued_output_bytes(config.output_bound()?)
-            .with_variant_policy(config.variant_policy.clone())
-            .with_damage_policy(config.damage_policy.clone()),
+            .with_variant_policy(config.variant_policy.clone()),
         );
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
@@ -259,6 +258,14 @@ impl HlsSource {
     /// completes; the queued ones are issued once the gate reopens.
     pub(crate) fn set_read_paused(&mut self, paused: bool) {
         self.read_paused = paused;
+    }
+
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.flight
+            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(_)))
+            .map_or(0, |bytes| {
+                bytes.saturating_add(self.window.held_bytes()) as u64
+            })
     }
 
     pub(crate) fn poll(&mut self, now: u64, auth: &mut AuthState) {
@@ -604,16 +611,6 @@ impl HlsSource {
         false
     }
 
-    /// A damage report the caller's own policy refused: publish the report and
-    /// stop for good, rather than retrying onto the same damage. `true` once
-    /// the source has stopped.
-    fn refused(&mut self, refused: &broadcast_core::damage::DamageError) -> bool {
-        self.events
-            .push_back(Event::Damage(refused.damage().clone()));
-        self.go_fatal(ErrorKind::DamageRefused);
-        true
-    }
-
     fn go_fatal(&mut self, kind: ErrorKind) {
         self.events.push_back(Event::Error { kind, fatal: true });
         self.fatal = true;
@@ -656,10 +653,6 @@ impl HlsSource {
                 if !self.report(ErrorKind::InitDecodeFailed) {
                     self.retry_init_later(now);
                 }
-                return;
-            }
-            if let Err(CoreError::Damage(refused)) = &result {
-                self.refused(refused);
                 return;
             }
             if let Err(e) = &result
@@ -768,10 +761,6 @@ impl HlsSource {
         self.pump_core();
         self.drain_outputs();
         match verdict {
-            Some(Err(CoreError::Damage(refused))) => {
-                self.refused(&refused);
-                return;
-            }
             Some(Ok(FailureVerdict::GiveUp { last })) => {
                 self.give_up(purpose, last);
                 return;
@@ -1055,7 +1044,19 @@ impl HlsSource {
     fn drain_queued_outputs(&mut self) {
         while let Some(output) = self.client.next_output() {
             match output {
-                Output::Master(selection) => self.events.push_back(Event::Variants(selection)),
+                Output::Master(mut selection) => {
+                    for variant in &mut selection.variants {
+                        variant.uri = variant.uri.take().map(crate::redirect::request_url);
+                    }
+                    for url in selection
+                        .renditions
+                        .iter_mut()
+                        .filter_map(|r| r.url.as_mut())
+                    {
+                        *url = crate::redirect::request_uri(url).into_owned();
+                    }
+                    self.events.push_back(Event::Variants(selection));
+                }
                 Output::Tracks(specs) => {
                     let (kept, rejected): (Vec<_>, Vec<_>) = specs
                         .into_iter()

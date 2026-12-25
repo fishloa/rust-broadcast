@@ -91,6 +91,7 @@ pub(crate) struct EventQueue {
     byte_budget: usize,
     bytes: usize,
     dropped: u64,
+    sealed: bool,
 }
 
 fn payload_len(e: &Event) -> usize {
@@ -118,7 +119,13 @@ impl EventQueue {
             byte_budget,
             bytes: 0,
             dropped: 0,
+            sealed: false,
         }
+    }
+
+    /// Take no further event: the last one queued stays the last one read.
+    pub(crate) fn seal(&mut self) {
+        self.sealed = true;
     }
 
     fn next_seq(&self) -> u64 {
@@ -126,7 +133,7 @@ impl EventQueue {
     }
 
     pub(crate) fn push_back(&mut self, e: Event) {
-        if matches!(e, Event::Discontinuity) && self.newest_is_discontinuity() {
+        if self.sealed || (matches!(e, Event::Discontinuity) && self.newest_is_discontinuity()) {
             return;
         }
         let seq = self.next_seq();

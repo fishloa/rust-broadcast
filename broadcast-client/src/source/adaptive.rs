@@ -128,6 +128,17 @@ impl Adaptive {
         }
     }
 
+    /// Bytes held of media segments whose samples are still to come: the bodies arriving now, and
+    /// the finished ones that wait for them. Zero when no media request is in flight, so that
+    /// bytes which wait for a request the gate itself holds back never keep it closed.
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        match self {
+            Self::Hls(s) => s.media_bytes_in_flight(),
+            Self::Dash(s) => s.media_bytes_in_flight(),
+            Self::Smooth(s) => s.media_bytes_in_flight(),
+        }
+    }
+
     pub(crate) fn is_ended(&self) -> bool {
         match self {
             Self::Hls(s) => s.is_ended(),

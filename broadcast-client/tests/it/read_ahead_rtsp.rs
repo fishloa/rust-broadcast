@@ -227,3 +227,104 @@ fn an_unlimited_rtsp_session_never_pauses_the_connection() {
     );
     assert!(!host.session.read_paused(conn));
 }
+
+#[test]
+fn keepalive_answers_during_a_long_pause_do_not_hold_the_reader_for_ever() {
+    let cap = 20 * 1024u64;
+    let (mut host, conn) = connect(ReadAhead::bytes(cap));
+    let frames = fixture().frames();
+    let media = play_until(
+        &mut host,
+        &frames,
+        |_| 0,
+        |host| host.count_actions(|a| matches!(a, Action::PauseRead { .. })) > 0,
+    );
+    assert!(host.session.read_paused(conn));
+
+    let before = host.recorded.len();
+    let hour = 3_600 * 1_000_000;
+    for _ in 0..960 {
+        host.advance(hour / 120);
+    }
+    let answers = host.recorded.len() - before;
+    assert!(
+        answers as u64 > cap,
+        "only {answers} bytes of answers arrived, not over the {cap}-byte cap"
+    );
+
+    host.session
+        .on_playback_position(Some(clock(media.position_behind(0))), ts(host.now));
+    host.drain();
+    assert!(
+        !host.session.read_paused(conn),
+        "nothing is left to play, yet the reader stays paused after {answers} bytes of answers"
+    );
+}
+
+#[test]
+fn answers_of_a_long_pause_do_not_hold_the_resume_while_media_is_still_queued() {
+    let cap = 20 * 1024u64;
+    let (mut host, conn) = connect(ReadAhead::bytes(cap));
+    let frames = fixture().frames();
+    let media = play_until(
+        &mut host,
+        &frames,
+        |_| 0,
+        |host| host.count_actions(|a| matches!(a, Action::PauseRead { .. })) > 0,
+    );
+    assert!(host.session.read_paused(conn));
+    let before = host.recorded.len();
+    for _ in 0..960 {
+        host.advance(30 * 1_000_000);
+    }
+    assert!(host.recorded.len() - before > cap as usize);
+
+    host.session.on_playback_position(
+        Some(clock(media.position_behind(seconds(1) / 5))),
+        ts(host.now),
+    );
+    host.drain();
+    assert!(
+        !host.session.read_paused(conn),
+        "a lead of a fifth of a second is far under half the cap, and the answers held the reader"
+    );
+}
+
+#[test]
+fn answers_that_arrive_while_the_player_has_caught_up_are_not_charged_to_the_next_sample() {
+    let cap = 20 * 1024u64;
+    let (mut host, conn) = connect(ReadAhead::bytes(cap));
+    let frames = fixture().frames();
+    let mut media = Media::default();
+    for frame in &frames[..4] {
+        host.deliver(frame);
+        host.drain();
+        for event in host.events() {
+            media.observe(&event);
+        }
+    }
+    let mut position = media.position_behind(0);
+    for _ in 0..960 {
+        host.advance(30 * 1_000_000);
+        position += 1;
+        host.session
+            .on_playback_position(Some(clock(position)), ts(host.now));
+        host.drain();
+    }
+    assert!(!host.session.read_paused(conn));
+
+    let mut fed = 0u64;
+    for frame in &frames[4..] {
+        fed += frame.len() as u64;
+        host.deliver(frame);
+        host.drain();
+        if host.session.read_paused(conn) {
+            break;
+        }
+    }
+    assert!(host.session.read_paused(conn), "the cap never paused");
+    assert!(
+        fed >= cap,
+        "paused after {fed} bytes of media, before the {cap}-byte cap: the answers were charged to a sample"
+    );
+}

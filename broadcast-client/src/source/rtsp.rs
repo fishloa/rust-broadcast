@@ -6,6 +6,7 @@
 //! [`Action::TcpConnect`] / [`Action::Send`] and reacts to the host's `on_connected` / `on_data` /
 //! `on_closed`. The reconnect and stall policy is the TS-over-HTTP one (same [`TsConfig`]).
 
+use alloc::borrow::Cow;
 use alloc::collections::{BTreeSet, VecDeque};
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
@@ -26,6 +27,7 @@ use url::{Host, Url};
 use crate::events::{Action, ErrorKind, Event, RequestPhase, Status};
 use crate::redirect;
 use crate::source::fetch::retry::ReconnectTimer;
+use crate::source::rtp_sdp::loss_damage;
 use crate::source::rtsp_sdp::{
     ParsedSdp, SdpError, SkippedMedia, TrackInit, UnsupportedMode, parse_tracks,
 };
@@ -137,7 +139,6 @@ pub(crate) struct RtspSource {
     reported_drops: BTreeSet<(usize, Option<String>)>,
     plan: Option<PlayPlan>,
     /// The session's damage policy, carried into every fresh client session.
-    damage_policy: broadcast_core::damage::DamagePolicy,
     depa: Option<RtpStreamDepacketiser>,
     aligner: TrackAligner,
     /// Whether a malformed RTCP datagram has been reported on this connection.
@@ -174,14 +175,16 @@ pub(crate) struct RtspSource {
     loss_events: u64,
     malformed_frames: u64,
     rtcp_frames: u64,
+    /// Bytes of interleaved media since [`Self::take_media_bytes`].
+    media_bytes: usize,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
     #[cfg(feature = "rtsp2")]
     version: v2::Version,
 }
 
-fn control_uri<'a>(plan: Option<&'a PlayPlan>, request_uri: &'a str) -> &'a str {
-    plan.map_or(request_uri, PlayPlan::play_uri)
+fn control_uri<'a>(plan: Option<&'a PlayPlan>, request_uri: &'a str) -> Cow<'a, str> {
+    redirect::request_uri(plan.map_or(request_uri, PlayPlan::play_uri))
 }
 
 fn effective_port(url: &Url) -> u16 {
@@ -220,9 +223,7 @@ impl RtspSource {
             Some(Host::Ipv6(a)) => a.to_string(),
             None => String::new(),
         };
-        let mut request_url = url.clone();
-        let _ = request_url.set_username("");
-        let _ = request_url.set_password(None);
+        let request_url = redirect::request_url(url.clone());
         let mut me = Self {
             rtp_limits: {
                 let mut limits = cfg.rtp;
@@ -245,10 +246,9 @@ impl RtspSource {
             conn: None,
             next_conn: FIRST_CONN_ID,
             connections: 0,
-            client: Self::new_client(cfg.damage_policy.clone(), limits)?,
+            client: Self::new_client(limits)?,
             limits,
             max_tracks,
-            damage_policy: cfg.damage_policy.clone(),
             challenge: None,
             stale_replayed: false,
             tracks: Vec::new(),
@@ -281,6 +281,7 @@ impl RtspSource {
             loss_events: 0,
             malformed_frames: 0,
             rtcp_frames: 0,
+            media_bytes: 0,
             actions: VecDeque::new(),
             events: VecDeque::new(),
             #[cfg(feature = "rtsp2")]
@@ -296,6 +297,12 @@ impl RtspSource {
 
     pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
         core::mem::take(&mut self.events)
+    }
+
+    /// The media bytes received since the last call: what the read-ahead gate counts, without the
+    /// answers, keep-alives and RTCP that share the connection.
+    pub(crate) fn take_media_bytes(&mut self) -> usize {
+        core::mem::take(&mut self.media_bytes)
     }
 
     pub(crate) fn loss_events(&self) -> u64 {
@@ -403,22 +410,7 @@ impl RtspSource {
             }
             self.on_client_event(event, now, auth);
         }
-        if let Some(error) = outcome.error
-            && self.conn == Some(conn)
-        {
-            // A policy refusal is the player's own decision coming back: the
-            // report (already published as `Event::Damage`) is the stop, so
-            // the session shows it as fatal rather than reconnecting.
-            if let rtsp_runtime::Error::Damage(refused) = error {
-                self.events
-                    .push_back(Event::Damage(refused.damage().clone()));
-                self.events.push_back(Event::Error {
-                    kind: ErrorKind::DamageRefused,
-                    fatal: true,
-                });
-                self.close();
-                return true;
-            }
+        if outcome.error.is_some() && self.conn == Some(conn) {
             self.connection_lost(now);
             return self.discontinuity_pending;
         }
@@ -590,18 +582,13 @@ impl RtspSource {
         }
     }
 
-    fn new_client(
-        damage_policy: broadcast_core::damage::DamagePolicy,
-        limits: rtsp_runtime::RtspLimits,
-    ) -> Result<ClientSession, crate::Error> {
-        ClientSession::new(
-            rtsp_runtime::RtspClientConfig::new(limits).with_damage_policy(damage_policy),
-        )
-        .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::RtspLimits))
+    fn new_client(limits: rtsp_runtime::RtspLimits) -> Result<ClientSession, crate::Error> {
+        ClientSession::new(rtsp_runtime::RtspClientConfig::new(limits))
+            .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::RtspLimits))
     }
 
     fn start_connect(&mut self, now: Instant, auth: Option<&AuthState>) {
-        let mut client = match Self::new_client(self.damage_policy.clone(), self.limits) {
+        let mut client = match Self::new_client(self.limits) {
             Ok(client) => client,
             Err(_) => {
                 self.phase = Phase::Closed;
@@ -672,7 +659,7 @@ impl RtspSource {
                 && self.client.session_id().is_some()
                 && let Ok(bytes) = self
                     .client
-                    .teardown(control_uri(self.plan.as_ref(), &self.uri))
+                    .teardown(&control_uri(self.plan.as_ref(), &self.uri))
             {
                 self.actions.push_back(Action::Send { conn, bytes });
             }
@@ -701,9 +688,11 @@ impl RtspSource {
                 };
                 let (uri, transport) = (setup.control.clone(), setup.transport.clone());
                 let _ = self.client.take_negotiated_transport();
-                self.client.setup(&uri, &transport)
+                self.client.setup(&redirect::request_uri(&uri), &transport)
             }
-            Req::Play => self.client.play(control_uri(self.plan.as_ref(), &self.uri)),
+            Req::Play => self
+                .client
+                .play(&control_uri(self.plan.as_ref(), &self.uri)),
         };
         match built {
             Ok(bytes) => {
@@ -967,6 +956,14 @@ impl RtspSource {
             {
                 continue;
             }
+            self.events.push_back(Event::Damage(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::TrackDropped,
+                    broadcast_core::damage::Severity::Degraded,
+                    "SDP media section this session cannot play",
+                )
+                .with_ordinal(u64::from(section_id(media.media_index).value())),
+            ));
             self.events.push_back(Event::Error {
                 kind: ErrorKind::TrackDropped {
                     track_id: section_id(media.media_index),
@@ -1116,7 +1113,7 @@ impl RtspSource {
             .iter()
             .filter_map(|entry| {
                 let rtptime = entry.rtptime?;
-                let uri = Url::parse(&entry.uri).ok()?;
+                let uri = redirect::request_url(Url::parse(&entry.uri).ok()?);
                 let track = self
                     .tracks
                     .iter()
@@ -1178,6 +1175,7 @@ impl RtspSource {
             self.aligner.note_rtcp();
             return;
         }
+        self.media_bytes = self.media_bytes.saturating_add(data.len());
         self.last_byte_at = now;
         if self.stalled {
             self.stalled = false;
@@ -1200,6 +1198,9 @@ impl RtspSource {
                     | RtpLossEvent::DroppedAccessUnit { .. }
             ) {
                 self.loss_events = self.loss_events.saturating_add(1);
+            }
+            if let Some(damage) = loss_damage(depa, event) {
+                self.events.push_back(Event::Damage(damage));
             }
         }
         let produced = !samples.is_empty();

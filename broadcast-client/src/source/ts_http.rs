@@ -205,6 +205,11 @@ impl TsHttpSource {
             .collect()
     }
 
+    /// Whether delivered samples wait here until the tracks of the connection are known.
+    pub(crate) fn holds_samples(&self) -> bool {
+        self.hold.is_some()
+    }
+
     fn active_resolved(&self) -> bool {
         self.declared
             .as_ref()

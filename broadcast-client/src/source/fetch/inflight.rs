@@ -77,6 +77,7 @@ impl<P: PurposeKind, X> Req<P, X> {
         body_limit: usize,
         extra: X,
     ) -> Self {
+        let url = redirect::request_url(url);
         Self {
             purpose,
             original_url: url.to_string(),
@@ -197,6 +198,16 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
         let reqs = &self.reqs;
         self.inactivity
             .expire(now, |conn| reqs.get(&conn).map(|r| r.last_activity_us))
+    }
+
+    /// The body bytes received so far of the requests `is_segment` names; `None` when none of them
+    /// is in flight.
+    pub(crate) fn bytes_of(&self, is_segment: impl Fn(P) -> bool) -> Option<usize> {
+        self.reqs
+            .values()
+            .filter(|req| is_segment(req.purpose))
+            .map(|req| req.body.len())
+            .reduce(usize::saturating_add)
     }
 
     pub(crate) fn clear(&mut self) {

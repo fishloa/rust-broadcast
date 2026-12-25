@@ -513,7 +513,7 @@ fn bytes_behind_the_position_stop_counting() {
 }
 
 #[test]
-fn a_stream_without_timed_samples_is_still_capped() {
+fn a_stream_without_timed_samples_is_never_paused() {
     let cap = 300_000usize;
     let config = limited(ReadAhead::bytes(cap as u64));
     let mut session = open(config);
@@ -528,25 +528,17 @@ fn a_stream_without_timed_samples_is_still_capped() {
     let chunk = packet.repeat(CHUNK / 188);
 
     let mut position = 0u64;
-    let mut fed = 0usize;
-    let mut pauses = 0;
     for _ in 0..20 {
-        fed += chunk.len();
         session.on_data(conn, &chunk, ts(0));
         position = position.saturating_add(PCR_HZ / 10);
         session.on_playback_position(Some(clock(position)), ts(0));
         let actions = pump(&mut session, ts(0));
-        if pause_read(&actions, conn) {
-            pauses += 1;
-            assert!(
-                fed >= cap,
-                "paused after {fed} bytes, before the {cap}-byte cap"
-            );
-            break;
-        }
+        assert!(
+            !pause_read(&actions, conn),
+            "null packets are gone, and a reader with nothing to play was paused"
+        );
     }
-    assert_eq!(pauses, 1, "a stream with no samples is still capped");
-    assert!(session.read_paused(conn));
+    assert!(!session.read_paused(conn));
 }
 
 fn sample_sequence(session: &mut Session) -> Vec<(u32, Option<i64>, usize)> {

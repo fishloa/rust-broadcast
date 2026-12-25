@@ -18,10 +18,10 @@ use broadcast_core::ids::TrackId;
 use broadcast_core::stage::Instant;
 use rtsp_runtime::sdp::SdpDescription;
 use rtsp_runtime::v2::{
-    AcceptRanges, Action as ClientAction, Answer, Client, ClientConfig, ClientError,
-    DescribeRequest, Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe,
-    ProbeAction, ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile,
-    Security, SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
+    AcceptRanges, Action as ClientAction, Answer, Client, ClientConfig, DescribeRequest,
+    Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe, ProbeAction,
+    ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile, Security,
+    SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
 };
 use rtsp_runtime::{Method, StatusCode};
 use url::Url;
@@ -138,13 +138,6 @@ fn withheld_of(reason: Withheld) -> RtspWithheld {
     }
 }
 
-fn stripped(url: &Url) -> Url {
-    let mut url = url.clone();
-    let _ = url.set_username("");
-    let _ = url.set_password(None);
-    url
-}
-
 impl RtspSource {
     pub(super) const fn is_2_0(&self) -> bool {
         matches!(self.version.wire, Wire::V2(_))
@@ -209,9 +202,7 @@ impl RtspSource {
 
     fn client_config(&self) -> Option<ClientConfig> {
         let settings = self.version.policy.settings()?;
-        ClientConfig::new(&self.request_url, settings.limits, settings.timings)
-            .ok()
-            .map(|config| config.with_damage_policy(self.damage_policy.clone()))
+        ClientConfig::new(&self.request_url, settings.limits, settings.timings).ok()
     }
 
     fn security(&self) -> Security {
@@ -417,9 +408,7 @@ impl RtspSource {
         }
         self.remember(RtspVersion::V1);
         self.chosen(RtspVersion::V1, reason);
-        let config = rtsp_runtime::RtspClientConfig::new(self.limits)
-            .with_damage_policy(self.damage_policy.clone())
-            .with_initial_cseq(next_cseq);
+        let config = rtsp_runtime::RtspClientConfig::new(self.limits).with_initial_cseq(next_cseq);
         let Ok(mut client) = rtsp_runtime::ClientSession::new(config) else {
             self.invalid_limits();
             return;
@@ -464,32 +453,11 @@ impl RtspSource {
             Wire::V2(engine) => {
                 let result = engine.client.on_data(bytes, now);
                 self.pump_2_0(now, Some(auth));
-                if let Err(error) = result {
-                    self.v2_error(&error, conn, now);
+                if result.is_err() && self.conn == Some(conn) {
+                    self.connection_lost(now);
                 }
                 Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
-        }
-    }
-
-    fn v2_error(&mut self, error: &ClientError, conn: crate::ConnId, now: Instant) {
-        let refused = match error {
-            ClientError::Engine(rtsp_runtime::Error::Damage(refused))
-            | ClientError::Connection(rtsp_runtime::Error::Damage(refused)) => Some(refused),
-            _ => None,
-        };
-        if let Some(refused) = refused.filter(|_| self.phase != Phase::Closed) {
-            self.events
-                .push_back(Event::Damage(refused.damage().clone()));
-            self.events.push_back(Event::Error {
-                kind: ErrorKind::DamageRefused,
-                fatal: true,
-            });
-            self.close();
-            return;
-        }
-        if self.conn == Some(conn) {
-            self.connection_lost(now);
         }
     }
 
@@ -592,7 +560,9 @@ impl RtspSource {
                     _ => None,
                 };
                 let after = due.map(|due| due.saturating_duration_since(now));
-                let location = redirect.location().map(|location| stripped(location.url()));
+                let location = redirect
+                    .location()
+                    .map(|location| crate::redirect::request_url(location.url().clone()));
                 self.version.redirected = true;
                 self.events
                     .push_back(Event::RtspNotice(RtspNotice::Redirect { location, after }));
@@ -766,18 +736,19 @@ impl RtspSource {
             self.note_rtp_info_entries(answer.rtp_info_1_0());
             return;
         };
-        let times: Vec<(TrackId, u32)> =
-            info.streams()
-                .iter()
-                .filter_map(|stream| {
-                    let url = stream.resolve(answer.request_uri()).ok()?;
-                    let rtptime = stream.ssrcs().iter().find_map(|ssrc| ssrc.rtptime())?;
-                    let track = self.tracks.iter().find(|track| {
-                        Url::parse(&track.setup_uri).is_ok_and(|setup| setup == url)
-                    })?;
-                    Some((track.track_id, rtptime))
-                })
-                .collect();
+        let times: Vec<(TrackId, u32)> = info
+            .streams()
+            .iter()
+            .filter_map(|stream| {
+                let url = crate::redirect::request_url(stream.resolve(answer.request_uri()).ok()?);
+                let rtptime = stream.ssrcs().iter().find_map(|ssrc| ssrc.rtptime())?;
+                let track = self
+                    .tracks
+                    .iter()
+                    .find(|track| Url::parse(&track.setup_uri).is_ok_and(|setup| setup == url))?;
+                Some((track.track_id, rtptime))
+            })
+            .collect();
         self.aligner.note_rtp_info(&times);
     }
 

@@ -84,7 +84,6 @@ fn engine_config(url: &Url, config: &Config) -> Result<SmoothClientConfig, Error
         config.isobmff_limits,
         (config.smooth.clone()).with_max_queued_output_bytes(config.output_bound()?),
     )
-    .with_damage_policy(config.damage_policy.clone())
     .with_max_fragment_failures(config.max_segment_failures)
     .with_max_manifest_failures(config.max_key_failures)
     .with_video_quality(QualitySelector::new(move |qualities| {
@@ -271,7 +270,7 @@ impl SmoothSource {
         let req = Req {
             kind,
             id,
-            url,
+            url: crate::redirect::request_url(url),
             body: Vec::new(),
             status: None,
             started_us: now,
@@ -312,15 +311,6 @@ impl SmoothSource {
             Output::Retry(retry) => self.schedule_retry(retry),
             Output::Ended => self.events.push_back(Event::Status(Status::Ended)),
             Output::Fatal(error) => {
-                if let SmoothError::Damage(ref refused) = error {
-                    self.events
-                        .push_back(Event::Damage(refused.damage().clone()));
-                    self.events.push_back(Event::Error {
-                        kind: ErrorKind::DamageRefused,
-                        fatal: true,
-                    });
-                    return;
-                }
                 let (kind, fatal) = fatal_error_kind(&error);
                 self.events.push_back(Event::Error { kind, fatal });
             }
@@ -513,6 +503,14 @@ impl SmoothSource {
     /// completes; a held one is requested once the gate reopens.
     pub(crate) fn set_read_paused(&mut self, paused: bool) {
         self.read_paused = paused;
+    }
+
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.reqs
+            .values()
+            .filter(|req| req.kind == ReqKind::Fragment)
+            .map(|req| req.body.len() as u64)
+            .fold(0, u64::saturating_add)
     }
 
     pub(crate) fn resume(&mut self, now: u64, auth: &mut AuthState) {

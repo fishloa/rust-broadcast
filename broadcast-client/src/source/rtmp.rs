@@ -101,7 +101,6 @@ pub(crate) struct RtmpSource {
     events: VecDeque<Event>,
     /// What each report from the RTMP session means (the one policy every
     /// source is configured from).
-    damage_policy: broadcast_core::damage::DamagePolicy,
     max_refused_reason_bytes: usize,
     play: RtmpPlayBounds,
     profile: broadcast_core::Profile,
@@ -140,7 +139,6 @@ impl RtmpSource {
             now_us,
             actions: VecDeque::new(),
             events: VecDeque::new(),
-            damage_policy: cfg.damage_policy.clone(),
             max_refused_reason_bytes: cfg.max_refused_reason_bytes,
         };
         source.pump_policy(now_us);
@@ -212,19 +210,6 @@ impl RtmpSource {
         };
         let (out, events) = match client.handle_data(bytes) {
             Ok(r) => r,
-            Err(rtmp_runtime::RtmpError::Damage(refused)) => {
-                // The player's own policy refused a report: publish the
-                // report and stop for good, rather than reconnecting onto
-                // the same damage.
-                self.events
-                    .push_back(Event::Damage(refused.damage().clone()));
-                self.events.push_back(Event::Error {
-                    kind: ErrorKind::DamageRefused,
-                    fatal: true,
-                });
-                self.close();
-                return;
-            }
             Err(_) => {
                 self.lose_connection(true, now_us);
                 return;
@@ -332,7 +317,6 @@ impl RtmpSource {
         config.app.clone_from(&self.target.app);
         config.stream_key.clone_from(&self.target.stream);
         config.tc_url = Some(self.target.tc_url.clone());
-        config.damage_policy = self.damage_policy.clone();
         config
     }
 
@@ -492,6 +476,7 @@ impl RtmpSource {
                     self.tracks.insert(spec.track_id, spec);
                     self.tracks_dirty = true;
                 }
+                DemuxEvent::Damage(damage) => self.events.push_back(Event::Damage(damage)),
                 DemuxEvent::TrackRemoved { track_id, .. } => {
                     self.tracks.remove(&track_id);
                     self.tracks_dirty = true;

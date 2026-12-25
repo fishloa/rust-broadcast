@@ -27,6 +27,8 @@ mod auth;
 mod buffer;
 mod config_timeouts;
 mod cookies;
+#[cfg(feature = "rtsp2")]
+mod damage_policy_sources;
 mod dash_clock_surface;
 mod dash_errors;
 mod dash_http;
@@ -68,11 +70,15 @@ mod r6_rtsp_codecs;
 mod r6_ts_tracks;
 mod r6_video_kinds;
 mod read_ahead;
+#[cfg(feature = "rtsp2")]
+mod read_ahead_bound;
 mod read_ahead_dash;
 mod read_ahead_hls;
 mod read_ahead_rtsp;
 mod read_ahead_smooth;
+mod read_ahead_unplayable;
 mod redirect;
+mod redirect_userinfo;
 mod relay_mode;
 mod rendered_redeclare_start;
 mod rtmp;

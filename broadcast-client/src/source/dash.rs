@@ -213,7 +213,6 @@ pub(crate) struct DashSource {
     body_limits: BodyLimits,
     /// The session's damage policy, carried across a Representation rebuild
     /// of the engine.
-    damage_policy: broadcast_core::damage::DamagePolicy,
     backoff: Backoff,
     max_redirects: u32,
     max_key_failures: u32,
@@ -284,14 +283,11 @@ impl DashSource {
             .with_max_segment_failures(config.max_segment_failures)
             .with_max_init_failures(config.max_key_failures);
         let output_bound = config.output_bound()?;
-        let client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(
-                url.clone(),
-                config.dash,
-                (pull.clone()).with_max_queued_output_bytes(output_bound),
-            )
-            .with_damage_policy(config.damage_policy.clone()),
-        );
+        let client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+            url.clone(),
+            config.dash,
+            (pull.clone()).with_max_queued_output_bytes(output_bound),
+        ));
         let backoff = Backoff::new(&config.backoff, seed)
             .map_err(|_| crate::Error::InvalidConfig(crate::error::ConfigField::Backoff))?;
         let mut source = Self {
@@ -306,7 +302,6 @@ impl DashSource {
                 manifest: config.max_manifest_bytes,
                 segment: config.max_segment_bytes,
             },
-            damage_policy: config.damage_policy.clone(),
             backoff,
             max_redirects: config.max_redirects,
             max_key_failures: config.max_key_failures,
@@ -440,6 +435,12 @@ impl DashSource {
         self.read_paused = paused;
     }
 
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.flight
+            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(_)))
+            .unwrap_or(0) as u64
+    }
+
     pub(crate) fn select_variant(
         &mut self,
         index: usize,
@@ -490,14 +491,11 @@ impl DashSource {
             return;
         }
         self.reset_in_flight();
-        let mut client = DashClient::new(
-            dash_runtime::client::DashClientConfig::new(
-                self.mpd_url.clone(),
-                self.dash_config,
-                (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
-            )
-            .with_damage_policy(self.damage_policy.clone()),
-        );
+        let mut client = DashClient::new(dash_runtime::client::DashClientConfig::new(
+            self.mpd_url.clone(),
+            self.dash_config,
+            (self.pull.clone()).with_max_queued_output_bytes(self.output_bound),
+        ));
         if let Some((mono, unix)) = self.anchor {
             client.set_wall_clock(unix, mono);
         }
@@ -1579,7 +1577,11 @@ fn master_selection(selection: &ManifestSelection) -> MasterSelection {
                 .is_some_and(|url| Url::parse(url).is_ok())
         })
         .map(|v| {
-            let uri = v.init_url.as_deref().and_then(|url| Url::parse(url).ok());
+            let uri = v
+                .init_url
+                .as_deref()
+                .and_then(|url| Url::parse(url).ok())
+                .map(crate::redirect::request_url);
             VariantInfo::new(uri, v.bandwidth)
                 .with_resolution_opt(v.resolution)
                 .with_codecs_opt(v.codecs.clone())
@@ -1598,7 +1600,10 @@ fn master_selection(selection: &ManifestSelection) -> MasterSelection {
             info.language = a.language.clone();
             info.default = a.default;
             info.autoselect = a.autoselect;
-            info.url = a.init_url.clone();
+            info.url = a
+                .init_url
+                .as_deref()
+                .map(|url| crate::redirect::request_uri(url).into_owned());
             info
         })
         .collect();

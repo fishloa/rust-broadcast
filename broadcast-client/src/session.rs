@@ -15,7 +15,7 @@ use crate::events::{Action, Config, ErrorKind, Event, SourceKind, Status};
 use crate::headers;
 use crate::playout::{Playout, Source};
 use crate::queue::EventQueue;
-use crate::read_ahead::ReadAheadTracker;
+use crate::read_ahead::{Pull, ReadAheadTracker};
 use crate::redirect;
 use crate::source::adaptive::Adaptive;
 use crate::source::dash::DashSource;
@@ -121,6 +121,8 @@ pub struct Session {
     wall: Option<MonoUtc>,
     payload_bytes: u64,
     read_ahead: ReadAheadTracker,
+    /// The last wake asked for on behalf of the read-ahead gate.
+    read_ahead_wake: Option<Instant>,
     paused_conn: Option<ConnId>,
     track_timescales: alloc::collections::BTreeMap<TrackId, Timescale>,
 }
@@ -237,6 +239,11 @@ impl Session {
             config.ts_http.read_ahead,
             config.ts_http.read_ahead_slice,
             config.ts_http.max_read_ahead_slices,
+            if use_hls || use_dash || use_smooth {
+                Pull::Segments
+            } else {
+                Pull::Connection
+            },
         );
         let config_silence_margin = config.track_silence_margin;
         let jump = JumpDetector::new(config.timeline_jump);
@@ -359,6 +366,7 @@ impl Session {
             wall: None,
             payload_bytes: 0,
             read_ahead,
+            read_ahead_wake: None,
             paused_conn: None,
             track_timescales: alloc::collections::BTreeMap::new(),
         })
@@ -380,7 +388,17 @@ impl Session {
                 self.flush_rtmp();
             } else if let Some(h) = self.adaptive.as_mut() {
                 h.poll(now_us, &mut self.auth);
+                let held = self.read_ahead.is_paused();
                 self.flush_adaptive();
+                // This poll released the gate: the requests it held go out now, there may be no
+                // other call before they are answered.
+                if held
+                    && !self.read_ahead.is_paused()
+                    && let Some(h) = self.adaptive.as_mut()
+                {
+                    h.poll(now_us, &mut self.auth);
+                    self.flush_adaptive();
+                }
             } else {
                 if let Some(d) = self.datagram.as_mut() {
                     let released = d.poll(now_us);
@@ -597,8 +615,8 @@ impl Session {
         if let Some(r) = self.rtsp.as_mut() {
             self.now_us = now_us;
             self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-            self.read_ahead.on_bytes(bytes.len());
             let lost = r.on_data(conn, bytes, now, &mut self.auth);
+            self.read_ahead.on_bytes(r.take_media_bytes());
             self.flush_rtsp();
             if !bytes.is_empty() {
                 self.buffer.on_chunk(now_us, bytes.len(), None);
@@ -628,7 +646,6 @@ impl Session {
         if let Some(h) = self.adaptive.as_mut() {
             self.now_us = now_us;
             self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-            self.read_ahead.on_bytes(bytes.len());
             h.on_data(conn, bytes, now_us, &mut self.auth);
             self.flush_adaptive();
             return;
@@ -847,8 +864,12 @@ impl Session {
                     return;
                 };
                 let duration = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
-                self.read_ahead
-                    .on_sample(pts, pts.saturating_add(duration), timescale);
+                self.read_ahead.on_sample(
+                    pts,
+                    pts.saturating_add(duration),
+                    timescale,
+                    sample.data.len(),
+                );
             }
             Event::Discontinuity => self.read_ahead.reset_timeline(),
             _ => {}
@@ -869,12 +890,17 @@ impl Session {
         {
             self.clear_read_ahead(now);
         }
-        if self.read_ahead.pause_due() {
+        if self.read_ahead.pause_due(now) {
             self.read_ahead.set_paused(true);
             self.set_read_gate(gate, true, now);
-        } else if self.read_ahead.is_paused() && self.read_ahead.resume_due() {
+        } else if self.read_ahead.is_paused() && self.read_ahead.resume_due(now) {
             self.read_ahead.set_paused(false);
             self.set_read_gate(gate, false, now);
+        }
+        let wake = self.read_ahead.next_deadline(now);
+        if wake != self.read_ahead_wake {
+            self.read_ahead_wake = wake;
+            self.actions.extend(wake.map(Action::WakeAt));
         }
     }
 
@@ -975,6 +1001,9 @@ impl Session {
     fn feed_released(&mut self, released: crate::source::datagram::Released, now_us: u64) {
         for damage in released.damage {
             self.publish_damage(damage);
+            if self.closed {
+                return;
+            }
         }
         self.feed_payloads(&released.tail, now_us);
         if released.discontinuity {
@@ -990,6 +1019,9 @@ impl Session {
             self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
             self.source.on_data(payload, Instant::from_micros(now_us));
             self.drain_source();
+            if self.closed {
+                return;
+            }
             let pcr = self.source.take_last_pcr();
             self.buffer.on_chunk(now_us, payload.len(), pcr);
             let evs = self.buffer.drain();
@@ -999,23 +1031,26 @@ impl Session {
         }
     }
 
-    /// Hand one report to the caller's policy: publish it, or end the session
-    /// at it with a fatal [`Event::Error`] after the report itself.
+    /// Hand one report to the caller's policy: publish it, or end the session at it. Every report
+    /// of every source comes here and no engine is given a policy of its own, so a refused one
+    /// reads the same everywhere: what was queued before it, the report, one fatal
+    /// [`Event::Error`], and nothing after.
     fn publish_damage(&mut self, damage: broadcast_core::damage::Damage) {
-        let refused = self.config.damage_policy.admit(damage);
+        let refused = self
+            .config
+            .damage_policy
+            .admit(damage)
+            .and_then(|damage| self.config.ts_http.damage_policy.admit(damage));
         match refused {
-            Ok(damage) => self.emit(Event::Damage(damage)),
+            Ok(damage) => self.events.push_back(Event::Damage(damage)),
             Err(error) => {
-                let now = Instant::from_micros(self.now_us);
-                // Closing discards whatever the queue still held, so the
-                // session closes first and the two events a host must see are
-                // queued after it: the report, then the stop.
-                self.close(now);
-                self.emit(Event::Damage(error.damage().clone()));
-                self.emit(Event::Error {
+                self.shut(Instant::from_micros(self.now_us));
+                self.events.push_back(Event::Damage(error.into_damage()));
+                self.events.push_back(Event::Error {
                     kind: crate::events::ErrorKind::DamageRefused,
                     fatal: true,
                 });
+                self.events.seal();
             }
         }
     }
@@ -1235,7 +1270,7 @@ impl Session {
         }
         self.now_us = now_us;
         let pts = position.map(Clock27::ticks);
-        self.read_ahead.on_position(pts);
+        self.read_ahead.on_position(pts, now);
         self.buffer.on_playback_position(now_us, pts);
         let evs = self.buffer.drain();
         for e in evs {
@@ -1411,6 +1446,12 @@ impl Session {
         if self.closed {
             return;
         }
+        self.shut(now);
+        self.events.clear();
+    }
+
+    /// Close every connection and take no more input; the queued events stay.
+    fn shut(&mut self, now: Instant) {
         self.closed = true;
         let mut seen: BTreeSet<ConnId> = BTreeSet::new();
         let mut order: Vec<ConnId> = Vec::new();
@@ -1452,7 +1493,6 @@ impl Session {
         self.conn_auth.clear();
         self.live_conn = None;
         self.clear_read_ahead(now);
-        self.events.clear();
     }
 
     fn flush_rtsp(&mut self) {
@@ -1487,6 +1527,13 @@ impl Session {
     }
 
     fn screen_passthrough(&mut self, mut e: Event) {
+        if self.closed {
+            return;
+        }
+        if let Event::Damage(damage) = e {
+            self.publish_damage(damage);
+            return;
+        }
         self.note_read_ahead(&e);
         match &mut e {
             Event::Tracks(specs) => {
@@ -1555,7 +1602,11 @@ impl Session {
     }
 
     fn flush_adaptive(&mut self) {
+        if let Some(h) = self.adaptive.as_ref() {
+            self.read_ahead.set_in_flight(h.media_bytes_in_flight());
+        }
         self.drain_adaptive();
+        self.read_ahead.settle();
         self.refresh_read_ahead(Instant::from_micros(self.now_us));
     }
 
@@ -1595,6 +1646,13 @@ impl Session {
     }
 
     fn emit(&mut self, e: Event) {
+        if self.closed {
+            return;
+        }
+        if let Event::Damage(damage) = e {
+            self.publish_damage(damage);
+            return;
+        }
         self.note_read_ahead(&e);
         match &e {
             Event::Tracks(specs) => {
@@ -1724,7 +1782,9 @@ impl Session {
     }
 
     fn drain_source(&mut self) {
-        while let Some(item) = self.source.poll_item() {
+        while !self.closed
+            && let Some(item) = self.source.poll_item()
+        {
             let Some(e) = item else {
                 self.buffer.on_demux_discontinuity(self.now_us);
                 self.playout.reset();
@@ -1770,10 +1830,14 @@ impl Session {
         for e in evs {
             self.events.push_back(e);
         }
-        while let Some(ta) = self.source.poll_action() {
+        while !self.closed
+            && let Some(ta) = self.source.poll_action()
+        {
             self.map_source_action(ta);
         }
         self.sync_expected();
+        self.read_ahead
+            .set_samples_held(self.source.holds_samples());
         self.refresh_read_ahead(Instant::from_micros(self.now_us));
         self.sync_ts_wake();
     }
@@ -1949,6 +2013,31 @@ mod tests {
             let url = Url::parse(url).expect("URL");
             assert_eq!(is_smooth_manifest(&url), smooth, "{url}");
         }
+    }
+
+    #[test]
+    fn nothing_is_told_after_the_error_of_a_refused_report() {
+        use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+        let policy = DamagePolicy::default().fail_on(Severity::Degraded);
+        let mut session = Session::open(
+            Url::parse("http://o.test/a.ts").expect("URL"),
+            crate::test_support::config().with_damage_policy(policy),
+            Instant::ZERO,
+        )
+        .expect("session");
+        let lost = Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "a unit");
+        session.events.push_back(Event::Discontinuity);
+        session.publish_damage(lost);
+        session.events.push_back(Event::Discontinuity);
+        let told: Vec<Event> = core::iter::from_fn(|| session.next_event()).collect();
+        assert!(matches!(
+            told[..],
+            [
+                Event::Discontinuity,
+                Event::Damage(_),
+                Event::Error { fatal: true, .. }
+            ]
+        ));
     }
 
     #[test]

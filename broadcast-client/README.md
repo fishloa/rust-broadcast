@@ -199,14 +199,25 @@ and `Event::AudioRendition` reports the active rendition. Subtitle renditions ar
 Every source publishes what its reader skipped as
 `events::Event::Damage(broadcast_core::damage::Damage)`, in order with the
 samples around it, and `Config::damage_policy` is one policy for every source:
-`Fail` on a severity ends the session at the report with a fatal
-`ErrorKind::DamageRefused` after the report itself.
+`Fail` on a severity ends the session at the report with one fatal
+`ErrorKind::DamageRefused` after the report itself. The session applies it in one
+place, whichever engine made the report. `TsHttpConfig::damage_policy` is a second
+say until it is removed (#5170): the stricter of the two wins.
 
 Reported: everything a source's engine reports (see each crate's own list), the
 RTP reorder buffer's and TS demuxer's losses on the UDP path, SRT's dropped runs,
-an RTSP media section whose `SETUP` the server refused (the other sections still
-play), a malformed RTCP datagram and an arrival-time A/V alignment (once per
+what the RTP depacketiser lost (RTSP, and RTP with an SDP), what the FLV demuxer
+skipped in an RTMP stream, a media section that cannot be played or whose `SETUP`
+the server refused (the other sections still play), a malformed RTCP datagram and an arrival-time A/V alignment (once per
 connection), and the HLS fetch failure that made a segment being given up on.
+
+A strict policy sees more on an RTSP line than before. Losses on an RTSP source (each run of
+lost packets and each access unit lost, `DamageKind::MediaUnitDropped`, `Severity::Degraded`) and a
+media section it cannot play (`DamageKind::TrackDropped`) were counted only; they are now
+reports. A caller whose policy fails on `Degraded` therefore ends an RTSP session that played on
+before at the first loss, with `ErrorKind::DamageRefused`. Keep such a line playing with
+`DamagePolicy::with_kind(DamageKind::MediaUnitDropped, Disposition::Report)`; the default policy
+changes nothing.
 
 ## Read-ahead backpressure
 
@@ -229,9 +240,12 @@ may run ahead of the position reported with `Session::on_playback_position`.
   presentation's whole segment list at once.
 
 The measure and its hysteresis live in one place (`read_ahead.rs`) for every source: media time is
-the latest delivered presentation end minus the playback position, and bytes are the accepted body
-bytes attributed to delivered samples whose end is still ahead of that position (100 ms slices,
-so bytes the player has passed stop counting). A limit with no bound, or a zero bound, is
+the latest delivered presentation end minus the playback position, and bytes are the media the player
+has not passed yet, segments still arriving included. Playlists, answers and other bytes that are no
+media do not count. Unplayed media stays under the byte limit plus the requests or the access unit in
+flight, and a reader whose player has nothing left to play is never held: report the position of the
+frame on screen, the session asks for a wake (`Action::WakeAt`) if that was the last one. Only audio
+and video are measured, so a stream of data tracks alone is not paced. A limit with no bound, or a zero bound, is
 `Error::InvalidConfig(ConfigField::ReadAhead)`. UDP, RTP, SRT and RTMP are not paced: a slow host
 drops datagrams at the socket and `srt-runtime` bounds what it holds.
 

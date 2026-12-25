@@ -6,7 +6,7 @@
 use super::TsHttpClient;
 use crate::tshttp::Event;
 use crate::tshttp::TsHttpConfig as Config;
-use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::stage::Instant;
 
 const TS_PACKET: usize = 188;
@@ -118,37 +118,4 @@ fn a_damaged_stream_delivers_the_report_between_samples() {
         events[index + 1..].iter().any(is_sample),
         "playback continues after the report"
     );
-}
-
-#[test]
-fn failing_on_degraded_ends_the_session_with_the_same_report() {
-    let damaged = damaged_stream();
-    let (reported, _) = play(&damaged, crate::test_support::ts_http_config());
-    let expected = reports(&reported)[0].clone();
-
-    let config = crate::test_support::ts_http_config()
-        .with_damage_policy(DamagePolicy::default().fail_on(Severity::Degraded));
-    let (events, mut client) = play(&damaged, config);
-
-    let index = events
-        .iter()
-        .position(|event| matches!(event, Event::DemuxError(_)))
-        .unwrap_or_else(|| panic!("no refusal event: {events:?}"));
-    let Event::DemuxError(transmux::Error::Damage(error)) = &events[index] else {
-        panic!("the refusal is the typed damage error: {:?}", events[index]);
-    };
-    assert_eq!(
-        error.damage(),
-        &expected,
-        "the same report ends the session"
-    );
-    assert!(
-        !events[index + 1..].iter().any(is_sample),
-        "the session stops at the refusal"
-    );
-    // Ended: nothing more is driven, and a later chunk is not even fed.
-    client.feed(&damaged, ts(1));
-    client.on_eof(ts(1));
-    assert!(client.next_event().is_none());
-    assert!(client.poll().is_none());
 }

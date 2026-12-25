@@ -135,10 +135,13 @@ broadcast_core::impl_spec_display!(TracksHold);
 /// [`Self::time`], [`Self::bytes`] or [`Self::time_and_bytes`]
 /// ([`crate::TsHttpConfig::with_read_ahead`]). `time`
 /// measures the latest delivered presentation time minus the playback position;
-/// `bytes` measures accepted body bytes attributed to delivered samples whose
-/// presentation end is still ahead of that position (100 ms slices, so bytes the
-/// player has passed stop counting). The gate closes once either bound is
-/// reached and reopens once both fall under half of it.
+/// `bytes` measures the media the player has not passed yet, segments still
+/// arriving included; answers, playlists and the like are no media. The gate
+/// closes once either bound is reached and reopens once both fall under half of
+/// it. The byte bound never holds a reader whose player has nothing left to play:
+/// it was given nothing yet, has passed everything, or stands still at the end of
+/// it. Only audio and video are measured: samples of a data or subtitle track count
+/// with the next audio or video sample, and a stream of nothing else is not paced.
 ///
 /// What the gate closes differs by source: TS-over-HTTP and RTSP over
 /// interleaved TCP emit [`Action::PauseRead`] for the connection the media
@@ -1537,7 +1540,9 @@ pub struct Config {
     /// for everything) publishes it as [`Event::Damage`] and keeps playing;
     /// `Fail` ends the session at the report with a fatal [`Event::Error`]
     /// carrying [`ErrorKind::DamageRefused`], after the report itself.
-    /// Every source's engine configuration is built from this one policy.
+    /// The session applies it in one place to every report of every source. A report is also
+    /// refused when [`crate::TsHttpConfig::damage_policy`] refuses it: the stricter of the two
+    /// wins until that field goes in the next breaking release (issue #5170).
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Timeline-jump detector thresholds; `None` disables the detector. A jump of the media
     /// timeline without a TS discontinuity flag emits [`Event::Discontinuity`] before the first

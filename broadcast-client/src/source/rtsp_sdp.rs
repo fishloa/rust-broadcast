@@ -137,7 +137,7 @@ pub(crate) fn parse_tracks(
             kind: candidate.track.kind,
             config: candidate.track.config.clone(),
             clock_rate: candidate.track.clock_rate,
-            setup_uri: setup.control.clone(),
+            setup_uri: crate::redirect::request_uri(&setup.control).into_owned(),
             dropped: false,
             channel,
             rtcp_channel,

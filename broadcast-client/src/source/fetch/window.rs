@@ -52,6 +52,11 @@ impl<K: Copy + Eq + Ord + Hash> Window<K> {
         self.held.insert(key, body);
     }
 
+    /// Bytes of the bodies that wait for an earlier resource.
+    pub(crate) fn held_bytes(&self) -> usize {
+        self.held.values().map(Vec::len).sum()
+    }
+
     /// The next resource in delivery order if its body is held and it has not failed.
     pub(crate) fn pop_ready(&mut self) -> Option<(K, Vec<u8>)> {
         let front = self.order.front().copied()?;

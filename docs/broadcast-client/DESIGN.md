@@ -1013,25 +1013,49 @@ media fetch.
   to the 27 MHz clock and compared with `broadcast_common::clock33::pcr_signed_distance`) minus
   the position from `Session::on_playback_position`. Before the first position is known the
   baseline is the first delivered sample.
-- **Bytes ahead of the player**: accepted body bytes split into *pending* bytes (accepted after
-  the last delivered sample: a partial PES plus container overhead) and bytes attributed to
-  delivered samples, grouped into presentation-time slices of `READ_AHEAD_SLICE` (100 ms) by each
-  sample's presentation end. Every pending byte is attributed in full to the next delivered
-  sample, so TS/PES overhead cannot accumulate past the cap; bytes accepted after the last sample
-  of a feed stay pending until the next one. `bytes_ahead` is pending plus the slices still
-  ahead. When the position advances, every slice whose end is at or behind it is dropped and its
-  bytes subtracted; a position that does not move drops nothing, and before the first position
-  nothing is dropped. Pending bytes always count, so a stream that delivers bytes but no timed
-  sample (PSI and null packets) is still capped; bytes the player has passed stop counting, so
-  playback progress releases the cap even while the position is reported many times a second.
-  The slice queue is bounded by the configured time cap (`cap / 100 ms + 1` entries) when one is
-  set, otherwise by `MAX_READ_AHEAD_SLICES` (4096); past that the two oldest slices merge into
-  one ending at the later of their ends. Queue length is never proportional to the file or the
-  sample count.
+- **Bytes ahead of the player**: every byte has an owner where it arrives.
+  - *HLS, DASH, Smooth*: the bodies of media requests count while they arrive, and while a finished
+    one waits for an earlier one. When their samples are delivered each sample counts its own bytes
+    until the player passes its end; what the bodies held besides counts with the last of them.
+    Playlists, manifests and keys belong to nothing. When no media request is
+    in flight, bytes that gave no sample are forgotten: they can only wait for a request the gate
+    itself holds back.
+  - *RTSP*: interleaved media frames count. Answers, keep-alives and RTCP belong to nothing.
+  - *TS over HTTP*: one body mixes media with tables and null packets, and only the demuxer can tell
+    them apart. What arrived since the last sample is *pending*; the next sample takes all of it, so
+    overhead cannot accumulate.
+  - *Data and subtitle tracks* have no place on this timeline (they may stamp PTS 0, #4859). Their
+    samples count with the next audio or video sample, and a stream of nothing else is not paced.
+
+  Delivered bytes are grouped into presentation-time slices (`read_ahead_slice`) by each sample's
+  end. When the position advances, every slice whose end is at or behind it is dropped. The slice
+  queue is bounded by the configured time cap when one is set, otherwise by
+  `max_read_ahead_slices`; past that the two oldest slices merge into one ending at the later of
+  their ends. Queue length is never proportional to the file or the sample count.
+
+Two rules hold for the byte bound, for every source (`tests/it/read_ahead_bound.rs`):
+
+1. **Unplayed media stays under the bound plus the units in flight**: the requests already made, or
+   the access unit that crossed the bound and the read it came in.
+2. **A reader whose player has nothing left is never held.** Only more bytes can move that player on.
+   It has nothing left when it was given nothing yet, when it passed everything, or when it stands
+   still at the end for one slice of the host's clock. "At the end" is the start of the last frame
+   or less than one slice before the end: a host reports the frame on screen, and then nothing. The
+   session asks for a wake (`Action::WakeAt`) at that instant. A player that stands still earlier is
+   paused by its user, and the gate stays closed. A position from before a discontinuity or a new
+   connection says nothing about the new timeline.
+
+By rule 2 a stream that gives no sample is never paused. Until #5167 it was paused at the bound, and
+for ever: only a sample could release the gate, and a paused connection gives none. Nothing is lost
+by reading on, because those bytes are not kept: 200 MB of null packets, of garbage and of one PES
+without end leave a peak of 0.2, 0.3 and 5.2 MB (`tests/read_ahead_memory.rs`), the last one bounded by
+`TsHttpConfig::ts_demux`. While the source holds samples back until the tracks are known
+(`Config::tracks_hold`) what is pending is media, and the gate closes at the bound as before; the
+hold ends by itself.
 
 ### Actions
 
-The tracker lives in one file and every source feeds it the same three things (accepted bytes,
+The tracker lives in one file and every source feeds it the same three things (its media bytes,
 delivered samples, the playback position); what the gate closes differs by source
 (`Session::read_gate`):
 
