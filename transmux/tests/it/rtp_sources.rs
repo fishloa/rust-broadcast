@@ -892,11 +892,12 @@ fn stamped_run(
     count: u32,
     base: u64,
     reordered: bool,
+    spacing: u64,
 ) -> Vec<Wire> {
     let first_seq = u16::try_from(ssrc * 13_001 % 65_536).unwrap();
     (0..count)
         .flat_map(|n| {
-            let slot = u64::from(presentation_slot(n, reordered)) * u64::from(step(kind));
+            let slot = u64::from(presentation_slot(n, reordered)) * u64::from(step(kind)) * spacing;
             let stamp = u32::try_from((base + slot) % WRAP).unwrap();
             unit(kind, ssrc, first_seq, first + n, 1)
                 .into_iter()
@@ -1008,15 +1009,32 @@ fn lags(seen: &[Seen], first_unit: u32, before: u32) -> Vec<(UnitId, usize)> {
         .collect()
 }
 
+/// How the old and the new source send: whether pictures are reordered, and how
+/// many frame periods apart the units of the new one are.
+#[derive(Clone, Copy, Debug)]
+struct Sending {
+    old_reordered: bool,
+    new_reordered: bool,
+    new_spacing: u64,
+}
+
 /// What is wrong, if anything, with the way `kind` leaves one source for another.
-fn change_problems(kind: RtpMediaKind, reordered: bool, change: &Change) -> Vec<String> {
-    let context = format!("{kind:?} reordered {reordered}, {}", change.name);
+fn change_problems(kind: RtpMediaKind, sending: Sending, change: &Change) -> Vec<String> {
+    let context = format!("{kind:?} {sending:?}, {}", change.name);
     let mut problems = Vec::new();
     let old_start = (change.old_start)();
     let old_last = old_start + u64::from(OLD_UNITS - 1) * u64::from(step(kind));
     let new_base = (change.new_base)(old_last % WRAP);
-    let old = stamped_run(kind, 1, 0, OLD_UNITS, old_start, reordered);
-    let new = stamped_run(kind, 2, OLD_UNITS, NEW_UNITS, new_base, reordered);
+    let old = stamped_run(kind, 1, 0, OLD_UNITS, old_start, sending.old_reordered, 1);
+    let new = stamped_run(
+        kind,
+        2,
+        OLD_UNITS,
+        NEW_UNITS,
+        new_base,
+        sending.new_reordered,
+        sending.new_spacing,
+    );
     let (alone, _) = trace(kind, &new);
     let mut wire = old;
     wire.extend(new);
@@ -1077,12 +1095,22 @@ fn change_problems(kind: RtpMediaKind, reordered: bool, change: &Change) -> Vec<
 fn a_change_of_source_starts_a_new_timeline() {
     let mut problems = Vec::new();
     for kind in KINDS {
-        for reordered in [false, true] {
-            if reordered && kind == RtpMediaKind::Aac {
-                continue;
-            }
-            for change in &CHANGES {
-                problems.extend(change_problems(kind, reordered, change));
+        let video = kind != RtpMediaKind::Aac;
+        for (old_reordered, new_reordered) in
+            [(false, false), (true, true), (true, false), (false, true)]
+        {
+            for new_spacing in [1, 2] {
+                if !video && (old_reordered || new_reordered) {
+                    continue;
+                }
+                let sending = Sending {
+                    old_reordered,
+                    new_reordered,
+                    new_spacing,
+                };
+                for change in &CHANGES {
+                    problems.extend(change_problems(kind, sending, change));
+                }
             }
         }
     }
