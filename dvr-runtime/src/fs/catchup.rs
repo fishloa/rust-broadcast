@@ -159,7 +159,7 @@ impl FsArchive {
             whole.skip(period);
             let shown = match from {
                 Some(from) if from > period.last => None,
-                Some(from) if from > period.first => self.from_seq(period.period, from),
+                Some(from) if from > period.first => self.summary_above(period.period, from),
                 _ => Some(*period),
             };
             let Some(shown) = shown else {
@@ -214,13 +214,13 @@ impl FsArchive {
             ));
             if period.last > earlier.last {
                 let next = earlier.last.saturating_next();
-                periods.extend(self.from_seq(period.period, next));
+                periods.extend(self.summary_above(period.period, next));
             }
         }
         (periods, conflicts)
     }
 
-    fn from_seq(&self, period: PeriodNum, from: SegmentSeq) -> Option<PeriodSummary> {
+    fn summary_above(&self, period: PeriodNum, from: SegmentSeq) -> Option<PeriodSummary> {
         self.load(period, Demand::Walk).ok()?.summary_from(from)
     }
 
