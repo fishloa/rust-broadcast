@@ -258,7 +258,7 @@ impl Date {
 
     /// RFC 5322 §3.3 wants the day of the week to be the one of the date. The date of the REDIRECT
     /// example in RFC 7826 §13.10 has the wrong one, and it is the date that is kept.
-    fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
+    pub(super) fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
         let (second, weekday_matches) = UtcSecond::read_rfc5322(text, DATE_TIME)?;
         if !weekday_matches {
             cx.ignore(HeaderFault::Conflict("day-name"));

@@ -11,7 +11,7 @@ use super::answer::{
 };
 use super::connection::{Ask, SetupAsk};
 use super::decide::{is_peer, is_to_groups};
-use super::event::{ServerError, SessionHandle, Ticket};
+use super::event::{ServerError, ServerEvent, SessionHandle, Ticket};
 use super::reply::{Reply, allowed, public};
 use super::session::{Played, Session, Stream, canonical};
 use super::{ConnectionId, Server};
@@ -29,6 +29,8 @@ enum Effect {
     Play(SessionHandle, PlayFacts),
     Pause(SessionHandle),
     Redirect(SessionHandle),
+    /// The SETUP does not take place, whatever the host has prepared.
+    Unmet,
 }
 
 /// What an answer to a PLAY says that holds from then on.
@@ -136,6 +138,7 @@ impl Server {
             (Effect::Redirect(session), _) => {
                 self.end_session(session, SessionEnd::Redirected, now);
             }
+            (Effect::Unmet, _) => self.events.push_back(ServerEvent::Cancelled(request)),
             _ => {}
         }
         let closes = waiting.closes;
@@ -171,6 +174,7 @@ impl Server {
                     tells_timeout: false,
                     fields: refusal.fields.clone(),
                     body: refusal.body.clone(),
+                    last_modified: None,
                 };
                 Ok((reply.with_all(position.headers()), Effect::None))
             }
@@ -204,14 +208,24 @@ impl Server {
                 let reply = ok().with(headers::PUBLIC, public);
                 Ok((reply.with_all(allow.into_iter().collect()), Effect::None))
             }
-            (Ask::Describe, ServerAnswer::Describe(answer)) => {
-                let mut reply = ok().with_all(answer.headers());
+            (Ask::Describe(conditions), ServerAnswer::Describe(answer)) => {
+                if let Some(status) = conditions.unmet(&answer.validators) {
+                    let reply = Reply::new(status).about(answer.validators);
+                    return Ok((reply, Effect::None));
+                }
+                let mut reply = ok().with_all(answer.headers()).about(answer.validators);
                 reply.body = Some(answer.body);
                 Ok((reply, Effect::None))
             }
             (Ask::Setup(ask), ServerAnswer::Setup(answer)) => {
                 self.check_setup(connection, ask, &answer)?;
-                let mut reply = ok().with_all(answer.headers());
+                let version = answer.validators.clone();
+                if let Some(status) = ask.conditions.unmet(&version) {
+                    let known = (!ask.is_new_session).then_some(ask.session);
+                    let reply = Reply::new(status).in_session(known).about(version);
+                    return Ok((reply, Effect::Unmet));
+                }
+                let mut reply = ok().with_all(answer.headers()).about(version);
                 reply.tells_timeout = true;
                 Ok((reply, Effect::Setup(answer)))
             }
@@ -236,13 +250,19 @@ impl Server {
                     queries,
                     format,
                     names,
+                    conditions,
                 },
                 ServerAnswer::Parameters(answer),
             ) => {
-                let session = session.and_then(|key| self.sessions.get(&key));
-                self::check_parameters(session, queries, format.as_ref(), &answer)?;
+                let entry = session.and_then(|key| self.sessions.get(&key));
+                self::check_parameters(entry, queries, format.as_ref(), &answer)?;
                 answer.check_parameters(names)?;
+                if let Some(status) = conditions.unmet(&answer.validators) {
+                    let reply = Reply::new(status).in_session(*session);
+                    return Ok((reply.about(answer.validators), Effect::None));
+                }
                 let mut reply = ok().with_all(answer.headers());
+                reply = reply.about(answer.validators.clone());
                 let body = Some(&answer.parameters).filter(|told| !told.is_empty());
                 reply.body = body.map(Into::into);
                 Ok((reply, Effect::None))

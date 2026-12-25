@@ -8,7 +8,7 @@ use super::answer::{Body, Headers};
 use super::connection::Echo;
 use super::event::SessionHandle;
 use crate::v2::value::Unprinted;
-use crate::v2::{Date, HeaderError, Refusal, SessionState};
+use crate::v2::{Date, HeaderError, LastModified, Refusal, SessionState, Validators};
 use crate::{Method, StatusCode};
 
 const TEXT_PLAIN: &str = "text/plain";
@@ -48,6 +48,7 @@ pub(super) struct Reply {
     pub(super) tells_timeout: bool,
     pub(super) fields: Headers,
     pub(super) body: Option<Body>,
+    pub(super) last_modified: Option<LastModified>,
 }
 
 impl Reply {
@@ -58,6 +59,7 @@ impl Reply {
             tells_timeout: false,
             fields: Headers::new(),
             body: None,
+            last_modified: None,
         }
     }
 
@@ -79,6 +81,14 @@ impl Reply {
 
     pub(super) fn with_all(mut self, headers: Headers) -> Self {
         self.fields.extend(headers);
+        self
+    }
+
+    /// The same reply about this version of the resource.
+    pub(super) fn about(mut self, version: Validators) -> Self {
+        self.last_modified = version.last_modified;
+        let tag = version.tag.map(|tag| (headers::MTAG, tag.to_string()));
+        self.fields.extend(tag);
         self
     }
 
@@ -131,10 +141,14 @@ impl Reply {
         } else {
             Version::V2_0
         };
+        // §18.27: never after the time of the message, and without a clock nobody knows.
+        let last_modified = self.last_modified.zip(date);
+        let last_modified = last_modified.map(|(at, now)| at.0.min(now));
         let common = [
             echo.cseq.map(|cseq| (headers::CSEQ, cseq.to_string())),
             Some((headers::SERVER, server.to_owned())),
             date.map(|date| (headers::DATE, date.to_string())),
+            last_modified.map(|at| (headers::LAST_MODIFIED, at.to_string())),
             session.map(|session| (headers::SESSION, session)),
             echo.wants_supported
                 .then(|| (headers::SUPPORTED, supported.to_owned())),

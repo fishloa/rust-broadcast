@@ -11,8 +11,8 @@ use super::request::{ServerMethod, ServerRequestError};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::v2::{
-    AcceptRanges, HeaderFault, HeaderName, ParameterName, RangeFormat, Scale, SeekStyle,
-    SessionEnd, SessionState, Speed, TextParameters, TimeRange, TransportSpec,
+    AcceptRanges, Conditions, HeaderFault, HeaderName, ParameterName, RangeFormat, Scale,
+    SeekStyle, SessionEnd, SessionState, Speed, TextParameters, TimeRange, TransportSpec,
 };
 use crate::{Method, StatusCode};
 
@@ -199,6 +199,8 @@ pub enum ServerEvent {
         /// The media types the client can read, as it wrote them; any without. 406 is the answer when
         /// there is none of them (RFC 7826 §18.1).
         accept: Option<String>,
+        /// The versions of the description that the client has.
+        conditions: Conditions,
     },
     /// SETUP, for a new stream or a new transport of an old one. Answer with a
     /// [`SetupAnswer`](super::SetupAnswer).
@@ -224,6 +226,9 @@ pub enum ServerEvent {
         offers: Vec<TransportSpec>,
         /// The time formats the client can read.
         accept_ranges: AcceptRanges,
+        /// The versions of the presentation it is for. When the answer has another one, the engine refuses
+        /// the SETUP with 412 or 304 and [`ServerEvent::Cancelled`] follows: nothing was set up.
+        conditions: Conditions,
     },
     /// PLAY, to start or to change what is played. Answer with a [`PlayAnswer`](super::PlayAnswer), or
     /// a [`PlayErrorAnswer`](super::PlayErrorAnswer).
@@ -301,6 +306,8 @@ pub enum ServerEvent {
         /// The parameters whose values are wanted, from a body in `text/parameters` (RFC 7826 App. F).
         /// RFC 7826 defines none.
         parameters: Vec<ParameterName>,
+        /// The versions of the answer that the client has.
+        conditions: Conditions,
     },
     /// SET_PARAMETER with parameters. Set all of them and answer with a
     /// [`SetParameterAnswer`](super::SetParameterAnswer), or none and answer with
@@ -352,7 +359,8 @@ pub enum ServerEvent {
         reason: NoAnswer,
     },
     /// A request will not be answered by the host any more: its connection ended, or its session was
-    /// forgotten. Nothing it asked for has happened, so what the host prepared for it is to be undone.
+    /// forgotten. Or it was a SETUP whose [`Conditions`] the answer does not meet. Nothing it asked for
+    /// has happened, so what the host prepared for it is to be undone.
     Cancelled(Ticket),
     /// The client took one stream out of a session, which goes on. The stream does not play.
     #[non_exhaustive]

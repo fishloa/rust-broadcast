@@ -410,6 +410,13 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   is received. The server always accepts and advertises `play.basic`, which App. A.1 to A.3 require. `play.scale`,
   `play.speed` and `setup.rtp.rtcp.mux` are offered only when the host adds them. The client sends `Supported`, not
   `Require: play.basic`, because GStreamer refuses it.
+- **Conditional requests (§18.24 to §18.27).** The host says in its answer which version of the presentation it is about
+  (`Validators`: `MTag` and `Last-Modified`), and the engine compares it with the `If-*` headers of the DESCRIBE, SETUP or
+  GET_PARAMETER: a success goes out, or a 304 or 412 in its place. An answer that is no success stays as it is. A SETUP
+  that fails this way has changed nothing, and the host is told to undo its own part (`Cancelled`); one that wants to
+  know before it prepares anything asks `Conditions::unmet`. Without a date in the answer nothing counts as unmodified,
+  because a 200 is always right and a 304 is not. A `Last-Modified` later than the message becomes its `Date`, and is left
+  out when the server has no clock. The client takes no weak tag for a SETUP (§16.1.3), and one of the two tag headers.
 - **Destinations (§18.54, §21.2.1).** A unicast `dest_addr` host other than the connection's peer gets 463. There is no
   override, and one such specification is enough, whatever else is offered: §18.54 says MUST. A multicast specification
   has to name a group, or gets 463 as well. Whether the media may go to that group the host decides: App. A.6 has the
@@ -444,13 +451,58 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 | Left out | Reason |
 |---|---|
 | Proxy role (§15), `Via`, `Proxy-Require` (§18.37: its tags are for proxies, never for an endpoint), proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
-| Caching (§16) and conditional requests (`If-*`, `MTag`) | No cache in the workspace; optional for an endpoint |
+| Caching (§16): `Cache-Control`, `Expires` | No cache in the workspace; optional for an endpoint. Conditional requests are in |
 | SAVP, SAVPF and MIKEY (App. C.1.4) | No SRTP playback in the workspace and no peer. **§21.2.2 requires both of agents that support RTP, so we would not be fully conforming, and the README must say so.** Such specs are ignored or get 461 |
 | RTP over its own TCP connections (App. C.2.2) | Needs RFC 4571 framing and has no known user. Ignored or 461 |
 | Executing Scale and Speed | The host's job; the headers are typed and passed through |
 | RTCP-driven rate adaptation (App. C.1.6.3) | Belongs to the media sender |
 | RTSP over UDP, `rtspu` | Undefined in 2.0; 501 (§4.2) |
 | Tokio adapter for 2.0 | `broadcast-client` drives the sans-IO engine; add one when a user needs it |
+
+### What `play.basic` stands for
+
+§11.1 gives the tag to an implementation of everything that is normative for the setup and control of playback, without a
+list. This is ours for the server: what it does, and the test that would fail without it (in `tests/it/v2/`, and in
+`server_requests` where no file is named). Appendices count only where a main section requires them.
+
+| Section | What the server does | Test |
+|---|---|---|
+| §4.1, §17.5.6 | 505 for another major version | `server_requests`: `another_version_is_505_and_the_connection_goes_on`, `a_version_of_the_same_major_number_is_served` |
+| §4.2 | Host mandatory, default ports, `rtspu` is 501, literal IPv6 | `a_request_that_is_wrong_and_whole_does_not_end_the_connection`, `a_port_that_is_the_schemes_own_may_be_left_out`; `server_security`: `an_ipv6_client_is_known_by_its_address` |
+| §4.3, §21.1 | Random session identifiers | `server_security`: `identifiers_have_128_random_bits_and_come_from_the_server_only` |
+| §4.4 | Every time format, `Accept-Ranges` on 456 | `appendix`, `syntax`; `server_requests`: `the_time_format_of_a_play` |
+| §4.6, §16.1, §17.3.5, §17.4.11, §18.24 to §18.27, §18.31 | Conditional requests | `server_conditions`, all |
+| §5.1, §5.2, §8.2 | Empty lines skipped, repeated lists joined, folding, unknown headers ignored | `empty_lines_between_messages_are_ignored`, `a_header_may_be_folded_and_have_space_before_its_colon`, `a_header_that_may_be_there_once_is_refused_twice` |
+| §5.3, §5.4, §9.2 | `Content-Length` and `Content-Type` with a body, none where none belongs | `a_body_where_none_belongs_is_discarded`; `server_security`: `heads_and_bodies_have_their_size` |
+| §10.1 | Nothing is sent again | `server_asks`: `a_request_without_a_connection_is_never_sent` |
+| §10.2 | Sessions over any connection, one at a time; requests both ways at once, answered in any order | `server_connections`: `a_session_goes_on_over_a_second_connection_when_the_first_is_gone`; `server_asks`: `a_request_goes_to_the_connection_that_was_used_last`, `answers_come_in_any_order`, `answers_are_found_behind_a_full_queue`; `server_pair` |
+| §10.3, §10.4 | When a connection is closed; 100 every five seconds, then a final answer | `server_connections`: `a_connection_with_a_session_is_never_idle_and_one_without_ends`, `a_100_goes_out_every_five_seconds_for_each_request_that_waits` |
+| §10.5, §18.49 | The timeout, told in SETUP only, and SET_PARAMETER as keep-alive | `server_expiry`, all; `server_requests`: `a_session_timeout_is_told_in_setup_only` |
+| §11, §13.1, §18.43, §18.51 | `Public`, `Supported`, 551 with `Unsupported` | `options_about_the_server_and_about_a_resource`, `the_common_headers`; `server_appendix`: `play_basic_is_always_there` |
+| §12, §18.33 | Requests in order; `Pipelined-Requests` | `server_connections`: `answers_come_in_the_order_of_the_requests_while_the_host_takes_its_time`, `a_pipeline_is_bound_by_the_setup_that_makes_the_session` |
+| §13.2 | DESCRIBE | `what_the_host_sees_of_a_describe` |
+| §13.3 | SETUP: mandatory headers, 459, change of a transport | `an_answer_without_its_mandatory_headers_cannot_be_built`, `a_setup_without_a_common_time_format`; `server_state`: `a_session_without_an_aggregate_takes_one_stream`, `a_transport_may_change_while_playing_if_the_host_does_that` |
+| §13.4, §13.6, App. B | PLAY and PAUSE in every state, with the position on errors | `server_state`: `every_row_of_the_state_tables_and_every_gap_in_them`; `an_error_to_a_play_has_the_position_of_the_host` |
+| §13.5, §13.10, §13.7.2 | PLAY_NOTIFY, REDIRECT, TEARDOWN to the client | `server_asks`, all |
+| §13.7.1 | TEARDOWN of a session or a stream | `server_state`, `server_connections`: `a_stream_that_was_taken_out_can_come_back` |
+| §13.8, §13.9 | GET_PARAMETER, SET_PARAMETER | `the_values_of_headers_can_be_asked_for`; `server_parameters`, all |
+| §14 | Interleaved frames, one packet each, free channels | `server_connections`: `channels_do_not_clash_whatever_the_clients_ask_for`, `media_goes_out_in_play_only_and_on_channels_that_exist` |
+| §17.3, §18.28 | 3rr with a `Location` that names a resource, and no body | `a_redirection_leads_to_a_resource` |
+| §17.4.6, §17.4.19 | 405 and 455 with `Allow` | `an_error_has_the_header_its_status_needs`; `server_state`: `a_455_of_the_host_has_the_methods_of_the_state` |
+| §18.20, §18.21, §18.53 | `CSeq`, `Date`, `Timestamp` | `the_common_headers`; `server_users`: `a_timestamp_is_a_number` |
+| §18.46, §18.50 | `Scale` and `Speed` told by a server that has them | `scale_and_speed_are_told_by_a_server_that_has_them` |
+| §18.54, §21.2.1 | The choice among the transports, 461, 463 | `server_security`: `media_goes_to_the_client_or_the_setup_is_463`, `an_answer_keeps_to_the_offer`, `unusable_transports_are_passed_over` |
+| §19.1, §21.1 | 401, Basic over TLS only, a session is its user's | `server_security`: `every_request_needs_credentials`, `basic_and_bearer_are_for_tls`; `server_users`: `a_session_belongs_to_the_user_who_made_it` |
+| §19.3.1 | Requests about a TLS session over TLS only | `server_asks`: `a_session_made_over_tls_is_told_nothing_without` |
+
+Only the host can do the rest, and the tag is true for a host that does: TLS itself and its certificates, and 301 to the
+`rtsps` URI where a resource needs it (§19.2); the length of a `Retry-After`, longer under more load and never the same
+for all (§10.7); a new `MTag` for every version, equal to an `a=mtag` in the description (§4.6, §18.31); what a range,
+a position and a seek policy come to in the media (§13.4, 457); the media, and its `Media-Properties`.
+
+**SRTP is the open point.** §21.2.2 demands SRTP with MIKEY of an agent that supports RTP, and this one has none (above).
+The note in §11.1 says that the tag mandates no delivery protocol, RTP included, so we take the demand as one on support
+for RTP and not on the tag. Whoever reads it the other way has to call the tag wrong.
 
 **Every number is the caller's.** `v2::Rtsp2Limits` has the caps on sessions and on streams per session, each scaled by
 the profile presets, and holds the `RtspLimits` (head, backlog, unanswered requests, 401 retries) and the
@@ -555,5 +607,5 @@ Settled 2026-12-24:
 1. **Scope.** The owner chose the whole design, client and server: PRs 1 to 8.
 2. **SRTP and MIKEY** stay out, which breaks a MUST in §21.2.2. The README says so. Taken from this design's
    recommendation; no peer was found that uses them.
-3. **`play.basic`** is advertised, since PR 6, because every SETUP in App. A.1 to A.3 requires it. Also taken from
-   the recommendation.
+3. **`play.basic`** is advertised, since PR 6, because every SETUP in App. A.1 to A.3 requires it. Section 6 lists what
+   it stands for. Also taken from the recommendation.

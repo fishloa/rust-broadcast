@@ -16,7 +16,7 @@ use crate::Method;
 use crate::lex::scan;
 use crate::start_version::Family;
 use crate::v2::{
-    AcceptRanges, CSeq, Connection as ConnectionHeader, HeaderLimits, HeaderName,
+    AcceptRanges, CSeq, Conditions, Connection as ConnectionHeader, HeaderLimits, HeaderName,
     InterleavedChannels, ParameterName, ProxySupported, RangeFormat, Reading, Security, Timestamp,
     TransportSpec,
 };
@@ -88,7 +88,7 @@ pub(super) enum Ask {
     Options {
         session: Option<SessionHandle>,
     },
-    Describe,
+    Describe(Conditions),
     Setup(Box<SetupAsk>),
     Play {
         session: SessionHandle,
@@ -112,6 +112,7 @@ pub(super) enum Ask {
         queries: Vec<HeaderName>,
         format: Option<RangeFormat>,
         names: Vec<ParameterName>,
+        conditions: Conditions,
     },
     SetParameters {
         session: Option<SessionHandle>,
@@ -130,6 +131,7 @@ pub(super) struct SetupAsk {
     /// The `Pipelined-Requests` to bind to a new session.
     pub(super) pipeline: Option<u64>,
     pub(super) requester: Requester,
+    pub(super) conditions: Conditions,
 }
 
 impl Ask {
@@ -139,7 +141,7 @@ impl Ask {
             Self::Options { session }
             | Self::Parameters { session, .. }
             | Self::SetParameters { session, .. } => *session,
-            Self::Describe => None,
+            Self::Describe(_) => None,
             Self::Setup(ask) => (!ask.is_new_session).then_some(ask.session),
             Self::Play { session, .. }
             | Self::Position { session, .. }
@@ -155,7 +157,7 @@ impl Ask {
     pub(super) const fn method(&self) -> Method {
         match self {
             Self::Options { .. } => Method::Options,
-            Self::Describe => Method::Describe,
+            Self::Describe(_) => Method::Describe,
             Self::Setup(_) => Method::Setup,
             Self::Play { .. } | Self::Position { .. } => Method::Play,
             Self::Pause { .. } => Method::Pause,

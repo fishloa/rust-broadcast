@@ -13,7 +13,7 @@ use crate::v2::value::Unprinted;
 use crate::v2::{
     AcceptRanges, DeltaSeconds, HeaderFault, HeaderName, MediaProperties, MediaRange, NptTime,
     ParameterName, RetryAfter, RtpInfo, Scale, SeekStyle, Speed, TextParameter, TextParameters,
-    TimeRange, TransportSpec, Unsupported,
+    TimeRange, TransportSpec, Unsupported, Validators,
 };
 use crate::{Method, StatusCode};
 
@@ -221,6 +221,7 @@ pub struct DescribeAnswer {
     pub(super) body: Body,
     pub(super) content_base: Option<Url>,
     pub(super) allow: Option<String>,
+    pub(super) validators: Validators,
 }
 
 impl DescribeAnswer {
@@ -233,6 +234,7 @@ impl DescribeAnswer {
             body: Body::new(content_type, description)?,
             content_base: None,
             allow: None,
+            validators: Validators::new(),
         })
     }
 
@@ -256,6 +258,14 @@ impl DescribeAnswer {
         Ok(self)
     }
 
+    /// The same answer with the version of the presentation, for `MTag` and `Last-Modified` (§18.27, §18.31).
+    /// When the client has that version the engine sends 304 (Not Modified) without the description.
+    #[must_use]
+    pub fn with_validators(mut self, validators: Validators) -> Self {
+        self.validators = validators;
+        self
+    }
+
     pub(super) fn headers(&self) -> Headers {
         let mut out = Headers::new();
         push(&mut out, headers::CONTENT_BASE, self.content_base.as_ref());
@@ -275,6 +285,7 @@ pub struct SetupAnswer {
     pub(super) aggregate: Option<Url>,
     pub(super) change_point: Option<(TimeRange, RtpInfo)>,
     pub(super) allow: Option<String>,
+    pub(super) validators: Validators,
 }
 
 impl SetupAnswer {
@@ -307,6 +318,7 @@ impl SetupAnswer {
             aggregate: None,
             change_point: None,
             allow: None,
+            validators: Validators::new(),
         })
     }
 
@@ -346,6 +358,14 @@ impl SetupAnswer {
     ) -> Result<Self, AnswerError> {
         self.allow = Some(allow(methods)?);
         Ok(self)
+    }
+
+    /// The same answer with the version of the presentation, for `MTag` and `Last-Modified` (§18.27, §18.31).
+    /// The same as in the description, or an `If-Match` with the tag of that fails.
+    #[must_use]
+    pub fn with_validators(mut self, validators: Validators) -> Self {
+        self.validators = validators;
+        self
     }
 
     pub(super) fn headers(&self) -> Headers {
@@ -496,6 +516,7 @@ pub struct ParameterAnswer {
     pub(super) rtp_info: Option<RtpInfo>,
     pub(super) scale: Option<Scale>,
     pub(super) parameters: TextParameters,
+    pub(super) validators: Validators,
 }
 
 impl ParameterAnswer {
@@ -503,6 +524,14 @@ impl ParameterAnswer {
     #[must_use]
     pub fn new() -> Self {
         Self::default()
+    }
+
+    /// The same answer with the version of the parameters, for `MTag` and `Last-Modified` (§18.27, §18.31).
+    /// One with a tag that the client has is answered with 412 in its place.
+    #[must_use]
+    pub fn with_validators(mut self, validators: Validators) -> Self {
+        self.validators = validators;
+        self
     }
 
     /// The same answer with the time formats of the media.

@@ -12,9 +12,10 @@ use crate::sdp::resolve_control;
 use crate::v2::parameters::is_text_parameters;
 use crate::v2::value::Unprinted;
 use crate::v2::{
-    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, ParameterError,
-    ParameterLimits, ParsedParameters, Reading, RetryAfter, RtpInfo, Scale, SeekStyle, Session,
-    Speed, Supported, TextParameters, TimeRange, TransportOffer, TransportSpec, Unsupported,
+    AcceptRanges, Date, HeaderLimits, HeaderName, LastModified, MediaProperties, MediaRange,
+    MessageTag, ParameterError, ParameterLimits, ParsedParameters, Reading, RetryAfter, RtpInfo,
+    Scale, SeekStyle, Session, Speed, Supported, TextParameters, TimeRange, TransportOffer,
+    TransportSpec, Unsupported,
 };
 use crate::{Method, StatusCode};
 
@@ -26,6 +27,8 @@ pub struct Answer {
     status: StatusCode,
     reason: String,
     date: Option<Date>,
+    mtag: Option<MessageTag>,
+    last_modified: Option<LastModified>,
     location: Option<Location>,
     retry_after: Option<RetryAfter>,
     allow: Vec<Method>,
@@ -79,6 +82,8 @@ impl Answer {
             status,
             reason: response.reason_phrase().to_owned(),
             date: reader.value(HeaderName::Date, Date::parse),
+            mtag: reader.value(HeaderName::MTag, MessageTag::parse),
+            last_modified: reader.value(HeaderName::LastModified, LastModified::parse),
             location: reader
                 .uri(&headers::LOCATION, "Location", request_uri)
                 .map(Location::new),
@@ -173,6 +178,20 @@ impl Answer {
     #[must_use]
     pub const fn date(&self) -> Option<Date> {
         self.date
+    }
+
+    /// The version of the presentation, for
+    /// [`DescribeRequest::with_if_none_match`](super::DescribeRequest::with_if_none_match) and
+    /// [`SetupRequest::with_if_match`](super::SetupRequest::with_if_match) (RFC 7826 §18.31).
+    #[must_use]
+    pub const fn mtag(&self) -> Option<&MessageTag> {
+        self.mtag.as_ref()
+    }
+
+    /// When the description or the media changed last (RFC 7826 §18.27).
+    #[must_use]
+    pub fn last_modified(&self) -> Option<Date> {
+        self.last_modified.map(|at| at.0)
     }
 
     /// Where a redirection leads. A [`Client`](super::Client) talks to one server and does not follow

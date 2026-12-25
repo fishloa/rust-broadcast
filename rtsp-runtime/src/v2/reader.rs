@@ -26,10 +26,20 @@ pub enum HeaderName {
     CSeq,
     /// `Date` (§18.21)
     Date,
+    /// `If-Match` (§18.24)
+    IfMatch,
+    /// `If-Modified-Since` (§18.25)
+    IfModifiedSince,
+    /// `If-None-Match` (§18.26)
+    IfNoneMatch,
+    /// `Last-Modified` (§18.27)
+    LastModified,
     /// `Media-Properties` (§18.29)
     MediaProperties,
     /// `Media-Range` (§18.30)
     MediaRange,
+    /// `MTag` (§18.31)
+    MTag,
     /// `Notify-Reason` (§18.32)
     NotifyReason,
     /// `Pipelined-Requests` (§18.33)
@@ -73,8 +83,13 @@ impl HeaderName {
         Self::Connection,
         Self::CSeq,
         Self::Date,
+        Self::IfMatch,
+        Self::IfModifiedSince,
+        Self::IfNoneMatch,
+        Self::LastModified,
         Self::MediaProperties,
         Self::MediaRange,
+        Self::MTag,
         Self::NotifyReason,
         Self::PipelinedRequests,
         Self::ProxySupported,
@@ -102,8 +117,13 @@ impl HeaderName {
             Self::Connection => "Connection",
             Self::CSeq => "CSeq",
             Self::Date => "Date",
+            Self::IfMatch => "If-Match",
+            Self::IfModifiedSince => "If-Modified-Since",
+            Self::IfNoneMatch => "If-None-Match",
+            Self::LastModified => "Last-Modified",
             Self::MediaProperties => "Media-Properties",
             Self::MediaRange => "Media-Range",
+            Self::MTag => "MTag",
             Self::NotifyReason => "Notify-Reason",
             Self::PipelinedRequests => "Pipelined-Requests",
             Self::ProxySupported => "Proxy-Supported",
@@ -141,6 +161,8 @@ impl HeaderName {
         match self {
             Self::AcceptRanges
             | Self::Connection
+            | Self::IfMatch
+            | Self::IfNoneMatch
             | Self::MediaProperties
             | Self::MediaRange
             | Self::ProxySupported
@@ -151,6 +173,9 @@ impl HeaderName {
             | Self::Unsupported => true,
             Self::CSeq
             | Self::Date
+            | Self::IfModifiedSince
+            | Self::LastModified
+            | Self::MTag
             | Self::NotifyReason
             | Self::PipelinedRequests
             | Self::Range

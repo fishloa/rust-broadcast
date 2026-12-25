@@ -250,7 +250,7 @@ assert!(server.poll().is_some()); // write `ServerAction::Write` to its connecti
 # fn main() {}
 ```
 
-Works: every method a client may send, over many connections with one table of sessions; the server's own requests (below); sessions that end when their client is silent; parameters in a body of `text/parameters`, which the host reads and sets (451 and 458 name those that are wrong); the App. B states and the statuses that follow from them (454, 455 with `Allow`, 459, 460, 464); answers in the order of the requests, a bounded backlog that asks the host to stop reading, and a 100 every five seconds; `Pipelined-Requests`; sessions that go on over another connection; interleaved media on channels that do not clash; UDP and multicast signalling; `Require` and `Supported`, with `play.basic` always there; Basic (over TLS), Digest and Bearer through a `broadcast_auth::Verifier`; 505 for another version. The host's answers are typed, and one without a header that RFC 7826 makes mandatory cannot be built.
+Works: every method a client may send, over many connections with one table of sessions; the server's own requests (below); sessions that end when their client is silent; parameters in a body of `text/parameters`, which the host reads and sets (451 and 458 name those that are wrong); the App. B states and the statuses that follow from them (454, 455 with `Allow`, 459, 460, 464); answers in the order of the requests, a bounded backlog that asks the host to stop reading, and a 100 every five seconds; `Pipelined-Requests`; sessions that go on over another connection; interleaved media on channels that do not clash; UDP and multicast signalling; `Require` and `Supported`, with `play.basic` always there; conditional requests (`DescribeAnswer::with_validators`, `SetupAnswer::with_validators`: 304 and 412 are the engine's); Basic (over TLS), Digest and Bearer through a `broadcast_auth::Verifier`; 505 for another version. The host's answers are typed, and one without a header that RFC 7826 makes mandatory cannot be built.
 
 The server asks its client too. Each request has one outcome, `ServerEvent::Answered` with the status or `ServerEvent::Unanswered`:
 
@@ -295,7 +295,7 @@ assert_eq!(refused.to_string(), "invalid Transport header: transport parameter: 
 # fn main() {}
 ```
 
-`TextParameters` is the format `text/parameters` (App. F) with the caller's `ParameterLimits`. The headers: `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media-Range`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport`, `Unsupported`. `examples/v2_headers.rs` carries the headers of a SETUP and a PLAY from one side to the other.
+`TextParameters` is the format `text/parameters` (App. F) with the caller's `ParameterLimits`. The headers: `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `If-Match`, `If-Modified-Since`, `If-None-Match`, `Last-Modified`, `Media-Properties`, `Media-Range`, `MTag`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport`, `Unsupported`. `examples/v2_headers.rs` carries the headers of a SETUP and a PLAY from one side to the other.
 
 `RTP/SAVP` offers and RTP over its own TCP connections are read as specifications to ignore.
 

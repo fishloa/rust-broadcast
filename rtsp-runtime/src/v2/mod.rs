@@ -98,6 +98,10 @@
 //! `Pipelined-Requests` (§18.33); sessions that go on over another connection (§10.2); interleaved
 //! channels that never clash (§14); authentication with a [`broadcast_auth::Verifier`] (§19.1).
 //!
+//! A DESCRIBE or SETUP may have [`Conditions`] on the version of the presentation (§18.24 to §18.26).
+//! The host puts the version in its answer ([`Validators`]), and the engine sends 304 or 412 where that is
+//! called for.
+//!
 //! It has the feature `play.basic` (§11.1). SRTP is missing here too (below), and so are OPTIONS,
 //! GET_PARAMETER and SET_PARAMETER from the server to the client, which Table 7 leaves open.
 //!
@@ -316,6 +320,7 @@
 //! `private/specs-verified/rtp/rtsp2/`. Design: `docs/rtsp-runtime/RTSP2-DESIGN.md`.
 
 mod client;
+mod condition;
 mod control;
 mod instant;
 mod limits;
@@ -336,6 +341,9 @@ pub use client::{
     Action, Answer, ChannelOwner, Client, ClientConfig, ClientError, DescribeRequest, Disconnect,
     Event, Location, Notification, ParameterRequest, PlayRequest, Redirect, RedirectDue, RequestId,
     Security, ServerTeardown, SessionEnd, SessionKey, SetupRequest, Startup, Withheld,
+};
+pub use condition::{
+    Conditions, IfMatch, IfModifiedSince, IfNoneMatch, LastModified, MessageTag, Validators,
 };
 pub use control::{
     Connection, ConnectionOption, Date, FeatureTag, NotifyReason, ProxySupported, RequestStatus,
