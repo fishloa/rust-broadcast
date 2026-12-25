@@ -605,11 +605,7 @@ impl DashifIngestSession {
             return Ok(());
         }
 
-        loop {
-            let Some(e) = next_group_end(handle) else {
-                break;
-            };
-
+        while let Some(e) = next_group_end(handle) {
             let group = handle.buf[..e].to_vec();
             self.detect_styp_lmsg(&handle.rep_id, &group);
 

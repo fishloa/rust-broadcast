@@ -152,6 +152,12 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "DASH-IF ingest pump task; owned by run_dashif_ingest (aborted on serve exit)",
     ),
     (
+        "source/dashif_ingest.rs",
+        "drop",
+        1,
+        "one send of an upload's Abort when the job queue was full; ends when the pump takes the job or its channel closes (the pump is aborted on serve exit)",
+    ),
+    (
         "output/whep.rs",
         "serve_whep_for_test_saturated_accept",
         1,
