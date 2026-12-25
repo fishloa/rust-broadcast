@@ -65,6 +65,8 @@ struct Watch {
     fatal: bool,
     ended: bool,
     closed: bool,
+    /// Every event queued before the close was taken: none may follow.
+    drained: bool,
     wake: Option<u64>,
 }
 
@@ -142,7 +144,7 @@ impl Watch {
 
     fn events(&mut self, session: &mut Session) {
         while let Some(event) = session.next_event() {
-            assert!(!self.closed, "event after close: {event:?}");
+            assert!(!self.drained, "event added after close: {event:?}");
             if let Event::Sample { track, .. } = &event {
                 assert!(!self.fatal, "a sample after a fatal error");
                 assert!(!self.ended, "a sample after the stream ended");
@@ -158,6 +160,7 @@ impl Watch {
                 _ => {}
             }
         }
+        self.drained = self.closed;
     }
 }
 
