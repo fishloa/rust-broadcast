@@ -107,6 +107,17 @@ impl ReadAheadTracker {
         }
     }
 
+    /// A paused reader with nothing left to play is never paused: with no delivered sample ahead of
+    /// the player, bytes accepted since the last sample (answers, RTCP, null packets, tables, a
+    /// track nobody selected, damaged data, a playlist) hold nothing the gate could release, and
+    /// what a demuxer keeps of a partial unit is bounded by its own limits. They stop counting.
+    pub(crate) fn release_unplayable(&mut self) {
+        if self.ahead.is_empty() {
+            self.bytes_ahead = self.bytes_ahead.saturating_sub(self.pending);
+            self.pending = 0;
+        }
+    }
+
     /// The player's latest position. Moving it drops every queued entry whose
     /// presentation end is at or behind it; an unchanged position drops
     /// nothing. Before the first position is reported nothing is dropped.
@@ -129,6 +140,7 @@ impl ReadAheadTracker {
             self.ahead.pop_front();
             self.bytes_ahead = self.bytes_ahead.saturating_sub(bytes);
         }
+        self.release_unplayable();
     }
 
     /// A delivered sample: `pts` and `end` are presentation start and end in
@@ -213,7 +225,8 @@ impl ReadAheadTracker {
         let time = self
             .time_bound
             .is_some_and(|cap| self.time_lead().is_some_and(|lead| lead >= cap));
-        let bytes = self.byte_bound.is_some_and(|cap| self.bytes_ahead >= cap);
+        let bytes =
+            !self.ahead.is_empty() && self.byte_bound.is_some_and(|cap| self.bytes_ahead >= cap);
         time || bytes
     }
 
@@ -225,9 +238,10 @@ impl ReadAheadTracker {
             self.time_lead()
                 .is_none_or(|lead| lead < cap / u64::from(RESUME_DIVISOR))
         });
+        let queued = self.bytes_ahead.saturating_sub(self.pending);
         let bytes = self
             .byte_bound
-            .is_none_or(|cap| self.bytes_ahead < cap / u64::from(RESUME_DIVISOR));
+            .is_none_or(|cap| queued < cap / u64::from(RESUME_DIVISOR));
         time && bytes
     }
 

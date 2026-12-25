@@ -227,3 +227,36 @@ fn an_unlimited_rtsp_session_never_pauses_the_connection() {
     );
     assert!(!host.session.read_paused(conn));
 }
+
+#[test]
+fn keepalive_answers_during_a_long_pause_do_not_hold_the_reader_for_ever() {
+    let cap = 20 * 1024u64;
+    let (mut host, conn) = connect(ReadAhead::bytes(cap));
+    let frames = fixture().frames();
+    let media = play_until(
+        &mut host,
+        &frames,
+        |_| 0,
+        |host| host.count_actions(|a| matches!(a, Action::PauseRead { .. })) > 0,
+    );
+    assert!(host.session.read_paused(conn));
+
+    let before = host.recorded.len();
+    let hour = 3_600 * 1_000_000;
+    for _ in 0..960 {
+        host.advance(hour / 120);
+    }
+    let answers = host.recorded.len() - before;
+    assert!(
+        answers as u64 > cap,
+        "only {answers} bytes of answers arrived, not over the {cap}-byte cap"
+    );
+
+    host.session
+        .on_playback_position(Some(clock(media.position_behind(0))), ts(host.now));
+    host.drain();
+    assert!(
+        !host.session.read_paused(conn),
+        "nothing is left to play, yet the reader stays paused after {answers} bytes of answers"
+    );
+}

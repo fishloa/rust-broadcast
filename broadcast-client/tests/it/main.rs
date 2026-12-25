@@ -72,6 +72,7 @@ mod read_ahead_dash;
 mod read_ahead_hls;
 mod read_ahead_rtsp;
 mod read_ahead_smooth;
+mod read_ahead_unplayable;
 mod redirect;
 mod relay_mode;
 mod rendered_redeclare_start;
