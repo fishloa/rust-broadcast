@@ -1644,7 +1644,7 @@ impl Session {
         let starting = !self.media_idle.media_seen() && h.control_body_open();
         let expected =
             !starting && !h.is_ended() && !self.read_ahead.is_paused() && !self.auth.is_waiting();
-        self.media_idle.expect(expected, self.now_us);
+        self.media_idle.set_expected(expected, self.now_us);
     }
 
     fn drain_adaptive(&mut self) {

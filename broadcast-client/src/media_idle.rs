@@ -22,7 +22,7 @@ impl MediaIdle {
     }
 
     /// Whether media is to be expected from `now` on.
-    pub(crate) fn expect(&mut self, expected: bool, now_us: u64) {
+    pub(crate) fn set_expected(&mut self, expected: bool, now_us: u64) {
         self.counted_us = self.at(now_us);
         self.since = expected.then_some(now_us);
     }
@@ -50,11 +50,11 @@ mod tests {
     fn only_the_time_media_was_expected_counts() {
         let mut idle = MediaIdle::default();
         assert_eq!(idle.idle(at(5), Duration::ZERO), Duration::ZERO);
-        idle.expect(true, at(5).as_micros());
+        idle.set_expected(true, at(5).as_micros());
         assert_eq!(idle.idle(at(8), Duration::ZERO), Duration::from_secs(3));
-        idle.expect(false, at(8).as_micros());
+        idle.set_expected(false, at(8).as_micros());
         assert_eq!(idle.idle(at(20), Duration::ZERO), Duration::from_secs(3));
-        idle.expect(true, at(20).as_micros());
+        idle.set_expected(true, at(20).as_micros());
         assert_eq!(
             idle.idle(at(21), Duration::from_secs(1)),
             Duration::from_secs(3)

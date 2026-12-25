@@ -42,6 +42,8 @@ fn missing() -> Answer {
     }
 }
 
+type Serve = Box<dyn FnMut(&str, u64) -> Answer>;
+
 struct Transfer {
     conn: ConnId,
     body: Vec<u8>,
@@ -53,7 +55,7 @@ struct Transfer {
 struct Wire {
     session: Session,
     now_us: u64,
-    serve: Box<dyn FnMut(&str, u64) -> Answer>,
+    serve: Serve,
     transfers: Vec<Transfer>,
     media_bytes: u64,
     longest_idle: Duration,
@@ -306,7 +308,7 @@ fn segments_longer_than_a_stall_timeout_are_not_idle() {
 
 #[test]
 fn a_first_manifest_that_takes_minutes_is_not_idle() {
-    let slow = |mut serve: Box<dyn FnMut(&str, u64) -> Answer>, manifest: &'static str| {
+    let slow = |mut serve: Serve, manifest: &'static str| {
         move |url: &str, now_us: u64| {
             let mut answer = serve(url, now_us);
             if url == manifest && now_us < SEC {
