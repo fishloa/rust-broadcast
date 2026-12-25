@@ -1623,7 +1623,6 @@ fn rebuilt(kind: &[u8; crate::box_types::BOX_TYPE_SIZE]) -> bool {
         || kind == b"stsz"
         || kind == b"stz2"
         || kind == b"stco"
-        || kind == b"co64"
         || kind == b"stss"
 }
 
@@ -2004,6 +2003,22 @@ mod tests {
         let template = [co64_of(&[])];
         let out = stbl_children(Some(&template), alloc::vec![stco_of(&[])]);
         assert_eq!(out, [co64_of(&[])]);
+    }
+
+    #[test]
+    fn a_built_table_the_source_lacked_is_appended() {
+        let template = [stts_child(), stco_of(&[1])];
+        let built = alloc::vec![stts_child(), stco_of(&[7]), ctts_child()];
+        let out = stbl_children(Some(&template), built);
+        assert_eq!(kinds(&out), [*b"stts", *b"stco", *b"ctts"]);
+    }
+
+    #[test]
+    fn an_unmodelled_source_child_keeps_its_place() {
+        let opaque = StblChild::Opaque(alloc::vec![0, 0, 0, 8, b's', b'g', b'p', b'd']);
+        let template = [stts_child(), opaque.clone(), co64_of(&[1])];
+        let out = stbl_children(Some(&template), alloc::vec![stts_child(), stco_of(&[7])]);
+        assert_eq!(kinds(&out), [*b"stts", *b"sgpd", *b"co64"]);
     }
 
     #[test]
