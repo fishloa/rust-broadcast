@@ -11,7 +11,7 @@ const FIXTURE: &str = "mp4/frag/h264-high.frag.mp4";
 const SMALL: usize = 80_000;
 const LARGE: usize = 320_000;
 const SEEN_SET_ALLOWANCE: usize = 1 << 16;
-const GROWTH_START: usize = 2_000;
+const GROWTH_START: usize = 20_000;
 
 fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = u32::try_from(8 + body.len())

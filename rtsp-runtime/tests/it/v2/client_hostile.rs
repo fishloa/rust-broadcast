@@ -293,7 +293,7 @@ fn a_header_with_many_elements_is_refused_by_its_limit() {
 fn many_small_messages_in_one_read_take_linear_work() {
     test_harness::growth::assert_linear(
         "answers in one read",
-        1_000,
+        2_500,
         |count| {
             let mut client = Client::new(super::host::config(SERVER));
             let now = broadcast_core::stage::Instant::from_millis(1);

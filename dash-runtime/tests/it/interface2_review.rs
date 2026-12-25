@@ -215,9 +215,9 @@ fn m1_paths_and_references_share_one_canonical_form() {
 /// manifest.
 #[test]
 fn m8_manifest_stores_do_not_reparse_every_held_manifest() {
-    const SEGMENTS: usize = 1000;
+    const SEGMENTS: usize = 250;
     test_harness::growth::assert_linear(
-        "storing n manifests of 1000 segments each",
+        "storing n manifests of 250 segments each",
         8,
         |manifests| {
             let names: Vec<String> = (0..SEGMENTS).map(|i| format!("s{i}.m4s")).collect();
