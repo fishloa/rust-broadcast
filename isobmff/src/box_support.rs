@@ -617,9 +617,23 @@ pub(crate) fn count_boxes(
     depth: u32,
     stop: Option<u64>,
 ) -> u64 {
+    count_boxes_in(item, depth, stop, false)
+}
+
+/// [`count_boxes`], where `in_entry` says that `item` is inside a sample entry.
+/// A Sample Description Box there is kept opaque, so it is one box. Opening it
+/// would also let nested entries, each walked from every offset of
+/// [`ENTRY_CHILDREN_AT`], multiply the work.
+fn count_boxes_in(
+    item: &crate::box_types::BoxItem<'_>,
+    depth: u32,
+    stop: Option<u64>,
+    in_entry: bool,
+) -> u64 {
     let mut count = 1u64;
     let four_cc = item.four_cc();
-    if depth == 0 || !(COUNTED_CONTAINERS.contains(&four_cc) || four_cc == STSD_BOX) {
+    let is_open = COUNTED_CONTAINERS.contains(&four_cc) || (four_cc == STSD_BOX && !in_entry);
+    if depth == 0 || !is_open {
         return count;
     }
     let skip = match four_cc {
@@ -633,7 +647,7 @@ pub(crate) fn count_boxes(
         let inside = if four_cc == STSD_BOX {
             count_entry_boxes(&child, depth - 1, remaining)
         } else {
-            count_boxes(&child, depth - 1, remaining)
+            count_boxes_in(&child, depth - 1, remaining, in_entry)
         };
         count = count.saturating_add(inside);
         if stop.is_some_and(|stop| count > stop) {
@@ -655,10 +669,11 @@ fn count_entry_boxes(entry: &crate::box_types::BoxItem<'_>, depth: u32, stop: Op
             for child in
                 crate::box_types::BoxIter::new(children).map_while(core::result::Result::ok)
             {
-                inside = inside.saturating_add(count_boxes(
+                inside = inside.saturating_add(count_boxes_in(
                     &child,
                     depth - 1,
                     stop.map(|stop| stop.saturating_sub(inside)),
+                    true,
                 ));
                 if stop.is_some_and(|stop| inside > stop) {
                     break;
@@ -1168,4 +1183,41 @@ pub(crate) fn write_c_string_terminated(
         buf[offset + value.len()] = 0;
     }
     Ok(value.len() + terminator)
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn stsd(entry_children: &[u8]) -> Vec<u8> {
+        let mut entry = [0u8; crate::sample_entries::VISUAL_SAMPLE_ENTRY_SIZE].to_vec();
+        entry.extend_from_slice(entry_children);
+        let mut body = [0u8; STSD_PREFIX_SIZE].to_vec();
+        body.extend_from_slice(&boxed(b"avc1", &entry));
+        boxed(b"stsd", &body)
+    }
+
+    fn count(bytes: &[u8]) -> u64 {
+        count_boxes(&crate::box_types::parse_box(bytes).unwrap().0, 16, None)
+    }
+
+    #[test]
+    fn a_sample_description_inside_a_sample_entry_is_one_box() {
+        let unknown = boxed(b"xxxx", &[]).repeat(5);
+        assert_eq!(count(&stsd(&unknown)), 2 + 5);
+        assert_eq!(count(&stsd(&stsd(&unknown))), 2 + 1);
+        let hidden = boxed(b"sinf", &boxed(b"stbl", &stsd(&unknown)));
+        assert_eq!(count(&stsd(&hidden)), 2 + 3);
+    }
 }
