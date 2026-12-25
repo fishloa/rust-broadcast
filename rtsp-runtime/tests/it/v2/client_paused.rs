@@ -464,3 +464,23 @@ fn stopping_and_starting_again_does_not_keep_a_dead_server_from_being_found() {
         "{cycles} cycles of one second of reading"
     );
 }
+
+#[test]
+fn bytes_that_came_during_the_pause_give_what_still_waits_a_fresh_response_time() {
+    let (mut host, _) = session();
+    let lost = host.client.options(None, &uri(SERVER), host.now).unwrap();
+    let answered = host.client.options(None, &uri(SERVER), host.now).unwrap();
+    let sent = host.sent();
+    host.wait(Duration::from_secs(3));
+    host.client.set_reading(false, host.now);
+    host.wait(HOUR);
+    host.answer(sent[1].cseq(), 200, "");
+    host.client.set_reading(true, host.now);
+    host.events();
+    host.wait(RESPONSE - Duration::from_secs(3));
+    host.client.on_deadline(host.now).unwrap();
+    assert!(host.client.is_connected(), "{lost:?} {answered:?}");
+    host.wait(Duration::from_secs(3));
+    host.client.on_deadline(host.now).unwrap();
+    assert!(!host.client.is_connected());
+}
