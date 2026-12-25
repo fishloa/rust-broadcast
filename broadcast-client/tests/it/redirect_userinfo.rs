@@ -84,7 +84,7 @@ fn http_redirect(kind: SourceKind, url: &str, location: &str, clean: &str) {
     host.collect();
     let seen: Vec<&str> = host.seen.iter().map(|s| s.url.as_str()).collect();
     assert!(
-        seen.iter().any(|u| *u == clean),
+        seen.contains(&clean),
         "{kind:?}: the redirect was not followed to {clean}: {seen:?}"
     );
     assert!(
