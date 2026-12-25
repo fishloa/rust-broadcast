@@ -1436,7 +1436,9 @@ fn a_session_can_always_be_ended() {
     for round in 0..6 {
         let (session, _) = bench.playing(1, 1);
         let now = bench.now;
-        while bench.server.notify(session, &ended(&[0]), now).is_ok() {}
+        let sent = (0..3).take_while(|_| bench.server.notify(session, &ended(&[0]), now).is_ok());
+        // The TEARDOWNs that wait take no room from the notices: six for the connection.
+        assert_eq!(sent.count(), if round < 3 { 2 } else { 0 });
         // Every notice there was is put off, so none of them ever makes room.
         cseqs.extend(bench.asked(1).0.iter().map(Sent::cseq));
         for cseq in &cseqs {
