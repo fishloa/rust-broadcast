@@ -59,6 +59,9 @@ const TS_MOVIE_TIMESCALE: Timescale = transmux::VIDEO_CLOCK_TIMESCALE;
 /// client SHOULD NOT choose a segment that starts less than three target
 /// durations from the end of the Playlist file").
 const LIVE_EDGE_TARGET_DURATIONS: f64 = 3.0;
+/// Segments by which a wholly older view has to move on to be a live timeline of
+/// its own: the distance a client starts from the end of one (RFC 8216 §6.3.3).
+const OLDER_VIEW_SEGMENTS: u64 = 3;
 
 /// One init segment's byte ceiling on every profile: init boxes stay far under it, and a ceiling allocates nothing (#4766).
 const INIT_MAX_BYTES: usize = 16 << 20;
@@ -916,7 +919,8 @@ enum Continuity {
     Lagging,
     /// The same stream, but a view wholly *older* than the previous window
     /// (nothing in common): its segments are skipped, never delivered behind
-    /// what was already delivered.
+    /// what was already delivered, until it proves to be a timeline of its own
+    /// (see [`HlsClient::waits_out_older_copy`]).
     OlderWindow,
     /// A different stream: an origin restart.
     Restart,
@@ -1185,6 +1189,9 @@ pub struct HlsClient {
     /// forbids it ever decreasing, so a smaller one is an origin restart
     /// (see [`Self::restart_after_regression`]).
     last_media_sequence: Option<broadcast_hls::MediaSequence>,
+    /// The number after the last segment of the first of the wholly older views
+    /// received in a row (see [`Self::waits_out_older_copy`]).
+    older_view_from: Option<broadcast_hls::MediaSequence>,
     /// The `EXTINF` duration each segment declared, so the media its bytes
     /// actually carry can be compared with it once demuxed.
     segment_durations: BTreeMap<broadcast_hls::MediaSequence, DecimalSeconds>,
@@ -1383,6 +1390,7 @@ impl HlsClient {
             end_emitted: false,
             last_full_playlist: None,
             last_media_sequence: None,
+            older_view_from: None,
             segment_durations: BTreeMap::new(),
             duration_spans: BTreeMap::new(),
             draining_msn: None,
@@ -2059,6 +2067,9 @@ impl HlsClient {
                 msn: playlist.msn,
                 segments: playlist.segments.len(),
             })?;
+        if self.waits_out_older_copy(&playlist, next_msn)? {
+            return Ok(());
+        }
         let mut first_error: Option<Error> = None;
         let lag_floor = self.plan_join_and_lag(&playlist)?;
         self.playlist_maps = self.map_entries(&playlist, text, next_msn);
@@ -2089,6 +2100,42 @@ impl HlsClient {
             Some(e) => Err(e),
             None => Ok(()),
         }
+    }
+
+    /// Whether a live `playlist` ending before `next_msn` is a wholly older view
+    /// ([`Continuity::OlderWindow`]) to be left alone: nothing of it is taken, the
+    /// view already held stays the one later playlists are compared with, and the
+    /// next reload is queued.
+    ///
+    /// A cache hands out an older copy for a reload or two. An older view that has
+    /// itself moved on by [`OLDER_VIEW_SEGMENTS`] is an origin that restarted with
+    /// an earlier date, and is joined like any other restart.
+    fn waits_out_older_copy(
+        &mut self,
+        playlist: &MediaPlaylist,
+        next_msn: broadcast_hls::MediaSequence,
+    ) -> Result<bool> {
+        if playlist.endlist || self.continuity(playlist) != Continuity::OlderWindow {
+            self.older_view_from = None;
+            return Ok(false);
+        }
+        let from = self
+            .older_view_from
+            .map_or(next_msn, |from| from.min(next_msn));
+        self.older_view_from = Some(from);
+        if next_msn
+            .checked_distance_from(from)
+            .is_some_and(|moved| moved >= OLDER_VIEW_SEGMENTS)
+        {
+            self.restart_after_regression()?;
+            return Ok(false);
+        }
+        self.ensure_playlist_reload();
+        self.pending_actions.push_back(Action::Wait(reload_wait(
+            playlist.target_duration,
+            &self.bounds,
+        )));
+        Ok(true)
     }
 
     /// Queue a reload that does not ask for a delta, because the delta just
@@ -4492,6 +4539,7 @@ impl HlsClient {
         self.resource_requests.clear();
         self.resource_failures.clear_all();
         self.last_media_sequence = None;
+        self.older_view_from = None;
         self.outstanding_fetches = 0;
         self.issued.clear();
         self.retry_queue.clear();
