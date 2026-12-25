@@ -21,7 +21,8 @@ use broadcast_net::url_ref;
 use super::action::{Action, FetchFailure, RequestId, StreamId};
 use super::config::{SYNTHETIC_MOVIE_TIMESCALE, SmoothClientConfig};
 use super::output::{Dropped, ManifestFault, Output, QualityInfo, Retry};
-use super::stream::{Chunk, Cursor, HeldFragment, Stream, list_end, live_join};
+use super::stream::{Chunk, Cursor, HeldFragment, Stream, live_join};
+use super::timeline::Listed;
 use crate::demux::SegmentDemux;
 use crate::error::SmoothError;
 use broadcast_core::units::MICROS_PER_SEC;
@@ -74,6 +75,8 @@ fn has_playable_codec(manifest: &SmoothManifest, index: &StreamIndex) -> bool {
 struct Admitted {
     position: usize,
     chunks: Vec<Chunk>,
+    /// Every chunk a live manifest lists, those before the join included.
+    listed: Vec<Chunk>,
 }
 
 fn saturating_u64(n: usize) -> u64 {
@@ -118,6 +121,8 @@ pub struct SmoothClient {
     manifest: ManifestCursor,
     manifest_at: Option<u64>,
     manifest_failures: broadcast_net::failures::Attempts,
+    /// Restarts of the live timeline followed so far.
+    restarts: u64,
     next_request: u64,
     actions: VecDeque<Action>,
     outputs: WeightedQueue<Output>,
@@ -144,6 +149,7 @@ impl SmoothClient {
             manifest: ManifestCursor::Idle,
             manifest_at: Some(0),
             manifest_failures: broadcast_net::failures::Attempts::default(),
+            restarts: 0,
             next_request: 0,
             actions: VecDeque::new(),
             outputs: WeightedQueue::new(output_weight),
@@ -173,22 +179,6 @@ impl SmoothClient {
     /// True once the session has ended fatally.
     pub fn is_fatal(&self) -> bool {
         self.fatal
-    }
-
-    /// How long the newest listed fragment lasts, the longest of the streams played: on a
-    /// live presentation the next one is due that long after it. `None` before the first
-    /// manifest.
-    #[must_use]
-    pub fn fragment_duration(&self) -> Option<Duration> {
-        self.streams
-            .iter()
-            .filter(|s| !s.abandoned)
-            .map(|s| {
-                let micros = u128::from(s.last_duration) * u128::from(MICROS_PER_SEC)
-                    / u128::from(u64::from(s.timescale));
-                Duration::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
-            })
-            .max()
     }
 
     /// How many `QualityLevel`s the first video stream offers (0 before the first manifest).
@@ -435,7 +425,7 @@ impl SmoothClient {
             .max_inflight_fragments
             .get()
             .saturating_sub(busy);
-        let mut idle: Vec<(u128, usize)> = self
+        let mut idle: Vec<(bool, u128, usize)> = self
             .streams
             .iter()
             .enumerate()
@@ -443,14 +433,18 @@ impl SmoothClient {
             .filter_map(|(si, s)| {
                 let &(start, _) = s.plan.front()?;
                 let micros = u128::from(start) * u128::from(MICROS_PER_SEC);
-                Some((micros / u128::from(u64::from(s.timescale)), si))
+                Some((
+                    s.local_track_id.is_some(),
+                    micros / u128::from(u64::from(s.timescale)),
+                    si,
+                ))
             })
             .collect();
         if idle.len() > free {
             idle.sort_unstable();
             idle.truncate(free);
         }
-        for (_, si) in idle {
+        for (_, _, si) in idle {
             if let Some(chunk) = self.streams[si].plan.pop_front() {
                 self.issue_fragment(si, chunk);
             }
@@ -587,7 +581,12 @@ impl SmoothClient {
         let Some(admitted) = self.admit(manifest, &offered)? else {
             return Ok(false);
         };
-        for Admitted { position, chunks } in admitted {
+        for Admitted {
+            position,
+            chunks,
+            listed,
+        } in admitted
+        {
             let index = &manifest.streams[position];
             let first_video = index.stream_type == StreamType::Video
                 && !self
@@ -604,6 +603,7 @@ impl SmoothClient {
             };
             let mut stream = Stream::new(index.clone(), timescale_of(manifest, index), quality);
             stream.plan_from(chunks);
+            stream.record(&listed, self.config.max_copy_lag, self.config.max_plan_len);
             self.streams.push(stream);
         }
         Ok(!self.streams.is_empty())
@@ -655,17 +655,23 @@ impl SmoothClient {
                     });
                 }
             };
-            let chunks = if manifest.is_live {
-                live_join(chunks, manifest, self.config.live_join_fragments)
+            let (chunks, listed) = if manifest.is_live {
+                let join = live_join(chunks.clone(), manifest, self.config.live_join_fragments);
+                (join, chunks)
             } else {
-                chunks
+                (chunks, Vec::new())
             };
             if chunks.len() > room {
                 unfit = unfit.saturating_add(saturating_u64(chunks.len()));
                 continue;
             }
             room -= chunks.len();
-            admitted.push(Admitted { position, chunks });
+            let keep = listed.len().saturating_sub(self.config.max_plan_len);
+            admitted.push(Admitted {
+                position,
+                chunks,
+                listed: listed[keep..].to_vec(),
+            });
         }
         if offered.len() > self.config.max_streams
             && !self.publish_damage(left_out(
@@ -731,7 +737,6 @@ impl SmoothClient {
     fn refresh_streams(&mut self, manifest: &SmoothManifest) {
         self.is_live = manifest.is_live;
         let mut discontinuity = false;
-        let mut restarted = false;
         for si in 0..self.streams.len() {
             if self.streams[si].abandoned {
                 continue;
@@ -754,12 +759,10 @@ impl SmoothClient {
             self.streams[si].refresh_misses = 0;
             match found.enumerate_chunks(self.config.manifest.max_chunk_run) {
                 Ok(chunks) => {
-                    if self.streams[si].note_past_list(&chunks) {
-                        restarted |= manifest.is_live
-                            && self.streams[si]
-                                .restarted(list_end(&chunks), self.config.max_refresh_misses);
-                    } else {
+                    let lag = self.config.max_copy_lag;
+                    if self.streams[si].judge(&chunks, lag) == Listed::Current {
                         let max_len = self.config.max_plan_len.min(self.room_for(si));
+                        self.streams[si].record(&chunks, lag, self.config.max_plan_len);
                         discontinuity |= self.streams[si].merge_refresh(chunks, max_len);
                     }
                 }
@@ -777,7 +780,7 @@ impl SmoothClient {
             }
             self.streams[si].index = found.clone();
         }
-        if restarted {
+        if manifest.is_live && self.follow_restart() {
             self.rejoin(manifest);
             discontinuity = true;
         }
@@ -798,11 +801,30 @@ impl SmoothClient {
         self.config.max_chunks.saturating_sub(others)
     }
 
+    /// Whether the manifest is that of a restarted timeline: a stream lists one that has
+    /// gained enough chunks to be live, or one restarts late, in a manifest in which another
+    /// already plays the new timeline.
+    fn follow_restart(&mut self) -> bool {
+        let live = || self.streams.iter().filter(|s| !s.abandoned);
+        let proven = live().any(|s| {
+            matches!(s.listed, Listed::Foreign { gained } if gained >= self.config.max_refresh_misses)
+        });
+        let playing_new =
+            live().any(|s| s.listed == Listed::Current && s.restarts == self.restarts);
+        let late = playing_new
+            && live()
+                .any(|s| matches!(s.listed, Listed::Foreign { .. }) && s.restarts < self.restarts);
+        if proven && !late {
+            self.restarts = self.restarts.saturating_add(1);
+        }
+        proven || late
+    }
+
     /// The live timeline restarted: every stream it lists in the past joins
     /// its live edge, together, so they stay in step.
     fn rejoin(&mut self, manifest: &SmoothManifest) {
         for si in 0..self.streams.len() {
-            if self.streams[si].abandoned || self.streams[si].past_lists == 0 {
+            if self.streams[si].abandoned || self.streams[si].listed == Listed::Current {
                 continue;
             }
             let Ok(chunks) = self.streams[si]
@@ -811,10 +833,13 @@ impl SmoothClient {
             else {
                 continue;
             };
+            let listed = chunks.clone();
             let mut chunks = live_join(chunks, manifest, self.config.live_join_fragments);
             let max_len = self.config.max_plan_len.min(self.room_for(si));
             chunks.drain(..chunks.len().saturating_sub(max_len));
             self.streams[si].rejoin(chunks);
+            self.streams[si].record(&listed, self.config.max_copy_lag, self.config.max_plan_len);
+            self.streams[si].restarts = self.restarts;
             for held in std::mem::take(&mut self.streams[si].held) {
                 self.held_bytes = self.held_bytes.saturating_sub(held.body.len());
             }

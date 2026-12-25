@@ -72,11 +72,10 @@ pub struct SmoothClientConfig {
     pub max_fragment_failures: u32,
     /// Consecutive manifest failures before the session ends.
     pub max_manifest_failures: u32,
-    /// Consecutive refreshes lacking a stream before that stream is abandoned, and
-    /// consecutive refreshes whose list ends before what the stream already played
-    /// before the live timeline counts as restarted: an older copy from a cache is
-    /// waited out for that many refreshes, a list that has moved on by then is played
-    /// from its live edge after an [`Output::Discontinuity`](super::Output::Discontinuity).
+    /// Consecutive refreshes lacking a stream before that stream is abandoned, and the chunks
+    /// a list wholly in the past, with no chunk of the timeline being played, has to gain
+    /// before it counts as a restarted timeline and is played from its live edge after an
+    /// [`Output::Discontinuity`](super::Output::Discontinuity).
     pub max_refresh_misses: u32,
     /// Fragment body bytes held back, across every stream, until all of them have
     /// announced their local track id. Past it the streams that have not announced one
@@ -103,8 +102,14 @@ pub struct SmoothClientConfig {
     /// keeps the newest chunks that fit.
     pub max_chunks: usize,
     /// Most fragment fetches outstanding at once; the stream whose next fragment starts
-    /// earliest goes first.
+    /// earliest goes first, after the streams whose first fragment is still missing.
     pub max_inflight_fragments: NonZeroUsize,
+    /// The most a cached copy of the live manifest may be behind the newest one, in media
+    /// time. The chunk start times listed over this span are remembered: a list naming one of
+    /// them is an older copy and is waited out. A restarted timeline whose times fall on them,
+    /// or just before them, is also taken for a copy, and is played once it passes the chunks
+    /// already planned, so this is the longest such a restart can go unnoticed.
+    pub max_copy_lag: Duration,
     /// The ISO BMFF reader's hostile-input caps for every fragment body.
     pub isobmff_limits: isobmff::Limits,
     /// Lower clamp of the live refresh wait.
@@ -148,6 +153,8 @@ pub struct SmoothTuning {
     pub max_chunks: usize,
     /// See [`SmoothClientConfig::max_inflight_fragments`].
     pub max_inflight_fragments: NonZeroUsize,
+    /// See [`SmoothClientConfig::max_copy_lag`].
+    pub max_copy_lag: Duration,
     /// See [`SmoothClientConfig::refresh_min`].
     pub refresh_min: Duration,
     /// See [`SmoothClientConfig::refresh_max`].
@@ -268,6 +275,8 @@ const SMOOTH_MAX_INFLIGHT_FRAGMENTS_HEADEND: NonZeroUsize = match NonZeroUsize::
     Some(n) => n,
     None => NonZeroUsize::MIN,
 };
+/// Every profile: a cached live manifest is at most 2 minutes behind, 60 chunks of 2 s.
+const SMOOTH_MAX_COPY_LAG: Duration = Duration::from_secs(120);
 /// Every profile: a live manifest refresh waits at least 500 ms.
 const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Every profile: a live manifest refresh waits at most 5 s.
@@ -376,6 +385,7 @@ impl SmoothTuning {
                 SMOOTH_MAX_INFLIGHT_FRAGMENTS_SERVER,
                 SMOOTH_MAX_INFLIGHT_FRAGMENTS_HEADEND,
             ),
+            max_copy_lag: SMOOTH_MAX_COPY_LAG,
             refresh_min: SMOOTH_REFRESH_MIN,
             refresh_max: SMOOTH_REFRESH_MAX,
             max_queued_output_bytes: profile.select(
@@ -467,6 +477,13 @@ impl SmoothTuning {
         self
     }
 
+    /// Replace [`Self::max_copy_lag`].
+    #[must_use]
+    pub const fn with_max_copy_lag(mut self, max_copy_lag: Duration) -> Self {
+        self.max_copy_lag = max_copy_lag;
+        self
+    }
+
     /// Replace [`Self::refresh_min`].
     #[must_use]
     pub const fn with_refresh_min(mut self, refresh_min: Duration) -> Self {
@@ -535,6 +552,7 @@ impl SmoothClientConfig {
             max_streams: tuning.max_streams,
             max_chunks: tuning.max_chunks,
             max_inflight_fragments: tuning.max_inflight_fragments,
+            max_copy_lag: tuning.max_copy_lag,
             isobmff_limits,
             refresh_min: tuning.refresh_min,
             refresh_max: tuning.refresh_max,
@@ -632,6 +650,13 @@ impl SmoothClientConfig {
         self
     }
 
+    /// Set [`Self::max_copy_lag`].
+    #[must_use]
+    pub fn with_max_copy_lag(mut self, max_copy_lag: Duration) -> Self {
+        self.max_copy_lag = max_copy_lag;
+        self
+    }
+
     /// Set [`Self::refresh_min`].
     #[must_use]
     pub fn with_refresh_min(mut self, refresh_min: Duration) -> Self {
@@ -678,6 +703,7 @@ mod tests {
             max_streams: 32,
             max_chunks: 200_000,
             max_inflight_fragments: NonZeroUsize::new(16).expect("not zero"),
+            max_copy_lag: Duration::from_secs(120),
             refresh_min: Duration::from_millis(500),
             refresh_max: Duration::from_secs(5),
             max_queued_output_bytes: NonZeroUsize::MAX,

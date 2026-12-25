@@ -37,7 +37,6 @@ fn rtmp_pull_matches_direct_flv_demux() {
     });
     let samples = host.samples();
     assert!(samples.len() > 50, "the fixture carries real media");
-    assert!(host.session.payload_bytes() > 0, "media messages count");
     assert_complete_samples_equal_direct(&samples);
     let st = statuses(&host.events);
     assert!(st.contains(&Status::Ended));

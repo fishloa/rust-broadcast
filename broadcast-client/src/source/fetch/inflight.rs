@@ -30,8 +30,6 @@ pub(crate) enum TimeoutClass {
 
 pub(crate) trait PurposeKind: Copy {
     fn is_media(self) -> bool;
-    /// Whether the body is media samples, not what describes or unlocks them.
-    fn is_payload(self) -> bool;
     fn timeout_class(self) -> TimeoutClass;
     fn oversize_field(self) -> Option<&'static str>;
 }
@@ -210,20 +208,6 @@ impl<P: PurposeKind + PartialEq, X> InFlight<P, X> {
             .filter(|req| is_segment(req.purpose))
             .map(|req| req.body.len())
             .reduce(usize::saturating_add)
-    }
-
-    /// Whether `conn` is delivering the body of a media segment.
-    pub(crate) fn delivers_payload(&self, conn: ConnId) -> bool {
-        self.reqs
-            .get(&conn)
-            .is_some_and(|req| req.responded_ok && req.purpose.is_payload())
-    }
-
-    /// Whether the body of something other than a media segment is arriving.
-    pub(crate) fn control_body_open(&self) -> bool {
-        self.reqs
-            .values()
-            .any(|req| req.responded_ok && !req.purpose.is_payload())
     }
 
     pub(crate) fn clear(&mut self) {
@@ -462,10 +446,6 @@ mod tests {
 
     impl PurposeKind for Kind {
         fn is_media(self) -> bool {
-            true
-        }
-
-        fn is_payload(self) -> bool {
             true
         }
 

@@ -120,7 +120,6 @@ pub struct Session {
     hls_joins: crate::source::hls_join::HlsJoins,
     wall: Option<MonoUtc>,
     payload_bytes: u64,
-    media_idle: crate::media_idle::MediaIdle,
     read_ahead: ReadAheadTracker,
     /// The last wake asked for on behalf of the read-ahead gate.
     read_ahead_wake: Option<Instant>,
@@ -367,7 +366,6 @@ impl Session {
             hls_joins: crate::source::hls_join::HlsJoins::default(),
             wall: None,
             payload_bytes: 0,
-            media_idle: crate::media_idle::MediaIdle::default(),
             read_ahead,
             read_ahead_wake: None,
             paused_conn: None,
@@ -617,10 +615,9 @@ impl Session {
         }
         if let Some(r) = self.rtsp.as_mut() {
             self.now_us = now_us;
+            self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
             let lost = r.on_data(conn, bytes, now, &mut self.auth);
-            let media = r.take_media_bytes();
-            self.payload_bytes = self.payload_bytes.saturating_add(media as u64);
-            self.read_ahead.on_bytes(media);
+            self.read_ahead.on_bytes(r.take_media_bytes());
             self.flush_rtsp();
             if !bytes.is_empty() {
                 self.buffer.on_chunk(now_us, bytes.len(), None);
@@ -637,8 +634,6 @@ impl Session {
         if let Some(r) = self.rtmp.as_mut() {
             self.now_us = now_us;
             r.on_data(conn, bytes, now_us);
-            let media = r.take_media_bytes();
-            self.payload_bytes = self.payload_bytes.saturating_add(media as u64);
             self.flush_rtmp();
             if !bytes.is_empty() {
                 self.buffer.on_chunk(now_us, bytes.len(), None);
@@ -651,10 +646,7 @@ impl Session {
         }
         if let Some(h) = self.adaptive.as_mut() {
             self.now_us = now_us;
-            if h.delivers_payload(conn) && !bytes.is_empty() {
-                self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-                self.media_idle.on_media();
-            }
+            self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
             h.on_data(conn, bytes, now_us, &mut self.auth);
             self.flush_adaptive();
             return;
@@ -803,38 +795,16 @@ impl Session {
         }
     }
 
-    /// Media bytes the session has accepted from its source, by kind of source:
-    ///
-    /// - TS over HTTP: the response body;
-    /// - HLS, DASH, Smooth: the bodies of media segments, parts and fragments, as they arrive.
-    ///   Playlists, manifests, initialization segments, segment indexes, keys, clock answers and
-    ///   the body of a refused request do not count;
-    /// - RTSP: the RTP packets, interleaved or over UDP. Answers, keep-alives and RTCP do not count;
-    /// - RTMP: the audio, video and data messages;
-    /// - UDP, RTP, SRT: the payloads delivered after alignment checks, reordering and decryption.
-    ///   Control traffic (SRT keepalives, ACKs) and dropped datagrams do not count.
-    ///
-    /// So a host that measures stalls by this counter is not kept alive by a peer that only keeps
-    /// the link, or its manifest, up. A segment pull is silent between two segments and while the
-    /// read-ahead gate holds fetches back: for those sources use [`Self::media_idle`].
+    /// Payload bytes the session has accepted from its source: HTTP body bytes of a
+    /// TS-over-HTTP session, every response body byte of an HLS, DASH or Smooth session, every
+    /// byte an RTSP connection delivers (replies and interleaved
+    /// media), and the payloads a UDP, RTP or SRT session delivers after
+    /// alignment checks, reordering and decryption. Control traffic (SRT keepalives, ACKs) and
+    /// dropped datagrams do not count, so a host that measures stalls by this counter is not
+    /// kept alive by a peer that only keeps the link up.
     #[must_use]
     pub fn payload_bytes(&self) -> u64 {
         self.payload_bytes
-    }
-
-    /// How long an HLS, DASH or Smooth session has gone without a byte of media it could expect;
-    /// `None` for every other source, which is judged by [`Self::payload_bytes`] alone.
-    ///
-    /// Not counted: the time from one live segment to the next (two segment durations, one to
-    /// produce it and one to list it, by the playlist's target duration, the MPD's
-    /// `@maxSegmentDuration` or the duration of a Smooth fragment), the time the read-ahead
-    /// gate holds fetches back, the time credentials are awaited, the time the first manifests,
-    /// keys and initialization segments take to arrive before any media has, and the time after
-    /// the end of the presentation. A manifest that is refreshed without yielding media counts.
-    #[must_use]
-    pub fn media_idle(&self, now: Instant) -> Option<core::time::Duration> {
-        let source = self.adaptive.as_ref()?;
-        Some(self.media_idle.idle(now, source.segment_gap()))
     }
 
     /// Whether read-ahead backpressure has stopped this connection: the host
@@ -1634,17 +1604,6 @@ impl Session {
         self.drain_adaptive();
         self.read_ahead.settle();
         self.refresh_read_ahead(Instant::from_micros(self.now_us));
-        self.refresh_media_idle();
-    }
-
-    fn refresh_media_idle(&mut self) {
-        let Some(h) = self.adaptive.as_ref() else {
-            return;
-        };
-        let starting = !self.media_idle.media_seen() && h.control_body_open();
-        let expected =
-            !starting && !h.is_ended() && !self.read_ahead.is_paused() && !self.auth.is_waiting();
-        self.media_idle.set_expected(expected, self.now_us);
     }
 
     fn drain_adaptive(&mut self) {

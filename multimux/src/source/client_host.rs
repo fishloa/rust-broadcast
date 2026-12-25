@@ -263,6 +263,39 @@ impl SessionLabels {
     }
 }
 
+/// Tells an operator when a segmented pull gives no new media although its manifests arrive (an
+/// encoder pause, an event that has not started) and when it goes on. It never ends the attempt:
+/// reconnecting to a source that answers brings no media.
+#[derive(Default)]
+struct MediaWatch {
+    last_us: u64,
+    silent: bool,
+}
+
+/// What [`MediaWatch::check`] found.
+#[derive(Debug, PartialEq, Eq)]
+enum MediaChange {
+    Stopped,
+    Resumed(Duration),
+}
+
+impl MediaWatch {
+    fn on_media(&mut self, now_us: u64) -> Option<MediaChange> {
+        let silence = now_us.saturating_sub(std::mem::replace(&mut self.last_us, now_us));
+        std::mem::take(&mut self.silent)
+            .then(|| MediaChange::Resumed(Duration::from_micros(silence)))
+    }
+
+    fn check(&mut self, now_us: u64, limit: Duration) -> Option<MediaChange> {
+        let silence = Duration::from_micros(now_us.saturating_sub(self.last_us));
+        if silence <= limit || self.silent {
+            return None;
+        }
+        self.silent = true;
+        Some(MediaChange::Stopped)
+    }
+}
+
 pub(crate) struct SessionStep {
     session: Session,
     client: reqwest::Client,
@@ -287,6 +320,7 @@ pub(crate) struct SessionStep {
     media_seen: bool,
     stalled_seen: bool,
     finite: bool,
+    media_watch: MediaWatch,
     transport_error: Option<String>,
     /// A refused datagram send or read reports an earlier datagram's ICMP error, so it counts
     /// against the attempt only while the session keeps the connection: the session's own close
@@ -370,6 +404,7 @@ impl SessionStep {
             media_seen: false,
             stalled_seen: false,
             finite: false,
+            media_watch: MediaWatch::default(),
             transport_error: None,
             datagram_errors: BTreeMap::new(),
             #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -590,7 +625,7 @@ impl SessionStep {
                 }
                 let before = self.session.payload_bytes();
                 self.session.on_data(conn, &bytes, now);
-                self.session.payload_bytes() > before || self.session.media_idle(now).is_some()
+                self.session.payload_bytes() > before
             }
             Message::Closed { conn, error } => {
                 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -646,6 +681,10 @@ impl SessionStep {
             match event {
                 Event::Tracks(_) | Event::Sample { .. } => {
                     self.media_seen = true;
+                    if matches!(event, Event::Sample { .. }) {
+                        let change = self.media_watch.on_media(self.now_us());
+                        self.report_media(change);
+                    }
                     verdict = verdict.max(Verdict::Fed);
                     driver.feed(event, now);
                 }
@@ -788,20 +827,25 @@ impl Verdict {
 }
 
 impl SessionStep {
-    /// A segment pull whose manifests keep arriving without yielding media: the scaffold's own
-    /// stall clock sees their bytes and never ends it.
-    fn media_stalled(&self) -> bool {
-        self.session
-            .media_idle(self.now())
-            .is_some_and(|idle| self.clock.real_duration(idle) >= self.labels.read)
-    }
-
-    fn no_media(&self) -> MultimuxError {
-        MultimuxError::Connect {
-            reason: format!(
-                "{} stream read: no media within {:?}",
-                self.labels.what, self.labels.read
-            ),
+    fn report_media(&self, change: Option<MediaChange>) {
+        let source = self.labels.what;
+        match change {
+            Some(MediaChange::Stopped) => {
+                metrics::counter!(
+                    crate::prometheus::SOURCE_MEDIA_STALLS_TOTAL,
+                    "route" => self.route_handle.name().to_string()
+                )
+                .increment(1);
+                tracing::warn!(
+                    source,
+                    limit = ?self.labels.read,
+                    "the source answers but gives no new media, waiting for it",
+                );
+            }
+            Some(MediaChange::Resumed(silence)) => {
+                tracing::info!(source, ?silence, "the source gives media again");
+            }
+            None => {}
         }
     }
 
@@ -846,11 +890,14 @@ impl IngestStep<EventIngest> for SessionStep {
             }
             verdict = self.drain_events(driver).await;
         }
+        if self.labels.session_retries && !self.finite {
+            let change = self.media_watch.check(self.now_us(), self.labels.read);
+            self.report_media(change);
+        }
         match verdict {
             Verdict::Failed(e) => StepOutcome::Failed(e),
             Verdict::Ended => StepOutcome::Eof,
             Verdict::Fed => StepOutcome::Received,
-            Verdict::Continue if self.media_stalled() => StepOutcome::Failed(self.no_media()),
             Verdict::Continue if received => StepOutcome::Received,
             Verdict::Continue => StepOutcome::Idle,
         }
@@ -1956,6 +2003,21 @@ mod tests {
             "a refusal the peer answered past is not the attempt's failure, got {:?}",
             connect_reason(&verdict)
         );
+    }
+
+    #[test]
+    fn a_source_without_new_media_is_reported_once_and_once_when_it_goes_on() {
+        let limit = Duration::from_secs(30);
+        let secs = |s: u64| s * 1_000_000;
+        let mut watch = MediaWatch::default();
+        assert_eq!(watch.on_media(secs(1)), None);
+        assert_eq!(watch.check(secs(31), limit), None);
+        assert_eq!(watch.check(secs(32), limit), Some(MediaChange::Stopped));
+        assert_eq!(watch.check(secs(33), limit), None);
+        let resumed = MediaChange::Resumed(Duration::from_secs(60));
+        assert_eq!(watch.on_media(secs(61)), Some(resumed));
+        assert_eq!(watch.on_media(secs(62)), None);
+        assert_eq!(watch.check(secs(63), limit), None);
     }
 
     #[tokio::test]

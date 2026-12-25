@@ -502,22 +502,6 @@ impl SmoothSource {
         self.read_paused = paused;
     }
 
-    pub(crate) fn delivers_payload(&self, conn: ConnId) -> bool {
-        self.reqs
-            .get(&conn)
-            .is_some_and(|req| req.status.is_some() && req.kind == ReqKind::Fragment)
-    }
-
-    pub(crate) fn control_body_open(&self) -> bool {
-        self.reqs
-            .values()
-            .any(|req| req.status.is_some() && req.kind != ReqKind::Fragment)
-    }
-
-    pub(crate) fn fragment_duration(&self) -> Option<Duration> {
-        self.client.fragment_duration()
-    }
-
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         self.reqs
             .values()

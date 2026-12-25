@@ -137,3 +137,34 @@ fn fetches_at_once_are_bounded_and_every_stream_still_plays_to_its_end() {
         assert!(client.is_ended());
     }
 }
+
+/// A stream that starts late is asked for before the others go on, so what they hold back
+/// until every track is known does not grow until the late one is given up.
+#[test]
+fn a_stream_not_announced_yet_is_fetched_before_the_others_go_on() {
+    let mut late = String::from_utf8(many_streams(3, 1)).expect("utf8");
+    let audio = late.find("Name=\"audio0\"").expect("the audio stream");
+    let first = audio + late[audio..].find("<c ").expect("its chunks");
+    late.insert_str(first + "<c ".len(), "t=\"900000000\" ");
+    let mut host = limited(
+        |c| c.with_max_inflight_fragments(std::num::NonZeroUsize::new(2).expect("not zero")),
+        late.into_bytes(),
+    );
+    host.route(
+        "QualityLevels(98429)/Fragments(audio=900000000)",
+        vec![Reply::Body(fixture(
+            "av/QualityLevels(98429)/Fragments(audio=0)",
+        ))],
+    );
+    host.run_until(|o| o.iter().any(|o| matches!(o, Output::Tracks(_))));
+    let position = host
+        .requested
+        .iter()
+        .position(|url| url.contains("audio="))
+        .expect("the audio stream is asked for");
+    assert!(
+        position <= 4,
+        "asked {position} requests in: {:?}",
+        host.requested
+    );
+}

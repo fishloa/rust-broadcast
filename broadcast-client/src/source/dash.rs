@@ -98,10 +98,6 @@ impl PurposeKind for Purpose {
         matches!(self, Self::Resource(_))
     }
 
-    fn is_payload(self) -> bool {
-        matches!(self, Self::Resource(ResourceId::Segment { .. }))
-    }
-
     fn oversize_field(self) -> Option<&'static str> {
         match self {
             Self::Mpd | Self::Imported(_) | Self::Alternative(_) => Some(FIELD_MAX_MANIFEST_BYTES),
@@ -437,14 +433,6 @@ impl DashSource {
     /// completes; a held segment is issued once the gate reopens.
     pub(crate) fn set_read_paused(&mut self, paused: bool) {
         self.read_paused = paused;
-    }
-
-    pub(crate) fn delivers_payload(&self, conn: ConnId) -> bool {
-        self.flight.delivers_payload(conn)
-    }
-
-    pub(crate) fn control_body_open(&self) -> bool {
-        self.flight.control_body_open()
     }
 
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {

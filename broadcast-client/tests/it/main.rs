@@ -53,7 +53,6 @@ mod hold_transparency;
 mod input_log;
 mod jitter_seed;
 mod labels;
-mod media_idle;
 mod missed_wakes;
 mod mtls;
 mod no_clock_guard;

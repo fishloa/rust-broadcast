@@ -3,7 +3,6 @@
 
 use alloc::collections::VecDeque;
 use alloc::vec::Vec;
-use core::time::Duration;
 
 use http::{HeaderMap, StatusCode};
 
@@ -17,9 +16,6 @@ use crate::source::smooth::SmoothSource;
 use broadcast_auth::AuthState;
 use broadcast_core::stage::Instant;
 use broadcast_net::mono_utc::MonoUtc;
-
-/// Segment durations between two live segments: one to produce the next, one to list it.
-const LIVE_SEGMENT_DURATIONS: u32 = 2;
 
 pub(crate) enum Adaptive {
     Hls(Box<HlsSession>),
@@ -141,44 +137,6 @@ impl Adaptive {
             Self::Dash(s) => s.media_bytes_in_flight(),
             Self::Smooth(s) => s.media_bytes_in_flight(),
         }
-    }
-
-    /// Whether `conn` is delivering the body of a media segment, part or fragment.
-    pub(crate) fn delivers_payload(&self, conn: ConnId) -> bool {
-        match self {
-            Self::Hls(s) => s.delivers_payload(conn),
-            Self::Dash(s) => s.delivers_payload(conn),
-            Self::Smooth(s) => s.delivers_payload(conn),
-        }
-    }
-
-    /// Whether a manifest, playlist, initialization segment, index, key or clock body is arriving.
-    pub(crate) fn control_body_open(&self) -> bool {
-        match self {
-            Self::Hls(s) => s.control_body_open(),
-            Self::Dash(s) => s.control_body_open(),
-            Self::Smooth(s) => s.control_body_open(),
-        }
-    }
-
-    /// How long after one live segment the next one is due: it is produced in one segment
-    /// duration, and listed by the manifest reloads in at most another (RFC 8216 section 6.3.4
-    /// reloads an unchanged playlist after half the Target Duration).
-    pub(crate) fn segment_gap(&self) -> Duration {
-        let stated = match self.playout_source() {
-            Source::Live {
-                target_duration_secs,
-            } => target_duration_secs.map(|secs| Duration::from_secs(secs.into())),
-            Source::Vod => return Duration::ZERO,
-        };
-        let fragment = match self {
-            Self::Smooth(s) => s.fragment_duration(),
-            _ => None,
-        };
-        stated
-            .or(fragment)
-            .unwrap_or_default()
-            .saturating_mul(LIVE_SEGMENT_DURATIONS)
     }
 
     pub(crate) fn is_ended(&self) -> bool {

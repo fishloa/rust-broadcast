@@ -152,7 +152,6 @@ pub mod events;
 mod headers;
 pub mod identity;
 mod join;
-mod media_idle;
 pub mod mp4_range;
 pub mod playout;
 pub mod presets;

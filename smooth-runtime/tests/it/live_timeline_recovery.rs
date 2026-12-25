@@ -67,27 +67,44 @@ const VIDEO: &str = "QualityLevels(64528)/Fragments(video=";
 const AUDIO: &str = "QualityLevels(98429)/Fragments(audio=";
 const WINDOW: u64 = 3;
 
-/// The committed manifest live, its video and audio each listing `WINDOW`
-/// chunks that end before chunk `edge`.
-fn av_manifest(edge: u64) -> Vec<u8> {
-    let start = (edge - WINDOW) * CHUNK;
-    let list = format!("<c t=\"{start}\" d=\"{CHUNK}\"/><c d=\"{CHUNK}\"/><c d=\"{CHUNK}\"/>");
+/// The committed manifest live, its video and audio each listing `window` chunks that end before
+/// chunk `video_edge` and `audio_edge`.
+fn av_manifest_listing(video_edge: u64, audio_edge: u64, window: u64) -> Vec<u8> {
+    let list = |edge: u64| {
+        let start = edge.saturating_sub(window);
+        let mut out = format!("<c t=\"{}\" d=\"{CHUNK}\"/>", start * CHUNK);
+        for _ in start + 1..edge {
+            out.push_str(&format!("<c d=\"{CHUNK}\"/>"));
+        }
+        out
+    };
     let text = String::from_utf8(fixture("av/Manifest"))
         .expect("utf8")
         .replace("Duration=\"30415941\"", "Duration=\"0\" IsLive=\"TRUE\"");
     let mut out = String::new();
     for part in text.split_inclusive("</StreamIndex>") {
+        let edge = if part.contains("Type=\"video\"") {
+            video_edge
+        } else {
+            audio_edge
+        };
         match part.find("<c n") {
-            Some(chunks) => out.push_str(&format!("{}{list}</StreamIndex>", &part[..chunks])),
+            Some(chunks) => {
+                out.push_str(&format!("{}{}</StreamIndex>", &part[..chunks], list(edge)));
+            }
             None => out.push_str(part),
         }
     }
     out.into_bytes()
 }
 
-/// A host whose manifest answers list the chunks up to each of `edges` in
-/// turn, with every chunk of both streams below `chunks` on offer.
-fn av_host(edges: &[u64], chunks: std::ops::Range<u64>) -> Host {
+fn av_manifest(edge: u64) -> Vec<u8> {
+    av_manifest_listing(edge, edge, WINDOW)
+}
+
+/// A host whose manifest answers list `window` chunks up to each of `edges` in turn, with every
+/// chunk of both streams in `chunks` on offer.
+fn av_host_listing(edges: &[u64], chunks: std::ops::Range<u64>, window: u64) -> Host {
     let mut host = Host::new(config());
     let video = fixture("av/QualityLevels(64528)/Fragments(video=0)");
     let audio = fixture("av/QualityLevels(98429)/Fragments(audio=0)");
@@ -102,9 +119,16 @@ fn av_host(edges: &[u64], chunks: std::ops::Range<u64>) -> Host {
             vec![Reply::Body(audio.clone())],
         );
     }
-    let bodies = edges.iter().map(|e| Reply::Body(av_manifest(*e))).collect();
+    let bodies = edges
+        .iter()
+        .map(|e| Reply::Body(av_manifest_listing(*e, *e, window)))
+        .collect();
     host.route("Manifest", bodies);
     host
+}
+
+fn av_host(edges: &[u64], chunks: std::ops::Range<u64>) -> Host {
+    av_host_listing(edges, chunks, WINDOW)
 }
 
 /// The chunk numbers asked for, in order.
@@ -134,57 +158,190 @@ fn contiguous(chunks: &[u64]) -> bool {
     chunks.windows(2).all(|w| w[1] == w[0] + 1)
 }
 
-#[test]
-fn an_older_manifest_for_a_few_refreshes_is_waited_out() {
-    let stale_runs: [&[u64]; 6] = [
-        &[102],
-        &[60, 61],
-        &[60, 60, 61, 61],
-        &[101, 102],
-        &[60; 30],
-        &[102, 103, 102, 103, 60, 103, 60, 103],
-    ];
-    for stale in stale_runs {
-        let mut edges = vec![100, 101, 102, 103];
-        edges.extend(stale);
-        edges.extend(104..112);
-        let mut host = av_host(&edges, 0..120);
-        run(&mut host, edges.len());
-        for stream in [VIDEO, AUDIO] {
-            let chunks = asked(&host, stream);
-            assert!(contiguous(&chunks), "{stale:?}: {stream} {chunks:?}");
-            assert_eq!(chunks.last(), Some(&110), "{stale:?}");
-        }
-        assert_eq!(discontinuities(&host), 0, "{stale:?}");
+/// Each manifest answer twice, as a client that refreshes at half a chunk sees them.
+fn twice(edges: impl IntoIterator<Item = u64>) -> Vec<u64> {
+    edges.into_iter().flat_map(|edge| [edge, edge]).collect()
+}
+
+fn assert_played_through(edges: &[u64], window: u64, label: &str) {
+    let mut host = av_host_listing(edges, 0..260, window);
+    run(&mut host, edges.len());
+    for stream in [VIDEO, AUDIO] {
+        let chunks = asked(&host, stream);
+        assert!(contiguous(&chunks), "{label}: {stream} {chunks:?}");
+        assert_eq!(chunks.last(), edges.iter().max().map(|e| e - 1).as_ref());
+    }
+    assert_eq!(discontinuities(&host), 0, "{label}");
+}
+
+/// Playback never goes back and reaches the newest edge. A copy behind by more than the window
+/// loses what left the window meanwhile, which no client could ask for.
+fn assert_never_back(edges: &[u64], window: u64, label: &str) {
+    let mut host = av_host_listing(edges, 0..260, window);
+    run(&mut host, edges.len());
+    for stream in [VIDEO, AUDIO] {
+        let chunks = asked(&host, stream);
+        let forward = chunks.windows(2).all(|w| w[1] > w[0]);
+        assert!(forward, "{label}: {stream} {chunks:?}");
+        assert_eq!(chunks.last(), edges.iter().max().map(|e| e - 1).as_ref());
     }
 }
 
 #[test]
-fn a_restart_rejoins_both_streams_at_the_new_edge_once() {
-    let refreshes = config().max_refresh_misses as usize;
-    for restart in [10_u64, 95] {
-        let mut edges: Vec<u64> = (100..104).collect();
-        edges.extend(restart..restart + 12);
-        let mut host = av_host(&edges, 0..120);
-        run(&mut host, 4 + refreshes - 1);
-        assert_eq!(discontinuities(&host), 0, "restart at {restart}");
-        run(&mut host, edges.len());
-        let joined = restart + refreshes as u64 - 1 - WINDOW;
-        let mut expected: Vec<u64> = (97..103).collect();
-        expected.extend(joined..restart + 11);
-        for stream in [VIDEO, AUDIO] {
-            assert_eq!(asked(&host, stream), expected, "restart at {restart}");
+fn an_older_copy_of_any_age_is_waited_out() {
+    for lag in 1..=30 {
+        for window in [3, 30] {
+            let mut edges = twice(100..140);
+            edges.extend(twice(140 - lag..160 - lag));
+            edges.extend(twice(160..165));
+            let label = format!("lag {lag} window {window}");
+            if window > lag {
+                assert_played_through(&edges, window, &label);
+            } else {
+                assert_never_back(&edges, window, &label);
+            }
         }
-        assert_eq!(discontinuities(&host), 1, "restart at {restart}");
+    }
+}
+
+#[test]
+fn an_older_copy_seen_right_after_the_join_is_waited_out() {
+    for lag in 1..=30 {
+        let mut edges = vec![100];
+        edges.extend(twice(101 - lag..115 - lag));
+        edges.extend(twice(115..120));
+        assert_never_back(&edges, 3, &format!("lag {lag}"));
+    }
+}
+
+#[test]
+fn edges_of_different_ages_in_turn_are_waited_out() {
+    for ages in [&[0, 4][..], &[0, 9, 25], &[0, 1, 30, 12], &[30, 0, 30, 30]] {
+        let edges: Vec<u64> = (0..160)
+            .map(|k| 100 + k / 2 - ages[k as usize % ages.len()])
+            .chain([200])
+            .collect();
+        assert_never_back(&edges, 3, &format!("{ages:?}"));
+    }
+}
+
+#[test]
+fn a_copy_that_does_not_move_is_waited_out() {
+    let mut edges: Vec<u64> = (100..104).collect();
+    edges.extend([60; 30]);
+    edges.extend(104..112);
+    assert_played_through(&edges, 3, "frozen");
+}
+
+#[test]
+fn an_encoder_pause_replays_nothing() {
+    let mut edges = twice(100..110);
+    edges.extend([109; 60]);
+    edges.extend(twice(110..120));
+    assert_played_through(&edges, 3, "pause");
+}
+
+const RESTART: u64 = 300;
+
+#[test]
+fn a_restart_rejoins_both_streams_at_the_new_edge_once() {
+    let gained = u64::from(config().max_refresh_misses);
+    let mut edges = twice(RESTART..RESTART + 4);
+    edges.extend(twice(10..30));
+    let mut host = av_host(&edges, 0..320);
+    run(&mut host, 8 + 2 * gained as usize);
+    assert_eq!(discontinuities(&host), 0);
+    run(&mut host, edges.len());
+    let mut expected: Vec<u64> = (RESTART - WINDOW..RESTART + 3).collect();
+    expected.extend(10 + gained - WINDOW..29);
+    for stream in [VIDEO, AUDIO] {
+        assert_eq!(asked(&host, stream), expected);
+    }
+    assert_eq!(discontinuities(&host), 1);
+}
+
+/// Restarted times that fall on chunks already listed cannot be told from an older copy: they
+/// are played once they pass what was planned, with no jump.
+#[test]
+fn a_restart_onto_times_already_listed_plays_on_from_the_end() {
+    let mut edges = twice(100..140);
+    edges.extend(twice(120..150));
+    let mut host = av_host(&edges, 0..260);
+    run(&mut host, edges.len());
+    let chunks = asked(&host, VIDEO);
+    assert!(contiguous(&chunks), "{chunks:?}");
+    assert_eq!(chunks.last(), Some(&148));
+}
+
+/// Restarted times off the old grid are told at once from a copy, however near they are.
+#[test]
+fn a_restart_between_times_already_listed_is_rejoined() {
+    let mut host = av_host(&twice(100..140), 0..260);
+    let shifted = |edge: u64| {
+        let text = String::from_utf8(av_manifest_listing(edge, edge, WINDOW)).expect("utf8");
+        let start = (edge - WINDOW) * CHUNK;
+        let moved = format!("t=\"{}\"", start + CHUNK / 4);
+        Reply::Body(text.replace(&format!("t=\"{start}\""), &moved).into_bytes())
+    };
+    let mut replies: Vec<Reply> = twice(100..140)
+        .into_iter()
+        .map(|e| Reply::Body(av_manifest(e)))
+        .collect();
+    replies.extend((120..135).map(shifted));
+    let count = replies.len();
+    host.route("Manifest", replies);
+    for chunk in 100..140 {
+        let start = chunk * CHUNK + CHUNK / 4;
+        for (stem, name) in [(VIDEO, "video=0"), (AUDIO, "audio=0")] {
+            let level = stem.split("Fragments").next().expect("a level");
+            let body = fixture(&format!("av/{level}Fragments({name})"));
+            host.route(&format!("{stem}{start})"), vec![Reply::Body(body)]);
+        }
+    }
+    run(&mut host, count);
+    assert_eq!(discontinuities(&host), 1);
+    assert_eq!(asked(&host, VIDEO).last(), Some(&133));
+}
+
+#[test]
+fn audio_and_video_that_restart_out_of_step_both_rejoin() {
+    for (video_late, audio_late) in [(0, 6), (6, 0), (0, 14)] {
+        let edge = |k: u64, late: u64| {
+            if k < 4 {
+                RESTART + k
+            } else if k < 4 + late {
+                RESTART + 3
+            } else {
+                10 + k - 4
+            }
+        };
+        let mut host = av_host(&[], 0..320);
+        let replies: Vec<Reply> = (0..40)
+            .flat_map(|k| [k, k])
+            .map(|k| {
+                let body = av_manifest_listing(edge(k, video_late), edge(k, audio_late), WINDOW);
+                Reply::Body(body)
+            })
+            .collect();
+        host.route("Manifest", replies);
+        run(&mut host, 80);
+        for stream in [VIDEO, AUDIO] {
+            let chunks = asked(&host, stream);
+            let at = chunks.iter().position(|c| *c < 100).expect("rejoined");
+            assert!(contiguous(&chunks[..at]), "{chunks:?}");
+            assert!(contiguous(&chunks[at..]), "{chunks:?}");
+            assert_eq!(chunks.last(), Some(&44), "{stream}");
+        }
+        assert!((1..=2).contains(&discontinuities(&host)));
     }
 }
 
 #[test]
 fn a_copy_of_the_timeline_left_does_not_pull_playback_forward() {
-    let mut edges: Vec<u64> = (100..104).collect();
+    let mut edges: Vec<u64> = (300..304).collect();
     edges.extend(10..20);
-    edges.extend([102, 103, 20, 103, 21, 22, 23]);
-    let mut host = av_host(&edges, 0..120);
+    edges.extend([302, 303, 20, 303, 21, 22, 23]);
+    let mut host = av_host(&edges, 0..320);
     run(&mut host, edges.len());
     let chunks = asked(&host, VIDEO);
     let after = chunks.iter().position(|c| *c < 90).expect("rejoined");
@@ -194,16 +351,18 @@ fn a_copy_of_the_timeline_left_does_not_pull_playback_forward() {
     assert_eq!(discontinuities(&host), 1);
 }
 
+/// A copy older than `max_copy_lag` that keeps moving reads as a restart: it is played, and
+/// when the newest list returns playback goes on after the last chunk planned before.
 #[test]
-fn a_wrong_guess_replays_the_older_copy_and_goes_on_where_it_left() {
-    let mut edges: Vec<u64> = (100..104).collect();
-    edges.extend(60..70);
-    edges.extend(104..110);
-    let mut host = av_host(&edges, 0..120);
+fn a_copy_older_than_the_limit_is_replayed_and_left_again() {
+    let mut edges: Vec<u64> = (300..304).collect();
+    edges.extend(200..210);
+    edges.extend(304..310);
+    let mut host = av_host(&edges, 0..320);
     run(&mut host, edges.len());
     let chunks = asked(&host, VIDEO);
-    let fresh: Vec<u64> = chunks.iter().copied().filter(|c| *c >= 90).collect();
-    assert_eq!(fresh, (97..109).collect::<Vec<_>>());
+    let fresh: Vec<u64> = chunks.iter().copied().filter(|c| *c >= 290).collect();
+    assert_eq!(fresh, (297..309).collect::<Vec<_>>());
     assert_eq!(discontinuities(&host), 2);
 }
 
