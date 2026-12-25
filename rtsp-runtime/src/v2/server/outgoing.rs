@@ -19,7 +19,7 @@ use super::inlet::Head;
 use super::request::{
     ConnectionRedirect, News, Notice, ServerMethod, ServerRequestError, SessionRedirect,
 };
-use super::session::{Session, Stream, canonical};
+use super::session::{Session, Stream, named_in};
 use super::{Server, wide};
 use crate::StatusCode;
 use crate::start_version::Family;
@@ -51,14 +51,8 @@ impl ServerMethod {
 
 /// Whether `rtp_info` has every one of `streams` and no other.
 fn names_exactly(rtp_info: &RtpInfo, request_uri: &Url, streams: &[&Stream]) -> bool {
-    let mut named = BTreeSet::new();
-    for stream in rtp_info.streams() {
-        let Ok(uri) = stream.resolve(request_uri) else {
-            return false;
-        };
-        named.insert(canonical(&uri));
-    }
-    named == streams.iter().map(|stream| stream.place.clone()).collect()
+    let own = streams.iter().map(|stream| stream.place.clone()).collect();
+    named_in(rtp_info, request_uri) == Some(own)
 }
 
 /// Whether there is a range in every format of the media (§18.30).

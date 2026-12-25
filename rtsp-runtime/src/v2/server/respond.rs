@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use broadcast_core::stage::Instant;
 use rtsp_types::headers;
+use url::Url;
 
 use super::answer::{
     AnswerError, MediaExtent, ParameterAnswer, PauseAnswer, PlayAnswer, Position, ServerAnswer,
@@ -18,9 +19,11 @@ use super::{ConnectionId, Server};
 use crate::StatusCode;
 use crate::v2::{
     AcceptRanges, CSeq, Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat,
-    Route, Scale, Security, SessionEnd, SessionEvent, SessionState, Target, TimeRange,
+    Route, RtpInfo, Scale, Security, SessionEnd, SessionEvent, SessionState, Target, TimeRange,
     TransportSpec,
 };
+
+const NO_SUCH_STREAM: &str = "it names a stream that the session does not have";
 
 /// What an answer does once it is known to fit.
 enum Effect {
@@ -75,6 +78,24 @@ fn check_range(
         return Ok(());
     }
     Err(AnswerError::RangeFormat)
+}
+
+/// What GET_PARAMETER is told about the packets (§18.45): the values are for a session that plays.
+fn check_rtp_info(
+    session: Option<&Session>,
+    rtp_info: Option<&RtpInfo>,
+    request_uri: &Url,
+) -> Result<(), AnswerError> {
+    let (Some(session), Some(rtp_info)) = (session, rtp_info) else {
+        return Ok(());
+    };
+    if session.state != SessionState::Play && !rtp_info.is_query() {
+        return Err(AnswerError::RtpInfo("the session does not play"));
+    }
+    if !session.has_all_in(rtp_info, request_uri) {
+        return Err(AnswerError::RtpInfo(NO_SUCH_STREAM));
+    }
+    Ok(())
 }
 
 /// The position that goes with an error may be in the format of the request or in any the client can
@@ -247,6 +268,7 @@ impl Server {
             (
                 Ask::Parameters {
                     session,
+                    uri,
                     queries,
                     format,
                     names,
@@ -256,6 +278,7 @@ impl Server {
             ) => {
                 let entry = session.and_then(|key| self.sessions.get(&key));
                 self::check_parameters(entry, queries, format.as_ref(), &answer)?;
+                check_rtp_info(entry, answer.rtp_info.as_ref(), uri)?;
                 answer.check_parameters(names)?;
                 if let Some(status) = conditions.unmet(&answer.validators) {
                     let reply = Reply::new(status).in_session(*session);
@@ -306,9 +329,12 @@ impl Server {
         if session.state != SessionState::Play {
             return Ok(());
         }
-        let Some((range, _)) = &answer.change_point else {
+        let Some((range, rtp_info)) = &answer.change_point else {
             return Err(AnswerError::Missing(HeaderName::Range));
         };
+        if !session.has_all_in(rtp_info, &ask.uri) {
+            return Err(AnswerError::RtpInfo(NO_SUCH_STREAM));
+        }
         // The formats of this SETUP hold from now on.
         let format = range.format();
         let has = |formats: &AcceptRanges| formats.formats().contains(&format);
@@ -322,6 +348,7 @@ impl Server {
     fn check_play(&self, ask: &Ask, answer: &PlayAnswer) -> Result<(), AnswerError> {
         let Ask::Play {
             session,
+            uri,
             format,
             wants_scale,
             wants_speed,
@@ -333,6 +360,10 @@ impl Server {
         check_range(session, &answer.range, format.as_ref())?;
         if let Some(session) = session {
             check_extent(session, answer.properties.as_ref(), &answer.extent)?;
+            let rtp_info = answer.rtp_info.as_ref();
+            if rtp_info.is_some_and(|rtp_info| !session.has_all_in(rtp_info, uri)) {
+                return Err(AnswerError::RtpInfo(NO_SUCH_STREAM));
+            }
         }
         let must_tell = [
             (

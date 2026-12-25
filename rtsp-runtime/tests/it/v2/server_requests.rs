@@ -9,7 +9,7 @@ use rtsp_runtime::v2::{
     MediaRange, NptTime, OptionsAnswer, ParameterAnswer, PauseAnswer, PlayAnswer, PlayErrorAnswer,
     Position, RandomAccess, RangeFormat, RedirectAnswer, Redirection, Retention, RtpInfo,
     Rtsp2ServerTimings, Scale, SeekStyle, ServerAnswer, ServerConfig, ServerError, ServerEvent,
-    SetupAnswer, Speed, Supported, TimeRange, Unsupported,
+    SetupAnswer, Speed, SsrcInfo, StreamInfo, Supported, TimeRange, Unsupported,
 };
 use rtsp_runtime::{Method, StatusCode};
 
@@ -279,6 +279,75 @@ fn a_header_that_may_be_there_once_is_refused_twice() {
 }
 
 // --- What every response has ------------------------------------------------
+
+/// §18.45: "this URI MUST be the same as used in the SETUP request for this media stream", relative to the
+/// request URI or not, and "if the server is in another state, no values are included".
+#[test]
+fn an_rtp_info_is_about_the_streams_of_the_session() {
+    let mut bench = Bench::connected();
+    let (_, id) = bench.ready(1, 2);
+    let info = |url: &str| {
+        let source = SsrcInfo::new(1, 2, 3);
+        RtpInfo::new([StreamInfo::from_reference(url, source).unwrap()])
+    };
+    let of = |method: &str, more: &str| {
+        format!("{method} {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n{more}")
+    };
+    let query = of("GET_PARAMETER", "Range: npt\nRTP-Info:\n");
+    let told = |info| {
+        let answer = ParameterAnswer::new().with_range(from_npt(7)).unwrap();
+        answer.with_rtp_info(info)
+    };
+    let refused = |bench: &mut Bench, text: &str, wrong: Vec<ServerAnswer>, right: ServerAnswer| {
+        bench.send(1, text);
+        let request = ticket(&bench.events()[0]).unwrap();
+        for wrong in wrong {
+            let refused = bench.server.respond(request, wrong, bench.now);
+            assert!(
+                matches!(refused, Err(ServerError::Answer(AnswerError::RtpInfo(_)))),
+                "{refused:?}"
+            );
+        }
+        bench.server.respond(request, right, bench.now).unwrap();
+        let got = one(bench.responses(1));
+        assert_eq!(got.status, 200);
+        got.header("RTP-Info").map(str::to_owned)
+    };
+    // In Ready.
+    let ready = refused(
+        &mut bench,
+        &query,
+        vec![told(info(&track(0))).into()],
+        told(RtpInfo::query()).into(),
+    );
+    assert_eq!(ready.as_deref(), Some(""));
+    let foreign = [
+        "rtsp://elsewhere.example.com/movie/track0",
+        "track7",
+        "/track0",
+        "",
+    ];
+    let foreign = || foreign.map(info).into_iter();
+    let plays = refused(
+        &mut bench,
+        &of("PLAY", ""),
+        foreign()
+            .map(|info| play().with_rtp_info(info).into())
+            .collect(),
+        play().with_rtp_info(info("track1")).into(),
+    );
+    assert!(plays.unwrap().starts_with("url=\"track1\""));
+    let playing = refused(
+        &mut bench,
+        &query,
+        foreign().map(|info| told(info).into()).collect(),
+        told(info(&track(0))).into(),
+    );
+    assert!(playing.is_some());
+    // Without a session there is nothing to compare it with.
+    let nobody = query.replace(&format!("Session: {id}\n"), "");
+    refused(&mut bench, &nobody, vec![], told(info("track7")).into());
+}
 
 #[test]
 fn the_common_headers() {

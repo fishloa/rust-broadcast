@@ -500,6 +500,7 @@ list. This is ours for the server: what it does, and the test that would fail wi
 | §17.3, §18.28 | 3rr with a `Location` that names a resource, and no body | `a_redirection_leads_to_a_resource` |
 | §17.4.6, §17.4.19 | 405 and 455 with `Allow` | `an_error_has_the_header_its_status_needs`; `server_state`: `a_455_of_the_host_has_the_methods_of_the_state` |
 | §18.20, §18.21, §18.53 | `CSeq`, `Date`, `Timestamp` | `the_common_headers`; `server_users`: `a_timestamp_is_a_number` |
+| §18.45 | `RTP-Info` names the streams as their SETUPs did, and has values in Play only | `an_rtp_info_is_about_the_streams_of_the_session`; `server_asks`: `a_notice_has_to_fit_the_session` |
 | §18.46, §18.50 | `Scale` and `Speed` told by a server that has them | `scale_and_speed_are_told_by_a_server_that_has_them` |
 | §18.54, §21.2.1 | The choice among the transports, 461, 463 | `server_security`: `media_goes_to_the_client_or_the_setup_is_463`, `an_answer_keeps_to_the_offer`, `unusable_transports_are_passed_over` |
 | §19.1, §21.1 | 401, Basic over TLS only, a session is its user's | `server_security`: `every_request_needs_credentials`, `basic_and_bearer_are_for_tls`; `server_users`: `a_session_belongs_to_the_user_who_made_it` |

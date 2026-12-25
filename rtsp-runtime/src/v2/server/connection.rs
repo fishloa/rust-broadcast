@@ -92,6 +92,7 @@ pub(super) enum Ask {
     Setup(Box<SetupAsk>),
     Play {
         session: SessionHandle,
+        uri: Url,
         /// That of the `Range` in the request.
         format: Option<RangeFormat>,
         wants_scale: bool,
@@ -109,6 +110,7 @@ pub(super) enum Ask {
     },
     Parameters {
         session: Option<SessionHandle>,
+        uri: Url,
         queries: Vec<HeaderName>,
         format: Option<RangeFormat>,
         names: Vec<ParameterName>,

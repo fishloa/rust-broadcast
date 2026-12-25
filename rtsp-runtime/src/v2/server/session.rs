@@ -1,6 +1,6 @@
 //! One session of the server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use broadcast_core::stage::Instant;
 use url::Url;
@@ -8,8 +8,8 @@ use url::Url;
 use super::event::{ConnectionId, Requester, StreamHandle, Ticket};
 use crate::lex::scan;
 use crate::v2::{
-    AcceptRanges, CSeq, MediaProperties, RangeFormat, Route, Scale, Security, SessionEvent,
-    SessionState, SessionToken, Target, TransportSpec,
+    AcceptRanges, CSeq, MediaProperties, RangeFormat, Route, RtpInfo, Scale, Security,
+    SessionEvent, SessionState, SessionToken, Target, TransportSpec,
 };
 use crate::{RTSP_DEFAULT_PORT, RTSPS_DEFAULT_PORT};
 
@@ -32,6 +32,14 @@ pub(super) fn canonical(uri: &Url) -> Url {
     }
     uri.set_fragment(None);
     uri
+}
+
+/// The streams that `rtp_info` names in a message about `request_uri`, in their [`canonical`] form
+/// (§18.45). `None` when one of the names leads nowhere.
+pub(super) fn named_in(rtp_info: &RtpInfo, request_uri: &Url) -> Option<BTreeSet<Url>> {
+    let streams = rtp_info.streams().iter();
+    let uris = streams.map(|stream| stream.resolve(request_uri).ok());
+    uris.map(|uri| Some(canonical(&uri?))).collect()
 }
 
 pub(super) struct Stream {
@@ -120,6 +128,12 @@ impl Session {
     pub(super) fn take_media(&mut self) -> bool {
         let is_carried = self.streams.iter().all(|stream| stream.carrier.is_some());
         core::mem::take(&mut self.has_sent) && is_carried && self.state == SessionState::Play
+    }
+
+    /// Whether `rtp_info` names no stream but those of the session.
+    pub(super) fn has_all_in(&self, rtp_info: &RtpInfo, request_uri: &Url) -> bool {
+        let named = named_in(rtp_info, request_uri);
+        named.is_some_and(|named| named.iter().all(|uri| self.stream(uri).is_some()))
     }
 
     pub(super) fn stream(&self, uri: &Url) -> Option<&Stream> {

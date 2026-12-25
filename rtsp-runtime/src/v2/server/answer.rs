@@ -49,6 +49,10 @@ pub enum AnswerError {
     /// [`ErrorAnswer::range_format`] (RFC 7826 §13.3).
     #[error("no time format in common with the client")]
     NoCommonFormat,
+    /// `RTP-Info` names a stream that the session does not have, or has values although the session does
+    /// not play (RFC 7826 §18.45).
+    #[error("the RTP-Info cannot be sent: {0}")]
+    RtpInfo(&'static str),
     /// Another aggregate control URI than that of the session.
     #[error("not the aggregate control URI of the session")]
     Aggregate,

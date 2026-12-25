@@ -564,6 +564,7 @@ impl Server {
         };
         let play = Ask::Play {
             session,
+            uri: uri.clone(),
             format,
             wants_scale: scale.is_some(),
             wants_speed: speed.is_some(),
@@ -721,6 +722,7 @@ impl Server {
         ask(
             Ask::Parameters {
                 session: context.session,
+                uri: uri.clone(),
                 queries: queries.clone(),
                 format: format.clone(),
                 names: names.clone(),
