@@ -195,10 +195,11 @@
 //!   lost packets that way has an unproven start, as after a gap.
 //! - What the reorder buffer still held of the old source is delivered before the
 //!   new one's first packet, with the gap it waited for.
-//! - At [`RtpStreamDepacketiser::flush`] the packets held of a source heard since
-//!   the followed one's last packet are delivered, proven or not: a restart just
-//!   before the end would be lost otherwise. The price is that a stray that is the
-//!   last thing heard comes out too.
+//! - At [`RtpStreamDepacketiser::flush`] the packets held of a source heard only
+//!   since the followed one's last packet are delivered, proven or not: a restart
+//!   just before the end would be lost otherwise. The price is that a stray that is
+//!   the last thing heard comes out too. A source heard while the followed one was
+//!   still sending is a second sender: what is held of it is discarded.
 //! - [`RtpStreamDepacketiser::push_rtcp`] applies an RTCP Goodbye: it lets the next
 //!   packet of another source in without probation, and costs the source that said
 //!   it nothing: what it still sends is delivered.
@@ -845,6 +846,9 @@ struct TrackState {
     /// This track's most recent RTCP Sender Report anchor, if any has been
     /// fed via [`RtpStreamDepacketiser::push_sender_report`].
     sr_anchor: Option<SrAnchor>,
+    /// Whether the last source that showed it marked its unit ends: what a unit
+    /// cut off in a source's first moments is judged by.
+    marks_ends: Option<bool>,
     /// The last Sender Report of a source the track does not follow, set aside
     /// because the followed source reported its own: applied if it takes over.
     other_sr: Option<SenderReport>,
@@ -1276,6 +1280,7 @@ impl RtpStreamDepacketiser {
                         au_window: 0,
                         min_positive_step: None,
                         sr_anchor: None,
+                        marks_ends: None,
                         other_sr: None,
                         reorder_depth: t.reorder_depth.unwrap_or(limits.reorder_depth),
                         seq: SeqState::new(limits.source),
@@ -1560,7 +1565,7 @@ impl RtpStreamDepacketiser {
     ) -> Result<Vec<Sample>> {
         let mut out = Vec::new();
         let mut result = Self::resolve_holes(st, loss_events, track_id, &mut out);
-        Self::end_open_unit(st, loss_events, track_id, &mut out);
+        Self::end_open_unit(st, loss_events, track_id, &mut out, true);
         result = result.and(Self::deliver_decided(
             st,
             loss_events,
@@ -1569,6 +1574,7 @@ impl RtpStreamDepacketiser {
             true,
         ));
         let mut samples = derive_dts(st, loss_events, track_id, out, false);
+        st.marks_ends = st.boundaries.marks_ends().or(st.marks_ends);
         st.boundaries = UnitBoundaries::new();
         if takeover.resumes {
             st.boundaries.lost(1, None);
@@ -1789,14 +1795,18 @@ impl RtpStreamDepacketiser {
     }
 
     /// End the unit under construction where its source ends: damaged when it is
-    /// known to lack its last packet, complete otherwise.
+    /// known to lack its last packet, complete otherwise. While no source of the
+    /// track has shown whether it marks its unit ends, `interrupted` decides:
+    /// another source cut this one off.
     fn end_open_unit(
         st: &mut TrackState,
         loss_events: &mut LossLog,
         track_id: TrackId,
         out: &mut Vec<Sample>,
+        interrupted: bool,
     ) {
-        if st.boundaries.end_is_missing() {
+        let marks_ends = st.boundaries.marks_ends().or(st.marks_ends);
+        if st.cur_ts.is_some() && marks_ends.unwrap_or(interrupted) {
             Self::drop_open_unit(st, loss_events, track_id);
         } else if st.cur_ts.is_some() {
             Self::drain_complete_or_discard(st, loss_events, track_id, out);
@@ -1962,7 +1972,7 @@ impl RtpStreamDepacketiser {
 
         let result = Self::resolve_holes(st, loss_events, track_id, &mut out);
 
-        Self::end_open_unit(st, loss_events, track_id, &mut out);
+        Self::end_open_unit(st, loss_events, track_id, &mut out, false);
         st.unusable.clear();
         let result = taken
             .as_ref()

@@ -48,9 +48,11 @@
 //! `MAX_MISORDER`, when it says goodbye, and at [`SourceSelector::finish`] or
 //! [`SourceSelector::reset`]. A repeated packet is no loss and is not counted.
 //!
-//! At the end of a stream ([`SourceSelector::finish`]) the source heard since the
+//! At the end of a stream ([`SourceSelector::finish`]) a source heard only since the
 //! followed one's last packet is taken, proven or not: nothing contradicts it any
-//! more, and a restart just before the end would otherwise be lost.
+//! more, and a restart just before the end would otherwise be lost. One that was
+//! heard while the followed source was still sending is a second sender, and what
+//! is held of it is discarded.
 //!
 //! The selector reads no clock, and nothing of a packet but the SSRC and sequence
 //! number the caller names.
@@ -199,7 +201,7 @@ pub struct Admission<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Finish<T> {
-    /// The source heard after the followed one's last packet, if there is one.
+    /// The source heard only after the followed one's last packet, if there is one.
     pub takeover: Option<Takeover<T>>,
     /// What was discarded, by source.
     pub discarded: Vec<Discarded>,
@@ -355,13 +357,19 @@ impl<T> SourceSelector<T> {
         Admission { verdict, discarded }
     }
 
-    /// The stream ended: hand out the source heard since the followed one's last
-    /// packet, the one with most packets if there are several, and discard the
-    /// rest.
+    /// The stream ended: hand out the source heard only since the followed one's
+    /// last packet, the one with most packets if there are several, and discard
+    /// the rest.
     pub fn finish(&mut self) -> Finish<T> {
-        let takeover = self
-            .busiest()
-            .filter(|&index| self.candidates[index].since(self.followed_at) > 0)
+        let takeover = (0..self.candidates.len())
+            .filter(|&index| {
+                let candidate = &self.candidates[index];
+                !candidate.resumes && candidate.since(self.followed_at) == candidate.held.len()
+            })
+            .max_by_key(|&index| {
+                let candidate = &self.candidates[index];
+                (candidate.held.len(), candidate.heard)
+            })
             .map(|index| self.take_over(index));
         let mut discarded = Vec::new();
         while !self.candidates.is_empty() {

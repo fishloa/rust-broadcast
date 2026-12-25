@@ -315,6 +315,14 @@ fn the_end_of_the_stream_hands_out_what_was_heard_last() {
     );
     assert_eq!(packets(&end.discarded), [(2, 1)]);
     assert_eq!(s.current(), Some(1));
+
+    let mut s = following_one(limits(3, 64));
+    run(&mut s, 2, [5]);
+    run(&mut s, 1, [14]);
+    run(&mut s, 2, [6]);
+    let end = s.finish();
+    assert!(end.takeover.is_none(), "both were sending");
+    assert_eq!(packets(&end.discarded), [(2, 2)]);
 }
 
 #[test]

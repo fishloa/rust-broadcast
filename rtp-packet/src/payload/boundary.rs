@@ -223,7 +223,20 @@ impl UnitBoundaries {
     /// here: the stream marks its unit ends and this one has not been marked.
     #[must_use]
     pub fn end_is_missing(&self) -> bool {
-        self.open.is_some() && self.marks_ends()
+        self.open.is_some() && self.marks_ends() == Some(true)
+    }
+
+    /// Whether the source sets the marker on the last packet of each unit; `None`
+    /// while it has not shown either.
+    #[must_use]
+    pub const fn marks_ends(&self) -> Option<bool> {
+        if self.marker_contradicted {
+            Some(false)
+        } else if self.marker_seen {
+            Some(true)
+        } else {
+            None
+        }
     }
 
     /// Whether a late packet from before the first one received shows that the
@@ -234,17 +247,13 @@ impl UnitBoundaries {
         !self.first_unit_ended && !marker && self.open == Some(timestamp)
     }
 
-    fn marks_ends(&self) -> bool {
-        self.marker_seen && !self.marker_contradicted
-    }
-
     fn head_after(&self, loss: Loss, timestamp: u32, start: UnitStart) -> UnitHead {
         if self.open == Some(timestamp) || start == UnitStart::Continues {
             return UnitHead::Lost;
         }
-        let whole = loss
-            .last_ended_unit
-            .unwrap_or_else(|| self.open.is_some() && loss.packets == 1 && self.marks_ends());
+        let whole = loss.last_ended_unit.unwrap_or_else(|| {
+            self.open.is_some() && loss.packets == 1 && self.marks_ends() == Some(true)
+        });
         if whole {
             UnitHead::Whole
         } else if start == UnitStart::Opens {
