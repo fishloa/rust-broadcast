@@ -175,7 +175,8 @@ fn drive(bytes: &[u8], limits: Limits, mode: Mode) -> Run {
                 Ok(Step::Damage(damage)) => {
                     run.damage += 1;
                     if damage.kind() == DamageKind::LimitReached && damage.what() == OVER_LIMIT {
-                        run.over.push(damage.location().ordinal().expect("count of the run"));
+                        run.over
+                            .push(damage.location().ordinal().expect("count of the run"));
                     }
                     if damage.kind() == DamageKind::TrackDropped {
                         run.track_dropped += 1;
@@ -223,7 +224,10 @@ fn far_over_the_track_cap_is_one_report_and_the_first_tracks_play() {
     let far = drive(&far_bytes, capped, Mode::default());
     assert_eq!(near.over, vec![NEAR_EXCESS as u64]);
     assert_eq!(far.over, vec![FAR_EXCESS as u64]);
-    assert_eq!(far.damage, 1, "one report for the whole run, no per-box ones");
+    assert_eq!(
+        far.damage, 1,
+        "one report for the whole run, no per-box ones"
+    );
     assert_eq!(far.tracks, 1, "the first track is still announced");
     assert_eq!(far.samples, want, "and still plays");
     assert!(far.error.is_none(), "{:?}", far.error);
@@ -284,8 +288,12 @@ fn parse_body_limited_refuses_track_fragments_over_the_cap() {
     let bytes = with_extra_trafs(2);
     let body = moof_body(&bytes);
     let mut budget = limits().max_zero_width_trun_samples;
-    let parsed = MovieFragmentBox::parse_body_limited(&body, &mut budget, &limits().with_max_track_fragments(3))
-        .expect("at the cap");
+    let parsed = MovieFragmentBox::parse_body_limited(
+        &body,
+        &mut budget,
+        &limits().with_max_track_fragments(3),
+    )
+    .expect("at the cap");
     assert_eq!(parsed.traf.len(), 3);
     let mut budget = limits().max_zero_width_trun_samples;
     match MovieFragmentBox::parse_body_limited(
@@ -302,9 +310,17 @@ fn parse_body_limited_refuses_track_fragments_over_the_cap() {
 fn track_fragments_at_the_cap_and_one_over() {
     let _serial = SERIAL.lock().unwrap();
     let bytes = with_extra_trafs(2);
-    let at = drive(&bytes, limits().with_max_track_fragments(3), Mode::default());
+    let at = drive(
+        &bytes,
+        limits().with_max_track_fragments(3),
+        Mode::default(),
+    );
     assert!(at.over.is_empty(), "{:?}", at.over);
-    let over = drive(&bytes, limits().with_max_track_fragments(2), Mode::default());
+    let over = drive(
+        &bytes,
+        limits().with_max_track_fragments(2),
+        Mode::default(),
+    );
     assert_eq!(over.over, vec![1]);
 }
 
