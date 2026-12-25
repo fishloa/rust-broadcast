@@ -92,6 +92,17 @@ pub struct Limits {
     /// Maximum top-level boxes the item reader records for a byte-exact
     /// re-emit.
     pub max_top_level_boxes: u64,
+    /// Maximum `trak` boxes the reader types in one `moov`. A `trak` past the
+    /// cap is not typed, kept or carried: the reader reports one
+    /// [`DamageKind::LimitReached`](broadcast_core::damage::DamageKind) for the
+    /// whole run, and a strict read or a direct
+    /// [`MovieBox::parse_with`](crate::init_segment::MovieBox) is
+    /// [`Error::LimitExceeded`](crate::Error). A rewrite of such a file does
+    /// not contain the tracks past the cap.
+    pub max_tracks: u32,
+    /// Maximum `traf` boxes the reader types in one `moof`, handled like
+    /// [`Limits::max_tracks`].
+    pub max_track_fragments: u32,
 }
 
 impl Limits {
@@ -126,6 +137,8 @@ pub(crate) const TEST_LIMITS: Limits = Limits {
     max_resync_scan_bytes: 1 << 30,
     max_mdat_ranges_per_fragment: 1 << 20,
     max_top_level_boxes: 1 << 20,
+    max_tracks: 1 << 16,
+    max_track_fragments: 1 << 16,
 };
 
 /// Every profile walks 16 levels, deeper than any real box tree.
@@ -234,6 +247,22 @@ const PRESET_MAX_TOP_LEVEL_BOXES_DEVICE: u64 = 1 << 20;
 const PRESET_MAX_TOP_LEVEL_BOXES_SERVER: u64 = 1 << 20;
 /// Headend: 1 048 576 top-level boxes, the packager's value.
 const PRESET_MAX_TOP_LEVEL_BOXES_HEADEND: u64 = 1 << 20;
+/// Embedded: 256 tracks per movie, fifty times the five of the busiest fixture (a camera file with telemetry).
+const PRESET_MAX_TRACKS_EMBEDDED: u32 = 256;
+/// Device: 4096 tracks per movie.
+const PRESET_MAX_TRACKS_DEVICE: u32 = 4096;
+/// Server: 16 384 tracks per movie, three thousand times any fixture; an empty `trak` is 8 bytes, so the cap bounds the heap a hostile `moov` costs to a few megabytes.
+const PRESET_MAX_TRACKS_SERVER: u32 = 1 << 14;
+/// Headend: 65 536 tracks per movie, a packager muxing a very large multiplex.
+const PRESET_MAX_TRACKS_HEADEND: u32 = 1 << 16;
+/// Embedded: 256 track fragments per fragment, the track cap.
+const PRESET_MAX_TRACK_FRAGMENTS_EMBEDDED: u32 = 256;
+/// Device: 4096 track fragments per fragment, the track cap.
+const PRESET_MAX_TRACK_FRAGMENTS_DEVICE: u32 = 4096;
+/// Server: 16 384 track fragments per fragment, the track cap.
+const PRESET_MAX_TRACK_FRAGMENTS_SERVER: u32 = 1 << 14;
+/// Headend: 65 536 track fragments per fragment, the track cap.
+const PRESET_MAX_TRACK_FRAGMENTS_HEADEND: u32 = 1 << 16;
 
 impl Limits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -317,6 +346,18 @@ impl Limits {
                 PRESET_MAX_TOP_LEVEL_BOXES_DEVICE,
                 PRESET_MAX_TOP_LEVEL_BOXES_SERVER,
                 PRESET_MAX_TOP_LEVEL_BOXES_HEADEND,
+            ),
+            max_tracks: profile.select(
+                PRESET_MAX_TRACKS_EMBEDDED,
+                PRESET_MAX_TRACKS_DEVICE,
+                PRESET_MAX_TRACKS_SERVER,
+                PRESET_MAX_TRACKS_HEADEND,
+            ),
+            max_track_fragments: profile.select(
+                PRESET_MAX_TRACK_FRAGMENTS_EMBEDDED,
+                PRESET_MAX_TRACK_FRAGMENTS_DEVICE,
+                PRESET_MAX_TRACK_FRAGMENTS_SERVER,
+                PRESET_MAX_TRACK_FRAGMENTS_HEADEND,
             ),
         }
     }
@@ -445,6 +486,20 @@ impl Limits {
         self.max_top_level_boxes = max_top_level_boxes;
         self
     }
+
+    /// Replace [`Self::max_tracks`].
+    #[must_use]
+    pub const fn with_max_tracks(mut self, max_tracks: u32) -> Self {
+        self.max_tracks = max_tracks;
+        self
+    }
+
+    /// Replace [`Self::max_track_fragments`].
+    #[must_use]
+    pub const fn with_max_track_fragments(mut self, max_track_fragments: u32) -> Self {
+        self.max_track_fragments = max_track_fragments;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -518,6 +573,11 @@ mod limits_presets {
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_EMBEDDED,
                 "max_top_level_boxes"
             );
+            assert_eq!(limits.max_tracks, PRESET_MAX_TRACKS_EMBEDDED, "max_tracks");
+            assert_eq!(
+                limits.max_track_fragments, PRESET_MAX_TRACK_FRAGMENTS_EMBEDDED,
+                "max_track_fragments"
+            );
         }
         {
             let limits = Limits::for_profile(Profile::Device);
@@ -582,6 +642,11 @@ mod limits_presets {
             assert_eq!(
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_DEVICE,
                 "max_top_level_boxes"
+            );
+            assert_eq!(limits.max_tracks, PRESET_MAX_TRACKS_DEVICE, "max_tracks");
+            assert_eq!(
+                limits.max_track_fragments, PRESET_MAX_TRACK_FRAGMENTS_DEVICE,
+                "max_track_fragments"
             );
         }
         {
@@ -648,6 +713,11 @@ mod limits_presets {
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_SERVER,
                 "max_top_level_boxes"
             );
+            assert_eq!(limits.max_tracks, PRESET_MAX_TRACKS_SERVER, "max_tracks");
+            assert_eq!(
+                limits.max_track_fragments, PRESET_MAX_TRACK_FRAGMENTS_SERVER,
+                "max_track_fragments"
+            );
         }
         {
             let limits = Limits::for_profile(Profile::Headend);
@@ -712,6 +782,11 @@ mod limits_presets {
             assert_eq!(
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_HEADEND,
                 "max_top_level_boxes"
+            );
+            assert_eq!(limits.max_tracks, PRESET_MAX_TRACKS_HEADEND, "max_tracks");
+            assert_eq!(
+                limits.max_track_fragments, PRESET_MAX_TRACK_FRAGMENTS_HEADEND,
+                "max_track_fragments"
             );
         }
     }
@@ -782,6 +857,13 @@ mod limits_presets {
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
             "max_top_level_boxes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| Limits::for_profile(p).max_tracks);
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "max_tracks: {v:?}");
+        let v = Profile::ALL.map(|p| Limits::for_profile(p).max_track_fragments);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_track_fragments: {v:?}"
         );
     }
 
@@ -1881,5 +1963,18 @@ mod limits_presets {
                 "max_mdat_ranges_per_fragment"
             );
         }
+    }
+
+    #[test]
+    fn track_setters_change_only_their_field() {
+        let base = Limits::for_profile(Profile::Server);
+        let tracks = base.with_max_tracks(3);
+        assert_eq!(tracks.max_tracks, 3);
+        assert_eq!(tracks.max_track_fragments, base.max_track_fragments);
+        assert_eq!(tracks.max_items, base.max_items);
+        let fragments = base.with_max_track_fragments(3);
+        assert_eq!(fragments.max_track_fragments, 3);
+        assert_eq!(fragments.max_tracks, base.max_tracks);
+        assert_eq!(fragments.max_items, base.max_items);
     }
 }

@@ -442,6 +442,7 @@ pub(crate) struct SampleBudget {
     pub(crate) zero_width: usize,
     pub(crate) zero_width_limit: usize,
     pub(crate) fragment: Option<FragmentSamples>,
+    pub(crate) track_fragments: Option<u32>,
 }
 
 /// The fragment-wide sample allowance `remaining`, of which `limit` was the whole. Absent when a
@@ -459,6 +460,7 @@ impl SampleBudget {
             zero_width,
             zero_width_limit: zero_width,
             fragment: None,
+            track_fragments: None,
         }
     }
 }
@@ -1323,6 +1325,22 @@ impl MovieFragmentBox {
         Ok(parsed)
     }
 
+    /// [`MovieFragmentBox::parse_body_budgeted`] with the caller's
+    /// [`Limits::max_track_fragments`](crate::Limits::max_track_fragments)
+    /// as well as its zero-width budget: a `moof` with more `traf` boxes is
+    /// [`Error::LimitExceeded`] before any of them is typed.
+    pub fn parse_body_limited(
+        body: &[u8],
+        zero_width_budget: &mut usize,
+        limits: &crate::Limits,
+    ) -> Result<Self> {
+        let mut budget = SampleBudget::zero_width_only(*zero_width_budget);
+        budget.track_fragments = Some(limits.max_track_fragments);
+        let parsed = Self::parse_body_within_notes(body, &mut budget, None)?;
+        *zero_width_budget = budget.zero_width;
+        Ok(parsed)
+    }
+
     /// [`MovieFragmentBox::parse_body_budgeted`] drawing from `budget`,
     /// reporting the bytes a `tfhd` or `trun` carried past its declared fields.
     pub(crate) fn parse_body_within_notes(
@@ -1334,7 +1352,18 @@ impl MovieFragmentBox {
         let mut traf: Vec<TrackFragmentBox> = Vec::new();
         let mut order: Vec<MoofChild> = Vec::new();
         let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let (children, _) = crate::box_support::container_children(body, degrade)?;
+        let cap = budget
+            .track_fragments
+            .map(|max| crate::box_support::ChildCap {
+                four_cc: *b"traf",
+                max,
+                what: "track fragments per fragment",
+            });
+        let (children, _, skipped) =
+            crate::box_support::container_children_capped(body, degrade, cap)?;
+        if let (Some(notes), Some(skipped)) = (notes.as_deref_mut(), skipped) {
+            notes.over_cap(*b"traf", skipped);
+        }
         for child in children {
             if child.header.box_type.is(b"mfhd") {
                 mfhd = Some(MovieFragmentHeaderBox::parse_body(child.payload())?);

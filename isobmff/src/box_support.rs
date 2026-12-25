@@ -415,6 +415,12 @@ pub(crate) enum Note {
         offset: u64,
         carried: usize,
     },
+    /// A run of children past the caller's cap was skipped, not typed or kept.
+    OverCap {
+        box_type: [u8; BOX_TYPE_SIZE],
+        offset: u64,
+        skipped: u64,
+    },
 }
 
 /// The sink a tolerant box walk reports into, anchored at the container the
@@ -501,6 +507,15 @@ impl<'a> Notes<'a> {
         });
     }
 
+    /// Report the children of one four-CC a capped walk skipped.
+    pub(crate) fn over_cap(&mut self, box_type: [u8; BOX_TYPE_SIZE], skipped: Skipped<'_>) {
+        self.out.push(Note::OverCap {
+            box_type,
+            offset: self.offset_of(skipped.first),
+            skipped: skipped.count,
+        });
+    }
+
     /// Report bytes a typed parse carried past its last declared field.
     pub(crate) fn trailing(&mut self, bytes: &[u8], carried: usize) {
         if carried == 0 {
@@ -527,6 +542,22 @@ pub(crate) fn reject_past_fields(body: &[u8], declared: usize, what: &'static st
     Ok(())
 }
 
+/// A cap on how many children of one four-CC a container walk keeps.
+#[derive(Clone, Copy)]
+pub(crate) struct ChildCap {
+    pub(crate) four_cc: [u8; BOX_TYPE_SIZE],
+    pub(crate) max: u32,
+    pub(crate) what: &'static str,
+}
+
+/// The children of one four-CC a capped walk skipped: where the first one
+/// starts and how many there were.
+#[derive(Clone, Copy)]
+pub(crate) struct Skipped<'a> {
+    pub(crate) first: &'a [u8],
+    pub(crate) count: u64,
+}
+
 /// One container's children, walking strictly unless the sink degrades.
 ///
 /// A best-effort walk stops at a trailing run too short to be a box and hands
@@ -536,29 +567,69 @@ pub(crate) fn container_children<'a>(
     body: &'a [u8],
     degrade: bool,
 ) -> Result<(Vec<crate::box_types::BoxItem<'a>>, Option<&'a [u8]>)> {
-    if !degrade {
-        let items = crate::box_types::BoxIter::new(body).collect::<Result<Vec<_>>>()?;
-        return Ok((items, None));
-    }
+    let (items, tail, _) = container_children_capped(body, degrade, None)?;
+    Ok((items, tail))
+}
+
+/// [`container_children`] keeping at most `cap.max` children of `cap.four_cc`.
+///
+/// The children past the cap are never collected, so the heap they cost does
+/// not grow with their number. A best-effort walk reports them in the third
+/// answer; a strict walk is [`Error::LimitExceeded`] at the first one.
+pub(crate) fn container_children_capped<'a>(
+    body: &'a [u8],
+    degrade: bool,
+    cap: Option<ChildCap>,
+) -> Result<(
+    Vec<crate::box_types::BoxItem<'a>>,
+    Option<&'a [u8]>,
+    Option<Skipped<'a>>,
+)> {
     let mut items = Vec::new();
     let mut end = 0usize;
+    let mut kept = 0u32;
+    let mut skipped: Option<Skipped<'a>> = None;
     for item in crate::box_types::BoxIter::new(body) {
-        let Ok(item) = item else {
-            // The caller's caps bind in every mode: a limit is never a fault
-            // a best-effort walk reads past.
-            if let Err(limit @ Error::LimitExceeded(_)) = item {
-                return Err(limit);
-            }
+        let item = match item {
+            Ok(item) => item,
+            // A strict walk keeps every error, and the caller's caps bind in
+            // every mode: a limit is never a fault a best-effort walk reads
+            // past.
+            Err(err) if !degrade || matches!(err, Error::LimitExceeded(_)) => return Err(err),
             // A child that overruns the container, or a run too short to be a
             // box, ends the walk: the bytes from the last child's end are the
             // tail the caller reports.
-            break;
+            Err(_) => break,
         };
         end = item.end;
+        if let Some(cap) = cap
+            && item.four_cc() == cap.four_cc
+        {
+            if kept >= cap.max {
+                if !degrade {
+                    return Err(Error::limit_exceeded(
+                        cap.what,
+                        u64::from(cap.max),
+                        u64::from(cap.max).saturating_add(1),
+                    ));
+                }
+                match &mut skipped {
+                    Some(run) => run.count = run.count.saturating_add(1),
+                    None => {
+                        skipped = Some(Skipped {
+                            first: item.bytes,
+                            count: 1,
+                        });
+                    }
+                }
+                continue;
+            }
+            kept += 1;
+        }
         items.push(item);
     }
-    let tail = (end < body.len()).then(|| &body[end..]);
-    Ok((items, tail))
+    let tail = (degrade && end < body.len()).then(|| &body[end..]);
+    Ok((items, tail, skipped))
 }
 
 /// A sibling the crate does not type, kept opaque with its header form.
@@ -627,11 +698,26 @@ pub(crate) fn open_container<'a>(
     bytes: &'a [u8],
     notes: Option<&mut Notes<'_>>,
 ) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
+    open_container_capped(bytes, notes, None)
+}
+
+/// [`open_container`] keeping at most `cap.max` children of `cap.four_cc`,
+/// reporting the skipped ones to `notes` as one note.
+pub(crate) fn open_container_capped<'a>(
+    bytes: &'a [u8],
+    mut notes: Option<&mut Notes<'_>>,
+    cap: Option<ChildCap>,
+) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
     let parsed = crate::box_types::parse_box(bytes)?.0;
     let degrade = notes.as_deref().is_some_and(Notes::degrades);
-    let (children, tail) = container_children(parsed.body, degrade)?;
-    if let (Some(tail), Some(notes)) = (tail, notes) {
-        notes.trailing(tail, tail.len());
+    let (children, tail, skipped) = container_children_capped(parsed.body, degrade, cap)?;
+    if let Some(notes) = notes.as_deref_mut() {
+        if let (Some(cap), Some(skipped)) = (cap, skipped) {
+            notes.over_cap(cap.four_cc, skipped);
+        }
+        if let Some(tail) = tail {
+            notes.trailing(tail, tail.len());
+        }
     }
     Ok(children)
 }

@@ -879,6 +879,7 @@ impl Reader {
                     .unwrap_or(usize::MAX),
                 limit: samples_limit,
             }),
+            track_fragments: Some(self.config.limits.max_track_fragments),
         };
         let parsed = {
             let mut sink = crate::box_support::Notes::new(bytes, offset, tolerate, &mut notes);
