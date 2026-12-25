@@ -177,20 +177,31 @@
 //! pause of up to sixteen units, or that many bytes, and then a burst, only for
 //! field-coded H.264 after a gap.
 //!
-//! A packet of another SSRC is a stray or a restart, and nothing in it says
-//! which. The reader puts that source on probation (RFC 3550 §8.2, §A.1,
-//! `rtp_packet::SourceSelector`): the followed source keeps its state, its open
-//! unit and its marker and field knowledge, so a stray packet costs nothing; the
-//! other source is followed once it has sent [`RtpStreamLimits::source_probation`]
-//! packets in sequence with none of the followed source between them, and the
-//! packets held for it are then delivered, so a restart loses nothing and is seen
-//! one packet late with the default of two. The probation holds that many
-//! packets, whatever number of sources are heard. A stray source that does send
-//! that many in sequence, undisturbed by the followed one, is taken for a
-//! restart, and the followed source then has to prove itself in turn. The first
-//! packet of a track is followed at once. [`RtpStreamDepacketiser::push_rtcp`]
-//! applies an RTCP Goodbye: when the followed source has left, the next packet
-//! of any source is followed without probation.
+//! A packet of another SSRC is a stray, a second sender or a restart, and nothing
+//! in it says which. [`rtp_packet::source`] decides (RFC 3550 §8.2, §A.1), with
+//! the caller's [`RtpStreamLimits::source`]: every other source is held on
+//! probation, and the followed one keeps its state, its open unit and its marker
+//! and field knowledge meanwhile. The first packet of a track is followed at once.
+//!
+//! - A restart is followed one packet late with the presets, and what was held of
+//!   the new source is then delivered; lost, reordered and repeated packets of it
+//!   do not start the probation over.
+//! - When the followed source is silent the track never waits longer than
+//!   [`rtp_packet::SourceLimits::silence`] packets of others, whoever sent them.
+//! - Of two full streams on one port one is followed while it sends; the other's
+//!   packets are discarded.
+//! - Every packet discarded unfollowed is counted in a
+//!   [`RtpLossEvent::SourcePacketsDiscarded`]. The first unit of a source that
+//!   lost packets that way has an unproven start, as after a gap.
+//! - What the reorder buffer still held of the old source is delivered before the
+//!   new one's first packet, with the gap it waited for.
+//! - At [`RtpStreamDepacketiser::flush`] the packets held of a source heard since
+//!   the followed one's last packet are delivered, proven or not: a restart just
+//!   before the end would be lost otherwise. The price is that a stray that is the
+//!   last thing heard comes out too.
+//! - [`RtpStreamDepacketiser::push_rtcp`] applies an RTCP Goodbye: it lets the next
+//!   packet of another source in without probation, and costs the source that said
+//!   it nothing: what it still sends is delivered.
 //!
 //! An IDR (H.265: IRAP) picture emitted with an unproven start is a sync sample
 //! only if a consumer can start there: every parameter set its slices refer to,
@@ -273,13 +284,13 @@ use broadcast_core::Serialize;
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{Demand, Instant, Stage};
 use broadcast_core::timescale::Timescale;
-use core::num::{NonZeroU8, NonZeroUsize};
+use core::num::NonZeroUsize;
 use rtp_packet::payload::boundary::{UnitBoundaries, UnitHead};
 use rtp_packet::payload::{aac, h264, h265};
 use rtp_packet::rtcp::SenderReport;
 use rtp_packet::{
-    Admit, MIN_SEQUENTIAL, RTP_SEQ_MOD_PLUS_ONE, ReorderBuffer, SeqValidity, SeqVerdict,
-    SourceSelector,
+    Discarded, ReorderBuffer, SeqValidity, SeqVerdict, SourceLimits, SourceSelector, Takeover,
+    Verdict,
 };
 
 /// Number of fractional-second units in the 32.32 fixed-point NTP timestamp
@@ -332,15 +343,9 @@ pub struct RtpStreamLimits {
     /// clock; [`RtpStreamDepacketiser::try_sync_start_decode_times`] then
     /// refuses to align them with [`WallSkewExceeded`].
     pub max_track_wall_skew: core::time::Duration,
-    /// Packets of an SSRC the track is not following that must arrive in
-    /// sequence, with none of the followed source between them, before it takes
-    /// over (RFC 3550 §8.2, §A.1; the RFC's `MIN_SEQUENTIAL` is 2). Until then
-    /// the followed source is untouched, so a stray packet costs nothing; the
-    /// packets held for the new source are delivered when it takes over, so a
-    /// restart loses none and is seen `source_probation - 1` packets late. A
-    /// track holds at most this many packets of such a source, whatever number
-    /// of sources it hears. `1` takes over at the first packet of another source.
-    pub source_probation: NonZeroU8,
+    /// When a source of another SSRC takes over, and how much is held of such
+    /// sources until then, for each track ([`rtp_packet::source`]).
+    pub source: SourceLimits,
 }
 
 /// Second octet of the fixed RTP header (RFC 3550 §5.1): its high bit is the
@@ -456,6 +461,18 @@ pub enum RtpLossEvent {
         /// clock (the same unit as `Sample::timing` (`.pts`)).
         pts: i64,
     },
+    /// Packets of a source the track did not follow were discarded: a stray, or
+    /// a second sender on the same port ([`rtp_packet::source`]). They never
+    /// were part of the track's output. Successive discards of one source with
+    /// no other event between them are one event.
+    SourcePacketsDiscarded {
+        /// The track they arrived on.
+        track_id: TrackId,
+        /// The source that sent them.
+        ssrc: u32,
+        /// How many.
+        packets: u32,
+    },
 }
 
 // `RtpLossEvent` is a data-carrying ADT (each variant is a distinct
@@ -525,31 +542,29 @@ impl RtpStreamTrack {
 ///    an accepted packet ahead of the hole is held briefly and replayed in
 ///    order once the hole fills or the bound is reached (a declared gap).
 struct SeqState {
-    /// Which SSRC is followed, and which other one is on probation (RFC 3550
-    /// §8.2, §A.1). A source that proves itself (a stream restart) resets
+    /// Which SSRC is followed, and which others are on probation (RFC 3550
+    /// §8.2, §A.1). A source that takes over (a stream restart) resets
     /// tracking rather than raising a gap; a stray packet changes nothing.
     source: SourceSelector<Vec<u8>>,
-    /// The SSRC last followed. `None` until the first packet is seen.
-    ssrc: Option<u32>,
-    /// Whether the reorder buffer has been pointed at a sequence number yet.
-    started: bool,
     /// The reorder buffer: packets received ahead of the sequence number it
     /// waits for, held (raw wire bytes) so they can be replayed in order once
     /// the hole fills. Bounded: never holds more than `reorder_depth` entries
-    /// at rest (see [`Self::admit`] / [`Self::force_resolve`]).
+    /// at rest (see [`Self::admit_followed`] / [`Self::force_resolve`]).
     buffer: ReorderBuffer<Vec<u8>>,
     /// RFC 3550 §A.1's per-source validity state.
     validity: SeqValidity,
-    /// The SSRC before the present one.
-    previous_ssrc: Option<u32>,
+    /// The source these numbers are of.
+    ssrc: u32,
     /// The sequence number of the source's first packet.
     origin: u16,
+    /// Whether the source's first packet is still to come.
+    fresh: bool,
     /// Timestamp and marker of the packet that armed §A.1's `bad_seq`: when the
     /// next one confirms the restart, this is the packet lost just before it.
     armed: Option<(u32, bool)>,
 }
 
-/// One [`SeqState::admit`] call's outcome.
+/// One [`SeqState::admit_followed`] call's outcome.
 #[derive(Default)]
 struct Admission {
     /// `Some((expected, got))` if a gap was declared as a result — the
@@ -561,11 +576,6 @@ struct Admission {
     /// dropped, and the depacketiser's timeline assumptions must be
     /// re-established.
     resynced: bool,
-    /// Whether another source (SSRC) took over from the previous one.
-    new_source: bool,
-    /// Whether that is the source before the previous one: a stray packet, or two
-    /// senders at once, and nothing says what was lost meanwhile.
-    is_back: bool,
     /// Whether this is a late packet from before the source's first one.
     predates_source: bool,
     /// Packets released for reassembly this call, in sequence order (may be
@@ -574,84 +584,39 @@ struct Admission {
 }
 
 impl SeqState {
-    fn new(source_probation: NonZeroU8) -> Self {
+    fn new(source: SourceLimits) -> Self {
         Self {
-            source: SourceSelector::new(source_probation),
-            ssrc: None,
-            started: false,
+            source: SourceSelector::new(source),
             buffer: ReorderBuffer::new(),
             validity: SeqValidity::default(),
-            previous_ssrc: None,
+            ssrc: 0,
             origin: 0,
+            fresh: false,
             armed: None,
         }
     }
 
-    /// Feed one packet's SSRC + sequence number through the gate.
-    ///
-    /// Order of decisions:
-    ///
-    /// 1. A packet of another SSRC is held on probation; the source taking over
-    ///    re-initialises tracking (§8.2) once it proved itself.
-    /// 2. §A.1's `update_seq` classifies the number. A rejected number
-    ///    (`WildJumpArmed`) is discarded outright; the *next* wild number may
-    ///    re-sync (`Valid { restarted: true }`), which also resets the reorder
-    ///    buffer.
-    /// 3. A number at or behind `expected` is a duplicate/late arrival for the
-    ///    reorder buffer and is dropped silently (it is either already
-    ///    delivered or already given up on).
-    /// 4. Otherwise the packet is released, or held if it is ahead of a hole
-    ///    that the bounded reorder buffer can still wait out.
-    fn admit(&mut self, reorder_depth: usize, header: &RtpHeader<'_>, packet: &[u8]) -> Admission {
-        match self
-            .source
-            .admit(header.ssrc, header.sequence, || packet.to_vec())
-        {
-            Admit::Current => self.admit_followed(reorder_depth, header, packet),
-            Admit::First => self.begin_source(header, packet),
-            Admit::Switch(held) => {
-                let mut packets = held
-                    .iter()
-                    .filter_map(|bytes| parse_rtp_header(bytes).ok().map(|header| (header, bytes)));
-                let Some((first, bytes)) = packets.next() else {
-                    return Admission::default();
-                };
-                let mut admission = self.begin_source(&first, bytes);
-                for (header, bytes) in packets {
-                    let later = self.admit_followed(reorder_depth, &header, bytes);
-                    admission.released.extend(later.released);
-                }
-                admission
-            }
-            _ => Admission::default(),
-        }
-    }
-
-    /// Start following the source of `packet`: it resyncs without a gap, there is
+    /// Start following the source whose first packet has number `seq`: there is
     /// nothing to have lost yet (RFC 3550 §8.2).
-    fn begin_source(&mut self, header: &RtpHeader<'_>, packet: &[u8]) -> Admission {
-        let (ssrc, seq) = (header.ssrc, header.sequence);
-        let new_source = self.started;
-        let is_back = new_source && self.previous_ssrc == Some(ssrc);
-        self.previous_ssrc = self.ssrc;
-        self.ssrc = Some(ssrc);
-        self.started = true;
+    fn begin_source(&mut self, ssrc: u32, seq: u16) {
+        self.ssrc = ssrc;
         self.origin = seq;
-        self.buffer.restart(seq.wrapping_add(1));
-        // §A.1: "s->max_seq = seq - 1; s->probation = MIN_SEQUENTIAL".
-        self.validity.max_seq = seq.wrapping_sub(1);
-        self.validity.bad_seq = RTP_SEQ_MOD_PLUS_ONE;
-        self.validity.cycles = 0;
-        self.validity.probation = MIN_SEQUENTIAL;
-        Admission {
-            new_source,
-            is_back,
-            released: alloc::vec![packet.to_vec()],
-            ..Admission::default()
-        }
+        self.fresh = true;
+        self.armed = None;
+        self.buffer.restart(seq);
+        self.validity.new_source(seq);
     }
 
     /// A packet of the source being followed.
+    ///
+    /// 1. §A.1's `update_seq` classifies the number. A rejected number
+    ///    (`WildJumpArmed`) is discarded outright; the *next* wild number may
+    ///    re-sync (`Valid { restarted: true }`), which also resets the reorder
+    ///    buffer: the numbering space itself moved.
+    /// 2. A number behind what the buffer waits for is a duplicate or a very
+    ///    late reorder, discarded silently (§A.1's fall-through arm).
+    /// 3. Otherwise the packet is released, or held if it is ahead of a hole
+    ///    that the bounded reorder buffer can still wait out.
     fn admit_followed(
         &mut self,
         reorder_depth: usize,
@@ -659,6 +624,13 @@ impl SeqState {
         packet: &[u8],
     ) -> Admission {
         let seq = header.sequence;
+        if core::mem::take(&mut self.fresh) {
+            self.buffer.advance();
+            return Admission {
+                released: alloc::vec![packet.to_vec()],
+                ..Admission::default()
+            };
+        }
         match self.validity.update_seq(seq) {
             SeqVerdict::Probation => {
                 // The source's own probation (RFC 3550 §A.1) only keeps
@@ -873,6 +845,9 @@ struct TrackState {
     /// This track's most recent RTCP Sender Report anchor, if any has been
     /// fed via [`RtpStreamDepacketiser::push_sender_report`].
     sr_anchor: Option<SrAnchor>,
+    /// The last Sender Report of a source the track does not follow, set aside
+    /// because the followed source reported its own: applied if it takes over.
+    other_sr: Option<SenderReport>,
     /// Bounded reorder-buffer depth for this track (packets) — see
     /// [`RtpStreamLimits::reorder_depth`] / [`RtpStreamTrack::with_reorder_depth`].
     reorder_depth: usize,
@@ -931,6 +906,8 @@ impl TrackState {
 /// track's latest received timestamp (RFC 3550 App. A.1 style), so the distance
 /// to any access unit stays exact however many `2^32` wraps lie between them.
 struct SrAnchor {
+    /// The source that reported it.
+    ssrc: u32,
     /// NTP wallclock time, in seconds (32.32 fixed-point `ntp_msw`/`ntp_lsw`
     /// converted to `f64`).
     ntp_seconds: f64,
@@ -1030,6 +1007,26 @@ impl LossLog {
             self.dropped = self.dropped.saturating_add(1);
         }
         self.events.push_back(event);
+    }
+
+    fn discarded(&mut self, track_id: TrackId, discarded: impl IntoIterator<Item = Discarded>) {
+        for more in discarded {
+            if let Some(RtpLossEvent::SourcePacketsDiscarded {
+                track_id: track,
+                ssrc,
+                packets,
+            }) = self.events.back_mut()
+                && (*track, *ssrc) == (track_id, more.ssrc)
+            {
+                *packets = packets.saturating_add(more.packets);
+                continue;
+            }
+            self.push_back(RtpLossEvent::SourcePacketsDiscarded {
+                track_id,
+                ssrc: more.ssrc,
+                packets: more.packets,
+            });
+        }
     }
 
     fn pop_front(&mut self) -> Option<RtpLossEvent> {
@@ -1279,8 +1276,9 @@ impl RtpStreamDepacketiser {
                         au_window: 0,
                         min_positive_step: None,
                         sr_anchor: None,
+                        other_sr: None,
                         reorder_depth: t.reorder_depth.unwrap_or(limits.reorder_depth),
-                        seq: SeqState::new(limits.source_probation),
+                        seq: SeqState::new(limits.source),
                         dts: DtsDeriver::new(reorder_depth),
                         param_sets,
                         awaits_parameter_sets,
@@ -1344,6 +1342,11 @@ impl RtpStreamDepacketiser {
     /// this track's wallclock for [`Self::sync_start_decode_times`]. Replaces
     /// any previous anchor for the track (the most recent SR wins); unknown
     /// `track_id`s are silently ignored, matching [`Self::push`].
+    ///
+    /// Once the followed source has sent a report, one of another SSRC no longer
+    /// replaces it: its NTP and RTP clocks are another sender's. It is applied if
+    /// that source takes over. Until then a report of any SSRC counts, because
+    /// some senders state another SSRC in RTCP than in RTP.
     pub fn push_sender_report(&mut self, track_id: TrackId, sr: SenderReport) {
         let unsynchronised = sr.ntp_msw == 0 && sr.ntp_lsw == 0;
         let Some(st) = self.state(track_id) else {
@@ -1353,12 +1356,24 @@ impl RtpStreamDepacketiser {
             self.rejected_sender_reports += 1;
             return;
         }
+        let followed = st.seq.source.current();
+        let anchored_by = st.sr_anchor.as_ref().map(|anchor| anchor.ssrc);
+        if followed.is_some() && followed == anchored_by && followed != Some(sr.ssrc.get()) {
+            st.other_sr = Some(sr);
+            return;
+        }
+        Self::anchor(st, &sr);
+    }
+
+    /// Anchor the track's wallclock on `sr`.
+    fn anchor(st: &mut TrackState, sr: &SenderReport) {
         let ntp_seconds = f64::from(sr.ntp_msw) + f64::from(sr.ntp_lsw) / NTP_FRACTION_SCALE;
         let reference = match st.cur_ts {
             Some(cur) => Some(unwrap_ts(st.last_unwrapped, cur)),
             None => st.last_unwrapped,
         };
         st.sr_anchor = Some(SrAnchor {
+            ssrc: sr.ssrc.get(),
             ntp_seconds,
             rtp_ts: reference
                 .and_then(|r| extend_near(r, sr.rtp_timestamp))
@@ -1380,9 +1395,10 @@ impl RtpStreamDepacketiser {
     /// (a Receiver Report, a different compound-packet member) is used for
     /// nothing — this is a convenience wrapper for callers holding raw RTCP
     /// bytes off the wire, not a general RTCP dispatcher; except a Goodbye
-    /// (RFC 3550 §6.6): when it names the source the track follows, that source
-    /// has left and the next packet of any source takes its place without
-    /// probation, and one naming a source on probation drops it.
+    /// (RFC 3550 §6.6): when it names the source the track follows, the next packet
+    /// of another source takes its place without probation, and what the source
+    /// that said goodbye still sends is delivered; a source on probation that
+    /// says it is forgotten.
     ///
     /// Returns whether the datagram is structurally valid RTCP at all: every
     /// sub-packet's header and declared length inside the datagram, in the
@@ -1396,9 +1412,11 @@ impl RtpStreamDepacketiser {
             self.push_sender_report(track_id, sr);
         }
         let well_formed = rtcp_well_formed(bytes);
-        if well_formed && let Some(st) = self.state(track_id) {
+        if well_formed && let Some((_, st)) = self.tracks.iter_mut().find(|(id, _)| *id == track_id)
+        {
             for ssrc in rtcp_goodbyes(bytes) {
-                st.seq.source.bye(ssrc);
+                self.loss_events
+                    .discarded(track_id, st.seq.source.bye(ssrc));
             }
         }
         well_formed
@@ -1516,24 +1534,98 @@ impl RtpStreamDepacketiser {
             return Ok(Vec::new());
         };
 
-        let adm = st.seq.admit(st.reorder_depth, &hdr, rtp_packet);
+        let admission = st
+            .seq
+            .source
+            .admit(hdr.ssrc, hdr.sequence, || rtp_packet.to_vec());
+        loss_events.discarded(track_id, admission.discarded);
+        match admission.verdict {
+            Verdict::First => {
+                st.seq.begin_source(hdr.ssrc, hdr.sequence);
+                Self::push_followed(st, loss_events, track_id, rtp_packet)
+            }
+            Verdict::Current => Self::push_followed(st, loss_events, track_id, rtp_packet),
+            Verdict::Switch(takeover) => Self::take_over(st, loss_events, track_id, takeover),
+            _ => Ok(Vec::new()),
+        }
+    }
+
+    /// End the followed source as at [`Self::flush`], without closing the
+    /// timeline, and follow `takeover` with the packets held of it.
+    fn take_over(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        takeover: Takeover<Vec<u8>>,
+    ) -> Result<Vec<Sample>> {
+        let mut out = Vec::new();
+        let mut result = Self::resolve_holes(st, loss_events, track_id, &mut out);
+        Self::end_open_unit(st, loss_events, track_id, &mut out);
+        result = result.and(Self::deliver_decided(
+            st,
+            loss_events,
+            track_id,
+            &mut out,
+            true,
+        ));
+        let mut samples = derive_dts(st, loss_events, track_id, out, false);
+        st.boundaries = UnitBoundaries::new();
+        if takeover.resumes {
+            st.boundaries.lost(1, None);
+        }
+        st.damaged_ts = None;
+        st.unusable.clear();
+        st.fields.restart();
+        if let Some(first) = takeover
+            .held
+            .first()
+            .and_then(|packet| parse_rtp_header(packet).ok())
+        {
+            st.seq.begin_source(first.ssrc, first.sequence);
+        }
+        for packet in &takeover.held {
+            match Self::push_followed(st, loss_events, track_id, packet) {
+                Ok(more) => samples.extend(more),
+                Err(err) => result = result.and(Err(err)),
+            }
+        }
+        if let Some(sr) = st.other_sr.take_if(|sr| sr.ssrc.get() == takeover.ssrc) {
+            Self::anchor(st, &sr);
+        }
+        Self::hand_out(st, samples, result)
+    }
+
+    /// Declare every hole the reorder buffer still waits for lost.
+    fn resolve_holes(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        out: &mut Vec<Sample>,
+    ) -> Result<()> {
+        let mut result = Ok(());
+        while let Some((expected, got, released)) = st.seq.force_resolve() {
+            let ssrc = st.seq.ssrc;
+            Self::note_gap(st, loss_events, track_id, ssrc, expected, got);
+            result = result.and(Self::push_all(st, loss_events, track_id, released, out));
+        }
+        result
+    }
+
+    /// One packet of the source being followed.
+    fn push_followed(
+        st: &mut TrackState,
+        loss_events: &mut LossLog,
+        track_id: TrackId,
+        rtp_packet: &[u8],
+    ) -> Result<Vec<Sample>> {
+        let hdr = parse_rtp_header(rtp_packet)?;
+        let adm = st.seq.admit_followed(st.reorder_depth, &hdr, rtp_packet);
         let mut out = Vec::new();
         if adm.predates_source
             && !hdr.payload.is_empty()
             && st.boundaries.predates_first_unit(hdr.timestamp, hdr.marker)
         {
             st.head = UnitHead::Unproven;
-        }
-        if adm.new_source {
-            Self::end_open_unit(st, loss_events, track_id, &mut out);
-            Self::deliver_decided(st, loss_events, track_id, &mut out, true)?;
-            st.boundaries = UnitBoundaries::new();
-            if adm.is_back {
-                st.boundaries.lost(1, None);
-            }
-            st.damaged_ts = None;
-            st.unusable.clear();
-            st.fields.restart();
         }
         if adm.resynced {
             // The AU under construction straddles the seam (its later
@@ -1860,26 +1952,33 @@ impl RtpStreamDepacketiser {
         let Some((_, st)) = tracks.iter_mut().find(|(id, _)| *id == track_id) else {
             return Ok(Vec::new());
         };
+        let rest = st.seq.source.finish();
+        let taken = match rest.takeover {
+            Some(takeover) => Self::take_over(st, loss_events, track_id, takeover),
+            None => Ok(Vec::new()),
+        };
+        loss_events.discarded(track_id, rest.discarded);
         let mut out = Vec::new();
 
-        let mut result = Ok(());
-        while let Some((expected, got, released)) = st.seq.force_resolve() {
-            let ssrc = st.seq.ssrc.unwrap_or(0);
-            Self::note_gap(st, loss_events, track_id, ssrc, expected, got);
-            result = result.and(Self::push_all(
-                st,
-                loss_events,
-                track_id,
-                released,
-                &mut out,
-            ));
-        }
+        let result = Self::resolve_holes(st, loss_events, track_id, &mut out);
 
         Self::end_open_unit(st, loss_events, track_id, &mut out);
         st.unusable.clear();
-        Self::deliver_decided(st, loss_events, track_id, &mut out, true)?;
-        Self::drain_pending(st, loss_events, track_id, &mut out)?;
-        let samples = derive_dts(st, loss_events, track_id, out, true);
+        let result = taken
+            .as_ref()
+            .map(|_| ())
+            .map_err(Clone::clone)
+            .and(result)
+            .and(Self::deliver_decided(
+                st,
+                loss_events,
+                track_id,
+                &mut out,
+                true,
+            ))
+            .and(Self::drain_pending(st, loss_events, track_id, &mut out));
+        let mut samples = taken.unwrap_or_default();
+        samples.extend(derive_dts(st, loss_events, track_id, out, true));
         Self::hand_out(st, samples, result)
     }
 
@@ -2384,8 +2483,7 @@ impl Stage for RtpStreamDepacketiser {
     }
 }
 
-/// Whether `bytes` is one or more well-formed RTCP packets back to back: each
-/// sub-packet parses and its own length stays inside the datagram.
+/// The sources every BYE in the compound packet `bytes` names (RFC 3550 §6.6).
 fn rtcp_goodbyes(bytes: &[u8]) -> Vec<u32> {
     let mut sources = Vec::new();
     let mut off = 0usize;
@@ -2404,6 +2502,8 @@ fn rtcp_goodbyes(bytes: &[u8]) -> Vec<u32> {
     sources
 }
 
+/// Whether `bytes` is one or more well-formed RTCP packets back to back: each
+/// sub-packet parses and its own length stays inside the datagram.
 fn rtcp_well_formed(bytes: &[u8]) -> bool {
     let mut off = 0usize;
     if bytes.is_empty() {
@@ -2702,50 +2802,6 @@ mod tests {
                 (Some(13_072), Some(1024)),
             ]
         );
-    }
-
-    fn from_ssrc(ssrc: u32, seq: u16) -> Vec<u8> {
-        let mut p = vpkt(seq, 0, true, &[0x41, 0x80]);
-        p[8..12].copy_from_slice(&ssrc.to_be_bytes());
-        p
-    }
-
-    fn released_by(state: &mut SeqState, ssrc: u32, seq: u16) -> usize {
-        let packet = from_ssrc(ssrc, seq);
-        let header = parse_rtp_header(&packet).expect("header");
-        state.admit(4, &header, &packet).released.len()
-    }
-
-    /// A stray costs nothing; a source that proves itself is delivered whole, the
-    /// packet that proved it bringing the ones held, `probation - 1` of them late.
-    #[test]
-    fn a_source_on_probation_is_held_then_released_whole() {
-        for probation in 1..=5u8 {
-            let mut state = SeqState::new(NonZeroU8::new(probation).unwrap());
-            assert_eq!(released_by(&mut state, 1, 100), 1);
-            assert_eq!(released_by(&mut state, 1, 101), 1);
-            let mut released = Vec::new();
-            for n in 0..probation {
-                released.push(released_by(&mut state, 2, 9000 + u16::from(n)));
-            }
-            let mut want = alloc::vec![0; usize::from(probation) - 1];
-            want.push(usize::from(probation));
-            assert_eq!(released, want, "probation {probation}");
-            assert_eq!(released_by(&mut state, 2, 9000 + u16::from(probation)), 1);
-        }
-    }
-
-    #[test]
-    fn the_followed_source_is_untouched_by_a_stray() {
-        let mut state = SeqState::new(NonZeroU8::new(MIN_SEQUENTIAL).unwrap());
-        assert_eq!(released_by(&mut state, 1, 100), 1);
-        assert_eq!(released_by(&mut state, 2, 7), 0);
-        assert!(!state.started || state.ssrc == Some(1));
-        let packet = from_ssrc(1, 101);
-        let header = parse_rtp_header(&packet).expect("header");
-        let admission = state.admit(4, &header, &packet);
-        assert_eq!(admission.released.len(), 1);
-        assert!(!admission.new_source && !admission.resynced && admission.gap.is_none());
     }
 
     fn vpkt(seq: u16, ts: u32, marker: bool, nal: &[u8]) -> Vec<u8> {
@@ -3156,8 +3212,6 @@ const RTP_STREAM_MAX_LOSS_EVENTS_SERVER: core::num::NonZeroUsize = crate::units:
 const RTP_STREAM_MAX_LOSS_EVENTS_HEADEND: core::num::NonZeroUsize = crate::units::non_zero(256);
 /// Every profile reads tracks within one hour of each other as one sender's offset, the origin's value.
 const RTP_STREAM_MAX_TRACK_WALL_SKEW: core::time::Duration = core::time::Duration::from_secs(3600);
-/// Every profile: RFC 3550 §A.1's `MIN_SEQUENTIAL` packets in sequence.
-const RTP_STREAM_SOURCE_PROBATION: NonZeroU8 = NonZeroU8::new(MIN_SEQUENTIAL).expect("non-zero");
 
 impl RtpStreamLimits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -3185,7 +3239,7 @@ impl RtpStreamLimits {
                 RTP_STREAM_MAX_LOSS_EVENTS_HEADEND,
             ),
             max_track_wall_skew: RTP_STREAM_MAX_TRACK_WALL_SKEW,
-            source_probation: RTP_STREAM_SOURCE_PROBATION,
+            source: SourceLimits::for_profile(profile),
         }
     }
 
@@ -3217,10 +3271,10 @@ impl RtpStreamLimits {
         self
     }
 
-    /// Replace [`Self::source_probation`].
+    /// Replace [`Self::source`].
     #[must_use]
-    pub const fn with_source_probation(mut self, source_probation: NonZeroU8) -> Self {
-        self.source_probation = source_probation;
+    pub const fn with_source(mut self, source: SourceLimits) -> Self {
+        self.source = source;
         self
     }
 

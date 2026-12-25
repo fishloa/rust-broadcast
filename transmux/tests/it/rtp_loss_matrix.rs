@@ -2244,6 +2244,11 @@ mod strays {
         packets
     }
 
+    fn probation(n: u8) -> rtp_packet::SourceLimits {
+        rtp_packet::SourceLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_probation(std::num::NonZeroU8::new(n).unwrap())
+    }
+
     fn with_probation(n: u8) -> RtpStreamDepacketiser {
         RtpStreamDepacketiser::new(
             vec![RtpStreamTrack::new(
@@ -2254,7 +2259,7 @@ mod strays {
             )],
             test_harness::collect::rtp_limits()
                 .with_max_au_bytes(ROOMY)
-                .with_source_probation(std::num::NonZeroU8::new(n).unwrap()),
+                .with_source(probation(n)),
         )
     }
 
@@ -2344,8 +2349,7 @@ mod strays {
                         capture.config.clone(),
                         transmux::VIDEO_CLOCK_TIMESCALE,
                     )],
-                    test_harness::collect::rtp_limits()
-                        .with_source_probation(std::num::NonZeroU8::new(n).unwrap()),
+                    test_harness::collect::rtp_limits().with_source(probation(n)),
                 );
                 let mut out = Vec::new();
                 for (at, packet) in packets.iter().enumerate() {

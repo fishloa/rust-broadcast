@@ -1,161 +1,345 @@
-//! `SourceSelector`: a source of another SSRC is on probation before it takes
-//! over (RFC 3550 §8.2, §A.1).
+use std::num::{NonZeroU8, NonZeroU16, NonZeroU32, NonZeroUsize};
 
-use core::num::NonZeroU8;
-use rtp_packet::{Admit, MIN_SEQUENTIAL, SourceSelector};
+use broadcast_core::Profile;
+use rtp_packet::{Discarded, SourceLimits, SourceSelector, Verdict};
 
-fn selector(n: u8) -> SourceSelector<(u32, u16)> {
-    SourceSelector::new(NonZeroU8::new(n).expect("non-zero"))
+type Selector = SourceSelector<(u32, u16)>;
+
+fn limits(probation: u8, silence: u32) -> SourceLimits {
+    SourceLimits::for_profile(Profile::Server)
+        .with_probation(NonZeroU8::new(probation).unwrap())
+        .with_silence(NonZeroU32::new(silence).unwrap())
 }
 
-fn admit(s: &mut SourceSelector<(u32, u16)>, ssrc: u32, seq: u16) -> Admit<(u32, u16)> {
-    s.admit(ssrc, seq, || (ssrc, seq))
-}
-
-#[test]
-fn the_first_packet_is_followed_and_the_same_source_stays() {
-    let mut s = selector(MIN_SEQUENTIAL);
-    assert_eq!(admit(&mut s, 1, 10), Admit::First);
-    assert_eq!(admit(&mut s, 1, 11), Admit::Current);
-    assert_eq!(s.current(), Some(1));
-}
-
-#[test]
-fn a_new_source_takes_over_after_the_probation_and_brings_what_was_held() {
-    for n in 1..=6u8 {
-        let mut s = selector(n);
-        assert_eq!(admit(&mut s, 1, 10), Admit::First);
-        for k in 0..n - 1 {
-            assert_eq!(admit(&mut s, 2, 500 + u16::from(k)), Admit::Held, "{n} {k}");
-            assert_eq!(s.current(), Some(1));
-            assert_eq!(s.on_probation(), usize::from(k) + 1);
+/// One packet; what came out of the selector for it.
+fn admit(s: &mut Selector, ssrc: u32, seq: u16) -> Out {
+    let admission = s.admit(ssrc, seq, || (ssrc, seq));
+    let discarded = admission.discarded;
+    match admission.verdict {
+        Verdict::First | Verdict::Current => Out::Followed(discarded),
+        Verdict::Held => Out::Held(discarded),
+        Verdict::Switch(takeover) => {
+            assert!(takeover.held.iter().all(|&(of, _)| of == takeover.ssrc));
+            assert_eq!(s.current(), Some(takeover.ssrc));
+            Out::Switch(
+                takeover.held.iter().map(|&(_, seq)| seq).collect(),
+                takeover.resumes,
+            )
         }
-        let held: Vec<(u32, u16)> = (0..n).map(|k| (2, 500 + u16::from(k))).collect();
-        assert_eq!(
-            admit(&mut s, 2, 500 + u16::from(n - 1)),
-            Admit::Switch(held)
+        other => panic!("{other:?}"),
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Out {
+    Followed(Vec<Discarded>),
+    Held(Vec<Discarded>),
+    Switch(Vec<u16>, bool),
+}
+
+fn run(s: &mut Selector, ssrc: u32, seqs: impl IntoIterator<Item = u16>) -> Vec<Out> {
+    seqs.into_iter().map(|seq| admit(s, ssrc, seq)).collect()
+}
+
+fn following_one(limits: SourceLimits) -> Selector {
+    let mut s = Selector::new(limits);
+    run(&mut s, 1, 10..14);
+    s
+}
+
+fn packets(discarded: &[Discarded]) -> Vec<(u32, u32)> {
+    discarded.iter().map(|d| (d.ssrc, d.packets)).collect()
+}
+
+#[test]
+fn a_restart_takes_over_after_its_probation_and_loses_nothing() {
+    for n in 1..=5u8 {
+        let mut s = following_one(limits(n, 64));
+        let out = run(
+            &mut s,
+            2,
+            (0..u16::from(n)).map(|k| 65_534u16.wrapping_add(k)),
         );
-        assert_eq!(s.current(), Some(2));
-        assert_eq!(s.on_probation(), 0);
+        let (last, before) = out.split_last().unwrap();
+        assert!(before.iter().all(|o| *o == Out::Held(vec![])), "{n}");
+        let all = (0..u16::from(n))
+            .map(|k| 65_534u16.wrapping_add(k))
+            .collect();
+        assert_eq!(*last, Out::Switch(all, false), "{n}");
     }
 }
 
 #[test]
-fn a_packet_of_the_followed_source_ends_the_probation() {
-    let mut s = selector(3);
-    admit(&mut s, 1, 10);
-    assert_eq!(admit(&mut s, 2, 500), Admit::Held);
-    assert_eq!(admit(&mut s, 2, 501), Admit::Held);
-    assert_eq!(admit(&mut s, 1, 11), Admit::Current);
-    assert_eq!(s.on_probation(), 0);
-    assert_eq!(admit(&mut s, 2, 502), Admit::Held, "starts again");
-    assert_eq!(s.on_probation(), 1);
+fn a_new_source_whose_packets_are_swapped_lost_or_repeated_is_not_held_back() {
+    let swapped: Vec<u16> = (0..40u16).map(|n| n ^ 1).collect();
+    let halved: Vec<u16> = (0..40u16).map(|n| n * 2).collect();
+    let doubled: Vec<u16> = (0..40u16).map(|n| n / 2).collect();
+    for (name, seqs, at) in [
+        ("swapped", swapped, 2),
+        ("lossy", halved, 2),
+        ("doubled", doubled, 4),
+    ] {
+        let mut s = following_one(limits(3, 64));
+        let out = run(&mut s, 2, seqs.iter().copied());
+        let switch = out.iter().position(|o| matches!(o, Out::Switch(..)));
+        assert_eq!(switch, Some(at), "{name}");
+        let mut want: Vec<u16> = seqs[..=at].to_vec();
+        want.sort_unstable();
+        want.dedup();
+        assert_eq!(out[at], Out::Switch(want, false), "{name}");
+    }
 }
 
 #[test]
-fn packets_out_of_sequence_or_of_another_source_start_the_probation_again() {
-    let mut s = selector(3);
-    admit(&mut s, 1, 10);
-    assert_eq!(admit(&mut s, 2, 500), Admit::Held);
-    assert_eq!(admit(&mut s, 2, 502), Admit::Held);
-    assert_eq!(s.on_probation(), 1, "a gap");
-    assert_eq!(admit(&mut s, 2, 502), Admit::Held);
-    assert_eq!(s.on_probation(), 1, "a repeat");
-    assert_eq!(admit(&mut s, 3, 503), Admit::Held);
-    assert_eq!(s.on_probation(), 1, "another source replaces it");
-    assert_eq!(admit(&mut s, 2, 503), Admit::Held);
+fn two_new_sources_in_turn_are_each_on_their_own_probation() {
+    let mut s = following_one(limits(2, 64));
+    assert_eq!(admit(&mut s, 2, 100), Out::Held(vec![]));
+    assert_eq!(admit(&mut s, 3, 900), Out::Held(vec![]));
+    assert_eq!(admit(&mut s, 2, 101), Out::Switch(vec![100, 101], false));
+    for n in 0..500u16 {
+        assert!(matches!(admit(&mut s, 3, 901 + n), Out::Held(_)), "{n}");
+        assert!(matches!(admit(&mut s, 2, 102 + n), Out::Followed(_)), "{n}");
+    }
+}
+
+#[test]
+fn packets_beyond_the_window_do_not_prove_a_source() {
+    let limits = limits(2, 64).with_sequence_window(NonZeroU16::new(5).unwrap());
+    let mut s = following_one(limits);
+    run(&mut s, 2, [100]);
+    assert_eq!(admit(&mut s, 2, 106), Out::Held(vec![]));
+    assert_eq!(admit(&mut s, 2, 95), Out::Switch(vec![95, 100, 106], false));
+}
+
+#[test]
+fn a_silent_source_is_given_up_after_exactly_the_silence_whatever_comes() {
+    for silence in [2u32, 7, 64] {
+        type Sequence = fn(u32) -> (u32, u16);
+        let mixes: [(&str, Sequence); 3] = [
+            ("one source at random", |n| {
+                (2, (n as u16).wrapping_mul(9973))
+            }),
+            ("a new source each time", |n| (n + 10, 5)),
+            ("one packet for ever", |_| (2, 7)),
+        ];
+        for (name, mix) in mixes {
+            let mut s = following_one(limits(2, silence));
+            let mut n = 0;
+            loop {
+                n += 1;
+                let (ssrc, seq) = mix(n);
+                if matches!(admit(&mut s, ssrc, seq), Out::Switch(..)) {
+                    break;
+                }
+                assert!(n < silence, "{name}: still waiting after {n} of {silence}");
+            }
+            assert_eq!(n, silence, "{name}: taken only by the silence");
+        }
+    }
+}
+
+#[test]
+fn the_silence_is_never_less_than_the_probation() {
+    let mut s = following_one(limits(4, 1));
+    let out = run(&mut s, 2, 0..4);
+    assert_eq!(out[3], Out::Switch(vec![0, 1, 2, 3], false));
+    assert!(out[..3].iter().all(|o| matches!(o, Out::Held(_))));
+}
+
+#[test]
+fn the_source_that_sent_most_is_taken_at_the_silence() {
+    let mut s = following_one(limits(4, 6).with_sequence_window(NonZeroU16::MIN));
+    run(&mut s, 2, [10, 20, 30]);
+    run(&mut s, 3, [500]);
+    run(&mut s, 2, [40]);
+    assert_eq!(
+        admit(&mut s, 3, 510),
+        Out::Switch(vec![10, 20, 30, 40], false)
+    );
+    assert_eq!(s.current(), Some(2));
+}
+
+/// `(changes, packets)` of two sources that send in turn, `a` and `b` at a time.
+fn changes(limits: SourceLimits, a: usize, b: usize, rounds: usize) -> (usize, usize) {
+    let mut s = Selector::new(limits);
+    let (mut next, mut changes, mut sent) = ([0u16, 30_000], 0, 0);
+    for _ in 0..rounds {
+        for (source, count) in [a, b].into_iter().enumerate() {
+            for _ in 0..count {
+                let out = admit(&mut s, source as u32 + 1, next[source]);
+                next[source] = next[source].wrapping_add(1);
+                changes += usize::from(matches!(out, Out::Switch(..)));
+                sent += 1;
+            }
+        }
+    }
+    (changes, sent)
+}
+
+#[test]
+fn of_two_streams_in_turn_one_is_soon_followed_for_good() {
+    for a in [1, 2, 3, 4, 7, 20, 60, 127] {
+        for b in [1, 2, 3, 4, 7, 20, 60, 127] {
+            let limits = limits(2, 128);
+            let (after_some, _) = changes(limits, a, b, 40);
+            let (after_many, sent) = changes(limits, a, b, 400);
+            assert!(after_some <= 7, "{a} {b}: {after_some}");
+            if a < 64 && b < 64 {
+                assert_eq!(after_some, after_many, "{a} {b}: settled");
+            }
+            assert!(after_many <= 7 + 2 * sent / 128, "{a} {b}: {after_many}");
+        }
+    }
+    let (often, sent) = changes(limits(2, 128), 1000, 1000, 20);
+    assert!(often <= 7 + 2 * sent / 128, "{often} of {sent}");
+}
+
+#[test]
+fn a_stray_costs_the_followed_source_nothing_and_is_reported() {
+    let mut s = following_one(limits(2, 8));
+    let mut discarded = 0;
+    for n in 0..200u16 {
+        if n % 10 == 0 {
+            assert!(matches!(
+                admit(&mut s, 9, n.wrapping_mul(7919)),
+                Out::Held(_)
+            ));
+        }
+        let Out::Followed(more) = admit(&mut s, 1, 14 + n) else {
+            panic!("{n}");
+        };
+        discarded += packets(&more).iter().map(|&(_, n)| n).sum::<u32>();
+    }
+    assert_eq!(
+        discarded, 20,
+        "each quiet for 8 packets of the followed one"
+    );
+    assert_eq!(s.held_packets(), 0);
+}
+
+#[test]
+fn a_goodbye_lets_the_next_source_in_at_once_and_stops_nothing() {
+    let mut s = following_one(limits(4, 64));
+    assert_eq!(s.bye(1), None);
+    assert_eq!(s.current(), Some(1));
+    assert_eq!(admit(&mut s, 1, 14), Out::Followed(vec![]), "a straggler");
+    assert_eq!(admit(&mut s, 2, 5), Out::Held(vec![]), "it goes on sending");
+    s.bye(1);
+    assert_eq!(admit(&mut s, 2, 6), Out::Switch(vec![5, 6], false));
+    assert_eq!(
+        admit(&mut s, 1, 15),
+        Out::Held(vec![]),
+        "the goodbye is used up"
+    );
+}
+
+#[test]
+fn a_goodbye_of_a_source_on_probation_forgets_it_and_says_so() {
+    let mut s = following_one(limits(2, 64));
+    admit(&mut s, 2, 500);
+    let gone = s.bye(2).unwrap();
+    assert_eq!((gone.ssrc, gone.packets), (2, 1));
+    assert_eq!(s.bye(77), None);
+    assert_eq!(admit(&mut s, 2, 501), Out::Held(vec![]));
+    assert_eq!(admit(&mut s, 2, 502), Out::Switch(vec![501, 502], true));
+}
+
+#[test]
+fn a_source_that_was_followed_before_or_lost_packets_resumes() {
+    let mut s = following_one(limits(2, 64));
+    assert_eq!(run(&mut s, 2, [0, 1])[1], Out::Switch(vec![0, 1], false));
+    let back = run(&mut s, 1, 14..18);
+    assert_eq!(back[3], Out::Switch(vec![14, 15, 16, 17], true));
+
+    let mut s = following_one(limits(2, 64));
+    run(&mut s, 2, [5]);
+    assert_eq!(packets(&[s.bye(2).unwrap()]), [(2, 1)]);
+    let mut s = following_one(limits(3, 64));
+    run(&mut s, 2, [5]);
+    let Out::Held(gone) = admit(&mut s, 2, 40_000) else {
+        panic!();
+    };
+    assert_eq!(packets(&gone), [(2, 1)], "its numbering jumped");
+    let out = run(&mut s, 2, [40_001, 40_002]);
+    assert_eq!(out[1], Out::Switch(vec![40_000, 40_001, 40_002], true));
+}
+
+#[test]
+fn the_memory_is_bounded_and_every_packet_is_accounted_for() {
+    let limits = limits(3, 1000)
+        .with_candidates(NonZeroUsize::new(3).unwrap())
+        .with_held_packets(NonZeroUsize::new(20).unwrap());
+    let mut s = following_one(limits);
+    let (mut sent, mut gone, mut delivered) = (0u32, 0u32, 0usize);
+    let mut random = 88_172_645_463_325_252u64;
+    for n in 0..60_000u32 {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        let ssrc = 2 + (random % 7) as u32;
+        sent += 1;
+        let admission = s.admit(ssrc, n as u16, || (ssrc, n as u16));
+        gone += admission.discarded.iter().map(|d| d.packets).sum::<u32>();
+        match admission.verdict {
+            Verdict::Switch(takeover) => delivered += takeover.held.len(),
+            Verdict::Current => delivered += 1,
+            _ => {}
+        }
+        assert!(s.held_packets() <= 20);
+    }
+    let rest = s.finish();
+    delivered += rest.takeover.map_or(0, |t| t.held.len());
+    gone += rest.discarded.iter().map(|d| d.packets).sum::<u32>();
+    assert_eq!(delivered + gone as usize, sent as usize);
+    assert!(gone > 0 && delivered > 0);
+}
+
+#[test]
+fn the_end_of_the_stream_hands_out_what_was_heard_last() {
+    let mut s = following_one(limits(3, 64));
+    run(&mut s, 3, [70]);
+    run(&mut s, 1, [14]);
+    run(&mut s, 2, [5]);
+    let end = s.finish();
+    let takeover = end.takeover.unwrap();
+    assert_eq!((takeover.ssrc, takeover.held), (2, vec![(2, 5)]));
+    assert_eq!(packets(&end.discarded), [(3, 1)]);
+
+    let mut s = following_one(limits(3, 64));
+    run(&mut s, 2, [5]);
+    run(&mut s, 1, [14]);
+    let end = s.finish();
+    assert!(
+        end.takeover.is_none(),
+        "the followed source was heard after it"
+    );
+    assert_eq!(packets(&end.discarded), [(2, 1)]);
     assert_eq!(s.current(), Some(1));
 }
 
 #[test]
-fn the_sequence_wraps() {
-    let mut s = selector(3);
-    admit(&mut s, 1, 0);
-    assert_eq!(admit(&mut s, 2, u16::MAX - 1), Admit::Held);
-    assert_eq!(admit(&mut s, 2, u16::MAX), Admit::Held);
-    assert_eq!(
-        admit(&mut s, 2, 0),
-        Admit::Switch(vec![(2, u16::MAX - 1), (2, u16::MAX), (2, 0)])
-    );
-}
-
-#[test]
-fn the_item_is_made_only_for_a_packet_that_is_held() {
-    let mut made = 0;
-    let mut selector = SourceSelector::<u8>::new(NonZeroU8::new(2).unwrap());
-    for (ssrc, seq) in [(1, 0), (1, 1), (2, 9)] {
-        selector.admit(ssrc, seq, || {
-            made += 1;
-            0u8
-        });
-    }
-    assert_eq!(made, 1);
-}
-
-#[test]
-fn a_goodbye_of_the_followed_source_lets_the_next_packet_in_at_once() {
-    let mut s = selector(3);
-    admit(&mut s, 1, 10);
-    s.bye(9);
-    assert_eq!(
-        admit(&mut s, 2, 500),
-        Admit::Held,
-        "another source's goodbye"
-    );
-    s.bye(1);
-    assert_eq!(s.current(), None);
-    assert_eq!(s.on_probation(), 0);
-    assert_eq!(admit(&mut s, 3, 7), Admit::First);
-    assert_eq!(s.current(), Some(3));
-}
-
-#[test]
-fn a_goodbye_of_a_source_on_probation_forgets_it() {
-    let mut s = selector(2);
-    admit(&mut s, 1, 10);
+fn reset_forgets_everything_and_says_what_was_held() {
+    let mut s = following_one(limits(2, 64));
     admit(&mut s, 2, 500);
-    s.bye(2);
-    assert_eq!(admit(&mut s, 2, 501), Admit::Held);
+    assert_eq!(packets(&s.reset()), [(2, 1)]);
+    assert_eq!((s.current(), s.held_packets()), (None, 0));
+    assert_eq!(admit(&mut s, 2, 1), Out::Followed(vec![]));
 }
 
 #[test]
-fn reset_forgets_everything() {
-    let mut s = selector(2);
-    admit(&mut s, 1, 10);
-    admit(&mut s, 2, 500);
-    s.reset();
-    assert_eq!((s.current(), s.on_probation()), (None, 0));
-    assert_eq!(admit(&mut s, 2, 1), Admit::First);
-}
-
-#[test]
-fn however_many_sources_it_holds_no_more_than_the_probation() {
-    let probation = 4;
-    let mut s = selector(probation);
-    admit(&mut s, 0, 0);
-    let mut most = 0;
-    for n in 1..100_000u32 {
-        let verdict = admit(&mut s, n, n as u16);
-        assert_eq!(verdict, Admit::Held);
-        most = most.max(s.on_probation());
+fn each_setter_changes_its_field() {
+    let base = SourceLimits::for_profile(Profile::Server);
+    assert_eq!(base.probation.get(), rtp_packet::MIN_SEQUENTIAL);
+    let nz = NonZeroUsize::MIN;
+    let all = [
+        base.with_probation(NonZeroU8::MIN),
+        base.with_sequence_window(NonZeroU16::MIN),
+        base.with_candidates(nz),
+        base.with_held_packets(nz),
+        base.with_silence(NonZeroU32::MIN),
+    ];
+    for (i, a) in all.iter().enumerate() {
+        assert_ne!(*a, base);
+        assert!(all.iter().skip(i + 1).all(|b| a != b));
     }
-    for n in 0..100_000u32 {
-        let _ = admit(&mut s, 7, (n % 5) as u16 * 3);
-        most = most.max(s.on_probation());
-    }
-    assert!(most < usize::from(probation), "{most}");
-}
-
-#[test]
-fn a_hostile_source_that_sends_in_sequence_is_taken_after_exactly_the_probation() {
-    let mut s = selector(4);
-    admit(&mut s, 1, 0);
-    let mut taken = None;
-    for k in 0..10u16 {
-        if let Admit::Switch(held) = admit(&mut s, 2, k) {
-            taken = Some((k, held.len()));
-            break;
-        }
-    }
-    assert_eq!(taken, Some((3, 4)));
 }
