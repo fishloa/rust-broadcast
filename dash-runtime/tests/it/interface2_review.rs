@@ -215,18 +215,22 @@ fn m1_paths_and_references_share_one_canonical_form() {
 /// manifest.
 #[test]
 fn m8_manifest_stores_do_not_reparse_every_held_manifest() {
-    let mut r = rx(base().with_max_objects(100_000), StoreFull::Refuse);
-    let names: Vec<String> = (0..1000).map(|i| format!("s{i}.m4s")).collect();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let body = pl(&refs);
-    let start = std::time::Instant::now();
-    for i in 0..100 {
-        put(&mut r, &format!("/live/p{i}.m3u8"), None, body.as_bytes()).unwrap();
-    }
-    assert!(
-        start.elapsed() < Duration::from_secs(10),
-        "{:?}",
-        start.elapsed()
+    const SEGMENTS: usize = 1000;
+    test_harness::growth::assert_linear(
+        "storing n manifests of 1000 segments each",
+        8,
+        |manifests| {
+            let names: Vec<String> = (0..SEGMENTS).map(|i| format!("s{i}.m4s")).collect();
+            let refs: Vec<&str> = names.iter().map(String::as_str).collect();
+            let body = pl(&refs);
+            let r = rx(base().with_max_objects(100_000), StoreFull::Refuse);
+            (r, body, manifests)
+        },
+        |(mut r, body, manifests)| {
+            for i in 0..manifests {
+                put(&mut r, &format!("/live/p{i}.m3u8"), None, body.as_bytes()).unwrap();
+            }
+        },
     );
 }
 
