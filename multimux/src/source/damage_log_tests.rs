@@ -52,7 +52,7 @@ impl IngestSession for Reports {
 }
 
 #[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
+pub(crate) struct Capture(Arc<Mutex<Vec<u8>>>);
 
 impl Write for Capture {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
@@ -76,12 +76,18 @@ impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Capture {
 }
 
 impl Capture {
-    fn lines(&self) -> Vec<String> {
+    pub(crate) fn all_lines(&self) -> Vec<String> {
         let bytes = self.0.lock().map(|b| b.clone()).unwrap_or_default();
         String::from_utf8_lossy(&bytes)
             .lines()
-            .filter(|l| l.contains("input damage"))
             .map(str::to_string)
+            .collect()
+    }
+
+    fn lines(&self) -> Vec<String> {
+        self.all_lines()
+            .into_iter()
+            .filter(|l| l.contains("input damage"))
             .collect()
     }
 }
@@ -130,7 +136,7 @@ impl Pull {
     }
 }
 
-fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
+pub(crate) fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())

@@ -2075,8 +2075,20 @@ fn spawn_push_outputs(
                     let store = Arc::clone(&store_push);
                     let spec = spec.clone();
                     async move {
+                        let route = store.name().to_string();
+                        let interval = store.damage_log_interval();
                         let init = move || store.init_bytes(crate::route::SPTS_PROGRAM_ID);
-                        crate::push::dashif::run_dashif_push(&spec, trunk, init, cancel).await;
+                        crate::push::dashif::run_dashif_push(
+                            &spec,
+                            trunk,
+                            init,
+                            cancel,
+                            crate::push::dashif::DamageLogging {
+                                route: &route,
+                                interval,
+                            },
+                        )
+                        .await;
                     }
                 }));
             }

@@ -168,7 +168,7 @@ default) as one line with the number of each kind, and what is left when the
 pull ends as a last line; nothing is logged for an interval without reports. A route's `damage_policy` decides what a
 report means: the default counts it and keeps ingesting, and `{"degraded":
 "fail"}` ends that input's run, which the supervisor restarts like any other
-input failure — the origin and its other routes carry on.
+input failure — the origin and its other routes carry on. The policy acts on the `hls_pull` and `smooth_pull` inputs; every other input (`whip` among them) counts and logs its reports, and a strict policy never ends one of them. WHIP packet loss is a degraded `media_unit_dropped` report like an RTSP one. A `dashif_push` output logs the segments it lost before upload the same way (first one at once, then a summary).
 
 ## Reference
 

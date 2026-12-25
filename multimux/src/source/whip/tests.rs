@@ -31,6 +31,62 @@ mod whip_tests {
         }
     }
 
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn rtp_loss_is_damage_reported_not_a_line_in_the_log() {
+        use broadcast_core::Serialize as _;
+        use broadcast_core::damage::{DamageKind, Severity};
+        const PAYLOAD_TYPE: u8 = 96;
+        const SLICE_NAL: [u8; 4] = [0x41, 1, 2, 3];
+        let (log, _guard) = crate::source::damage_log_tests::capture();
+        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
+        for index in 0..50u16 {
+            let packet = rtp_packet::RtpPacket {
+                marker: true,
+                payload_type: PAYLOAD_TYPE,
+                sequence_number: index.wrapping_mul(2).into(),
+                timestamp: u32::from(index) * 3000,
+                ssrc: 7.into(),
+                csrc: vec![],
+                extension: None,
+                padding: None,
+                payload: &SLICE_NAL,
+            };
+            let mut wire = vec![0u8; packet.serialized_len()];
+            packet.serialize_into(&mut wire).expect("packet fits");
+            Stage::feed(&mut session, &wire, stage::Instant::ZERO).expect("feed");
+        }
+        let mut reports = 0;
+        while let Some(event) = Stage::poll(&mut session) {
+            if let SessionEvent::Damage { damage, .. } = event {
+                assert_eq!(damage.kind(), DamageKind::MediaUnitDropped);
+                assert!(damage.severity() == Severity::Degraded);
+                reports += 1;
+            }
+        }
+        assert!(reports > 0, "no damage report for a stream with gaps");
+        assert!(
+            log.all_lines().iter().all(|l| !l.contains("whip: RTP loss")),
+            "{:?}",
+            log.all_lines()
+        );
+    }
+
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
+    #[tokio::test]
+    async fn packets_that_do_not_re_serialize_are_damage_reports() {
+        const PAYLOAD_TYPE: u8 = 96;
+        let spec = TrackSpec::new(TrackId::new(1), timescale(90_000), uncaptured_avc_config());
+        let mut session = WhipIngestSession::from_spec(spec, PAYLOAD_TYPE);
+        session.note_unserialisable(3);
+        let mut reports = 0;
+        while let Some(event) = Stage::poll(&mut session) {
+            reports += usize::from(matches!(event, SessionEvent::Damage { .. }));
+        }
+        assert_eq!(reports, 3);
+    }
+
     use super::super::*;
     use crate::webrtc_session::Resource;
     use test_harness::values::timescale;

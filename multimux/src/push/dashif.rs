@@ -24,6 +24,7 @@ use tokio_util::sync::CancellationToken;
 use crate::clock::{HostClock, SystemHostClock};
 use crate::config::DashifPushSpec;
 use crate::defaults::TRUNK_WAKE_CAP;
+use crate::source::damage_log::DamageLog;
 
 /// The media playlist name when the config gives none.
 const DEFAULT_PLAYLIST_NAME: &str = "media";
@@ -89,6 +90,13 @@ pub(crate) fn sender_config(
     })
 }
 
+/// Where and how often a push logs the segments it lost.
+#[derive(Clone, Copy)]
+pub(crate) struct DamageLogging<'a> {
+    pub(crate) route: &'a str,
+    pub(crate) interval: std::time::Duration,
+}
+
 /// Run one `dashif_push` output over `trunk`, its init segment read from
 /// `init`, until `cancel` fires or an authentication failure stops it.
 pub(crate) async fn run_dashif_push<I>(
@@ -96,6 +104,7 @@ pub(crate) async fn run_dashif_push<I>(
     trunk: Arc<Trunk>,
     init: I,
     cancel: CancellationToken,
+    damage_log: DamageLogging<'_>,
 ) where
     I: Fn() -> Option<Bytes>,
 {
@@ -128,7 +137,7 @@ pub(crate) async fn run_dashif_push<I>(
             return;
         }
     };
-    drive_dashif_push(&client, trunk, init, config, cancel).await;
+    drive_dashif_push(&client, trunk, init, config, cancel, damage_log).await;
 }
 
 /// Drive one Interface-2 push session.
@@ -138,9 +147,11 @@ pub(crate) async fn drive_dashif_push<I>(
     init: I,
     config: SenderConfig,
     cancel: CancellationToken,
+    damage_logging: DamageLogging<'_>,
 ) where
     I: Fn() -> Option<Bytes>,
 {
+    let mut damage_log = DamageLog::default();
     let clock = SystemHostClock::new();
     let now = || broadcast_core::stage::Instant::from_micros(clock.mono_us());
     tracing::info!(
@@ -173,7 +184,13 @@ pub(crate) async fn drive_dashif_push<I>(
                 }
                 other => {
                     if let Some(damage) = other.damage() {
-                        tracing::warn!(?damage, "dashif push: segments lost before upload");
+                        damage_log.note(
+                            damage_logging.route,
+                            "dashif_push",
+                            "segments lost before upload",
+                            &damage,
+                            now(),
+                        );
                     }
                     sender.on_lost();
                 }
@@ -182,6 +199,7 @@ pub(crate) async fn drive_dashif_push<I>(
         while let Some(request) = sender.poll(now()) {
             perform(client, &mut sender, request, &now).await;
         }
+        damage_log.tick(now(), damage_logging.interval);
         log_events(&mut sender);
         let wait = sender
             .next_deadline()

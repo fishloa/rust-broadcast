@@ -32,7 +32,7 @@ pub mod hls_pull;
 pub(crate) mod pull_target;
 pub use pull_target::{PullKind, PullRoute};
 #[cfg(test)]
-mod damage_log_tests;
+pub(crate) mod damage_log_tests;
 pub mod rtmp;
 pub mod rtp_udp;
 pub mod rtsp;

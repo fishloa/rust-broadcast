@@ -720,8 +720,15 @@ async fn flaky(
 }
 
 fn publish(trunk: &std::sync::Arc<media_plane::trunk::Trunk>, count: u32) {
+    publish_range(trunk, 1..=count);
+}
+
+fn publish_range(
+    trunk: &std::sync::Arc<media_plane::trunk::Trunk>,
+    seqs: std::ops::RangeInclusive<u32>,
+) {
     let writer = trunk.segment_writer().expect("segment writer");
-    for seq in 1..=count {
+    for seq in seqs {
         writer
             .publish_segment(media_plane::trunk::SegmentEntry::new(
                 bytes::Bytes::from(vec![seq as u8; 16]),
@@ -766,6 +773,10 @@ async fn review_m10_push_driver_failure_paths_and_end_of_stream() {
                 || Some(bytes::Bytes::from_static(b"init")),
                 config,
                 cancel,
+                crate::push::dashif::DamageLogging {
+                    route: "push",
+                    interval: Duration::from_secs(10),
+                },
             )
             .await;
         })
@@ -1043,4 +1054,63 @@ async fn review3_m2_a_replaced_upload_ends_its_reader_at_once() {
     );
     assert!(rest.is_empty(), "no byte of the second upload: {rest:?}");
     drop((first, second));
+}
+
+/// #5173: a push that keeps losing segments logs the first loss and then one summary, not a
+/// line for each.
+#[tokio::test]
+async fn lost_segments_are_logged_once_and_then_summarised() {
+    let (log, _guard) = crate::source::damage_log_tests::capture();
+    let state = Flaky::default();
+    let (addr, listener) = bind_tcp();
+    let app = axum::Router::new()
+        .fallback(|| async { StatusCode::OK })
+        .with_state(state);
+    let stop = tokio_util::sync::CancellationToken::new();
+    let server = tokio::spawn(crate::origin::serve_hyper_util(listener, app, stop.clone()));
+    let trunk = media_plane::trunk::Trunk::new(
+        crate::source::base_trunk_config().with_segment_capacity(test_harness::values::nz(2)),
+    );
+    let config = crate::push::dashif::sender_config(
+        &crate::config::DashifPushSpec::new(format!("http://{addr}/live")),
+        jiff::Timestamp::from_second(1_765_000_000).unwrap(),
+    )
+    .unwrap();
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let client = crate::source::client_host::http_client().unwrap();
+    let push = {
+        let trunk = std::sync::Arc::clone(&trunk);
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            crate::push::dashif::drive_dashif_push(
+                &client,
+                trunk,
+                || Some(bytes::Bytes::from_static(b"init")),
+                config,
+                cancel,
+                crate::push::dashif::DamageLogging {
+                    route: "push",
+                    interval: Duration::from_secs(3600),
+                },
+            )
+            .await;
+        })
+    };
+    for burst in 0..3u32 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        publish_range(&trunk, burst * 8 + 1..=burst * 8 + 8);
+    }
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    cancel.cancel();
+    push.await.unwrap();
+    stop.cancel();
+    let _ = server.await;
+    let lines = log.all_lines();
+    assert!(
+        lines.iter().all(|l| !l.contains("segments lost before upload") || l.contains("input damage")),
+        "{lines:?}"
+    );
+    let damage: Vec<_> = lines.iter().filter(|l| l.contains("input damage")).collect();
+    assert_eq!(damage.len(), 2, "first loss, then the summary at the end: {lines:?}");
+    assert!(damage[1].contains("end of the pull"), "{damage:?}");
 }
