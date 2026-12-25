@@ -211,6 +211,14 @@ skipped in an RTMP stream, a media section that cannot be played or whose `SETUP
 the server refused (the other sections still play), a malformed RTCP datagram and an arrival-time A/V alignment (once per
 connection), and the HLS fetch failure that made a segment being given up on.
 
+A strict policy sees more on an RTSP line than before. Losses on an RTSP source (each run of
+lost packets and each access unit lost, `DamageKind::MediaUnitDropped`, `Severity::Degraded`) and a
+media section it cannot play (`DamageKind::TrackDropped`) were counted only; they are now
+reports. A caller whose policy fails on `Degraded` therefore ends an RTSP session that played on
+before at the first loss, with `ErrorKind::DamageRefused`. Keep such a line playing with
+`DamagePolicy::with_kind(DamageKind::MediaUnitDropped, Disposition::Report)`; the default policy
+changes nothing.
+
 ## Read-ahead backpressure
 
 A live source arrives at the rate it plays; a recording over HTTP arrives at network speed. Every
