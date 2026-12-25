@@ -90,6 +90,10 @@ tokio = ["broadcast-net/socket2", "dep:tokio", "dep:getrandom", "dep:bytes", "de
 # clock); its seed-derived identifiers use the `crypto` feature's one derivation.
 link = ["crypto"]
 
+[[example]]
+name = "parse_url"
+required-features = ["std"]
+
 [lints]
 workspace = true
 

@@ -33,5 +33,9 @@ default = ["std"]
 std = ["broadcast-common/std", "broadcast-core/std", "mpeg-ts/std", "thiserror/std", "serde?/std"]
 serde = ["dep:serde"]
 
+[[example]]
+name = "receive_sndu"
+required-features = ["std"]
+
 [lints]
 workspace = true

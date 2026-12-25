@@ -37,6 +37,8 @@ broadcast-hls = "0.11"
 Parse a real Apple BipBop media playlist (a committed fixture) and render it back:
 
 ```rust
+# #[cfg(feature = "std")]
+# fn main() {
 use broadcast_common::bounded::{Limit, read_file_bounded_string};
 use broadcast_hls::MediaPlaylist;
 use broadcast_hls::limits::Limits;
@@ -56,6 +58,9 @@ assert!(!playlist.segments.is_empty());
 // to_m3u8 is the symmetric inverse of parse: a second parse equals the first.
 let rendered = playlist.to_m3u8().unwrap();
 assert_eq!(MediaPlaylist::parse(&rendered, &limits).unwrap(), playlist);
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 Build a playlist from fields (`DecimalSeconds` rejects NaN and infinity, `to_m3u8` is fallible):

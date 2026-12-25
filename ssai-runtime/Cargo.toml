@@ -45,5 +45,13 @@ std = ["broadcast-common/std", "broadcast-core/std", "broadcast-hls/std", "thise
 # Derive serde on the public wire/decision types.
 serde = ["dep:serde", "broadcast-common/serde", "broadcast-core/serde", "broadcast-hls/serde"]
 
+[[example]]
+name = "condition_real_cue"
+required-features = ["std"]
+
+[[example]]
+name = "session_playlist"
+required-features = ["std"]
+
 [lints]
 workspace = true

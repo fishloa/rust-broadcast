@@ -45,6 +45,8 @@ Typical users: an SRT ingest or contribution endpoint (`multimux` builds its SRT
 Parse a real `libsrt` KEEPALIVE (captured from `srt-live-transmit` 1.5.5) and write it back byte-for-byte:
 
 ```rust
+# #[cfg(feature = "std")]
+# fn main() {
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use srt_runtime::packet::{ControlPacket, SrtPacket};
 use std::path::Path;
@@ -60,6 +62,9 @@ assert!(matches!(packet, SrtPacket::Control(ControlPacket::KeepAlive(_))));
 let mut out = vec![0u8; packet.serialized_len()];
 packet.serialize_into(&mut out).unwrap();
 assert_eq!(out, bytes);
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 Run a Caller/Listener handshake in memory (no sockets; the bytes one side emits are parsed and fed to the other):

@@ -806,6 +806,7 @@ struct TrackState {
     carried: Vec<Sample>,
     /// Unwrapped 64-bit form of the most recently completed AU's timestamp.
     last_unwrapped: Option<u64>,
+    epoch_near: Option<u64>,
     /// Unwrapped 64-bit form of this track's very first completed AU's
     /// timestamp — the anchor [`RtpStreamDepacketiser::sync_start_decode_times`]
     /// measures this track's RTCP SR offset against.
@@ -871,6 +872,15 @@ struct TrackState {
 }
 
 impl TrackState {
+    fn unwrap(&self, ts: u32) -> u64 {
+        match (self.last_unwrapped, self.epoch_near) {
+            (None, Some(near)) => extend_near(near, ts)
+                .and_then(|placed| u64::try_from(placed).ok())
+                .unwrap_or_else(|| u64::from(ts)),
+            (last, _) => unwrap_ts(last, ts),
+        }
+    }
+
     /// Bytes of the units held until the source shows how it sends fields.
     fn undecided_bytes(&self) -> usize {
         self.undecided.iter().map(|unit| unit.au.data.len()).sum()
@@ -1269,6 +1279,7 @@ impl RtpStreamDepacketiser {
                         unusable: VecDeque::new(),
                         carried: Vec::new(),
                         last_unwrapped: None,
+                        epoch_near: None,
                         first_unwrapped: None,
                         pending: Vec::new(),
                         last_duration: 0,
@@ -1374,7 +1385,7 @@ impl RtpStreamDepacketiser {
     fn anchor(st: &mut TrackState, sr: &SenderReport) {
         let ntp_seconds = f64::from(sr.ntp_msw) + f64::from(sr.ntp_lsw) / NTP_FRACTION_SCALE;
         let reference = match st.cur_ts {
-            Some(cur) => Some(unwrap_ts(st.last_unwrapped, cur)),
+            Some(cur) => Some(st.unwrap(cur)),
             None => st.last_unwrapped,
         };
         st.sr_anchor = Some(SrAnchor {
@@ -1555,8 +1566,12 @@ impl RtpStreamDepacketiser {
         }
     }
 
-    /// End the followed source as at [`Self::flush`], without closing the
-    /// timeline, and follow `takeover` with the packets held of it.
+    /// End the followed source as at [`Self::flush`]: every unit it still
+    /// holds comes out first. The source that takes over follows with the
+    /// packets held of it, its units ordered and timed anew; its first
+    /// timestamp takes the 2^32 epoch nearest the old source's last (as
+    /// `unwrap_ts` always has), so a sender sharing the old clock goes on
+    /// without a step, and the stream's start stays where it was.
     fn take_over(
         st: &mut TrackState,
         loss_events: &mut LossLog,
@@ -1566,14 +1581,22 @@ impl RtpStreamDepacketiser {
         let mut out = Vec::new();
         let mut result = Self::resolve_holes(st, loss_events, track_id, &mut out);
         Self::end_open_unit(st, loss_events, track_id, &mut out, true);
-        result = result.and(Self::deliver_decided(
-            st,
-            loss_events,
-            track_id,
-            &mut out,
-            true,
-        ));
-        let mut samples = derive_dts(st, loss_events, track_id, out, false);
+        result = result
+            .and(Self::deliver_decided(
+                st,
+                loss_events,
+                track_id,
+                &mut out,
+                true,
+            ))
+            .and(Self::drain_pending(st, loss_events, track_id, &mut out));
+        let mut samples = derive_dts(st, loss_events, track_id, out, true);
+        let anchor = st.sr_anchor.take_if(|anchor| anchor.ssrc == takeover.ssrc);
+        let (epoch, first) = (st.last_unwrapped.or(st.epoch_near), st.first_unwrapped);
+        Self::restart_timeline(st, loss_events, track_id);
+        st.sr_anchor = anchor;
+        st.epoch_near = epoch;
+        st.first_unwrapped = first;
         st.marks_ends = st.boundaries.marks_ends().or(st.marks_ends);
         st.boundaries = UnitBoundaries::new();
         if takeover.resumes {
@@ -1599,6 +1622,28 @@ impl RtpStreamDepacketiser {
             Self::anchor(st, &sr);
         }
         Self::hand_out(st, samples, result)
+    }
+
+    /// Forget what the timestamps so far say: the next source's clock has no
+    /// relation to them (RFC 3550 §5.1), so its units are timed as those of a
+    /// stream's start. Units still waiting for a duration are told dropped.
+    /// A takeover then sets `epoch_near` and `first_unwrapped` back, see
+    /// [`Self::take_over`].
+    fn restart_timeline(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId) {
+        for p in st.pending.drain(..) {
+            loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
+                track_id,
+                pts: to_ticks(p.unwrapped_ts),
+            });
+        }
+        st.last_unwrapped = None;
+        st.epoch_near = None;
+        st.first_unwrapped = None;
+        st.sr_anchor = None;
+        st.reordered = false;
+        st.seen_pts.clear();
+        st.au_window = 0;
+        st.min_positive_step = None;
     }
 
     /// Declare every hole the reorder buffer still waits for lost.
@@ -1649,12 +1694,6 @@ impl RtpStreamDepacketiser {
             let mut held = Vec::new();
             Self::deliver_decided(st, loss_events, track_id, &mut held, true)?;
             Self::drain_pending(st, loss_events, track_id, &mut held)?;
-            for p in st.pending.drain(..) {
-                loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
-                    track_id,
-                    pts: to_ticks(p.unwrapped_ts),
-                });
-            }
             st.damaged_ts = None;
             st.unusable.clear();
             st.boundaries = UnitBoundaries::new();
@@ -1662,14 +1701,7 @@ impl RtpStreamDepacketiser {
                 st.boundaries
                     .lost(1, Some(marker || timestamp != hdr.timestamp));
             }
-            st.last_unwrapped = None;
-            st.first_unwrapped = None;
-            st.sr_anchor = None;
-            st.reordered = false;
-            st.seen_pts.clear();
-            st.next_seq = 0;
-            st.au_window = 0;
-            st.min_positive_step = None;
+            Self::restart_timeline(st, loss_events, track_id);
             let mut flushed = derive_dts(st, loss_events, track_id, held, true);
             let result = Self::push_all(st, loss_events, track_id, adm.released, &mut out);
             flushed.extend(derive_dts(st, loss_events, track_id, out, false));
@@ -1782,14 +1814,14 @@ impl RtpStreamDepacketiser {
     /// timestamp still measures the unit before it, when nothing else has yet.
     fn drop_unit(st: &mut TrackState, loss_events: &mut LossLog, track_id: TrackId, ts: u32) {
         if let (None, Some(last)) = (known_duration(st), st.last_unwrapped) {
-            let step = unwrap_ts(st.last_unwrapped, ts).saturating_sub(last);
+            let step = st.unwrap(ts).saturating_sub(last);
             st.last_duration = u32::try_from(step).unwrap_or(0);
         }
         st.lost_a_unit = true;
         if st.damaged_ts.replace(ts) != Some(ts) {
             loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                 track_id,
-                pts: to_ticks(unwrap_ts(st.last_unwrapped, ts)),
+                pts: to_ticks(st.unwrap(ts)),
             });
         }
     }
@@ -1937,7 +1969,7 @@ impl RtpStreamDepacketiser {
             st.lost_a_unit = true;
             loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                 track_id,
-                pts: to_ticks(unwrap_ts(st.last_unwrapped, ts)),
+                pts: to_ticks(st.unwrap(ts)),
             });
         }
     }
@@ -2197,7 +2229,7 @@ impl RtpStreamDepacketiser {
                 st.lost_a_unit = true;
                 loss_events.push_back(RtpLossEvent::DroppedAccessUnit {
                     track_id,
-                    pts: to_ticks(unwrap_ts(st.last_unwrapped, unit.au.timestamp)),
+                    pts: to_ticks(st.unwrap(unit.au.timestamp)),
                 });
             } else {
                 Self::deliver(st, loss_events, track_id, unit, out)?;
@@ -2221,7 +2253,7 @@ impl RtpStreamDepacketiser {
                 au.is_sync = st.parameter_sets.can_start_at(&st.config, &au.data);
                 loss_events.push_back(RtpLossEvent::UnprovenAccessUnitStart {
                     track_id,
-                    pts: to_ticks(unwrap_ts(st.last_unwrapped, au.timestamp)),
+                    pts: to_ticks(st.unwrap(au.timestamp)),
                 });
             } else if au.is_sync && st.lost_a_unit {
                 au.is_sync = st.parameter_sets.are_known_for(&st.config, &au.data);
@@ -2233,7 +2265,7 @@ impl RtpStreamDepacketiser {
         {
             st.declared_duration = declared_au_duration(st.kind, &config, st.clock_rate);
         }
-        let unwrapped = unwrap_ts(st.last_unwrapped, au.timestamp);
+        let unwrapped = st.unwrap(au.timestamp);
         // The wire timestamp is the *presentation* time (RFC 6184 §5.1 /
         // RFC 3640 §3.3.1), and RTP carries no second timestamp from which
         // a decode instant could be recovered. So a step backward means
