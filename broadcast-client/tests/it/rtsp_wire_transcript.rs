@@ -1,5 +1,5 @@
-//! The bytes a session sends in every RTSP scenario it has, pinned to what `origin/main` sent before
-//! RTSP 2.0 existed. A change to the 1.0 path, or a cargo feature that moves a byte of it, shows here.
+//! The bytes a session sends and the events it gives in every RTSP scenario it has, pinned to what
+//! `origin/main` did before RTSP 2.0 existed. A change to the 1.0 path, or a cargo feature that moves a byte of it, shows here.
 //! `REGENERATE_RTSP_WIRE_GOLDEN=1` rewrites the file (never in CI).
 
 use crate::support;
@@ -8,7 +8,7 @@ use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 use broadcast_auth::{Credentials, Verifier};
-use broadcast_client::Action;
+use broadcast_client::{Action, Event};
 use broadcast_core::stage::Instant;
 use support::rtsp_host::{BASE_URL, Host, MediaFixture, SEC, Server, quiet_config};
 
@@ -36,12 +36,47 @@ fn frames() -> Vec<Vec<u8>> {
     fixture().frames().into_iter().take(SOME_FRAMES).collect()
 }
 
-fn render(out: &mut String, name: &str, host: &Host) {
+/// The parts of a Digest header that are random.
+const RANDOM: [&str; 4] = [" nonce=\"", "cnonce=\"", "response=\"", "opaque=\""];
+
+fn masked(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = RANDOM
+        .iter()
+        .filter_map(|name| Some(rest.find(name)? + name.len()))
+        .min()
+    {
+        out.push_str(&rest[..at]);
+        out.push('*');
+        rest = &rest[at..];
+        rest = &rest[rest.find('"').expect("a closing quote")..];
+    }
+    out + rest
+}
+
+fn render_event(out: &mut String, event: &Event) {
+    let Event::Sample { track, sample, .. } = event else {
+        let _ = writeln!(out, "event {event:?}");
+        return;
+    };
+    let _ = writeln!(
+        out,
+        "sample {} dts {:?} pts {:?} {} bytes, sync {}",
+        track.value(),
+        sample.timing.and_then(|t| t.dts()),
+        sample.timing.and_then(|t| t.pts()),
+        sample.data.len(),
+        sample.flags.is_sync
+    );
+}
+
+fn render(out: &mut String, name: &str, host: &mut Host) {
     let _ = writeln!(out, "## {name}");
     for action in &host.actions {
         match action {
             Action::Send { conn, bytes } => {
-                let text = String::from_utf8_lossy(bytes)
+                let text = masked(&String::from_utf8_lossy(bytes))
                     .replace('\r', "\\r")
                     .replace('\n', "\\n");
                 let _ = writeln!(out, "send {conn:?} {text}");
@@ -50,6 +85,10 @@ fn render(out: &mut String, name: &str, host: &Host) {
                 let _ = writeln!(out, "{other:?}");
             }
         }
+    }
+    host.events();
+    for event in &host.history {
+        render_event(out, event);
     }
 }
 
@@ -79,7 +118,11 @@ fn play_with_keepalives(out: &mut String) {
     host.advance_to(40 * SEC);
     host.session.close(ts(host.now));
     host.drain();
-    render(out, "play, keep-alives with GET_PARAMETER, close", &host);
+    render(
+        out,
+        "play, keep-alives with GET_PARAMETER, close",
+        &mut host,
+    );
 }
 
 fn options_keepalive(out: &mut String) {
@@ -90,7 +133,7 @@ fn options_keepalive(out: &mut String) {
     host.connect();
     host.advance_to(20 * SEC);
     host.advance_to(40 * SEC);
-    render(out, "play, keep-alives with OPTIONS refused", &host);
+    render(out, "play, keep-alives with OPTIONS refused", &mut host);
 }
 
 fn basic_auth(out: &mut String) {
@@ -101,7 +144,56 @@ fn basic_auth(out: &mut String) {
         .expect("credentials");
     host.drain();
     host.deliver_all(&frames());
-    render(out, "basic authentication", &host);
+    render(out, "basic authentication", &mut host);
+}
+
+fn digest_auth(out: &mut String) {
+    let verifier = Verifier::digest(
+        USER,
+        PASSWORD,
+        REALM,
+        broadcast_auth::DigestLimits::for_profile(broadcast_core::Profile::Headend),
+        jiff::Timestamp::now,
+    );
+    let mut s = server();
+    s.auth = Some(verifier.expect("OS random source"));
+    s.session_timeout = Some(40);
+    let mut host = Host::new(BASE_URL, quiet_config(), s);
+    host.connect();
+    host.session
+        .set_credentials(Credentials::new(USER, PASSWORD), ts(host.now))
+        .expect("credentials");
+    host.drain();
+    host.deliver_all(&frames());
+    host.advance_to(20 * SEC);
+    host.advance_to(40 * SEC);
+    let conn = host.conn.expect("live");
+    host.session.on_closed(conn, None, ts(host.now));
+    host.drain();
+    host.advance(10 * SEC);
+    let conn = host.conn.expect("reconnected");
+    host.session.on_connected(conn);
+    host.drain();
+    host.session.close(ts(host.now));
+    host.drain();
+    render(out, "Digest, keep-alives, reconnect, close", &mut host);
+}
+
+fn a_401_that_closes(out: &mut String) {
+    let mut host = Host::new(BASE_URL, quiet_config(), basic_server());
+    host.connect();
+    let conn = host.conn.expect("live");
+    host.session.on_closed(conn, None, ts(host.now));
+    host.drain();
+    host.advance(60 * SEC);
+    host.session
+        .set_credentials(Credentials::new(USER, PASSWORD), ts(host.now))
+        .expect("credentials");
+    host.drain();
+    let conn = host.conn.expect("connects with the credentials");
+    host.session.on_connected(conn);
+    host.drain();
+    render(out, "a 401 that closes the connection", &mut host);
 }
 
 fn wrong_credentials(out: &mut String) {
@@ -111,7 +203,7 @@ fn wrong_credentials(out: &mut String) {
         .set_credentials(Credentials::new(USER, "wrong"), ts(host.now))
         .expect("credentials");
     host.drain();
-    render(out, "wrong credentials", &host);
+    render(out, "wrong credentials", &mut host);
 }
 
 fn redirect(out: &mut String) {
@@ -127,7 +219,7 @@ fn redirect(out: &mut String) {
     let conn = host.conn.expect("the redirect's connection");
     host.session.on_connected(conn);
     host.drain();
-    render(out, "301 redirect", &host);
+    render(out, "301 redirect", &mut host);
 }
 
 fn refused_setup(out: &mut String) {
@@ -136,7 +228,7 @@ fn refused_setup(out: &mut String) {
     let mut host = Host::new(BASE_URL, test_harness::client::config(), s);
     host.connect();
     host.deliver_all(&frames());
-    render(out, "one SETUP refused", &host);
+    render(out, "one SETUP refused", &mut host);
 }
 
 fn server_closes_then_reconnects(out: &mut String) {
@@ -151,7 +243,7 @@ fn server_closes_then_reconnects(out: &mut String) {
     host.session.on_connected(conn);
     host.drain();
     host.deliver_all(&frames());
-    render(out, "server closes, reconnect, play again", &host);
+    render(out, "server closes, reconnect, play again", &mut host);
 }
 
 fn describe_not_found(out: &mut String) {
@@ -166,7 +258,7 @@ fn describe_not_found(out: &mut String) {
             host.drain();
         }
     }
-    render(out, "404 on DESCRIBE, backoff", &host);
+    render(out, "404 on DESCRIBE, backoff", &mut host);
 }
 
 fn stall(out: &mut String) {
@@ -176,7 +268,7 @@ fn stall(out: &mut String) {
     for step in 1..=8 {
         host.advance_to(host.now + 5 * SEC * step);
     }
-    render(out, "stall, TEARDOWN and reconnect", &host);
+    render(out, "stall, TEARDOWN and reconnect", &mut host);
 }
 
 fn silent_server(out: &mut String) {
@@ -186,7 +278,7 @@ fn silent_server(out: &mut String) {
     for _ in 0..6 {
         host.advance(10 * SEC);
     }
-    render(out, "silent server, start timeout", &host);
+    render(out, "silent server, start timeout", &mut host);
 }
 
 fn tls_scheme(out: &mut String) {
@@ -197,7 +289,7 @@ fn tls_scheme(out: &mut String) {
     );
     host.connect();
     host.deliver_all(&frames());
-    render(out, "rtsps", &host);
+    render(out, "rtsps", &mut host);
 }
 
 fn chunked(out: &mut String) {
@@ -205,7 +297,7 @@ fn chunked(out: &mut String) {
     host.chunking = support::rtsp_host::Chunking::Cycle(vec![1, 7, 3]);
     host.connect();
     host.deliver_all(&frames());
-    render(out, "answers cut into pieces", &host);
+    render(out, "answers cut into pieces", &mut host);
 }
 
 fn transcript() -> String {
@@ -213,6 +305,8 @@ fn transcript() -> String {
     play_with_keepalives(&mut out);
     options_keepalive(&mut out);
     basic_auth(&mut out);
+    digest_auth(&mut out);
+    a_401_that_closes(&mut out);
     wrong_credentials(&mut out);
     redirect(&mut out);
     refused_setup(&mut out);
@@ -226,7 +320,7 @@ fn transcript() -> String {
 }
 
 #[test]
-fn the_rtsp_1_0_wire_is_what_origin_main_sent() {
+fn what_rtsp_1_0_sends_and_tells_is_what_origin_main_did() {
     let rendered = transcript();
     let path = test_fixtures::path(GOLDEN);
     if std::env::var(REGENERATE_ENV).ok().as_deref() == Some("1") {
