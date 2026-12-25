@@ -11,6 +11,8 @@
 - `origin::MIN_WRITE_BYTES_PER_SEC`: the slowest client the origin keeps writing to (1 KiB/s averaged over `idle_write_timeout_secs`), which bounds a client that reads a byte at a time (#5186).
 ### Fixed
 
+- An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
+- An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.
 - DASH-IF ingest (Interface 1): an upload is released however its request ends. A PUT cancelled after `Begin` was queued but before the reply was read (an HTTP/2 `RST_STREAM`), or whose `Begin` reply timed out, left the representation answering 409 for good (stuck after 12 to 32 cancels); the abort is now armed before `Begin` is queued, is not lost when the job queue is full, and carries the id of its upload, so it never releases a newer upload of the same representation (#5185).
 - An SRT listener route no longer loses the last 120 ms (one latency) of a stream whose Caller closes cleanly, and what SRT gave up on is counted and logged as the route's damage; it was kept in memory and never read (#5187).
 - A long pull whose source renumbers its programmes keeps getting the new ones (#5188). Beyond 64 programmes, the one that has been without tracks longest leaves the route: its last samples are segmented, its recorder is finished, and its Media Sequence Numbers go on if it returns. A programme that loses its tracks for a moment stays on its route.

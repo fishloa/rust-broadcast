@@ -407,6 +407,7 @@ impl Session {
                     self.datagram_effects(now_us);
                 }
                 if !self.auth.is_waiting() {
+                    self.release_sdp_start(now);
                     self.source.on_deadline(Instant::from_micros(now_us));
                 }
                 self.drain_source();
@@ -958,19 +959,11 @@ impl Session {
     }
 
     fn datagram_effects(&mut self, now_us: u64) {
+        self.publish_sdp_output();
         let Some(d) = self.datagram.as_mut() else {
             return;
         };
-        let (events, accepted) = d.take_sdp_output();
         let effects = d.take_effects();
-        self.payload_bytes = self.payload_bytes.saturating_add(accepted);
-        for event in events {
-            self.screen_passthrough(event);
-        }
-        if self.datagram_sdp_active() {
-            let drained = self.buffer.drain();
-            self.events.extend(drained);
-        }
         let Some(conn) = self.live_conn else {
             return;
         };
@@ -995,8 +988,43 @@ impl Session {
         }
     }
 
-    fn datagram_sdp_active(&self) -> bool {
-        self.config.udp.sdp.is_some()
+    /// At the start timeout, release the units an SDP-described RTP session holds back for their
+    /// order or duration: a source that has sent some has started, however slow it is.
+    fn release_sdp_start(&mut self, now: Instant) {
+        if let Some(d) = self.datagram.as_mut()
+            && self.source.start_due(now)
+            && d.flush_sdp()
+        {
+            self.source.on_media(0, true, now);
+            self.publish_sdp_output();
+        }
+    }
+
+    /// Publish what an SDP-described RTP session depacketised, after telling the source's status
+    /// and timers of the media that arrived for it.
+    fn publish_sdp_output(&mut self) {
+        if self.config.udp.sdp.is_none() {
+            return;
+        }
+        let Some(d) = self.datagram.as_mut() else {
+            return;
+        };
+        let sampled = d.has_sdp_sample();
+        let (events, accepted) = d.take_sdp_output();
+        if accepted > 0 {
+            self.payload_bytes = self.payload_bytes.saturating_add(accepted);
+            self.source.on_media(
+                usize::try_from(accepted).unwrap_or(usize::MAX),
+                sampled,
+                Instant::from_micros(self.now_us),
+            );
+            self.drain_source();
+        }
+        for event in events {
+            self.screen_passthrough(event);
+        }
+        let drained = self.buffer.drain();
+        self.events.extend(drained);
     }
 
     fn feed_released(&mut self, released: crate::source::datagram::Released, now_us: u64) {
@@ -1897,6 +1925,7 @@ impl Session {
                     let bind = d.bind_action(conn);
                     self.actions.push_back(bind);
                 }
+                self.publish_sdp_output();
             }
             TsAction::Open { .. } => {
                 self.redirect_count = 0;

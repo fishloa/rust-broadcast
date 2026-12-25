@@ -126,7 +126,7 @@ impl RtpUdpRoute {
             String::from_utf8(sdp).map_err(|e| MultimuxError::Sdp(format!("parse: {e}").into()))?,
         );
         crate::source::udp::apply_socket_options(&mut config, &self.socket)?;
-        Ok(config)
+        Ok(config.with_timeouts(self.timeouts))
     }
 }
 
@@ -291,6 +291,52 @@ mod tests {
             .expect("a cancelled run must stop")
             .expect("run task");
         (seen, ended)
+    }
+
+    /// #5181: the session gave a healthy stream up at every start timeout.
+    #[tokio::test]
+    async fn a_healthy_stream_plays_on_one_socket_past_the_start_timeout() {
+        const START_TIMEOUT: Duration = Duration::from_secs(1);
+        const PICTURE_EVERY: Duration = Duration::from_millis(40);
+        const PICTURES: u16 = 75;
+        const TICKS_PER_PICTURE: u32 = 3600;
+        let socket = UdpSocket::bind("127.0.0.1:0").await.expect("bind");
+        let addr = socket.local_addr().expect("local addr");
+        let route = RtpUdpRoute::with_socket("cam-udp", sdp_body(), socket)
+            .with_timeouts(crate::source::default_timeouts().with_connect(START_TIMEOUT));
+        let handle = route_handle();
+        let cancel = CancellationToken::new();
+        let mut run = tokio::spawn({
+            let handle = std::sync::Arc::clone(&handle);
+            let cancel = cancel.clone();
+            async move { run_rtp_udp(&route, trunk_config(), handshake(), &handle, cancel).await }
+        });
+        let trunk = tokio::time::timeout(TRUNK_WAIT, handle.await_first_trunk())
+            .await
+            .expect("the SDP-declared programme is announced before any packet");
+        let mut cursor = trunk.subscribe_from_backlog();
+        let sender = UdpSocket::bind("127.0.0.1:0").await.expect("bind sender");
+        let start = tokio::time::Instant::now();
+        let mut tick = tokio::time::interval(PICTURE_EVERY);
+        let mut late = 0usize;
+        for n in 0..PICTURES {
+            tokio::select! {
+                ended = &mut run => panic!("ended after {:?}: {ended:?}", start.elapsed()),
+                _ = tick.tick() => {}
+            }
+            let packet = h264_rtp_packet(n, u32::from(n) * TICKS_PER_PICTURE, true, &[0x65, 0xAA]);
+            sender.send_to(&packet, addr).await.expect("send");
+            while let Some(item) = cursor.poll() {
+                late += usize::from(
+                    start.elapsed() > 2 * START_TIMEOUT
+                        && matches!(item, SampleCursorItem::Timed { .. }),
+                );
+            }
+        }
+        assert!(late > 0, "no media after the start timeout");
+        assert!(!run.is_finished());
+        cancel.cancel();
+        run.await.expect("run task");
     }
 
     #[tokio::test]

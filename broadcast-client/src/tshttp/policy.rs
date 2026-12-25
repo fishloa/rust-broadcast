@@ -420,6 +420,14 @@ impl TsHttpPolicy {
         self.phase = Phase::Backoff { due: now };
     }
 
+    /// Whether [`Self::on_deadline_with`] gives the connection up at `now` for having produced no
+    /// sample within the start timeout.
+    pub(crate) fn start_due(&self, now: Instant) -> bool {
+        matches!(self.phase, Phase::Awaiting { open_at }
+            if !(self.finite && self.finite_done)
+                && since(now, open_at) >= self.config.start_timeout)
+    }
+
     /// Advance timers, calling `flush` right before a terminal start/stall
     /// decision (T6, T12). `flush` finishes the host's demuxer, appends its
     /// events to the queue it is given and returns whether it produced a
@@ -445,10 +453,7 @@ impl TsHttpPolicy {
             }
             return;
         }
-        if let Phase::Awaiting { open_at } = self.phase
-            && !(self.finite && self.finite_done)
-            && since(now, open_at) >= self.config.start_timeout
-        {
+        if self.start_due(now) {
             self.flush_via(&mut flush, now);
             if matches!(self.phase, Phase::Playing) {
                 self.actions.push_back(Action::Abort);
