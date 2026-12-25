@@ -643,12 +643,23 @@ pub struct ReadAt {
     pub source: ReadSource,
 }
 
-/// Where the search for evictable media under one folder stopped.
+/// Where the search for evictable media under one folder stopped: every
+/// media object before `found` (in path order) is known not to be evictable.
 #[derive(Debug)]
 struct Witness {
+    prefix: String,
     found: Option<String>,
     exhausted: bool,
-    flips: u64,
+}
+
+/// The folders above a path, nearest first.
+fn folders_above(path: &str) -> impl Iterator<Item = &str> {
+    let mut rest = path;
+    std::iter::from_fn(move || {
+        let (folder, _) = rest.rsplit_once('/')?;
+        rest = folder;
+        Some(folder)
+    })
 }
 
 #[derive(Debug, Clone)]
@@ -855,6 +866,17 @@ impl Receiver {
         incoming: u64,
         keep: &[String],
     ) -> Result<Vec<String>, Refusal> {
+        self.plan_room_counted(path, incoming, keep, &mut 0)
+    }
+
+    /// [`Self::plan_room`], adding the candidates it looked at to `work`.
+    fn plan_room_counted(
+        &self,
+        path: &str,
+        incoming: u64,
+        keep: &[String],
+        work: &mut u64,
+    ) -> Result<Vec<String>, Refusal> {
         let limits = &self.config.limits;
         let previous = self.objects.get(path).map(|e| e.object.bytes.len() as u64);
         let mut count = self.objects.len() + usize::from(previous.is_none());
@@ -879,12 +901,12 @@ impl Receiver {
             }
         }
         let mut victims: Vec<&String> = Vec::new();
-        let mut chosen: HashSet<&str> = HashSet::new();
-        let mut witnesses: HashMap<&str, Witness> = HashMap::new();
-        let mut flips: u64 = 0;
+        let chosen: std::cell::RefCell<HashSet<&str>> = std::cell::RefCell::new(HashSet::new());
+        let mut witnesses: HashMap<String, Witness> = HashMap::new();
         let mut frontier: u64 = 0;
-        let mut pending: BTreeMap<u64, &String> = BTreeMap::new();
+        let mut ready: BTreeMap<u64, &String> = BTreeMap::new();
         let mut blocked: HashMap<&str, (u64, &String)> = HashMap::new();
+        let mut shielded: HashMap<&str, (u64, &String)> = HashMap::new();
         while !fits(count, bytes) {
             let pinned = |candidate: &str, released: &HashMap<&str, usize>| {
                 let held = self.referenced.get(candidate).copied().unwrap_or(0);
@@ -893,28 +915,40 @@ impl Receiver {
             let evictable = |candidate: &str, released: &HashMap<&str, usize>| {
                 candidate != path
                     && !keep.contains(candidate)
-                    && !chosen.contains(candidate)
+                    && !chosen.borrow().contains(candidate)
                     && self.objects.get(candidate).is_some_and(|e| {
                         e.object.extension.role() == ObjectRole::Manifest
                             || !pinned(candidate, released)
                     })
             };
             let mut victim = None;
-            for (&seq, &candidate) in &pending {
-                if evictable(candidate, &released)
-                    && !self.shields_newer_media(candidate, &mut witnesses, flips, &|p| {
-                        evictable(p, &released)
-                    })
-                {
-                    victim = Some((seq, candidate));
-                    break;
+            let mut demoted: Vec<(u64, &String)> = Vec::new();
+            for (&seq, &candidate) in &ready {
+                *work += 1;
+                if !evictable(candidate, &released) {
+                    continue;
+                }
+                if self.shields_newer_media(candidate, &mut witnesses, work, &|p| {
+                    evictable(p, &released)
+                }) {
+                    demoted.push((seq, candidate));
+                    continue;
+                }
+                victim = Some((seq, candidate));
+                break;
+            }
+            for (seq, candidate) in demoted {
+                ready.remove(&seq);
+                if let Some((folder, _)) = candidate.rsplit_once('/') {
+                    shielded.insert(folder, (seq, candidate));
                 }
             }
             if victim.is_none() {
                 for (&seq, candidate) in self.order.range(frontier..) {
+                    *work += 1;
                     frontier = seq + 1;
                     let name = candidate.as_str();
-                    if name == path || keep.contains(name) || chosen.contains(name) {
+                    if name == path || keep.contains(name) || chosen.borrow().contains(name) {
                         continue;
                     }
                     let Some(entry) = self.objects.get(name) else {
@@ -927,10 +961,12 @@ impl Receiver {
                             victim = Some((seq, candidate));
                             break;
                         }
-                    } else if self.shields_newer_media(name, &mut witnesses, flips, &|p| {
+                    } else if self.shields_newer_media(name, &mut witnesses, work, &|p| {
                         evictable(p, &released)
                     }) {
-                        pending.insert(seq, candidate);
+                        if let Some((folder, _)) = name.rsplit_once('/') {
+                            shielded.insert(folder, (seq, candidate));
+                        }
                     } else {
                         victim = Some((seq, candidate));
                         break;
@@ -940,23 +976,56 @@ impl Receiver {
             let Some((seq, victim)) = victim else {
                 return Err(Refusal::StoreFull);
             };
-            pending.remove(&seq);
+            ready.remove(&seq);
+            let victim_is_media = self
+                .objects
+                .get(victim.as_str())
+                .is_some_and(|e| e.object.extension.role() != ObjectRole::Manifest);
             if let Some(entry) = self.objects.get(victim.as_str()) {
                 for r in &entry.references {
+                    *work += 1;
                     *released.entry(r.as_str()).or_default() += 1;
-                    if let Some(&(blocked_seq, name)) = blocked.get(r.as_str())
-                        && !pinned(r, &released)
-                    {
-                        blocked.remove(r.as_str());
-                        pending.insert(blocked_seq, name);
+                    let unpinned = !pinned(r, &released)
+                        && self
+                            .objects
+                            .get(r.as_str())
+                            .is_some_and(|e| e.object.extension.role() != ObjectRole::Manifest);
+                    if !unpinned {
+                        continue;
+                    }
+                    if let Some((blocked_seq, name)) = blocked.remove(r.as_str()) {
+                        ready.insert(blocked_seq, name);
+                    }
+                    for folder in folders_above(r) {
+                        if let Some(w) = witnesses.get_mut(folder) {
+                            if w.exhausted {
+                                w.exhausted = false;
+                                w.found = Some(r.clone());
+                            } else if w.found.as_ref().is_some_and(|f| r < f) {
+                                w.found = Some(r.clone());
+                            }
+                        }
                     }
                 }
-                flips += u64::from(!entry.references.is_empty());
                 count -= 1;
                 bytes = bytes.saturating_sub(entry.object.bytes.len() as u64);
             }
-            chosen.insert(victim.as_str());
+            chosen.borrow_mut().insert(victim.as_str());
             victims.push(victim);
+            if victim_is_media {
+                for folder in folders_above(victim) {
+                    *work += 1;
+                    let Some(&(shield_seq, manifest)) = shielded.get(folder) else {
+                        continue;
+                    };
+                    if !self.shields_newer_media(manifest, &mut witnesses, work, &|p| {
+                        evictable(p, &released)
+                    }) {
+                        shielded.remove(folder);
+                        ready.insert(shield_seq, manifest);
+                    }
+                }
+            }
         }
         Ok(victims.into_iter().cloned().collect())
     }
@@ -967,14 +1036,14 @@ impl Receiver {
     /// template's segments) goes before it.
     ///
     /// `witnesses` remembers, per folder, how far the media under it was
-    /// searched: media only turns evictable when a victim releases the
-    /// references it held (`flips` counts those), so between two flips the
-    /// search resumes where it stopped.
-    fn shields_newer_media<'a>(
-        &'a self,
-        candidate: &'a str,
-        witnesses: &mut HashMap<&'a str, Witness>,
-        flips: u64,
+    /// searched. Media only turns evictable when a victim releases the last
+    /// reference held to it; the caller moves the witness of its folders back
+    /// to it then.
+    fn shields_newer_media(
+        &self,
+        candidate: &str,
+        witnesses: &mut HashMap<String, Witness>,
+        work: &mut u64,
         evictable: &dyn Fn(&str) -> bool,
     ) -> bool {
         let Some(entry) = self.objects.get(candidate) else {
@@ -994,25 +1063,26 @@ impl Receiver {
         if !newest {
             return false;
         }
-        let state = witnesses.entry(folder).or_insert(Witness {
-            found: None,
-            exhausted: false,
-            flips,
-        });
-        if state.flips != flips {
-            *state = Witness {
-                found: None,
-                exhausted: false,
-                flips,
-            };
+        if !witnesses.contains_key(folder) {
+            witnesses.insert(
+                folder.to_owned(),
+                Witness {
+                    prefix: format!("{folder}/"),
+                    found: None,
+                    exhausted: false,
+                },
+            );
         }
+        let Some(state) = witnesses.get_mut(folder) else {
+            return false;
+        };
         if state.exhausted {
             return false;
         }
-        let prefix = format!("{folder}/");
-        let start = state.found.clone().unwrap_or_else(|| prefix.clone());
+        let start = state.found.clone().unwrap_or_else(|| state.prefix.clone());
         for p in self.media.range(start..) {
-            if !p.starts_with(&prefix) {
+            *work += 1;
+            if !p.starts_with(&state.prefix) {
                 break;
             }
             if evictable(p) {
@@ -1533,7 +1603,16 @@ mod eviction_model {
         }
     }
 
-    const FOLDERS: [&str; 3] = ["/live/a", "/live/b", "/live/a/n"];
+    const FOLDERS: [&str; 8] = [
+        "/live/a",
+        "/live/b",
+        "/live/a/n",
+        "/live/a/n/x",
+        "/live/a/n/y",
+        "/live/c/d/e",
+        "/live/c",
+        "/live/f",
+    ];
 
     fn playlist(refs: &[String]) -> Vec<u8> {
         let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n");
@@ -1558,7 +1637,7 @@ mod eviction_model {
             .with_max_object_bytes(1 << 20);
         let config = ReceiverConfig::new("/live", limits, StoreFull::EvictOldestMedia).unwrap();
         let mut rx = Receiver::new(config);
-        for _ in 0..4 + rng.below(36) {
+        for _ in 0..4 + rng.below(60) {
             let (path, body) = if rng.below(4) == 0 {
                 let refs: Vec<String> = (0..rng.below(6)).map(|_| media_path(rng)).collect();
                 let mut unique = Vec::new();
