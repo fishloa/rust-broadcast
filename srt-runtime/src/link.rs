@@ -294,7 +294,8 @@ pub enum LinkEnd {
     HandshakeTimedOut,
     /// Nothing at all arrived from the connected peer for the peer-idle bound.
     PeerIdle,
-    /// The peer sent `SHUTDOWN` (§3.2.7).
+    /// The peer sent `SHUTDOWN` (§3.2.7), and every packet received before it is delivered or
+    /// reported lost.
     PeerShutdown,
     /// The send key reached the packet count after which its keystream would repeat, and no
     /// refreshed key was confirmed: sending on would reuse keystream, so the link stops.
@@ -781,6 +782,9 @@ pub struct Link {
     counts: LinkCounts,
     refuse_cleartext: bool,
     ended: bool,
+    /// Set by the peer's `SHUTDOWN`: the link sends nothing more, and ends once what it holds is
+    /// delivered at its play time, or at this instant.
+    drain_until_us: Option<u64>,
     /// The earliest instant the next DATA packet may go out; `None` while no DATA packet is
     /// pacing-blocked.
     next_data_send_at_us: Option<u64>,
@@ -857,6 +861,7 @@ impl Link {
             counts: LinkCounts::default(),
             refuse_cleartext: params.refuse_cleartext,
             ended: false,
+            drain_until_us: None,
             next_data_send_at_us: None,
             crypto_passphrase: setup.params.passphrase.clone(),
             tx_keys: KeySet::initial(setup.params.sek.as_deref(), setup.params.salt),
@@ -907,10 +912,20 @@ impl Link {
         self.ended
     }
 
+    /// Whether the peer has sent `SHUTDOWN`. The link has not [ended](Link::is_ended) while it
+    /// still holds packets that wait for their play time (§4.5).
+    pub(crate) fn peer_left(&self) -> bool {
+        self.drain_until_us.is_some()
+    }
+
     /// Room in the send window: fewer than a full flow window of packets are buffered
-    /// unacknowledged (§3.2.1), so the host may hand another payload over.
+    /// unacknowledged (§3.2.1), so the host may hand another payload over. Closed once the peer
+    /// has sent `SHUTDOWN`.
     #[must_use]
     pub fn send_window_open(&self) -> bool {
+        if self.peer_left() {
+            return false;
+        }
         let window = usize::try_from(self.max_flow_window)
             .unwrap_or(usize::MAX)
             .max(1);
@@ -928,10 +943,10 @@ impl Link {
     }
 
     /// The `SHUTDOWN` datagram (§3.2.7) telling the peer this side is leaving. `None` once the
-    /// link has ended: the peer is already gone and has nothing left to be told.
+    /// link has ended or the peer has sent its own: it has nothing left to be told.
     #[must_use]
     pub fn shutdown_datagram(&self, now: Instant) -> Option<Vec<u8>> {
-        if self.ended {
+        if self.ended || self.peer_left() {
             return None;
         }
         shutdown_datagram(
@@ -1207,13 +1222,19 @@ impl Link {
         // Every span here can pass the end of the clock, which the host cannot
         // represent: such a term never fires.
         let span = |from: u64, len: u64| from.checked_add(len);
+        let play = self
+            .tsbpd
+            .next_release_after(self.elapsed(now_us))
+            .and_then(|t| span(self.epoch_us, micros(t)));
+        let floor = now_us.saturating_add(micros(MIN_WAKE));
+        if let Some(until) = self.drain_until_us {
+            return Some(play.map_or(until, |t| t.min(until)).max(floor));
+        }
         let mut at = self
             .receiver
             .next_deadline()
             .and_then(|t| span(self.epoch_us, t.as_micros()));
-        if let Some(t) = self.tsbpd.next_release_after(self.elapsed(now_us)) {
-            at = fold(at, span(self.epoch_us, micros(t)));
-        }
+        at = fold(at, play);
         if let Some(t) = self.sender.next_deadline() {
             at = fold(at, span(self.epoch_us, t.as_micros()));
         }
@@ -1232,7 +1253,7 @@ impl Link {
         }
         // Never a deadline already past, and never a spin: the same 1 ms floor every hosted
         // adapter of this crate keeps.
-        at.map(|at| at.max(now_us.saturating_add(micros(MIN_WAKE))))
+        at.map(|at| at.max(floor))
     }
 
     /// How long until the DATA packet at the front of the queue may go out: `None`
@@ -1253,7 +1274,7 @@ impl Link {
     /// [`Link::poll`] or [`Link::poll_io`].
     pub fn send(&mut self, payload: &[u8], now: Instant) {
         let now_us = now.as_micros();
-        if self.ended || self.key_exhausted {
+        if self.ended || self.key_exhausted || self.peer_left() {
             return;
         }
         self.livecc
@@ -1334,6 +1355,9 @@ impl Link {
         }
         let mut batch = Batch::default();
         self.ingress(datagram, now_us, &mut batch);
+        if self.peer_left() {
+            self.drain(now_us, &mut batch);
+        }
         batch.finish(&mut self.ended)
     }
 
@@ -1346,7 +1370,7 @@ impl Link {
             return Delivered::default();
         }
         let mut batch = Batch::default();
-        if now_us.saturating_sub(self.last_rx_us) >= self.read_idle_us {
+        if !self.peer_left() && now_us.saturating_sub(self.last_rx_us) >= self.read_idle_us {
             batch.end(LinkEnd::PeerIdle);
             return batch.finish(&mut self.ended);
         }
@@ -1485,7 +1509,10 @@ impl Link {
             // A Keep-Alive only tells us the peer is alive (`last_rx_us` is already refreshed);
             // it is not answered.
             ControlPacket::KeepAlive(_) => {}
-            ControlPacket::Shutdown(_) => batch.end(LinkEnd::PeerShutdown),
+            ControlPacket::Shutdown(_) => {
+                self.drain_until_us
+                    .get_or_insert_with(|| now_us.saturating_add(micros(self.tsbpd.delay())));
+            }
             ControlPacket::PeerError(p) => {
                 self.report_counted(CountedCause::PeerError, u64::from(p.error_code), batch);
             }
@@ -1495,6 +1522,25 @@ impl Link {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Deliver what the link still holds after the peer's `SHUTDOWN`: each packet at its play
+    /// time (§4.5), so the last of a stream is not lost with the latency it was waiting out. The
+    /// peer sends nothing more, so a packet that is not due one latency after the `SHUTDOWN` is
+    /// delivered then, and a gap in front of it is reported lost. Nothing is sent: the peer has
+    /// closed (`private/specs-verified/ietf/specs/ietf_draft_sharabayko_srt_01.txt` §4.3).
+    fn drain(&mut self, now_us: u64, batch: &mut Batch) {
+        self.outbound_control.clear();
+        self.outbound_data.clear();
+        let due = self.tsbpd.tick(self.elapsed(now_us));
+        self.release(&due, batch);
+        if self.drain_until_us.is_some_and(|until| now_us >= until) {
+            let rest = self.tsbpd.drain();
+            self.release(&rest, batch);
+            batch.end(LinkEnd::PeerShutdown);
+        } else if self.staged.is_empty() {
+            batch.end(LinkEnd::PeerShutdown);
         }
     }
 
@@ -1605,6 +1651,10 @@ impl Link {
 
     fn tick_engines(&mut self, now_us: u64, batch: &mut Batch) {
         if self.ended {
+            return;
+        }
+        if self.peer_left() {
+            self.drain(now_us, batch);
             return;
         }
         let now = self.elapsed(now_us);
@@ -3195,3 +3245,5 @@ mod retransmit_tests;
 
 #[cfg(test)]
 mod key_lifetime_tests;
+#[cfg(test)]
+mod shutdown_tests;

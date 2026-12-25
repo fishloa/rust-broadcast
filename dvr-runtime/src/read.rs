@@ -108,8 +108,112 @@ impl PeriodPlaylist {
     /// How many of this period's own segments are flagged discontinuous.
     #[must_use]
     pub fn discontinuities(&self) -> u64 {
-        u64::try_from(self.segments.iter().filter(|s| s.discontinuous).count()).unwrap_or(u64::MAX)
+        discontinuous_in(&self.segments)
     }
+
+    /// The segment numbered `seq`. Sequence numbers are contiguous within a
+    /// period.
+    #[must_use]
+    pub fn segment(&self, seq: SegmentSeq) -> Option<&ArchivedSegment> {
+        let first = self.segments.first()?.seq;
+        let index = seq.value().checked_sub(first.value())?;
+        self.segments.get(usize::try_from(index).ok()?)
+    }
+
+    /// The period's summary, `None` while it holds no segment.
+    #[must_use]
+    pub fn summary(&self) -> Option<PeriodSummary> {
+        PeriodSummary::of(&self.segments)
+    }
+
+    /// The summary of the segments numbered `from` and above, `None` when
+    /// there is none.
+    #[must_use]
+    pub fn summary_from(&self, from: SegmentSeq) -> Option<PeriodSummary> {
+        let start = self.segments.partition_point(|s| s.seq < from);
+        PeriodSummary::of(self.segments.get(start..)?)
+    }
+}
+
+fn discontinuous_in(segments: &[ArchivedSegment]) -> u64 {
+    u64::try_from(segments.iter().filter(|s| s.discontinuous).count()).unwrap_or(u64::MAX)
+}
+
+/// What a catch-up playlist's header and window need to know of a run of one
+/// period's segments, in a fixed size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PeriodSummary {
+    /// The period.
+    pub period: PeriodNum,
+    /// The first segment's sequence number.
+    pub first: SegmentSeq,
+    /// The last segment's sequence number.
+    pub last: SegmentSeq,
+    /// The duration of all the segments together.
+    pub duration: Duration,
+    /// The last segment's duration.
+    pub last_duration: Duration,
+    /// The longest segment's duration.
+    pub longest: Duration,
+    /// The duration of one segment that `EXTINF` writes with a fraction, if
+    /// any does (it decides the playlist's `EXT-X-VERSION`).
+    pub fractional: Option<Duration>,
+    /// How many of the segments are flagged discontinuous.
+    pub discontinuities: u64,
+    /// The first init a segment names (fMP4).
+    pub init: Option<ByteRange>,
+}
+
+impl PeriodSummary {
+    fn of(segments: &[ArchivedSegment]) -> Option<Self> {
+        let (first, last) = (segments.first()?, segments.last()?);
+        Some(Self {
+            period: first.period,
+            first: first.seq,
+            last: last.seq,
+            duration: segments
+                .iter()
+                .map(|s| s.duration)
+                .fold(Duration::ZERO, Duration::saturating_add),
+            last_duration: last.duration,
+            longest: segments
+                .iter()
+                .map(|s| s.duration)
+                .max()
+                .unwrap_or_default(),
+            fractional: segments
+                .iter()
+                .map(|s| s.duration)
+                .find(|duration| duration.subsec_nanos() != 0 && has_fraction(*duration)),
+            discontinuities: discontinuous_in(segments),
+            init: segments.iter().find_map(|s| s.init),
+        })
+    }
+
+    /// Whether `seq` is one of the segments summarised.
+    #[must_use]
+    pub fn contains(&self, seq: SegmentSeq) -> bool {
+        (self.first..=self.last).contains(&seq)
+    }
+
+    /// How many segments are summarised.
+    #[must_use]
+    pub fn segments(&self) -> u64 {
+        u64::from(self.last.value().saturating_sub(self.first.value())).saturating_add(1)
+    }
+}
+
+fn has_fraction(duration: Duration) -> bool {
+    MediaPlaylist {
+        segments: vec![broadcast_hls::MediaSegment {
+            duration: broadcast_hls::DecimalSeconds::from_duration(duration),
+            ..Default::default()
+        }],
+        ..Default::default()
+    }
+    .computed_version()
+    .is_some()
 }
 
 /// A tag an archive period never carries.
@@ -139,7 +243,7 @@ impl UnsupportedTag {
 broadcast_core::impl_spec_display!(UnsupportedTag);
 
 /// Why one period's playlist is not a readable archive period.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum PlaylistError {
     /// `broadcast-hls` rejected the playlist text.
@@ -256,7 +360,7 @@ pub enum PlaylistError {
 }
 
 /// Why reading an archived segment's bytes failed.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 #[non_exhaustive]
 pub enum ReadError {
     /// The period's media file no longer exists (retention evicted it).
@@ -638,6 +742,33 @@ impl CatchupSummary {
         Ok(())
     }
 
+    /// Fold the next period into the summary without its segments, as
+    /// [`Self::observe`] over all of them does.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::observe`].
+    pub fn observe_period<G: Copy>(
+        &mut self,
+        period: &PeriodSummary,
+        uris: &impl CatchupUris<G>,
+    ) -> Result<(), broadcast_hls::Error> {
+        let segments = self.segments.saturating_add(period.segments());
+        let sample = |duration| {
+            CatchupSegment::new(period.first, duration).with_init(period.init.map(|span| {
+                InitRef::Archived {
+                    period: period.period,
+                    span,
+                }
+            }))
+        };
+        let mut samples = vec![sample(period.longest)];
+        samples.extend(period.fractional.map(sample));
+        self.observe(&samples, uris)?;
+        self.segments = segments;
+        Ok(())
+    }
+
     /// How many segments were observed.
     #[must_use]
     pub fn segments(&self) -> u64 {
@@ -735,6 +866,7 @@ impl CatchupWriter {
 /// between two passes never lists a segment the header did not account for.
 #[derive(Debug, Default)]
 pub struct CatchupFold {
+    from: Option<SegmentSeq>,
     limit: Option<SegmentSeq>,
     high_water: Option<(SegmentSeq, PeriodNum)>,
     previous: Option<SegmentSeq>,
@@ -754,6 +886,22 @@ impl CatchupFold {
         Self {
             limit,
             ..Self::default()
+        }
+    }
+
+    /// List no segment numbered below `from`: they are folded, so the first
+    /// one listed is marked as [`window`] marks it, and left out.
+    #[must_use]
+    pub fn starting_at(mut self, from: Option<SegmentSeq>) -> Self {
+        self.from = from;
+        self
+    }
+
+    /// Fold a period that lists nothing.
+    pub fn skip(&mut self, period: &PeriodSummary) {
+        if self.high_water.is_none_or(|(seq, _)| period.last > seq) {
+            self.high_water = Some((period.last, period.period));
+            self.previous = Some(period.last);
         }
     }
 
@@ -784,7 +932,10 @@ impl CatchupFold {
                 continue;
             }
             self.high_water = Some((segment.seq, segment.period));
-            out.push(self.follow(CatchupSegment::from(segment)));
+            let followed = self.follow(CatchupSegment::from(segment));
+            if self.lists(segment.seq) {
+                out.push(followed);
+            }
         }
         out
     }
@@ -792,17 +943,26 @@ impl CatchupFold {
     /// Fold the live tail, after every period.
     pub fn live<G: Copy>(&mut self, live: &[LiveSegment<G>]) -> Vec<CatchupSegment<G>> {
         let archive_max = self.archive_max();
-        live.iter()
+        let mut out = Vec::new();
+        for segment in live
+            .iter()
             .filter(|s| archive_max.is_none_or(|max| s.seq > max))
-            .map(|s| {
-                self.follow(CatchupSegment {
-                    seq: s.seq,
-                    duration: s.duration,
-                    discontinuous: s.discontinuous,
-                    init: Some(InitRef::Live(s.init)),
-                })
-            })
-            .collect()
+        {
+            let followed = self.follow(CatchupSegment {
+                seq: segment.seq,
+                duration: segment.duration,
+                discontinuous: segment.discontinuous,
+                init: Some(InitRef::Live(segment.init)),
+            });
+            if self.lists(segment.seq) {
+                out.push(followed);
+            }
+        }
+        out
+    }
+
+    fn lists(&self, seq: SegmentSeq) -> bool {
+        self.from.is_none_or(|from| seq >= from)
     }
 
     fn follow<G>(&mut self, mut segment: CatchupSegment<G>) -> CatchupSegment<G> {

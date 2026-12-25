@@ -297,6 +297,8 @@ pub struct RendezvousHandshake {
     #[cfg(feature = "crypto")]
     km_echo: Option<alloc::vec::Vec<u8>>,
     #[cfg(feature = "crypto")]
+    kek_cache: crate::crypto::KekCache,
+    #[cfg(feature = "crypto")]
     crypto_verified: bool,
     #[cfg(feature = "crypto")]
     keys: Option<crate::key_schedule::StreamKeys>,
@@ -344,6 +346,8 @@ impl RendezvousHandshake {
             crypto_recovered: None,
             #[cfg(feature = "crypto")]
             km_echo: None,
+            #[cfg(feature = "crypto")]
+            kek_cache: crate::crypto::KekCache::new(),
             #[cfg(feature = "crypto")]
             crypto_verified: false,
             #[cfg(feature = "crypto")]
@@ -785,8 +789,7 @@ impl RendezvousHandshake {
         };
         match (&self.config.crypto, parsed.km) {
             (Some(crypto), Some(km)) => {
-                let mut kek_cache = crate::crypto::KekCache::new();
-                match handshake_sm::recover_sek(crypto.passphrase(), &km, &mut kek_cache) {
+                match handshake_sm::recover_sek(crypto.passphrase(), &km, &mut self.kek_cache) {
                     Ok((sek, salt)) => {
                         self.crypto_recovered = Some((sek, salt));
                         let mut contents = alloc::vec![0u8; km.serialized_len()];

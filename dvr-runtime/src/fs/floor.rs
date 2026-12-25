@@ -19,7 +19,7 @@ use std::fs;
 use broadcast_core::range::ByteRange;
 use media_plane::ids::SegmentSeq;
 
-use super::{FsArchive, read_bounded_playlist};
+use super::FsArchive;
 use crate::layout;
 use crate::read::{PlaylistError, ReadError, parse_period_playlist};
 use crate::recover::RecoveredBox;
@@ -98,8 +98,7 @@ impl FsArchive {
         period: PeriodNum,
         cause: PlaylistError,
     ) -> Result<SeqFloor, ReadError> {
-        let path = self.dir.join(layout::playlist_file_name(period));
-        let Ok(data) = read_bounded_playlist(&path, &self.limits.playlist) else {
+        let Ok(data) = self.read_playlist(period) else {
             return Err(cause.into());
         };
         let Some(prefix) = self.longest_valid_prefix(period, &data) else {

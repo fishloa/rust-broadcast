@@ -1431,6 +1431,7 @@ mod catchup_tests {
             streamed_uris(),
             Vec::new(),
             None,
+            None,
             false,
         )
         .await
@@ -1472,6 +1473,73 @@ mod catchup_tests {
         )
         .expect("whole render");
         assert_eq!(chunks.concat(), whole);
+        cleanup(&tmp);
+    }
+
+    async fn playlist_response(route: &Arc<RouteHandle>, window_secs: Option<u64>) -> Response {
+        let resp = catchup_playlist(
+            State(Arc::clone(route)),
+            Query(CatchupPlaylistQuery {
+                window_secs,
+                ..Default::default()
+            }),
+        )
+        .await;
+        assert_eq!(resp.status(), StatusCode::OK);
+        resp
+    }
+
+    /// #5192: a window is streamed period by period like the whole archive,
+    /// so a huge one costs a request no more memory than none.
+    #[tokio::test]
+    async fn a_windowed_catchup_holds_one_period_per_chunk() {
+        use futures_util::StreamExt;
+        let (tmp, route) = long_archive_route("stream-window");
+        let mut bodies = Vec::new();
+        for window_secs in [Some(u64::MAX), Some(99_999_999), None] {
+            let resp = playlist_response(&route, window_secs).await;
+            let mut chunks = resp.into_body().into_data_stream();
+            let mut text = String::new();
+            while let Some(chunk) = chunks.next().await {
+                let chunk = String::from_utf8(chunk.expect("chunk").to_vec()).expect("utf8");
+                assert!(
+                    chunk.matches("#EXTINF").count() <= STREAM_PER_PERIOD as usize,
+                    "{window_secs:?}: a chunk holds more than one period: {chunk}"
+                );
+                text.push_str(&chunk);
+            }
+            bodies.push(text.replace("#EXT-X-PLAYLIST-TYPE:EVENT\n", ""));
+        }
+        assert_eq!(
+            bodies[0].matches("#EXTINF").count(),
+            (STREAM_PERIODS * STREAM_PER_PERIOD) as usize
+        );
+        assert_eq!(bodies[0], bodies[1]);
+        cleanup(&tmp);
+    }
+
+    /// #5192: a client that asks for a playlist and never reads it holds no
+    /// scan permit, however many of them there are.
+    #[tokio::test]
+    async fn clients_that_never_read_hold_no_scan_permit() {
+        use futures_util::StreamExt;
+        let (tmp, route) = long_archive_route("stream-unread");
+        let mut unread = Vec::new();
+        for i in 0..concurrent_scans(&route) * 3 {
+            let window_secs = i.is_multiple_of(2).then_some(99_999_999);
+            let resp = playlist_response(&route, window_secs).await;
+            let mut body = resp.into_body().into_data_stream();
+            for _ in 0..2 {
+                body.next().await.expect("a chunk").expect("read");
+            }
+            unread.push(body);
+        }
+        assert_eq!(
+            scan_permit(&route).available_permits(),
+            concurrent_scans(&route)
+        );
+        let served = catchup_status(&route, "seg-1.m4s").await;
+        assert_eq!(served.0, StatusCode::OK);
         cleanup(&tmp);
     }
 

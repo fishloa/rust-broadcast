@@ -2083,6 +2083,9 @@ pub struct RouteHandle {
     /// The programs of the route this one replaces ([`Self::continue_from`]): each program's
     /// first publication on this route continues their numbering and timeline.
     predecessor: Mutex<HashMap<ProgramId, ProgramContinuation>>,
+    /// The next Media Sequence Number of each program
+    /// [`Self::retire_program`] took off this route, for its return.
+    retired_sequences: Mutex<HashMap<ProgramId, u64>>,
 }
 
 impl RouteHandle {
@@ -2148,6 +2151,7 @@ impl RouteHandle {
             program_notify: tokio::sync::Notify::new(),
             active_publisher: RwLock::new(HashMap::new()),
             predecessor: Mutex::new(HashMap::new()),
+            retired_sequences: Mutex::new(HashMap::new()),
         }
     }
 
@@ -2221,6 +2225,7 @@ impl RouteHandle {
             .map(|(program, serving)| (*program, serving.continuation()))
             .collect();
         *self.predecessor.lock() = continuations;
+        *self.retired_sequences.lock() = old.retired_sequences.lock().clone();
         let mut parked = std::mem::take(&mut *old.archive_predecessors.lock());
         for serving in old.programs.read().values() {
             if let Some(archive) = serving.archive()
@@ -2839,6 +2844,7 @@ impl RouteHandle {
         let lower_bounds: Vec<u64> = archive_predecessor_next
             .into_iter()
             .chain(archive_floors)
+            .chain(self.retired_sequences.lock().get(&program).copied())
             .collect();
         let Some((hls_continuation, epoch)) =
             self.continue_numbering(previous.as_ref(), &lower_bounds, program, &trunk)
@@ -2951,6 +2957,34 @@ impl RouteHandle {
             .is_some_and(|owner| Arc::ptr_eq(owner, trunk));
         if still_owned {
             active.remove(&program);
+        }
+    }
+
+    /// Take `program` off this route when it still serves `trunk`: the ingest
+    /// driver gave the place of a program with no track left to a new one.
+    /// Its recorder goes to the next program of the same archive, or is
+    /// finished by [`Self::settle_archive_predecessors`], and a later
+    /// publication of the same program numbers its segments above these.
+    pub(crate) fn retire_program(&self, program: ProgramId, trunk: &Arc<Trunk>) {
+        self.release_program(program, trunk);
+        let mut programs = self.programs.write();
+        if !programs
+            .get(&program)
+            .is_some_and(|serving| Arc::ptr_eq(&serving.trunk, trunk))
+        {
+            return;
+        }
+        let Some(serving) = programs.remove(&program) else {
+            return;
+        };
+        drop(programs);
+        self.retired_sequences
+            .lock()
+            .insert(program, serving.ll_hls.next_media_sequence().value());
+        if serving.dvr_recording.load(Ordering::SeqCst)
+            && let Some(archive) = serving.archive()
+        {
+            self.archive_predecessors.lock().insert(archive, serving);
         }
     }
 

@@ -2134,3 +2134,97 @@ fn admitted_driver_wrappers_and_reap_clock_retention() {
         "prune_clocks keeps a live session's origin"
     );
 }
+
+fn announce(program: u32, track: u32) -> SessionEvent {
+    SessionEvent::NewProgram {
+        program: ProgramId::new(program),
+        tracks: vec![opaque_track(TrackId::new(track))],
+    }
+}
+
+fn lose_tracks(program: u32) -> SessionEvent {
+    SessionEvent::TracksChanged {
+        program: ProgramId::new(program),
+        tracks: Vec::new(),
+    }
+}
+
+fn two_program_driver(script: Vec<Vec<SessionEvent>>) -> IngestDriver<ScriptedSession> {
+    IngestDriver::new(
+        ScriptedSession::new(script.into_iter().map(FeedOutcome::Events).collect()),
+        IngestConfig::for_test(handshake())
+            .with_trunk(trunk_config())
+            .with_max_programs(nz(2)),
+    )
+}
+
+/// #5188: a program with no track left keeps its `Trunk` until another one
+/// needs its place, and the program idle longest goes first.
+#[test]
+fn a_program_without_tracks_gives_its_place_to_a_new_one() {
+    let mut driver = two_program_driver(vec![
+        vec![announce(1, 1), announce(2, 2)],
+        vec![lose_tracks(2), lose_tracks(1)],
+        vec![announce(3, 3)],
+        vec![announce(4, 4)],
+        vec![announce(5, 5)],
+    ]);
+    let ids = |driver: &IngestDriver<ScriptedSession>| {
+        driver.programs().map(ProgramId::get).collect::<Vec<_>>()
+    };
+
+    driver.feed(b"1", stage::Instant::ZERO);
+    driver.feed(b"2", stage::Instant::ZERO);
+    assert_eq!(ids(&driver), [1, 2], "losing the tracks removes nothing");
+    driver.feed(b"3", stage::Instant::ZERO);
+    assert_eq!(ids(&driver), [1, 3], "2 was idle longest");
+    driver.feed(b"4", stage::Instant::ZERO);
+    assert_eq!(ids(&driver), [3, 4]);
+    assert_eq!(driver.refused_program_count(), 0);
+    driver.feed(b"5", stage::Instant::ZERO);
+    assert_eq!(
+        ids(&driver),
+        [3, 4],
+        "a program with tracks is never displaced"
+    );
+    assert_eq!(driver.refused_program_count(), 1);
+}
+
+/// #5188: tracks lost for a moment leave the program on its `Trunk`, and no
+/// longer the first to go.
+#[test]
+fn a_program_whose_tracks_return_keeps_its_trunk() {
+    let mut driver = two_program_driver(vec![
+        vec![announce(1, 1), announce(2, 2)],
+        vec![lose_tracks(1)],
+        vec![
+            SessionEvent::NewProgram {
+                program: ProgramId::new(1),
+                tracks: Vec::new(),
+            },
+            SessionEvent::TracksChanged {
+                program: ProgramId::new(1),
+                tracks: vec![opaque_track(TrackId::new(9))],
+            },
+        ],
+        vec![announce(3, 3)],
+    ]);
+    driver.feed(b"1", stage::Instant::ZERO);
+    let trunk = Arc::clone(driver.trunk(ProgramId::new(1)).expect("admitted"));
+    driver.feed(b"2", stage::Instant::ZERO);
+    let generation = trunk.track_generation();
+    driver.feed(b"3", stage::Instant::ZERO);
+    assert!(Arc::ptr_eq(
+        &trunk,
+        driver.trunk(ProgramId::new(1)).expect("still admitted")
+    ));
+    assert_eq!(trunk.tracks()[0].track_id, TrackId::new(9));
+    assert_eq!(
+        trunk.track_generation(),
+        generation + 1,
+        "an announcement that names no track restates nothing"
+    );
+    driver.feed(b"4", stage::Instant::ZERO);
+    assert_eq!(driver.refused_program_count(), 1);
+    assert!(driver.trunk(ProgramId::new(1)).is_some());
+}

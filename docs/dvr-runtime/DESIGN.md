@@ -589,7 +589,11 @@ periods. It never creates an archive that does not exist.
 **`FsArchive`** is the blocking read half of one archive. It is opened with `open(root, name, container, limits:
 CacheLimits) -> Self`, which does no I/O, and its methods take `&self`. `period(period)` and `period_is_closed(period)`
 read a single period playlist, `period_init(period)` reads that period's init segment, and `read_init` and `read` fetch
-the bytes of a span or a segment. `find(seq)` searches the newest periods first and answers one of three things (the
+the bytes of a span or a segment. The archive keeps an index entry of a fixed size for every existing period it has read
+(first and last number, durations, discontinuities, init span, or its damage and rebuilt bound), valid while the
+playlist's `(mtime, len, inode)` is unchanged and dropped with the period, so `find(seq)` reads at most the playlist that
+holds the number; without an entry it searches the newest periods first, reading 4 KiB of a period that starts above
+`seq`. It answers one of three things (the
 lookup rule, stated once here and honoured by every caller): `Ok(Some(_))` found; `Ok(None)` the number is provably in
 no period (above every readable period and above the upper bound of every period whose playlist is rejected: the floor
 `SeqFloor::repair` rebuilds for it, since sequence numbers rise with the period number); `Err` some period whose
@@ -597,11 +601,14 @@ playlist cannot be read, or whose damage leaves no provable bound, may hold it. 
 number that was never in it unreachable: a caller serves `Ok(None)` from its live tail (multimux: the live trunk), maps
 `Err` to a 5xx with the cause logged and counted (never a 404, never the live tail), and serves `Some` from disk. `scan()` lists every period, while
 `scan_tail(window: Option<Duration>)` reads only the newest periods covering a trailing window. `seq_floor()` gives the
-highest archived sequence, and `recover_spans(period)` lists a period's boxes for recovery. `cached_periods()` reports the
+highest archived sequence. `survey(window)`, `advance` and `plan_catchup` plan a catch-up playlist from the index, and
+`period_in_passing(period)` reads each listed period for it without displacing a cached one. `recover_spans(period)` lists a period's boxes for recovery. `cached_periods()` reports the
 cache's size.
 
 **`CacheLimits`** is the caller's bound on the parsed-playlist cache: `CacheLimits::for_profile(profile)` with
-`with_entries`/`with_segments`/`with_playlist`. The least recently used playlist is dropped while either bound is exceeded.
+`with_entries`/`with_segments`/`with_playlist`. While either bound is exceeded a playlist is dropped: the least recently
+used of those no request came back to sooner than a walk over the whole archive would, then of the others. The index is
+outside these bounds; it grows with the number of periods.
 
 **`family`** lists the non-default program archives of one route under an archive root:
 
