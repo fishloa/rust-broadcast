@@ -1421,3 +1421,351 @@ fn samples_queued_for_a_removed_track_are_delivered_before_the_removal() {
     assert_eq!(per_track.get(&1), Some(&SAMPLES_PER_TRACK));
     assert_eq!(per_track.get(&3), Some(&SAMPLES_PER_TRACK));
 }
+
+/// What a paced host run produced.
+struct Played {
+    samples: Vec<Emitted>,
+    damage: usize,
+    drained: bool,
+    iterations: u32,
+    busy_peak: u32,
+    peak_queued: usize,
+}
+
+const HOST_BUDGET: u32 = 2_000_000;
+const HOST_BUSY_LIMIT: u32 = 4;
+
+/// Play `bytes` paced, the way a multimux route does: set the clock, act on
+/// the demand, drain, and while the session waits move the clock to the
+/// next due instant (or a millisecond when none is given). Virtual time, so
+/// it ends when the file does or after `run_for` of media time.
+fn play_host(
+    bytes: &[u8],
+    container: StreamContainer,
+    looping: Looping,
+    limits: FileStreamLimits,
+    chunk: usize,
+    run_for: Duration,
+) -> Played {
+    let by_range = matches!(
+        container,
+        StreamContainer::Mp4 | StreamContainer::Matroska
+    );
+    let mut session = StreamingFileSession::new(container, ProgramId::new(0), looping, true, limits);
+    let mut played = Played {
+        samples: Vec::new(),
+        damage: 0,
+        drained: false,
+        iterations: 0,
+        busy_peak: 0,
+        peak_queued: 0,
+    };
+    let (mut at, mut now, mut busy) = (0usize, stage::Instant::ZERO, 0u32);
+    let end = stage::Instant::after_epoch(run_for);
+    while !session.drained() && now < end && played.iterations < HOST_BUDGET {
+        played.iterations += 1;
+        session.on_stage_now(now);
+        let mut acted = false;
+        match session.file_demand() {
+            FileDemand::Bytes => {
+                let stop = (at + chunk).min(bytes.len());
+                let input = if at == stop {
+                    FileInput::Eof
+                } else {
+                    FileInput::Bytes(&bytes[at..stop])
+                };
+                session.feed(input, now).expect("feed");
+                at = stop;
+                acted = true;
+            }
+            FileDemand::BytesAt { offset, len } => {
+                let start = usize::try_from(offset).expect("offset").min(bytes.len());
+                let stop = start.saturating_add(len).min(bytes.len());
+                session
+                    .feed(
+                        FileInput::At {
+                            offset,
+                            bytes: bytes::Bytes::copy_from_slice(&bytes[start..stop]),
+                        },
+                        now,
+                    )
+                    .expect("range");
+                acted = true;
+            }
+            FileDemand::Eof => {
+                session.feed(FileInput::Eof, now).expect("eof");
+                acted = true;
+            }
+            FileDemand::Rewind => {
+                at = 0;
+                if by_range {
+                    session.rewound();
+                } else {
+                    let stop = chunk.min(bytes.len());
+                    session
+                        .feed(FileInput::Bytes(&bytes[..stop]), now)
+                        .expect("rewind feed");
+                    at = stop;
+                }
+                acted = true;
+            }
+            FileDemand::Wait => {}
+            FileDemand::Done => break,
+            _ => {}
+        }
+        let before = (played.samples.len(), played.damage);
+        while let Some(event) = session.poll() {
+            match event {
+                SessionEvent::Damage { .. } => played.damage += 1,
+                other => {
+                    if let Some(item) = emitted(other) {
+                        played.samples.push(item);
+                    }
+                }
+            }
+        }
+        played.peak_queued = played.peak_queued.max(session.queued_sample_bytes());
+        let released = (played.samples.len(), played.damage) != before;
+        let moved = if !acted && !released && !session.drained() {
+            let target = session
+                .next_due()
+                .map_or(now.checked_add(Duration::from_millis(1)).expect("clock"), |due| due.max(now));
+            let moved = target > now;
+            now = target;
+            moved
+        } else {
+            true
+        };
+        busy = if acted || released || moved { 0 } else { busy + 1 };
+        played.busy_peak = played.busy_peak.max(busy);
+        assert!(
+            busy <= HOST_BUSY_LIMIT,
+            "the host spins: {busy} iterations with nothing fed, released or waited ({} samples released)",
+            played.samples.len()
+        );
+    }
+    played.drained = session.drained();
+    played
+}
+
+fn drain_cap(cap: usize) -> FileStreamLimits {
+    limits().with_max_samples_per_drain(std::num::NonZeroUsize::new(cap).expect("cap"))
+}
+
+const LONG_RUN: Duration = Duration::from_secs(3_600);
+
+fn assert_whole(played: &Played, expected: usize, what: &str) {
+    assert!(
+        played.drained,
+        "{what}: stuck after {} samples ({} iterations)",
+        played.samples.len(),
+        played.iterations
+    );
+    assert_eq!(played.samples.len(), expected, "{what}: samples released");
+}
+
+#[test]
+fn a_paced_file_plays_to_its_end_when_a_drain_holds_more_than_its_sample_cap() {
+    let dir = test_fixtures::process::scratch_dir("paced-flv");
+    let path = dir.path().join("av.flv");
+    let big = test_harness::big_media::write_big_flv(
+        &path,
+        &test_fixtures::path("flv/av.flv"),
+        2 * MIB as u64,
+    );
+    let bytes = std::fs::read(&path).expect("read");
+    let expected: u64 = big.samples_per_track.iter().map(|(_, n)| n).sum();
+    assert!(expected > 256 * 2, "the file must pass the default cap");
+    let played = play_host(
+        &bytes,
+        StreamContainer::Flv,
+        Looping::Once,
+        limits(),
+        bytes.len(),
+        LONG_RUN,
+    );
+    assert_whole(&played, usize::try_from(expected).expect("count"), "big flv");
+}
+
+#[test]
+fn every_container_plays_paced_past_the_cap_to_its_end_and_through_one_loop() {
+    let cases: [(&str, StreamContainer); 5] = [
+        ("ts/h264-aac.ts", StreamContainer::MpegTs),
+        ("flv/av.flv", StreamContainer::Flv),
+        ("mp4/progressive/av-prog.mp4", StreamContainer::Mp4),
+        ("ps/ffmpeg-mpeg2video-mp2.ps", StreamContainer::MpegPs),
+        ("mkv/h264-aac.mkv", StreamContainer::Matroska),
+    ];
+    const CAP: usize = 8;
+    for (name, container) in cases {
+        let bytes = test_fixtures::read(name);
+        let total = u64::try_from(bytes.len()).expect("len");
+        let configured = drain_cap(CAP)
+            .with_mp4(
+                transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits())
+                    .with_total_len(Some(total)),
+            )
+            .with_matroska(
+                transmux::matroska_demux::MatroskaDemuxConfig::for_profile(
+                    broadcast_core::Profile::Headend,
+                )
+                .with_limits(test_harness::collect::matroska_limits())
+                .with_total_len(Some(total)),
+            );
+        let once = play_host(
+            &bytes,
+            container,
+            Looping::Once,
+            configured.clone(),
+            bytes.len(),
+            LONG_RUN,
+        );
+        assert!(once.samples.len() > CAP * 4, "{name}: needs more than the cap");
+        assert!(once.drained, "{name}: stuck after {}", once.samples.len());
+        let looped = play_host(
+            &bytes,
+            container,
+            Looping::Passes(2),
+            configured,
+            bytes.len(),
+            LONG_RUN,
+        );
+        assert_whole(&looped, once.samples.len() * 2, name);
+        assert_eq!(looped.damage, 0, "{name}: damage on a real file");
+    }
+}
+
+#[test]
+fn a_paced_mpeg2_program_stream_with_a_low_bitrate_plays_past_the_default_cap() {
+    let dir = test_fixtures::process::scratch_dir("paced-ps");
+    let path = dir.path().join("mpeg2.ps");
+    let big = test_harness::big_media::write_big_ps(
+        &path,
+        &test_fixtures::path("ps/ffmpeg-mpeg2video-mp2.ps"),
+        2 * MIB as u64,
+    );
+    let bytes = std::fs::read(&path).expect("read");
+    let expected: u64 = big.samples_per_track.iter().map(|(_, n)| n).sum();
+    assert!(expected > 256 * 2);
+    let played = play_host(
+        &bytes,
+        StreamContainer::MpegPs,
+        Looping::Once,
+        limits(),
+        bytes.len(),
+        LONG_RUN,
+    );
+    assert!(played.drained, "stuck after {} samples", played.samples.len());
+    assert!(played.samples.len() > 256 * 2);
+}
+
+#[test]
+fn a_session_held_by_the_drain_cap_asks_to_be_polled_again_at_once() {
+    let bytes = test_fixtures::read("ts/h264-aac.ts");
+    let mut session = StreamingFileSession::new(
+        StreamContainer::MpegTs,
+        ProgramId::new(0),
+        Looping::Once,
+        true,
+        drain_cap(4),
+    );
+    session
+        .feed(FileInput::Bytes(&bytes), stage::Instant::ZERO)
+        .expect("feed");
+    session
+        .feed(FileInput::Eof, stage::Instant::ZERO)
+        .expect("eof");
+    let count = |session: &mut StreamingFileSession| {
+        let mut released = 0;
+        while let Some(event) = session.poll() {
+            released += usize::from(matches!(event, SessionEvent::Sample { .. }));
+        }
+        released
+    };
+    assert_eq!(count(&mut session), 1, "only the first sample is due at 0");
+    let later = stage::Instant::from_millis(100_000);
+    session.on_stage_now(later);
+    assert_eq!(count(&mut session), 3, "one drain stops at the cap of 4");
+    assert_eq!(
+        session.next_due(),
+        Some(later),
+        "held by the cap, not by the clock: due now"
+    );
+    assert_eq!(count(&mut session), 4, "the next drain has a fresh budget");
+}
+
+fn one_sample_ts(duration: u32) -> Vec<u8> {
+    let track = data_track(1, vec![timed_sample(1, 0, 0, duration)]);
+    let mut stage = transmux::TsMuxStage::new(
+        Some(transmux::DEFAULT_PSI_INTERVAL),
+        u64::MAX,
+        test_harness::limits::ts_max_pcr_fill(),
+    );
+    let mut bytes = Vec::new();
+    stage
+        .feed(
+            transmux::mux_stage::MuxInput::Track(Box::new(track.spec.clone())),
+            stage::Instant::ZERO,
+        )
+        .expect("announce");
+    stage
+        .feed(
+            transmux::mux_stage::MuxInput::Sample {
+                track: track.spec.track_id,
+                sample: track.samples[0].clone(),
+            },
+            stage::Instant::ZERO,
+        )
+        .expect("sample");
+    stage.finish().expect("finish");
+    while let Some(output) = stage.poll() {
+        if let transmux::mux_stage::MuxOutput::Bytes(chunk) = output {
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    bytes
+}
+
+#[test]
+fn a_looped_file_of_one_sample_without_a_duration_ends_its_loop_with_damage() {
+    let bytes = one_sample_ts(3_600);
+    let played = play_host(
+        &bytes,
+        StreamContainer::MpegTs,
+        Looping::Forever,
+        limits(),
+        bytes.len(),
+        Duration::from_secs(60),
+    );
+    assert!(played.drained, "the loop must end, not run on");
+    assert_eq!(played.samples.len(), 1, "one pass of one sample");
+    assert_eq!(played.damage, 1, "the end of the loop is reported once");
+}
+
+#[test]
+fn a_looped_file_of_one_frame_takes_the_time_of_that_frame_per_pass() {
+    let bytes = test_fixtures::read("mp4/one-frame.mp4");
+    let total = u64::try_from(bytes.len()).expect("len");
+    let configured = limits().with_mp4(
+        transmux::mp4_demux::Mp4DemuxConfig::new(test_harness::isobmff_limits())
+            .with_total_len(Some(total)),
+    );
+    const RUN_SECS: u64 = 20;
+    let played = play_host(
+        &bytes,
+        StreamContainer::Mp4,
+        Looping::Forever,
+        configured,
+        bytes.len(),
+        Duration::from_secs(RUN_SECS),
+    );
+    let per_second = 90_000 / 3_600;
+    let video = played.samples.len();
+    let expected = usize::try_from(RUN_SECS).expect("secs") * per_second;
+    assert!(
+        video <= expected + per_second && video + per_second >= expected,
+        "one frame of 40 ms per pass: {video} passes in {RUN_SECS} s, expected about {expected}"
+    );
+    assert!(played.peak_queued < MIB, "memory stays flat: {}", played.peak_queued);
+    assert_eq!(played.damage, 0);
+}
