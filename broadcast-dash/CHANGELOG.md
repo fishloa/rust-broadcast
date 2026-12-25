@@ -8,11 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
-- `inherit::resolve_segment_info_borrowed` and `BorrowedSegmentInfo`: the effective Segment information with the effective `SegmentTimeline` borrowed from the document, so a check that reads only the timeline's flags does not copy it for each Representation (#5179).
+- `inherit::resolve_segment_info_borrowed`, `BorrowedSegmentInfo` and `Inherited`: the effective Segment information with the `SegmentTimeline`, the `SegmentURL` list, the template strings and the `Initialization`/`RepresentationIndex` URLs borrowed from the document, so a check that only reads them does not copy them for each Representation (#5179).
 
 ### Changed
 
-- `resolve_segment_info` no longer merges the timeline three times per Representation (the per-level inheritance pass was redundant with the final merge); it clones the effective timeline once, as before in its result (#5179).
+- `resolve_segment_info` is built on that resolver and clones each inherited timeline, list or string once, at the end; the per-level inheritance pass and the intermediate copies of a URL list are gone. Its result is unchanged (#5179).
 
 ## [0.5.1] - 2026-12-17
 ### Added

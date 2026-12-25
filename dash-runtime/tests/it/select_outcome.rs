@@ -1,6 +1,7 @@
 //! Which Representations `selection::select` accepts and refuses, over every
 //! public MPD fixture and a set of inheritance conflicts, equals the outcome
-//! recorded from `main` before the timeline was borrowed (#5179).
+//! recorded from `main` before the inherited values were borrowed (#5179),
+//! and so does every Representation's resolved Segment information.
 
 use std::fmt::Write as _;
 use std::path::Path;
@@ -103,6 +104,46 @@ fn conflicts() -> Vec<(String, String)> {
             doc("", &timeline_list, &(rep("a", "") + &rep("b", ""))),
         ),
         (
+            "list_set_inherited_urls".into(),
+            doc("", &list(""), &(rep("a", "") + &rep("b", ""))),
+        ),
+        (
+            "list_period_urls_rep_overrides".into(),
+            doc(&list(""), "", &(rep("a", &list("")) + &rep("b", ""))),
+        ),
+        (
+            "list_set_timeline_rep_duration".into(),
+            doc("", &timeline_list, &(rep("a", &list("")) + &rep("b", ""))),
+        ),
+        (
+            "list_set_duration_rep_timeline".into(),
+            doc("", &list(""), &(rep("a", &timeline_list) + &rep("b", ""))),
+        ),
+        (
+            "list_without_urls".into(),
+            doc(
+                "",
+                "<SegmentList timescale=\"1000\" duration=\"2000\"/>",
+                &rep("a", ""),
+            ),
+        ),
+        (
+            "bad_media_at_set_good_at_rep".into(),
+            doc(
+                "",
+                "<SegmentTemplate timescale=\"1000\" media=\"$Bogus$.m4s\" duration=\"2000\"/>",
+                &(rep("a", "<SegmentTemplate media=\"$Number$.m4s\"/>") + &rep("b", "")),
+            ),
+        ),
+        (
+            "bad_init_at_period_good_at_rep".into(),
+            doc(
+                "<SegmentTemplate timescale=\"1000\" duration=\"2000\" media=\"$Number$.m4s\" initialization=\"$Number$-i.mp4\"/>",
+                "",
+                &(rep("a", "<SegmentTemplate initialization=\"i.mp4\"/>") + &rep("b", "")),
+            ),
+        ),
+        (
             "bad_media_template".into(),
             doc(
                 "",
@@ -141,6 +182,13 @@ fn outcome(name: &str, xml: &[u8], out: &mut String) {
     for pi in 0..mpd.periods.len() {
         let sel = select(&mpd, pi, &Policy::default(), None);
         writeln!(out, "{name} period {pi}: {sel:?}").unwrap();
+        let period = &mpd.periods[pi];
+        for (si, set) in period.adaptation_sets.iter().enumerate() {
+            for (ri, rep) in set.representations.iter().enumerate() {
+                let info = broadcast_dash::inherit::resolve_segment_info(period, set, rep);
+                writeln!(out, "{name} {pi}/{si}/{ri}: {info:?}").unwrap();
+            }
+        }
     }
 }
 
