@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- An `srt://` stream whose sender closes cleanly plays to its end: the packets waiting for their play time, one latency of the stream, are delivered before the session reports the close (#5187, in `srt-runtime`).
 - A Smooth request that stops partway is reported stalled `segment_inactivity_timeout` after its last byte (#5176). The wake was armed once, at the start of the request, so a host that polls only at announced wakes noticed the stall only when something else polled the session. Smooth now shares the HLS and DASH inactivity deadlines and announces the moved deadline when the old one passes.
 - `Action::WakeAt` documents that a host keeps every announced wake until its time, and the `dash_static` and `redirect_retry` examples do so (#5176). They kept only the latest, which can miss a timeout.
 - An RTMP deadline that falls between two microseconds is announced as itself, never rounded down (#5176). A host that polled at the rounded instant got no further wake and the deadline never fired.
