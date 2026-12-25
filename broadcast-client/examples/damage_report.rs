@@ -51,13 +51,9 @@ fn damaged_stream() -> Vec<u8> {
 
 fn main() {
     let bytes = damaged_stream();
-    let mut config = support::config();
     // The default is already "report every skip and keep playing"; set it
     // explicitly so the example shows where the caller's decision lives.
-    config.ts_http = config
-        .ts_http
-        .clone()
-        .with_damage_policy(DamagePolicy::default());
+    let config = support::config().with_damage_policy(DamagePolicy::default());
     let mut session = Session::open(
         Url::parse("http://example/damaged.ts").expect("static url"),
         config,

@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` (#5170); a route's `damage_policy` reaches the client through `Config::damage_policy` as before. A new compatibility epoch of `broadcast-client`, so a minor release.
 ### Added
 
 - An RTSP or SDP-described RTP pull whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band. A section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by name.

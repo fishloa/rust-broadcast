@@ -1040,12 +1040,7 @@ impl Session {
     /// reads the same everywhere: what was queued before it, the report, one fatal
     /// [`Event::Error`], and nothing after.
     fn publish_damage(&mut self, damage: broadcast_core::damage::Damage) {
-        let refused = self
-            .config
-            .damage_policy
-            .admit(damage)
-            .and_then(|damage| self.config.ts_http.damage_policy.admit(damage));
-        match refused {
+        match self.config.damage_policy.admit(damage) {
             Ok(damage) => self.events.push_back(Event::Damage(damage)),
             Err(error) => {
                 self.shut(Instant::from_micros(self.now_us));

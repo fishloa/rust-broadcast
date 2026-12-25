@@ -1,7 +1,6 @@
 //! One damage policy for every source (#5163): the session applies `Config::damage_policy` in one
 //! place to every report, whichever engine made it, and a refused report always reads the same:
-//! the events before it, the report, one fatal `DamageRefused`, and nothing after. Until it is
-//! removed (#5170) `TsHttpConfig::damage_policy` is a second say: the stricter of the two wins.
+//! the events before it, the report, one fatal `DamageRefused`, and nothing after.
 //! It takes both RTSP versions, so it is built with the feature `rtsp2`.
 
 use std::collections::BTreeMap;
@@ -461,22 +460,8 @@ fn on_the_session(config: Config) -> Config {
     config.with_damage_policy(strict())
 }
 
-fn on_the_ts_http_config(mut config: Config) -> Config {
-    config.ts_http = config.ts_http.with_damage_policy(strict());
-    config
-}
-
-fn on_both(config: Config) -> Config {
-    on_the_ts_http_config(on_the_session(config))
-}
-
 #[test]
-fn a_refused_report_ends_every_kind_of_source_the_same_way_wherever_the_policy_is_set() {
-    let places: [(&str, Policy); 3] = [
-        ("Config", &on_the_session),
-        ("TsHttpConfig", &on_the_ts_http_config),
-        ("both", &on_both),
-    ];
+fn a_refused_report_ends_every_kind_of_source_the_same_way() {
     for (name, run) in sources() {
         let lenient = run(&|config| config);
         let first = reports(&lenient)
@@ -491,8 +476,8 @@ fn a_refused_report_ends_every_kind_of_source_the_same_way_wherever_the_policy_i
             })
             .clone();
         assert_eq!(refusals(&lenient), 0, "{name}: the default policy refused");
-        for (place, policy) in places {
-            let events = run(policy);
+        {
+            let events = run(&on_the_session);
             let tail = events.len().saturating_sub(2);
             assert!(
                 matches!(
@@ -505,11 +490,11 @@ fn a_refused_report_ends_every_kind_of_source_the_same_way_wherever_the_policy_i
                         }
                     ] if *report == first
                 ),
-                "{name}, policy on {place}: the run does not end at the first degraded report \
+                "{name}: the run does not end at the first degraded report \
                  {first:?}, it ends with {:?}",
                 events.iter().skip(tail).collect::<Vec<_>>()
             );
-            assert_eq!(refusals(&events), 1, "{name}, policy on {place}");
+            assert_eq!(refusals(&events), 1, "{name}");
             let before = lenient
                 .iter()
                 .position(|e| matches!(e, Event::Damage(d) if *d == first))
@@ -517,7 +502,7 @@ fn a_refused_report_ends_every_kind_of_source_the_same_way_wherever_the_policy_i
             assert_eq!(
                 samples(&events),
                 samples(&lenient[..before]),
-                "{name}, policy on {place}: samples before the report were lost or added"
+                "{name}: samples before the report were lost or added"
             );
         }
     }

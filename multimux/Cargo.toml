@@ -1,6 +1,6 @@
 [package]
 name         = "multimux"
-version      = "0.24.1"
+version      = "0.25.0"
 edition      = "2024"
 rust-version.workspace = true
 license      = "MIT OR Apache-2.0"
@@ -64,7 +64,7 @@ hls-runtime       = { path = "../hls-runtime",   version = "0.18.2", features = 
 dash-runtime      = { path = "../dash-runtime", version = "0.9.2", features = ["server"] }
 # TS-over-HTTP pull policy core (`source::ts_http`): finite/VOD detection and
 # the post-establishment stall decision; the demuxer stays `ts_program`.
-broadcast-client  = { path = "../broadcast-client", version = "0.10.3" }
+broadcast-client  = { path = "../broadcast-client", version = "0.11.0" }
 # Needed directly (not just via hls-runtime/transmux) by `source::hls_pull`
 # to recover `TrackSpec`s from a pulled stream's init segment via
 # `Mp4Demux::unpackage` (the `Unpackage` trait) — issue #663 P3c.

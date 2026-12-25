@@ -201,8 +201,7 @@ Every source publishes what its reader skipped as
 samples around it, and `Config::damage_policy` is one policy for every source:
 `Fail` on a severity ends the session at the report with one fatal
 `ErrorKind::DamageRefused` after the report itself. The session applies it in one
-place, whichever engine made the report. `TsHttpConfig::damage_policy` is a second
-say until it is removed (#5170): the stricter of the two wins.
+place, whichever engine made the report.
 
 Reported: everything a source's engine reports (see each crate's own list), the
 RTP reorder buffer's and TS demuxer's losses on the UDP path, SRT's dropped runs,

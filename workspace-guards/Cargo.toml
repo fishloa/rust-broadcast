@@ -24,7 +24,7 @@ broadcast-cpix = { path = "../broadcast-cpix", version = "0.1.1" }
 broadcast-hls = { path = "../broadcast-hls", version = "0.11.1" }
 broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.1" }
 broadcast-subtitle = { path = "../broadcast-subtitle", version = "0.1.0" }
-broadcast-client = { path = "../broadcast-client", version = "0.10.3" }
+broadcast-client = { path = "../broadcast-client", version = "0.11.0" }
 buffering-runtime = { path = "../buffering-runtime", version = "0.7.1" }
 caption-convert = { path = "../caption-convert", version = "0.11.1" }
 compliance-probe = { path = "../compliance-probe", version = "0.13.2" }
@@ -40,7 +40,7 @@ isobmff = { path = "../isobmff", version = "0.2.2" }
 media-doctor = { path = "../media-doctor", version = "0.20.2", features = ["net"] }
 media-plane = { path = "../media-plane", version = "0.16.2", features = ["std"] }
 mpeg-ps = { path = "../mpeg-ps", version = "0.12.2" }
-multimux = { path = "../multimux", version = "0.24.0" }
+multimux = { path = "../multimux", version = "0.25.0" }
 smooth-runtime = { path = "../smooth-runtime", version = "0.6.2" }
 rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.2" }
 rtsp-runtime = { path = "../rtsp-runtime", version = "0.16.1", features = ["rtsp2"] }

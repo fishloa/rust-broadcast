@@ -3,6 +3,9 @@
 All notable changes to `multimux-cli` will be documented in this file.
 
 ## [Unreleased]
+### Changed
+
+- Builds against `multimux` 0.25 (`broadcast-client` 0.11).
 
 ## [0.22.0] - 2026-12-19
 ### Changed
