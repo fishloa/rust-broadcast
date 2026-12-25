@@ -75,6 +75,7 @@ mod sec_rep_growth;
 mod segment_sequences;
 mod segment_sequences_spec;
 mod segment_sequences_vectors;
+mod select_outcome;
 mod selection;
 mod send_sync;
 #[cfg(feature = "server")]
