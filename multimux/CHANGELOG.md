@@ -10,6 +10,8 @@
 - An RTSP or SDP-described RTP pull whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band. A section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by name.
 ### Fixed
 
+- An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
+- An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.
 - DASH-IF ingest (Interface 1): an upload is released however its request ends. A PUT cancelled after `Begin` was queued but before the reply was read (an HTTP/2 `RST_STREAM`), or whose `Begin` reply timed out, left the representation answering 409 for good (stuck after 12 to 32 cancels); the abort is now armed before `Begin` is queued, is not lost when the job queue is full, and carries the id of its upload, so it never releases a newer upload of the same representation (#5185).
 - An `rtp` input whose fixed SDP is in an RTP mode the client does not read (H.265 `sprop-max-don-diff` above 0 or `tx-mode` other than `SRST`) is a `ConfigInvalid` error again, given up at once, not a connect failure retried for ever.
 - Client-session host loop (`client_host`): a wake that fell between the session's last poll and the clock read that follows it was forgotten without the session being polled, and the session never announces the same deadline twice, so a due RTSP keepalive waited for the next message or the read window. A wake is now dropped only once the session has been polled at or after it (#5140).
