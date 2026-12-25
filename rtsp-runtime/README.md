@@ -243,7 +243,7 @@ while let Some(event) = server.next_event() {
         server.respond(request, DescribeAnswer::new("application/sdp", "v=0\r\n")?, now)?;
     }
 }
-assert!(server.poll().is_some()); // write `ServerAction::Write` to its connection
+assert!(server.poll(now).is_some()); // write `ServerAction::Write` to its connection
 # Ok(())
 # }
 # #[cfg(not(feature = "rtsp2"))]

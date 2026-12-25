@@ -228,7 +228,7 @@ impl Host {
     }
 
     fn write(&mut self) {
-        while let Some(action) = self.server.poll() {
+        while let Some(action) = self.server.poll(self.now()) {
             let (ServerAction::Write { connection, .. }
             | ServerAction::Close(connection)
             | ServerAction::StopReading(connection)

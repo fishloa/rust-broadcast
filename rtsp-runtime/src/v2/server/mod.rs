@@ -232,16 +232,18 @@ impl Server {
 
     // --- Output -------------------------------------------------------------
 
-    /// The next thing the host has to do with a connection.
-    pub fn poll(&mut self) -> Option<ServerAction> {
+    /// The next thing the host has to do with a connection. A client has its time to answer a request of
+    /// the server from the `now` at which the request is taken here, so take a write when it can be written.
+    pub fn poll(&mut self, now: Instant) -> Option<ServerAction> {
         let action = self.actions.pop_front()?;
         match &action {
             ServerAction::Close(connection) => {
                 self.closing.remove(connection);
             }
             ServerAction::Write { connection, .. } => {
-                if let Some(entry) = self.connections.get_mut(connection) {
-                    entry.on_taken();
+                let entry = self.connections.get_mut(connection);
+                if entry.is_some_and(|entry| entry.on_taken(now)) {
+                    self.reschedule(*connection);
                 }
             }
             _ => {}
@@ -884,6 +886,20 @@ impl Server {
             connection,
             bytes: RequestBytes::new(bytes),
         });
+    }
+
+    /// Takes back a write that the host has not taken.
+    fn withdraw(&mut self, connection: ConnectionId, place: u64) {
+        let Some(entry) = self.connections.get_mut(&connection) else {
+            return;
+        };
+        let before = entry.on_withdrawn(place);
+        let is_its_own = |action: &ServerAction| matches!(action, ServerAction::Write { connection: id, .. } if *id == connection);
+        let actions = self.actions.iter().enumerate();
+        let mut writes = actions.filter(|(_, action)| is_its_own(action));
+        if let Some((at, _)) = writes.nth(before) {
+            self.actions.remove(at);
+        }
     }
 
     fn date(&self, now: Instant) -> Option<Date> {

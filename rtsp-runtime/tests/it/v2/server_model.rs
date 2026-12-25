@@ -1159,7 +1159,7 @@ fn replay(pieces: &[&[u8]], host: Host) -> Seen {
     let mut serve = |bench: &mut Bench, seen: &mut Seen| {
         loop {
             seen.actions
-                .extend(core::iter::from_fn(|| bench.server.poll()));
+                .extend(core::iter::from_fn(|| bench.server.poll(bench.now)));
             let Some(event) = bench.server.next_event() else {
                 return;
             };

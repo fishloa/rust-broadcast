@@ -168,7 +168,9 @@ impl Server {
     /// Without a `time` in its reason the client leaves at once: the session ends
     /// ([`SessionEnd::Redirected`]) when it has said yes, and also when it does not answer in time, as
     /// the RFC allows so that nobody gains by not answering, unless the client uses it over another
-    /// connection by then. If it says no the session goes on. With a
+    /// connection by then. One that the host has not [taken](Self::poll) after the whole
+    /// [`response_limit`](super::Rtsp2ServerTimings::response_limit) is taken back
+    /// ([`NoAnswer::NotWritten`]), and the session goes on. If it says no the session goes on. With a
     /// `time` the client tears the session down when that has come; until then the session goes on.
     /// Whether a client that has not done so by then is [ended](Self::terminate) is the host's.
     ///
@@ -338,6 +340,7 @@ impl Server {
         self.check_room(&entry.unanswered, &outline)?;
         let cseq = entry.next_cseq;
         let cseq = cseq.ok_or(ServerError::NumbersUsedUp(connection))?;
+        let write = entry.next_write();
         let date = self.date(now);
         if outline.needs_date && date.is_none() {
             return Err(ServerError::NoWallClock);
@@ -370,7 +373,8 @@ impl Server {
             method: outline.method,
             session: outline.session,
             consequence: outline.consequence,
-            waits_since: now,
+            write,
+            waits_since: None,
             sent_at: now,
         };
         if let Some(entry) = self.connections.get_mut(&connection) {
@@ -482,7 +486,7 @@ impl Server {
             // happened already.
             let waiting = unanswered.get_mut(&cseq);
             if let Some(waiting) = waiting.filter(|w| w.method == ServerMethod::PlayNotify) {
-                waiting.waits_since = now;
+                waiting.waits_since = Some(now);
                 self.reschedule(connection);
             }
             return;
@@ -533,6 +537,17 @@ impl Server {
         let late: Vec<_> = entry.unanswered.extract_if(.., is_late).collect();
         for (_, late) in late {
             let consequence = late.consequence;
+            if late.waits_since.is_none()
+                && matches!(
+                    consequence,
+                    Consequence::EndSession(_) | Consequence::EndConnection
+                )
+            {
+                // Nobody was sent anywhere, and nobody shall be once this has been given up.
+                self.withdraw(connection, late.write);
+                self.tell_unanswered(connection, &late, NoAnswer::NotWritten);
+                continue;
+            }
             // A client that has gone on over another connection has not refused to answer on this one.
             let is_here = match consequence {
                 Consequence::EndSession(session) => self.connection(session) == Some(connection),

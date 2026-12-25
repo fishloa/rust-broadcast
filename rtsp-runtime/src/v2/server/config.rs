@@ -269,10 +269,11 @@ pub struct Rtsp2ServerTimings {
     pub message_timeout: Duration,
     /// How long a connection that has no session may be silent before it is closed.
     pub linger: Duration,
-    /// How long the client may take to answer a request of the server, or to follow an interim answer
+    /// How long the client may take to answer a request of the server, from when the host
+    /// [took it to write it](super::Server::poll), or to follow an interim answer
     /// to a PLAY_NOTIFY up.
     pub response_timeout: Duration,
-    /// How long the answer to a request of the server may take in all, from when the request was sent.
+    /// How long the answer to a request of the server may take in all, from when the host asked for it.
     /// `response_timeout` begins again with an interim answer to a PLAY_NOTIFY and does not go on while
     /// the reading is stopped, and a client can bring about both. This goes on whatever happens.
     pub response_limit: Duration,

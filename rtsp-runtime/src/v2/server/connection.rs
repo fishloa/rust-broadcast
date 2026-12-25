@@ -221,18 +221,22 @@ pub(super) struct Unanswered {
     pub(super) method: ServerMethod,
     pub(super) session: Option<SessionHandle>,
     pub(super) consequence: Consequence,
-    /// From when its time counts.
-    pub(super) waits_since: Instant,
+    /// Its place among the writes of the connection.
+    pub(super) write: u64,
+    /// From when its time counts. `None` while the host has not taken it.
+    pub(super) waits_since: Option<Instant>,
+    /// When the host asked for it.
     pub(super) sent_at: Instant,
 }
 
 impl Unanswered {
-    /// When it has waited too long. While the host was asked to stop reading an answer cannot come, so
+    /// When it has waited too long. While the host has not taken it, and while it was asked to stop reading an answer cannot come, so
     /// only the limit counts, which a client cannot move.
     pub(super) fn due(&self, timings: &Rtsp2ServerTimings, is_stopped: bool) -> Option<Instant> {
         let limit = self.sent_at.checked_add(timings.response_limit);
-        let timeout = self.waits_since.checked_add(timings.response_timeout);
-        timeout
+        let since = self.waits_since;
+        since
+            .and_then(|since| since.checked_add(timings.response_timeout))
             .filter(|_| !is_stopped)
             .into_iter()
             .chain(limit)
@@ -335,8 +339,31 @@ impl Connection {
         }
     }
 
-    pub(super) const fn on_taken(&mut self) {
+    /// The place of the next write.
+    pub(super) const fn next_write(&self) -> u64 {
+        self.written.saturating_add(1)
+    }
+
+    /// The host has taken the next write. Whether it was a request, whose time starts.
+    pub(super) fn on_taken(&mut self, now: Instant) -> bool {
         self.taken = self.taken.saturating_add(1);
+        let mut requests = self.unanswered.values_mut();
+        let request = requests.find(|request| request.write == self.taken);
+        request.is_some_and(|request| {
+            request.waits_since = Some(now);
+            true
+        })
+    }
+
+    /// The write at `place`, which the host has not taken, is taken back. How many are before it.
+    pub(super) fn on_withdrawn(&mut self, place: u64) -> usize {
+        self.written = self.written.saturating_sub(1);
+        self.last_interim -= u64::from(self.last_interim > place);
+        for request in self.unanswered.values_mut() {
+            request.write -= u64::from(request.write > place);
+        }
+        let before = place.saturating_sub(self.taken).saturating_sub(1);
+        usize::try_from(before).unwrap_or(usize::MAX)
     }
 
     /// Whether the host has yet to take a 100. Media and answers do not count: while a stream plays
@@ -419,9 +446,10 @@ impl Connection {
             return;
         };
         for request in self.unanswered.values_mut() {
-            let lost = now.saturating_duration_since(stopped_at.max(request.waits_since));
-            let since = request.waits_since.checked_add(lost);
-            request.waits_since = since.unwrap_or(now);
+            request.waits_since = request.waits_since.map(|since| {
+                let lost = now.saturating_duration_since(stopped_at.max(since));
+                since.checked_add(lost).unwrap_or(now)
+            });
         }
     }
 

@@ -210,7 +210,7 @@
 //! };
 //! assert_eq!(uri.path(), "/movie");
 //! server.respond(request, DescribeAnswer::new("application/sdp", "v=0\r\n")?, now)?;
-//! let Some(ServerAction::Write { connection, bytes, .. }) = server.poll() else {
+//! let Some(ServerAction::Write { connection, bytes, .. }) = server.poll(now) else {
 //!     panic!("an answer to write")
 //! };
 //! assert_eq!(connection, viewer);

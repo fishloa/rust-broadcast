@@ -612,7 +612,7 @@ fn nothing_secret_is_printed() {
     let session = bench.server.sessions().next().unwrap();
     let id = bench.server.session_id(session).unwrap().to_string();
     printed.push_str(&format!("{:?}", bench.server));
-    while let Some(action) = bench.server.poll() {
+    while let Some(action) = bench.server.poll(bench.now) {
         printed.push_str(&format!("{action:?}"));
     }
     bench.send(1, &format!("PLAY {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}"));

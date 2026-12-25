@@ -143,7 +143,7 @@ impl Bench {
     }
 
     fn drain(&mut self) {
-        while let Some(action) = self.server.poll() {
+        while let Some(action) = self.server.poll(self.now) {
             match action {
                 ServerAction::Write {
                     connection, bytes, ..

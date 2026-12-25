@@ -484,6 +484,10 @@ pub enum NoAnswer {
     TimedOut,
     /// The connection ended.
     ConnectionEnded,
+    /// The host did not take an immediate REDIRECT from [`Server::poll`](super::Server::poll) for the
+    /// whole [`response_limit`](super::Rtsp2ServerTimings::response_limit), so it was taken back. Nothing
+    /// has ended.
+    NotWritten,
     /// A TEARDOWN whose answer nobody waits for any more, because more of them followed than
     /// [`Rtsp2ServerLimits::max_unanswered_requests_per_session`](super::Rtsp2ServerLimits::max_unanswered_requests_per_session)
     /// allows. The session it was about is over all the same.
@@ -497,6 +501,7 @@ impl NoAnswer {
         match self {
             Self::TimedOut => "timed out",
             Self::ConnectionEnded => "connection ended",
+            Self::NotWritten => "not written",
             Self::Displaced => "displaced",
         }
     }

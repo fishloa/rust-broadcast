@@ -377,16 +377,18 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   time-progressing media. The engine adds the `Request-Status` number of the last PLAY that succeeded and a scale other
   than 1. OPTIONS, GET_PARAMETER and SET_PARAMETER to a client are optional (Table 7), and there is no use for them here.
 - **Their answers** are paired by number on the connection the request went to, and each request has exactly one outcome,
-  `Answered` with the status or `Unanswered`. No answer within `response_timeout` (§10.4) is `Unanswered`, and the
+  `Answered` with the status or `Unanswered`. No answer within `response_timeout` (§10.4), from when the host took the
+  request out to write it, is `Unanswered`, and the
   connection goes on: closing it would hurt its other sessions, so that is the host's. A 100 gives a PLAY_NOTIFY its whole
   time again, and no other request. Whatever a client does, `response_limit` from when the request was sent is the end:
-  interim answers do not move it, nor does a client that asks so much that the reading is stopped nearly all the time,
+  interim answers do not move it, nor does a host that never writes the request, nor a client that asks so much that the reading is stopped nearly all the time,
   which would put a REDIRECT off for ever otherwise. The RFC has no number for it; the preset has the 60 seconds after
   which §18.49 lets a server give up a session. An answer that is late, comes twice or
   has a wrong number is `Damage`. One in RTSP/1.0 is taken, and reported, because GStreamer has no other.
 - **What the answers change.** A TEARDOWN has ended the session when it is sent, whatever the client says. An immediate
   REDIRECT ends it with the 2xx (§13.10), and also without an answer, as §13.10 allows "against misbehaving clients"; a
-  client that says no keeps it, and so does one that uses it over another connection by then. One with a `time` changes
+  client that says no keeps it, and so does one that uses it over another connection by then. A REDIRECT that the host has
+  not taken out by `response_limit` was never sent, so it is taken back (`NotWritten`) and ends nothing. One with a `time` changes
   nothing: the client tears down when the time has come, and a host that wants to be sure calls `terminate` then. The
   same holds for a whole connection, which the server closes when the client has answered, or did not in time. Its
   sessions are the ones it controls and those that a request names which was received on it and still waits (§13.7.2:

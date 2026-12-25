@@ -72,7 +72,7 @@ impl Host {
     /// The events that are no questions about media, and how many.
     fn drain(&mut self) -> usize {
         self.written.clear();
-        while let Some(action) = self.server.poll() {
+        while let Some(action) = self.server.poll(self.now) {
             match action {
                 ServerAction::Write { bytes, .. } => self.written.extend_from_slice(&bytes),
                 ServerAction::StopReading(_) => self.is_stopped = true,
@@ -177,6 +177,7 @@ fn never_answers() {
             let now = host.now;
             sent += usize::from(host.server.notify(session, notice, now).is_ok());
         }
+        host.drain();
         host.pass(SECOND);
         host.send(&keep_alive);
         host.drain();

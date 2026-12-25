@@ -962,6 +962,7 @@ fn an_answer_counts_once_and_in_time() {
 
     let late = bench.server.notify(session, &ended(&[0]), now).unwrap();
     assert_ne!(first, late);
+    bench.drop_written();
     bench.wait(RESPONSE_TIMEOUT - MOMENT);
     assert_eq!(bench.events(), []);
     bench.wait(MOMENT);
@@ -985,6 +986,7 @@ fn an_interim_answer_gives_a_notice_more_time() {
         .server
         .redirect(session, &elsewhere(in_an_hour()), now)
         .unwrap();
+    bench.drop_written();
     bench.wait(RESPONSE_TIMEOUT - MOMENT);
     bench.reply(1, 0, 100);
     bench.reply(1, 1, 100);
@@ -1420,6 +1422,7 @@ fn a_client_that_never_answers_is_asked_so_much_and_no_more() {
     bench.reply(1, 3, 200);
     let sent = bench.server.redirect_connection(conn(1), &all, now);
     sent.unwrap();
+    bench.drop_written();
     bench.wait(RESPONSE_TIMEOUT);
     assert_eq!(unanswered(&bench.events()).len(), 6);
 }
@@ -1547,6 +1550,87 @@ fn a_session_made_over_tls_is_told_nothing_without() {
     bench.asked(2);
     assert_eq!(bench.ask(2, &keep_alive).status, 200);
     bench.server.notify(session, &ended(&[0]), now).unwrap();
+}
+
+/// A client that reads slowly has its ten seconds from when the host could write to it.
+#[test]
+fn the_time_to_answer_starts_when_the_request_is_taken() {
+    let mut bench = with_clock();
+    let (session, _) = bench.playing(1, 1);
+    let now = bench.now;
+    let request = bench
+        .server
+        .redirect(session, &elsewhere(at_once()), now)
+        .unwrap();
+    bench.wait(Duration::from_secs(11));
+    assert_eq!(bench.events(), []);
+    assert_eq!(bench.asked_one(1).method, "REDIRECT");
+    bench.wait(RESPONSE_TIMEOUT - MOMENT);
+    assert_eq!(bench.events(), []);
+    bench.wait(MOMENT);
+    let events = bench.events();
+    assert_eq!(unanswered(&events), [(request, NoAnswer::TimedOut)]);
+    assert_eq!(ends(&events), [(session, SessionEnd::Redirected)]);
+}
+
+/// Nobody is sent away by a REDIRECT that nobody was sent, and it is not sent later either. The limit of
+/// the caller holds all the same, and everything else that waits is written in its order.
+#[test]
+fn a_redirection_that_was_never_written_is_taken_back() {
+    const LIMIT: Duration = Duration::from_secs(60);
+    for is_whole in [false, true] {
+        let mut bench = with_clock();
+        let (session, id) = bench.playing(1, 1);
+        let stream = bench.server.streams(session)[0].0;
+        let now = bench.now;
+        bench.server.send_rtp(stream, b"one").unwrap();
+        bench.server.notify(session, &updated(), now).unwrap();
+        let redirect = if is_whole {
+            let everybody = ConnectionRedirect::new(at_once());
+            bench.server.redirect_connection(conn(1), &everybody, now)
+        } else {
+            bench.server.redirect(session, &elsewhere(at_once()), now)
+        };
+        bench.server.send_rtp(stream, b"two").unwrap();
+        bench.wait(LIMIT / 2);
+        bench.send(1, &request("DESCRIBE", MOVIE, 6, &id));
+        bench.server.mark_alive(session, bench.now).unwrap();
+        let later = bench.server.notify(session, &updated(), bench.now);
+        bench.wait(LIMIT / 2 - MOMENT);
+        assert_eq!(unanswered(&bench.events()), []);
+        bench.wait(MOMENT);
+        let events = bench.events();
+        let given_up = unanswered(&events);
+        assert_eq!(given_up[1], (redirect.unwrap(), NoAnswer::NotWritten));
+        assert_eq!((given_up.len(), ends(&events)), (2, vec![]));
+        assert_eq!(bench.server.state(session), Some(SessionState::Play));
+
+        let mut taken = Vec::new();
+        while let Some(action) = bench.server.poll(bench.now) {
+            let rtsp_runtime::v2::ServerAction::Write { bytes, .. } = action else {
+                panic!("{action:?}")
+            };
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            taken.push(text.split(' ').next().unwrap().to_owned());
+        }
+        let frame = |text: &str| format!("$\0\0\u{3}{text}");
+        let wanted = [
+            &frame("one"),
+            "PLAY_NOTIFY",
+            &frame("two"),
+            "PLAY_NOTIFY",
+            "RTSP/2.0",
+        ];
+        assert_eq!(taken, wanted);
+        // The one that was asked for later has its time from now.
+        bench.server.mark_alive(session, bench.now).unwrap();
+        bench.wait(RESPONSE_TIMEOUT - MOMENT);
+        assert_eq!(unanswered(&bench.events()), []);
+        bench.wait(MOMENT);
+        let late = unanswered(&bench.events());
+        assert_eq!(late, [(later.unwrap(), NoAnswer::TimedOut)]);
+        assert!(bench.closed.is_empty());
+    }
 }
 
 /// Nor is it by a request for the whole connection, which is about it too, whether the session is
@@ -1840,11 +1924,12 @@ fn no_answer_is_late_that_could_not_be_read() {
     let (session, id) = bench.playing(1, 1);
     let ask = |bench: &mut Bench| {
         let now = bench.now;
-        bench.server.notify(session, &ended(&[0]), now).unwrap()
+        let sent = bench.server.notify(session, &ended(&[0]), now).unwrap();
+        bench.drop_written();
+        sent
     };
     let first = ask(&mut bench);
     bench.wait(Duration::from_secs(4));
-    bench.asked(1);
     let set = request("SET_PARAMETER", MOVIE, 5, &id);
     bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 4"));
     (0..3).for_each(|_| bench.send(1, &set));
@@ -1880,8 +1965,9 @@ fn a_connection_that_owes_an_answer_is_not_idle() {
         .server
         .terminate(session, &at_once(), bench.now)
         .unwrap();
-    bench.wait(Duration::from_secs(30) - MOMENT);
     bench.asked_one(1);
+    bench.wait(Duration::from_secs(30) - MOMENT);
+    assert_eq!(bench.asked(1).0, []);
     assert!(bench.closed.is_empty());
     bench.wait(MOMENT);
     let events = bench.events();
@@ -1901,7 +1987,7 @@ fn a_request_does_not_give_the_session_away() {
         .server
         .terminate(session, &at_once(), now)
         .unwrap_err();
-    let actions: Vec<_> = core::iter::from_fn(|| bench.server.poll()).collect();
+    let actions: Vec<_> = core::iter::from_fn(|| bench.server.poll(bench.now)).collect();
     let events = bench.events();
     let shown = format!("{:?} {actions:?} {:?} {error:?}", bench.server, events);
     assert!(!shown.contains(&id), "{shown}");

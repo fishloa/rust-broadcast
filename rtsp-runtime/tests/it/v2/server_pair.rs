@@ -547,7 +547,7 @@ impl World {
 
     fn hear_server(&mut self) {
         // A question is about the first request without an answer, so the answers come first.
-        while let Some(action) = self.bench.server.poll() {
+        while let Some(action) = self.bench.server.poll(self.bench.now) {
             match action {
                 ServerAction::Write {
                     connection, bytes, ..
@@ -955,7 +955,7 @@ impl World {
             .respond(ticket, answer.unwrap(), now)
             .unwrap();
         // The next requests are answered by the engine, or are the next question.
-        let front = self.bench.server.poll();
+        let front = self.bench.server.poll(self.bench.now);
         if let Some(ServerAction::Write {
             connection, bytes, ..
         }) = front

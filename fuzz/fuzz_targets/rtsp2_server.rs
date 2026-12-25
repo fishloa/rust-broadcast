@@ -397,7 +397,7 @@ impl Run {
 
     fn drain(&mut self) {
         self.actions
-            .extend(core::iter::from_fn(|| self.server.poll()));
+            .extend(core::iter::from_fn(|| self.server.poll(self.now)));
         while let Some(event) = self.server.next_event() {
             if let Some(request) = ticket(&event) {
                 assert!(self.open.insert(request), "asked twice");
