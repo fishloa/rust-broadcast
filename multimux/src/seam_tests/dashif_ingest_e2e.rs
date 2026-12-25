@@ -1006,6 +1006,48 @@ async fn a_client_abort_mid_body_frees_the_representation() {
     }
 }
 
+/// An HTTP/2 PUT reset at every moment around its start: no run of resets
+/// leaves the representation answering 409.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn http2_resets_around_the_start_of_a_segment_never_lock_the_representation() {
+    use futures_util::StreamExt as _;
+    const RESETS: u64 = 1000;
+    const SPREAD_MICROS: u64 = 1500;
+    const SETTLE: Duration = Duration::from_secs(10);
+    let rig = Rig::start("/").await;
+    let p = presentation();
+    manifest_and_headers(&rig, &p).await;
+    let h2 = crate::support::http::client_builder()
+        .http2_prior_knowledge()
+        .build()
+        .expect("h2 client");
+    let url = format!("{}/chunk-stream1-1.m4s", rig.ingest);
+    for round in 0..RESETS {
+        let stream = futures_util::stream::once(async {
+            Ok::<_, std::io::Error>(Bytes::from_static(&[0u8; 10]))
+        })
+        .chain(futures_util::stream::pending());
+        let request = h2.put(&url).body(reqwest::Body::wrap_stream(stream)).send();
+        let _ = tokio::time::timeout(Duration::from_micros(round % SPREAD_MICROS), request).await;
+    }
+    let deadline = tokio::time::Instant::now() + SETTLE;
+    loop {
+        let st = rig
+            .post("/chunk-stream1-1.m4s", p.reps[0].2[0].clone())
+            .await
+            .as_u16();
+        if st == 200 {
+            break;
+        }
+        assert_eq!(st, 409, "only the in-progress conflict may delay this");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "representation stuck"
+        );
+        tokio::task::yield_now().await;
+    }
+}
+
 /// Two simultaneous segment requests for the SAME representation: the second
 /// gets 409 (a track is one ordered stream).
 #[tokio::test]

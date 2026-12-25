@@ -220,6 +220,7 @@ impl Session {
                 is_rtp_scheme,
                 config.rtp_limits()?,
                 config.max_sdp_tracks,
+                config.rtsp_limits.max_sdp_bytes,
             )?))
         } else if is_srt_scheme {
             Some(Box::new(Datagram::srt(

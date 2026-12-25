@@ -942,6 +942,81 @@ fn a_connection_is_not_idle_in_the_middle_of_a_message() {
     assert!(bench.closed.contains(&conn(1)));
 }
 
+/// The linger of a connection without a session counts from its last request that was let in, so a
+/// byte or a refused request now and then does not hold its place.
+#[test]
+fn a_connection_without_a_session_is_not_kept_by_bytes_or_refused_requests() {
+    for sign in [&b"\r\n"[..], b"NOT A REQUEST\r\n\r\n"] {
+        let mut bench = Bench::connected();
+        for _ in 0..4 {
+            bench.wait(Duration::from_secs(9));
+            if bench.closed.contains(&conn(1)) {
+                break;
+            }
+            bench.feed(1, sign);
+            bench.responses(1);
+        }
+        assert!(bench.closed.contains(&conn(1)), "{sign:?}");
+    }
+}
+
+/// A request that is let in counts, and one whose pieces each come within the message timeout is
+/// served however long the whole takes (bounded by the head limit and `max_inbound_bytes`).
+#[test]
+fn a_slow_request_within_the_limits_is_served_after_more_than_the_linger() {
+    let mut bench = Bench::connected();
+    bench.feed(1, b"OPTIONS * RTSP/2.0\r\nCSeq: 1\r\n");
+    for number in 0..6 {
+        bench.wait(Duration::from_secs(9));
+        bench.feed(1, format!("X-Slow-{number}: a\r\n").as_bytes());
+    }
+    bench.feed(1, b"\r\n");
+    assert_eq!(bench.responses(1).last().unwrap().status, 200);
+    assert!(bench.closed.is_empty());
+    bench.wait(Duration::from_secs(9));
+    bench.feed(1, b"OPTIONS * RTSP/2.0\r\nCSeq: 2\r\n\r\n");
+    assert_eq!(bench.responses(1).last().unwrap().status, 200);
+    assert!(bench.closed.is_empty());
+}
+
+/// A valid head sent a byte at a time, each within the message timeout, still ends: a connection without
+/// a session has a limit on the whole message (RFC 7826 §10.3), so every slot comes free.
+#[test]
+fn a_dripped_message_on_a_connection_without_a_session_ends_at_the_message_limit() {
+    const CONNECTIONS: u64 = 1024;
+    const PACE: Duration = Duration::from_secs(9);
+    let timings = Rtsp2ServerTimings::rfc7826();
+    let config =
+        ServerConfig::new(limits().with_max_connections(CONNECTIONS as usize), timings).unwrap();
+    let mut bench = Bench::new(counted(config));
+    for number in 1..=CONNECTIONS {
+        bench.accept(number);
+    }
+    let padding = "X-Padding: abcdefghijklmnopqrstuvwxyz\r\n".repeat(20);
+    let head = format!("OPTIONS * RTSP/2.0\r\nCSeq: 1\r\n{padding}\r\n").into_bytes();
+    let drip_time = PACE * u32::try_from(head.len()).unwrap();
+    assert!(drip_time > timings.message_limit);
+    let mut elapsed = Duration::ZERO;
+    for sent in 0..head.len() {
+        bench.wait(PACE);
+        elapsed += PACE;
+        bench.responses(1);
+        if elapsed <= timings.message_limit {
+            assert!(bench.closed.is_empty(), "closed at {elapsed:?}");
+        }
+        for number in 1..=CONNECTIONS {
+            if !bench.closed.contains(&conn(number)) {
+                bench.feed(number, &head[sent..=sent]);
+            }
+        }
+    }
+    assert!(elapsed > timings.message_limit);
+    bench.wait(PACE);
+    bench.responses(1);
+    assert_eq!(bench.closed.len(), CONNECTIONS as usize);
+    bench.accept(CONNECTIONS + 1);
+}
+
 /// While the server does not read, the rest of a message cannot come.
 #[test]
 fn a_message_is_not_late_while_the_reading_is_stopped() {

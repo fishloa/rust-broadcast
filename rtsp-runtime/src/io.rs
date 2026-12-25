@@ -391,13 +391,14 @@ where
         }
         let sdp = String::from_utf8(body)
             .map_err(|e| Error::InvalidSdp(crate::error::SdpParseError::Utf8(e.to_string())))?;
-        let mut plan = crate::PlayPlan::from_describe(
+        let mut plan = crate::PlayPlan::from_describe_limited(
             &clean,
             self.framed.codec_mut().session.content_base(),
             None,
             &sdp,
             first_channel,
             max_setups,
+            self.limits.max_sdp_bytes,
         )?;
 
         // A section whose SETUP the server refuses is dropped and the rest

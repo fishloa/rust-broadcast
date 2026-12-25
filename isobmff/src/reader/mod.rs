@@ -131,6 +131,7 @@ const WHAT_SAMPLES_DROPPED: &str = "samples-dropped";
 const WHAT_DESCRIPTION_INDEX_REPAIRED: &str = "description-index-repaired";
 /// What a track with no usable sample table is reported as.
 const WHAT_TRACK_DROPPED: &str = "track-dropped";
+const WHAT_OVER_CAP: &str = "boxes-over-limit";
 /// What a track whose sample data is in another file is reported as.
 const WHAT_EXTERNAL_DATA: &str = "external-data-reference";
 const WHAT_UNKNOWN_DATA_ENTRY: &str = "unknown-data-reference";
@@ -163,6 +164,25 @@ fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
     .with_byte_range(crate::reader::helpers::to_core_range(ByteRange::new(
         offset, 0,
     )))
+}
+
+/// The report for the children of one structure left out because its box
+/// budget was spent: one for all of them, the number of boxes skipped its count.
+fn over_cap(
+    box_type: [u8; BOX_TYPE_SIZE],
+    offset: u64,
+    skipped: u64,
+) -> broadcast_core::damage::Damage {
+    broadcast_core::damage::Damage::new(
+        broadcast_core::damage::DamageKind::LimitReached,
+        broadcast_core::damage::Severity::Degraded,
+        WHAT_OVER_CAP,
+    )
+    .with_fourcc(box_type)
+    .with_byte_range(crate::reader::helpers::to_core_range(ByteRange::new(
+        offset, 0,
+    )))
+    .with_count(skipped)
 }
 
 /// The report for a track whose sample data is in another file: its samples
