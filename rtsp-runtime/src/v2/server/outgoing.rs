@@ -531,6 +531,13 @@ impl Server {
         }
     }
 
+    pub(super) fn end_named(&mut self, session: Option<SessionHandle>, now: Instant) {
+        if let Some(session) = session {
+            self.drop_session(session, now);
+            self.tell_end(session, SessionEnd::TerminatedByServer);
+        }
+    }
+
     fn tell_end(&mut self, session: SessionHandle, reason: SessionEnd) {
         self.events
             .push_back(ServerEvent::SessionEnded { session, reason });

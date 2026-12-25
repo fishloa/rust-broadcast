@@ -476,6 +476,12 @@ impl Server {
         for unanswered in entry.unanswered.values() {
             self.tell_unanswered(connection, unanswered, NoAnswer::ConnectionEnded);
         }
+        // A sign of life may be in what was not looked at.
+        if !entry.is_drained {
+            for session in &entry.sessions {
+                self.hear(*session, now);
+            }
+        }
         let mut touched = &entry.sessions | &entry.parked;
         let detached: BTreeSet<_> = entry.channels.values().copied().collect();
         for stream in detached {
@@ -605,7 +611,14 @@ impl Server {
                 Inflow::Unreadable(unreadable) if unreadable.is_open => {
                     return self.close(connection, ConnectionEnd::Unreadable, now);
                 }
-                Inflow::Request(..) | Inflow::Refused(..) | Inflow::Unreadable(_) => return,
+                // The client had not heard of the end when it sent this, and what it names was its to
+                // end as well (§13.7.2: "all sessions [...] being managed via the connection").
+                Inflow::Request(request, requester) => {
+                    let limits = self.config.limits.engine.header;
+                    let session = self.named_session(connection, &request, &requester, &limits);
+                    return self.end_named(session, now);
+                }
+                Inflow::Refused(..) | Inflow::Unreadable(_) => return,
             }
         }
         let limits = self.config.limits.engine.header;
