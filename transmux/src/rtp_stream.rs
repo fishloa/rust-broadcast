@@ -431,18 +431,6 @@ pub enum RtpLossEvent {
         /// The `dts` it was given.
         dts: i64,
     },
-    /// An access unit was emitted although something of it may be lost: packets
-    /// before its first one are missing, nothing says whether they were its own,
-    /// and its slices are all there (module docs, "Which access units a gap
-    /// costs"). At most its access unit delimiter, SEI and parameter sets are
-    /// missing.
-    UnprovenAccessUnitStart {
-        /// The track this occurred on.
-        track_id: TrackId,
-        /// The access unit's unwrapped presentation timestamp, in the track's
-        /// clock (the same unit as `Sample::timing` (`.pts`)).
-        pts: i64,
-    },
     /// An access unit received in whole or in part was discarded without being
     /// emitted: a loss damaged it or may have taken its start (module docs,
     /// "Which access units a gap costs"), it could not be reassembled, the
@@ -453,6 +441,18 @@ pub enum RtpLossEvent {
         /// The track this occurred on.
         track_id: TrackId,
         /// The discarded AU's unwrapped presentation timestamp, in the track's
+        /// clock (the same unit as `Sample::timing` (`.pts`)).
+        pts: i64,
+    },
+    /// An access unit was emitted although something of it may be lost: packets
+    /// before its first one are missing, nothing says whether they were its own,
+    /// and its slices are all there (module docs, "Which access units a gap
+    /// costs"). At most its access unit delimiter, SEI and parameter sets are
+    /// missing.
+    UnprovenAccessUnitStart {
+        /// The track this occurred on.
+        track_id: TrackId,
+        /// The access unit's unwrapped presentation timestamp, in the track's
         /// clock (the same unit as `Sample::timing` (`.pts`)).
         pts: i64,
     },
