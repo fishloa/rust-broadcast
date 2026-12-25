@@ -260,6 +260,14 @@ impl HlsSource {
         self.read_paused = paused;
     }
 
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.flight
+            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(id) if id != ResourceId::Init))
+            .map_or(0, |bytes| {
+                bytes.saturating_add(self.window.held_bytes()) as u64
+            })
+    }
+
     pub(crate) fn poll(&mut self, now: u64, auth: &mut AuthState) {
         if self.fatal || auth.is_waiting() {
             return;

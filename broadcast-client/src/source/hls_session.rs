@@ -205,6 +205,14 @@ impl HlsSession {
         }
     }
 
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        let audio = self
+            .audio
+            .as_ref()
+            .map_or(0, |a| a.source.media_bytes_in_flight());
+        self.main.media_bytes_in_flight().saturating_add(audio)
+    }
+
     pub(crate) fn select_variant(
         &mut self,
         index: usize,

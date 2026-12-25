@@ -175,6 +175,8 @@ pub(crate) struct RtspSource {
     loss_events: u64,
     malformed_frames: u64,
     rtcp_frames: u64,
+    /// Bytes of interleaved media since [`Self::take_media_bytes`].
+    media_bytes: usize,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
     #[cfg(feature = "rtsp2")]
@@ -279,6 +281,7 @@ impl RtspSource {
             loss_events: 0,
             malformed_frames: 0,
             rtcp_frames: 0,
+            media_bytes: 0,
             actions: VecDeque::new(),
             events: VecDeque::new(),
             #[cfg(feature = "rtsp2")]
@@ -294,6 +297,12 @@ impl RtspSource {
 
     pub(crate) fn take_events(&mut self) -> VecDeque<Event> {
         core::mem::take(&mut self.events)
+    }
+
+    /// The media bytes received since the last call: what the read-ahead gate counts, without the
+    /// answers, keep-alives and RTCP that share the connection.
+    pub(crate) fn take_media_bytes(&mut self) -> usize {
+        core::mem::take(&mut self.media_bytes)
     }
 
     pub(crate) fn loss_events(&self) -> u64 {
@@ -1166,6 +1175,7 @@ impl RtspSource {
             self.aligner.note_rtcp();
             return;
         }
+        self.media_bytes = self.media_bytes.saturating_add(data.len());
         self.last_byte_at = now;
         if self.stalled {
             self.stalled = false;

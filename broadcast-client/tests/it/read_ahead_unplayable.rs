@@ -19,6 +19,9 @@ const PAYLOAD_ONLY: u8 = 0x10;
 const LEADING_TABLE_PACKETS: usize = 2;
 const GARBAGE: u8 = 0xA5;
 const OVER_THE_CAP: usize = 4;
+const TRACKS_HOLD_US: u64 = 10_000_000;
+/// A player reports the frame on screen: 40 ms short of the end of what it has.
+const FRAME_TICKS: u64 = 27_000 * 40;
 
 fn ts(us: u64) -> Instant {
     Instant::from_micros(us)
@@ -50,8 +53,12 @@ fn tables_only() -> Vec<u8> {
 }
 
 fn pump(session: &mut Session, media: &mut Media) -> Vec<Action> {
+    pump_at(session, media, ts(0))
+}
+
+fn pump_at(session: &mut Session, media: &mut Media, now: Instant) -> Vec<Action> {
     let mut actions = Vec::new();
-    while let Some(action) = session.poll(ts(0)) {
+    while let Some(action) = session.poll(now) {
         actions.push(action);
     }
     while let Some(event) = session.next_event() {
@@ -116,8 +123,14 @@ fn ts_http(junk: &[u8]) {
         session.on_data(conn, junk, ts(0));
         pump(&mut session, &mut media);
     }
-    session.on_playback_position(Some(clock(media.position_behind(0))), ts(0));
-    pump(&mut session, &mut media);
+    // The samples of the first tracks wait for the other tracks to be known, at most so long.
+    pump_at(&mut session, &mut media, ts(TRACKS_HOLD_US));
+    assert!(media.samples > 0);
+    session.on_playback_position(
+        Some(clock(media.position_behind(FRAME_TICKS))),
+        ts(TRACKS_HOLD_US),
+    );
+    pump_at(&mut session, &mut media, ts(TRACKS_HOLD_US));
     assert!(
         !session.read_paused(conn),
         "everything delivered was played, and the reader stayed paused"

@@ -306,7 +306,7 @@ fn answers_that_arrive_while_the_player_has_caught_up_are_not_charged_to_the_nex
     let mut position = media.position_behind(0);
     for _ in 0..960 {
         host.advance(30 * 1_000_000);
-        position += seconds(1);
+        position += 1;
         host.session
             .on_playback_position(Some(clock(position)), ts(host.now));
         host.drain();

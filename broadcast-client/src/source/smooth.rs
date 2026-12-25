@@ -505,6 +505,14 @@ impl SmoothSource {
         self.read_paused = paused;
     }
 
+    pub(crate) fn media_bytes_in_flight(&self) -> u64 {
+        self.reqs
+            .values()
+            .filter(|req| req.kind == ReqKind::Fragment)
+            .map(|req| req.body.len() as u64)
+            .fold(0, u64::saturating_add)
+    }
+
     pub(crate) fn resume(&mut self, now: u64, auth: &mut AuthState) {
         for req in core::mem::take(&mut self.parked) {
             let h = auth.request_headers(&req.url, Instant::from_micros(now));

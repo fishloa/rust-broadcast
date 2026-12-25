@@ -15,7 +15,7 @@ use crate::events::{Action, Config, ErrorKind, Event, SourceKind, Status};
 use crate::headers;
 use crate::playout::{Playout, Source};
 use crate::queue::EventQueue;
-use crate::read_ahead::ReadAheadTracker;
+use crate::read_ahead::{Pull, ReadAheadTracker};
 use crate::redirect;
 use crate::source::adaptive::Adaptive;
 use crate::source::dash::DashSource;
@@ -121,6 +121,8 @@ pub struct Session {
     wall: Option<MonoUtc>,
     payload_bytes: u64,
     read_ahead: ReadAheadTracker,
+    /// The last wake asked for on behalf of the read-ahead gate.
+    read_ahead_wake: Option<Instant>,
     paused_conn: Option<ConnId>,
     track_timescales: alloc::collections::BTreeMap<TrackId, Timescale>,
 }
@@ -237,6 +239,11 @@ impl Session {
             config.ts_http.read_ahead,
             config.ts_http.read_ahead_slice,
             config.ts_http.max_read_ahead_slices,
+            if use_hls || use_dash || use_smooth {
+                Pull::Segments
+            } else {
+                Pull::Connection
+            },
         );
         let config_silence_margin = config.track_silence_margin;
         let jump = JumpDetector::new(config.timeline_jump);
@@ -359,6 +366,7 @@ impl Session {
             wall: None,
             payload_bytes: 0,
             read_ahead,
+            read_ahead_wake: None,
             paused_conn: None,
             track_timescales: alloc::collections::BTreeMap::new(),
         })
@@ -597,8 +605,8 @@ impl Session {
         if let Some(r) = self.rtsp.as_mut() {
             self.now_us = now_us;
             self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-            self.read_ahead.on_bytes(bytes.len());
             let lost = r.on_data(conn, bytes, now, &mut self.auth);
+            self.read_ahead.on_bytes(r.take_media_bytes());
             self.flush_rtsp();
             if !bytes.is_empty() {
                 self.buffer.on_chunk(now_us, bytes.len(), None);
@@ -628,7 +636,6 @@ impl Session {
         if let Some(h) = self.adaptive.as_mut() {
             self.now_us = now_us;
             self.payload_bytes = self.payload_bytes.saturating_add(bytes.len() as u64);
-            self.read_ahead.on_bytes(bytes.len());
             h.on_data(conn, bytes, now_us, &mut self.auth);
             self.flush_adaptive();
             return;
@@ -847,8 +854,12 @@ impl Session {
                     return;
                 };
                 let duration = i64::from(sample.timing.and_then(|t| t.duration()).unwrap_or(0));
-                self.read_ahead
-                    .on_sample(pts, pts.saturating_add(duration), timescale);
+                self.read_ahead.on_sample(
+                    pts,
+                    pts.saturating_add(duration),
+                    timescale,
+                    sample.data.len(),
+                );
             }
             Event::Discontinuity => self.read_ahead.reset_timeline(),
             _ => {}
@@ -869,12 +880,17 @@ impl Session {
         {
             self.clear_read_ahead(now);
         }
-        if self.read_ahead.pause_due() {
+        if self.read_ahead.pause_due(now) {
             self.read_ahead.set_paused(true);
             self.set_read_gate(gate, true, now);
-        } else if self.read_ahead.is_paused() && self.read_ahead.resume_due() {
+        } else if self.read_ahead.is_paused() && self.read_ahead.resume_due(now) {
             self.read_ahead.set_paused(false);
             self.set_read_gate(gate, false, now);
+        }
+        let wake = self.read_ahead.next_deadline(now);
+        if wake != self.read_ahead_wake {
+            self.read_ahead_wake = wake;
+            self.actions.extend(wake.map(Action::WakeAt));
         }
     }
 
@@ -1244,7 +1260,7 @@ impl Session {
         }
         self.now_us = now_us;
         let pts = position.map(Clock27::ticks);
-        self.read_ahead.on_position(pts);
+        self.read_ahead.on_position(pts, now);
         self.buffer.on_playback_position(now_us, pts);
         let evs = self.buffer.drain();
         for e in evs {
@@ -1576,7 +1592,11 @@ impl Session {
     }
 
     fn flush_adaptive(&mut self) {
+        if let Some(h) = self.adaptive.as_ref() {
+            self.read_ahead.set_in_flight(h.media_bytes_in_flight());
+        }
         self.drain_adaptive();
+        self.read_ahead.settle();
         self.refresh_read_ahead(Instant::from_micros(self.now_us));
     }
 
@@ -1806,6 +1826,8 @@ impl Session {
             self.map_source_action(ta);
         }
         self.sync_expected();
+        self.read_ahead
+            .set_samples_held(self.source.holds_samples());
         self.refresh_read_ahead(Instant::from_micros(self.now_us));
         self.sync_ts_wake();
     }
