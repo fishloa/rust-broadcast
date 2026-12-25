@@ -13,14 +13,15 @@ use broadcast_client::{Config, Event, Status};
 use broadcast_core::Profile;
 use support::gstreamer::{Server, python};
 use support::rtsp_tcp::TcpHost;
+use transmux::AvSync;
 
 const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
 const FNV_PRIME: u64 = 0x0100_0000_01b3;
 const LIMIT: Duration = Duration::from_secs(40);
 const MIN_SAMPLES: usize = 30;
-/// Ticks. The A/V aligner places a track by the arrival time of its RTCP sender reports, so a few
-/// ticks differ between any two runs, over the same version too.
-const STAMP_JITTER: i64 = 16;
+const VIDEO: u32 = 1;
+const AUDIO: u32 = 2;
+const NANOS: i128 = 1_000_000_000;
 
 type Stamped = (i64, i64, usize, bool, u64);
 
@@ -28,6 +29,22 @@ type Stamped = (i64, i64, usize, bool, u64);
 struct Played {
     config: Vec<String>,
     samples: BTreeMap<u32, Vec<Stamped>>,
+    /// The first presentation time and the timescale of each track.
+    starts: BTreeMap<u32, (i64, u32)>,
+    sync: Vec<AvSync>,
+}
+
+impl Played {
+    /// How long after the first video sample the first audio sample is presented, and the tick of the
+    /// audio track, in nanoseconds.
+    fn audio_offset(&self) -> (i128, i128) {
+        let nanos = |(at, scale): (i64, u32)| i128::from(at) * NANOS / i128::from(scale);
+        let audio = self.starts[&AUDIO];
+        (
+            nanos(audio) - nanos(self.starts[&VIDEO]),
+            NANOS / i128::from(audio.1),
+        )
+    }
 }
 
 fn digest(bytes: &[u8]) -> u64 {
@@ -82,6 +99,16 @@ fn play(url: &str, policy: RtspVersionPolicy) -> (Played, Vec<Event>) {
         .collect();
     let mut samples: BTreeMap<u32, Vec<Stamped>> = BTreeMap::new();
     let mut base: BTreeMap<u32, (i64, i64)> = BTreeMap::new();
+    let mut scales: BTreeMap<u32, u32> = BTreeMap::new();
+    for event in played {
+        if let Event::Tracks(specs) = event {
+            scales.extend(
+                specs
+                    .iter()
+                    .map(|s| (s.track_id.value(), s.timescale.get())),
+            );
+        }
+    }
     for event in played {
         let Event::Sample { track, sample, .. } = event else {
             continue;
@@ -98,7 +125,22 @@ fn play(url: &str, policy: RtspVersionPolicy) -> (Played, Vec<Event>) {
         ));
     }
     let kept = events[..first_end].to_vec();
-    (Played { config, samples }, kept)
+    let sync = played.iter().filter_map(|e| match e {
+        Event::AvSync(state) => Some(*state),
+        _ => None,
+    });
+    let sync = sync.collect();
+    let starts = base
+        .iter()
+        .map(|(track, (_, pts))| (*track, (*pts, scales[track])));
+    let starts = starts.collect();
+    let played = Played {
+        config,
+        samples,
+        starts,
+        sync,
+    };
+    (played, kept)
 }
 
 fn same_over_both_versions(mount: &str) {
@@ -132,16 +174,20 @@ fn same_over_both_versions(mount: &str) {
         );
         for (n, (a, b)) in one_track.iter().zip(two_track).enumerate() {
             assert_eq!(
-                (a.2, a.3, a.4),
-                (b.2, b.3, b.4),
-                "track {track} sample {n}: size, key flag and payload hash"
-            );
-            assert!(
-                (a.0 - b.0).abs() <= STAMP_JITTER && (a.1 - b.1).abs() <= STAMP_JITTER,
-                "track {track} sample {n}: stamps {a:?} and {b:?} differ by more than the wall-clock jitter"
+                a, b,
+                "track {track} sample {n}: stamps, size, key flag and payload hash"
             );
         }
     }
+    assert_eq!(one.sync.last(), Some(&AvSync::RtpInfo), "{:?}", one.sync);
+    assert_eq!(one.sync, two.sync, "how the tracks are placed");
+    // The server starts each stream at a random RTP timestamp, and the offset of the tracks is rounded
+    // to a tick of the audio track: two runs differ by one tick at the most.
+    let ((one, tick), (two, _)) = (one.audio_offset(), two.audio_offset());
+    assert!(
+        (one - two).abs() <= tick,
+        "audio {one} ns and {two} ns after video"
+    );
 }
 
 #[test]

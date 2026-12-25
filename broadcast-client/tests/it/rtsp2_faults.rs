@@ -606,14 +606,15 @@ fn the_samples_are_those_of_1_0_with_and_without_rtp_info_and_loss() {
     let video = rtptime(&frames, 0).wrapping_sub(9_000);
     let audio = rtptime(&frames, 2).wrapping_add(4_800);
     let mut plain = Vec::new();
-    for has_info in [false, true] {
+    // GStreamer's server writes the form of 1.0 in its answers in 2.0 too.
+    for (has_info, is_1_0_form) in [(false, false), (true, false), (true, true)] {
         for every in [0, 7] {
             let mut seen = Vec::new();
             for (version, config) in both() {
                 let mut server = |r: &Request| {
                     let mut answer = ok(version, r, &sdp);
                     if has_info && r.is("PLAY") {
-                        let info = if r.is_2_0() {
+                        let info = if r.is_2_0() && !is_1_0_form {
                             format!(
                                 "RTP-Info: url=\"{URL}/trackID=1\" ssrc=0A13C760:seq=1;rtptime={video},\
                                  url=\"{URL}/trackID=2\" ssrc=0A13C761:seq=1;rtptime={audio}\r\n\r\n"
@@ -649,6 +650,7 @@ fn the_samples_are_those_of_1_0_with_and_without_rtp_info_and_loss() {
         }
     }
     assert_ne!(plain[0], plain[1], "the RTP-Info of 2.0 moves a track");
+    assert_eq!(plain[1], plain[2], "and does in the form of 1.0");
 }
 
 #[test]

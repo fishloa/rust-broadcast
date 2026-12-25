@@ -1107,10 +1107,13 @@ impl RtspSource {
         if self.is_2_0() {
             return self.note_rtp_info_2_0();
         }
-        let times: Vec<(TrackId, u32)> = self
-            .client
-            .take_rtp_info()
-            .into_iter()
+        let entries = self.client.take_rtp_info();
+        self.note_rtp_info_entries(&entries);
+    }
+
+    fn note_rtp_info_entries(&mut self, entries: &[rtsp_runtime::RtpInfoEntry]) {
+        let times: Vec<(TrackId, u32)> = entries
+            .iter()
             .filter_map(|entry| {
                 let rtptime = entry.rtptime?;
                 let uri = Url::parse(&entry.uri).ok()?;

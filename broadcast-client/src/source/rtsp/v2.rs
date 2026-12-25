@@ -805,6 +805,7 @@ impl RtspSource {
             return;
         };
         let Some(info) = answer.rtp_info() else {
+            self.note_rtp_info_entries(answer.rtp_info_1_0());
             return;
         };
         let times: Vec<(TrackId, u32)> =
