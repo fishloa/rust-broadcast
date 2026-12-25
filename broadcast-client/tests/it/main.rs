@@ -74,6 +74,7 @@ mod read_ahead_rtsp;
 mod read_ahead_smooth;
 mod read_ahead_unplayable;
 mod redirect;
+mod redirect_userinfo;
 mod relay_mode;
 mod rendered_redeclare_start;
 mod rtmp;
