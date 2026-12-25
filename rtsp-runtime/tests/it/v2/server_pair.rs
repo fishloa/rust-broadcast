@@ -972,8 +972,9 @@ impl World {
         let Some(number) = self.current else {
             return;
         };
-        let known = self.referee.beliefs.values().filter_map(|b| b.id.clone());
-        let id = known.last().unwrap_or_else(|| "nobody".to_owned());
+        let mut known = self.referee.beliefs.values().rev();
+        let id = known.find_map(|belief| belief.id.clone());
+        let id = id.unwrap_or_else(|| "nobody".to_owned());
         let wrong = [
             format!("PLAY_NOTIFY {MOVIE} RTSP/2.0\nNotify-Reason: end-of-stream"),
             format!("PLAY_NOTIFY {MOVIE} RTSP/2.0\nSession: {id}\nNotify-Reason: x-other"),

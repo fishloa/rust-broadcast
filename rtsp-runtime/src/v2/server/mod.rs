@@ -440,14 +440,10 @@ impl Server {
             return;
         };
         let queue = entry.drop_queue();
-        let turn = entry.turn.take();
         if let Some((session, place)) = entry.blocked_on.take()
             && let Some(session) = self.sessions.get_mut(&session)
         {
             session.waiters.remove(&place);
-        }
-        if let Some(session) = turn {
-            self.end_turn(session);
         }
         for waiting in &queue {
             if let Work::AtHost(ask) = &waiting.work {

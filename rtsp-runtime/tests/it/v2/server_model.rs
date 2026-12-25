@@ -1111,6 +1111,8 @@ struct Seen {
     actions: Vec<ServerAction>,
 }
 
+const ANSWER: &[u8] = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\n\r\n";
+
 fn replay(pieces: &[&[u8]], host: Host) -> Seen {
     let mut bench = Bench::new(small_config());
     bench.accept(1);
@@ -1147,6 +1149,12 @@ fn replay(pieces: &[&[u8]], host: Host) -> Seen {
                 ServerEvent::Media { .. } | ServerEvent::Damage { .. }
             )
         });
+    }
+    // An answer that is taken out from behind a full queue once it is whole makes room again, so with one
+    // in the input how much is held at the most depends on the pieces.
+    let input = pieces.concat();
+    let has_answer = input.windows(ANSWER.len()).any(|part| part == ANSWER);
+    if host == Host::AtOnce || has_answer {
         seen.actions.retain(|action| {
             !matches!(
                 action,
@@ -1166,7 +1174,7 @@ fn random_input(seed: u64) -> Vec<u8> {
         match world.random.below(10) {
             0 => input.extend_from_slice(b"$\x01\x00\x03abc"),
             1 => input.extend_from_slice(b"\r\n\r\n"),
-            2 => input.extend_from_slice(b"RTSP/2.0 200 OK\r\nCSeq: 1\r\n\r\n"),
+            2 => input.extend_from_slice(ANSWER),
             3 => input.extend_from_slice(b"OPTIONS * RTSP/2.0\r\nCSeq : 1\r\nX:\r\n y\r\n\r\n"),
             _ => {
                 let request = world.request();
