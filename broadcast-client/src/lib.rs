@@ -63,7 +63,7 @@
 //!                     session.on_data(conn, &body, now);
 //!                     session.on_closed(conn, None, now);
 //!                 }
-//!                 Action::WakeAt(_at) => { /* sleep until `_at`, then poll again */ }
+//!                 Action::WakeAt(_at) => { /* keep it; sleep until the earliest kept, then poll */ }
 //!                 _ => { /* TCP, datagram, send and close actions for the other sources */ }
 //!             }
 //!         }

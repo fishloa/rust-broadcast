@@ -9,32 +9,30 @@
 
 mod support;
 
+use std::collections::BTreeSet;
+
 use broadcast_client::{Action, Event, Session};
 use broadcast_core::stage::Instant;
 use http::{HeaderMap, HeaderValue, StatusCode, header};
 use url::Url;
 
-const SECOND_US: u64 = 1_000_000;
-
-fn now(us: u64) -> Instant {
-    Instant::from_micros(us)
-}
+const RETRY_AFTER_US: u64 = 2_000_000;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stream = test_fixtures::read("ts/h264-aac.ts");
     let mut session = Session::open(
         Url::parse("http://origin.example/live.ts")?,
         support::config(),
-        now(0),
+        Instant::ZERO,
     )?;
 
-    let mut clock = 0;
+    let mut clock = Instant::ZERO;
     let mut requests = Vec::new();
-    let mut wake = None;
+    let mut wakes = BTreeSet::new();
     while requests.len() < 3 {
-        match session.poll(now(clock)) {
+        match session.poll(clock) {
             Some(Action::HttpRequest { conn, url, .. }) => {
-                println!("t={clock}us GET {url}");
+                println!("t={}us GET {url}", clock.as_micros());
                 let mut headers = HeaderMap::new();
                 let status = match requests.len() {
                     0 => {
@@ -47,19 +45,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     }
                     _ => StatusCode::OK,
                 };
-                session.on_response(conn, status, &headers, now(clock));
+                session.on_response(conn, status, &headers, clock);
                 if status == StatusCode::OK {
-                    session.on_data(conn, &stream, now(clock));
+                    session.on_data(conn, &stream, clock);
                 }
                 requests.push(url);
             }
-            Some(Action::WakeAt(at)) => wake = Some(at),
+            Some(Action::WakeAt(at)) => {
+                wakes.insert(at);
+            }
             Some(_) => {}
             None => {
-                let at = wake
-                    .take()
+                clock = wakes
+                    .pop_first()
                     .ok_or("the session neither requested nor slept")?;
-                clock = at.as_micros();
             }
         }
     }
@@ -73,10 +72,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             _ => {}
         }
     }
-    println!("{refused} refusal(s), {samples} samples, retried at t={clock}us");
+    println!(
+        "{refused} refusal(s), {samples} samples, retried at t={}us",
+        clock.as_micros()
+    );
     if requests[1].path() != "/edge/live.ts"
         || refused != 1
-        || clock < 2 * SECOND_US
+        || clock.as_micros() < RETRY_AFTER_US
         || samples == 0
     {
         return Err("expected the redirect, one refusal and a delayed retry".into());

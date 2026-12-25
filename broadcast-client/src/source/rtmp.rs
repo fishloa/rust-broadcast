@@ -95,7 +95,7 @@ pub(crate) struct RtmpSource {
     failure_announced: bool,
     ended: bool,
     closed: bool,
-    wake_pending: Option<u64>,
+    wake_pending: Option<Instant>,
     now_us: u64,
     actions: VecDeque<Action>,
     events: VecDeque<Event>,
@@ -293,15 +293,15 @@ impl RtmpSource {
         if self.closed || self.ended {
             return;
         }
-        let Some(deadline) = self.policy.next_deadline().map(|d| d.as_micros()) else {
+        let Some(deadline) = self.policy.next_deadline() else {
             return;
         };
+        let now = Instant::from_micros(now_us);
         let outstanding = self
             .wake_pending
-            .is_some_and(|w| w == deadline || (w > now_us && w < deadline));
+            .is_some_and(|w| w == deadline || (w > now && w < deadline));
         if !outstanding {
-            self.actions
-                .push_back(Action::WakeAt(Instant::from_micros(deadline)));
+            self.actions.push_back(Action::WakeAt(deadline));
             self.wake_pending = Some(deadline);
         }
     }
@@ -551,6 +551,7 @@ impl RtmpSource {
 mod tests {
     use super::*;
     use crate::tshttp::Event as TsEvent;
+    use core::time::Duration;
     use test_harness::collect::Collected as Media;
     use transmux::EventProvenance;
 
@@ -711,12 +712,12 @@ mod tests {
         assert!(!source.tracks_dirty);
     }
 
-    fn wakes(source: &mut RtmpSource) -> Vec<u64> {
+    fn wakes(source: &mut RtmpSource) -> Vec<Instant> {
         source
             .take_actions()
             .iter()
             .filter_map(|a| match a {
-                Action::WakeAt(t) => Some(t.as_micros()),
+                Action::WakeAt(t) => Some(*t),
                 _ => None,
             })
             .collect()
@@ -726,11 +727,7 @@ mod tests {
     fn sync_wake_arms_once_and_keeps_the_earlier_deadline() {
         let mut source = rtmp_source();
         source.take_actions();
-        let deadline = source
-            .policy
-            .next_deadline()
-            .expect("a deadline")
-            .as_micros();
+        let deadline = source.policy.next_deadline().expect("a deadline");
         source.wake_pending = None;
         source.sync_wake(0);
         assert_eq!(wakes(&mut source), vec![deadline]);
@@ -739,28 +736,28 @@ mod tests {
             wakes(&mut source).is_empty(),
             "an outstanding wake is not re-armed"
         );
-        source.wake_pending = Some(deadline + 1_000_000);
+        source.wake_pending = deadline.checked_add(Duration::from_secs(1));
         source.sync_wake(0);
         assert_eq!(
             wakes(&mut source),
             vec![deadline],
             "an earlier deadline replaces the later outstanding one"
         );
-        source.wake_pending = Some(0);
+        source.wake_pending = Some(Instant::ZERO);
         source.sync_wake(0);
         assert_eq!(
             wakes(&mut source),
             vec![deadline],
             "a wake at the current instant is not outstanding"
         );
-        source.wake_pending = Some(5);
+        source.wake_pending = Some(Instant::from_micros(5));
         source.sync_wake(10);
         assert_eq!(
             wakes(&mut source),
             vec![deadline],
             "a wake already in the past is not outstanding"
         );
-        source.wake_pending = Some(deadline - 1);
+        source.wake_pending = deadline.checked_sub(Duration::from_nanos(1));
         source.sync_wake(0);
         assert!(
             wakes(&mut source).is_empty(),

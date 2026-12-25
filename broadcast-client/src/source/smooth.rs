@@ -24,6 +24,7 @@ use crate::playout::Source;
 use crate::source::fetch::conn::ConnAlloc;
 use crate::source::fetch::deadline;
 use crate::source::fetch::duration_us;
+use crate::source::fetch::inactivity::Inactivity;
 use crate::source::fetch::inflight::{self, HeadRoute, Outbox, ResponseHead, Routed};
 use crate::source::fetch::retry::{Backoff, retry_after};
 use broadcast_auth::AuthState;
@@ -61,6 +62,7 @@ pub(crate) struct SmoothSource {
     actions: VecDeque<HostAction>,
     events: VecDeque<Event>,
     armed_wake: Option<u64>,
+    inactivity: Inactivity,
     backoff: Backoff,
     retry_after: Option<Duration>,
     retries: Vec<(u64, Retry)>,
@@ -133,6 +135,7 @@ impl SmoothSource {
             actions: VecDeque::new(),
             events: VecDeque::new(),
             armed_wake: None,
+            inactivity: Inactivity::new(duration_us(config.segment_inactivity_timeout)),
             backoff,
             retry_after: None,
             retries: Vec::new(),
@@ -169,18 +172,17 @@ impl SmoothSource {
         }
     }
 
-    fn inactivity_us(&self) -> u64 {
-        duration_us(self.config.segment_inactivity_timeout)
-    }
-
-    fn arm_inactivity(&mut self, now: u64) {
-        // A deadline past the end of the clock can never be reached: no wake for it.
-        if let Some(at) = deadline(
-            Instant::from_micros(now),
-            self.config.segment_inactivity_timeout,
-        ) {
-            self.actions.push_back(HostAction::WakeAt(at));
+    fn arm_inactivity(&mut self, conn: ConnId, now: u64) {
+        if let Some(at) = self.inactivity.arm(conn, now) {
+            self.actions
+                .push_back(HostAction::WakeAt(Instant::from_micros(at)));
         }
+        let reqs = &self.reqs;
+        self.inactivity.compact(|| {
+            reqs.iter()
+                .map(|(conn, r)| (*conn, r.last_activity_us))
+                .collect()
+        });
     }
 
     fn start(&mut self, mut req: Req, headers: Vec<(String, String)>, now: u64) {
@@ -196,7 +198,7 @@ impl SmoothSource {
             identity: None,
         });
         self.reqs.insert(conn, req);
-        self.arm_inactivity(now);
+        self.arm_inactivity(conn, now);
     }
 
     fn run_due_retries(&mut self, now: u64) {
@@ -348,20 +350,15 @@ impl SmoothSource {
         if self.client.is_fatal() || self.client.is_ended() {
             return;
         }
-        let timeout = self.inactivity_us();
-        let stalled: Vec<ConnId> = self
-            .reqs
-            .iter()
-            .filter(|(_, r)| {
-                let last = if r.last_activity_us == 0 {
-                    r.started_us
-                } else {
-                    r.last_activity_us
-                };
-                now.saturating_sub(last) >= timeout
-            })
-            .map(|(c, _)| *c)
-            .collect();
+        let reqs = &self.reqs;
+        let expired = self
+            .inactivity
+            .expire(now, |conn| reqs.get(&conn).map(|r| r.last_activity_us));
+        for at in expired.wakes {
+            self.actions
+                .push_back(HostAction::WakeAt(Instant::from_micros(at)));
+        }
+        let stalled = expired.stalled;
         for conn in stalled {
             if let Some(req) = self.reqs.remove(&conn) {
                 self.actions.push_back(HostAction::Close { conn });

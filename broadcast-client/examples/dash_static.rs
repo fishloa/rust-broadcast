@@ -5,10 +5,12 @@
 //! A `.mpd` URL selects the DASH source. The session fetches the MPD, then the
 //! initialisation segment and the media segments of the chosen video and audio
 //! Representations, and delivers their samples as [`Event::Sample`]s. The host
-//! answers each [`Action::HttpRequest`] and sleeps until an
-//! [`Action::WakeAt`] when the session has nothing to ask for yet.
+//! answers each [`Action::HttpRequest`] and sleeps until the
+//! earliest [`Action::WakeAt`] when the session has nothing to ask for yet.
 
 mod support;
+
+use std::collections::BTreeSet;
 
 use broadcast_client::{Action, Event, Session};
 use broadcast_core::stage::Instant;
@@ -28,8 +30,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut requests = 0usize;
     let mut tracks = 0usize;
     let mut samples = 0usize;
+    let mut wakes = BTreeSet::new();
     loop {
-        let mut wake = None;
         while let Some(action) = session.poll(clock) {
             match action {
                 Action::HttpRequest { conn, url, .. } => {
@@ -43,7 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     session.on_data(conn, &body, clock);
                     session.on_closed(conn, None, clock);
                 }
-                Action::WakeAt(at) => wake = Some(at),
+                Action::WakeAt(at) => {
+                    wakes.insert(at);
+                }
                 _ => {}
             }
         }
@@ -56,7 +60,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 _ => {}
             }
         }
-        match wake {
+        match wakes.pop_first() {
             Some(at) if !ended => clock = at,
             _ => break,
         }
