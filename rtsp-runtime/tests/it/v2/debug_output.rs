@@ -311,7 +311,7 @@ fn carriers_in_the_source() -> Vec<String> {
                     !before.is_some_and(is_word) && !after.is_some_and(is_word)
                 })
             };
-            if !name.is_empty() && CARRIERS.iter().any(|carrier| is_there(&carrier)) {
+            if !name.is_empty() && CARRIERS.iter().any(is_there) {
                 found.push(name);
             }
         }
