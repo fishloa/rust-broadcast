@@ -10,6 +10,10 @@ pub mod replay;
 pub mod rtmp_host;
 pub mod rtmp_wire;
 pub mod rtsp_host;
+#[cfg(feature = "rtsp2")]
+pub mod rtsp_tcp;
+#[cfg(feature = "rtsp2")]
+pub mod gstreamer;
 pub mod srt_peer;
 pub mod srt_sim;
 pub mod tls_pki;
