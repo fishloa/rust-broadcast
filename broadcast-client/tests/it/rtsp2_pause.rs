@@ -140,7 +140,6 @@ fn pause_for(
         player.play(&frames[next..], &mut server);
     }
     player.run(after * SEC, &mut server);
-    drop(server);
     Outcome {
         player,
         origin: origin.into_inner(),

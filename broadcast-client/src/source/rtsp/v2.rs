@@ -35,7 +35,6 @@ use crate::rtsp_version::{
 const CONTROL: &str = "control";
 const SDP_TYPE: &str = "application/sdp";
 const NEXT_CHANNEL: u8 = 1;
-/// A sign of life goes out at half the session timeout, as both engines have it (RFC 7826 §10.5).
 
 /// The server a version was found for.
 #[derive(Debug, Clone, PartialEq, Eq)]
