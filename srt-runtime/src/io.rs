@@ -45,8 +45,11 @@
 //! - **Peer idle timeout**: five seconds without *any* packet from the peer
 //!   ends the connection ([`SrtSocket::recv`] then returns `None`).
 //! - **Shutdown** (§3.2.7): dropping an [`SrtSocket`] sends the peer a
-//!   SHUTDOWN so it closes at once instead of waiting out its idle timeout;
-//!   a received SHUTDOWN ends the connection.
+//!   SHUTDOWN so it closes at once instead of waiting out its idle timeout. A
+//!   received SHUTDOWN ends sending at once ([`SrtSocket::send`] fails) and
+//!   receiving once every packet that arrived before it has been delivered at
+//!   its play time (§4.5), at most one latency later; `recv` then returns
+//!   `None`. A gap among them is reported as damage.
 //! - **Backpressure**: [`SrtSocket::send`] waits while the sender already
 //!   holds a full flow window of unacknowledged packets, so a stalled or dead
 //!   peer cannot make the send buffer grow without bound.
@@ -287,6 +290,18 @@ impl IoConfig {
         if self.listener.cookie_key_rotation.is_zero() {
             return Err(Error::invalid_config(
                 "listener.cookie_key_rotation",
+                "must not be zero",
+            ));
+        }
+        if self.listener.key_failures_per_peer == 0 {
+            return Err(Error::invalid_config(
+                "listener.key_failures_per_peer",
+                rule,
+            ));
+        }
+        if self.listener.key_failure_window.is_zero() {
+            return Err(Error::invalid_config(
+                "listener.key_failure_window",
                 "must not be zero",
             ));
         }
@@ -618,6 +633,16 @@ pub struct ListenerLimits {
     /// How long an accepted connection's CONCLUSION response is remembered so a repeated
     /// CONCLUSION (the response was lost) can be answered again.
     pub recent_accept_ttl: Duration,
+    /// Key derivations that did not open the caller's Key Material, for one peer (an IPv4
+    /// address or an IPv6 /64) in one [`Self::key_failure_window`]. Each costs a PBKDF2 run, so
+    /// this times that cost is what a peer with a wrong passphrase can make the listener spend.
+    /// Past it a CONCLUSION of that peer that needs a new key gets no answer until the window
+    /// ends; the caller's own retransmission asks again. Inside a peer one source address and
+    /// port gets one failure, so callers behind one NAT keep their share. A key that opened its
+    /// Key Material, or is known already, is not counted.
+    pub key_failures_per_peer: usize,
+    /// How long [`Self::key_failures_per_peer`] counts over.
+    pub key_failure_window: Duration,
 }
 
 // Release and pacing both live in [`crate::link::Link`]: §5.1.2 paces DATA packets only, so
@@ -886,8 +911,11 @@ fn handshake_err(stage: &'static str, source: Error) -> Error {
 mod ids;
 use ids::*;
 
+mod key_failures;
 mod listener;
 mod socket;
+
+use key_failures::KeyFailures;
 
 pub use listener::*;
 pub use socket::*;

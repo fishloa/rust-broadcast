@@ -142,6 +142,24 @@ fn a_clear_srt_stream_plays_exactly_what_ts_over_http_plays() {
     assert!(sim.count(|e| matches!(e, Event::Status(Status::Live))) >= 1);
 }
 
+/// #5187: the packets waiting for their play time when the sender closes are
+/// played, not lost with the latency.
+#[test]
+fn a_stream_closed_at_its_last_packet_plays_to_the_end() {
+    let ts = small();
+    let mut sim = clear_sim();
+    sim.connect();
+    stream(&mut sim, &ts, 7);
+    let bye = {
+        let now = sim.now;
+        sim.peer().shutdown(now)
+    };
+    sim.raw_to_session(bye);
+    sim.advance_by(SECOND_US / 2);
+    assert_eq!(sim.replay().samples(), baseline(&ts));
+    assert_eq!(sim.closes.len(), 1);
+}
+
 #[test]
 fn every_key_length_decrypts_to_the_same_media() {
     let ts = small();

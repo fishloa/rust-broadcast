@@ -187,6 +187,11 @@ pub const TABLE: &[Crate] = &[
                 "its `keys` is a key_schedule::StreamKeys, whose Debug prints only the lengths",
             ),
             (
+                "src/listener.rs",
+                "ListenerHandshake",
+                "its `kek_cache` is a crypto::KekCache, whose Debug prints only counts",
+            ),
+            (
                 "src/rendezvous.rs",
                 "RendezvousHandshake",
                 "its `keys` is a key_schedule::StreamKeys, whose Debug prints only the lengths",
