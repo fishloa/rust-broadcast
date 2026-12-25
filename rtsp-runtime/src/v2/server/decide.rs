@@ -16,11 +16,14 @@ use super::reply::{Reply, is_implemented, public};
 use super::session::{Session, canonical, pipeline_number};
 use super::{ConnectionId, Server};
 use crate::lex::scan;
+use crate::v2::condition::{Conditions, Purpose};
+use crate::v2::parameters::is_text_parameters;
 use crate::v2::{
     AcceptRanges, AddressPair, CSeq, Delivery, FeatureTag, HeaderError, HeaderLimits, HeaderName,
-    Host, Parsed, RangeFormat, Reading, Require, Route, Scale, Security, SeekStyle,
-    Session as SessionHeader, SessionEnd, SessionEvent, SessionState, Speed, Target, TimeRange,
-    Timestamp, TransportOffer, TransportSpec, Unsupported,
+    Host, IfMatch, IfModifiedSince, IfNoneMatch, ParameterError, ParameterName, Parsed,
+    RangeFormat, Reading, Require, Route, Scale, Security, SeekStyle, Session as SessionHeader,
+    SessionEnd, SessionEvent, SessionState, Speed, Target, TextParameters, TimeRange, Timestamp,
+    TransportOffer, TransportSpec, Unsupported,
 };
 use crate::{Method, StatusCode};
 
@@ -69,6 +72,19 @@ macro_rules! read {
 
 fn mandatory<T>(header: HeaderName, value: Option<T>) -> Result<T, Reply> {
     value.ok_or_else(|| Reply::bad_request(&format!("{header}: missing")))
+}
+
+/// §18.24 to §18.26.
+fn conditions(
+    request: &Received,
+    purpose: Purpose,
+    limits: &HeaderLimits,
+) -> Result<Conditions, Reply> {
+    let if_match = read!(request, limits, IfMatch)?;
+    let if_none_match = read!(request, limits, IfNoneMatch)?;
+    let if_modified_since = read!(request, limits, IfModifiedSince)?;
+    Conditions::new(purpose, if_match, if_none_match, if_modified_since)
+        .ok_or_else(|| Reply::bad_request("If-Match beside If-None-Match"))
 }
 
 /// The session a request is about.
@@ -179,9 +195,9 @@ impl Server {
         };
         let session = context.as_ref().ok().and_then(|context| context.session);
         if let Some(session) = session {
-            let entry = self.sessions.get_mut(&session);
+            self.hear(session, now);
+            let entry = self.sessions.get(&session);
             if entry.is_some_and(|entry| {
-                entry.heard_at = now;
                 entry.busy.is_some() || entry.turn.is_some_and(|turn| turn != ticket.connection)
             }) {
                 return Ok(Step::Blocked(session));
@@ -193,6 +209,22 @@ impl Server {
             .and(context)
             .and_then(|context| self.dispatch(ticket, request, requester, &context, &limits, now));
         decision.map_err(|refusal| refusal.in_session(session))
+    }
+
+    /// The session a request names, or is led to by its pipeline.
+    pub(super) fn named_session(
+        &self,
+        connection: ConnectionId,
+        request: &Received,
+        requester: &Requester,
+        limits: &HeaderLimits,
+    ) -> Option<SessionHandle> {
+        // §18.49 has no Session in DESCRIBE, and one that is there is ignored (§18).
+        if request.method == Method::Describe {
+            return None;
+        }
+        let context = self.context(connection, request, requester, limits);
+        context.ok()?.session
     }
 
     fn check_features(&self, request: &Received, limits: &HeaderLimits) -> Result<(), Reply> {
@@ -290,27 +322,27 @@ impl Server {
         };
         match request.method {
             Method::Options => self.options(ticket, requester, uri, context),
-            Method::Describe => ask(
-                Ask::Describe,
-                ServerEvent::Describe {
-                    request: ticket,
-                    from: requester.clone(),
-                    uri: RequestUri(uri),
-                    accept: accept(request),
-                },
-            ),
+            Method::Describe => {
+                let conditions = conditions(request, Purpose::Describe, limits)?;
+                ask(
+                    Ask::Describe(conditions.clone()),
+                    ServerEvent::Describe {
+                        request: ticket,
+                        from: requester.clone(),
+                        uri: RequestUri(uri),
+                        accept: accept(request),
+                        conditions,
+                    },
+                )
+            }
             Method::Setup => self.setup(ticket, request, requester, uri, context, limits),
             Method::Play => self.play(ticket, request, requester, &uri, context, limits),
             Method::Pause => self.pause(ticket, requester, &uri, context),
             Method::Teardown => self.teardown(&uri, context, now),
-            // §13.8, §13.9: a format that is not supported is 415, and none is yet.
-            Method::SetParameter | Method::GetParameter if !request.body.is_empty() => {
-                Err(Reply::new(StatusCode::UnsupportedMediaType))
-            }
             Method::GetParameter => {
                 self.get_parameter(ticket, request, requester, uri, context, limits)
             }
-            _ => reply(Reply::ok(context.session)),
+            _ => self.set_parameter(ticket, request, requester, uri, context),
         }
     }
 
@@ -360,6 +392,7 @@ impl Server {
         let offer = mandatory(HeaderName::Transport, offer)?;
         let accept_ranges = read!(request, limits, AcceptRanges)?;
         let accept_ranges = mandatory(HeaderName::AcceptRanges, accept_ranges)?;
+        let conditions = conditions(request, Purpose::Setup, limits)?;
         let key = canonical(&uri);
         let entry = context.session.and_then(|key| self.sessions.get(&key));
         let known = entry.and_then(|entry| Some((entry.state, entry.stream(&key)?.handle)));
@@ -388,6 +421,7 @@ impl Server {
             change: known.map(|(state, _)| state),
             offers: offers.clone(),
             accept_ranges: accept_ranges.clone(),
+            conditions: conditions.clone(),
         };
         let setup = SetupAsk {
             session,
@@ -399,6 +433,7 @@ impl Server {
             accept_ranges,
             pipeline: context.pipeline,
             requester: requester.clone(),
+            conditions,
         };
         ask(Ask::Setup(Box::new(setup)), event)
     }
@@ -529,6 +564,7 @@ impl Server {
         };
         let play = Ask::Play {
             session,
+            uri: uri.clone(),
             format,
             wants_scale: scale.is_some(),
             wants_speed: speed.is_some(),
@@ -593,6 +629,64 @@ impl Server {
         });
     }
 
+    /// The parameters in the body (§13.8, §13.9), none for no body. A 400 has no body here, because the
+    /// answer to a SET_PARAMETER may name parameters that are wrong and nothing else (§13.9).
+    fn parameters(&self, request: &Received) -> Result<TextParameters, Reply> {
+        const IDENTITY: &str = "identity";
+        if request.body.is_empty() {
+            return Ok(TextParameters::default());
+        }
+        let is_known = request
+            .head
+            .values(headers::CONTENT_TYPE.as_str())
+            .all(is_text_parameters);
+        let has_type = request.head.values(headers::CONTENT_TYPE.as_str()).count() > 0;
+        // §18.15: a coding that is not acceptable is 415 too.
+        let is_plain = request
+            .head
+            .values(headers::CONTENT_ENCODING.as_str())
+            .all(|coding| coding.eq_ignore_ascii_case(IDENTITY));
+        if !(is_known && has_type && is_plain) {
+            return Err(Reply::new(StatusCode::UnsupportedMediaType));
+        }
+        let limits = &self.config.limits.parameters;
+        let parsed = TextParameters::parse(&request.body, limits, Reading::Strict);
+        let parsed = parsed.map_err(|error| {
+            Reply::new(match error {
+                ParameterError::Limit(_) => StatusCode::RequestMessageBodyTooLarge,
+                ParameterError::Line { .. } => StatusCode::BadRequest,
+            })
+        })?;
+        Ok(parsed.into_parts().0)
+    }
+
+    fn set_parameter(
+        &self,
+        ticket: Ticket,
+        request: &Received,
+        requester: &Requester,
+        uri: Url,
+        context: &Context,
+    ) -> Decision {
+        let parameters = self.parameters(request)?;
+        if parameters.is_empty() {
+            return reply(Reply::ok(context.session));
+        }
+        ask(
+            Ask::SetParameters {
+                session: context.session,
+                names: names(&parameters),
+            },
+            ServerEvent::SetParameter {
+                request: ticket,
+                from: requester.clone(),
+                session: context.session,
+                uri: RequestUri(uri),
+                parameters,
+            },
+        )
+    }
+
     fn get_parameter(
         &self,
         ticket: Ticket,
@@ -609,15 +703,17 @@ impl Server {
             HeaderName::RtpInfo,
         ];
         let is_asked = |header: &HeaderName| request.head.values(header.name()).next().is_some();
+        let names = names(&self.parameters(request)?);
         let mut queries: Vec<_> = QUERIES.into_iter().filter(is_asked).collect();
         let range = read!(request, limits, TimeRange)?;
         // §18.45: RTP-Info goes with a Range.
         if range.is_some() || queries.contains(&HeaderName::RtpInfo) {
             queries.push(HeaderName::Range);
         }
-        if queries.is_empty() {
+        if queries.is_empty() && names.is_empty() {
             return reply(Reply::ok(context.session));
         }
+        let conditions = conditions(request, Purpose::Query, limits)?;
         let format = range.as_ref().map(TimeRange::format);
         let entry = context.session.and_then(|key| self.sessions.get(&key));
         if let Some(entry) = entry {
@@ -626,8 +722,11 @@ impl Server {
         ask(
             Ask::Parameters {
                 session: context.session,
+                uri: uri.clone(),
                 queries: queries.clone(),
                 format: format.clone(),
+                names: names.clone(),
+                conditions: conditions.clone(),
             },
             ServerEvent::GetParameter {
                 request: ticket,
@@ -636,9 +735,16 @@ impl Server {
                 uri: RequestUri(uri),
                 queries,
                 format: format.or_else(|| Some(entry?.default_format())),
+                parameters: names,
+                conditions,
             },
         )
     }
+}
+
+fn names(parameters: &TextParameters) -> Vec<ParameterName> {
+    let entries = parameters.entries().iter();
+    entries.map(|entry| entry.name().clone()).collect()
 }
 
 fn accept(request: &Received) -> Option<String> {

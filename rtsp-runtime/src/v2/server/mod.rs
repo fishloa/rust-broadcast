@@ -8,8 +8,11 @@ mod config;
 mod connection;
 mod decide;
 mod event;
+mod expiry;
 mod inlet;
+mod outgoing;
 mod reply;
+mod request;
 mod respond;
 mod session;
 
@@ -17,21 +20,21 @@ use core::fmt;
 use core::net::SocketAddr;
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
-use broadcast_core::damage::{Damage, DamageKind, Severity};
-use broadcast_core::error::{InvalidField, LimitExceeded, WireError};
+use broadcast_core::error::LimitExceeded;
 use broadcast_core::stage::Instant;
 use url::Url;
 
 pub use answer::{
     AnswerError, DescribeAnswer, ErrorAnswer, MediaExtent, OptionsAnswer, ParameterAnswer,
     PauseAnswer, PlayAnswer, PlayErrorAnswer, Position, RedirectAnswer, Redirection, ServerAnswer,
-    SetupAnswer,
+    SetParameterAnswer, SetupAnswer,
 };
 pub use config::{Rtsp2ServerLimits, Rtsp2ServerTimings, ServerConfig, SessionAccess};
 pub use event::{
-    ConnectionEnd, ConnectionId, RequestUri, Requester, ServerAction, ServerError, ServerEvent,
-    SessionHandle, StreamHandle, Ticket,
+    ConnectionEnd, ConnectionId, NoAnswer, RequestUri, Requester, ServerAction, ServerError,
+    ServerEvent, ServerRequestId, SessionHandle, StreamHandle, Ticket,
 };
+pub use request::{ConnectionRedirect, Notice, ServerMethod, ServerRequestError, SessionRedirect};
 
 use connection::{Ask, Connection, Echo, Waiting, Work};
 use decide::{Gate, Step};
@@ -44,8 +47,8 @@ use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::start_version::{Family, StartVersion};
 use crate::v2::{
-    Date, Route, Security, Session as SessionHeader, SessionEnd, SessionState, SessionToken,
-    TransportSpec,
+    Date, RangeFormat, Route, Security, Session as SessionHeader, SessionEnd, SessionState,
+    SessionToken, TransportSpec,
 };
 use crate::{Method, StatusCode};
 
@@ -62,8 +65,8 @@ const OVERRUN: usize = 2;
 ///
 /// A request that breaks RFC 7826 is refused with the status the RFC gives, and told as
 /// [`ServerEvent::Refused`]. Nothing of it is used, so there is nothing to report as damage.
-/// [`ServerEvent::Damage`] is for what has no answer: a response that no request waits for. Frames on
-/// a channel that is not in use come as [`ServerEvent::Media`] without a stream.
+/// [`ServerEvent::Damage`] is for what has no answer: a response that cannot be used, or that no
+/// request waits for. Frames on a channel that is not in use come as [`ServerEvent::Media`] without a stream.
 pub struct Server {
     config: ServerConfig,
     /// Whether the credentials may only come over TLS.
@@ -83,11 +86,14 @@ pub struct Server {
     streams: BTreeMap<StreamHandle, SessionHandle>,
     /// When a connection is due, for the first one to be found without looking at all.
     timers: BTreeSet<(Instant, ConnectionId)>,
+    /// When the time of a session is up.
+    expiries: BTreeSet<(Instant, SessionHandle)>,
     /// Connections that may be able to go on.
     ready: VecDeque<ConnectionId>,
     next_ticket: u64,
     next_session: u64,
     next_stream: u64,
+    next_request: u64,
     actions: VecDeque<ServerAction>,
     events: VecDeque<ServerEvent>,
 }
@@ -127,17 +133,20 @@ impl Server {
             tokens: HashMap::new(),
             streams: BTreeMap::new(),
             timers: BTreeSet::new(),
+            expiries: BTreeSet::new(),
             ready: VecDeque::new(),
             next_ticket: 0,
             next_session: 0,
             next_stream: 0,
+            next_request: 0,
             actions: VecDeque::new(),
             events: VecDeque::new(),
         }
     }
 
-    /// The time of day, for the `Date` of every response from now on (RFC 7826 §18.21). Without it no
-    /// response has one, as the RFC wants of a server without a clock.
+    /// The time of day, for the `Date` of every message from now on (RFC 7826 §18.21). Without it none
+    /// has one, as the RFC wants of a server without a clock, and the requests that cannot do without
+    /// are refused with [`ServerError::NoWallClock`].
     pub const fn set_wall_clock(&mut self, utc: jiff::Timestamp, now: Instant) {
         self.wall_clock = Some((utc, now));
     }
@@ -192,6 +201,15 @@ impl Server {
         self.sessions.get(&session)?.connection
     }
 
+    /// The time format of the last [`PlayAnswer`](super::PlayAnswer), which the client goes by: that of the
+    /// `Range` in a [`Notice::end_of_stream`] (RFC 7826 §13.5.1), and one it can read in any other.
+    /// `None` before the first PLAY.
+    #[must_use]
+    pub fn time_format(&self, session: SessionHandle) -> Option<&RangeFormat> {
+        let played = self.sessions.get(&session)?.played.as_ref()?;
+        Some(&played.format)
+    }
+
     /// Who made the session.
     #[must_use]
     pub fn owner(&self, session: SessionHandle) -> Option<&Requester> {
@@ -199,9 +217,9 @@ impl Server {
     }
 
     /// When the client showed last that it is there (RFC 7826 §10.5): by a request that names the
-    /// session, by RTCP inside its connection, or by [`mark_alive`](Self::mark_alive). A session whose
-    /// client is silent for longer than the timeout may be [forgotten](Self::forget), and until the
-    /// server does that itself it has to be.
+    /// session, by RTCP inside its connection, or by [`mark_alive`](Self::mark_alive). When its time was
+    /// up and [media had gone out](Self::send_rtp) that stands in for one, or when the host has answered
+    /// it, that is the time given here.
     #[must_use]
     pub fn last_heard(&self, session: SessionHandle) -> Option<Instant> {
         Some(self.sessions.get(&session)?.heard_at)
@@ -214,16 +232,18 @@ impl Server {
 
     // --- Output -------------------------------------------------------------
 
-    /// The next thing the host has to do with a connection.
-    pub fn poll(&mut self) -> Option<ServerAction> {
+    /// The next thing the host has to do with a connection. A client has its time to answer a request of
+    /// the server from the `now` at which the request is taken here, so take a write when it can be written.
+    pub fn poll(&mut self, now: Instant) -> Option<ServerAction> {
         let action = self.actions.pop_front()?;
         match &action {
             ServerAction::Close(connection) => {
                 self.closing.remove(connection);
             }
             ServerAction::Write { connection, .. } => {
-                if let Some(entry) = self.connections.get_mut(connection) {
-                    entry.on_taken();
+                let entry = self.connections.get_mut(connection);
+                if entry.is_some_and(|entry| entry.on_taken(now)) {
+                    self.reschedule(*connection);
                 }
             }
             _ => {}
@@ -236,12 +256,14 @@ impl Server {
         self.events.pop_front()
     }
 
-    /// When to call [`on_deadline`](Self::on_deadline), at the latest: a 100 (Continue) is due, or a
-    /// connection is to be closed. It may be in the past until `on_deadline` has dealt with it, and
+    /// When to call [`on_deadline`](Self::on_deadline), at the latest: a 100 (Continue) is due, a
+    /// connection is to be closed, an answer of a client is overdue, or a session ends. It may be in the past until `on_deadline` has dealt with it, and
     /// then it is `None` or later than the `now` given.
     #[must_use]
     pub fn next_deadline(&self) -> Option<Instant> {
-        self.timers.first().map(|(due, _)| *due)
+        let connection = self.timers.first().map(|(due, _)| *due);
+        let session = self.expiries.first().map(|(due, _)| *due);
+        connection.into_iter().chain(session).min()
     }
 
     // --- Connections and time -----------------------------------------------
@@ -268,7 +290,7 @@ impl Server {
             let (limit, value) = (wide(limits.max_connections), wide(count).saturating_add(1));
             return Err(LimitExceeded::new("connections", limit, value).into());
         }
-        let entry = Connection::new(peer, security, limits, now);
+        let entry = Connection::new(peer, security, limits, self.config.first_cseq, now);
         self.connections.insert(connection, entry);
         self.reschedule(connection);
         Ok(())
@@ -303,15 +325,15 @@ impl Server {
         let limit = self.config.limits.engine.transport.max_inbound_bytes;
         let limit = limit.saturating_mul(OVERRUN);
         let entry = self.connections.get(&connection);
-        if entry.is_some_and(|entry| entry.is_stopped && entry.held_bytes() > limit) {
-            self.close(connection, ConnectionEnd::Overrun);
+        if entry.is_some_and(|entry| entry.stopped_at.is_some() && entry.held_bytes() > limit) {
+            self.close(connection, ConnectionEnd::Overrun, now);
             self.run_ready(now);
         }
         Ok(())
     }
 
     /// A connection has ended. The requests that were not answered are [`ServerEvent::Cancelled`] and
-    /// change nothing. The sessions stay, and go on over whatever connection names them next; streams
+    /// change nothing, and those of the server are [`ServerEvent::Unanswered`]. The sessions stay, and go on over whatever connection names them next; streams
     /// interleaved in this one are [`ServerEvent::StreamDetached`].
     ///
     /// # Errors
@@ -326,7 +348,7 @@ impl Server {
             | ServerAction::ResumeReading(id)
             | ServerAction::Close(id) => *id != connection,
         });
-        self.detach(connection);
+        self.detach(connection, now);
         self.run_ready(now);
         Ok(())
     }
@@ -344,7 +366,7 @@ impl Server {
         if !self.connections.contains_key(&connection) {
             return self.after_close(connection);
         }
-        self.close(connection, ConnectionEnd::Host);
+        self.close(connection, ConnectionEnd::Host, now);
         self.run_ready(now);
         Ok(())
     }
@@ -357,19 +379,27 @@ impl Server {
         Err(ServerError::UnknownConnection(connection))
     }
 
-    /// Does what is due at `now`: tells clients whose requests take long to wait (RFC 7826 §10.4), and
-    /// closes connections that hold up a message or have no session and are silent (§10.3).
+    /// Does what is due at `now`: tells clients whose requests take long to wait (RFC 7826 §10.4),
+    /// closes connections that hold up a message or have no session and are silent (§10.3), gives up
+    /// requests of the server that were not answered (§10.4), and ends sessions whose clients gave no
+    /// sign of life (§10.5).
     pub fn on_deadline(&mut self, now: Instant) {
-        while let Some((due, connection)) = self.timers.first().copied() {
-            if due > now {
-                return;
+        loop {
+            let connection = self.timers.first().filter(|(due, _)| *due <= now);
+            let session = self.expiries.first().filter(|(due, _)| *due <= now);
+            match (connection.copied(), session.copied()) {
+                (Some((_, connection)), _) => self.on_connection_due(connection, now),
+                (None, Some((_, session))) => self.on_session_due(session, now),
+                (None, None) => return,
             }
-            self.on_connection_due(connection, now);
             self.run_ready(now);
         }
     }
 
     fn on_connection_due(&mut self, connection: ConnectionId, now: Instant) {
+        if self.give_up_waiting(connection, now) {
+            return self.reschedule(connection);
+        }
         let timings = self.config.timings;
         let Some(entry) = self.connections.get_mut(&connection) else {
             self.timers.retain(|(_, id)| *id != connection);
@@ -377,10 +407,10 @@ impl Server {
         };
         let is_over = |due: Option<Instant>| due.is_some_and(|due| due <= now);
         if is_over(entry.message_due(&timings)) {
-            return self.close(connection, ConnectionEnd::Incomplete);
+            return self.close(connection, ConnectionEnd::Incomplete, now);
         }
         if is_over(entry.idle_due(&timings)) {
-            return self.close(connection, ConnectionEnd::Idle);
+            return self.close(connection, ConnectionEnd::Idle, now);
         }
         let next = now.checked_add(timings.continue_interval);
         // One that the host has not written yet is as good as another.
@@ -407,28 +437,26 @@ impl Server {
     }
 
     /// Whoever calls this has [`run_ready`](Self::run_ready) to run: other connections may go on.
-    fn close(&mut self, connection: ConnectionId, reason: ConnectionEnd) {
+    fn close(&mut self, connection: ConnectionId, reason: ConnectionEnd, now: Instant) {
         self.closing.insert(connection);
         self.actions.push_back(ServerAction::Close(connection));
-        self.detach(connection);
+        self.detach(connection, now);
         self.events
             .push_back(ServerEvent::Disconnected { connection, reason });
     }
 
-    /// Takes a connection out, and its hold on sessions, streams and requests.
-    fn detach(&mut self, connection: ConnectionId) {
-        let Some(entry) = self.connections.remove(&connection) else {
+    /// Gives up every request of a connection. Nothing they asked for has happened.
+    fn drop_requests(&mut self, connection: ConnectionId, now: Instant) {
+        let Some(entry) = self.connections.get_mut(&connection) else {
             return;
         };
-        if let Some(due) = entry.due {
-            self.timers.remove(&(due, connection));
-        }
-        if let Some((session, place)) = entry.blocked_on
+        let queue = entry.drop_queue();
+        if let Some((session, place)) = entry.blocked_on.take()
             && let Some(session) = self.sessions.get_mut(&session)
         {
             session.waiters.remove(&place);
         }
-        for waiting in &entry.queue {
+        for waiting in &queue {
             if let Work::AtHost(ask) = &waiting.work {
                 let ticket = Ticket {
                     connection,
@@ -437,8 +465,28 @@ impl Server {
                 self.events.push_back(ServerEvent::Cancelled(ticket));
                 self.reserved -= usize::from(ask.makes_session());
                 if let Some(session) = ask.session() {
-                    self.release(session);
+                    self.release(session, now);
                 }
+            }
+        }
+    }
+
+    /// Takes a connection out, and its hold on sessions, streams and requests.
+    fn detach(&mut self, connection: ConnectionId, now: Instant) {
+        self.drop_requests(connection, now);
+        let Some(entry) = self.connections.remove(&connection) else {
+            return;
+        };
+        if let Some(due) = entry.due {
+            self.timers.remove(&(due, connection));
+        }
+        for unanswered in entry.unanswered.values() {
+            self.tell_unanswered(connection, unanswered, NoAnswer::ConnectionEnded);
+        }
+        // A sign of life may be in what was not looked at.
+        if !entry.is_drained {
+            for session in &entry.sessions {
+                self.hear(*session, now);
             }
         }
         let detached: BTreeSet<_> = entry.channels.values().copied().collect();
@@ -446,6 +494,7 @@ impl Server {
             let Some(session) = self.streams.get(&stream).copied() else {
                 continue;
             };
+            self.credit_media(session, now);
             let streams = self.sessions.get_mut(&session).map(|s| &mut s.streams);
             let mut streams = streams.into_iter().flatten();
             if let Some(entry) = streams.find(|entry| entry.handle == stream) {
@@ -508,7 +557,12 @@ impl Server {
             }
             if entry.is_full(&self.config.limits) {
                 entry.is_drained = false;
-                break;
+                // One at a time: what it changes may let the requests before it go on.
+                let Some(head) = entry.inlet.answer_behind() else {
+                    break;
+                };
+                self.on_response(connection, &head, now);
+                continue;
             }
             let gate = Gate {
                 config: &self.config,
@@ -521,26 +575,33 @@ impl Server {
                     entry.is_drained = true;
                     entry.heard_at = now;
                 }
+                for session in core::mem::take(&mut entry.parked) {
+                    self.count_time(session, now);
+                }
                 break;
             };
             self.take(connection, inflow, now);
         }
-        self.regulate(connection);
+        self.regulate(connection, now);
         self.reschedule(connection);
     }
 
     /// Asks the host to stop reading while requests have to wait and the bytes behind them are as many
     /// as may be, and to go on when that is over.
-    fn regulate(&mut self, connection: ConnectionId) {
+    fn regulate(&mut self, connection: ConnectionId, now: Instant) {
         let Some(entry) = self.connections.get_mut(&connection) else {
             return;
         };
         let limit = self.config.limits.engine.transport.max_inbound_bytes;
         let is_enough = !entry.is_drained && entry.held_bytes() >= limit;
-        if entry.is_doomed || entry.is_stopped == is_enough {
+        if entry.is_doomed || entry.stopped_at.is_some() == is_enough {
             return;
         }
-        entry.is_stopped = is_enough;
+        if is_enough {
+            entry.stopped_at = Some(now);
+        } else {
+            entry.resume(now);
+        }
         self.actions.push_back(if is_enough {
             ServerAction::StopReading(connection)
         } else {
@@ -549,12 +610,33 @@ impl Server {
     }
 
     fn take(&mut self, connection: ConnectionId, inflow: Inflow, now: Instant) {
+        let is_leaving = |entry: &Connection| entry.is_leaving;
+        if self.connections.get(&connection).is_some_and(is_leaving) {
+            match inflow {
+                Inflow::Media(_) | Inflow::Response(_) => {}
+                Inflow::Unreadable(unreadable) if unreadable.is_open => {
+                    return self.close(connection, ConnectionEnd::Unreadable, now);
+                }
+                // The client had not heard of the end when it sent this, and what it names was its to
+                // end as well (§13.7.2: "all sessions [...] being managed via the connection").
+                Inflow::Request(request, requester) => {
+                    let limits = self.config.limits.engine.header;
+                    let session = self.named_session(connection, &request, &requester, &limits);
+                    return self.end_named(session, now);
+                }
+                Inflow::Refused(..) | Inflow::Unreadable(_) => return,
+            }
+        }
         let limits = self.config.limits.engine.header;
         let two = Some(Family::Rtsp2);
         let (echo, work, size, is_open) = match inflow {
             Inflow::Media(frame) => return self.on_frame(connection, frame, now),
-            Inflow::Response => return self.on_response(connection),
+            Inflow::Response(head) => return self.on_response(connection, &head, now),
             Inflow::Request(request, requester) => {
+                let session = self.named_session(connection, &request, &requester, &limits);
+                if let Some(session) = session {
+                    self.hear(session, now);
+                }
                 let size = request.head.len().saturating_add(request.body.len());
                 let echo = Echo::of(&request.head, two, &limits);
                 (echo, Work::Request(request, requester), size, false)
@@ -612,28 +694,13 @@ impl Server {
         });
         let session = stream.filter(|_| is_rtcp);
         let session = session.and_then(|stream| self.streams.get(&stream).copied());
-        if let Some(session) = session.and_then(|key| self.sessions.get_mut(&key)) {
-            session.heard_at = now;
+        if let Some(session) = session {
+            self.hear(session, now);
         }
         self.events.push_back(ServerEvent::Media {
             connection,
             frame,
             stream,
-        });
-    }
-
-    fn on_response(&mut self, connection: ConnectionId) {
-        const RESPONSE: &str = "RTSP response";
-        let cause = InvalidField::new("CSeq", "no request waits for it");
-        let damage = Damage::new(
-            DamageKind::MetadataSkipped,
-            Severity::Informational,
-            RESPONSE,
-        )
-        .with_cause(WireError::InvalidField(cause));
-        self.events.push_back(ServerEvent::Damage {
-            connection,
-            damage: Box::new(damage),
         });
     }
 
@@ -675,7 +742,7 @@ impl Server {
             Ok(Step::Reply(reply)) => reply,
             Ok(Step::Ask(ask, event)) => {
                 let work = Work::AtHost(ask);
-                self.ask(ticket, Waiting { work, ..waiting }, *event);
+                self.ask(ticket, Waiting { work, ..waiting }, *event, now);
                 return false;
             }
             Ok(Step::Blocked(session)) => {
@@ -704,7 +771,7 @@ impl Server {
                         format,
                         refusal,
                     });
-                    self.ask(ticket, Waiting { work, ..waiting }, event);
+                    self.ask(ticket, Waiting { work, ..waiting }, event, now);
                     return false;
                 }
                 self.tell_refused(connection, Some(request.method), status);
@@ -744,14 +811,17 @@ impl Server {
     }
 
     /// Leaves a request to the host.
-    fn ask(&mut self, ticket: Ticket, waiting: Waiting, event: ServerEvent) {
+    fn ask(&mut self, ticket: Ticket, waiting: Waiting, event: ServerEvent, now: Instant) {
         let mut session = None;
         if let Work::AtHost(ask) = &waiting.work {
             session = ask.session();
             self.reserved += usize::from(ask.makes_session());
         }
-        if let Some(session) = session.and_then(|key| self.sessions.get_mut(&key)) {
-            session.busy = Some(ticket);
+        if let Some(key) = session {
+            if let Some(session) = self.sessions.get_mut(&key) {
+                session.busy = Some(ticket);
+            }
+            self.count_time(key, now);
         }
         if let Some(entry) = self.connections.get_mut(&ticket.connection) {
             entry.unpop(waiting);
@@ -773,7 +843,7 @@ impl Server {
             entry.active_at = now;
         }
         if let Some(reason) = closes {
-            self.close(connection, reason);
+            self.close(connection, reason, now);
         }
     }
 
@@ -818,6 +888,20 @@ impl Server {
         });
     }
 
+    /// Takes back a write that the host has not taken.
+    fn withdraw(&mut self, connection: ConnectionId, place: u64) {
+        let Some(entry) = self.connections.get_mut(&connection) else {
+            return;
+        };
+        let before = entry.on_withdrawn(place);
+        let is_its_own = |action: &ServerAction| matches!(action, ServerAction::Write { connection: id, .. } if *id == connection);
+        let actions = self.actions.iter().enumerate();
+        let mut writes = actions.filter(|(_, action)| is_its_own(action));
+        if let Some((at, _)) = writes.nth(before) {
+            self.actions.remove(at);
+        }
+    }
+
     fn date(&self, now: Instant) -> Option<Date> {
         let (utc, at) = self.wall_clock?;
         let passed = now.saturating_duration_since(at);
@@ -832,23 +916,32 @@ impl Server {
     /// # Errors
     /// [`ServerError::UnknownSession`].
     pub fn mark_alive(&mut self, session: SessionHandle, now: Instant) -> Result<(), ServerError> {
-        let entry = self.sessions.get_mut(&session);
-        entry.ok_or(ServerError::UnknownSession(session))?.heard_at = now;
+        if !self.sessions.contains_key(&session) {
+            return Err(ServerError::UnknownSession(session));
+        }
+        self.hear(session, now);
         Ok(())
     }
 
     /// Drops a session without telling the client, whose next request in it is answered with 454. No
-    /// [`ServerEvent::SessionEnded`] follows.
-    ///
-    /// **The server does not end sessions by itself yet**, however long the client is silent: a host
-    /// has to do it, by [`last_heard`](Self::last_heard), or sessions whose clients are gone count
-    /// against the limits for ever.
+    /// [`ServerEvent::SessionEnded`] follows. For a session whose client cannot be told, because it has
+    /// no connection; [`terminate`](Self::terminate) tells it.
     ///
     /// # Errors
     /// [`ServerError::UnknownSession`].
     pub fn forget(&mut self, session: SessionHandle, now: Instant) -> Result<(), ServerError> {
-        let entry = self.sessions.get(&session);
-        let busy = entry.ok_or(ServerError::UnknownSession(session))?.busy;
+        if !self.sessions.contains_key(&session) {
+            return Err(ServerError::UnknownSession(session));
+        }
+        self.drop_session(session, now);
+        self.run_ready(now);
+        Ok(())
+    }
+
+    /// Takes a session out, and answers the request in it that the host is working on. Whoever calls
+    /// this has [`run_ready`](Self::run_ready) to run.
+    fn drop_session(&mut self, session: SessionHandle, now: Instant) {
+        let busy = self.sessions.get(&session).and_then(|entry| entry.busy);
         self.remove_session(session, now);
         if let Some(ticket) = busy
             && let Some(entry) = self.connections.get_mut(&ticket.connection)
@@ -860,8 +953,6 @@ impl Server {
             self.answer(ticket.connection, &waiting.echo, closes, reply, now);
             self.ready.push_back(ticket.connection);
         }
-        self.run_ready(now);
-        Ok(())
     }
 
     fn end_session(&mut self, session: SessionHandle, reason: SessionEnd, now: Instant) {
@@ -874,6 +965,9 @@ impl Server {
         let Some(entry) = self.sessions.remove(&session) else {
             return;
         };
+        if let Some(due) = entry.due {
+            self.expiries.remove(&(due, session));
+        }
         // Each of them is told that there is no such session.
         for connection in entry.waiters.values() {
             if let Some(waiter) = self.connections.get_mut(connection) {
@@ -915,10 +1009,11 @@ impl Server {
     }
 
     /// The host is done with a request in a session.
-    fn release(&mut self, session: SessionHandle) {
+    fn release(&mut self, session: SessionHandle, now: Instant) {
         if let Some(entry) = self.sessions.get_mut(&session) {
             entry.busy = None;
         }
+        self.count_time(session, now);
         self.give_turn(session);
     }
 
@@ -964,6 +1059,11 @@ impl Server {
 
     /// Sends one RTP packet inside the connection the stream was set up over (RFC 7826 §14).
     ///
+    /// When every stream of the session goes that way, media that goes out keeps the session although
+    /// the client says nothing, one session timeout longer each time. What is behind that is that TCP
+    /// fails when the client has gone, and only the host sees that: **it has to close a connection that
+    /// takes no data**, or a client that has gone keeps its session for as long as there is media.
+    ///
     /// # Errors
     /// [`ServerError::NotPlaying`] outside of the Play state, [`ServerError::NoChannel`] for a stream
     /// that is not interleaved or whose connection ended, [`ServerError::UnknownStream`], and
@@ -971,10 +1071,14 @@ impl Server {
     pub fn send_rtp(&mut self, stream: StreamHandle, packet: &[u8]) -> Result<(), ServerError> {
         let session = self.streams.get(&stream).copied();
         let state = session.and_then(|session| self.state(session));
-        match state.ok_or(ServerError::UnknownStream(stream))? {
-            SessionState::Play => self.send(stream, packet, |channels| Some(channels.rtp())),
-            _ => Err(ServerError::NotPlaying(stream)),
+        if state.ok_or(ServerError::UnknownStream(stream))? != SessionState::Play {
+            return Err(ServerError::NotPlaying(stream));
         }
+        self.send(stream, packet, |channels| Some(channels.rtp()))?;
+        if let Some(entry) = session.and_then(|key| self.sessions.get_mut(&key)) {
+            entry.has_sent = true;
+        }
+        Ok(())
     }
 
     /// Sends one RTCP packet, on the second channel of the stream, or on its only one when RTP and

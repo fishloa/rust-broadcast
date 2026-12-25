@@ -750,7 +750,7 @@ fn an_identifier_in_use_is_not_given_to_a_second_session() {
 
 #[test]
 fn rtp_info_in_the_form_of_1_0_is_read_beside_the_typed_one() {
-    const V1: &str = "url=rtsp://example.com/movie/track1;seq=11156;rtptime=1352206500, \
+    const V1: &str = "url=rtsp://example.com/movie/track1?key=hunter2;seq=11156;rtptime=1352206500, \
                       url=rtsp://example.com/movie/track2;seq=7027;rtptime=194161541";
     const V2: &str = "url=\"rtsp://example.com/movie/track1\" ssrc=0A13C760:seq=1;rtptime=2";
     for (value, typed, entries) in [(V1, false, 2), (V2, true, 0), ("junk", false, 0)] {
@@ -775,6 +775,7 @@ fn rtp_info_in_the_form_of_1_0_is_read_beside_the_typed_one() {
         });
         let answer = answer.unwrap();
         assert_eq!(answer.rtp_info().is_some(), typed, "{value}");
+        assert!(!format!("{answer:?}").contains("hunter2"), "{value}");
         let read = answer.rtp_info_1_0();
         assert_eq!(read.len(), entries, "{value}");
         if let [first, second] = read {

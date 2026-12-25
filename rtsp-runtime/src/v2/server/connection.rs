@@ -7,16 +7,18 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use broadcast_core::stage::Instant;
 
 use super::config::{Rtsp2ServerLimits, Rtsp2ServerTimings};
-use super::event::{ConnectionEnd, Requester, SessionHandle, StreamHandle};
+use super::event::{ConnectionEnd, Requester, ServerRequestId, SessionHandle, StreamHandle};
 use super::inlet::{Head, Inlet, Received};
 use super::reply::Reply;
+use super::request::ServerMethod;
 use super::session::pipeline_number;
 use crate::Method;
 use crate::lex::scan;
 use crate::start_version::Family;
 use crate::v2::{
-    AcceptRanges, CSeq, Connection as ConnectionHeader, HeaderLimits, HeaderName,
-    InterleavedChannels, ProxySupported, RangeFormat, Reading, Security, Timestamp, TransportSpec,
+    AcceptRanges, CSeq, Conditions, Connection as ConnectionHeader, HeaderLimits, HeaderName,
+    InterleavedChannels, ParameterName, ProxySupported, RangeFormat, Reading, Security, Timestamp,
+    TransportSpec,
 };
 use url::Url;
 
@@ -86,10 +88,11 @@ pub(super) enum Ask {
     Options {
         session: Option<SessionHandle>,
     },
-    Describe,
+    Describe(Conditions),
     Setup(Box<SetupAsk>),
     Play {
         session: SessionHandle,
+        uri: Url,
         /// That of the `Range` in the request.
         format: Option<RangeFormat>,
         wants_scale: bool,
@@ -107,8 +110,15 @@ pub(super) enum Ask {
     },
     Parameters {
         session: Option<SessionHandle>,
+        uri: Url,
         queries: Vec<HeaderName>,
         format: Option<RangeFormat>,
+        names: Vec<ParameterName>,
+        conditions: Conditions,
+    },
+    SetParameters {
+        session: Option<SessionHandle>,
+        names: Vec<ParameterName>,
     },
 }
 
@@ -123,14 +133,17 @@ pub(super) struct SetupAsk {
     /// The `Pipelined-Requests` to bind to a new session.
     pub(super) pipeline: Option<u64>,
     pub(super) requester: Requester,
+    pub(super) conditions: Conditions,
 }
 
 impl Ask {
     /// The session that waits for the answer.
     pub(super) fn session(&self) -> Option<SessionHandle> {
         match self {
-            Self::Options { session } | Self::Parameters { session, .. } => *session,
-            Self::Describe => None,
+            Self::Options { session }
+            | Self::Parameters { session, .. }
+            | Self::SetParameters { session, .. } => *session,
+            Self::Describe(_) => None,
             Self::Setup(ask) => (!ask.is_new_session).then_some(ask.session),
             Self::Play { session, .. }
             | Self::Position { session, .. }
@@ -146,11 +159,20 @@ impl Ask {
     pub(super) const fn method(&self) -> Method {
         match self {
             Self::Options { .. } => Method::Options,
-            Self::Describe => Method::Describe,
+            Self::Describe(_) => Method::Describe,
             Self::Setup(_) => Method::Setup,
             Self::Play { .. } | Self::Position { .. } => Method::Play,
             Self::Pause { .. } => Method::Pause,
             Self::Parameters { .. } => Method::GetParameter,
+            Self::SetParameters { .. } => Method::SetParameter,
+        }
+    }
+
+    /// The parameters that the request names.
+    pub(super) fn parameters(&self) -> &[ParameterName] {
+        match self {
+            Self::Parameters { names, .. } | Self::SetParameters { names, .. } => names,
+            _ => &[],
         }
     }
 }
@@ -183,6 +205,47 @@ impl Waiting {
     }
 }
 
+/// What the outcome of a request of the server changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Consequence {
+    None,
+    /// The session ends once the client has said yes, or nothing (§13.10).
+    EndSession(SessionHandle),
+    /// Likewise the connection, with every session on it.
+    EndConnection,
+    /// The connection ends whatever the client says: its sessions are over.
+    Close,
+}
+
+/// A request of the server without its answer.
+pub(super) struct Unanswered {
+    pub(super) request: ServerRequestId,
+    pub(super) method: ServerMethod,
+    pub(super) session: Option<SessionHandle>,
+    pub(super) consequence: Consequence,
+    /// Its place among the writes of the connection.
+    pub(super) write: u64,
+    /// From when its time counts. `None` while the host has not taken it.
+    pub(super) waits_since: Option<Instant>,
+    /// When the host asked for it.
+    pub(super) sent_at: Instant,
+}
+
+impl Unanswered {
+    /// When it has waited too long. While the host has not taken it, and while it was asked to stop reading an answer cannot come, so
+    /// only the limit counts, which a client cannot move.
+    pub(super) fn due(&self, timings: &Rtsp2ServerTimings, is_stopped: bool) -> Option<Instant> {
+        let limit = self.sent_at.checked_add(timings.response_limit);
+        let since = self.waits_since;
+        since
+            .and_then(|since| since.checked_add(timings.response_timeout))
+            .filter(|_| !is_stopped)
+            .into_iter()
+            .chain(limit)
+            .min()
+    }
+}
+
 pub(super) struct Connection {
     pub(super) peer: SocketAddr,
     pub(super) security: Security,
@@ -195,7 +258,8 @@ pub(super) struct Connection {
     /// The sessions that were made here, wherever they are controlled from now.
     pub(super) made: BTreeSet<SessionHandle>,
     pub(super) channels: BTreeMap<u8, StreamHandle>,
-    pub(super) is_stopped: bool,
+    /// Since when the host is asked not to read.
+    pub(super) stopped_at: Option<Instant>,
     /// Every whole message that was received is in the queue.
     pub(super) is_drained: bool,
     /// Nothing more is read: the last request is in the queue.
@@ -213,6 +277,15 @@ pub(super) struct Connection {
     /// When anything happened last.
     pub(super) active_at: Instant,
     pub(super) due: Option<Instant>,
+    /// `None` when the numbers are used up.
+    pub(super) next_cseq: Option<CSeq>,
+    pub(super) unanswered: BTreeMap<CSeq, Unanswered>,
+    /// The server has ended everything on it and waits for the answer to its TEARDOWN. Requests are not
+    /// taken up any more.
+    pub(super) is_leaving: bool,
+    /// Sessions whose time came while there was input that was not looked at: a sign of life may be in
+    /// it.
+    pub(super) parked: BTreeSet<SessionHandle>,
 }
 
 impl Connection {
@@ -220,6 +293,7 @@ impl Connection {
         peer: SocketAddr,
         security: Security,
         limits: &Rtsp2ServerLimits,
+        first_cseq: CSeq,
         now: Instant,
     ) -> Self {
         Self {
@@ -232,7 +306,7 @@ impl Connection {
             sessions: BTreeSet::new(),
             made: BTreeSet::new(),
             channels: BTreeMap::new(),
-            is_stopped: false,
+            stopped_at: None,
             is_drained: true,
             is_doomed: false,
             blocked_on: None,
@@ -243,7 +317,16 @@ impl Connection {
             heard_at: now,
             active_at: now,
             due: None,
+            next_cseq: Some(first_cseq),
+            unanswered: BTreeMap::new(),
+            is_leaving: false,
+            parked: BTreeSet::new(),
         }
+    }
+
+    /// Whether a request of the server can be sent here and its answer be read.
+    pub(super) const fn is_reachable(&self) -> bool {
+        !self.is_doomed && !self.is_leaving
     }
 
     pub(super) fn is_full(&self, limits: &Rtsp2ServerLimits) -> bool {
@@ -258,8 +341,31 @@ impl Connection {
         }
     }
 
-    pub(super) const fn on_taken(&mut self) {
+    /// The place of the next write.
+    pub(super) const fn next_write(&self) -> u64 {
+        self.written.saturating_add(1)
+    }
+
+    /// The host has taken the next write. Whether it was a request, whose time starts.
+    pub(super) fn on_taken(&mut self, now: Instant) -> bool {
         self.taken = self.taken.saturating_add(1);
+        let mut requests = self.unanswered.values_mut();
+        let request = requests.find(|request| request.write == self.taken);
+        request.is_some_and(|request| {
+            request.waits_since = Some(now);
+            true
+        })
+    }
+
+    /// The write at `place`, which the host has not taken, is taken back. How many are before it.
+    pub(super) fn on_withdrawn(&mut self, place: u64) -> usize {
+        self.written = self.written.saturating_sub(1);
+        self.last_interim -= u64::from(self.last_interim > place);
+        for request in self.unanswered.values_mut() {
+            request.write -= u64::from(request.write > place);
+        }
+        let before = place.saturating_sub(self.taken).saturating_sub(1);
+        usize::try_from(before).unwrap_or(usize::MAX)
     }
 
     /// Whether the host has yet to take a 100. Media and answers do not count: while a stream plays
@@ -290,6 +396,11 @@ impl Connection {
         Some(waiting)
     }
 
+    pub(super) fn drop_queue(&mut self) -> VecDeque<Waiting> {
+        self.queued_bytes = 0;
+        core::mem::take(&mut self.queue)
+    }
+
     /// Puts the first request back.
     pub(super) fn unpop(&mut self, waiting: Waiting) {
         self.queued_bytes = self.queued_bytes.saturating_add(waiting.size);
@@ -315,9 +426,33 @@ impl Connection {
     }
 
     pub(super) fn idle_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
-        let is_idle =
-            self.sessions.is_empty() && self.queue.is_empty() && !self.holds_partial_message();
+        let is_idle = self.sessions.is_empty()
+            && self.queue.is_empty()
+            && self.unanswered.is_empty()
+            && !self.holds_partial_message();
         is_idle.then(|| self.active_at.checked_add(timings.linger))?
+    }
+
+    /// When the first request of the server has waited too long.
+    pub(super) fn answer_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
+        let is_stopped = self.stopped_at.is_some();
+        let waiting = self.unanswered.values();
+        waiting
+            .filter_map(|request| request.due(timings, is_stopped))
+            .min()
+    }
+
+    /// The answers can come again, and the time when they could not does not count.
+    pub(super) fn resume(&mut self, now: Instant) {
+        let Some(stopped_at) = self.stopped_at.take() else {
+            return;
+        };
+        for request in self.unanswered.values_mut() {
+            request.waits_since = request.waits_since.map(|since| {
+                let lost = now.saturating_duration_since(stopped_at.max(since));
+                since.checked_add(lost).unwrap_or(now)
+            });
+        }
     }
 
     pub(super) fn next_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
@@ -325,6 +460,7 @@ impl Connection {
         continues
             .chain(self.message_due(timings))
             .chain(self.idle_due(timings))
+            .chain(self.answer_due(timings))
             .min()
     }
 

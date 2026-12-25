@@ -402,7 +402,7 @@ fn a_host_that_is_half_way_gets_no_more() {
         bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: {cseq}"));
     }
     bench.wait(Duration::from_secs(5));
-    assert!(bench.server.poll().is_some());
+    assert!(bench.server.poll(bench.now).is_some());
     bench.wait(Duration::from_secs(5));
     assert_eq!(bench.responses(1).len(), 2);
 }

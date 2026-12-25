@@ -5,9 +5,10 @@ use core::fmt;
 use broadcast_core::Profile;
 use rtsp_runtime::v2::{
     AcceptRanges, CSeq, Connection, Date, HeaderError, HeaderFault, HeaderLimits, HeaderName,
-    MediaProperties, MediaRange, NotifyReason, Parsed, PipelineId, ProxySupported, Reading,
-    RequestStatus, Require, RetryAfter, RtpInfo, Scale, SeekStyle, Session, Speed, Supported,
-    TerminateReason, TimeRange, Timestamp, TransportAnswer, TransportOffer, Unsupported,
+    IfMatch, IfModifiedSince, IfNoneMatch, LastModified, MediaProperties, MediaRange, MessageTag,
+    NotifyReason, Parsed, PipelineId, ProxySupported, Reading, RequestStatus, Require, RetryAfter,
+    RtpInfo, Scale, SeekStyle, Session, Speed, Supported, TerminateReason, TimeRange, Timestamp,
+    TransportAnswer, TransportOffer, Unsupported,
 };
 
 pub fn limits() -> HeaderLimits {
@@ -58,8 +59,13 @@ typed!(
     CSeq => CSeq,
     Connection => Connection,
     Date => Date,
+    IfMatch => IfMatch,
+    IfModifiedSince => IfModifiedSince,
+    IfNoneMatch => IfNoneMatch,
+    LastModified => LastModified,
     MediaProperties => MediaProperties,
     MediaRange => MediaRange,
+    MessageTag => MTag,
     NotifyReason => NotifyReason,
     PipelineId => PipelinedRequests,
     ProxySupported => ProxySupported,

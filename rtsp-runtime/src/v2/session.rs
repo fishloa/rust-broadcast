@@ -18,9 +18,16 @@ const SESSION_ID_MAX_CHARS: usize = 256;
 /// RFC 7826 §4.3 recommends 128 bits.
 const RANDOM_ID_BYTES: usize = 16;
 
-/// A session identifier (RFC 7826 §4.3): 1 to 256 letters, digits and `$-_.+`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// A session identifier (RFC 7826 §4.3): 1 to 256 letters, digits and `$-_.+`. Whoever knows it controls
+/// the session (§21.1), so `Debug` prints only its length.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct SessionToken(String);
+
+impl fmt::Debug for SessionToken {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "SessionToken({} characters)", self.0.len())
+    }
+}
 
 impl SessionToken {
     /// A new identifier with 128 bits from the operating system's random source, as 32 hex digits.

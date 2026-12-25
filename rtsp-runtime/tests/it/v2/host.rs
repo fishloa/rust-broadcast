@@ -60,7 +60,9 @@ impl Sent {
         assert_eq!(request.version(), rtsp_types::Version::V2_0);
         Self {
             method: <&str>::from(request.method()).to_owned(),
-            uri: request.request_uri().expect("a URI").to_string(),
+            uri: request
+                .request_uri()
+                .map_or_else(|| "*".to_owned(), ToString::to_string),
             headers: request
                 .headers()
                 .map(|(name, value)| (name.to_string(), value.as_str().to_owned()))

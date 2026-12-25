@@ -7,6 +7,7 @@ use url::Url;
 
 use super::event::RequestId;
 use super::read::HeaderReader;
+use crate::v2::value::Veiled;
 use crate::v2::{
     Date, HeaderName, MediaProperties, MediaRange, NotifyReason, RequestStatus, RtpInfo, Scale,
     TerminateReason, TimeRange,
@@ -18,7 +19,7 @@ use crate::v2::{
 #[derive(Debug, Clone, PartialEq)]
 pub struct Notification {
     reason: NotifyReason,
-    uri: Option<Url>,
+    uri: Option<Veiled>,
     date: Option<Date>,
     request_status: Option<RequestStatus>,
     request: Option<RequestId>,
@@ -36,7 +37,7 @@ impl Notification {
         headers: &mut HeaderReader<'_>,
     ) -> Self {
         let notification = Self {
-            uri: request.request_uri().cloned(),
+            uri: request.request_uri().cloned().map(Veiled),
             date: headers.value(HeaderName::Date, Date::parse),
             request_status: headers.value(HeaderName::RequestStatus, RequestStatus::parse),
             request: None,
@@ -94,8 +95,8 @@ impl Notification {
 
     /// The aggregate control URI, or that of the one stream the notification is about.
     #[must_use]
-    pub const fn uri(&self) -> Option<&Url> {
-        self.uri.as_ref()
+    pub fn uri(&self) -> Option<&Url> {
+        self.uri.as_deref()
     }
 
     /// When the server sent it.
@@ -158,7 +159,7 @@ impl Notification {
 /// It is the URL as the server wrote it, so it can hold credentials in its user information, and the
 /// host that follows it needs them as they are: [`url`](Self::url) and [`Deref`](core::ops::Deref) give
 /// it whole. `Debug` hides them, because a `{:?}` of an event ends up in logs the host did not mean to
-/// put a password in: the user name and password are `redacted`, the rest is shown. No server vouches
+/// put a password in: the user name, the password and the query are `redacted`, the rest is shown. No server vouches
 /// for what a REDIRECT says (§19.1), so a host should not send its own credentials to a `Location`
 /// without deciding that it may.
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -192,16 +193,9 @@ impl core::ops::Deref for Location {
 
 impl core::fmt::Debug for Location {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        const REDACTED: &str = "redacted";
-        let mut shown = self.0.clone();
-        let has_userinfo = !shown.username().is_empty() || shown.password().is_some();
-        let hidden = !has_userinfo
-            || shown.set_password(None).is_ok() && shown.set_username(REDACTED).is_ok();
-        if hidden {
-            f.debug_tuple("Location").field(&shown.as_str()).finish()
-        } else {
-            f.debug_tuple("Location").field(&REDACTED).finish()
-        }
+        f.debug_tuple("Location")
+            .field(&Veiled(self.0.clone()))
+            .finish()
     }
 }
 
@@ -240,7 +234,7 @@ broadcast_core::impl_spec_display!(RedirectDue);
 /// that server may have the credentials.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Redirect {
-    uri: Option<Url>,
+    uri: Option<Veiled>,
     location: Option<Location>,
     reason: Option<TerminateReason>,
     date: Option<Date>,
@@ -256,7 +250,7 @@ impl Redirect {
         now: Instant,
     ) -> Self {
         const TIME: &str = "time";
-        let uri = request.request_uri().cloned();
+        let uri = request.request_uri().cloned().map(Veiled);
         let location = headers
             .absolute_uri(&headers::LOCATION, "Location")
             .map(Location::new);
@@ -288,8 +282,8 @@ impl Redirect {
 
     /// The resource that moves. `None` for `*`.
     #[must_use]
-    pub const fn uri(&self) -> Option<&Url> {
-        self.uri.as_ref()
+    pub fn uri(&self) -> Option<&Url> {
+        self.uri.as_deref()
     }
 
     /// Where it moves to: a whole URI when one session is redirected, only a host and a port when the

@@ -9,7 +9,7 @@ use rtsp_runtime::v2::{
     MediaRange, NptTime, OptionsAnswer, ParameterAnswer, PauseAnswer, PlayAnswer, PlayErrorAnswer,
     Position, RandomAccess, RangeFormat, RedirectAnswer, Redirection, Retention, RtpInfo,
     Rtsp2ServerTimings, Scale, SeekStyle, ServerAnswer, ServerConfig, ServerError, ServerEvent,
-    SetupAnswer, Speed, Supported, TimeRange, Unsupported,
+    SetupAnswer, Speed, SsrcInfo, StreamInfo, Supported, TimeRange, Unsupported,
 };
 use rtsp_runtime::{Method, StatusCode};
 
@@ -280,6 +280,75 @@ fn a_header_that_may_be_there_once_is_refused_twice() {
 
 // --- What every response has ------------------------------------------------
 
+/// §18.45: "this URI MUST be the same as used in the SETUP request for this media stream", relative to the
+/// request URI or not, and "if the server is in another state, no values are included".
+#[test]
+fn an_rtp_info_is_about_the_streams_of_the_session() {
+    let mut bench = Bench::connected();
+    let (_, id) = bench.ready(1, 2);
+    let info = |url: &str| {
+        let source = SsrcInfo::new(1, 2, 3);
+        RtpInfo::new([StreamInfo::from_reference(url, source).unwrap()])
+    };
+    let of = |method: &str, more: &str| {
+        format!("{method} {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n{more}")
+    };
+    let query = of("GET_PARAMETER", "Range: npt\nRTP-Info:\n");
+    let told = |info| {
+        let answer = ParameterAnswer::new().with_range(from_npt(7)).unwrap();
+        answer.with_rtp_info(info)
+    };
+    let refused = |bench: &mut Bench, text: &str, wrong: Vec<ServerAnswer>, right: ServerAnswer| {
+        bench.send(1, text);
+        let request = ticket(&bench.events()[0]).unwrap();
+        for wrong in wrong {
+            let refused = bench.server.respond(request, wrong, bench.now);
+            assert!(
+                matches!(refused, Err(ServerError::Answer(AnswerError::RtpInfo(_)))),
+                "{refused:?}"
+            );
+        }
+        bench.server.respond(request, right, bench.now).unwrap();
+        let got = one(bench.responses(1));
+        assert_eq!(got.status, 200);
+        got.header("RTP-Info").map(str::to_owned)
+    };
+    // In Ready.
+    let ready = refused(
+        &mut bench,
+        &query,
+        vec![told(info(&track(0))).into()],
+        told(RtpInfo::query()).into(),
+    );
+    assert_eq!(ready.as_deref(), Some(""));
+    let foreign = [
+        "rtsp://elsewhere.example.com/movie/track0",
+        "track7",
+        "/track0",
+        "",
+    ];
+    let foreign = || foreign.map(info).into_iter();
+    let plays = refused(
+        &mut bench,
+        &of("PLAY", ""),
+        foreign()
+            .map(|info| play().with_rtp_info(info).into())
+            .collect(),
+        play().with_rtp_info(info("track1")).into(),
+    );
+    assert!(plays.unwrap().starts_with("url=\"track1\""));
+    let playing = refused(
+        &mut bench,
+        &query,
+        foreign().map(|info| told(info).into()).collect(),
+        told(info(&track(0))).into(),
+    );
+    assert!(playing.is_some());
+    // Without a session there is nothing to compare it with.
+    let nobody = query.replace(&format!("Session: {id}\n"), "");
+    refused(&mut bench, &nobody, vec![], told(info("track7")).into());
+}
+
 #[test]
 fn the_common_headers() {
     let supported = Supported::new([FeatureTag::PlayScale]).unwrap();
@@ -312,7 +381,11 @@ fn the_common_headers() {
             "{line}"
         );
         assert_eq!(got.header("Timestamp"), Some("17.25"), "{line}");
-        assert_eq!(got.header("Supported"), Some("play.scale"), "{line}");
+        assert_eq!(
+            got.header("Supported"),
+            Some("play.basic, play.scale"),
+            "{line}"
+        );
         assert_eq!(got.header("Proxy-Supported"), Some("c.d, e.f"), "{line}");
         // §18.37: what is in Proxy-Require does not apply to the endpoint.
         assert_eq!(got.header("Unsupported"), None, "{line}");
@@ -481,33 +554,13 @@ fn a_session_nobody_knows_is_454_for_every_method_but_describe() {
     assert_eq!((got.status, got.session()), (200, None));
 }
 
-/// §13.8, §13.9: parameters in a body need a format both know, and there is none yet.
+/// The bodies of GET_PARAMETER and SET_PARAMETER are in `server_parameters`.
 #[test]
-fn a_parameter_body_is_415_and_any_other_body_is_discarded() {
-    let body = "Content-Type: text/parameters\nContent-Length: 8\n\njitter\r\n";
-    for method in ["SET_PARAMETER", "GET_PARAMETER"] {
-        let mut bench = Bench::connected();
-        let (_, id) = bench.ready(1, 1);
-        let head = format!("{method} {MOVIE} RTSP/2.0\nCSeq: 1\nSession: {id}\n");
-        bench.feed(
-            1,
-            (head + body)
-                .replace("\r\n", "\n")
-                .replace('\n', "\r\n")
-                .as_bytes(),
-        );
-        let got = one(bench.responses(1));
-        assert_eq!((got.status, got.session()), (415, Some(&*id)));
-    }
+fn a_body_where_none_belongs_is_discarded() {
     let mut bench = Bench::connected();
-    let head = format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1\n");
-    bench.feed(
-        1,
-        (head + body)
-            .replace("\r\n", "\n")
-            .replace('\n', "\r\n")
-            .as_bytes(),
-    );
+    let body = "Content-Type: text/parameters\r\nContent-Length: 8\r\n\r\njitter\r\n";
+    let head = format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\n");
+    bench.feed(1, (head + body).as_bytes());
     bench.serve();
     assert_eq!(one(bench.responses(1)).status, 200);
 }

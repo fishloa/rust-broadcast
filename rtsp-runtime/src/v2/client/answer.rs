@@ -9,12 +9,25 @@ use url::Url;
 use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
+use crate::v2::parameters::is_text_parameters;
+use crate::v2::value::{Unprinted, Veiled};
 use crate::v2::{
-    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, Reading, RetryAfter,
-    RtpInfo, Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
-    Unsupported,
+    AcceptRanges, Date, HeaderLimits, HeaderName, LastModified, MediaProperties, MediaRange,
+    MessageTag, ParameterError, ParameterLimits, ParsedParameters, Reading, RetryAfter, RtpInfo,
+    Scale, SeekStyle, Session, Speed, Supported, TextParameters, TimeRange, TransportOffer,
+    TransportSpec, Unsupported,
 };
 use crate::{Method, RtpInfoEntry, StatusCode};
+
+/// `Debug` prints only how many there are: their URLs can have a query.
+#[derive(Clone, PartialEq)]
+struct Rtsp1Streams(Vec<RtpInfoEntry>);
+
+impl core::fmt::Debug for Rtsp1Streams {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} streams", self.0.len())
+    }
+}
 
 /// The final answer to a request (RFC 7826 §8). A header the server left out, or wrote so that it
 /// cannot be used, is `None`; [`Event::Damage`](super::Event::Damage) says which it was, as far as
@@ -24,6 +37,8 @@ pub struct Answer {
     status: StatusCode,
     reason: String,
     date: Option<Date>,
+    mtag: Option<MessageTag>,
+    last_modified: Option<LastModified>,
     location: Option<Location>,
     retry_after: Option<RetryAfter>,
     allow: Vec<Method>,
@@ -39,12 +54,12 @@ pub struct Answer {
     scale: Option<Scale>,
     speed: Option<Speed>,
     rtp_info: Option<RtpInfo>,
-    rtp_info_1_0: Vec<RtpInfoEntry>,
-    request_uri: Url,
-    base: Url,
+    rtp_info_1_0: Rtsp1Streams,
+    request_uri: Veiled,
+    base: Veiled,
     content_type: Option<String>,
     challenge: Option<String>,
-    body: Vec<u8>,
+    body: Unprinted,
 }
 
 /// What only the engine needs of a response.
@@ -91,6 +106,8 @@ impl Answer {
             status,
             reason: response.reason_phrase().to_owned(),
             date: reader.value(HeaderName::Date, Date::parse),
+            mtag: reader.value(HeaderName::MTag, MessageTag::parse),
+            last_modified: reader.value(HeaderName::LastModified, LastModified::parse),
             location: reader
                 .uri(&headers::LOCATION, "Location", request_uri)
                 .map(Location::new),
@@ -114,21 +131,21 @@ impl Answer {
                 [] => reader.value(HeaderName::RtpInfo, RtpInfo::parse),
                 _ => None,
             },
-            rtp_info_1_0,
-            request_uri: request_uri.clone(),
-            base,
+            rtp_info_1_0: Rtsp1Streams(rtp_info_1_0),
+            request_uri: Veiled(request_uri.clone()),
+            base: Veiled(base),
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
             challenge: reader
                 .text(&headers::WWW_AUTHENTICATE)
                 .filter(|_| status == StatusCode::Unauthorized)
                 .map(str::to_owned),
-            body: Vec::new(),
+            body: Unprinted::default(),
         };
         answer.report_missing(method, &mut reader);
         let reports = reader.into_reports();
         ReadAnswer {
             answer: Answer {
-                body: response.into_body(),
+                body: Unprinted(response.into_body()),
                 ..answer
             },
             session,
@@ -193,6 +210,20 @@ impl Answer {
     #[must_use]
     pub const fn date(&self) -> Option<Date> {
         self.date
+    }
+
+    /// The version of the presentation, for
+    /// [`DescribeRequest::with_if_none_match`](super::DescribeRequest::with_if_none_match) and
+    /// [`SetupRequest::with_if_match`](super::SetupRequest::with_if_match) (RFC 7826 §18.31).
+    #[must_use]
+    pub const fn mtag(&self) -> Option<&MessageTag> {
+        self.mtag.as_ref()
+    }
+
+    /// When the description or the media changed last (RFC 7826 §18.27).
+    #[must_use]
+    pub fn last_modified(&self) -> Option<Date> {
+        self.last_modified.map(LastModified::date)
     }
 
     /// Where a redirection leads. A [`Client`](super::Client) talks to one server and does not follow
@@ -295,13 +326,13 @@ impl Answer {
     /// [`rtp_info`](Self::rtp_info) could be read.
     #[must_use]
     pub fn rtp_info_1_0(&self) -> &[RtpInfoEntry] {
-        &self.rtp_info_1_0
+        &self.rtp_info_1_0.0
     }
 
     /// The URI of the request.
     #[must_use]
     pub const fn request_uri(&self) -> &Url {
-        &self.request_uri
+        &self.request_uri.0
     }
 
     /// The request URI of the part of a described presentation that `control` names: the value of an
@@ -325,9 +356,25 @@ impl Answer {
         self.content_type.as_deref()
     }
 
+    /// The parameters in the body: the values asked for, or after a 451 or 458 the ones that are wrong
+    /// (RFC 7826 §13.8, §13.9). `None` for a body in another format, and for none.
+    ///
+    /// They are read best effort: [`ParsedParameters::reports`] says what was left out.
+    ///
+    /// # Errors
+    /// [`ParameterError::Limit`] over one of `limits`.
+    pub fn parameters(
+        &self,
+        limits: &ParameterLimits,
+    ) -> Option<Result<ParsedParameters, ParameterError>> {
+        let is_known = self.content_type().is_some_and(is_text_parameters);
+        let body = Some(&*self.body.0).filter(|body| is_known && !body.is_empty())?;
+        Some(TextParameters::parse(body, limits, Reading::BestEffort))
+    }
+
     /// The body.
     #[must_use]
     pub fn body(&self) -> &[u8] {
-        &self.body
+        &self.body.0
     }
 }
