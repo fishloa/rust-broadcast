@@ -41,7 +41,7 @@
 //! proportional to that one manifest. A host that shares the store behind a
 //! lock prepares outside it.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use broadcast_core::ParseWith;
 use broadcast_core::impl_spec_display;
@@ -643,6 +643,14 @@ pub struct ReadAt {
     pub source: ReadSource,
 }
 
+/// Where the search for evictable media under one folder stopped.
+#[derive(Debug)]
+struct Witness {
+    found: Option<String>,
+    exhausted: bool,
+    flips: u64,
+}
+
 #[derive(Debug, Clone)]
 struct Entry {
     object: StoredObject,
@@ -660,6 +668,8 @@ pub struct Receiver {
     next_upload: u64,
     objects: HashMap<String, Entry>,
     order: BTreeMap<u64, String>,
+    media: BTreeSet<String>,
+    manifests: HashMap<String, BTreeSet<u64>>,
     next_seq: u64,
     stored_bytes: u64,
     referenced: HashMap<String, usize>,
@@ -675,6 +685,8 @@ impl Receiver {
             next_upload: 0,
             objects: HashMap::new(),
             order: BTreeMap::new(),
+            media: BTreeSet::new(),
+            manifests: HashMap::new(),
             next_seq: 0,
             stored_bytes: 0,
             referenced: HashMap::new(),
@@ -811,6 +823,7 @@ impl Receiver {
         let seq = self.next_seq;
         self.next_seq += 1;
         self.order.insert(seq, ticket.path.clone());
+        self.index(&ticket.path, ticket.extension, seq);
         self.stored_bytes = self.stored_bytes.saturating_add(incoming);
         let object = StoredObject {
             bytes: body,
@@ -858,32 +871,50 @@ impl Receiver {
         if self.config.on_full == StoreFull::Refuse || incoming > limits.max_stored_bytes {
             return Err(Refusal::StoreFull);
         }
+        let keep: HashSet<&str> = keep.iter().map(String::as_str).collect();
         let mut released: HashMap<&str, usize> = HashMap::new();
         if let Some(entry) = self.objects.get(path) {
             for r in &entry.references {
                 *released.entry(r.as_str()).or_default() += 1;
             }
         }
-        let mut victims: Vec<String> = Vec::new();
+        let mut victims: Vec<&String> = Vec::new();
+        let mut chosen: HashSet<&str> = HashSet::new();
+        let mut witnesses: HashMap<&str, Witness> = HashMap::new();
+        let mut flips: u64 = 0;
+        let mut from: u64 = 0;
         while !fits(count, bytes) {
+            while let Some((&seq, c)) = self.order.range(from..).next() {
+                if c == path || keep.contains(c.as_str()) || chosen.contains(c.as_str()) {
+                    from = seq + 1;
+                } else {
+                    break;
+                }
+            }
             let pinned = |candidate: &str, released: &HashMap<&str, usize>| {
                 let held = self.referenced.get(candidate).copied().unwrap_or(0);
                 held > released.get(candidate).copied().unwrap_or(0)
             };
-            let evictable = |candidate: &str| {
+            let evictable = |candidate: &str, released: &HashMap<&str, usize>| {
                 candidate != path
-                    && !keep.iter().any(|k| k == candidate)
-                    && !victims.iter().any(|v| v == candidate)
+                    && !keep.contains(candidate)
+                    && !chosen.contains(candidate)
                     && self.objects.get(candidate).is_some_and(|e| {
                         e.object.extension.role() == ObjectRole::Manifest
-                            || !pinned(candidate, &released)
+                            || !pinned(candidate, released)
                     })
             };
-            let victim = self
-                .order
-                .values()
-                .filter(|c| evictable(c.as_str()))
-                .find(|c| !self.shields_newer_media(c.as_str(), &evictable));
+            let mut victim = None;
+            for (_, candidate) in self.order.range(from..) {
+                if evictable(candidate, &released)
+                    && !self.shields_newer_media(candidate, &mut witnesses, flips, &|p| {
+                        evictable(p, &released)
+                    })
+                {
+                    victim = Some(candidate);
+                    break;
+                }
+            }
             let Some(victim) = victim else {
                 return Err(Refusal::StoreFull);
             };
@@ -891,19 +922,32 @@ impl Receiver {
                 for r in &entry.references {
                     *released.entry(r.as_str()).or_default() += 1;
                 }
+                flips += u64::from(!entry.references.is_empty());
                 count -= 1;
                 bytes = bytes.saturating_sub(entry.object.bytes.len() as u64);
             }
-            victims.push(victim.clone());
+            chosen.insert(victim.as_str());
+            victims.push(victim);
         }
-        Ok(victims)
+        Ok(victims.into_iter().cloned().collect())
     }
 
     /// Whether `candidate` is the newest manifest of its folder while
     /// evictable media under that folder is left: such a manifest is the
     /// presentation's current one, and media it does not name (a DASH
     /// template's segments) goes before it.
-    fn shields_newer_media(&self, candidate: &str, evictable: &dyn Fn(&str) -> bool) -> bool {
+    ///
+    /// `witnesses` remembers, per folder, how far the media under it was
+    /// searched: media only turns evictable when a victim releases the
+    /// references it held (`flips` counts those), so between two flips the
+    /// search resumes where it stopped.
+    fn shields_newer_media<'a>(
+        &'a self,
+        candidate: &'a str,
+        witnesses: &mut HashMap<&'a str, Witness>,
+        flips: u64,
+        evictable: &dyn Fn(&str) -> bool,
+    ) -> bool {
         let Some(entry) = self.objects.get(candidate) else {
             return false;
         };
@@ -913,21 +957,43 @@ impl Receiver {
         let Some((folder, _)) = candidate.rsplit_once('/') else {
             return false;
         };
-        let prefix = format!("{folder}/");
         let newest = self
-            .objects
-            .iter()
-            .filter(|(p, e)| {
-                e.object.extension.role() == ObjectRole::Manifest
-                    && p.rsplit_once('/').is_some_and(|(f, _)| f == folder)
-            })
-            .all(|(_, e)| e.seq <= entry.seq);
-        newest
-            && self.objects.iter().any(|(p, e)| {
-                e.object.extension.role() != ObjectRole::Manifest
-                    && p.starts_with(&prefix)
-                    && evictable(p)
-            })
+            .manifests
+            .get(folder)
+            .and_then(|seqs| seqs.last())
+            .is_none_or(|&seq| seq <= entry.seq);
+        if !newest {
+            return false;
+        }
+        let state = witnesses.entry(folder).or_insert(Witness {
+            found: None,
+            exhausted: false,
+            flips,
+        });
+        if state.flips != flips {
+            *state = Witness {
+                found: None,
+                exhausted: false,
+                flips,
+            };
+        }
+        if state.exhausted {
+            return false;
+        }
+        let prefix = format!("{folder}/");
+        let start = state.found.clone().unwrap_or_else(|| prefix.clone());
+        for p in self.media.range(start..) {
+            if !p.starts_with(&prefix) {
+                break;
+            }
+            if evictable(p) {
+                state.found = Some(p.clone());
+                return true;
+            }
+        }
+        state.found = None;
+        state.exhausted = true;
+        false
     }
 
     /// Remove `path` (§7.1.1 item 1).
@@ -1095,11 +1161,40 @@ impl Receiver {
             .ok_or(Refusal::NotFound)
     }
 
+    fn index(&mut self, path: &str, extension: Extension, seq: u64) {
+        if extension.role() == ObjectRole::Manifest {
+            if let Some((folder, _)) = path.rsplit_once('/') {
+                self.manifests
+                    .entry(folder.to_owned())
+                    .or_default()
+                    .insert(seq);
+            }
+        } else {
+            self.media.insert(path.to_owned());
+        }
+    }
+
+    fn unindex(&mut self, path: &str, extension: Extension, seq: u64) {
+        if extension.role() == ObjectRole::Manifest {
+            if let Some((folder, _)) = path.rsplit_once('/')
+                && let Some(seqs) = self.manifests.get_mut(folder)
+            {
+                seqs.remove(&seq);
+                if seqs.is_empty() {
+                    self.manifests.remove(folder);
+                }
+            }
+        } else {
+            self.media.remove(path);
+        }
+    }
+
     fn remove(&mut self, path: &str) -> bool {
         let Some(entry) = self.objects.remove(path) else {
             return false;
         };
         self.order.remove(&entry.seq);
+        self.unindex(path, entry.object.extension, entry.seq);
         self.stored_bytes = self
             .stored_bytes
             .saturating_sub(entry.object.bytes.len() as u64);
@@ -1311,5 +1406,216 @@ mod tests {
             compared <= (DISTINCT * REPEATS) as usize * COMPARISONS_PER_ITEM,
             "{compared} comparisons"
         );
+    }
+}
+
+#[cfg(test)]
+mod eviction_model {
+    use super::*;
+
+    struct Item {
+        path: String,
+        seq: u64,
+        manifest: bool,
+        bytes: u64,
+        refs: Vec<String>,
+    }
+
+    fn folder_of(path: &str) -> &str {
+        path.rsplit_once('/').map_or("", |(f, _)| f)
+    }
+
+    /// The documented rule, written for clarity and recomputed from scratch at
+    /// every step: victims are chosen oldest first among the objects that may
+    /// go; a media object a stored manifest names stays, an object the
+    /// incoming upload names or replaces stays, and the newest manifest of a
+    /// folder stays while media that may go is left under that folder.
+    fn model(
+        items: &[Item],
+        path: &str,
+        incoming: u64,
+        keep: &[String],
+        limits: (usize, u64),
+        on_full: StoreFull,
+    ) -> Result<Vec<String>, ()> {
+        let (max_objects, max_bytes) = limits;
+        let previous = items.iter().find(|i| i.path == path).map(|i| i.bytes);
+        let mut count = items.len() + usize::from(previous.is_none());
+        let mut bytes =
+            items.iter().map(|i| i.bytes).sum::<u64>() - previous.unwrap_or(0) + incoming;
+        let fits = |count: usize, bytes: u64| count <= max_objects && bytes <= max_bytes;
+        if fits(count, bytes) {
+            return Ok(Vec::new());
+        }
+        if on_full == StoreFull::Refuse || incoming > max_bytes {
+            return Err(());
+        }
+        let mut by_age: Vec<&Item> = items.iter().collect();
+        by_age.sort_by_key(|i| i.seq);
+        let mut victims: Vec<String> = Vec::new();
+        while !fits(count, bytes) {
+            let names = |reference: &str, gone: &dyn Fn(&Item) -> bool| {
+                items
+                    .iter()
+                    .filter(|i| gone(i) && i.refs.iter().any(|r| r == reference))
+                    .count()
+            };
+            let pinned = |candidate: &str| {
+                let held = names(candidate, &|_| true);
+                let released = names(candidate, &|i| i.path == path || victims.contains(&i.path));
+                held > released
+            };
+            let may_go = |i: &Item| {
+                i.path != path
+                    && !keep.contains(&i.path)
+                    && !victims.contains(&i.path)
+                    && (i.manifest || !pinned(&i.path))
+            };
+            let shields = |i: &Item| {
+                i.manifest
+                    && !items.iter().any(|o| {
+                        o.manifest && folder_of(&o.path) == folder_of(&i.path) && o.seq > i.seq
+                    })
+                    && items.iter().any(|o| {
+                        !o.manifest
+                            && o.path.starts_with(&format!("{}/", folder_of(&i.path)))
+                            && may_go(o)
+                    })
+            };
+            let Some(victim) = by_age.iter().find(|i| may_go(i) && !shields(i)) else {
+                return Err(());
+            };
+            count -= 1;
+            bytes -= victim.bytes;
+            victims.push(victim.path.clone());
+        }
+        Ok(victims)
+    }
+
+    struct Lcg(u64);
+
+    impl Lcg {
+        fn below(&mut self, n: usize) -> usize {
+            const MUL: u64 = 6_364_136_223_846_793_005;
+            const ADD: u64 = 1_442_695_040_888_963_407;
+            const SHIFT: u32 = 33;
+            self.0 = self.0.wrapping_mul(MUL).wrapping_add(ADD);
+            ((self.0 >> SHIFT) as usize) % n
+        }
+    }
+
+    const FOLDERS: [&str; 3] = ["/live/a", "/live/b", "/live/a/n"];
+
+    fn playlist(refs: &[String]) -> Vec<u8> {
+        let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n");
+        for r in refs {
+            text.push_str(&format!("#EXTINF:6,\n{r}\n"));
+        }
+        text.into_bytes()
+    }
+
+    fn media_path(rng: &mut Lcg) -> String {
+        format!(
+            "{}/m{}.m4s",
+            FOLDERS[rng.below(FOLDERS.len())],
+            rng.below(9)
+        )
+    }
+
+    fn random_store(rng: &mut Lcg) -> Receiver {
+        let limits = ReceiverLimits::for_profile(broadcast_core::Profile::Server)
+            .with_max_objects(usize::MAX)
+            .with_max_stored_bytes(u64::MAX)
+            .with_max_object_bytes(1 << 20);
+        let config = ReceiverConfig::new("/live", limits, StoreFull::EvictOldestMedia).unwrap();
+        let mut rx = Receiver::new(config);
+        for _ in 0..4 + rng.below(36) {
+            let (path, body) = if rng.below(4) == 0 {
+                let refs: Vec<String> = (0..rng.below(6)).map(|_| media_path(rng)).collect();
+                let mut unique = Vec::new();
+                for r in refs {
+                    if !unique.contains(&r) {
+                        unique.push(r);
+                    }
+                }
+                let name = format!(
+                    "{}/idx{}.m3u8",
+                    FOLDERS[rng.below(FOLDERS.len())],
+                    rng.below(3)
+                );
+                (name, playlist(&unique))
+            } else {
+                (media_path(rng), vec![0u8; 1 + rng.below(40)])
+            };
+            let Ok(Admission::Store(ticket)) = rx.admit(&RequestHead::new(&Method::PUT, &path))
+            else {
+                panic!("{path} not admitted");
+            };
+            rx.store(ticket, Bytes::from(body)).unwrap();
+        }
+        rx
+    }
+
+    #[test]
+    fn plan_room_picks_the_victims_of_the_documented_rule_in_its_order() {
+        const ROUNDS: usize = 4000;
+        const SEEDS: u64 = 3;
+        let (mut agreed_ok, mut agreed_err, mut with_victims) = (0usize, 0usize, 0usize);
+        for seed in 0..SEEDS {
+            let mut rng = Lcg(seed);
+            for _ in 0..ROUNDS {
+                let mut rx = random_store(&mut rng);
+                let items: Vec<Item> = rx
+                    .objects
+                    .iter()
+                    .map(|(p, e)| Item {
+                        path: p.clone(),
+                        seq: e.seq,
+                        manifest: e.object.extension.role() == ObjectRole::Manifest,
+                        bytes: e.object.bytes.len() as u64,
+                        refs: e.references.clone(),
+                    })
+                    .collect();
+                let total: u64 = items.iter().map(|i| i.bytes).sum();
+                let max_objects = 2 + rng.below(items.len() + 1);
+                let max_bytes = 20 + rng.below(usize::try_from(total).unwrap() + 20) as u64;
+                let on_full = if rng.below(8) == 0 {
+                    StoreFull::Refuse
+                } else {
+                    StoreFull::EvictOldestMedia
+                };
+                rx.config.limits.max_objects = max_objects;
+                rx.config.limits.max_stored_bytes = max_bytes;
+                rx.config.on_full = on_full;
+                let path = if rng.below(3) == 0 {
+                    items[rng.below(items.len())].path.clone()
+                } else {
+                    format!("{}/new.m4s", FOLDERS[rng.below(FOLDERS.len())])
+                };
+                let incoming = 1 + rng.below(usize::try_from(max_bytes).unwrap() + 10) as u64;
+                let keep: Vec<String> = (0..rng.below(6)).map(|_| media_path(&mut rng)).collect();
+                let want = model(
+                    &items,
+                    &path,
+                    incoming,
+                    &keep,
+                    (max_objects, max_bytes),
+                    on_full,
+                );
+                let got = rx.plan_room(&path, incoming, &keep);
+                match (&want, &got) {
+                    (Ok(w), Ok(g)) => {
+                        assert_eq!(w, g, "seed {seed}: {path} {incoming} keep {keep:?}");
+                        agreed_ok += 1;
+                        with_victims += usize::from(!w.is_empty());
+                    }
+                    (Err(()), Err(Refusal::StoreFull)) => agreed_err += 1,
+                    _ => panic!("seed {seed}: model {want:?}, store {got:?}"),
+                }
+            }
+        }
+        assert!(with_victims > ROUNDS, "{with_victims} rounds chose victims");
+        assert!(agreed_err > ROUNDS / 10, "{agreed_err} refusals");
+        assert!(agreed_ok > agreed_err);
     }
 }
