@@ -1,5 +1,5 @@
 use std::hint::black_box;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const SIZE_RATIO: usize = 16;
 pub const RATIO_LIMIT: u32 = 40;
@@ -9,11 +9,18 @@ pub const LARGE_SAMPLES: usize = 2;
 pub const MIN_SMALL_TIME: Duration = Duration::from_millis(1);
 pub const MAX_DOUBLINGS: u32 = 12;
 
+/// CPU time of the calling thread: a preempted thread on a busy machine does not count the time
+/// it waited, which would inflate the long run more than the short one.
+fn thread_cpu_time() -> Duration {
+    let now = rustix::time::clock_gettime(rustix::time::ClockId::ThreadCPUTime);
+    Duration::new(now.tv_sec.unsigned_abs(), now.tv_nsec.unsigned_abs() as u32)
+}
+
 fn timed<S>(size: usize, setup: &mut impl FnMut(usize) -> S, work: &mut impl FnMut(S)) -> Duration {
     let input = setup(size);
-    let started = Instant::now();
+    let started = thread_cpu_time();
     work(black_box(input));
-    started.elapsed()
+    thread_cpu_time().saturating_sub(started)
 }
 
 fn best<S>(
@@ -34,7 +41,8 @@ fn best<S>(
 }
 
 /// Passes once one measurement pair at sizes `SIZE_RATIO` apart grows by less than
-/// `RATIO_LIMIT`; linear work gives about 16 and quadratic about 256. Only `work` is timed.
+/// `RATIO_LIMIT`; linear work gives about 16 and quadratic about 256. Only `work` is timed, in CPU
+/// time of the calling thread, so the work must run on that thread.
 pub fn assert_linear<S>(
     what: &str,
     small: usize,

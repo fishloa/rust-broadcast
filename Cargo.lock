@@ -4338,6 +4338,7 @@ dependencies = [
  "mpeg-ts",
  "rtmp-runtime",
  "rtsp-runtime",
+ "rustix",
  "smooth-runtime",
  "srt-runtime",
  "test-alloc",
