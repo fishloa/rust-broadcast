@@ -9,8 +9,10 @@
 //! is resumed.
 
 use alloc::boxed::Box;
+use alloc::collections::VecDeque;
 use alloc::string::{String, ToString};
 use alloc::vec::Vec;
+use core::time::Duration;
 
 use broadcast_auth::{AuthState, Credentials};
 use broadcast_core::ids::TrackId;
@@ -26,8 +28,8 @@ use rtsp_runtime::v2::{
 use rtsp_runtime::{Method, StatusCode};
 use url::Url;
 
-use super::{Phase, Req, RtspSource};
-use crate::events::{Action, ErrorKind, Event};
+use super::{Phase, Req, RtspSource, effective_port};
+use crate::events::{Action, ErrorKind, Event, Status};
 use crate::rtsp_version::{
     RtspNotice, RtspVersion, RtspVersionChosen, RtspVersionPolicy, RtspVersionReason, RtspWithheld,
 };
@@ -35,13 +37,35 @@ use crate::rtsp_version::{
 const CONTROL: &str = "control";
 const SDP_TYPE: &str = "application/sdp";
 const NEXT_CHANNEL: u8 = 1;
+/// A sign of life goes out at half the session timeout, as both engines have it (RFC 7826 §10.5).
+const KEEP_ALIVE_FRACTION: u32 = 2;
 
-/// What an earlier connection of this session found out, and so what the next one does first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Known {
-    Nothing,
-    V1,
-    V2,
+/// The server a version was found for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Server {
+    scheme: String,
+    host: String,
+    port: u16,
+}
+
+impl Server {
+    fn of(url: &Url) -> Self {
+        Self {
+            scheme: url.scheme().to_owned(),
+            host: url.host_str().unwrap_or_default().to_owned(),
+            port: effective_port(url),
+        }
+    }
+}
+
+/// The host does not read the connection, or only just began to again: an answer it has not handed in
+/// says nothing about the server, so the engine's response timeout is not asked. The session is kept
+/// alive meanwhile as in 1.0, by requests on the timer alone.
+#[derive(Debug, Clone, Copy)]
+struct Hold {
+    next_keep_alive: Option<Instant>,
+    /// Set when reading resumes: what waited in the socket has one response time to come in.
+    until: Option<Instant>,
 }
 
 pub(super) enum Wire {
@@ -59,7 +83,6 @@ pub(super) struct Engine {
     challenge: Option<String>,
     location: Option<Url>,
     withheld: Option<RtspWithheld>,
-    redirected: bool,
     streams: Vec<Option<Url>>,
     aggregate: Url,
     teardown_sent: bool,
@@ -67,29 +90,60 @@ pub(super) struct Engine {
 
 pub(super) struct Version {
     policy: RtspVersionPolicy,
-    known: Known,
+    /// What servers answered, the latest last. As many as one chain of redirects can visit.
+    remembered: VecDeque<(Server, RtspVersion)>,
+    /// The next connection goes to the same server at once and is 1.0, for this reason.
+    switch: Option<RtspVersionReason>,
     wire: Wire,
     clock: Instant,
     credentials: Option<Credentials>,
+    /// The server has announced that it moves the session: however the connection ends, the pull does.
+    redirected: bool,
+    redirect_at: Option<Instant>,
+    hold: Option<Hold>,
 }
 
 impl Version {
     pub(super) const fn new(policy: RtspVersionPolicy, now: Instant) -> Self {
         Self {
             policy,
-            known: Known::Nothing,
+            remembered: VecDeque::new(),
+            switch: None,
             wire: Wire::V1,
             clock: now,
             credentials: None,
+            redirected: false,
+            redirect_at: None,
+            hold: None,
         }
     }
 
     pub(super) fn forget_connection(&mut self) {
         self.wire = Wire::V1;
+        self.hold = None;
     }
 
-    pub(super) fn forget_known(&mut self) {
-        self.known = Known::Nothing;
+    pub(super) const fn is_switching(&self) -> bool {
+        self.switch.is_some()
+    }
+
+    fn known(&self, server: &Server) -> Option<RtspVersion> {
+        let mut found = self.remembered.iter();
+        found
+            .find(|(s, _)| s == server)
+            .map(|(_, version)| *version)
+    }
+
+    fn forget(&mut self, server: &Server) {
+        self.remembered.retain(|(s, _)| s != server);
+    }
+
+    fn remember(&mut self, server: Server, version: RtspVersion, most: usize) {
+        self.forget(&server);
+        while self.remembered.len() >= most.max(1) {
+            self.remembered.pop_front();
+        }
+        self.remembered.push_back((server, version));
     }
 
     const fn is_only(&self) -> bool {
@@ -141,6 +195,39 @@ impl RtspSource {
         self.phase = Phase::Closed;
     }
 
+    fn remember(&mut self, version: RtspVersion) {
+        let most = usize::try_from(self.max_redirects)
+            .unwrap_or_default()
+            .saturating_add(1);
+        let server = Server::of(&self.request_url);
+        self.version.remember(server, version, most);
+    }
+
+    /// The connection failed before a sample: the server is asked again, and by the backoff.
+    pub(super) fn forget_server(&mut self) {
+        self.version.switch = None;
+        self.version.forget(&Server::of(&self.request_url));
+    }
+
+    /// Ends the pull when the server has redirected it.
+    pub(super) fn redirect_ends_pull(&mut self) -> bool {
+        let redirected = self.version.redirected;
+        if redirected {
+            self.fatal(ErrorKind::RtspRedirected);
+        }
+        redirected
+    }
+
+    /// Goes on in 1.0 on one new connection to the same server. It is the only connection that does
+    /// not wait for the backoff, and a 1.0 connection never leads to another.
+    fn switch_to_1_0(&mut self, reason: RtspVersionReason, now: Instant) {
+        self.drop_connection(false);
+        self.version.switch = Some(reason);
+        self.events
+            .push_back(Event::Status(Status::Reconnecting { attempt: 0 }));
+        self.phase = Phase::Backoff(Some(now));
+    }
+
     fn client_config(&self) -> Option<ClientConfig> {
         let settings = self.version.policy.settings()?;
         ClientConfig::new(&self.request_url, settings.limits, settings.timings)
@@ -174,15 +261,21 @@ impl RtspSource {
     /// `true` when this took over from the 1.0 request the caller would send next.
     pub(super) fn begin_version(&mut self, now: Instant) -> bool {
         self.version.clock = now;
+        self.version.redirected = false;
+        self.version.redirect_at = None;
         let Some(settings) = self.version.policy.settings().copied() else {
             return false;
         };
-        match self.version.known {
-            Known::V1 => {
+        if let Some(reason) = self.version.switch.take() {
+            self.chosen(RtspVersion::V1, reason);
+            return false;
+        }
+        match self.version.known(&Server::of(&self.request_url)) {
+            Some(RtspVersion::V1) => {
                 self.chosen(RtspVersion::V1, RtspVersionReason::Remembered);
                 false
             }
-            Known::V2 => {
+            Some(RtspVersion::V2) => {
                 let Some(config) = self.client_config() else {
                     self.invalid_limits();
                     return true;
@@ -199,7 +292,7 @@ impl RtspSource {
                 }
                 true
             }
-            Known::Nothing => {
+            None => {
                 let Some(client) = self.client_config() else {
                     self.invalid_limits();
                     return true;
@@ -247,7 +340,6 @@ impl RtspSource {
             challenge: None,
             location: None,
             withheld: None,
-            redirected: false,
             streams: Vec::new(),
             aggregate: self.request_url.clone(),
             teardown_sent: false,
@@ -285,7 +377,7 @@ impl RtspSource {
         self.version.wire = Wire::V1;
         match outcome {
             ProbeOutcome::V2 { client, events, .. } => {
-                self.version.known = Known::V2;
+                self.remember(RtspVersion::V2);
                 if !self.start_2_0(*client, RtspVersionReason::Answered2) {
                     self.fail_connection(now);
                     return;
@@ -320,10 +412,7 @@ impl RtspSource {
                     self.drop_connection(false);
                     self.fail_before_playing(now);
                 } else {
-                    self.version.known = Known::V1;
-                    self.chosen(RtspVersion::V1, reason);
-                    self.drop_connection(false);
-                    self.phase = Phase::Backoff(Some(now));
+                    self.switch_to_1_0(reason, now);
                 }
             }
             _ => self.fail_connection(now),
@@ -342,7 +431,7 @@ impl RtspSource {
             self.fatal(ErrorKind::RtspVersionUnavailable { reason });
             return;
         }
-        self.version.known = Known::V1;
+        self.remember(RtspVersion::V1);
         self.chosen(RtspVersion::V1, reason);
         let config = rtsp_runtime::RtspClientConfig::new(self.limits)
             .with_damage_policy(self.damage_policy.clone())
@@ -361,12 +450,9 @@ impl RtspSource {
         }
         self.client = client;
         if !leftover.is_empty()
-            && let Some(auth) = auth
+            && let (Some(conn), Some(auth)) = (self.conn, auth)
         {
-            let outcome = self.client.handle_data(leftover);
-            for event in outcome.events {
-                self.on_client_event(event, now, auth);
-            }
+            self.on_data_1_0(conn, leftover, now, auth);
         }
         if self.conn.is_some()
             && self.phase == Phase::Awaiting(Req::Describe)
@@ -389,27 +475,26 @@ impl RtspSource {
             Wire::Probing(probe) => {
                 let _ = probe.on_data(bytes, now);
                 self.settle_probe(now, Some(auth));
-                Some(false)
+                Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
             Wire::V2(engine) => {
                 let result = engine.client.on_data(bytes, now);
-                if let Err(error) = result {
-                    self.v2_error(&error, now);
-                    return Some(self.conn != Some(conn) && self.discontinuity_pending);
-                }
                 self.pump_2_0(now, Some(auth));
+                if let Err(error) = result {
+                    self.v2_error(&error, conn, now);
+                }
                 Some(self.conn != Some(conn) && self.discontinuity_pending)
             }
         }
     }
 
-    fn v2_error(&mut self, error: &ClientError, now: Instant) {
+    fn v2_error(&mut self, error: &ClientError, conn: crate::ConnId, now: Instant) {
         let refused = match error {
             ClientError::Engine(rtsp_runtime::Error::Damage(refused))
             | ClientError::Connection(rtsp_runtime::Error::Damage(refused)) => Some(refused),
             _ => None,
         };
-        if let Some(refused) = refused {
+        if let Some(refused) = refused.filter(|_| self.phase != Phase::Closed) {
             self.events
                 .push_back(Event::Damage(refused.damage().clone()));
             self.events.push_back(Event::Error {
@@ -419,7 +504,9 @@ impl RtspSource {
             self.close();
             return;
         }
-        self.connection_lost(now);
+        if self.conn == Some(conn) {
+            self.connection_lost(now);
+        }
     }
 
     pub(super) fn send_2_0(&mut self, req: Req) -> bool {
@@ -491,7 +578,12 @@ impl RtspSource {
             };
             self.handle_2_0(event, now, auth.as_deref_mut());
         }
-        if self.is_2_0() {
+        if let Wire::V2(engine) = &self.version.wire {
+            let is_overdue = engine.client.next_deadline().is_some_and(|due| due <= now);
+            let resumed = self.version.hold.is_some_and(|hold| hold.until.is_some());
+            if resumed && !is_overdue {
+                self.version.hold = None;
+            }
             self.arm_keepalive_wake(now);
         }
     }
@@ -506,7 +598,7 @@ impl RtspSource {
             } => self.on_answer_2_0(request, &method, answer, now, auth),
             ClientEvent::Media { frame, .. } => self.on_media(frame.channel, &frame.payload, now),
             ClientEvent::Damage(damage) => self.events.push_back(Event::Damage(*damage)),
-            ClientEvent::AnsweredInRtsp1 { .. } => self.answered_in_1_x(now),
+            ClientEvent::AnsweredInRtsp1 { request, .. } => self.answered_in_1_x(request, now),
             ClientEvent::CredentialsWithheld { reason, .. } => {
                 if let Some(engine) = self.engine() {
                     engine.withheld = Some(withheld_of(reason));
@@ -516,14 +608,14 @@ impl RtspSource {
                 self.on_notification(notification.reason(), now);
             }
             ClientEvent::Redirected { redirect, .. } => {
-                let after = match redirect.due() {
-                    RedirectDue::At(due) => Some(due.saturating_duration_since(now)),
+                let due = match redirect.due() {
+                    RedirectDue::At(due) => Some(due),
                     _ => None,
                 };
+                let after = due.map(|due| due.saturating_duration_since(now));
                 let location = redirect.location().map(|location| stripped(location.url()));
-                if let Some(engine) = self.engine() {
-                    engine.redirected = true;
-                }
+                self.version.redirected = true;
+                self.version.redirect_at = due;
                 self.events
                     .push_back(Event::RtspNotice(RtspNotice::Redirect { location, after }));
             }
@@ -575,7 +667,7 @@ impl RtspSource {
                 if self.phase == Phase::Playing {
                     self.flush_depacketiser(now);
                     self.drop_connection(true);
-                    self.backoff_after_played(now);
+                    self.after_connection_end(now);
                 }
             }
             NotifyReason::MediaPropertiesUpdate => self
@@ -588,16 +680,18 @@ impl RtspSource {
         }
     }
 
-    fn answered_in_1_x(&mut self, now: Instant) {
-        self.version.known = Known::Nothing;
+    fn answered_in_1_x(&mut self, request: RequestId, now: Instant) {
+        if self.engine().is_none_or(|e| e.awaited != Some(request)) {
+            return;
+        }
         if self.version.is_only() {
             self.fatal(ErrorKind::RtspVersionUnavailable {
                 reason: RtspVersionReason::Answered1,
             });
             return;
         }
-        self.drop_connection(false);
-        self.phase = Phase::Backoff(Some(now));
+        self.remember(RtspVersion::V1);
+        self.switch_to_1_0(RtspVersionReason::Answered1, now);
     }
 
     fn session_ended(&mut self, reason: SessionEnd, now: Instant) {
@@ -615,9 +709,8 @@ impl RtspSource {
     }
 
     fn connection_over(&mut self, now: Instant) {
-        let redirected = self.engine().is_some_and(|engine| engine.redirected);
-        if redirected {
-            self.fatal(ErrorKind::RtspRedirected);
+        if matches!(self.phase, Phase::WaitingAuth(_)) {
+            self.drop_connection(false);
             return;
         }
         self.connection_lost(now);
@@ -736,7 +829,75 @@ impl RtspSource {
         }
     }
 
+    /// The host stopped or resumed reading the connection.
+    pub(super) fn hold_answers_2_0(&mut self, paused: bool, now: Instant) {
+        let Wire::V2(engine) = &self.version.wire else {
+            return;
+        };
+        let next_keep_alive = match self.version.hold {
+            Some(hold) => hold.next_keep_alive,
+            None => engine.client.next_deadline(),
+        };
+        let timings = self.version.policy.settings().map(|s| s.timings);
+        let until = timings
+            .filter(|_| !paused)
+            .and_then(|timings| now.checked_add(timings.response_timeout));
+        self.version.hold = Some(Hold {
+            next_keep_alive,
+            until,
+        });
+        self.arm_keepalive_wake(now);
+    }
+
+    /// Does what is due while the answers cannot be read. `false` when they can be waited for again.
+    fn keep_alive_held(&mut self, now: Instant) -> bool {
+        let is_due = |at: Option<Instant>| at.is_some_and(|at| at <= now);
+        let Some(hold) = self.version.hold else {
+            return false;
+        };
+        if is_due(self.version.redirect_at) {
+            self.connection_over(now);
+            return true;
+        }
+        if is_due(hold.until) {
+            self.version.hold = None;
+            return false;
+        }
+        let Wire::V2(engine) = &mut self.version.wire else {
+            return false;
+        };
+        if is_due(hold.next_keep_alive) {
+            let floor = self.version.policy.settings().map_or(Duration::ZERO, |s| {
+                s.limits.transport.min_keepalive_interval
+            });
+            let interval = engine
+                .client
+                .session_timeout(engine.session)
+                .map_or(floor, |timeout| (timeout / KEEP_ALIVE_FRACTION).max(floor));
+            self.version.hold = Some(Hold {
+                next_keep_alive: now.checked_add(interval),
+                ..hold
+            });
+            let session = Some(engine.session);
+            if engine
+                .client
+                .options(session, &engine.aggregate, now)
+                .is_err()
+            {
+                self.drop_connection(true);
+                self.after_connection_end(now);
+                return true;
+            }
+        }
+        self.pump_2_0(now, None);
+        true
+    }
+
     pub(super) fn deadline_2_0(&self) -> Option<Instant> {
+        if let Some(hold) = self.version.hold {
+            let due = [hold.next_keep_alive, hold.until, self.version.redirect_at];
+            return due.into_iter().flatten().min();
+        }
         match &self.version.wire {
             Wire::V2(engine) => engine.client.next_deadline(),
             _ => None,
@@ -748,12 +909,18 @@ impl RtspSource {
         if self.keepalive_wake.is_some_and(|wake| now < wake) {
             return;
         }
+        if self.keep_alive_held(now) {
+            return;
+        }
         let Wire::V2(engine) = &mut self.version.wire else {
             return;
         };
         if engine.client.on_deadline(now).is_err() {
-            self.drop_connection(true);
-            self.backoff_after_played(now);
+            self.pump_2_0(now, None);
+            if self.is_2_0() {
+                self.drop_connection(true);
+                self.after_connection_end(now);
+            }
             return;
         }
         self.pump_2_0(now, None);

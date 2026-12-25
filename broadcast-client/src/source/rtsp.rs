@@ -339,6 +339,8 @@ impl RtspSource {
             self.starved_nodata_fired = false;
             self.stalled = false;
         }
+        #[cfg(feature = "rtsp2")]
+        self.hold_answers_2_0(paused, now);
     }
 
     pub(crate) fn poll(&mut self, now: Instant, auth: &AuthState) {
@@ -384,6 +386,16 @@ impl RtspSource {
         if let Some(lost) = self.on_data_2_0(conn, bytes, now, auth) {
             return lost;
         }
+        self.on_data_1_0(conn, bytes, now, auth)
+    }
+
+    fn on_data_1_0(
+        &mut self,
+        conn: ConnId,
+        bytes: &[u8],
+        now: Instant,
+        auth: &mut AuthState,
+    ) -> bool {
         let outcome = self.client.handle_data(bytes);
         for event in outcome.events {
             if self.conn != Some(conn) {
@@ -421,7 +433,7 @@ impl RtspSource {
         }
         #[cfg(feature = "rtsp2")]
         if self.probe_closed(now) {
-            return false;
+            return self.discontinuity_pending;
         }
         match self.phase {
             Phase::WaitingAuth(_) => {
@@ -541,6 +553,10 @@ impl RtspSource {
     }
 
     fn backoff_after_played(&mut self, now: Instant) {
+        #[cfg(feature = "rtsp2")]
+        if self.redirect_ends_pull() {
+            return;
+        }
         let lasted = now.saturating_duration_since(self.connected_at);
         let floor = self.cfg.min_reconnect_interval.saturating_sub(lasted);
         self.attempt = 0;
@@ -557,6 +573,11 @@ impl RtspSource {
         if let Phase::Backoff(Some(due)) = self.phase
             && now >= due
         {
+            #[cfg(feature = "rtsp2")]
+            if self.version.is_switching() {
+                self.start_connect(now, Some(auth));
+                return;
+            }
             self.retarget(self.original_url.clone());
             self.redirects = 0;
             self.start_connect(now, Some(auth));
@@ -1479,7 +1500,12 @@ impl RtspSource {
 
     fn fail_before_playing(&mut self, now: Instant) {
         #[cfg(feature = "rtsp2")]
-        self.version.forget_known();
+        {
+            self.forget_server();
+            if self.redirect_ends_pull() {
+                return;
+            }
+        }
         self.attempt = self.attempt.saturating_add(1);
         if self
             .cfg
