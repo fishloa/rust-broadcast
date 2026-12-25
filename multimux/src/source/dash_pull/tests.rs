@@ -1129,9 +1129,6 @@ struct LiveOrigin {
     /// The largest amount, microseconds, by which a request preceded its
     /// segment's availability.
     max_early_us: std::sync::atomic::AtomicI64,
-    /// The longest the origin held a `UTCTiming` request, microseconds, from its arrival to
-    /// its answer: what the exchange costs the client, less the wire.
-    longest_time_us: std::sync::atomic::AtomicI64,
     missing: std::sync::OnceLock<u64>,
     elapsed_us: std::sync::atomic::AtomicI64,
 }
@@ -1212,12 +1209,20 @@ impl LiveOrigin {
         numbers
     }
 
+    /// The longest `UTCTiming` exchange the pull made, microseconds, from the request being
+    /// issued to the answer being taken up: the pull's own measure, queueing in the
+    /// process included.
+    fn longest_time_exchange_us(&self) -> i64 {
+        let prefix = format!("{}/time", self.base);
+        i64::try_from(crate::source::client_host::exchanges::longest(&prefix)).expect("small")
+    }
+
     /// How early a request may precede its segment's availability when the pull took the
     /// time from a `UTCTiming` answer: the client places the time in the middle of the
     /// exchange, so it can be wrong by half of the longest one, and by the resolution the
     /// answer states it in.
     fn clock_tolerance_us(&self, resolution_us: i64) -> i64 {
-        self.longest_time_us.load(Ordering::SeqCst) / HALF + resolution_us
+        self.longest_time_exchange_us() / HALF + resolution_us
     }
 
     fn requests_for(&self, rep: u32, number: u64) -> usize {
@@ -1243,16 +1248,11 @@ async fn live_handler(
         response
     };
     if name == "time" {
-        let arrived = tokio::time::Instant::now();
         tokio::time::sleep(origin.shape.time_delay).await;
         let ms = origin.now_us() / 1_000;
         let text = jiff::Timestamp::from_millisecond(ms)
             .expect("in range")
             .to_string();
-        origin.longest_time_us.fetch_max(
-            i64::try_from(arrived.elapsed().as_micros()).expect("small"),
-            Ordering::SeqCst,
-        );
         return reply(AxumStatus::OK, text.into_response());
     }
     if name == "live.mpd" {
@@ -1365,7 +1365,6 @@ async fn serve_live(shape: LiveShape) -> RunningLive {
         conditional_hits: AtomicUsize::new(0),
         early: AtomicUsize::new(0),
         max_early_us: std::sync::atomic::AtomicI64::new(0),
-        longest_time_us: std::sync::atomic::AtomicI64::new(0),
         missing: std::sync::OnceLock::new(),
         elapsed_us: std::sync::atomic::AtomicI64::new(0),
     });
@@ -1515,7 +1514,7 @@ async fn utc_timing_run(shape: LiveShape, skew_us: i64) -> UtcTimedRun {
     UtcTimedRun {
         served: live.origin.served(0),
         early_us: live.origin.max_early_us.load(Ordering::SeqCst),
-        longest_exchange_us: live.origin.longest_time_us.load(Ordering::SeqCst),
+        longest_exchange_us: live.origin.longest_time_exchange_us(),
         tolerance_us: live.origin.clock_tolerance_us(MILLISECOND_RESOLUTION_US),
     }
 }

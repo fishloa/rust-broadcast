@@ -273,6 +273,8 @@ pub(crate) struct SessionStep {
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
     requests: BTreeMap<ConnId, AbortHandle>,
+    #[cfg(test)]
+    sent: BTreeMap<ConnId, (String, u64)>,
     sockets: BTreeMap<ConnId, std::sync::Arc<UdpSocket>>,
     writers: BTreeMap<ConnId, BoxedWrite>,
     udp: UdpHost,
@@ -354,6 +356,8 @@ impl SessionStep {
             tx,
             rx,
             requests: BTreeMap::new(),
+            #[cfg(test)]
+            sent: BTreeMap::new(),
             sockets: BTreeMap::new(),
             writers: BTreeMap::new(),
             udp: UdpHost::default(),
@@ -455,6 +459,8 @@ impl SessionStep {
                     .map_err(|reason| MultimuxError::Connect {
                         reason: format!("{}: {reason}", self.labels.what),
                     })?;
+                #[cfg(test)]
+                self.sent.insert(conn, (url.to_string(), self.polled_at));
                 let tx = self.tx.clone();
                 let task = tokio::spawn(fetch(request, conn, tx));
                 self.requests.insert(conn, task.abort_handle());
@@ -586,6 +592,10 @@ impl SessionStep {
                 self.session.payload_bytes() > before
             }
             Message::Closed { conn, error } => {
+                #[cfg(test)]
+                if let Some((url, sent)) = self.sent.remove(&conn) {
+                    exchanges::note(&url, now.as_micros().saturating_sub(sent));
+                }
                 self.requests.remove(&conn);
                 self.sockets.remove(&conn);
                 self.writers.remove(&conn);
@@ -861,6 +871,30 @@ fn http_request(
         );
     }
     Ok(request)
+}
+
+/// The time, as the session counts it, from issuing each request a test pull made to the
+/// end of its answer.
+#[cfg(test)]
+pub(crate) mod exchanges {
+    use std::sync::Mutex;
+
+    static LOG: Mutex<Vec<(String, u64)>> = Mutex::new(Vec::new());
+
+    pub(super) fn note(url: &str, micros: u64) {
+        LOG.lock().expect("lock").push((url.to_owned(), micros));
+    }
+
+    /// The longest, microseconds, of the requests to URLs that begin with `prefix`.
+    pub(crate) fn longest(prefix: &str) -> u64 {
+        LOG.lock()
+            .expect("lock")
+            .iter()
+            .filter(|(url, _)| url.starts_with(prefix))
+            .map(|(_, micros)| *micros)
+            .max()
+            .unwrap_or(0)
+    }
 }
 
 async fn fetch(request: reqwest::RequestBuilder, conn: ConnId, tx: mpsc::Sender<Message>) {
