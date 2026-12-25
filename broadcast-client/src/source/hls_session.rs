@@ -550,7 +550,7 @@ mod tests {
         s1.ts\n#EXT-X-ENDLIST\n";
 
     /// The segment requests of both playlists, each answered and still arriving.
-    fn segments_in_flight() -> (HlsSession, AuthState, Vec<ConnId>) {
+    fn segments_in_flight() -> (HlsSession, AuthState, Vec<(String, ConnId)>) {
         let url = Url::parse("http://o.test/master.m3u8").expect("URL");
         let mut config = crate::test_support::config();
         config.auto_select_audio = true;
@@ -571,8 +571,8 @@ mod tests {
                 match url.path() {
                     "/master.m3u8" => session.on_data(conn, MASTER, 0, &mut auth),
                     path if path.ends_with(".m3u8") => session.on_data(conn, MEDIA, 0, &mut auth),
-                    _ => {
-                        segments.push(conn);
+                    path => {
+                        segments.push((path.to_string(), conn));
                         continue;
                     }
                 }
@@ -584,12 +584,24 @@ mod tests {
 
     #[test]
     fn the_media_of_both_playlists_counts_as_in_flight_and_nothing_else_does() {
-        let (mut session, mut auth, segments) = segments_in_flight();
-        assert_eq!(segments.len(), 4, "two segments of each playlist");
+        let (mut session, mut auth, requested) = segments_in_flight();
+        assert_eq!(requested.len(), 4, "two segments of each playlist");
         assert_eq!(session.media_bytes_in_flight(), 0, "playlists count");
-        for conn in &segments {
+        for (_, conn) in &requested {
             session.on_data(*conn, &[0; 100], 0, &mut auth);
         }
         assert_eq!(session.media_bytes_in_flight(), 400);
+        let later = requested
+            .iter()
+            .filter(|(path, _)| path == "/s1.ts")
+            .map(|(_, conn)| *conn);
+        for conn in later {
+            session.on_closed(conn, None, 0, &mut auth);
+        }
+        assert_eq!(
+            session.media_bytes_in_flight(),
+            400,
+            "a finished segment waits for the one before it"
+        );
     }
 }

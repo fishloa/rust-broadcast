@@ -2016,6 +2016,31 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_told_after_the_error_of_a_refused_report() {
+        use broadcast_core::damage::{Damage, DamageKind, DamagePolicy, Severity};
+        let policy = DamagePolicy::default().fail_on(Severity::Degraded);
+        let mut session = Session::open(
+            Url::parse("http://o.test/a.ts").expect("URL"),
+            crate::test_support::config().with_damage_policy(policy),
+            Instant::ZERO,
+        )
+        .expect("session");
+        let lost = Damage::new(DamageKind::MediaUnitDropped, Severity::Degraded, "a unit");
+        session.events.push_back(Event::Discontinuity);
+        session.publish_damage(lost);
+        session.events.push_back(Event::Discontinuity);
+        let told: Vec<Event> = core::iter::from_fn(|| session.next_event()).collect();
+        assert!(matches!(
+            told[..],
+            [
+                Event::Discontinuity,
+                Event::Damage(_),
+                Event::Error { fatal: true, .. }
+            ]
+        ));
+    }
+
+    #[test]
     fn an_unauthenticated_replay_lineage_is_capped() {
         let fresh = ConnAuth::default();
         const CAP: u32 = 3;
