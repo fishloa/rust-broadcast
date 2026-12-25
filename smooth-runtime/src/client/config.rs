@@ -72,7 +72,11 @@ pub struct SmoothClientConfig {
     pub max_fragment_failures: u32,
     /// Consecutive manifest failures before the session ends.
     pub max_manifest_failures: u32,
-    /// Consecutive refreshes lacking a stream before that stream is abandoned.
+    /// Consecutive refreshes lacking a stream before that stream is abandoned, and
+    /// consecutive refreshes whose list ends before what the stream already played
+    /// before the live timeline counts as restarted: an older copy from a cache is
+    /// waited out for that many refreshes, a list that has moved on by then is played
+    /// from its live edge after an [`Output::Discontinuity`](super::Output::Discontinuity).
     pub max_refresh_misses: u32,
     /// Fragment body bytes held back, across every stream, until all of them have
     /// announced their local track id. Past it the streams that have not announced one
@@ -90,6 +94,17 @@ pub struct SmoothClientConfig {
     /// Most chunks one stream's plan may hold: a live refresh that appends more drops the
     /// oldest of them and the session reports [`Output::Discontinuity`](super::Output::Discontinuity).
     pub max_plan_len: usize,
+    /// Most streams played at once. Past it the first video and the first audio stream
+    /// with a playable codec are kept, then the others in manifest order; the rest are
+    /// left out and reported.
+    pub max_streams: usize,
+    /// Most chunks the plans of all streams hold together. A stream whose list does not
+    /// fit in what the streams before it left is left out and reported; a live refresh
+    /// keeps the newest chunks that fit.
+    pub max_chunks: usize,
+    /// Most fragment fetches outstanding at once; the stream whose next fragment starts
+    /// earliest goes first.
+    pub max_inflight_fragments: NonZeroUsize,
     /// The ISO BMFF reader's hostile-input caps for every fragment body.
     pub isobmff_limits: isobmff::Limits,
     /// Lower clamp of the live refresh wait.
@@ -127,6 +142,12 @@ pub struct SmoothTuning {
     pub max_fragment_bytes: usize,
     /// See [`SmoothClientConfig::max_plan_len`].
     pub max_plan_len: usize,
+    /// See [`SmoothClientConfig::max_streams`].
+    pub max_streams: usize,
+    /// See [`SmoothClientConfig::max_chunks`].
+    pub max_chunks: usize,
+    /// See [`SmoothClientConfig::max_inflight_fragments`].
+    pub max_inflight_fragments: NonZeroUsize,
     /// See [`SmoothClientConfig::refresh_min`].
     pub refresh_min: Duration,
     /// See [`SmoothClientConfig::refresh_max`].
@@ -211,6 +232,42 @@ const SMOOTH_MAX_PLAN_LEN_DEVICE: usize = 5000;
 const SMOOTH_MAX_PLAN_LEN_SERVER: usize = 10_000;
 /// Headend: 40 000 chunks per stream plan.
 const SMOOTH_MAX_PLAN_LEN_HEADEND: usize = 40_000;
+/// Embedded: 8 streams, one video with a few audio languages; each may hold a largest fragment.
+const SMOOTH_MAX_STREAMS_EMBEDDED: usize = 8;
+/// Device: 16 streams, a film with a dozen audio languages.
+const SMOOTH_MAX_STREAMS_DEVICE: usize = 16;
+/// Server: 32 streams, several videos and two dozen audio languages.
+const SMOOTH_MAX_STREAMS_SERVER: usize = 32;
+/// Headend: 64 streams.
+const SMOOTH_MAX_STREAMS_HEADEND: usize = 64;
+/// Embedded: 100 000 chunks in all plans, 1.6 MB: 8 streams of six hours in 2 s chunks.
+const SMOOTH_MAX_CHUNKS_EMBEDDED: usize = 100_000;
+/// Device: 200 000 chunks in all plans, 3.2 MB: 16 streams of six hours in 2 s chunks.
+const SMOOTH_MAX_CHUNKS_DEVICE: usize = 200_000;
+/// Server: 800 000 chunks in all plans, 12.8 MB: 18 streams of a day in 2 s chunks.
+const SMOOTH_MAX_CHUNKS_SERVER: usize = 800_000;
+/// Headend: 3 200 000 chunks in all plans, 51.2 MB: 64 streams of a day in 2 s chunks.
+const SMOOTH_MAX_CHUNKS_HEADEND: usize = 3_200_000;
+/// Embedded: 4 fragment fetches at once.
+const SMOOTH_MAX_INFLIGHT_FRAGMENTS_EMBEDDED: NonZeroUsize = match NonZeroUsize::new(4) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Device: 8 fragment fetches at once.
+const SMOOTH_MAX_INFLIGHT_FRAGMENTS_DEVICE: NonZeroUsize = match NonZeroUsize::new(8) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Server: 16 fragment fetches at once.
+const SMOOTH_MAX_INFLIGHT_FRAGMENTS_SERVER: NonZeroUsize = match NonZeroUsize::new(16) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
+/// Headend: 32 fragment fetches at once.
+const SMOOTH_MAX_INFLIGHT_FRAGMENTS_HEADEND: NonZeroUsize = match NonZeroUsize::new(32) {
+    Some(n) => n,
+    None => NonZeroUsize::MIN,
+};
 /// Every profile: a live manifest refresh waits at least 500 ms.
 const SMOOTH_REFRESH_MIN: Duration = Duration::from_millis(500);
 /// Every profile: a live manifest refresh waits at most 5 s.
@@ -301,6 +358,24 @@ impl SmoothTuning {
                 SMOOTH_MAX_PLAN_LEN_SERVER,
                 SMOOTH_MAX_PLAN_LEN_HEADEND,
             ),
+            max_streams: profile.select(
+                SMOOTH_MAX_STREAMS_EMBEDDED,
+                SMOOTH_MAX_STREAMS_DEVICE,
+                SMOOTH_MAX_STREAMS_SERVER,
+                SMOOTH_MAX_STREAMS_HEADEND,
+            ),
+            max_chunks: profile.select(
+                SMOOTH_MAX_CHUNKS_EMBEDDED,
+                SMOOTH_MAX_CHUNKS_DEVICE,
+                SMOOTH_MAX_CHUNKS_SERVER,
+                SMOOTH_MAX_CHUNKS_HEADEND,
+            ),
+            max_inflight_fragments: profile.select(
+                SMOOTH_MAX_INFLIGHT_FRAGMENTS_EMBEDDED,
+                SMOOTH_MAX_INFLIGHT_FRAGMENTS_DEVICE,
+                SMOOTH_MAX_INFLIGHT_FRAGMENTS_SERVER,
+                SMOOTH_MAX_INFLIGHT_FRAGMENTS_HEADEND,
+            ),
             refresh_min: SMOOTH_REFRESH_MIN,
             refresh_max: SMOOTH_REFRESH_MAX,
             max_queued_output_bytes: profile.select(
@@ -365,6 +440,30 @@ impl SmoothTuning {
     #[must_use]
     pub const fn with_max_plan_len(mut self, max_plan_len: usize) -> Self {
         self.max_plan_len = max_plan_len;
+        self
+    }
+
+    /// Replace [`Self::max_streams`].
+    #[must_use]
+    pub const fn with_max_streams(mut self, max_streams: usize) -> Self {
+        self.max_streams = max_streams;
+        self
+    }
+
+    /// Replace [`Self::max_chunks`].
+    #[must_use]
+    pub const fn with_max_chunks(mut self, max_chunks: usize) -> Self {
+        self.max_chunks = max_chunks;
+        self
+    }
+
+    /// Replace [`Self::max_inflight_fragments`].
+    #[must_use]
+    pub const fn with_max_inflight_fragments(
+        mut self,
+        max_inflight_fragments: NonZeroUsize,
+    ) -> Self {
+        self.max_inflight_fragments = max_inflight_fragments;
         self
     }
 
@@ -433,6 +532,9 @@ impl SmoothClientConfig {
             manifest: tuning.manifest,
             max_fragment_bytes: tuning.max_fragment_bytes,
             max_plan_len: tuning.max_plan_len,
+            max_streams: tuning.max_streams,
+            max_chunks: tuning.max_chunks,
+            max_inflight_fragments: tuning.max_inflight_fragments,
             isobmff_limits,
             refresh_min: tuning.refresh_min,
             refresh_max: tuning.refresh_max,
@@ -509,6 +611,27 @@ impl SmoothClientConfig {
         self
     }
 
+    /// Set [`Self::max_streams`].
+    #[must_use]
+    pub fn with_max_streams(mut self, max_streams: usize) -> Self {
+        self.max_streams = max_streams;
+        self
+    }
+
+    /// Set [`Self::max_chunks`].
+    #[must_use]
+    pub fn with_max_chunks(mut self, max_chunks: usize) -> Self {
+        self.max_chunks = max_chunks;
+        self
+    }
+
+    /// Set [`Self::max_inflight_fragments`].
+    #[must_use]
+    pub fn with_max_inflight_fragments(mut self, max_inflight_fragments: NonZeroUsize) -> Self {
+        self.max_inflight_fragments = max_inflight_fragments;
+        self
+    }
+
     /// Set [`Self::refresh_min`].
     #[must_use]
     pub fn with_refresh_min(mut self, refresh_min: Duration) -> Self {
@@ -552,6 +675,9 @@ mod tests {
             max_held_bytes: 32 << 20,
             max_fragment_bytes: 16 << 20,
             max_plan_len: 10_000,
+            max_streams: 32,
+            max_chunks: 200_000,
+            max_inflight_fragments: NonZeroUsize::new(16).expect("not zero"),
             refresh_min: Duration::from_millis(500),
             refresh_max: Duration::from_secs(5),
             max_queued_output_bytes: NonZeroUsize::MAX,
@@ -608,6 +734,9 @@ mod tests {
         assert_eq!(config.max_held_bytes, tuning.max_held_bytes);
         assert_eq!(config.max_fragment_bytes, tuning.max_fragment_bytes);
         assert_eq!(config.manifest, tuning.manifest);
+        assert_eq!(config.max_streams, tuning.max_streams);
+        assert_eq!(config.max_chunks, tuning.max_chunks);
+        assert_eq!(config.max_inflight_fragments, tuning.max_inflight_fragments);
     }
 
     #[test]

@@ -43,6 +43,12 @@ pub(crate) struct Stream {
     pub(crate) failures: broadcast_net::failures::Attempts,
     pub(crate) refresh_misses: u32,
     pub(crate) abandoned: bool,
+    /// Consecutive refreshes whose list lies in the past of this stream.
+    pub(crate) past_lists: u32,
+    /// End of the first of them.
+    past_end: u64,
+    /// Where the timeline left at the last restart ended.
+    left_end: Option<u64>,
     /// Damage reports the last fragment's demux published, waiting for the
     /// engine to hand them to the caller's policy.
     pub(crate) damage: Vec<broadcast_core::damage::Damage>,
@@ -67,6 +73,9 @@ impl Stream {
             failures: broadcast_net::failures::Attempts::default(),
             refresh_misses: 0,
             abandoned: false,
+            past_lists: 0,
+            past_end: 0,
+            left_end: None,
             damage: Vec::new(),
         }
     }
@@ -76,16 +85,58 @@ impl Stream {
     }
 
     pub(crate) fn plan_from(&mut self, chunks: Vec<Chunk>) {
-        self.known_end = chunks.last().map_or(0, |&(t, d)| t.saturating_add(d));
+        self.known_end = list_end(&chunks).unwrap_or_default();
         self.plan = chunks.into();
+    }
+
+    /// Count a refreshed list that lies in the past: wholly before the end of
+    /// what this stream planned, or a copy of the timeline left at the last
+    /// restart. Returns whether the list is one of those.
+    pub(crate) fn note_past_list(&mut self, chunks: &[Chunk]) -> bool {
+        let (Some(&(start, _)), Some(end)) = (chunks.first(), list_end(chunks)) else {
+            return false;
+        };
+        let left = start > self.known_end && self.left_end.is_some_and(|left| end <= left);
+        if end >= self.known_end && !left {
+            self.past_lists = 0;
+            return false;
+        }
+        if self.past_lists == 0 {
+            self.past_end = end;
+        }
+        self.past_lists = self.past_lists.saturating_add(1);
+        true
+    }
+
+    /// Whether the lists in the past are a live timeline of their own rather
+    /// than an older copy: there were `refreshes` in a row and the last one,
+    /// ending at `end`, has moved since the first.
+    pub(crate) fn restarted(&self, end: Option<u64>, refreshes: u32) -> bool {
+        self.past_lists >= refreshes && end.is_some_and(|end| end != self.past_end)
+    }
+
+    /// Play the restarted timeline from `chunks`; the chunk being fetched is
+    /// given up.
+    pub(crate) fn rejoin(&mut self, chunks: Vec<Chunk>) {
+        self.left_end = Some(self.known_end);
+        self.past_lists = 0;
+        self.cursor = Cursor::Idle;
+        self.failures.reset();
+        self.plan_from(chunks);
     }
 
     /// Merge a refreshed manifest's chunks into the plan. Returns true when the
     /// timeline has a gap at the join, or when `max_plan_len` forced the oldest
-    /// chunks out of the plan: either way playback skips.
+    /// chunks out of the plan: either way playback skips. Past the gap, chunks
+    /// of the timeline left at the last restart that were planned then are not
+    /// planned again.
     pub(crate) fn merge_refresh(&mut self, chunks: Vec<Chunk>, max_plan_len: usize) -> bool {
         let gap = chunks.first().is_some_and(|&(t, _)| t > self.known_end) && self.known_end != 0;
-        let from = if gap { 0 } else { self.known_end };
+        let from = if gap {
+            self.left_end.take().unwrap_or_default()
+        } else {
+            self.known_end
+        };
         for (t, d) in chunks {
             if t >= from {
                 self.known_end = t.saturating_add(d).max(self.known_end);
@@ -156,6 +207,10 @@ impl Stream {
         }
         Ok(out)
     }
+}
+
+pub(crate) fn list_end(chunks: &[Chunk]) -> Option<u64> {
+    chunks.last().map(|&(t, d)| t.saturating_add(d))
 }
 
 pub(crate) fn live_join(
