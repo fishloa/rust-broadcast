@@ -10,176 +10,32 @@
 
 use core::time::Duration;
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Read, Write};
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::io::Read;
+use std::net::TcpListener;
 use std::time::Instant as Clock;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
+use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    AcceptRanges, Action, Client, ClientConfig, ConnectionId, ContentModification,
-    DEFAULT_SESSION_TIMEOUT, Decimal, DescribeAnswer, DescribeRequest, ErrorAnswer, Event,
-    InterleavedChannels, Interval, MediaExtent, MediaProperties, MediaRange, NptTime,
-    OptionsAnswer, ParameterAnswer, PauseAnswer, PlayAnswer, PlayRequest, Position, RandomAccess,
-    RangeFormat, Retention, Route, RtpProfile, Rtsp2Limits, Rtsp2ServerLimits, Rtsp2ServerTimings,
-    Rtsp2Timings, Security, SeekStyle, Server, ServerAction, ServerAnswer, ServerConfig,
-    ServerEvent, SessionState, SetupAnswer, SetupRequest, Startup, StreamHandle, Ticket, TimeRange,
-    TransportOffer, TransportSpec,
+    ConnectionId, DEFAULT_SESSION_TIMEOUT, ErrorAnswer, Rtsp2ServerLimits, Rtsp2ServerTimings,
+    Security, Server, ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionState,
+    StreamHandle, Ticket,
 };
-use rtsp_runtime::{Method, StatusCode};
-use url::Url;
 
-type Failure = Box<dyn std::error::Error + Send + Sync>;
+// The tests load this file and `v2_common` once each, so the module is theirs there.
+#[cfg(not(test))]
+#[path = "v2_common/mod.rs"]
+pub(crate) mod common;
+#[cfg(test)]
+use crate::v2::common;
+use common::{
+    Failure, LAST_WORDS, PACKET_TIME, PATH, POLL, Peer, Tone, answer, is_for_later, ticket, watch,
+};
 
-const SDP: &str = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=A tone\r\nt=0 0\r\na=control:*\r\n\
-    m=audio 0 RTP/AVP 0\r\na=control:audio\r\n";
-const PATH: &str = "/tone";
-const PACKET_TIME: Duration = Duration::from_millis(20);
-/// 20 ms of PCMU, 8000 samples in a second.
-const SAMPLES: u16 = 160;
-/// How long a client has to read what is left when its connection ends.
-const LAST_WORDS: Duration = Duration::from_secs(2);
-const POLL: Duration = Duration::from_millis(5);
-/// Two seconds of the tone and the answers to a full queue.
-const MAX_UNSENT: usize = 64 << 10;
 /// The session timeout that a client goes by when it is told none, and the time a keep-alive may take.
-const SILENCE: Duration = DEFAULT_SESSION_TIMEOUT.saturating_add(Duration::from_secs(10));
-
-/// RTP packets with a square wave.
-struct Tone {
-    sequence: u16,
-    timestamp: u32,
-}
-
-impl Tone {
-    fn next(&mut self) -> Vec<u8> {
-        self.sequence = self.sequence.wrapping_add(1);
-        self.timestamp = self.timestamp.wrapping_add(u32::from(SAMPLES));
-        let mut packet = vec![0x80, 0];
-        packet.extend_from_slice(&self.sequence.to_be_bytes());
-        packet.extend_from_slice(&self.timestamp.to_be_bytes());
-        packet.extend_from_slice(b"TONE");
-        packet.extend((0..SAMPLES).map(|at| if at / 10 % 2 == 0 { 0x20 } else { 0xA0 }));
-        packet
-    }
-}
-
-fn is_tone(uri: &Url) -> bool {
-    uri.path() == PATH || uri.path().starts_with("/tone/")
-}
-
-/// The question in an event, if it is one.
-fn ticket(event: &ServerEvent) -> Option<Ticket> {
-    match event {
-        ServerEvent::Options { request, .. }
-        | ServerEvent::Describe { request, .. }
-        | ServerEvent::Setup { request, .. }
-        | ServerEvent::Play { request, .. }
-        | ServerEvent::PlayRefused { request, .. }
-        | ServerEvent::Pause { request, .. }
-        | ServerEvent::GetParameter { request, .. } => Some(*request),
-        _ => None,
-    }
-}
-
-/// What the media has to say to a request.
-fn answer(event: &ServerEvent, played: Duration) -> Result<ServerAnswer, Failure> {
-    use rtsp_runtime::v2::HeaderName;
-
-    let here = TimeRange::Npt(Interval::From(NptTime::at(played)?));
-    // The tone never ends, and what is played is gone.
-    let media = MediaRange::new([here.clone()]);
-    let error = |status| Ok(ErrorAnswer::new(status)?.into());
-    match event {
-        ServerEvent::Options { uri, .. }
-        | ServerEvent::Describe { uri, .. }
-        | ServerEvent::Setup { uri, .. }
-            if !is_tone(uri) =>
-        {
-            error(StatusCode::NotFound)
-        }
-        ServerEvent::Options { .. } => Ok(OptionsAnswer::new().into()),
-        ServerEvent::Describe { uri, .. } => {
-            let answer = DescribeAnswer::new("application/sdp", SDP)?;
-            Ok(answer.with_content_base(uri.join("/tone/")?).into())
-        }
-        // The tone goes on as it is while it plays.
-        ServerEvent::Setup {
-            change: Some(SessionState::Play),
-            ..
-        } => error(StatusCode::MethodNotValidInThisState),
-        ServerEvent::Setup {
-            uri,
-            offers,
-            accept_ranges,
-            ..
-        } => {
-            let formats = AcceptRanges::new([RangeFormat::Npt])?;
-            if !accept_ranges.formats().contains(&RangeFormat::Npt) {
-                return Ok(ErrorAnswer::range_format(&formats).into());
-            }
-            let is_inside = |offer: &&TransportSpec| matches!(offer.route(), Route::Interleaved(_));
-            let Some(offer) = offers.iter().find(is_inside) else {
-                return error(StatusCode::UnsupportedTransport);
-            };
-            let live = MediaProperties::new(
-                RandomAccess::NoSeeking,
-                ContentModification::TimeProgressing,
-                Retention::TimeDuration(Decimal::ZERO),
-            );
-            let transport = offer.clone().with_ssrc([u32::from_be_bytes(*b"TONE")]);
-            let answer = SetupAnswer::new(transport, formats, live, MediaExtent::Now(media))?;
-            Ok(answer.with_aggregate(uri.join("/tone/")?).into())
-        }
-        ServerEvent::Play { .. } => {
-            Ok(PlayAnswer::new(here, SeekStyle::Next, MediaExtent::Now(media))?.into())
-        }
-        ServerEvent::PlayRefused { .. } => Ok(Position::new(here, media)?.into()),
-        ServerEvent::Pause { .. } => Ok(PauseAnswer::new(here, MediaExtent::Now(media))?.into()),
-        ServerEvent::GetParameter { queries, .. } => {
-            let is_known = |query| matches!(query, &HeaderName::MediaRange | &HeaderName::Range);
-            if !queries.iter().all(is_known) {
-                return error(StatusCode::ParameterNotUnderstood);
-            }
-            let answer = ParameterAnswer::new().with_media_range(media);
-            Ok(answer.with_range(here)?.into())
-        }
-        _ => Err("not a question".into()),
-    }
-}
-
-/// One client: its socket, and what was written to it that the socket has not taken yet.
-struct Peer {
-    socket: TcpStream,
-    unsent: Vec<u8>,
-    /// The server has as much of this client waiting as it may.
-    is_stopped: bool,
-    /// The server is done with it, and this is how long the client has to read the rest.
-    over_at: Option<Clock>,
-}
-
-impl Peer {
-    /// Sends what the socket takes, and says whether the client is worth keeping.
-    fn send(&mut self) -> bool {
-        while !self.unsent.is_empty() {
-            match self.socket.write(&self.unsent) {
-                Ok(0) => return false,
-                Ok(count) => drop(self.unsent.drain(..count)),
-                Err(error) if is_for_later(&error) => break,
-                Err(_) => return false,
-            }
-        }
-        let is_over = |at| self.unsent.is_empty() || Clock::now() >= at;
-        self.unsent.len() <= MAX_UNSENT && !self.over_at.is_some_and(is_over)
-    }
-}
-
-fn is_for_later(error: &std::io::Error) -> bool {
-    matches!(
-        error.kind(),
-        ErrorKind::WouldBlock | ErrorKind::TimedOut | ErrorKind::Interrupted
-    )
-}
+pub(crate) const SILENCE: Duration =
+    DEFAULT_SESSION_TIMEOUT.saturating_add(Duration::from_secs(10));
 
 struct Host {
     server: Server,
@@ -384,58 +240,6 @@ pub(crate) fn serve(
         std::thread::park_timeout(POLL);
     }
     Ok(())
-}
-
-/// Plays some packets with the client of this crate.
-fn watch(server: SocketAddr) -> Result<(), Failure> {
-    const PACKETS: usize = 5;
-    let url = Url::parse(&format!("rtsp://{server}{PATH}"))?;
-    let limits = Rtsp2Limits::for_profile(Profile::Device);
-    let mut client = Client::new(ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826())?);
-    let mut socket = TcpStream::connect(server)?;
-    let started = Clock::now();
-    let now = || Instant::after_epoch(started.elapsed());
-    client.on_connected(Security::Plain, now())?;
-    client.describe(&url, DescribeRequest::new(), now())?;
-    let session = client.open(Startup::Pipelined)?;
-    let aggregate = url.join("/tone/")?;
-    let mut buffer = [0; 4096];
-    let mut packets = 0;
-    loop {
-        while let Some(action) = client.poll() {
-            match action {
-                Action::Write(bytes) => socket.write_all(&bytes)?,
-                _ => return Err("the server closed the connection".into()),
-            }
-        }
-        let count = socket.read(&mut buffer)?;
-        client.on_data(&buffer[..count], now())?;
-        while let Some(event) = client.next_event() {
-            match event {
-                Event::Response { method, answer, .. } => {
-                    println!("client: {method}: {}", answer.status().code());
-                    if method != Method::Describe {
-                        continue;
-                    }
-                    let channels = InterleavedChannels::new(0, 1)?;
-                    let spec = TransportSpec::interleaved(RtpProfile::Avp, channels);
-                    let offer = TransportOffer::new([spec])?;
-                    let request = SetupRequest::new(offer, AcceptRanges::new([RangeFormat::Npt])?);
-                    client.setup(session, &aggregate.join("audio")?, request, now())?;
-                    client.play(session, &aggregate, PlayRequest::new(), now())?;
-                }
-                Event::Media { frame, .. } => {
-                    packets += 1;
-                    println!("client: {} bytes of tone", frame.payload.len());
-                    if packets == PACKETS {
-                        client.teardown(session, &aggregate, now())?;
-                    }
-                }
-                Event::SessionEnded { .. } => return Ok(()),
-                other => println!("client: {other:?}"),
-            }
-        }
-    }
 }
 
 /// The server and a client in one program.

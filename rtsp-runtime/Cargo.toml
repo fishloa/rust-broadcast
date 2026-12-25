@@ -88,5 +88,9 @@ name = "v2_server"
 required-features = ["rtsp2"]
 
 [[example]]
+name = "v2_router"
+required-features = ["rtsp2"]
+
+[[example]]
 name = "tcp_play"
 required-features = ["tokio"]

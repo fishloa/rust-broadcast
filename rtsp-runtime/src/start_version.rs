@@ -38,12 +38,12 @@ fn number(digits: &[u8]) -> Option<u64> {
 }
 
 impl StartVersion {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "rtsp2"))]
     pub(crate) fn major(self) -> u64 {
         self.major
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "rtsp2"))]
     pub(crate) fn minor(self) -> u64 {
         self.minor
     }

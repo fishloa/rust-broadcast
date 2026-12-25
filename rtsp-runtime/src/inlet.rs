@@ -109,6 +109,12 @@ impl Inlet {
         self.backlog.len() == 0
     }
 
+    /// Bytes of the stream that messages, frames and junk have used, as they were received.
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn consumed(&self) -> u64 {
+        self.offset
+    }
+
     /// Refuses a backlog over `limit` once [`next`](Self::next) has nothing more to give.
     pub(crate) fn check_backlog(&self, limit: usize) -> Result<()> {
         let buffered = self.backlog.len();

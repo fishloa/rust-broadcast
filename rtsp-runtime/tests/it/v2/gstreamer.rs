@@ -101,10 +101,10 @@ fn known_reports(version: &str) -> &'static [&'static str] {
 }
 
 /// The server, and the lines it prints.
-struct Server {
+pub(super) struct Server {
     version: String,
     lines: mpsc::Receiver<String>,
-    port: u16,
+    pub(super) port: u16,
     _process: KillOnDrop,
     _scratch: Scratch,
 }
@@ -117,7 +117,7 @@ pub fn field(line: &str, name: &str) -> Option<String> {
 }
 
 impl Server {
-    fn start(python: &OsString) -> Self {
+    pub(super) fn start(python: &OsString) -> Self {
         let scratch = scratch_dir("gstreamer-server");
         let mut process = spawn_group(
             command(python, SERVER_SCRIPT, &scratch)
@@ -147,7 +147,7 @@ impl Server {
         }
     }
 
-    fn url(&self) -> Url {
+    pub(super) fn url(&self) -> Url {
         uri(&format!("rtsp://127.0.0.1:{}/test", self.port))
     }
 

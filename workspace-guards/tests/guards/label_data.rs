@@ -1777,6 +1777,14 @@ pub const TABLE: &[Crate] = &[
             "Action",
             "Event",
             "ClientError",
+            // `v2::Probe` and `v2::Router`: what the host does, what the router saw and what the
+            // probe found, all data-carrying, and two structured thiserror errors.
+            "ProbeAction",
+            "ProbeError",
+            "ProbeOutcome",
+            "RouterAction",
+            "RouterError",
+            "RouterEvent",
         ],
         expected: None,
         min_enums: None,

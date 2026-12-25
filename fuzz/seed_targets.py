@@ -194,6 +194,7 @@ NO_SEEDS: dict[str, str] = {
     "rtp_st2110": "ST 2110 payloads, fmtp text and L24 samples; the st2110 fixtures are length-prefixed datagram files no extractor reads",
     "rtsp2_client": SCRIPTED,
     "rtsp2_headers": SCRIPTED,
+    "rtsp2_router": SCRIPTED,
     "rtsp2_server": SCRIPTED,
     "rtsp_headers": "RTSP header text; no capture of this kind",
     "rtsp_server_codec": "RTSP framing text; no capture of this kind",

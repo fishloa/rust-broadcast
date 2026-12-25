@@ -125,6 +125,29 @@ a typed value the host sees and can refuse.
 The bare 1.0 `ServerSession` is unchanged: it answers a 2.0 request with an `RTSP/1.0` status line, which App. H already
 defines as "use 1.0".
 
+### As built (PR 7)
+
+- **Composition.** A `Router` is per connection and owns no session. The host keeps a router for each accepted
+  connection, a `ServerSession` for each connection the router gave to 1.0 (a 1.0 session is its connection) and one
+  `v2::Server` for all (a 2.0 session outlives its connection, §10.2). `RouterEvent::Chosen(V2)` is the host's cue for
+  `Server::on_accept`; after it the router only forwards bytes (`Rtsp2Bytes`), the later 1.0 request on that connection
+  is the server's to answer with its own `RTSP/1.0 505`. After `Chosen(V1)` the router frames requests through the shared
+  `Framer` and hands them to `ServerSession::handle_request` one at a time (`Rtsp1Request`, `Rtsp1Frame`); a later 2.0
+  request gets the router's `RTSP/2.0 505` and is skipped with its body. `examples/v2_router.rs` shows both.
+- **`RTSP/1.x`.** RFC 7826 defers version syntax to HTTP, and says nothing about a minor above 0 of 1. Major 1 is served
+  as 1.0 and the request line is rewritten to `RTSP/1.0` (the 1.0 engine and `rtsp-types` know no other); major 2 is 2.0
+  whatever the minor; any other major is refused.
+- **Bytes before the first request.** Blank lines and `$` frames are passed over, kept, and handed to the engine that is
+  chosen; those of a refused request, with its body, are dropped. A first line that is not a request line (junk, a
+  response, HTTP) is a 400 and the end of the connection. A head that cannot be measured (`Content-Length` twice or
+  malformed on a refused request) is answered and ends the connection.
+- **Time.** One caller-given silence bound, absolute from `new`, restarted only by a refusal, none once a version is
+  chosen; bytes never move it, so a trickle cannot hold a connection that says nothing useful.
+- **Probe.** It drives a real `v2::Client` for the request, so the CSeq belongs to one counter. A 1.0 answer without a
+  CSeq counts (a 1.0 server that fails to parse our request cannot echo it); a 2.0 answer must carry ours, and 1xx are
+  ignored. `V2` replays the bytes up to the answer into the client and then the rest, whose damage the client reports
+  in its own way; the probe's verdict never depends on them.
+
 ## 3. State machine
 
 One pure function implements App. B, called by the server to decide and by the client to predict (App. B reads the client
@@ -443,7 +466,7 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 | 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS, and the client's `Date` | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
 | 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |
 | 6 | Server-initiated requests, expiry, `text/parameters` | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
-| 7 | `Probe` and the accept router | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |
+| 7 | `Probe` and the accept router (done) | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |
 | 8 | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
 
 GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job (`REQUIRE_GSTREAMER`,
