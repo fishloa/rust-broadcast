@@ -16,6 +16,9 @@ use transmux::{
 use url::Url;
 
 const FIRST_CHANNEL: u8 = 0;
+/// Playable sections kept described: the `max_tracks` the plan sets up and as many again that can be
+/// itemised as over the budget.
+const PLAYABLE_DESCRIBED_FACTOR: usize = 2;
 
 pub(crate) struct ParsedSdp {
     pub(crate) plan: PlayPlan,
@@ -97,7 +100,8 @@ pub(crate) fn parse_tracks(
         max_tracks,
         |media_index, media| {
             let verdict = sdp_track(media).filter(|track| track.payload_type.is_some());
-            let described_room = verdict.is_some() && described.len() < max_tracks;
+            let described_room = verdict.is_some()
+                && described.len() < max_tracks.saturating_mul(PLAYABLE_DESCRIBED_FACTOR);
             let skipped_room = verdict.is_none() && skipped.len() < max_tracks;
             if described_room || skipped_room {
                 let info = skipped_media(media_index, media);
@@ -413,5 +417,67 @@ a=control:streamid=0\r\n";
         assert_eq!(parsed.plan.setups().len(), 1);
         assert_eq!(parsed.skipped.len(), 1);
         assert_eq!(parsed.skipped[0].media_index, 0);
+    }
+}
+
+#[cfg(test)]
+mod itemised {
+    use super::*;
+
+    const LIMIT: usize = crate::test_support::DEFAULT_MAX_SDP_TRACKS;
+
+    fn section(control: &str) -> String {
+        format!("m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:{control}\r\n")
+    }
+
+    fn parse(sections: &[String]) -> ParsedSdp {
+        let sdp = format!(
+            "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{}",
+            sections.concat()
+        );
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        match parse_tracks(sdp.as_bytes(), &url, None, LIMIT) {
+            Ok(parsed) => parsed,
+            Err(_) => panic!("playable"),
+        }
+    }
+
+    #[test]
+    fn playable_sections_over_the_track_budget_are_itemised_with_position_and_codec() {
+        let sections: Vec<String> = (0..LIMIT + 2)
+            .map(|n| section(&format!("trackID={n}")))
+            .collect();
+        let parsed = parse(&sections);
+        assert_eq!(parsed.tracks.len(), LIMIT);
+        let positions: Vec<usize> = parsed.skipped.iter().map(|m| m.media_index).collect();
+        assert_eq!(positions, [LIMIT, LIMIT + 1]);
+        assert!(
+            parsed
+                .skipped
+                .iter()
+                .all(|m| m.codec.as_deref() == Some("H264"))
+        );
+        assert_eq!(parsed.skipped_more, 0);
+    }
+
+    #[test]
+    fn a_section_on_another_authority_is_itemised_with_position_and_codec() {
+        let mut sections = vec![section("rtsp://other.example/x")];
+        sections.extend((0..LIMIT).map(|n| section(&format!("trackID={n}"))));
+        let parsed = parse(&sections);
+        let positions: Vec<usize> = parsed.skipped.iter().map(|m| m.media_index).collect();
+        assert_eq!(positions, [0]);
+        assert_eq!(parsed.skipped[0].codec.as_deref(), Some("H264"));
+        assert_eq!((parsed.tracks.len(), parsed.skipped_more), (LIMIT, 0));
+    }
+
+    #[test]
+    fn itemised_reports_stop_at_the_limit_and_the_rest_is_counted() {
+        let sections: Vec<String> = (0..LIMIT * 4)
+            .map(|n| section(&format!("trackID={n}")))
+            .collect();
+        let parsed = parse(&sections);
+        assert_eq!(parsed.skipped.len(), LIMIT);
+        assert_eq!(parsed.skipped_more, LIMIT * 4 - LIMIT - LIMIT);
     }
 }
