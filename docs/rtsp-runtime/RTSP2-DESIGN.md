@@ -598,7 +598,8 @@ must say so. mediamtx is the real `NoAnswer` peer for the version probe.
 **Memory.** `tests/v2_server_memory.rs` measures what the server holds while its clients do the worst they can. With every
 connection of the preset full (sessions, unanswered notices, a request made of empty tags at the host, and as much behind
 it as the server takes) one connection costs about twice its `max_inbound_bytes`: 118 KiB of 64 KiB for `Embedded` and
-515 KiB of 256 KiB for `Device`. It is all given back when they are gone.
+515 KiB of 256 KiB for `Device`. The reason is the buffer, which doubles as it grows. A host that reads on after
+`StopReading` can bring it to four times, where the connection is closed. `Rtsp2ServerLimits::engine` says both. It is all given back when they are gone.
 
 Also: a fuzz target for the 2.0 headers and one for each engine's `on_data`.
 

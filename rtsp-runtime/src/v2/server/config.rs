@@ -89,6 +89,13 @@ pub struct Rtsp2ServerLimits {
     /// `max_inbound_bytes`: how many bytes of one connection may wait, as queued requests or behind
     /// them. Reading stops there ([`ServerAction::StopReading`](super::ServerAction::StopReading)).
     /// Hand in pieces that are smaller.
+    ///
+    /// **What a connection can cost** is about twice `max_inbound_bytes`, since a buffer that grows has
+    /// room for up to as much again, and a few KiB for each session and each unanswered request. A host
+    /// that goes on reading after `StopReading` can bring it to four times: the connection is closed
+    /// ([`ConnectionEnd::Overrun`](super::ConnectionEnd::Overrun)) only when it holds more than twice
+    /// `max_inbound_bytes`. Times `max_connections` that is what all clients together can take. What waits
+    /// to be written, and the events, are the host's to take out, and do not count here.
     pub engine: Rtsp2Limits,
     /// Most connections at once.
     pub max_connections: usize,
