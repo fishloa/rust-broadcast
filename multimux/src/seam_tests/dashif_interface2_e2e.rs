@@ -1107,10 +1107,19 @@ async fn lost_segments_are_logged_once_and_then_summarised() {
     let _ = server.await;
     let lines = log.all_lines();
     assert!(
-        lines.iter().all(|l| !l.contains("segments lost before upload") || l.contains("input damage")),
+        lines
+            .iter()
+            .all(|l| !l.contains("segments lost before upload") || l.contains("input damage")),
         "{lines:?}"
     );
-    let damage: Vec<_> = lines.iter().filter(|l| l.contains("input damage")).collect();
-    assert_eq!(damage.len(), 2, "first loss, then the summary at the end: {lines:?}");
+    let damage: Vec<_> = lines
+        .iter()
+        .filter(|l| l.contains("input damage"))
+        .collect();
+    assert_eq!(
+        damage.len(),
+        2,
+        "first loss, then the summary at the end: {lines:?}"
+    );
     assert!(damage[1].contains("end of the pull"), "{damage:?}");
 }

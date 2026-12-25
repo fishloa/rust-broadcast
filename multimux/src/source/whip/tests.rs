@@ -67,7 +67,9 @@ mod whip_tests {
         }
         assert!(reports > 0, "no damage report for a stream with gaps");
         assert!(
-            log.all_lines().iter().all(|l| !l.contains("whip: RTP loss")),
+            log.all_lines()
+                .iter()
+                .all(|l| !l.contains("whip: RTP loss")),
             "{:?}",
             log.all_lines()
         );
