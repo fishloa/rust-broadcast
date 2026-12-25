@@ -415,6 +415,12 @@ pub(crate) enum Note {
         offset: u64,
         carried: usize,
     },
+    /// Children past the caller's box budget were skipped, not typed or kept.
+    OverCap {
+        box_type: [u8; BOX_TYPE_SIZE],
+        offset: u64,
+        skipped: u64,
+    },
 }
 
 /// The sink a tolerant box walk reports into, anchored at the container the
@@ -501,6 +507,15 @@ impl<'a> Notes<'a> {
         });
     }
 
+    /// Report the children a budgeted walk skipped.
+    pub(crate) fn over_cap(&mut self, skipped: Skipped<'_>) {
+        self.out.push(Note::OverCap {
+            box_type: skipped.box_type,
+            offset: self.offset_of(skipped.first),
+            skipped: skipped.count,
+        });
+    }
+
     /// Report bytes a typed parse carried past its last declared field.
     pub(crate) fn trailing(&mut self, bytes: &[u8], carried: usize) {
         if carried == 0 {
@@ -527,6 +542,149 @@ pub(crate) fn reject_past_fields(body: &[u8], declared: usize, what: &'static st
     Ok(())
 }
 
+/// The boxes one top-level structure may still type or keep.
+///
+/// Every child of the structure is counted with its whole subtree before any
+/// of it is typed, so a child that does not fit is skipped without its heap
+/// ever being allocated.
+pub(crate) struct BoxBudget {
+    pub(crate) remaining: u64,
+    pub(crate) limit: u32,
+    pub(crate) depth: u32,
+    pub(crate) what: &'static str,
+}
+
+impl BoxBudget {
+    pub(crate) fn new(limit: u32, depth: u32, what: &'static str) -> Self {
+        Self {
+            remaining: u64::from(limit),
+            limit,
+            depth,
+            what,
+        }
+    }
+}
+
+/// The children a budgeted walk skipped: the first one and how many boxes
+/// (children and everything inside them) there were.
+#[derive(Clone, Copy)]
+pub(crate) struct Skipped<'a> {
+    pub(crate) first: &'a [u8],
+    pub(crate) box_type: [u8; BOX_TYPE_SIZE],
+    pub(crate) count: u64,
+}
+
+/// What a budgeted walk answers: the kept children, the unwalkable tail and
+/// the skipped run.
+type BudgetedChildren<'a> = (
+    Vec<crate::box_types::BoxItem<'a>>,
+    Option<&'a [u8]>,
+    Option<Skipped<'a>>,
+);
+
+/// Containers whose children are counted against a [`BoxBudget`].
+const COUNTED_CONTAINERS: [[u8; BOX_TYPE_SIZE]; 20] = [
+    *b"moov", *b"trak", *b"mdia", *b"minf", *b"stbl", *b"dinf", *b"edts", *b"mvex", *b"udta",
+    *b"meta", *b"ilst", *b"tref", *b"moof", *b"traf", *b"sinf", *b"schi", *b"mfra", *b"wave",
+    *b"iprp", *b"ipco",
+];
+
+/// Four-CC of the Meta Box, a FullBox.
+const META_BOX: [u8; BOX_TYPE_SIZE] = *b"meta";
+
+/// Four-CC of the Sample Description Box, a FullBox with an entry count.
+const STSD_BOX: [u8; BOX_TYPE_SIZE] = *b"stsd";
+
+/// Bytes of the Sample Description Box before its first entry: the FullBox
+/// header and the entry count.
+const STSD_PREFIX_SIZE: usize = crate::box_types::FULLBOX_EXTRA_SIZE + core::mem::size_of::<u32>();
+
+/// Where the child boxes of a sample entry can start in its body: after the
+/// sample entry base, after the visual fields, and after the audio fields of
+/// version 0, 1 and 2.
+const ENTRY_CHILDREN_AT: [usize; 5] = [
+    crate::meta_track::SAMPLE_ENTRY_FIXED_LEN,
+    crate::sample_entries::VISUAL_SAMPLE_ENTRY_SIZE,
+    crate::quicktime::sound::V0_FIXED_LEN,
+    crate::quicktime::sound::V1_FIXED_LEN,
+    crate::quicktime::sound::V2_FIXED_LEN,
+];
+
+/// Boxes in `item` and the containers inside it, stopping once the count passes
+/// `stop`. Nothing is allocated.
+pub(crate) fn count_boxes(
+    item: &crate::box_types::BoxItem<'_>,
+    depth: u32,
+    stop: Option<u64>,
+) -> u64 {
+    count_boxes_in(item, depth, stop, false)
+}
+
+/// [`count_boxes`], where `in_entry` says that `item` is inside a sample entry.
+/// A Sample Description Box there is kept opaque, so it is one box. Opening it
+/// would also let nested entries, each walked from every offset of
+/// [`ENTRY_CHILDREN_AT`], multiply the work.
+fn count_boxes_in(
+    item: &crate::box_types::BoxItem<'_>,
+    depth: u32,
+    stop: Option<u64>,
+    in_entry: bool,
+) -> u64 {
+    let mut count = 1u64;
+    let four_cc = item.four_cc();
+    let is_open = COUNTED_CONTAINERS.contains(&four_cc) || (four_cc == STSD_BOX && !in_entry);
+    if depth == 0 || !is_open {
+        return count;
+    }
+    let skip = match four_cc {
+        META_BOX => crate::box_types::FULLBOX_EXTRA_SIZE,
+        STSD_BOX => STSD_PREFIX_SIZE,
+        _ => 0,
+    };
+    let body = item.body.get(skip..).unwrap_or_default();
+    for child in crate::box_types::BoxIter::new(body).map_while(core::result::Result::ok) {
+        let remaining = stop.map(|stop| stop.saturating_sub(count));
+        let inside = if four_cc == STSD_BOX {
+            count_entry_boxes(&child, depth - 1, remaining)
+        } else {
+            count_boxes_in(&child, depth - 1, remaining, in_entry)
+        };
+        count = count.saturating_add(inside);
+        if stop.is_some_and(|stop| count > stop) {
+            break;
+        }
+    }
+    count
+}
+
+/// Boxes in one sample entry and its children. The entry's own fields come
+/// first and their length depends on the entry, so the children are counted
+/// from every offset they can start at and the largest count stands.
+fn count_entry_boxes(entry: &crate::box_types::BoxItem<'_>, depth: u32, stop: Option<u64>) -> u64 {
+    let mut most = 0u64;
+    if depth > 0 {
+        for at in ENTRY_CHILDREN_AT {
+            let mut inside = 0u64;
+            let children = entry.body.get(at..).unwrap_or_default();
+            for child in
+                crate::box_types::BoxIter::new(children).map_while(core::result::Result::ok)
+            {
+                inside = inside.saturating_add(count_boxes_in(
+                    &child,
+                    depth - 1,
+                    stop.map(|stop| stop.saturating_sub(inside)),
+                    true,
+                ));
+                if stop.is_some_and(|stop| inside > stop) {
+                    break;
+                }
+            }
+            most = most.max(inside);
+        }
+    }
+    most.saturating_add(1)
+}
+
 /// One container's children, walking strictly unless the sink degrades.
 ///
 /// A best-effort walk stops at a trailing run too short to be a box and hands
@@ -536,29 +694,66 @@ pub(crate) fn container_children<'a>(
     body: &'a [u8],
     degrade: bool,
 ) -> Result<(Vec<crate::box_types::BoxItem<'a>>, Option<&'a [u8]>)> {
-    if !degrade {
-        let items = crate::box_types::BoxIter::new(body).collect::<Result<Vec<_>>>()?;
-        return Ok((items, None));
-    }
+    let (items, tail, _) = container_children_budgeted(body, degrade, None)?;
+    Ok((items, tail))
+}
+
+/// [`container_children`] keeping only the children `budget` has room for.
+///
+/// A child that does not fit is never collected, so the heap the excess would
+/// cost does not grow with its size. A best-effort walk reports the skipped
+/// children in the third answer; a strict walk is [`Error::LimitExceeded`] at
+/// the first one.
+pub(crate) fn container_children_budgeted<'a>(
+    body: &'a [u8],
+    degrade: bool,
+    mut budget: Option<&mut BoxBudget>,
+) -> Result<BudgetedChildren<'a>> {
     let mut items = Vec::new();
     let mut end = 0usize;
+    let mut skipped: Option<Skipped<'a>> = None;
     for item in crate::box_types::BoxIter::new(body) {
-        let Ok(item) = item else {
-            // The caller's caps bind in every mode: a limit is never a fault
-            // a best-effort walk reads past.
-            if let Err(limit @ Error::LimitExceeded(_)) = item {
-                return Err(limit);
-            }
+        let item = match item {
+            Ok(item) => item,
+            // A strict walk keeps every error, and the caller's caps bind in
+            // every mode: a limit is never a fault a best-effort walk reads
+            // past.
+            Err(err) if !degrade || matches!(err, Error::LimitExceeded(_)) => return Err(err),
             // A child that overruns the container, or a run too short to be a
             // box, ends the walk: the bytes from the last child's end are the
             // tail the caller reports.
-            break;
+            Err(_) => break,
         };
         end = item.end;
+        if let Some(budget) = budget.as_deref_mut() {
+            let fits = count_boxes(&item, budget.depth, Some(budget.remaining));
+            if fits > budget.remaining {
+                if !degrade {
+                    return Err(Error::limit_exceeded(
+                        budget.what,
+                        u64::from(budget.limit),
+                        u64::from(budget.limit).saturating_add(1),
+                    ));
+                }
+                let all = count_boxes(&item, budget.depth, None);
+                match &mut skipped {
+                    Some(run) => run.count = run.count.saturating_add(all),
+                    None => {
+                        skipped = Some(Skipped {
+                            first: item.bytes,
+                            box_type: item.four_cc(),
+                            count: all,
+                        });
+                    }
+                }
+                continue;
+            }
+            budget.remaining -= fits;
+        }
         items.push(item);
     }
-    let tail = (end < body.len()).then(|| &body[end..]);
-    Ok((items, tail))
+    let tail = (degrade && end < body.len()).then(|| &body[end..]);
+    Ok((items, tail, skipped))
 }
 
 /// A sibling the crate does not type, kept opaque with its header form.
@@ -627,11 +822,26 @@ pub(crate) fn open_container<'a>(
     bytes: &'a [u8],
     notes: Option<&mut Notes<'_>>,
 ) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
+    open_container_budgeted(bytes, notes, None)
+}
+
+/// [`open_container`] keeping only the children `budget` has room for,
+/// reporting the skipped ones to `notes` as one note.
+pub(crate) fn open_container_budgeted<'a>(
+    bytes: &'a [u8],
+    notes: Option<&mut Notes<'_>>,
+    budget: Option<&mut BoxBudget>,
+) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
     let parsed = crate::box_types::parse_box(bytes)?.0;
     let degrade = notes.as_deref().is_some_and(Notes::degrades);
-    let (children, tail) = container_children(parsed.body, degrade)?;
-    if let (Some(tail), Some(notes)) = (tail, notes) {
-        notes.trailing(tail, tail.len());
+    let (children, tail, skipped) = container_children_budgeted(parsed.body, degrade, budget)?;
+    if let Some(notes) = notes {
+        if let Some(skipped) = skipped {
+            notes.over_cap(skipped);
+        }
+        if let Some(tail) = tail {
+            notes.trailing(tail, tail.len());
+        }
     }
     Ok(children)
 }
@@ -973,4 +1183,41 @@ pub(crate) fn write_c_string_terminated(
         buf[offset + value.len()] = 0;
     }
     Ok(value.len() + terminator)
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::*;
+    use alloc::vec::Vec;
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len() + 8)
+            .unwrap()
+            .to_be_bytes()
+            .to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
+    }
+
+    fn stsd(entry_children: &[u8]) -> Vec<u8> {
+        let mut entry = [0u8; crate::sample_entries::VISUAL_SAMPLE_ENTRY_SIZE].to_vec();
+        entry.extend_from_slice(entry_children);
+        let mut body = [0u8; STSD_PREFIX_SIZE].to_vec();
+        body.extend_from_slice(&boxed(b"avc1", &entry));
+        boxed(b"stsd", &body)
+    }
+
+    fn count(bytes: &[u8]) -> u64 {
+        count_boxes(&crate::box_types::parse_box(bytes).unwrap().0, 16, None)
+    }
+
+    #[test]
+    fn a_sample_description_inside_a_sample_entry_is_one_box() {
+        let unknown = boxed(b"xxxx", &[]).repeat(5);
+        assert_eq!(count(&stsd(&unknown)), 2 + 5);
+        assert_eq!(count(&stsd(&stsd(&unknown))), 2 + 1);
+        let hidden = boxed(b"sinf", &boxed(b"stbl", &stsd(&unknown)));
+        assert_eq!(count(&stsd(&hidden)), 2 + 3);
+    }
 }
