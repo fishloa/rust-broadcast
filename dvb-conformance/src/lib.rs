@@ -18,6 +18,8 @@
 //! # Quickstart
 //!
 //! ```rust
+//! # #[cfg(feature = "std")]
+//! # fn main() {
 //! use core::time::Duration;
 //! use dvb_conformance::ConformanceMonitor;
 //! use mpeg_ts::reader::PacketReader;
@@ -38,6 +40,9 @@
 //! }
 //! let stats = monitor.stats();
 //! assert!(stats.packets > 0 && stats.in_sync);
+//! # }
+//! # #[cfg(not(feature = "std"))]
+//! # fn main() {}
 //! ```
 //!
 //! # How do I...

@@ -92,5 +92,13 @@ required-features = ["ts", "jiff"]
 name              = "si_mux"
 required-features = ["ts"]
 
+[[example]]
+name = "carousel_module"
+required-features = ["std"]
+
+[[example]]
+name = "stream_events"
+required-features = ["std"]
+
 [lints]
 workspace = true

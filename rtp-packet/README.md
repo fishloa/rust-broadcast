@@ -50,6 +50,8 @@ rtp-packet = "0.11"
 Parse a real 324-byte packet (produced by `transmux`'s RTP packetiser over the committed `h264-aac.ts` capture) and write it back byte-for-byte:
 
 ```rust
+# #[cfg(feature = "std")]
+# fn main() {
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::{Parse, Serialize};
 use rtp_packet::{RtpPacket, SeqNo, Ssrc};
@@ -79,6 +81,9 @@ let out = RtpPacket {
 };
 let bytes = out.try_to_bytes().unwrap();
 assert_eq!(RtpPacket::parse(&bytes).unwrap(), out);
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 ### RTCP
@@ -86,6 +91,8 @@ assert_eq!(RtpPacket::parse(&bytes).unwrap(), out);
 Parse the real Chromium compound (RR + PLI + REMB, 68 bytes), inspect each packet, and write it back unchanged:
 
 ```rust
+# #[cfg(feature = "std")]
+# fn main() {
 use broadcast_common::bounded::{Limit, read_file_bounded};
 use broadcast_core::{Parse, Serialize};
 use rtp_packet::rtcp::{CompoundPacket, RtcpPacket};
@@ -108,6 +115,9 @@ match &compound.packets[0] {
 assert!(matches!(compound.packets[1], RtcpPacket::Unknown { .. }));
 
 assert_eq!(compound.try_to_bytes().unwrap(), wire);
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 Runnable programs: `build_packet`, `parse_packet`, `build_sender_report`, `parse_compound_packet`, `h264_fu_a`, `h265_fu`, `reorder_and_nack`, `ts_over_rtp` and `rfc8285_extensions` (with `--features rfc8285`), via `cargo run -p rtp-packet --example <name>`.

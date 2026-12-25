@@ -59,6 +59,8 @@ dvb-conformance = "17"
 ## Quick start
 
 ```rust
+# #[cfg(feature = "std")]
+# fn main() {
 use core::time::Duration;
 use dvb_conformance::ConformanceMonitor;
 use mpeg_ts::reader::PacketReader;
@@ -80,6 +82,9 @@ for (i, pkt) in PacketReader::new(file, read_chunk, ResyncConfig::standard()).en
 }
 let stats = monitor.stats();
 assert!(stats.packets > 0 && stats.in_sync);
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 `ConformanceMonitor::with_config(config)` tunes every threshold: build

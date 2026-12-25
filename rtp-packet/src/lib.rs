@@ -23,6 +23,8 @@
 //! one from fields:
 //!
 //! ```rust
+//! # #[cfg(feature = "std")]
+//! # fn main() {
 //! use broadcast_core::{Parse, Serialize};
 //! use rtp_packet::{RtpPacket, SeqNo, Ssrc};
 //! use broadcast_common::bounded::{Limit, read_file_bounded};
@@ -52,6 +54,9 @@
 //! };
 //! let bytes = out.try_to_bytes().unwrap();
 //! assert_eq!(RtpPacket::parse(&bytes).unwrap(), out);
+//! # }
+//! # #[cfg(not(feature = "std"))]
+//! # fn main() {}
 //! ```
 //!
 //! # How do I...

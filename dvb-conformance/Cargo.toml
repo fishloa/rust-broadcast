@@ -37,5 +37,17 @@ criterion    = { workspace = true, features = ["html_reports"] }
 name    = "monitor"
 harness = false
 
+[[example]]
+name = "custom_config"
+required-features = ["std"]
+
+[[example]]
+name = "monitor_stream"
+required-features = ["std"]
+
+[[example]]
+name = "priority_breakdown"
+required-features = ["std"]
+
 [lints]
 workspace = true

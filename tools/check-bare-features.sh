@@ -81,11 +81,12 @@ for p in sorted(meta["packages"], key=lambda p: p["name"]):
             nostd = "no_std" in open(lib).read()
         except OSError:
             nostd = False
-        print(p["name"], "std" if "std" in p["features"] else "-", "nostd" if nostd else "-")
+        has_examples = any("example" in t["kind"] for t in p["targets"])
+        print(p["name"], "std" if "std" in p["features"] else "-", "nostd" if nostd else "-", "examples" if has_examples else "-")
 ')
 
 fail=0
-while read -r c has_std is_nostd; do
+while read -r c has_std is_nostd has_examples; do
     if [ "$#" -gt 0 ]; then
         case " $* " in *" $c "*) ;; *) continue ;; esac
     fi
@@ -108,6 +109,15 @@ while read -r c has_std is_nostd; do
         echo "::endgroup::"
         echo "::group::$c (--no-default-features, tests)"
         run cargo check -p "$c" --tests --no-default-features --locked || { echo "::error::$c test modules fail bare"; fail=1; }
+        echo "::endgroup::"
+    fi
+    # An example that needs `std` or another feature declares it with
+    # `required-features`; one that does not fails here (rtp-packet's
+    # `parse_packet`, #5166). Plain `--no-default-features`, as
+    # `cargo test -p <crate> --no-default-features` builds it.
+    if [ "$has_examples" = "examples" ]; then
+        echo "::group::$c (--no-default-features, examples)"
+        run cargo check -p "$c" --examples --no-default-features --locked || { echo "::error::$c examples fail bare"; fail=1; }
         echo "::endgroup::"
     fi
     if [ "$is_nostd" = "nostd" ] && [ "$has_std" = "std" ]; then

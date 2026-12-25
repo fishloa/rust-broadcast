@@ -33,5 +33,17 @@ default = ["std"]
 # `no_std` build exposes only `error`. Not buildable on bare metal beyond that.
 std     = ["broadcast-common/std", "broadcast-core/std", "broadcast-common/xml", "thiserror/std", "dep:quick-xml"]
 
+[[example]]
+name = "build_session"
+required-features = ["std"]
+
+[[example]]
+name = "parse_session"
+required-features = ["std"]
+
+[[example]]
+name = "server_config"
+required-features = ["std"]
+
 [lints]
 workspace = true

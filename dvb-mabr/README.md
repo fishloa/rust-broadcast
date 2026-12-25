@@ -53,6 +53,8 @@ are head-end/gateway software that generates or consumes that configuration.
 ## Quick start
 
 ```rust
+# #[cfg(feature = "std")]
+# fn main() {
 use broadcast_common::xml_chars::XmlLimits;
 use dvb_mabr::MulticastGatewayConfiguration;
 
@@ -89,6 +91,9 @@ assert_eq!(config.sessions[0].service_identifier, "urn:example:service:1");
 
 let round_tripped = MulticastGatewayConfiguration::parse_str(&config.to_xml().unwrap(), limits()).unwrap();
 assert_eq!(config, round_tripped);
+# }
+# #[cfg(not(feature = "std"))]
+# fn main() {}
 ```
 
 Runnable examples: `cargo run -p dvb-mabr --example parse_session`,
