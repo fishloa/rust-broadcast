@@ -24,7 +24,6 @@ fn body(bytes: usize) -> String {
     HEAD.to_owned() + &SECTION.repeat((bytes - HEAD.len()) / SECTION.len())
 }
 
-#[test]
 fn a_16_mib_sdp_is_refused_by_every_profile_before_it_is_parsed() {
     let body = body(BODY_BYTES);
     let (unbounded, parsed) = ALLOC.peak_during(|| SdpDescription::parse(&body));
@@ -40,7 +39,6 @@ fn a_16_mib_sdp_is_refused_by_every_profile_before_it_is_parsed() {
     }
 }
 
-#[test]
 fn an_sdp_at_the_limit_costs_a_bounded_multiple_of_it() {
     const PER_BYTE: usize = 128;
     for profile in PROFILES {
@@ -51,4 +49,11 @@ fn an_sdp_at_the_limit_costs_a_bounded_multiple_of_it() {
         println!("{profile:?}: at the limit {} B, peak {peak} B", body.len());
         assert!(peak <= PER_BYTE * limit, "{profile:?}: peak {peak}");
     }
+}
+
+/// One test, because the peak is of the whole process.
+#[test]
+fn what_one_sdp_costs_is_bounded() {
+    a_16_mib_sdp_is_refused_by_every_profile_before_it_is_parsed();
+    an_sdp_at_the_limit_costs_a_bounded_multiple_of_it();
 }
