@@ -52,7 +52,7 @@ fn run(policy: RtspVersionPolicy) -> Result<Vec<Event>, Box<dyn std::error::Erro
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let settings = Rtsp2Settings::for_profile(Profile::Device);
+    let settings = Rtsp2Settings::preset(Profile::Device);
 
     let events = run(RtspVersionPolicy::Rtsp2Preferred(settings))?;
     let chosen = events.iter().find_map(|event| match event {

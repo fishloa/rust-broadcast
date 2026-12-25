@@ -14,7 +14,7 @@ use support::rtsp2_peer::{Act, BASE, Host2};
 const SEC: u64 = 1_000_000;
 
 fn settings() -> Rtsp2Settings {
-    Rtsp2Settings::for_profile(Profile::Device)
+    Rtsp2Settings::preset(Profile::Device)
 }
 
 fn config(policy: RtspVersionPolicy) -> Config {

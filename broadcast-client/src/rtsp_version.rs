@@ -89,7 +89,7 @@ impl Rtsp2Settings {
     /// The [`broadcast_core::Profile`] preset: the engine's own preset for the limits and RFC 7826
     /// §10.4's response time.
     #[must_use]
-    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+    pub const fn preset(profile: broadcast_core::Profile) -> Self {
         Self {
             limits: Rtsp2Limits::for_profile(profile),
             timings: Rtsp2Timings::rfc7826(),

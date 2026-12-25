@@ -1014,7 +1014,7 @@ fn rtsp_pump(
 
 fn rtsp_version_policy(byte: u8) -> broadcast_client::rtsp_version::RtspVersionPolicy {
     use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
-    let settings = Rtsp2Settings::for_profile(broadcast_core::Profile::Device);
+    let settings = Rtsp2Settings::preset(broadcast_core::Profile::Device);
     match byte % 3 {
         0 => RtspVersionPolicy::Rtsp1Only,
         1 => RtspVersionPolicy::Rtsp2Preferred(settings),

@@ -94,7 +94,7 @@ fn config(policy: RtspVersionPolicy) -> Config {
 }
 
 fn settings() -> Rtsp2Settings {
-    Rtsp2Settings::for_profile(Profile::Device)
+    Rtsp2Settings::preset(Profile::Device)
 }
 
 fn samples(events: &[Event]) -> usize {
