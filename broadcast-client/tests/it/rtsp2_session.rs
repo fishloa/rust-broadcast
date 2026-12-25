@@ -248,3 +248,171 @@ fn basic_credentials_are_not_sent_over_a_plain_2_0_connection() {
     assert_eq!(errors(&host), [("rtsp_credentials_withheld", true)]);
     assert!(host.peer.log.iter().all(|r| !r.head.contains("Authorization")));
 }
+
+fn server_request(method: &str, uri: &str, headers: &str) -> Vec<u8> {
+    format!("{method} {uri} RTSP/2.0\r\nCSeq: 77\r\n{headers}\r\n\r\n").into_bytes()
+}
+
+fn playing(config: Config) -> (Host2, MediaFixture) {
+    let (mut host, fixture) = started(config);
+    host.drain();
+    let frames = fixture.frames();
+    for frame in frames.iter().take(frames.len() / 4) {
+        host.send_to_session(frame);
+    }
+    assert!(samples(&host) > 0);
+    (host, fixture)
+}
+
+fn session_header() -> String {
+    format!("Session: {}", support::rtsp2_peer::SESSION)
+}
+
+#[test]
+fn a_connection_lost_while_playing_reconnects_without_probing_again() {
+    let (mut host, fixture) = playing(preferred());
+    host.peer_closes();
+    host.run_for(10 * SEC);
+    assert_eq!(host.connects, 2);
+    assert_eq!(host.peer.count("OPTIONS"), 1);
+    assert!(reconnects(&host) >= 1);
+    let before = samples(&host);
+    play_frames(&mut host, &fixture);
+    assert!(samples(&host) > before);
+    assert_eq!(
+        versions(&host).last(),
+        Some(&(RtspVersion::V2, RtspVersionReason::Remembered))
+    );
+}
+
+#[test]
+fn a_connection_lost_while_setting_up_is_retried() {
+    let (mut host, _) = started(preferred());
+    host.peer.script.insert("SETUP".into(), Act::Close);
+    host.drain();
+    host.peer.script.clear();
+    host.run_for(10 * SEC);
+    assert!(host.connects >= 2);
+    assert!(host.peer.count("PLAY") >= 1, "{:?}", host.peer.methods());
+}
+
+#[test]
+fn a_server_silent_at_each_step_is_given_up_on_at_the_start_timeout() {
+    for step in ["DESCRIBE", "SETUP", "PLAY"] {
+        let (mut host, _) = started(short_start(preferred()));
+        host.peer.script.insert(step.into(), Act::Silent);
+        host.run_for(4 * SEC);
+        assert_eq!(host.connects, 1, "{step}");
+        host.run_for(4 * SEC);
+        assert!(host.connects >= 2 || reconnects(&host) >= 1, "{step}: {:?}", host.names());
+        assert_eq!(samples(&host), 0);
+        let steps = host.actions.len();
+        assert!(steps < 200, "{step}: {steps} actions");
+    }
+}
+
+#[test]
+fn a_remembered_2_0_answered_in_1_0_is_forgotten_and_probed_again() {
+    let (mut host, fixture) = playing(preferred());
+    host.peer_closes();
+    host.peer.rtsp1 = true;
+    host.run_for(10 * SEC);
+    assert_eq!(host.peer.count("OPTIONS"), 2, "{:?}", host.peer.methods());
+    play_frames(&mut host, &fixture);
+    assert_eq!(
+        versions(&host).last().map(|v| v.0),
+        Some(RtspVersion::V1)
+    );
+}
+
+#[test]
+fn only_2_0_ends_for_good_when_a_remembered_2_0_is_answered_in_1_0() {
+    let (mut host, _) = playing(only());
+    host.peer_closes();
+    host.peer.rtsp1 = true;
+    host.run_for(10 * SEC);
+    assert!(errors(&host).contains(&("rtsp_version_unavailable", true)), "{:?}", errors(&host));
+}
+
+#[test]
+fn end_of_stream_is_told_and_the_source_reconnects() {
+    let (mut host, _) = playing(preferred());
+    host.send_to_session(&server_request(
+        "PLAY_NOTIFY",
+        BASE,
+        &format!("{}\r\nNotify-Reason: end-of-stream", session_header()),
+    ));
+    assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::EndOfStream))));
+    assert!(host.peer.replies.iter().any(|r| r.contains("200")), "{:?}", host.peer.replies);
+    host.run_for(10 * SEC);
+    assert!(host.connects >= 2);
+    assert!(host.peer.count("TEARDOWN") >= 1);
+}
+
+#[test]
+fn a_redirect_is_told_and_never_followed() {
+    let (mut host, _) = playing(preferred());
+    host.send_to_session(&server_request(
+        "REDIRECT",
+        BASE,
+        &format!(
+            "{}\r\nLocation: rtsp://user:pw@other.test:8554/moved\r\nTerminate-Reason: Server-Admin;user-msg=\"Moving\"",
+            session_header()
+        ),
+    ));
+    host.run_for(10 * SEC);
+    let location = host.events.iter().find_map(|e| match e {
+        Event::RtspNotice(RtspNotice::Redirect { location, .. }) => Some(location.clone()),
+        _ => None,
+    });
+    let location = location.expect("a redirect notice").expect("a location");
+    assert_eq!(location.as_str(), "rtsp://other.test:8554/moved");
+    assert!(errors(&host).contains(&("rtsp_redirected", true)), "{:?}", errors(&host));
+    assert_eq!(host.connects, 1, "it was not followed");
+}
+
+#[test]
+fn a_teardown_from_the_server_is_told_and_the_source_reconnects() {
+    let (mut host, fixture) = playing(preferred());
+    host.send_to_session(&server_request(
+        "TEARDOWN",
+        BASE,
+        &format!("{}\r\nTerminate-Reason: Session-Timeout", session_header()),
+    ));
+    assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::TornDown))));
+    host.run_for(10 * SEC);
+    assert!(host.connects >= 2, "{:?}", host.names());
+    let before = samples(&host);
+    play_frames(&mut host, &fixture);
+    assert!(samples(&host) > before);
+}
+
+#[test]
+fn the_session_is_kept_alive_and_torn_down_on_close() {
+    let (mut host, _) = playing(preferred());
+    host.run_for(100 * SEC);
+    let keep = host
+        .peer
+        .log
+        .iter()
+        .filter(|r| r.method == "GET_PARAMETER" || r.method == "SET_PARAMETER" || r.method == "OPTIONS")
+        .count();
+    assert!(keep >= 2, "{:?}", host.peer.methods());
+    host.session.close(support::rtsp2_peer::ts(host.now));
+    host.drain();
+    assert_eq!(host.peer.methods().last().copied(), Some("TEARDOWN"));
+}
+
+#[test]
+fn media_properties_changes_are_told() {
+    let (mut host, _) = playing(preferred());
+    host.send_to_session(&server_request(
+        "PLAY_NOTIFY",
+        BASE,
+        &format!(
+            "{}\r\nNotify-Reason: media-properties-update\r\nMedia-Properties: No-Seeking\r\nMedia-Range: npt=0-\r\nRange: npt=0-\r\nDate: Tue, 15 Nov 1994 08:12:31 GMT",
+            session_header()
+        ),
+    ));
+    assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::MediaPropertiesChanged))));
+}
