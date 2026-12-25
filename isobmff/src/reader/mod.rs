@@ -168,7 +168,11 @@ fn track_dropped(offset: u64) -> broadcast_core::damage::Damage {
 
 /// The report for a run of `trak` or `traf` boxes past the caller's cap: one
 /// for the run, its length the ordinal.
-fn over_cap(box_type: [u8; 4], offset: u64, skipped: u64) -> broadcast_core::damage::Damage {
+fn over_cap(
+    box_type: [u8; BOX_TYPE_SIZE],
+    offset: u64,
+    skipped: u64,
+) -> broadcast_core::damage::Damage {
     broadcast_core::damage::Damage::new(
         broadcast_core::damage::DamageKind::LimitReached,
         broadcast_core::damage::Severity::Degraded,

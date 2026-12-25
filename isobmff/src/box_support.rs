@@ -558,6 +558,14 @@ pub(crate) struct Skipped<'a> {
     pub(crate) count: u64,
 }
 
+/// What a capped walk answers: the kept children, the unwalkable tail and the
+/// skipped run.
+type CappedChildren<'a> = (
+    Vec<crate::box_types::BoxItem<'a>>,
+    Option<&'a [u8]>,
+    Option<Skipped<'a>>,
+);
+
 /// One container's children, walking strictly unless the sink degrades.
 ///
 /// A best-effort walk stops at a trailing run too short to be a box and hands
@@ -580,11 +588,7 @@ pub(crate) fn container_children_capped<'a>(
     body: &'a [u8],
     degrade: bool,
     cap: Option<ChildCap>,
-) -> Result<(
-    Vec<crate::box_types::BoxItem<'a>>,
-    Option<&'a [u8]>,
-    Option<Skipped<'a>>,
-)> {
+) -> Result<CappedChildren<'a>> {
     let mut items = Vec::new();
     let mut end = 0usize;
     let mut kept = 0u32;
@@ -705,13 +709,13 @@ pub(crate) fn open_container<'a>(
 /// reporting the skipped ones to `notes` as one note.
 pub(crate) fn open_container_capped<'a>(
     bytes: &'a [u8],
-    mut notes: Option<&mut Notes<'_>>,
+    notes: Option<&mut Notes<'_>>,
     cap: Option<ChildCap>,
 ) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
     let parsed = crate::box_types::parse_box(bytes)?.0;
     let degrade = notes.as_deref().is_some_and(Notes::degrades);
     let (children, tail, skipped) = container_children_capped(parsed.body, degrade, cap)?;
-    if let Some(notes) = notes.as_deref_mut() {
+    if let Some(notes) = notes {
         if let (Some(cap), Some(skipped)) = (cap, skipped) {
             notes.over_cap(cap.four_cc, skipped);
         }
