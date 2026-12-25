@@ -77,7 +77,8 @@ const PLAYLIST_HEAD_BYTES: usize = 4 << 10;
 
 /// The caller's bounds on one [`FsArchive`]'s parsed-playlist cache. While
 /// either is exceeded a playlist is dropped: the least recently used of those
-/// not used again since another one was loaded, then of the others. Beside
+/// no request came back to sooner than a walk over the archive would, then of
+/// the others. Beside
 /// the cache the archive keeps an index of a fixed size for every period that
 /// exists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2334,7 +2335,6 @@ mod tests {
             playlist: playlist(segments),
             last_used,
             reused: false,
-            loaded_at: 0,
         }
     }
 

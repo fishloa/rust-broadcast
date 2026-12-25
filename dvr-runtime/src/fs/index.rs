@@ -82,7 +82,7 @@ pub(super) enum Known {
 struct Indexed {
     stamp: Stamp,
     known: Known,
-    used_at_load: Option<u64>,
+    used_at_visit: Option<u64>,
 }
 
 /// Why a playlist is read: for one segment or period a request names, or as
@@ -99,7 +99,6 @@ pub(super) struct CacheEntry {
     pub(super) playlist: Arc<PeriodPlaylist>,
     pub(super) last_used: u64,
     pub(super) reused: bool,
-    pub(super) loaded_at: u64,
 }
 
 #[derive(Default)]
@@ -109,7 +108,8 @@ pub(super) struct Cache {
     pub(super) rebuilt_bases: BTreeMap<PeriodNum, u64>,
     unlisted: usize,
     tick: u64,
-    loads: u64,
+    visits: u64,
+    visited: Option<PeriodNum>,
 }
 
 impl Cache {
@@ -150,7 +150,7 @@ impl Cache {
             Indexed {
                 stamp,
                 known,
-                used_at_load: None,
+                used_at_visit: None,
             },
         );
         self.unlisted = self.unlisted.saturating_add(1);
@@ -185,32 +185,52 @@ impl Cache {
         self.index.len()
     }
 
+    /// Count a request that names `period`, and tell whether it came back to
+    /// the period sooner than a walk over the whole archive does. Requests in
+    /// a row for one period are one visit.
+    fn visit(&mut self, period: PeriodNum) -> bool {
+        if self.visited.replace(period) == Some(period) {
+            return false;
+        }
+        self.visits = self.visits.saturating_add(1);
+        let walk = u64::try_from(self.index.len()).unwrap_or(u64::MAX);
+        self.index
+            .get_mut(&period)
+            .and_then(|indexed| indexed.used_at_visit.replace(self.visits))
+            .is_some_and(|earlier| self.visits.saturating_sub(earlier) < walk)
+    }
+
     pub(super) fn playlist(
         &mut self,
         period: PeriodNum,
         stamp: Stamp,
         demand: Demand,
     ) -> Option<Arc<PeriodPlaylist>> {
-        let entry = self
-            .entries
-            .get_mut(&period)
+        self.entries
+            .get(&period)
             .filter(|entry| entry.stamp == stamp)?;
         if demand == Demand::Named {
-            self.tick = self.tick.wrapping_add(1);
-            entry.last_used = self.tick;
-            entry.reused |= entry.loaded_at != self.loads;
-            if let Some(indexed) = self.index.get_mut(&period) {
-                indexed.used_at_load = Some(self.loads);
-            }
+            self.touch(period);
         }
-        Some(Arc::clone(&entry.playlist))
+        self.entries
+            .get(&period)
+            .map(|entry| Arc::clone(&entry.playlist))
+    }
+
+    fn touch(&mut self, period: PeriodNum) {
+        let returned = self.visit(period);
+        self.tick = self.tick.wrapping_add(1);
+        if let Some(entry) = self.entries.get_mut(&period) {
+            entry.last_used = self.tick;
+            entry.reused |= returned;
+        }
     }
 
     /// Cache a playlist that was just parsed. One read by a walk is kept only
     /// where there is room. One a request named displaces the least recently
-    /// used of those that were not used again after another load, and only
-    /// then of the others, so a client that goes through the archive once
-    /// displaces its own playlists and not those in repeated use.
+    /// used of those no request came back to (see [`Self::visit`]), and only
+    /// then of the others, so a client that goes through the archive displaces
+    /// its own playlists and not those in repeated use.
     pub(super) fn store(
         &mut self,
         limits: CacheLimits,
@@ -226,42 +246,20 @@ impl Cache {
                 return;
             }
         }
-        let mut entry = match replaced {
-            Some(old) => CacheEntry {
+        let (last_used, reused) = replaced.map_or((0, false), |old| (old.last_used, old.reused));
+        self.entries.insert(
+            period,
+            CacheEntry {
                 stamp,
                 playlist,
-                ..old
+                last_used,
+                reused,
             },
-            None => CacheEntry {
-                stamp,
-                playlist,
-                last_used: 0,
-                reused: false,
-                loaded_at: self.loads,
-            },
-        };
+        );
         if demand == Demand::Named {
-            if entry.last_used == 0 {
-                self.loads = self.loads.saturating_add(1);
-                entry.loaded_at = self.loads;
-                entry.reused = self.used_recently(period);
-            }
-            self.tick = self.tick.wrapping_add(1);
-            entry.last_used = self.tick;
-            if let Some(indexed) = self.index.get_mut(&period) {
-                indexed.used_at_load = Some(self.loads);
-            }
+            self.touch(period);
         }
-        self.entries.insert(period, entry);
         self.enforce_bounds(limits, period);
-    }
-
-    fn used_recently(&self, period: PeriodNum) -> bool {
-        let window = u64::try_from(self.entries.len()).unwrap_or(u64::MAX);
-        self.index
-            .get(&period)
-            .and_then(|indexed| indexed.used_at_load)
-            .is_some_and(|at| self.loads.saturating_sub(at) <= window)
     }
 
     fn held_segments(&self) -> usize {

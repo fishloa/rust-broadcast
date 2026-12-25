@@ -23,6 +23,10 @@ mod hls_oracle;
 #[cfg(feature = "fs")]
 mod lifecycle;
 #[cfg(feature = "fs")]
+mod period_index;
+#[cfg(feature = "fs")]
+mod period_reads;
+#[cfg(feature = "fs")]
 mod real_dvbt;
 #[cfg(feature = "fs")]
 mod recorder_feed;
