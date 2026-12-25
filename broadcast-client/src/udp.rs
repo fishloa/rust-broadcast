@@ -34,15 +34,20 @@ pub struct UdpConfig {
     pub reorder_bytes: usize,
     /// RTP only: longest a held packet waits for the missing one before the gap is counted lost.
     pub reorder_wait: Duration,
+    /// RTP only: when a source of another SSRC takes over, and how much is held of such sources
+    /// until then ([`rtp_packet::source`]). An SDP session takes
+    /// [`transmux::RtpStreamLimits::source`] instead.
+    pub source: rtp_packet::SourceLimits,
 }
 
 /// Largest [`UdpConfig::reorder_packets`]: the window must stay well inside the signed half of
 /// the 16-bit RTP sequence space so "ahead" and "behind" are never ambiguous.
 pub const MAX_REORDER_PACKETS: usize = 8_192;
-/// Consecutive in-order RTP packets a new SSRC sends before the session adopts it. Until then its
-/// packets are dropped and counted [`DatagramStats::late`], so one datagram from a host that
-/// guessed a sequence number cannot clear the reorder buffer, reset the playout timeline and
-/// queue an [`crate::Event::Discontinuity`].
+/// The probation of the [`UdpConfig::source`] presets: RTP packets a new SSRC sends before the
+/// session adopts it. Until then they are held and counted [`DatagramStats::late`], so one datagram
+/// from a host that guessed a sequence number cannot clear the reorder buffer, reset the playout
+/// timeline and queue an [`crate::Event::Discontinuity`]; those delivered when it is adopted are
+/// taken off that count again.
 pub const SSRC_PROBATION: u8 = 3;
 
 impl UdpConfig {
@@ -56,6 +61,7 @@ impl UdpConfig {
             reorder_packets: reorder.reorder_packets,
             reorder_bytes: reorder.reorder_bytes,
             reorder_wait: reorder.reorder_wait,
+            source: reorder.source,
         }
     }
 
@@ -119,7 +125,7 @@ pub struct DatagramStats {
     /// Duplicate packets dropped.
     pub duplicates: u64,
     /// Packets that arrived after their slot had been given up on, behind the delivery point, or
-    /// from a new SSRC still on probation.
+    /// from an SSRC that is not followed, unless it is adopted and they are delivered.
     pub late: u64,
     /// SRT packets dropped because they were encrypted under a key the session does not hold.
     pub undecryptable: u64,

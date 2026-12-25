@@ -11,17 +11,16 @@ use core::time::Duration;
 
 use broadcast_core::Parse;
 use broadcast_core::stage::Instant;
-use core::num::NonZeroU8;
 use rtp_packet::payload::mp2t::{self, SyncCheck};
-use rtp_packet::{Admit, ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict, SourceSelector};
+use rtp_packet::{
+    Discarded, ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict, SourceSelector, Verdict,
+};
 
 use url::{Host, Url};
 
 use crate::source::srt::{Notice, SrtCaller};
 use crate::srt::SrtCallerConfig;
-use crate::udp::{DatagramStats, SSRC_PROBATION, UdpConfig};
-
-const PROBATION: NonZeroU8 = NonZeroU8::MIN.saturating_add(SSRC_PROBATION.saturating_sub(1));
+use crate::udp::{DatagramStats, UdpConfig};
 use crate::{Action, Error};
 use broadcast_net::net::{JoinMismatch, MulticastJoin, UdpOptions};
 
@@ -44,6 +43,8 @@ pub(crate) struct Ingest {
     validity: SeqValidity,
     stats: DatagramStats,
     discontinuity: bool,
+    /// What the reorder buffer held when the sequence space last restarted.
+    tail: Vec<Vec<u8>>,
     damage: Vec<broadcast_core::damage::Damage>,
 }
 
@@ -53,6 +54,8 @@ const RTP_TIMESCALE: broadcast_core::timescale::Timescale = broadcast_core::time
 
 #[derive(Default)]
 pub(crate) struct Released {
+    /// Payloads from before the discontinuity, if there is one.
+    pub tail: Vec<Vec<u8>>,
     pub payloads: Vec<Vec<u8>>,
     pub discontinuity: bool,
     /// What the transport gave up on: a run of packets the reorder buffer
@@ -68,12 +71,13 @@ impl Ingest {
             window: config.reorder_packets,
             window_bytes: config.reorder_bytes,
             wait: config.reorder_wait,
-            source: SourceSelector::new(PROBATION),
+            source: SourceSelector::new(config.source),
             buffer: ReorderBuffer::new(),
             held_bytes: 0,
             validity: SeqValidity::default(),
             stats: DatagramStats::default(),
             discontinuity: false,
+            tail: Vec::new(),
             damage: Vec::new(),
         }
     }
@@ -83,7 +87,18 @@ impl Ingest {
     }
 
     pub(crate) fn reset(&mut self) {
-        self.source.reset();
+        let held = self.source.reset();
+        self.report_discarded(held);
+        if self.buffer.held_len() != 0 {
+            self.damage.push(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::MediaUnitDropped,
+                    broadcast_core::damage::Severity::Degraded,
+                    "RTP packets held for reordering when the socket was replaced",
+                )
+                .with_ordinal(u64::try_from(self.buffer.held_len()).unwrap_or(u64::MAX)),
+            );
+        }
         self.buffer.clear_held();
         self.held_bytes = 0;
         self.validity = SeqValidity::default();
@@ -139,6 +154,7 @@ impl Ingest {
 
     fn finish(&mut self, payloads: Vec<Vec<u8>>) -> Released {
         Released {
+            tail: core::mem::take(&mut self.tail),
             payloads,
             discontinuity: core::mem::take(&mut self.discontinuity),
             damage: core::mem::take(&mut self.damage),
@@ -158,23 +174,25 @@ impl Ingest {
         }
         let seq = packet.sequence_number.get();
         let ssrc = packet.ssrc.get();
-        match self
+        let admission = self
             .source
-            .admit(ssrc, seq, || (seq, packet.payload.to_vec()))
-        {
-            Admit::First => {
+            .admit(ssrc, seq, || (seq, packet.payload.to_vec()));
+        self.report_discarded(admission.discarded);
+        match admission.verdict {
+            Verdict::First => {
                 self.buffer.set_expected(seq);
                 self.validity.new_source(seq);
                 self.sequenced(seq, packet.payload, now_us, out);
             }
-            Admit::Current => self.sequenced(seq, packet.payload, now_us, out),
-            Admit::Switch(held) => {
+            Verdict::Current => self.sequenced(seq, packet.payload, now_us, out),
+            Verdict::Switch(takeover) => {
                 self.resync();
                 self.stats.late = self
                     .stats
                     .late
-                    .saturating_sub(u64::try_from(held.len().saturating_sub(1)).unwrap_or(0));
-                for (n, (held_seq, payload)) in held.iter().enumerate() {
+                    .saturating_add(1)
+                    .saturating_sub(u64::try_from(takeover.held.len()).unwrap_or(0));
+                for (n, (held_seq, payload)) in takeover.held.iter().enumerate() {
                     if n == 0 {
                         self.buffer.set_expected(*held_seq);
                         self.validity.new_source(*held_seq);
@@ -183,6 +201,19 @@ impl Ingest {
                 }
             }
             _ => self.stats.late = self.stats.late.saturating_add(1),
+        }
+    }
+
+    fn report_discarded(&mut self, discarded: Vec<Discarded>) {
+        for source in discarded {
+            self.damage.push(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::MediaUnitDropped,
+                    broadcast_core::damage::Severity::Informational,
+                    "RTP packets of a source that is not followed",
+                )
+                .with_ordinal(u64::from(source.packets)),
+            );
         }
     }
 
@@ -294,6 +325,9 @@ impl Ingest {
     }
 
     fn resync(&mut self) {
+        let mut tail = Vec::new();
+        self.give_up_all(&mut tail);
+        self.tail.append(&mut tail);
         self.buffer.restart(self.buffer.expected());
         self.held_bytes = 0;
         self.stats.resyncs = self.stats.resyncs.saturating_add(1);
@@ -481,16 +515,13 @@ impl Datagram {
 
     fn collect(&mut self) -> Released {
         let Kind::Srt(s) = &mut self.kind else {
-            return Released {
-                payloads: Vec::new(),
-                discontinuity: false,
-                damage: Vec::new(),
-            };
+            return Released::default();
         };
         let out = s.take_out();
         self.sends.extend(out.sends);
         self.notices.extend(out.notices);
         Released {
+            tail: Vec::new(),
             payloads: out.payloads,
             discontinuity: false,
             damage: out.damage,
@@ -619,7 +650,7 @@ mod tests {
     }
 
     #[test]
-    fn a_second_ssrc_must_prove_consecutive_sequence_numbers_before_it_is_adopted() {
+    fn a_second_ssrc_must_send_a_run_of_packets_before_it_is_adopted() {
         let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
         push_run(&mut ingest, 100, 11, SSRC_A);
         let body = payload();
@@ -630,7 +661,7 @@ mod tests {
         assert_eq!(
             ingest.source.current(),
             Some(SSRC_A),
-            "spoofed non-consecutive seqs"
+            "sequence numbers too far apart to be one run"
         );
         assert_eq!(ingest.stats().resyncs, 0);
         let out = ingest.push(&rtp(200, SSRC_B, &body), 0);
@@ -641,17 +672,184 @@ mod tests {
         let out = ingest.push(&rtp(202, SSRC_B, &body), 0);
         assert_eq!(
             out.payloads,
-            vec![body.to_vec(); 3],
-            "what was held comes with it"
+            vec![body.to_vec(); 6],
+            "everything held of it comes with it"
         );
         assert!(out.discontinuity);
         assert_eq!(ingest.source.current(), Some(SSRC_B));
-        assert_eq!(
-            ingest.stats().late,
-            3,
-            "only the three that never proved anything"
-        );
+        assert_eq!(ingest.stats().late, 0, "all six were delivered");
         assert_eq!(ingest.stats().resyncs, 1);
+    }
+
+    /// A packet whose payload names its source and number.
+    fn numbered(ssrc: u32, number: u16) -> (u16, u32, Vec<u8>) {
+        let mut body = payload().to_vec();
+        body[4..8].copy_from_slice(&ssrc.to_be_bytes());
+        body[8..10].copy_from_slice(&number.to_be_bytes());
+        (number, ssrc, body)
+    }
+
+    #[derive(Default)]
+    struct Played {
+        delivered: Vec<(u32, u16)>,
+        discarded: u64,
+        longest_wait: usize,
+        stats: DatagramStats,
+    }
+
+    fn play(packets: &[(u16, u32, Vec<u8>)]) -> Played {
+        let mut ingest = ingest(8);
+        let mut played = Played::default();
+        let mut waiting = 0;
+        let take = |released: Released, played: &mut Played| {
+            for damage in &released.damage {
+                if damage.what() == "RTP packets of a source that is not followed" {
+                    played.discarded += damage.location().ordinal().unwrap();
+                }
+            }
+            let before = played.delivered.len();
+            for payload in released.tail.iter().chain(&released.payloads) {
+                played.delivered.push((
+                    u32::from_be_bytes(payload[4..8].try_into().unwrap()),
+                    u16::from_be_bytes(payload[8..10].try_into().unwrap()),
+                ));
+            }
+            played.delivered.len() > before
+        };
+        for (seq, ssrc, body) in packets {
+            waiting += 1;
+            if take(ingest.push(&rtp(*seq, *ssrc, body), 0), &mut played) {
+                waiting = 0;
+            }
+            played.longest_wait = played.longest_wait.max(waiting);
+        }
+        take(ingest.poll(u64::MAX / 2), &mut played);
+        ingest.reset();
+        take(ingest.finish(Vec::new()), &mut played);
+        played.stats = ingest.stats();
+        played
+    }
+
+    fn run_of(ssrc: u32, numbers: core::ops::Range<u16>) -> Vec<(u16, u32, Vec<u8>)> {
+        numbers.map(|n| numbered(ssrc, n)).collect()
+    }
+
+    /// What never recovered: a new source with every packet repeated or every pair swapped, and
+    /// two new sources in turn.
+    #[test]
+    fn a_dead_source_never_stalls_the_stream() {
+        let old = run_of(SSRC_A, 0..20);
+        let repeated = run_of(SSRC_B, 500..700)
+            .into_iter()
+            .flat_map(|p| [p.clone(), p]);
+        let mut swapped = run_of(SSRC_B, 500..700);
+        for pair in swapped.chunks_mut(2) {
+            pair.reverse();
+        }
+        let in_turn = run_of(SSRC_B, 500..700)
+            .into_iter()
+            .zip(run_of(0xC3, 9_000..9_200))
+            .flat_map(|(b, c)| [b, c]);
+        for (name, new) in [
+            ("repeated", repeated.collect::<Vec<_>>()),
+            ("swapped", swapped),
+            ("in turn", in_turn.collect()),
+        ] {
+            let mut wire = old.clone();
+            wire.extend(new);
+            let played = play(&wire);
+            let of_new = played.delivered.iter().filter(|d| d.0 == SSRC_B).count();
+            assert_eq!(of_new, 200, "{name}");
+            assert!(played.longest_wait <= 5, "{name}: {}", played.longest_wait);
+        }
+    }
+
+    /// Restarts, overlaps, strays, a second stream, loss, swaps and duplicates from a seed: each
+    /// packet comes out once and in order, or is counted, and nothing waits beyond the bound.
+    #[test]
+    fn whatever_is_mixed_every_packet_is_delivered_or_reported_and_nothing_stalls() {
+        let silence = crate::test_support::udp_config().source.silence.get() as usize;
+        for seed in 1..=600u64 {
+            let mut state = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+            let mut below = |limit: usize| {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                usize::try_from(state >> 11).unwrap() % limit
+            };
+            let mut wire: Vec<(u16, u32, Vec<u8>)> = Vec::new();
+            for life in 0..4u32 {
+                let first = u16::try_from(below(50_000)).unwrap();
+                let run = run_of(
+                    life + 1,
+                    first..first + 100 + u16::try_from(below(200)).unwrap(),
+                );
+                let overlap = [0, 0, 2, 40, 200][below(5)].min(wire.len());
+                let mut tail = wire.split_off(wire.len() - overlap).into_iter();
+                for packet in run {
+                    wire.push(packet);
+                    wire.extend(tail.next());
+                }
+                wire.extend(tail);
+            }
+            let (lost, swapped, repeated, strays) = (
+                [0, 0, 5][below(3)],
+                [0, 10, 100][below(3)],
+                [0, 10, 100][below(3)],
+                [0, 0, 5][below(3)],
+            );
+            let mut sent = Vec::new();
+            for packet in wire {
+                if below(100) < strays {
+                    let number = u16::try_from(below(1 << 16)).unwrap();
+                    sent.push(numbered(90 + u32::from(number % 3), number));
+                }
+                if below(100) < lost {
+                    continue;
+                }
+                if below(100) < repeated {
+                    sent.push(packet.clone());
+                }
+                sent.push(packet);
+            }
+            let mut at = 1;
+            while at < sent.len() {
+                if below(100) < swapped {
+                    sent.swap(at - 1, at);
+                    at += 1;
+                }
+                at += 1;
+            }
+            let played = play(&sent);
+            let mut once = played.delivered.clone();
+            once.sort_unstable();
+            once.dedup();
+            assert_eq!(once.len(), played.delivered.len(), "seed {seed}: once each");
+            let mut arrived: Vec<(u32, u16)> = sent.iter().map(|p| (p.1, p.0)).collect();
+            arrived.sort_unstable();
+            arrived.dedup();
+            let gone = arrived.len() - once.len();
+            let told = played.discarded + played.stats.late;
+            assert!(gone as u64 <= told, "seed {seed}: {gone} gone, {told} told");
+            let bound = 2 * (silence + 8);
+            assert!(
+                played.longest_wait <= bound,
+                "seed {seed}: nothing for {} packets",
+                played.longest_wait
+            );
+        }
+    }
+
+    /// What the reorder buffer held of the old source comes out before the discontinuity.
+    #[test]
+    fn a_restart_delivers_what_waited_behind_a_hole() {
+        let mut wire = run_of(SSRC_A, 0..20);
+        wire.remove(17);
+        wire.extend(run_of(SSRC_B, 500..510));
+        let played = play(&wire);
+        assert_eq!(played.delivered.len(), 29);
+        assert_eq!(played.delivered[18], (SSRC_A, 19));
+        assert_eq!(played.stats.lost, 1);
     }
 
     #[test]
@@ -697,7 +895,7 @@ mod tests {
         assert!(ingest.buffer.held_len() != 0);
         ingest.reset();
         assert_eq!(ingest.source.current(), None);
-        assert_eq!(ingest.source.on_probation(), 0);
+        assert_eq!(ingest.source.held_packets(), 0);
         assert!(ingest.buffer.held_len() == 0);
         assert_eq!(ingest.held_bytes, 0);
         assert_eq!(ingest.validity, SeqValidity::default());

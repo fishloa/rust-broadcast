@@ -461,6 +461,9 @@ const UDP_REORDER_WAIT_DEVICE: Duration = Duration::from_millis(80);
 const UDP_REORDER_WAIT_SERVER: Duration = Duration::from_millis(100);
 /// Headend: 100 ms for a missing packet.
 const UDP_REORDER_WAIT_HEADEND: Duration = Duration::from_millis(100);
+/// Every profile: [`crate::udp::SSRC_PROBATION`].
+const UDP_SOURCE_PROBATION: core::num::NonZeroU8 =
+    core::num::NonZeroU8::new(crate::udp::SSRC_PROBATION).expect("non-zero");
 
 /// Embedded: 5 s to reach an SRT listener. No run-time cost: a timing or retry count.
 const SRT_CONNECT_TIMEOUT_EMBEDDED: Duration = Duration::from_secs(5);
@@ -1417,6 +1420,8 @@ impl UdpReorderLimits {
                 UDP_REORDER_WAIT_SERVER,
                 UDP_REORDER_WAIT_HEADEND,
             ),
+            source: rtp_packet::SourceLimits::for_profile(profile)
+                .with_probation(UDP_SOURCE_PROBATION),
         }
     }
 
@@ -1438,6 +1443,13 @@ impl UdpReorderLimits {
     #[must_use]
     pub fn with_reorder_wait(mut self, reorder_wait: Duration) -> Self {
         self.reorder_wait = reorder_wait;
+        self
+    }
+
+    /// Replace [`Self::source`].
+    #[must_use]
+    pub const fn with_source(mut self, source: rtp_packet::SourceLimits) -> Self {
+        self.source = source;
         self
     }
 }
