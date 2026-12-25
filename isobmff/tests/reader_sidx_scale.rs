@@ -1,9 +1,8 @@
 //! A file carrying many top-level `sidx` boxes must not make the reader keep
 //! one seen-offset or seen-time entry per box.
 
-use std::time::{Duration, Instant};
-
 use isobmff::{BoxIter, Limits, Reader, ReaderConfig, SampleOrder, Step};
+use test_harness::growth::assert_linear;
 
 #[global_allocator]
 static PEAK: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
@@ -12,7 +11,7 @@ const FIXTURE: &str = "mp4/frag/h264-high.frag.mp4";
 const SMALL: usize = 80_000;
 const LARGE: usize = 320_000;
 const SEEN_SET_ALLOWANCE: usize = 1 << 16;
-const WALL_BOUND: Duration = Duration::from_secs(30);
+const GROWTH_START: usize = 20_000;
 
 fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = u32::try_from(8 + body.len())
@@ -82,12 +81,21 @@ fn many_sidx_boxes_keep_the_reader_work_bounded() {
     PEAK.reset();
     let (small_peak, _) = PEAK.peak_during(|| read(&small));
     PEAK.reset();
-    let started = Instant::now();
     let (large_peak, _) = PEAK.peak_during(|| read(&large));
-    let took = started.elapsed();
-    assert!(took < WALL_BOUND, "{LARGE} sidx boxes took {took:?}");
     assert!(
         large_peak < small_peak.saturating_add(SEEN_SET_ALLOWANCE),
         "{SMALL} sidx boxes peaked at {small_peak} bytes, {LARGE} at {large_peak}"
+    );
+}
+
+#[test]
+fn many_sidx_boxes_read_in_linear_work() {
+    assert_linear(
+        "reading n top-level sidx boxes",
+        GROWTH_START,
+        |count| with_sidx(&test_fixtures::read(FIXTURE), count),
+        |bytes| {
+            read(&bytes);
+        },
     );
 }
