@@ -21,7 +21,7 @@ use crate::v2::{
 use url::Url;
 
 /// What a response repeats from its request.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub(super) struct Echo {
     pub(super) cseq: Option<CSeq>,
     /// Whether the request was in RTSP 1.0, which must not be answered in 2.0 (App. H).
@@ -82,7 +82,6 @@ impl Echo {
 }
 
 /// A question the host has.
-#[derive(Debug)]
 pub(super) enum Ask {
     Options {
         session: Option<SessionHandle>,
@@ -113,7 +112,6 @@ pub(super) enum Ask {
     },
 }
 
-#[derive(Debug)]
 pub(super) struct SetupAsk {
     pub(super) session: SessionHandle,
     pub(super) is_new_session: bool,
@@ -157,7 +155,6 @@ impl Ask {
     }
 }
 
-#[derive(Debug)]
 pub(super) enum Work {
     Request(Box<Received>, Requester),
     /// Refused for what its head says. The method if it could be read.
@@ -170,7 +167,6 @@ pub(super) enum Work {
 pub(super) type Pipelines = BTreeMap<(Option<String>, u64), SessionHandle>;
 
 /// A request without its final answer.
-#[derive(Debug)]
 pub(super) struct Waiting {
     pub(super) number: u64,
     pub(super) echo: Echo,
@@ -187,7 +183,6 @@ impl Waiting {
     }
 }
 
-#[derive(Debug)]
 pub(super) struct Connection {
     pub(super) peer: SocketAddr,
     pub(super) security: Security,

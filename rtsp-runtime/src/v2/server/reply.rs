@@ -39,7 +39,6 @@ pub(super) fn public() -> String {
 }
 
 /// A final response, but for what every response has.
-#[derive(Debug)]
 pub(super) struct Reply {
     pub(super) status: StatusCode,
     /// The session to name, if there still is one when the reply is written.

@@ -28,16 +28,10 @@ const NAME_END: char = ':';
 const CONTENT_LENGTH: &str = "Content-Length";
 const VERSION_2: &str = "RTSP/2.0";
 
-/// A header block as received: a start line and header lines, CRLF at the end of each.
+/// A header block as received: a start line and header lines, CRLF at the end of each. Neither it nor
+/// what holds it has a `Debug`, since it may hold credentials and a session identifier.
 #[derive(Default)]
 pub(super) struct Head(String);
-
-/// It may hold credentials and a session identifier.
-impl core::fmt::Debug for Head {
-    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(f, "Head({} bytes)", self.0.len())
-    }
-}
 
 /// The first header line of `rest` with its continuation lines, and what is behind it.
 fn next_line(rest: &str) -> Option<(&str, &str)> {
@@ -110,7 +104,6 @@ impl Head {
 }
 
 /// A request whose head holds up.
-#[derive(Debug)]
 pub(super) struct Received {
     pub(super) head: Head,
     pub(super) method: Method,
@@ -128,7 +121,6 @@ impl Received {
 }
 
 /// Why a message cannot be a request to the engine.
-#[derive(Debug)]
 pub(super) struct Unreadable {
     pub(super) status: StatusCode,
     pub(super) why: &'static str,
@@ -139,7 +131,6 @@ pub(super) struct Unreadable {
     pub(super) is_open: bool,
 }
 
-#[derive(Debug)]
 pub(super) enum Inflow {
     Media(InterleavedFrame),
     /// A request the engine admits, and who sent it.
@@ -151,14 +142,12 @@ pub(super) enum Inflow {
     Unreadable(Unreadable),
 }
 
-#[derive(Debug)]
 struct Admitted {
     request: Box<Received>,
     requester: Requester,
     body_len: usize,
 }
 
-#[derive(Debug)]
 pub(super) struct Inlet {
     backlog: Backlog,
     /// How much of the backlog the search for the end of the head has covered.

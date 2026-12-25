@@ -34,7 +34,6 @@ pub(super) fn canonical(uri: &Url) -> Url {
     uri
 }
 
-#[derive(Debug)]
 pub(super) struct Stream {
     pub(super) handle: StreamHandle,
     /// As in the SETUP, which is how `RTP-Info` has to name it (§18.45).
