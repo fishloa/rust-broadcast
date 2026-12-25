@@ -390,8 +390,17 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
 - **Where a message ends.** A proxy in front of the server may read the same bytes. So the server takes CRLF only as a
   line end (§5), and answers a head with another one, with a line that is no header, or with a `Content-Length` that is
   repeated or no plain number, with 400 and closes. Any other fault is answered and the connection goes on (§10.3).
-- **A connection that ends.** A request without its answer has not happened: the host gets `Cancelled`, and a first SETUP
-  leaves no session. A connection without a session is closed after the linger of §10.3, also one that never had any. The linger runs from the accept or from the last request that was let in (and from its answer, when the host gives it later), never from the last byte and not from a refused request, so a byte or a bad request now and then keeps no place. A message that is half received is timed by `message_timeout` between its pieces instead, so a slow client that sends one request within the head and `max_inbound_bytes` limits is served whatever the whole takes; the most a client can hold a slot without a session by dripping is therefore the head limit (or `max_inbound_bytes` for a body) times `message_timeout`. A connection with a session, or with a request being worked on, is never idle.
+- **A connection that ends.** A request without its answer has not happened: the host gets `Cancelled`, and a first
+  SETUP leaves no session. A connection without a session is closed after the linger of §10.3, also one that never had
+  any. The linger runs from the accept or from the last request that was let in (and from its answer, when the host
+  gives it later), never from the last byte and not from a refused request, so a byte or a bad request now and then
+  keeps no place. A message that is half received is timed by `message_timeout` between its pieces, and on a connection
+  without a session also by `message_limit` from its first byte to its last (§10.3: "completion of a message"), so a
+  client that drips a valid request holds a slot for at most that limit. The preset takes the largest message any
+  profile reads (256 KiB) at 1 KiB/s: 300 seconds. Without the limit the hold was the head limit times
+  `message_timeout`: 16 KiB (Embedded) or 64 KiB (Device, Server, Headend) times 10 s, 1.9 or 7.6 days, and with a body
+  up to `max_message_bytes` (32, 128, 128, 256 KiB) 3.8, 15.2, 15.2 or 30.3 days. A connection with a session keeps
+  `message_timeout` alone, and one with a request being worked on is never idle.
 - **`CSeq`** is one series per direction and connection (§18.20). The client pairs by number, never by order.
 - **Reconnect (§10.4).** Unanswered requests are returned to the caller as lost, never resent by the engine. On a new
   connection the engine sends one keep-alive per session, so the server learns which connection to use.

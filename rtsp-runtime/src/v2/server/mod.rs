@@ -408,6 +408,9 @@ impl Server {
         if is_over(entry.message_due(&timings)) {
             return self.close(connection, ConnectionEnd::Incomplete, now);
         }
+        if is_over(entry.message_limit_due(&timings)) {
+            return self.close(connection, ConnectionEnd::Incomplete, now);
+        }
         if is_over(entry.idle_due(&timings)) {
             return self.close(connection, ConnectionEnd::Idle, now);
         }
@@ -574,11 +577,17 @@ impl Server {
                     entry.is_drained = true;
                     entry.heard_at = now;
                 }
+                if !entry.inlet.is_in_a_message() {
+                    entry.message_began = None;
+                } else if entry.message_began.is_none() {
+                    entry.message_began = Some(now);
+                }
                 for session in core::mem::take(&mut entry.parked) {
                     self.count_time(session, now);
                 }
                 break;
             };
+            entry.message_began = None;
             self.take(connection, inflow, now);
         }
         self.regulate(connection, now);

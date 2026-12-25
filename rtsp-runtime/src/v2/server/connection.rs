@@ -278,6 +278,8 @@ pub(super) struct Connection {
     /// Bytes alone and refused requests do not move it, so a connection without a session cannot
     /// keep its place by sending now and then.
     pub(super) active_at: Instant,
+    /// When the first byte of the message now half received arrived.
+    pub(super) message_began: Option<Instant>,
     pub(super) due: Option<Instant>,
     /// `None` when the numbers are used up.
     pub(super) next_cseq: Option<CSeq>,
@@ -318,6 +320,7 @@ impl Connection {
             last_interim: 0,
             heard_at: now,
             active_at: now,
+            message_began: None,
             due: None,
             next_cseq: Some(first_cseq),
             unanswered: BTreeMap::new(),
@@ -427,6 +430,12 @@ impl Connection {
         is_waited_for.then(|| self.heard_at.checked_add(timings.message_timeout))?
     }
 
+    pub(super) fn message_limit_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
+        let is_limited = self.holds_partial_message() && self.sessions.is_empty();
+        let began = self.message_began.filter(|_| is_limited)?;
+        began.checked_add(timings.message_limit)
+    }
+
     pub(super) fn idle_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
         let is_idle = self.sessions.is_empty()
             && self.queue.is_empty()
@@ -461,6 +470,7 @@ impl Connection {
         let continues = self.queue.iter().filter_map(|waiting| waiting.continue_due);
         continues
             .chain(self.message_due(timings))
+            .chain(self.message_limit_due(timings))
             .chain(self.idle_due(timings))
             .chain(self.answer_due(timings))
             .min()

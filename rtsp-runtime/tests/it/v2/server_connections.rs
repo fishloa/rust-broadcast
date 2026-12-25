@@ -979,6 +979,44 @@ fn a_slow_request_within_the_limits_is_served_after_more_than_the_linger() {
     assert!(bench.closed.is_empty());
 }
 
+/// A valid head sent a byte at a time, each within the message timeout, still ends: a connection without
+/// a session has a limit on the whole message (RFC 7826 §10.3), so every slot comes free.
+#[test]
+fn a_dripped_message_on_a_connection_without_a_session_ends_at_the_message_limit() {
+    const CONNECTIONS: u64 = 1024;
+    const PACE: Duration = Duration::from_secs(9);
+    let timings = Rtsp2ServerTimings::rfc7826();
+    let config =
+        ServerConfig::new(limits().with_max_connections(CONNECTIONS as usize), timings).unwrap();
+    let mut bench = Bench::new(counted(config));
+    for number in 1..=CONNECTIONS {
+        bench.accept(number);
+    }
+    let padding = "X-Padding: abcdefghijklmnopqrstuvwxyz\r\n".repeat(20);
+    let head = format!("OPTIONS * RTSP/2.0\r\nCSeq: 1\r\n{padding}\r\n").into_bytes();
+    let drip_time = PACE * u32::try_from(head.len()).unwrap();
+    assert!(drip_time > timings.message_limit);
+    let mut elapsed = Duration::ZERO;
+    for sent in 0..head.len() {
+        bench.wait(PACE);
+        elapsed += PACE;
+        bench.responses(1);
+        if elapsed <= timings.message_limit {
+            assert!(bench.closed.is_empty(), "closed at {elapsed:?}");
+        }
+        for number in 1..=CONNECTIONS {
+            if !bench.closed.contains(&conn(number)) {
+                bench.feed(number, &head[sent..=sent]);
+            }
+        }
+    }
+    assert!(elapsed > timings.message_limit);
+    bench.wait(PACE);
+    bench.responses(1);
+    assert_eq!(bench.closed.len(), CONNECTIONS as usize);
+    bench.accept(CONNECTIONS + 1);
+}
+
 /// While the server does not read, the rest of a message cannot come.
 #[test]
 fn a_message_is_not_late_while_the_reading_is_stopped() {
