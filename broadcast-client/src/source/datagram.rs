@@ -840,6 +840,21 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_second_stream_on_the_port_is_reported_packet_for_packet() {
+        let wire: Vec<_> = run_of(SSRC_A, 0..1000)
+            .into_iter()
+            .zip(run_of(SSRC_B, 0..1000))
+            .flat_map(|(a, b)| [a, b])
+            .collect();
+        let played = play(&wire);
+        assert_eq!(
+            played.delivered,
+            (0..1000).map(|n| (SSRC_A, n)).collect::<Vec<_>>()
+        );
+        assert_eq!(played.discarded, 1000);
+    }
+
     /// What the reorder buffer held of the old source comes out before the discontinuity.
     #[test]
     fn a_restart_delivers_what_waited_behind_a_hole() {

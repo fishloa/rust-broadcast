@@ -47,6 +47,14 @@ fn following_one(limits: SourceLimits) -> Selector {
     s
 }
 
+/// What the selector reports for `packets` packets of `ssrc`: the type is built by the crate only.
+fn discarded(ssrc: u32, packets: u16) -> Discarded {
+    let mut s = Selector::new(limits(200, 200));
+    run(&mut s, ssrc + 1, [0]);
+    run(&mut s, ssrc, 0..packets);
+    s.reset().remove(0)
+}
+
 fn packets(discarded: &[Discarded]) -> Vec<(u32, u32)> {
     discarded.iter().map(|d| (d.ssrc, d.packets)).collect()
 }
@@ -350,4 +358,62 @@ fn each_setter_changes_its_field() {
         assert_ne!(*a, base);
         assert!(all.iter().skip(i + 1).all(|b| a != b));
     }
+}
+
+#[test]
+fn packets_from_before_the_followed_source_was_last_heard_prove_nothing() {
+    let mut s = following_one(limits(2, 64));
+    run(&mut s, 2, [100]);
+    run(&mut s, 1, [14]);
+    run(&mut s, 3, [900]);
+    assert_eq!(admit(&mut s, 2, 101), Out::Held(vec![]));
+    assert_eq!(
+        admit(&mut s, 2, 102),
+        Out::Switch(vec![100, 101, 102], false)
+    );
+}
+
+#[test]
+fn a_long_run_of_the_followed_source_alone_forgets_the_second_sender() {
+    let quiet = 32u16;
+    let mut s = Selector::new(limits(2, u32::from(quiet)));
+    for n in 0..20u16 {
+        run(&mut s, 1, n * 8..n * 8 + 8);
+        run(&mut s, 2, n * 8..n * 8 + 8);
+    }
+    let followed = s.current().unwrap();
+    let wait = |s: &mut Selector| {
+        let out = run(s, 3, 500..540);
+        out.iter()
+            .position(|o| matches!(o, Out::Switch(..)))
+            .unwrap()
+            + 1
+    };
+    assert!(wait(&mut s.clone()) > 8, "both were heard a moment ago");
+    run(&mut s, followed, 160..160 + 5 * quiet);
+    assert_eq!(wait(&mut s), 2);
+}
+
+#[test]
+fn a_source_that_lost_its_oldest_packets_to_the_bound_resumes() {
+    let limits = limits(10, 12).with_held_packets(NonZeroUsize::new(4).unwrap());
+    let mut s = following_one(limits);
+    let out = run(&mut s, 2, 0..12);
+    assert_eq!(out[4], Out::Held(vec![discarded(2, 2)]));
+    let Out::Switch(held, resumes) = &out[11] else {
+        panic!("{:?}", out[11]);
+    };
+    assert_eq!(held.last(), Some(&11));
+    assert!(held.len() <= 4 && *resumes);
+}
+
+#[test]
+fn the_source_with_fewest_packets_makes_room_for_another() {
+    let limits = limits(5, 64).with_candidates(NonZeroUsize::new(2).unwrap());
+    let mut s = following_one(limits);
+    run(&mut s, 3, [70]);
+    run(&mut s, 2, 0..3);
+    assert_eq!(admit(&mut s, 4, 9), Out::Held(vec![discarded(3, 1)]));
+    run(&mut s, 2, [3]);
+    assert_eq!(admit(&mut s, 2, 4), Out::Switch(vec![0, 1, 2, 3, 4], false));
 }
