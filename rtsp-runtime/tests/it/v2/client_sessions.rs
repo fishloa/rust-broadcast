@@ -786,3 +786,40 @@ fn rtp_info_in_the_form_of_1_0_is_read_beside_the_typed_one() {
         }
     }
 }
+
+#[test]
+fn rtp_info_in_the_form_of_1_0_is_held_to_the_limits_as_the_typed_one_is() {
+    let most = limits().header.max_list_items;
+    let streams = |count: usize| {
+        let entries =
+            (0..count).map(|n| format!("url=rtsp://example.com/movie/t{n};seq={n};rtptime=1"));
+        entries.collect::<Vec<_>>().join(", ")
+    };
+    for (count, kept) in [(most, most), (most + 1, 0)] {
+        let mut host = Host::connected();
+        let session = host.ready("abcdefgh12", 2);
+        host.events();
+        host.client
+            .play(session, &uri(SERVER), PlayRequest::new(), host.now)
+            .unwrap();
+        let cseq = host.sent_one().cseq();
+        let value = streams(count);
+        host.answer(
+            cseq,
+            200,
+            &format!("Session: abcdefgh12\nRTP-Info: {value}"),
+        );
+        let events = host.events();
+        let is_report = |e: &Event| matches!(e, Event::Damage(d) if d.what() == "RTP-Info");
+        assert_eq!(events.iter().any(is_report), kept == 0, "{count} streams");
+        let answer = events.into_iter().find_map(|event| match event {
+            Event::Response { answer, .. } => Some(answer),
+            _ => None,
+        });
+        assert_eq!(
+            answer.unwrap().rtp_info_1_0().len(),
+            kept,
+            "{count} streams"
+        );
+    }
+}

@@ -77,6 +77,7 @@ impl Answer {
         let closes = reader.closes();
         let rtp_info_1_0 = reader
             .text(&headers::RTP_INFO)
+            .filter(|text| text.len() <= limits.max_value_bytes)
             .filter(|text| RtpInfo::parse(*text, limits, Reading::BestEffort).is_err())
             .map(|text| {
                 let response = Response::builder(Version::V1_0, rtsp_types::StatusCode::Ok)
@@ -84,6 +85,7 @@ impl Answer {
                     .build(Vec::new());
                 RtpInfoEntry::read(&response)
             })
+            .filter(|entries| entries.len() <= limits.max_list_items)
             .unwrap_or_default();
         let answer = Answer {
             status,
