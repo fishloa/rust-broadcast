@@ -714,6 +714,8 @@ impl World {
         }
         self.count("server closes");
         self.referee.close(number);
+        // Nobody reads it any more, whether the server had asked for that or not.
+        self.bench.stopped.remove(&conn(number));
         self.questions
             .retain(|open| ticket(open).unwrap().connection() != conn(number));
         if self.pipes.get(&number).is_some_and(|pipe| pipe.is_closed) {
