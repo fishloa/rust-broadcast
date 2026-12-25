@@ -2,8 +2,8 @@
 //! never a failure.
 
 use broadcast_core::damage::Damage;
-use rtsp_types::Response;
 use rtsp_types::headers::{self, HeaderName as WireName};
+use rtsp_types::{Response, Version};
 use url::Url;
 
 use super::incoming::Location;
@@ -14,7 +14,7 @@ use crate::v2::{
     Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
     Unsupported,
 };
-use crate::{Method, StatusCode};
+use crate::{Method, RtpInfoEntry, StatusCode};
 
 /// The final answer to a request (RFC 7826 §8). A header the server left out, or wrote so that it
 /// cannot be used, is `None`; [`Event::Damage`](super::Event::Damage) says which it was, as far as
@@ -39,6 +39,7 @@ pub struct Answer {
     scale: Option<Scale>,
     speed: Option<Speed>,
     rtp_info: Option<RtpInfo>,
+    rtp_info_1_0: Vec<RtpInfoEntry>,
     request_uri: Url,
     base: Url,
     content_type: Option<String>,
@@ -98,6 +99,7 @@ impl Answer {
             scale: reader.value(HeaderName::Scale, Scale::parse),
             speed: reader.value(HeaderName::Speed, Speed::parse),
             rtp_info: reader.value(HeaderName::RtpInfo, RtpInfo::parse),
+            rtp_info_1_0: Vec::new(),
             request_uri: request_uri.clone(),
             base,
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
@@ -108,10 +110,21 @@ impl Answer {
             body: Vec::new(),
         };
         answer.report_missing(method, &mut reader);
+        let rtp_info_1_0 = reader
+            .text(&headers::RTP_INFO)
+            .filter(|_| answer.rtp_info.is_none())
+            .map(|text| {
+                let response = Response::builder(Version::V1_0, rtsp_types::StatusCode::Ok)
+                    .header(headers::RTP_INFO, text)
+                    .build(Vec::new());
+                RtpInfoEntry::read(&response)
+            })
+            .unwrap_or_default();
         let reports = reader.into_reports();
         ReadAnswer {
             answer: Answer {
                 body: response.into_body(),
+                rtp_info_1_0,
                 ..answer
             },
             session,
@@ -272,6 +285,13 @@ impl Answer {
     #[must_use]
     pub const fn rtp_info(&self) -> Option<&RtpInfo> {
         self.rtp_info.as_ref()
+    }
+
+    /// The same in the form of RFC 2326 §12.33, which GStreamer's server writes in 2.0 too. Empty when
+    /// [`rtp_info`](Self::rtp_info) could be read.
+    #[must_use]
+    pub fn rtp_info_1_0(&self) -> &[RtpInfoEntry] {
+        &self.rtp_info_1_0
     }
 
     /// The URI of the request.
