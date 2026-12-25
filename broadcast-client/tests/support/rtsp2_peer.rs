@@ -38,6 +38,7 @@ pub struct Peer {
     pub rtsp1: bool,
     pub challenge: Option<String>,
     pub reject_auth: bool,
+    pub fixed_channels: Option<(u8, u8)>,
     pub replies: Vec<String>,
 }
 
@@ -62,6 +63,7 @@ impl Peer {
             rtsp1: false,
             challenge: None,
             reject_auth: false,
+            fixed_channels: None,
             replies: Vec::new(),
         }
     }
@@ -129,7 +131,9 @@ impl Peer {
                 )
             }
             "SETUP" => {
-                let (rtp, rtcp) = Self::channels(&request.head);
+                let (rtp, rtcp) = self
+                    .fixed_channels
+                    .unwrap_or_else(|| Self::channels(&request.head));
                 self.message(
                     200,
                     cseq,

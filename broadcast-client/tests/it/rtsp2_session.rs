@@ -104,6 +104,12 @@ fn a_probe_answered_in_1_0_downgrades_on_the_same_connection() {
     assert_eq!(host.connects, 1);
     play_frames(&mut host, &fixture);
     assert_eq!(versions(&host), [(RtspVersion::V1, RtspVersionReason::Answered1)]);
+    let downgrade = host.events.iter().find_map(|e| match e {
+        Event::RtspVersion(chosen) => Some(chosen.downgrade),
+        _ => None,
+    });
+    assert_eq!(downgrade, Some(true));
+    assert!(host.peer.log[1].cseq > host.peer.log[0].cseq, "CSeq goes on over the downgrade");
     assert!(samples(&host) > 0);
     assert!(host.peer.log[1].head.starts_with("DESCRIBE") && host.peer.log[1].head.contains("RTSP/1.0"));
 }
@@ -415,4 +421,28 @@ fn media_properties_changes_are_told() {
         ),
     ));
     assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::MediaPropertiesChanged))));
+}
+
+#[test]
+fn a_server_that_gives_two_streams_the_same_channels_fails_the_connection() {
+    let (mut host, _) = started(preferred());
+    host.peer.fixed_channels = Some((0, 1));
+    host.run_for(10 * SEC);
+    assert!(host.connects >= 2, "{:?}", host.peer.methods());
+    assert_eq!(samples(&host), 0);
+}
+
+#[test]
+fn a_stream_controlled_from_another_host_is_dropped_and_the_rest_plays() {
+    let (mut host, fixture) = started(preferred());
+    host.peer.sdp = host
+        .peer
+        .sdp
+        .replacen("trackID=1", "rtsp://elsewhere.test/x", 1);
+    host.drain();
+    let _ = &fixture;
+    assert_eq!(host.peer.count("SETUP"), 1);
+    assert!(host.peer.log[2].uri.ends_with("trackID=2"), "{}", host.peer.log[2].uri);
+    assert_eq!(host.peer.count("PLAY"), 1);
+    assert!(errors(&host).contains(&("track_dropped", false)), "{:?}", errors(&host));
 }
