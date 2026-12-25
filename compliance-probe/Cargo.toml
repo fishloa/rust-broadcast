@@ -73,6 +73,7 @@ name = "fixture_report"
 
 [[example]]
 name = "byte_tap_live"
+required-features = ["std"]
 
 [lints]
 workspace = true

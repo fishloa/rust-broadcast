@@ -46,6 +46,7 @@ name = "build_packet"
 
 [[example]]
 name = "parse_packet"
+required-features = ["std"]
 
 [[example]]
 name = "build_sender_report"

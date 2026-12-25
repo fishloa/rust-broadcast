@@ -50,5 +50,9 @@ workspace-guards  = { path = "../workspace-guards" }
 serde_json       = { workspace = true }
 sha2             = { version = "0.11", default-features = false }
 
+[[example]]
+name = "ingest_origin"
+required-features = ["server"]
+
 [lints]
 workspace = true

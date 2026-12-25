@@ -38,5 +38,9 @@ name = "parse_partition"
 [[example]]
 name = "build_preface"
 
+[[example]]
+name = "walk_mxf_file"
+required-features = ["std"]
+
 [lints]
 workspace = true

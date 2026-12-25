@@ -44,5 +44,9 @@ std = ["broadcast-common/std", "broadcast-core/std", "ssai-runtime/std", "scte35
 # Derive serde on the public schedule/transition/decision types.
 serde = ["dep:serde", "broadcast-common/serde", "broadcast-core/serde", "ssai-runtime/serde", "scte35-splice/serde"]
 
+[[example]]
+name = "emit_splice_from_real_cue"
+required-features = ["std"]
+
 [lints]
 workspace = true
