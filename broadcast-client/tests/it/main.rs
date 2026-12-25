@@ -89,6 +89,8 @@ mod rtsp_pull_golden;
 mod rtsp_wire_transcript;
 #[cfg(feature = "rtsp2")]
 mod rtsp2_gstreamer;
+#[cfg(feature = "rtsp2")]
+mod rtsp2_mediamtx;
 mod rtsp_zero_duration;
 mod segment_inactivity;
 mod send_sync;

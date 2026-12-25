@@ -181,7 +181,7 @@ suite compliance-probe -p compliance-probe "${common[@]}" --tests -- "${nocap[@]
 suite srt-runtime -p srt-runtime "${common[@]}" --tests -- "${nocap[@]}" libsrt
 suite rist-runtime -p rist-runtime "${common[@]}" --test it -- "${nocap[@]}" librist_main_interop
 suite broadcast-client -p broadcast-client "${common[@]}" --test it -- "${nocap[@]}" \
-  srt_wire rtsp_avsync
+  srt_wire rtsp_avsync rtsp2_gstreamer rtsp2_mediamtx
 suite rtsp-runtime -p rtsp-runtime "${common[@]}" --test it -- "${nocap[@]}" v2::gstreamer v2::version_peers
 suite media-doctor-xsd -p media-doctor "${common[@]}" --test it -- "${nocap[@]}" \
   dvb_dash::xmllint_oracle

@@ -321,6 +321,7 @@ impl RtspSource {
                     self.fail_before_playing(now);
                 } else {
                     self.version.known = Known::V1;
+                    self.chosen(RtspVersion::V1, reason);
                     self.drop_connection(false);
                     self.phase = Phase::Backoff(Some(now));
                 }
