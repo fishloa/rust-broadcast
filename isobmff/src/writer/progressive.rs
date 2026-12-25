@@ -1627,6 +1627,13 @@ fn rebuilt(kind: &[u8; crate::box_types::BOX_TYPE_SIZE]) -> bool {
         || kind == b"stss"
 }
 
+/// `co64` takes the slot of `stco`: one box carries the chunk offsets (§8.7.5).
+fn chunk_offset_slot(
+    kind: [u8; crate::box_types::BOX_TYPE_SIZE],
+) -> [u8; crate::box_types::BOX_TYPE_SIZE] {
+    if &kind == b"co64" { *b"stco" } else { kind }
+}
+
 /// The four-CC of one `stbl` child.
 fn stbl_four_cc(child: &StblChild) -> [u8; crate::box_types::BOX_TYPE_SIZE] {
     use crate::box_types::{BOX_HEADER_MIN_SIZE, BOX_TYPE_OFFSET, BOX_TYPE_SIZE};
@@ -1667,14 +1674,31 @@ pub(crate) fn stbl_children(
     let Some(template) = template else {
         return built;
     };
+    let wide = template
+        .iter()
+        .any(|child| matches!(child, StblChild::Co64(_)));
+    let built: Vec<StblChild> = built
+        .into_iter()
+        .map(|child| match child {
+            StblChild::Stco(stco) if wide => StblChild::Co64(ChunkLargeOffsetBox {
+                version: stco.version,
+                flags: stco.flags,
+                entries: stco
+                    .entries
+                    .iter()
+                    .map(|&offset| u64::from(offset))
+                    .collect(),
+            }),
+            other => other,
+        })
+        .collect();
     let mut used = alloc::vec![false; built.len()];
     let mut out = Vec::with_capacity(built.len().max(template.len()));
     for want in template {
-        let kind = stbl_four_cc(want);
-        let found = built
-            .iter()
-            .enumerate()
-            .position(|(index, child)| !used[index] && stbl_four_cc(child) == kind);
+        let kind = chunk_offset_slot(stbl_four_cc(want));
+        let found = built.iter().enumerate().position(|(index, child)| {
+            !used[index] && chunk_offset_slot(stbl_four_cc(child)) == kind
+        });
         match found {
             Some(index) => {
                 used[index] = true;
@@ -1896,6 +1920,97 @@ mod tests {
             24 + 8 + 8
         );
         assert_eq!(extras.total_len(), 14);
+    }
+
+    fn stco_of(entries: &[u32]) -> StblChild {
+        StblChild::Stco(ChunkOffsetBox {
+            version: 0,
+            flags: 0,
+            entries: entries.to_vec(),
+        })
+    }
+
+    fn co64_of(entries: &[u64]) -> StblChild {
+        StblChild::Co64(ChunkLargeOffsetBox {
+            version: 0,
+            flags: 0,
+            entries: entries.to_vec(),
+        })
+    }
+
+    fn stts_child() -> StblChild {
+        StblChild::Stts(TimeToSampleBox {
+            version: 0,
+            flags: 0,
+            entries: Vec::new(),
+        })
+    }
+
+    fn ctts_child() -> StblChild {
+        StblChild::Ctts(crate::timing::CompositionOffsetBox {
+            version: 0,
+            flags: 0,
+            entries: Vec::new(),
+        })
+    }
+
+    fn kinds(children: &[StblChild]) -> Vec<[u8; 4]> {
+        children.iter().map(stbl_four_cc).collect()
+    }
+
+    #[test]
+    fn a_co64_source_keeps_its_width_and_its_place() {
+        let template = [co64_of(&[1]), ctts_child(), stts_child()];
+        let built = alloc::vec![stts_child(), ctts_child(), stco_of(&[7, 9])];
+        let out = stbl_children(Some(&template), built);
+        assert_eq!(kinds(&out), [*b"co64", *b"ctts", *b"stts"]);
+        assert_eq!(out[0], co64_of(&[7, 9]));
+    }
+
+    #[test]
+    fn a_stco_source_keeps_stco_in_its_place() {
+        let template = [ctts_child(), stco_of(&[1]), stts_child()];
+        let built = alloc::vec![stts_child(), ctts_child(), stco_of(&[7])];
+        let out = stbl_children(Some(&template), built);
+        assert_eq!(kinds(&out), [*b"ctts", *b"stco", *b"stts"]);
+    }
+
+    #[test]
+    fn a_wide_offset_stays_wide_in_a_built_co64() {
+        let template = [stts_child(), stco_of(&[1])];
+        let built = alloc::vec![stts_child(), co64_of(&[u64::from(u32::MAX) + 1])];
+        let out = stbl_children(Some(&template), built);
+        assert_eq!(kinds(&out), [*b"stts", *b"co64"]);
+    }
+
+    #[test]
+    fn a_source_with_both_widths_keeps_one_box_wide() {
+        let template = [stco_of(&[1]), stts_child(), co64_of(&[1])];
+        let built = alloc::vec![stts_child(), stco_of(&[7])];
+        let out = stbl_children(Some(&template), built);
+        assert_eq!(kinds(&out), [*b"co64", *b"stts"]);
+    }
+
+    #[test]
+    fn a_repeated_rebuilt_child_is_written_once() {
+        let template = [stts_child(), co64_of(&[1]), stts_child()];
+        let built = alloc::vec![stts_child(), stco_of(&[7])];
+        let out = stbl_children(Some(&template), built);
+        assert_eq!(kinds(&out), [*b"stts", *b"co64"]);
+    }
+
+    #[test]
+    fn an_empty_chunk_table_keeps_its_width() {
+        let template = [co64_of(&[])];
+        let out = stbl_children(Some(&template), alloc::vec![stco_of(&[])]);
+        assert_eq!(out, [co64_of(&[])]);
+    }
+
+    #[test]
+    fn a_plan_without_a_template_keeps_the_conventional_order() {
+        let built = alloc::vec![stts_child(), stco_of(&[7]), ctts_child()];
+        let out = stbl_children(None, built.clone());
+        assert_eq!(out, built);
     }
 
     #[test]
