@@ -763,7 +763,7 @@ fn a_length_on_a_continuation_line_and_a_space_before_the_colon_are_read_as_the_
 {
     let engine = |head: &str| {
         let mut router = router(BOTH, limits());
-        let first = format!("{OPTIONS} RTSP/3.0\r\n{head}\r\n\r\nabcde");
+        let first = format!("{OPTIONS} RTSP/3.0\r\n{head}\r\n\r\nab\r\nc");
         router.on_data(first.as_bytes(), start()).unwrap();
         router
             .on_data(&request(&format!("{OPTIONS} RTSP/1.0")), start())
@@ -775,6 +775,7 @@ fn a_length_on_a_continuation_line_and_a_space_before_the_colon_are_read_as_the_
         "Content-Length : 5",
         "content-length\t:5",
         "X: a\r\n Content-Length: 9\r\nContent-Length: 5",
+        "X: a\nContent-Length: 5",
     ] {
         assert_eq!(engine(head), Some(RtspVersion::V1), "{head:?}");
     }

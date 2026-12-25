@@ -591,3 +591,45 @@ fn what_is_read_up_to_the_callers_cap_is_still_read() {
         Some(ProbeOutcome::NoAnswer(NoAnswerReason::TooMuch))
     ));
 }
+
+/// The bytes `cargo fuzz` found (`rtsp2_router`): the client does not take a message with the status
+/// 000 for an answer, so the probe must not either.
+#[test]
+fn a_message_without_a_status_code_is_not_the_answer_and_the_next_one_is() {
+    for version in ["1.0", "2.0"] {
+        let wire =
+            format!("RTSP/{version} 000 OK\r\nCSeq: @\r\n\r\nRTSP/2.0 418 OK\r\nCSeq: @\r\n\r\n");
+        assert_eq!(verdict(&wire), "v2", "{version}");
+        let alone = format!("RTSP/{version} 000 OK\r\nCSeq: @\r\n\r\n");
+        assert_eq!(verdict(&alone), "undecided", "{version}");
+    }
+}
+
+#[test]
+fn what_is_left_over_is_right_when_the_head_was_written_anew() {
+    let (_, request) = fresh();
+    let cseq = cseq(&request);
+    for (version, end) in [
+        ("01.000000", "\r\n"),
+        ("1.0", "\n"),
+        ("001.000000", "\n"),
+        ("2.000000", "\r\n"),
+    ] {
+        let status = if version.starts_with('2') { 505 } else { 200 };
+        let head = [
+            format!("RTSP/{version} {status} OK"),
+            format!("CSeq: {cseq}"),
+            "Content-Length: 4".to_owned(),
+        ]
+        .map(|line| line + end)
+        .concat();
+        let wire = format!("{head}{end}bodyrest");
+        for pieces in [1, 2, 3, wire.len()] {
+            let (outcome, rest) = run(wire.as_bytes(), pieces);
+            let Some(ProbeOutcome::V1 { leftover, .. }) = outcome else {
+                panic!("{wire:?} in {pieces}: {outcome:?}");
+            };
+            assert_eq!([leftover, rest].concat(), b"rest", "{wire:?} in {pieces}");
+        }
+    }
+}

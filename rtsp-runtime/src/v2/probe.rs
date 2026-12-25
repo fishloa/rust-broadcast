@@ -218,7 +218,7 @@ pub struct Probe {
 
 enum Verdict {
     V2,
-    V1(V1Cause),
+    V1(StatusCode, V1Cause),
     Ignore,
     OtherVersion,
 }
@@ -308,8 +308,8 @@ impl Probe {
                 Ok(Some(Inflow::Message(Message::Response(response)))) => {
                     match self.judge(&response) {
                         Verdict::Ignore => {}
-                        Verdict::V1(cause) => {
-                            self.decide_v1(&response, cause, unseen);
+                        Verdict::V1(status, cause) => {
+                            self.decide_v1(status, cause, unseen);
                             return Ok(());
                         }
                         Verdict::V2 => {
@@ -353,16 +353,19 @@ impl Probe {
             .and_then(|value| read_cseq(value.as_str(), &self.header));
         let is_ours = cseq == Some(self.cseq);
         let may_be_ours = is_ours || cseq.is_none();
-        let status = StatusCode::from_wire(response.status());
-        if response.status().is_informational() {
+        // The client takes no answer without a status code either (such as 000).
+        let Some(status) = StatusCode::from_wire(response.status()) else {
+            return Verdict::Ignore;
+        };
+        if status.is_informational() {
             return Verdict::Ignore;
         }
         match self.inlet.version().map(StartVersion::family) {
-            Some(Family::Rtsp1) if may_be_ours => V1Cause::AnsweredInRtsp1.into(),
+            Some(Family::Rtsp1) if may_be_ours => Verdict::V1(status, V1Cause::AnsweredInRtsp1),
             Some(Family::Rtsp2 | Family::Other)
-                if may_be_ours && status == Some(StatusCode::RTSPVersionNotSupported) =>
+                if may_be_ours && status == StatusCode::RTSPVersionNotSupported =>
             {
-                V1Cause::VersionNotSupported.into()
+                Verdict::V1(status, V1Cause::VersionNotSupported)
             }
             Some(Family::Rtsp2) if is_ours => Verdict::V2,
             Some(Family::Other) if is_ours => Verdict::OtherVersion,
@@ -381,9 +384,8 @@ impl Probe {
         consumed.min(self.received.len())
     }
 
-    fn decide_v1(&mut self, response: &Response<Vec<u8>>, cause: V1Cause, unseen: &[u8]) {
+    fn decide_v1(&mut self, status: StatusCode, cause: V1Cause, unseen: &[u8]) {
         let leftover = self.behind_the_answer(unseen);
-        let status = StatusCode::from_wire(response.status()).unwrap_or(StatusCode::BadRequest);
         self.finish(ProbeOutcome::V1 {
             status,
             cause,
@@ -401,7 +403,6 @@ impl Probe {
         if client.on_data(answer, now).is_err() {
             return self.give_up(NoAnswerReason::Unreadable, true);
         }
-        let _ = client.on_data(&after, now);
         let mut events = Vec::new();
         while let Some(event) = client.next_event() {
             let is_ours =
@@ -411,6 +412,8 @@ impl Probe {
                 continue;
             }
             if let Event::Response { answer, .. } = event {
+                // What is wrong behind the answer is in the events of the client.
+                let _ = client.on_data(&after, now);
                 return self.finish(ProbeOutcome::V2 {
                     client: Box::new(client),
                     options: answer,
@@ -434,12 +437,6 @@ impl Probe {
         self.deadline = None;
         self.is_over = true;
         self.outcome = Some(outcome);
-    }
-}
-
-impl From<V1Cause> for Verdict {
-    fn from(cause: V1Cause) -> Self {
-        Self::V1(cause)
     }
 }
 
