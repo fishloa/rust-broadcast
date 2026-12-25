@@ -7,6 +7,7 @@ use broadcast_common::sdp::SdpMedia;
 use broadcast_core::ids::TrackId;
 use broadcast_core::timescale::Timescale;
 use rtsp_runtime::PlayPlan;
+use rtsp_runtime::sdp::SdpDescription;
 use transmux::pipeline::CodecConfig;
 use transmux::rtp::RtpMediaKind;
 use transmux::{
@@ -49,6 +50,10 @@ pub(crate) struct SkippedMedia {
 
 pub(crate) enum SdpError {
     Unparsable,
+    TooLarge {
+        limit: usize,
+        size: usize,
+    },
     NothingPlayable {
         skipped: Vec<SkippedMedia>,
         skipped_more: usize,
@@ -84,18 +89,27 @@ pub(crate) fn parse_tracks(
     request_url: &Url,
     content_base: Option<&str>,
     max_tracks: usize,
+    max_sdp_bytes: usize,
 ) -> Result<ParsedSdp, SdpError> {
+    if sdp.len() > max_sdp_bytes {
+        return Err(SdpError::TooLarge {
+            limit: max_sdp_bytes,
+            size: sdp.len(),
+        });
+    }
     let text = core::str::from_utf8(sdp).map_err(|_| SdpError::Unparsable)?;
+    let description =
+        SdpDescription::parse_limited(text, max_sdp_bytes).map_err(|_| SdpError::Unparsable)?;
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut described: Vec<SkippedMedia> = Vec::new();
     let mut skipped: Vec<SkippedMedia> = Vec::new();
     let mut skipped_more = 0usize;
     let mut unsupported_modes: Vec<UnsupportedMode> = Vec::new();
-    let plan = PlayPlan::from_describe_selecting(
+    let plan = PlayPlan::from_description(
         request_url,
         content_base,
         None,
-        text,
+        description,
         FIRST_CHANNEL,
         max_tracks,
         |media_index, media| {
@@ -216,8 +230,10 @@ mod golden {
             &request_url,
             None,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+            crate::test_support::DEFAULT_RTSP_LIMITS.max_sdp_bytes,
         ) {
             Err(SdpError::Unparsable) => out.push_str("unparsable\n"),
+            Err(SdpError::TooLarge { .. }) => out.push_str("too large\n"),
             Err(SdpError::NothingPlayable { skipped, .. }) => {
                 writeln!(out, "nothing-playable skipped={skipped:?}").unwrap();
             }
@@ -266,6 +282,7 @@ mod golden {
                 &request_url,
                 None,
                 crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+                crate::test_support::DEFAULT_RTSP_LIMITS.max_sdp_bytes,
             ) {
                 Ok(parsed) => {
                     for s in &parsed.skipped {
@@ -334,6 +351,7 @@ a=control:streamid=0\r\n";
             &Url::parse(REQUEST).unwrap(),
             content_base,
             crate::test_support::DEFAULT_MAX_SDP_TRACKS,
+            crate::test_support::DEFAULT_RTSP_LIMITS.max_sdp_bytes,
         )
     }
 
@@ -436,7 +454,13 @@ mod itemised {
             sections.concat()
         );
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
-        match parse_tracks(sdp.as_bytes(), &url, None, LIMIT) {
+        match parse_tracks(
+            sdp.as_bytes(),
+            &url,
+            None,
+            LIMIT,
+            crate::test_support::DEFAULT_RTSP_LIMITS.max_sdp_bytes,
+        ) {
             Ok(parsed) => parsed,
             Err(_) => panic!("playable"),
         }

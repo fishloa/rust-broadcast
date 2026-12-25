@@ -768,6 +768,15 @@ pub enum SdpParseError {
     /// The SDP parser rejected the body.
     #[error("{0}")]
     Parse(String),
+    /// The body is longer than the caller's `max_sdp_bytes`.
+    #[error("SDP of {size} bytes exceeds the limit of {limit}")]
+    #[non_exhaustive]
+    TooLarge {
+        /// The limit that was set.
+        limit: usize,
+        /// The length of the body.
+        size: usize,
+    },
     /// Any other failure.
     #[error("{0}")]
     Other(String),

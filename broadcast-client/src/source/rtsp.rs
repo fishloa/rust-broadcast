@@ -876,6 +876,7 @@ impl RtspSource {
             &self.request_url,
             content_base.as_deref(),
             self.max_tracks,
+            self.limits.max_sdp_bytes,
         );
         let ParsedSdp {
             plan,
@@ -886,6 +887,14 @@ impl RtspSource {
         } = match parsed {
             Ok(parsed) => parsed,
             Err(SdpError::Unparsable) => return false,
+            Err(SdpError::TooLarge { limit, size }) => {
+                self.events.push_back(Event::Error {
+                    kind: ErrorKind::SdpTooLarge { limit, size },
+                    fatal: true,
+                });
+                self.close();
+                return true;
+            }
             Err(SdpError::NothingPlayable {
                 skipped,
                 skipped_more,
@@ -1600,11 +1609,11 @@ mod tests {
     #[test]
     fn many_skipped_sections_are_reported_by_a_summary_past_the_track_limit() {
         const SECTIONS: usize = 60_000;
+        const SECTION: &str =
+            "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 tx-mode=MSST\r\n";
         let mut sdp = String::from("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n");
         for _ in 0..SECTIONS {
-            sdp.push_str(
-                "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 tx-mode=MSST\r\n",
-            );
+            sdp.push_str(SECTION);
         }
         let url = Url::parse("rtsp://cam.test/live/").unwrap();
         let limit = crate::test_support::DEFAULT_MAX_SDP_TRACKS;
@@ -1612,7 +1621,7 @@ mod tests {
             skipped,
             skipped_more,
             unsupported_modes,
-        }) = parse_tracks(sdp.as_bytes(), &url, None, limit)
+        }) = parse_tracks(sdp.as_bytes(), &url, None, limit, sdp.len())
         else {
             panic!("nothing is playable");
         };
@@ -1634,6 +1643,35 @@ mod tests {
             })
             .collect::<Vec<_>>();
         assert_eq!(summary, [(SECTIONS - limit) as u64]);
+    }
+
+    #[test]
+    fn an_sdp_over_the_limit_ends_the_attempt_with_a_permanent_error_naming_it() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = rtsp_source(&url);
+        source.events.clear();
+        let limit = source.limits.max_sdp_bytes;
+        let body = vec![b'x'; limit + 1];
+        assert!(source.on_describe_ok(&body));
+        let errors: Vec<_> = source
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Error { kind, fatal } => Some((kind.clone(), *fatal)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            errors,
+            [(
+                ErrorKind::SdpTooLarge {
+                    limit,
+                    size: limit + 1
+                },
+                true
+            )]
+        );
+        assert!(errors[0].0.is_permanent());
     }
 
     #[test]
