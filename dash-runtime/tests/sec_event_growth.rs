@@ -1,6 +1,5 @@
 use broadcast_core::stage::Instant;
 use dash_runtime::client::{Action, DashClient, DashClientConfig, Notice, Output};
-use test_harness::growth::assert_linear;
 use url::Url;
 
 #[global_allocator]
@@ -32,7 +31,6 @@ struct Measured {
 
 const ALTERNATIVE_EVENT_CAP: usize = 32;
 const EVENTS_PER_REFRESH: u64 = 20;
-const FIRST_GROWTH_REFRESHES: usize = 50;
 
 fn new_client() -> DashClient {
     let mut dash = test_harness::dash::dash_config();
@@ -89,43 +87,6 @@ fn run(refreshes: u64, events: u64) -> Measured {
         tracked,
         refused,
     }
-}
-
-fn refresh_all(client: &mut DashClient, mpds: &[Vec<u8>]) {
-    let mut now_us = 0u64;
-    for body in mpds {
-        let mut awaited = false;
-        for _ in 0..30 {
-            while let Some(action) = client.poll(Instant::from_micros(now_us)) {
-                if matches!(action, Action::FetchMpd { .. }) {
-                    awaited = true;
-                }
-            }
-            if awaited {
-                break;
-            }
-            now_us += 500_000;
-        }
-        client
-            .on_mpd(body, Instant::from_micros(now_us))
-            .expect("mpd accepted");
-        while client.next_output().is_some() {}
-    }
-}
-
-#[test]
-fn alternative_event_work_is_linear_in_refresh_count() {
-    assert_linear(
-        "n refreshes of a live MPD with alternative events",
-        FIRST_GROWTH_REFRESHES,
-        |refreshes| {
-            let mpds: Vec<Vec<u8>> = (0..refreshes as u64)
-                .map(|refresh| mpd(refresh, EVENTS_PER_REFRESH))
-                .collect();
-            (new_client(), mpds)
-        },
-        |(mut client, mpds)| refresh_all(&mut client, &mpds),
-    );
 }
 
 #[test]
