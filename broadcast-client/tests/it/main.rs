@@ -27,6 +27,7 @@ mod auth;
 mod buffer;
 mod config_timeouts;
 mod cookies;
+mod damage_policy_sources;
 mod dash_clock_surface;
 mod dash_errors;
 mod dash_http;

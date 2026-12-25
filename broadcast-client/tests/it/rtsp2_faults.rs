@@ -778,7 +778,7 @@ fn a_damage_policy_that_refuses_ends_the_pull() {
         if refuses {
             let policy =
                 DamagePolicy::default().with_severity(Severity::Degraded, Disposition::Fail);
-            config.ts_http = config.ts_http.with_damage_policy(policy);
+            config = config.with_damage_policy(policy);
         }
         let mut server = |r: &Request| Reply::from(ok(V2, r, &sdp));
         let mut player = Player::new(config, URL);

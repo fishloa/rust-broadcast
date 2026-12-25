@@ -255,9 +255,11 @@ impl Session {
         if let Some(creds) = userinfo {
             auth.set_credentials(creds);
         }
+        let mut ts_http = config.ts_http.clone();
+        ts_http.damage_policy = config.damage_policy.clone();
         let source = TsHttpSource::with_seed(
             parsed.clone(),
-            config.ts_http.clone(),
+            ts_http.clone(),
             Instant::from_micros(now_us),
             Session::jitter_seed(now_us),
             HoldLimits::from_config(&config),
@@ -288,7 +290,7 @@ impl Session {
         let rtmp = if is_rtmp_scheme {
             Some(Box::new(RtmpSource::new(
                 &parsed,
-                &config.ts_http,
+                &ts_http,
                 config.rtmp_play,
                 config.profile,
                 now_us,
@@ -299,7 +301,7 @@ impl Session {
         let mut rtsp = if is_rtsp_scheme {
             Some(Box::new(RtspSource::new(
                 &parsed,
-                &config.ts_http,
+                &ts_http,
                 config.max_redirects,
                 now,
                 config.loss_event_bound()?,

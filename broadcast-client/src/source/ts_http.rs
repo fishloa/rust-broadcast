@@ -519,6 +519,14 @@ impl TsHttpSource {
                 self.release_hold();
                 self.push(Event::Starved(k));
             }
+            crate::tshttp::Event::DemuxError(transmux::Error::Damage(refused)) => {
+                self.release_hold();
+                self.push(Event::Damage(refused.into_damage()));
+                self.push(Event::Error {
+                    kind: crate::ErrorKind::DamageRefused,
+                    fatal: true,
+                });
+            }
             crate::tshttp::Event::DemuxError(error) => {
                 self.release_hold();
                 self.push(Event::Status(Status::DemuxError {

@@ -64,7 +64,8 @@ pub struct Config {
     /// keeps playing and publishes [`crate::Event::Damage`]; `Fail`
     /// ends the session with a [`transmux::Error::Damage`] carrying the same
     /// report. The library chooses no policy: this is the caller's decision
-    /// (`docs/API-CONVENTIONS.md` § Best-effort reading).
+    /// (`docs/API-CONVENTIONS.md` § Best-effort reading). A [`crate::Session`] ignores this field and
+    /// builds every source from [`crate::Config::damage_policy`].
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Failed attempts in a row, with no media played in between, after which the session gives up
     /// with one fatal `Event::Error` (`ErrorKind::ReconnectAttemptsExhausted`) instead of retrying.
