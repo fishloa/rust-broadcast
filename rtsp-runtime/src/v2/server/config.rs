@@ -254,6 +254,10 @@ impl Rtsp2ServerLimits {
 const CONTINUE_INTERVAL_RFC7826: Duration = Duration::from_secs(5);
 /// RFC 7826 §10.3: a server waits at least 10 seconds for the next part of a message.
 const MESSAGE_TIMEOUT_RFC7826: Duration = Duration::from_secs(10);
+/// RFC 7826 §10.3 lets a server close a connection whose message is not completed in a reasonable time
+/// and sets no number. 300 seconds takes the largest message any profile reads (256 KiB, the headend's
+/// `max_message_bytes`) at 1 KiB/s (8 kbit/s, a slow but real link): 256 seconds, rounded up.
+const MESSAGE_LIMIT_RFC7826: Duration = Duration::from_secs(300);
 /// RFC 7826 §10.3: a server waits at least 10 seconds after the TEARDOWN of the last session before it
 /// closes the connection.
 const LINGER_RFC7826: Duration = Duration::from_secs(10);
@@ -274,7 +278,15 @@ pub struct Rtsp2ServerTimings {
     pub continue_interval: Duration,
     /// How long the next part of a message may take before the connection is closed.
     pub message_timeout: Duration,
-    /// How long a connection that has no session may be silent before it is closed.
+    /// How long one message may take from its first byte to its last on a connection that has no
+    /// session (RFC 7826 §10.3: "completion of a message"), whatever the pace of its pieces. A
+    /// connection with a session keeps `message_timeout` alone. It should allow the largest message
+    /// the limits admit at the slowest pace the host serves: the preset assumes 1 KiB/s for 256 KiB.
+    pub message_limit: Duration,
+    /// How long a connection that has no session may go without a request that is let in before it
+    /// is closed (RFC 7826 §10.3), counted from the connection or its last such request, not from
+    /// its last byte. A message that is half received is not timed by this but by
+    /// [`message_timeout`](Self::message_timeout) between its pieces.
     pub linger: Duration,
     /// How long the client may take to answer a request of the server, from when the host
     /// [took it to write it](super::Server::poll), or to follow an interim answer
@@ -296,6 +308,7 @@ impl Rtsp2ServerTimings {
         Self {
             continue_interval: CONTINUE_INTERVAL_RFC7826,
             message_timeout: MESSAGE_TIMEOUT_RFC7826,
+            message_limit: MESSAGE_LIMIT_RFC7826,
             linger: LINGER_RFC7826,
             response_timeout: RESPONSE_TIMEOUT_RFC7826,
             response_limit: RESPONSE_LIMIT_RFC7826,
@@ -314,6 +327,13 @@ impl Rtsp2ServerTimings {
     #[must_use]
     pub const fn with_message_timeout(mut self, message_timeout: Duration) -> Self {
         self.message_timeout = message_timeout;
+        self
+    }
+
+    /// Replace [`Self::message_limit`].
+    #[must_use]
+    pub const fn with_message_limit(mut self, message_limit: Duration) -> Self {
+        self.message_limit = message_limit;
         self
     }
 
@@ -349,6 +369,7 @@ impl Rtsp2ServerTimings {
         let times = [
             (self.continue_interval, "continue_interval"),
             (self.message_timeout, "message_timeout"),
+            (self.message_limit, "message_limit"),
             (self.linger, "linger"),
             (self.response_timeout, "response_timeout"),
             (self.response_limit, "response_limit"),

@@ -913,3 +913,92 @@ fn n3_the_pushed_timeline_carries_the_medias_decode_times() {
     let timeline = list.multi.timeline.unwrap();
     assert_eq!(timeline.entries[0].t, Some(3_600_000));
 }
+
+const IRREGULAR_PIECES: [&[u8]; 7] = [b"a", b"bcd", b"", b"efghijk", b"l", b"mnopqrstuvw", b"xy"];
+
+fn growing_upload() -> (
+    Receiver,
+    dash_runtime::ingest::interface2::receiver::UploadId,
+    Vec<u8>,
+) {
+    let mut rx = receiver(rx_limits(), StoreFull::Refuse);
+    let id = rx.begin(ticket(&rx, "/live/s.m4s")).unwrap();
+    for piece in IRREGULAR_PIECES {
+        rx.append(id, Bytes::copy_from_slice(piece)).unwrap();
+    }
+    (rx, id, IRREGULAR_PIECES.concat())
+}
+
+/// A reader that starts at any offset, behind the end, on a boundary or past
+/// the end, is given the rest of the piece holding that byte.
+#[test]
+fn a_read_at_any_offset_gets_the_rest_of_its_piece() {
+    let (rx, _, body) = growing_upload();
+    let mut starts = vec![0usize];
+    for piece in IRREGULAR_PIECES.iter().filter(|p| !p.is_empty()) {
+        starts.push(starts.last().unwrap() + piece.len());
+    }
+    for offset in 0..=body.len() + 3 {
+        let got = rx.read_at("/live/s.m4s", offset).unwrap().bytes;
+        let end = starts.iter().copied().find(|&e| e > offset);
+        let want: &[u8] = match end {
+            Some(end) => &body[offset..end],
+            None => &[],
+        };
+        assert_eq!(&got[..], want, "offset {offset}");
+    }
+}
+
+/// A reader from the start, one behind the writer, takes the pieces in order,
+/// one per step, then waits.
+#[test]
+fn a_follower_from_the_start_takes_one_piece_per_step() {
+    use dash_runtime::ingest::interface2::receiver::{FollowCursor, Followed};
+    let (rx, id, _) = growing_upload();
+    let mut cursor = FollowCursor::new(id, 0);
+    for piece in IRREGULAR_PIECES.iter().filter(|p| !p.is_empty()) {
+        assert_eq!(
+            rx.follow("/live/s.m4s", &mut cursor),
+            Followed::Bytes(Bytes::copy_from_slice(piece))
+        );
+    }
+    assert_eq!(rx.follow("/live/s.m4s", &mut cursor), Followed::Waiting);
+}
+
+/// A reader ahead of every byte received waits; one that starts late is given
+/// the rest of the piece it lands in.
+#[test]
+fn a_follower_ahead_waits_and_one_starting_late_gets_the_rest() {
+    use dash_runtime::ingest::interface2::receiver::{FollowCursor, Followed};
+    let (rx, id, body) = growing_upload();
+    let mut ahead = FollowCursor::new(id, body.len() + 5);
+    assert_eq!(rx.follow("/live/s.m4s", &mut ahead), Followed::Waiting);
+    let mut late = FollowCursor::new(id, 6);
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut late),
+        Followed::Bytes(Bytes::from_static(b"ghijk"))
+    );
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut late),
+        Followed::Bytes(Bytes::from_static(b"l"))
+    );
+}
+
+/// A reader that fell behind while the upload finished is given what is
+/// left of the whole body.
+#[test]
+fn a_follower_behind_a_finished_upload_gets_the_rest_of_the_body() {
+    use dash_runtime::ingest::interface2::receiver::{FollowCursor, Followed};
+    let (mut rx, id, body) = growing_upload();
+    let mut cursor = FollowCursor::new(id, 0);
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut cursor),
+        Followed::Bytes(Bytes::from_static(b"a"))
+    );
+    rx.finish(id).unwrap();
+    assert_eq!(
+        rx.follow("/live/s.m4s", &mut cursor),
+        Followed::Bytes(Bytes::copy_from_slice(&body[1..]))
+    );
+    assert_eq!(rx.follow("/live/s.m4s", &mut cursor), Followed::Waiting);
+}
