@@ -232,9 +232,12 @@ may run ahead of the position reported with `Session::on_playback_position`.
   presentation's whole segment list at once.
 
 The measure and its hysteresis live in one place (`read_ahead.rs`) for every source: media time is
-the latest delivered presentation end minus the playback position, and bytes are the accepted body
-bytes attributed to delivered samples whose end is still ahead of that position (100 ms slices,
-so bytes the player has passed stop counting). A limit with no bound, or a zero bound, is
+the latest delivered presentation end minus the playback position, and bytes are the media the player
+has not passed yet, segments still arriving included. Playlists, answers and other bytes that are no
+media do not count. Unplayed media stays under the byte limit plus the requests or the access unit in
+flight, and a reader whose player has nothing left to play is never held: report the position of the
+frame on screen, the session asks for a wake (`Action::WakeAt`) if that was the last one. Only audio
+and video are measured, so a stream of data tracks alone is not paced. A limit with no bound, or a zero bound, is
 `Error::InvalidConfig(ConfigField::ReadAhead)`. UDP, RTP, SRT and RTMP are not paced: a slow host
 drops datagrams at the socket and `srt-runtime` bounds what it holds.
 

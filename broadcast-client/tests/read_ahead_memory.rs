@@ -232,3 +232,93 @@ fn a_big_ts_plays_in_bounded_memory_with_only_the_byte_cap() {
          (set READ_AHEAD_IGNORE_PAUSE to see the unbounded peak)"
     );
 }
+
+const TS_PACKET: usize = 188;
+const STREAM_BYTES: usize = 200 << 20;
+/// What a stream that never gives a sample may keep: far under the 200 MB sent, and under the
+/// demuxer's own ceilings.
+const NO_SAMPLE_BUDGET: usize = 16 << 20;
+
+fn packet(pid: u16, first: bool, counter: u8, payload: &[u8]) -> [u8; TS_PACKET] {
+    let mut packet = [0xFF; TS_PACKET];
+    let [high, low] = pid.to_be_bytes();
+    packet[0] = 0x47;
+    packet[1] = high | if first { 0x40 } else { 0 };
+    packet[2] = low;
+    packet[3] = 0x10 | (counter & 0x0F);
+    packet[4..4 + payload.len()].copy_from_slice(payload);
+    packet
+}
+
+/// The tables of the fixture, one start of a video PES, then only its continuation, without end.
+fn endless_pes() -> (Vec<u8>, Vec<u8>) {
+    let fixture = test_fixtures::read("ts/h264-aac-40s.ts");
+    let pid_of = |p: &[u8]| (u16::from(p[1] & 0x1F) << 8) | u16::from(p[2]);
+    let start = fixture
+        .chunks_exact(TS_PACKET)
+        .find(|p| p[1] & 0x40 != 0 && p.windows(4).any(|w| w == [0, 0, 1, 0xE0]))
+        .expect("a video PES");
+    let pid = pid_of(start);
+    let mut head = fixture[..2 * TS_PACKET].to_vec();
+    head.extend(start);
+    let from = start[3].wrapping_add(1);
+    let rest = (0..16)
+        .flat_map(|n| packet(pid, false, from.wrapping_add(n), &[0x55; 184]))
+        .collect();
+    (head, rest)
+}
+
+/// Bytes that give no sample never pause the reader (#5167): the player waits for what comes
+/// after them. Nothing of them is kept, or as much as the demuxer's own limits allow.
+#[test]
+fn a_stream_that_never_gives_a_sample_is_read_on_in_bounded_memory() {
+    let _window = WINDOW.lock().unwrap();
+    let null = packet(0x1FFF, false, 0, &[]).repeat(16);
+    let (head, pes) = endless_pes();
+    let cases = [
+        ("null packets", Vec::new(), null),
+        ("garbage", Vec::new(), vec![0xA5; 16 * TS_PACKET]),
+        ("a PES without end", head, pes),
+    ];
+    for (name, head, unit) in cases {
+        let chunk = unit.repeat(20);
+        let mut session = Session::open(
+            Url::parse("http://example.invalid/live.ts").unwrap(),
+            byte_capped(),
+            ts(0),
+        )
+        .unwrap();
+        let conn = loop {
+            match session.poll(ts(0)) {
+                Some(Action::HttpRequest { conn, .. }) => {
+                    let mut map = headers(0);
+                    map.remove(http::header::CONTENT_LENGTH);
+                    session.on_response(conn, http::StatusCode::OK, &map, ts(0));
+                    break conn;
+                }
+                Some(_) => {}
+                None => panic!("the session issues a request"),
+            }
+        };
+        A.reset();
+        let baseline = A.live();
+        session.on_data(conn, &head, ts(0));
+        let (mut sent, mut samples) = (0, 0);
+        while sent < STREAM_BYTES {
+            session.on_data(conn, &chunk, ts(0));
+            sent += chunk.len();
+            while let Some(action) = session.poll(ts(0)) {
+                assert!(
+                    !matches!(action, Action::PauseRead { .. }),
+                    "{name}: paused after {sent} bytes"
+                );
+            }
+            while let Some(event) = session.next_event() {
+                samples += usize::from(matches!(event, Event::Sample { .. }));
+            }
+        }
+        let held = A.peak().saturating_sub(baseline);
+        eprintln!("{name}: peak {held} bytes for {sent} sent, {samples} samples");
+        assert!(held < NO_SAMPLE_BUDGET, "{name}: {held} live bytes");
+    }
+}

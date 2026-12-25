@@ -15,17 +15,20 @@ use crate::support::rtsp_script::{self, Request, V1};
 
 const TICKS_PER_US: i128 = 27;
 const TS_PACKET: usize = 188;
-const TS_CHUNK: usize = 16 * 1024;
+const TS_CHUNK: usize = 87 * TS_PACKET;
 const TS_URL: &str = "http://origin.test/record.ts";
 const HLS_URL: &str = "http://origin.test/hls/index.m3u8";
 const DASH_URL: &str = "http://origin.test/dash/list.mpd";
 const SMOOTH_URL: &str = "http://origin.test/Manifest";
+const JUNK_BYTES: usize = 100 * 1024;
 /// One HLS segment: 835 TS packets, about five seconds of the 40 s fixture.
 const HLS_SEGMENT: usize = 835 * TS_PACKET;
 const STEP_US: u64 = 5_000;
 const PLAY_STEPS: usize = 12_000;
 /// A host that reports nothing more still wakes the session when it asks for it.
 const QUIET_US: u64 = 5_000_000;
+/// Short enough that 200 of them stay under the stall timers.
+const TICK_US: u64 = 20_000;
 
 fn ts(us: u64) -> Instant {
     Instant::from_micros(us)
@@ -45,6 +48,8 @@ struct Rig {
     chunk: usize,
     answer: Box<dyn FnMut(&str) -> Vec<u8>>,
     rtsp: Option<(String, String)>,
+    /// Where the interleaved media starts in what the RTSP server sends.
+    media_from: usize,
     sending: VecDeque<Sending>,
     paused: bool,
     media_requests: usize,
@@ -75,6 +80,7 @@ impl Rig {
             chunk,
             answer,
             rtsp: None,
+            media_from: 0,
             sending: VecDeque::new(),
             paused: false,
             media_requests: 0,
@@ -210,7 +216,9 @@ impl Rig {
             self.session.on_data(sending.conn, &piece, ts(self.now));
         }
         if end == sending.bytes.len() && self.rtsp.is_none() {
+            self.collect();
             self.session.on_closed(sending.conn, None, ts(self.now));
+            self.paused = false;
         } else {
             self.sending.push_back(sending);
         }
@@ -243,10 +251,12 @@ impl Rig {
     /// Let the clock run with nothing but the wakes the session asked for.
     fn wait(&mut self, us: u64) {
         let until = self.now + us;
-        while let Some(at) = self.wake.take().filter(|at| *at <= until) {
+        while let Some(at) = self.wake.filter(|at| *at <= until) {
+            self.wake = None;
             self.now = at;
             self.collect();
         }
+        self.now = until;
     }
 }
 
@@ -357,11 +367,34 @@ fn rtsp(version: &str, cap: u64, answers: usize) -> Rig {
     let answer = format!("{version} 200 OK\r\nCSeq: 99999\r\n\r\n");
     media.extend(answer.repeat(answers / answer.len()).bytes());
     media.extend(frames[half..].concat());
+    rig.media_from = rig.sending[0].bytes.len();
     rig.sending[0].bytes.extend(media);
     rig
 }
 
 impl Rig {
+    /// Put bytes that belong to no media, far more than the limit, in front of what a connection
+    /// sends next: null packets, or the answers to the keep-alives of a long pause.
+    fn junk_comes_next(&mut self) {
+        let Some(connection) = self.sending.front_mut() else {
+            return;
+        };
+        let (at, junk) = if let Some((version, _)) = &self.rtsp {
+            let mut frame = self.media_from;
+            while frame < connection.at {
+                let len = [connection.bytes[frame + 2], connection.bytes[frame + 3]];
+                frame += 4 + usize::from(u16::from_be_bytes(len));
+            }
+            let answer = format!("{version} 200 OK\r\nCSeq: 99999\r\n\r\n");
+            (frame, answer.repeat(JUNK_BYTES / answer.len()).into_bytes())
+        } else {
+            let mut null = [0xFF; TS_PACKET];
+            null[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+            (connection.at, null.repeat(JUNK_BYTES / TS_PACKET))
+        };
+        connection.bytes.splice(at..at, junk);
+    }
+
     /// Every answer up to the one to `PLAY` was read.
     fn session_plays(&self) -> bool {
         self.sending
@@ -462,14 +495,15 @@ fn a_last_position_just_short_of_the_end_never_leaves_a_reader_paused() {
         for short_of_the_end in [0, 1, 33 * 27_000] {
             let mut rig = open(20 * 1024);
             closed_gate(name, &mut rig);
+            rig.junk_comes_next();
             let (samples, requests) = (rig.samples, rig.media_requests);
             rig.report(rig.end - short_of_the_end);
-            rig.wait(QUIET_US);
             for _ in 0..200 {
+                rig.wait(TICK_US);
                 rig.send();
             }
             assert!(
-                rig.samples > samples || rig.media_requests > requests,
+                rig.samples > samples + 5 || rig.media_requests > requests,
                 "{name}: {short_of_the_end} ticks short of the end the source stays paused"
             );
         }
@@ -486,7 +520,7 @@ fn answers_in_the_socket_never_hold_an_rtsp_reader() {
     for version in versions {
         let cap = 12 * 1024;
         let mut plain = rtsp(version, cap, 0);
-        let mut delayed = rtsp(version, cap, 10 * 1024 * 1024 / 100);
+        let mut delayed = rtsp(version, cap, JUNK_BYTES);
         for _ in 0..PLAY_STEPS {
             plain.play();
             delayed.play();
