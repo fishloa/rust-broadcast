@@ -2,9 +2,10 @@ use std::hint::black_box;
 use std::time::{Duration, Instant};
 
 pub const SIZE_RATIO: usize = 16;
-pub const RATIO_LIMIT: u32 = 64;
-pub const ATTEMPTS: usize = 4;
-pub const SAMPLES: usize = 3;
+pub const RATIO_LIMIT: u32 = 40;
+pub const ATTEMPTS: usize = 3;
+pub const SMALL_SAMPLES: usize = 3;
+pub const LARGE_SAMPLES: usize = 2;
 pub const MIN_SMALL_TIME: Duration = Duration::from_millis(1);
 pub const MAX_DOUBLINGS: u32 = 12;
 
@@ -15,11 +16,21 @@ fn timed<S>(size: usize, setup: &mut impl FnMut(usize) -> S, work: &mut impl FnM
     started.elapsed()
 }
 
-fn best<S>(size: usize, setup: &mut impl FnMut(usize) -> S, work: &mut impl FnMut(S)) -> Duration {
-    (0..SAMPLES)
-        .map(|_| timed(size, setup, work))
-        .min()
-        .unwrap_or_default()
+fn best<S>(
+    size: usize,
+    samples: usize,
+    good_enough: Duration,
+    setup: &mut impl FnMut(usize) -> S,
+    work: &mut impl FnMut(S),
+) -> Duration {
+    let mut best = Duration::MAX;
+    for _ in 0..samples {
+        best = best.min(timed(size, setup, work));
+        if best < good_enough {
+            break;
+        }
+    }
+    best
 }
 
 /// Passes once one measurement pair at sizes `SIZE_RATIO` apart grows by less than
@@ -40,8 +51,15 @@ pub fn assert_linear<S>(
     let large = small.saturating_mul(SIZE_RATIO);
     let mut ratios = Vec::new();
     for _ in 0..ATTEMPTS {
-        let t_small = best(small, &mut setup, &mut work).max(Duration::from_nanos(1));
-        let t_large = best(large, &mut setup, &mut work);
+        let t_small = best(small, SMALL_SAMPLES, Duration::ZERO, &mut setup, &mut work)
+            .max(Duration::from_nanos(1));
+        let t_large = best(
+            large,
+            LARGE_SAMPLES,
+            t_small * RATIO_LIMIT,
+            &mut setup,
+            &mut work,
+        );
         let ratio = t_large.as_secs_f64() / t_small.as_secs_f64();
         if t_large < t_small * RATIO_LIMIT {
             return;

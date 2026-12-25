@@ -4,9 +4,9 @@ use hls_runtime::client::{ClientBounds, HlsClient, HlsClientConfig};
 use test_harness::growth::assert_linear;
 use url::Url;
 
-const URI_BYTES_PER_UNIT: usize = 16;
-const MAP_URI_BYTES_PER_UNIT: usize = 128;
-const MAPS: usize = 16;
+const URI_BYTES_PER_UNIT: usize = 1024;
+const MAP_URI_BYTES_PER_UNIT: usize = 512;
+const MAPS: usize = 4;
 
 fn warmed_client() -> HlsClient {
     let config = HlsClientConfig::new(
@@ -27,7 +27,7 @@ fn warmed_client() -> HlsClient {
 fn client_map_entry_lookup_uses_shared_handles() {
     assert_linear(
         "one shared map over n segments, map size and segments growing together",
-        250,
+        256,
         |size| {
             let uri = "a".repeat(size * URI_BYTES_PER_UNIT);
             let mut text = format!(
@@ -48,13 +48,13 @@ fn client_map_entry_lookup_uses_shared_handles() {
 #[test]
 fn client_compares_distinct_large_maps_once() {
     assert_linear(
-        "sixteen distinct large maps over n segments, map size and segments growing together",
-        250,
+        "four distinct large maps over n segments, map size and segments growing together",
+        256,
         |size| {
             let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:1\n");
             for index in 0..MAPS {
                 let mut uri = "a".repeat(size * MAP_URI_BYTES_PER_UNIT - 1);
-                uri.push(char::from(b'0' + index as u8));
+                uri.push(char::from(b'b' + u8::try_from(index).expect("map count")));
                 text.push_str(&format!("#EXT-X-MAP:URI=\"{uri}\"\n"));
                 for segment in 0..size / MAPS {
                     text.push_str(&format!("#EXTINF:1,\ns{index}-{segment}.m4s\n"));
