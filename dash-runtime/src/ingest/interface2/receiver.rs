@@ -569,6 +569,7 @@ struct Upload {
     id: UploadId,
     ticket: StoreTicket,
     pieces: Vec<Bytes>,
+    ends: Vec<usize>,
     length: usize,
     finished: Option<Bytes>,
 }
@@ -580,15 +581,12 @@ impl Upload {
         if let Some(body) = &self.finished {
             return body.slice(offset.min(body.len())..);
         }
-        let mut start = 0;
-        for piece in &self.pieces {
-            let end = start + piece.len();
-            if offset < end {
-                return piece.slice(offset - start..);
-            }
-            start = end;
-        }
-        Bytes::new()
+        let index = self.ends.partition_point(|&end| end <= offset);
+        let Some(piece) = self.pieces.get(index) else {
+            return Bytes::new();
+        };
+        let start = index.checked_sub(1).map_or(0, |before| self.ends[before]);
+        piece.slice(offset - start..)
     }
 }
 
@@ -966,6 +964,7 @@ impl Receiver {
                 id,
                 ticket,
                 pieces: Vec::new(),
+                ends: Vec::new(),
                 length: 0,
                 finished: None,
             },
@@ -992,6 +991,7 @@ impl Receiver {
         upload.length = length;
         if !bytes.is_empty() {
             upload.pieces.push(bytes);
+            upload.ends.push(length);
         }
         Ok(())
     }
@@ -1005,6 +1005,7 @@ impl Receiver {
         let path = self.upload_path(id).ok_or(Refusal::NotFound)?;
         let upload = self.uploads.get_mut(&path).ok_or(Refusal::NotFound)?;
         let pieces = std::mem::take(&mut upload.pieces);
+        upload.ends = Vec::new();
         let body = match pieces.as_slice() {
             [one] => one.clone(),
             _ => Bytes::from(pieces.concat()),
