@@ -320,7 +320,6 @@ impl Server {
         }
         entry.inlet.push(data);
         entry.heard_at = now;
-        entry.active_at = now;
         self.go_on(connection, now);
         let limit = self.config.limits.engine.transport.max_inbound_bytes;
         let limit = limit.saturating_mul(OVERRUN);
@@ -407,6 +406,9 @@ impl Server {
         };
         let is_over = |due: Option<Instant>| due.is_some_and(|due| due <= now);
         if is_over(entry.message_due(&timings)) {
+            return self.close(connection, ConnectionEnd::Incomplete, now);
+        }
+        if is_over(entry.message_limit_due(&timings)) {
             return self.close(connection, ConnectionEnd::Incomplete, now);
         }
         if is_over(entry.idle_due(&timings)) {
@@ -575,11 +577,17 @@ impl Server {
                     entry.is_drained = true;
                     entry.heard_at = now;
                 }
+                if !entry.inlet.is_in_a_message() {
+                    entry.message_began = None;
+                } else if entry.message_began.is_none() {
+                    entry.message_began = Some(now);
+                }
                 for session in core::mem::take(&mut entry.parked) {
                     self.count_time(session, now);
                 }
                 break;
             };
+            entry.message_began = None;
             self.take(connection, inflow, now);
         }
         self.regulate(connection, now);
@@ -738,6 +746,9 @@ impl Server {
             Work::AtHost(_) => return false,
         };
         let step = self.decide(ticket, &request, &requester, now);
+        if step.is_ok() {
+            self.note_admitted(connection, now);
+        }
         let reply = match step {
             Ok(Step::Reply(reply)) => reply,
             Ok(Step::Ask(ask, event)) => {
@@ -829,6 +840,14 @@ impl Server {
         self.events.push_back(event);
     }
 
+    /// A request of `connection` was let in: its linger runs from `now` (and from the answer, when the
+    /// host gives it later).
+    fn note_admitted(&mut self, connection: ConnectionId, now: Instant) {
+        if let Some(entry) = self.connections.get_mut(&connection) {
+            entry.active_at = now;
+        }
+    }
+
     /// Writes the final answer to a request that is out of the queue.
     fn answer(
         &mut self,
@@ -839,9 +858,6 @@ impl Server {
         now: Instant,
     ) {
         self.write(connection, echo, reply, closes.is_some(), now);
-        if let Some(entry) = self.connections.get_mut(&connection) {
-            entry.active_at = now;
-        }
         if let Some(reason) = closes {
             self.close(connection, reason, now);
         }
@@ -951,6 +967,7 @@ impl Server {
             let reply = Reply::new(StatusCode::SessionNotFound);
             let closes = waiting.closes;
             self.answer(ticket.connection, &waiting.echo, closes, reply, now);
+            self.note_admitted(ticket.connection, now);
             self.ready.push_back(ticket.connection);
         }
     }

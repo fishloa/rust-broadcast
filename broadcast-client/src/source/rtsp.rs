@@ -137,6 +137,7 @@ pub(crate) struct RtspSource {
     stale_replayed: bool,
     tracks: Vec<TrackInit>,
     reported_drops: BTreeSet<(usize, Option<String>)>,
+    reported_more_drops: usize,
     plan: Option<PlayPlan>,
     /// The session's damage policy, carried into every fresh client session.
     depa: Option<RtpStreamDepacketiser>,
@@ -253,6 +254,7 @@ impl RtspSource {
             stale_replayed: false,
             tracks: Vec::new(),
             reported_drops: BTreeSet::new(),
+            reported_more_drops: 0,
             plan: None,
             depa: None,
             aligner: TrackAligner::default(),
@@ -874,20 +876,31 @@ impl RtspSource {
             &self.request_url,
             content_base.as_deref(),
             self.max_tracks,
+            self.limits.max_sdp_bytes,
         );
         let ParsedSdp {
             plan,
             tracks,
             skipped,
+            skipped_more,
             unsupported_modes,
         } = match parsed {
             Ok(parsed) => parsed,
             Err(SdpError::Unparsable) => return false,
+            Err(SdpError::TooLarge { limit, size }) => {
+                self.events.push_back(Event::Error {
+                    kind: ErrorKind::SdpTooLarge { limit, size },
+                    fatal: true,
+                });
+                self.close();
+                return true;
+            }
             Err(SdpError::NothingPlayable {
                 skipped,
+                skipped_more,
                 unsupported_modes,
             }) => {
-                self.report_dropped(&skipped, &[]);
+                self.report_dropped(&skipped, skipped_more, &[]);
                 if let Some(first) = unsupported_modes.first() {
                     self.events.push_back(unsupported_mode_event(first, true));
                     self.close();
@@ -908,7 +921,7 @@ impl RtspSource {
                 return true;
             }
         };
-        self.report_dropped(&skipped, &unsupported_modes);
+        self.report_dropped(&skipped, skipped_more, &unsupported_modes);
         self.plan = Some(plan);
         self.tracks = tracks;
         self.begin_setups()
@@ -943,8 +956,10 @@ impl RtspSource {
     }
 
     /// One non-fatal `TrackDropped` for each section skipped and not reported
-    /// before, followed by its RTP mode when `modes` names it.
-    fn report_dropped(&mut self, skipped: &[SkippedMedia], modes: &[UnsupportedMode]) {
+    /// before, followed by its RTP mode when `modes` (in section order) names
+    /// it, and one summary counting the `more` sections skipped without a
+    /// report of their own.
+    fn report_dropped(&mut self, skipped: &[SkippedMedia], more: usize, modes: &[UnsupportedMode]) {
         let current: BTreeSet<(usize, Option<String>)> = skipped
             .iter()
             .map(|media| (media.media_index, media.codec.clone()))
@@ -972,11 +987,24 @@ impl RtspSource {
                 },
                 fatal: false,
             });
-            if let Some(mode) = modes.iter().find(|m| m.media_index == media.media_index) {
+            if let Ok(at) = modes.binary_search_by_key(&media.media_index, |m| m.media_index)
+                && let Some(mode) = modes.get(at)
+            {
                 self.events.push_back(unsupported_mode_event(mode, false));
             }
         }
         self.reported_drops = current;
+        if more > 0 && more != self.reported_more_drops {
+            self.events.push_back(Event::Damage(
+                broadcast_core::damage::Damage::new(
+                    broadcast_core::damage::DamageKind::TrackDropped,
+                    broadcast_core::damage::Severity::Degraded,
+                    "SDP media sections this session cannot play, not reported one by one",
+                )
+                .with_count(u64::try_from(more).unwrap_or(u64::MAX)),
+            ));
+        }
+        self.reported_more_drops = more;
     }
 
     /// The server refused media section `index`'s `SETUP`: that track is
@@ -1576,6 +1604,74 @@ mod tests {
             ),
         );
         assert_eq!(source.phase, Phase::Backoff(None));
+    }
+
+    #[test]
+    fn many_skipped_sections_are_reported_by_a_summary_past_the_track_limit() {
+        const SECTIONS: usize = 60_000;
+        const SECTION: &str =
+            "m=video 0 RTP/AVP 96\r\na=rtpmap:96 H265/90000\r\na=fmtp:96 tx-mode=MSST\r\n";
+        let mut sdp = String::from("v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n");
+        for _ in 0..SECTIONS {
+            sdp.push_str(SECTION);
+        }
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let limit = crate::test_support::DEFAULT_MAX_SDP_TRACKS;
+        let Err(SdpError::NothingPlayable {
+            skipped,
+            skipped_more,
+            unsupported_modes,
+        }) = parse_tracks(sdp.as_bytes(), &url, None, limit, sdp.len())
+        else {
+            panic!("nothing is playable");
+        };
+        assert_eq!(skipped.len(), limit);
+        assert_eq!(skipped_more, SECTIONS - limit);
+        assert_eq!(unsupported_modes.len(), limit);
+
+        let mut source = rtsp_source(&url);
+        source.events.clear();
+        source.report_dropped(&skipped, skipped_more, &unsupported_modes);
+        let events = source.events.len();
+        assert_eq!(events, limit * 3 + 1);
+        let summary = source
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Damage(damage) => damage.location().count(),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(summary, [(SECTIONS - limit) as u64]);
+    }
+
+    #[test]
+    fn an_sdp_over_the_limit_ends_the_attempt_with_a_permanent_error_naming_it() {
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        let mut source = rtsp_source(&url);
+        source.events.clear();
+        let limit = source.limits.max_sdp_bytes;
+        let body = vec![b'x'; limit + 1];
+        assert!(source.on_describe_ok(&body));
+        let errors: Vec<_> = source
+            .events
+            .iter()
+            .filter_map(|event| match event {
+                Event::Error { kind, fatal } => Some((kind.clone(), *fatal)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            errors,
+            [(
+                ErrorKind::SdpTooLarge {
+                    limit,
+                    size: limit + 1
+                },
+                true
+            )]
+        );
+        assert!(errors[0].0.is_permanent());
     }
 
     #[test]

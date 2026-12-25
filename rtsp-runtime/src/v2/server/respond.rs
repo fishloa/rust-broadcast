@@ -164,6 +164,7 @@ impl Server {
         }
         let closes = waiting.closes;
         self.answer(request.connection, &waiting.echo, closes, reply, now);
+        self.note_admitted(request.connection, now);
         self.ready.push_back(request.connection);
         self.run_ready(now);
         Ok(())
