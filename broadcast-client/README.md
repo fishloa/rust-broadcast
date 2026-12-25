@@ -55,8 +55,8 @@ RTP reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`) and the 
 
 A plain UDP datagram must be a whole number of 188-byte packets that each start with the sync byte; anything else is dropped and counted.
 RTP packets are put back in sequence order inside the window; a packet that does not arrive within `reorder_wait` (or a jump beyond the
-window) is counted lost, duplicates and late packets are dropped, and a new SSRC or a backward jump beyond the window restarts the sequence
-space with `Event::Discontinuity`. `Session::datagram_stats()` reads the counters. Silence is handled exactly as for TS-over-HTTP
+window) is counted lost, duplicates and late packets are dropped, a backward jump beyond the window restarts the sequence
+space with `Event::Discontinuity`, and a new SSRC does the same once it has proved itself (`UdpConfig::source`, a `rtp_packet::SourceLimits`: each other SSRC is held on its own probation, so a stray costs the followed source nothing and a restart is followed after `probation` packets; every packet of a source that is not followed is counted in `DatagramStats::late` and in a `Damage` naming how many). The wait, in packets of the sender, is `silence`: 128 packets are 5.1 s at 25 packets a second and 128 s at one a second, so a low-rate stream sets `silence` from its rate; it applies only when a source that was left comes back, a plain restart waits for its probation alone (`rtp_packet::SourceLimits` states the costs). `Session::datagram_stats()` reads the counters. Silence is handled exactly as for TS-over-HTTP
 (`Config::ts_http`): start timeout, `Starved`, `Status::Stalled`, rebind (a new `UdpBind` or `UdpConnect` after `Close`) and backoff.
 
 ## SRT

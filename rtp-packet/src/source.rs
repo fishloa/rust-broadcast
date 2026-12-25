@@ -83,7 +83,43 @@ const QUOTA_STEP: u32 = 2;
 /// this many.
 const TRIMMED_PART: usize = 2;
 
-/// The caller's bounds for a [`SourceSelector`].
+/// The caller's bounds for a [`SourceSelector`], and what each one costs.
+///
+/// A bound is counted in packets, so the wait it means in seconds is the packets
+/// divided by the packet rate of the source that is *sending* while the followed
+/// one is silent. Pick `silence` from the longest wait a stream may stand:
+/// `silence = seconds * packets per second`.
+///
+/// | packets per second | `silence` 128 | `silence` 32 |
+/// |---|---|---|
+/// | 1 (KLV, telemetry) | 128 s | 32 s |
+/// | 10 | 12.8 s | 3.2 s |
+/// | 25 (video, one packet a picture) | 5.1 s | 1.3 s |
+/// | 47 (AAC, 48 kHz) | 2.7 s | 0.7 s |
+/// | 1000 (a Transport Stream of 1.3 Mbit/s) | 0.13 s | 0.03 s |
+///
+/// **A plain restart** (a new SSRC where the old one stopped, no packet of the
+/// old one heard after) is followed after its first [`probation`](Self::probation)
+/// packets: one packet interval less than `probation` packets, whatever
+/// `silence` is. **The longer wait applies** only when a source that was left
+/// *comes back*, because both are then sending: the wait doubles at each such
+/// return, from the probation up to `silence` packets, and halves for every
+/// `silence` packets of the followed source in a row. A redundant sender that
+/// takes over every few minutes therefore costs the probation at each change
+/// when its runs are at least `silence` packets long. Sources that alternate
+/// faster than that, within `silence` packets, wait `silence` packets at every
+/// change. The memory of which sources were left holds the last
+/// [`candidates`](Self::candidates) of them; an older one is a new source again.
+///
+/// **A flood of different SSRCs** cannot grow the memory past
+/// [`candidates`](Self::candidates) sources and [`held_packets`](Self::held_packets)
+/// packets (at most 64 KiB each), and every packet it costs is counted in a
+/// [`Discarded`]. It can keep a real restart out for `silence` packets, no
+/// longer: when more than `candidates` sources send between two packets of the
+/// restart, the one with fewest packets is given up first, and that is the
+/// restart. After `silence` packets the one that sent most is followed, which may
+/// be one of the flood. Whoever can inject packets that way can do the same to
+/// any receiver that follows the SSRC of the first packet it hears.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
