@@ -591,8 +591,8 @@ impl Client {
             return Ok(None);
         };
         let mut context = RequestContext::new(pending.method.as_str(), pending.uri.as_str());
-        // No request of this client carries a body its `Authorization` covers: `auth` when offered,
-        // and an empty entity body when only `auth-int` is.
+        // This client passes no body: `auth` when it is offered, otherwise `auth-int` over an
+        // empty entity body.
         context.body = None;
         let value = authenticator.authorization(&context)?;
         let is_digest = value
