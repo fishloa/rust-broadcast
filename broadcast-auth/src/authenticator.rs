@@ -2,6 +2,7 @@
 
 use headers::{Authorization, Header};
 use http_auth::{ChallengeParser, DigestClient, PasswordClient, PasswordParams};
+use md5::Digest as _;
 
 use crate::credentials::Credentials;
 use crate::error::{Error, HttpAuthError, Result};
@@ -130,18 +131,43 @@ impl Authenticator {
                     .credentials
                     .username_password()
                     .expect("SchemeState::Password only paired with Basic/Digest credentials");
+                let body_hash = digest_body_hash(client, ctx.body);
                 client
                     .respond(&PasswordParams {
                         username,
                         password,
                         uri: ctx.uri,
                         method: ctx.method,
-                        body: ctx.body,
+                        body: body_hash.as_deref().map(str::as_bytes),
                     })
                     .map_err(|e| Error::ResponseCompute(HttpAuthError::new(e)))
             }
         }
     }
+}
+
+/// What `http-auth` must be given as the "body" so that its response is RFC 7616 §3.4.3's.
+///
+/// `http-auth` 0.1 takes `qop=auth-int` whenever it is given a body and the server offers it, and
+/// then hashes the body bytes it was given where the RFC wants `H(entity-body)` inside `H(A2)`
+/// (an empty body included, so even a bodyless request was refused). So: `None` (it answers
+/// `auth`) whenever the server offers `auth`; when only `auth-int` is offered, the lower-case hex
+/// of `H(entity-body)` (an absent body is empty), which `http-auth` then hashes into `A2` as the
+/// RFC writes it.
+fn digest_body_hash(client: &PasswordClient, body: Option<&[u8]>) -> Option<String> {
+    let PasswordClient::Digest(digest) = client else {
+        return None;
+    };
+    if digest.qop() & http_auth::digest::Qop::Auth {
+        return None;
+    }
+    let body = body.unwrap_or_default();
+    let hash = match DigestAlgorithm::of(digest)? {
+        DigestAlgorithm::Md5 => md5::Md5::digest(body).to_vec(),
+        DigestAlgorithm::Sha256 => sha2::Sha256::digest(body).to_vec(),
+        DigestAlgorithm::Sha512Trunc256 => sha2::Sha512_256::digest(body).to_vec(),
+    };
+    Some(broadcast_common::hex::hex_encode(&hash))
 }
 
 fn choose_client(

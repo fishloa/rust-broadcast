@@ -20,8 +20,9 @@ pub struct RequestContext<'a> {
     pub method: &'a str,
     /// The request URI, in the caller's protocol's own form.
     pub uri: &'a str,
-    /// The request body, needed only for Digest `qop=auth-int`. `Some(&[])`
-    /// for a bodyless request still lets `auth-int` be computed.
+    /// The request body, used only for Digest `qop=auth-int`, which the client answers only when
+    /// the server does not offer `auth` (RFC 7616 §3.4.3: `H(entity-body)` goes into `H(A2)`).
+    /// `None` and `Some(&[])` are both an empty body.
     pub body: Option<&'a [u8]>,
     /// Every request header, as `(name, value)` pairs — [`Self::header`]
     /// looks one up case-insensitively (header names are case-insensitive,

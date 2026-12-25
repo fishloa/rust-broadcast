@@ -3,6 +3,7 @@ mod basic_bearer;
 mod challenge;
 mod challenge_render;
 mod cookie_jar;
+mod digest_auth_int;
 mod digest_params;
 mod digest_username_ext;
 mod golden_wire;

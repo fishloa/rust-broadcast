@@ -1400,6 +1400,33 @@ mod tests {
         );
     }
 
+    // Issue #5152: a server offering `qop="auth,auth-int"` is answered with `auth`, for a request
+    // with a body (ANNOUNCE) as for one without.
+    #[test]
+    fn auth_and_auth_int_offered_is_answered_with_auth() {
+        fn wire(s: &str) -> Vec<u8> {
+            s.replace('\n', "\r\n").into_bytes()
+        }
+        let mut c =
+            crate::test_support::session().with_credentials(Credentials::new("admin", "12345"));
+        c.announce("rtsp://h/s", "v=0\r\ns=Test\r\n").unwrap();
+        let events = c
+            .handle_data_strict(&wire(
+                "RTSP/1.0 401 Unauthorized\nCSeq: 1\nWWW-Authenticate: Digest realm=\"cam\",nonce=\"abc123\",qop=\"auth,auth-int\"\n\n",
+            ))
+            .unwrap();
+        let retry = events
+            .into_iter()
+            .find_map(|e| match e {
+                ClientEvent::AuthRetry { request, .. } => Some(request),
+                _ => None,
+            })
+            .expect("expected an AuthRetry event");
+        let retry = String::from_utf8_lossy(&retry);
+        assert!(retry.contains("qop=auth,"), "{retry}");
+        assert!(!retry.contains("auth-int"), "{retry}");
+    }
+
     // Regression (audit run-09 W4): a server that rotates its Digest nonce
     // without `stale=true` must still get a correctly-signed retry on the
     // very next request, not one signed with the stale nonce. Before the fix,
