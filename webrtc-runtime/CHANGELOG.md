@@ -15,6 +15,7 @@ All notable changes to this crate will be documented in this file.
 ### Fixed
 
 - What a peer can have sent to addresses it only names is bounded (#5184): candidates that name one address are one check target, one budget holds for the session with its ICE restarts, and a remote ICE credential over 256 characters is refused (`MediaTransport::new`, `restart_ice`, `ice_fragment::validate_restart`). A request of 8.2 KB drew 454 KB of STUN checks at an address of the sender's choice.
+- `media::SocketDemux` keeps a session's current and previous ufrag instead of every one its ICE restarts introduced: 800000 restarts held 155 MB (#5184).
 - `MediaTransport` follows a controlling peer that nominates another candidate pair without an ICE restart, as browsers do on a network change: DTLS and SRTP move to the new address once it answered a check of ours and the peer no longer nominates the old one, also in the middle of a DTLS handshake. Datagrams from the new address were dropped until the session timed out.
 
 - `offer::ParsedOffer::parse` reads the `a=rtpmap` lines once instead of once for each payload type of the `m=` line (#5184): a 64 KiB offer made for it took 334 ms.
