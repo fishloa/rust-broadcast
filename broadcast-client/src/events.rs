@@ -1042,6 +1042,10 @@ pub enum Action {
     /// Call [`crate::Session::poll`] at or after the given host clock instant (`now`); the
     /// session drops a `WakeAt` whose time is not after the `now` of the poll that would
     /// return it, so a past value is never delivered.
+    ///
+    /// Several can be outstanding, and the session does not repeat one it announced. Keep each
+    /// until a poll at or after its time and sleep until the earliest; a host that keeps only the
+    /// latest can miss a timeout. A host clock coarser than nanoseconds rounds the time up.
     WakeAt(Instant),
 }
 
