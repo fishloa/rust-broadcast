@@ -418,6 +418,17 @@ pub enum ImageFinding {
         /// The field.
         field: crate::image::GainMapField,
     },
+    /// Children of the file-level `meta` past
+    /// [`Limits::max_structure_boxes`](crate::Limits::max_structure_boxes)
+    /// were skipped, not typed or kept; a rewrite does not contain them.
+    BoxesOverBudget {
+        /// The four-CC of the first child skipped.
+        box_type: [u8; crate::box_types::BOX_TYPE_SIZE],
+        /// The first skipped child's absolute byte offset in the file.
+        offset: u64,
+        /// The boxes skipped, the children and the boxes inside them.
+        skipped: u64,
+    },
 }
 
 impl ImageFinding {
@@ -439,6 +450,7 @@ impl ImageFinding {
             Self::UnrepresentableBox { .. } => "unrepresentable-box",
             Self::TrailingBytes { .. } => "trailing-bytes",
             Self::ExtraMetaBox { .. } => "extra-meta-box",
+            Self::BoxesOverBudget { .. } => "boxes-over-limit",
         }
     }
 }

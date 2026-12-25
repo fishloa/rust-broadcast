@@ -190,11 +190,82 @@ impl PlayPlan {
         sdp: &str,
         first_channel: u8,
         max_setups: usize,
+        select: impl FnMut(usize, &SdpMedia) -> bool,
+    ) -> Result<Self> {
+        Self::plan(
+            request_url,
+            content_base,
+            content_location,
+            SdpDescription::parse(sdp)?,
+            first_channel,
+            max_setups,
+            select,
+        )
+    }
+
+    /// Like [`from_describe`](Self::from_describe) for an SDP from outside: one over `max_sdp_bytes`
+    /// is [`Error::InvalidSdp`] ([`SdpParseError::TooLarge`](crate::error::SdpParseError::TooLarge))
+    /// before any of it is read.
+    ///
+    /// # Errors
+    ///
+    /// As for [`from_describe`](Self::from_describe), and over the limit.
+    pub fn from_describe_limited(
+        request_url: &url::Url,
+        content_base: Option<&str>,
+        content_location: Option<&str>,
+        sdp: &str,
+        first_channel: u8,
+        max_setups: usize,
+        max_sdp_bytes: usize,
+    ) -> Result<Self> {
+        Self::plan(
+            request_url,
+            content_base,
+            content_location,
+            SdpDescription::parse_limited(sdp, max_sdp_bytes)?,
+            first_channel,
+            max_setups,
+            |_, _| true,
+        )
+    }
+
+    /// [`from_describe_selecting`](Self::from_describe_selecting) over an SDP already parsed, for one
+    /// that came through [`SdpDescription::parse_limited`].
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InterleavedChannelExhausted`] and the errors of the request URL.
+    pub fn from_description(
+        request_url: &url::Url,
+        content_base: Option<&str>,
+        content_location: Option<&str>,
+        description: SdpDescription,
+        first_channel: u8,
+        max_setups: usize,
+        select: impl FnMut(usize, &SdpMedia) -> bool,
+    ) -> Result<Self> {
+        Self::plan(
+            request_url,
+            content_base,
+            content_location,
+            description,
+            first_channel,
+            max_setups,
+            select,
+        )
+    }
+
+    fn plan(
+        request_url: &url::Url,
+        content_base: Option<&str>,
+        content_location: Option<&str>,
+        description: SdpDescription,
+        first_channel: u8,
+        max_setups: usize,
         mut select: impl FnMut(usize, &SdpMedia) -> bool,
     ) -> Result<Self> {
         let request_url = broadcast_auth::strip_userinfo(request_url).map_err(Error::from)?;
-
-        let description = SdpDescription::parse(sdp)?;
 
         let aggregate = content_base
             .or(content_location)

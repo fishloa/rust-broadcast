@@ -331,3 +331,79 @@ fn a_second_open_segment_for_the_same_representation_is_refused() {
     s.abort_segment(h3).expect("abort");
     s.begin_segment("1", Some(3), None).unwrap();
 }
+
+fn samples_for_pieces(f: &Fixture, pieces: &[&[u8]]) -> Vec<Sample> {
+    let mut s = live(f);
+    let mut h = s.begin_segment("1", Some(1), None).unwrap();
+    for piece in pieces {
+        s.push_segment_bytes(&mut h, piece).unwrap();
+    }
+    s.finish_segment(h).unwrap();
+    video_samples(&drain(&mut s))
+}
+
+/// The video body with `free` boxes (8 bytes each) before each `styp` but the first.
+fn body_with_free_boxes(f: &Fixture, per_gap: usize) -> Vec<u8> {
+    const FREE: [u8; 8] = [0, 0, 0, 8, b'f', b'r', b'e', b'e'];
+    let all: Vec<u8> = f.video_chunks.concat();
+    let mut out = Vec::new();
+    let mut off = 0usize;
+    while off < all.len() {
+        let size =
+            u32::from_be_bytes([all[off], all[off + 1], all[off + 2], all[off + 3]]) as usize;
+        if off > 0 && &all[off + 4..off + 8] == b"styp" {
+            for _ in 0..per_gap {
+                out.extend_from_slice(&FREE);
+            }
+        }
+        out.extend_from_slice(&all[off..off + size]);
+        off += size;
+    }
+    out
+}
+
+/// One body cut in two at every byte gives what the whole body gives.
+#[test]
+fn a_body_cut_at_every_byte_gives_what_the_whole_body_gives() {
+    const FREE_PER_GAP: usize = 3;
+    let f = presentation();
+    let all = body_with_free_boxes(&f, FREE_PER_GAP);
+    let want = samples_for_pieces(&f, &[&all]);
+    assert_eq!(want.len(), 25);
+    for k in 0..=all.len() {
+        let got = samples_for_pieces(&f, &[&all[..k], &all[k..]]);
+        same(&got, &want, &format!("cut at {k}"));
+    }
+}
+
+/// One body cut into pieces of pseudo-random length gives what the whole body gives.
+#[test]
+fn a_body_cut_in_random_pieces_gives_what_the_whole_body_gives() {
+    const FREE_PER_GAP: usize = 40;
+    const SEEDS: u64 = 40;
+    const LCG_MUL: u64 = 6_364_136_223_846_793_005;
+    const LCG_ADD: u64 = 1_442_695_040_888_963_407;
+    const LCG_SHIFT: u32 = 33;
+    const MAX_PIECE: u64 = 700;
+    let f = presentation();
+    let all = body_with_free_boxes(&f, FREE_PER_GAP);
+    let want = samples_for_pieces(&f, &[&all]);
+    assert_eq!(want.len(), 25);
+    for seed in 0..SEEDS {
+        let mut state = seed;
+        let mut pieces: Vec<&[u8]> = Vec::new();
+        let mut at = 0usize;
+        while at < all.len() {
+            state = state.wrapping_mul(LCG_MUL).wrapping_add(LCG_ADD);
+            let len = 1 + ((state >> LCG_SHIFT) % MAX_PIECE) as usize;
+            let end = (at + len).min(all.len());
+            pieces.push(&all[at..end]);
+            at = end;
+        }
+        same(
+            &samples_for_pieces(&f, &pieces),
+            &want,
+            &format!("seed {seed}"),
+        );
+    }
+}

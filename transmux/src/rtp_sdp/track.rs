@@ -12,6 +12,7 @@ use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::nalu_types::HEVC_SPS_NUT;
+use std::collections::{HashMap, HashSet};
 
 /// `configurationVersion` of the placeholder `avcC` of a track whose parameter sets arrive in-band.
 const AVC_CONFIGURATION_VERSION: u8 = 1;
@@ -22,6 +23,8 @@ const UNKNOWN_DIMENSION: u16 = 0;
 const DEFAULT_CLOCK_RATE_HZ: u32 = 90_000;
 /// Highest RTP payload type in the static/dynamic range (RFC 3551 §6).
 const RTP_PAYLOAD_TYPE_MAX: u8 = 127;
+const ATTRIBUTE_RTPMAP: &str = "rtpmap";
+const ATTRIBUTE_FMTP: &str = "fmtp";
 const MEDIA_VIDEO: &str = "video";
 const MEDIA_AUDIO: &str = "audio";
 const ENCODING_H264: &str = "H264";
@@ -58,13 +61,67 @@ pub fn attribute_of_payload<'a>(
     name: &str,
     payload_type: &str,
 ) -> Option<&'a str> {
-    media.attribute_values(name).find(|value| {
-        value
-            .split_whitespace()
-            .next()
-            .and_then(|first| first.split(';').next())
-            == Some(payload_type)
-    })
+    media
+        .attribute_values(name)
+        .find(|value| payload_token(value) == Some(payload_type))
+}
+
+fn payload_token(value: &str) -> Option<&str> {
+    value
+        .split_whitespace()
+        .next()
+        .and_then(|first| first.split(';').next())
+}
+
+#[derive(Default)]
+struct PayloadEntry<'a> {
+    rtpmap: Option<&'a str>,
+    fmtp: Option<&'a str>,
+}
+
+struct PayloadAttributes<'a>(HashMap<&'a str, PayloadEntry<'a>>);
+
+impl<'a> PayloadAttributes<'a> {
+    fn of(media: &'a SdpMedia) -> Self {
+        let mut map: HashMap<&'a str, PayloadEntry<'a>> = HashMap::new();
+        for attribute in &media.attributes {
+            let Some(value) = attribute.value.as_deref() else {
+                continue;
+            };
+            let Some(token) = payload_token(value) else {
+                continue;
+            };
+            let is_rtpmap = match attribute.name.as_str() {
+                ATTRIBUTE_RTPMAP => true,
+                ATTRIBUTE_FMTP => false,
+                _ => continue,
+            };
+            let entry = map.entry(token).or_default();
+            let slot = if is_rtpmap {
+                &mut entry.rtpmap
+            } else {
+                &mut entry.fmtp
+            };
+            slot.get_or_insert(value);
+        }
+        Self(map)
+    }
+
+    fn rtpmap(&self, payload_type: &str) -> Option<&'a str> {
+        self.0.get(payload_type).and_then(|entry| entry.rtpmap)
+    }
+
+    fn fmtp(&self, payload_type: &str) -> Option<&'a str> {
+        self.0.get(payload_type).and_then(|entry| entry.fmtp)
+    }
+}
+
+fn distinct_payload_types(media: &SdpMedia) -> impl Iterator<Item = &str> {
+    let mut seen = HashSet::new();
+    media
+        .formats
+        .split_whitespace()
+        .filter(move |payload_type| seen.insert(*payload_type))
 }
 
 /// The encoding name of an `a=rtpmap:<pt> <encoding name>/<clock rate>[/<parameters>]` value
@@ -206,23 +263,32 @@ fn h265_unsupported_mode(fmtp: &str) -> Option<UnsupportedRtpMode> {
 /// listed payload type of a played codec whose `a=fmtp` states one. `None` for a playable section
 /// and for one that is not playable for another reason.
 pub fn unsupported_rtp_mode(media: &SdpMedia) -> Option<UnsupportedRtpMode> {
-    if sdp_track(media).is_some() || media.media_type.as_str() != MEDIA_VIDEO {
+    if media.media_type.as_str() != MEDIA_VIDEO {
         return None;
     }
-    media.formats.split_whitespace().find_map(|payload_type| {
-        attribute_of_payload(media, "rtpmap", payload_type)
+    let attributes = PayloadAttributes::of(media);
+    if first_playable(media, &attributes).is_some() {
+        return None;
+    }
+    distinct_payload_types(media).find_map(|payload_type| {
+        attributes
+            .rtpmap(payload_type)
             .and_then(rtpmap_encoding_name)
             .filter(|name| name.eq_ignore_ascii_case(ENCODING_H265))?;
-        h265_unsupported_mode(attribute_of_payload(media, "fmtp", payload_type)?)
+        h265_unsupported_mode(attributes.fmtp(payload_type)?)
     })
 }
 
-fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
+fn track_of_payload(
+    media: &SdpMedia,
+    attributes: &PayloadAttributes<'_>,
+    payload_type: &str,
+) -> Option<SdpTrack> {
     use crate::rtp::RtpMediaKind;
     use rtp_packet::payload::aac::{INDEX_DELTA_LENGTH, INDEX_LENGTH, SIZE_LENGTH};
 
-    let fmtp = attribute_of_payload(media, "fmtp", payload_type);
-    let rtpmap = attribute_of_payload(media, "rtpmap", payload_type);
+    let fmtp = attributes.fmtp(payload_type);
+    let rtpmap = attributes.rtpmap(payload_type);
     let encoding = rtpmap.and_then(rtpmap_encoding_name);
     let rtpmap_present = rtpmap.is_some();
     let parsed_clock = rtpmap.and_then(rtpmap_clock_rate);
@@ -351,10 +417,12 @@ fn track_of_payload(media: &SdpMedia, payload_type: &str) -> Option<SdpTrack> {
 /// §4.1 default of 0 would make every AU after the first in a packet 13 bits wide, which the
 /// depacketiser's 16-bit AU headers cannot read). `None` when no listed payload type is playable.
 pub fn sdp_track(media: &SdpMedia) -> Option<SdpTrack> {
-    media
-        .formats
-        .split_whitespace()
-        .find_map(|payload_type| track_of_payload(media, payload_type))
+    first_playable(media, &PayloadAttributes::of(media))
+}
+
+fn first_playable(media: &SdpMedia, attributes: &PayloadAttributes<'_>) -> Option<SdpTrack> {
+    distinct_payload_types(media)
+        .find_map(|payload_type| track_of_payload(media, attributes, payload_type))
 }
 
 #[cfg(test)]
@@ -544,5 +612,55 @@ mod tests {
         ));
         let track = sdp_track(&m).unwrap();
         assert_eq!(track.payload_type, None);
+    }
+
+    #[test]
+    fn the_first_matching_attribute_wins_and_the_token_ends_at_a_semicolon() {
+        let m = media(
+            "m=video 0 RTP/AVP 96 x\r\na=rtpmap:96 H264/90000\r\na=rtpmap:96 H265/90000\r\n\
+             a=fmtp:96;extra packetization-mode=1\r\na=fmtp:96 packetization-mode=5\r\n\
+             a=rtpmap:x H264/90000\r\n",
+        );
+        for name in ["rtpmap", "fmtp"] {
+            for token in ["96", "x", "97", ""] {
+                assert_eq!(
+                    PayloadAttributes::of(&m)
+                        .0
+                        .get(token)
+                        .and_then(|e| { if name == "rtpmap" { e.rtpmap } else { e.fmtp } }),
+                    attribute_of_payload(&m, name, token),
+                    "{name} {token}"
+                );
+            }
+        }
+        assert_eq!(
+            attribute_of_payload(&m, "rtpmap", "96"),
+            Some("96 H264/90000")
+        );
+        assert_eq!(
+            attribute_of_payload(&m, "fmtp", "96"),
+            Some("96;extra packetization-mode=1")
+        );
+        assert_eq!(first_encoding_name(&m), Some("H264"));
+    }
+
+    #[test]
+    fn a_hostile_section_costs_work_in_proportion_to_its_size() {
+        const ENTRIES: usize = 100_000;
+        let mut body = String::from("m=video 0 RTP/AVP");
+        for pt in 0..ENTRIES {
+            body.push_str(&format!(" {}", 1000 + pt));
+        }
+        body.push_str(" 96 96 96\r\n");
+        for pt in 0..ENTRIES {
+            body.push_str(&format!("a=rtpmap:{} MPV/90000\r\n", 1000 + pt));
+        }
+        body.push_str("a=rtpmap:96 H264/90000\r\n");
+        let m = media(&body);
+        let started = std::time::Instant::now();
+        let track = sdp_track(&m).unwrap();
+        assert_eq!(track.payload_type, Some(96));
+        assert!(unsupported_rtp_mode(&m).is_none());
+        assert!(started.elapsed() < std::time::Duration::from_secs(10));
     }
 }
