@@ -208,9 +208,9 @@ impl Server {
     }
 
     /// When the client showed last that it is there (RFC 7826 §10.5): by a request that names the
-    /// session, by RTCP inside its connection, or by [`mark_alive`](Self::mark_alive). Its time is
-    /// counted from then, or from the last time when it was not counted at all: while the session plays
-    /// over a connection that is there, and while the host owes it an answer.
+    /// session, by RTCP inside its connection, or by [`mark_alive`](Self::mark_alive). When its time was
+    /// up and [media had gone out](Self::send_rtp) that stands in for one, or when the host has answered
+    /// it, that is the time given here.
     #[must_use]
     pub fn last_heard(&self, session: SessionHandle) -> Option<Instant> {
         Some(self.sessions.get(&session)?.heard_at)
@@ -478,13 +478,12 @@ impl Server {
                 self.hear(*session, now);
             }
         }
-        let mut touched = BTreeSet::new();
         let detached: BTreeSet<_> = entry.channels.values().copied().collect();
         for stream in detached {
             let Some(session) = self.streams.get(&stream).copied() else {
                 continue;
             };
-            touched.insert(session);
+            self.credit_media(session, now);
             let streams = self.sessions.get_mut(&session).map(|s| &mut s.streams);
             let mut streams = streams.into_iter().flatten();
             if let Some(entry) = streams.find(|entry| entry.handle == stream) {
@@ -502,9 +501,6 @@ impl Server {
             if let Some(session) = self.sessions.get_mut(session) {
                 session.pipeline = None;
             }
-        }
-        for session in touched {
-            self.count_time(session, now);
         }
     }
 
@@ -1037,6 +1033,11 @@ impl Server {
     // --- Media --------------------------------------------------------------
 
     /// Sends one RTP packet inside the connection the stream was set up over (RFC 7826 §14).
+    ///
+    /// When every stream of the session goes that way, media that goes out keeps the session although
+    /// the client says nothing, one session timeout longer each time. What is behind that is that TCP
+    /// fails when the client has gone, and only the host sees that: **it has to close a connection that
+    /// takes no data**, or a client that has gone keeps its session for as long as there is media.
     ///
     /// # Errors
     /// [`ServerError::NotPlaying`] outside of the Play state, [`ServerError::NoChannel`] for a stream

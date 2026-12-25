@@ -53,6 +53,12 @@ pub struct Stream {
     pub carrier: Option<Carrier>,
 }
 
+impl Stream {
+    pub fn is_carried(&self) -> bool {
+        matches!(self.carrier, Some(Carrier::On(_)))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Carrier {
     On(u64),
@@ -71,8 +77,8 @@ pub struct Session {
     pub media: Formats,
     /// §10.5: since when nobody was heard of, in seconds.
     pub silent_since: u64,
-    /// The client was told that the media has ended.
-    pub has_ended: bool,
+    /// Media went out over a connection since the time was last looked at.
+    pub has_media: bool,
     /// The host has a question about it.
     pub is_busy: bool,
     /// The connection on which its time ran out while the server had not read everything on it.
@@ -83,15 +89,18 @@ pub struct Session {
 const TIMEOUT: u64 = 60;
 
 impl Session {
-    /// The design: the time of a session does not count while it plays over a connection that is there.
-    fn is_carried(&self) -> bool {
-        let on = |stream: &Stream| matches!(stream.carrier, Some(Carrier::On(_)));
-        self.state == State::Play && !self.has_ended && self.streams.iter().any(on)
+    /// The design: media that goes out stands in for a sign of life, once, if all the session has goes
+    /// over connections that are there.
+    pub fn credit_media(&mut self, clock: u64) {
+        let is_carried = self.state == State::Play && self.streams.iter().all(Stream::is_carried);
+        if core::mem::take(&mut self.has_media) && is_carried {
+            self.is_heard(clock);
+        }
     }
 
-    /// Nor while the client waits for the server.
+    /// The time does not count while the client waits for the server.
     pub fn is_excused(&self) -> bool {
-        self.is_busy || self.is_carried() || self.parked_on.is_some()
+        self.is_busy || self.parked_on.is_some()
     }
 
     pub fn is_heard(&mut self, clock: u64) {
@@ -425,7 +434,7 @@ impl Model {
                     made_on: Some(connection),
                     media: request.media,
                     silent_since: self.clock,
-                    has_ended: false,
+                    has_media: false,
                     is_busy: false,
                     parked_on: None,
                 };
@@ -492,13 +501,16 @@ impl Model {
             "PLAY" => State::Play,
             _ => State::Ready,
         };
-        entry.has_ended = false;
         expected(200, named)
     }
 
     pub fn close(&mut self, connection: u64) {
         self.pipelines.retain(|(on, ..), _| *on != connection);
         for session in self.sessions.values_mut() {
+            let mut carriers = session.streams.iter().map(|stream| stream.carrier);
+            if carriers.any(|carrier| carrier == Some(Carrier::On(connection))) {
+                session.credit_media(self.clock);
+            }
             let was_excused = session.is_excused();
             if session.connection == Some(connection) {
                 if self.behind.contains(&connection) {
@@ -537,6 +549,10 @@ impl Model {
             .collect();
         for number in over {
             let session = self.sessions.get_mut(&number).unwrap();
+            session.credit_media(self.clock);
+            if session.silent_since == self.clock {
+                continue;
+            }
             // The design: a sign of life may be in what was not read.
             session.parked_on = session.connection.filter(|on| self.behind.contains(on));
             if session.parked_on.is_none() {
@@ -1052,6 +1068,23 @@ impl World {
         self.check_states();
     }
 
+    /// The host sends a packet of each stream it can, over the connection it was set up on.
+    fn send_media(&mut self) {
+        for session in self.bench.server.sessions().collect::<Vec<_>>() {
+            let id = self.bench.server.session_id(session).unwrap().to_string();
+            let number = self.ids.iter().position(|known| *known == id).unwrap();
+            for (stream, _) in self.bench.server.streams(session) {
+                if self.bench.server.send_rtp(stream, b"media").is_ok() {
+                    let session = self.model.sessions.get_mut(&number).unwrap();
+                    assert_eq!(session.state, State::Play);
+                    session.has_media = true;
+                }
+            }
+        }
+        self.bench.drop_written();
+        self.log.push("media".to_owned());
+    }
+
     /// Time passes: connections without a session go, and sessions without a client.
     fn wait(&mut self) {
         let time = [1, 9, 29, 30, 59, 60][self.random.below(6)];
@@ -1081,7 +1114,12 @@ fn server_and_model_agree_after_every_step() {
         for _ in 0..STEPS {
             match world.random.below(20) {
                 0 => world.close(),
-                1 => world.wait(),
+                1 => {
+                    if world.random.one_in(2) {
+                        world.send_media();
+                    }
+                    world.wait();
+                }
                 _ => world.exchange(),
             }
         }
@@ -1448,6 +1486,42 @@ fn a_client_that_reconnects_keeps_its_session() {
     let of_server = pair.bench.server.sessions().next().unwrap();
     assert_eq!(pair.bench.server.connection(of_server), Some(conn(2)));
     pair.check(&[session]);
+}
+
+/// The client says that it is there while it plays inside the connection too, so our two halves do not
+/// need the media for it: not when the host has none to send, and not for a stream of its own.
+#[test]
+fn the_client_keeps_a_session_that_plays_without_media() {
+    for has_media in [false, true] {
+        let mut pair = Pair::new(super::bench::config());
+        let now = pair.bench.now;
+        let session = pair.client.open(Startup::Pipelined).unwrap();
+        pair.client
+            .setup(session, &uri(&track(0)), host::interleaved(0), now)
+            .unwrap();
+        pair.client
+            .play(session, &uri(MOVIE), PlayRequest::new(), now)
+            .unwrap();
+        pair.settle();
+        let of_server = pair.bench.server.sessions().next().unwrap();
+        let stream = pair.bench.server.streams(of_server)[0].0;
+        let mut heard = BTreeSet::new();
+        for _ in 0..600 {
+            if has_media {
+                pair.bench.server.send_rtp(stream, b"media").unwrap();
+            }
+            pair.bench.wait(Duration::from_secs(1));
+            pair.client.on_deadline(pair.bench.now).unwrap();
+            for _ in 0..3 {
+                pair.flow(usize::MAX);
+            }
+            heard.extend(pair.bench.server.last_heard(of_server));
+        }
+        pair.check(&[session]);
+        assert_eq!(pair.client.state(session), Some(SessionState::Play));
+        // One about every half of the 60 seconds.
+        assert!((19..=22).contains(&heard.len()), "{heard:?}");
+    }
 }
 
 #[test]

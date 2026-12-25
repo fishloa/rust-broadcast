@@ -19,8 +19,8 @@ use super::client_model::Random;
 use super::host::{self, Sent};
 use super::server_asks::{at_once, elsewhere, ended, slower, updated};
 use super::server_model::{
-    FORMATS, Fault, Media, Model, Mood, Naming, Request, State, TRACKS, Uri, host_answer, runs,
-    small_config,
+    FORMATS, Fault, Media, Model, Mood, Naming, Request, State, Stream, TRACKS, Uri, host_answer,
+    runs, small_config,
 };
 
 const STEPS: usize = 250;
@@ -596,6 +596,7 @@ impl World {
     /// The client will not know what the server has said here.
     fn never_arrives(&mut self, bytes: &[u8]) {
         match id_in(bytes) {
+            _ if bytes.starts_with(b"$") => {}
             Some(id) => drop(self.uncertain.insert(id)),
             None if bytes.starts_with(b"RTSP/") => {}
             None => {
@@ -806,9 +807,13 @@ impl World {
             }
             return;
         };
-        self.say(format!("to the client: {}", first_line(&bytes)));
         let now = self.bench.now;
         self.client.on_data(&bytes, now).unwrap();
+        if bytes.starts_with(b"$") {
+            self.say("media to the client");
+            return self.collect(None);
+        }
+        self.say(format!("to the client: {}", first_line(&bytes)));
         if bytes.starts_with(b"RTSP/") {
             let got = read_all(&bytes).0.remove(0);
             if got.status != 100 {
@@ -1099,11 +1104,7 @@ impl World {
             if let Some(session) = self.referee.model.sessions.get_mut(&at)
                 && which == 0
             {
-                let was_excused = session.is_excused();
-                session.has_ended = true;
-                if was_excused && !session.is_excused() {
-                    session.silent_since = clock;
-                }
+                session.credit_media(clock);
             }
         }
         self.collect(None);
@@ -1115,6 +1116,23 @@ impl World {
         // The numbers of a connection count from 0 (§18.20).
         let cseq = line.next_cseq();
         line.asked.insert(cseq, (asked, session, clock));
+    }
+
+    /// The host sends a packet of every stream that plays, which the client only counts.
+    fn send_media(&mut self) {
+        for session in self.bench.server.sessions().collect::<Vec<_>>() {
+            let id = self.bench.server.session_id(session).unwrap().to_string();
+            let at = self.referee.number(&id).unwrap();
+            for (stream, _) in self.bench.server.streams(session) {
+                let sent = self.bench.server.send_rtp(stream, b"media").is_ok();
+                let session = self.referee.model.sessions.get_mut(&at).unwrap();
+                let is_there = session.streams.iter().any(Stream::is_carried);
+                assert!(!sent || session.state == State::Play && is_there);
+                session.has_media |= sent;
+            }
+        }
+        self.count("media");
+        self.collect(None);
     }
 
     /// Time passes, in whole seconds, and each side is woken when it wants to be and not before.
@@ -1279,6 +1297,7 @@ impl World {
                 self.pass(seconds);
             }
             94 if self.random.one_in(4) => self.cut(),
+            94 => self.send_media(),
             95..=96 => self.connect(),
             97 => self.settle(),
             _ => {}

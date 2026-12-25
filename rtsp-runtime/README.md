@@ -262,7 +262,7 @@ The server asks its client too. Each request has one outcome, `ServerEvent::Answ
 
 The constructors take the headers RFC 7826 makes mandatory. A request goes out over the connection that named the session last, at once or never: without one the call fails and nothing is sent later (§10.2). How many may be unanswered (`max_unanswered_requests_per_session`) and for how long (`response_timeout`) is the caller's.
 
-A session ends (`SessionEnd::TimedOut`) when its client gives no sign of life for the timeout of `ServerConfig::with_session_timeout`, 60 seconds without one, and `Rtsp2ServerTimings::session_grace`. A request that names the session is a sign of life, and so is RTCP on its interleaved channel; report RTCP over UDP with `Server::mark_alive`. The time does not count while the session plays over a connection that is there, nor while the host owes the client an answer. A host whose media ends should say so (`Notice::end_of_stream`): then the time counts again.
+A session ends (`SessionEnd::TimedOut`) when its client gives no sign of life for the timeout of `ServerConfig::with_session_timeout`, 60 seconds without one, and `Rtsp2ServerTimings::session_grace`. A request that names the session is a sign of life, and so is RTCP on its interleaved channel; report RTCP over UDP with `Server::mark_alive`. Media that goes out through `Server::send_rtp` stands in for one when every stream of the session is interleaved; a stream over UDP, or a host that sends nothing, needs the client. So a host has to close a connection that takes no data: only it sees that. The time does not count while the host owes the client an answer.
 
 Missing: SRTP and MIKEY, as in the client, and GET_PARAMETER, SET_PARAMETER and OPTIONS from the server to the client.
 

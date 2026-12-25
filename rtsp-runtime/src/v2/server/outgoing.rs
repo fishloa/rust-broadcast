@@ -154,14 +154,13 @@ impl Server {
             }
             match (news, &mut entry.played) {
                 (News::Scale { scale, .. }, Some(played)) => played.scale = *scale,
-                (News::EndOfStream { .. }, _) if is_whole => {
-                    entry.has_ended = true;
-                    entry.has_sent = false;
-                }
                 _ => {}
             }
         }
-        self.count_time(session, now);
+        // From here on it is what the client does that counts.
+        if is_whole && matches!(news, News::EndOfStream { .. }) {
+            self.credit_media(session, now);
+        }
         Ok(request)
     }
 

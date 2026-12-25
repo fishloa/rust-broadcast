@@ -1,8 +1,10 @@
 //! How long a session lasts without its client (RFC 7826 §10.5).
 //!
-//! A sign of life is a request that names the session, from the time it arrives, and RTCP. The time
-//! does not count while the server is the one that keeps the client waiting, nor while the session plays
-//! over its connection: TCP says by itself when the client has gone. It starts anew afterwards.
+//! A sign of life is a request that names the session, from the time it arrives, and RTCP. Media that
+//! goes out inside the connection stands in for one, when all of the session goes that way: TCP fails
+//! when nobody takes it. It does so once for each lifetime in which some went out, so a session without
+//! media has no excuse. The time does not count while the server is the one that keeps the client
+//! waiting. It starts anew afterwards.
 
 use broadcast_core::stage::Instant;
 
@@ -19,13 +21,21 @@ impl Server {
         self.count_time(session, now);
     }
 
+    /// Lets the media that went out so far count, before something changes about where it goes.
+    pub(super) fn credit_media(&mut self, session: SessionHandle, now: Instant) {
+        let entry = self.sessions.get_mut(&session);
+        if entry.is_some_and(super::session::Session::take_media) {
+            self.hear(session, now);
+        }
+    }
+
     /// Brings the timer of a session up to date with what has changed about it.
     pub(super) fn count_time(&mut self, session: SessionHandle, now: Instant) {
         let lifetime = self.config.session_lifetime();
         let Some(entry) = self.sessions.get_mut(&session) else {
             return;
         };
-        let does_count = entry.busy.is_none() && (entry.has_ended || !entry.is_carried());
+        let does_count = entry.busy.is_none();
         if does_count && entry.due.is_none() {
             entry.heard_at = entry.heard_at.max(now);
         }
@@ -43,8 +53,7 @@ impl Server {
             self.expiries.retain(|(_, key)| *key != session);
             return;
         };
-        // The media goes on after the end was told.
-        if entry.is_carried() && core::mem::take(&mut entry.has_sent) {
+        if entry.take_media() {
             return self.hear(session, now);
         }
         let connection = entry

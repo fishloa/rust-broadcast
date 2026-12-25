@@ -6,7 +6,7 @@ use core::time::Duration;
 use broadcast_core::stage::Instant;
 use rtsp_runtime::v2::{
     ConnectionEnd, DeltaSeconds, DescribeAnswer, Rtsp2ServerTimings, ServerConfig, ServerEvent,
-    SessionEnd, SessionHandle, SessionState,
+    SessionEnd, SessionHandle, SessionState, StreamHandle,
 };
 
 use super::bench::{
@@ -17,6 +17,7 @@ use super::server_asks::ended;
 const TIMEOUT: Duration = Duration::from_secs(40);
 const GRACE: Duration = Duration::from_secs(5);
 const MOMENT: Duration = Duration::from_nanos(1);
+const TCP: &str = "RTP/AVP/TCP;unicast;interleaved=0-1";
 const UDP: &str = "RTP/AVP;unicast;dest_addr=\":4000\"/\":4001\"";
 
 fn bench_with(limits: rtsp_runtime::v2::Rtsp2ServerLimits, grace: Duration) -> Bench {
@@ -183,40 +184,124 @@ fn the_host_can_say_that_the_client_is_there() {
     assert!(bench.server.mark_alive(session, bench.now).is_err());
 }
 
-/// The design: a session whose media goes over a connection that is there does not end while it plays.
-/// Over UDP it does, and so it does in Ready. After a PAUSE the time starts.
+const PACKET: Duration = Duration::from_secs(20);
+
+impl Bench {
+    /// Time passes, and a packet of `stream` goes out every 20 seconds.
+    fn stream_for(&mut self, stream: StreamHandle, packets: usize) {
+        for _ in 0..packets {
+            self.server.send_rtp(stream, b"media").unwrap();
+            self.drop_written();
+            self.wait(PACKET);
+        }
+    }
+
+    fn first_stream(&self, session: SessionHandle) -> StreamHandle {
+        self.server.streams(session)[0].0
+    }
+
+    /// Two streams in Play, each over the transport given for it.
+    fn playing_over(&mut self, transports: [&str; 2]) -> SessionHandle {
+        let id = self.ask(1, &setup(0, transports[0]));
+        let id = id.session().unwrap().to_owned();
+        let more = setup(1, transports[1]) + &format!("Session: {id}\n");
+        assert_eq!(self.ask(1, &more).status, 200);
+        assert_eq!(self.ask(1, &request("PLAY", MOVIE, &id)).status, 200);
+        self.seen.clear();
+        self.server.sessions().last().unwrap()
+    }
+}
+
+/// The design: while media goes out inside the connection the session stays. After a PAUSE it has the
+/// time from the PAUSE, whatever was sent before.
 #[test]
-fn a_session_that_plays_over_its_connection_does_not_end() {
-    let long = Duration::from_secs(100_000);
+fn media_inside_the_connection_keeps_a_session() {
     let mut bench = bench();
-    let (session, id) = bench.playing(1, 1);
-    assert_eq!(bench.server.next_deadline(), None);
-    let stream = bench.server.streams(session)[0].0;
-    bench.server.send_rtp(stream, b"media").unwrap();
-    bench.received(1);
-    bench.wait(long);
+    let (session, id) = bench.playing(1, 2);
+    let stream = bench.first_stream(session);
+    bench.stream_for(stream, 1_000);
     assert_eq!(bench.server.state(session), Some(SessionState::Play));
     assert_eq!(bench.ask(1, &request("PAUSE", MOVIE, &id)).status, 200);
     bench.seen.clear();
     assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
+}
 
-    let got = bench.ask(1, &setup(0, UDP));
-    let id = got.session().unwrap().to_owned();
-    let session = bench.server.sessions().next().unwrap();
-    assert_eq!(bench.ask(1, &request("PLAY", MOVIE, &id)).status, 200);
-    bench.seen.clear();
-    // App. B.4, Table 12: "Timeout: Stop Media playout".
+/// A host that sends nothing has no TCP to tell it that the client has gone.
+#[test]
+fn a_session_that_plays_without_media_ends() {
+    let mut bench = bench();
+    let (session, _) = bench.playing(1, 1);
+    assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
+
+    // Media that stops: one more lifetime after the one in which there was some.
+    let (session, _) = bench.playing(1, 1);
+    let stream = bench.first_stream(session);
+    bench.server.send_rtp(stream, b"last").unwrap();
+    bench.drop_written();
+    bench.wait(TIMEOUT + GRACE);
+    assert_eq!(has_expired(&mut bench), []);
     assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
 }
 
-/// The connection was the sign of life, so the time starts when it ends, and with a new one it is that
-/// of the requests.
+/// App. B.4, Table 12: "Timeout: Stop Media playout". A stream inside the connection says nothing of one
+/// that goes to an address, where nobody may be any more.
+#[test]
+fn one_stream_over_udp_needs_a_sign_of_life() {
+    for transports in [[UDP, UDP], [UDP, TCP], [TCP, UDP]] {
+        let mut bench = bench();
+        let session = bench.playing_over(transports);
+        let streams = bench.server.streams(session);
+        for (stream, _) in streams {
+            // Over UDP the host sends it.
+            let _ = bench.server.send_rtp(stream, b"media");
+        }
+        bench.drop_written();
+        assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
+    }
+}
+
+/// While a session can end there is a time to look at it.
+#[test]
+fn a_session_always_has_a_deadline() {
+    let mut bench = bench();
+    let (session, id) = bench.playing(1, 1);
+    let stream = bench.first_stream(session);
+    let is_due = |bench: &Bench| {
+        let latest = bench.now.checked_add(TIMEOUT + GRACE).unwrap();
+        assert!(
+            bench
+                .server
+                .next_deadline()
+                .is_some_and(|due| due <= latest)
+        );
+    };
+    is_due(&bench);
+    bench.stream_for(stream, 10);
+    is_due(&bench);
+    bench
+        .server
+        .notify(session, &ended(&[0]), bench.now)
+        .unwrap();
+    bench.drop_written();
+    is_due(&bench);
+    bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
+    bench.events();
+    is_due(&bench);
+    bench.ask(1, &request("PAUSE", MOVIE, &id));
+    is_due(&bench);
+    bench.server.on_closed(conn(1), bench.now).unwrap();
+    is_due(&bench);
+}
+
+/// A connection that ends while media goes over it was a sign of life until then.
 #[test]
 fn the_time_starts_when_the_connection_of_the_media_ends() {
     for is_host in [false, true] {
         let mut bench = bench();
         let (session, id) = bench.playing(1, 1);
-        bench.wait(Duration::from_secs(1_000));
+        let stream = bench.first_stream(session);
+        bench.stream_for(stream, 50);
+        bench.server.send_rtp(stream, b"media").unwrap();
         if is_host {
             bench.server.disconnect(conn(1), bench.now).unwrap();
         } else {
@@ -238,10 +323,13 @@ fn the_time_starts_when_the_connection_of_the_media_ends() {
 fn the_connection_of_the_media_counts_not_that_of_the_control() {
     let mut bench = bench();
     let (session, id) = bench.playing(1, 1);
+    let stream = bench.first_stream(session);
     bench.accept(2);
     bench.ask(2, &request("SET_PARAMETER", MOVIE, &id));
     bench.server.on_closed(conn(2), bench.now).unwrap();
     // The first connection has no session of its own any more, but media.
+    bench.server.send_rtp(stream, b"media").unwrap();
+    bench.drop_written();
     bench.wait(Duration::from_secs(9));
     assert_eq!(bench.server.state(session), Some(SessionState::Play));
     bench.server.on_closed(conn(1), bench.now).unwrap();
@@ -249,53 +337,17 @@ fn the_connection_of_the_media_counts_not_that_of_the_control() {
     assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
 }
 
-/// Once the end was told there is no media to say by itself that the client has gone. As long as some
-/// still goes out the session stays.
+/// Once the end was told the client has a whole lifetime to say what it wants next, whatever URI the
+/// only stream is named by. A packet that goes out later still counts.
 #[test]
-fn after_the_end_of_the_stream_the_time_counts() {
-    let mut bench = bench();
-    let (session, id) = bench.playing(1, 1);
-    let stream = bench.server.streams(session)[0].0;
-    bench.server.send_rtp(stream, b"before").unwrap();
-    bench.wait(Duration::from_secs(1_000));
-    let notify = |bench: &mut Bench| {
-        let now = bench.now;
-        bench.server.notify(session, &ended(&[0]), now).unwrap();
-        bench.drop_written();
-        bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
-        bench.events();
-    };
-    notify(&mut bench);
-    // It was told ahead of time, and the last packet goes out later.
-    bench.wait(Duration::from_secs(20));
-    bench.server.send_rtp(stream, b"last").unwrap();
-    bench.received(1);
-    bench.wait(TIMEOUT + GRACE - Duration::from_secs(20));
-    assert_eq!(has_expired(&mut bench), []);
-    assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
-
-    // A new PLAY plays again.
-    let (session, id2) = bench.playing(1, 1);
-    assert_ne!(id, id2);
-    let now = bench.now;
-    bench.server.notify(session, &ended(&[0]), now).unwrap();
-    bench.asked(1);
-    assert!(bench.server.next_deadline().is_some());
-    bench.ask(1, &request("PLAY", MOVIE, &id2));
-    bench.send(1, "RTSP/2.0 200 OK\nCSeq: 1");
-    assert_eq!(bench.server.next_deadline(), None);
-}
-
-/// What was sent before the end was told is no reason to stay, and the only stream of a session may be
-/// named by its own URI.
-#[test]
-fn a_stream_that_has_ended_keeps_nothing() {
+fn after_the_end_of_the_stream_the_client_has_its_time() {
     for by_stream in [false, true] {
         let mut bench = bench();
         let (session, _) = bench.playing(1, 1);
-        let stream = bench.server.streams(session)[0].0;
+        let stream = bench.first_stream(session);
+        bench.stream_for(stream, 50);
         bench.server.send_rtp(stream, b"last").unwrap();
-        bench.received(1);
+        bench.drop_written();
         let mut notice = ended(&[0]);
         if by_stream {
             notice = notice.for_stream(stream);
@@ -306,26 +358,19 @@ fn a_stream_that_has_ended_keeps_nothing() {
         bench.events();
         assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
     }
-}
-
-/// The end of one stream of several is not the end.
-#[test]
-fn one_stream_that_ends_starts_no_time() {
     let mut bench = bench();
-    let (session, _) = bench.playing(1, 2);
-    let streams = bench.server.streams(session);
-    let now = bench.now;
-    let one = ended(&[1]).for_stream(streams[1].0);
-    bench.server.notify(session, &one, now).unwrap();
+    let (session, _) = bench.playing(1, 1);
+    let stream = bench.first_stream(session);
+    bench
+        .server
+        .notify(session, &ended(&[0]), bench.now)
+        .unwrap();
     bench.asked(1);
     bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
-    bench.wait(Duration::from_secs(1_000));
-    assert_eq!(bench.server.state(session), Some(SessionState::Play));
-    let both = ended(&[0, 1]);
-    bench.server.notify(session, &both, bench.now).unwrap();
-    bench.asked(1);
-    bench.wait(TIMEOUT + GRACE);
-    assert_eq!(has_expired(&mut bench), [session]);
+    bench.stream_for(stream, 1);
+    bench.wait(TIMEOUT + GRACE - PACKET);
+    assert_eq!(has_expired(&mut bench), []);
+    assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
 }
 
 /// A client that waits for the host is not silent. Its time starts with the answer.
@@ -462,11 +507,14 @@ fn a_deadline_the_clock_cannot_hold_is_none() {
     assert_eq!(bench.server.next_deadline(), None);
 }
 
-/// Another SETUP of the stream takes the media off the connection, and the time starts.
+/// Another SETUP of the stream takes the media off the connection, and what went out before is no excuse.
 #[test]
 fn a_transport_that_changes_changes_the_rule() {
     let mut bench = bench();
     let (session, id) = bench.playing(1, 1);
+    let stream = bench.first_stream(session);
+    bench.server.send_rtp(stream, b"media").unwrap();
+    bench.drop_written();
     bench.send(1, &(setup(0, UDP) + &format!("Session: {id}\n")));
     let events = bench.events();
     let ServerEvent::Setup { offers, .. } = &events[0] else {

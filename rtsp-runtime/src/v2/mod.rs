@@ -151,12 +151,14 @@
 //! It ends by itself ([`SessionEnd::TimedOut`]) when its client gives no sign of life for the timeout
 //! ([`ServerConfig::with_session_timeout`]) and the grace ([`Rtsp2ServerTimings::session_grace`]).
 //! Requests that name the session are signs of life, and so is RTCP inside the connection; RTCP over UDP
-//! only the host sees ([`Server::mark_alive`]). The time does not count
+//! only the host sees ([`Server::mark_alive`]).
 //!
-//! - while the session plays and its media goes over a connection that is there, because TCP says when
-//!   the client has gone. Tell the client when the media ends ([`Notice::end_of_stream`]): from then on
-//!   the time counts, and without it a client that vanished without a word may never be missed;
-//! - while the host has a question of the session to answer.
+//! Media that [`Server::send_rtp`] sends counts too, if every stream of the session is interleaved,
+//! because TCP fails when the client has gone. **The host has to act on that failure**: close a
+//! connection that takes no data, or its sessions last for as long as there is media. A stream over UDP
+//! tells nothing, and neither does a host that sends nothing: such a session needs its client.
+//!
+//! The time does not count while the host has a question of the session to answer.
 //!
 //! ## Security
 //!

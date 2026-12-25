@@ -242,14 +242,17 @@ with `Session-Timeout` of §13.7.2 is for a session that is kept alive and does 
   arrives and not when its turn comes; RTCP on the RTCP channel of an interleaved stream; and what the host reports with
   `mark_alive`, for UDP. Not RTP from the client, a DESCRIBE, a request that is refused by its head, or an answer to a
   request of the server.
-- **The time does not count while the session plays over a connection that is there** (in Play, with an interleaved stream
-  whose connection has not ended). §10.5 also has "any other used media-transport protocol capable of indicating
-  liveness", and TCP is one: the media does not get through to a client that has gone, and the host sees that. This is
-  what GStreamer's server does as well. The RFC has the server free to end such a session (App. B.4, Table 12), so nobody
-  depends on the rule, and a client that shows its life by RTCP or requests does not notice it. In Ready, over UDP, and
-  once the connection has ended the time counts.
-- After an end-of-stream notice about all of the media no more media tells anything, so the time counts again, but not
-  while packets still go out: a notice may come before the last packet (§13.5.1).
+- **Media that goes out inside the connection stands in for a sign of life**, if every stream of the session goes that way.
+  §10.5 also has "any other used media-transport protocol capable of indicating liveness", and TCP is one as long as
+  something is sent: it fails when nobody takes it. The engine sees only what it is given to send, so when the time of a
+  session is up and `send_rtp` was used since the last look, the time starts anew, and otherwise the session ends. A host
+  that sends nothing has no TCP to tell it anything, and gets no exemption. Nor does a session with one stream over UDP:
+  the silent interleaved stream beside it says nothing of an address that may have nobody behind it any more.
+- What only the host can see is that TCP fails: it has to close a connection that takes no data, or a client that has gone
+  keeps its session for as long as there is media. `examples/v2_server.rs` does so by the bytes that wait.
+- When the end of all the media is told, or the connection of the media ends, media that went out until then counts once
+  more, so that the client has a whole timeout for what it does next.
+- Our own client needs none of this: it sends its keep-alive at half the timeout while it plays over TCP too.
 - The time does not count while the server itself keeps the client waiting: while the host has a question of the session,
   and beyond the timeout when there is input behind a full queue that was not looked at, which may hold a sign of life.
 - Whenever the time begins to count again it starts anew.

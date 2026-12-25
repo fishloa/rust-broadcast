@@ -369,7 +369,6 @@ impl Server {
                 properties: answer.properties.clone(),
                 play_format: None,
                 played: None,
-                has_ended: false,
                 has_sent: false,
                 pipeline: ask.pipeline.map(|number| (connection, number)),
                 busy: None,
@@ -443,7 +442,6 @@ impl Server {
             .properties
             .unwrap_or_else(|| session.properties.clone());
         session.play_format = asked.cloned().or_else(|| session.play_format.take());
-        session.has_ended = false;
         session.played = cseq.map(|cseq| Played {
             cseq,
             format: facts.format,

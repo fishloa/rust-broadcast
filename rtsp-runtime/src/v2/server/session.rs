@@ -85,8 +85,6 @@ pub(super) struct Session {
     pub(super) play_format: Option<RangeFormat>,
     /// The last PLAY that was carried out.
     pub(super) played: Option<Played>,
-    /// The client was told that the media has ended.
-    pub(super) has_ended: bool,
     /// Whether media went to the client since the time was last looked at.
     pub(super) has_sent: bool,
     /// The binding of `Pipelined-Requests` that leads to it.
@@ -115,9 +113,11 @@ impl Session {
         }
     }
 
-    /// Whether media can go to the client over a connection that is there.
-    pub(super) fn is_carried(&self) -> bool {
-        self.state == SessionState::Play && self.streams.iter().any(|s| s.carrier.is_some())
+    /// Whether media went out since the last call that says something of the client: the session plays,
+    /// and all of it goes over connections that are there. One stream over UDP goes on without it.
+    pub(super) fn take_media(&mut self) -> bool {
+        let is_carried = self.streams.iter().all(|stream| stream.carrier.is_some());
+        core::mem::take(&mut self.has_sent) && is_carried && self.state == SessionState::Play
     }
 
     pub(super) fn stream(&self, uri: &Url) -> Option<&Stream> {
