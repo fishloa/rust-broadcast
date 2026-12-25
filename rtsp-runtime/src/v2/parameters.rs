@@ -113,11 +113,21 @@ impl fmt::Display for ParameterName {
     }
 }
 
-/// One line: a name, with a value or without.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// One line: a name, with a value or without. `Debug` prints only the length of the value, which may be a
+/// secret.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct TextParameter {
     name: ParameterName,
     value: Option<String>,
+}
+
+impl fmt::Debug for TextParameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("TextParameter")
+            .field("name", &self.name)
+            .field("value_bytes", &self.value.as_ref().map(String::len))
+            .finish()
+    }
 }
 
 impl TextParameter {

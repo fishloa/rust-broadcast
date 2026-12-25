@@ -9,6 +9,7 @@ use url::Url;
 use crate::error::header_value;
 use crate::lex::scan;
 use crate::v2::parameters::TEXT_PARAMETERS;
+use crate::v2::value::Unprinted;
 use crate::v2::{
     AcceptRanges, DeltaSeconds, HeaderFault, HeaderName, MediaProperties, MediaRange, NptTime,
     ParameterName, RetryAfter, RtpInfo, Scale, SeekStyle, Speed, TextParameter, TextParameters,
@@ -161,7 +162,7 @@ fn allow(methods: impl IntoIterator<Item = Method>) -> Result<String, AnswerErro
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Body {
     pub(super) content_type: String,
-    pub(super) bytes: Vec<u8>,
+    pub(super) bytes: Unprinted,
 }
 
 impl Body {
@@ -174,7 +175,7 @@ impl Body {
         let content_type = header_value(content_type, CONTENT_TYPE);
         Ok(Self {
             content_type: content_type.map_err(|_| HeaderFault::ControlCharacter)?,
-            bytes,
+            bytes: Unprinted(bytes),
         })
     }
 }
@@ -183,7 +184,7 @@ impl From<&TextParameters> for Body {
     fn from(parameters: &TextParameters) -> Self {
         Self {
             content_type: TEXT_PARAMETERS.to_owned(),
-            bytes: parameters.to_string().into_bytes(),
+            bytes: Unprinted(parameters.to_string().into_bytes()),
         }
     }
 }

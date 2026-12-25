@@ -1267,7 +1267,7 @@ pub struct Pair {
     to_server: Vec<u8>,
     to_client: Vec<u8>,
     /// Questions the host has not answered yet.
-    open: Vec<ServerEvent>,
+    pub open: Vec<ServerEvent>,
     pub events: Vec<Event>,
     log: Vec<String>,
 }
@@ -1314,7 +1314,7 @@ impl Pair {
     }
 
     /// Moves up to `most` bytes each way.
-    fn flow(&mut self, most: usize) {
+    pub fn flow(&mut self, most: usize) {
         while let Some(action) = self.client.poll() {
             match action {
                 Action::Write(bytes) => self.to_server.extend_from_slice(&bytes),

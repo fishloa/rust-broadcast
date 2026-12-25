@@ -5,12 +5,13 @@
 use broadcast_core::Profile;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    AnswerError, ErrorAnswer, HeaderName, ParameterAnswer, ParameterLimits, ParameterName,
+    AnswerError, ErrorAnswer, Event, HeaderName, ParameterAnswer, ParameterLimits, ParameterName,
     ParameterRequest, PlayErrorAnswer, RangeFormat, Rtsp2ServerTimings, ServerAnswer, ServerConfig,
     ServerError, ServerEvent, SetParameterAnswer, TextParameter, TextParameters, Ticket,
 };
 
-use super::bench::{Bench, Got, MOVIE, from_npt, limits, position, ticket, whole};
+use super::bench::{Bench, Got, MOVIE, from_npt, limits, position, ticket, uri, whole};
+use super::server_model::Pair;
 
 const TEXT: &str = "text/parameters";
 
@@ -374,4 +375,57 @@ fn the_client_and_the_server_understand_each_other() {
         (451, told("colour\r\n")),
     ];
     assert_eq!(answers, wanted);
+}
+
+/// What a parameter is worth may be a secret, and so may any body.
+#[test]
+fn no_debug_output_has_a_value_or_a_body() {
+    const SECRET: &str = "hunter2";
+    let known = || value("password", SECRET);
+    let mut bench = Bench::connected();
+    bench.feed(
+        1,
+        in_text("SET_PARAMETER", "password: hunter2\r\n").as_bytes(),
+    );
+    let events = bench.events();
+    assert!(
+        matches!(&events[..], [ServerEvent::SetParameter { parameters, .. }]
+        if parameters.get("password") == Some(SECRET))
+    );
+    let mut printed = format!("{events:?} {:?}", bench.server);
+    let parameters = || TextParameters::new([known()]);
+    let body = "the password is hunter2";
+    printed.push_str(&format!(
+        "{:?} {:?} {:?} {:?} {:?} {:?}",
+        parameters(),
+        ParameterAnswer::new().with_parameters(parameters()),
+        ErrorAnswer::new(StatusCode::Forbidden)
+            .unwrap()
+            .with_body("text/plain", body),
+        rtsp_runtime::v2::DescribeAnswer::new("text/plain", body),
+        ParameterRequest::new().with_parameters(&parameters()),
+        ParameterRequest::new().with_body("text/plain", body),
+    ));
+    let mut pair = Pair::new(super::bench::config());
+    let now = pair.bench.now;
+    let asked = ParameterRequest::new().with_names([name("volume")]);
+    pair.client
+        .get_parameter(None, &uri(MOVIE), asked, now)
+        .unwrap();
+    pair.flow(usize::MAX);
+    let question = pair.open.pop().unwrap();
+    let answer =
+        ParameterAnswer::new().with_parameters(TextParameters::new([value("volume", SECRET)]));
+    pair.bench
+        .server
+        .respond(ticket(&question).unwrap(), answer, now)
+        .unwrap();
+    pair.flow(usize::MAX);
+    let is_answer = |event: &Event| {
+        matches!(event, Event::Response { answer, .. }
+        if answer.body() == b"volume: hunter2\r\n")
+    };
+    assert!(pair.events.iter().any(is_answer), "{:?}", pair.events);
+    printed.push_str(&format!("{:?} {:?}", pair.events, pair.client));
+    assert!(!printed.contains(SECRET), "{printed}");
 }

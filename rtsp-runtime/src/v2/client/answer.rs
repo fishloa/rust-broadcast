@@ -10,6 +10,7 @@ use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
 use crate::v2::parameters::is_text_parameters;
+use crate::v2::value::Unprinted;
 use crate::v2::{
     AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, ParameterError,
     ParameterLimits, ParsedParameters, Reading, RetryAfter, RtpInfo, Scale, SeekStyle, Session,
@@ -43,7 +44,7 @@ pub struct Answer {
     request_uri: Url,
     base: Url,
     content_type: Option<String>,
-    body: Vec<u8>,
+    body: Unprinted,
 }
 
 /// What only the engine needs of a response.
@@ -101,13 +102,13 @@ impl Answer {
             request_uri: request_uri.clone(),
             base,
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
-            body: Vec::new(),
+            body: Unprinted::default(),
         };
         answer.report_missing(method, &mut reader);
         let reports = reader.into_reports();
         ReadAnswer {
             answer: Answer {
-                body: response.into_body(),
+                body: Unprinted(response.into_body()),
                 ..answer
             },
             session,
@@ -303,13 +304,13 @@ impl Answer {
         limits: &ParameterLimits,
     ) -> Option<Result<ParsedParameters, ParameterError>> {
         let is_known = self.content_type().is_some_and(is_text_parameters);
-        let body = Some(&*self.body).filter(|body| is_known && !body.is_empty())?;
+        let body = Some(&*self.body.0).filter(|body| is_known && !body.is_empty())?;
         Some(TextParameters::parse(body, limits, Reading::BestEffort))
     }
 
     /// The body.
     #[must_use]
     pub fn body(&self) -> &[u8] {
-        &self.body
+        &self.body.0
     }
 }

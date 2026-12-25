@@ -7,6 +7,7 @@ use rtsp_types::{Message, Response, Version};
 use super::answer::{Body, Headers};
 use super::connection::Echo;
 use super::event::SessionHandle;
+use crate::v2::value::Unprinted;
 use crate::v2::{Date, HeaderError, Refusal, SessionState};
 use crate::{Method, StatusCode};
 
@@ -85,7 +86,7 @@ impl Reply {
     pub(super) fn because(mut self, why: &str) -> Self {
         self.body = Some(Body {
             content_type: TEXT_PLAIN.to_owned(),
-            bytes: format!("{why}\r\n").into_bytes(),
+            bytes: Unprinted(format!("{why}\r\n").into_bytes()),
         });
         self
     }
@@ -155,7 +156,7 @@ impl Reply {
         let mut bytes = Vec::new();
         if let Some(body) = self.body {
             response = response.header(headers::CONTENT_TYPE, body.content_type);
-            bytes = body.bytes;
+            bytes = body.bytes.0;
         }
         crate::client::serialize(&Message::from(response.build(bytes)))
     }

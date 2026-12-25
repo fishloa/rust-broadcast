@@ -5,6 +5,7 @@ use rtsp_types::headers::{self, HeaderName as WireName};
 use super::event::ClientError;
 use crate::error::header_value;
 use crate::v2::parameters::TEXT_PARAMETERS;
+use crate::v2::value::Unprinted;
 use crate::v2::{
     AcceptRanges, HeaderFault, HeaderName, ParameterName, Require, Scale, SeekStyle, Speed,
     TextParameters, TimeRange, TransportOffer,
@@ -163,7 +164,7 @@ impl PlayRequest {
 pub struct ParameterRequest {
     queries: Vec<HeaderName>,
     content_type: Option<String>,
-    body: Vec<u8>,
+    body: Unprinted,
 }
 
 impl ParameterRequest {
@@ -183,7 +184,7 @@ impl ParameterRequest {
         body: impl Into<Vec<u8>>,
     ) -> Result<Self, ClientError> {
         self.content_type = Some(header_value(content_type, "Content-Type")?);
-        self.body = body.into();
+        self.body = Unprinted(body.into());
         Ok(self)
     }
 
@@ -200,7 +201,7 @@ impl ParameterRequest {
     #[must_use]
     pub fn with_parameters(mut self, parameters: &TextParameters) -> Self {
         self.content_type = Some(TEXT_PARAMETERS.to_owned());
-        self.body = parameters.to_string().into_bytes();
+        self.body = Unprinted(parameters.to_string().into_bytes());
         self
     }
 
@@ -225,10 +226,10 @@ impl ParameterRequest {
         for query in self.queries {
             headers.extend(wire_name(query).map(|name| (name, String::new())));
         }
-        if !self.body.is_empty() {
+        if !self.body.0.is_empty() {
             push(&mut headers, headers::CONTENT_TYPE, self.content_type);
         }
-        (headers, self.body)
+        (headers, self.body.0)
     }
 }
 

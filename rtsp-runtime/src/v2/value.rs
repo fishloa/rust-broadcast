@@ -374,3 +374,13 @@ impl fmt::Display for Parameter {
         }
     }
 }
+
+/// The bytes of a message body, which may hold a secret: `Debug` prints only how many there are.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Unprinted(pub(super) Vec<u8>);
+
+impl fmt::Debug for Unprinted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} bytes", self.0.len())
+    }
+}
