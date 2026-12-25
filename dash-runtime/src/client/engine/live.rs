@@ -53,12 +53,15 @@ pub(super) struct Refresh {
     pub(super) validators: MpdValidators,
     pub(super) redirect_url: Option<String>,
     pub(super) awaiting_retry: bool,
+    /// Since when every MPD received has been older than the one held.
+    stale_since: Option<Instant>,
 }
 
 #[derive(Default, Clone, Copy)]
 pub(super) struct Early {
     attempts: u32,
     retry_at: Option<Instant>,
+    since: Option<Instant>,
 }
 
 /// How far the requests went, in UTC, against which the clock is checked: a
@@ -77,8 +80,8 @@ pub(super) struct Reach {
     ends: Vec<(SetClass, Option<u64>, i128)>,
     /// Since when the clock reads earlier than segments already served.
     disputed_since: Option<Instant>,
-    /// Whether the rejoin waits for segments the clock does not dispute.
-    finishing: bool,
+    /// Since when the rejoin waits for segments the clock does not dispute.
+    finishing_since: Option<Instant>,
 }
 
 pub(super) struct Live {
@@ -251,8 +254,14 @@ impl DashClient {
         }
         if let Some(since) = live.reach.disputed_since
             && self.alt.playing.is_none()
-            && !live.reach.finishing
+            && live.reach.finishing_since.is_none()
             && let Some(t) = self.dispute_ends(since)
+        {
+            take(t);
+        }
+        if let Some(since) = live.reach.finishing_since
+            && self.alt.playing.is_none()
+            && let Some(t) = since.checked_add(self.dash.max_doubt)
         {
             take(t);
         }
@@ -907,24 +916,25 @@ impl DashClient {
     }
 
     /// The longest wait for the next segment that is not a clock gone back:
-    /// the presentation delay, the media a player holds when it joins, and at
-    /// least one segment.
+    /// the presentation delay, the media a player holds when it joins, within
+    /// [`DashConfig::max_doubt`] and at least one segment.
     fn longest_wait(&self) -> Duration {
         let longest = self
             .live
             .as_ref()
             .map_or(Duration::ZERO, |l| l.reach.longest);
-        self.delay(longest).max(longest)
+        self.delay(longest).min(self.dash.max_doubt).max(longest)
     }
 
     /// When a clock reading contradicted by the segments served since `since`
     /// is followed after all: once the segment after them has left the
     /// time-shift buffer, so waiting for the clock to be corrected can no
-    /// longer play on without a gap. Never while the presentation keeps every
-    /// segment.
+    /// longer play on without a gap, and after [`DashConfig::max_doubt`] at the
+    /// latest.
     fn dispute_ends(&self, since: Instant) -> Option<Instant> {
-        let window = self.mpd.as_ref()?.time_shift_buffer_depth?;
-        since.checked_add(window.max(self.longest_wait()))
+        let window = self.mpd.as_ref()?.time_shift_buffer_depth;
+        let most = self.dash.max_doubt;
+        since.checked_add(window.map_or(most, |w| w.max(self.longest_wait()).min(most)))
     }
 
     pub(super) fn note_requested(&mut self, from: Option<jiff::Timestamp>, duration: Duration) {
@@ -984,7 +994,7 @@ impl DashClient {
         let limit = utc.saturating_add(span_micros(bound));
         if live.reach.requested.is_none_or(|r| r <= limit) {
             live.reach.disputed_since = None;
-            live.reach.finishing = false;
+            live.reach.finishing_since = None;
             return;
         }
         if live.reach.delivered.is_some_and(|d| d > limit) {
@@ -1002,9 +1012,12 @@ impl DashClient {
                 && r.avail_from
                     .is_none_or(|f| i128_from_i64(f.as_microsecond()) <= limit)
         });
-        if let Some(live) = self.live.as_mut() {
-            live.reach.finishing = finishing;
-        }
+        let most = self.dash.max_doubt;
+        let finishing = finishing
+            && self.live.as_mut().is_some_and(|live| {
+                let since = *live.reach.finishing_since.get_or_insert(now);
+                since.checked_add(most).is_none_or(|due| now < due)
+            });
         if !finishing {
             self.rejoin_presentation(utc, bound);
         }
@@ -1389,6 +1402,14 @@ impl DashClient {
             };
             let e = live.early.entry(id).or_default();
             e.attempts = e.attempts.saturating_add(1);
+            let since = *e.since.get_or_insert(now);
+            let doubted = from.is_none_or(|f| utc >= i128_from_i64(f.as_microsecond()))
+                && since
+                    .checked_add(self.dash.max_doubt)
+                    .is_some_and(|due| now >= due);
+            if doubted {
+                return self.count_failure(now, id, FailureKind::TooEarly, None);
+            }
             let delay = 1u32
                 .checked_shl(e.attempts.saturating_sub(1))
                 .map_or(cap, |factor| base.saturating_mul(factor).min(cap));
@@ -1560,7 +1581,14 @@ impl DashClient {
             );
             (stale, live.refresh.body == bytes)
         };
-        if stale {
+        let doubted = stale && {
+            let most = self.dash.max_doubt;
+            self.live.as_mut().is_some_and(|live| {
+                let since = *live.refresh.stale_since.get_or_insert(now);
+                since.checked_add(most).is_none_or(|due| now < due)
+            })
+        };
+        if doubted {
             self.schedule_refresh(now);
             let floor = self.dash.min_mpd_refresh;
             if let Some(l) = self.live.as_mut() {
@@ -1574,6 +1602,7 @@ impl DashClient {
         }
         if let Some(l) = self.live.as_mut() {
             l.refresh.body = bytes.to_vec();
+            l.refresh.stale_since = None;
             l.refresh.publish_time = new.publish_time.or(l.refresh.publish_time);
         }
         self.apply_mpd(now, new);
@@ -2188,6 +2217,7 @@ mod live_decision_tests {
             Early {
                 attempts: 1,
                 retry_at: Some(mono(0)),
+                since: None,
             },
         );
         c.queue.clear();

@@ -39,18 +39,32 @@ impl Timeline {
     /// Remember the starts of `chunks`, no further back than `reach` ticks and no more than
     /// `max_len` of them.
     pub(crate) fn record(&mut self, chunks: &[Chunk], reach: u64, max_len: usize) {
-        for &(start, _) in chunks {
-            if self.seen.back().is_none_or(|&last| start > last) {
-                self.seen.push_back(start);
-                if self.seen.len() > max_len {
-                    self.seen.pop_front();
-                }
-            }
+        let Some(&(newest, _)) = chunks.last() else {
+            return;
+        };
+        let newest = self.seen.back().map_or(newest, |&last| last.max(newest));
+        let oldest = newest.saturating_sub(reach);
+        while self.seen.front().is_some_and(|&start| start < oldest) {
+            self.seen.pop_front();
         }
-        if let Some(&newest) = self.seen.back() {
-            let oldest = newest.saturating_sub(reach);
-            while self.seen.front().is_some_and(|&start| start < oldest) {
+        let from = self
+            .seen
+            .back()
+            .map_or(oldest, |&last| oldest.max(last.saturating_add(1)));
+        let mut new = chunks
+            .iter()
+            .map(|&(start, _)| start)
+            .filter(|&start| start >= from);
+        let count = new.clone().count();
+        new.by_ref()
+            .take(count.saturating_sub(max_len))
+            .for_each(drop);
+        for start in new {
+            if self.seen.len() == max_len {
                 self.seen.pop_front();
+            }
+            if self.seen.back() != Some(&start) {
+                self.seen.push_back(start);
             }
         }
     }
@@ -109,5 +123,27 @@ impl Timeline {
     /// The end of the timeline left at the last restart, once playback returns to it.
     pub(crate) fn take_left_end(&mut self) -> Option<u64> {
         self.left_end.take()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_starts_kept_are_ever_held() {
+        let chunks: Vec<Chunk> = (0..100_000).map(|k| (k * 10, 10)).collect();
+        let mut timeline = Timeline::default();
+        timeline.record(&chunks, 600, 10_000);
+        assert_eq!(timeline.seen.len(), 61);
+        assert!(
+            timeline.seen.capacity() <= 128,
+            "{}",
+            timeline.seen.capacity()
+        );
+        timeline.record(&chunks, u64::MAX, 50);
+        assert!(timeline.seen.len() <= 61);
+        timeline.record(&[(2_000_000, 10)], 600, 10_000);
+        assert_eq!(timeline.seen, [2_000_000]);
     }
 }

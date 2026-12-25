@@ -312,3 +312,79 @@ fn a_utc_server_that_stays_wrong_is_asked_once_per_gap() {
     let asked = i64::try_from(sim.requests(Kind::Utc).len()).expect("a count");
     assert!((2..=gaps + 2).contains(&asked), "{asked} UTC requests");
 }
+
+fn seconds_until(sim: &mut Sim, limit: i64, done: impl Fn(&Sim) -> bool) -> i64 {
+    for second in 0..limit {
+        if done(sim) {
+            return second;
+        }
+        sim.run_for(MICROS as u64);
+    }
+    panic!("not within {limit} s");
+}
+
+/// The origin served the segments the clock now denies, for ever: with no time-shift buffer
+/// stated, a huge one, or a huge presentation delay, the clock is followed within the bound.
+#[test]
+fn a_clock_that_stays_behind_is_followed_within_the_bound() {
+    let bound = i64::try_from(server_config().max_doubt.as_secs()).expect("small");
+    for (name, tsb, delay) in [
+        ("no window", None, 6),
+        ("a window of a year", Some(365 * DAY), 6),
+        ("a delay of a year", Some(400 * DAY), 365 * 86_400),
+    ] {
+        let mut synth = windowed(Addressing::Number, false);
+        synth.tsb_us = tsb;
+        synth.spd_us = Some(delay * MICROS);
+        let (mut sim, _) = sim_with(synth, START, server_config());
+        sim.give_host_clock();
+        sim.run_for(30 * MICROS as u64);
+        step_host_clock(&mut sim, -3_000 * MICROS, 0);
+        let took = seconds_until(&mut sim, bound + 10, |sim| discontinuities(sim) > 0);
+        println!("{name}: followed after {took} s, bound {bound} s");
+    }
+}
+
+/// An origin whose clock went back publishes every later MPD with an older `publishTime`, and a
+/// new availability start: it is taken within the bound.
+#[test]
+fn an_mpd_that_stays_older_is_taken_within_the_bound() {
+    let bound = i64::try_from(server_config().max_doubt.as_secs()).expect("small");
+    let mut base = with_utc(Addressing::Number);
+    let mut restarted = Synth::new(AST_US - DAY, Addressing::Number);
+    let mut synth = with_utc(Addressing::Number);
+    synth.mpd_override = Some(Box::new(move |at| {
+        Some(if at < AST_US + START + 30 * MICROS {
+            base.mpd_at(at)
+        } else {
+            restarted.mpd_at(at - DAY)
+        })
+    }));
+    let (mut sim, _) = sim_with(synth, START, server_config());
+    sim.run_for(30 * MICROS as u64);
+    let changes = |sim: &Sim| sim.count(|o| matches!(o, Output::PeriodChanged { .. }));
+    let before = changes(&sim);
+    let took = seconds_until(&mut sim, bound + 10, |sim| changes(sim) > before);
+    println!("older MPD taken after {took} s, bound {bound} s");
+}
+
+/// An origin that calls every segment too early (425), whatever the clock says.
+#[test]
+fn a_segment_that_stays_too_early_is_given_up_within_the_bound() {
+    let bound = i64::try_from(server_config().max_doubt.as_secs()).expect("small");
+    let mut synth = with_utc(Addressing::Number);
+    synth.tsb_us = None;
+    let (mut sim, _) = sim_with(synth, START, server_config());
+    sim.run_for(20 * MICROS as u64);
+    sim.post = Some(Box::new(|_, kind, _, answer| {
+        if *kind == Kind::Segment {
+            common::world::Outcome::Resp(common::world::HttpResp::status(425))
+        } else {
+            answer
+        }
+    }));
+    let took = seconds_until(&mut sim, bound + 60, |sim| {
+        sim.count(|o| matches!(o, Output::SegmentLost { .. })) > 0
+    });
+    println!("a 425 given up after {took} s, bound {bound} s and the retries");
+}

@@ -3,12 +3,17 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Added
+
+- `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
+
 ### Fixed
 
 - `selection::select` no longer copies what Representations inherit (the `SegmentTimeline`, the `SegmentURL` list, the template strings) once for each Representation, scans a shared template once and reads a Variant's attributes without cloning the rest of the common attributes: a hostile MPD with 90 000 `S` and 1000 Representations cost 0.92 s per call, 50 AdaptationSets sharing one 45 000-`S` timeline cost 25.7 s, 90 000 `SegmentURL` 3.2 s, an 8 MiB `media` attribute 1.4 s (#5179).
 - Representation switches issued with no poll in between no longer keep every drained Representation behind the one still holding an unfetched shared initialization (about 6.9 KB each); `StateSize::rep_states` counts them (#5179).
 - A live presentation whose UTC clock was ahead and is corrected plays on (#5193). The segment cursor stayed where the wrong clock had put it, so with `$Number$` addressing and a time-shift buffer three wrong seconds meant no media until the clock caught up, days later. A segment is requested only once the clock says it exists, so a clock that now reads earlier than a requested segment's availability by more than the presentation delay (at least one segment) has gone back: the client joins the live edge again, or goes on after the last segment it output when that lies within the delay, with `Output::Discontinuity`, keeping the Representations the host selected. A late server, a smaller drift, the wait for the next segment and the end of the presentation are not a jump.
-- When the origin had already served the segments the new reading says do not exist yet, that reading is doubted: the clock is looked at again and the client waits, for as long as the time-shift buffer keeps the next segment, before it follows it. A presentation without `@timeShiftBufferDepth` waits until the clock agrees.
+- When the origin had already served the segments the new reading says do not exist yet, that reading is doubted: the clock is looked at again and the client waits, for as long as the time-shift buffer keeps the next segment, before it follows it. It waits for `DashConfig::max_doubt` at the latest.
+- An MPD that stays older than the one held (`publishTime`) is taken after `DashConfig::max_doubt`; an origin whose clock went back was ignored until it caught up. A segment the origin keeps answering `425` counts as failed after the same time (#5193).
 - While segments are missing the clock is looked at again every `DashConfig::forced_resync_min_gap`; it was done once and then not before `utc_resync` (#5193).
 - A lane that joins the live edge again never requests a segment it has already requested: the second copy was refused as `DuplicateResource` and the presentation stood still for ever (#5193).
 - An MPD refresh that lists no segment yet no longer reports a `Discontinuity` when the segments come back.

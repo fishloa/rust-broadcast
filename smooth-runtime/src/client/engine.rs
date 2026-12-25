@@ -123,6 +123,8 @@ pub struct SmoothClient {
     manifest_failures: broadcast_net::failures::Attempts,
     /// Restarts of the live timeline followed so far.
     restarts: u64,
+    /// Since when every manifest has listed a stream in the past.
+    past_since: Option<u64>,
     next_request: u64,
     actions: VecDeque<Action>,
     outputs: WeightedQueue<Output>,
@@ -150,6 +152,7 @@ impl SmoothClient {
             manifest_at: Some(0),
             manifest_failures: broadcast_net::failures::Attempts::default(),
             restarts: 0,
+            past_since: None,
             next_request: 0,
             actions: VecDeque::new(),
             outputs: WeightedQueue::new(output_weight),
@@ -278,7 +281,7 @@ impl SmoothClient {
             Ok(manifest) if manifest.protection.is_some() => {
                 return self.fail(SmoothError::ManifestProtected);
             }
-            Ok(manifest) => self.accept_manifest(&manifest),
+            Ok(manifest) => self.accept_manifest(&manifest, now),
             Err(_) => self.manifest_failed(now, ManifestFault::Parse),
         }
         self.advance(now);
@@ -530,10 +533,10 @@ impl SmoothClient {
         }));
     }
 
-    fn accept_manifest(&mut self, manifest: &SmoothManifest) {
+    fn accept_manifest(&mut self, manifest: &SmoothManifest, now: u64) {
         self.manifest_failures.reset();
         if self.started {
-            return self.refresh_streams(manifest);
+            return self.refresh_streams(manifest, now);
         }
         match self.build_streams(manifest) {
             Ok(true) => {
@@ -734,7 +737,7 @@ impl SmoothClient {
             .push_back(Output::Qualities { qualities, chosen });
     }
 
-    fn refresh_streams(&mut self, manifest: &SmoothManifest) {
+    fn refresh_streams(&mut self, manifest: &SmoothManifest, now: u64) {
         self.is_live = manifest.is_live;
         let mut discontinuity = false;
         for si in 0..self.streams.len() {
@@ -780,7 +783,7 @@ impl SmoothClient {
             }
             self.streams[si].index = found.clone();
         }
-        if manifest.is_live && self.follow_restart() {
+        if manifest.is_live && self.follow_restart(now) {
             self.rejoin(manifest);
             discontinuity = true;
         }
@@ -803,8 +806,16 @@ impl SmoothClient {
 
     /// Whether the manifest is that of a restarted timeline: a stream lists one that has
     /// gained enough chunks to be live, or one restarts late, in a manifest in which another
-    /// already plays the new timeline.
-    fn follow_restart(&mut self) -> bool {
+    /// already plays the new timeline. Lists in the past, copies included, are followed after
+    /// [`SmoothClientConfig::max_copy_lag`] without a manifest free of them.
+    fn follow_restart(&mut self, now: u64) -> bool {
+        let past = |s: &Stream| !s.abandoned && s.listed != Listed::Current;
+        if !self.streams.iter().any(past) {
+            self.past_since = None;
+            return false;
+        }
+        let since = *self.past_since.get_or_insert(now);
+        let expired = now.saturating_sub(since) > micros(self.config.max_copy_lag);
         let live = || self.streams.iter().filter(|s| !s.abandoned);
         let proven = live().any(|s| {
             matches!(s.listed, Listed::Foreign { gained } if gained >= self.config.max_refresh_misses)
@@ -814,10 +825,14 @@ impl SmoothClient {
         let late = playing_new
             && live()
                 .any(|s| matches!(s.listed, Listed::Foreign { .. }) && s.restarts < self.restarts);
-        if proven && !late {
+        if (proven || expired) && !late {
             self.restarts = self.restarts.saturating_add(1);
         }
-        proven || late
+        let follow = proven || expired || late;
+        if follow {
+            self.past_since = None;
+        }
+        follow
     }
 
     /// The live timeline restarted: every stream it lists in the past joins

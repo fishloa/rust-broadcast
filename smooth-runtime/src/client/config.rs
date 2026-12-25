@@ -108,7 +108,8 @@ pub struct SmoothClientConfig {
     /// time. The chunk start times listed over this span are remembered: a list naming one of
     /// them is an older copy and is waited out. A restarted timeline whose times fall on them,
     /// or just before them, is also taken for a copy, and is played once it passes the chunks
-    /// already planned, so this is the longest such a restart can go unnoticed.
+    /// already planned. It is also the longest the client waits for lists in the past to
+    /// catch up, whatever they say: then it joins what they list.
     pub max_copy_lag: Duration,
     /// The ISO BMFF reader's hostile-input caps for every fragment body.
     pub isobmff_limits: isobmff::Limits,

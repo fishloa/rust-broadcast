@@ -18,6 +18,7 @@ fn tests_bounds() -> ClientBounds {
         max_init_bytes: MAX_PENDING_KEYED_BYTES,
         max_reported_diagnostics: 4096,
         max_reload_wait: Duration::from_millis(MAX_RELOAD_WAIT_MS),
+        max_copy_lag: Duration::from_secs(120),
         reload_divisor: core::num::NonZeroU32::MIN.saturating_add(1),
         demux_feed_bytes: NonZeroUsize::MIN.saturating_add(64 * 1024 - 1),
         max_outstanding_resource_fetches: NonZeroUsize::MAX,

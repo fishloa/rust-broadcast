@@ -400,3 +400,32 @@ fn timelines_that_keep_restarting_never_make_a_request_storm() {
     println!("at most {busiest} requests in a second, manifest included");
     assert!(busiest <= 10, "{busiest} requests in a second");
 }
+
+/// Lists that look like an older copy for ever: a frozen one, one that slides back, one just
+/// behind what was seen. Each is joined within the caller's bound.
+#[test]
+fn a_list_that_always_looks_like_a_copy_is_joined_within_the_bound() {
+    let bound = u64::try_from(config().max_copy_lag.as_micros()).expect("small");
+    let hostile: [(&str, fn(u64) -> u64); 4] = [
+        ("frozen", |_| 180),
+        ("sliding back", |k| 202 - k.min(190)),
+        ("one chunk behind", |_| 202),
+        ("in turn", |k| 180 + k % 7),
+    ];
+    for (name, edge) in hostile {
+        let mut edges = vec![200, 201, 202, 203];
+        edges.extend((0..400).map(edge));
+        let mut host = av_host(&edges, 0..260);
+        run(&mut host, 5);
+        let from = host.now;
+        while discontinuities(&host) == 0 {
+            host.now = host.next_deadline().expect("a deadline");
+            while host.step() {}
+            assert!(host.now - from <= bound + 5 * SECOND_MICROS, "{name}");
+        }
+        println!(
+            "{name}: joined after {} s",
+            (host.now - from) / SECOND_MICROS
+        );
+    }
+}

@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- A live timeline that restarts at an earlier time (an ordinary encoder restart) is played (#5193). The client kept waiting for the old timeline to go on, with no error. A list that ends before what is planned and names a chunk start time listed before is an older copy from a cache, whatever its age, and is waited out. One that names none, and has gained `max_refresh_misses` chunks, is a restarted timeline: every stream joins its live edge with an `Output::Discontinuity`; a stream that restarts later follows at once. Restarted times that fall on times listed within `max_copy_lag`, or just before them, cannot be told from a copy: playback goes on when they pass the last chunk planned, so after at most `max_copy_lag`.
+- A live timeline that restarts at an earlier time (an ordinary encoder restart) is played (#5193). The client kept waiting for the old timeline to go on, with no error. A list that ends before what is planned and names a chunk start time listed before is an older copy from a cache, whatever its age, and is waited out. One that names none, and has gained `max_refresh_misses` chunks, is a restarted timeline: every stream joins its live edge with an `Output::Discontinuity`; a stream that restarts later follows at once. Restarted times that fall on times listed within `max_copy_lag`, or just before them, cannot be told from a copy: playback goes on when they pass the last chunk planned, so after at most `max_copy_lag`. Lists in the past are waited out no longer than that, whatever they say.
 - A cached copy of the timeline left at a restart does not pull playback back to it.
 
 ## [0.6.2] - 2026-12-19

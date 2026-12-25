@@ -10,11 +10,16 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
+### Added
+
+- `ClientBounds::max_copy_lag` (`with_max_copy_lag`; 2 minutes on every profile): the most a cached copy of a live playlist may be behind (#5193).
+
 ### Fixed
 
 - An older copy of a live playlist, a whole window behind and dated by `EXT-X-PROGRAM-DATE-TIME`, is never played however many reloads return it (#5193). The first one was skipped, but it then became the view the next was compared with, so a second one was delivered behind the media already played.
 - An older copy of a live playlist that still overlaps the newest window is not played from its start: the segments before that window were requested a second time and delivered behind the media already played (#5193).
-- An origin that restarts with an earlier date and lower Media Sequence Numbers is joined again with an `Output::Discontinuity` (#5193). It was played from its second reload with no discontinuity. It is told from an older copy by its dates: the time between the two windows does not fit the segment numbers between them, and the playlist has moved on by three segments.
+- An origin that restarts with an earlier date and lower Media Sequence Numbers is joined again with an `Output::Discontinuity` (#5193). It was played from its second reload with no discontinuity. It is told from an older copy by its dates and durations: the time between the two windows is not the media time of the segments missing between them, and the playlist has moved on by three segments.
+- Older playlists are waited out for at most `ClientBounds::max_copy_lag`, by the waits between the reloads and whatever they say; then the client joins them with an `Output::Discontinuity` (#5193). A segment without a date takes it from the nearest dated one.
 
 ## [0.18.2] - 2026-12-19
 ### Changed

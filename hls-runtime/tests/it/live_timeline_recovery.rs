@@ -173,3 +173,99 @@ fn an_origin_that_restarts_without_dates_is_joined_again() {
     assert!(!steps[2].0.is_empty(), "{steps:?}");
     assert!(steps[3..].iter().all(|s| s.0.len() == 1 && s.1 == 0));
 }
+
+/// A window like [`window`] with `EXTINF` durations and dates of its own.
+fn timed(
+    first: u64,
+    count: u64,
+    extinf_ms: i64,
+    target: u64,
+    date_of: impl Fn(u64) -> Option<i64>,
+) -> String {
+    let mut text = format!(
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{first}\n"
+    );
+    for msn in first..first + count {
+        if let Some(ms) = date_of(msn) {
+            let at = jiff::Timestamp::from_millisecond(ms).expect("a timestamp");
+            text.push_str(&format!("#EXT-X-PROGRAM-DATE-TIME:{at}\n"));
+        }
+        let secs = extinf_ms as f64 / 1_000.0;
+        text.push_str(&format!("#EXTINF:{secs:.3},\nseg{msn}.ts\n"));
+    }
+    text
+}
+
+/// The numbers start again after a long uptime and the clock of the origin was set back by any
+/// amount: media goes on once the new playlist has moved on by three segments.
+#[test]
+fn a_reset_after_a_long_uptime_is_joined_whatever_the_clock_did() {
+    for back_s in [0, 1, 10, 60, 600, 3_600, 9_990, 10_000, 10_010, 86_400] {
+        let mut playlists: Vec<String> = (4_997..5_000)
+            .map(|first| window(first, "seg", Some(START_MS)))
+            .collect();
+        let restarted_at = START_MS + 5_004 * SEGMENT_MS - back_s * 1_000;
+        playlists.extend((0..200).map(|first| window(first, "seg", Some(restarted_at))));
+        let steps = play(&playlists);
+        let reloads = steps[3..]
+            .iter()
+            .position(|s| !s.0.is_empty())
+            .expect("media of the new timeline")
+            + 1;
+        println!("clock back {back_s} s: {reloads} reloads");
+        assert!(reloads <= 5, "clock back {back_s} s: {reloads} reloads");
+        assert_eq!(steps[3..].iter().map(|s| s.1).sum::<usize>(), 1);
+    }
+}
+
+#[test]
+fn a_copy_is_recognised_by_its_durations_and_its_nearest_date() {
+    for (extinf_ms, target) in [(6_006, 6), (2_400, 2), (1_920, 2), (10_000, 10)] {
+        for first_only in [false, true] {
+            let date = |msn: u64| START_MS + msn as i64 * extinf_ms;
+            let list = |first: u64| {
+                timed(first, WINDOW, extinf_ms, target, |msn| {
+                    (!first_only || msn == first).then(|| date(msn))
+                })
+            };
+            let mut firsts: Vec<u64> = (100..120).collect();
+            firsts.extend(110..118);
+            firsts.extend(120..125);
+            let steps = play(&firsts.iter().copied().map(list).collect::<Vec<_>>());
+            let asked: Vec<u64> = steps.iter().flat_map(|s| s.0.clone()).collect();
+            let label = format!("{extinf_ms} ms, first only {first_only}: {asked:?}");
+            assert!(asked.windows(2).all(|w| w[1] > w[0]), "{label}");
+            assert_eq!(asked.last(), Some(&127), "{label}");
+            assert_eq!(steps.iter().map(|s| s.1).sum::<usize>(), 0, "{label}");
+        }
+    }
+}
+
+/// Playlists that look like an older copy for ever: a frozen one, one that slides further
+/// back, one that overlaps the window. Each is joined within the caller's bound.
+#[test]
+fn a_playlist_that_always_looks_like_a_copy_is_joined_within_the_bound() {
+    let bound = crate::client_bounds::bounds().max_copy_lag;
+    let wait = core::time::Duration::from_secs(1);
+    let most = usize::try_from(bound.as_secs() / wait.as_secs()).expect("small") + 2;
+    let dated = |first| window(first, "seg", Some(START_MS));
+    let hostile: [(&str, fn(u64) -> u64); 4] = [
+        ("frozen", |_| 980),
+        ("sliding back", |k| 980 - k),
+        ("overlapping", |_| 998),
+        ("overlapping and sliding back", |k| 998 - k),
+    ];
+    for (name, first) in hostile {
+        let mut playlists = vec![dated(999), dated(1_000)];
+        playlists.extend((0..400).map(|k| dated(first(k))));
+        let steps = play(&playlists);
+        let joined = steps[2..]
+            .iter()
+            .position(|s| s.1 > 0)
+            .expect("a discontinuity")
+            + 1;
+        println!("{name}: joined after {joined} reloads of 1 s, bound {bound:?}");
+        assert!(joined <= most, "{name}: {joined}");
+        assert!(!steps[2 + joined - 1].0.is_empty(), "{name}");
+    }
+}
