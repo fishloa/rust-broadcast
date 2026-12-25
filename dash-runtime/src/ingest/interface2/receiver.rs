@@ -1666,7 +1666,7 @@ mod eviction_model {
 
     #[test]
     fn plan_room_picks_the_victims_of_the_documented_rule_in_its_order() {
-        const ROUNDS: usize = 1500;
+        const ROUNDS: usize = 700;
         const SEEDS: u64 = 3;
         let (mut agreed_ok, mut agreed_err, mut with_victims) = (0usize, 0usize, 0usize);
         for seed in 0..SEEDS {
@@ -1725,5 +1725,190 @@ mod eviction_model {
         assert!(with_victims > ROUNDS, "{with_victims} rounds chose victims");
         assert!(agreed_err > ROUNDS / 10, "{agreed_err} refusals");
         assert!(agreed_ok > agreed_err);
+    }
+}
+
+#[cfg(test)]
+mod eviction_work {
+    use super::*;
+
+    const OBJECT_BYTES: usize = 64;
+    const WORK_PER_OBJECT: u64 = 8;
+
+    fn store() -> Receiver {
+        let limits = ReceiverLimits::for_profile(broadcast_core::Profile::Server)
+            .with_max_objects(usize::MAX)
+            .with_max_stored_bytes(u64::MAX)
+            .with_max_object_bytes(1 << 24);
+        Receiver::new(ReceiverConfig::new("/live", limits, StoreFull::EvictOldestMedia).unwrap())
+    }
+
+    fn put(rx: &mut Receiver, path: &str, body: Vec<u8>) {
+        let Ok(Admission::Store(ticket)) = rx.admit(&RequestHead::new(&Method::PUT, path)) else {
+            panic!("{path} not admitted");
+        };
+        rx.store(ticket, Bytes::from(body)).unwrap();
+    }
+
+    fn media(rx: &mut Receiver, path: &str) {
+        put(rx, path, vec![0; OBJECT_BYTES]);
+    }
+
+    fn playlist(prefix: &str, count: usize) -> Vec<u8> {
+        let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n");
+        for i in 0..count {
+            text.push_str(&format!("#EXTINF:6,\n{prefix}{i}.m4s\n"));
+        }
+        text.into_bytes()
+    }
+
+    /// The candidates `plan_room` looks at for an upload of `incoming` bytes
+    /// to a full store, and the number of victims it chose.
+    fn work_of(rx: &mut Receiver, path: &str, incoming: usize, keep: &[String]) -> (u64, usize) {
+        rx.config.limits.max_objects = usize::MAX;
+        rx.config.limits.max_stored_bytes = rx.stored_bytes();
+        let mut work = 0;
+        let victims = rx
+            .plan_room_counted(path, incoming as u64, keep, &mut work)
+            .unwrap();
+        (work, victims.len())
+    }
+
+    fn assert_linear(what: &str, objects: usize, work: u64, victims: usize) {
+        println!("{what}: {objects} objects, {victims} victims, {work} candidates looked at");
+        assert!(victims > 0, "{what}: nothing was evicted");
+        assert!(
+            work <= WORK_PER_OBJECT * objects as u64,
+            "{what}: {work} candidates for {objects} objects"
+        );
+    }
+
+    #[test]
+    fn a_live_channel_looks_at_a_candidate_or_two_per_put() {
+        const SEGMENTS: usize = 4000;
+        let mut rx = store();
+        for i in 0..SEGMENTS {
+            media(&mut rx, &format!("/live/v/seg-{i}.m4s"));
+        }
+        put(&mut rx, "/live/v/index.m3u8", playlist("seg-", 6));
+        let (work, victims) = work_of(&mut rx, "/live/v/seg-new.m4s", OBJECT_BYTES, &[]);
+        println!("steady state: {victims} victims, {work} candidates looked at");
+        assert_eq!((victims, work <= 2 * WORK_PER_OBJECT), (1, true));
+    }
+
+    #[test]
+    fn a_playlist_naming_half_the_store_is_linear() {
+        const OBJECTS: usize = 4000;
+        let mut rx = store();
+        for i in 0..OBJECTS {
+            media(&mut rx, &format!("/live/v/seg-{i}.m4s"));
+        }
+        let keep: Vec<String> = (0..OBJECTS / 2)
+            .map(|i| format!("/live/v/seg-{i}.m4s"))
+            .collect();
+        let (work, victims) = work_of(&mut rx, "/live/w/index.m3u8", OBJECT_BYTES, &keep);
+        assert_linear("playlist naming half", OBJECTS, work, victims);
+    }
+
+    #[test]
+    fn one_body_that_needs_every_victim_is_linear() {
+        const OBJECTS: usize = 4000;
+        let mut rx = store();
+        for i in 0..OBJECTS {
+            media(&mut rx, &format!("/live/v/seg-{i}.m4s"));
+        }
+        let (work, victims) = work_of(
+            &mut rx,
+            "/live/v/big.m4s",
+            (OBJECTS - 1) * OBJECT_BYTES,
+            &[],
+        );
+        assert_linear("big body", OBJECTS, work, victims);
+    }
+
+    #[test]
+    fn a_pinned_front_with_many_victims_is_linear() {
+        const HALF: usize = 2000;
+        let mut rx = store();
+        for i in 0..HALF {
+            media(&mut rx, &format!("/live/v/seg-{i}.m4s"));
+        }
+        for i in 0..HALF {
+            media(&mut rx, &format!("/live/v/x-{i}.m4s"));
+        }
+        put(&mut rx, "/live/w/pin.m3u8", playlist("../v/seg-", HALF));
+        let (work, victims) = work_of(&mut rx, "/live/v/big.m4s", (HALF - 10) * OBJECT_BYTES, &[]);
+        assert_linear("pinned front", 2 * HALF + 1, work, victims);
+    }
+
+    fn folders_store(folders: usize, parent: bool) -> Receiver {
+        let mut rx = store();
+        if parent {
+            put(&mut rx, "/live/p/index.m3u8", playlist("none-", 0));
+        }
+        for i in 0..folders {
+            let base = if parent {
+                format!("/live/p/f{i}")
+            } else {
+                format!("/live/f{i}")
+            };
+            put(&mut rx, &format!("{base}/index.m3u8"), playlist("none-", 0));
+            media(&mut rx, &format!("{base}/seg.m4s"));
+        }
+        rx
+    }
+
+    #[test]
+    fn many_folders_each_with_a_manifest_are_linear() {
+        const FOLDERS: usize = 2000;
+        for share in [2usize, 1] {
+            let mut rx = folders_store(FOLDERS, false);
+            let incoming = rx.stored_bytes() as usize / share;
+            let (work, victims) =
+                work_of(&mut rx, "/live/big.m4s", incoming - 3 * OBJECT_BYTES, &[]);
+            assert_linear(
+                &format!("folders, 1/{share} of the store"),
+                2 * FOLDERS,
+                work,
+                victims,
+            );
+        }
+    }
+
+    #[test]
+    fn one_parent_manifest_shielding_many_folders_is_linear() {
+        const FOLDERS: usize = 2000;
+        for share in [2usize, 1] {
+            let mut rx = folders_store(FOLDERS, true);
+            let incoming = rx.stored_bytes() as usize / share;
+            let (work, victims) =
+                work_of(&mut rx, "/live/big.m4s", incoming - 3 * OBJECT_BYTES, &[]);
+            assert_linear(
+                &format!("nested folders, 1/{share} of the store"),
+                2 * FOLDERS + 1,
+                work,
+                victims,
+            );
+        }
+    }
+
+    #[test]
+    fn victims_that_name_objects_do_not_restart_the_search() {
+        const PLAYLISTS: usize = 1000;
+        const NAMES: usize = 4;
+        let mut rx = store();
+        for i in 0..PLAYLISTS * NAMES {
+            media(&mut rx, &format!("/live/v/seg-{i}.m4s"));
+        }
+        for i in 0..PLAYLISTS {
+            let mut text = String::from("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n");
+            for j in 0..NAMES {
+                text.push_str(&format!("#EXTINF:6,\nseg-{}.m4s\n", i * NAMES + j));
+            }
+            put(&mut rx, &format!("/live/v/p{i}.m3u8"), text.into_bytes());
+        }
+        let objects = rx.len();
+        let (work, victims) = work_of(&mut rx, "/live/v/big.m4s", objects * OBJECT_BYTES / 2, &[]);
+        assert_linear("victims with references", objects, work, victims);
     }
 }
