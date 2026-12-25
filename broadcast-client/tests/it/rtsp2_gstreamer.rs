@@ -29,9 +29,9 @@ struct Played {
 }
 
 fn digest(bytes: &[u8]) -> u64 {
-    bytes
-        .iter()
-        .fold(FNV_OFFSET, |h, b| (h ^ u64::from(*b)).wrapping_mul(FNV_PRIME))
+    bytes.iter().fold(FNV_OFFSET, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(FNV_PRIME)
+    })
 }
 
 fn policy_config(policy: RtspVersionPolicy) -> Config {
@@ -69,7 +69,10 @@ fn play(url: &str, policy: RtspVersionPolicy) -> (Played, Vec<Event>) {
     let config = played
         .iter()
         .filter_map(|e| match e {
-            Event::Tracks(specs) => Some(format!("{:?}", specs.iter().map(|s| &s.config).collect::<Vec<_>>())),
+            Event::Tracks(specs) => Some(format!(
+                "{:?}",
+                specs.iter().map(|s| &s.config).collect::<Vec<_>>()
+            )),
             _ => None,
         })
         .last()
@@ -120,7 +123,11 @@ fn same_over_both_versions(mount: &str) {
     assert_eq!(one.config, two.config, "codec configuration");
     for (track, one_track) in &one.samples {
         let two_track = two.samples.get(track).expect("the same tracks");
-        assert_eq!(one_track.len(), two_track.len(), "track {track}: sample count");
+        assert_eq!(
+            one_track.len(),
+            two_track.len(),
+            "track {track}: sample count"
+        );
         for (n, (a, b)) in one_track.iter().zip(two_track).enumerate() {
             assert_eq!(
                 (a.2, a.3, a.4),
@@ -159,13 +166,20 @@ fn digest_run(policy: RtspVersionPolicy, password: &str) -> Vec<Event> {
     host.credentials(broadcast_auth::Credentials::new(USER, password));
     host.run_until(Duration::from_secs(20), |events| {
         !outcome(events).is_empty()
-            || events.iter().filter(|e| matches!(e, Event::Sample { .. })).count() >= MIN_SAMPLES
+            || events
+                .iter()
+                .filter(|e| matches!(e, Event::Sample { .. }))
+                .count()
+                >= MIN_SAMPLES
     });
     host.events
 }
 
 fn samples(events: &[Event]) -> usize {
-    events.iter().filter(|e| matches!(e, Event::Sample { .. })).count()
+    events
+        .iter()
+        .filter(|e| matches!(e, Event::Sample { .. }))
+        .count()
 }
 
 fn outcome(events: &[Event]) -> Vec<String> {

@@ -15,7 +15,11 @@ use url::Url;
 
 fn run(policy: RtspVersionPolicy) -> Result<Vec<Event>, Box<dyn std::error::Error>> {
     let config = support::config().with_rtsp_version(policy);
-    let mut session = Session::open(Url::parse("rtsp://camera.example/live")?, config, Instant::ZERO)?;
+    let mut session = Session::open(
+        Url::parse("rtsp://camera.example/live")?,
+        config,
+        Instant::ZERO,
+    )?;
     let mut requests = Vec::new();
     while let Some(action) = session.poll(Instant::ZERO) {
         match action {
@@ -30,7 +34,9 @@ fn run(policy: RtspVersionPolicy) -> Result<Vec<Event>, Box<dyn std::error::Erro
                     .to_owned();
                 requests.push(first);
                 if requests.len() == 1 {
-                    let answer = format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nPublic: OPTIONS, DESCRIBE\r\n\r\n");
+                    let answer = format!(
+                        "RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nPublic: OPTIONS, DESCRIBE\r\n\r\n"
+                    );
                     session.on_data(conn, answer.as_bytes(), Instant::ZERO);
                 }
             }
@@ -60,7 +66,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let refused = events.iter().any(|event| {
         matches!(
             event,
-            Event::Error { kind: ErrorKind::RtspVersionUnavailable { .. }, fatal: true }
+            Event::Error {
+                kind: ErrorKind::RtspVersionUnavailable { .. },
+                fatal: true
+            }
         )
     });
     println!("only: refused = {refused}");

@@ -117,7 +117,10 @@ fn versions(events: &[Event]) -> Vec<(RtspVersion, RtspVersionReason, bool)> {
 #[test]
 fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_remembers_it_on_reconnect() {
     let Some(rig) = rig() else { return };
-    let mut host = TcpHost::open(&rig.url, config(RtspVersionPolicy::Rtsp2Preferred(settings())));
+    let mut host = TcpHost::open(
+        &rig.url,
+        config(RtspVersionPolicy::Rtsp2Preferred(settings())),
+    );
     assert!(
         host.run_until(PLAY, |events| samples(events) >= MIN_SAMPLES),
         "no samples: {:?}",
@@ -125,7 +128,10 @@ fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_remembers_it_on_reconnect() {
     );
     let first = versions(&host.events);
     assert!(first.len() <= 2, "{first:?}");
-    assert!(first.iter().all(|v| v.0 == RtspVersion::V1 && v.2), "{first:?}");
+    assert!(
+        first.iter().all(|v| v.0 == RtspVersion::V1 && v.2),
+        "{first:?}"
+    );
     let first = &first[..1];
     assert!(first[0].2, "a downgrade is reported as one");
     assert!(
@@ -161,9 +167,15 @@ fn rtsp2_mediamtx_only_ends_in_a_typed_error() {
     let mut host = TcpHost::open(&rig.url, config(RtspVersionPolicy::Rtsp2Only(settings())));
     assert!(
         host.run_until(PLAY, |events| {
-            events
-                .iter()
-                .any(|e| matches!(e, Event::Error { kind: ErrorKind::RtspVersionUnavailable { .. }, .. }))
+            events.iter().any(|e| {
+                matches!(
+                    e,
+                    Event::Error {
+                        kind: ErrorKind::RtspVersionUnavailable { .. },
+                        ..
+                    }
+                )
+            })
         }),
         "no typed error"
     );
@@ -171,10 +183,21 @@ fn rtsp2_mediamtx_only_ends_in_a_typed_error() {
     let retried = host.run_until(PLAY, |events| {
         events
             .iter()
-            .filter(|e| matches!(e, Event::Error { kind: ErrorKind::RtspVersionUnavailable { .. }, .. }))
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::Error {
+                        kind: ErrorKind::RtspVersionUnavailable { .. },
+                        ..
+                    }
+                )
+            })
             .count()
             >= 2
     });
-    assert!(retried, "an unanswered probe is retried by the reconnect rules");
+    assert!(
+        retried,
+        "an unanswered probe is retried by the reconnect rules"
+    );
     assert_eq!(samples(&host.events), 0);
 }

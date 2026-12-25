@@ -67,10 +67,20 @@ fn a_probe_answered_in_2_0_plays_in_2_0() {
         ["OPTIONS", "DESCRIBE", "SETUP", "SETUP", "PLAY"]
     );
     play_frames(&mut host, &fixture);
-    assert_eq!(versions(&host), [(RtspVersion::V2, RtspVersionReason::Answered2)]);
+    assert_eq!(
+        versions(&host),
+        [(RtspVersion::V2, RtspVersionReason::Answered2)]
+    );
     assert!(samples(&host) > 0, "{:?}", host.names());
     assert!(host.names().is_empty(), "{:?}", host.names());
-    let _ = (SEC, BASE, Act::Answer, ErrorKind::RtspRedirected, RtspNotice::TornDown, Status::Live);
+    let _ = (
+        SEC,
+        BASE,
+        Act::Answer,
+        ErrorKind::RtspRedirected,
+        RtspNotice::TornDown,
+        Status::Live,
+    );
 }
 
 fn short_start(mut config: Config) -> Config {
@@ -100,18 +110,30 @@ fn a_probe_answered_in_1_0_downgrades_on_the_same_connection() {
     let (mut host, fixture) = started(preferred());
     host.peer.rtsp1 = true;
     host.drain();
-    assert_eq!(host.peer.methods(), ["OPTIONS", "DESCRIBE", "SETUP", "SETUP", "PLAY"]);
+    assert_eq!(
+        host.peer.methods(),
+        ["OPTIONS", "DESCRIBE", "SETUP", "SETUP", "PLAY"]
+    );
     assert_eq!(host.connects, 1);
     play_frames(&mut host, &fixture);
-    assert_eq!(versions(&host), [(RtspVersion::V1, RtspVersionReason::Answered1)]);
+    assert_eq!(
+        versions(&host),
+        [(RtspVersion::V1, RtspVersionReason::Answered1)]
+    );
     let downgrade = host.events.iter().find_map(|e| match e {
         Event::RtspVersion(chosen) => Some(chosen.downgrade),
         _ => None,
     });
     assert_eq!(downgrade, Some(true));
-    assert_eq!(host.peer.log[1].cseq, host.peer.log[0].cseq + 1, "CSeq goes on over the downgrade");
+    assert_eq!(
+        host.peer.log[1].cseq,
+        host.peer.log[0].cseq + 1,
+        "CSeq goes on over the downgrade"
+    );
     assert!(samples(&host) > 0);
-    assert!(host.peer.log[1].head.starts_with("DESCRIBE") && host.peer.log[1].head.contains("RTSP/1.0"));
+    assert!(
+        host.peer.log[1].head.starts_with("DESCRIBE") && host.peer.log[1].head.contains("RTSP/1.0")
+    );
 }
 
 #[test]
@@ -138,9 +160,16 @@ fn a_probe_met_by_a_closed_connection_downgrades_on_a_new_one_and_remembers() {
     play_frames(&mut host, &fixture);
     let seen = versions(&host);
     assert_eq!(seen.len(), 2, "{seen:?}");
-    assert!(matches!(seen[0], (RtspVersion::V1, RtspVersionReason::NoAnswer(_))));
+    assert!(matches!(
+        seen[0],
+        (RtspVersion::V1, RtspVersionReason::NoAnswer(_))
+    ));
     assert_eq!(seen[1], (RtspVersion::V1, RtspVersionReason::Remembered));
-    assert_eq!(host.peer.count("OPTIONS"), 1, "the second connection does not probe");
+    assert_eq!(
+        host.peer.count("OPTIONS"),
+        1,
+        "the second connection does not probe"
+    );
     assert!(samples(&host) > 0);
 }
 
@@ -152,10 +181,16 @@ fn a_silent_probe_times_out_and_downgrades() {
     assert_eq!(host.connects, 1);
     host.peer.script.clear();
     host.run_for(2 * SEC);
-    assert_eq!(host.connects, 2, "the timed out probe is closed and 1.0 tried");
+    assert_eq!(
+        host.connects, 2,
+        "the timed out probe is closed and 1.0 tried"
+    );
     play_frames(&mut host, &fixture);
     assert!(samples(&host) > 0);
-    assert!(matches!(versions(&host)[0].1, RtspVersionReason::NoAnswer(_)));
+    assert!(matches!(
+        versions(&host)[0].1,
+        RtspVersionReason::NoAnswer(_)
+    ));
 }
 
 #[test]
@@ -185,7 +220,10 @@ fn only_2_0_retries_a_probe_nobody_answered_by_the_reconnect_rules() {
     host.run_for(60 * SEC);
     let seen = errors(&host);
     assert!(seen.len() >= 2, "{seen:?}");
-    assert!(seen.iter().all(|e| *e == ("rtsp_version_unavailable", false)));
+    assert!(
+        seen.iter()
+            .all(|e| *e == ("rtsp_version_unavailable", false))
+    );
     assert!(host.connects >= 2);
     assert!(reconnects(&host) >= 1);
 }
@@ -194,13 +232,20 @@ fn only_2_0_retries_a_probe_nobody_answered_by_the_reconnect_rules() {
 fn nothing_is_sent_before_the_version_is_known_that_carries_credentials() {
     let (mut host, _) = started(preferred());
     host.session
-        .set_credentials(broadcast_auth::Credentials::new("u", "p"), support::rtsp2_peer::ts(0))
+        .set_credentials(
+            broadcast_auth::Credentials::new("u", "p"),
+            support::rtsp2_peer::ts(0),
+        )
         .expect("credentials");
     host.peer.challenge = Some("Digest realm=\"peer\", nonce=\"n0nce\", qop=\"auth\"".into());
     host.drain();
     let probe = &host.peer.log[0];
     assert_eq!(probe.method, "OPTIONS");
-    assert!(!probe.head.to_ascii_lowercase().contains("authorization"), "{}", probe.head);
+    assert!(
+        !probe.head.to_ascii_lowercase().contains("authorization"),
+        "{}",
+        probe.head
+    );
 }
 
 #[test]
@@ -208,11 +253,18 @@ fn digest_is_answered_in_2_0() {
     let (mut host, fixture) = started(only());
     host.peer.challenge = Some("Digest realm=\"peer\", nonce=\"n0nce\", qop=\"auth\"".into());
     host.session
-        .set_credentials(broadcast_auth::Credentials::new("u", "p"), support::rtsp2_peer::ts(0))
+        .set_credentials(
+            broadcast_auth::Credentials::new("u", "p"),
+            support::rtsp2_peer::ts(0),
+        )
         .expect("credentials");
     host.drain();
     assert_eq!(host.peer.count("DESCRIBE"), 2);
-    assert!(host.peer.log[2].head.contains("Authorization: Digest"), "{}", host.peer.log[2].head);
+    assert!(
+        host.peer.log[2].head.contains("Authorization: Digest"),
+        "{}",
+        host.peer.log[2].head
+    );
     play_frames(&mut host, &fixture);
     assert!(samples(&host) > 0);
     assert!(errors(&host).is_empty());
@@ -226,13 +278,23 @@ fn wrong_credentials_in_2_0_end_as_they_do_in_1_0() {
         host.peer.challenge = Some("Digest realm=\"peer\", nonce=\"n0nce\", qop=\"auth\"".into());
         host.peer.reject_auth = true;
         host.session
-            .set_credentials(broadcast_auth::Credentials::new("u", "bad"), support::rtsp2_peer::ts(0))
+            .set_credentials(
+                broadcast_auth::Credentials::new("u", "bad"),
+                support::rtsp2_peer::ts(0),
+            )
             .expect("credentials");
         host.run_for(5 * SEC);
         let rest: Vec<String> = host
             .events
             .iter()
-            .filter(|e| matches!(e, Event::AuthRejected { .. } | Event::AuthRequired { .. } | Event::Status(Status::WaitingForCredentials)))
+            .filter(|e| {
+                matches!(
+                    e,
+                    Event::AuthRejected { .. }
+                        | Event::AuthRequired { .. }
+                        | Event::Status(Status::WaitingForCredentials)
+                )
+            })
             .map(|e| format!("{e:?}"))
             .collect();
         (rest, host.peer.count("DESCRIBE"))
@@ -248,11 +310,19 @@ fn basic_credentials_are_not_sent_over_a_plain_2_0_connection() {
     let (mut host, _) = started(only());
     host.peer.challenge = Some("Basic realm=\"peer\"".into());
     host.session
-        .set_credentials(broadcast_auth::Credentials::new("u", "p"), support::rtsp2_peer::ts(0))
+        .set_credentials(
+            broadcast_auth::Credentials::new("u", "p"),
+            support::rtsp2_peer::ts(0),
+        )
         .expect("credentials");
     host.run_for(5 * SEC);
     assert_eq!(errors(&host), [("rtsp_credentials_withheld", true)]);
-    assert!(host.peer.log.iter().all(|r| !r.head.contains("Authorization")));
+    assert!(
+        host.peer
+            .log
+            .iter()
+            .all(|r| !r.head.contains("Authorization"))
+    );
 }
 
 fn server_request(method: &str, uri: &str, headers: &str) -> Vec<u8> {
@@ -310,7 +380,11 @@ fn a_server_silent_at_each_step_is_given_up_on_at_the_start_timeout() {
         host.run_for(4 * SEC);
         assert_eq!(host.connects, 1, "{step}");
         host.run_for(4 * SEC);
-        assert!(host.connects >= 2 || reconnects(&host) >= 1, "{step}: {:?}", host.names());
+        assert!(
+            host.connects >= 2 || reconnects(&host) >= 1,
+            "{step}: {:?}",
+            host.names()
+        );
         assert_eq!(samples(&host), 0);
         let steps = host.actions.len();
         assert!(steps < 200, "{step}: {steps} actions");
@@ -325,10 +399,7 @@ fn a_remembered_2_0_answered_in_1_0_is_forgotten_and_probed_again() {
     host.run_for(10 * SEC);
     assert_eq!(host.peer.count("OPTIONS"), 2, "{:?}", host.peer.methods());
     play_frames(&mut host, &fixture);
-    assert_eq!(
-        versions(&host).last().map(|v| v.0),
-        Some(RtspVersion::V1)
-    );
+    assert_eq!(versions(&host).last().map(|v| v.0), Some(RtspVersion::V1));
 }
 
 #[test]
@@ -337,7 +408,11 @@ fn only_2_0_ends_for_good_when_a_remembered_2_0_is_answered_in_1_0() {
     host.peer_closes();
     host.peer.rtsp1 = true;
     host.run_for(10 * SEC);
-    assert!(errors(&host).contains(&("rtsp_version_unavailable", true)), "{:?}", errors(&host));
+    assert!(
+        errors(&host).contains(&("rtsp_version_unavailable", true)),
+        "{:?}",
+        errors(&host)
+    );
 }
 
 #[test]
@@ -348,8 +423,16 @@ fn end_of_stream_is_told_and_the_source_reconnects() {
         BASE,
         &format!("{}\r\nNotify-Reason: end-of-stream", session_header()),
     ));
-    assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::EndOfStream))));
-    assert!(host.peer.replies.iter().any(|r| r.contains("200")), "{:?}", host.peer.replies);
+    assert!(
+        host.events
+            .iter()
+            .any(|e| matches!(e, Event::RtspNotice(RtspNotice::EndOfStream)))
+    );
+    assert!(
+        host.peer.replies.iter().any(|r| r.contains("200")),
+        "{:?}",
+        host.peer.replies
+    );
     host.run_for(10 * SEC);
     assert!(host.connects >= 2);
     assert!(host.peer.count("TEARDOWN") >= 1);
@@ -373,7 +456,11 @@ fn a_redirect_is_told_and_never_followed() {
     });
     let location = location.expect("a redirect notice").expect("a location");
     assert_eq!(location.as_str(), "rtsp://other.test:8554/moved");
-    assert!(errors(&host).contains(&("rtsp_redirected", true)), "{:?}", errors(&host));
+    assert!(
+        errors(&host).contains(&("rtsp_redirected", true)),
+        "{:?}",
+        errors(&host)
+    );
     assert_eq!(host.connects, 1, "it was not followed");
 }
 
@@ -385,7 +472,11 @@ fn a_teardown_from_the_server_is_told_and_the_source_reconnects() {
         BASE,
         &format!("{}\r\nTerminate-Reason: Session-Timeout", session_header()),
     ));
-    assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::TornDown))));
+    assert!(
+        host.events
+            .iter()
+            .any(|e| matches!(e, Event::RtspNotice(RtspNotice::TornDown)))
+    );
     host.run_for(10 * SEC);
     assert!(host.connects >= 2, "{:?}", host.names());
     let before = samples(&host);
@@ -401,7 +492,9 @@ fn the_session_is_kept_alive_and_torn_down_on_close() {
         .peer
         .log
         .iter()
-        .filter(|r| r.method == "GET_PARAMETER" || r.method == "SET_PARAMETER" || r.method == "OPTIONS")
+        .filter(|r| {
+            r.method == "GET_PARAMETER" || r.method == "SET_PARAMETER" || r.method == "OPTIONS"
+        })
         .count();
     assert!(keep >= 2, "{:?}", host.peer.methods());
     host.session.close(support::rtsp2_peer::ts(host.now));
@@ -420,7 +513,11 @@ fn media_properties_changes_are_told() {
             session_header()
         ),
     ));
-    assert!(host.events.iter().any(|e| matches!(e, Event::RtspNotice(RtspNotice::MediaPropertiesChanged))));
+    assert!(
+        host.events
+            .iter()
+            .any(|e| matches!(e, Event::RtspNotice(RtspNotice::MediaPropertiesChanged)))
+    );
 }
 
 #[test]
@@ -442,9 +539,17 @@ fn a_stream_controlled_from_another_host_is_dropped_and_the_rest_plays() {
     host.drain();
     let _ = &fixture;
     assert_eq!(host.peer.count("SETUP"), 1);
-    assert!(host.peer.log[2].uri.ends_with("trackID=2"), "{}", host.peer.log[2].uri);
+    assert!(
+        host.peer.log[2].uri.ends_with("trackID=2"),
+        "{}",
+        host.peer.log[2].uri
+    );
     assert_eq!(host.peer.count("PLAY"), 1);
-    assert!(errors(&host).contains(&("track_dropped", false)), "{:?}", errors(&host));
+    assert!(
+        errors(&host).contains(&("track_dropped", false)),
+        "{:?}",
+        errors(&host)
+    );
 }
 
 #[test]

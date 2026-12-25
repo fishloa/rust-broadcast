@@ -98,7 +98,10 @@ impl Server {
         });
         let first = lines.recv_timeout(HANG_GUARD).expect("the server listens");
         Self {
-            port: field(&first, "port").expect("a port").parse().expect("a number"),
+            port: field(&first, "port")
+                .expect("a port")
+                .parse()
+                .expect("a number"),
             version: field(&first, "version").expect("a version"),
             _process: process,
             _scratch: scratch,

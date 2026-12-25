@@ -64,7 +64,9 @@ impl TcpHost {
                     self.connects += 1;
                     match TcpStream::connect((host.as_str(), port)) {
                         Ok(stream) => {
-                            stream.set_read_timeout(Some(READ_TIMEOUT)).expect("timeout");
+                            stream
+                                .set_read_timeout(Some(READ_TIMEOUT))
+                                .expect("timeout");
                             stream.set_nodelay(true).expect("nodelay");
                             self.stream = Some((conn, stream));
                             self.session.on_connected(conn);
@@ -104,7 +106,8 @@ impl TcpHost {
                     let now = self.now();
                     self.session.on_data(conn, &buffer[..count], now);
                 }
-                Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
+                Err(error)
+                    if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {}
                 Err(_) => {
                     let conn = *conn;
                     self.stream = None;
