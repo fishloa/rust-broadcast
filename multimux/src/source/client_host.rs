@@ -590,7 +590,7 @@ impl SessionStep {
                 }
                 let before = self.session.payload_bytes();
                 self.session.on_data(conn, &bytes, now);
-                self.session.payload_bytes() > before
+                self.session.payload_bytes() > before || self.session.media_idle(now).is_some()
             }
             Message::Closed { conn, error } => {
                 #[cfg(all(test, feature = "whip", feature = "whep"))]
@@ -788,6 +788,23 @@ impl Verdict {
 }
 
 impl SessionStep {
+    /// A segment pull whose manifests keep arriving without yielding media: the scaffold's own
+    /// stall clock sees their bytes and never ends it.
+    fn media_stalled(&self) -> bool {
+        self.session
+            .media_idle(self.now())
+            .is_some_and(|idle| self.clock.real_duration(idle) >= self.labels.read)
+    }
+
+    fn no_media(&self) -> MultimuxError {
+        MultimuxError::Connect {
+            reason: format!(
+                "{} stream read: no media within {:?}",
+                self.labels.what, self.labels.read
+            ),
+        }
+    }
+
     /// How long to wait for a message before the session must be polled again, given the clock
     /// reading `now`. A wake is forgotten only once the session has been polled at or after it:
     /// a wake that fell between the last poll and `now` (a descheduled task, a slow `drain_events`)
@@ -833,6 +850,7 @@ impl IngestStep<EventIngest> for SessionStep {
             Verdict::Failed(e) => StepOutcome::Failed(e),
             Verdict::Ended => StepOutcome::Eof,
             Verdict::Fed => StepOutcome::Received,
+            Verdict::Continue if self.media_stalled() => StepOutcome::Failed(self.no_media()),
             Verdict::Continue if received => StepOutcome::Received,
             Verdict::Continue => StepOutcome::Idle,
         }

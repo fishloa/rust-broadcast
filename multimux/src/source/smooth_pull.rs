@@ -807,6 +807,60 @@ mod tests {
         server.abort();
     }
 
+    /// #5193: a live manifest that keeps arriving but never lists a new fragment ends the
+    /// attempt, so the supervisor reconnects.
+    #[tokio::test]
+    async fn a_live_manifest_that_stops_growing_ends_the_attempt() {
+        async fn handler(AxumPath(path): AxumPath<String>) -> AxumResponse {
+            let body = test_fixtures::read(&format!("smooth/av/{path}"));
+            if path == "Manifest" {
+                String::from_utf8(body)
+                    .expect("the manifest is utf8")
+                    .replace("Duration=\"30415941\"", "Duration=\"0\" IsLive=\"TRUE\"")
+                    .into_response()
+            } else {
+                body.into_response()
+            }
+        }
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind ephemeral loopback port");
+        let addr = listener.local_addr().expect("local addr");
+        let app = Router::new().route("/{*path}", get(handler));
+        let server = tokio::spawn(async move {
+            axum::serve(listener, app).await.expect("axum server");
+        });
+        let route = SmoothPullRoute::new("smooth-frozen", format!("http://{addr}/Manifest"))
+            .with_timeouts(
+                crate::source::default_timeouts().with_read_idle(Duration::from_secs(1)),
+            );
+        let route_handle = std::sync::Arc::new(crate::route::RouteHandle::new(
+            RouteConfig::default()
+                .with_target_duration(Duration::from_secs(1))
+                .with_part_target(Duration::from_millis(250))
+                .with_window_segments(4),
+        ));
+        let result = tokio::time::timeout(
+            Duration::from_secs(20),
+            run_smooth_pull(
+                &route,
+                trunk_config(),
+                handshake(),
+                &route_handle,
+                tokio_util::sync::CancellationToken::new(),
+            ),
+        )
+        .await
+        .expect("the attempt ends though the manifest keeps arriving");
+        match result {
+            Err(MultimuxError::Connect { reason }) => {
+                assert!(reason.contains("no media within"), "{reason}");
+            }
+            other => panic!("expected a stalled attempt, got {other:?}"),
+        }
+        server.abort();
+    }
+
     /// Biting test: a manifest declaring `<Protection>` must fail with a
     /// clear typed error, never silently succeed into a session that would
     /// go on to demux garbage (encrypted) sample bytes.

@@ -175,6 +175,22 @@ impl SmoothClient {
         self.fatal
     }
 
+    /// How long the newest listed fragment lasts, the longest of the streams played: on a
+    /// live presentation the next one is due that long after it. `None` before the first
+    /// manifest.
+    #[must_use]
+    pub fn fragment_duration(&self) -> Option<Duration> {
+        self.streams
+            .iter()
+            .filter(|s| !s.abandoned)
+            .map(|s| {
+                let micros = u128::from(s.last_duration) * u128::from(MICROS_PER_SEC)
+                    / u128::from(u64::from(s.timescale));
+                Duration::from_micros(u64::try_from(micros).unwrap_or(u64::MAX))
+            })
+            .max()
+    }
+
     /// How many `QualityLevel`s the first video stream offers (0 before the first manifest).
     pub fn video_quality_count(&self) -> usize {
         self.video_quality_count

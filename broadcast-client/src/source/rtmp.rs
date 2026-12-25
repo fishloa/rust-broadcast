@@ -90,6 +90,8 @@ pub(crate) struct RtmpSource {
     tracks: BTreeMap<TrackId, TrackSpec>,
     tracks_dirty: bool,
     seen_first_sample: bool,
+    /// Bytes of media messages since [`Self::take_media_bytes`].
+    media_bytes: usize,
     connection_count: u32,
     stalled: bool,
     failure_announced: bool,
@@ -130,6 +132,7 @@ impl RtmpSource {
             tracks: BTreeMap::new(),
             tracks_dirty: false,
             seen_first_sample: false,
+            media_bytes: 0,
             connection_count: 0,
             stalled: false,
             failure_announced: false,
@@ -200,6 +203,11 @@ impl RtmpSource {
         self.pump_policy(now_us);
     }
 
+    /// The bytes of audio, video and data tags received since the last call.
+    pub(crate) fn take_media_bytes(&mut self) -> usize {
+        core::mem::take(&mut self.media_bytes)
+    }
+
     pub(crate) fn on_data(&mut self, conn: ConnId, bytes: &[u8], now_us: u64) {
         if self.closed || self.ended || self.conn != Some(conn) {
             return;
@@ -223,6 +231,7 @@ impl RtmpSource {
             match event {
                 ClientEvent::Playing { recorded } => self.recorded = recorded,
                 ClientEvent::Media { flv } => {
+                    self.media_bytes = self.media_bytes.saturating_add(flv.len());
                     if self.demux.feed(&flv).is_err() {
                         self.lose_connection(true, now_us);
                         return;

@@ -205,6 +205,22 @@ impl HlsSession {
         }
     }
 
+    pub(crate) fn delivers_payload(&self, conn: ConnId) -> bool {
+        self.main.delivers_payload(conn)
+            || self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.source.delivers_payload(conn))
+    }
+
+    pub(crate) fn control_body_open(&self) -> bool {
+        self.main.control_body_open()
+            || self
+                .audio
+                .as_ref()
+                .is_some_and(|a| a.source.control_body_open())
+    }
+
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         let audio = self
             .audio

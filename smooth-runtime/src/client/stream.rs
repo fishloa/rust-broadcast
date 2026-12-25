@@ -49,6 +49,8 @@ pub(crate) struct Stream {
     past_end: u64,
     /// Where the timeline left at the last restart ended.
     left_end: Option<u64>,
+    /// Duration of the last chunk listed.
+    pub(crate) last_duration: u64,
     /// Damage reports the last fragment's demux published, waiting for the
     /// engine to hand them to the caller's policy.
     pub(crate) damage: Vec<broadcast_core::damage::Damage>,
@@ -76,6 +78,7 @@ impl Stream {
             past_lists: 0,
             past_end: 0,
             left_end: None,
+            last_duration: 0,
             damage: Vec::new(),
         }
     }
@@ -86,6 +89,7 @@ impl Stream {
 
     pub(crate) fn plan_from(&mut self, chunks: Vec<Chunk>) {
         self.known_end = list_end(&chunks).unwrap_or_default();
+        self.last_duration = chunks.last().map_or(0, |&(_, d)| d);
         self.plan = chunks.into();
     }
 
@@ -140,6 +144,7 @@ impl Stream {
         for (t, d) in chunks {
             if t >= from {
                 self.known_end = t.saturating_add(d).max(self.known_end);
+                self.last_duration = d;
                 self.plan.push_back((t, d));
             }
         }
