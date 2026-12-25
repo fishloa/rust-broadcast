@@ -51,7 +51,8 @@ fn options() -> ServeOptions {
     opts
 }
 
-/// `/bytes/{n}` answers `n` bytes in ONE body frame, as a finished segment is;
+/// `/bytes/{n}` answers `n` bytes in ONE frame of a stream, as the origin sends
+/// a finished segment;
 /// `/late/{ms}` answers after a wait, as a blocking reload and a WHIP or WHEP
 /// offer do; `/parts/{ms}` sends two parts that far apart, as a segment in
 /// progress does.
@@ -63,7 +64,11 @@ fn app(permits: usize) -> Router {
     Router::new()
         .route(
             "/bytes/{n}",
-            get(|Path(n): Path<usize>| async move { vec![0xAA_u8; n] }),
+            get(|Path(n): Path<usize>| async move {
+                let segment = Ok::<_, std::io::Error>(Bytes::from(vec![0xAA_u8; n]));
+                let body = Body::from_stream(futures_util::stream::iter([segment]));
+                ([("content-length", n.to_string())], body)
+            }),
         )
         .route("/late/{ms}", get(late))
         .route("/late/{ms}", post(late))
