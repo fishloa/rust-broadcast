@@ -7,12 +7,12 @@ use super::{
 };
 use crate::pipeline::CodecConfig;
 use alloc::vec::Vec;
-use std::collections::{HashMap, HashSet};
 use broadcast_common::sdp::SdpMedia;
 use broadcast_core::timescale::Timescale;
 use isobmff::avc_config::{AVCConfigurationBox, AVCDecoderConfigurationRecord};
 use isobmff::hevc_config::{HEVCConfigurationBox, HEVCDecoderConfigurationRecord};
 use isobmff::nalu_types::HEVC_SPS_NUT;
+use std::collections::{HashMap, HashSet};
 
 /// `configurationVersion` of the placeholder `avcC` of a track whose parameter sets arrive in-band.
 const AVC_CONFIGURATION_VERSION: u8 = 1;
@@ -624,9 +624,10 @@ mod tests {
         for name in ["rtpmap", "fmtp"] {
             for token in ["96", "x", "97", ""] {
                 assert_eq!(
-                    PayloadAttributes::of(&m).0.get(token).and_then(|e| {
-                        if name == "rtpmap" { e.rtpmap } else { e.fmtp }
-                    }),
+                    PayloadAttributes::of(&m)
+                        .0
+                        .get(token)
+                        .and_then(|e| { if name == "rtpmap" { e.rtpmap } else { e.fmtp } }),
                     attribute_of_payload(&m, name, token),
                     "{name} {token}"
                 );
