@@ -146,7 +146,7 @@ fn the_engine_decides_what_the_conditions_are_worth() {
         ("If-None-Match: *\n".into(), [304, 412, 412]),
         ("If-None-Match: W/\"now\"\n".into(), [304, 200, 200]),
         ("If-None-Match: \"old\"\n".into(), [200, 200, 200]),
-        // §18.25, for DESCRIBE and SETUP.
+        // §18.25, for DESCRIBE and SETUP. A GET_PARAMETER is not refused for a date alone.
         (since(CHANGED), [304, 304, 200]),
         (since(AFTER), [304, 304, 200]),
         (since(BEFORE), [200, 200, 200]),
@@ -157,7 +157,7 @@ fn the_engine_decides_what_the_conditions_are_worth() {
         ),
         (
             "If-None-Match: \"now\"\n".to_owned() + &since(BEFORE),
-            [200, 200, 412],
+            [200, 200, 200],
         ),
         (
             "If-None-Match: \"old\"\n".to_owned() + &since(AFTER),

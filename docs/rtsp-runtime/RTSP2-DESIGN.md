@@ -416,7 +416,10 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   that fails this way has changed nothing, and the host is told to undo its own part (`Cancelled`); one that wants to
   know before it prepares anything asks `Conditions::unmet`. Without a date in the answer nothing counts as unmodified,
   because a 200 is always right and a 304 is not. A `Last-Modified` later than the message becomes its `Date`, and is left
-  out when the server has no clock. The client takes no weak tag for a SETUP (§16.1.3), and one of the two tag headers.
+  out when the server has no clock. `If-Modified-Since` in a GET_PARAMETER is where the RFC differs with itself: the
+  second table of §18 allows it, and §18.25 says what it does for DESCRIBE and SETUP only. So the host gets it in the
+  `Conditions`, and the engine sends no 304 for it. Beside an `If-None-Match` that matches it counts as in every method,
+  because §18.26 names none: with a date before the last change the request is carried out. The client takes no weak tag for a SETUP (§16.1.3), and one of the two tag headers.
 - **Destinations (§18.54, §21.2.1).** A unicast `dest_addr` host other than the connection's peer gets 463. There is no
   override, and one such specification is enough, whatever else is offered: §18.54 says MUST. A multicast specification
   has to name a group, or gets 463 as well. Whether the media may go to that group the host decides: App. A.6 has the

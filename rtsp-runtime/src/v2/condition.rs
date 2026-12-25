@@ -245,8 +245,8 @@ pub struct Conditions {
 }
 
 impl Conditions {
-    /// `None` for `If-Match` beside `If-None-Match`, which §18.26 calls illegal. A header that the method
-    /// does not have (§18, Tables 9 and 11) says nothing.
+    /// `None` for `If-Match` beside `If-None-Match`, which §18.26 calls illegal. An `If-Match` that the
+    /// method does not have (§18) says nothing.
     pub(super) fn new(
         purpose: Purpose,
         if_match: Option<IfMatch>,
@@ -260,7 +260,7 @@ impl Conditions {
             purpose,
             if_match: if_match.filter(|_| purpose == Purpose::Setup),
             if_none_match,
-            if_modified_since: if_modified_since.filter(|_| purpose != Purpose::Query),
+            if_modified_since,
         })
     }
 
@@ -282,7 +282,9 @@ impl Conditions {
         self.if_none_match.as_ref()
     }
 
-    /// Up to when the client knows of every change.
+    /// Up to when the client knows of every change. In a GET_PARAMETER it is the host's to decide what it is
+    /// worth alone: the table of §18 allows it there, and §18.25 gives it a meaning for DESCRIBE and SETUP
+    /// only, so the engine refuses nothing for it.
     #[must_use]
     pub const fn if_modified_since(&self) -> Option<IfModifiedSince> {
         self.if_modified_since
@@ -311,9 +313,8 @@ impl Conditions {
                 .is_some_and(|modified| modified.0 <= since.0)
         });
         let Some(known) = &self.if_none_match else {
-            return is_unmodified
-                .unwrap_or(false)
-                .then_some(StatusCode::NotModified);
+            let is_refused = is_unmodified == Some(true) && self.purpose != Purpose::Query;
+            return is_refused.then_some(StatusCode::NotModified);
         };
         // §16.1.3 has the weak comparison for the retrieval of a whole body only.
         let is_known = match self.purpose {
