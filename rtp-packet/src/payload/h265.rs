@@ -956,6 +956,26 @@ fn salvage_aggregation(payload: &[u8]) -> Vec<&[u8]> {
     units
 }
 
+/// How many NAL units reassembly takes from `payload`: those of an aggregation packet (as far
+/// as it reads), one for a single NAL unit packet or the start of a fragmentation unit, none
+/// for the rest of one. Counted without copying a unit, so a reader can charge the memory a run
+/// of tiny units takes ([`NAL_UNIT_OVERHEAD`](super::NAL_UNIT_OVERHEAD)) before it reassembles.
+#[must_use]
+pub fn nal_units(payload: &[u8]) -> usize {
+    fn of(structure: &Structure<'_>) -> usize {
+        match structure {
+            Structure::Single(_) => 1,
+            Structure::Aggregation(ap) => ap.units.len(),
+            Structure::Fragment(fu) => usize::from(fu.start),
+        }
+    }
+    match Payload::parse(payload) {
+        Ok(Payload::Structure(structure)) => of(&structure),
+        Ok(Payload::Paci(paci)) => of(&paci.payload),
+        Err(_) => salvage_aggregation(payload).len(),
+    }
+}
+
 fn payload_step<'a>(
     context: &ParseContext<'a>,
     damage: &mut Vec<Damage>,

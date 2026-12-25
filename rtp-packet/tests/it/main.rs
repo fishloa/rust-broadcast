@@ -1,6 +1,7 @@
 mod av3a_edges;
 mod fixture_simple;
 mod limits;
+mod nal_units;
 mod payload_aac;
 mod payload_h264;
 mod payload_h265;

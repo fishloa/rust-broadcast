@@ -265,7 +265,11 @@ mod tests {
                 .with_read_idle(Duration::from_secs(60)),
         );
         assert_eq!(
-            route.session_config().expect("config").ts_http.start_timeout,
+            route
+                .session_config()
+                .expect("config")
+                .ts_http
+                .start_timeout,
             START
         );
         let started = std::time::Instant::now();
