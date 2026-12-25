@@ -8,7 +8,7 @@ use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use rtsp_runtime::v2::{
-    AcceptRanges, ConnectionId, ConnectionRedirect, ContentModification, DescribeAnswer, ErrorAnswer,
+    AcceptRanges, ConnectionEnd, ConnectionId, ConnectionRedirect, ContentModification, DescribeAnswer, ErrorAnswer,
     Interval, MediaExtent, MediaProperties, MediaRange, Notice, NptTime, OptionsAnswer,
     ParameterAnswer, ParameterName, PauseAnswer, PlayAnswer, PlayErrorAnswer, Position, RandomAccess,
     RangeFormat, RedirectAnswer, Redirection, Retention, RtpInfo, Rtsp2ServerLimits,
@@ -453,9 +453,16 @@ fuzz_target!(|data: &[u8]| {
     };
     let whole = run(flags, usize::MAX, script);
     let pieces = run(flags, usize::from(flags >> 1) + 1, script);
+    // An answer that is taken out from behind a full queue once it is whole makes room again, so how much is
+    // held at the most depends on the pieces: whether a host that reads on after `StopReading` goes over
+    // twice the limit, and when it is told to stop.
+    let is_overrun = |event: &ServerEvent| {
+        matches!(event, ServerEvent::Disconnected { reason: ConnectionEnd::Overrun, .. })
+    };
+    if whole.0.iter().chain(&pieces.0).any(is_overrun) {
+        return;
+    }
     assert_same(&whole.0, &pieces.0);
-    // An answer that is taken out from behind a full queue once it is whole makes room again, so how much
-    // is held at the most depends on the pieces.
     let writes = |actions: Vec<ServerAction>| {
         let is_flow = |action: &ServerAction| {
             matches!(action, ServerAction::StopReading(_) | ServerAction::ResumeReading(_))

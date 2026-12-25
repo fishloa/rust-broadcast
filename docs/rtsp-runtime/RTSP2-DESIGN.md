@@ -258,8 +258,8 @@ with `Session-Timeout` of §13.7.2 is for a session that is kept alive and does 
 header count, §13.8 and §13.9 say the timer has been updated when the answer is 200. The client takes the narrower
 reading, since being wrong costs one small request, and the other way round costs the session: a request counts from
 when it was sent, for as long as it is unanswered or once it has succeeded, and not once it has failed. (The server side
-takes the wider one, as said above.) An answer is never a sign of life itself. A keep-alive that failed is tried again after a quarter
-of the timeout, which is once more before the timeout.
+takes the wider one, as said above.) An answer is never a sign of life itself. A keep-alive that failed is tried again
+after a quarter of the timeout, which is once more before the timeout.
 
 *Its URI.* §13.1 wants "the media or the aggregated control URI". That is the aggregate once a PLAY or PAUSE with it has
 succeeded, else the first stream of the session that no TEARDOWN is taking away.
@@ -378,11 +378,12 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   has a wrong number is `Damage`. One in RTSP/1.0 is taken, and reported, because GStreamer has no other.
 - **What the answers change.** A TEARDOWN has ended the session when it is sent, whatever the client says. An immediate
   REDIRECT ends it with the 2xx (§13.10), and also without an answer, as §13.10 allows "against misbehaving clients"; a
-  client that says no keeps it, and so does one that uses it over another connection by then. One with a `time` changes nothing: the client tears down when the time has come, and a
-  host that wants to be sure calls `terminate` then. The same holds for a whole connection, which the server closes when
-  the client has answered, or did not in time. Its sessions are the ones it controls and those that a request names which
-  was received on it and still waits (§13.7.2: "all sessions and pending requests being managed via the connection").
-  After a `TEARDOWN *` nothing the client asks is looked at.
+  client that says no keeps it, and so does one that uses it over another connection by then. One with a `time` changes
+  nothing: the client tears down when the time has come, and a host that wants to be sure calls `terminate` then. The
+  same holds for a whole connection, which the server closes when the client has answered, or did not in time. Its
+  sessions are the ones it controls and those that a request names which was received on it and still waits (§13.7.2:
+  "all sessions and pending requests being managed via the connection"). After a `TEARDOWN *` nothing the client asks is
+  answered, and a session it names there ends too.
 - **How many** requests may be unanswered is the caller's, for a session and, from that, for a connection. A TEARDOWN
   counts for the connection only, so that a session of a client that answers nothing can still be ended.
 - **Bodies (§5.3, §9.2).** We always send `Content-Type` and `Content-Length` with a body. A server answers 415 to an
@@ -394,9 +395,10 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   GET_PARAMETER and SET_PARAMETER with a body are questions. The answer to the one has a value for every name, and none
   else; the other succeeds without a body, for all parameters or for none. 451 and 458 list the parameters that are wrong
   in the same format, and no other body goes out (§13.9: "Otherwise, a body MUST NOT be returned").
-- **Feature tags (§11).** An unknown `Require` tag gets 551 with `Unsupported`, and `Supported` is answered whenever it is
-  received. The server always accepts and advertises `play.basic`, which App. A.1 to A.3 require. `play.scale`,
-  `play.speed` and `setup.rtp.rtcp.mux` are offered only when the host adds them. The client sends `Supported`, not `Require: play.basic`, because GStreamer refuses it.
+- **Feature tags (§11).** An unknown `Require` tag gets 551 with `Unsupported`, and `Supported` is answered whenever it
+  is received. The server always accepts and advertises `play.basic`, which App. A.1 to A.3 require. `play.scale`,
+  `play.speed` and `setup.rtp.rtcp.mux` are offered only when the host adds them. The client sends `Supported`, not
+  `Require: play.basic`, because GStreamer refuses it.
 - **Destinations (§18.54, §21.2.1).** A unicast `dest_addr` host other than the connection's peer gets 463. There is no
   override, and one such specification is enough, whatever else is offered: §18.54 says MUST. A multicast specification
   has to name a group, or gets 463 as well. Whether the media may go to that group the host decides: App. A.6 has the
@@ -443,13 +445,13 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 the profile presets, and holds the `RtspLimits` (head, backlog, unanswered requests, 401 retries) and the
 `HeaderLimits` (section 4), and the cap on answers that wait to be written (section 3). `Rtsp2Timings` holds the response
 timeout (§10.4); its one named preset cites that section.
-`Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection, queued
-requests and unanswered requests to the client, and the `ParameterLimits`. Its presets have their own numbers for sessions, head, message and backlog, which follow the profile: a client
-talks to one server and a server to thousands of clients.
+`Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection, queued requests
+and unanswered requests to the client, and the `ParameterLimits`. Its presets have their own numbers for sessions, head,
+message and backlog, which follow the profile: a client talks to one server and a server to thousands of clients.
 `Rtsp2ServerTimings` has the 100 Continue interval and the response timeout (§10.4), the time for the next part of a
-message and the linger (§10.3), and the grace of a session. Events are not capped: the host reads them after every call, and one call makes
-them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a host reads the
-connection in pieces of a bounded size.
+message and the linger (§10.3), and the grace of a session. Events are not capped: the host reads them after every call,
+and one call makes them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a
+host reads the connection in pieces of a bounded size.
 
 ## 7. Test plan
 
@@ -480,10 +482,11 @@ Examples outside App. A have errors too, pinned the same way:
 | `seq=232433` | PLAY answer in §14 | as App. A | as App. A |
 
 **Client against server.** Both engines run in memory over every row of the App. B tables, with bytes split at every
-offset. In `server_pair` they ask each other at random, legally and not, over connections that delay, cross and lose what
-they carry, and after every step a referee written from the RFC says what each side has to believe. Where one side cannot
-know what the other did (a request that was lost and carried out, a session that ended while there was no connection) only
-each side by itself is compared. This cannot catch a misreading both halves share, which is what App. A and GStreamer are for.
+offset. In `server_pair` they ask each other at random, legally and not, over connections that delay, cross and lose
+what they carry, and after every step a referee written from the RFC says what each side has to believe. Where one side
+cannot know what the other did (a request that was lost and carried out, a session that ended while there was no
+connection) only each side by itself is compared. This cannot catch a misreading both halves share, which is what App. A
+and GStreamer are for.
 
 **Independent peer: GStreamer, and it is partial.** Verified on macOS arm64 with the official PyPI wheels
 (`gstreamer_libs`, `gstreamer_plugins`, `gstreamer_python` 1.28.10) in a virtual environment, driven by a short script of
@@ -504,7 +507,7 @@ daemon was running for PR 3 either. If they do not work, the job has to run on m
 | As a client: SETUPs in a pipeline with a `Pipelined-Requests` of up to ten digits, then PLAY with the `Session`, all four formats of `Accept-Ranges`, no `Range` | The server's reading of a real client |
 | As a client: SET_PARAMETER with the `Session` well within the timeout (every 2, 3 and 8 seconds for one of 3, 4 and 10), and RTCP on the RTCP channels, while it plays | Expiry |
 | As a client, paused: nothing at all, so its session ends at the timeout. A server for it needs a long one | Expiry, and what a real client does |
-| As a client: `RTSP/1.0 200 OK` with the `CSeq` and the `Session` to PLAY_NOTIFY, REDIRECT and TEARDOWN, for a session and for `*`. It does none of what they ask, plays on, and learns by a 454 that the session is over | That the requests do not disturb it, and that an answer in 1.0 has to be taken. Not what they mean |
+| As a client: `RTSP/1.0 200 OK` with the `CSeq` and the `Session` to PLAY_NOTIFY, REDIRECT and TEARDOWN, for a session and for `*`. It does none of what they ask, and reports no error | That the requests do not disturb it, and that an answer in 1.0 has to be taken. Not what they mean |
 | 551 for `play.basic`; `Supported` unanswered; 400 to GET_PARAMETER header queries and to RECORD | Not feature tags or queries |
 
 Its [implementation record](https://bugzilla.gnome.org/show_bug.cgi?id=781446) says PLAY_NOTIFY, the new REDIRECT and
