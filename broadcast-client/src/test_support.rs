@@ -337,6 +337,7 @@ pub fn udp_config() -> UdpConfig {
             reorder_packets: DEFAULT_REORDER_PACKETS,
             reorder_bytes: DEFAULT_REORDER_BYTES,
             reorder_wait: DEFAULT_REORDER_WAIT,
+            ..crate::bounds::UdpReorderLimits::for_profile(broadcast_core::Profile::Headend)
         },
     )
 }

@@ -242,6 +242,8 @@ mod rtp_pacing_fixture;
 #[path = "support/rtp_run.rs"]
 mod rtp_run;
 mod rtp_sdp;
+#[cfg(feature = "rtp")]
+mod rtp_sources;
 mod rtp_stream;
 #[cfg(feature = "rtp")]
 mod rtp_stream_paff;

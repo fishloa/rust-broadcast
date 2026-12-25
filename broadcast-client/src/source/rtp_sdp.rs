@@ -298,6 +298,15 @@ impl SdpRtp {
                     track_id,
                     pts,
                 ),
+                RtpLossEvent::SourcePacketsDiscarded {
+                    track_id, packets, ..
+                } => Damage::new(
+                    DamageKind::MediaUnitDropped,
+                    Severity::Informational,
+                    "RTP packets of a source that is not followed",
+                )
+                .with_track(track_id)
+                .with_ordinal(u64::from(packets)),
                 _ => continue,
             };
             self.events.push(Event::Damage(damage));
