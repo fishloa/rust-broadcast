@@ -24,8 +24,8 @@ const MORE: usize = 5_000;
 const SLACK: usize = 8 << 10;
 const PEAK: usize = 256 << 10;
 
-fn setup() -> SetupRequest {
-    let channels = InterleavedChannels::new(0, 1).unwrap();
+fn setup(first: u8) -> SetupRequest {
+    let channels = InterleavedChannels::new(first, first + 1).unwrap();
     let spec = TransportSpec::interleaved(RtpProfile::Avp, channels);
     SetupRequest::new(
         TransportOffer::new([spec]).unwrap(),
@@ -52,26 +52,36 @@ fn keep_alive_for(client: &mut Client, now: &mut Instant, count: usize) {
     }
 }
 
-#[test]
-fn unanswered_keep_alives_of_a_paused_host_hold_one_record() {
+fn client_with(sessions: &[&str]) -> (Client, Instant) {
     let url = Url::parse(SERVER).unwrap();
     let limits = Rtsp2Limits::for_profile(Profile::Device);
     let config = ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826()).unwrap();
     let mut client = Client::new(config);
-    let mut now = Instant::from_millis(1_000);
+    let now = Instant::from_millis(1_000);
     client.on_connected(Security::Plain, now).unwrap();
-    let session = client.open(Startup::Sequential).unwrap();
-    let track = Url::parse(&format!("{SERVER}track0")).unwrap();
-    client.setup(session, &track, setup(), now).unwrap();
-    let cseq = cseq_of(client.poll());
-    let answer = format!(
-        "RTSP/2.0 200 OK\r\nCSeq: {cseq}\r\nSession: abcdefgh;timeout=20\r\n\
-         Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\n\
-         Media-Properties: Random-Access, Immutable, Unlimited\r\n\r\n"
-    );
-    client.on_data(answer.as_bytes(), now).unwrap();
-    while client.next_event().is_some() {}
+    for (number, id) in (0_u8..).zip(sessions) {
+        let session = client.open(Startup::Sequential).unwrap();
+        let track = Url::parse(&format!("{SERVER}track{number}")).unwrap();
+        client
+            .setup(session, &track, setup(2 * number), now)
+            .unwrap();
+        let cseq = cseq_of(client.poll());
+        let first = 2 * number;
+        let answer = format!(
+            "RTSP/2.0 200 OK\r\nCSeq: {cseq}\r\nSession: {id};timeout=20\r\n\
+             Transport: RTP/AVP/TCP;unicast;interleaved={first}-{}\r\nAccept-Ranges: npt\r\n\
+             Media-Properties: Random-Access, Immutable, Unlimited\r\n\r\n",
+            first + 1
+        );
+        client.on_data(answer.as_bytes(), now).unwrap();
+        while client.next_event().is_some() {}
+    }
+    (client, now)
+}
 
+#[test]
+fn unanswered_keep_alives_of_a_paused_host_hold_one_record() {
+    let (mut client, mut now) = client_with(&["abcdefgh"]);
     client.set_reading(false, now);
     keep_alive_for(&mut client, &mut now, FIRST);
     let after_first = ALLOC.live();
@@ -86,4 +96,22 @@ fn unanswered_keep_alives_of_a_paused_host_hold_one_record() {
         client.next_event().is_none(),
         "no event for a keep-alive nobody read"
     );
+    keep_alives_of_two_sessions_cost_a_range_each_and_not_a_request();
+}
+
+/// What one keep-alive costs while the keep-alives of two sessions alternate: a range of its own.
+const PER_ALTERNATING: usize = 128;
+
+fn keep_alives_of_two_sessions_cost_a_range_each_and_not_a_request() {
+    let (mut client, mut now) = client_with(&["abcdefgh", "ijklmnop"]);
+    client.set_reading(false, now);
+    keep_alive_for(&mut client, &mut now, FIRST);
+    let after_first = ALLOC.live();
+    keep_alive_for(&mut client, &mut now, MORE);
+    let grown = ALLOC.live().saturating_sub(after_first);
+    assert!(
+        grown <= PER_ALTERNATING * MORE,
+        "{grown} bytes for {MORE} keep-alives"
+    );
+    assert!(client.next_event().is_none());
 }

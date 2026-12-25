@@ -22,6 +22,8 @@ enum Mode {
     Ends(u64),
     /// Answers nothing from this many seconds on, and keeps the connection open.
     Dies(u64),
+    /// Closes the connection at the first request from this many seconds on, once.
+    Closes(u64),
 }
 
 /// A server that keeps a session for `timeout` seconds after each request that names it.
@@ -34,6 +36,7 @@ struct Origin {
     last: u64,
     /// A request named a session that had been silent for longer than its timeout.
     expired: bool,
+    closed: bool,
 }
 
 impl Origin {
@@ -47,6 +50,7 @@ impl Origin {
             born: 0,
             last: 0,
             expired: false,
+            closed: false,
         }
     }
 
@@ -54,6 +58,13 @@ impl Origin {
         let at = r.at;
         if matches!(self.mode, Mode::Dies(from) if at >= from * SEC) {
             return Reply::default();
+        }
+        if matches!(self.mode, Mode::Closes(from) if at >= from * SEC) && !self.closed {
+            self.closed = true;
+            return Reply {
+                bytes: Vec::new(),
+                close: true,
+            };
         }
         if r.header("Session").is_some() {
             let silent_for = at.saturating_sub(self.last);
@@ -121,21 +132,7 @@ fn pause_for(
     let before = player.samples();
     player.run(pause * SEC, &mut server);
     let resumed_at = player.now;
-    for second in 0..1000_u64 {
-        if !player.paused {
-            break;
-        }
-        let ahead = (player.now / SEC + 60 + second) * SECOND_27MHZ;
-        let position = broadcast_common::clock33::Clock27::from_27mhz_wrapping(ahead);
-        player
-            .session
-            .on_playback_position(Some(position), support::rtsp_script::ts(player.now));
-        player.drain(&mut server);
-    }
-    assert!(
-        !player.paused,
-        "the host reads again ({version}, {timeout} s)"
-    );
+    read_again(&mut player, &mut server, &format!("{version}, {timeout} s"));
     if feed {
         player.play(&frames[next..], &mut server);
     }
@@ -146,6 +143,21 @@ fn pause_for(
         before,
         resumed_at,
     }
+}
+
+fn read_again(player: &mut Player, server: &mut dyn FnMut(&Request) -> Reply, what: &str) {
+    for second in 0..1000_u64 {
+        if !player.paused {
+            break;
+        }
+        let ahead = (player.now / SEC + 60 + second) * SECOND_27MHZ;
+        let position = broadcast_common::clock33::Clock27::from_27mhz_wrapping(ahead);
+        player
+            .session
+            .on_playback_position(Some(position), support::rtsp_script::ts(player.now));
+        player.drain(server);
+    }
+    assert!(!player.paused, "the host reads again ({what})");
 }
 
 fn damage_what(player: &Player) -> Vec<String> {
@@ -240,4 +252,37 @@ fn a_server_that_died_during_the_pause_is_found_within_one_response_time() {
         "1.0 finds nobody missing after the pause: {:?}",
         reconnects_after(&one)
     );
+}
+
+#[test]
+fn a_connection_replaced_during_a_pause_goes_on_keeping_the_session_alive() {
+    let (_, frames) = fixture();
+    let origin = RefCell::new(Origin::new(V2, 60, Mode::Closes(300)));
+    let mut server = |r: &Request| origin.borrow_mut().reply(r);
+    let mut player = Player::new(config(V2), URL);
+    player.drain(&mut server);
+    let mut next = 0;
+    let mut fill = |player: &mut Player, server: &mut dyn FnMut(&Request) -> Reply| {
+        for frame in &frames[next..] {
+            next += 1;
+            player.give(frame);
+            player.drain(server);
+            if player.paused {
+                return;
+            }
+        }
+        panic!("the read-ahead bound was never reached");
+    };
+    fill(&mut player, &mut server);
+    player.run(600 * SEC, &mut server);
+    assert_eq!(player.connects.len(), 2, "{:?}", player.connects);
+    fill(&mut player, &mut server);
+    let before = player.samples();
+    player.run(2 * HOUR * SEC, &mut server);
+    read_again(&mut player, &mut server, "after the new connection");
+    player.run(120 * SEC, &mut server);
+    assert_eq!(player.connects.len(), 2, "{:?}", player.connects);
+    assert!(!origin.borrow().expired, "the server's timeout passed");
+    assert!(player.samples() >= before);
+    assert!(player.errors().is_empty(), "{:?}", player.errors());
 }

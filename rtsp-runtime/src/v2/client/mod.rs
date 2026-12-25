@@ -102,6 +102,10 @@ pub struct Client {
     wall_clock: Option<MonoUtc>,
     /// The host reads the connection. When it does not, no answer is late.
     reading: bool,
+    /// Bytes came since the host last started reading.
+    heard: bool,
+    /// When the host stopped reading.
+    paused_at: Option<Instant>,
 }
 
 /// Bytes the host has not polled yet.
@@ -160,6 +164,8 @@ impl Client {
             events: VecDeque::new(),
             wall_clock: None,
             reading: true,
+            heard: false,
+            paused_at: None,
         }
     }
 
@@ -175,20 +181,40 @@ impl Client {
     }
 
     /// The host stops reading the connection, or reads it again. While it does not, no answer is late
-    /// and the connection is not given up; the sessions are kept alive at their rhythm, and the
-    /// keep-alives that go out are kept as one record per session, however many they are, so that
-    /// neither the room for the host's requests nor the memory is used up. When reading resumes, what
-    /// waits in the connection has one response time to arrive, in any number and order.
+    /// and the connection is not given up, and every session is kept alive at its rhythm, also when
+    /// the requests that wait fill the room for them: a keep-alive that nobody can answer yet is not
+    /// kept as a request but as a record of its number, in a range with those of the same session
+    /// that follow it. One session needs one range for the whole pause; sessions whose keep-alives
+    /// alternate need one for each keep-alive, about 80 bytes, until the answers come.
+    ///
+    /// When reading resumes, what waits in the connection has one response time to arrive, in any
+    /// number and order; a second answer to one keep-alive finds no request. Of the answers to one
+    /// session's keep-alives that fail, at most one is replayed (after a 401) or replaced (a method
+    /// the server lacks). When nothing came in since the host last started reading, the time a request
+    /// had is not given again: stopping and starting again, however often, does not keep a dead server
+    /// from being found.
+    ///
+    /// The state belongs to the client, not to a connection: a host that does not read when the
+    /// connection is replaced goes on not reading, and calls this with `true` when it does, which
+    /// gives what waits on the new connection its response time.
     pub fn set_reading(&mut self, reading: bool, now: Instant) {
         if self.reading == reading {
             return;
         }
         self.reading = reading;
-        if reading {
-            let due = now.checked_add(self.config.timings.response_timeout);
-            if let Some(connection) = &mut self.connection {
-                connection.rearm(due);
-            }
+        if !reading {
+            self.paused_at = Some(now);
+            return;
+        }
+        let fresh = now.checked_add(self.config.timings.response_timeout);
+        let paused_for = self
+            .paused_at
+            .take()
+            .filter(|_| !self.heard)
+            .map(|at| now.saturating_duration_since(at));
+        self.heard = false;
+        if let Some(connection) = &mut self.connection {
+            connection.rearm(fresh, paused_for);
         }
     }
 
@@ -304,9 +330,14 @@ impl Client {
             .values()
             .filter_map(Entry::keep_alive_due)
             .min()
-            .filter(|_| self.has_room(connection));
+            .filter(|_| self.can_keep_alive(connection));
         let answer = connection.answer_due().filter(|_| self.reading);
         answer.into_iter().chain(keep_alive).min()
+    }
+
+    /// A keep-alive of a host that does not read needs no room: it is not kept as a request.
+    fn can_keep_alive(&self, connection: &Connection) -> bool {
+        !self.reading || self.has_room(connection)
     }
 
     fn has_room(&self, connection: &Connection) -> bool {
@@ -572,6 +603,7 @@ impl Client {
             rest: Vec::new(),
             aggregate: None,
             answer_due: None,
+            silent_repeat: false,
         };
         self.send(pending, now)?;
         self.next_request += 1;
@@ -698,9 +730,9 @@ impl Client {
         let Some(connection) = &mut self.connection else {
             return;
         };
-        let silent = pending.session.filter(|key| {
-            !reading && pending.purpose == Purpose::KeepAlive && connection.can_run(*key)
-        });
+        let silent = pending
+            .session
+            .filter(|_| !reading && pending.purpose == Purpose::KeepAlive);
         let entry = pending.session.and_then(|key| self.sessions.get_mut(&key));
         if let Some(entry) = entry {
             match silent {
@@ -858,7 +890,11 @@ impl Client {
         due.sort_unstable();
         let mut sent = Ok(());
         for (_, session) in due {
-            if !self.connection.as_ref().is_some_and(|c| self.has_room(c)) {
+            if !self
+                .connection
+                .as_ref()
+                .is_some_and(|c| self.can_keep_alive(c))
+            {
                 break;
             }
             sent = sent.and(self.send_keep_alive(session, now));
@@ -894,6 +930,7 @@ impl Client {
     /// used any more. That ends it as [`on_closed`](Self::on_closed) does, with [`Action::Close`] for
     /// the host; the events before the failure are there.
     pub fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
+        self.heard |= !data.is_empty();
         let Some(connection) = &mut self.connection else {
             return match self.closing {
                 Some(_) => Ok(()),
@@ -991,7 +1028,7 @@ impl Client {
         }
         let (pending, silent) = match connection.pending.remove(&cseq) {
             Some(pending) => (pending, None),
-            None => match connection.answer_silent(cseq) {
+            None => match connection.answer_silent(cseq, !status.is_success()) {
                 Some(answer) => (answer.pending, Some((answer.sent_at, answer.run_ended))),
                 None => return self.report(unusable("no request waits for it")),
             },
@@ -1055,6 +1092,9 @@ impl Client {
         response: &Response<Vec<u8>>,
         now: Instant,
     ) -> Option<Pending> {
+        if pending.silent_repeat {
+            return Some(pending);
+        }
         let Some(credentials) = self
             .credentials
             .clone()
@@ -1418,7 +1458,7 @@ impl Client {
     /// A method the server does not have is replaced at once: only a request that succeeds counts as
     /// a sign of life (RFC 7826 §13.9).
     fn keep_alive_refused(&mut self, pending: &Pending, status: StatusCode, now: Instant) {
-        if !self.tell_keep_alive_refused(pending, status) {
+        if !self.tell_keep_alive_refused(pending, status) || pending.silent_repeat {
             return;
         }
         let not_supported = status.is_client_error()

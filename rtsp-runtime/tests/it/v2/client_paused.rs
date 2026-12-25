@@ -4,8 +4,10 @@
 
 use core::time::Duration;
 
+use broadcast_auth::Credentials;
+use broadcast_core::stage::Instant;
 use rtsp_runtime::StatusCode;
-use rtsp_runtime::v2::{ClientConfig, Event, Rtsp2Timings, Security, SessionKey};
+use rtsp_runtime::v2::{ClientConfig, Event, Rtsp2Timings, Security, SessionKey, Startup};
 
 use super::host::{Host, SERVER, limits, setup_headers, track, uri};
 
@@ -227,4 +229,238 @@ fn two_sessions_kept_alive_while_nobody_reads_are_each_matched_afterwards() {
     host.client.on_deadline(host.now).unwrap();
     assert!(host.client.is_connected());
     assert_eq!(host.events(), []);
+}
+
+const OTHER: &str = "ijklmnop";
+
+fn two_sessions() -> (Host, SessionKey, SessionKey) {
+    let (mut host, first) = session();
+    let second = host.client.open(Startup::Sequential).unwrap();
+    host.client
+        .setup(second, &track(1), super::host::interleaved(2), host.now)
+        .unwrap();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &setup_headers(&format!("{OTHER};timeout=20"), 2));
+    host.events();
+    (host, first, second)
+}
+
+fn the_last_keep_alive_went_at(host: &Host) -> Instant {
+    host.now.checked_sub(Duration::from_millis(1)).unwrap()
+}
+
+fn digest(cseq: u32) -> String {
+    format!("WWW-Authenticate: Digest realm=\"r\", nonce=\"n{cseq}\", qop=\"auth\"")
+}
+
+#[test]
+fn a_burst_of_answers_that_fail_sends_one_request_and_keeps_the_room() {
+    for status in [401, 501] {
+        let (mut host, _) = session();
+        host.client
+            .set_credentials(Credentials::new("alice", "secret"));
+        host.client.set_reading(false, host.now);
+        let cseqs = silent_for(&mut host, HOUR);
+        host.client.set_reading(true, host.now);
+        for cseq in &cseqs {
+            let headers = if status == 401 {
+                digest(*cseq)
+            } else {
+                String::new()
+            };
+            host.answer(*cseq, status, &headers);
+        }
+        let written = host.sent();
+        assert!(written.len() <= 1, "{status}: {} requests", written.len());
+        let room = host.client.options(None, &uri(SERVER), host.now);
+        assert!(room.is_ok(), "{status}: {room:?}");
+    }
+}
+
+#[test]
+fn keep_alives_go_on_when_the_room_was_full_as_the_pause_began() {
+    let (mut host, _) = session();
+    let room = limits().transport.max_pending_requests;
+    for _ in 0..room {
+        host.client.options(None, &uri(SERVER), host.now).unwrap();
+    }
+    host.sent();
+    host.client.set_reading(false, host.now);
+    let cseqs = silent_for(&mut host, HOUR);
+    let expected = HOUR.as_secs() / HALF.as_secs();
+    let count = u64::try_from(cseqs.len()).unwrap();
+    assert!(count >= expected - 1 && count <= expected + 1, "{count}");
+}
+
+#[test]
+fn every_session_is_kept_alive_for_the_whole_pause_and_matched_afterwards() {
+    let (mut host, _, _) = two_sessions();
+    host.client.set_reading(false, host.now);
+    let sent = silent_by_session(&mut host, HOUR);
+    let expected = HOUR.as_secs() / HALF.as_secs();
+    for id in [ID, OTHER] {
+        let count = u64::try_from(sent.iter().filter(|(_, s)| s == id).count()).unwrap();
+        assert!(
+            count >= expected - 1 && count <= expected + 1,
+            "{id}: {count}"
+        );
+    }
+    host.client.set_reading(true, host.now);
+    for (cseq, id) in sent.iter().rev() {
+        host.answer(*cseq, 200, &format!("Session: {id}"));
+    }
+    assert_eq!(host.events(), []);
+    host.wait(RESPONSE);
+    host.client.on_deadline(host.now).unwrap();
+    assert!(host.client.is_connected());
+    assert_eq!(host.events(), []);
+}
+
+#[test]
+fn an_answer_that_comes_twice_does_not_stand_for_one_that_never_comes() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let cseqs = silent_for(&mut host, HALF * 4);
+    assert!(cseqs.len() >= 3);
+    host.client.set_reading(true, host.now);
+    let (missing, rest) = cseqs.split_last().unwrap();
+    for cseq in rest {
+        host.answer(*cseq, 200, &format!("Session: {ID}"));
+    }
+    host.events();
+    host.answer(rest[0], 200, &format!("Session: {ID}"));
+    assert!(
+        host.events().iter().any(|e| matches!(e, Event::Damage(_))),
+        "the second answer finds no request"
+    );
+    host.wait(RESPONSE);
+    host.client.on_deadline(host.now).unwrap();
+    assert!(!host.client.is_connected(), "{missing} was never answered");
+}
+
+#[test]
+fn numbers_that_are_not_in_the_run_find_no_request() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let cseqs = silent_for(&mut host, HALF * 3);
+    host.client.set_reading(true, host.now);
+    let (first, last) = (cseqs[0], *cseqs.last().unwrap());
+    for cseq in [first - 1, last + 5] {
+        host.answer(cseq, 200, &format!("Session: {ID}"));
+        let damage = host
+            .events()
+            .into_iter()
+            .filter(|e| matches!(e, Event::Damage(_)));
+        assert_eq!(damage.count(), 1, "{cseq}");
+    }
+}
+
+#[test]
+fn an_interim_answer_to_a_keep_alive_of_the_run_changes_nothing() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let cseqs = silent_for(&mut host, HALF * 3);
+    host.client.set_reading(true, host.now);
+    host.answer(cseqs[0], 100, "");
+    assert_eq!(host.events(), []);
+    host.answer(cseqs[0], 200, &format!("Session: {ID}"));
+    assert_eq!(
+        host.events(),
+        [],
+        "the final answer still finds its request"
+    );
+}
+
+#[test]
+fn a_failure_of_one_keep_alive_of_the_run_brings_the_next_one_forward() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let cseqs = silent_for(&mut host, HALF * 6);
+    let sent = the_last_keep_alive_went_at(&host);
+    host.client.set_reading(true, host.now);
+    host.answer(cseqs[0], 500, "");
+    let quarter = sent.checked_add(HALF / 2).unwrap();
+    assert_eq!(
+        host.client.next_deadline().filter(|d| *d > host.now),
+        Some(quarter)
+    );
+}
+
+#[test]
+fn a_run_counts_its_keep_alives_by_the_time_each_was_sent() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    let cseqs = silent_for(&mut host, HOUR);
+    let sent = the_last_keep_alive_went_at(&host);
+    host.client.set_reading(true, host.now);
+    let (last, rest) = cseqs.split_last().unwrap();
+    for cseq in rest {
+        host.answer(*cseq, 200, &format!("Session: {ID}"));
+    }
+    host.answer(*last, 500, "");
+    let quarter = sent.checked_add(HALF / 2).unwrap();
+    assert_eq!(
+        host.client.next_deadline().filter(|d| *d > host.now),
+        Some(quarter)
+    );
+}
+
+#[test]
+fn what_a_run_of_a_closed_connection_counted_is_forgotten_with_it() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    silent_for(&mut host, HOUR);
+    host.client.set_reading(true, host.now);
+    host.client.on_closed().unwrap();
+    host.events();
+    host.actions();
+    host.wait(Duration::from_secs(1));
+    host.connect(Security::Plain);
+    let sent = host.sent_one();
+    host.answer(sent.cseq(), 500, "");
+    let quarter = host.now.checked_add(HALF / 2).unwrap();
+    assert_eq!(host.client.next_deadline(), Some(quarter));
+}
+
+#[test]
+fn a_connection_replaced_during_the_pause_is_judged_when_reading_resumes() {
+    let (mut host, _) = session();
+    host.client.set_reading(false, host.now);
+    silent_for(&mut host, HALF * 3);
+    host.client.on_closed().unwrap();
+    host.events();
+    host.actions();
+    host.wait(Duration::from_secs(1));
+    host.connect(Security::Plain);
+    silent_for(&mut host, HALF * 3);
+    assert!(
+        host.client.is_connected(),
+        "nothing is late while nobody reads"
+    );
+    host.client.set_reading(true, host.now);
+    host.wait(RESPONSE);
+    host.client.on_deadline(host.now).unwrap();
+    assert!(!host.client.is_connected(), "the new server never answered");
+}
+
+#[test]
+fn stopping_and_starting_again_does_not_keep_a_dead_server_from_being_found() {
+    let (mut host, _) = session();
+    host.client.options(None, &uri(SERVER), host.now).unwrap();
+    host.sent();
+    let mut cycles = 0;
+    while host.client.is_connected() {
+        cycles += 1;
+        assert!(cycles < 100, "never found");
+        host.client.set_reading(false, host.now);
+        host.wait(Duration::from_secs(5));
+        host.client.set_reading(true, host.now);
+        host.wait(Duration::from_secs(1));
+        host.client.on_deadline(host.now).unwrap();
+        host.actions();
+    }
+    assert!(
+        cycles <= RESPONSE.as_secs(),
+        "{cycles} cycles of one second of reading"
+    );
 }
