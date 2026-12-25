@@ -684,6 +684,21 @@ mod tests {
         assert_eq!(&recovered[16..], &odd_sek[..]);
     }
 
+    #[test]
+    fn the_kek_cache_keeps_the_newest_and_prints_no_key() {
+        let mut cache = KekCache::with_capacity(2);
+        for salt in [[1u8; SALT_LEN], [2; SALT_LEN], [3; SALT_LEN], [2; SALT_LEN]] {
+            cache.derive(b"passphrase", &salt, 16).unwrap();
+        }
+        assert_eq!(cache.derivations(), 3);
+        cache.derive(b"passphrase", &[1; SALT_LEN], 16).unwrap();
+        assert_eq!(cache.derivations(), 4, "the oldest was forgotten");
+        assert_eq!(
+            alloc::format!("{cache:?}"),
+            "KekCache { keks: 2, derivations: 4, .. }"
+        );
+    }
+
     /// #2840: an identical `(Salt, KLen)` request is served from the cache,
     /// so a peer re-sending Key Material does not rerun PBKDF2. A different
     /// salt or key length misses and derives again.
