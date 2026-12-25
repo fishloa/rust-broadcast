@@ -31,7 +31,10 @@ fn a_new_source_takes_over_after_the_probation_and_brings_what_was_held() {
             assert_eq!(s.on_probation(), usize::from(k) + 1);
         }
         let held: Vec<(u32, u16)> = (0..n).map(|k| (2, 500 + u16::from(k))).collect();
-        assert_eq!(admit(&mut s, 2, 500 + u16::from(n - 1)), Admit::Switch(held));
+        assert_eq!(
+            admit(&mut s, 2, 500 + u16::from(n - 1)),
+            Admit::Switch(held)
+        );
         assert_eq!(s.current(), Some(2));
         assert_eq!(s.on_probation(), 0);
     }
@@ -94,7 +97,11 @@ fn a_goodbye_of_the_followed_source_lets_the_next_packet_in_at_once() {
     let mut s = selector(3);
     admit(&mut s, 1, 10);
     s.bye(9);
-    assert_eq!(admit(&mut s, 2, 500), Admit::Held, "another source's goodbye");
+    assert_eq!(
+        admit(&mut s, 2, 500),
+        Admit::Held,
+        "another source's goodbye"
+    );
     s.bye(1);
     assert_eq!(s.current(), None);
     assert_eq!(s.on_probation(), 0);

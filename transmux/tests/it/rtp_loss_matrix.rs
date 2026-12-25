@@ -2191,13 +2191,19 @@ mod strays {
     #[test]
     fn strays_in_bursts_cost_nothing() {
         assert_clean("burst of 3", plan(2, 8, 3, 1, StraySequence::Random));
-        assert_clean("sequential burst", plan(5, 8, 6, 1, StraySequence::Consecutive));
+        assert_clean(
+            "sequential burst",
+            plan(5, 8, 6, 1, StraySequence::Consecutive),
+        );
     }
 
     #[test]
     fn two_stray_sources_cost_nothing() {
         assert_clean("two, random", plan(3, 15, 1, 2, StraySequence::Random));
-        assert_clean("two, sequential", plan(6, 10, 4, 2, StraySequence::Consecutive));
+        assert_clean(
+            "two, sequential",
+            plan(6, 10, 4, 2, StraySequence::Consecutive),
+        );
     }
 
     #[test]
@@ -2327,7 +2333,9 @@ mod strays {
     #[test]
     fn the_captures_are_the_same_whatever_the_probation() {
         for capture in sources() {
-            let packets: Vec<Vec<u8>> = (0..capture.packets.len()).map(|n| capture.wire(n)).collect();
+            let packets: Vec<Vec<u8>> = (0..capture.packets.len())
+                .map(|n| capture.wire(n))
+                .collect();
             let run = |n: u8| {
                 let mut depack = RtpStreamDepacketiser::new(
                     vec![RtpStreamTrack::new(
@@ -2378,7 +2386,9 @@ mod strays {
             let mut depack = with_probation(3);
             let mut first = None;
             for (n, packet) in packets.iter().enumerate() {
-                if n == at && let Some(ssrc) = goodbye {
+                if n == at
+                    && let Some(ssrc) = goodbye
+                {
                     assert!(depack.push_rtcp(TRACK, &bye(ssrc)));
                 }
                 for sample in depack.push(TRACK, packet).unwrap_or_default() {
@@ -2414,7 +2424,10 @@ mod strays {
                 packet
             };
             for unit in 0..3u16 {
-                push(&mut depack, from_source(MAIN, unit, u32::from(unit) * 3000, true, true));
+                push(
+                    &mut depack,
+                    from_source(MAIN, unit, u32::from(unit) * 3000, true, true),
+                );
             }
             push(&mut depack, stray(50));
             if goodbye {
@@ -2422,7 +2435,10 @@ mod strays {
             }
             push(&mut depack, stray(51));
             for unit in 3..6u16 {
-                push(&mut depack, from_source(MAIN, unit, u32::from(unit) * 3000, true, true));
+                push(
+                    &mut depack,
+                    from_source(MAIN, unit, u32::from(unit) * 3000, true, true),
+                );
             }
             out.extend(depack.flush(TRACK).expect("flush"));
             let from_stray = out.iter().filter(|s| s.data[4] == STRAY_NAL).count();
@@ -2461,4 +2477,3 @@ mod strays {
         assert_eq!(emitted_after(with_probation(2), &flooded).0, baseline.0);
     }
 }
-

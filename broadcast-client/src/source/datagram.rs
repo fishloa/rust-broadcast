@@ -11,8 +11,8 @@ use core::time::Duration;
 
 use broadcast_core::Parse;
 use broadcast_core::stage::Instant;
-use rtp_packet::payload::mp2t::{self, SyncCheck};
 use core::num::NonZeroU8;
+use rtp_packet::payload::mp2t::{self, SyncCheck};
 use rtp_packet::{Admit, ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict, SourceSelector};
 
 use url::{Host, Url};
@@ -627,7 +627,11 @@ mod tests {
             let out = ingest.push(&rtp(seq, SSRC_B, &body), 0);
             assert!(out.payloads.is_empty());
         }
-        assert_eq!(ingest.source.current(), Some(SSRC_A), "spoofed non-consecutive seqs");
+        assert_eq!(
+            ingest.source.current(),
+            Some(SSRC_A),
+            "spoofed non-consecutive seqs"
+        );
         assert_eq!(ingest.stats().resyncs, 0);
         let out = ingest.push(&rtp(200, SSRC_B, &body), 0);
         assert!(out.payloads.is_empty());
@@ -635,7 +639,11 @@ mod tests {
         assert!(out.payloads.is_empty());
         assert_eq!(ingest.stats().late, 5, "five held, none delivered yet");
         let out = ingest.push(&rtp(202, SSRC_B, &body), 0);
-        assert_eq!(out.payloads, vec![body.to_vec(); 3], "what was held comes with it");
+        assert_eq!(
+            out.payloads,
+            vec![body.to_vec(); 3],
+            "what was held comes with it"
+        );
         assert!(out.discontinuity);
         assert_eq!(ingest.source.current(), Some(SSRC_B));
         assert_eq!(ingest.stats().resyncs, 1);
@@ -650,7 +658,10 @@ mod tests {
         for n in 0..300u16 {
             if n % 7 == 3 {
                 stray_seq = stray_seq.wrapping_mul(31).wrapping_add(17);
-                delivered += ingest.push(&rtp(stray_seq, SSRC_B, &body), 0).payloads.len();
+                delivered += ingest
+                    .push(&rtp(stray_seq, SSRC_B, &body), 0)
+                    .payloads
+                    .len();
             }
             delivered += ingest.push(&rtp(100 + n, SSRC_A, &body), 0).payloads.len();
         }
@@ -659,9 +670,15 @@ mod tests {
         assert_eq!(ingest.stats().lost, 0);
         let mut restarted = 0;
         for n in 0..50u16 {
-            restarted += ingest.push(&rtp(9_000 + n, SSRC_B, &body), 0).payloads.len();
+            restarted += ingest
+                .push(&rtp(9_000 + n, SSRC_B, &body), 0)
+                .payloads
+                .len();
         }
-        assert_eq!(restarted, 50, "the packets held while it proved itself come out");
+        assert_eq!(
+            restarted, 50,
+            "the packets held while it proved itself come out"
+        );
         assert_eq!(ingest.stats().resyncs, 1);
         assert_eq!(ingest.stats().lost, 0);
     }

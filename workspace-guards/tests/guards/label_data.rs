@@ -1722,8 +1722,9 @@ pub const TABLE: &[Crate] = &[
         // `impl_spec_display!`; its `Error` is skipped by the same name.
         // `payload::st2110_20::Packing` is the packetiser's argument (General
         // carries the caller's payload budget), not a spec label; the §6.3
-        // `PM` token is `fmtp::PackingMode`, which is labelled.
-        skip: &["Error", "ExtensionElements", "Packing"],
+        // `PM` token is `fmtp::PackingMode`, which is labelled. `source::Admit`
+        // is the selector's verdict and carries the packets that were held.
+        skip: &["Admit", "Error", "ExtensionElements", "Packing"],
         expected: None,
         min_enums: None,
     },
