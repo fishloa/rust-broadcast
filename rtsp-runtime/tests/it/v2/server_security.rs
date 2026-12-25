@@ -1,7 +1,6 @@
 //! Who may do what: transports and destinations (RFC 7826 §18.54, §21.2.1), session identifiers (§4.3,
 //! §21.1), authentication (§19.1), and what a hostile client can make the server hold.
 
-use core::time::Duration;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -774,23 +773,6 @@ fn heads_and_bodies_have_their_size() {
 /// One request costs as much as its size, however it is made up and cut.
 #[test]
 fn the_work_is_proportional_to_the_input() {
-    let time = |make: &dyn Fn(usize) -> Vec<u8>, size: usize, piece: usize| {
-        let input = make(size);
-        let mut best = Duration::MAX;
-        for _ in 0..3 {
-            let mut bench = Bench::connected();
-            let start = std::time::Instant::now();
-            for piece in input.chunks(piece) {
-                if bench.server.on_data(conn(1), piece, bench.now).is_err() {
-                    break;
-                }
-                bench.serve();
-            }
-            best = best.min(start.elapsed());
-            bench.received(1);
-        }
-        best
-    };
     let head = |line: &'static str| {
         move |size: usize| {
             let lines = line.repeat(size / line.len());
@@ -813,10 +795,7 @@ fn the_work_is_proportional_to_the_input() {
         input.push_str(&"b".repeat(size));
         input.into_bytes()
     };
-    const SIZE: usize = 20_000;
-    const GROWTH: usize = 16;
-    /// Between linear (16 times) and quadratic (256 times) cost, with room for a busy machine.
-    const LIMIT: u32 = 64;
+    const START: usize = 1_250;
     type Make<'a> = &'a dyn Fn(usize) -> Vec<u8>;
     let makers: [(&str, Make<'_>); 9] = [
         ("short headers", &head("a:\r\n")),
@@ -831,11 +810,19 @@ fn the_work_is_proportional_to_the_input() {
     ];
     for (what, make) in makers {
         for piece in [64, 1 << 20] {
-            let (one, many) = (time(make, SIZE, piece), time(make, GROWTH * SIZE, piece));
-            let grace = Duration::from_millis(30);
-            assert!(
-                many < one * LIMIT + grace,
-                "{what} by {piece}: {one:?}, then {many:?}"
+            test_harness::growth::assert_linear(
+                &format!("{what} by {piece}"),
+                START,
+                |size| (Bench::connected(), make(size)),
+                |(mut bench, input)| {
+                    for piece in input.chunks(piece) {
+                        if bench.server.on_data(conn(1), piece, bench.now).is_err() {
+                            break;
+                        }
+                        bench.serve();
+                    }
+                    bench.received(1);
+                },
             );
         }
     }

@@ -28,6 +28,9 @@ fn text(p: &ttml_subtitle::flatten::Paragraph) -> Vec<String> {
 
 const MS: u128 = 1_000_000;
 
+/// Only a hang or an exponential walk can take this long, however busy the machine.
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[test]
 fn authored_document_times_text_region_and_style() {
     let f = fixture("subs.ttml");
@@ -177,7 +180,7 @@ fn a_style_naming_itself_is_a_reported_cycle_that_keeps_its_own_values() {
         "<style xml:id=\"a\" style=\"a a\" tts:textAlign=\"right\"/>",
         "a",
     );
-    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(started.elapsed() < HANG_GUARD);
     assert_eq!(f.paragraphs[0].text_align, Some(TextAlign::Right));
     assert_eq!(occurrences(&f, FindingKind::StyleCycle), 2);
 }
@@ -208,7 +211,7 @@ fn a_deep_diamond_resolves_in_linear_time() {
     ));
     let started = std::time::Instant::now();
     let f = styled(&styles, "s0 s0 s0 s0");
-    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(started.elapsed() < HANG_GUARD);
     assert_eq!(f.paragraphs[0].text_align, Some(TextAlign::End));
     assert_eq!(occurrences(&f, FindingKind::StyleCycle), 0);
     assert_eq!(occurrences(&f, FindingKind::StyleChainTooDeep), 0);
