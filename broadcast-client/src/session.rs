@@ -976,12 +976,17 @@ impl Session {
         for damage in released.damage {
             self.publish_damage(damage);
         }
+        self.feed_payloads(&released.tail, now_us);
         if released.discontinuity {
             self.drain_source();
             self.buffer_reconnected();
             self.emit(Event::Discontinuity);
         }
-        for payload in &released.payloads {
+        self.feed_payloads(&released.payloads, now_us);
+    }
+
+    fn feed_payloads(&mut self, payloads: &[Vec<u8>], now_us: u64) {
+        for payload in payloads {
             self.payload_bytes = self.payload_bytes.saturating_add(payload.len() as u64);
             self.source.on_data(payload, Instant::from_micros(now_us));
             self.drain_source();

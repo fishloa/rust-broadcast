@@ -219,6 +219,8 @@ pub struct UdpReorderLimits {
     pub reorder_bytes: usize,
     /// See [`crate::udp::UdpConfig::reorder_wait`].
     pub reorder_wait: Duration,
+    /// See [`crate::udp::UdpConfig::source`].
+    pub source: rtp_packet::SourceLimits,
 }
 
 /// Timers of [`crate::srt::SrtCallerConfig`].

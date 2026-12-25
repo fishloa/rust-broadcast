@@ -1988,23 +1988,524 @@ fn four_slice_stream_with_strays(units: u32, every: usize, mid: bool) -> Vec<Vec
     packets
 }
 
-/// A stray packet of another source is a source change as far as the reader can
-/// tell (RFC 3550 §8.2): it costs the unit it interrupts and no other, and one
-/// between two units costs none. The stream's marker knowledge survives it.
+/// A stray packet of another source is on probation (RFC 3550 §8.2, §A.1): it
+/// costs the unit it interrupts nothing, and none after it.
 #[test]
-fn strays_cost_only_the_unit_they_interrupt() {
+fn strays_cost_no_unit() {
     const UNITS: u32 = 500;
     const EVERY: usize = 66;
-    let strays = |mid: bool| {
+    for mid in [false, true] {
         let packets = four_slice_stream_with_strays(UNITS, EVERY, mid);
-        let (_, dropped, _) = timestamps(synthetic(4, ROOMY), &packets);
-        dropped.into_iter().collect::<BTreeSet<_>>()
-    };
-    assert!(strays(false).is_empty());
-    let interrupted = strays(true);
-    let expected: BTreeSet<i64> = (1..=usize::try_from(UNITS).unwrap() * 4)
-        .filter(|n| n.is_multiple_of(EVERY) && !(n - 1).is_multiple_of(4))
-        .map(|n| ((n - 1) / 4) as i64 * 3000)
-        .collect();
-    assert_eq!(interrupted, expected);
+        let (emitted, dropped, _) = timestamps(synthetic(4, ROOMY), &packets);
+        assert!(dropped.is_empty(), "mid {mid}: {dropped:?}");
+        assert_eq!(emitted.len(), usize::try_from(UNITS).unwrap(), "mid {mid}");
+    }
+}
+
+/// Packets of another SSRC mixed into a four-slice H.264 stream, no loss (#5153).
+/// Every unit of the main source must come out whole and nothing of a stray one.
+mod strays {
+    use super::*;
+
+    const FRAME_TICKS: u32 = 3000;
+    const SLICES: u32 = 4;
+    const STRAY_NAL: u8 = 0x25;
+    const MAIN_NAL: u8 = 0x65;
+    const MAIN: u32 = 1;
+    const STRAY_BASE: u32 = 100;
+
+    #[derive(Clone, Copy)]
+    pub(super) enum StraySequence {
+        Random,
+        Consecutive,
+        SameAsMain,
+    }
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Plan {
+        pub seed: u64,
+        pub units: u32,
+        pub per_thousand: usize,
+        pub burst: usize,
+        pub sources: u32,
+        pub sequence: StraySequence,
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    pub(super) struct Outcome {
+        pub strays: usize,
+        pub emitted: usize,
+        pub cut: usize,
+        pub missing: usize,
+        pub from_stray: usize,
+        pub mixed: usize,
+        pub dropped: usize,
+    }
+
+    impl Outcome {
+        fn clean(units: u32, strays: usize) -> Self {
+            Self {
+                strays,
+                emitted: usize::try_from(units).unwrap(),
+                ..Self::default()
+            }
+        }
+    }
+
+    fn expected(unit: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        for k in 0..SLICES {
+            let seq = unit * SLICES + k;
+            data.extend_from_slice(&[0, 0, 0, 3, MAIN_NAL, if k == 0 { 0x88 } else { 0x08 }]);
+            data.push(seq.to_be_bytes()[3]);
+        }
+        data
+    }
+
+    fn stray_packet(source: u32, seq: u16, random: &mut Random) -> Vec<u8> {
+        let ts = u32::try_from(random.below(1 << 30)).unwrap();
+        let (marker, first) = (random.below(2) == 0, random.below(2) == 0);
+        let mut packet = from_source(STRAY_BASE + source, seq, ts, marker, first);
+        packet[12] = STRAY_NAL;
+        packet
+    }
+
+    pub(super) fn wire(plan: Plan) -> (Vec<Vec<u8>>, usize) {
+        let mut random = Random(plan.seed);
+        let mut packets = Vec::new();
+        let mut strays = 0;
+        let mut seq = 0u16;
+        let mut bursting = 0usize;
+        let mut source = 0u32;
+        let mut next: Vec<u16> = (0..plan.sources)
+            .map(|_| u16::try_from(random.below(1 << 16)).unwrap())
+            .collect();
+        for unit in 0..plan.units {
+            for k in 0..SLICES {
+                if bursting == 0 && random.below(1000) < plan.per_thousand {
+                    bursting = plan.burst;
+                    source = u32::try_from(random.below(plan.sources as usize)).unwrap();
+                }
+                if bursting > 0 {
+                    bursting -= 1;
+                    strays += 1;
+                    let stray_seq = match plan.sequence {
+                        StraySequence::Random => u16::try_from(random.below(1 << 16)).unwrap(),
+                        StraySequence::SameAsMain => seq,
+                        StraySequence::Consecutive => {
+                            let n = &mut next[source as usize];
+                            *n = n.wrapping_add(1);
+                            *n
+                        }
+                    };
+                    packets.push(stray_packet(source, stray_seq, &mut random));
+                }
+                packets.push(from_source(
+                    MAIN,
+                    seq,
+                    unit * FRAME_TICKS,
+                    k == SLICES - 1,
+                    k == 0,
+                ));
+                seq = seq.wrapping_add(1);
+            }
+        }
+        (packets, strays)
+    }
+
+    pub(super) fn judge(
+        mut depack: RtpStreamDepacketiser,
+        packets: &[Vec<u8>],
+        units: u32,
+        strays: usize,
+    ) -> Outcome {
+        let mut samples = Vec::new();
+        for packet in packets {
+            samples.extend(depack.push(TRACK, packet).unwrap_or_default());
+        }
+        samples.extend(depack.flush(TRACK).expect("flush"));
+        let mut outcome = Outcome {
+            strays,
+            ..Outcome::default()
+        };
+        let mut seen = BTreeSet::new();
+        for sample in &samples {
+            let data = sample.data.to_vec();
+            let heads: Vec<u8> = data.chunks(7).filter_map(|c| c.get(4).copied()).collect();
+            let of_strays = heads.iter().filter(|&&h| h == STRAY_NAL).count();
+            if of_strays == heads.len() {
+                outcome.from_stray += 1;
+                continue;
+            }
+            if of_strays > 0 {
+                outcome.mixed += 1;
+                continue;
+            }
+            let pts = sample.timing.and_then(|t| t.pts()).expect("pts");
+            let unit = u32::try_from(pts / i64::from(FRAME_TICKS)).expect("unit");
+            assert!(seen.insert(unit), "unit {unit} twice");
+            outcome.emitted += 1;
+            outcome.cut += usize::from(data != expected(unit));
+        }
+        outcome.missing = usize::try_from(units).unwrap() - seen.len();
+        while let Some(event) = depack.poll_loss_event() {
+            outcome.dropped += usize::from(matches!(event, RtpLossEvent::DroppedAccessUnit { .. }));
+        }
+        outcome
+    }
+
+    pub(super) fn run(plan: Plan) -> Outcome {
+        let (packets, strays) = wire(plan);
+        judge(synthetic(4, ROOMY), &packets, plan.units, strays)
+    }
+
+    fn plan(seed: u64, per_thousand: usize, burst: usize, sources: u32, s: StraySequence) -> Plan {
+        Plan {
+            seed,
+            units: 2000,
+            per_thousand,
+            burst,
+            sources,
+            sequence: s,
+        }
+    }
+
+    fn assert_clean(name: &str, plan: Plan) {
+        let outcome = run(plan);
+        assert!(outcome.strays > 50, "{name}: premise, {outcome:?}");
+        assert_eq!(
+            outcome,
+            Outcome::clean(plan.units, outcome.strays),
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn one_stray_packet_in_a_hundred_costs_nothing() {
+        for seed in 1..=8 {
+            let p = plan(seed, 15, 1, 1, StraySequence::Random);
+            assert_clean("random", p);
+        }
+    }
+
+    #[test]
+    fn strays_in_bursts_cost_nothing() {
+        assert_clean("burst of 3", plan(2, 8, 3, 1, StraySequence::Random));
+        assert_clean(
+            "sequential burst",
+            plan(5, 8, 6, 1, StraySequence::Consecutive),
+        );
+    }
+
+    #[test]
+    fn two_stray_sources_cost_nothing() {
+        assert_clean("two, random", plan(3, 15, 1, 2, StraySequence::Random));
+        assert_clean(
+            "two, sequential",
+            plan(6, 10, 4, 2, StraySequence::Consecutive),
+        );
+    }
+
+    #[test]
+    fn a_stray_that_shares_the_main_sequence_numbers_costs_nothing() {
+        assert_clean("shared", plan(4, 15, 1, 1, StraySequence::SameAsMain));
+    }
+
+    #[test]
+    fn three_stray_sources_at_three_percent_cost_nothing() {
+        assert_clean("many", plan(9, 30, 1, 3, StraySequence::Random));
+    }
+
+    const NEW_NAL: u8 = 0x45;
+    const NEW: u32 = 7;
+
+    fn restarted(units: u32, at: u32, slices: u32) -> Vec<Vec<u8>> {
+        let mut packets = Vec::new();
+        let (mut seq, mut new_seq) = (0u16, 40_000u16);
+        for unit in 0..units {
+            for k in 0..slices {
+                let (ssrc, seq_now, ts) = if unit < at {
+                    (MAIN, seq, unit * FRAME_TICKS)
+                } else {
+                    (NEW, new_seq, 9_000_000 + unit * FRAME_TICKS)
+                };
+                let mut packet = from_source(ssrc, seq_now, ts, k == slices - 1, k == 0);
+                if unit >= at {
+                    packet[12] = NEW_NAL;
+                }
+                packets.push(packet);
+                if unit < at {
+                    seq = seq.wrapping_add(1);
+                } else {
+                    new_seq = new_seq.wrapping_add(1);
+                }
+            }
+        }
+        packets
+    }
+
+    fn probation(n: u8) -> rtp_packet::SourceLimits {
+        rtp_packet::SourceLimits::for_profile(broadcast_core::Profile::Headend)
+            .with_probation(std::num::NonZeroU8::new(n).unwrap())
+    }
+
+    fn with_probation(n: u8) -> RtpStreamDepacketiser {
+        RtpStreamDepacketiser::new(
+            vec![RtpStreamTrack::new(
+                TRACK,
+                RtpMediaKind::H264,
+                config_without_parameter_sets("H264"),
+                transmux::VIDEO_CLOCK_TIMESCALE,
+            )],
+            test_harness::collect::rtp_limits()
+                .with_max_au_bytes(ROOMY)
+                .with_source(probation(n)),
+        )
+    }
+
+    /// What was emitted, and after which packet each sample came out.
+    fn emitted_after(
+        mut depack: RtpStreamDepacketiser,
+        packets: &[Vec<u8>],
+    ) -> (Vec<Vec<u8>>, Vec<usize>) {
+        let (mut data, mut at) = (Vec::new(), Vec::new());
+        for (n, packet) in packets.iter().enumerate() {
+            for sample in depack.push(TRACK, packet).unwrap_or_default() {
+                data.push(sample.data.to_vec());
+                at.push(n);
+            }
+        }
+        for sample in depack.flush(TRACK).expect("flush") {
+            data.push(sample.data.to_vec());
+            at.push(packets.len());
+        }
+        (data, at)
+    }
+
+    /// A source that changes for good is followed, whole, with no unit lost;
+    /// what it costs is the wait for `probation` packets of it.
+    #[test]
+    fn a_restart_is_followed_with_no_unit_lost_and_a_bounded_delay() {
+        const UNITS: u32 = 60;
+        const AT: u32 = 30;
+        for (slices, size) in [(4, 28), (1, 7)] {
+            let packets = restarted(UNITS, AT, slices);
+            let first_new_packet = usize::try_from(AT * slices).unwrap();
+            let mut first_new = Vec::new();
+            for probation in 1..=4u8 {
+                let (data, at) = emitted_after(with_probation(probation), &packets);
+                assert_eq!(data.len(), usize::try_from(UNITS).unwrap(), "{probation}");
+                assert!(data.iter().all(|d| d.len() == size), "{probation}: whole");
+                let new: Vec<usize> = data
+                    .iter()
+                    .zip(&at)
+                    .filter(|(d, _)| d[4] == NEW_NAL)
+                    .map(|(_, &at)| at)
+                    .collect();
+                assert_eq!(new.len(), usize::try_from(UNITS - AT).unwrap());
+                first_new.push(new[0] - first_new_packet);
+            }
+            let delay: Vec<usize> = first_new.iter().map(|at| at - first_new[0]).collect();
+            if slices == 1 {
+                assert_eq!(
+                    delay,
+                    [0, 0, 1, 2],
+                    "packets later, by probation 1 to 4: a sample comes out on the unit's next packet, which probation 2 already has"
+                );
+            }
+        }
+    }
+
+    /// An ordinary stream is the same whatever the probation.
+    #[test]
+    fn an_ordinary_stream_is_the_same_whatever_the_probation() {
+        let (packets, _) = wire(Plan {
+            seed: 1,
+            units: 300,
+            per_thousand: 0,
+            burst: 1,
+            sources: 1,
+            sequence: StraySequence::Random,
+        });
+        let baseline = emitted_after(with_probation(1), &packets);
+        for probation in 2..=8 {
+            assert_eq!(emitted_after(with_probation(probation), &packets), baseline);
+        }
+    }
+
+    /// Every capture in the repository: the same samples, in the same packets,
+    /// as with a source taken at its first packet.
+    #[test]
+    fn the_captures_are_the_same_whatever_the_probation() {
+        for capture in sources() {
+            let packets: Vec<Vec<u8>> = (0..capture.packets.len())
+                .map(|n| capture.wire(n))
+                .collect();
+            let run = |n: u8| {
+                let mut depack = RtpStreamDepacketiser::new(
+                    vec![RtpStreamTrack::new(
+                        TRACK,
+                        capture.kind,
+                        capture.config.clone(),
+                        transmux::VIDEO_CLOCK_TIMESCALE,
+                    )],
+                    test_harness::collect::rtp_limits().with_source(probation(n)),
+                );
+                let mut out = Vec::new();
+                for (at, packet) in packets.iter().enumerate() {
+                    for s in depack.push(TRACK, packet).expect("push") {
+                        out.push((at, s.timing, s.data.to_vec(), s.flags.is_sync));
+                    }
+                }
+                for s in depack.flush(TRACK).expect("flush") {
+                    out.push((packets.len(), s.timing, s.data.to_vec(), s.flags.is_sync));
+                }
+                let mut events = 0;
+                while depack.poll_loss_event().is_some() {
+                    events += 1;
+                }
+                (out, events)
+            };
+            let baseline = run(1);
+            assert!(!baseline.0.is_empty(), "{}", capture.name);
+            for n in [2, 3, 5] {
+                assert!(run(n) == baseline, "{}: probation {n}", capture.name);
+            }
+        }
+    }
+
+    fn bye(ssrc: u32) -> Vec<u8> {
+        let mut packet = vec![0x81, 203, 0, 1];
+        packet.extend_from_slice(&ssrc.to_be_bytes());
+        packet
+    }
+
+    /// The goodbye of the followed source hands the stream to the next packet at
+    /// once.
+    #[test]
+    fn a_goodbye_ends_the_wait_of_the_source_that_follows() {
+        let new_after = |goodbye: Option<u32>| {
+            let packets = restarted(40, 20, 1);
+            let at = 20usize;
+            let mut depack = with_probation(3);
+            let mut first = None;
+            for (n, packet) in packets.iter().enumerate() {
+                if n == at
+                    && let Some(ssrc) = goodbye
+                {
+                    assert!(depack.push_rtcp(TRACK, &bye(ssrc)));
+                }
+                for sample in depack.push(TRACK, packet).unwrap_or_default() {
+                    if sample.data[4] == NEW_NAL && first.is_none() {
+                        first = Some(n - at);
+                    }
+                }
+            }
+            first.expect("the new source is followed")
+        };
+        let without = new_after(None);
+        assert_eq!(new_after(Some(55)), without, "another source's goodbye");
+        assert_eq!(
+            without - new_after(Some(MAIN)),
+            1,
+            "the wait of 3 packets shows as 1, the unit completing on the next packet anyway"
+        );
+    }
+
+    /// A goodbye is read wherever it stands in a compound packet, and each one.
+    #[test]
+    fn a_goodbye_in_a_compound_packet_is_read() {
+        let mut compound = vec![0x80, 201, 0, 1, 0, 0, 0, 9];
+        compound.extend(bye(55));
+        compound.extend(bye(MAIN));
+        let packets = restarted(40, 20, 1);
+        let at = 20usize;
+        let first_new = |compound: Option<&[u8]>| {
+            let mut depack = with_probation(3);
+            let mut first = None;
+            for (n, packet) in packets.iter().enumerate() {
+                if n == at
+                    && let Some(c) = compound
+                {
+                    assert!(depack.push_rtcp(TRACK, c));
+                }
+                for sample in depack.push(TRACK, packet).unwrap_or_default() {
+                    if sample.data[4] == NEW_NAL && first.is_none() {
+                        first = Some(n);
+                    }
+                }
+            }
+            first.expect("followed")
+        };
+        assert_eq!(first_new(None) - first_new(Some(&compound)), 1);
+    }
+
+    /// Two sequential packets of a stray are a restart unless it said goodbye
+    /// between them.
+    #[test]
+    fn a_stray_that_says_goodbye_between_its_packets_is_not_adopted() {
+        let run = |goodbye: bool| {
+            let mut depack = with_probation(2);
+            let mut out = Vec::new();
+            let mut push = |depack: &mut RtpStreamDepacketiser, packet: Vec<u8>| {
+                out.extend(depack.push(TRACK, &packet).unwrap_or_default());
+            };
+            let stray = |seq: u16| {
+                let mut packet = from_source(STRAY_BASE, seq, 5, true, true);
+                packet[12] = STRAY_NAL;
+                packet
+            };
+            for unit in 0..3u16 {
+                push(
+                    &mut depack,
+                    from_source(MAIN, unit, u32::from(unit) * 3000, true, true),
+                );
+            }
+            push(&mut depack, stray(50));
+            if goodbye {
+                assert!(depack.push_rtcp(TRACK, &bye(STRAY_BASE)));
+            }
+            push(&mut depack, stray(51));
+            for unit in 3..6u16 {
+                push(
+                    &mut depack,
+                    from_source(MAIN, unit, u32::from(unit) * 3000, true, true),
+                );
+            }
+            out.extend(depack.flush(TRACK).expect("flush"));
+            let from_stray = out.iter().filter(|s| s.data[4] == STRAY_NAL).count();
+            (out.len() - from_stray, from_stray)
+        };
+        assert_eq!(run(true), (6, 0));
+        let (main, from_stray) = run(false);
+        assert!(from_stray > 0, "premise: {main} {from_stray}");
+    }
+
+    /// Many sources, none of them proving itself, change nothing and hold no more
+    /// than the caller's number of packets.
+    #[test]
+    fn a_flood_of_sources_changes_nothing() {
+        let (clean, _) = wire(Plan {
+            seed: 11,
+            units: 200,
+            per_thousand: 0,
+            burst: 1,
+            sources: 1,
+            sequence: StraySequence::Random,
+        });
+        let mut flooded = clean[..SLICES as usize].to_vec();
+        let mut random = Random(77);
+        for packet in &clean[SLICES as usize..] {
+            for _ in 0..40 {
+                let source = u32::try_from(random.below(1 << 30)).unwrap() + STRAY_BASE;
+                let seq = u16::try_from(random.below(1 << 16)).unwrap();
+                let mut stray = from_source(source, seq, 1, true, true);
+                stray[12] = STRAY_NAL;
+                flooded.push(stray);
+            }
+            flooded.push(packet.clone());
+        }
+        let baseline = emitted_after(with_probation(2), &clean);
+        assert_eq!(emitted_after(with_probation(2), &flooded).0, baseline.0);
+    }
 }
