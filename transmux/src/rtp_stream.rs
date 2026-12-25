@@ -158,7 +158,7 @@
 //!   [`RtpLossEvent::UnprovenAccessUnitStart`];
 //! - an AAC packet stands alone when it holds whole AUs. After a gap, a fragment
 //!   is dropped, because nothing says which fragment it is;
-//! - at [`RtpStreamDepacketiser::flush`] (and when the SSRC changes) a unit
+//! - at [`RtpStreamDepacketiser::flush`] (and when another source takes over) a unit
 //!   without a marker is dropped if the stream marks its unit ends;
 //! - before a source's first packet nothing shows a loss. Its first unit is
 //!   dropped when it opens with a slice and lacks the picture's first; otherwise it
@@ -177,11 +177,20 @@
 //! pause of up to sixteen units, or that many bytes, and then a burst, only for
 //! field-coded H.264 after a gap.
 //!
-//! Another SSRC is a new source (RFC 3550 §8.2), and the reader cannot tell a
-//! stray packet from a restart. The unit a stray interrupts is dropped, and so is
-//! what the first source sends of it afterwards, and the source's marker and
-//! field knowledge starts over; a stray between two units costs none. With many
-//! strays mixed in, a cut unit has been seen to pass (#5153).
+//! A packet of another SSRC is a stray or a restart, and nothing in it says
+//! which. The reader puts that source on probation (RFC 3550 §8.2, §A.1,
+//! `rtp_packet::SourceSelector`): the followed source keeps its state, its open
+//! unit and its marker and field knowledge, so a stray packet costs nothing; the
+//! other source is followed once it has sent [`RtpStreamLimits::source_probation`]
+//! packets in sequence with none of the followed source between them, and the
+//! packets held for it are then delivered, so a restart loses nothing and is seen
+//! one packet late with the default of two. The probation holds that many
+//! packets, whatever number of sources are heard. A stray source that does send
+//! that many in sequence, undisturbed by the followed one, is taken for a
+//! restart, and the followed source then has to prove itself in turn. The first
+//! packet of a track is followed at once. [`RtpStreamDepacketiser::push_rtcp`]
+//! applies an RTCP Goodbye: when the followed source has left, the next packet
+//! of any source is followed without probation.
 //!
 //! An IDR (H.265: IRAP) picture emitted with an unproven start is a sync sample
 //! only if a consumer can start there: every parameter set its slices refer to,
@@ -564,18 +573,6 @@ struct Admission {
     released: Vec<Vec<u8>>,
 }
 
-impl Admission {
-    /// Add what a later packet of the same call decided.
-    fn absorb(&mut self, later: Admission) {
-        self.gap = self.gap.or(later.gap);
-        self.resynced |= later.resynced;
-        self.new_source |= later.new_source;
-        self.is_back |= later.is_back;
-        self.predates_source |= later.predates_source;
-        self.released.extend(later.released);
-    }
-}
-
 impl SeqState {
     fn new(source_probation: NonZeroU8) -> Self {
         Self {
@@ -613,17 +610,16 @@ impl SeqState {
             Admit::Current => self.admit_followed(reorder_depth, header, packet),
             Admit::First => self.begin_source(header, packet),
             Admit::Switch(held) => {
-                let mut admission = Admission::default();
-                for (n, bytes) in held.iter().enumerate() {
-                    let Ok(held_header) = parse_rtp_header(bytes) else {
-                        continue;
-                    };
-                    let one = if n == 0 {
-                        self.begin_source(&held_header, bytes)
-                    } else {
-                        self.admit_followed(reorder_depth, &held_header, bytes)
-                    };
-                    admission.absorb(one);
+                let mut packets = held
+                    .iter()
+                    .filter_map(|bytes| parse_rtp_header(bytes).ok().map(|header| (header, bytes)));
+                let Some((first, bytes)) = packets.next() else {
+                    return Admission::default();
+                };
+                let mut admission = self.begin_source(&first, bytes);
+                for (header, bytes) in packets {
+                    let later = self.admit_followed(reorder_depth, &header, bytes);
+                    admission.released.extend(later.released);
                 }
                 admission
             }

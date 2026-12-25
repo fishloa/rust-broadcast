@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A UDP RTP source delivers the packets a new SSRC held while it proved itself (`SSRC_PROBATION`) when it takes over; they were dropped. The choice of source is `rtp_packet::SourceSelector`, the same as the RTP depacketiser's (#5153).
 - Video access units dropped while the parameter sets a decoder needs have not arrived (an RTP source with an SDP, or an RTSP source, that states none) are reported once per track as `Damage`, not silently.
 - An RTP source with an SDP reports each access unit it received and could not deliver as `Damage`, with its track and presentation time, and at a lower severity each one that may lack what precedes its first slice; only the lost packets were reported (#5141).
 - An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.
