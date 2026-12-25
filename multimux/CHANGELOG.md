@@ -3,6 +3,7 @@
 ## [Unreleased]
 ### Changed
 
+- Damage reports are logged with a limit (#5173): the first report of each kind on a route at once, then one summary line for each `damage_log_interval_secs` (new, default 10 s; `Config::with_damage_log_interval`, `RouteConfig::with_damage_log_interval`) with the number of each kind, and what is left at the end of the pull. They were logged one by one, so a bad line could write many warnings a second. `multimux_source_damage_total` still counts every report. Other per-event lines a bad peer can multiply are not under the limit yet: `whip: RTP loss reported by the depacketiser`, `whip: decrypted RTP packet does not re-serialize`, `whip: offer rejected`, `whep: offer rejected`, `whep: packetise_video failed`, `dashif push: segments lost before upload`, `dashif-ingest: aborted segment refused`.
 - Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` (#5170); a route's `damage_policy` reaches the client through `Config::damage_policy` as before. A new compatibility epoch of `broadcast-client`, so a minor release.
 ### Added
 

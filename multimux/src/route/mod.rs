@@ -1760,6 +1760,9 @@ pub struct RouteConfig {
     /// How long a request waits for something not produced yet; see
     /// [`RouteHandle::blocking_wait`].
     pub blocking_wait: Duration,
+    /// How often an input's damage reports are summarised in the log; see
+    /// [`RouteHandle::damage_log_interval`].
+    pub damage_log_interval: Duration,
     /// Concurrency bound for cold-egress warm-ups; see
     /// [`RouteHandle::with_max_concurrent_warms`].
     pub warms: Arc<tokio::sync::Semaphore>,
@@ -1783,6 +1786,7 @@ impl Default for RouteConfig {
             audio_profiles: Vec::new(),
             subtitles: true,
             blocking_wait: crate::defaults::BLOCKING_WAIT_TIMEOUT,
+            damage_log_interval: crate::defaults::DAMAGE_LOG_INTERVAL,
             warms: Arc::new(tokio::sync::Semaphore::new(DEFAULT_MAX_CONCURRENT_WARMS)),
         }
     }
@@ -1816,6 +1820,14 @@ impl RouteConfig {
     #[must_use]
     pub fn with_blocking_wait(mut self, v: Duration) -> Self {
         self.blocking_wait = v;
+        self
+    }
+
+    /// Sets how often an input's damage reports are summarised in the log
+    /// ([`crate::config::Config::damage_log_interval`]).
+    #[must_use]
+    pub fn with_damage_log_interval(mut self, v: Duration) -> Self {
+        self.damage_log_interval = v;
         self
     }
 
@@ -1931,6 +1943,7 @@ pub struct RouteHandle {
     catchup_archives: Mutex<BTreeMap<crate::dvr::ProgramArchive, Arc<dvr_runtime::fs::FsArchive>>>,
     /// See [`Self::with_max_concurrent_warms`].
     blocking_wait: Duration,
+    damage_log_interval: Duration,
     warms: Arc<tokio::sync::Semaphore>,
     /// Fires when this route is replaced or removed; see [`Self::retire`].
     retired: tokio_util::sync::CancellationToken,
@@ -2095,6 +2108,7 @@ impl RouteHandle {
             audio_profiles,
             subtitles,
             blocking_wait,
+            damage_log_interval,
             warms,
             ..
         } = config;
@@ -2103,6 +2117,7 @@ impl RouteHandle {
             catchup_archives: Mutex::new(BTreeMap::new()),
             warms,
             blocking_wait,
+            damage_log_interval,
             retired: tokio_util::sync::CancellationToken::new(),
             health: Mutex::new(HealthState::Connecting),
             target_duration,
@@ -2412,6 +2427,13 @@ impl RouteHandle {
     pub fn with_hold_cold_playlist(mut self, hold: bool) -> Self {
         self.hold_cold_playlist = hold;
         self
+    }
+
+    /// How often this route's input damage reports are summarised in the log
+    /// ([`crate::config::Config::damage_log_interval`]).
+    #[must_use]
+    pub fn damage_log_interval(&self) -> Duration {
+        self.damage_log_interval
     }
 
     /// How long a request waits for a part, segment or playlist reload that

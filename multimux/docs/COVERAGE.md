@@ -162,7 +162,10 @@ Use an OpenSSL-built peer.
 
 Every input's reports are counted as `multimux_source_damage_total`, labelled
 `route`, `source` (the input kind, e.g. `hls_pull`, `rtmp`), `kind` and
-`severity`, and logged once each. A route's `damage_policy` decides what a
+`severity`. The log is rate limited: the first report of each kind on a route
+is logged at once, the rest of each `damage_log_interval_secs` (10 s by
+default) as one line with the number of each kind, and what is left when the
+pull ends as a last line; nothing is logged for an interval without reports. A route's `damage_policy` decides what a
 report means: the default counts it and keeps ingesting, and `{"degraded":
 "fail"}` ends that input's run, which the supervisor restarts like any other
 input failure — the origin and its other routes carry on.
@@ -553,6 +556,7 @@ rejects reload with a clear error — add/remove/list still work normally.
   "ingest_connect_timeout_secs": 10.0,
   "ingest_read_timeout_secs": 30.0,
   "blocking_wait_timeout_secs": 5.0,
+  "damage_log_interval_secs": 10.0,
   "signalling_max_pending_requests": 256,
   "signalling_max_body_bytes": 65536,
   "signalling_read_timeout_secs": 10.0,
