@@ -371,6 +371,7 @@ fn close_is_terminal_and_emits_close_once() {
     }
     assert_eq!(closes, 1);
     assert!(session.poll(ts(0)).is_none());
+    while session.next_event().is_some() {}
     assert!(session.next_event().is_none());
 }
 

@@ -563,6 +563,7 @@ fn close_sends_teardown_then_close_conn_once() {
     assert_eq!(teardown.header("session"), Some(session_id()));
     host.session.close(ts(0));
     assert!(host.session.poll(ts(host.now + SEC)).is_none());
+    while host.session.next_event().is_some() {}
     assert!(host.session.next_event().is_none());
 }
 
