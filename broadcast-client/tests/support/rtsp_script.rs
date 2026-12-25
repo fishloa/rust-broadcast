@@ -117,6 +117,9 @@ pub fn setup_headers(channels: &str) -> String {
     )
 }
 
+/// Track, DTS, PTS, bytes, and whether it is a key frame.
+pub type Stamp = (u32, Option<i64>, Option<i64>, usize, bool);
+
 pub type Script<'s> = &'s mut dyn FnMut(&Request) -> Reply;
 
 pub struct Player {
@@ -244,7 +247,7 @@ impl Player {
         self.events.iter().filter(is_sample).count()
     }
 
-    pub fn stamps(&self) -> Vec<(u32, Option<i64>, Option<i64>, usize, bool)> {
+    pub fn stamps(&self) -> Vec<Stamp> {
         self.events
             .iter()
             .filter_map(|e| match e {

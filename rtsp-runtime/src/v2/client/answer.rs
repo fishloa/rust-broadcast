@@ -77,7 +77,7 @@ impl Answer {
         let closes = reader.closes();
         let rtp_info_1_0 = reader
             .text(&headers::RTP_INFO)
-            .filter(|text| RtpInfo::parse((*text).to_owned(), limits, Reading::BestEffort).is_err())
+            .filter(|text| RtpInfo::parse(*text, limits, Reading::BestEffort).is_err())
             .map(|text| {
                 let response = Response::builder(Version::V1_0, rtsp_types::StatusCode::Ok)
                     .header(headers::RTP_INFO, text)

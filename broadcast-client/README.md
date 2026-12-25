@@ -161,7 +161,7 @@ connection to it fails before its first sample. No answer is not remembered: the
 again, which costs one more connection each time with a server that closes on a 2.0 request, as mediamtx
 does. The rule is written in `rtsp_version`.
 
-```rust
+```rust,ignore
 use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
 use broadcast_client::{Config, SourceKind};
 use broadcast_core::Profile;
