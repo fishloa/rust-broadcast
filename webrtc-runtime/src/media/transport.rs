@@ -1,8 +1,8 @@
 //! [`MediaTransport`] — see the `media` module doc for the full picture.
 
 use broadcast_core::stage;
-use std::collections::HashSet;
-use std::net::SocketAddr;
+use std::collections::{HashMap, HashSet};
+use std::net::{IpAddr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -364,6 +364,27 @@ const TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER: usize = MAX_REMOTE_CANDIDATES;
 /// Headend: the widest set admitted.
 const TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND: usize = 256;
 
+/// UDP check targets one browser has on one IP address in one ICE generation, counted at the
+/// busiest: a TURN server that relays for two network interfaces over UDP, TCP and TLS each. The
+/// other shared addresses hold fewer: a NAT has four (two interfaces, two STUN servers, a port for
+/// each), an IPv6 /64 four host candidates (two interfaces, a stable and a temporary address).
+const TARGETS_PER_IP_PER_GENERATION: usize = 6;
+/// Source ports a NAT may give the peer's own checks that no candidate named.
+const LEARNED_TARGETS_PER_IP: usize = 2;
+
+/// Embedded: one generation, no network change. Provisional until measured (#4834): a WHIP/WHEP session would exercise it.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_EMBEDDED: usize =
+    TARGETS_PER_IP_PER_GENERATION + LEARNED_TARGETS_PER_IP;
+/// Device: two generations, one network change.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_DEVICE: usize =
+    2 * TARGETS_PER_IP_PER_GENERATION + LEARNED_TARGETS_PER_IP;
+/// Server: three generations, two network changes behind the same address.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_SERVER: usize =
+    3 * TARGETS_PER_IP_PER_GENERATION + LEARNED_TARGETS_PER_IP;
+/// Headend: the same; the number is what a browser sends, not what the host can hold.
+const TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_HEADEND: usize =
+    TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_SERVER;
+
 /// Embedded: a short timer floor. No run-time cost: a timing or retry count.
 const TRANSPORT_TIMER_FLOOR_EMBEDDED: Duration = Duration::from_millis(5);
 /// Device: a normal event-loop floor.
@@ -407,6 +428,11 @@ pub struct MediaTransportBounds {
     /// session. An ICE restart does not start it over, so what a peer can have sent to addresses
     /// it only names stays bounded (RFC 8445 §19.5.1).
     pub max_remote_candidates: usize,
+    /// How many of those may be on one IP address (ports of it), over the whole session; the
+    /// addresses of one IPv6 /64 count as one. Bounds what a peer can have sent to one host it
+    /// only names. Further candidates on that address are ignored, and so are checks from ports
+    /// of it not seen before.
+    pub max_remote_candidates_per_ip: usize,
     /// The minimum between two consecutive [`MediaTransport::on_deadline`] calls (see
     /// [`MediaTransport::timer_floor`]).
     pub timer_floor: Duration,
@@ -434,6 +460,12 @@ impl MediaTransportBounds {
                 TRANSPORT_MAX_REMOTE_CANDIDATES_DEVICE,
                 TRANSPORT_MAX_REMOTE_CANDIDATES_SERVER,
                 TRANSPORT_MAX_REMOTE_CANDIDATES_HEADEND,
+            ),
+            max_remote_candidates_per_ip: profile.select(
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_EMBEDDED,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_DEVICE,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_SERVER,
+                TRANSPORT_MAX_REMOTE_CANDIDATES_PER_IP_HEADEND,
             ),
             timer_floor: profile.select(
                 TRANSPORT_TIMER_FLOOR_EMBEDDED,
@@ -470,6 +502,16 @@ impl MediaTransportBounds {
         self
     }
 
+    /// Replace [`Self::max_remote_candidates_per_ip`].
+    #[must_use]
+    pub const fn with_max_remote_candidates_per_ip(
+        mut self,
+        max_remote_candidates_per_ip: usize,
+    ) -> Self {
+        self.max_remote_candidates_per_ip = max_remote_candidates_per_ip;
+        self
+    }
+
     /// Replace [`Self::timer_floor`].
     #[must_use]
     pub const fn with_timer_floor(mut self, timer_floor: Duration) -> Self {
@@ -495,8 +537,9 @@ impl MediaTransportBounds {
     }
 
     /// Refuse a bound that cannot work: a `timer_floor` of zero removes the floor that stops
-    /// [`MediaTransport::on_deadline`] spinning a core, and `max_remote_candidates == 0` drops
-    /// every datagram from every peer so ICE can never complete.
+    /// [`MediaTransport::on_deadline`] spinning a core, and a zero `max_remote_candidates`
+    /// or `max_remote_candidates_per_ip` drops every datagram from every peer so ICE can never
+    /// complete.
     ///
     /// # Errors
     ///
@@ -511,6 +554,12 @@ impl MediaTransportBounds {
         if self.max_remote_candidates == 0 {
             return Err(MediaError::InvalidBounds {
                 field: "max_remote_candidates",
+                rule: "must be at least 1",
+            });
+        }
+        if self.max_remote_candidates_per_ip == 0 {
+            return Err(MediaError::InvalidBounds {
+                field: "max_remote_candidates_per_ip",
                 rule: "must be at least 1",
             });
         }
@@ -898,6 +947,9 @@ pub struct MediaTransport {
     /// each candidate the agent took. Capped at
     /// [`Self::max_remote_candidates`].
     check_targets: usize,
+    /// The UDP ones of [`Self::check_targets`] by [`host_of`] their address,
+    /// each at most [`Self::max_remote_candidates_per_ip`].
+    check_targets_of: HashMap<IpAddr, usize>,
     /// An address other than the selected one that the peer nominated, with
     /// the nominating check: see [`Self::follow_nomination`].
     rival: Option<Nomination>,
@@ -920,6 +972,8 @@ pub struct MediaTransport {
     /// This transport's copy of [`MediaTransportBounds::max_remote_candidates`]
     /// (RFC 8445 §6.1.2.5's configurable cap).
     max_remote_candidates: usize,
+    /// [`MediaTransportBounds::max_remote_candidates_per_ip`].
+    max_remote_candidates_per_ip: usize,
     /// Every distinct remote `SocketAddr` of the current ICE generation, each
     /// one check target and no more: the address of each explicitly added
     /// remote candidate ([`Self::add_remote_candidate`]) plus every new source
@@ -958,6 +1012,18 @@ pub struct MediaTransport {
     /// test uses to prove a stuck deadline cannot starve the silence reap.
     #[cfg(feature = "test-seams")]
     stuck_timer: bool,
+}
+
+/// What counts as one host when its ports are counted: an IPv4 address, or the /64 of an IPv6 one,
+/// since a single host has the whole prefix to choose addresses from (RFC 4291 §2.5.1).
+fn host_of(addr: SocketAddr) -> IpAddr {
+    match addr.ip().to_canonical() {
+        IpAddr::V4(ip) => IpAddr::V4(ip),
+        IpAddr::V6(ip) => {
+            let [a, b, c, d, ..] = ip.segments();
+            IpAddr::V6(Ipv6Addr::new(a, b, c, d, 0, 0, 0, 0))
+        }
+    }
 }
 
 /// The peer's check that nominated the pair with the remote address `peer`
@@ -1251,10 +1317,12 @@ impl MediaTransport {
             gather,
             crypto_provider,
             check_targets: 0,
+            check_targets_of: HashMap::new(),
             rival: None,
             unapplied: None,
             epoch,
             max_remote_candidates: bounds.max_remote_candidates,
+            max_remote_candidates_per_ip: bounds.max_remote_candidates_per_ip,
             timer_floor: bounds.timer_floor,
             replay_window: bounds.replay_window,
             max_consecutive_bad_dtls_records: bounds.max_consecutive_bad_dtls_records,
@@ -1305,7 +1373,8 @@ impl MediaTransport {
     /// `a=candidate:<this>` in the remote's SDP or a Trickle-ICE fragment).
     ///
     /// A candidate naming an address already checked adds nothing: checks go
-    /// to an address once, however many candidates name it.
+    /// to an address once, however many candidates name it. Nor does one past
+    /// [`MediaTransportBounds::max_remote_candidates_per_ip`].
     ///
     /// # Errors
     ///
@@ -1320,7 +1389,8 @@ impl MediaTransport {
             )))
         })?;
         let addr = c.addr();
-        if self.known_remote_addrs.contains(&addr) {
+        let udp = c.network_type().is_udp();
+        if self.known_remote_addrs.contains(&addr) || (udp && !self.host_has_room(addr)) {
             return Ok(());
         }
         if self.check_targets >= self.max_remote_candidates {
@@ -1329,7 +1399,6 @@ impl MediaTransport {
                 "remote candidate count exceeds the {cap}-candidate cap (RFC 8445 §6.1.2.5)"
             ))));
         }
-        let udp = c.network_type().is_udp();
         let taken = self
             .ice
             .add_remote_candidate(c)
@@ -1337,10 +1406,21 @@ impl MediaTransport {
         if taken {
             self.check_targets += 1;
             if udp {
-                self.known_remote_addrs.insert(addr);
+                self.spend_on_host(addr);
             }
         }
         Ok(())
+    }
+
+    fn host_has_room(&self, addr: SocketAddr) -> bool {
+        self.check_targets_of
+            .get(&host_of(addr))
+            .is_none_or(|spent| *spent < self.max_remote_candidates_per_ip)
+    }
+
+    fn spend_on_host(&mut self, addr: SocketAddr) {
+        self.known_remote_addrs.insert(addr);
+        *self.check_targets_of.entry(host_of(addr)).or_default() += 1;
     }
 
     /// ICE restart (RFC 8445 §9, as driven by RFC 9725 §4.3.2 / RFC 8840):
@@ -1697,12 +1777,12 @@ impl MediaTransport {
         // address is subject to the cap, and only a check the agent would
         // accept may consume a slot.
         if !self.known_remote_addrs.contains(&peer) {
-            if self.check_targets >= self.max_remote_candidates {
+            if self.check_targets >= self.max_remote_candidates || !self.host_has_room(peer) {
                 return Ok(());
             }
             if self.check_is_authenticated(data) {
-                self.known_remote_addrs.insert(peer);
                 self.check_targets += 1;
+                self.spend_on_host(peer);
             }
         }
 
