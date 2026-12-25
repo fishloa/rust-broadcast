@@ -431,3 +431,179 @@ impl ReadAheadTracker {
         self.queued = 0;
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const CAP: u64 = 1_000;
+    const SLICE: Duration = Duration::from_millis(100);
+    const TICKS_PER_MS: u64 = 27_000;
+    const FRAME_MS: i64 = 40;
+
+    fn ms(ms: u64) -> Instant {
+        Instant::from_millis(ms)
+    }
+
+    fn tracker(pull: Pull) -> ReadAheadTracker {
+        ReadAheadTracker::new(ReadAhead::bytes(CAP), SLICE, 64, pull)
+    }
+
+    impl ReadAheadTracker {
+        fn frame(&mut self, start_ms: i64, len: usize) {
+            let timescale = Timescale::new(1_000).expect("a timescale");
+            self.on_sample(start_ms, start_ms + FRAME_MS, timescale, len);
+        }
+
+        fn player_at(&mut self, position_ms: u64, now: Instant) {
+            self.on_position(Some(position_ms * TICKS_PER_MS), now);
+        }
+
+        fn pause(&mut self, now: Instant) {
+            assert!(self.pause_due(now));
+            self.set_paused(true);
+        }
+    }
+
+    #[test]
+    fn bytes_no_sample_took_never_close_the_gate_alone_but_count_with_queued_media() {
+        let mut gate = tracker(Pull::Connection);
+        gate.on_bytes(100 * CAP as usize);
+        assert!(!gate.pause_due(ms(0)), "nothing was given to the player");
+        gate.reset();
+        gate.on_bytes(10);
+        gate.frame(0, 10);
+        gate.on_bytes(CAP as usize - 11);
+        assert!(!gate.pause_due(ms(0)));
+        gate.on_bytes(1);
+        assert!(gate.pause_due(ms(0)));
+    }
+
+    #[test]
+    fn a_partial_unit_holds_a_paused_reader_while_the_player_has_media() {
+        let mut gate = tracker(Pull::Connection);
+        for n in 0..10 {
+            gate.on_bytes(40);
+            gate.frame(n * FRAME_MS, 40);
+        }
+        gate.on_bytes(600);
+        gate.player_at(0, ms(0));
+        gate.pause(ms(0));
+        gate.player_at(200, ms(200));
+        assert!(
+            !gate.resume_due(ms(200)),
+            "600 bytes of a unit still to come are over half the bound"
+        );
+    }
+
+    #[test]
+    fn a_player_that_stands_still_at_the_end_releases_the_gate_after_one_slice() {
+        let mut gate = tracker(Pull::Connection);
+        gate.on_bytes(CAP as usize);
+        gate.frame(0, 900);
+        gate.on_bytes(CAP as usize);
+        gate.player_at(1, ms(1_000));
+        gate.pause(ms(1_000));
+        assert_eq!(gate.next_deadline(ms(1_000)), Some(ms(1_100)));
+        assert!(!gate.resume_due(ms(1_099)));
+        assert!(gate.resume_due(ms(1_100)));
+        assert_eq!(gate.next_deadline(ms(1_100)), None);
+        gate.player_at(2, ms(1_099));
+        assert!(!gate.resume_due(ms(1_100)), "the player still moves");
+    }
+
+    #[test]
+    fn the_start_of_a_long_last_frame_is_the_end() {
+        let mut gate = tracker(Pull::Connection);
+        let timescale = Timescale::new(1_000).expect("a timescale");
+        gate.on_bytes(CAP as usize);
+        gate.on_sample(0, 500, timescale, 900);
+        gate.player_at(0, ms(0));
+        gate.pause(ms(0));
+        assert!(gate.resume_due(ms(100)));
+    }
+
+    #[test]
+    fn a_player_that_stands_still_before_the_end_keeps_the_gate_closed() {
+        let mut gate = tracker(Pull::Connection);
+        for n in 0..10 {
+            gate.on_bytes(100);
+            gate.frame(n * FRAME_MS, 100);
+        }
+        gate.pause(ms(0));
+        gate.player_at(100, ms(0));
+        assert_eq!(gate.next_deadline(ms(0)), None);
+        assert!(!gate.resume_due(ms(3_600_000)));
+    }
+
+    #[test]
+    fn a_position_from_before_a_discontinuity_is_not_the_end_of_the_new_timeline() {
+        let mut gate = tracker(Pull::Connection);
+        gate.player_at(5_000, ms(0));
+        gate.reset_timeline();
+        for n in 0..10 {
+            gate.on_bytes(100);
+            gate.frame(n * FRAME_MS, 100);
+        }
+        assert!(gate.pause_due(ms(3_600_000)));
+    }
+
+    #[test]
+    fn a_discontinuity_forgets_the_bytes_of_the_old_timeline() {
+        for pull in [Pull::Connection, Pull::Segments] {
+            let mut gate = tracker(pull);
+            gate.on_bytes(CAP as usize);
+            gate.frame(0, CAP as usize);
+            gate.pause(ms(0));
+            gate.reset_timeline();
+            assert!(gate.resume_due(ms(0)));
+            gate.set_paused(false);
+            gate.on_bytes(20);
+            gate.frame(9_000, 20);
+            assert!(!gate.pause_due(ms(0)), "the old bytes came back");
+        }
+    }
+
+    #[test]
+    fn a_segment_counts_while_it_arrives_and_then_as_its_samples() {
+        let mut gate = tracker(Pull::Segments);
+        gate.on_bytes(100 * CAP as usize);
+        assert!(!gate.pause_due(ms(0)), "a playlist belongs to nothing");
+        gate.set_in_flight(CAP - 1);
+        gate.settle();
+        assert!(!gate.pause_due(ms(0)));
+        gate.set_in_flight(CAP);
+        gate.settle();
+        gate.pause(ms(0));
+
+        gate.set_in_flight(0);
+        gate.frame(0, 300);
+        gate.frame(400, 300);
+        // The second track of the segment comes after the first.
+        gate.frame(0, 200);
+        gate.settle();
+        assert!(!gate.resume_due(ms(0)), "1000 bytes are still to be played");
+        gate.player_at(40, ms(0));
+        assert!(
+            !gate.resume_due(ms(0)),
+            "300 of the late frame and 200 of overhead are half the bound"
+        );
+        gate.set_in_flight(0);
+        gate.player_at(440, ms(0));
+        assert!(gate.resume_due(ms(0)));
+    }
+
+    #[test]
+    fn a_segment_that_gives_no_sample_is_forgotten_once_nothing_is_in_flight() {
+        let mut gate = tracker(Pull::Segments);
+        gate.set_in_flight(CAP);
+        gate.settle();
+        gate.pause(ms(0));
+        gate.set_in_flight(CAP / 10);
+        gate.settle();
+        assert!(!gate.resume_due(ms(0)), "another request may wait for it");
+        gate.set_in_flight(0);
+        gate.settle();
+        assert!(gate.resume_due(ms(0)));
+    }
+}

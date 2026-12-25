@@ -69,6 +69,7 @@ mod r6_rtsp_codecs;
 mod r6_ts_tracks;
 mod r6_video_kinds;
 mod read_ahead;
+mod read_ahead_bound;
 mod read_ahead_dash;
 mod read_ahead_hls;
 mod read_ahead_rtsp;

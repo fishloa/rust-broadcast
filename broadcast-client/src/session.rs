@@ -388,7 +388,17 @@ impl Session {
                 self.flush_rtmp();
             } else if let Some(h) = self.adaptive.as_mut() {
                 h.poll(now_us, &mut self.auth);
+                let held = self.read_ahead.is_paused();
                 self.flush_adaptive();
+                // This poll released the gate: the requests it held go out now, there may be no
+                // other call before they are answered.
+                if held
+                    && !self.read_ahead.is_paused()
+                    && let Some(h) = self.adaptive.as_mut()
+                {
+                    h.poll(now_us, &mut self.auth);
+                    self.flush_adaptive();
+                }
             } else {
                 if let Some(d) = self.datagram.as_mut() {
                     let released = d.poll(now_us);
