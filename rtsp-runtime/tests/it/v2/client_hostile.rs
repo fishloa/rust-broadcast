@@ -288,25 +288,23 @@ fn a_header_with_many_elements_is_refused_by_its_limit() {
     assert_eq!(answer.public(), []);
 }
 
-/// Work per byte: as many messages again take as long again.
+/// Work per byte: sixteen times the messages take about sixteen times as long.
 #[test]
 fn many_small_messages_in_one_read_take_linear_work() {
-    let feed = |count: usize| {
-        let mut client = Client::new(super::host::config(SERVER));
-        let now = broadcast_core::stage::Instant::from_millis(1);
-        client.on_connected(Security::Plain, now).unwrap();
-        let wire = "RTSP/2.0 200 OK\nCSeq: 1\n\n".repeat(count);
-        let start = std::time::Instant::now();
-        client.on_data(wire.as_bytes(), now).unwrap();
-        let time = start.elapsed();
-        assert_eq!(core::iter::from_fn(|| client.next_event()).count(), count);
-        time
-    };
-    feed(1_000);
-    let (small, large) = (feed(5_000), feed(40_000));
-    assert!(
-        large < small * 24,
-        "{small:?} for 5000, {large:?} for 40000"
+    test_harness::growth::assert_linear(
+        "answers in one read",
+        2_500,
+        |count| {
+            let mut client = Client::new(super::host::config(SERVER));
+            let now = broadcast_core::stage::Instant::from_millis(1);
+            client.on_connected(Security::Plain, now).unwrap();
+            let wire = "RTSP/2.0 200 OK\nCSeq: 1\n\n".repeat(count);
+            (client, wire, count, now)
+        },
+        |(mut client, wire, count, now)| {
+            client.on_data(wire.as_bytes(), now).unwrap();
+            assert_eq!(core::iter::from_fn(|| client.next_event()).count(), count);
+        },
     );
 }
 
