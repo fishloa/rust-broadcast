@@ -4,9 +4,10 @@ use rtsp_types::headers::{self, HeaderName as WireName};
 
 use super::event::ClientError;
 use crate::error::header_value;
+use crate::v2::parameters::TEXT_PARAMETERS;
 use crate::v2::{
-    AcceptRanges, HeaderFault, HeaderName, Require, Scale, SeekStyle, Speed, TimeRange,
-    TransportOffer,
+    AcceptRanges, HeaderFault, HeaderName, ParameterName, Require, Scale, SeekStyle, Speed,
+    TextParameters, TimeRange, TransportOffer,
 };
 
 pub(super) type Headers = Vec<(WireName, String)>;
@@ -184,6 +185,23 @@ impl ParameterRequest {
         self.content_type = Some(header_value(content_type, "Content-Type")?);
         self.body = body.into();
         Ok(self)
+    }
+
+    /// The same request asking for the values of `names`, in a body of `text/parameters` (RFC 7826
+    /// §13.8). A server that does not know one of them answers 451 with the ones it does not know.
+    /// [`Answer::parameters`](super::Answer::parameters) reads either.
+    #[must_use]
+    pub fn with_names(self, names: impl IntoIterator<Item = ParameterName>) -> Self {
+        self.with_parameters(&TextParameters::queries(names))
+    }
+
+    /// The same request with `parameters` as its body, in `text/parameters`: the values to set (RFC 7826
+    /// §13.9, which recommends one for a request, since the server sets all or none).
+    #[must_use]
+    pub fn with_parameters(mut self, parameters: &TextParameters) -> Self {
+        self.content_type = Some(TEXT_PARAMETERS.to_owned());
+        self.body = parameters.to_string().into_bytes();
+        self
     }
 
     /// The same request asking for the value of a header, by sending it empty.

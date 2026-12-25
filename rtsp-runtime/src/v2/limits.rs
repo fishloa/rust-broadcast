@@ -72,6 +72,60 @@ impl HeaderLimits {
     }
 }
 
+/// Every profile: longest `text/parameters` body read, 64 KiB, a hostile-input bound. A parameter has
+/// some tens of bytes.
+const PARAMETERS_MAX_BYTES: usize = 64 << 10;
+
+/// Embedded: the settings of one device.
+const PARAMETERS_MAX_EMBEDDED: usize = 32;
+/// Device: the same with the statistics of several streams.
+const PARAMETERS_MAX_DEVICE: usize = 64;
+/// Server: a program with many streams.
+const PARAMETERS_MAX_SERVER: usize = 256;
+/// Headend: a whole multiplex.
+const PARAMETERS_MAX_HEADEND: usize = 1024;
+
+/// What a peer may make one `text/parameters` body cost (RFC 7826 App. F).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ParameterLimits {
+    /// Longest body read.
+    pub max_bytes: usize,
+    /// Most lines, which are parameters or broken.
+    pub max_parameters: usize,
+}
+
+impl ParameterLimits {
+    /// The [`broadcast_core::Profile`] preset: every field is a documented constant of this module,
+    /// replaceable through its `with_*` setter.
+    #[must_use]
+    pub const fn for_profile(profile: broadcast_core::Profile) -> Self {
+        Self {
+            max_bytes: PARAMETERS_MAX_BYTES,
+            max_parameters: profile.select(
+                PARAMETERS_MAX_EMBEDDED,
+                PARAMETERS_MAX_DEVICE,
+                PARAMETERS_MAX_SERVER,
+                PARAMETERS_MAX_HEADEND,
+            ),
+        }
+    }
+
+    /// Replace [`Self::max_bytes`].
+    #[must_use]
+    pub const fn with_max_bytes(mut self, max_bytes: usize) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_parameters`].
+    #[must_use]
+    pub const fn with_max_parameters(mut self, max_parameters: usize) -> Self {
+        self.max_parameters = max_parameters;
+        self
+    }
+}
+
 /// Embedded: one presentation and its replacement.
 const MAX_SESSIONS_EMBEDDED: usize = 2;
 /// Device: single-service playback, with streams the server does not aggregate.

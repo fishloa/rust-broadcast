@@ -71,6 +71,8 @@ tokio     = { version = "1", features = ["net", "io-util", "rt", "rt-multi-threa
 test-fixtures = { path = "../test-fixtures" }
 workspace-guards = { path = "../workspace-guards" }
 test-alloc = { path = "../test-alloc" }
+# The Digest oracle of the tests (RFC 7616).
+sha2 = { version = "0.11", default-features = false }
 
 [lints]
 workspace = true

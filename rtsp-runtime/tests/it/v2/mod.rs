@@ -21,6 +21,7 @@ mod gstreamer;
 mod gstreamer_client;
 mod host;
 mod hostile;
+mod parameters;
 mod probe;
 mod properties;
 mod router;

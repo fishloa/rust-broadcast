@@ -274,6 +274,7 @@ mod control;
 mod instant;
 mod limits;
 mod media;
+mod parameters;
 mod probe;
 mod range;
 mod reader;
@@ -295,10 +296,14 @@ pub use control::{
     Require, RetryAfter, Supported, TerminateCause, TerminateReason, Timestamp, Unsupported,
 };
 pub use instant::UtcTime;
-pub use limits::{HeaderLimits, Rtsp2Limits, Rtsp2Timings};
+pub use limits::{HeaderLimits, ParameterLimits, Rtsp2Limits, Rtsp2Timings};
 pub use media::{
     ContentModification, MediaProperties, MediaProperty, MediaRange, PropertyExtension,
     RandomAccess, Retention, Scale, ScaleSpan, SeekStyle, Speed,
+};
+pub use parameters::{
+    ParameterError, ParameterFault, ParameterName, ParameterReport, ParsedParameters,
+    TextParameter, TextParameters,
 };
 pub use probe::{
     NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeError, ProbeOutcome, V1Cause,

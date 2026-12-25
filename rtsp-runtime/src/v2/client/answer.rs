@@ -9,10 +9,11 @@ use url::Url;
 use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
+use crate::v2::parameters::is_text_parameters;
 use crate::v2::{
-    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, RetryAfter, RtpInfo,
-    Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
-    Unsupported,
+    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, ParameterError,
+    ParameterLimits, ParsedParameters, Reading, RetryAfter, RtpInfo, Scale, SeekStyle, Session,
+    Speed, Supported, TextParameters, TimeRange, TransportOffer, TransportSpec, Unsupported,
 };
 use crate::{Method, StatusCode};
 
@@ -288,6 +289,22 @@ impl Answer {
     #[must_use]
     pub fn content_type(&self) -> Option<&str> {
         self.content_type.as_deref()
+    }
+
+    /// The parameters in the body: the values asked for, or after a 451 or 458 the ones that are wrong
+    /// (RFC 7826 §13.8, §13.9). `None` for a body in another format, and for none.
+    ///
+    /// They are read best effort: [`ParsedParameters::reports`] says what was left out.
+    ///
+    /// # Errors
+    /// [`ParameterError::Limit`] over one of `limits`.
+    pub fn parameters(
+        &self,
+        limits: &ParameterLimits,
+    ) -> Option<Result<ParsedParameters, ParameterError>> {
+        let is_known = self.content_type().is_some_and(is_text_parameters);
+        let body = Some(&*self.body).filter(|body| is_known && !body.is_empty())?;
+        Some(TextParameters::parse(body, limits, Reading::BestEffort))
     }
 
     /// The body.

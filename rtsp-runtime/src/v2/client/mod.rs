@@ -590,10 +590,8 @@ impl Client {
         let Some(authenticator) = self.authenticators.current() else {
             return Ok(None);
         };
-        let mut context = RequestContext::new(pending.method.as_str(), pending.uri.as_str());
-        // This client passes no body: `auth` when it is offered, otherwise `auth-int` over an
-        // empty entity body.
-        context.body = None;
+        let context = RequestContext::new(pending.method.as_str(), pending.uri.as_str())
+            .with_body(&pending.body);
         let value = authenticator.authorization(&context)?;
         let is_digest = value
             .get(..DIGEST.len())
