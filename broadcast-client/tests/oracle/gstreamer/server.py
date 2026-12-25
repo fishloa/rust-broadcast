@@ -52,7 +52,7 @@ def main():
 
     if args.user:
         auth = GstRtspServer.RTSPAuth.new()
-        token = GstRtspServer.RTSPToken.new_empty()
+        token = GstRtspServer.RTSPToken.new()
         token.set_string("media.factory.role", "viewer")
         auth.add_digest(args.user, args.password, token)
         auth.set_supported_methods(GstRtsp.RTSPAuthMethod.DIGEST)
@@ -71,7 +71,7 @@ def main():
         if args.user:
             factory.add_role_from_structure(
                 Gst.Structure.new_from_string(
-                    "viewer,media.factory.access=true,media.factory.construct=true"
+                    "viewer,media.factory.access=(boolean)true,media.factory.construct=(boolean)true"
                 )
             )
         mounts.add_factory(mount, factory)

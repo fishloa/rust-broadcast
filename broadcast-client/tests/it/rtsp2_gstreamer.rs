@@ -146,3 +146,69 @@ fn rtsp2_gstreamer_h264_with_aac_is_the_same_over_1_0_and_2_0() {
 fn rtsp2_gstreamer_h265_with_aac_is_the_same_over_1_0_and_2_0() {
     same_over_both_versions("/hevc");
 }
+
+const USER: &str = "viewer";
+const PASSWORD: &str = "open-sesame";
+
+fn digest_run(policy: RtspVersionPolicy, password: &str) -> Vec<Event> {
+    let Some(python) = python() else {
+        return Vec::new();
+    };
+    let server = Server::start(&python, Some((USER, PASSWORD)));
+    let mut host = TcpHost::open(&server.url("/h264"), policy_config(policy));
+    host.credentials(broadcast_auth::Credentials::new(USER, password));
+    host.run_until(Duration::from_secs(20), |events| {
+        !outcome(events).is_empty()
+            || events.iter().filter(|e| matches!(e, Event::Sample { .. })).count() >= MIN_SAMPLES
+    });
+    host.events
+}
+
+fn samples(events: &[Event]) -> usize {
+    events.iter().filter(|e| matches!(e, Event::Sample { .. })).count()
+}
+
+fn outcome(events: &[Event]) -> Vec<String> {
+    events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e,
+                Event::Error { .. } | Event::AuthRejected { .. } | Event::AuthRequired { .. }
+            ) || matches!(e, Event::Status(Status::WaitingForCredentials))
+        })
+        .map(|e| format!("{e:?}"))
+        .collect()
+}
+
+fn errors(events: &[Event]) -> Vec<String> {
+    outcome(events)
+}
+
+#[test]
+fn rtsp2_gstreamer_digest_with_the_right_credentials_plays_over_2_0() {
+    let events = digest_run(RtspVersionPolicy::Rtsp2Only(settings()), PASSWORD);
+    if events.is_empty() {
+        return;
+    }
+    assert!(errors(&events).is_empty(), "{:?}", errors(&events));
+    assert!(samples(&events) >= MIN_SAMPLES);
+    assert!(events.iter().any(|e| matches!(
+        e,
+        Event::RtspVersion(chosen) if chosen.version == RtspVersion::V2
+    )));
+}
+
+#[test]
+fn rtsp2_gstreamer_digest_with_wrong_credentials_ends_as_it_does_over_1_0() {
+    let one = digest_run(RtspVersionPolicy::Rtsp1Only, "wrong");
+    if one.is_empty() {
+        return;
+    }
+    let two = digest_run(RtspVersionPolicy::Rtsp2Only(settings()), "wrong");
+    assert_eq!(samples(&one), 0);
+    assert_eq!(samples(&two), 0);
+    eprintln!("1.0: {:?}\n2.0: {:?}", errors(&one), errors(&two));
+    assert!(!errors(&one).is_empty(), "1.0 reports a refusal");
+    assert_eq!(errors(&one), errors(&two));
+}

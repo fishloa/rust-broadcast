@@ -39,6 +39,13 @@ impl TcpHost {
         }
     }
 
+    pub fn credentials(&mut self, credentials: broadcast_auth::Credentials) {
+        let now = self.now();
+        self.session
+            .set_credentials(credentials, now)
+            .expect("credentials");
+    }
+
     fn now(&self) -> Instant {
         Instant::after_epoch(self.epoch.elapsed())
     }
