@@ -10,6 +10,7 @@ use rtsp_runtime::v2::{
 
 use super::bench::{
     Bench, MOVIE, PEER, conn, counted, limits, movie, paused, play, set_up, setup, ticket, track,
+    wire,
 };
 
 const TCP: &str = "RTP/AVP/TCP;unicast;interleaved=0-1";
@@ -632,6 +633,63 @@ fn a_100_goes_out_every_five_seconds_for_each_request_that_waits() {
     let got = bench.responses(1);
     assert_eq!((got[0].cseq(), got[1].cseq()), (1, 2));
     assert!(got.iter().all(|got| got.status == 200));
+}
+
+/// While a stream plays the host always has something to take. That is no reason to leave a client
+/// without its 100, and one 100 it has not taken is a reason not to add another.
+#[test]
+fn media_that_waits_to_be_written_does_not_hold_back_a_100() {
+    let mut bench = Bench::connected();
+    let (session, _) = bench.playing(1, 1);
+    let stream = bench.server.streams(session)[0].0;
+    bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 20"));
+    let mut continued = 0;
+    for _ in 0..600 {
+        bench.server.send_rtp(stream, b"packet").unwrap();
+        bench.wait(Duration::from_millis(20));
+        let (responses, frames) = bench.received(1);
+        assert_eq!(frames.len(), 1);
+        assert!(responses.iter().all(|got| got.status == 100));
+        continued += responses.len();
+    }
+    assert_eq!(continued, 2, "12 seconds, one every 5");
+
+    for _ in 0..600 {
+        bench.server.send_rtp(stream, b"packet").unwrap();
+        bench.wait(Duration::from_millis(20));
+    }
+    let (responses, frames) = bench.received(1);
+    assert_eq!((responses.len(), frames.len()), (1, 600));
+}
+
+/// A request that is refused by its head waits for its turn like any other, and what the server keeps
+/// of it counts.
+#[test]
+fn refused_requests_count_against_the_bytes_a_connection_may_hold() {
+    for refused in ["DESCRIBE x://h/ RTSP/2.0", "DESCRIBE rtsp://h/ RTSP/3.0"] {
+        let mut bench = Bench::connected();
+        let transport = limits().engine.transport;
+        bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"));
+        let filler = "a".repeat(transport.max_head_bytes / 2);
+        let one = wire(&format!("{refused}\nCSeq: 2\nProxy-Supported: {filler}"));
+        let mut fed = 0;
+        for piece in one.repeat(40).as_bytes().chunks(4096) {
+            if bench.stopped.contains(&conn(1)) {
+                break;
+            }
+            bench.feed(1, piece);
+            assert_eq!(bench.responses(1), []);
+            fed += piece.len();
+        }
+        assert!(
+            bench.stopped.contains(&conn(1)),
+            "{refused}: {fed} bytes in"
+        );
+        assert!(
+            fed <= transport.max_inbound_bytes + one.len(),
+            "{refused}: {fed} bytes held"
+        );
+    }
 }
 
 /// A 100 is in RTSP 2.0 and has a CSeq, so a request in 1.0 and one without a number get none.

@@ -222,7 +222,7 @@ impl Server {
             }
             ServerAction::Write { connection, .. } => {
                 if let Some(entry) = self.connections.get_mut(connection) {
-                    entry.unpolled = entry.unpolled.saturating_sub(1);
+                    entry.on_taken();
                 }
             }
             _ => {}
@@ -383,7 +383,7 @@ impl Server {
         }
         let next = now.checked_add(timings.continue_interval);
         // One that the host has not written yet is as good as another.
-        let is_behind = entry.unpolled > 0;
+        let is_behind = entry.has_interim_to_take();
         let mut interim = Vec::new();
         for waiting in &mut entry.queue {
             if is_over(waiting.continue_due) {
@@ -560,13 +560,20 @@ impl Server {
             }
             Inflow::Refused(request, reply) => {
                 let echo = Echo::of(&request.head, two, &limits);
-                (echo, Work::Refused(Some(request.method), reply), 0, false)
+                let size = request.head.len();
+                (
+                    echo,
+                    Work::Refused(Some(request.method), reply),
+                    size,
+                    false,
+                )
             }
             Inflow::Unreadable(unreadable) => {
                 let version = unreadable.version.map(StartVersion::family);
                 let echo = Echo::of(&unreadable.head, version, &limits);
                 let reply = Box::new(refuse(&unreadable));
-                (echo, Work::Refused(None, reply), 0, unreadable.is_open)
+                let size = unreadable.head.len();
+                (echo, Work::Refused(None, reply), size, unreadable.is_open)
             }
         };
         let closes = if is_open {
@@ -792,16 +799,17 @@ impl Server {
         });
         let supported = self.config.supported.to_string();
         let server = &self.config.server_header;
+        let is_interim = reply.status == StatusCode::Continue;
         let written = reply.write(echo, server, &supported, session, self.date(now), closes);
         // Every value in it was checked, so the codec has nothing to object to.
         if let Ok(bytes) = written {
-            self.push_write(connection, bytes);
+            self.push_write(connection, bytes, is_interim);
         }
     }
 
-    fn push_write(&mut self, connection: ConnectionId, bytes: Vec<u8>) {
+    fn push_write(&mut self, connection: ConnectionId, bytes: Vec<u8>, is_interim: bool) {
         if let Some(entry) = self.connections.get_mut(&connection) {
-            entry.unpolled = entry.unpolled.saturating_add(1);
+            entry.on_written(is_interim);
         }
         self.actions.push_back(ServerAction::Write {
             connection,
@@ -998,7 +1006,7 @@ impl Server {
         };
         let (connection, channel) = place.ok_or(ServerError::NoChannel(stream))?;
         let bytes = InterleavedFrame::slice_to_bytes(channel, packet)?;
-        self.push_write(connection, bytes);
+        self.push_write(connection, bytes, false);
         Ok(())
     }
 }

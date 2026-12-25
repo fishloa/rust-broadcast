@@ -386,8 +386,8 @@ impl ServerConfig {
     /// other connections such a server answers 403.
     ///
     /// A session then belongs to the user who made it ([`Verifier::user`]): to everybody else it is not
-    /// there, 454. A Bearer token or a signed URL names nobody, so that all who have one count as the
-    /// same user.
+    /// there, 454. Only `Forwarded` tells users apart: Basic and Digest have one account, and a Bearer
+    /// token or a signed URL names nobody, so that all who pass with one of those are the same user.
     #[must_use]
     pub fn with_verifier(mut self, verifier: Verifier) -> Self {
         self.verifier = Some(verifier);

@@ -333,8 +333,9 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
 - **What the cap on sessions of one connection counts.** The sessions made over a connection, wherever they are
   controlled from by now, and those it has taken over, each once and until it is over. It is looked at when a connection
   asks for another session. Naming a session is never refused, or a client that lost its connection could not have its
-  sessions back. A client that makes sessions and reconnects starts anew; `max_sessions` bounds that, and each preset has
-  room for twice as many sessions as connections, with a few for each, so that a handful of clients does not take all.
+  sessions back. A client that makes sessions and reconnects starts anew, so one client that keeps doing that can take
+  every session there is: `max_sessions` is the only bound, and a host that wants one for each address or user keeps it
+  itself. For clients that do not, each preset has room for twice as many sessions as connections.
 - **Authentication (§19.1).** The 2.0 client refuses to send Basic credentials on a connection the host has not marked as
   TLS. The count of a Digest nonce goes on across the retries of a pipeline and when the server comes back to a nonce.
   `qop=auth-int` is not answered: `http-auth` 0.1.10 computes it wrongly (RFC 7616 §3.4.3).

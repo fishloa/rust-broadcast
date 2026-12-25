@@ -204,8 +204,10 @@ pub(super) struct Connection {
     pub(super) blocked_on: Option<(SessionHandle, u64)>,
     /// The session whose turn the first request has.
     pub(super) turn: Option<SessionHandle>,
-    /// How much was written that the host has not taken yet.
-    pub(super) unpolled: usize,
+    /// The writes so far, those of them the host has taken, and which of them was the last 100.
+    written: u64,
+    taken: u64,
+    last_interim: u64,
     /// When the client was heard last, or could speak again.
     pub(super) heard_at: Instant,
     /// When anything happened last.
@@ -235,7 +237,9 @@ impl Connection {
             is_doomed: false,
             blocked_on: None,
             turn: None,
-            unpolled: 0,
+            written: 0,
+            taken: 0,
+            last_interim: 0,
             heard_at: now,
             active_at: now,
             due: None,
@@ -245,6 +249,23 @@ impl Connection {
     pub(super) fn is_full(&self, limits: &Rtsp2ServerLimits) -> bool {
         self.queue.len() >= limits.max_queued_requests
             || self.queued_bytes >= limits.engine.transport.max_inbound_bytes
+    }
+
+    pub(super) const fn on_written(&mut self, is_interim: bool) {
+        self.written = self.written.saturating_add(1);
+        if is_interim {
+            self.last_interim = self.written;
+        }
+    }
+
+    pub(super) const fn on_taken(&mut self) {
+        self.taken = self.taken.saturating_add(1);
+    }
+
+    /// Whether the host has yet to take a 100. Media and answers do not count: while a stream plays
+    /// there is always something to take, and the client still has to be told to wait.
+    pub(super) const fn has_interim_to_take(&self) -> bool {
+        self.last_interim > self.taken
     }
 
     /// The bytes of this connection the server holds.

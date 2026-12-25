@@ -121,6 +121,11 @@
 //!   in no event and no `Debug`, but it crosses the network, and only TLS hides it.
 //!   [`ServerConfig::with_session_access`] ties a session to the address that made it, and every
 //!   question says who asks ([`Requester`]), to compare with [`Server::owner`].
+//! - A verifier separates users only if it can tell them apart. Basic and Digest have one account, and
+//!   a Bearer token or a signed URL names nobody, so with those all clients are one user and the
+//!   identifier is again the only protection between them. `Forwarded` gives the user of each request.
+//! - A client that makes sessions, reconnects and makes more is held back by `max_sessions` alone, so it
+//!   can take all of them. To bound the sessions of one address or user is the host's.
 //! - A request is let in or refused by its head. The body of one that is refused is not kept.
 //! - A message whose end two readers could see in different places (another line end than CRLF, a line
 //!   that is no header, a `Content-Length` that is repeated or no plain number) is answered with 400
