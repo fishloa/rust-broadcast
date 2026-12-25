@@ -27,6 +27,7 @@ const TREX_BODY: [u8; 24] = [
 ];
 
 type Path = [&'static [u8; 4]];
+type Row = (&'static str, Vec<&'static [u8; 4]>, Vec<u8>);
 
 fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
     let mut out = u32::try_from(body.len() + 8)
@@ -157,7 +158,7 @@ fn budgeted(boxes: u32) -> Limits {
 fn heap_does_not_grow_with_the_boxes_past_the_budget() {
     let _serial = SERIAL.lock().unwrap();
     let file = fixture();
-    let rows: Vec<(&str, Vec<&[u8; 4]>, Vec<u8>)> = vec![
+    let rows: Vec<Row> = vec![
         ("moov + pssh", vec![b"moov"], boxed(b"pssh", &[])),
         ("moov + udta", vec![b"moov"], boxed(b"udta", &[])),
         ("moov + meta", vec![b"moov"], boxed(b"meta", &[])),

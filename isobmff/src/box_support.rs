@@ -593,7 +593,11 @@ const META_BOX: [u8; BOX_TYPE_SIZE] = *b"meta";
 
 /// Boxes in `item` and the containers inside it, stopping once the count passes
 /// `stop`. Nothing is allocated.
-pub(crate) fn count_boxes(item: &crate::box_types::BoxItem<'_>, depth: u32, stop: u64) -> u64 {
+pub(crate) fn count_boxes(
+    item: &crate::box_types::BoxItem<'_>,
+    depth: u32,
+    stop: Option<u64>,
+) -> u64 {
     let mut count = 1u64;
     let four_cc = item.four_cc();
     if depth == 0 || !COUNTED_CONTAINERS.contains(&four_cc) {
@@ -607,8 +611,12 @@ pub(crate) fn count_boxes(item: &crate::box_types::BoxItem<'_>, depth: u32, stop
         item.body
     };
     for child in crate::box_types::BoxIter::new(body).map_while(core::result::Result::ok) {
-        count = count.saturating_add(count_boxes(&child, depth - 1, stop.saturating_sub(count)));
-        if count > stop {
+        count = count.saturating_add(count_boxes(
+            &child,
+            depth - 1,
+            stop.map(|stop| stop.saturating_sub(count)),
+        ));
+        if stop.is_some_and(|stop| count > stop) {
             break;
         }
     }
@@ -656,7 +664,7 @@ pub(crate) fn container_children_budgeted<'a>(
         };
         end = item.end;
         if let Some(budget) = budget.as_deref_mut() {
-            let fits = count_boxes(&item, budget.depth, budget.remaining);
+            let fits = count_boxes(&item, budget.depth, Some(budget.remaining));
             if fits > budget.remaining {
                 if !degrade {
                     return Err(Error::limit_exceeded(
@@ -665,7 +673,7 @@ pub(crate) fn container_children_budgeted<'a>(
                         u64::from(budget.limit).saturating_add(1),
                     ));
                 }
-                let all = count_boxes(&item, budget.depth, u64::MAX);
+                let all = count_boxes(&item, budget.depth, None);
                 match &mut skipped {
                     Some(run) => run.count = run.count.saturating_add(all),
                     None => {

@@ -381,17 +381,6 @@ pub enum ImageFinding {
         /// The second box's absolute byte offset in the file.
         offset: u64,
     },
-    /// Children of the file-level `meta` past
-    /// [`Limits::max_structure_boxes`](crate::Limits::max_structure_boxes)
-    /// were skipped, not typed or kept; a rewrite does not contain them.
-    BoxesOverBudget {
-        /// The four-CC of the first child skipped.
-        box_type: [u8; crate::box_types::BOX_TYPE_SIZE],
-        /// The first skipped child's absolute byte offset in the file.
-        offset: u64,
-        /// The boxes skipped, the children and the boxes inside them.
-        skipped: u64,
-    },
     /// An item's data could not be addressed: an extent left the file, or the
     /// data reference it named is not this file. The item is kept, without
     /// data, and everything else plays.
@@ -428,6 +417,17 @@ pub enum ImageFinding {
         channel: Option<usize>,
         /// The field.
         field: crate::image::GainMapField,
+    },
+    /// Children of the file-level `meta` past
+    /// [`Limits::max_structure_boxes`](crate::Limits::max_structure_boxes)
+    /// were skipped, not typed or kept; a rewrite does not contain them.
+    BoxesOverBudget {
+        /// The four-CC of the first child skipped.
+        box_type: [u8; crate::box_types::BOX_TYPE_SIZE],
+        /// The first skipped child's absolute byte offset in the file.
+        offset: u64,
+        /// The boxes skipped, the children and the boxes inside them.
+        skipped: u64,
     },
 }
 

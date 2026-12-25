@@ -2680,7 +2680,7 @@ fn parse_meta(
             .saturating_add(consumed_total as u64)
             .saturating_add(child.start as u64);
         let fourcc = child.four_cc();
-        let fits = crate::box_support::count_boxes(&child, limits.max_depth, remaining);
+        let fits = crate::box_support::count_boxes(&child, limits.max_depth, Some(remaining));
         if fits > remaining {
             if !tolerate {
                 return Err(Error::limit_exceeded(
@@ -2689,7 +2689,7 @@ fn parse_meta(
                     u64::from(limits.max_structure_boxes).saturating_add(1),
                 ));
             }
-            let all = crate::box_support::count_boxes(&child, limits.max_depth, u64::MAX);
+            let all = crate::box_support::count_boxes(&child, limits.max_depth, None);
             match &mut skipped {
                 Some((_, _, count)) => *count = count.saturating_add(all),
                 None => skipped = Some((fourcc, absolute, all)),
