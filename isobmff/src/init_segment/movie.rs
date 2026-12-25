@@ -521,14 +521,15 @@ impl MovieBox {
         let mut opaque = Vec::new();
         let mut order = ChildOrder::default();
         let mut saw_child = false;
-        let children = crate::box_support::open_container_capped(
+        let mut budget = crate::box_support::BoxBudget::new(
+            limits.max_structure_boxes,
+            limits.max_depth,
+            "boxes in one movie",
+        );
+        let children = crate::box_support::open_container_budgeted(
             bytes,
             notes.as_deref_mut(),
-            Some(crate::box_support::ChildCap {
-                four_cc: *b"trak",
-                max: limits.max_tracks,
-                what: "tracks per movie",
-            }),
+            Some(&mut budget),
         )?;
         for child in children {
             saw_child = true;

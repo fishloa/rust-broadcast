@@ -442,7 +442,7 @@ pub(crate) struct SampleBudget {
     pub(crate) zero_width: usize,
     pub(crate) zero_width_limit: usize,
     pub(crate) fragment: Option<FragmentSamples>,
-    pub(crate) track_fragments: Option<u32>,
+    pub(crate) structure_boxes: Option<(u32, u32)>,
 }
 
 /// The fragment-wide sample allowance `remaining`, of which `limit` was the whole. Absent when a
@@ -460,7 +460,7 @@ impl SampleBudget {
             zero_width,
             zero_width_limit: zero_width,
             fragment: None,
-            track_fragments: None,
+            structure_boxes: None,
         }
     }
 }
@@ -1326,8 +1326,8 @@ impl MovieFragmentBox {
     }
 
     /// [`MovieFragmentBox::parse_body_budgeted`] with the caller's
-    /// [`Limits::max_track_fragments`](crate::Limits::max_track_fragments)
-    /// as well as its zero-width budget: a `moof` with more `traf` boxes is
+    /// [`Limits::max_structure_boxes`](crate::Limits::max_structure_boxes)
+    /// as well as its zero-width budget: a `moof` with more boxes is
     /// [`Error::LimitExceeded`] before any of them is typed.
     pub fn parse_body_limited(
         body: &[u8],
@@ -1335,7 +1335,7 @@ impl MovieFragmentBox {
         limits: &crate::Limits,
     ) -> Result<Self> {
         let mut budget = SampleBudget::zero_width_only(*zero_width_budget);
-        budget.track_fragments = Some(limits.max_track_fragments);
+        budget.structure_boxes = Some((limits.max_structure_boxes, limits.max_depth));
         let parsed = Self::parse_body_within_notes(body, &mut budget, None)?;
         *zero_width_budget = budget.zero_width;
         Ok(parsed)
@@ -1352,17 +1352,13 @@ impl MovieFragmentBox {
         let mut traf: Vec<TrackFragmentBox> = Vec::new();
         let mut order: Vec<MoofChild> = Vec::new();
         let degrade = notes.as_deref().is_some_and(|notes| notes.degrades());
-        let cap = budget
-            .track_fragments
-            .map(|max| crate::box_support::ChildCap {
-                four_cc: *b"traf",
-                max,
-                what: "track fragments per fragment",
-            });
+        let mut box_budget = budget.structure_boxes.map(|(limit, depth)| {
+            crate::box_support::BoxBudget::new(limit, depth, "boxes in one fragment")
+        });
         let (children, _, skipped) =
-            crate::box_support::container_children_capped(body, degrade, cap)?;
+            crate::box_support::container_children_budgeted(body, degrade, box_budget.as_mut())?;
         if let (Some(notes), Some(skipped)) = (notes.as_deref_mut(), skipped) {
-            notes.over_cap(*b"traf", skipped);
+            notes.over_cap(skipped);
         }
         for child in children {
             if child.header.box_type.is(b"mfhd") {

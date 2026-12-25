@@ -415,7 +415,7 @@ pub(crate) enum Note {
         offset: u64,
         carried: usize,
     },
-    /// A run of children past the caller's cap was skipped, not typed or kept.
+    /// Children past the caller's box budget were skipped, not typed or kept.
     OverCap {
         box_type: [u8; BOX_TYPE_SIZE],
         offset: u64,
@@ -507,10 +507,10 @@ impl<'a> Notes<'a> {
         });
     }
 
-    /// Report the children of one four-CC a capped walk skipped.
-    pub(crate) fn over_cap(&mut self, box_type: [u8; BOX_TYPE_SIZE], skipped: Skipped<'_>) {
+    /// Report the children a budgeted walk skipped.
+    pub(crate) fn over_cap(&mut self, skipped: Skipped<'_>) {
         self.out.push(Note::OverCap {
-            box_type,
+            box_type: skipped.box_type,
             offset: self.offset_of(skipped.first),
             skipped: skipped.count,
         });
@@ -542,29 +542,78 @@ pub(crate) fn reject_past_fields(body: &[u8], declared: usize, what: &'static st
     Ok(())
 }
 
-/// A cap on how many children of one four-CC a container walk keeps.
-#[derive(Clone, Copy)]
-pub(crate) struct ChildCap {
-    pub(crate) four_cc: [u8; BOX_TYPE_SIZE],
-    pub(crate) max: u32,
+/// The boxes one top-level structure may still type or keep.
+///
+/// Every child of the structure is counted with its whole subtree before any
+/// of it is typed, so a child that does not fit is skipped without its heap
+/// ever being allocated.
+pub(crate) struct BoxBudget {
+    pub(crate) remaining: u64,
+    pub(crate) limit: u32,
+    pub(crate) depth: u32,
     pub(crate) what: &'static str,
 }
 
-/// The children of one four-CC a capped walk skipped: where the first one
-/// starts and how many there were.
+impl BoxBudget {
+    pub(crate) fn new(limit: u32, depth: u32, what: &'static str) -> Self {
+        Self {
+            remaining: u64::from(limit),
+            limit,
+            depth,
+            what,
+        }
+    }
+}
+
+/// The children a budgeted walk skipped: the first one and how many boxes
+/// (children and everything inside them) there were.
 #[derive(Clone, Copy)]
 pub(crate) struct Skipped<'a> {
     pub(crate) first: &'a [u8],
+    pub(crate) box_type: [u8; BOX_TYPE_SIZE],
     pub(crate) count: u64,
 }
 
-/// What a capped walk answers: the kept children, the unwalkable tail and the
-/// skipped run.
-type CappedChildren<'a> = (
+/// What a budgeted walk answers: the kept children, the unwalkable tail and
+/// the skipped run.
+type BudgetedChildren<'a> = (
     Vec<crate::box_types::BoxItem<'a>>,
     Option<&'a [u8]>,
     Option<Skipped<'a>>,
 );
+
+/// Containers whose children are counted against a [`BoxBudget`].
+const COUNTED_CONTAINERS: [[u8; BOX_TYPE_SIZE]; 17] = [
+    *b"moov", *b"trak", *b"mdia", *b"minf", *b"stbl", *b"dinf", *b"edts", *b"mvex", *b"udta",
+    *b"meta", *b"ilst", *b"tref", *b"moof", *b"traf", *b"sinf", *b"schi", *b"mfra",
+];
+
+/// Four-CC of the Meta Box, a FullBox.
+const META_BOX: [u8; BOX_TYPE_SIZE] = *b"meta";
+
+/// Boxes in `item` and the containers inside it, stopping once the count passes
+/// `stop`. Nothing is allocated.
+fn count_boxes(item: &crate::box_types::BoxItem<'_>, depth: u32, stop: u64) -> u64 {
+    let mut count = 1u64;
+    let four_cc = item.four_cc();
+    if depth == 0 || !COUNTED_CONTAINERS.contains(&four_cc) {
+        return count;
+    }
+    let body = if four_cc == META_BOX {
+        item.body
+            .get(crate::box_types::FULLBOX_EXTRA_SIZE..)
+            .unwrap_or_default()
+    } else {
+        item.body
+    };
+    for child in crate::box_types::BoxIter::new(body).map_while(core::result::Result::ok) {
+        count = count.saturating_add(count_boxes(&child, depth - 1, stop.saturating_sub(count)));
+        if count > stop {
+            break;
+        }
+    }
+    count
+}
 
 /// One container's children, walking strictly unless the sink degrades.
 ///
@@ -575,23 +624,23 @@ pub(crate) fn container_children<'a>(
     body: &'a [u8],
     degrade: bool,
 ) -> Result<(Vec<crate::box_types::BoxItem<'a>>, Option<&'a [u8]>)> {
-    let (items, tail, _) = container_children_capped(body, degrade, None)?;
+    let (items, tail, _) = container_children_budgeted(body, degrade, None)?;
     Ok((items, tail))
 }
 
-/// [`container_children`] keeping at most `cap.max` children of `cap.four_cc`.
+/// [`container_children`] keeping only the children `budget` has room for.
 ///
-/// The children past the cap are never collected, so the heap they cost does
-/// not grow with their number. A best-effort walk reports them in the third
-/// answer; a strict walk is [`Error::LimitExceeded`] at the first one.
-pub(crate) fn container_children_capped<'a>(
+/// A child that does not fit is never collected, so the heap the excess would
+/// cost does not grow with its size. A best-effort walk reports the skipped
+/// children in the third answer; a strict walk is [`Error::LimitExceeded`] at
+/// the first one.
+pub(crate) fn container_children_budgeted<'a>(
     body: &'a [u8],
     degrade: bool,
-    cap: Option<ChildCap>,
-) -> Result<CappedChildren<'a>> {
+    mut budget: Option<&mut BoxBudget>,
+) -> Result<BudgetedChildren<'a>> {
     let mut items = Vec::new();
     let mut end = 0usize;
-    let mut kept = 0u32;
     let mut skipped: Option<Skipped<'a>> = None;
     for item in crate::box_types::BoxIter::new(body) {
         let item = match item {
@@ -606,29 +655,30 @@ pub(crate) fn container_children_capped<'a>(
             Err(_) => break,
         };
         end = item.end;
-        if let Some(cap) = cap
-            && item.four_cc() == cap.four_cc
-        {
-            if kept >= cap.max {
+        if let Some(budget) = budget.as_deref_mut() {
+            let fits = count_boxes(&item, budget.depth, budget.remaining);
+            if fits > budget.remaining {
                 if !degrade {
                     return Err(Error::limit_exceeded(
-                        cap.what,
-                        u64::from(cap.max),
-                        u64::from(cap.max).saturating_add(1),
+                        budget.what,
+                        u64::from(budget.limit),
+                        u64::from(budget.limit).saturating_add(1),
                     ));
                 }
+                let all = count_boxes(&item, budget.depth, u64::MAX);
                 match &mut skipped {
-                    Some(run) => run.count = run.count.saturating_add(1),
+                    Some(run) => run.count = run.count.saturating_add(all),
                     None => {
                         skipped = Some(Skipped {
                             first: item.bytes,
-                            count: 1,
+                            box_type: item.four_cc(),
+                            count: all,
                         });
                     }
                 }
                 continue;
             }
-            kept += 1;
+            budget.remaining -= fits;
         }
         items.push(item);
     }
@@ -702,22 +752,22 @@ pub(crate) fn open_container<'a>(
     bytes: &'a [u8],
     notes: Option<&mut Notes<'_>>,
 ) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
-    open_container_capped(bytes, notes, None)
+    open_container_budgeted(bytes, notes, None)
 }
 
-/// [`open_container`] keeping at most `cap.max` children of `cap.four_cc`,
+/// [`open_container`] keeping only the children `budget` has room for,
 /// reporting the skipped ones to `notes` as one note.
-pub(crate) fn open_container_capped<'a>(
+pub(crate) fn open_container_budgeted<'a>(
     bytes: &'a [u8],
     notes: Option<&mut Notes<'_>>,
-    cap: Option<ChildCap>,
+    budget: Option<&mut BoxBudget>,
 ) -> Result<Vec<crate::box_types::BoxItem<'a>>> {
     let parsed = crate::box_types::parse_box(bytes)?.0;
     let degrade = notes.as_deref().is_some_and(Notes::degrades);
-    let (children, tail, skipped) = container_children_capped(parsed.body, degrade, cap)?;
+    let (children, tail, skipped) = container_children_budgeted(parsed.body, degrade, budget)?;
     if let Some(notes) = notes {
-        if let (Some(cap), Some(skipped)) = (cap, skipped) {
-            notes.over_cap(cap.four_cc, skipped);
+        if let Some(skipped) = skipped {
+            notes.over_cap(skipped);
         }
         if let Some(tail) = tail {
             notes.trailing(tail, tail.len());
