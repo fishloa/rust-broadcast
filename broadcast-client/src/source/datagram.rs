@@ -302,7 +302,7 @@ impl Ingest {
 }
 
 enum Kind {
-    Udp(Ingest),
+    Udp(Box<Ingest>),
     Sdp(Box<crate::source::rtp_sdp::SdpRtp>),
     Srt(Box<SrtCaller>),
 }
@@ -384,7 +384,7 @@ impl Datagram {
                 &[port],
             )?)),
             Some(_) => return Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp)),
-            None => Kind::Udp(Ingest::new(rtp, config)),
+            None => Kind::Udp(Box::new(Ingest::new(rtp, config))),
         };
         Ok(Self {
             address: Address::Bind(SocketAddr::new(ip, port)),
