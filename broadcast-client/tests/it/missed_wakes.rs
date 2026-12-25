@@ -335,6 +335,8 @@ struct Rtp {
     seq: u16,
 }
 
+type Feed = fn(&mut Rtp);
+
 impl Rtp {
     fn open(sprop: &str) -> Self {
         let mut config = test_harness::client::config().into_relay();
@@ -421,7 +423,7 @@ fn rtp_with_an_sdp_that_never_starts_is_given_up_at_the_start_timeout() {
     let nothing = |_: &mut Rtp| {};
     let rtcp = |rtp: &mut Rtp| rtp.datagram(RTCP_SENDER_REPORT, &[0; 16]);
     let undecodable = |rtp: &mut Rtp| rtp.datagram(0x80 | H264, &[0x41, 0x88, 0xBB]);
-    let cases: [(&str, &str, fn(&mut Rtp)); 3] = [
+    let cases: [(&str, &str, Feed); 3] = [
         ("silence", SPROP, nothing),
         ("RTCP only", SPROP, rtcp),
         ("no parameter sets", "", undecodable),
