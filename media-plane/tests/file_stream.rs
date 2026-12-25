@@ -1587,6 +1587,35 @@ fn a_paced_file_plays_to_its_end_when_a_drain_holds_more_than_its_sample_cap() {
     assert_whole(&played, usize::try_from(expected).expect("count"), "big flv");
 }
 
+/// The second pass continues each track's timeline: it starts after the
+/// first one's last presentation time, and the step across the seam is no
+/// larger than twice the widest step inside the first pass.
+fn assert_continuous(samples: &[Emitted], per_pass: usize, what: &str) {
+    let tracks: std::collections::BTreeSet<u32> = samples.iter().map(|s| s.track).collect();
+    for track in tracks {
+        let pts: Vec<i64> = samples
+            .iter()
+            .filter(|s| s.track == track)
+            .map(|s| s.pts)
+            .collect();
+        let (first, second) = pts.split_at(pts.len() / 2);
+        let mut sorted = first.to_vec();
+        sorted.sort_unstable();
+        let widest = sorted.windows(2).map(|p| p[1] - p[0]).max().unwrap_or(0);
+        let last = *sorted.last().expect("a pass has samples");
+        let next = *second.iter().min().expect("a second pass");
+        assert!(
+            next > last,
+            "{what}: track {track} restarts at {next}, before {last}, at the loop point"
+        );
+        assert!(
+            next - last <= widest * 2,
+            "{what}: track {track} jumps {} at the loop point, widest step {widest} ({per_pass} samples a pass)",
+            next - last
+        );
+    }
+}
+
 #[test]
 fn every_container_plays_paced_past_the_cap_to_its_end_and_through_one_loop() {
     let cases: [(&str, StreamContainer); 5] = [
@@ -1631,6 +1660,7 @@ fn every_container_plays_paced_past_the_cap_to_its_end_and_through_one_loop() {
             LONG_RUN,
         );
         assert_whole(&looped, once.samples.len() * 2, name);
+        assert_continuous(&looped.samples, once.samples.len(), name);
         assert_eq!(looped.damage, 0, "{name}: damage on a real file");
     }
 }
