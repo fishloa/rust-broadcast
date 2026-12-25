@@ -2008,3 +2008,146 @@ fn strays_cost_only_the_unit_they_interrupt() {
         .collect();
     assert_eq!(interrupted, expected);
 }
+
+mod strays {
+    use super::*;
+
+    const FRAME_TICKS: u32 = 3000;
+    const SLICES: u32 = 4;
+    const STRAY_NAL: u8 = 0x25;
+    const MAIN_NAL: u8 = 0x65;
+
+    #[derive(Clone, Copy)]
+    pub(super) struct Plan {
+        pub seed: u64,
+        pub units: u32,
+        pub per_thousand: usize,
+        pub burst: usize,
+        pub sources: u32,
+        pub shares_sequence: bool,
+    }
+
+    #[derive(Debug, Default, PartialEq, Eq)]
+    pub(super) struct Result {
+        pub sent_strays: usize,
+        pub emitted: usize,
+        pub cut: usize,
+        pub missing: usize,
+        pub from_stray: usize,
+        pub mixed: usize,
+        pub dropped_reported: usize,
+    }
+
+    fn expected(unit: u32) -> Vec<u8> {
+        let mut data = Vec::new();
+        for k in 0..SLICES {
+            let seq = unit * SLICES + k;
+            data.extend_from_slice(&[0, 0, 0, 3, MAIN_NAL, if k == 0 { 0x88 } else { 0x08 }]);
+            data.push(seq.to_be_bytes()[3]);
+        }
+        data
+    }
+
+    pub(super) fn wire(plan: Plan) -> (Vec<Vec<u8>>, usize) {
+        let mut random = Random(plan.seed);
+        let mut packets = Vec::new();
+        let mut stray_count = 0;
+        let mut seq = 0u16;
+        let mut bursting = 0usize;
+        let mut stray_source = 0u32;
+        for unit in 0..plan.units {
+            for k in 0..SLICES {
+                if bursting == 0 && random.below(1000) < plan.per_thousand {
+                    bursting = plan.burst;
+                    stray_source = u32::try_from(random.below(plan.sources as usize)).unwrap();
+                }
+                if bursting > 0 {
+                    bursting -= 1;
+                    stray_count += 1;
+                    let stray_seq = if plan.shares_sequence {
+                        seq
+                    } else {
+                        u16::try_from(random.below(1 << 16)).unwrap()
+                    };
+                    let ts = u32::try_from(random.below(1 << 30)).unwrap();
+                    let marker = random.below(2) == 0;
+                    let first = random.below(2) == 0;
+                    let mut packet =
+                        from_source(100 + stray_source, stray_seq, ts, marker, first);
+                    packet[12] = STRAY_NAL;
+                    packets.push(packet);
+                }
+                packets.push(from_source(
+                    1,
+                    seq,
+                    unit * FRAME_TICKS,
+                    k == SLICES - 1,
+                    k == 0,
+                ));
+                seq = seq.wrapping_add(1);
+            }
+        }
+        (packets, stray_count)
+    }
+
+    pub(super) fn run(plan: Plan) -> Result {
+        let (packets, sent_strays) = wire(plan);
+        let mut depack = synthetic(4, ROOMY);
+        let mut samples = Vec::new();
+        for packet in &packets {
+            samples.extend(depack.push(TRACK, packet).unwrap_or_default());
+        }
+        samples.extend(depack.flush(TRACK).expect("flush"));
+        let mut result = Result {
+            sent_strays,
+            ..Result::default()
+        };
+        let mut seen = BTreeSet::new();
+        for sample in &samples {
+            let data = sample.data.to_vec();
+            let heads: Vec<u8> = data.chunks(7).filter_map(|c| c.get(4).copied()).collect();
+            let strays = heads.iter().filter(|&&h| h == STRAY_NAL).count();
+            if strays == heads.len() {
+                result.from_stray += 1;
+                continue;
+            }
+            if strays > 0 {
+                result.mixed += 1;
+                continue;
+            }
+            let pts = sample.timing.and_then(|t| t.pts()).expect("pts");
+            let unit = u32::try_from(pts / i64::from(FRAME_TICKS)).expect("unit");
+            assert!(seen.insert(unit), "unit {unit} twice");
+            result.emitted += 1;
+            if data != expected(unit) {
+                result.cut += 1;
+                if std::env::var("SHOW").is_ok() && result.cut <= 3 {
+                    eprintln!("CUT unit {unit} data {data:?}");
+                    let at = packets.iter().position(|p| u32::from_be_bytes([p[4],p[5],p[6],p[7]]) == unit * FRAME_TICKS && p[11] == 1).unwrap();
+                    for p in &packets[at.saturating_sub(2)..(at + 8).min(packets.len())] {
+                        eprintln!("  ssrc {} seq {} ts {} m {} nal {:x} {:x}", p[11], sequence(p), timestamp(p), is_marked(p), p[12], p[13]);
+                    }
+                }
+            }
+        }
+        result.missing = usize::try_from(plan.units).unwrap() - seen.len();
+        while let Some(event) = depack.poll_loss_event() {
+            if matches!(event, RtpLossEvent::DroppedAccessUnit { .. }) {
+                result.dropped_reported += 1;
+            }
+        }
+        result
+    }
+
+    #[test]
+    fn probe() {
+        for (name, plan) in [
+            ("single", Plan { seed: 1, units: 2000, per_thousand: 15, burst: 1, sources: 1, shares_sequence: false }),
+            ("burst3", Plan { seed: 2, units: 2000, per_thousand: 8, burst: 3, sources: 1, shares_sequence: false }),
+            ("two", Plan { seed: 3, units: 2000, per_thousand: 15, burst: 1, sources: 2, shares_sequence: false }),
+            ("shared", Plan { seed: 4, units: 2000, per_thousand: 15, burst: 1, sources: 1, shares_sequence: true }),
+        ] {
+            eprintln!("{name}: {:?}", run(plan));
+        }
+    }
+}
