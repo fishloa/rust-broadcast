@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- RTSP 2.0 (feature `rtsp2`): a healthy session whose host does not read for a long time (a paused player with a full read-ahead) is no longer dropped after about 510 s with `unanswered requests` over the limit. The keep-alives go on at the session's rhythm while the host does not read (`rtsp_runtime::v2::Client::set_reading`), the answers that wait are matched when it reads again, a server that ended the session or died meanwhile is found as soon as it answers or within one response time (#5136).
 - Video access units dropped while the parameter sets a decoder needs have not arrived (an RTP source with an SDP, or an RTSP source, that states none) are reported once per track as `Damage`, not silently.
 - An RTP source with an SDP reports each access unit it received and could not deliver as `Damage`, with its track and presentation time, and at a lower severity each one that may lack what precedes its first slice; only the lost packets were reported (#5141).
 - An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.
