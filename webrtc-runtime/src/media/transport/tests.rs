@@ -578,7 +578,7 @@ fn add_remote_candidate_enforces_max_cap() {
         "every candidate past the cap must be rejected, not silently dropped"
     );
     assert_eq!(
-        mt.remote_candidate_count, MAX_REMOTE_CANDIDATES,
+        mt.check_targets, MAX_REMOTE_CANDIDATES,
         "the transport's admitted remote-candidate count must never exceed the cap"
     );
 }
@@ -622,7 +622,7 @@ fn add_remote_candidate_honours_a_smaller_configured_cap() {
         rejected, 2,
         "every candidate past the configured cap must be rejected"
     );
-    assert_eq!(mt.remote_candidate_count, small_cap);
+    assert_eq!(mt.check_targets, small_cap);
 }
 
 // -----------------------------------------------------------------------
@@ -1971,8 +1971,8 @@ fn ice_restart_renominates_a_pair_and_keeps_the_dtls_srtp_session() {
     pair.a.restart_ice(a_u, a_p, b_u, b_p, t0).unwrap();
     pair.b.restart_ice(b_u, b_p, a_u, a_p, t0).unwrap();
     assert_eq!(
-        pair.a.remote_candidate_count, 0,
-        "the remote budget restarts"
+        pair.a.check_targets, 1,
+        "the budget is the session's and goes on over a restart"
     );
     let (cand_a, cand_b) = (
         pair.a.local_candidates()[0].clone(),
@@ -2712,4 +2712,381 @@ fn unauthenticated_stun_from_new_addresses_does_not_consume_the_cap() {
         pair.b.known_remote_addrs.contains(&new_peer_addr),
         "the peer's genuine check from a new address must still be admitted"
     );
+}
+
+/// Every datagram `transport` sends while its timers run for `span`, with nobody answering.
+fn unanswered_datagrams(
+    transport: &mut MediaTransport,
+    from: stage::Instant,
+    span: Duration,
+) -> Vec<Datagram> {
+    let end = from.checked_add(span).unwrap();
+    let mut sent = Vec::new();
+    let mut now = from;
+    loop {
+        while let Some(datagram) = transport.poll_transmit() {
+            sent.push(datagram);
+        }
+        let Some(due) = transport.next_deadline().map(|at| transport.stamp_of(at)) else {
+            return sent;
+        };
+        now = due.max(now.checked_add(Duration::from_millis(1)).unwrap());
+        if now > end {
+            return sent;
+        }
+        transport.on_deadline(now);
+    }
+}
+
+fn reflexive_line(index: usize, target: SocketAddr) -> String {
+    format!(
+        "{index} 1 udp 1 {} {} typ srflx raddr 9.9.9.9 rport {}",
+        target.ip(),
+        target.port(),
+        index + 1
+    )
+}
+
+const VICTIM: &str = "203.0.113.5:4000";
+
+/// #5184: candidates that name one address in many ways are one check target.
+#[test]
+fn a_hundred_candidates_naming_one_address_are_checked_as_one() {
+    let victim: SocketAddr = VICTIM.parse().unwrap();
+    let checks_for = |candidates: usize| {
+        let mut transport =
+            MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds())
+                .unwrap();
+        for i in 0..candidates {
+            transport
+                .add_remote_candidate(&reflexive_line(i, victim))
+                .expect("a repeated address is not an error");
+        }
+        let sent = unanswered_datagrams(&mut transport, test_now(), Duration::from_secs(60));
+        assert!(sent.iter().all(|d| d.peer == victim));
+        sent.len()
+    };
+    let one = checks_for(1);
+    assert!(one > 0);
+    assert_eq!(checks_for(MAX_REMOTE_CANDIDATES), one);
+}
+
+/// #5184: an ICE restart does not give the peer new check targets to spend.
+#[test]
+fn restarts_share_one_budget_of_check_targets() {
+    let mut transport =
+        MediaTransport::new(test_config(SetupRole::Passive), test_now(), test_bounds()).unwrap();
+    let mut targets = 0;
+    let mut now = test_now();
+    for restart in 0..20 {
+        for port in 0..50u16 {
+            let victim = SocketAddr::from(([203, 0, 113, 5], 4000 + port));
+            let _ = transport.add_remote_candidate(&reflexive_line(usize::from(port), victim));
+        }
+        let sent = unanswered_datagrams(&mut transport, now, Duration::from_secs(5));
+        targets += sent.iter().map(|d| d.peer).collect::<HashSet<_>>().len();
+        now = now.checked_add(Duration::from_secs(5)).unwrap();
+        transport
+            .restart_ice(
+                &format!("local{restart:04}"),
+                "localicepassword1234567",
+                &format!("remote{restart:04}"),
+                "remoteicepassword123456",
+                now,
+            )
+            .unwrap();
+    }
+    assert_eq!(targets, MAX_REMOTE_CANDIDATES);
+}
+
+/// #5184: RFC 8839 section 5.4 ends an ICE credential at 256 characters.
+#[test]
+fn remote_credentials_over_the_grammar_are_refused() {
+    let build = |ufrag: usize, pwd: usize| {
+        let mut config = test_config(SetupRole::Passive);
+        config.remote_ice_ufrag = "u".repeat(ufrag);
+        config.remote_ice_pwd = "p".repeat(pwd);
+        MediaTransport::new(config, test_now(), test_bounds())
+    };
+    assert!(build(257, 24).is_err());
+    assert!(build(4, 257).is_err());
+    let mut transport = build(256, 256).expect("the longest the grammar allows");
+    let mut restart = |ufrag: usize, pwd: usize| {
+        transport.restart_ice(
+            "localufrag1",
+            "localicepassword1234567",
+            &"u".repeat(ufrag),
+            &"p".repeat(pwd),
+            test_now(),
+        )
+    };
+    assert!(restart(257, 24).is_err());
+    assert!(restart(4, 257).is_err());
+    assert!(restart(256, 256).is_ok());
+}
+
+/// What a browser on several networks signals for one generation: IPv4 and
+/// IPv6 host candidates of four interfaces with their TCP twins, two reflexive
+/// ones and two relays, with `reachable` as the one that works.
+fn browser_candidates(generation: u16, reachable: SocketAddr) -> Vec<String> {
+    let mut lines = Vec::new();
+    for interface in 0..4u16 {
+        let port = 40_000 + generation * 100 + interface;
+        lines.push(format!(
+            "1 1 udp 2122260223 192.0.2.{} {port} typ host",
+            interface + 1
+        ));
+        lines.push(format!(
+            "2 1 udp 2122262783 2001:db8::{} {port} typ host",
+            interface + 1
+        ));
+        lines.push(format!(
+            "3 1 tcp 1518280447 192.0.2.{} 9 typ host tcptype active",
+            interface + 1
+        ));
+        lines.push(format!(
+            "4 1 tcp 1518283007 2001:db8::{} 9 typ host tcptype active",
+            interface + 1
+        ));
+    }
+    for relay in 0..2u16 {
+        let port = 50_000 + generation * 100 + relay;
+        lines.push(format!(
+            "5 1 udp 1686052607 198.51.100.1 {port} typ srflx raddr 192.0.2.1 rport {port}"
+        ));
+        lines.push(format!(
+            "6 1 udp 41885439 198.51.100.9 {port} typ relay raddr 198.51.100.1 rport {port}"
+        ));
+    }
+    lines.push(format!(
+        "7 1 udp 2122260223 {} {} typ host",
+        reachable.ip(),
+        reachable.port()
+    ));
+    lines
+}
+
+/// #5184: the budget leaves room for a real browser: many interfaces, IPv6 and relays, over a
+/// connection and four network changes.
+#[test]
+fn a_browser_with_many_candidates_connects_and_survives_network_changes() {
+    let mut pair = loopback_pair();
+    for line in browser_candidates(0, pair.a_addr) {
+        pair.b.add_remote_candidate(&line).unwrap();
+    }
+    pump_until_both_complete(&mut pair, Duration::from_secs(8));
+    let mut now = test_now();
+    for generation in 1..5u16 {
+        pair.a_addr = SocketAddr::from(([127, 0, 0, 1], 61_000 + generation));
+        now = now.checked_add(Duration::from_secs(20)).unwrap();
+        let (a_u, a_p) = (format!("neta{generation:04}"), "neta-ice-password-0000000");
+        let (b_u, b_p) = (format!("netb{generation:04}"), "netb-ice-password-0000000");
+        pair.a.restart_ice(&a_u, a_p, &b_u, b_p, now).unwrap();
+        pair.b.restart_ice(&b_u, b_p, &a_u, a_p, now).unwrap();
+        let from_b = pair.b.local_candidates()[0].clone();
+        pair.a.add_remote_candidate(&from_b).unwrap();
+        for line in browser_candidates(generation, pair.a_addr) {
+            pair.b.add_remote_candidate(&line).unwrap();
+        }
+        let budget = now.checked_add(Duration::from_secs(8)).unwrap();
+        while now < budget {
+            while let Some(d) = pair.a.poll_transmit() {
+                pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap();
+            }
+            while let Some(d) = pair.b.poll_transmit() {
+                if d.peer == pair.a_addr {
+                    pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap();
+                }
+            }
+            now = now.checked_add(Duration::from_millis(50)).unwrap();
+            pair.a.on_deadline(now);
+            pair.b.on_deadline(now);
+        }
+        assert_eq!(
+            pair.b.selected_remote_addr(),
+            Some(pair.a_addr),
+            "generation {generation} must connect"
+        );
+    }
+}
+
+/// A STUN message with extra attributes, keyed with `pwd`.
+fn stun_with(setters: Vec<Box<dyn rtc_stun::message::Setter>>, pwd: &str) -> Vec<u8> {
+    let crypto = test_crypto();
+    let mut setters = setters;
+    setters.push(Box::new(
+        MessageIntegrity::new_short_term_integrity_with_provider(pwd.to_string(), crypto.crypto()),
+    ));
+    setters.push(Box::new(rtc_stun::fingerprint::FINGERPRINT));
+    let mut message = Message::new();
+    message.build(&setters).unwrap();
+    message.raw
+}
+
+/// A check from A (the controlling side) to B, nominating its pair or not.
+fn check_from_a(nominates: bool) -> Vec<u8> {
+    let mut setters: Vec<Box<dyn rtc_stun::message::Setter>> = vec![
+        Box::new(rtc_stun::message::BINDING_REQUEST),
+        Box::new(rtc_stun::message::TransactionId::new()),
+        Box::new(TextAttribute::new(
+            ATTR_USERNAME,
+            "loopb0ufrag:loopa0ufrag".to_string(),
+        )),
+    ];
+    if nominates {
+        setters.push(Box::new(
+            rtc_ice::attributes::use_candidate::UseCandidateAttr::new(),
+        ));
+    }
+    stun_with(setters, "loopb-ice-password-0000000")
+}
+
+/// Take everything B wants sent; answer the checks that go to `answering`.
+fn answer_checks_at(pair: &mut LoopbackPair, answering: SocketAddr, now: stage::Instant) {
+    while let Some(d) = pair.b.poll_transmit() {
+        let mut request = Message::new();
+        if d.peer != answering
+            || request.unmarshal_binary(&d.bytes).is_err()
+            || request.typ.class != CLASS_REQUEST
+        {
+            continue;
+        }
+        let answer = stun_with(
+            vec![
+                Box::new(rtc_stun::message::BINDING_SUCCESS),
+                Box::new(request.transaction_id),
+            ],
+            "loopa-ice-password-0000000",
+        );
+        pair.b.handle_datagram(answering, &answer, now).unwrap();
+    }
+}
+
+/// #5184: a check alone does not make an address the one media goes to; the peer's nomination of a
+/// checked address does, with no ICE restart, and the agent keeps the session up there.
+#[test]
+fn media_follows_a_new_nomination_and_nothing_less() {
+    let mut pair = loopback_pair();
+    pump_until_both_complete(&mut pair, Duration::from_secs(8));
+    let first = pair.a_addr;
+    let second: SocketAddr = "127.0.0.1:58010".parse().unwrap();
+    let mut now = test_now();
+    while pair.b.poll_transmit().is_some() {}
+    assert_eq!(pair.b.selected_remote_addr(), Some(first));
+
+    for _ in 0..4 {
+        pair.b
+            .handle_datagram(second, &check_from_a(false), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+    }
+    assert_eq!(
+        pair.b.selected_remote_addr(),
+        Some(first),
+        "a checked address nobody nominated"
+    );
+
+    for _ in 0..4 {
+        pair.b
+            .handle_datagram(second, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+        pair.b
+            .handle_datagram(first, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, first, now);
+    }
+    assert_eq!(
+        pair.b.selected_remote_addr(),
+        Some(first),
+        "the peer still nominates the selected pair"
+    );
+
+    let unanswered: SocketAddr = "127.0.0.1:58011".parse().unwrap();
+    for _ in 0..4 {
+        pair.b
+            .handle_datagram(unanswered, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+    }
+    assert_eq!(
+        pair.b.selected_remote_addr(),
+        Some(first),
+        "a nominated address that never answered a check"
+    );
+
+    pair.b
+        .handle_datagram(second, &check_from_a(true), now)
+        .unwrap();
+    answer_checks_at(&mut pair, second, now);
+    pair.b
+        .handle_datagram(second, &check_from_a(false), now)
+        .unwrap();
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
+
+    let protected = pair.a.encrypt_rtp(&rtp_test_packet(9)).unwrap();
+    let events = pair.b.handle_datagram(second, &protected, now).unwrap();
+    assert!(
+        matches!(&events[..], [MediaEvent::Rtp(r)] if r.sequence_number == 9),
+        "{events:?}"
+    );
+
+    let end = now.checked_add(Duration::from_secs(90)).unwrap();
+    let mut failed = false;
+    while now < end {
+        answer_checks_at(&mut pair, second, now);
+        pair.b
+            .handle_datagram(second, &check_from_a(false), now)
+            .unwrap();
+        now = now.checked_add(Duration::from_millis(500)).unwrap();
+        failed |= pair.b.on_deadline(now).iter().any(
+            |e| matches!(e, MediaEvent::IceStateChanged(s) if *s == IceConnectionState::Failed),
+        );
+    }
+    answer_checks_at(&mut pair, second, now);
+    assert!(!failed);
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
+    assert_eq!(
+        pair.b
+            .ice
+            .get_selected_candidate_pair()
+            .map(|(_, remote)| remote.addr()),
+        Some(second),
+        "the agent keeps consent on the address in use"
+    );
+}
+
+/// #5184: the peer may settle on another pair while DTLS is still under way; the handshake goes
+/// on at the new address.
+#[test]
+fn a_nomination_during_the_handshake_moves_the_handshake() {
+    let mut pair = loopback_pair();
+    let mut now = test_now();
+    for _ in 0..100 {
+        while let Some(d) = pair.a.poll_transmit() {
+            pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap();
+        }
+        if pair.b.dtls.get_connections_keys().next().is_some() {
+            break;
+        }
+        while let Some(d) = pair.b.poll_transmit() {
+            pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap();
+        }
+        now = now.checked_add(Duration::from_millis(50)).unwrap();
+        pair.a.on_deadline(now);
+        pair.b.on_deadline(now);
+    }
+    assert!(pair.b.dtls.get_connections_keys().next().is_some());
+    assert!(pair.b.srtp_write.is_none(), "the handshake is not over");
+    let second: SocketAddr = "127.0.0.1:58012".parse().unwrap();
+    for _ in 0..2 {
+        pair.b
+            .handle_datagram(second, &check_from_a(true), now)
+            .unwrap();
+        answer_checks_at(&mut pair, second, now);
+    }
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
+    pair.a_addr = second;
+    pump_until_both_complete(&mut pair, Duration::from_secs(20));
+    assert_eq!(pair.b.selected_remote_addr(), Some(second));
 }
