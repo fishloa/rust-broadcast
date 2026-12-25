@@ -86,6 +86,7 @@ mod rtsp_clock_offset;
 mod rtsp_dts;
 mod rtsp_playout;
 mod rtsp_pull_golden;
+mod rtsp_wire_transcript;
 mod rtsp_zero_duration;
 mod segment_inactivity;
 mod send_sync;

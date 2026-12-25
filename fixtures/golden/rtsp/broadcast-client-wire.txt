@@ -1,0 +1,131 @@
+## play, keep-alives with GET_PARAMETER, close
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(20000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(40000000000))
+send ConnId(1) GET_PARAMETER rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(60000000000))
+send ConnId(1) TEARDOWN rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 7\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+Close { conn: ConnId(1) }
+## play, keep-alives with OPTIONS refused
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(20000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(40000000000))
+send ConnId(1) OPTIONS rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 6\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(60000000000))
+## basic authentication
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 3\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(30000000000))
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nAuthorization: Basic YWRtaW46czNjcmV0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+## wrong credentials
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 2\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nAuthorization: Basic YWRtaW46d3Jvbmc=\r\nCSeq: 3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+## 301 redirect
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(86400000000000))
+Close { conn: ConnId(1) }
+TcpConnect { conn: ConnId(2), host: "other.test", port: 8554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://other.test:8554/live2/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://other.test:8554/live2/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://other.test:8554/live2/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(30000000000))
+send ConnId(2) PLAY rtsp://other.test:8554/live2/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+## one SETUP refused
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+## server closes, reconnect, play again
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(1000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(25000000000))
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(2) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+## 404 on DESCRIBE, backoff
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+Close { conn: ConnId(1) }
+WakeAt(Instant(2000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(2) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(25000000000))
+Close { conn: ConnId(2) }
+WakeAt(Instant(13485855381))
+TcpConnect { conn: ConnId(3), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(3) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(45000000000))
+Close { conn: ConnId(3) }
+WakeAt(Instant(37794240554))
+TcpConnect { conn: ConnId(4), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(4) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(75000000000))
+Close { conn: ConnId(4) }
+WakeAt(Instant(69829446375))
+TcpConnect { conn: ConnId(5), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(5) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(115000000000))
+Close { conn: ConnId(5) }
+WakeAt(Instant(109852358301))
+## stall, TEARDOWN and reconnect
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) TEARDOWN rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 5\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+Close { conn: ConnId(1) }
+WakeAt(Instant(17000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+## silent server, start timeout
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+Close { conn: ConnId(1) }
+WakeAt(Instant(22000000000))
+TcpConnect { conn: ConnId(2), host: "cam.test", port: 554, tls: false, identity: None }
+## rtsps
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 322, tls: true, identity: None }
+send ConnId(1) DESCRIBE rtsps://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsps://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsps://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsps://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
+## answers cut into pieces
+TcpConnect { conn: ConnId(1), host: "cam.test", port: 554, tls: false, identity: None }
+send ConnId(1) DESCRIBE rtsp://cam.test/live/ RTSP/1.0\r\nAccept: application/sdp\r\nCSeq: 1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+WakeAt(Instant(15000000000))
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=1 RTSP/1.0\r\nCSeq: 2\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) SETUP rtsp://cam.test/live/trackID=2 RTSP/1.0\r\nCSeq: 3\r\nSession: A1B2C3D4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\nUser-Agent: rtsp-runtime\r\n\r\n
+send ConnId(1) PLAY rtsp://cam.test/live/ RTSP/1.0\r\nCSeq: 4\r\nSession: A1B2C3D4\r\nUser-Agent: rtsp-runtime\r\n\r\n
