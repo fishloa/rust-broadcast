@@ -79,8 +79,9 @@ Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): cl
   there because Basic and Bearer may come over TLS only (§19.1). The host names connections; sessions and streams have
   handles of the server's, so that the identifier on the wire, which is a secret, is in no event. Each question says who
   asks (`Requester`: the peer, and the user if there is a verifier). No `Debug` output of either engine prints a message
-  body or the value of a parameter, only how long it is. A URI in an event hides its query in `Debug`, because
-  a signed URL has its signature there.
+  body, a media payload, the value of a parameter or a session identifier, only how long it is. A URI hides its user
+  information and its query, because a signed URL has its signature there. `debug_output` prints every public type that
+  can hold one of these, and fails for a new one that is not in its table.
 - The server answers protocol questions itself. For DESCRIBE, SETUP, PLAY, PAUSE and parameters it emits an event with a
   request handle, and the host replies through typed answers (`SetupAnswer`, `PlayAnswer`, ...). Their constructors take
   the headers the RFC makes mandatory, so an answer without them cannot be built. What depends on the session or the
