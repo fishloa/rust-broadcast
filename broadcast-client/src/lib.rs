@@ -160,6 +160,8 @@ mod read_ahead;
 pub(crate) mod redirect;
 mod rendered;
 mod report_once;
+#[cfg(feature = "rtsp2")]
+pub mod rtsp_version;
 pub mod session;
 pub mod source;
 pub mod srt;

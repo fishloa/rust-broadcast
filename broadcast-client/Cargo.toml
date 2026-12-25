@@ -73,6 +73,10 @@ serde = ["dep:serde", "broadcast-common/serde", "broadcast-net/serde", "broadcas
 # Typed MISB ST 0601 reads on KLV samples, through transmux.
 motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
 
+# RTSP 2.0 (RFC 7826) through `rtsp-runtime`'s `v2`, under the caller's `RtspVersionPolicy`. Off: no
+# new API, dependency or byte on the wire.
+rtsp2 = ["rtsp-runtime/rtsp2"]
+
 test-seams = []
 
 [[example]]

@@ -42,6 +42,7 @@ pub struct Answer {
     request_uri: Url,
     base: Url,
     content_type: Option<String>,
+    challenge: Option<String>,
     body: Vec<u8>,
 }
 
@@ -100,6 +101,10 @@ impl Answer {
             request_uri: request_uri.clone(),
             base,
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
+            challenge: reader
+                .text(&headers::WWW_AUTHENTICATE)
+                .filter(|_| status == StatusCode::Unauthorized)
+                .map(str::to_owned),
             body: Vec::new(),
         };
         answer.report_missing(method, &mut reader);
@@ -282,6 +287,12 @@ impl Answer {
     pub fn control_uri(&self, control: Option<&str>) -> Option<Url> {
         let uri = resolve_control(&self.request_uri, &self.base, control.map(str::trim))?;
         Url::parse(&uri).ok()
+    }
+
+    /// The `WWW-Authenticate` line of a 401, as written: what an answer to it is built from.
+    #[must_use]
+    pub fn www_authenticate(&self) -> Option<&str> {
+        self.challenge.as_deref()
     }
 
     /// The format of the body, as written.
