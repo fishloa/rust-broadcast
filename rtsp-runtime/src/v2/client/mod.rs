@@ -96,6 +96,8 @@ pub struct Client {
     writes: VecDeque<Outbound>,
     /// How many of `writes` are answers to the server.
     unwritten_answers: usize,
+    /// The most sessions there were since the last time none of them waited.
+    answered_sessions: usize,
     /// Since when the host is to close the connection.
     closing: Option<Instant>,
     events: VecDeque<Event>,
@@ -154,6 +156,7 @@ impl Client {
             next_request: 0,
             writes: VecDeque::new(),
             unwritten_answers: 0,
+            answered_sessions: 0,
             closing: None,
             events: VecDeque::new(),
             wall_clock: None,

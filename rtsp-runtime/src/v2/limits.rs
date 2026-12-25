@@ -164,7 +164,7 @@ pub struct Rtsp2Limits {
     pub max_streams: usize,
     /// Most answers to requests of the peer that the host has not polled yet, for each session that
     /// exists and for the requests that name none (RFC 7826 §10.2 allows a number of outstanding
-    /// requests per session). The cap grows and shrinks with the sessions, and never passes this number
+    /// requests per session). A session that ends keeps its share until they are all polled. The cap never passes this number
     /// times `max_sessions + 1`, which is what the answers can hold at most. The peer that sends more
     /// loses the connection and keeps its sessions. An answer is about as long as its request and what
     /// the host has the client say of itself. The host cannot poll while it hands in one read, so a
