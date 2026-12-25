@@ -106,6 +106,24 @@ mod listener_values {
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_SERVER: Duration = Duration::from_secs(10);
     /// Headend: answer a repeated CONCLUSION for 10 s, longer than any caller's retry series.
     pub(super) const LISTENER_RECENT_ACCEPT_TTL_HEADEND: Duration = Duration::from_secs(10);
+
+    /// Embedded: 4 failed key derivations a second for one peer; a small CPU takes milliseconds for each.
+    pub(super) const LISTENER_KEY_FAILURES_PER_PEER_EMBEDDED: usize = 4;
+    /// Device: 8 failed key derivations a second for one peer.
+    pub(super) const LISTENER_KEY_FAILURES_PER_PEER_DEVICE: usize = 8;
+    /// Server: 50 failed key derivations a second for one peer, 2 % of a core at the 0.4 ms measured for AES-256 (#5187).
+    pub(super) const LISTENER_KEY_FAILURES_PER_PEER_SERVER: usize = 50;
+    /// Headend: 100 failed key derivations a second for one peer, a site with many encoders behind one address.
+    pub(super) const LISTENER_KEY_FAILURES_PER_PEER_HEADEND: usize = 100;
+
+    /// Embedded: count failed key derivations over 1 s, shorter than any caller's retry series. No run-time cost: a timing or retry count.
+    pub(super) const LISTENER_KEY_FAILURE_WINDOW_EMBEDDED: Duration = Duration::from_secs(1);
+    /// Device: count failed key derivations over 1 s, shorter than any caller's retry series.
+    pub(super) const LISTENER_KEY_FAILURE_WINDOW_DEVICE: Duration = Duration::from_secs(1);
+    /// Server: count failed key derivations over 1 s, shorter than any caller's retry series.
+    pub(super) const LISTENER_KEY_FAILURE_WINDOW_SERVER: Duration = Duration::from_secs(1);
+    /// Headend: count failed key derivations over 1 s, shorter than any caller's retry series.
+    pub(super) const LISTENER_KEY_FAILURE_WINDOW_HEADEND: Duration = Duration::from_secs(1);
 }
 #[cfg(feature = "tokio")]
 use listener_values::*;
@@ -420,6 +438,18 @@ impl ListenerLimits {
                 LISTENER_RECENT_ACCEPT_TTL_SERVER,
                 LISTENER_RECENT_ACCEPT_TTL_HEADEND,
             ),
+            key_failures_per_peer: profile.select(
+                LISTENER_KEY_FAILURES_PER_PEER_EMBEDDED,
+                LISTENER_KEY_FAILURES_PER_PEER_DEVICE,
+                LISTENER_KEY_FAILURES_PER_PEER_SERVER,
+                LISTENER_KEY_FAILURES_PER_PEER_HEADEND,
+            ),
+            key_failure_window: profile.select(
+                LISTENER_KEY_FAILURE_WINDOW_EMBEDDED,
+                LISTENER_KEY_FAILURE_WINDOW_DEVICE,
+                LISTENER_KEY_FAILURE_WINDOW_SERVER,
+                LISTENER_KEY_FAILURE_WINDOW_HEADEND,
+            ),
         }
     }
 
@@ -448,6 +478,20 @@ impl ListenerLimits {
     #[must_use]
     pub const fn with_recent_accept_ttl(mut self, value: Duration) -> Self {
         self.recent_accept_ttl = value;
+        self
+    }
+
+    /// Replace [`Self::key_failures_per_peer`].
+    #[must_use]
+    pub const fn with_key_failures_per_peer(mut self, value: usize) -> Self {
+        self.key_failures_per_peer = value;
+        self
+    }
+
+    /// Replace [`Self::key_failure_window`].
+    #[must_use]
+    pub const fn with_key_failure_window(mut self, value: Duration) -> Self {
+        self.key_failure_window = value;
         self
     }
 }
@@ -689,6 +733,8 @@ mod tests {
             assert_eq!(listener.pending_tick, Duration::from_millis(100));
             assert_eq!(listener.cookie_key_rotation, Duration::from_secs(60));
             assert_eq!(listener.recent_accept_ttl, Duration::from_secs(10));
+            assert_eq!(listener.key_failures_per_peer, 50);
+            assert_eq!(listener.key_failure_window, Duration::from_secs(1));
             assert_eq!(
                 crate::io::ListenerLimits::for_profile(Profile::Headend).max_pending,
                 4096
