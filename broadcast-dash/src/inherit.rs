@@ -188,8 +188,11 @@ pub struct BorrowedSegmentInfo<'a> {
     pub timeline: Option<&'a SegmentTimeline>,
 }
 
+/// Period, AdaptationSet, Representation (ISO/IEC 23009-1 §5.3.9.1).
+const LAYERS: usize = 3;
+
 fn lowest_timeline<'a, T>(
-    levels: [&'a Option<T>; 3],
+    levels: [&'a Option<T>; LAYERS],
     multi: impl Fn(&'a T) -> &'a MultiInfo,
 ) -> Option<&'a SegmentTimeline> {
     levels
