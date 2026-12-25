@@ -137,8 +137,11 @@ fn media_playlist(lines: &str) -> Vec<u8> {
     format!("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:4\n{lines}").into_bytes()
 }
 
+/// The bodies the origin serves, by URL.
+type Routes = Vec<(String, Vec<u8>)>;
+
 /// Everything a session asked for and told the host while the origin answers from `routes`.
-fn asked_and_told(kind: SourceKind, url: &str, routes: Vec<(String, Vec<u8>)>) -> Vec<String> {
+fn asked_and_told(kind: SourceKind, url: &str, routes: Routes) -> Vec<String> {
     let mut config = test_harness::client::config();
     config.kind = kind;
     config.auto_select_audio = true;
@@ -176,7 +179,7 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
         &mpd[period..]
     );
     let hls = |lines: &str| vec![(HLS_URL.to_string(), media_playlist(lines))];
-    let cases: Vec<(&str, SourceKind, &str, Vec<(String, Vec<u8>)>, &str)> = vec![
+    let cases: Vec<(&str, SourceKind, &str, Routes, &str)> = vec![
         (
             "HLS segment",
             SourceKind::Hls,

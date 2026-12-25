@@ -2,6 +2,7 @@
 //! place to every report, whichever engine made it, and a refused report always reads the same:
 //! the events before it, the report, one fatal `DamageRefused`, and nothing after. Until it is
 //! removed (#5170) `TsHttpConfig::damage_policy` is a second say: the stricter of the two wins.
+//! It takes both RTSP versions, so it is built with the feature `rtsp2`.
 
 use std::collections::BTreeMap;
 
@@ -103,7 +104,6 @@ fn ts_http(policy: Policy) -> Vec<Event> {
 }
 
 fn rtsp_config(version: &str) -> Config {
-    #[cfg(feature = "rtsp2")]
     if version == rtsp_script::V2 {
         use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
         return quiet_config().with_rtsp_version(RtspVersionPolicy::Rtsp2Only(
@@ -401,11 +401,7 @@ fn sources() -> Vec<(String, Run)> {
         ("dash".into(), Box::new(dash)),
         ("smooth".into(), Box::new(smooth)),
     ];
-    let versions = [
-        V1,
-        #[cfg(feature = "rtsp2")]
-        rtsp_script::V2,
-    ];
+    let versions = [V1, rtsp_script::V2];
     type Rtsp = fn(&str, Policy) -> Vec<Event>;
     let cases: [(&str, Rtsp); 5] = [
         ("junk", rtsp_junk),

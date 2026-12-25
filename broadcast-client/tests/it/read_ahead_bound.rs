@@ -1,6 +1,7 @@
 //! The two rules of the byte limit on read-ahead (#5167), for every kind of source that uses the
 //! gate: what the player has not played stays under the limit plus the units in flight, and a
 //! reader whose player has nothing left is never left paused, whatever the last reported position.
+//! It takes both RTSP versions, so it is built with the feature `rtsp2`.
 
 use std::collections::{BTreeMap, VecDeque};
 
@@ -42,11 +43,14 @@ struct Sending {
     answered: bool,
 }
 
+/// What the origin answers to a URL.
+type Origin = Box<dyn FnMut(&str) -> Vec<u8>>;
+
 struct Rig {
     session: Session,
     now: u64,
     chunk: usize,
-    answer: Box<dyn FnMut(&str) -> Vec<u8>>,
+    answer: Origin,
     rtsp: Option<(String, String)>,
     /// Where the interleaved media starts in what the RTSP server sends.
     media_from: usize,
@@ -68,12 +72,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(
-        url: &str,
-        config: Config,
-        chunk: usize,
-        answer: Box<dyn FnMut(&str) -> Vec<u8>>,
-    ) -> Self {
+    fn new(url: &str, config: Config, chunk: usize, answer: Origin) -> Self {
         Self {
             session: Session::open(Url::parse(url).unwrap(), config, ts(0)).unwrap(),
             now: 0,
@@ -342,7 +341,6 @@ fn smooth(cap: u64) -> Rig {
 fn rtsp(version: &str, cap: u64, answers: usize) -> Rig {
     let (sdp, frames) = rtsp_script::fixture();
     let config = crate::support::rtsp_host::quiet_config();
-    #[cfg(feature = "rtsp2")]
     let config = if version == rtsp_script::V2 {
         use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
         config.with_rtsp_version(RtspVersionPolicy::Rtsp2Only(Rtsp2Settings::preset(
@@ -429,7 +427,6 @@ fn sources() -> Vec<Source> {
         ("DASH", Box::new(dash)),
         ("Smooth", Box::new(smooth)),
         ("RTSP 1.0", Box::new(|cap| rtsp(V1, cap, 0))),
-        #[cfg(feature = "rtsp2")]
         ("RTSP 2.0", Box::new(|cap| rtsp(rtsp_script::V2, cap, 0))),
     ]
 }
@@ -528,11 +525,7 @@ fn a_last_position_just_short_of_the_end_never_leaves_a_reader_paused() {
 
 #[test]
 fn answers_in_the_socket_never_hold_an_rtsp_reader() {
-    let versions = [
-        V1,
-        #[cfg(feature = "rtsp2")]
-        rtsp_script::V2,
-    ];
+    let versions = [V1, rtsp_script::V2];
     for version in versions {
         let cap = 12 * 1024;
         let mut plain = rtsp(version, cap, 0);
@@ -626,11 +619,7 @@ fn samples_that_wait_for_the_other_tracks_count() {
 /// A player that has media and stands still, and then only bytes that are no media.
 #[test]
 fn answers_and_sender_reports_never_close_the_gate_of_an_rtsp_session() {
-    let versions = [
-        V1,
-        #[cfg(feature = "rtsp2")]
-        rtsp_script::V2,
-    ];
+    let versions = [V1, rtsp_script::V2];
     for version in versions {
         let mut rig = rtsp(version, 60 * 1024, 0);
         while rig.unplayed.iter().map(|(_, len)| len).sum::<usize>() < 35 * 1024 {
