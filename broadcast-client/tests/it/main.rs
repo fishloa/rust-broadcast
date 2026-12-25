@@ -20,6 +20,7 @@ mod audit_r7_buffer;
 mod audit_r7_coverage;
 mod audit_r7_init;
 mod audit_r7_rtsp;
+mod missed_wakes;
 mod audit_r7_ts;
 mod audit_r8_segments;
 mod auth;
