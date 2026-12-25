@@ -1065,6 +1065,7 @@ where
                 Arc::clone(&activity),
                 idle_write,
             );
+            write_stall::report_progress_early(&stream);
             let io = TokioIo::new(write_stall::StallGuard::new(stream, idle_write));
             let mut conn = Box::pin(builder.serve_connection(io, TowerToHyperService::new(svc)));
             let closing = closing_token;

@@ -34,14 +34,35 @@ use super::limit::{ConnectionShutdown, StreamGuard};
 /// The slowest client the origin keeps writing to, in bytes a second averaged
 /// over one `idle_write_timeout` (30 KiB in the default 30 s). It bounds a
 /// client that reads a byte at a time, which makes progress for ever. Far below
-/// any usable mobile link (GPRS carries several times as much) and below the
-/// lowest audio-only rendition, so a real slow phone is not cut.
+/// any link that can play media. The kernel reports progress in steps of tens to
+/// hundreds of kilobytes, so with the default timeout a reader of a long body
+/// under about 10 kB/s can be cut although it is above this rate.
 pub const MIN_WRITE_BYTES_PER_SEC: u32 = 1024;
 
 /// How much of an HTTP/2 body is handed over at a time: the HTTP/2 default
 /// maximum frame size (RFC 9113 §6.5.2, `SETTINGS_MAX_FRAME_SIZE`). It is also
 /// the least a stream must take within one `idle_write_timeout`.
 pub(crate) const STREAM_PIECE_BYTES: usize = 16 * 1024;
+
+/// How much unsent data the kernel may hold for one connection. Linux reports a
+/// full send buffer writable only once a third of it is free, over a megabyte
+/// after a fast start, which a slow reader takes longer than the deadline to
+/// drain: it would look stalled. With this bound the socket is writable again
+/// after half of it has left (`tcp(7)`, `tcp_notsent_lowat`).
+#[cfg(any(target_os = "linux", target_os = "android"))]
+const MAX_UNSENT_BYTES: u32 = 128 * 1024;
+
+/// Make a slow reader's progress visible at the socket.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn report_progress_early(stream: &tokio::net::TcpStream) {
+    if let Err(error) = socket2::SockRef::from(stream).set_tcp_notsent_lowat(MAX_UNSENT_BYTES) {
+        tracing::debug!(%error, "origin: TCP_NOTSENT_LOWAT not set");
+    }
+}
+
+/// Make a slow reader's progress visible at the socket.
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) fn report_progress_early(_stream: &tokio::net::TcpStream) {}
 
 /// A socket whose writes fail once the peer has stopped taking them.
 pub(crate) struct StallGuard<S> {

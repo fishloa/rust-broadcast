@@ -210,6 +210,11 @@ timed-metadata    = { path = "../timed-metadata", version = "0.14.0", default-fe
 # #1428): the PES data-field decoder and cue extractor behind the SUBTITLES
 # renditions, not re-implemented here.
 
+# `TCP_NOTSENT_LOWAT` on the origin's connections (`origin::write_stall`), an
+# option `socket2` has for these systems only, behind `all`.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+socket2          = { workspace = true, features = ["all"] }
+
 [features]
 # Typed MISB ST 0601 reads on every KLV sample transmux carries.
 motion-imagery-metadata = ["transmux/motion-imagery-metadata"]

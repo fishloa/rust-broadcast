@@ -197,6 +197,45 @@ async fn a_steady_slow_reader_gets_the_whole_segment() {
     }
 }
 
+/// A phone that loses its signal: a fast start grows the kernel's send buffer,
+/// then the reader falls to 30 kB/s of the default timeout. The buffers are the
+/// platform's own.
+#[tokio::test]
+async fn a_reader_that_turns_slow_after_a_fast_start_is_not_cut() {
+    const SIZE: usize = 12_000_000;
+    const FAST: usize = 6_000_000;
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let token = CancellationToken::new();
+    let server = tokio::spawn(serve_hyper_util_with(
+        listener,
+        app(1),
+        token.clone(),
+        options(),
+        crate::origin::default_accept_source(),
+    ));
+    let mut c = TcpStream::connect(addr).await.expect("connect");
+    c.write_all(format!("GET /bytes/{SIZE} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
+        .await
+        .expect("request");
+    let rate = 900_000.0 / IDLE.as_secs_f64();
+    let mut buf = vec![0u8; 16 * 1024];
+    let mut got = 0;
+    let mut slow_since = None;
+    while got < SIZE {
+        let n = c.read(&mut buf).await.expect("read");
+        assert!(n > 0, "cut after {got} B");
+        got += n;
+        if got >= FAST {
+            let since = *slow_since.get_or_insert_with(Instant::now);
+            let due = Duration::from_secs_f64((got - FAST) as f64 / rate);
+            tokio::time::sleep_until(since + due).await;
+        }
+    }
+    token.cancel();
+    let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
+}
+
 /// Several slow downloads share one HTTP/2 connection and all complete.
 #[tokio::test]
 async fn slow_streams_of_one_h2_connection_all_complete() {

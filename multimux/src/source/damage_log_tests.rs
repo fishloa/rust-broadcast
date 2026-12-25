@@ -136,7 +136,19 @@ impl Pull {
     }
 }
 
+/// With a single subscriber alive, `tracing` asks only the current thread's when
+/// a log line is first reached, so another test reaching it first turns it off
+/// for this one too. A second subscriber makes it ask every one.
+static SECOND_SUBSCRIBER: std::sync::LazyLock<tracing::Dispatch> = std::sync::LazyLock::new(|| {
+    tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .with_writer(std::io::sink)
+            .finish(),
+    )
+});
+
 pub(crate) fn capture() -> (Capture, tracing::subscriber::DefaultGuard) {
+    std::sync::LazyLock::force(&SECOND_SUBSCRIBER);
     let capture = Capture::default();
     let subscriber = tracing_subscriber::fmt()
         .with_writer(capture.clone())
