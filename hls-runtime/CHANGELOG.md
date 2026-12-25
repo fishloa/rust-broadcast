@@ -10,6 +10,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (a pair of sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
+### Fixed
+
+- An older copy of a live playlist, a whole window behind and dated by `EXT-X-PROGRAM-DATE-TIME`, is never played however many reloads return it (#5193). The first one was skipped, but it then became the view the next was compared with, so a second one was delivered behind the media already played.
+- An origin that restarts with an earlier date and lower Media Sequence Numbers is joined again with an `Output::Discontinuity`, once its playlist has moved on by three segments (#5193). It was played from its second reload with no discontinuity.
+
 ## [0.18.2] - 2026-12-19
 ### Changed
 
