@@ -68,21 +68,25 @@ enum Job {
     /// Start a streamed segment (P3b).
     Begin {
         kind: dash_runtime::ingest::ObjectKind,
+        upload: u64,
         resp: oneshot::Sender<Result<(), SessionError>>,
     },
     /// One body frame of an in-progress segment.
     Chunk {
         rep_id: String,
+        upload: u64,
         bytes: Bytes,
         resp: oneshot::Sender<Result<(), SessionError>>,
     },
     /// Finalise an in-progress segment.
     Finish {
         rep_id: String,
+        upload: u64,
         resp: oneshot::Sender<Result<(), SessionError>>,
     },
-    /// Discard the partial remainder of an in-progress segment (fire-and-forget).
-    Abort { rep_id: String },
+    /// Discard the partial remainder of one upload; a newer upload of the same
+    /// representation is left alone.
+    Abort { rep_id: String, upload: u64 },
 }
 
 /// The outcome of awaiting a pump reply.
@@ -113,19 +117,59 @@ async fn wait_reply<T>(
     }
 }
 
-/// Relinquishes an in-progress segment handle when the handler future is
-/// dropped before `Finish` (a publisher disconnect mid-PUT).
+/// The open uploads of the pump, one per representation, each under the id of
+/// the request that began it.
+struct Uploads<H> {
+    open: std::collections::HashMap<String, (u64, H)>,
+}
+
+impl<H> Uploads<H> {
+    fn new() -> Self {
+        Self {
+            open: std::collections::HashMap::new(),
+        }
+    }
+
+    fn is_open(&self, rep_id: &str) -> bool {
+        self.open.contains_key(rep_id)
+    }
+
+    fn insert(&mut self, rep_id: String, upload: u64, handle: H) {
+        self.open.insert(rep_id, (upload, handle));
+    }
+
+    fn get_mut(&mut self, rep_id: &str, upload: u64) -> Option<&mut H> {
+        match self.open.get_mut(rep_id) {
+            Some((id, handle)) if *id == upload => Some(handle),
+            _ => None,
+        }
+    }
+
+    fn take(&mut self, rep_id: &str, upload: u64) -> Option<H> {
+        match self.open.get(rep_id) {
+            Some((id, _)) if *id == upload => self.open.remove(rep_id).map(|(_, h)| h),
+            _ => None,
+        }
+    }
+}
+
+/// Relinquishes an upload when the handler future ends before `Finish` was
+/// answered: dropped (a publisher disconnect), or timed out waiting for the pump.
+/// Made before `Begin` is queued, so no window is left between queueing and
+/// the reply.
 struct SegmentGuard {
     tx: mpsc::Sender<Job>,
     rep_id: String,
+    upload: u64,
     armed: bool,
 }
 
 impl SegmentGuard {
-    fn new(tx: mpsc::Sender<Job>, rep_id: String) -> Self {
+    fn new(tx: mpsc::Sender<Job>, rep_id: String, upload: u64) -> Self {
         Self {
             tx,
             rep_id,
+            upload,
             armed: true,
         }
     }
@@ -138,9 +182,18 @@ impl SegmentGuard {
 impl Drop for SegmentGuard {
     fn drop(&mut self) {
         if self.armed {
-            let _ = self.tx.try_send(Job::Abort {
+            let job = Job::Abort {
                 rep_id: self.rep_id.clone(),
-            });
+                upload: self.upload,
+            };
+            if let Err(mpsc::error::TrySendError::Full(job)) = self.tx.try_send(job)
+                && let Ok(runtime) = tokio::runtime::Handle::try_current()
+            {
+                let tx = self.tx.clone();
+                runtime.spawn(async move {
+                    let _ = tx.send(job).await;
+                });
+            }
         }
     }
 }
@@ -465,6 +518,7 @@ struct HandlerState {
     max_buffered_object_bytes: usize,
     buffered_budget: Arc<Semaphore>,
     body_timeout: Option<tokio::time::Duration>,
+    next_upload: Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// Serves the DASH-IF ingest route until the listener fails or the host abandons the task.
@@ -499,8 +553,7 @@ pub async fn run_dashif_ingest(
         let mut progress = DriverProgress::new();
         let mut rx = rx;
         // In-progress segment handles keyed by representation id (P3b).
-        let mut handles: std::collections::HashMap<String, dash_runtime::ingest::SegmentHandle> =
-            std::collections::HashMap::new();
+        let mut handles: Uploads<dash_runtime::ingest::SegmentHandle> = Uploads::new();
         while let Some(job) = rx.recv().await {
             match job {
                 Job::Whole { kind, bytes, resp } => {
@@ -523,7 +576,11 @@ pub async fn run_dashif_ingest(
                         .await;
                     let _ = resp.send(result);
                 }
-                Job::Begin { kind, resp } => {
+                Job::Begin {
+                    kind,
+                    upload,
+                    resp,
+                } => {
                     let rep_id = match &kind {
                         dash_runtime::ingest::ObjectKind::Segment {
                             representation_id, ..
@@ -535,7 +592,7 @@ pub async fn run_dashif_ingest(
                             continue;
                         }
                     };
-                    if handles.contains_key(&rep_id) {
+                    if handles.is_open(&rep_id) {
                         let _ = resp.send(Err(SessionError::Ingest(
                             dash_runtime::ingest::IngestError::SegmentInProgress,
                         )));
@@ -553,7 +610,7 @@ pub async fn run_dashif_ingest(
                         .begin_segment(&rep_id, number, time);
                     match res {
                         Ok(h) => {
-                            handles.insert(rep_id, h);
+                            handles.insert(rep_id, upload, h);
                             if let Some(g) = driver.session().inner.grouping() {
                                 *grouping_pump.lock() = Some(g);
                             }
@@ -580,10 +637,11 @@ pub async fn run_dashif_ingest(
                 }
                 Job::Chunk {
                     rep_id,
+                    upload,
                     bytes,
                     resp,
                 } => {
-                    let h = match handles.get_mut(&rep_id) {
+                    let h = match handles.get_mut(&rep_id, upload) {
                         Some(h) => h,
                         None => {
                             let _ = resp.send(Err(SessionError::Ingest(
@@ -607,8 +665,12 @@ pub async fn run_dashif_ingest(
                         .await;
                     let _ = resp.send(res);
                 }
-                Job::Finish { rep_id, resp } => {
-                    let h = handles.remove(&rep_id);
+                Job::Finish {
+                    rep_id,
+                    upload,
+                    resp,
+                } => {
+                    let h = handles.take(&rep_id, upload);
                     let res = match h {
                         Some(h) => driver.session_mut().inner.finish_segment(h),
                         None => Err(SessionError::Ingest(
@@ -629,8 +691,8 @@ pub async fn run_dashif_ingest(
                         .await;
                     let _ = resp.send(res);
                 }
-                Job::Abort { rep_id } => {
-                    if let Some(h) = handles.remove(&rep_id)
+                Job::Abort { rep_id, upload } => {
+                    if let Some(h) = handles.take(&rep_id, upload)
                         && let Err(error) = driver.session_mut().inner.abort_segment(h)
                     {
                         tracing::warn!(%error, "dashif-ingest: aborted segment refused");
@@ -649,6 +711,7 @@ pub async fn run_dashif_ingest(
         max_buffered_object_bytes: route.ingest.max_buffered_object_bytes,
         buffered_budget: Arc::new(Semaphore::new(route.ingest.buffered_budget_bytes)),
         body_timeout: route.body_timeout,
+        next_upload: Arc::new(std::sync::atomic::AtomicU64::new(0)),
     };
 
     let app = Router::new().fallback(dashif_handler).with_state(state);
@@ -780,11 +843,17 @@ async fn dashif_handler(
         let tx = state.tx.clone();
         // Begin (wait for its Result).
         let (btx, brx) = oneshot::channel();
+        let upload = state
+            .next_upload
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let begin_job = Job::Begin {
             kind: kind.clone(),
+            upload,
             resp: btx,
         };
+        let mut guard = SegmentGuard::new(tx.clone(), rep_id.clone(), upload);
         let begin = if tx.try_send(begin_job).is_err() {
+            guard.disarm();
             Some(
                 (
                     StatusCode::SERVICE_UNAVAILABLE,
@@ -796,22 +865,28 @@ async fn dashif_handler(
         } else {
             match wait_reply(brx, timeout).await {
                 Reply::Got(Ok(())) => None,
-                Reply::Got(Err(SessionError::Ingest(e))) => Some(e.status().into_response()),
+                Reply::Got(Err(SessionError::Ingest(e))) => {
+                    guard.disarm();
+                    Some(e.status().into_response())
+                }
                 Reply::Got(Err(SessionError::Demux(_))) => {
+                    guard.disarm();
                     Some(StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response())
                 }
-                Reply::Got(Err(_)) => Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
+                Reply::Got(Err(_)) => {
+                    guard.disarm();
+                    Some(StatusCode::INTERNAL_SERVER_ERROR.into_response())
+                }
                 Reply::Timeout => Some(StatusCode::REQUEST_TIMEOUT.into_response()),
                 Reply::Closed => Some(StatusCode::INTERNAL_SERVER_ERROR.into_response()),
             }
         };
         if let Some(refusal) = begin {
+            drop(guard);
             let mut body = std::pin::pin!(req.into_body());
             discard_refused_body(body.as_mut()).await;
             return refusal;
         }
-        let mut guard = SegmentGuard::new(tx.clone(), rep_id.clone());
-
         // Stream the body frame by frame.
         let max = state.max_object_bytes;
         let mut body = std::pin::pin!(req.into_body());
@@ -852,6 +927,7 @@ async fn dashif_handler(
                 let (ctx, crx) = oneshot::channel();
                 let chunk_job = Job::Chunk {
                     rep_id: rep_id.clone(),
+                    upload,
                     bytes: data,
                     resp: ctx,
                 };
@@ -895,6 +971,7 @@ async fn dashif_handler(
         let (ftx, frx) = oneshot::channel();
         let finish_job = Job::Finish {
             rep_id: rep_id.clone(),
+            upload,
             resp: ftx,
         };
         if tx.try_send(finish_job).is_err() {
@@ -1091,6 +1168,7 @@ mod tests {
             max_buffered_object_bytes: 1 << 20,
             buffered_budget: ample(),
             body_timeout,
+            next_upload: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         }
     }
 
@@ -1129,7 +1207,7 @@ mod tests {
         let _ = task.await;
         drop(resp);
 
-        let Job::Abort { rep_id } =
+        let Job::Abort { rep_id, .. } =
             tokio::time::timeout(tokio::time::Duration::from_secs(5), rx.recv())
                 .await
                 .expect("abort observed")
@@ -1169,7 +1247,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
         drop(resp);
 
-        let Job::Abort { rep_id } =
+        let Job::Abort { rep_id, .. } =
             tokio::time::timeout(tokio::time::Duration::from_secs(5), rx.recv())
                 .await
                 .expect("abort observed")
@@ -1178,6 +1256,205 @@ mod tests {
             panic!("expected Abort");
         };
         assert_eq!(rep_id, "v1");
+    }
+
+    fn apply(open: &mut Uploads<()>, job: Job) {
+        match job {
+            Job::Begin { kind, upload, resp } => {
+                let dash_runtime::ingest::ObjectKind::Segment { representation_id, .. } = kind
+                else {
+                    panic!("a segment");
+                };
+                if open.is_open(&representation_id) {
+                    let _ = resp.send(Err(SessionError::Ingest(
+                        dash_runtime::ingest::IngestError::SegmentInProgress,
+                    )));
+                } else {
+                    open.insert(representation_id, upload, ());
+                    let _ = resp.send(Ok(()));
+                }
+            }
+            Job::Chunk {
+                rep_id,
+                upload,
+                resp,
+                ..
+            } => {
+                let _ = resp.send(match open.get_mut(&rep_id, upload) {
+                    Some(()) => Ok(()),
+                    None => Err(SessionError::Ingest(
+                        dash_runtime::ingest::IngestError::Internal,
+                    )),
+                });
+            }
+            Job::Finish {
+                rep_id,
+                upload,
+                resp,
+            } => {
+                let _ = resp.send(match open.take(&rep_id, upload) {
+                    Some(()) => Ok(()),
+                    None => Err(SessionError::Ingest(
+                        dash_runtime::ingest::IngestError::Internal,
+                    )),
+                });
+            }
+            Job::Abort { rep_id, upload } => {
+                open.take(&rep_id, upload);
+            }
+            Job::Whole { .. } => panic!("no whole object"),
+        }
+    }
+
+    async fn next_job(rx: &mut mpsc::Receiver<Job>) -> Job {
+        tokio::time::timeout(tokio::time::Duration::from_secs(5), rx.recv())
+            .await
+            .expect("a job arrives")
+            .expect("channel open")
+    }
+
+    async fn settle() {
+        for _ in 0..16 {
+            tokio::task::yield_now().await;
+        }
+    }
+
+    /// An abort of an older upload leaves the newer upload of the same
+    /// representation open.
+    #[test]
+    fn an_abort_releases_only_its_own_upload() {
+        let mut open = Uploads::new();
+        open.insert("v1".to_string(), 2, ());
+        assert!(open.take("v1", 1).is_none());
+        assert!(open.is_open("v1"));
+        assert!(open.get_mut("v1", 1).is_none());
+        assert!(open.take("v1", 2).is_some());
+        assert!(!open.is_open("v1"));
+    }
+
+    /// Cancelled while `Begin` is queued and the pump has not run.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_dropped_while_begin_is_queued_leaves_nothing_open() {
+        let (tx, mut rx) = mpsc::channel::<Job>(CHANNEL_CAPACITY);
+        let state = handler_state(tx, None);
+        let task = tokio::spawn(async move {
+            dashif_handler(State(state), segment_request())
+                .await
+                .into_response()
+        });
+        settle().await;
+        task.abort();
+        let _ = task.await;
+
+        let mut open = Uploads::new();
+        while let Ok(job) = rx.try_recv() {
+            apply(&mut open, job);
+        }
+        assert!(!open.is_open("v1"));
+    }
+
+    /// Begin accepted by the pump and answered, then the request is dropped
+    /// before the handler reads the answer.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_request_dropped_after_begin_was_accepted_leaves_nothing_open() {
+        let (tx, mut rx) = mpsc::channel::<Job>(CHANNEL_CAPACITY);
+        let state = handler_state(tx, None);
+        let task = tokio::spawn(async move {
+            dashif_handler(State(state), segment_request())
+                .await
+                .into_response()
+        });
+        let mut open = Uploads::new();
+        apply(&mut open, next_job(&mut rx).await);
+        assert!(open.is_open("v1"));
+        task.abort();
+        let _ = task.await;
+        apply(&mut open, next_job(&mut rx).await);
+        assert!(!open.is_open("v1"));
+    }
+
+    /// The reply to Begin takes longer than the body deadline: the 408 must
+    /// also release the upload the pump starts later.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_begin_that_times_out_leaves_nothing_open() {
+        let (tx, mut rx) = mpsc::channel::<Job>(CHANNEL_CAPACITY);
+        let state = handler_state(tx, Some(tokio::time::Duration::from_millis(50)));
+        let task = tokio::spawn(async move {
+            dashif_handler(State(state), segment_request())
+                .await
+                .into_response()
+        });
+        let begin = next_job(&mut rx).await;
+        let response = task.await.expect("handler joins");
+        assert_eq!(response.status(), StatusCode::REQUEST_TIMEOUT);
+
+        let mut open = Uploads::new();
+        apply(&mut open, begin);
+        assert!(open.is_open("v1"));
+        apply(&mut open, next_job(&mut rx).await);
+        assert!(!open.is_open("v1"));
+    }
+
+    /// The queue is full when the request ends: the abort waits for room
+    /// instead of being dropped.
+    #[tokio::test(flavor = "current_thread")]
+    async fn an_abort_met_by_a_full_queue_is_still_delivered() {
+        let (tx, mut rx) = mpsc::channel::<Job>(1);
+        let state = handler_state(tx.clone(), None);
+        let task = tokio::spawn(async move {
+            dashif_handler(State(state), segment_request())
+                .await
+                .into_response()
+        });
+        let mut open = Uploads::new();
+        apply(&mut open, next_job(&mut rx).await);
+        let chunk = next_job(&mut rx).await;
+        tx.try_send(Job::Abort {
+            rep_id: "other".to_string(),
+            upload: u64::MAX,
+        })
+        .expect("room for one");
+        task.abort();
+        let _ = task.await;
+        settle().await;
+        apply(&mut open, chunk);
+        apply(&mut open, next_job(&mut rx).await);
+        apply(&mut open, next_job(&mut rx).await);
+        assert!(!open.is_open("v1"));
+    }
+
+    /// A late abort of a cancelled upload does not release the upload that
+    /// replaced it.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_late_abort_leaves_the_next_upload_open() {
+        let (tx, mut rx) = mpsc::channel::<Job>(CHANNEL_CAPACITY);
+        let state = handler_state(tx, None);
+        let first = {
+            let state = state.clone();
+            tokio::spawn(async move {
+                dashif_handler(State(state), segment_request())
+                    .await
+                    .into_response()
+            })
+        };
+        let mut open = Uploads::new();
+        apply(&mut open, next_job(&mut rx).await);
+        let chunk = next_job(&mut rx).await;
+        first.abort();
+        let _ = first.await;
+        let late_abort = next_job(&mut rx).await;
+        open.take("v1", 0);
+        let second = tokio::spawn(async move {
+            dashif_handler(State(state), segment_request())
+                .await
+                .into_response()
+        });
+        apply(&mut open, next_job(&mut rx).await);
+        assert!(open.is_open("v1"));
+        drop(chunk);
+        apply(&mut open, late_abort);
+        assert!(open.is_open("v1"), "the newer upload survives");
+        second.abort();
     }
 
     const DAMAGE_ROUTE: &str = "dashif-ingest-damage-probe";
