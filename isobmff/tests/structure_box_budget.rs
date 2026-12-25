@@ -465,6 +465,8 @@ fn inject_skip(level: &[u8], path: &[(&[u8; 4], usize)], add: &[u8], n: usize) -
 
 const SINF_UNKNOWN_CHILDREN: usize = 64;
 
+type EntryRow<'a> = (&'a str, &'a str, Vec<(&'a [u8; 4], usize)>, Vec<u8>, usize);
+
 fn moov_with(file: &[u8], path: &[(&[u8; 4], usize)], add: &[u8], n: usize) -> Vec<u8> {
     let mut out = Vec::new();
     for (kind, bytes) in kids(file) {
@@ -504,7 +506,7 @@ fn children_of_a_sample_entry_are_counted_in_the_budget() {
     let opus = "mp4/frag/opus.frag.mp4";
     let mut stsd = entry_path(b"avc1", 78);
     stsd.pop();
-    let rows: Vec<(&str, &str, Vec<(&[u8; 4], usize)>, Vec<u8>, usize)> = vec![
+    let rows: Vec<EntryRow> = vec![
         (
             "avc1 + unknown",
             video,
