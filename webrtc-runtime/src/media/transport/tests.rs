@@ -3062,11 +3062,13 @@ fn media_follows_a_new_nomination_and_nothing_less() {
 fn a_nomination_during_the_handshake_moves_the_handshake() {
     let mut pair = loopback_pair();
     let mut now = test_now();
+    let mut flights = 0;
     for _ in 0..100 {
         while let Some(d) = pair.a.poll_transmit() {
+            flights += usize::from(d.bytes[0] >= DEMUX_DTLS_MIN);
             pair.b.handle_datagram(pair.a_addr, &d.bytes, now).unwrap();
         }
-        if pair.b.dtls.get_connections_keys().next().is_some() {
+        if flights >= 2 {
             break;
         }
         while let Some(d) = pair.b.poll_transmit() {
@@ -3076,7 +3078,10 @@ fn a_nomination_during_the_handshake_moves_the_handshake() {
         pair.a.on_deadline(now);
         pair.b.on_deadline(now);
     }
-    assert!(pair.b.dtls.get_connections_keys().next().is_some());
+    assert_eq!(flights, 2, "B has the ClientHello with its cookie");
+    while let Some(d) = pair.b.poll_transmit() {
+        pair.a.handle_datagram(pair.b_addr, &d.bytes, now).unwrap();
+    }
     assert!(pair.b.srtp_write.is_none(), "the handshake is not over");
     let second: SocketAddr = "127.0.0.1:58012".parse().unwrap();
     for _ in 0..2 {
