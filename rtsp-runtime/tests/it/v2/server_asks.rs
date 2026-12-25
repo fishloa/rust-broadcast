@@ -1619,6 +1619,9 @@ fn a_redirection_that_was_never_written_is_taken_back() {
         let mut taken: Vec<_> = (0..4).filter_map(|_| take(&mut bench)).collect();
         // The 100 is taken, so the next one is due in its time.
         bench.wait(LONG);
+        taken.extend(take(&mut bench));
+        // The notice has its time from now, and not from the write behind it.
+        bench.wait(LONG / 2);
         taken.extend(core::iter::from_fn(|| take(&mut bench)));
         let frame = |text: &str| format!("$\0\0\u{3}{text}");
         let wanted = [
@@ -1630,9 +1633,8 @@ fn a_redirection_that_was_never_written_is_taken_back() {
             "RTSP/2.0",
         ];
         assert_eq!(taken, wanted);
-        // The one that was asked for later has its time from now.
         bench.server.mark_alive(session, bench.now).unwrap();
-        bench.wait(RESPONSE_TIMEOUT - MOMENT);
+        bench.wait(RESPONSE_TIMEOUT - LONG / 2 - MOMENT);
         assert_eq!(unanswered(&bench.events()), []);
         bench.wait(MOMENT);
         let late = unanswered(&bench.events());
