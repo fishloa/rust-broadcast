@@ -71,6 +71,8 @@ impl SdpDescription {
     /// # Errors
     ///
     /// [`crate::Error::InvalidSdp`] when `sdp` is not a session description.
+    ///
+    /// Takes no limit: for bytes from outside use [`parse_limited`](Self::parse_limited).
     pub fn parse(sdp: &str) -> crate::Result<Self> {
         let session = sdp_types::Session::parse(sdp.as_bytes()).map_err(|e| {
             crate::Error::InvalidSdp(crate::error::SdpParseError::Parse(e.to_string()))
@@ -83,6 +85,24 @@ impl SdpDescription {
                 .map(media_from_wire)
                 .collect::<crate::Result<_>>()?,
         })
+    }
+
+    /// Parses `sdp` when it is at most `max_bytes` long, before any of it is read.
+    ///
+    /// # Errors
+    ///
+    /// [`crate::Error::InvalidSdp`] with [`SdpParseError::TooLarge`](crate::error::SdpParseError::TooLarge)
+    /// over the limit, and as for [`parse`](Self::parse).
+    pub fn parse_limited(sdp: &str, max_bytes: usize) -> crate::Result<Self> {
+        if sdp.len() > max_bytes {
+            return Err(crate::Error::InvalidSdp(
+                crate::error::SdpParseError::TooLarge {
+                    limit: max_bytes,
+                    size: sdp.len(),
+                },
+            ));
+        }
+        Self::parse(sdp)
     }
 
     /// The first session-level attribute called `name`: `Some(None)` for a property,
@@ -229,6 +249,32 @@ pub fn resolve_control(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parse_limited_refuses_an_sdp_over_the_limit_before_reading_it() {
+        let sdp = "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=video 0 RTP/AVP 96\r\n";
+        assert!(SdpDescription::parse_limited(sdp, sdp.len()).is_ok());
+        assert!(matches!(
+            SdpDescription::parse_limited(sdp, sdp.len() - 1),
+            Err(crate::Error::InvalidSdp(
+                crate::error::SdpParseError::TooLarge { limit, size }
+            )) if limit == sdp.len() - 1 && size == sdp.len()
+        ));
+    }
+
+    #[test]
+    fn each_profile_allows_at_least_twenty_times_the_largest_real_sdp() {
+        const LARGEST_FIXTURE: usize = 502;
+        for profile in [
+            broadcast_core::Profile::Embedded,
+            broadcast_core::Profile::Device,
+            broadcast_core::Profile::Server,
+            broadcast_core::Profile::Headend,
+        ] {
+            let limit = crate::RtspLimits::for_profile(profile).max_sdp_bytes;
+            assert!(limit >= 20 * LARGEST_FIXTURE, "{profile:?}");
+        }
+    }
     use url::Url;
 
     /// A media description built from a payload format's own attributes

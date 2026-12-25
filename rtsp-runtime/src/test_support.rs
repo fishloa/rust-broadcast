@@ -9,6 +9,7 @@ pub(crate) fn limits() -> RtspLimits {
         max_head_bytes: 64 * 1024,
         max_message_bytes: 2 * 1024 * 1024,
         max_inbound_bytes: 1024 * 1024,
+        max_sdp_bytes: 1024 * 1024,
         max_pending_requests: 64,
         max_session_warnings: 16,
         min_keepalive_interval: Duration::from_secs(1),

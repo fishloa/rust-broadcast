@@ -92,6 +92,24 @@ pub struct Limits {
     /// Maximum top-level boxes the item reader records for a byte-exact
     /// re-emit.
     pub max_top_level_boxes: u64,
+    /// Maximum boxes typed or kept in one top-level structure (`moov` or
+    /// `moof`), counted over every nesting level of its containers (`trak`,
+    /// `mdia`, `minf`, `stbl`, `mvex`, `udta`, `meta`, `traf`, `iprp`, `ipco`, ...), the
+    /// sample entries of `stsd` and their children included, and
+    /// including children kept opaque, so many tracks with many children each
+    /// cannot multiply it.
+    ///
+    /// The count is taken before anything of a child is typed or kept: a
+    /// child of the structure whose boxes do not fit in what is left is
+    /// skipped whole, and its heap is never allocated. A best-effort read
+    /// reports the skipped children as one
+    /// [`DamageKind::LimitReached`](broadcast_core::damage::DamageKind) with
+    /// the number of boxes skipped, and the children before it still play; a
+    /// strict read and a direct
+    /// [`MovieBox::parse_with`](crate::init_segment::MovieBox) are
+    /// [`Error::LimitExceeded`](crate::Error). A rewrite of a best-effort read
+    /// does not contain the skipped children.
+    pub max_structure_boxes: u32,
 }
 
 impl Limits {
@@ -126,6 +144,7 @@ pub(crate) const TEST_LIMITS: Limits = Limits {
     max_resync_scan_bytes: 1 << 30,
     max_mdat_ranges_per_fragment: 1 << 20,
     max_top_level_boxes: 1 << 20,
+    max_structure_boxes: 1 << 20,
 };
 
 /// Every profile walks 16 levels, deeper than any real box tree.
@@ -234,6 +253,14 @@ const PRESET_MAX_TOP_LEVEL_BOXES_DEVICE: u64 = 1 << 20;
 const PRESET_MAX_TOP_LEVEL_BOXES_SERVER: u64 = 1 << 20;
 /// Headend: 1 048 576 top-level boxes, the packager's value.
 const PRESET_MAX_TOP_LEVEL_BOXES_HEADEND: u64 = 1 << 20;
+/// Embedded: 4096 boxes in one `moov` or `moof`. The busiest fixture holds 131, and the most expensive box measured (an unknown child of `stbl`) costs about 450 bytes of heap, so a full structure costs under 2 MB.
+const PRESET_MAX_STRUCTURE_BOXES_EMBEDDED: u32 = 1 << 12;
+/// Device: 32 768 boxes, under 15 MB of heap at 450 bytes a box.
+const PRESET_MAX_STRUCTURE_BOXES_DEVICE: u32 = 1 << 15;
+/// Server: 131 072 boxes, under 60 MB of heap at 450 bytes a box.
+const PRESET_MAX_STRUCTURE_BOXES_SERVER: u32 = 1 << 17;
+/// Headend: 524 288 boxes, under 240 MB of heap at 450 bytes a box.
+const PRESET_MAX_STRUCTURE_BOXES_HEADEND: u32 = 1 << 19;
 
 impl Limits {
     /// The [`broadcast_core::Profile`] preset: every field is a documented constant of
@@ -317,6 +344,12 @@ impl Limits {
                 PRESET_MAX_TOP_LEVEL_BOXES_DEVICE,
                 PRESET_MAX_TOP_LEVEL_BOXES_SERVER,
                 PRESET_MAX_TOP_LEVEL_BOXES_HEADEND,
+            ),
+            max_structure_boxes: profile.select(
+                PRESET_MAX_STRUCTURE_BOXES_EMBEDDED,
+                PRESET_MAX_STRUCTURE_BOXES_DEVICE,
+                PRESET_MAX_STRUCTURE_BOXES_SERVER,
+                PRESET_MAX_STRUCTURE_BOXES_HEADEND,
             ),
         }
     }
@@ -445,6 +478,13 @@ impl Limits {
         self.max_top_level_boxes = max_top_level_boxes;
         self
     }
+
+    /// Replace [`Self::max_structure_boxes`].
+    #[must_use]
+    pub const fn with_max_structure_boxes(mut self, max_structure_boxes: u32) -> Self {
+        self.max_structure_boxes = max_structure_boxes;
+        self
+    }
 }
 
 #[cfg(test)]
@@ -518,6 +558,10 @@ mod limits_presets {
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_EMBEDDED,
                 "max_top_level_boxes"
             );
+            assert_eq!(
+                limits.max_structure_boxes, PRESET_MAX_STRUCTURE_BOXES_EMBEDDED,
+                "max_structure_boxes"
+            );
         }
         {
             let limits = Limits::for_profile(Profile::Device);
@@ -582,6 +626,10 @@ mod limits_presets {
             assert_eq!(
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_DEVICE,
                 "max_top_level_boxes"
+            );
+            assert_eq!(
+                limits.max_structure_boxes, PRESET_MAX_STRUCTURE_BOXES_DEVICE,
+                "max_structure_boxes"
             );
         }
         {
@@ -648,6 +696,10 @@ mod limits_presets {
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_SERVER,
                 "max_top_level_boxes"
             );
+            assert_eq!(
+                limits.max_structure_boxes, PRESET_MAX_STRUCTURE_BOXES_SERVER,
+                "max_structure_boxes"
+            );
         }
         {
             let limits = Limits::for_profile(Profile::Headend);
@@ -712,6 +764,10 @@ mod limits_presets {
             assert_eq!(
                 limits.max_top_level_boxes, PRESET_MAX_TOP_LEVEL_BOXES_HEADEND,
                 "max_top_level_boxes"
+            );
+            assert_eq!(
+                limits.max_structure_boxes, PRESET_MAX_STRUCTURE_BOXES_HEADEND,
+                "max_structure_boxes"
             );
         }
     }
@@ -782,6 +838,11 @@ mod limits_presets {
         assert!(
             v.windows(2).all(|w| w[0] <= w[1]),
             "max_top_level_boxes: {v:?}"
+        );
+        let v = Profile::ALL.map(|p| Limits::for_profile(p).max_structure_boxes);
+        assert!(
+            v.windows(2).all(|w| w[0] <= w[1]),
+            "max_structure_boxes: {v:?}"
         );
     }
 
@@ -1881,5 +1942,14 @@ mod limits_presets {
                 "max_mdat_ranges_per_fragment"
             );
         }
+    }
+
+    #[test]
+    fn structure_boxes_setter_changes_only_its_field() {
+        let base = Limits::for_profile(Profile::Server);
+        let changed = base.with_max_structure_boxes(3);
+        assert_eq!(changed.max_structure_boxes, 3);
+        assert_eq!(changed.max_items, base.max_items);
+        assert_eq!(changed.max_top_level_boxes, base.max_top_level_boxes);
     }
 }
