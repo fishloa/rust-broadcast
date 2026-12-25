@@ -80,12 +80,23 @@ mod rtmp_mediamtx;
 mod rtmp_pull;
 mod rtp_sdp;
 mod rtsp;
+#[cfg(feature = "rtsp2")]
+mod rtsp2_faults;
+#[cfg(feature = "rtsp2")]
+mod rtsp2_gstreamer;
+#[cfg(feature = "rtsp2")]
+mod rtsp2_mediamtx;
+#[cfg(feature = "rtsp2")]
+mod rtsp2_pause;
+#[cfg(feature = "rtsp2")]
+mod rtsp2_session;
 mod rtsp_avsync;
 mod rtsp_chunking;
 mod rtsp_clock_offset;
 mod rtsp_dts;
 mod rtsp_playout;
 mod rtsp_pull_golden;
+mod rtsp_wire_transcript;
 mod rtsp_zero_duration;
 mod segment_inactivity;
 mod send_sync;

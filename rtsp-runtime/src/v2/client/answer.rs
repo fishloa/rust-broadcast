@@ -2,19 +2,19 @@
 //! never a failure.
 
 use broadcast_core::damage::Damage;
-use rtsp_types::Response;
 use rtsp_types::headers::{self, HeaderName as WireName};
+use rtsp_types::{Response, Version};
 use url::Url;
 
 use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
 use crate::v2::{
-    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, RetryAfter, RtpInfo,
-    Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
+    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, Reading, RetryAfter,
+    RtpInfo, Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
     Unsupported,
 };
-use crate::{Method, StatusCode};
+use crate::{Method, RtpInfoEntry, StatusCode};
 
 /// The final answer to a request (RFC 7826 §8). A header the server left out, or wrote so that it
 /// cannot be used, is `None`; [`Event::Damage`](super::Event::Damage) says which it was, as far as
@@ -39,9 +39,11 @@ pub struct Answer {
     scale: Option<Scale>,
     speed: Option<Speed>,
     rtp_info: Option<RtpInfo>,
+    rtp_info_1_0: Vec<RtpInfoEntry>,
     request_uri: Url,
     base: Url,
     content_type: Option<String>,
+    challenge: Option<String>,
     body: Vec<u8>,
 }
 
@@ -73,6 +75,18 @@ impl Answer {
         };
         let session = reader.value(HeaderName::Session, Session::parse);
         let closes = reader.closes();
+        let rtp_info_1_0 = reader
+            .text(&headers::RTP_INFO)
+            .filter(|text| text.len() <= limits.max_value_bytes)
+            .filter(|text| RtpInfo::parse(*text, limits, Reading::BestEffort).is_err())
+            .map(|text| {
+                let response = Response::builder(Version::V1_0, rtsp_types::StatusCode::Ok)
+                    .header(headers::RTP_INFO, text)
+                    .build(Vec::new());
+                RtpInfoEntry::read(&response)
+            })
+            .filter(|entries| entries.len() <= limits.max_list_items)
+            .unwrap_or_default();
         let answer = Answer {
             status,
             reason: response.reason_phrase().to_owned(),
@@ -96,10 +110,18 @@ impl Answer {
             seek_style: reader.value(HeaderName::SeekStyle, SeekStyle::parse),
             scale: reader.value(HeaderName::Scale, Scale::parse),
             speed: reader.value(HeaderName::Speed, Speed::parse),
-            rtp_info: reader.value(HeaderName::RtpInfo, RtpInfo::parse),
+            rtp_info: match rtp_info_1_0[..] {
+                [] => reader.value(HeaderName::RtpInfo, RtpInfo::parse),
+                _ => None,
+            },
+            rtp_info_1_0,
             request_uri: request_uri.clone(),
             base,
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
+            challenge: reader
+                .text(&headers::WWW_AUTHENTICATE)
+                .filter(|_| status == StatusCode::Unauthorized)
+                .map(str::to_owned),
             body: Vec::new(),
         };
         answer.report_missing(method, &mut reader);
@@ -269,6 +291,13 @@ impl Answer {
         self.rtp_info.as_ref()
     }
 
+    /// The same in the form of RFC 2326 §12.33, which GStreamer's server writes in 2.0 too. Empty when
+    /// [`rtp_info`](Self::rtp_info) could be read.
+    #[must_use]
+    pub fn rtp_info_1_0(&self) -> &[RtpInfoEntry] {
+        &self.rtp_info_1_0
+    }
+
     /// The URI of the request.
     #[must_use]
     pub const fn request_uri(&self) -> &Url {
@@ -282,6 +311,12 @@ impl Answer {
     pub fn control_uri(&self, control: Option<&str>) -> Option<Url> {
         let uri = resolve_control(&self.request_uri, &self.base, control.map(str::trim))?;
         Url::parse(&uri).ok()
+    }
+
+    /// The `WWW-Authenticate` line of a 401, as written: what an answer to it is built from.
+    #[must_use]
+    pub fn www_authenticate(&self) -> Option<&str> {
+        self.challenge.as_deref()
     }
 
     /// The format of the body, as written.

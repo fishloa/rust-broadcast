@@ -1966,6 +1966,17 @@ impl SourceTuning {
 }
 
 impl Config {
+    /// Replace [`Self::rtsp_version`].
+    #[cfg(feature = "rtsp2")]
+    #[must_use]
+    pub const fn with_rtsp_version(
+        mut self,
+        rtsp_version: crate::rtsp_version::RtspVersionPolicy,
+    ) -> Self {
+        self.rtsp_version = rtsp_version;
+        self
+    }
+
     /// A complete session configuration for `source` at `profile`. The profile
     /// chooses the sizes and waits; `source` only selects the source kind, so a
     /// caller still replaces any field through the public setters and fields.

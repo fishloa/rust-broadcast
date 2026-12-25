@@ -60,7 +60,7 @@ run() {
     fi
 }
 
-each_feature_alone=(broadcast-bitstream multimux rtsp-runtime transmux)
+each_feature_alone=(broadcast-bitstream broadcast-client multimux rtsp-runtime transmux)
 
 # A binary-only member (dvb-tools, multimux-cli) has no library to check, and
 # its `default` features are the ones it ships with; it is skipped rather than
