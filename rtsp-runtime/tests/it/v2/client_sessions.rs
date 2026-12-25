@@ -766,7 +766,10 @@ fn rtp_info_in_the_form_of_1_0_is_read_beside_the_typed_one() {
             200,
             &format!("Session: abcdefgh12\nRTP-Info: {value}"),
         );
-        let answer = host.events().into_iter().find_map(|event| match event {
+        let events = host.events();
+        let is_report = |e: &Event| matches!(e, Event::Damage(d) if d.what() == "RTP-Info");
+        assert_eq!(events.iter().any(is_report), value == "junk", "{value}");
+        let answer = events.into_iter().find_map(|event| match event {
             Event::Response { answer, .. } => Some(answer),
             _ => None,
         });

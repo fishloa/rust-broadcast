@@ -10,8 +10,8 @@ use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
 use crate::v2::{
-    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, RetryAfter, RtpInfo,
-    Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
+    AcceptRanges, Date, HeaderLimits, HeaderName, MediaProperties, MediaRange, Reading, RetryAfter,
+    RtpInfo, Scale, SeekStyle, Session, Speed, Supported, TimeRange, TransportOffer, TransportSpec,
     Unsupported,
 };
 use crate::{Method, RtpInfoEntry, StatusCode};
@@ -75,6 +75,16 @@ impl Answer {
         };
         let session = reader.value(HeaderName::Session, Session::parse);
         let closes = reader.closes();
+        let rtp_info_1_0 = reader
+            .text(&headers::RTP_INFO)
+            .filter(|text| RtpInfo::parse((*text).to_owned(), limits, Reading::BestEffort).is_err())
+            .map(|text| {
+                let response = Response::builder(Version::V1_0, rtsp_types::StatusCode::Ok)
+                    .header(headers::RTP_INFO, text)
+                    .build(Vec::new());
+                RtpInfoEntry::read(&response)
+            })
+            .unwrap_or_default();
         let answer = Answer {
             status,
             reason: response.reason_phrase().to_owned(),
@@ -98,8 +108,11 @@ impl Answer {
             seek_style: reader.value(HeaderName::SeekStyle, SeekStyle::parse),
             scale: reader.value(HeaderName::Scale, Scale::parse),
             speed: reader.value(HeaderName::Speed, Speed::parse),
-            rtp_info: reader.value(HeaderName::RtpInfo, RtpInfo::parse),
-            rtp_info_1_0: Vec::new(),
+            rtp_info: match rtp_info_1_0[..] {
+                [] => reader.value(HeaderName::RtpInfo, RtpInfo::parse),
+                _ => None,
+            },
+            rtp_info_1_0,
             request_uri: request_uri.clone(),
             base,
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
@@ -110,21 +123,10 @@ impl Answer {
             body: Vec::new(),
         };
         answer.report_missing(method, &mut reader);
-        let rtp_info_1_0 = reader
-            .text(&headers::RTP_INFO)
-            .filter(|_| answer.rtp_info.is_none())
-            .map(|text| {
-                let response = Response::builder(Version::V1_0, rtsp_types::StatusCode::Ok)
-                    .header(headers::RTP_INFO, text)
-                    .build(Vec::new());
-                RtpInfoEntry::read(&response)
-            })
-            .unwrap_or_default();
         let reports = reader.into_reports();
         ReadAnswer {
             answer: Answer {
                 body: response.into_body(),
-                rtp_info_1_0,
                 ..answer
             },
             session,
