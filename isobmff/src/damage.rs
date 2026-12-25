@@ -238,6 +238,18 @@ impl ImageFinding {
                 true,
                 None,
             ),
+            Self::BoxesOverBudget {
+                box_type,
+                offset,
+                skipped,
+            } => (
+                DamageKind::LimitReached,
+                Severity::Degraded,
+                Some(box_type),
+                Some(ByteRange::new(offset, 0)),
+                false,
+                Some(skipped),
+            ),
             Self::ExtraMetaBox { offset } => (
                 DamageKind::MetadataUninterpreted,
                 Severity::Informational,

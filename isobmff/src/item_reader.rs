@@ -2380,6 +2380,7 @@ impl ItemReader {
                         bytes,
                         payload_abs,
                         self.config.mode() == crate::reader::Mode::Permissive,
+                        &self.config.limits,
                         &mut self.degraded,
                     )?;
                     if let Some(idat) = idat {
@@ -2625,6 +2626,7 @@ fn parse_meta(
     body: &[u8],
     payload_abs: u64,
     tolerate: bool,
+    limits: &Limits,
     degraded: &mut Vec<ImageFinding>,
 ) -> Result<MetaParse> {
     if body.len() < FULLBOX_EXTRA_SIZE {
@@ -2642,6 +2644,8 @@ fn parse_meta(
     let mut rest = &body[FULLBOX_EXTRA_SIZE..];
     let children_start = payload_abs.saturating_add(FULLBOX_EXTRA_SIZE as u64);
     let mut consumed_total = 0usize;
+    let mut remaining = u64::from(limits.max_structure_boxes);
+    let mut skipped: Option<([u8; BOX_TYPE_SIZE], u64, u64)> = None;
     while !rest.is_empty() {
         let (child, used) = match parse_box(rest) {
             Ok(parsed) => parsed,
@@ -2662,6 +2666,25 @@ fn parse_meta(
             .saturating_add(consumed_total as u64)
             .saturating_add(child.start as u64);
         let fourcc = child.four_cc();
+        let fits = crate::box_support::count_boxes(&child, limits.max_depth, remaining);
+        if fits > remaining {
+            if !tolerate {
+                return Err(Error::limit_exceeded(
+                    "boxes in one meta",
+                    u64::from(limits.max_structure_boxes),
+                    u64::from(limits.max_structure_boxes).saturating_add(1),
+                ));
+            }
+            let all = crate::box_support::count_boxes(&child, limits.max_depth, u64::MAX);
+            match &mut skipped {
+                Some((_, _, count)) => *count = count.saturating_add(all),
+                None => skipped = Some((fourcc, absolute, all)),
+            }
+            rest = &rest[used..];
+            consumed_total = consumed_total.saturating_add(used);
+            continue;
+        }
+        remaining -= fits;
         forms.push(if child.to_end() {
             BoxForm::ToEnd
         } else if child.has_largesize() {
@@ -2768,6 +2791,13 @@ fn parse_meta(
         children.push(parsed);
         rest = &rest[used..];
         consumed_total = consumed_total.saturating_add(used);
+    }
+    if let Some((box_type, offset, skipped)) = skipped {
+        degraded.push(ImageFinding::BoxesOverBudget {
+            box_type,
+            offset,
+            skipped,
+        });
     }
     Ok((
         MetaRecord {

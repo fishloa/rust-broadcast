@@ -593,7 +593,7 @@ const META_BOX: [u8; BOX_TYPE_SIZE] = *b"meta";
 
 /// Boxes in `item` and the containers inside it, stopping once the count passes
 /// `stop`. Nothing is allocated.
-fn count_boxes(item: &crate::box_types::BoxItem<'_>, depth: u32, stop: u64) -> u64 {
+pub(crate) fn count_boxes(item: &crate::box_types::BoxItem<'_>, depth: u32, stop: u64) -> u64 {
     let mut count = 1u64;
     let four_cc = item.four_cc();
     if depth == 0 || !COUNTED_CONTAINERS.contains(&four_cc) {

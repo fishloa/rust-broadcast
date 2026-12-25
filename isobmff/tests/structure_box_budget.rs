@@ -354,3 +354,84 @@ fn inject_with_offset_fix(file: &[u8], add: &[u8], n: usize) -> Vec<u8> {
     }
     out
 }
+
+fn item_load(bytes: &[u8], limits: Limits) -> (usize, Option<Error>, Vec<u64>) {
+    use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep};
+    let config = ItemReaderConfig::new(limits).with_total_len(Some(bytes.len() as u64));
+    let mut skipped = Vec::new();
+    let (peak, error) = ALLOC.peak_during(|| {
+        let mut reader = ItemReader::new(config);
+        loop {
+            match reader.step() {
+                Ok(ItemStep::Need(range)) => {
+                    let start = usize::try_from(range.offset()).expect("offset");
+                    let end = (start + usize::try_from(range.len()).expect("len")).min(bytes.len());
+                    if let Err(err) = reader.supply(range.offset(), &bytes[start..end]) {
+                        return Some(err);
+                    }
+                }
+                Ok(ItemStep::Loaded(image)) => {
+                    for finding in image.structure_findings() {
+                        if let isobmff::image_brands::ImageFinding::BoxesOverBudget {
+                            skipped: n,
+                            ..
+                        } = finding
+                        {
+                            skipped.push(n);
+                        }
+                    }
+                    return None;
+                }
+                Ok(ItemStep::Done) => return None,
+                Ok(_) => {}
+                Err(err) => return Some(err),
+            }
+        }
+    });
+    (peak, error, skipped)
+}
+
+#[test]
+fn a_file_level_meta_is_bounded_by_the_same_budget() {
+    let _serial = SERIAL.lock().unwrap();
+    let still = test_fixtures::read("heif/plain.heic");
+    let (_, ok, none) = item_load(&still, budgeted(TABLE_BUDGET));
+    assert!(
+        ok.is_none() && none.is_empty(),
+        "the real file loads: {ok:?}"
+    );
+    let mut peaks = Vec::new();
+    for multiple in MULTIPLES {
+        let count = multiple * TABLE_BUDGET as usize;
+        let bytes = inject_meta_children(&still, &boxed(b"xxxx", &[]), count);
+        let (peak, _, skipped) = item_load(&bytes, budgeted(TABLE_BUDGET));
+        assert_eq!(skipped.len(), 1, "x{multiple}: one finding for the run");
+        let meta = box_of(&bytes, b"meta");
+        let direct = isobmff::metadata::Meta::parse_body(&meta[8..], &budgeted(TABLE_BUDGET));
+        assert!(
+            matches!(direct, Err(Error::LimitExceeded(_))),
+            "x{multiple}: {direct:?}"
+        );
+        peaks.push(peak);
+    }
+    assert!(
+        peaks[2] <= peaks[0] + HEAP_SLACK,
+        "heap grew with the excess: {peaks:?}"
+    );
+}
+
+fn inject_meta_children(file: &[u8], add: &[u8], n: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    for (kind, bytes) in kids(file) {
+        if &kind == b"meta" {
+            let mut body = body_of(&bytes);
+            for _ in 0..n {
+                body.extend_from_slice(add);
+            }
+            out.extend_from_slice(&boxed(b"meta", &body));
+        } else {
+            out.extend_from_slice(&bytes);
+        }
+    }
+    out
+}
