@@ -8,12 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- `UdpConfig::source` and `UdpReorderLimits::source`/`with_source` (`rtp_packet::SourceLimits`): when a UDP RTP source follows another SSRC (#5153).
 - An RTSP source, or an RTP source with an SDP, whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band.
 - `ErrorKind::UnsupportedRtpMode` and `Error::UnsupportedRtpMode`: an H.265 section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused and named. It is fatal when nothing else plays.
 
 ### Fixed
 
-- A UDP RTP source delivers the packets a new SSRC held while it proved itself (`SSRC_PROBATION`) when it takes over; they were dropped. The choice of source is `rtp_packet::SourceSelector`, the same as the RTP depacketiser's (#5153).
+- A UDP RTP source with several SSRCs on its port no longer stalls (#5153). A new SSRC whose every packet is repeated or swapped, or two new ones in turn, were never adopted. The choice is `rtp_packet::SourceSelector`, the same as the RTP depacketiser's: what was held of the new source is delivered when it takes over, one of two that send at once is followed, and what is discarded is reported as `Damage` at the lowest severity. What the reorder buffer held is delivered before the discontinuity instead of being cleared.
 - Video access units dropped while the parameter sets a decoder needs have not arrived (an RTP source with an SDP, or an RTSP source, that states none) are reported once per track as `Damage`, not silently.
 - An RTP source with an SDP reports each access unit it received and could not deliver as `Damage`, with its track and presentation time, and at a lower severity each one that may lack what precedes its first slice; only the lost packets were reported (#5141).
 - An RTP source with an SDP that states no video parameter sets no longer announces the track with an empty `avcC` for the whole session: the track is announced, with its size, once they arrive.

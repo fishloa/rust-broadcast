@@ -49,7 +49,7 @@ is accepted. The host executes `Action::UdpBind { conn, addr, options }`: it bin
 `options.join` describes), and reports the bind with `Session::on_connected(conn)` (or a failure with
 `on_closed(conn, Some(error), now)`). Every datagram it then receives goes to `Session::on_data(conn, datagram, now)`, one call
 per datagram. `UdpConfig::new(options, reorder)` takes the caller's `broadcast_net::net::UdpOptions` (interface, source-specific multicast source (RFC 4607), `SO_RCVBUF`) and the
-RTP reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`); `Config::udp` carries that value, plus an optional SDP document.
+RTP reorder window (`reorder_packets`, `reorder_bytes`, `reorder_wait`) and the rule for a second SSRC on the port (`source`); `Config::udp` carries that value, plus an optional SDP document.
 
 `UdpConfig::sdp` switches an `rtp://` source to an SDP-described H.264/AAC session: streams are chosen by media section (the `m=` port) and payload type within it, ambiguous sections are refused as `Error::InvalidConfig(ConfigField::UdpSdp)` and undeclared packets are reported as damage rather than dropped silently; RTP reorder does not apply there.
 
