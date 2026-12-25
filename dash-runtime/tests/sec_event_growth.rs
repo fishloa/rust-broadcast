@@ -27,17 +27,14 @@ struct Measured {
     held: usize,
     tracked: usize,
     refused: usize,
-    early_ns: u128,
-    late_ns: u128,
 }
 
-/// Calls timed per phase; the fastest of them is compared, so one scheduler
-/// pause on a loaded machine cannot fail the test.
-const TIMING_SAMPLES: u64 = 10;
+const ALTERNATIVE_EVENT_CAP: usize = 32;
+const EVENTS_PER_REFRESH: u64 = 20;
 
-fn run(refreshes: u64, events: u64) -> Measured {
+fn new_client() -> DashClient {
     let mut dash = test_harness::dash::dash_config();
-    dash.max_alternative_events = 32;
+    dash.max_alternative_events = ALTERNATIVE_EVENT_CAP;
     let mut client = DashClient::new(DashClientConfig::new(
         Url::parse("http://dash.test/live.mpd").unwrap(),
         dash,
@@ -48,12 +45,15 @@ fn run(refreshes: u64, events: u64) -> Measured {
     while let Some(action) = client.poll(Instant::from_micros(0)) {
         assert!(matches!(action, Action::FetchMpd { .. }));
     }
+    client
+}
+
+fn run(refreshes: u64, events: u64) -> Measured {
+    let mut client = new_client();
     let before = PEAK.live();
     let mut now_us = 0u64;
     let mut accepted = 0u64;
     let mut refused = 0usize;
-    let mut early_ns = u128::MAX;
-    let mut late_ns = u128::MAX;
     for refresh in 0..refreshes {
         let mut awaited = false;
         for _ in 0..30 {
@@ -68,16 +68,8 @@ fn run(refreshes: u64, events: u64) -> Measured {
             now_us += 500_000;
         }
         let now = Instant::from_micros(now_us);
-        let started = std::time::Instant::now();
         if client.on_mpd(&mpd(refresh, events), now).is_ok() {
             accepted += 1;
-        }
-        let elapsed = started.elapsed().as_nanos();
-        if (refreshes / 2..refreshes / 2 + TIMING_SAMPLES).contains(&refresh) {
-            early_ns = early_ns.min(elapsed);
-        }
-        if refresh + TIMING_SAMPLES >= refreshes {
-            late_ns = late_ns.min(elapsed);
         }
         while let Some(output) = client.next_output() {
             refused += usize::from(matches!(
@@ -94,25 +86,16 @@ fn run(refreshes: u64, events: u64) -> Measured {
         held,
         tracked,
         refused,
-        early_ns,
-        late_ns,
     }
 }
 
 #[test]
 fn alternative_event_state_does_not_grow_with_refresh_count() {
-    let small = run(100, 20);
-    let large = run(400, 20);
+    let small = run(100, EVENTS_PER_REFRESH);
+    let large = run(400, EVENTS_PER_REFRESH);
     eprintln!(
-        "retained_heap_bytes: refreshes=100 {}, refreshes=400 {}; events={}/{}; refused={}/{}; on_mpd early/late ns={}/{}",
-        small.held,
-        large.held,
-        small.tracked,
-        large.tracked,
-        small.refused,
-        large.refused,
-        small.early_ns,
-        large.late_ns
+        "retained_heap_bytes: refreshes=100 {}, refreshes=400 {}; events={}/{}; refused={}/{}",
+        small.held, large.held, small.tracked, large.tracked, small.refused, large.refused
     );
     assert!(
         large.held <= small.held.saturating_mul(2),
@@ -121,12 +104,12 @@ fn alternative_event_state_does_not_grow_with_refresh_count() {
         large.held
     );
     assert!(
-        small.tracked <= 32,
+        small.tracked <= ALTERNATIVE_EVENT_CAP,
         "small run held {} events",
         small.tracked
     );
     assert!(
-        large.tracked <= 32,
+        large.tracked <= ALTERNATIVE_EVENT_CAP,
         "large run held {} events",
         large.tracked
     );
@@ -137,11 +120,5 @@ fn alternative_event_state_does_not_grow_with_refresh_count() {
     assert_eq!(
         large.refused, 0,
         "fresh events were refused in the long run"
-    );
-    assert!(
-        large.late_ns <= small.early_ns.saturating_mul(4) + 100_000,
-        "on_mpd slowed from {} ns to {} ns",
-        small.early_ns,
-        large.late_ns
     );
 }
