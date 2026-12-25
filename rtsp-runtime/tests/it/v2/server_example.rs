@@ -136,10 +136,12 @@ fn a_client_that_does_not_read_stops_nobody() {
     let options = wire("OPTIONS * RTSP/2.0\nCSeq: 1").repeat(1000);
     let mut client = example.client();
     let started = Instant::now();
+    let mut at = 0;
     loop {
         assert!(started.elapsed() < PATIENCE, "the client is still there");
-        match stuck.socket.write(options.as_bytes()) {
-            Ok(_) => {}
+        // Whole requests one after the other, so that nothing but its silence is wrong with it.
+        match stuck.socket.write(&options.as_bytes()[at..]) {
+            Ok(count) => at = (at + count) % options.len(),
             Err(error) if error.kind() == ErrorKind::WouldBlock => {}
             Err(_) => break,
         }
