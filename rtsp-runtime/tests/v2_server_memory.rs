@@ -162,7 +162,7 @@ fn never_answers() {
         let mut sent = 0;
         for _ in 0..20 {
             let now = host.now;
-            sent += usize::from(host.server.notify(session, notice.clone(), now).is_ok());
+            sent += usize::from(host.server.notify(session, notice, now).is_ok());
         }
         host.pass(SECOND);
         host.send(&keep_alive);
@@ -188,7 +188,7 @@ fn puts_off_for_ever() {
     let (session, id) = host.playing();
     let keep_alive = format!("SET_PARAMETER {STREAM} RTSP/2.0\r\nCSeq: 3\r\nSession: {id}\r\n\r\n");
     let now = host.now;
-    host.server.notify(session, ended(), now).unwrap();
+    host.server.notify(session, &ended(), now).unwrap();
     host.drain();
     let before = ALLOC.live();
     for _ in 0..3_000 {

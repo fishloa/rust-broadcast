@@ -1052,9 +1052,9 @@ impl World {
         let plays = model.state == State::Play;
         let server = &mut self.bench.server;
         let (asked, made) = match which {
-            0 => (Asked::Notice, server.notify(session, ended(&tracks), now)),
-            1 => (Asked::Notice, server.notify(session, updated(), now)),
-            2 => (Asked::Notice, server.notify(session, slower(&tracks), now)),
+            0 => (Asked::Notice, server.notify(session, &ended(&tracks), now)),
+            1 => (Asked::Notice, server.notify(session, &updated(), now)),
+            2 => (Asked::Notice, server.notify(session, &slower(&tracks), now)),
             3 => {
                 let made = server.redirect(session, &elsewhere(at_once()), now);
                 (Asked::Redirect(Some(at)), made)

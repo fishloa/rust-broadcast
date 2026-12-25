@@ -240,7 +240,7 @@ fn end_of_stream_is_the_example() {
     let rtp_info = typed!(RtpInfo, wanted.header("RTP-Info").unwrap());
     let notice = Notice::end_of_stream(StatusCode::Ok, "OK", range, rtp_info).unwrap();
     set_clock_to(&mut bench, &wanted);
-    bench.server.notify(session, notice, bench.now).unwrap();
+    bench.server.notify(session, &notice, bench.now).unwrap();
     assert_is_the_example(&mut bench, &id, &wanted);
 }
 
@@ -258,7 +258,7 @@ fn media_properties_update_is_the_example() {
     set_clock_to(&mut bench, &wanted);
     bench
         .server
-        .notify(session, notice.unwrap(), bench.now)
+        .notify(session, &notice.unwrap(), bench.now)
         .unwrap();
     assert_is_the_example(&mut bench, &id, &wanted);
 }
@@ -285,7 +285,7 @@ fn scale_change_is_the_example() {
     set_clock_to(&mut bench, &wanted);
     bench
         .server
-        .notify(session, notice.unwrap(), bench.now)
+        .notify(session, &notice.unwrap(), bench.now)
         .unwrap();
     assert_is_the_example(&mut bench, &id, &wanted);
 }
@@ -525,7 +525,7 @@ fn a_notice_has_to_fit_the_session() {
     for (at, (notice, wanted)) in cases.into_iter().enumerate() {
         let mut bench = with_clock();
         let (session, _) = bench.playing(1, 2);
-        let sent = bench.server.notify(session, notice, bench.now);
+        let sent = bench.server.notify(session, &notice, bench.now);
         let Err(ServerError::Request(error)) = sent else {
             panic!("{at}: {sent:?}")
         };
@@ -533,7 +533,7 @@ fn a_notice_has_to_fit_the_session() {
         assert_eq!(bench.asked(1).0, [], "{at}");
         bench
             .server
-            .notify(session, ended(&[1, 0]), bench.now)
+            .notify(session, &ended(&[1, 0]), bench.now)
             .unwrap();
         assert_eq!(bench.asked_one(1).cseq(), 0, "no number was used");
     }
@@ -565,12 +565,12 @@ fn an_end_is_in_the_format_of_the_play_answer() {
     let noon = UtcTime::new(NOON.parse().unwrap()).unwrap();
     let clock = TimeRange::Clock(Interval::Until(noon));
     let clock = Notice::end_of_stream(StatusCode::Ok, "OK", clock, info(&[0])).unwrap();
-    let refused = bench.server.notify(session, clock, now);
+    let refused = bench.server.notify(session, &clock, now);
     assert!(matches!(
         refused,
         Err(ServerError::Request(ServerRequestError::RangeFormat))
     ));
-    bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
 }
 
 /// §13.5.1: one stream may end before the others, by its own URI.
@@ -580,11 +580,11 @@ fn one_stream_can_end_by_itself() {
     let (session, _) = bench.playing(1, 2);
     let streams = bench.server.streams(session);
     let notice = ended(&[1]).for_stream(streams[1].0);
-    bench.server.notify(session, notice, bench.now).unwrap();
+    bench.server.notify(session, &notice, bench.now).unwrap();
     let sent = bench.asked_one(1);
     assert_eq!(sent.uri, track(1));
     let both = ended(&[0, 1]).for_stream(streams[1].0);
-    let refused = bench.server.notify(session, both, bench.now);
+    let refused = bench.server.notify(session, &both, bench.now);
     assert!(matches!(
         refused,
         Err(ServerError::Request(ServerRequestError::Streams))
@@ -595,7 +595,7 @@ fn one_stream_can_end_by_itself() {
     let foreign = bench.server.streams(other)[0].0;
     let refused = bench
         .server
-        .notify(session, ended(&[0]).for_stream(foreign), bench.now);
+        .notify(session, &ended(&[0]).for_stream(foreign), bench.now);
     assert!(matches!(refused, Err(ServerError::UnknownStream(of)) if of == foreign));
 }
 
@@ -611,14 +611,14 @@ fn a_new_scale_of_live_media_tells_what_there_is() {
     );
     bench
         .server
-        .notify(session, slower(&[0]), bench.now)
+        .notify(session, &slower(&[0]), bench.now)
         .unwrap();
     assert_eq!(bench.asked_one(1).header("Media-Properties"), None);
     let update = Notice::media_properties_update(live.clone(), whole(), from_npt(1)).unwrap();
-    bench.server.notify(session, update, bench.now).unwrap();
+    bench.server.notify(session, &update, bench.now).unwrap();
     bench.asked_one(1);
     // The media is time-progressing from here on.
-    let refused = bench.server.notify(session, slower(&[0]), bench.now);
+    let refused = bench.server.notify(session, &slower(&[0]), bench.now);
     assert!(matches!(
         refused,
         Err(ServerError::Request(ServerRequestError::Missing(
@@ -628,7 +628,7 @@ fn a_new_scale_of_live_media_tells_what_there_is() {
     let whole_story = slower(&[0]).with_media(live, whole()).unwrap();
     bench
         .server
-        .notify(session, whole_story, bench.now)
+        .notify(session, &whole_story, bench.now)
         .unwrap();
     assert!(bench.asked_one(1).header("Media-Range").is_some());
 }
@@ -657,7 +657,7 @@ fn an_end_is_that_of_the_last_play() {
     let told = |bench: &mut Bench| {
         bench
             .server
-            .notify(session, ended(&[0]), bench.now)
+            .notify(session, &ended(&[0]), bench.now)
             .unwrap();
         let sent = bench.asked_one(1);
         let of = |name| sent.header(name).map(str::to_owned);
@@ -675,7 +675,7 @@ fn an_end_is_that_of_the_last_play() {
     assert_eq!(told(&mut bench), (status(21), Some("2".to_owned())));
     set_clock(&mut bench);
     let normal = Notice::scale_change(Scale::NORMAL, from_npt(9), info(&[0])).unwrap();
-    bench.server.notify(session, normal, bench.now).unwrap();
+    bench.server.notify(session, &normal, bench.now).unwrap();
     bench.asked_one(1);
     assert_eq!(told(&mut bench), (status(21), None));
 }
@@ -687,14 +687,14 @@ fn a_notice_is_for_a_session_that_plays() {
     for state in [SessionState::Ready, SessionState::Ready] {
         assert_eq!(bench.server.state(session), Some(state));
         for notice in [ended(&[0]), updated(), slower(&[0])] {
-            let refused = bench.server.notify(session, notice, bench.now);
+            let refused = bench.server.notify(session, &notice, bench.now);
             assert!(matches!(refused, Err(ServerError::SessionNotPlaying(of)) if of == session));
         }
         // The second time after a PLAY and a PAUSE.
         bench.ask(1, &request("PLAY", MOVIE, 1, &id));
         bench
             .server
-            .notify(session, ended(&[0]), bench.now)
+            .notify(session, &ended(&[0]), bench.now)
             .unwrap();
         bench.asked_one(1);
         // App. B.4: it stays in Play.
@@ -711,8 +711,8 @@ fn a_server_without_a_clock_cannot_say_everything() {
     let now = bench.now;
     let server = &mut bench.server;
     let refused = [
-        server.notify(session, updated(), now),
-        server.notify(session, slower(&[0]), now),
+        server.notify(session, &updated(), now),
+        server.notify(session, &slower(&[0]), now),
         server.redirect(session, &elsewhere(at_once()), now),
         server.redirect_connection(conn(1), &ConnectionRedirect::new(at_once()), now),
         server.terminate(session, &in_an_hour(), now),
@@ -727,7 +727,7 @@ fn a_server_without_a_clock_cannot_say_everything() {
     assert_eq!(bench.asked(1).0, []);
     assert_eq!(bench.server.state(session), Some(SessionState::Play));
     let now = bench.now;
-    bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.server.terminate(session, &at_once(), now).unwrap();
     assert_eq!(bench.asked(1).0.len(), 2);
 }
@@ -747,9 +747,9 @@ fn a_request_without_a_connection_is_never_sent() {
         let now = bench.now;
         let server = &mut bench.server;
         [
-            server.notify(session, ended(&[0]), now),
-            server.notify(session, updated(), now),
-            server.notify(session, slower(&[0]), now),
+            server.notify(session, &ended(&[0]), now),
+            server.notify(session, &updated(), now),
+            server.notify(session, &slower(&[0]), now),
             server.redirect(session, &elsewhere(at_once()), now),
             server.redirect(session, &elsewhere(in_an_hour()), now),
             server.terminate(session, &at_once(), now),
@@ -801,7 +801,7 @@ fn a_request_goes_to_the_connection_that_was_used_last() {
         bench.ask(number, &request("SET_PARAMETER", MOVIE, 1, &id));
         bench
             .server
-            .notify(session, ended(&[0]), bench.now)
+            .notify(session, &ended(&[0]), bench.now)
             .unwrap();
         assert_eq!(bench.asked_one(number).cseq(), cseq);
         assert_eq!(bench.asked(3 - number).0, []);
@@ -815,7 +815,7 @@ fn numbers_of_two_connections_do_not_mix() {
     let (session, id) = bench.playing(1, 1);
     let request = |bench: &mut Bench| {
         let now = bench.now;
-        bench.server.notify(session, ended(&[0]), now).unwrap()
+        bench.server.notify(session, &ended(&[0]), now).unwrap()
     };
     let first = request(&mut bench);
     bench.accept(2);
@@ -839,7 +839,7 @@ fn a_connection_that_is_ending_carries_nothing() {
         1,
         &(request("PAUSE", MOVIE, 1, &id) + "Connection: close\n"),
     );
-    let refused = bench.server.notify(session, ended(&[0]), bench.now);
+    let refused = bench.server.notify(session, &ended(&[0]), bench.now);
     assert!(matches!(refused, Err(ServerError::NoConnection(_))));
     let all = ConnectionRedirect::new(at_once());
     let refused = bench.server.redirect_connection(conn(1), &all, bench.now);
@@ -863,7 +863,7 @@ fn answers_come_in_any_order() {
     let sent: Vec<_> = (0..3)
         .map(|_| {
             let now = bench.now;
-            bench.server.notify(session, ended(&[0]), now).unwrap()
+            bench.server.notify(session, &ended(&[0]), now).unwrap()
         })
         .collect();
     let numbers: Vec<_> = bench.asked(1).0.iter().map(|sent| sent.cseq()).collect();
@@ -894,7 +894,7 @@ fn a_wrong_answer_is_none() {
     let (session, _) = bench.playing(1, 1);
     let sent = bench
         .server
-        .notify(session, ended(&[0]), bench.now)
+        .notify(session, &ended(&[0]), bench.now)
         .unwrap();
     bench.asked_one(1);
     let wrong = [
@@ -951,13 +951,13 @@ fn an_answer_counts_once_and_in_time() {
     let mut bench = with_clock();
     let (session, _) = bench.playing(1, 1);
     let now = bench.now;
-    let first = bench.server.notify(session, ended(&[0]), now).unwrap();
+    let first = bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.reply(1, 0, 200);
     bench.reply(1, 0, 200);
     let events = bench.events();
     assert_eq!((answered(&events).len(), damages(&events)), (1, 1));
 
-    let late = bench.server.notify(session, ended(&[0]), now).unwrap();
+    let late = bench.server.notify(session, &ended(&[0]), now).unwrap();
     assert_ne!(first, late);
     bench.wait(RESPONSE_TIMEOUT - MOMENT);
     assert_eq!(bench.events(), []);
@@ -977,7 +977,7 @@ fn an_interim_answer_gives_a_notice_more_time() {
     let mut bench = with_clock();
     let (session, _) = bench.playing(1, 1);
     let now = bench.now;
-    let notice = bench.server.notify(session, ended(&[0]), now).unwrap();
+    let notice = bench.server.notify(session, &ended(&[0]), now).unwrap();
     let redirect = bench
         .server
         .redirect(session, &elsewhere(in_an_hour()), now)
@@ -1400,9 +1400,9 @@ fn a_client_that_never_answers_is_asked_so_much_and_no_more() {
     };
     for session in [first, second] {
         for _ in 0..2 {
-            bench.server.notify(session, ended(&[0]), now).unwrap();
+            bench.server.notify(session, &ended(&[0]), now).unwrap();
         }
-        let third = bench.server.notify(session, ended(&[0]), now);
+        let third = bench.server.notify(session, &ended(&[0]), now);
         assert_eq!(over(third), ("unanswered requests", 2, 3));
     }
     // A session can always be ended: this one counts for the connection.
@@ -1430,9 +1430,9 @@ fn the_numbers_of_a_connection_can_be_used_up() {
     bench.accept(1);
     let (session, _) = bench.playing(1, 1);
     let now = bench.now;
-    bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
     assert_eq!(bench.asked_one(1).cseq(), 999_999_999);
-    let refused = bench.server.notify(session, ended(&[0]), now);
+    let refused = bench.server.notify(session, &ended(&[0]), now);
     assert!(matches!(refused, Err(ServerError::NumbersUsedUp(of)) if of == conn(1)));
     let refused = bench.server.terminate(session, &at_once(), now);
     assert!(matches!(refused, Err(ServerError::NumbersUsedUp(_))));
@@ -1470,7 +1470,7 @@ fn answers_are_found_behind_a_full_queue() {
         let (session, _) = bench.playing(1, 1);
         let now = bench.now;
         let sent: Vec<_> = (0..3)
-            .map(|_| bench.server.notify(session, ended(&[0]), now).unwrap())
+            .map(|_| bench.server.notify(session, &ended(&[0]), now).unwrap())
             .collect();
         bench.asked(1);
         bench.feed(1, describe.as_bytes());
@@ -1505,7 +1505,7 @@ fn behind_a_question() -> (Bench, ServerRequestId, rtsp_runtime::v2::Ticket) {
     bench.accept(1);
     let (session, _) = bench.playing(1, 1);
     let now = bench.now;
-    let sent = bench.server.notify(session, ended(&[0]), now).unwrap();
+    let sent = bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.asked_one(1);
     bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"));
     let question = ticket(&bench.events()[0]).unwrap();
@@ -1554,7 +1554,7 @@ fn no_answer_is_found_in_a_body() {
     bench.accept(1);
     let (session, _) = bench.playing(1, 1);
     let now = bench.now;
-    let sent = bench.server.notify(session, ended(&[0]), now).unwrap();
+    let sent = bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.asked_one(1);
     bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"));
     let question = ticket(&bench.events()[0]).unwrap();
@@ -1611,7 +1611,7 @@ fn the_search_for_answers_keeps_its_place() {
         )
     };
     let now = bench.now;
-    let sent = bench.server.notify(session, ended(&[0]), now).unwrap();
+    let sent = bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.asked_one(1);
     let input = [&describe(1), &describe(2), &describe(3), fake, &describe(4)];
     let input: String = input.into_iter().map(|part: &str| part).collect();
@@ -1658,7 +1658,7 @@ fn no_answer_is_late_that_could_not_be_read() {
     let (session, id) = bench.playing(1, 1);
     let ask = |bench: &mut Bench| {
         let now = bench.now;
-        bench.server.notify(session, ended(&[0]), now).unwrap()
+        bench.server.notify(session, &ended(&[0]), now).unwrap()
     };
     let first = ask(&mut bench);
     bench.wait(Duration::from_secs(4));
@@ -1713,7 +1713,7 @@ fn a_request_does_not_give_the_session_away() {
     let mut bench = with_clock();
     let (session, id) = bench.playing(1, 1);
     let now = bench.now;
-    bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.server.terminate(session, &at_once(), now).unwrap();
     let error = bench
         .server
@@ -1749,7 +1749,7 @@ fn the_format_of_an_update_is_one_the_client_reads() {
     let mut bench = with_clock();
     let (session, _) = bench.playing(1, 1);
     assert_eq!(npt().formats(), [RangeFormat::Npt]);
-    bench.server.notify(session, updated(), bench.now).unwrap();
+    bench.server.notify(session, &updated(), bench.now).unwrap();
     let sent = bench.asked_one(1);
     let range = typed!(TimeRange, sent.header("Range").unwrap());
     assert_eq!(range, from_npt(7));

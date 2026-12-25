@@ -453,7 +453,7 @@ fn it_says_yes_to_every_request_of_the_server() {
         let now = host.now();
         let server = &mut host.server;
         let sent = match which {
-            "PLAY_NOTIFY" => server.notify(session, updated(), now),
+            "PLAY_NOTIFY" => server.notify(session, &updated(), now),
             "REDIRECT" => server.redirect(session, &there(), now),
             "TEARDOWN" => server.terminate(session, &at_once(), now),
             "REDIRECT *" => {

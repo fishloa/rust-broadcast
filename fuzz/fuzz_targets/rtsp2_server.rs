@@ -310,7 +310,7 @@ impl Run {
                             .map(|notice| notice.for_stream(streams[0].0)),
                     };
                     let notice = notice.expect("whole");
-                    let sent = self.server.notify(session, notice, now);
+                    let sent = self.server.notify(session, &notice, now);
                     self.asked(sent);
                 }
             }

@@ -119,10 +119,10 @@ impl Server {
     pub fn notify(
         &mut self,
         session: SessionHandle,
-        notice: Notice,
+        notice: &Notice,
         now: Instant,
     ) -> Result<ServerRequestId, ServerError> {
-        let news = notice.0;
+        let news = &notice.0;
         let (connection, entry) = self.reach(session)?;
         let is_allowed = entry
             .state
@@ -137,7 +137,7 @@ impl Server {
             None => entry.control_uri(),
         };
         let uri = uri.ok_or(ServerError::UnknownSession(session))?.clone();
-        check_news(entry, &news, &uri)?;
+        check_news(entry, news, &uri)?;
         let is_whole = news.stream().is_none() || entry.streams.len() == 1;
         let outline = Outline {
             method: ServerMethod::PlayNotify,
@@ -152,7 +152,7 @@ impl Server {
             if let Some((properties, _)) = news.media() {
                 entry.properties = properties.clone();
             }
-            match (&news, &mut entry.played) {
+            match (news, &mut entry.played) {
                 (News::Scale { scale, .. }, Some(played)) => played.scale = *scale,
                 (News::EndOfStream { .. }, _) if is_whole => {
                     entry.has_ended = true;

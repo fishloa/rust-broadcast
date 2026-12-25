@@ -203,7 +203,7 @@ impl Host {
         let media = MediaRange::new([here.clone()]);
         let notice = Notice::media_properties_update(live(), media, here)?;
         for session in self.sessions_that_play() {
-            let _ = self.server.notify(session, notice.clone(), self.now());
+            let _ = self.server.notify(session, &notice, self.now());
         }
         Ok(())
     }

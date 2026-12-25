@@ -260,7 +260,7 @@ fn after_the_end_of_the_stream_the_time_counts() {
     bench.wait(Duration::from_secs(1_000));
     let notify = |bench: &mut Bench| {
         let now = bench.now;
-        bench.server.notify(session, ended(&[0]), now).unwrap();
+        bench.server.notify(session, &ended(&[0]), now).unwrap();
         bench.drop_written();
         bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
         bench.events();
@@ -278,7 +278,7 @@ fn after_the_end_of_the_stream_the_time_counts() {
     let (session, id2) = bench.playing(1, 1);
     assert_ne!(id, id2);
     let now = bench.now;
-    bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.server.notify(session, &ended(&[0]), now).unwrap();
     bench.asked(1);
     assert!(bench.server.next_deadline().is_some());
     bench.ask(1, &request("PLAY", MOVIE, &id2));
@@ -300,7 +300,7 @@ fn a_stream_that_has_ended_keeps_nothing() {
         if by_stream {
             notice = notice.for_stream(stream);
         }
-        bench.server.notify(session, notice, bench.now).unwrap();
+        bench.server.notify(session, &notice, bench.now).unwrap();
         bench.asked(1);
         bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
         bench.events();
@@ -316,13 +316,13 @@ fn one_stream_that_ends_starts_no_time() {
     let streams = bench.server.streams(session);
     let now = bench.now;
     let one = ended(&[1]).for_stream(streams[1].0);
-    bench.server.notify(session, one, now).unwrap();
+    bench.server.notify(session, &one, now).unwrap();
     bench.asked(1);
     bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
     bench.wait(Duration::from_secs(1_000));
     assert_eq!(bench.server.state(session), Some(SessionState::Play));
     let both = ended(&[0, 1]);
-    bench.server.notify(session, both, bench.now).unwrap();
+    bench.server.notify(session, &both, bench.now).unwrap();
     bench.asked(1);
     bench.wait(TIMEOUT + GRACE);
     assert_eq!(has_expired(&mut bench), [session]);
