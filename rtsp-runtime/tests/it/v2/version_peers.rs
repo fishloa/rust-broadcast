@@ -53,9 +53,11 @@ impl Wire {
         Instant::after_epoch(self.epoch.elapsed())
     }
 
+    /// What arrived, nothing when nothing did yet, `None` when the connection ended.
     fn read(&mut self) -> Option<Vec<u8>> {
         let mut buffer = [0; 64 << 10];
         match self.stream.read(&mut buffer) {
+            Ok(0) => None,
             Ok(count) => Some(buffer[..count].to_vec()),
             Err(error) if matches!(error.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
                 Some(Vec::new())
@@ -70,10 +72,8 @@ impl Wire {
             resource.clone(),
             Security::Plain,
             limits().transport,
-            broadcast_net::timeouts::Timeouts::for_profile(broadcast_core::Profile::Device)
-                .with_handshake(TIMEOUT),
         );
-        let mut probe = Probe::new(config, self.now()).unwrap();
+        let mut probe = Probe::new(config, TIMEOUT, self.now()).unwrap();
         loop {
             while let Some(action) = probe.poll() {
                 if let ProbeAction::Write(bytes) = action {
@@ -377,14 +377,15 @@ fn mediamtx_gives_no_answer_and_rtsp_1_0_plays_on_a_new_connection() {
     let _publisher: KillOnDrop = spawn_group(&mut publisher).unwrap();
     std::thread::sleep(Duration::from_secs(4));
 
+    let asked = Clock::now();
     let outcome = Wire::dial(port).probe(&url);
     let ProbeOutcome::NoAnswer(reason) = outcome else {
         panic!("mediamtx does not answer RTSP 2.0: {outcome:?}");
     };
-    eprintln!("mediamtx: no answer ({reason})");
-    assert!(matches!(
-        reason,
-        NoAnswerReason::Closed | NoAnswerReason::TimedOut | NoAnswerReason::Unreadable
-    ));
+    assert_eq!(reason, NoAnswerReason::Closed, "mediamtx closes at once");
+    assert!(
+        asked.elapsed() < TIMEOUT,
+        "the probe did not wait for its timeout"
+    );
     assert!(Wire::dial(port).play_1(&url, 1, &[]) >= PACKETS);
 }

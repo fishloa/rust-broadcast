@@ -26,9 +26,12 @@
 //! - The first request that is not refused fixes the version of the connection. A request in the
 //!   other version after it is answered 505, in the version it came in, and read past: the
 //!   connection stays open, so a client that probes can go on with the version it was told.
-//! - A refused request is answered in the version it names: `RTSP/1.0` for a 1.x request, `RTSP/2.0`
-//!   for a 2.x request, and the highest version served for any other major. The body names the
-//!   versions served (§17.5.6).
+//! - A refusal, 505 or 400, is in the version the request names: `RTSP/1.0` for a 1.x request,
+//!   `RTSP/2.0` for a 2.x request, and the highest version served for any other major. That holds for
+//!   a line that is no request line but still shows a version, such as `OPTIONS RTSP/1.0`. Where none
+//!   can be told, because the line has none or its end never came within the head cap, the answer is
+//!   `RTSP/1.0`: a request in 1.0 must never be answered in 2.0, and nothing forbids the reverse. The
+//!   body of a 505 names the versions served (§17.5.6).
 //! - The major and the minor number are separate integers and leading zeros do not count (§4.1), so
 //!   `RTSP/2.13` and `RTSP/02.0` are RTSP 2.0, `RTSP/1.1` is RTSP 1.0, and `RTSP/12.3` and `RTSP/3.0`
 //!   are neither. A request line that does not say its version, a response as the first thing sent
@@ -43,11 +46,19 @@
 //!
 //! # What bounds it
 //!
-//! The head is bounded by [`RtspLimits::max_head_bytes`] and a request by
-//! [`RtspLimits::max_message_bytes`]. Until a request is accepted the connection has the caller's
-//! silence timeout, counted from the start and again from each request it refused, never from a
-//! byte received: a client that sends one byte at a time gets no longer. The router holds the clock
-//! by value only, so the host calls [`Router::on_deadline`] at [`Router::next_deadline`].
+//! A line and a head are bounded by [`RtspLimits::max_head_bytes`] and a request by
+//! [`RtspLimits::max_message_bytes`], for the whole life of an RTSP 1.0 connection. Until a request is
+//! accepted the connection has the caller's silence timeout, counted from the start and again from
+//! each request it refused, never from a byte received: a client that sends one byte at a time gets no
+//! longer. The refusals of one connection are bounded by the caller too, so it cannot go on like that.
+//! The router holds the clock by value only, so the host calls [`Router::on_deadline`] at
+//! [`Router::next_deadline`].
+//!
+//! **Once a version is chosen, time is the host's.** The router has no deadline then, because an
+//! RTSP 1.0 client may be silent for as long as its session lives, and how long that is only the
+//! session and the host know. The host ends a connection that is silent for too long, and one that
+//! began a request and does not finish it: [`Router::is_in_a_request`] tells the two apart. The
+//! [`Server`](crate::v2::Server) has its own deadlines for RTSP 2.0.
 //!
 //! A host that has a connection for an attacker has a router for it as well: that is the
 //! host's limit on connections that are not accepted yet. The events are not capped; read them
@@ -55,7 +66,6 @@
 
 use core::time::Duration;
 
-use broadcast_net::timeouts::Timeouts;
 use std::collections::VecDeque;
 
 use rtsp_types::headers;
@@ -66,20 +76,19 @@ use crate::framer::{Framer, Inbound, Side, Step};
 use crate::framing::head_end;
 use crate::inlet::Backlog;
 use crate::interleaved::{InterleavedFrame, MAGIC};
-use crate::lex::scan;
 use crate::limits::RtspLimits;
-use crate::start_version::{Family, StartVersion, start_line_version};
+use crate::start_version::{
+    Family, StartVersion, shown_family, start_line_version, with_codec_version,
+};
+use crate::v2::CSeq;
+use crate::v2::server::RequestHead;
 use broadcast_core::stage::Instant;
 
 const TEXT_PLAIN: &str = "text/plain";
-const CONTENT_LENGTH: &str = "Content-Length";
+const NOT_A_REQUEST: &str = "Not an RTSP request.";
 const CSEQ: &str = "CSeq";
-const NAME_END: char = ':';
-const CSEQ_DIGITS: usize = 10;
-const LENGTH_DIGITS: usize = 19;
 const LINE_ENDS: [u8; 2] = *b"\r\n";
 const WHITE_SPACE: [u8; 2] = *b" \t";
-const RTSP_1_LINE_END: &str = "RTSP/1.0";
 
 /// A version of RTSP that a server may serve.
 #[non_exhaustive]
@@ -174,20 +183,13 @@ impl AcceptVersions {
 pub struct RouterConfig {
     accept: AcceptVersions,
     limits: RtspLimits,
-    silence: Duration,
 }
 
 impl RouterConfig {
-    /// A router that serves `accept`. `timeouts.handshake` is how long a connection may go without an
-    /// accepted request, counted from its start and from each request that was refused; the caller's
-    /// number.
+    /// A router that serves `accept`, within `limits`.
     #[must_use]
-    pub const fn new(accept: AcceptVersions, limits: RtspLimits, timeouts: Timeouts) -> Self {
-        Self {
-            accept,
-            limits,
-            silence: timeouts.handshake,
-        }
+    pub const fn new(accept: AcceptVersions, limits: RtspLimits) -> Self {
+        Self { accept, limits }
     }
 
     /// The versions served.
@@ -205,14 +207,16 @@ pub enum Abandon {
     TimedOut,
     /// The first line was not a request line.
     NotARequest,
-    /// More than the head cap arrived without a complete start line, or a head that was refused went
-    /// past it.
+    /// A start line, with what was passed over before it, or the head of a refused request is longer
+    /// than the head cap.
     HeadTooLong,
     /// An RTSP 1.0 request could not be framed: it was too large or not an RTSP message.
     Unframeable,
     /// A refused request has no length that can be told, so there is no telling where the next one
     /// begins.
     UnknownLength,
+    /// More requests were refused than the caller allows one connection.
+    TooManyRefusals,
 }
 
 impl Abandon {
@@ -225,6 +229,7 @@ impl Abandon {
             Self::HeadTooLong => "head too long",
             Self::Unframeable => "unframeable",
             Self::UnknownLength => "unknown length",
+            Self::TooManyRefusals => "too many refusals",
         }
     }
 }
@@ -323,6 +328,8 @@ struct Refusing {
 #[derive(Debug)]
 pub struct Router {
     config: RouterConfig,
+    silence: Duration,
+    refusals_left: u32,
     mode: Mode,
     deadline: Option<Instant>,
     backlog: Backlog,
@@ -331,13 +338,17 @@ pub struct Router {
     passed: usize,
     /// How much of the line at `passed` the search for its end has covered.
     line_scanned: usize,
-    /// The start line of the RTSP 1.0 request at the front has been written as `RTSP/1.0`.
-    line_is_canonical: bool,
+    /// The start line of the RTSP 1.0 request at the front was judged and says `RTSP/1.0`; what is
+    /// missing is the rest of the request.
+    is_cutting: bool,
     refusing: Option<Refusing>,
     /// What is left of the body of a refused request.
     unwanted: u64,
     events: VecDeque<RouterEvent>,
     actions: VecDeque<RouterAction>,
+    /// Bytes of start lines looked at.
+    #[cfg(test)]
+    examined: usize,
 }
 
 enum Progress {
@@ -352,23 +363,32 @@ enum Verdict {
 }
 
 impl Router {
-    /// A router for a connection that started at `now`.
+    /// A router for a connection that started at `now`. Both bounds are the caller's.
+    ///
+    /// `silence` is how long the connection may go without an accepted request, counted from its start
+    /// and from each request that was refused. `max_refusals` is how many refused requests it
+    /// survives: the next one is answered and ends it. With 0 the first ends it; a client that probes
+    /// and then goes on in the other version needs 1.
     #[must_use]
-    pub fn new(config: RouterConfig, now: Instant) -> Self {
+    pub fn new(config: RouterConfig, silence: Duration, max_refusals: u32, now: Instant) -> Self {
         let framer = Framer::new(Side::Server, &config.limits);
         Self {
-            deadline: now.checked_add(config.silence),
+            deadline: now.checked_add(silence),
+            silence,
+            refusals_left: max_refusals,
             config,
             mode: Mode::Undecided,
             backlog: Backlog::default(),
             framer,
             passed: 0,
             line_scanned: 0,
-            line_is_canonical: false,
+            is_cutting: false,
             refusing: None,
             unwanted: 0,
             events: VecDeque::new(),
             actions: VecDeque::new(),
+            #[cfg(test)]
+            examined: 0,
         }
     }
 
@@ -394,6 +414,14 @@ impl Router {
         self.backlog.len()
     }
 
+    /// Whether a request of an RTSP 1.0 or undecided connection has begun and not ended. A host that
+    /// ends connections which never finish one looks here; bytes for [`Server`](crate::v2::Server) are
+    /// passed on at once and never count.
+    #[must_use]
+    pub fn is_in_a_request(&self) -> bool {
+        self.backlog.len() > self.passed || self.unwanted > 0
+    }
+
     /// When the connection has waited long enough for an accepted request, `None` once one came.
     #[must_use]
     pub const fn next_deadline(&self) -> Option<Instant> {
@@ -408,7 +436,7 @@ impl Router {
         }
     }
 
-    /// The peer closed the connection.
+    /// The connection ended: a read of zero bytes, or an error.
     pub fn on_closed(&mut self) {
         self.mode = Mode::Closed;
         self.deadline = None;
@@ -478,7 +506,7 @@ impl Router {
             && self.refusing.is_none()
             && waiting > self.config.limits.max_head_bytes
         {
-            self.abandon(Abandon::HeadTooLong, Some(self.not_served_reply(None)));
+            self.line_too_long();
         }
     }
 
@@ -497,6 +525,9 @@ impl Router {
         if let Some(refusing) = self.refusing {
             return self.finish_refusal(refusing, now);
         }
+        if self.is_cutting {
+            return self.cut_request();
+        }
         let rest = &self.backlog.as_slice()[self.passed..];
         let Some(&first) = rest.first() else {
             return Progress::Need;
@@ -504,19 +535,24 @@ impl Router {
         if LINE_ENDS.contains(&first) || first == MAGIC {
             return self.skip_or_frame();
         }
-        let Some(line_end) = self.line_end() else {
+        let line_end = self.line_end();
+        let line_len = line_end.unwrap_or(self.backlog.len() - self.passed);
+        if self.passed + line_len > self.config.limits.max_head_bytes {
+            self.line_too_long();
+            return Progress::Need;
+        }
+        let Some(line_end) = line_end else {
             return Progress::Need;
         };
-        if self.mode == Mode::Undecided
-            && self.passed + line_end > self.config.limits.max_head_bytes
+        #[cfg(test)]
         {
-            self.abandon(Abandon::HeadTooLong, Some(self.not_served_reply(None)));
-            return Progress::Need;
+            self.examined += line_end;
         }
         let line = &self.backlog.as_slice()[self.passed..self.passed + line_end];
         match self.judge(line) {
             Verdict::NotARequest => {
-                let reply = self.bad_request_reply();
+                let shown = shown_family(line, true);
+                let reply = self.bad_request_reply(shown, NOT_A_REQUEST);
                 self.abandon(Abandon::NotARequest, Some(reply));
                 Progress::Need
             }
@@ -539,6 +575,10 @@ impl Router {
         let found = rest[self.line_scanned..]
             .iter()
             .position(|byte| LINE_ENDS.contains(byte));
+        #[cfg(test)]
+        {
+            self.examined += found.unwrap_or(rest.len() - self.line_scanned);
+        }
         match found {
             Some(at) => Some(self.line_scanned + at),
             None => {
@@ -577,7 +617,7 @@ impl Router {
             }
             (Ok(Step::Need), _) => return Progress::Need,
             _ => {
-                let reply = self.bad_request_reply();
+                let reply = self.bad_request_reply(Some(Family::Rtsp1), NOT_A_REQUEST);
                 self.abandon(Abandon::Unframeable, Some(reply));
                 return Progress::Need;
             }
@@ -614,9 +654,9 @@ impl Router {
     }
 
     fn cut_request(&mut self) -> Progress {
-        if !self.line_is_canonical {
+        if !self.is_cutting {
             self.canonical_line();
-            self.line_is_canonical = true;
+            self.is_cutting = true;
             self.line_scanned = 0;
         }
         match self.framer.step(&mut self.backlog, 0) {
@@ -624,13 +664,12 @@ impl Router {
             Ok(Step::Message { consumed, .. }) => {
                 let request = self.backlog.as_slice()[..consumed].to_vec();
                 self.backlog.take(consumed);
-                self.line_is_canonical = false;
-                self.line_scanned = 0;
+                self.is_cutting = false;
                 self.events.push_back(RouterEvent::Rtsp1Request(request));
                 Progress::More
             }
             _ => {
-                let reply = self.bad_request_reply();
+                let reply = self.bad_request_reply(Some(Family::Rtsp1), NOT_A_REQUEST);
                 self.abandon(Abandon::Unframeable, Some(reply));
                 Progress::Need
             }
@@ -639,21 +678,11 @@ impl Router {
 
     fn canonical_line(&mut self) {
         let rest = self.backlog.as_slice();
-        let end = rest
-            .iter()
-            .position(|byte| LINE_ENDS.contains(byte))
-            .unwrap_or(rest.len());
-        let line = &rest[..end];
-        let before = line
-            .iter()
-            .rposition(|byte| WHITE_SPACE.contains(byte))
-            .map_or(0, |at| at + 1);
-        if &line[before..] == RTSP_1_LINE_END.as_bytes() {
-            return;
+        let end = rest.iter().position(|byte| LINE_ENDS.contains(byte));
+        let end = end.unwrap_or(rest.len());
+        if let Some(canonical) = with_codec_version(&rest[..end], false) {
+            self.backlog.rewrite_head(0, end, canonical);
         }
-        let mut canonical = line[..before].to_vec();
-        canonical.extend_from_slice(RTSP_1_LINE_END.as_bytes());
-        self.backlog.rewrite_head(0, end, canonical);
     }
 
     fn finish_refusal(&mut self, refusing: Refusing, now: Instant) -> Progress {
@@ -674,9 +703,11 @@ impl Router {
                 return Progress::Need;
             }
         };
-        let text = String::from_utf8_lossy(&rest[..head.end]).into_owned();
-        let fields = HeadFields::read(&text);
-        let reply = self.refusal_reply(refusing.version, fields.cseq);
+        let text = head.canonical.as_deref().unwrap_or(&rest[..head.end]);
+        let request = RequestHead::new(text);
+        let cseq = request.values(CSEQ).last();
+        let cseq = cseq.and_then(|value| CSeq::from_digits(value).ok());
+        let reply = self.refusal_reply(refusing.version, cseq);
         self.actions.push_back(RouterAction::Write(reply));
         self.events.push_back(RouterEvent::Refused {
             major: refusing.version.major(),
@@ -684,28 +715,44 @@ impl Router {
         });
         self.backlog.take(head.end);
         self.refusing = None;
-        self.line_scanned = 0;
-        self.line_is_canonical = false;
-        let Some(body) = fields.body_len else {
+        let Some(body) = request.body_len().filter(|_| request.is_well_formed()) else {
             self.abandon(Abandon::UnknownLength, None);
             return Progress::Need;
         };
+        let Some(refusals_left) = self.refusals_left.checked_sub(1) else {
+            self.abandon(Abandon::TooManyRefusals, None);
+            return Progress::Need;
+        };
+        self.refusals_left = refusals_left;
         self.unwanted = body;
         if self.mode == Mode::Undecided {
-            self.deadline = now.checked_add(self.config.silence);
+            self.deadline = now.checked_add(self.silence);
         }
         Progress::More
     }
 
+    /// Ends the connection for a line over the head cap. Its version counts if it is within the cap,
+    /// so that the answer does not depend on how much of the line was received.
+    fn line_too_long(&mut self) {
+        let max_head = self.config.limits.max_head_bytes;
+        let within_cap = &self.backlog.as_slice()[..max_head.min(self.backlog.len())];
+        let line = within_cap.get(self.passed..).unwrap_or_default();
+        let shown = shown_family(line, false).filter(|_| line.first() != Some(&MAGIC));
+        let reply = self.bad_request_reply(shown, "The start line is too long.");
+        self.abandon(Abandon::HeadTooLong, Some(reply));
+    }
+
+    /// The version of an answer to a request that shows `requested`. RTSP 1.0 when nothing does: a
+    /// request in 1.0 must not be answered in 2.0 (RFC 7826 Appendix H).
     fn reply_version(&self, requested: Option<Family>) -> RtspVersion {
         match requested {
-            Some(Family::Rtsp1) => RtspVersion::V1,
+            Some(Family::Rtsp1) | None => RtspVersion::V1,
             Some(Family::Rtsp2) => RtspVersion::V2,
-            _ => self.config.accept.highest(),
+            Some(Family::Other) => self.config.accept.highest(),
         }
     }
 
-    fn refusal_reply(&self, requested: StartVersion, cseq: Option<u32>) -> Vec<u8> {
+    fn refusal_reply(&self, requested: StartVersion, cseq: Option<CSeq>) -> Vec<u8> {
         let version = self.reply_version(Some(requested.family()));
         let mut why = format!("This server speaks {}.", self.config.accept.describe());
         if let Mode::Chosen(fixed) = self.mode {
@@ -714,27 +761,9 @@ impl Router {
         write_status(version, StatusCode::RTSPVersionNotSupported, cseq, &why)
     }
 
-    fn not_served_reply(&self, cseq: Option<u32>) -> Vec<u8> {
-        let version = self.reply_version(None);
-        write_status(
-            version,
-            StatusCode::BadRequest,
-            cseq,
-            "The start line is too long.",
-        )
-    }
-
-    fn bad_request_reply(&self) -> Vec<u8> {
-        let version = match self.mode {
-            Mode::Chosen(fixed) => fixed,
-            _ => self.config.accept.highest(),
-        };
-        write_status(
-            version,
-            StatusCode::BadRequest,
-            None,
-            "Not an RTSP request.",
-        )
+    fn bad_request_reply(&self, requested: Option<Family>, why: &str) -> Vec<u8> {
+        let version = self.reply_version(requested);
+        write_status(version, StatusCode::BadRequest, None, why)
     }
 }
 
@@ -745,7 +774,12 @@ fn starts_with_version(line: &[u8]) -> bool {
     first.is_some_and(|token| StartVersion::parse_token(token).is_some())
 }
 
-fn write_status(version: RtspVersion, status: StatusCode, cseq: Option<u32>, why: &str) -> Vec<u8> {
+fn write_status(
+    version: RtspVersion,
+    status: StatusCode,
+    cseq: Option<CSeq>,
+    why: &str,
+) -> Vec<u8> {
     let mut response = Response::builder(version.wire(), status.to_wire());
     if let Some(cseq) = cseq {
         response = response.header(headers::CSEQ, cseq.to_string());
@@ -760,36 +794,59 @@ fn write_status(version: RtspVersion, status: StatusCode, cseq: Option<u32>, why
     }
 }
 
-/// What the head of a refused request says that the router needs.
-struct HeadFields {
-    cseq: Option<u32>,
-    /// `None` when there is no telling where the request ends.
-    body_len: Option<u64>,
-}
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-impl HeadFields {
-    fn read(head: &str) -> Self {
-        let mut lengths = Vec::new();
-        let mut cseq = None;
-        for line in head.split(['\r', '\n']).skip(1) {
-            let Some((name, value)) = scan::halves(line, NAME_END) else {
-                continue;
-            };
-            let (name, value) = (
-                name.trim_end_matches([' ', '\t']),
-                value.trim_matches([' ', '\t']),
-            );
-            if name.eq_ignore_ascii_case(CONTENT_LENGTH) {
-                lengths.push(scan::number(value, LENGTH_DIGITS));
-            } else if name.eq_ignore_ascii_case(CSEQ) {
-                cseq = scan::number(value, CSEQ_DIGITS).and_then(|n| u32::try_from(n).ok());
-            }
+    const FIRST: &[u8] = b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n";
+
+    fn router(limits: RtspLimits) -> Router {
+        let config = RouterConfig::new(AcceptVersions::both(), limits);
+        let mut router = Router::new(config, Duration::from_secs(1), 1, Instant::from_millis(0));
+        feed(&mut router, FIRST, FIRST.len());
+        router.examined = 0;
+        router.framer.head_scans = 0;
+        router.framer.parse_calls = 0;
+        router
+    }
+
+    fn feed(router: &mut Router, wire: &[u8], piece: usize) {
+        for bytes in wire.chunks(piece) {
+            router
+                .on_data(bytes, Instant::from_millis(0))
+                .expect("an open connection");
         }
-        let body_len = match lengths.as_slice() {
-            [] => Some(0),
-            [one] => *one,
-            _ => None,
-        };
-        Self { cseq, body_len }
+    }
+
+    #[test]
+    fn a_body_that_arrives_a_byte_at_a_time_looks_at_its_head_once() {
+        const BODY: usize = 20_000;
+        for (uri, version) in [(10, "1.0"), (10_000, "1.0"), (10_000, "1.7")] {
+            let uri = "a".repeat(uri);
+            let line = format!("SET_PARAMETER rtsp://h/{uri} RTSP/{version}");
+            let head = format!("{line}\r\nCSeq: 2\r\nContent-Length: {BODY}\r\n\r\n");
+            let mut router = router(crate::test_support::limits());
+            feed(&mut router, head.as_bytes(), 1);
+            let (examined, head_scans) = (router.examined, router.framer.head_scans);
+            assert!(
+                examined <= 2 * line.len() + 1,
+                "{examined} bytes examined for a line of {}",
+                line.len()
+            );
+            assert!(head_scans <= head.len() - line.len() + 1, "{head_scans}");
+            feed(&mut router, &vec![b'x'; BODY], 1);
+            assert_eq!(router.examined, examined, "the body costs no line scan");
+            assert_eq!(router.framer.head_scans, head_scans + 1);
+            assert_eq!(router.framer.parse_calls, 2);
+            assert!(!router.is_in_a_request());
+        }
+    }
+
+    #[test]
+    fn a_line_that_arrives_a_byte_at_a_time_is_examined_once() {
+        const LINE: usize = 50_000;
+        let mut router = router(crate::test_support::limits().with_max_head_bytes(LINE + 1));
+        feed(&mut router, &vec![b'x'; LINE], 1);
+        assert_eq!(router.examined, LINE);
     }
 }

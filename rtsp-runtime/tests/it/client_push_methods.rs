@@ -1277,3 +1277,37 @@ async fn start_play_skips_a_refused_media_section() {
     drop(client);
     let _ = tokio::time::timeout(Duration::from_secs(5), server).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn bytes_read_before_the_client_took_the_stream_are_read_first() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let (client_io, mut peer) = duplex(4096);
+    let received = b"$\x00\x00\x02ab$\x01\x00\x02c";
+    let config = crate::support::client_config().with_initial_cseq(8);
+    let session = rtsp_runtime::ClientSession::new(config).unwrap();
+    let config = crate::support::io_config().with_session(session);
+    let mut client = AsyncRtspClient::from_stream_after(client_io, config, received);
+    let media = |event| match event {
+        Ok(Some(ClientEvent::MediaData { channel, data })) => (channel, data.to_vec()),
+        other => panic!("{other:?}"),
+    };
+    let bound = Duration::from_secs(5);
+    let first = tokio::time::timeout(bound, client.recv_interleaved()).await;
+    let first = first.expect("the bytes are there before the peer sends any");
+    assert_eq!(media(first), (0, b"ab".to_vec()));
+    peer.write_all(b"d").await.unwrap();
+    let second = client.recv_interleaved().await;
+    assert_eq!(media(second), (1, b"cd".to_vec()));
+    let answer = async {
+        let mut request = vec![0; 1024];
+        let count = peer.read(&mut request).await.unwrap();
+        let request = String::from_utf8_lossy(&request[..count]).into_owned();
+        peer.write_all(b"RTSP/1.0 200 OK\r\nCSeq: 8\r\n\r\n")
+            .await
+            .unwrap();
+        request
+    };
+    let (answered, request) = tokio::join!(client.options("rtsp://h/s"), answer);
+    answered.unwrap();
+    assert!(request.contains("CSeq: 8\r\n"), "{request}");
+}

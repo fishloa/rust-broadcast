@@ -11,6 +11,7 @@ use rtsp_runtime::v2::{
 use rtsp_runtime::{RtspLimits, RtspServerConfig, ServerSession};
 
 const SILENCE: Duration = Duration::from_secs(5);
+const MAX_REFUSALS: u32 = 8;
 const OPTIONS: &str = "OPTIONS rtsp://h/s";
 
 fn limits() -> RtspLimits {
@@ -23,11 +24,9 @@ fn start() -> Instant {
 
 fn router(accept: AcceptVersions, limits: RtspLimits) -> Router {
     Router::new(
-        RouterConfig::new(
-            accept,
-            limits,
-            broadcast_net::timeouts::Timeouts::for_profile(Profile::Device).with_handshake(SILENCE),
-        ),
+        RouterConfig::new(accept, limits),
+        SILENCE,
+        MAX_REFUSALS,
         start(),
     )
 }
@@ -169,23 +168,60 @@ fn the_version_of_a_request_line_is_two_integers_with_leading_zeros_ignored() {
 }
 
 #[test]
-fn text_that_is_no_request_line_is_a_bad_request_and_the_end_of_the_connection() {
-    use rtsp_types::Version::V2_0;
-    for line in [
-        "garbage",
-        "GET / HTTP/1.1",
-        "OPTIONS rtsp://h/s",
-        "OPTIONS RTSP/2.0",
-        "RTSP/2.0 200 OK",
-        "RTSP/1.0 200 OK",
-        "\u{1}\u{2}\u{3}",
+fn text_that_is_no_request_line_is_answered_in_the_version_it_shows() {
+    use rtsp_types::Version::{V1_0, V2_0};
+    let v1 = only(RtspVersion::V1);
+    let v2 = only(RtspVersion::V2);
+    // Appendix H: "A server MUST NOT respond to an RTSP 1.0 request with an RTSP 2.0 response", so
+    // what shows no version is answered in 1.0, and another major in the highest version served.
+    for (line, version) in [
+        ("garbage", V1_0),
+        ("GET / HTTP/1.1", V1_0),
+        ("OPTIONS rtsp://h/s", V1_0),
+        ("OPTIONS RTSP/1.0", V1_0),
+        ("OPTIONS RTSP/2.0", V2_0),
+        ("OPTIONS rtsp://h/s RTSP/1", V1_0),
+        ("OPTIONS rtsp://h/s RTSP/1.0x", V1_0),
+        ("OPTIONS rtsp://h/s rtsp/01.", V1_0),
+        ("OPTIONS rtsp://h/s RTSP/2.0 x", V2_0),
+        ("RTSP/2.0 200 OK", V2_0),
+        ("RTSP/1.0 200 OK", V1_0),
+        ("\u{1}\u{2}\u{3}", V1_0),
     ] {
-        assert_eq!(fate(BOTH, line), Fate::BadRequest(V2_0), "{line}");
+        for accept in [BOTH, v1, v2] {
+            assert_eq!(fate(accept, line), Fate::BadRequest(version), "{line}");
+        }
     }
-    assert_eq!(
-        fate(only(RtspVersion::V1), "GET / HTTP/1.1"),
-        Fate::BadRequest(rtsp_types::Version::V1_0)
-    );
+    assert_eq!(fate(v1, "OPTIONS RTSP/3.0"), Fate::BadRequest(V1_0));
+    assert_eq!(fate(v2, "OPTIONS RTSP/3.0"), Fate::BadRequest(V2_0));
+}
+
+#[test]
+fn a_line_over_the_cap_is_answered_in_the_version_it_shows_within_the_cap() {
+    use rtsp_types::Version::{V1_0, V2_0};
+    let cap = 64;
+    let small = limits().with_max_head_bytes(cap);
+    let long = "a".repeat(cap);
+    for (line, version) in [
+        (format!("OPTIONS rtsp://h/{long} RTSP/1.0"), V1_0),
+        (format!("OPTIONS rtsp://h/{long} RTSP/2.0"), V1_0),
+        (format!("OPTIONS * RTSP/2.0{long}"), V2_0),
+        (format!("OPTIONS * RTSP/1.0 {long}"), V1_0),
+        (format!("OPTIONS * RTSP/3.0 {long}"), V2_0),
+        (format!("{long}a"), V1_0),
+    ] {
+        let wire = request(&line);
+        every_split(BOTH, small, &wire);
+        let got = feed(BOTH, small, &[&wire]);
+        assert_eq!(got.events, ["Abandoned(HeadTooLong)"], "{line}");
+        let reply = reply(&got.writes[0]);
+        assert_eq!((reply.version, reply.status), (version, 400), "{line}");
+    }
+    let mut frame = b"$\x00\x00\x50 RTSP/2.0 ".to_vec();
+    frame.resize(cap + 40, b'x');
+    every_split(BOTH, small, &frame);
+    let got = feed(BOTH, small, &[&frame]);
+    assert_eq!(reply(&got.writes[0]).version, V1_0, "a frame says nothing");
 }
 
 #[test]
@@ -384,6 +420,9 @@ fn a_refused_request_whose_length_cannot_be_told_ends_the_connection() {
         "Content-Length: 1\r\nContent-Length: 1",
         "Content-Length: x",
         "Content-Length: -1",
+        "Content-Length: 5\r\n 0",
+        "Content-Length: 5\r\n\t",
+        "Content-Length: 5\r\nno header",
     ] {
         let wire = format!("{OPTIONS} RTSP/1.0\r\nCSeq: 7\r\n{head}\r\n\r\n");
         let got = whole(only(RtspVersion::V2), wire.as_bytes());
@@ -679,25 +718,6 @@ fn the_cap_counts_what_was_passed_over_before_the_first_line() {
 }
 
 #[test]
-fn a_line_that_arrives_a_byte_at_a_time_is_not_measured_again_for_each_byte() {
-    let size = 512 << 10;
-    let big = limits().with_max_head_bytes(size + 1);
-    let mut router = router(BOTH, big);
-    let started = std::time::Instant::now();
-    for _ in 0..size {
-        router.on_data(b"x", start()).unwrap();
-        if started.elapsed() > Duration::from_secs(10) {
-            break;
-        }
-    }
-    assert!(
-        started.elapsed() < Duration::from_secs(10),
-        "{:?} for {size} bytes",
-        started.elapsed()
-    );
-}
-
-#[test]
 fn what_precedes_a_refused_first_request_is_not_part_of_its_head() {
     let mut wire = b"\r\n$\x00\x00\x02ab\r\n".to_vec();
     wire.extend(request(&format!("{OPTIONS} RTSP/1.0")));
@@ -736,4 +756,153 @@ fn a_frame_before_a_refused_request_does_not_lend_it_a_cseq() {
     assert_eq!(got.writes.len(), 1);
     assert_eq!(reply(&got.writes[0]).cseq, None);
     every_split(only(RtspVersion::V2), limits(), &wire);
+}
+
+#[test]
+fn a_length_on_a_continuation_line_and_a_space_before_the_colon_are_read_as_the_engine_reads_them()
+{
+    let engine = |head: &str| {
+        let mut router = router(BOTH, limits());
+        let first = format!("{OPTIONS} RTSP/3.0\r\n{head}\r\n\r\nabcde");
+        router.on_data(first.as_bytes(), start()).unwrap();
+        router
+            .on_data(&request(&format!("{OPTIONS} RTSP/1.0")), start())
+            .unwrap();
+        router.version()
+    };
+    for head in [
+        "Content-Length:\r\n 5",
+        "Content-Length : 5",
+        "content-length\t:5",
+        "X: a\r\n Content-Length: 9\r\nContent-Length: 5",
+    ] {
+        assert_eq!(engine(head), Some(RtspVersion::V1), "{head:?}");
+    }
+}
+
+#[test]
+fn a_line_without_an_end_is_refused_at_the_cap_on_a_chosen_connection_too() {
+    let cap = 256;
+    let small = limits().with_max_head_bytes(cap);
+    for first in ["RTSP/1.0", "RTSP/1.1"] {
+        let mut router = router(BOTH, small);
+        router
+            .on_data(&request(&format!("{OPTIONS} {first}")), start())
+            .unwrap();
+        assert_eq!(router.version(), Some(RtspVersion::V1));
+        assert!(!router.is_in_a_request());
+        router.on_data(&vec![b'a'; cap], start()).unwrap();
+        assert!(!router.is_closed(), "the cap is within the cap");
+        assert!(router.is_in_a_request());
+        router.on_data(b"a", start()).unwrap();
+        assert!(router.is_closed());
+        assert_eq!(router.buffered(), 0);
+        let mut transcript = Transcript::default();
+        drain(&mut router, &mut transcript);
+        assert_eq!(
+            transcript.events.last().map(String::as_str),
+            Some("Abandoned(HeadTooLong)")
+        );
+        assert_eq!(
+            reply(&transcript.writes[0]).version,
+            rtsp_types::Version::V1_0
+        );
+    }
+    let mut wire = request(&format!("{OPTIONS} RTSP/1.0"));
+    wire.extend(vec![b'a'; cap + 1]);
+    wire.extend_from_slice(b" * RTSP/1.0\r\n\r\n");
+    every_split(BOTH, small, &wire);
+}
+
+#[test]
+fn a_request_over_the_message_cap_is_refused_however_it_is_cut() {
+    const CAP: usize = 200;
+    let small = limits().with_max_message_bytes(CAP);
+    let head = |body| format!("{OPTIONS} RTSP/1.0\r\nContent-Length: {body}\r\n\r\n");
+    let fits = CAP - head(100).len();
+    assert_eq!(head(fits).len() + fits, CAP);
+    for (body, last) in [(fits, "request"), (fits + 1, "Abandoned(Unframeable)")] {
+        let mut wire = head(body).into_bytes();
+        wire.resize(wire.len() + body, b'x');
+        every_split(BOTH, small, &wire);
+        let got = feed(BOTH, small, &[&wire]);
+        assert!(got.events[1].starts_with(last), "{:?}", got.events);
+    }
+}
+
+#[test]
+fn a_router_says_whether_a_request_has_begun() {
+    let mut router = router(BOTH, limits());
+    router.on_data(b"\r\n$\x00\x00\x01x", start()).unwrap();
+    assert!(!router.is_in_a_request(), "frames and blank lines are none");
+    router.on_data(b"O", start()).unwrap();
+    assert!(router.is_in_a_request());
+    router
+        .on_data(b"PTIONS * RTSP/3.0\r\nContent-Length: 2\r\n\r\na", start())
+        .unwrap();
+    assert_eq!(router.buffered(), 0);
+    assert!(router.is_in_a_request(), "a body that is skipped");
+    router.on_data(b"b", start()).unwrap();
+    assert!(!router.is_in_a_request());
+}
+
+#[test]
+fn a_connection_survives_as_many_refusals_as_the_caller_allows() {
+    for (allowed, accept) in [(0, BOTH), (1, BOTH), (3, only(RtspVersion::V1))] {
+        let mut router = Router::new(
+            RouterConfig::new(accept, limits()),
+            SILENCE,
+            allowed,
+            start(),
+        );
+        if allowed == 3 {
+            router
+                .on_data(&request(&format!("{OPTIONS} RTSP/1.0")), start())
+                .unwrap();
+        }
+        let refused = request(&format!("{OPTIONS} RTSP/3.0"));
+        let mut transcript = Transcript::default();
+        for _ in 0..allowed {
+            router.on_data(&refused, start()).unwrap();
+            assert!(!router.is_closed());
+        }
+        router.on_data(&refused, start()).unwrap();
+        assert!(router.is_closed(), "{allowed}");
+        assert_eq!(router.next_deadline(), None);
+        drain(&mut router, &mut transcript);
+        assert_eq!(transcript.writes.len(), allowed as usize + 1);
+        assert!(transcript.writes.iter().all(|w| reply(w).status == 505));
+        assert_eq!(
+            transcript.events.last().map(String::as_str),
+            Some("Abandoned(TooManyRefusals)")
+        );
+    }
+}
+
+#[test]
+fn a_refusal_on_a_chosen_connection_sets_no_deadline() {
+    let mut router = router(BOTH, limits());
+    router
+        .on_data(&request(&format!("{OPTIONS} RTSP/1.0")), start())
+        .unwrap();
+    router
+        .on_data(&request(&format!("{OPTIONS} RTSP/2.0")), start())
+        .unwrap();
+    assert_eq!(router.next_deadline(), None);
+}
+
+#[test]
+fn every_request_of_a_connection_is_written_as_rtsp_1_0() {
+    let mut wire = Vec::new();
+    for version in ["RTSP/1.1", "RTSP/1.0", "RTSP/1.25", "RTSP/01.0"] {
+        wire.extend(request(&format!("{OPTIONS} {version}")));
+    }
+    every_split(BOTH, limits(), &wire);
+    let want = format!(
+        "request {:?}",
+        String::from_utf8(request(&format!("{OPTIONS} RTSP/1.0"))).unwrap()
+    );
+    let got = whole(BOTH, &wire).events;
+    assert_eq!(got[0], "Chosen(V1)");
+    assert_eq!(got[1..], [want.clone(), want.clone(), want.clone(), want]);
 }

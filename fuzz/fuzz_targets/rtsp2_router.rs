@@ -4,7 +4,6 @@ use core::time::Duration;
 
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use broadcast_net::timeouts::Timeouts;
 use libfuzzer_sys::fuzz_target;
 use rtsp_runtime::RtspLimits;
 use rtsp_runtime::v2::{
@@ -16,6 +15,7 @@ use url::Url;
 
 const MAX_HEAD: usize = 256;
 const MAX_INBOUND: usize = 1 << 10;
+const MAX_REFUSALS: u32 = 5;
 const SILENCE: Duration = Duration::from_secs(3);
 const RESOURCE: &str = "rtsp://h/m";
 const CSEQ_MARK: u8 = b'@';
@@ -33,10 +33,6 @@ struct Transcript {
     closed: bool,
 }
 
-fn timeouts() -> Timeouts {
-    Timeouts::for_profile(Profile::Device).with_handshake(SILENCE)
-}
-
 fn limits() -> RtspLimits {
     RtspLimits::for_profile(Profile::Device)
         .with_max_head_bytes(MAX_HEAD)
@@ -46,7 +42,12 @@ fn limits() -> RtspLimits {
 
 fn route(accept: AcceptVersions, piece: usize, data: &[u8]) -> Transcript {
     let start = Instant::from_millis(1);
-    let mut router = Router::new(RouterConfig::new(accept, limits(), timeouts()), start);
+    let mut router = Router::new(
+        RouterConfig::new(accept, limits()),
+        SILENCE,
+        MAX_REFUSALS,
+        start,
+    );
     let mut transcript = Transcript {
         events: Vec::new(),
         forwarded: Vec::new(),
@@ -83,6 +84,7 @@ fn route(accept: AcceptVersions, piece: usize, data: &[u8]) -> Transcript {
         }
         if router.is_closed() {
             assert_eq!(router.next_deadline(), None);
+            assert_eq!(held, 0);
         }
     }
     if let Some(due) = router.next_deadline() {
@@ -106,9 +108,9 @@ fn probe(piece: usize, data: &[u8]) -> Verdict {
     let timings = Rtsp2Timings::rfc7826();
     let client = ClientConfig::new(&url, Rtsp2Limits::for_profile(Profile::Device), timings)
         .expect("a config");
-    let config = ProbeConfig::new(client, url, Security::Plain, limits(), timeouts());
+    let config = ProbeConfig::new(client, url, Security::Plain, limits());
     let start = Instant::from_millis(1);
-    let mut probe = Probe::new(config, start).expect("a probe");
+    let mut probe = Probe::new(config, SILENCE, start).expect("a probe");
     let mut cseq = String::new();
     while let Some(action) = probe.poll() {
         if let ProbeAction::Write(bytes) = action {
@@ -134,7 +136,7 @@ fn probe(piece: usize, data: &[u8]) -> Verdict {
         }
     }
     let unfed: Vec<u8> = chunks.flatten().copied().collect();
-    match probe.take_outcome() {
+    let verdict = match probe.take_outcome() {
         Some(ProbeOutcome::V2 { options, .. }) => Verdict::V2(options.status().code()),
         Some(ProbeOutcome::V1 {
             status,
@@ -149,11 +151,16 @@ fn probe(piece: usize, data: &[u8]) -> Verdict {
         Some(_) | None => {
             if let Some(due) = probe.next_deadline() {
                 probe.on_deadline(due);
-                assert!(probe.has_outcome());
+                assert!(probe.take_outcome().is_some());
             }
             Verdict::Undecided
         }
-    }
+    };
+    while probe.poll().is_some() {}
+    assert!(probe.on_data(data, start).is_err());
+    probe.on_closed();
+    assert!(probe.take_outcome().is_none() && probe.poll().is_none());
+    verdict
 }
 
 fuzz_target!(|data: &[u8]| {
@@ -164,17 +171,7 @@ fuzz_target!(|data: &[u8]| {
     if flags & 4 != 0 {
         let whole = probe(usize::MAX, data);
         let pieces = probe(piece, data);
-        // A bound is checked once a piece is read, so the bytes that fit before an answer depend on
-        // the cut, and the shared framer reads damage that follows a message differently cut.
-        let by_limit = |verdict: &Verdict| {
-            matches!(
-                verdict,
-                Verdict::NoAnswer(NoAnswerReason::Unreadable | NoAnswerReason::TooMuch)
-            )
-        };
-        if !by_limit(&whole) && !by_limit(&pieces) {
-            assert_eq!(whole, pieces);
-        }
+        assert_eq!(whole, pieces);
         return;
     }
     let accept = match flags & 3 {

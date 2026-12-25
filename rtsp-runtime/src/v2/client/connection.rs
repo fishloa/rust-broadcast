@@ -13,6 +13,7 @@ use super::config::ClientConfig;
 use super::event::{ChannelOwner, ClientError, RequestId, SessionKey};
 use super::session::Schedule;
 use crate::Method;
+use crate::framer::Versions;
 use crate::inlet::{Inflow, Inlet};
 use crate::v2::{CSeq, PipelineId, SessionToken, TransportOffer};
 
@@ -116,7 +117,7 @@ impl Connection {
     pub(super) fn new(security: Security, config: &ClientConfig) -> Self {
         Self {
             security,
-            inlet: Inlet::new(&config.limits.transport),
+            inlet: Inlet::new(&config.limits.transport).with_versions(Versions::Known),
             junk: None,
             next_cseq: Some(config.first_cseq),
             next_pipeline: Some(config.first_pipeline),
@@ -148,8 +149,8 @@ impl Connection {
         self.inlet.push(data);
     }
 
-    pub(super) fn check_backlog(&self, limit: usize) -> crate::Result<()> {
-        self.inlet.check_backlog(limit)
+    pub(super) fn check_backlog(&self) -> crate::Result<()> {
+        self.inlet.check_backlog()
     }
 
     pub(super) fn holds_partial_message(&self) -> bool {

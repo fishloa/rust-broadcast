@@ -2,9 +2,7 @@
 
 use core::time::Duration;
 
-use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use broadcast_net::timeouts::Timeouts;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
     Event, NoAnswerReason, Probe, ProbeAction, ProbeConfig, ProbeError, ProbeOutcome, Security,
@@ -26,9 +24,8 @@ fn probe_with(resource: &str) -> (Probe, Vec<u8>) {
         uri(resource),
         Security::Plain,
         limits().transport,
-        Timeouts::for_profile(Profile::Device).with_handshake(TIMEOUT),
     );
-    let mut probe = Probe::new(config, start()).unwrap();
+    let mut probe = Probe::new(config, TIMEOUT, start()).unwrap();
     let Some(ProbeAction::Write(request)) = probe.poll() else {
         panic!("the request");
     };
@@ -346,6 +343,185 @@ fn nothing_is_taken_after_the_outcome() {
     ));
     assert!(probe.take_outcome().is_some());
     assert!(probe.take_outcome().is_none());
+}
+
+#[test]
+fn a_probe_whose_outcome_was_taken_does_nothing_more() {
+    let endings: [fn(&mut Probe, u32); 4] = [
+        |probe, cseq| {
+            let answer = answer("RTSP/1.0", "200 OK", Some(cseq));
+            probe.on_data(&answer, start()).unwrap();
+        },
+        |probe, cseq| {
+            let answer = answer("RTSP/2.0", "200 OK", Some(cseq));
+            probe.on_data(&answer, start()).unwrap();
+        },
+        |probe, _| probe.on_closed(),
+        |probe, _| probe.on_deadline(probe.next_deadline().unwrap()),
+    ];
+    for end in endings {
+        let (mut probe, request) = fresh();
+        let cseq = cseq(&request);
+        end(&mut probe, cseq);
+        assert!(probe.take_outcome().is_some());
+        while probe.poll().is_some() {}
+        for data in [
+            answer("RTSP/1.0", "200 OK", Some(cseq)),
+            answer("RTSP/2.0", "200 OK", Some(cseq)),
+            vec![1; limits().transport.max_inbound_bytes + 1],
+            Vec::new(),
+        ] {
+            let again = probe.on_data(&data, start());
+            assert!(matches!(again, Err(ProbeError::Over)), "{again:?}");
+        }
+        probe.on_closed();
+        probe.on_deadline(Instant::from_millis(u64::MAX / 4));
+        assert!(!probe.has_outcome() && probe.take_outcome().is_none());
+        assert!(probe.poll().is_none());
+        assert_eq!(probe.next_deadline(), None);
+    }
+}
+
+/// What an answer with the CSeq of the probe (`@`) leads to, whole and a byte at a time.
+fn verdict(wire: &str) -> &'static str {
+    let (_, request) = fresh();
+    let wire = wire.replace('@', &cseq(&request).to_string());
+    let name = |outcome| match outcome {
+        Some(ProbeOutcome::V2 { .. }) => "v2",
+        Some(ProbeOutcome::V1 {
+            cause: V1Cause::AnsweredInRtsp1,
+            ..
+        }) => "v1",
+        Some(ProbeOutcome::V1 {
+            cause: V1Cause::VersionNotSupported,
+            ..
+        }) => "505",
+        Some(ProbeOutcome::NoAnswer(reason)) => reason.name(),
+        _ => "undecided",
+    };
+    let whole = name(run(wire.as_bytes(), 1).0);
+    let pieces = name(run(wire.as_bytes(), wire.len()).0);
+    assert_eq!(whole, pieces, "{wire:?}");
+    whole
+}
+
+#[test]
+fn the_major_number_and_the_status_decide_in_every_version() {
+    // §4.1: "leading zeros MUST be ignored", and the minor number is no other protocol. Appendix H: a
+    // 505 or an answer in 1.0 means 1.0.
+    for (line, want) in [
+        ("RTSP/2.0 200 OK", "v2"),
+        ("RTSP/2.1 200 OK", "v2"),
+        ("RTSP/2.13 404 Not Found", "v2"),
+        ("RTSP/02.0 200 OK", "v2"),
+        ("RTSP/002.0100 301 Moved", "v2"),
+        ("RTSP/2.13 505 Version", "505"),
+        ("RTSP/02.0 505 Version", "505"),
+        ("RTSP/3.0 505 Version", "505"),
+        ("RTSP/12.3 505 Version", "505"),
+        ("RTSP/1.0 505 Version", "v1"),
+        ("RTSP/1.1 200 OK", "v1"),
+        ("RTSP/01.0 400 Bad Request", "v1"),
+        ("RTSP/3.0 200 OK", "unreadable"),
+        ("RTSP/0.9 200 OK", "unreadable"),
+        ("RTSP/3.0 100 Continue", "undecided"),
+        ("RTSP/2.1 100 Continue", "undecided"),
+        ("RTSP/1.0 100 Continue", "undecided"),
+        ("RTSP/1.1 199 Interim", "undecided"),
+    ] {
+        assert_eq!(
+            verdict(&format!("{line}\r\nCSeq: @\r\n\r\n")),
+            want,
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn an_answer_without_a_cseq_counts_in_1_0_and_when_it_is_a_505() {
+    for (line, want) in [
+        ("RTSP/1.0 400 Bad Request", "v1"),
+        ("RTSP/2.0 505 Version", "505"),
+        ("RTSP/3.0 505 Version", "505"),
+        ("RTSP/2.0 200 OK", "undecided"),
+        ("RTSP/3.0 200 OK", "undecided"),
+        ("RTSP/1.0 100 Continue", "undecided"),
+    ] {
+        assert_eq!(verdict(&format!("{line}\r\n\r\n")), want, "{line}");
+        let other = verdict(&format!("{line}\r\nCSeq: 77\r\n\r\n"));
+        assert_eq!(other, "undecided", "{line}: of another request");
+    }
+}
+
+#[test]
+fn an_interim_answer_in_1_0_is_waited_out_and_the_final_one_is_not_left_over() {
+    let (mut probe, request) = fresh();
+    let cseq = cseq(&request);
+    let mut wire = answer("RTSP/1.0", "100 Continue", Some(cseq));
+    wire.extend(answer("RTSP/1.0", "404 Not Found", Some(cseq)));
+    wire.extend_from_slice(b"rest");
+    probe.on_data(&wire, start()).unwrap();
+    let Some(ProbeOutcome::V1 {
+        status, leftover, ..
+    }) = probe.take_outcome()
+    else {
+        panic!("V1");
+    };
+    assert_eq!(status, StatusCode::NotFound);
+    assert_eq!(leftover, b"rest");
+}
+
+#[test]
+fn what_came_before_an_answer_in_2_0_is_told_in_order_and_later_answers_in_2_x_are_read() {
+    let (mut probe, request) = fresh();
+    let first = cseq(&request);
+    let mut wire = b"$\x04\x00\x01a$\x05\x00\x01b".to_vec();
+    wire.extend(answer("RTSP/2.4", "200 OK", Some(first)));
+    probe.on_data(&wire, start()).unwrap();
+    let Some(ProbeOutcome::V2 {
+        mut client, events, ..
+    }) = probe.take_outcome()
+    else {
+        panic!("V2");
+    };
+    let channels: Vec<_> = events
+        .iter()
+        .map(|event| match event {
+            Event::Media { frame, .. } => frame.channel,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(channels, [4, 5]);
+    client.options(None, &uri(RESOURCE), start()).unwrap();
+    client
+        .on_data(&answer("RTSP/2.7", "200 OK", Some(first + 1)), start())
+        .unwrap();
+    assert!(matches!(client.next_event(), Some(Event::Response { .. })));
+}
+
+#[test]
+fn an_answer_within_the_cap_is_found_and_one_behind_it_is_too_much_however_they_are_cut() {
+    let cap = limits().transport.max_inbound_bytes;
+    let (_, request) = fresh();
+    let answer = answer("RTSP/1.0", "200 OK", Some(cseq(&request)));
+    let frame = [&b"$\x00\xff\xfc"[..], &vec![0; 0xfffc][..]].concat();
+    for (over, want) in [(0, true), (1, false)] {
+        let ahead = cap - answer.len() + over;
+        let mut wire = frame.repeat(ahead / frame.len());
+        wire.extend(vec![b'\n'; ahead - wire.len()]);
+        wire.extend_from_slice(&answer);
+        wire.extend_from_slice(b"behind");
+        for pieces in [1, 2, 301] {
+            let (outcome, rest) = run(&wire, pieces);
+            match outcome {
+                Some(ProbeOutcome::V1 { leftover, .. }) if want => {
+                    assert_eq!([leftover, rest].concat(), b"behind", "{pieces}");
+                }
+                Some(ProbeOutcome::NoAnswer(NoAnswerReason::TooMuch)) if !want => {}
+                other => panic!("{over} over in {pieces} pieces: {other:?}"),
+            }
+        }
+    }
 }
 
 #[test]

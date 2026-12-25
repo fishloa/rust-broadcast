@@ -35,6 +35,7 @@ pub use event::{
 
 use connection::{Ask, Connection, Echo, Waiting, Work};
 use decide::{Gate, Step};
+pub(super) use inlet::Head as RequestHead;
 use inlet::{Inflow, Unreadable};
 use reply::Reply;
 use session::Session;

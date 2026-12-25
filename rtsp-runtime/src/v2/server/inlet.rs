@@ -31,7 +31,7 @@ const VERSION_2: &str = "RTSP/2.0";
 /// A header block as received: a start line and header lines, CRLF at the end of each. Neither it nor
 /// what holds it has a `Debug`, since it may hold credentials and a session identifier.
 #[derive(Default)]
-pub(super) struct Head(String);
+pub(in crate::v2) struct Head(String);
 
 /// The first header line of `rest` with its continuation lines, and what is behind it.
 fn next_line(rest: &str) -> Option<(&str, &str)> {
@@ -48,6 +48,11 @@ fn next_line(rest: &str) -> Option<(&str, &str)> {
 }
 
 impl Head {
+    /// The head that is `bytes`, whose lines end in CRLF.
+    pub(in crate::v2) fn new(bytes: &[u8]) -> Self {
+        Self(String::from_utf8_lossy(bytes).into_owned())
+    }
+
     pub(super) fn len(&self) -> usize {
         self.0.len()
     }
@@ -76,14 +81,14 @@ impl Head {
     }
 
     /// The values of the header lines called `name`, in the order received.
-    pub(super) fn values(&self, name: &str) -> impl Iterator<Item = &str> {
+    pub(in crate::v2) fn values(&self, name: &str) -> impl Iterator<Item = &str> {
         self.fields()
             .filter(move |(field, _)| field.eq_ignore_ascii_case(name))
             .map(|(_, value)| value)
     }
 
     /// A continuation line that continues nothing is no header either.
-    fn is_well_formed(&self) -> bool {
+    pub(in crate::v2) fn is_well_formed(&self) -> bool {
         self.lines().all(|line| {
             scan::halves(line, NAME_END)
                 .is_some_and(|(name, _)| is_token(name.trim_end_matches(WHITE_SPACE)))
@@ -91,7 +96,7 @@ impl Head {
     }
 
     /// `None` when there is no telling.
-    fn body_len(&self) -> Option<u64> {
+    pub(in crate::v2) fn body_len(&self) -> Option<u64> {
         let mut values = self.values(CONTENT_LENGTH);
         let Some(value) = values.next() else {
             return Some(0);
@@ -277,7 +282,7 @@ impl Inlet {
             Ok(Some(HeadEnd { end, .. })) => end,
         };
         self.scanned = 0;
-        let head = Head(String::from_utf8_lossy(&received[..head_len]).into_owned());
+        let head = Head::new(&received[..head_len]);
         let bad = |why, head, version| open(StatusCode::BadRequest, why, head, version);
         let version = start_line_version(head.start_line().as_bytes());
         let Some(version) = version else {

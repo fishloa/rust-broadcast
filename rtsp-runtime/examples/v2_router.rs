@@ -39,12 +39,16 @@ use tone::{Failure, PACKET_TIME, PATH, POLL, Peer, SDP, Tone};
 
 /// How long a connection may go without a request that is served.
 const SILENCE: Duration = Duration::from_secs(10);
+/// How many requests in a version that is not served a connection may send.
+const MAX_REFUSALS: u32 = 4;
 const FIRST_CHANNEL: u8 = 0;
 
 /// One connection: what was read from it, and the engine it belongs to.
 struct Connection {
     peer: Peer,
     router: Router,
+    /// When the request that is arriving has to be whole.
+    whole_by: Option<Instant>,
     /// Set for a 1.0 connection; the channel its client asked for.
     v1: Option<(ServerSession, Option<u8>)>,
 }
@@ -74,7 +78,7 @@ impl Host {
             connections: BTreeMap::new(),
             accepted: 0,
             started: Clock::now(),
-            router: RouterConfig::new(accept, transport, timeouts),
+            router: RouterConfig::new(accept, transport),
             session_timeouts: timeouts,
             limits: transport,
         })
@@ -99,12 +103,13 @@ impl Host {
             is_stopped: false,
             over_at: None,
         };
-        let router = Router::new(self.router.clone(), self.now());
+        let router = Router::new(self.router.clone(), SILENCE, MAX_REFUSALS, self.now());
         self.connections.insert(
             id,
             Connection {
                 peer,
                 router,
+                whole_by: None,
                 v1: None,
             },
         );
@@ -135,6 +140,14 @@ impl Host {
                 .is_some_and(|due| due <= now)
             {
                 connection.router.on_deadline(now);
+            }
+            if !connection.router.is_in_a_request() {
+                connection.whole_by = None;
+            } else if connection.whole_by.is_none() {
+                connection.whole_by = now.checked_add(SILENCE);
+            }
+            if connection.whole_by.is_some_and(|due| due <= now) {
+                gone.push(id);
             }
             self.route(id);
         }
@@ -309,6 +322,7 @@ pub(crate) fn watch_1(server: SocketAddr) -> Result<usize, Failure> {
     let limits = RtspLimits::for_profile(Profile::Device);
     let mut client = ClientSession::new(RtspClientConfig::new(limits))?;
     let mut socket = TcpStream::connect(server)?;
+    socket.set_read_timeout(Some(tone::PATIENCE))?;
     let url = format!("rtsp://{server}{PATH}");
     let track = format!("{url}/audio");
     let transport = Transport::single(TransportSpec::rtp_avp_tcp_interleaved(

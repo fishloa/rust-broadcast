@@ -8,6 +8,8 @@ use crate::error::{Error, MessageKind, MessageParseError, Result};
 use crate::framer::{Framer, Inbound, Side, Step};
 use crate::interleaved::InterleavedFrame;
 use crate::limits::RtspLimits;
+#[cfg(feature = "rtsp2")]
+use crate::{framer::Versions, start_version::StartVersion};
 
 type Body = Vec<u8>;
 
@@ -85,6 +87,8 @@ pub(crate) struct Inlet {
     offset: u64,
     /// What ended the run of junk that was handed out first.
     held: Option<Inflow>,
+    /// The caller's cap on what is held, and so on one message or frame.
+    max_inbound_bytes: usize,
 }
 
 fn wide(count: usize) -> u64 {
@@ -98,7 +102,21 @@ impl Inlet {
             backlog: Backlog::default(),
             offset: 0,
             held: None,
+            max_inbound_bytes: limits.max_inbound_bytes,
         }
+    }
+
+    /// A reader that takes more version numbers than the codec.
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn with_versions(mut self, versions: Versions) -> Self {
+        self.framer = self.framer.with_versions(versions);
+        self
+    }
+
+    /// The version of the last message, as it was received.
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn version(&self) -> Option<StartVersion> {
+        self.framer.version()
     }
 
     pub(crate) fn push(&mut self, data: &[u8]) {
@@ -115,9 +133,13 @@ impl Inlet {
         self.offset
     }
 
-    /// Refuses a backlog over `limit` once [`next`](Self::next) has nothing more to give.
-    pub(crate) fn check_backlog(&self, limit: usize) -> Result<()> {
-        let buffered = self.backlog.len();
+    /// Refuses a backlog over the cap once [`next`](Self::next) has nothing more to give.
+    pub(crate) fn check_backlog(&self) -> Result<()> {
+        self.within_cap(self.backlog.len())
+    }
+
+    fn within_cap(&self, buffered: usize) -> Result<()> {
+        let limit = self.max_inbound_bytes;
         if buffered <= limit {
             return Ok(());
         }
@@ -125,6 +147,16 @@ impl Inlet {
             what: MessageKind::Response,
             source: MessageParseError::Buffered { buffered, limit },
         })
+    }
+
+    /// One step of the framer. A message or a frame over the cap is refused although it is whole,
+    /// since it would be if it had come in two pieces.
+    fn step(&mut self) -> Result<Step> {
+        let step = self.framer.step(&mut self.backlog, 0)?;
+        if let Step::Media { consumed, .. } | Step::Message { consumed, .. } = &step {
+            self.within_cap(*consumed)?;
+        }
+        Ok(step)
     }
 
     fn take(&mut self, count: usize, received: usize) {
@@ -140,7 +172,7 @@ impl Inlet {
         }
         let mut junk: Option<ByteRange> = None;
         let found = loop {
-            match self.framer.step(&mut self.backlog, 0) {
+            match self.step() {
                 Ok(Step::Junk { len }) => {
                     let (start, run) = junk.map_or((self.offset, 0), |j| (j.offset(), j.len()));
                     junk = Some(ByteRange::new(start, run.saturating_add(wide(len))));

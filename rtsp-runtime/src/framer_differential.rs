@@ -383,14 +383,17 @@ fn server_run(bytes: &[u8], cuts: &[usize], small: bool) -> Vec<String> {
     lines
 }
 
+/// An error says how many bytes were held, and that is as many as the last read brought.
 fn without_buffered_length(line: String) -> String {
-    match line.split_once("at_least: ") {
-        Some((head, tail)) => {
-            let rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
-            format!("{head}at_least: N{rest}")
-        }
-        None => line,
-    }
+    ["at_least: ", "buffered: "]
+        .iter()
+        .fold(line, |line, name| match line.split_once(name) {
+            Some((head, tail)) => {
+                let rest = tail.trim_start_matches(|c: char| c.is_ascii_digit());
+                format!("{head}{name}N{rest}")
+            }
+            None => line,
+        })
 }
 
 fn coalesce(lines: Vec<String>) -> Vec<String> {
@@ -516,4 +519,153 @@ fn framing_matches_the_recorded_behaviour_of_the_old_loops() {
 fn every_split_gives_the_unsplit_events() {
     let (_, mismatches) = everything();
     assert!(mismatches.is_empty(), "{mismatches:#?}");
+}
+
+/// A start line over the head cap whose junk holds a `$`, with what looks like the length of a frame,
+/// and an answer behind the frame. Read whole, the frame was once found; in pieces the line was
+/// already too long.
+fn over_long_line(kind: Kind) -> Vec<u8> {
+    const PRINTABLE_LEN: &[u8; 2] = b"!!";
+    let payload = vec![b'b'; usize::from(u16::from_be_bytes(*PRINTABLE_LEN))];
+    cat(&[
+        b"A ",
+        &[b'a'; SMALL_HEAD - 20],
+        b"$a",
+        PRINTABLE_LEN,
+        &payload,
+        &message(kind, 0, b"", Term::Crlf),
+    ])
+}
+
+#[test]
+fn a_start_line_over_the_head_cap_ends_the_stream_however_it_is_cut() {
+    let wire = over_long_line(Kind::Response);
+    let whole = coalesce(client_run(&wire, &[], true));
+    assert!(
+        matches!(&whole[..], [only] if only.contains("HeaderUnterminated")),
+        "{whole:?}"
+    );
+    for piece in [1, 7, SMALL_HEAD, SMALL_HEAD + 1, 4096] {
+        let cuts: Vec<usize> = (piece..wire.len()).step_by(piece).collect();
+        assert_eq!(coalesce(client_run(&wire, &cuts, true)), whole, "{piece}");
+    }
+}
+
+#[test]
+fn a_message_or_a_frame_over_the_cap_is_refused_whole_as_in_pieces() {
+    let body = |len| message(Kind::Response, 0, &vec![b'x'; len], Term::Crlf);
+    let head = body(1000).len() - 1000;
+    for (wire, is_refused) in [
+        (body(SMALL_INBOUND - head), false),
+        (body(SMALL_INBOUND - head + 1), true),
+        (frame(0, &vec![b'x'; SMALL_INBOUND - 4]), false),
+        (frame(0, &vec![b'x'; SMALL_INBOUND - 3]), true),
+    ] {
+        let whole = coalesce(client_run(&wire, &[], true));
+        assert_eq!(whole[0].starts_with("error"), is_refused, "{}", wire.len());
+        for cut in [1, 5, 100, wire.len() - 1] {
+            assert_eq!(coalesce(client_run(&wire, &[cut], true)), whole);
+        }
+    }
+    let body = |len| message(Kind::Request, 0, &vec![b'x'; len], Term::Crlf);
+    let head = body(900).len() - 900;
+    for (wire, is_refused) in [
+        (body(SMALL_MESSAGE - head), false),
+        (body(SMALL_MESSAGE - head + 1), true),
+    ] {
+        let whole = coalesce(server_run(&wire, &[], true));
+        assert_eq!(whole[0].starts_with("error"), is_refused, "{}", wire.len());
+        for cut in [1, 100, wire.len() - 1] {
+            assert_eq!(coalesce(server_run(&wire, &[cut], true)), whole);
+        }
+    }
+}
+
+struct Random(u64);
+
+impl Random {
+    fn below(&mut self, limit: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        usize::try_from(self.0 % limit as u64).expect("fits")
+    }
+
+    fn pick<'a>(&mut self, atoms: &[&'a [u8]]) -> &'a [u8] {
+        atoms[self.below(atoms.len())]
+    }
+}
+
+/// Streams of parts of messages, frames and junk, with lines and bodies about as long as the caps.
+fn random_stream(random: &mut Random) -> Vec<u8> {
+    const ATOMS: &[&[u8]] = &[
+        b"RTSP/1.0 200 OK\r\nCSeq: 0\r\n\r\n",
+        b"RTSP/1.0 200 OK\nCSeq: 1\nContent-Length: 3\n\nabc",
+        b"OPTIONS * RTSP/1.0\r\nCSeq: 1\r\n\r\n",
+        b"RTSP/1.0 200 OK\r\n",
+        b"OPTIONS * RTSP/1.0\r\n",
+        b"CSeq: 2\r\n",
+        b"Content-Length: 1500\r\n\r\n",
+        b"\r\n\r\n",
+        b"\r\n",
+        b"\r",
+        b"\n",
+        b" ",
+        b"A B ",
+        b"a",
+        b"RT",
+        b"RTSP",
+        b"RTSP/",
+        b"RTSP/1.0",
+        b"/",
+        b"1",
+        b".",
+        b" 200",
+        b"\x01",
+        b"\x00\xff",
+        b"$",
+        b"$a!!",
+        b"$\x00\x00\x03xyz",
+        b"$\x01\x04\x00",
+    ];
+    let mut wire = Vec::new();
+    for _ in 0..=random.below(9) {
+        match random.below(12) {
+            0 => wire.extend(vec![b'a'; random.below(2 * SMALL_HEAD)]),
+            1 => wire.extend(vec![1; random.below(2 * SMALL_HEAD)]),
+            2 => wire.extend(vec![b'b'; random.below(9000)]),
+            _ => wire.extend_from_slice(random.pick(ATOMS)),
+        }
+    }
+    wire
+}
+
+#[test]
+fn random_streams_read_the_same_however_they_are_cut() {
+    const STREAMS: usize = 6000;
+    let mut random = Random(0x9e37_79b9_7f4a_7c15);
+    let mut long_lines = 0;
+    for _ in 0..STREAMS {
+        let wire = random_stream(&mut random);
+        let piece = match random.below(3) {
+            0 => 1,
+            1 => 1 + random.below(SMALL_HEAD),
+            _ => 1 + random.below(wire.len().max(1)),
+        };
+        let cuts: Vec<usize> = (piece..wire.len()).step_by(piece).collect();
+        for (name, run) in [("client", client_run as Run), ("server", server_run as Run)] {
+            let whole = coalesce(run(&wire, &[], true));
+            let error = whole
+                .last()
+                .filter(|line| line.contains("HeaderUnterminated"));
+            long_lines += usize::from(name == "client" && error.is_some() && wire.contains(&0x24));
+            assert_eq!(
+                coalesce(run(&wire, &cuts, true)),
+                whole,
+                "{name} in pieces of {piece}: {}",
+                escape(&wire)
+            );
+        }
+    }
+    assert!(long_lines > STREAMS / 100, "only {long_lines} over the cap");
 }

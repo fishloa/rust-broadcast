@@ -167,6 +167,9 @@ pub(crate) fn is_for_later(error: &std::io::Error) -> bool {
     )
 }
 
+/// How long a client of the example waits for the server.
+pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
+
 /// Plays some packets with the client of this crate.
 pub(crate) fn watch(server: SocketAddr) -> Result<(), Failure> {
     const PACKETS: usize = 5;
@@ -174,6 +177,7 @@ pub(crate) fn watch(server: SocketAddr) -> Result<(), Failure> {
     let limits = Rtsp2Limits::for_profile(Profile::Device);
     let mut client = Client::new(ClientConfig::new(&url, limits, Rtsp2Timings::rfc7826())?);
     let mut socket = TcpStream::connect(server)?;
+    socket.set_read_timeout(Some(PATIENCE))?;
     let started = Clock::now();
     let now = || Instant::after_epoch(started.elapsed());
     client.on_connected(Security::Plain, now())?;
@@ -190,6 +194,9 @@ pub(crate) fn watch(server: SocketAddr) -> Result<(), Failure> {
             }
         }
         let count = socket.read(&mut buffer)?;
+        if count == 0 {
+            return Err("the server closed the connection".into());
+        }
         client.on_data(&buffer[..count], now())?;
         while let Some(event) = client.next_event() {
             match event {
