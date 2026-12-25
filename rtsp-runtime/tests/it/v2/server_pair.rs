@@ -665,6 +665,12 @@ impl World {
     /// The server's answer is the one that the RFC has for this request in this state.
     fn judge(&mut self, number: u64, got: &Got) {
         let line = self.referee.lines.get_mut(&number).unwrap();
+        if line.closes.is_some() && line.waiting.is_empty() {
+            // Two REDIRECTs without an answer in the same moment: the session goes, and with it the request
+            // at the host, and then the connection, of which the referee has taken everything already.
+            assert_eq!(got.status, 454, "{got:#?}");
+            return;
+        }
         let (cseq, mut request, _) = line.waiting.pop_front().expect("a request to answer");
         assert_eq!(got.cseq(), cseq, "in the order of the requests (§12)");
         request.mood = self.mood;
