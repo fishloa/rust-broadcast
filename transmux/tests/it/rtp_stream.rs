@@ -1329,8 +1329,9 @@ fn ssrc_packet(seq: u16, ts: u32, ssrc: u32, marker: bool, nal: &[u8]) -> Vec<u8
     p
 }
 
-/// A mid-stream SSRC change is a new source (RFC 3550 §8.2): it re-initialises
-/// sequence tracking and delivers the packet, with no gap reported.
+/// A mid-stream SSRC change is a new source (RFC 3550 §8.2), once it has sent
+/// the packets that put it on probation (§A.1): it re-initialises sequence
+/// tracking and delivers them, with no gap reported.
 #[test]
 fn ssrc_change_reinitialises_without_a_gap() {
     let id = TrackId::new(1);
@@ -1348,6 +1349,7 @@ fn ssrc_change_reinitialises_without_a_gap() {
         (10u16, 1000u32, 0x1111u32, [0x65u8, 0xAA]),
         (11, 4000, 0x1111, [0x41, 0xBB]),
         (5000, 7000, 0x2222, [0x41, 0xCC]),
+        (5001, 10_000, 0x2222, [0x41, 0xDD]),
     ] {
         n += d
             .push(id, &ssrc_packet(seq, ts, ssrc, true, &nal))
@@ -1355,7 +1357,7 @@ fn ssrc_change_reinitialises_without_a_gap() {
             .len();
     }
     n += d.flush(id).unwrap().len();
-    assert_eq!(n, 3, "the post-SSRC-change packet must be delivered");
+    assert_eq!(n, 4, "the post-SSRC-change packets must be delivered");
     assert!(d.poll_loss_event().is_none(), "an SSRC change is not loss");
 }
 

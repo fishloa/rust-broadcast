@@ -15,5 +15,6 @@ mod rtcp_feedback;
 mod rtcp_sub_packet;
 mod seq_validity;
 mod short_buffers;
+mod source;
 mod spec_vectors;
 mod st2110;
