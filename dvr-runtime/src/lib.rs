@@ -94,7 +94,9 @@
 //! - Read a period back: [`read::parse_period_playlist`],
 //!   `examples/plan_in_memory.rs`.
 //! - Plan catch-up over the archive and the live tail: [`read::merge`],
-//!   [`read::LiveSegment`], [`read::window`], `examples/plan_in_memory.rs`.
+//!   [`read::LiveSegment`], [`read::window`], `examples/plan_in_memory.rs`;
+//!   over an archive on disk, one period at a time:
+//!   [`fs::FsArchive::survey`], [`fs::FsArchive::plan_catchup`].
 //! - Record a live trunk to disk: [`fs::FsRecorder`] (feature `fs`),
 //!   `examples/record_ts_file.rs`.
 //! - Mark programme boundaries from the DVB EIT:

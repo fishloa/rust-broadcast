@@ -453,18 +453,17 @@ impl PushTransport for RtmpTransport {
             return Ok(());
         };
         let closed = tokio::time::timeout(limit, client.close_publish()).await;
-        match closed {
-            Ok(Ok(())) => {}
-            Ok(Err(error)) => {
-                tracing::warn!(%error, "RTMP push close could not send the closing commands")
-            }
-            Err(_) => tracing::warn!(
-                timeout = ?limit,
-                "RTMP push close timed out sending the closing commands"
-            ),
-        }
         self.close();
-        Ok(())
+        match closed {
+            Ok(closed) => closed.map_err(RtmpPushError::from),
+            Err(_) => {
+                tracing::warn!(
+                    timeout = ?limit,
+                    "RTMP push close timed out sending the closing commands"
+                );
+                Ok(())
+            }
+        }
     }
 }
 

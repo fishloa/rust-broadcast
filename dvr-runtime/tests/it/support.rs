@@ -318,3 +318,84 @@ pub fn programme(service_id: u16) -> dvr_runtime::ProgrammeService {
             .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow),
     )
 }
+
+/// Write the archive `name` with the sans-IO writer and no file sync:
+/// `runs` of (first sequence number, segment count), a new period every
+/// `per_period` segments, each segment's duration given by `duration`.
+#[cfg(feature = "fs")]
+pub fn write_long(
+    root: &std::path::Path,
+    name: &str,
+    runs: &[(u32, u32)],
+    per_period: u64,
+    duration: impl Fn(u32) -> Duration,
+) {
+    use dvr_runtime::layout;
+    use std::io::Write;
+
+    let dir = root.join(name);
+    std::fs::create_dir_all(&dir).expect("archive directory");
+    let config = config(ArchiveContainer::Fmp4, 2, periods(100_000))
+        .with_period_duration(Some(Duration::from_secs(per_period * 2)));
+    let mut writer = ArchiveWriter::new(config).expect("writer");
+    writer
+        .on_inits(&[dvr_runtime::writer::InitGeneration::new(
+            SegmentSeq::new(0),
+            Bytes::from(fragment(b"moov", 64)),
+        )])
+        .expect("init");
+    let body = Bytes::from([fragment(b"moof", 16), fragment(b"mdat", 48)].concat());
+    let mut files = std::collections::BTreeMap::new();
+    let mut at = stage::Instant::ZERO;
+    for seq in runs.iter().flat_map(|(first, count)| *first..first + count) {
+        let item = media_plane::trunk::SegmentCursorItem::Segment(SegmentEntry::new(
+            body.clone(),
+            SegmentSeq::new(seq),
+            duration(seq),
+            at,
+            false,
+        ));
+        for input in [None, Some(&item)] {
+            let step = match input {
+                None => writer.on_tick(at),
+                Some(item) => writer.on_item(at, None, item),
+            };
+            let Step::Execute(plan) = step.expect("step") else {
+                continue;
+            };
+            for op in &plan.ops {
+                let (file, bytes) = match op {
+                    StoreOp::AppendData { period, bytes, .. } => (
+                        layout::media_file_name(*period, ArchiveContainer::Fmp4),
+                        bytes.as_ref(),
+                    ),
+                    StoreOp::CreatePlaylist { period, text }
+                    | StoreOp::AppendPlaylist { period, text, .. } => {
+                        (layout::playlist_file_name(*period), text.as_bytes())
+                    }
+                    _ => continue,
+                };
+                files
+                    .entry(file.clone())
+                    .or_insert_with(|| {
+                        let file = std::fs::File::create(dir.join(file)).expect("file");
+                        std::io::BufWriter::new(file)
+                    })
+                    .write_all(bytes)
+                    .expect("write");
+            }
+            writer
+                .complete(plan.id, PlanOutcome::Done)
+                .expect("complete");
+        }
+        at = at.saturating_add(Duration::from_secs(2));
+    }
+}
+
+#[cfg(feature = "fs")]
+fn fragment(kind: &[u8; 4], len: u32) -> Vec<u8> {
+    let mut bytes = len.to_be_bytes().to_vec();
+    bytes.extend_from_slice(kind);
+    bytes.resize(len as usize, 0);
+    bytes
+}

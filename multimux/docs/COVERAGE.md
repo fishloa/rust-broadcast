@@ -34,6 +34,11 @@ Multi-input, multi-output just-in-time repackaging origin. It pulls or receives 
 - The admin API is opt-in, binds a listener that must differ from the media listener, and requires its own auth (see below).
 - ICE credentials, WHIP/WHEP session ids, `ETag` tokens and RTP SSRCs come from the OS CSPRNG; `Debug` never prints a secret.
 - The per-client request share is opt-in: `max_concurrent_requests_per_ip` (IPv6 peers keyed by their /64) is absent by default so existing configurations start unchanged. Set it when viewers reach the origin directly, or one address can hold the whole `max_concurrent_requests` pool; leave it unset behind a CDN or proxy, where every viewer shares the proxy's address.
+- One peer holds at most 64 connections of the 1024 the listener accepts, where an IPv6 peer is its /64 and an IPv4 client of a dual-stack (`[::]`) listener is its IPv4 address.
+- A client that stops taking its response loses its connection after `idle_write_timeout_secs` (30 s), which frees the connection slot and every request permit on it. The rule counts bytes at the socket while the origin has bytes to write, up to the last byte of the last response, on HTTP/1.1 and HTTP/2.
+  - A steady reader gets the whole of any segment, however long that takes. The bound on one that reads a byte at a time is a minimum rate: `MIN_WRITE_BYTES_PER_SEC` (1 KiB/s) averaged over each timeout, 30 KiB in 30 s. The kernel reports progress in larger steps: with the default timeout a reader of a long segment at 10 kB/s (Linux) or 20 kB/s (macOS) was measured to keep going, and one at 5 kB/s can be cut. Raise the timeout for slower links.
+  - On HTTP/2 each stream must also take 16 KiB in each timeout, so a stream whose flow-control window stays shut ends its connection while other streams are served.
+  - The rule does not run while there is nothing to write. An idle HTTP/1.1 connection, and one whose whole response fits the kernel's buffer, ends at the 10 s request-header deadline; an idle HTTP/2 connection ends `h2_idle_timeout_secs` (60 s) after its last stream, or one write-stall deadline later if the client does not answer the shutdown; a blocking reload and a segment in progress are bounded by `blocking_wait_timeout_secs`.
 
 ## Standards supported
 
@@ -511,7 +516,8 @@ admin listener is ever bound, no admin route ever exists.
   whose path resolves outside them; it is enforced for startup configs,
   `POST /admin/routes` and `POST /admin/reload`. Leaving it empty keeps the
   admin caller's filesystem access unrestricted, so treat the admin
-  credential as equivalent to shell access on the box.
+  credential as equivalent to shell access on the box; the origin logs a
+  warning at startup.
 
 ### Endpoints
 
@@ -783,7 +789,7 @@ complete, runnable example.
 - **HTTP resource limits + ingest timeouts** — per-request timeout,
   concurrency bound, and request-body cap on the listener
   (`request_timeout_secs`/`max_concurrent_requests`/
-  `max_request_body_bytes`), an optional per-IP share (`max_concurrent_requests_per_ip`), a stalled-response deadline (`idle_write_timeout_secs`) and an HTTP/2 idle close that counts only open streams, with the protocol sniff bounded as a whole by the header-read deadline; `blocking_wait_timeout_secs` (5 s, which
+  `max_request_body_bytes`), an optional per-IP share (`max_concurrent_requests_per_ip`), a write-stall deadline (`idle_write_timeout_secs`, see [Security defaults](#security-defaults)) and an HTTP/2 idle close that counts only open streams, with the protocol sniff bounded as a whole by the header-read deadline; `blocking_wait_timeout_secs` (5 s, which
   `request_timeout_secs` must exceed) bounds a playlist, part, segment, DASH
   and Smooth wait; `max_http_body_bytes`, `max_inflight_fetches` and
   `live_event_queue_bytes` bound each pull input; `signalling_max_pending_requests`,
