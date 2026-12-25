@@ -1,13 +1,18 @@
 //! What the host answers a request with. The constructors take what RFC 7826 makes mandatory (§18,
 //! Figures 2 to 5; §13.3, §13.4, §13.6, §17), so an answer without it cannot be built.
 
+use std::collections::BTreeSet;
+
 use rtsp_types::headers::{self, HeaderName as WireName};
 use url::Url;
 
 use crate::error::header_value;
+use crate::lex::scan;
+use crate::v2::parameters::TEXT_PARAMETERS;
 use crate::v2::{
     AcceptRanges, DeltaSeconds, HeaderFault, HeaderName, MediaProperties, MediaRange, NptTime,
-    RetryAfter, RtpInfo, Scale, SeekStyle, Speed, TimeRange, TransportSpec, Unsupported,
+    ParameterName, RetryAfter, RtpInfo, Scale, SeekStyle, Speed, TextParameter, TextParameters,
+    TimeRange, TransportSpec, Unsupported,
 };
 use crate::{Method, StatusCode};
 
@@ -49,6 +54,17 @@ pub enum AnswerError {
     /// A `Location` with nothing but a host (RFC 7826 §17.3).
     #[error("the Location names no resource")]
     Location,
+    /// A parameter of the request has no value in the answer (RFC 7826 §13.8).
+    #[error("the answer has no value for the parameter {0}")]
+    NoValue(ParameterName),
+    /// The answer is about a parameter that the request did not name.
+    #[error("the request does not name the parameter {0}")]
+    NotAsked(ParameterName),
+    /// The answer to a request with parameters may have nothing but parameters in its body, and with a
+    /// 451 has to name those that are not understood (RFC 7826 §13.8, §13.9). Use
+    /// [`ErrorAnswer::parameters_not_understood`] and [`ErrorAnswer::parameters_read_only`].
+    #[error("the body has to name the parameters that are wrong, and nothing else")]
+    ParameterBody,
 }
 
 /// How much media there is, for the `Media-Range` header (RFC 7826 §18.30).
@@ -104,7 +120,7 @@ fn push(headers: &mut Headers, name: WireName, value: Option<impl ToString>) {
     headers.extend(value.map(|value| (name, value.to_string())));
 }
 
-fn has_explicit_start(range: &TimeRange) -> bool {
+pub(super) fn has_explicit_start(range: &TimeRange) -> bool {
     match range {
         TimeRange::Npt(interval) => {
             matches!(interval.start(), Some(start) if *start != NptTime::Now)
@@ -113,6 +129,16 @@ fn has_explicit_start(range: &TimeRange) -> bool {
         TimeRange::Clock(interval) => interval.start().is_some(),
         TimeRange::Extension(range) => range.value().is_some(),
     }
+}
+
+/// The value of a `Location`, in quotes where a parameter would begin otherwise (RFC 7826 §18).
+pub(super) fn location_value(location: &Url) -> String {
+    const NEED_QUOTES: [char; 2] = [',', ';'];
+    let location = location.as_str();
+    if location.contains(NEED_QUOTES) {
+        return scan::quote(location);
+    }
+    location.to_owned()
 }
 
 fn explicit(range: TimeRange) -> Result<TimeRange, AnswerError> {
@@ -150,6 +176,15 @@ impl Body {
             content_type: content_type.map_err(|_| HeaderFault::ControlCharacter)?,
             bytes,
         })
+    }
+}
+
+impl From<&TextParameters> for Body {
+    fn from(parameters: &TextParameters) -> Self {
+        Self {
+            content_type: TEXT_PARAMETERS.to_owned(),
+            bytes: parameters.to_string().into_bytes(),
+        }
     }
 }
 
@@ -436,8 +471,21 @@ impl PauseAnswer {
     }
 }
 
-/// 200 to a GET_PARAMETER that asks for the values of headers (RFC 7826 §13.8). It has to hold every
-/// header the event names.
+/// 200 to SET_PARAMETER: every parameter has its new value (RFC 7826 §13.9). When one of them cannot be
+/// set, none may be, and the answer is an [`ErrorAnswer`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SetParameterAnswer(());
+
+impl SetParameterAnswer {
+    /// The answer, which has no body.
+    #[must_use]
+    pub const fn new() -> Self {
+        Self(())
+    }
+}
+
+/// 200 to a GET_PARAMETER that asks for values (RFC 7826 §13.8). It has to hold every header and every
+/// parameter the event names.
 #[derive(Debug, Clone, Default)]
 pub struct ParameterAnswer {
     pub(super) accept_ranges: Option<AcceptRanges>,
@@ -446,6 +494,7 @@ pub struct ParameterAnswer {
     pub(super) range: Option<TimeRange>,
     pub(super) rtp_info: Option<RtpInfo>,
     pub(super) scale: Option<Scale>,
+    pub(super) parameters: TextParameters,
 }
 
 impl ParameterAnswer {
@@ -500,6 +549,26 @@ impl ParameterAnswer {
         self
     }
 
+    /// The same answer with the values of the parameters, each of which the request has named.
+    #[must_use]
+    pub fn with_parameters(mut self, parameters: TextParameters) -> Self {
+        self.parameters = parameters;
+        self
+    }
+
+    pub(super) fn check_parameters(&self, names: &[ParameterName]) -> Result<(), AnswerError> {
+        let entries = self.parameters.entries().iter();
+        let told: BTreeSet<_> = entries
+            .filter(|entry| entry.value().is_some())
+            .map(TextParameter::name)
+            .collect();
+        if let Some(name) = names.iter().find(|name| !told.contains(name)) {
+            return Err(AnswerError::NoValue(name.clone()));
+        }
+        let entries = self.parameters.entries().iter();
+        all_asked(entries.map(TextParameter::name), names)
+    }
+
     pub(super) fn check(&self, queries: &[HeaderName]) -> Result<(), AnswerError> {
         let is_answered = |query: &HeaderName| match query {
             HeaderName::AcceptRanges => self.accept_ranges.is_some(),
@@ -532,6 +601,18 @@ impl ParameterAnswer {
         push(&mut out, headers::RTP_INFO, self.rtp_info.as_ref());
         push(&mut out, headers::SCALE, self.scale);
         out
+    }
+}
+
+/// Whether each of `told` is in `asked`.
+fn all_asked<'n>(
+    mut told: impl Iterator<Item = &'n ParameterName>,
+    asked: &[ParameterName],
+) -> Result<(), AnswerError> {
+    let asked: BTreeSet<_> = asked.iter().collect();
+    match told.find(|name| !asked.contains(name)) {
+        Some(name) => Err(AnswerError::NotAsked(name.clone())),
+        None => Ok(()),
     }
 }
 
@@ -571,6 +652,8 @@ pub struct ErrorAnswer {
     pub(super) status: StatusCode,
     pub(super) fields: Headers,
     pub(super) body: Option<Body>,
+    /// Those that are wrong, and then the body lists them.
+    parameters: Vec<ParameterName>,
 }
 
 impl ErrorAnswer {
@@ -579,6 +662,7 @@ impl ErrorAnswer {
             status,
             fields: vec![(name, value.to_string())],
             body: None,
+            parameters: Vec::new(),
         }
     }
 
@@ -586,7 +670,7 @@ impl ErrorAnswer {
     ///
     /// # Errors
     /// [`AnswerError::Status`] for a status that is not an error, for one that needs a header and has
-    /// its own constructor (405, 456, 457, 551), and for one that the engine sends itself (401, 501,
+    /// its own constructor (405, 456, 457, 458, 551), and for one that the engine sends itself (401, 501,
     /// 505) or a server never does (407, 465, 470 to 472, 553).
     pub fn new(status: StatusCode) -> Result<Self, AnswerError> {
         let is_error = status.is_client_error() || status.is_server_error();
@@ -597,6 +681,7 @@ impl ErrorAnswer {
                 | StatusCode::ProxyAuthenticationRequired
                 | StatusCode::HeaderFieldNotValidForResource
                 | StatusCode::InvalidRange
+                | StatusCode::ParameterIsReadOnly
                 | StatusCode::NotificationReasonUnknown
                 | StatusCode::ConnectionAuthorizationRequired
                 | StatusCode::ConnectionCredentialsNotAccepted
@@ -613,6 +698,7 @@ impl ErrorAnswer {
             status,
             fields: Headers::new(),
             body: None,
+            parameters: Vec::new(),
         })
     }
 
@@ -652,6 +738,7 @@ impl ErrorAnswer {
             status: StatusCode::InvalidRange,
             fields: Headers::new(),
             body: None,
+            parameters: Vec::new(),
         };
         extent.write(&mut answer.fields);
         Ok(answer)
@@ -665,6 +752,53 @@ impl ErrorAnswer {
             headers::UNSUPPORTED,
             features,
         )
+    }
+
+    fn with_parameters(
+        status: StatusCode,
+        names: impl IntoIterator<Item = ParameterName>,
+    ) -> Result<Self, AnswerError> {
+        let parameters: Vec<_> = names.into_iter().collect();
+        if parameters.is_empty() {
+            return Err(HeaderFault::Empty.into());
+        }
+        Ok(Self {
+            status,
+            fields: Headers::new(),
+            body: Some((&TextParameters::queries(parameters.iter().cloned())).into()),
+            parameters,
+        })
+    }
+
+    /// 451: parameters of a GET_PARAMETER or SET_PARAMETER that the resource does not have (§13.8,
+    /// §13.9). None of the others is read or set.
+    ///
+    /// # Errors
+    /// [`AnswerError::Header`] for no name.
+    pub fn parameters_not_understood(
+        names: impl IntoIterator<Item = ParameterName>,
+    ) -> Result<Self, AnswerError> {
+        Self::with_parameters(StatusCode::ParameterNotUnderstood, names)
+    }
+
+    /// 458: parameters of a SET_PARAMETER that cannot be set (§13.9). None of the others is set.
+    ///
+    /// # Errors
+    /// [`AnswerError::Header`] for no name.
+    pub fn parameters_read_only(
+        names: impl IntoIterator<Item = ParameterName>,
+    ) -> Result<Self, AnswerError> {
+        Self::with_parameters(StatusCode::ParameterIsReadOnly, names)
+    }
+
+    /// Whether the body may answer a request that has named `asked`.
+    pub(super) fn check_parameters(&self, asked: &[ParameterName]) -> Result<(), AnswerError> {
+        all_asked(self.parameters.iter(), asked)?;
+        let needs_names = self.status == StatusCode::ParameterNotUnderstood || self.body.is_some();
+        if !asked.is_empty() && needs_names && self.parameters.is_empty() {
+            return Err(AnswerError::ParameterBody);
+        }
+        Ok(())
     }
 
     /// 503 for `delay`. RFC 7826 §10.7 wants it to grow with the load, and to differ from client to
@@ -688,6 +822,7 @@ impl ErrorAnswer {
         body: impl Into<Vec<u8>>,
     ) -> Result<Self, AnswerError> {
         self.body = Some(Body::new(content_type, body)?);
+        self.parameters.clear();
         Ok(self)
     }
 }
@@ -776,7 +911,11 @@ impl RedirectAnswer {
 
     pub(super) fn headers(&self) -> Headers {
         let mut out = Headers::new();
-        push(&mut out, headers::LOCATION, Some(&self.location));
+        push(
+            &mut out,
+            headers::LOCATION,
+            Some(location_value(&self.location)),
+        );
         push(&mut out, headers::RETRY_AFTER, self.retry_after);
         out
     }
@@ -798,6 +937,8 @@ pub enum ServerAnswer {
     Pause(PauseAnswer),
     /// To GET_PARAMETER.
     Parameters(Box<ParameterAnswer>),
+    /// To SET_PARAMETER.
+    ParametersSet(SetParameterAnswer),
     /// An error, to anything but PLAY.
     Error(ErrorAnswer),
     /// An error to PLAY.
@@ -825,6 +966,7 @@ converts!(
     PlayAnswer => Play(Box::new),
     PauseAnswer => Pause,
     ParameterAnswer => Parameters(Box::new),
+    SetParameterAnswer => ParametersSet,
     ErrorAnswer => Error,
     PlayErrorAnswer => PlayError(Box::new),
     Position => Position,

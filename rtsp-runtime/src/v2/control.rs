@@ -106,6 +106,16 @@ feature_tags!(
     Supported,
     true
 );
+impl Supported {
+    /// The same features and `tag`, which comes first if it was not there.
+    pub(super) fn including(mut self, tag: FeatureTag) -> Self {
+        if !self.0.contains(&tag) {
+            self.0.insert(0, tag);
+        }
+        self
+    }
+}
+
 feature_tags!(
     /// The `Proxy-Supported` header (RFC 7826 §18.38): what the proxies on the way support, copied
     /// into the response by the server. It may be empty.
@@ -382,6 +392,12 @@ impl RequestStatus {
             status,
             reason,
         })
+    }
+
+    /// The same outcome of another request.
+    pub(super) fn about(mut self, cseq: CSeq) -> Self {
+        self.cseq = cseq;
+        self
     }
 
     /// The `CSeq` of the request.

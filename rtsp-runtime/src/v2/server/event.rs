@@ -7,11 +7,12 @@ use broadcast_core::damage::Damage;
 use url::Url;
 
 use super::answer::AnswerError;
+use super::request::{ServerMethod, ServerRequestError};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::v2::{
-    AcceptRanges, HeaderFault, HeaderName, RangeFormat, Scale, SeekStyle, SessionEnd, SessionState,
-    Speed, TimeRange, TransportSpec,
+    AcceptRanges, HeaderFault, HeaderName, ParameterName, RangeFormat, Scale, SeekStyle,
+    SessionEnd, SessionState, Speed, TextParameters, TimeRange, TransportSpec,
 };
 use crate::{Method, StatusCode};
 
@@ -61,6 +62,12 @@ number!(
     /// One media stream of one session, never used for another. A stream keeps it when its transport
     /// changes.
     StreamHandle
+);
+
+number!(
+    /// A request of the server to a client, never used for another. It is not the `CSeq`, of which each
+    /// connection has its own.
+    ServerRequestId
 );
 
 /// A request that waits for the host's answer: [`Server::respond`](super::Server::respond).
@@ -274,8 +281,8 @@ pub enum ServerEvent {
         /// The format the `Range` of the answer should have.
         format: RangeFormat,
     },
-    /// GET_PARAMETER for the values of headers. Answer with a
-    /// [`ParameterAnswer`](super::ParameterAnswer).
+    /// GET_PARAMETER for values. Answer with a [`ParameterAnswer`](super::ParameterAnswer), or with
+    /// [`ErrorAnswer::parameters_not_understood`](super::ErrorAnswer::parameters_not_understood).
     #[non_exhaustive]
     GetParameter {
         /// What to answer.
@@ -291,6 +298,58 @@ pub enum ServerEvent {
         /// The format a `Range` is wanted in, or should have. `None` when the client names neither a
         /// format nor a session.
         format: Option<RangeFormat>,
+        /// The parameters whose values are wanted, from a body in `text/parameters` (RFC 7826 App. F).
+        /// RFC 7826 defines none.
+        parameters: Vec<ParameterName>,
+    },
+    /// SET_PARAMETER with parameters. Set all of them and answer with a
+    /// [`SetParameterAnswer`](super::SetParameterAnswer), or none and answer with
+    /// [`ErrorAnswer::parameters_not_understood`](super::ErrorAnswer::parameters_not_understood) or
+    /// [`ErrorAnswer::parameters_read_only`](super::ErrorAnswer::parameters_read_only) (RFC 7826
+    /// §13.9). One without a body is a keep-alive, which the engine answers.
+    #[non_exhaustive]
+    SetParameter {
+        /// What to answer.
+        request: Ticket,
+        /// Who asks.
+        from: Requester,
+        /// The session, if the client named one.
+        session: Option<SessionHandle>,
+        /// The URI.
+        uri: RequestUri,
+        /// The parameters, at least one, from a body in `text/parameters` (RFC 7826 App. F). One
+        /// without a colon has no value.
+        parameters: TextParameters,
+    },
+    /// The client has answered a request of the server.
+    #[non_exhaustive]
+    Answered {
+        /// The request.
+        request: ServerRequestId,
+        /// The connection it was sent over.
+        connection: ConnectionId,
+        /// The session it was about, which may be over. `None` when it was about the connection.
+        session: Option<SessionHandle>,
+        /// Its method.
+        method: ServerMethod,
+        /// The final status. Only a 2xx says that the client did what it was asked: 501 is for a method
+        /// it does not have, and is not to be tried again (RFC 7826 §13).
+        status: StatusCode,
+    },
+    /// A request of the server has no answer, and is not sent again. Nobody knows whether the client has
+    /// seen it.
+    #[non_exhaustive]
+    Unanswered {
+        /// The request.
+        request: ServerRequestId,
+        /// The connection it was sent over.
+        connection: ConnectionId,
+        /// The session it was about, which may be over. `None` when it was about the connection.
+        session: Option<SessionHandle>,
+        /// Its method.
+        method: ServerMethod,
+        /// Why.
+        reason: NoAnswer,
     },
     /// A request will not be answered by the host any more: its connection ended, or its session was
     /// forgotten. Nothing it asked for has happened, so what the host prepared for it is to be undone.
@@ -350,7 +409,8 @@ pub enum ServerEvent {
         /// Why.
         reason: ConnectionEnd,
     },
-    /// Something was passed over: a response that no request waits for.
+    /// Something was passed over: a response that cannot be used, or that no request waits for, such as
+    /// one that comes after [`ServerEvent::Unanswered`], or again.
     #[non_exhaustive]
     Damage {
         /// Where it came from.
@@ -377,6 +437,12 @@ pub enum ConnectionEnd {
     Overrun,
     /// The host asked for it: [`Server::disconnect`](super::Server::disconnect).
     Host,
+    /// The host has ended every session on it, and the client has answered or did not in time:
+    /// [`Server::terminate_connection`](super::Server::terminate_connection).
+    Terminated,
+    /// The client was sent elsewhere at once, and has agreed or did not answer in time:
+    /// [`Server::redirect_connection`](super::Server::redirect_connection).
+    Redirected,
 }
 
 impl ConnectionEnd {
@@ -390,11 +456,38 @@ impl ConnectionEnd {
             Self::ClientCloses => "client closes",
             Self::Overrun => "overrun",
             Self::Host => "host",
+            Self::Terminated => "terminated",
+            Self::Redirected => "redirected",
         }
     }
 }
 
 broadcast_core::impl_spec_display!(ConnectionEnd);
+
+/// Why a request of the server has no answer.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NoAnswer {
+    /// The client took longer than
+    /// [`Rtsp2ServerTimings::response_timeout`](super::Rtsp2ServerTimings::response_timeout). The
+    /// connection goes on, except after a request that ends it.
+    TimedOut,
+    /// The connection ended.
+    ConnectionEnded,
+}
+
+impl NoAnswer {
+    /// A short label for the reason.
+    #[must_use]
+    pub const fn name(&self) -> &'static str {
+        match self {
+            Self::TimedOut => "timed out",
+            Self::ConnectionEnded => "connection ended",
+        }
+    }
+}
+
+broadcast_core::impl_spec_display!(NoAnswer);
 
 /// What a call to the server was refused for. Nothing has changed.
 #[non_exhaustive]
@@ -422,6 +515,26 @@ pub enum ServerError {
     /// RTP outside of the Play state.
     #[error("stream {0} does not play")]
     NotPlaying(StreamHandle),
+    /// There is no connection to send a request of this session over, or the client reads no more
+    /// requests on it. Nothing was sent, and nothing will be (RFC 7826 §10.2).
+    #[error("session {0} has no connection")]
+    NoConnection(SessionHandle),
+    /// The server or the client is about to close the connection.
+    #[error("connection {0} is ending")]
+    ConnectionEnding(ConnectionId),
+    /// A PLAY_NOTIFY outside of the Play state (RFC 7826 §13.5, App. B.4).
+    #[error("session {0} does not play")]
+    SessionNotPlaying(SessionHandle),
+    /// The request has to have a `Date`, and the server has no clock (RFC 7826 §13.5.2, §13.5.3, §13.10):
+    /// [`Server::set_wall_clock`](super::Server::set_wall_clock).
+    #[error("the request needs the time of day")]
+    NoWallClock,
+    /// Every `CSeq` of the connection is used: only another connection helps.
+    #[error("the CSeq numbers of connection {0} are used up")]
+    NumbersUsedUp(ConnectionId),
+    /// The request to the client cannot be built, or does not fit the session.
+    #[error(transparent)]
+    Request(#[from] ServerRequestError),
     /// One of the caller's limits is reached.
     #[error(transparent)]
     Limit(#[from] broadcast_core::error::LimitExceeded),

@@ -63,7 +63,8 @@ pub(crate) fn ticket(event: &ServerEvent) -> Option<Ticket> {
         | ServerEvent::Play { request, .. }
         | ServerEvent::PlayRefused { request, .. }
         | ServerEvent::Pause { request, .. }
-        | ServerEvent::GetParameter { request, .. } => Some(*request),
+        | ServerEvent::GetParameter { request, .. }
+        | ServerEvent::SetParameter { request, .. } => Some(*request),
         _ => None,
     }
 }
@@ -122,6 +123,17 @@ pub(crate) fn answer(event: &ServerEvent, played: Duration) -> Result<ServerAnsw
         }
         ServerEvent::PlayRefused { .. } => Ok(Position::new(here, media)?.into()),
         ServerEvent::Pause { .. } => Ok(PauseAnswer::new(here, MediaExtent::Now(media))?.into()),
+        // The tone has no parameters.
+        ServerEvent::SetParameter { parameters, .. } => {
+            let names = parameters
+                .entries()
+                .iter()
+                .map(|entry| entry.name().clone());
+            Ok(ErrorAnswer::parameters_not_understood(names)?.into())
+        }
+        ServerEvent::GetParameter { parameters, .. } if !parameters.is_empty() => {
+            Ok(ErrorAnswer::parameters_not_understood(parameters.iter().cloned())?.into())
+        }
         ServerEvent::GetParameter { queries, .. } => {
             let is_known = |query| matches!(query, &HeaderName::MediaRange | &HeaderName::Range);
             if !queries.iter().all(is_known) {

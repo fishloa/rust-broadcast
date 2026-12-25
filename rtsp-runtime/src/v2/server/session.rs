@@ -8,8 +8,8 @@ use url::Url;
 use super::event::{ConnectionId, Requester, StreamHandle, Ticket};
 use crate::lex::scan;
 use crate::v2::{
-    AcceptRanges, MediaProperties, RangeFormat, Route, SessionState, SessionToken, Target,
-    TransportSpec,
+    AcceptRanges, CSeq, MediaProperties, RangeFormat, Route, Scale, SessionEvent, SessionState,
+    SessionToken, Target, TransportSpec,
 };
 use crate::{RTSP_DEFAULT_PORT, RTSPS_DEFAULT_PORT};
 
@@ -51,18 +51,30 @@ impl Stream {
     }
 }
 
+/// What a request about a PLAY needs of it.
+pub(super) struct Played {
+    pub(super) cseq: CSeq,
+    /// The format of the `Range` in the answer.
+    pub(super) format: RangeFormat,
+    pub(super) scale: Scale,
+}
+
 pub(super) struct Session {
     pub(super) token: SessionToken,
     pub(super) state: SessionState,
     pub(super) streams: Vec<Stream>,
     /// In its [`canonical`] form.
     pub(super) aggregate: Option<Url>,
+    /// The same as the host has it, to name the session by in a request to the client.
+    pub(super) control: Option<Url>,
     /// Who made it.
     pub(super) owner: Requester,
     /// The connection it was made over, which may be gone.
     pub(super) made_on: ConnectionId,
     /// When the client showed last that it is there (§10.5).
     pub(super) heard_at: Instant,
+    /// When its time is up. `None` while it is not counted, and then it starts anew.
+    pub(super) due: Option<Instant>,
     /// The connection that named it last (§10.2).
     pub(super) connection: Option<ConnectionId>,
     /// The time formats the client can read, and those of the media.
@@ -71,6 +83,12 @@ pub(super) struct Session {
     pub(super) properties: MediaProperties,
     /// The format of the last `Range` in a PLAY.
     pub(super) play_format: Option<RangeFormat>,
+    /// The last PLAY that was carried out.
+    pub(super) played: Option<Played>,
+    /// The client was told that the media has ended.
+    pub(super) has_ended: bool,
+    /// Whether media went to the client since the time was last looked at.
+    pub(super) has_sent: bool,
     /// The binding of `Pipelined-Requests` that leads to it.
     pub(super) pipeline: Option<(ConnectionId, u64)>,
     /// The request in it that the host is working on. The next one waits (§12), whatever connection
@@ -84,6 +102,24 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// The URI that stands for the whole session: the aggregate control URI, or that of its only stream
+    /// (§13.3).
+    pub(super) fn control_uri(&self) -> Option<&Url> {
+        let first = || self.streams.first().map(|stream| &stream.uri);
+        self.control.as_ref().or_else(first)
+    }
+
+    pub(super) fn apply(&mut self, event: SessionEvent) {
+        if let Ok(next) = self.state.on_event(self.streams.len(), event) {
+            self.state = next.state();
+        }
+    }
+
+    /// Whether media can go to the client over a connection that is there.
+    pub(super) fn is_carried(&self) -> bool {
+        self.state == SessionState::Play && self.streams.iter().any(|s| s.carrier.is_some())
+    }
+
     pub(super) fn stream(&self, uri: &Url) -> Option<&Stream> {
         self.streams.iter().find(|stream| stream.place == *uri)
     }

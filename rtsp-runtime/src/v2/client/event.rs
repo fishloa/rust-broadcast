@@ -195,6 +195,9 @@ pub enum SessionEnd {
     NotFound,
     /// The server sent a TEARDOWN (RFC 7826 §13.7.2).
     TerminatedByServer,
+    /// The client gave no sign of life for the session timeout (RFC 7826 §10.5). Only a server tells
+    /// this: a client learns of it as [`NotFound`](Self::NotFound).
+    TimedOut,
     /// The server sent a REDIRECT, or answered a request in the session with a redirection. After a
     /// REDIRECT without a time the server has ended the session itself. Otherwise the client tears it down as a whole
     /// (RFC 7826 §17.3): by the aggregate control URI if a request with it has succeeded, else stream
@@ -211,6 +214,7 @@ impl SessionEnd {
             Self::TornDown => "torn down",
             Self::NotFound => "session not found",
             Self::TerminatedByServer => "terminated by the server",
+            Self::TimedOut => "timed out",
             Self::Redirected => "redirected",
         }
     }

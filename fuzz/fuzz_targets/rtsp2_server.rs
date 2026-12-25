@@ -110,7 +110,8 @@ fn ticket(event: &ServerEvent) -> Option<Ticket> {
         | ServerEvent::Play { request, .. }
         | ServerEvent::PlayRefused { request, .. }
         | ServerEvent::Pause { request, .. }
-        | ServerEvent::GetParameter { request, .. } => Some(*request),
+        | ServerEvent::GetParameter { request, .. }
+        | ServerEvent::SetParameter { request, .. } => Some(*request),
         _ => None,
     }
 }

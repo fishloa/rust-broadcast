@@ -10,10 +10,11 @@ use broadcast_core::stage::Instant;
 use rtsp_runtime::v2::{
     AcceptRanges, Address, AddressPair, ConnectionId, ContentModification, DescribeAnswer,
     ErrorAnswer, Interval, MediaExtent, MediaProperties, MediaRange, NptTime, OptionsAnswer,
-    ParameterAnswer, PauseAnswer, PlayAnswer, Position, RandomAccess, RangeFormat, Retention,
-    Route, RtpInfo, Rtsp2ServerLimits, Rtsp2ServerTimings, Security, SeekStyle, Server,
-    ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionHandle, SetupAnswer, SsrcInfo,
-    StreamInfo, Ticket, TimeRange, TransportSpec,
+    ParameterAnswer, ParameterName, PauseAnswer, PlayAnswer, Position, RandomAccess, RangeFormat,
+    Retention, Route, RtpInfo, Rtsp2ServerLimits, Rtsp2ServerTimings, Security, SeekStyle, Server,
+    ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionHandle, SetParameterAnswer,
+    SetupAnswer, SsrcInfo, StreamInfo, TextParameter, TextParameters, Ticket, TimeRange,
+    TransportSpec,
 };
 use rtsp_runtime::{InterleavedFrame, StatusCode};
 use url::Url;
@@ -369,9 +370,19 @@ pub fn ticket(event: &ServerEvent) -> Option<Ticket> {
         | ServerEvent::Play { request, .. }
         | ServerEvent::PlayRefused { request, .. }
         | ServerEvent::Pause { request, .. }
-        | ServerEvent::GetParameter { request, .. } => Some(*request),
+        | ServerEvent::GetParameter { request, .. }
+        | ServerEvent::SetParameter { request, .. } => Some(*request),
         _ => None,
     }
+}
+
+const LENGTH: &str = "length";
+
+fn unknown<'n>(
+    names: impl Iterator<Item = &'n ParameterName>,
+) -> impl Iterator<Item = ParameterName> {
+    let is_unknown = |name: &&ParameterName| !["volume", LENGTH].contains(&name.as_str());
+    names.filter(is_unknown).cloned()
 }
 
 /// A server of one movie with tracks, that never changes a transport while it plays.
@@ -396,7 +407,35 @@ pub fn movie(_: &Server, event: &ServerEvent) -> Option<(Ticket, ServerAnswer)> 
         ServerEvent::Play { .. } => play().into(),
         ServerEvent::PlayRefused { .. } => position().into(),
         ServerEvent::Pause { .. } => paused().into(),
-        ServerEvent::GetParameter { .. } => ParameterAnswer::new()
+        // The movie has one parameter, `volume`, which is always 3, and `length`, which is fixed.
+        ServerEvent::GetParameter { parameters, .. }
+            if unknown(parameters.iter()).next().is_some() =>
+        {
+            let names = unknown(parameters.iter());
+            ErrorAnswer::parameters_not_understood(names)
+                .unwrap()
+                .into()
+        }
+        ServerEvent::SetParameter { parameters, .. } => {
+            let names = || parameters.entries().iter().map(TextParameter::name);
+            let fixed = names().filter(|name| name.as_str() == LENGTH).cloned();
+            let fixed: Vec<_> = fixed.collect();
+            if unknown(names()).next().is_some() {
+                ErrorAnswer::parameters_not_understood(unknown(names()))
+                    .unwrap()
+                    .into()
+            } else if !fixed.is_empty() {
+                ErrorAnswer::parameters_read_only(fixed).unwrap().into()
+            } else {
+                SetParameterAnswer::new().into()
+            }
+        }
+        ServerEvent::GetParameter { parameters, .. } => ParameterAnswer::new()
+            .with_parameters(TextParameters::new(
+                parameters
+                    .iter()
+                    .map(|name| TextParameter::new(name.clone(), "3").unwrap()),
+            ))
             .with_accept_ranges(npt())
             .with_media_range(whole())
             .with_media_properties(stored())

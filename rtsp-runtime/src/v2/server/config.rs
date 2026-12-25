@@ -8,7 +8,10 @@ use broadcast_auth::Verifier;
 use super::event::ServerError;
 use crate::error::header_value;
 use crate::server_config::DEFAULT_SERVER_HEADER;
-use crate::v2::{DeltaSeconds, FeatureTag, HeaderFault, Rtsp2Limits, Supported};
+use crate::v2::{
+    CSeq, DEFAULT_SESSION_TIMEOUT, DeltaSeconds, FeatureTag, HeaderFault, ParameterLimits,
+    Rtsp2Limits, Supported,
+};
 
 /// Embedded: a few viewers of one device.
 const MAX_CONNECTIONS_EMBEDDED: usize = 8;
@@ -73,6 +76,9 @@ const MAX_INBOUND_BYTES_SERVER: usize = 256 << 10;
 /// Headend: two messages.
 const MAX_INBOUND_BYTES_HEADEND: usize = 512 << 10;
 
+/// RFC 7826 §10.2: at most 10 requests outstanding for a session, and as many outside of any.
+const MAX_UNANSWERED_REQUESTS_PER_SESSION: usize = 10;
+
 /// What a [`Server`](super::Server) may hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -93,6 +99,13 @@ pub struct Rtsp2ServerLimits {
     /// Most requests of one connection that are taken up and wait for their answer. What comes behind
     /// them stays among the bytes that `max_inbound_bytes` bounds.
     pub max_queued_requests: usize,
+    /// Most requests of the server to the client that wait for their answer, in one session. Another
+    /// is refused. A connection has as many again for each of the sessions that
+    /// `max_sessions_per_connection` allows, and once more for what is about no session or about one
+    /// that is over.
+    pub max_unanswered_requests_per_session: usize,
+    /// The bounds on the parameters in the body of a request (RFC 7826 App. F).
+    pub parameters: ParameterLimits,
 }
 
 impl Rtsp2ServerLimits {
@@ -149,6 +162,8 @@ impl Rtsp2ServerLimits {
                 MAX_QUEUED_REQUESTS_SERVER,
                 MAX_QUEUED_REQUESTS_HEADEND,
             ),
+            max_unanswered_requests_per_session: MAX_UNANSWERED_REQUESTS_PER_SESSION,
+            parameters: ParameterLimits::for_profile(profile),
         }
     }
 
@@ -180,6 +195,27 @@ impl Rtsp2ServerLimits {
         self
     }
 
+    /// Replace [`Self::max_unanswered_requests_per_session`].
+    #[must_use]
+    pub const fn with_max_unanswered_requests_per_session(mut self, per_session: usize) -> Self {
+        self.max_unanswered_requests_per_session = per_session;
+        self
+    }
+
+    /// Replace [`Self::parameters`].
+    #[must_use]
+    pub const fn with_parameters(mut self, parameters: ParameterLimits) -> Self {
+        self.parameters = parameters;
+        self
+    }
+
+    /// Most unanswered requests on one connection.
+    pub(super) const fn max_unanswered_requests(&self) -> usize {
+        let shares = self.max_sessions_per_connection.saturating_add(1);
+        self.max_unanswered_requests_per_session
+            .saturating_mul(shares)
+    }
+
     /// Reject limits no server can run with.
     ///
     /// # Errors
@@ -193,6 +229,10 @@ impl Rtsp2ServerLimits {
                 "max_sessions_per_connection",
             ),
             (self.max_queued_requests, "max_queued_requests"),
+            (
+                self.max_unanswered_requests_per_session,
+                "max_unanswered_requests_per_session",
+            ),
         ];
         match caps.into_iter().find(|(value, _)| *value == 0) {
             Some((_, field)) => Err(crate::Error::InvalidLimits { field }),
@@ -210,6 +250,11 @@ const MESSAGE_TIMEOUT_RFC7826: Duration = Duration::from_secs(10);
 /// closes the connection.
 const LINGER_RFC7826: Duration = Duration::from_secs(10);
 
+/// RFC 7826 §10.4: a requester waits at least 10 seconds for a response.
+const RESPONSE_TIMEOUT_RFC7826: Duration = Duration::from_secs(10);
+/// RFC 7826 §10.5: the timeout is all that the server waits for a sign of life. It has no grace.
+const SESSION_GRACE_RFC7826: Duration = Duration::ZERO;
+
 /// How long a [`Server`](super::Server) waits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -220,16 +265,24 @@ pub struct Rtsp2ServerTimings {
     pub message_timeout: Duration,
     /// How long a connection that has no session may be silent before it is closed.
     pub linger: Duration,
+    /// How long the client may take to answer a request of the server, or to follow an interim answer
+    /// to a PLAY_NOTIFY up.
+    pub response_timeout: Duration,
+    /// How much longer than its timeout a session is kept without a sign of life, for one that was sent
+    /// in time and is late. It may be zero.
+    pub session_grace: Duration,
 }
 
 impl Rtsp2ServerTimings {
-    /// The values RFC 7826 §10.3 and §10.4 give.
+    /// The values RFC 7826 §10.3, §10.4 and §10.5 give.
     #[must_use]
     pub const fn rfc7826() -> Self {
         Self {
             continue_interval: CONTINUE_INTERVAL_RFC7826,
             message_timeout: MESSAGE_TIMEOUT_RFC7826,
             linger: LINGER_RFC7826,
+            response_timeout: RESPONSE_TIMEOUT_RFC7826,
+            session_grace: SESSION_GRACE_RFC7826,
         }
     }
 
@@ -254,11 +307,26 @@ impl Rtsp2ServerTimings {
         self
     }
 
+    /// Replace [`Self::response_timeout`]. RFC 7826 §10.4 asks for more than 10 seconds on a slow network.
+    #[must_use]
+    pub const fn with_response_timeout(mut self, response_timeout: Duration) -> Self {
+        self.response_timeout = response_timeout;
+        self
+    }
+
+    /// Replace [`Self::session_grace`].
+    #[must_use]
+    pub const fn with_session_grace(mut self, session_grace: Duration) -> Self {
+        self.session_grace = session_grace;
+        self
+    }
+
     fn validate(&self) -> crate::Result<()> {
         let times = [
             (self.continue_interval, "continue_interval"),
             (self.message_timeout, "message_timeout"),
             (self.linger, "linger"),
+            (self.response_timeout, "response_timeout"),
         ];
         match times.into_iter().find(|(time, _)| time.is_zero()) {
             Some((_, field)) => Err(crate::Error::InvalidLimits { field }),
@@ -302,6 +370,7 @@ pub struct ServerConfig {
     pub(super) verifier: Option<Verifier>,
     pub(super) session_access: SessionAccess,
     pub(super) entropy: Entropy,
+    pub(super) first_cseq: CSeq,
 }
 
 impl fmt::Debug for ServerConfig {
@@ -335,12 +404,13 @@ impl ServerConfig {
             timings,
             server_header: DEFAULT_SERVER_HEADER.to_owned(),
             session_timeout: None,
-            supported: Supported::new([])?,
+            supported: Supported::new([FeatureTag::PlayBasic])?,
             verifier: None,
             session_access: SessionAccess::AnyAddress,
             entropy: Box::new(|bytes| {
                 getrandom::fill(bytes).map_err(|_| crate::Error::RandomSource)
             }),
+            first_cseq: CSeq::FIRST,
         })
     }
 
@@ -366,18 +436,16 @@ impl ServerConfig {
         Ok(self)
     }
 
-    /// The features the server has: what `Supported` is answered with, and what a client may
-    /// `Require` without getting a 551.
+    /// The features the server has besides `play.basic`, which stands for the setup and the control of
+    /// playback (RFC 7826 §11.1) and is always there: what `Supported` is answered with, and what a
+    /// client may `Require` without getting a 551.
     ///
-    /// `play.basic` stands for all of RFC 7826, which this server does not have yet: it sends no
-    /// request and does not end a session by itself. Until it does, a client that requires
-    /// `play.basic` is told so, unless the host names the feature here.
     /// With `play.scale` and `play.speed` a [`PlayAnswer`](super::PlayAnswer) has to tell the value in
     /// use when the client asks for one, and `setup.rtp.rtcp.mux` lets transports with `RTCP-mux`
     /// through.
     #[must_use]
     pub fn with_supported(mut self, supported: Supported) -> Self {
-        self.supported = supported;
+        self.supported = supported.including(FeatureTag::PlayBasic);
         self
     }
 
@@ -412,6 +480,20 @@ impl ServerConfig {
     ) -> Self {
         self.entropy = Box::new(fill);
         self
+    }
+
+    /// The `CSeq` of the first request to the client on each connection, 0 unless set.
+    #[must_use]
+    pub const fn with_first_cseq(mut self, first: CSeq) -> Self {
+        self.first_cseq = first;
+        self
+    }
+
+    /// How long a session lasts without a sign of life.
+    pub(super) fn session_lifetime(&self) -> Duration {
+        let timeout = self.session_timeout.map(DeltaSeconds::as_duration);
+        let timeout = timeout.unwrap_or(DEFAULT_SESSION_TIMEOUT);
+        timeout.saturating_add(self.timings.session_grace)
     }
 
     pub(super) fn has(&self, feature: &FeatureTag) -> bool {

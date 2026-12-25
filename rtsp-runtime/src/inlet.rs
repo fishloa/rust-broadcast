@@ -44,6 +44,24 @@ impl Backlog {
             self.used = 0;
         }
     }
+
+    /// Takes `cuts` out, which are in order and do not overlap. The work is that of moving what is
+    /// behind the first of them once.
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn cut(&mut self, cuts: &[core::ops::Range<usize>]) {
+        let Some(first) = cuts.first() else {
+            return;
+        };
+        let mut kept = self.used + first.start;
+        let ends = cuts.iter().skip(1).map(|next| next.start);
+        for (cut, end) in cuts.iter().zip(ends.chain([self.len()])) {
+            let rest = self.used + cut.end..self.used + end;
+            let count = rest.len();
+            self.bytes.copy_within(rest, kept);
+            kept += count;
+        }
+        self.bytes.truncate(kept);
+    }
 }
 
 impl Inbound for Backlog {

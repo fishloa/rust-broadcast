@@ -13,20 +13,29 @@ use super::connection::{Ask, SetupAsk};
 use super::decide::{is_peer, is_to_groups};
 use super::event::{ServerError, SessionHandle, Ticket};
 use super::reply::{Reply, allowed, public};
-use super::session::{Session, Stream, canonical};
+use super::session::{Played, Session, Stream, canonical};
 use super::{ConnectionId, Server};
 use crate::StatusCode;
 use crate::v2::{
-    AcceptRanges, Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat, Route,
-    SessionEnd, SessionEvent, SessionState, Target, TimeRange, TransportSpec,
+    AcceptRanges, CSeq, Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat,
+    Route, Scale, SessionEnd, SessionEvent, SessionState, Target, TimeRange, TransportSpec,
 };
 
 /// What an answer does once it is known to fit.
 enum Effect {
     None,
     Setup(Box<SetupAnswer>),
-    State(SessionHandle, SessionEvent, Option<MediaProperties>),
+    Play(SessionHandle, PlayFacts),
+    Pause(SessionHandle),
     Redirect(SessionHandle),
+}
+
+/// What an answer to a PLAY says that holds from then on.
+struct PlayFacts {
+    properties: Option<MediaProperties>,
+    /// The format of its `Range`.
+    format: RangeFormat,
+    scale: Scale,
 }
 
 fn sorted(allow: &str) -> Vec<&str> {
@@ -107,14 +116,21 @@ impl Server {
         };
         self.reserved -= usize::from(ask.makes_session());
         if let Some(session) = ask.session() {
-            self.release(session);
+            self.release(session, now);
         }
         match (effect, ask) {
             (Effect::Setup(answer), Ask::Setup(ask)) => {
                 self.set_up(request.connection, ask, *answer, token, now);
             }
-            (Effect::State(session, event, properties), ask) => {
-                self.change(session, event, properties, ask);
+            (Effect::Play(session, facts), Ask::Play { format, .. }) => {
+                self.play_on(session, facts, format.as_ref(), waiting.echo.cseq);
+                self.count_time(session, now);
+            }
+            (Effect::Pause(session), _) => {
+                if let Some(session) = self.sessions.get_mut(&session) {
+                    session.apply(SessionEvent::Pause(Target::Aggregate));
+                }
+                self.count_time(session, now);
             }
             (Effect::Redirect(session), _) => {
                 self.end_session(session, SessionEnd::Redirected, now);
@@ -167,6 +183,7 @@ impl Server {
                 let session = session.and_then(|key| self.sessions.get(&key));
                 check_position(session, &answer.position, format.as_ref())?;
                 let mut error = answer.error;
+                error.check_parameters(&[])?;
                 error
                     .fields
                     .retain(|(name, _)| *name != headers::MEDIA_RANGE);
@@ -174,7 +191,10 @@ impl Server {
                 Ok((reply.with_all(answer.position.headers()), Effect::None))
             }
             (Ask::Play { .. }, ServerAnswer::Error(_)) => Err(AnswerError::WrongKind),
-            (_, ServerAnswer::Error(error)) => Ok((self.error(ask, error), Effect::None)),
+            (_, ServerAnswer::Error(error)) => {
+                error.check_parameters(ask.parameters())?;
+                Ok((self.error(ask, error), Effect::None))
+            }
             (Ask::Options { .. }, ServerAnswer::Options(answer)) => {
                 let public = public();
                 // §13.1: `Allow` is there unless it says the same.
@@ -196,29 +216,37 @@ impl Server {
             }
             (Ask::Play { session, .. }, ServerAnswer::Play(answer)) => {
                 self.check_play(ask, &answer)?;
-                let event = SessionEvent::Play(Target::Aggregate);
                 let reply = ok().with_all(answer.headers());
-                let properties = answer.properties;
-                Ok((reply, Effect::State(*session, event, properties)))
+                let facts = PlayFacts {
+                    properties: answer.properties,
+                    format: answer.range.format(),
+                    scale: answer.scale.unwrap_or(Scale::NORMAL),
+                };
+                Ok((reply, Effect::Play(*session, facts)))
             }
             (Ask::Pause { session }, ServerAnswer::Pause(answer)) => {
                 self.check_pause(*session, &answer)?;
-                let event = SessionEvent::Pause(Target::Aggregate);
                 let reply = ok().with_all(answer.headers());
-                Ok((reply, Effect::State(*session, event, None)))
+                Ok((reply, Effect::Pause(*session)))
             }
             (
                 Ask::Parameters {
                     session,
                     queries,
                     format,
+                    names,
                 },
                 ServerAnswer::Parameters(answer),
             ) => {
                 let session = session.and_then(|key| self.sessions.get(&key));
                 self::check_parameters(session, queries, format.as_ref(), &answer)?;
-                Ok((ok().with_all(answer.headers()), Effect::None))
+                answer.check_parameters(names)?;
+                let mut reply = ok().with_all(answer.headers());
+                let body = Some(&answer.parameters).filter(|told| !told.is_empty());
+                reply.body = body.map(Into::into);
+                Ok((reply, Effect::None))
             }
+            (Ask::SetParameters { .. }, ServerAnswer::ParametersSet(_)) => Ok((ok(), Effect::None)),
             _ => Err(AnswerError::WrongKind),
         }
     }
@@ -332,12 +360,17 @@ impl Server {
                 aggregate: answer.aggregate.as_ref().map(canonical),
                 owner: ask.requester.clone(),
                 made_on: connection,
+                control: answer.aggregate.clone(),
                 heard_at: now,
+                due: None,
                 connection: Some(connection),
                 client_formats: ask.accept_ranges.clone(),
                 media_formats: answer.accept_ranges.clone(),
                 properties: answer.properties.clone(),
                 play_format: None,
+                played: None,
+                has_ended: false,
+                has_sent: false,
                 pipeline: ask.pipeline.map(|number| (connection, number)),
                 busy: None,
                 turn: None,
@@ -361,9 +394,7 @@ impl Server {
         } else {
             SessionEvent::SetupAgainAllowed
         };
-        if let Ok(next) = session.state.on_event(session.streams.len(), event) {
-            session.state = next.state();
-        }
+        session.apply(event);
         session.client_formats = ask.accept_ranges.clone();
         session.media_formats = answer.accept_ranges;
         session.properties = answer.properties;
@@ -393,31 +424,31 @@ impl Server {
                 entry.channels.insert(channel, ask.stream);
             }
         }
+        self.count_time(ask.session, now);
     }
 
-    fn change(
+    /// `asked` is the format of the `Range` in the PLAY with the number `cseq`.
+    fn play_on(
         &mut self,
         session: SessionHandle,
-        event: SessionEvent,
-        properties: Option<MediaProperties>,
-        ask: &Ask,
+        facts: PlayFacts,
+        asked: Option<&RangeFormat>,
+        cseq: Option<CSeq>,
     ) {
         let Some(session) = self.sessions.get_mut(&session) else {
             return;
         };
-        if let Ok(next) = session.state.on_event(session.streams.len(), event) {
-            session.state = next.state();
-        }
-        if let Some(properties) = properties {
-            session.properties = properties;
-        }
-        if let Ask::Play {
-            format: Some(format),
-            ..
-        } = ask
-        {
-            session.play_format = Some(format.clone());
-        }
+        session.apply(SessionEvent::Play(Target::Aggregate));
+        session.properties = facts
+            .properties
+            .unwrap_or_else(|| session.properties.clone());
+        session.play_format = asked.cloned().or_else(|| session.play_format.take());
+        session.has_ended = false;
+        session.played = cseq.map(|cseq| Played {
+            cseq,
+            format: facts.format,
+            scale: facts.scale,
+        });
     }
 }
 
