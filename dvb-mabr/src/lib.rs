@@ -16,6 +16,8 @@
 //! # Quickstart
 //!
 //! ```rust
+//! # #[cfg(feature = "std")]
+//! # fn main() -> Result<(), dvb_mabr::Error> {
 //! use broadcast_common::xml_chars::XmlLimits;
 //! use dvb_mabr::MulticastGatewayConfiguration;
 //!
@@ -53,6 +55,9 @@
 //! let again = MulticastGatewayConfiguration::parse_str(&config.to_xml()?, limits())?;
 //! assert_eq!(config, again);
 //! # Ok::<(), dvb_mabr::Error>(())
+//! # }
+//! # #[cfg(not(feature = "std"))]
+//! # fn main() {}
 //! ```
 //!
 //! # How do I...
