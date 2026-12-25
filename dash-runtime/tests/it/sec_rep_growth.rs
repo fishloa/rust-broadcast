@@ -74,3 +74,36 @@ fn released_representations_do_not_leave_missing_segment_flags() {
     assert!(reps <= 4, "attack grew to {reps} reps");
     assert!(live <= 4, "missing-segment flags grew to {live}");
 }
+
+const BURST_SWITCHES: usize = 200;
+
+#[test]
+fn switches_without_a_poll_keep_only_the_representations_still_needed() {
+    let mut synth = with_utc(Addressing::TimelineNumber);
+    synth.second_video = true;
+    synth.per_segment_s = true;
+    let (mut sim, _) = sim_with(synth, START, test_harness::dash::dash_config());
+    sim.run_for((12 * MICROS) as u64);
+    let before = sim.client.state_size();
+    sim.outputs.clear();
+    for i in 0..BURST_SWITCHES {
+        sim.client.select_representation((i + 1) % 2).expect("switch");
+    }
+    let burst = sim.client.state_size();
+    assert!(
+        burst.rep_states <= before.rep_states + 2,
+        "{} switches grew the Representation states from {} to {}",
+        BURST_SWITCHES,
+        before.rep_states,
+        burst.rep_states
+    );
+    sim.run_for((30 * MICROS) as u64);
+    let settled = sim.client.state_size();
+    assert!(settled.rep_states <= before.rep_states + 1, "{settled:?} after {before:?}");
+    assert!(
+        sim.outputs
+            .iter()
+            .any(|o| matches!(o, dash_runtime::client::Output::Samples { .. })),
+        "no segment was delivered after the burst"
+    );
+}

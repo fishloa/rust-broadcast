@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `inherit::resolve_segment_info_borrowed` and `BorrowedSegmentInfo`: the effective Segment information with the effective `SegmentTimeline` borrowed from the document, so a check that reads only the timeline's flags does not copy it for each Representation (#5179).
+
+### Changed
+
+- `resolve_segment_info` no longer merges the timeline three times per Representation (the per-level inheritance pass was redundant with the final merge); it clones the effective timeline once, as before in its result (#5179).
 
 ## [0.5.1] - 2026-12-17
 ### Added

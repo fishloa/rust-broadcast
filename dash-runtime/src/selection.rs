@@ -20,7 +20,7 @@ use broadcast_core::impl_spec_display;
 use broadcast_net::abr;
 
 use broadcast_dash::descriptors::{self, Role, essential_understood};
-use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
+use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info_borrowed};
 use broadcast_dash::template;
 use broadcast_dash::{AdaptationSet, Mpd, Period, Representation};
 
@@ -287,8 +287,12 @@ fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Repres
     {
         return false;
     }
-    match resolve_segment_info(period, set, rep) {
-        Ok(SegmentInfo::Template(t)) => {
+    let Ok(resolved) = resolve_segment_info_borrowed(period, set, rep) else {
+        return false;
+    };
+    let timeline = resolved.timeline;
+    match resolved.info {
+        SegmentInfo::Template(t) => {
             let media_ok = t
                 .media
                 .as_deref()
@@ -297,19 +301,15 @@ fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Repres
                 .initialization
                 .as_deref()
                 .is_none_or(|i| template::scan_initialization(i).is_ok());
-            let timeline_ok = t.multi.timeline.as_ref().is_none_or(|tl| {
+            let timeline_ok = timeline.is_none_or(|tl| {
                 tl.unsupported
                     .is_none_or(|u| u == broadcast_dash::error::Unsupported::SegmentSequence)
             });
             media_ok && init_ok && timeline_ok
         }
-        Ok(SegmentInfo::List(l)) => l
-            .multi
-            .timeline
-            .as_ref()
-            .is_none_or(|tl| tl.unsupported.is_none()),
-        Ok(SegmentInfo::Base(_)) => true,
-        Ok(_) | Err(_) => false,
+        SegmentInfo::List(_) => timeline.is_none_or(|tl| tl.unsupported.is_none()),
+        SegmentInfo::Base(_) => true,
+        _ => false,
     }
 }
 
