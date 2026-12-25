@@ -210,6 +210,11 @@ timed-metadata    = { path = "../timed-metadata", version = "0.14.0", default-fe
 # #1428): the PES data-field decoder and cue extractor behind the SUBTITLES
 # renditions, not re-implemented here.
 
+# `TCP_NOTSENT_LOWAT` on the origin's connections (`origin::write_stall`), an
+# option `socket2` has for these systems only, behind `all`.
+[target.'cfg(any(target_os = "linux", target_os = "android"))'.dependencies]
+socket2          = { workspace = true, features = ["all"] }
+
 [features]
 # Typed MISB ST 0601 reads on every KLV sample transmux carries.
 motion-imagery-metadata = ["transmux/motion-imagery-metadata"]
@@ -269,6 +274,8 @@ rtc-stun         = "0.21"
 # `test-util`: the paused, manually advanced clock the push-flush tests use
 # instead of sleeping (feature-only; no new version in the lock).
 tokio            = { version = "1", features = ["test-util"] }
+# The HTTP/1.1 and HTTP/2 clients the write-stall tests pace by hand.
+hyper            = { version = "1", features = ["client"] }
 # gzip decompression for origin_gzip tests; already in the lock via
 # tower-http/compression-gzip (async-compression -> flate2), so no new entry.
 flate2            = "1"
