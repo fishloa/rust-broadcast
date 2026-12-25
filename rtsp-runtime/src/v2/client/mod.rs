@@ -19,7 +19,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use broadcast_auth::{Credentials, RequestContext};
+use broadcast_auth::{Authenticator, Credentials, RequestContext};
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::error::{InvalidField, LimitExceeded, WireError};
 use broadcast_core::range::ByteRange;
@@ -176,6 +176,25 @@ impl Client {
     pub fn set_credentials(&mut self, credentials: Credentials) {
         self.credentials = Some(credentials);
         self.authenticators.clear();
+    }
+
+    /// [`set_credentials`](Self::set_credentials), with a challenge this server gave on an earlier
+    /// connection, so that the first request answers it already: a server that closes the connection
+    /// after each 401 is never answered otherwise.
+    ///
+    /// # Errors
+    /// [`ClientError::Engine`] for a challenge the credentials cannot answer. They are set all the same.
+    pub fn set_credentials_for(
+        &mut self,
+        credentials: Credentials,
+        challenge: &str,
+    ) -> Result<(), ClientError> {
+        self.set_credentials(credentials.clone());
+        let fresh =
+            Authenticator::from_challenge(challenge, credentials).map_err(crate::Error::from)?;
+        let most = self.config.limits.transport.max_auth_challenges;
+        self.authenticators.adopt(challenge, fresh, most);
+        Ok(())
     }
 
     // --- Queries ------------------------------------------------------------

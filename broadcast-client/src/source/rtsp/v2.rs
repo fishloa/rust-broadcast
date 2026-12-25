@@ -330,7 +330,14 @@ impl RtspSource {
             .clone()
             .filter(|_| self.credentials_in_scope)
         {
-            client.set_credentials(credentials);
+            // A challenge they cannot answer leaves them set for the next one.
+            let _ = match &self.challenge {
+                Some(challenge) => client.set_credentials_for(credentials, challenge),
+                None => {
+                    client.set_credentials(credentials);
+                    Ok(())
+                }
+            };
         }
         self.version.wire = Wire::V2(Box::new(Engine {
             client,
