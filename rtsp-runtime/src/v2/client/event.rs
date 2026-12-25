@@ -11,6 +11,7 @@ use super::incoming::{Location, Notification, Redirect, ServerTeardown};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::v2::state::{Refusal, SessionState};
+use crate::v2::value::Veiled;
 use crate::{Method, StatusCode};
 
 /// A request the caller made, for as long as the [`Client`](super::Client) lives. A request that is
@@ -195,6 +196,9 @@ pub enum SessionEnd {
     NotFound,
     /// The server sent a TEARDOWN (RFC 7826 §13.7.2).
     TerminatedByServer,
+    /// The client gave no sign of life for the session timeout (RFC 7826 §10.5). Only a server tells
+    /// this: a client learns of it as [`NotFound`](Self::NotFound).
+    TimedOut,
     /// The server sent a REDIRECT, or answered a request in the session with a redirection. After a
     /// REDIRECT without a time the server has ended the session itself. Otherwise the client tears it down as a whole
     /// (RFC 7826 §17.3): by the aggregate control URI if a request with it has succeeded, else stream
@@ -211,6 +215,7 @@ impl SessionEnd {
             Self::TornDown => "torn down",
             Self::NotFound => "session not found",
             Self::TerminatedByServer => "terminated by the server",
+            Self::TimedOut => "timed out",
             Self::Redirected => "redirected",
         }
     }
@@ -288,8 +293,10 @@ pub enum ClientError {
     /// There is a connection already.
     #[error("already connected")]
     AlreadyConnected,
-    /// The server URL is `rtsps` and the connection has no TLS (RFC 7826 §19.2).
-    #[error("an rtsps server needs a TLS connection")]
+    /// The connection has no TLS, and the server URL is `rtsps` (RFC 7826 §19.2) or there is a session
+    /// that was made over TLS (§19.3.1). Without the latter
+    /// ([`Client::forget`](super::Client::forget)) another connection will do.
+    #[error("the server or one of the sessions needs a TLS connection")]
     TlsRequired,
     /// The session ended or belongs to another client.
     #[error("no session {0}")]
@@ -342,10 +349,19 @@ pub enum ClientError {
 }
 
 /// Whose media comes on an interleaved channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ChannelOwner {
     pub(super) session: SessionKey,
     pub(super) uri: Arc<Url>,
+}
+
+impl core::fmt::Debug for ChannelOwner {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ChannelOwner")
+            .field("session", &self.session)
+            .field("uri", &Veiled(Url::clone(&self.uri)))
+            .finish()
+    }
 }
 
 impl ChannelOwner {

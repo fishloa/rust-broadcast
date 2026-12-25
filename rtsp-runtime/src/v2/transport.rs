@@ -840,11 +840,21 @@ impl TransportSpec {
     }
 }
 
-/// A specification of an offer that is not used, as received.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A specification of an offer that is not used, as received. `Debug` prints only its length: one for SRTP
+/// holds the key.
+#[derive(Clone, PartialEq, Eq)]
 pub struct IgnoredSpec {
     raw: String,
     reason: HeaderFault,
+}
+
+impl fmt::Debug for IgnoredSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("IgnoredSpec")
+            .field("raw_bytes", &self.raw.len())
+            .field("reason", &self.reason)
+            .finish()
+    }
 }
 
 impl IgnoredSpec {

@@ -106,6 +106,16 @@ feature_tags!(
     Supported,
     true
 );
+impl Supported {
+    /// The same features and `tag`, which comes first if it was not there.
+    pub(super) fn including(mut self, tag: FeatureTag) -> Self {
+        if !self.0.contains(&tag) {
+            self.0.insert(0, tag);
+        }
+        self
+    }
+}
+
 feature_tags!(
     /// The `Proxy-Supported` header (RFC 7826 §18.38): what the proxies on the way support, copied
     /// into the response by the server. It may be empty.
@@ -248,7 +258,7 @@ impl Date {
 
     /// RFC 5322 §3.3 wants the day of the week to be the one of the date. The date of the REDIRECT
     /// example in RFC 7826 §13.10 has the wrong one, and it is the date that is kept.
-    fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
+    pub(super) fn read(text: &str, cx: &mut Reader<'_>) -> Result<Self, HeaderFault> {
         let (second, weekday_matches) = UtcSecond::read_rfc5322(text, DATE_TIME)?;
         if !weekday_matches {
             cx.ignore(HeaderFault::Conflict("day-name"));
@@ -382,6 +392,12 @@ impl RequestStatus {
             status,
             reason,
         })
+    }
+
+    /// The same outcome of another request.
+    pub(super) fn about(mut self, cseq: CSeq) -> Self {
+        self.cseq = cseq;
+        self
     }
 
     /// The `CSeq` of the request.

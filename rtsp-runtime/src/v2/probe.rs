@@ -49,6 +49,7 @@ use crate::framer::Versions;
 use crate::inlet::{Inflow, Inlet};
 use crate::limits::RtspLimits;
 use crate::start_version::{Family, StartVersion};
+use crate::v2::value::Veiled;
 use crate::v2::{
     Answer, CSeq, Client, ClientConfig, ClientError, Event, HeaderLimits, Reading, RequestId,
     Security,
@@ -59,7 +60,7 @@ use crate::v2::{
 #[non_exhaustive]
 pub struct ProbeConfig {
     client: ClientConfig,
-    resource: Url,
+    resource: Veiled,
     security: Security,
     limits: RtspLimits,
 }
@@ -77,7 +78,7 @@ impl ProbeConfig {
     ) -> Self {
         Self {
             client,
-            resource,
+            resource: Veiled(resource),
             security,
             limits,
         }
@@ -139,7 +140,6 @@ broadcast_core::impl_spec_display!(V1Cause);
 
 /// What the probe found out.
 #[non_exhaustive]
-#[derive(Debug)]
 pub enum ProbeOutcome {
     /// The server speaks RTSP 2.0. The connection goes on as `client`, which has read everything that
     /// arrived and wrote the probe's request already.
@@ -166,6 +166,36 @@ pub enum ProbeOutcome {
     },
     /// No answer.
     NoAnswer(NoAnswerReason),
+}
+
+impl core::fmt::Debug for ProbeOutcome {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::V2 {
+                client,
+                options,
+                events,
+            } => f
+                .debug_struct("V2")
+                .field("client", client)
+                .field("options", options)
+                .field("events", events)
+                .finish(),
+            Self::V1 {
+                status,
+                cause,
+                next_cseq,
+                leftover,
+            } => f
+                .debug_struct("V1")
+                .field("status", status)
+                .field("cause", cause)
+                .field("next_cseq", next_cseq)
+                .field("leftover_bytes", &leftover.len())
+                .finish(),
+            Self::NoAnswer(reason) => f.debug_tuple("NoAnswer").field(reason).finish(),
+        }
+    }
 }
 
 /// What the host does to the connection.
@@ -200,7 +230,6 @@ pub enum ProbeError {
 }
 
 /// The probe of one connection.
-#[derive(Debug)]
 pub struct Probe {
     header: HeaderLimits,
     max_inbound_bytes: usize,
@@ -214,6 +243,17 @@ pub struct Probe {
     outcome: Option<ProbeOutcome>,
     /// There is or was an outcome.
     is_over: bool,
+}
+
+impl core::fmt::Debug for Probe {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Probe")
+            .field("deadline", &self.deadline)
+            .field("received_bytes", &self.received.len())
+            .field("actions", &self.actions)
+            .field("outcome", &self.outcome)
+            .finish_non_exhaustive()
+    }
 }
 
 enum Verdict {

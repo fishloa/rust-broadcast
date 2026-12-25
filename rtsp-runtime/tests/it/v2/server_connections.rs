@@ -794,7 +794,7 @@ fn an_idle_connection_has_its_time_from_the_last_answer() {
 fn a_connection_that_lost_its_session_to_another_ends() {
     let mut bench = Bench::connected();
     let (session, id) = bench.ready(1, 1);
-    bench.wait(Duration::from_secs(100));
+    bench.wait(Duration::from_secs(59));
     bench.accept(2);
     bench.ask(2, &request("SET_PARAMETER", MOVIE, 1, &id));
     bench.wait(Duration::from_millis(9_999));

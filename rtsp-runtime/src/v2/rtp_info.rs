@@ -5,7 +5,7 @@ use core::fmt;
 use url::Url;
 
 use super::reader::{HeaderFault, Reader, header_value, quote_fault, set_once, write_list};
-use super::value::Parameter;
+use super::value::{Parameter, veiled_reference};
 use crate::lex::scan::{self, Cursor};
 use crate::lex::{PARAM_SEP, VALUE_SEP};
 
@@ -158,11 +158,21 @@ fn check_reference(url: &str) -> Result<(), HeaderFault> {
 /// One media stream of [`RtpInfo`]: the URI its SETUP used, and its sources.
 ///
 /// The URI is kept as written and may be relative to the URI of the request the message is about;
-/// [`resolve`](Self::resolve) makes it absolute. Two values are equal when they are written alike.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// [`resolve`](Self::resolve) makes it absolute. Two values are equal when they are written alike. `Debug`
+/// hides its query and user information.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct StreamInfo {
     url: String,
     ssrcs: Vec<SsrcInfo>,
+}
+
+impl fmt::Debug for StreamInfo {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StreamInfo")
+            .field("url", &veiled_reference(&self.url))
+            .field("ssrcs", &self.ssrcs)
+            .finish()
+    }
 }
 
 impl StreamInfo {

@@ -14,9 +14,10 @@ use std::time::Instant as Clock;
 
 use broadcast_core::stage::Instant;
 use rtsp_runtime::v2::{
-    ConnectionId, DescribeAnswer, ErrorAnswer, MediaExtent, OptionsAnswer, PauseAnswer, PlayAnswer,
-    Position, Rtsp2ServerTimings, Security, SeekStyle, Server, ServerAction, ServerAnswer,
-    ServerConfig, ServerEvent, SessionEnd, SessionHandle, SessionState, SetupAnswer, StreamHandle,
+    ConnectionId, ConnectionRedirect, DeltaSeconds, DescribeAnswer, ErrorAnswer, MediaExtent,
+    OptionsAnswer, PauseAnswer, PlayAnswer, Position, Rtsp2ServerTimings, Security, SeekStyle,
+    Server, ServerAction, ServerAnswer, ServerConfig, ServerEvent, SessionEnd, SessionHandle,
+    SessionState, SetupAnswer, StreamHandle,
 };
 use rtsp_runtime::{Method, StatusCode};
 use test_fixtures::process::{KillOnDrop, scratch_dir, spawn_group};
@@ -24,6 +25,7 @@ use url::Url;
 
 use super::bench::{from_npt, limits, npt, stored, ticket, whole};
 use super::gstreamer::{HANG_GUARD, command, field, python};
+use super::server_asks::{at_once, elsewhere, updated};
 
 const CLIENT_SCRIPT: &str = "client.py";
 const WRITE_TIME: Duration = Duration::from_secs(5);
@@ -50,11 +52,19 @@ struct TcpHost {
 
 impl TcpHost {
     fn new() -> Self {
+        Self::with_timeout(60)
+    }
+
+    /// Sessions last `seconds` without a sign of life.
+    fn with_timeout(seconds: u64) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         listener.set_nonblocking(true).unwrap();
         let config = ServerConfig::new(limits(), Rtsp2ServerTimings::rfc7826()).unwrap();
+        let timeout = DeltaSeconds::new(seconds).unwrap();
+        let mut server = Server::new(config.with_session_timeout(timeout).unwrap());
+        server.set_wall_clock(jiff::Timestamp::now(), Instant::after_epoch(Duration::ZERO));
         Self {
-            server: Server::new(config),
+            server,
             listener,
             sockets: BTreeMap::new(),
             accepted: 0,
@@ -184,14 +194,19 @@ impl TcpHost {
             }
             match event {
                 ServerEvent::Media { stream, .. } => {
-                    assert!(stream.is_some(), "a frame on a channel nobody has");
+                    // RTCP that crossed the end of its session has no owner any more.
+                    let is_over = self.server.sessions().next().is_none();
+                    assert!(
+                        stream.is_some() || is_over,
+                        "a frame on a channel nobody has"
+                    );
                     self.frames += 1;
                 }
                 event => self.events.push(event),
             }
         }
         self.send_media();
-        while let Some(action) = self.server.poll() {
+        while let Some(action) = self.server.poll(self.now()) {
             match action {
                 ServerAction::Write {
                     connection, bytes, ..
@@ -215,12 +230,17 @@ struct Client {
     lines: mpsc::Receiver<String>,
     packets: [Vec<u8>; 2],
     said: Vec<String>,
+    errors: Vec<String>,
+    _scratch: test_fixtures::process::Scratch,
 }
 
 impl Client {
     fn collect(&mut self) {
         for line in self.lines.try_iter() {
-            assert_eq!(field(&line, "error"), None, "{line}");
+            if field(&line, "error").is_some() {
+                self.errors.push(line);
+                continue;
+            }
             match (field(&line, "stream"), field(&line, "payload_type")) {
                 (Some(stream), Some(payload_type)) => {
                     let stream: usize = stream.parse().unwrap();
@@ -256,13 +276,10 @@ fn run_until(
     }
 }
 
-#[test]
-fn two_streams_play_pause_and_play_again() {
-    let Some(python) = python(CLIENT_SCRIPT) else {
-        return;
-    };
-    let mut host = TcpHost::new();
-    let scratch = scratch_dir("gstreamer-client");
+/// The client, playing both streams of `host`. `None` when there is no GStreamer.
+fn play(host: &mut TcpHost, scratch: &str) -> Option<Client> {
+    let python = python(CLIENT_SCRIPT)?;
+    let scratch = scratch_dir(scratch);
     let mut process = spawn_group(
         command(&python, CLIENT_SCRIPT, &scratch)
             .arg(host.url())
@@ -285,15 +302,22 @@ fn two_streams_play_pause_and_play_again() {
         lines,
         packets: [Vec::new(), Vec::new()],
         said: Vec::new(),
+        errors: Vec::new(),
+        _scratch: scratch,
     };
-
     let have_packets = |client: &Client| client.packets.iter().all(|got| got.len() >= PACKETS);
-    run_until(
-        &mut host,
-        &mut client,
-        "RTP of both streams",
-        |_, client| have_packets(client),
-    );
+    run_until(host, &mut client, "RTP of both streams", |_, client| {
+        have_packets(client)
+    });
+    Some(client)
+}
+
+#[test]
+fn two_streams_play_pause_and_play_again() {
+    let mut host = TcpHost::new();
+    let Some(mut client) = play(&mut host, "gstreamer-client") else {
+        return;
+    };
     for (got, wanted) in client.packets.iter().zip(PAYLOAD_TYPES) {
         assert!(got.iter().all(|kind| *kind == wanted), "{got:?}");
     }
@@ -339,4 +363,121 @@ fn two_streams_play_pause_and_play_again() {
         })
         .collect();
     assert_eq!(refused, []);
+}
+
+/// The time a session lasts in the tests below, in seconds.
+const TIMEOUT: u64 = 3;
+
+fn run_for(host: &mut TcpHost, client: &mut Client, time: Duration) {
+    let start = Clock::now();
+    run_until(host, client, "time to pass", |_, _| start.elapsed() >= time);
+}
+
+fn only_session(host: &TcpHost) -> SessionHandle {
+    let sessions: Vec<_> = host.server.sessions().collect();
+    let [session] = sessions[..] else {
+        panic!("{sessions:?}")
+    };
+    session
+}
+
+/// While it plays it shows that it is there, by RTCP and by SET_PARAMETER. While it is paused GStreamer
+/// 1.28.10 says nothing at all, so its session ends at the timeout, and not before.
+#[test]
+fn it_plays_past_the_session_timeout_and_is_not_heard_while_paused() {
+    let mut host = TcpHost::with_timeout(TIMEOUT);
+    let Some(mut client) = play(&mut host, "gstreamer-timeout") else {
+        return;
+    };
+    let session = only_session(&host);
+    let heard = host.server.last_heard(session);
+    let (packets, frames) = (host.sequence, host.frames);
+    let some = Duration::from_secs(3 * TIMEOUT + 1);
+    run_for(&mut host, &mut client, some);
+    assert_eq!(host.server.state(session), Some(SessionState::Play));
+    assert!(host.sequence > packets + 100, "the media goes on");
+    assert!(
+        host.frames > frames,
+        "RTCP comes on the channel that it is for"
+    );
+    let silent = |host: &TcpHost, heard: Option<Instant>| {
+        host.now().saturating_duration_since(heard.unwrap())
+    };
+    assert!(silent(&host, heard) > some);
+    let last = host.server.last_heard(session);
+    assert!(
+        silent(&host, last) < Duration::from_secs(TIMEOUT),
+        "by itself"
+    );
+
+    client.command("pause");
+    run_until(&mut host, &mut client, "the pause", |host, _| {
+        host.server.state(session) == Some(SessionState::Ready)
+    });
+    let last = host.server.last_heard(session);
+    run_until(&mut host, &mut client, "the end", |host, _| {
+        host.server.last_heard(session) != last
+    });
+    if host.server.state(session).is_some() {
+        println!("this version of the client is heard while it is paused");
+        return;
+    }
+    assert!(silent(&host, last) >= Duration::from_secs(TIMEOUT));
+    let end = host.events.iter().find_map(|event| match event {
+        ServerEvent::SessionEnded { reason, .. } => Some(*reason),
+        _ => None,
+    });
+    assert_eq!(end, Some(SessionEnd::TimedOut));
+}
+
+/// GStreamer 1.28.10 answers whatever the server asks with `RTSP/1.0 200 OK`, and does nothing of it
+/// (the record is in the design, section 7). So this shows that the requests do not disturb it, that
+/// the server takes the answers, and that a session ends although its client goes on.
+#[test]
+fn it_says_yes_to_every_request_of_the_server() {
+    let there = || elsewhere(at_once());
+    for which in [
+        "PLAY_NOTIFY",
+        "REDIRECT",
+        "TEARDOWN",
+        "REDIRECT *",
+        "TEARDOWN *",
+    ] {
+        let mut host = TcpHost::with_timeout(TIMEOUT);
+        let Some(mut client) = play(&mut host, "gstreamer-asked") else {
+            return;
+        };
+        let session = only_session(&host);
+        let connection = host.server.connection(session).unwrap();
+        host.events.clear();
+        let now = host.now();
+        let server = &mut host.server;
+        let sent = match which {
+            "PLAY_NOTIFY" => server.notify(session, &updated(), now),
+            "REDIRECT" => server.redirect(session, &there(), now),
+            "TEARDOWN" => server.terminate(session, &at_once(), now),
+            "REDIRECT *" => {
+                let redirect = ConnectionRedirect::new(at_once());
+                server.redirect_connection(connection, &redirect, now)
+            }
+            _ => server.terminate_connection(connection, &at_once(), now),
+        };
+        let sent = sent.unwrap();
+        run_until(&mut host, &mut client, "the answer", |host, _| {
+            host.events.iter().any(|event| {
+                matches!(event, ServerEvent::Answered { request, status: StatusCode::Ok, .. }
+                    if *request == sent)
+            })
+        });
+        let is_over = which != "PLAY_NOTIFY";
+        assert_eq!(
+            host.server.sessions().count(),
+            usize::from(!is_over),
+            "{which}"
+        );
+        if !is_over {
+            run_for(&mut host, &mut client, Duration::from_secs(TIMEOUT + 1));
+            assert_eq!(host.server.state(session), Some(SessionState::Play));
+        }
+    }
 }

@@ -331,6 +331,13 @@ fn a_transport_may_change_while_playing_if_the_host_does_that() {
     let answer = set_up(&offers[0]);
     let refused = bench.server.respond(*request, answer.clone(), bench.now);
     assert!(refused.is_err(), "without Range and RTP-Info");
+    let foreign = answer.clone();
+    let foreign = foreign.with_change_point(from_npt(9), rtp_info(&super::bench::track(9)));
+    let refused = bench.server.respond(*request, foreign.unwrap(), bench.now);
+    assert!(
+        refused.is_err(),
+        "the RTP-Info of a stream it does not have"
+    );
     let answer = answer
         .with_change_point(from_npt(9), rtp_info(&super::bench::track(0)))
         .unwrap();

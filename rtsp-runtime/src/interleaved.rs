@@ -26,8 +26,9 @@ pub const HEADER_LEN: usize = 4;
 const LENGTH_OFFSET: usize = 2;
 
 /// One interleaved binary data block (RFC 2326 §10.12): a channel id and a
-/// payload (exactly one upper-layer PDU, e.g. one RTP packet).
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// payload (exactly one upper-layer PDU, e.g. one RTP packet). `Debug` prints only the length of the
+/// payload.
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 pub struct InterleavedFrame {
     /// Channel identifier, as negotiated by `interleaved=` in the Transport
@@ -35,6 +36,15 @@ pub struct InterleavedFrame {
     pub channel: u8,
     /// The framed payload bytes.
     pub payload: Bytes,
+}
+
+impl core::fmt::Debug for InterleavedFrame {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("InterleavedFrame")
+            .field("channel", &self.channel)
+            .field("payload_bytes", &self.payload.len())
+            .finish()
+    }
 }
 
 impl InterleavedFrame {

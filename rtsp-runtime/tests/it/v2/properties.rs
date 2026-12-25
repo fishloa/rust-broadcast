@@ -8,9 +8,10 @@ use core::time::Duration;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
     AcceptRanges, Address, AddressPair, CSeq, Connection, ConnectionOption, ContentModification,
-    Date, Decimal, DeltaSeconds, ExtensionRange, FeatureTag, HeaderName, Host, InterleavedChannels,
-    Interval, MediaProperties, MediaProperty, MediaRange, NotifyReason, NptTime, OfferEntry,
-    Parameter, PipelineId, PropertyExtension, ProxySupported, RandomAccess, RangeFormat, Reading,
+    Date, Decimal, DeltaSeconds, ExtensionRange, FeatureTag, HeaderName, Host, IfMatch,
+    IfModifiedSince, IfNoneMatch, InterleavedChannels, Interval, LastModified, MediaProperties,
+    MediaProperty, MediaRange, MessageTag, NotifyReason, NptTime, OfferEntry, Parameter,
+    PipelineId, PropertyExtension, ProxySupported, RandomAccess, RangeFormat, Reading,
     RequestStatus, Require, Retention, RetryAfter, RtpInfo, RtpProfile, Scale, ScaleSpan,
     SeekStyle, Session, SessionToken, SmpteRange, SmpteRate, SmpteTime, Speed, SsrcInfo,
     StreamInfo, Supported, TerminateCause, TerminateReason, TimeRange, Timestamp, TransportAnswer,
@@ -138,6 +139,11 @@ impl Choices<'_> {
     fn instant(&mut self) -> jiff::Timestamp {
         let second = self.below(315_000_000_000) as i64 - 62_000_000_000;
         jiff::Timestamp::new(second, self.below(1_000_000_000) as i32).unwrap()
+    }
+
+    fn message_tag(&mut self) -> MessageTag {
+        let tag = MessageTag::new(self.text()).unwrap();
+        if self.flag() { tag.into_weak() } else { tag }
     }
 
     fn date(&mut self) -> Date {
@@ -379,6 +385,17 @@ impl Choices<'_> {
             .into(),
             HeaderName::CSeq => CSeq::new(self.below(1_000_000_000) as u32).unwrap().into(),
             HeaderName::Date => self.date().into(),
+            HeaderName::IfMatch => match self.list(0, Self::message_tag) {
+                tags if tags.is_empty() => IfMatch::any().into(),
+                tags => IfMatch::new(tags).unwrap().into(),
+            },
+            HeaderName::IfNoneMatch => match self.list(0, Self::message_tag) {
+                tags if tags.is_empty() => IfNoneMatch::any().into(),
+                tags => IfNoneMatch::new(tags).unwrap().into(),
+            },
+            HeaderName::IfModifiedSince => IfModifiedSince::new(self.date()).into(),
+            HeaderName::LastModified => LastModified::new(self.date()).into(),
+            HeaderName::MTag => self.message_tag().into(),
             HeaderName::MediaProperties => self.properties().into(),
             HeaderName::MediaRange => MediaRange::new(self.list(0, Self::range)).into(),
             HeaderName::NotifyReason => {

@@ -70,6 +70,20 @@ fn every_header_takes_folds_and_tabs_and_refuses_other_line_breaks() {
             "Fri, 20 Dec 2013@10:20:32 +0000",
             "Fri, 20 Dec 2013 10:20:32 +0000",
         ),
+        (H::IfMatch, Request, "\"a\",@W/\"b@c\"", "\"a\", W/\"b c\""),
+        (
+            H::IfModifiedSince,
+            Request,
+            "Sat, 29 Oct 1994@19:43:31 GMT",
+            "Sat, 29 Oct 1994 19:43:31 +0000",
+        ),
+        (H::IfNoneMatch, Request, "@*", "*"),
+        (
+            H::LastModified,
+            Request,
+            "Sat, 29 Oct 1994 19:43:31@+0000",
+            "Sat, 29 Oct 1994 19:43:31 +0000",
+        ),
         (
             H::MediaProperties,
             Request,
@@ -77,6 +91,7 @@ fn every_header_takes_folds_and_tabs_and_refuses_other_line_breaks() {
             "Scales=\"1, 2\"",
         ),
         (H::MediaRange, Request, "npt=1-2,@clock", "npt=1-2, clock"),
+        (H::MTag, Request, "W/\"a@b\"", "W/\"a b\""),
         (H::NotifyReason, Request, "@scale-change", "scale-change"),
         (H::PipelinedRequests, Request, "7@", "7"),
         (H::ProxySupported, Request, "a@,b", "a, b"),
@@ -1518,4 +1533,44 @@ fn an_ignored_specification_gives_its_first_reason() {
     let unknown = NotUnderstood("transport parameter");
     offered("RTP/AVP;unicast;client_port=1-2;ttl=256", unknown);
     offered("RTP/AVP;unicast;ttl=256;client_port=1-2", OutOfRange("ttl"));
+}
+
+#[test]
+fn message_tags() {
+    let what = "opaque-tag";
+    for text in ["\"\"", "W/\"\"", "\"W/\\\"\""] {
+        same(H::MTag, Request, text, &[]);
+    }
+    refused(
+        H::MTag,
+        Request,
+        HeaderFault::Syntax(what),
+        &[
+            "a",
+            "w/\"a\"",
+            "W/ \"a\"",
+            "W/",
+            "\"a\"b",
+            "\"a\", \"b\"",
+            "*",
+            "",
+        ],
+    );
+    refused(H::MTag, Request, HeaderFault::UnterminatedQuote, &["\"a"]);
+    same(H::IfNoneMatch, Request, "\"*\"", &[]);
+    same(
+        H::IfNoneMatch,
+        Request,
+        "\"a,b\", W/\"a\"",
+        &["\"a,b\",W/\"a\""],
+    );
+    refused(H::IfMatch, Request, HeaderFault::Syntax(what), &["a", "**"]);
+    refused(H::IfMatch, Request, HeaderFault::Empty, &[""]);
+    repaired(
+        H::IfMatch,
+        Request,
+        "\"a\", *",
+        HeaderFault::Syntax(what),
+        "\"a\"",
+    );
 }

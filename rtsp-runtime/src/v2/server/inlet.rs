@@ -8,6 +8,8 @@
 //!
 //! Who sent a request is known from its head, so the body of one that is refused is never kept.
 
+use core::ops::Range;
+
 use rtsp_types::Message;
 
 use super::event::Requester;
@@ -27,6 +29,8 @@ const WHITE_SPACE: [char; 2] = [' ', '\t'];
 const NAME_END: char = ':';
 const CONTENT_LENGTH: &str = "Content-Length";
 const VERSION_2: &str = "RTSP/2.0";
+/// `Status-Code = 3DIGIT` (§20.2.2).
+const STATUS_DIGITS: usize = 3;
 
 /// A header block as received: a start line and header lines, CRLF at the end of each. Neither it nor
 /// what holds it has a `Debug`, since it may hold credentials and a session identifier.
@@ -59,6 +63,25 @@ impl Head {
 
     fn start_line(&self) -> &str {
         self.0.split_once(CRLF).map_or("", |(line, _)| line)
+    }
+
+    /// Whether the start line begins as that of a response does.
+    fn is_of_response(&self) -> bool {
+        self.response_version().is_some()
+    }
+
+    fn response_version(&self) -> Option<StartVersion> {
+        let first = self.start_line().split(' ').next().unwrap_or_default();
+        StartVersion::parse_token(first.as_bytes())
+    }
+
+    /// The status and the version, if this is the head of a response in RTSP 2.0 or 1.0.
+    pub(super) fn status(&self) -> Option<(StatusCode, Family)> {
+        let family = self.response_version()?.family();
+        let code = self.start_line().split(' ').nth(1)?;
+        let code = scan::number(code, STATUS_DIGITS)?;
+        let status = StatusCode::from_code(u16::try_from(code).ok()?).ok()?;
+        (family != Family::Other).then_some((status, family))
     }
 
     fn lines(&self) -> impl Iterator<Item = &str> {
@@ -142,8 +165,8 @@ pub(super) enum Inflow {
     Request(Box<Received>, Requester),
     /// One that it refuses for what the head says. Its body is not kept.
     Refused(Box<Received>, Box<Reply>),
-    /// An answer, of which none is expected.
-    Response,
+    /// The head of an answer, whose body is not kept.
+    Response(Head),
     Unreadable(Unreadable),
 }
 
@@ -153,8 +176,37 @@ struct Admitted {
     body_len: usize,
 }
 
+enum Measured {
+    /// Not whole yet.
+    Unknown {
+        scanned: usize,
+        needed: usize,
+    },
+    /// There is no telling.
+    Lost,
+    /// Something that has to wait for its turn, of this length.
+    Passed(usize),
+    Answer(Head, usize),
+}
+
+/// How far the search for answers behind a full queue has come, from the front of the backlog.
+#[derive(Default)]
+struct Search {
+    /// Where the next message begins. It may lie beyond what was received.
+    at: usize,
+    /// How much of it the search for the end of its head has covered.
+    scanned: usize,
+    /// How long it is, for an answer that is not whole yet.
+    needed: usize,
+    /// Nobody can tell where the next message begins. [`Inlet::next`] will say so in its turn.
+    is_lost: bool,
+}
+
 pub(super) struct Inlet {
     backlog: Backlog,
+    search: Search,
+    /// Answers in the backlog that were given out.
+    cuts: Vec<Range<usize>>,
     /// How much of the backlog the search for the end of the head has covered.
     scanned: usize,
     /// A request whose body is still arriving.
@@ -169,12 +221,119 @@ impl Inlet {
     pub(super) fn new(limits: &RtspLimits) -> Self {
         Self {
             backlog: Backlog::default(),
+            search: Search::default(),
+            cuts: Vec::new(),
             scanned: 0,
             waiting: None,
             unwanted: 0,
             max_head_bytes: limits.max_head_bytes,
             max_message_bytes: limits.max_message_bytes,
         }
+    }
+
+    /// Drops what was used from the front.
+    fn take(&mut self, count: usize) {
+        self.backlog.take(count);
+        self.search = match self.search.at.checked_sub(count) {
+            Some(at) => Search {
+                at,
+                ..core::mem::take(&mut self.search)
+            },
+            None => Search::default(),
+        };
+    }
+
+    /// The next answer among the requests that have to wait (§10.2: "any response messages can be
+    /// processed immediately upon reception"). Everything else stays where it is, and the answer is
+    /// taken out from between it.
+    pub(super) fn answer_behind(&mut self) -> Option<Head> {
+        // The body of a request that was refused by its head may still be there. One that is admitted is
+        // whole before the queue can be full.
+        self.search.at = self.search.at.max(self.unwanted);
+        while !self.search.is_lost {
+            let received = self.backlog.as_slice().get(self.search.at..);
+            let rest = received.filter(|rest| !rest.is_empty() && rest.len() >= self.search.needed);
+            let Some(rest) = rest else {
+                break;
+            };
+            let from = self.search.at;
+            let (answer, length) = match self.measure(rest) {
+                Measured::Unknown { scanned, needed } => {
+                    self.search.scanned = scanned;
+                    self.search.needed = needed;
+                    break;
+                }
+                Measured::Lost => {
+                    self.search.is_lost = true;
+                    break;
+                }
+                Measured::Passed(length) => (None, length),
+                Measured::Answer(head, length) => (Some(head), length),
+            };
+            self.search = Search {
+                at: from.saturating_add(length),
+                ..Search::default()
+            };
+            if answer.is_some() {
+                self.cuts.push(from..self.search.at);
+                return answer;
+            }
+        }
+        self.cut();
+        None
+    }
+
+    /// Takes the answers that were found out of the backlog, all at once.
+    fn cut(&mut self) {
+        let length: usize = self.cuts.iter().map(ExactSizeIterator::len).sum();
+        self.backlog.cut(&self.cuts);
+        self.cuts.clear();
+        self.search.at = self.search.at.saturating_sub(length);
+    }
+
+    /// How long the message is that `rest` begins with.
+    fn measure(&self, rest: &[u8]) -> Measured {
+        let unknown = |needed| Measured::Unknown { scanned: 0, needed };
+        match rest.first() {
+            Some(b'\r' | b'\n') => return Measured::Passed(1),
+            Some(&MAGIC) => {
+                return match InterleavedFrame::parse(rest) {
+                    Ok(Some((_, used))) => Measured::Passed(used),
+                    _ => unknown(0),
+                };
+            }
+            _ => {}
+        }
+        let end = match head_end(rest, self.search.scanned, self.max_head_bytes) {
+            Ok(None) => {
+                return Measured::Unknown {
+                    scanned: rest.len(),
+                    needed: 0,
+                };
+            }
+            Ok(Some(HeadEnd {
+                end,
+                canonical: None,
+            })) => end,
+            _ => return Measured::Lost,
+        };
+        let head = Head::new(&rest[..end]);
+        let is_readable = start_line_version(head.start_line().as_bytes()).is_some();
+        let body_len = head.body_len().and_then(|len| usize::try_from(len).ok());
+        let Some(body_len) = body_len.filter(|_| is_readable && head.is_well_formed()) else {
+            return Measured::Lost;
+        };
+        let length = end.saturating_add(body_len);
+        if length > self.max_message_bytes {
+            return Measured::Lost;
+        }
+        if !head.is_of_response() {
+            return Measured::Passed(length);
+        }
+        if length > rest.len() {
+            return unknown(length);
+        }
+        Measured::Answer(head, length)
     }
 
     pub(super) fn push(&mut self, data: &[u8]) {
@@ -198,9 +357,10 @@ impl Inlet {
         &mut self,
         mut admit: impl FnMut(&Received) -> Result<Requester, Reply>,
     ) -> Option<Inflow> {
+        self.cut();
         loop {
             let dropped = self.unwanted.min(self.backlog.len());
-            self.backlog.take(dropped);
+            self.take(dropped);
             self.unwanted -= dropped;
             if self.unwanted > 0 {
                 return None;
@@ -209,7 +369,7 @@ impl Inlet {
             if self.waiting.is_some() {
                 let mut admitted = self.waiting.take_if(is_whole)?;
                 admitted.request.body = self.backlog.as_slice()[..admitted.body_len].to_vec();
-                self.backlog.take(admitted.body_len);
+                self.take(admitted.body_len);
                 return Some(Inflow::Request(admitted.request, admitted.requester));
             }
             let received = self.backlog.as_slice();
@@ -217,17 +377,17 @@ impl Inlet {
                 b'\r' | b'\n' => {
                     let blank = received.iter().take_while(|b| matches!(b, b'\r' | b'\n'));
                     let blank = blank.count();
-                    self.backlog.take(blank);
+                    self.take(blank);
                 }
                 MAGIC => {
                     let (frame, used) = InterleavedFrame::parse(received).ok()??;
-                    self.backlog.take(used);
+                    self.take(used);
                     return Some(Inflow::Media(frame));
                 }
                 _ => match self.read_head()? {
                     Err(unreadable) => return Some(Inflow::Unreadable(unreadable)),
-                    Ok(None) => return Some(Inflow::Response),
-                    Ok(Some(request)) => match admit(&request) {
+                    Ok(Start::Response(head)) => return Some(Inflow::Response(head)),
+                    Ok(Start::Request(request)) => match admit(&request) {
                         Ok(requester) => {
                             self.waiting = Some(Admitted {
                                 request: Box::new(request),
@@ -245,7 +405,7 @@ impl Inlet {
     }
 
     /// Reads a head, `None` until it is whole. The body behind it is unwanted at first.
-    fn read_head(&mut self) -> Option<Result<Option<Received>, Unreadable>> {
+    fn read_head(&mut self) -> Option<Result<Start, Unreadable>> {
         let received = self.backlog.as_slice();
         let open = |status, why, head, version| {
             Some(Err(Unreadable {
@@ -300,26 +460,31 @@ impl Inlet {
             let status = StatusCode::RequestMessageBodyTooLarge;
             return open(status, WHY, head, Some(version));
         }
-        self.backlog.take(head_len);
+        self.take(head_len);
         self.unwanted = body_len;
-        Some(read_request(head, version))
+        Some(read_start(head, version))
     }
 }
 
-/// The request a head is, `None` for the head of a response.
-fn read_request(head: Head, version: StartVersion) -> Result<Option<Received>, Unreadable> {
-    let line = head.start_line();
-    let first = line.split(' ').next().unwrap_or_default();
-    if StartVersion::parse_token(first.as_bytes()).is_some() {
-        return Ok(None);
+/// What a whole head begins.
+enum Start {
+    Request(Received),
+    Response(Head),
+}
+
+/// What a head is that holds up.
+fn read_start(head: Head, version: StartVersion) -> Result<Start, Unreadable> {
+    if head.is_of_response() {
+        return Ok(Start::Response(head));
     }
+    let line = head.start_line();
     // Everything the engine reads from the head it reads itself, so the codec gets the request line
     // alone, with the one version it knows.
     let before_version = line.rfind(WHITE_SPACE).map_or("", |end| &line[..=end]);
     let message = format!("{before_version}{VERSION_2}{CRLF}{CRLF}");
     match parse_message(message.as_bytes()) {
         Ok((Message::Request(request), _)) if version.family() == Family::Rtsp2 => {
-            Ok(Some(Received {
+            Ok(Start::Request(Received {
                 head,
                 method: Method::from_wire(request.method()),
                 uri: request.request_uri().cloned(),

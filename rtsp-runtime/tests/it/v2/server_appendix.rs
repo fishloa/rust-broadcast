@@ -21,21 +21,26 @@ use super::client_appendix::wire;
 
 const CLIENT: &str = "192.0.2.53:41000";
 
-fn limits() -> HeaderLimits {
+pub fn limits() -> HeaderLimits {
     HeaderLimits::for_profile(Profile::Device)
 }
 
 macro_rules! typed {
     ($ty:ty, $value:expr) => {
-        <$ty>::parse($value, &limits(), Reading::BestEffort)
-            .unwrap()
-            .into_parts()
-            .0
+        <$ty>::parse(
+            $value,
+            &$crate::v2::server_appendix::limits(),
+            Reading::BestEffort,
+        )
+        .unwrap()
+        .into_parts()
+        .0
     };
 }
+pub(super) use typed;
 
 /// A header value as the typed value it stands for.
-fn meaning(name: &str, value: &str) -> String {
+pub fn meaning(name: &str, value: &str) -> String {
     macro_rules! print {
         ($ty:ty) => {
             format!("{:?}", typed!($ty, value))
@@ -52,6 +57,11 @@ fn meaning(name: &str, value: &str) -> String {
         "rtp-info" => print!(RtpInfo),
         "supported" => print!(Supported),
         "session" => print!(rtsp_runtime::v2::Session),
+        "notify-reason" => print!(rtsp_runtime::v2::NotifyReason),
+        "request-status" => print!(rtsp_runtime::v2::RequestStatus),
+        "media-range" => print!(MediaRange),
+        "scale" => print!(rtsp_runtime::v2::Scale),
+        "terminate-reason" => print!(rtsp_runtime::v2::TerminateReason),
         "pipelined-requests" => value.trim().parse::<u64>().unwrap().to_string(),
         "server" | "content-type" | "content-base" | "location" => value.trim().to_owned(),
         other => panic!("no meaning for {other}"),
@@ -70,9 +80,8 @@ struct Play {
 fn conversation(section: &str, server: &str) -> Option<Play> {
     let mut messages = appendix_a("rtsp-runtime v2 server")?;
     messages.retain(|message| message.section == section);
-    let supported = Supported::new([FeatureTag::PlayBasic]).unwrap();
-    let config = config().with_supported(supported);
-    let mut bench = Bench::new(config.with_server_header(server).unwrap());
+    // The SETUPs of A.1 to A.3 require `play.basic`.
+    let mut bench = Bench::new(config().with_server_header(server).unwrap());
     let security = if section == "A.3" {
         Security::Tls
     } else {
@@ -389,18 +398,29 @@ fn a_6_multicast() {
     assert!(play.messages.next().is_none());
 }
 
-/// Until the server has all that `play.basic` stands for it does not claim it, so the SETUP of App.
-/// A.1, which requires it, is told so.
+/// §11.1: the feature is there whatever the host names besides, and only what is missing is told.
 #[test]
-fn play_basic_is_not_claimed_by_default() {
-    let mut bench = Bench::connected();
-    let got = bench.ask(
-        1,
-        "SETUP rtsp://example.com/movie/track0 RTSP/2.0\nCSeq: 2\nRequire: play.basic, x.y\n\
-         Transport: RTP/AVP/TCP;unicast;interleaved=0-1\nAccept-Ranges: npt\nSupported: play.basic",
-    );
-    assert_eq!(got.status, 551);
-    assert_eq!(got.header("Unsupported"), Some("play.basic, x.y"));
-    assert_eq!(got.header("Supported").map(str::trim), Some(""));
-    assert_eq!(bench.server.sessions().count(), 0);
+fn play_basic_is_always_there() {
+    let scale = || Supported::new([FeatureTag::PlayScale]).unwrap();
+    let both = || Supported::new([FeatureTag::PlayScale, FeatureTag::PlayBasic]).unwrap();
+    for (config, supported) in [
+        (config(), "play.basic"),
+        (config().with_supported(scale()), "play.basic, play.scale"),
+        (config().with_supported(both()), "play.scale, play.basic"),
+    ] {
+        let mut bench = Bench::new(config);
+        bench.accept(1);
+        let setup = |required: &str| {
+            format!(
+                "SETUP rtsp://example.com/movie/track0 RTSP/2.0\nCSeq: 2\nRequire: {required}\n\
+                 Transport: RTP/AVP/TCP;unicast;interleaved=0-1\nAccept-Ranges: npt\nSupported: a.b",
+            )
+        };
+        let got = bench.ask(1, &setup("play.basic, x.y"));
+        assert_eq!(got.status, 551);
+        assert_eq!(got.header("Unsupported"), Some("x.y"));
+        assert_eq!(got.header("Supported"), Some(supported));
+        assert_eq!(bench.server.sessions().count(), 0);
+        assert_eq!(bench.ask(1, &setup("play.basic")).status, 200);
+    }
 }

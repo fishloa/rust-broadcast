@@ -9,9 +9,9 @@ use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use rtsp_runtime::RtspLimits;
 use rtsp_runtime::v2::{
-    AcceptRanges, Action, Client, ClientConfig, Event, InterleavedChannels, ParameterRequest,
-    PlayRequest, RangeFormat, RequestId, Rtsp2Limits, Rtsp2Timings, RtpProfile, Security,
-    SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec,
+    AcceptRanges, Action, Client, ClientConfig, Event, InterleavedChannels, ParameterLimits,
+    ParameterName, ParameterRequest, PlayRequest, RangeFormat, Reading, RequestId, Rtsp2Limits, Rtsp2Timings, RtpProfile, Security,
+    SessionKey, SetupRequest, Startup, TextParameter, TextParameters, TransportOffer, TransportSpec,
 };
 use url::Url;
 
@@ -22,7 +22,7 @@ const MAX_INBOUND: usize = 8 << 10;
 const OVER_THE_LIMIT: u8 = 2;
 const ANSWERS_PER_SESSION: usize = 5;
 const MAX_ANSWERS: usize = ANSWERS_PER_SESSION * (MAX_SESSIONS + 1);
-const OPERATIONS: u8 = 17;
+const OPERATIONS: u8 = 18;
 const PASSWORD: &str = "fuzz-secret";
 
 // RFC 7826 client engine: a script of host calls and server bytes. Each step is an operation byte and
@@ -64,7 +64,7 @@ fn config() -> ClientConfig {
 }
 
 /// Good answers, which random bytes would not find.
-const ANSWERS: [&str; 12] = [
+const ANSWERS: [&str; 14] = [
     "200 OK\r\nSession: s;timeout=4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n",
     "200 OK\r\nSession: s;timeout=4\r\nTransport: RTP/AVP/TCP;unicast;interleaved=2-3\r\n",
     "200 OK\r\nSession: s\r\nRange: npt=0-\r\nSeek-Style: RAP\r\n",
@@ -77,6 +77,8 @@ const ANSWERS: [&str; 12] = [
     "454 Gone\r\n",
     "501 No\r\n",
     "503 Later\r\nRetry-After: 9\r\nConnection: close\r\n",
+    "200 OK\r\nContent-Type: text/parameters\r\nContent-Length: 11\r\n~a: 1\r\nb:2\r\n",
+    "451 No\r\nContent-Type: text/parameters\r\nContent-Length: 5\r\n~a\n b\n",
 ];
 
 const REQUESTS: [&str; 16] = [
@@ -171,7 +173,8 @@ impl Run {
             (11 | 12, _) => {
                 let answer = ANSWERS[usize::from(argument & 15) % ANSWERS.len()];
                 let cseq = bytes.first().copied().unwrap_or(argument >> 4);
-                self.feed(format!("RTSP/2.0 {answer}CSeq: {cseq}\r\n\r\n").as_bytes());
+                let (head, body) = answer.split_once('~').unwrap_or((answer, ""));
+                self.feed(format!("RTSP/2.0 {head}CSeq: {cseq}\r\n\r\n{body}").as_bytes());
                 None
             }
             (13, _) => {
@@ -189,6 +192,18 @@ impl Run {
                 let utc = jiff::Timestamp::from_second(utc).expect("in range");
                 client.set_wall_clock(utc, now);
                 None
+            }
+            (17, session) => {
+                let name = |text: &str| ParameterName::try_from(text).expect("a name");
+                let parameter = TextParameter::new(name("b"), "2").expect("a value");
+                let request = ParameterRequest::new();
+                if argument & 4 == 0 {
+                    let request = request.with_names([name("a"), name("b")]);
+                    client.get_parameter(session, uri, request, now).ok()
+                } else {
+                    let request = request.with_parameters(&TextParameters::new([parameter]));
+                    client.set_parameter(session, uri, request, now).ok()
+                }
             }
             _ => None,
         };
@@ -222,6 +237,15 @@ impl Run {
         }
         assert!(answers <= MAX_ANSWERS, "{answers} answers waited");
         while let Some(event) = self.client.next_event() {
+            if let Event::Response { answer, .. } = &event {
+                let limits = ParameterLimits::for_profile(Profile::Embedded);
+                if let Some(Ok(parameters)) = answer.parameters(&limits) {
+                    let text = parameters.value().to_string();
+                    let again = TextParameters::parse(text.as_bytes(), &limits, Reading::Strict);
+                    let again = again.expect("what is written can be read");
+                    assert_eq!(again.value(), parameters.value());
+                }
+            }
             match &event {
                 Event::Response { request, .. }
                 | Event::Lost { request, .. }
