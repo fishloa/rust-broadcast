@@ -548,7 +548,13 @@ Examples outside App. A have errors too, pinned the same way:
 offset. In `server_pair` they ask each other at random, legally and not, over connections that delay, cross and lose
 what they carry, and after every step a referee written from the RFC says what each side has to believe. Where one side
 cannot know what the other did (a request that was lost and carried out, a session that ended while there was no
-connection) only each side by itself is compared. This cannot catch a misreading both halves share, which is what App. A
+connection) only each side by itself is compared. The referee works out by itself which session a question is about, which
+SETUPs hold a place, and when a connection is behind or not read, and compares that with what the engine does; a request
+that nobody answers and nobody works on fails the run. Now and then a REDIRECT is refused in place of our client, which
+never does. What the referee takes from the test and not from the engines are the moods of the host. What it takes from
+the server's engine is which sessions identifiers are given to, and that a connection is closed for being idle, of which
+it only checks that nothing was on it. Outside of it are the wording of the messages, RTCP, UDP, users, conditions and
+100s: other tests have those. This cannot catch a misreading both halves share, which is what App. A
 and GStreamer are for.
 
 **Independent peer: GStreamer, and it is partial.** Verified on macOS arm64 with the official PyPI wheels

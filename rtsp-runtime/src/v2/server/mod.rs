@@ -47,8 +47,8 @@ use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::start_version::{Family, StartVersion};
 use crate::v2::{
-    Date, Route, Security, Session as SessionHeader, SessionEnd, SessionState, SessionToken,
-    TransportSpec,
+    Date, RangeFormat, Route, Security, Session as SessionHeader, SessionEnd, SessionState,
+    SessionToken, TransportSpec,
 };
 use crate::{Method, StatusCode};
 
@@ -199,6 +199,15 @@ impl Server {
     #[must_use]
     pub fn connection(&self, session: SessionHandle) -> Option<ConnectionId> {
         self.sessions.get(&session)?.connection
+    }
+
+    /// The time format of the last [`PlayAnswer`](super::PlayAnswer), which the client goes by: that of the
+    /// `Range` in a [`Notice::end_of_stream`] (RFC 7826 §13.5.1), and one it can read in any other.
+    /// `None` before the first PLAY.
+    #[must_use]
+    pub fn time_format(&self, session: SessionHandle) -> Option<&RangeFormat> {
+        let played = self.sessions.get(&session)?.played.as_ref()?;
+        Some(&played.format)
     }
 
     /// Who made the session.

@@ -562,7 +562,9 @@ fn an_end_is_in_the_format_of_the_play_answer() {
         .unwrap();
     let id = bench.responses(1)[0].session().unwrap().to_owned();
     let session = bench.server.sessions().next().unwrap();
+    assert_eq!(bench.server.time_format(session), None);
     bench.ask(1, &request("PLAY", &track(0), 1, &id));
+    assert_eq!(bench.server.time_format(session), Some(&RangeFormat::Npt));
     let noon = UtcTime::new(NOON.parse().unwrap()).unwrap();
     let clock = TimeRange::Clock(Interval::Until(noon));
     let clock = Notice::end_of_stream(StatusCode::Ok, "OK", clock, info(&[0])).unwrap();

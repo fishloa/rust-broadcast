@@ -29,6 +29,9 @@ const NOON: &str = "2026-12-24T12:00:00Z";
 const RESPONSE_TIMEOUT: u64 = 10;
 /// The design: how long an answer may take in all, whatever the client does.
 const RESPONSE_LIMIT: u64 = 60;
+/// The caps of [`small_config`] on requests that wait and on the bytes of a connection.
+const MAX_WAITING: usize = 3;
+const MAX_BYTES: usize = 700;
 /// The requests of the test itself, which the client does not know of, and those that the server does
 /// not know of.
 const FOREIGN: u32 = 500_000;
@@ -64,7 +67,7 @@ struct Open {
 struct Line {
     is_up: bool,
     stopped_at: Option<u64>,
-    /// The host has a question about the first request, which is in a session.
+    /// The host has a question about the first request.
     is_at_host: bool,
     /// After `TEARDOWN *` nothing the client asks is looked at.
     is_leaving: bool,
@@ -170,14 +173,34 @@ impl Referee {
         over
     }
 
-    /// Whether the queue of a connection is as full as [`small_config`] allows: then the server looks at
-    /// nothing more.
+    /// What the caps of [`small_config`] do to each connection. The server looks at nothing behind a full
+    /// queue, and reads nothing while it holds as many bytes as it may. No answer can come then, and that
+    /// time does not count.
     fn measure(&mut self) {
-        for (connection, line) in &self.lines {
+        let clock = self.model.clock;
+        for (connection, line) in &mut self.lines {
             let bytes: usize = line.waiting.iter().map(|(_, _, bytes)| bytes).sum();
-            let is_behind = line.waiting.len() >= 3 || bytes >= 700;
+            let has_enough = bytes >= MAX_BYTES;
+            let is_behind = line.waiting.len() >= MAX_WAITING || has_enough;
             self.model.is_behind(*connection, is_behind);
+            if has_enough {
+                line.stopped_at.get_or_insert(clock);
+            } else if let Some(since) = line.stopped_at.take() {
+                let asked = line.asked.values_mut();
+                asked.for_each(|open| open.since += clock - since.max(open.since));
+            }
         }
+    }
+
+    /// How many first SETUPs the host has, each of which keeps the place of a session.
+    fn pending_sessions(&self) -> usize {
+        let is_pending = |(connection, line): &(&u64, &Line)| {
+            let front = line.waiting.front().filter(|_| line.is_at_host);
+            front.is_some_and(|(_, request, _)| {
+                request.method == "SETUP" && self.model.named(**connection, request).is_none()
+            })
+        };
+        self.lines.iter().filter(is_pending).count()
     }
 
     fn close(&mut self, connection: u64) {
@@ -516,6 +539,10 @@ impl World {
     fn collect_server(&mut self) {
         self.hear_server();
         self.referee.measure();
+        let stopped = self.referee.lines.iter();
+        let stopped = stopped.filter(|(_, line)| line.stopped_at.is_some());
+        let stopped: BTreeSet<_> = stopped.map(|(number, _)| conn(*number)).collect();
+        assert_eq!(self.bench.stopped, stopped, "who is not read");
     }
 
     fn hear_server(&mut self) {
@@ -528,18 +555,10 @@ impl World {
                 ServerAction::Close(connection) => self.server_closes(connection.get()),
                 ServerAction::StopReading(connection) => {
                     self.bench.stopped.insert(connection);
-                    let line = self.referee.lines.get_mut(&connection.get()).unwrap();
-                    line.stopped_at = Some(self.referee.model.clock);
                     self.say(format!("the server stops reading {connection}"));
                 }
                 ServerAction::ResumeReading(connection) => {
                     self.bench.stopped.remove(&connection);
-                    // No answer could come in the meantime, which does not count.
-                    let line = self.referee.lines.get_mut(&connection.get()).unwrap();
-                    let clock = self.referee.model.clock;
-                    let since = line.stopped_at.take().unwrap();
-                    let asked = line.asked.values_mut();
-                    asked.for_each(|open| open.since += clock - since.max(open.since));
                     self.say(format!("the server reads {connection} again"));
                 }
                 other => panic!("{other:?}"),
@@ -561,30 +580,53 @@ impl World {
         }
     }
 
-    /// §10.2: the session is controlled from where the request came that is worked on.
+    /// The host has the first request of a connection that is not answered, and it is about the session
+    /// that the request is led to (§12, §18.33). From now on that is controlled from here (§10.2).
     fn is_asked(&mut self, event: &ServerEvent) {
-        let session = match event {
-            ServerEvent::Setup { session, .. }
-            | ServerEvent::Play { session, .. }
-            | ServerEvent::PlayRefused { session, .. }
-            | ServerEvent::Pause { session, .. } => session,
-            ServerEvent::Options { .. } | ServerEvent::Describe { .. } => return,
-            ServerEvent::SetParameter { session, .. } => session.as_ref().expect("in a session"),
+        let (method, session) = match event {
+            ServerEvent::Setup { session, .. } => ("SETUP", Some(*session)),
+            ServerEvent::Play { session, .. } | ServerEvent::PlayRefused { session, .. } => {
+                ("PLAY", Some(*session))
+            }
+            ServerEvent::Pause { session, .. } => ("PAUSE", Some(*session)),
+            ServerEvent::SetParameter { session, .. } => ("SET_PARAMETER", *session),
+            // The engine answers one in a session by itself.
+            ServerEvent::Options { .. } => ("OPTIONS", None),
             other => panic!("{other:?}"),
         };
-        let Some(id) = self.bench.server.session_id(*session) else {
-            return;
-        };
-        let number = self.referee.number(id.as_str()).unwrap();
+        let session = session.and_then(|session| self.bench.server.session_id(session));
+        let session = session.map(|id| self.referee.number(id.as_str()).unwrap());
         let connection = ticket(event).unwrap().connection().get();
-        if let Some(session) = self.referee.model.sessions.get_mut(&number) {
+        let line = self.referee.lines.get_mut(&connection).unwrap();
+        assert!(!line.is_at_host, "one at a time");
+        line.is_at_host = true;
+        let (_, request, _) = &mut line.waiting[0];
+        assert_eq!(request.method, method);
+        let named = self.referee.model.named(connection, request);
+        assert_eq!(session, named, "{request:?}");
+        if let Some(number) = named {
+            let session = self.referee.model.sessions.get_mut(&number).unwrap();
+            assert!(!session.is_busy, "one request of a session at a time");
             session.connection = Some(connection);
             session.is_busy = true;
             // Whatever becomes of the binding of a pipeline meanwhile, the request is about this one.
-            let line = self.referee.lines.get_mut(&connection).unwrap();
-            line.waiting[0].1.naming = Naming::Session(number);
-            line.waiting[0].1.was_ready = matches!(event, ServerEvent::Play { .. });
-            line.is_at_host = true;
+            request.naming = Naming::Session(number);
+            request.was_ready = matches!(event, ServerEvent::Play { .. });
+        }
+    }
+
+    /// Every request that is not answered is at the host, or waits for one in the same session that is.
+    fn nobody_is_forgotten(&self) {
+        for (number, line) in &self.referee.lines {
+            let Some((_, request, _)) = line.waiting.front().filter(|_| !line.is_at_host) else {
+                continue;
+            };
+            let session = self.referee.model.named(*number, request);
+            let session = session.map(|session| &self.referee.model.sessions[&session]);
+            assert!(
+                session.is_some_and(|session| session.is_busy),
+                "{number}: {request:?}"
+            );
         }
     }
 
@@ -640,12 +682,7 @@ impl World {
         if let (302, Naming::Session(at), true) = (got.status, &request.naming, cseq >= FOREIGN) {
             self.uncertain.insert(self.referee.ids[*at].clone());
         }
-        let server = &self.bench.server;
-        let is_first = |event: &&ServerEvent| match event {
-            ServerEvent::Setup { session, .. } => server.session_id(*session).is_none(),
-            _ => false,
-        };
-        self.referee.model.reserved = self.questions.iter().filter(is_first).count();
+        self.referee.model.reserved = self.referee.pending_sessions();
         let wanted = self.referee.model.handle(number, &request);
         assert_eq!(got.status, wanted.status, "{request:?} {got:#?}");
         self.count(match got.status {
@@ -821,6 +858,9 @@ impl World {
             }
             return;
         };
+        if bytes.starts_with(b"REDIRECT") && self.random.one_in(4) {
+            return self.refuse_for_the_client(number, &bytes);
+        }
         let now = self.bench.now;
         self.client.on_data(&bytes, now).unwrap();
         if bytes.starts_with(b"$") {
@@ -854,6 +894,18 @@ impl World {
             self.client_is_asked(number, &Sent::read(&bytes));
         }
         self.collect(None);
+    }
+
+    /// Another client than ours may refuse to go, and then stays where it is (§13.10).
+    fn refuse_for_the_client(&mut self, number: u64, asked: &[u8]) {
+        let cseq = Sent::read(asked).cseq();
+        self.say(format!("the REDIRECT {cseq} is refused"));
+        if cseq < FOREIGN {
+            self.count("redirect refused");
+            let refusal = format!("RTSP/2.0 403 Forbidden\r\nCSeq: {cseq}\r\n\r\n");
+            let pipe = self.pipes.get_mut(&number).unwrap();
+            pipe.up.push_back(refusal.into_bytes());
+        }
     }
 
     fn client_is_asked(&mut self, number: u64, asked: &Sent) {
@@ -1226,6 +1278,7 @@ impl World {
             wanted.insert(self.referee.ids[*number].clone(), entry);
         }
         assert_eq!(real, wanted, "the server");
+        self.nobody_is_forgotten();
         for (number, line) in &self.referee.lines {
             let is_up = server.connections().any(|id| id == conn(*number));
             assert_eq!(is_up, line.is_up, "connection {number}");
@@ -1396,6 +1449,7 @@ fn both_engines_are_where_the_rfc_has_them_after_every_step() {
         ("refused to ask", 1_000),
         ("notified", 200),
         ("redirected", 300),
+        ("redirect refused", 100),
         ("torn down by the server", 300),
         ("refused by the client", 300),
         ("expired", 300),
