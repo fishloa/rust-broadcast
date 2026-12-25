@@ -3,6 +3,9 @@
 All notable changes to this crate will be documented in this file.
 
 ## [Unreleased]
+### Fixed
+
+- `offer::ParsedOffer::parse` reads the `a=rtpmap` lines once instead of once for each payload type of the `m=` line (#5184): a 64 KiB offer made for it took 334 ms.
 
 ## [0.12.1] - 2026-12-17
 ### Changed

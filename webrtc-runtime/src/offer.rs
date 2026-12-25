@@ -224,21 +224,39 @@ fn ice_attribute<'a>(session: &'a Session, media: &'a Media, name: &'a str) -> O
         .or_else(|| session.get_first_attribute_value(name).flatten())
 }
 
+/// The payload types an `m=` line token is read as: any `u8`.
+const PAYLOAD_TYPES: usize = 1 << u8::BITS;
+
 /// The first payload type in the `fmt` list whose `a=rtpmap` names H.264,
 /// with that rtpmap value; skips a paired `rtx` payload type (RFC 4588).
+///
+/// One pass over the attributes and one over the `fmt` list: an offer is read
+/// before anything is known of its sender.
 fn h264_payload(media: &Media) -> Option<(u8, &str)> {
+    let mut h264: [Option<Option<&str>>; PAYLOAD_TYPES] = [None; PAYLOAD_TYPES];
+    for attribute in media.attributes.iter().filter(|a| a.attribute == RTPMAP) {
+        let Some(value) = attribute.value.as_deref() else {
+            continue;
+        };
+        let Some(named) = value
+            .split_whitespace()
+            .next()
+            .and_then(|t| t.parse::<u8>().ok())
+        else {
+            continue;
+        };
+        h264[usize::from(named)].get_or_insert_with(|| names_h264(value).then_some(value));
+    }
     media.fmt.split_whitespace().find_map(|token| {
         let payload_type = token.parse::<u8>().ok()?;
-        let value = media.attributes.iter().find_map(|a| {
-            let value = a.value.as_deref()?;
-            let named = value.split_whitespace().next()?.parse::<u8>().ok()?;
-            (a.attribute == RTPMAP && named == payload_type).then_some(value)
-        })?;
-        value
-            .to_ascii_uppercase()
-            .contains(H264_ENCODING_NAME)
-            .then_some((payload_type, value))
+        h264[usize::from(payload_type)]
+            .flatten()
+            .map(|value| (payload_type, value))
     })
+}
+
+fn names_h264(rtpmap: &str) -> bool {
+    rtpmap.to_ascii_uppercase().contains(H264_ENCODING_NAME)
 }
 
 /// The section `media` as this crate's own model.
