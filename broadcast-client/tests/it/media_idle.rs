@@ -11,6 +11,7 @@ use url::Url;
 use crate::support::dash_common::synth::{Addressing, MPD_URL, Synth};
 use crate::support::dash_common::world::{HttpReq, Method, Origin, Outcome};
 use crate::support::hls_host::{cmaf_init, cmaf_segment, live_playlist_text};
+use crate::support::rtsp_host::{BASE_URL, Host, MediaFixture, Server, quiet_config};
 
 const SEC: u64 = 1_000_000;
 const TICK: u64 = 100_000;
@@ -410,4 +411,20 @@ fn a_single_connection_source_has_no_segment_clock() {
     )
     .expect("a session");
     assert_eq!(session.media_idle(Instant::from_micros(SEC)), None);
+}
+
+#[test]
+fn an_rtsp_connection_counts_its_rtp_packets_and_no_answer() {
+    const FRAME_HEADER: usize = 4;
+    let fixture = MediaFixture::load();
+    let mut host = Host::new(BASE_URL, quiet_config(), Server::new(&fixture.sdp));
+    host.connect();
+    host.advance_to(host.now + 120 * SEC);
+    assert_eq!(host.session.payload_bytes(), 0, "answers and keep-alives");
+    let mut media = 0;
+    for frame in fixture.frames().iter().take(200) {
+        host.deliver(frame);
+        media += frame.len() - FRAME_HEADER;
+    }
+    assert_eq!(host.session.payload_bytes(), media as u64);
 }
