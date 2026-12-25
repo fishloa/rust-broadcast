@@ -5,6 +5,8 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 
 ### Fixed
+- Interface 2 receiver: eviction from a full store no longer rescans the store for each victim. One upload that needs many victims was cubic (4000 victims: 11 s under the store lock, now 1.2 ms), a playlist naming half the store was quadratic (8192 names in 16384 objects: 45 ms, now 1.4 ms), and each manifest candidate walked every object twice (a DASH channel's PUT into a full store: 33 µs, now 1.3 µs). The victims and their order are unchanged, checked against a plain model of the documented rule over random stores (#5189).
+- Interface 2 sender: the initialization segments still named by the window are looked up in a set, not a list (#5189).
 - Interface 2 receiver: removing duplicate playlist and manifest references takes one pass; it was quadratic (a 1.68 MB playlist took 6.1 s, now 0.12 s) (#5185).
 - Interface 1 session: a segment frame is scanned for its `mdat` from where the last frame stopped, not from the start of the buffer (8 MiB of small boxes in 16 KiB frames took 2.25 s, now 10 ms). The result does not depend on how the body is cut (#5185).
 - Interface 2 receiver: the piece of a growing upload holding an offset is found by search, not by walking from the first piece, so a reader following an upload of tiny pieces costs a step each (160 000 one-byte pieces: 5.7 s, now 0.07 s) (#5185).
