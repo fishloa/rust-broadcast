@@ -1247,7 +1247,10 @@ fn a_change_to_a_source_on_the_same_clock_keeps_the_tracks_aligned() {
                 1,
             ),
         );
-        assert!(depacketiser.push_rtcp(TRACK, &sender_report(second, 101, u32::try_from((base + 48_000) % WRAP).unwrap())));
+        assert!(depacketiser.push_rtcp(
+            TRACK,
+            &sender_report(second, 101, u32::try_from((base + 48_000) % WRAP).unwrap())
+        ));
         depacketiser.sync_start_decode_times()
     };
     for base in [1_000_000, WRAP - 3 * frame, WRAP - 20 * frame] {
@@ -1284,9 +1287,7 @@ fn a_sequence_restart_does_not_keep_the_report_of_the_old_run() {
     assert!(depacketiser.push_rtcp(TRACK, &sender_report(1, 100, 1_000_000)));
     assert!(depacketiser.push_rtcp(OTHER, &sender_report(1, 100, 1_000_000)));
     assert_eq!(depacketiser.sync_start_decode_times().len(), 2);
-    let restarted: Vec<Wire> = (0..5)
-        .flat_map(|n| unit(kind, 1, 30_000, n, 1))
-        .collect();
+    let restarted: Vec<Wire> = (0..5).flat_map(|n| unit(kind, 1, 30_000, n, 1)).collect();
     feed(&mut depacketiser, TRACK, restarted);
     assert!(
         depacketiser.sync_start_decode_times().is_empty(),
