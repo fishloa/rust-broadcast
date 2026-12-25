@@ -13,8 +13,10 @@
 //!   (its CSeq goes on). [`ProbeOutcome::V1`] (an answer in RTSP/1.0, or a 505) leaves the connection
 //!   usable for 1.0: start a [`ClientSession`](crate::ClientSession) with
 //!   `RtspClientConfig::with_initial_cseq(next_cseq)` and read `leftover` before the socket.
+//!   `AsyncRtspClient::from_stream_after` (feature `tokio`) takes `leftover` for the async client.
 //!   [`ProbeOutcome::NoAnswer`] (closed, silent until the caller's timeout, unreadable, too much) is
-//!   what mediamtx does; whether to try 1.0 on a new connection is the host's. An attacker on the path
+//!   what a server such as mediamtx gives, which closes at once: a read of zero bytes must be reported
+//!   with [`Probe::on_closed`]. Whether to try 1.0 on a new connection is the host's. An attacker on the path
 //!   can make a server look like `V1` or `NoAnswer`, so a host that refuses to fall back to Basic over
 //!   plaintext must refuse it here.
 //! - **A server** puts a [`Router`] in front of each accepted connection. It reads the first start line
@@ -22,7 +24,7 @@
 //!   [`ServerSession`](crate::ServerSession) (one for each 1.0 connection, [`RouterEvent::Rtsp1Request`]
 //!   one request at a time) or to the one [`Server`] ([`RouterEvent::Rtsp2Bytes`]). A version not in
 //!   [`AcceptVersions`] gets a 505 in the version of the request, naming what is served, and the
-//!   connection stays open for a probing client. `examples/v2_router.rs` serves both on one port.
+//!   connection stays open for a probing client, for as many refusals as the caller allows. `examples/v2_router.rs` serves both on one port.
 //!
 //! # The client
 //!
