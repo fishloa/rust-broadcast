@@ -7,7 +7,7 @@ use broadcast_auth::Credentials;
 use broadcast_core::damage::DamageKind;
 use rtsp_runtime::v2::{
     CSeq, ClientError, DescribeRequest, Event, ParameterRequest, PlayRequest, Security, SessionEnd,
-    SessionKey, SessionState, Startup, Withheld,
+    SessionKey, SessionState, Startup,
 };
 use url::Url;
 
@@ -688,10 +688,10 @@ fn a_server_with_many_nonces() {
     }
 }
 
-/// The library behind it computes `auth-int` wrongly, so `auth` is taken where there is a choice, and
-/// a server that insists is not sent an answer it can only refuse.
+/// `auth` is taken where there is a choice, and a server that insists on `auth-int` is answered with
+/// the hash of the (empty) body in it, which `broadcast-auth` computes (#5152).
 #[test]
-fn a_challenge_that_covers_the_body_is_not_answered_wrongly() {
+fn a_challenge_that_covers_the_body_is_answered_rightly() {
     let challenged = |qop: &str| {
         let mut host = with_credentials();
         host.client.options(None, &uri(SERVER), host.now).unwrap();
@@ -704,17 +704,9 @@ fn a_challenge_that_covers_the_body_is_not_answered_wrongly() {
     assert!(value.contains("qop=auth,"), "{value}");
 
     let mut host = challenged("\"auth-int\"");
-    assert_eq!(host.sent(), []);
-    assert!(matches!(
-        host.events()[..],
-        [
-            Event::CredentialsWithheld {
-                reason: Withheld::UnusableChallenge,
-                ..
-            },
-            Event::Response { .. }
-        ]
-    ));
+    let again = host.sent_one();
+    let value = again.header("Authorization").unwrap();
+    assert!(value.contains("qop=auth-int,"), "{value}");
 }
 
 /// The timeout in an answer about somebody else's session says nothing about ours.
