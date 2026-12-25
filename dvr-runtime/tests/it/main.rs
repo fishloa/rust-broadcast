@@ -1,5 +1,13 @@
 mod support;
 
+/// Counts each thread's live bytes, so a test can measure what a call holds;
+/// the budget is only a stop for a runaway test.
+#[cfg(feature = "fs")]
+type Counting = test_alloc::ThreadCapped<{ 8 << 30 }>;
+#[cfg(feature = "fs")]
+#[global_allocator]
+static ALLOCATOR: Counting = Counting::new();
+
 mod config;
 mod crash_recovery;
 #[cfg(feature = "fs")]

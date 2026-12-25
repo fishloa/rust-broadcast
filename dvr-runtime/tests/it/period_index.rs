@@ -275,3 +275,49 @@ fn a_number_two_periods_claim_is_listed_once() {
     assert_eq!(plan.conflicts.len(), 1);
     assert_eq!(plan.conflicts[0].seq, SegmentSeq::new(8));
 }
+
+/// Write the playlist as a response does, dropping each chunk once it is
+/// made: how many segments it lists and the most bytes held meanwhile.
+fn write_playlist(archive: &FsArchive, wanted: Duration) -> (usize, usize) {
+    crate::Counting::reset_peak();
+    let entry = crate::Counting::live();
+    let mut survey = archive.survey(Some(wanted)).expect("survey");
+    while archive.advance(&mut survey) {}
+    let mut plan = archive.plan_catchup(survey, &[], &Uris).expect("plan");
+    let mut writer = CatchupWriter::new(&plan.summary, kind(plan.discontinuity_sequence));
+    let mut listed = 0;
+    for period in &plan.periods {
+        let playlist = archive.period_in_passing(*period).expect("period");
+        let chunk = plan.fold.archived::<u32>(&playlist.segments);
+        let text = writer.chunk(&chunk, &Uris).expect("chunk");
+        listed += text.matches("#EXTINF").count();
+    }
+    (listed, crate::Counting::peak() - entry)
+}
+
+#[test]
+fn a_window_does_not_decide_the_memory_of_a_request() {
+    const PERIODS: u32 = 60;
+    const PER_PERIOD: u32 = 60;
+    const PER_COVERED_PERIOD: usize = 1024;
+    let root = scratch("index-memory");
+    let segment = Duration::from_secs(2);
+    let run = [(1, PERIODS * PER_PERIOD)];
+    write_long(&root, "cam", &run, u64::from(PER_PERIOD), |_| segment);
+    let archive = FsArchive::open(
+        &root,
+        &ArchiveName::new("cam").expect("name"),
+        ArchiveContainer::Fmp4,
+        crate::support::CACHE.with_segments(0),
+    );
+    archive.scan().expect("scan");
+
+    let (short, short_peak) = write_playlist(&archive, segment * (3 * PER_PERIOD));
+    let (whole, whole_peak) = write_playlist(&archive, Duration::MAX);
+    assert_eq!(whole, (PERIODS * PER_PERIOD) as usize);
+    assert!(short < whole / 10, "{short} of {whole} listed");
+    assert!(
+        whole_peak <= short_peak + PERIODS as usize * PER_COVERED_PERIOD,
+        "{whole_peak} bytes held for the whole archive, {short_peak} for three periods"
+    );
+}
