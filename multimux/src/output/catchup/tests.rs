@@ -1431,6 +1431,7 @@ mod catchup_tests {
             streamed_uris(),
             Vec::new(),
             None,
+            None,
             false,
         )
         .await

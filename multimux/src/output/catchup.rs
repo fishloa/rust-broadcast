@@ -30,7 +30,9 @@
 //!
 //! Every archive read runs on the blocking pool under the route's scan
 //! semaphore, through the route's own [`dvr_runtime::fs::FsArchive`] of the
-//! requested program.
+//! requested program. A permit covers one playlist read at a time and is never
+//! held while a response waits for its client. A `/catchup.m3u8` body is made
+//! one archive period at a time as the client reads it, whatever the window.
 //!
 //! # Selecting a program
 //!
@@ -66,10 +68,8 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use broadcast_core::stage::Instant;
 use dvr_runtime::PeriodNum;
-use dvr_runtime::fs::FsArchive;
-use dvr_runtime::read::{
-    ArchiveScan, CatchupSegment, InitRef, LiveSegment, PlaylistError, ReadError,
-};
+use dvr_runtime::fs::{CatchupPlan, FsArchive};
+use dvr_runtime::read::{CatchupSegment, InitRef, LiveSegment, PlaylistError, ReadError};
 use hls_runtime::server::{DEFAULT_TRACK_ID, HlsBody, HlsRequest};
 use media_plane::egress::{AwaitPolicy, EgressResponse, ServedEgress};
 use media_plane::ids::Generation;
@@ -249,37 +249,29 @@ pub struct CatchupPlaylistQuery {
     program: Option<u16>,
 }
 
-/// Log what a scan could not read; the readable periods are still served.
-fn report_scan(route: &RouteHandle, scan: &ArchiveScan) {
-    for (period, error) in &scan.unreadable {
-        tracing::warn!(
-            route = %route.name(),
-            period = period.value(),
-            %error,
-            "catch-up: skipping an unreadable archive period"
-        );
+/// Log what a plan could not read; the readable periods are still served.
+fn report_plan(route: &RouteHandle, plan: &CatchupPlan) {
+    for (period, error) in &plan.unreadable {
+        report_unreadable(route, *period, error);
     }
-    for conflict in &scan.conflicts {
+    for conflict in &plan.conflicts {
         tracing::warn!(
             route = %route.name(),
             seq = conflict.seq.value(),
             kept = conflict.kept.value(),
             dropped = conflict.dropped.value(),
-            "catch-up: two archive periods claim one sequence number; serving the earlier"
+            "catch-up: two archive periods claim the same sequence numbers; serving the earlier"
         );
     }
 }
 
-/// Read the newest archive periods covering `window` (the whole archive for
-/// none) on the blocking pool under a scan permit.
-async fn scan_archive(
-    route: &RouteHandle,
-    archive: Arc<FsArchive>,
-    window: Option<Duration>,
-) -> Result<ArchiveScan, ScanError> {
-    let scan = run_scan(route, move || archive.scan_tail(window)).await??;
-    report_scan(route, &scan);
-    Ok(scan)
+fn report_unreadable(route: &RouteHandle, period: PeriodNum, error: &PlaylistError) {
+    tracing::warn!(
+        route = %route.name(),
+        period = period.value(),
+        %error,
+        "catch-up: skipping an unreadable archive period"
+    );
 }
 
 /// `GET /catchup.m3u8` — see the module docs.
@@ -330,55 +322,33 @@ async fn catchup_playlist(
             archive: crate::dvr::archive_container(route.container()),
         }),
     };
-    let retention_active = dvr.retention_active();
-    let Some(window) = window else {
-        return catchup_streamed(
-            Arc::clone(&route),
-            archive,
-            uris,
-            live,
-            live_error,
-            retention_active,
-        )
-        .await;
-    };
-    let (archived, leading_discontinuities) =
-        match scan_archive(&route, archive, Some(window)).await {
-            Ok(scan) => (scan.segments, scan.leading_discontinuities),
-            Err(e) => {
-                tracing::error!(error = %e, "catch-up: archive scan failed");
-                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-            }
-        };
-    // No live program (gone after a replace, or not yet announced since a
-    // restart): the archive alone, as the VOD route serves it.
-    if let Some(resp) = live_error
-        && archived.is_empty()
-    {
-        return *resp;
-    }
-    let combined = dvr_runtime::read::merge(&archived, &live);
-    let windowed = dvr_runtime::read::window(&combined, Some(window));
-    let Ok(body) = dvr_runtime::read::render_catchup(
-        &windowed.segments,
-        &uris,
-        dvr_runtime::read::CatchupKind::Live {
-            removes_leading: true,
-            discontinuity_sequence: leading_discontinuities
-                .saturating_add(windowed.dropped_discontinuities),
-        },
-    ) else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    (
-        [(header::CONTENT_TYPE, crate::http::PLAYLIST_CONTENT_TYPE)],
-        body,
+    let removes_leading = window.is_some() || dvr.retention_active();
+    match prepare_catchup_stream(
+        Arc::clone(&route),
+        archive,
+        uris,
+        live,
+        live_error,
+        window,
+        removes_leading,
     )
-        .into_response()
+    .await
+    {
+        Ok(stream) => (
+            [(header::CONTENT_TYPE, crate::http::PLAYLIST_CONTENT_TYPE)],
+            axum::body::Body::from_stream(stream.into_stream()),
+        )
+            .into_response(),
+        Err(resp) => resp,
+    }
 }
 
 struct CatchupStream {
     route: Arc<RouteHandle>,
+    body: CatchupBody,
+}
+
+struct CatchupBody {
     archive: Arc<FsArchive>,
     periods: std::vec::IntoIter<PeriodNum>,
     fold: dvr_runtime::read::CatchupFold,
@@ -386,6 +356,7 @@ struct CatchupStream {
     uris: CatchupUris,
     writer: dvr_runtime::read::CatchupWriter,
     stage: StreamStage,
+    skipped: Vec<(PeriodNum, PlaylistError)>,
 }
 
 #[derive(Clone, Copy)]
@@ -403,55 +374,70 @@ fn stream_failure(error: impl std::fmt::Display) -> std::io::Error {
 
 impl CatchupStream {
     fn into_stream(self) -> impl futures_util::Stream<Item = Result<bytes::Bytes, std::io::Error>> {
-        futures_util::stream::try_unfold(self, |mut state| async move {
+        futures_util::stream::try_unfold(self, |CatchupStream { route, body }| async move {
+            let (mut body, text) = if matches!(body.stage, StreamStage::Periods) {
+                run_scan(&route, move || {
+                    let mut body = body;
+                    let text = body.next_text();
+                    (body, text)
+                })
+                .await
+                .map_err(|error| {
+                    tracing::error!(%error, "catch-up: archive scan failed");
+                    stream_failure("archive scan failed")
+                })?
+            } else {
+                let mut body = body;
+                let text = body.next_text();
+                (body, text)
+            };
+            for (period, error) in body.skipped.drain(..) {
+                report_unreadable(&route, period, &error);
+            }
+            let text = text.map_err(stream_failure)?;
             Ok::<_, std::io::Error>(
-                state
-                    .next_text()
-                    .await?
-                    .map(|text| (bytes::Bytes::from(text), state)),
+                text.map(|text| (bytes::Bytes::from(text), CatchupStream { route, body })),
             )
         })
     }
+}
 
-    async fn next_text(&mut self) -> Result<Option<String>, std::io::Error> {
+impl CatchupBody {
+    /// The playlist's next chunk: its header, one period's records, the live
+    /// tail or its end. Blocks on the period's file in [`StreamStage::Periods`].
+    fn next_text(&mut self) -> Result<Option<String>, broadcast_hls::Error> {
         loop {
             match self.stage {
                 StreamStage::Header => {
                     self.stage = StreamStage::Periods;
-                    return self.writer.header().map(Some).map_err(stream_failure);
+                    return self.writer.header().map(Some);
                 }
                 StreamStage::Periods => {
                     let Some(period) = self.periods.next() else {
                         self.stage = StreamStage::Live;
                         continue;
                     };
-                    let playlist = match read_period(&self.route, &self.archive, period).await {
-                        Ok(Some(playlist)) => playlist,
-                        Ok(None) => continue,
-                        Err(_) => return Err(stream_failure("archive scan failed")),
+                    let playlist = match self.archive.period_in_passing(period) {
+                        Ok(playlist) => playlist,
+                        Err(error) => {
+                            self.skipped.push((period, error));
+                            continue;
+                        }
                     };
                     let chunk = self.fold.archived(&playlist.segments);
                     if chunk.is_empty() {
                         continue;
                     }
-                    return self
-                        .writer
-                        .chunk(&chunk, &self.uris)
-                        .map(Some)
-                        .map_err(stream_failure);
+                    return self.writer.chunk(&chunk, &self.uris).map(Some);
                 }
                 StreamStage::Live => {
                     self.stage = StreamStage::End;
                     let chunk = self.fold.live(&self.live);
-                    return self
-                        .writer
-                        .chunk(&chunk, &self.uris)
-                        .map(Some)
-                        .map_err(stream_failure);
+                    return self.writer.chunk(&chunk, &self.uris).map(Some);
                 }
                 StreamStage::End => {
                     self.stage = StreamStage::Done;
-                    return self.writer.end().map(Some).map_err(stream_failure);
+                    return self.writer.end().map(Some);
                 }
                 StreamStage::Done => return Ok(None),
             }
@@ -459,166 +445,82 @@ impl CatchupStream {
     }
 }
 
-/// One period's parsed playlist, `None` (logged) when it cannot be read, and
-/// the `500` response when the read task itself failed.
-async fn read_period(
-    route: &RouteHandle,
-    archive: &Arc<FsArchive>,
-    period: PeriodNum,
-) -> Result<Option<Arc<dvr_runtime::read::PeriodPlaylist>>, Response> {
-    let reader = Arc::clone(archive);
-    match run_scan(route, move || reader.period(period)).await {
-        Ok(Ok(playlist)) => Ok(Some(playlist)),
-        Ok(Err(error)) => {
-            tracing::warn!(
-                route = %route.name(),
-                period = period.value(),
-                %error,
-                "catch-up: skipping an unreadable archive period"
-            );
-            Ok(None)
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "catch-up: archive scan failed");
-            Err(StatusCode::INTERNAL_SERVER_ERROR.into_response())
-        }
-    }
-}
-
-/// The whole-archive catch-up playlist, written period by period: a first
-/// pass reads the periods in sequence order to learn what the header states
-/// (target duration, first sequence number, version), a second streams the
-/// records, so a request holds one period and the response writer's chunk,
-/// never the archive. A period that was readable in the first pass and is
-/// gone in the second is skipped: the segments after it are marked
-/// discontinuous (they no longer follow their predecessor), every chunk
-/// already written is whole segment records, so what was served stays a valid
-/// Media Playlist that simply lacks that period.
+/// The catch-up playlist of the archive, or of its trailing `window`, and the
+/// live tail. The header (target duration, first sequence number, version) is
+/// planned from the archive's period index, reading a playlist only for a
+/// period not read before and for the one the window starts in; the records
+/// are then written period by period as the body is polled, so a request holds
+/// one period and the response writer's chunk, never the archive or the
+/// window. A period that was readable when it was planned and is gone when it
+/// is written is skipped: the segments after it are marked discontinuous (they
+/// no longer follow their predecessor), every chunk already written is whole
+/// segment records, so what was served stays a valid Media Playlist that
+/// simply lacks that period.
 async fn prepare_catchup_stream(
     route: Arc<RouteHandle>,
     archive: Arc<FsArchive>,
     uris: CatchupUris,
     live: Vec<LiveSegment<Generation>>,
     live_error: Option<Box<Response>>,
+    window: Option<Duration>,
     removes_leading: bool,
 ) -> Result<CatchupStream, Response> {
-    let numbers = match run_scan(&route, {
-        let archive = Arc::clone(&archive);
-        move || archive.periods()
+    let failed = |error: ScanError| {
+        tracing::error!(%error, "catch-up: archive scan failed");
+        StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    };
+    let reader = Arc::clone(&archive);
+    let mut survey = run_scan(&route, move || reader.survey(window))
+        .await
+        .and_then(|survey| Ok(survey?))
+        .map_err(failed)?;
+    loop {
+        let reader = Arc::clone(&archive);
+        let (gathered, more) = run_scan(&route, move || {
+            let more = reader.advance(&mut survey);
+            (survey, more)
+        })
+        .await
+        .map_err(failed)?;
+        survey = gathered;
+        if !more {
+            break;
+        }
+    }
+    let reader = Arc::clone(&archive);
+    let (plan, live, uris) = run_scan(&route, move || {
+        let plan = reader.plan_catchup(survey, &live, &uris);
+        (plan, live, uris)
     })
     .await
-    {
-        Ok(Ok(numbers)) => numbers,
-        Ok(Err(e)) => {
-            tracing::error!(error = %e, "catch-up: archive listing failed");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-        }
-        Err(e) => {
-            tracing::error!(error = %e, "catch-up: archive listing failed");
-            return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-        }
-    };
-    let mut order: Vec<(media_plane::ids::SegmentSeq, PeriodNum)> =
-        Vec::with_capacity(numbers.len());
-    for period in numbers {
-        match read_period(&route, &archive, period).await {
-            Ok(Some(playlist)) => {
-                if let Some(first) = playlist.segments.first() {
-                    order.push((first.seq, period));
-                }
-            }
-            Ok(None) => {}
-            Err(resp) => return Err(resp),
-        }
-    }
-    order.sort_unstable();
-    let mut fold = dvr_runtime::read::CatchupFold::new();
-    let mut summary = dvr_runtime::read::CatchupSummary::new();
-    let mut readable = Vec::with_capacity(order.len());
-    for (_, period) in order {
-        let Some(playlist) = read_period(&route, &archive, period).await? else {
-            continue;
-        };
-        readable.push(period);
-        let chunk = fold.archived::<Generation>(&playlist.segments);
-        if summary.observe(&chunk, &uris).is_err() {
-            return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-        }
-    }
-    let archive_max = fold.archive_max();
+    .map_err(failed)?;
+    let plan = plan.map_err(|error| failed(error.into()))?;
+    report_plan(&route, &plan);
     if let Some(resp) = live_error
-        && archive_max.is_none()
+        && plan.archive_max.is_none()
     {
         return Err(*resp);
     }
-    for conflict in fold.conflicts() {
-        tracing::warn!(
-            route = %route.name(),
-            seq = conflict.seq.value(),
-            kept = conflict.kept.value(),
-            dropped = conflict.dropped.value(),
-            "catch-up: two archive periods claim one sequence number; serving the earlier"
-        );
-    }
-    let tail = fold.live(&live);
-    if summary.observe(&tail, &uris).is_err() {
-        return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-    }
-    let discontinuity_sequence = match readable.first() {
-        Some(&first) => {
-            let archive = Arc::clone(&archive);
-            match run_scan(&route, move || archive.period_discontinuity_base(first)).await {
-                Ok(Ok(base)) => base,
-                Ok(Err(e)) => {
-                    tracing::error!(error = %e, "catch-up: discontinuity count unreadable");
-                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                }
-                Err(e) => {
-                    tracing::error!(error = %e, "catch-up: discontinuity count unreadable");
-                    return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
-                }
-            }
-        }
-        None => 0,
-    };
     let writer = dvr_runtime::read::CatchupWriter::new(
-        &summary,
+        &plan.summary,
         dvr_runtime::read::CatchupKind::Live {
             removes_leading,
-            discontinuity_sequence,
+            discontinuity_sequence: plan.discontinuity_sequence,
         },
     );
     Ok(CatchupStream {
         route,
-        archive,
-        periods: readable.into_iter(),
-        fold: dvr_runtime::read::CatchupFold::bounded_to(archive_max),
-        live,
-        uris,
-        writer,
-        stage: StreamStage::Header,
+        body: CatchupBody {
+            archive,
+            periods: plan.periods.into_iter(),
+            fold: plan.fold,
+            live,
+            uris,
+            writer,
+            stage: StreamStage::Header,
+            skipped: Vec::new(),
+        },
     })
-}
-
-async fn catchup_streamed(
-    route: Arc<RouteHandle>,
-    archive: Arc<FsArchive>,
-    uris: CatchupUris,
-    live: Vec<LiveSegment<Generation>>,
-    live_error: Option<Box<Response>>,
-    removes_leading: bool,
-) -> Response {
-    let state =
-        match prepare_catchup_stream(route, archive, uris, live, live_error, removes_leading).await
-        {
-            Ok(state) => state,
-            Err(resp) => return resp,
-        };
-    (
-        [(header::CONTENT_TYPE, crate::http::PLAYLIST_CONTENT_TYPE)],
-        axum::body::Body::from_stream(state.into_stream()),
-    )
-        .into_response()
 }
 
 /// `GET /vod/p{N}.m3u8` — see the module docs.
