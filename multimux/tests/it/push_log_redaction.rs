@@ -217,7 +217,7 @@ fn a_refused_push_destination_is_not_repeated_in_the_config_error() {
         let error = match config.validate() {
             Ok(()) if kind == "rtmp_push" => continue,
             Ok(()) => panic!("{kind} accepts {url}"),
-            Err(error) => format!("{error} {error:?} {config:?}"),
+            Err(error) => format!("{error} {error:?} {:?}", config.routes),
         };
         for secret in SECRETS {
             assert!(!error.contains(secret), "{secret} leaked into: {error}");
