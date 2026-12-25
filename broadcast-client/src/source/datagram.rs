@@ -12,36 +12,34 @@ use core::time::Duration;
 use broadcast_core::Parse;
 use broadcast_core::stage::Instant;
 use rtp_packet::payload::mp2t::{self, SyncCheck};
-use rtp_packet::{ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict};
+use core::num::NonZeroU8;
+use rtp_packet::{Admit, ReorderBuffer, RtpPacket, SeqValidity, SeqVerdict, SourceSelector};
 
 use url::{Host, Url};
 
 use crate::source::srt::{Notice, SrtCaller};
 use crate::srt::SrtCallerConfig;
 use crate::udp::{DatagramStats, SSRC_PROBATION, UdpConfig};
+
+const PROBATION: NonZeroU8 = NonZeroU8::MIN.saturating_add(SSRC_PROBATION.saturating_sub(1));
 use crate::{Action, Error};
 use broadcast_net::net::{JoinMismatch, MulticastJoin, UdpOptions};
 
-struct Held {
+struct Waiting {
     arrived: Instant,
     payload: Vec<u8>,
 }
 
-/// A new SSRC working through [`SSRC_PROBATION`] packets before it is adopted.
-struct Candidate {
-    ssrc: u32,
-    last_seq: u16,
-    seen: u8,
-}
+/// What [`Ingest`] keeps of a packet of a source on probation: its sequence number and payload.
+type Held = (u16, Vec<u8>);
 
 pub(crate) struct Ingest {
     rtp: bool,
     window: usize,
     window_bytes: usize,
     wait: Duration,
-    ssrc: Option<u32>,
-    candidate: Option<Candidate>,
-    buffer: ReorderBuffer<Held>,
+    source: SourceSelector<Held>,
+    buffer: ReorderBuffer<Waiting>,
     held_bytes: usize,
     validity: SeqValidity,
     stats: DatagramStats,
@@ -70,8 +68,7 @@ impl Ingest {
             window: config.reorder_packets,
             window_bytes: config.reorder_bytes,
             wait: config.reorder_wait,
-            ssrc: None,
-            candidate: None,
+            source: SourceSelector::new(PROBATION),
             buffer: ReorderBuffer::new(),
             held_bytes: 0,
             validity: SeqValidity::default(),
@@ -86,8 +83,7 @@ impl Ingest {
     }
 
     pub(crate) fn reset(&mut self) {
-        self.ssrc = None;
-        self.candidate = None;
+        self.source.reset();
         self.buffer.clear_held();
         self.held_bytes = 0;
         self.validity = SeqValidity::default();
@@ -162,21 +158,35 @@ impl Ingest {
         }
         let seq = packet.sequence_number.get();
         let ssrc = packet.ssrc.get();
-        if self.ssrc.is_none() {
-            self.ssrc = Some(ssrc);
-            self.buffer.set_expected(seq);
-            self.validity.new_source(seq);
-        } else if self.ssrc == Some(ssrc) {
-            self.candidate = None;
-        } else if self.adopt(ssrc, seq) {
-            self.resync();
-            self.ssrc = Some(ssrc);
-            self.buffer.set_expected(seq);
-            self.validity.new_source(seq);
-        } else {
-            self.stats.late = self.stats.late.saturating_add(1);
-            return;
+        match self
+            .source
+            .admit(ssrc, seq, || (seq, packet.payload.to_vec()))
+        {
+            Admit::First => {
+                self.buffer.set_expected(seq);
+                self.validity.new_source(seq);
+                self.sequenced(seq, packet.payload, now_us, out);
+            }
+            Admit::Current => self.sequenced(seq, packet.payload, now_us, out),
+            Admit::Switch(held) => {
+                self.resync();
+                self.stats.late = self
+                    .stats
+                    .late
+                    .saturating_sub(u64::try_from(held.len().saturating_sub(1)).unwrap_or(0));
+                for (n, (held_seq, payload)) in held.iter().enumerate() {
+                    if n == 0 {
+                        self.buffer.set_expected(*held_seq);
+                        self.validity.new_source(*held_seq);
+                    }
+                    self.sequenced(*held_seq, payload, now_us, out);
+                }
+            }
+            _ => self.stats.late = self.stats.late.saturating_add(1),
         }
+    }
+
+    fn sequenced(&mut self, seq: u16, payload: &[u8], now_us: u64, out: &mut Vec<Vec<u8>>) {
         match self.validity.update_seq(seq) {
             SeqVerdict::WildJumpArmed => {
                 self.stats.late = self.stats.late.saturating_add(1);
@@ -195,7 +205,7 @@ impl Ingest {
             if -delta > window {
                 self.resync();
                 self.buffer.set_expected(seq);
-                self.deliver(packet.payload, out);
+                self.deliver(payload, out);
             } else {
                 self.stats.late = self.stats.late.saturating_add(1);
             }
@@ -203,7 +213,7 @@ impl Ingest {
         }
         if delta == 0 {
             let filled_gap = self.buffer.held_len() != 0;
-            self.deliver(packet.payload, out);
+            self.deliver(payload, out);
             if filled_gap {
                 self.stats.reordered = self.stats.reordered.saturating_add(1);
             }
@@ -215,7 +225,7 @@ impl Ingest {
             self.give_up_all(out);
             self.skip_to(target);
             self.buffer.set_expected(seq);
-            self.deliver(packet.payload, out);
+            self.deliver(payload, out);
             return;
         }
         let ext = self.buffer.ext_ahead(delta);
@@ -223,19 +233,19 @@ impl Ingest {
             self.stats.duplicates = self.stats.duplicates.saturating_add(1);
             return;
         }
-        if self.held_bytes.saturating_add(packet.payload.len()) > self.window_bytes {
+        if self.held_bytes.saturating_add(payload.len()) > self.window_bytes {
             self.give_up_all(out);
             self.skip_to(ext);
             self.buffer.set_expected(seq);
-            self.deliver(packet.payload, out);
+            self.deliver(payload, out);
             return;
         }
-        self.held_bytes = self.held_bytes.saturating_add(packet.payload.len());
+        self.held_bytes = self.held_bytes.saturating_add(payload.len());
         self.buffer.hold(
             delta,
-            Held {
+            Waiting {
                 arrived: Instant::from_micros(now_us),
-                payload: packet.payload.to_vec(),
+                payload: payload.to_vec(),
             },
         );
     }
@@ -281,28 +291,6 @@ impl Ingest {
             self.skip_to(first);
             self.drain(out);
         }
-    }
-
-    /// Whether a packet from another SSRC completes that source's [`SSRC_PROBATION`].
-    fn adopt(&mut self, ssrc: u32, seq: u16) -> bool {
-        let seen = match self.candidate.as_ref() {
-            Some(candidate)
-                if candidate.ssrc == ssrc && candidate.last_seq.wrapping_add(1) == seq =>
-            {
-                candidate.seen.saturating_add(1)
-            }
-            _ => 1,
-        };
-        if seen < SSRC_PROBATION {
-            self.candidate = Some(Candidate {
-                ssrc,
-                last_seq: seq,
-                seen,
-            });
-            return false;
-        }
-        self.candidate = None;
-        true
     }
 
     fn resync(&mut self) {
@@ -639,17 +627,43 @@ mod tests {
             let out = ingest.push(&rtp(seq, SSRC_B, &body), 0);
             assert!(out.payloads.is_empty());
         }
-        assert_eq!(ingest.ssrc, Some(SSRC_A), "spoofed non-consecutive seqs");
+        assert_eq!(ingest.source.current(), Some(SSRC_A), "spoofed non-consecutive seqs");
         assert_eq!(ingest.stats().resyncs, 0);
         let out = ingest.push(&rtp(200, SSRC_B, &body), 0);
         assert!(out.payloads.is_empty());
         let out = ingest.push(&rtp(201, SSRC_B, &body), 0);
         assert!(out.payloads.is_empty());
+        assert_eq!(ingest.stats().late, 5, "five held, none delivered yet");
         let out = ingest.push(&rtp(202, SSRC_B, &body), 0);
-        assert_eq!(out.payloads, vec![body.to_vec()]);
+        assert_eq!(out.payloads, vec![body.to_vec(); 3], "what was held comes with it");
         assert!(out.discontinuity);
-        assert_eq!(ingest.ssrc, Some(SSRC_B));
+        assert_eq!(ingest.source.current(), Some(SSRC_B));
         assert_eq!(ingest.stats().resyncs, 1);
+    }
+
+    #[test]
+    fn strays_mixed_into_a_stream_cost_it_nothing_and_a_restart_loses_no_packet() {
+        let mut ingest = ingest(crate::test_support::udp_config().reorder_packets);
+        let body = payload();
+        let mut delivered = 0;
+        let mut stray_seq = 40_000u16;
+        for n in 0..300u16 {
+            if n % 7 == 3 {
+                stray_seq = stray_seq.wrapping_mul(31).wrapping_add(17);
+                delivered += ingest.push(&rtp(stray_seq, SSRC_B, &body), 0).payloads.len();
+            }
+            delivered += ingest.push(&rtp(100 + n, SSRC_A, &body), 0).payloads.len();
+        }
+        assert_eq!(delivered, 300);
+        assert_eq!(ingest.stats().resyncs, 0);
+        assert_eq!(ingest.stats().lost, 0);
+        let mut restarted = 0;
+        for n in 0..50u16 {
+            restarted += ingest.push(&rtp(9_000 + n, SSRC_B, &body), 0).payloads.len();
+        }
+        assert_eq!(restarted, 50, "the packets held while it proved itself come out");
+        assert_eq!(ingest.stats().resyncs, 1);
+        assert_eq!(ingest.stats().lost, 0);
     }
 
     #[test]
@@ -660,8 +674,8 @@ mod tests {
         ingest.push(&rtp(112, SSRC_A, &body), 0);
         assert!(ingest.buffer.held_len() != 0);
         ingest.reset();
-        assert_eq!(ingest.ssrc, None);
-        assert!(ingest.candidate.is_none());
+        assert_eq!(ingest.source.current(), None);
+        assert_eq!(ingest.source.on_probation(), 0);
         assert!(ingest.buffer.held_len() == 0);
         assert_eq!(ingest.held_bytes, 0);
         assert_eq!(ingest.validity, SeqValidity::default());
