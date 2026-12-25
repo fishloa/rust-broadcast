@@ -47,6 +47,8 @@ pub(super) struct Schedule {
 pub(super) struct Entry {
     pub(super) startup: Startup,
     pub(super) id: Option<SessionToken>,
+    /// It was made over TLS, so what is about it goes over TLS (RFC 7826 §19.3.1).
+    pub(super) needs_tls: bool,
     /// Fixed by the first SETUP answer (RFC 7826 §10.5), or by an earlier answer that names one.
     pub(super) timeout: Option<Duration>,
     /// Good for the current connection only.
@@ -76,6 +78,7 @@ impl Entry {
         Self {
             startup,
             id: None,
+            needs_tls: false,
             timeout: None,
             pipeline: None,
             ledger: Ledger::new(),

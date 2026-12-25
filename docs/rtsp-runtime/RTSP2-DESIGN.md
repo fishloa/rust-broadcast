@@ -397,7 +397,11 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   notice off, can still be ended. One more than that gives up the oldest TEARDOWN (`NoAnswer::Displaced`): its session is
   over whatever the client says.
 - **Over TLS or not at all (§19.3.1).** What is about a session that was made over TLS is only sent over TLS. When its
-  client used it last over a connection without, the call fails as it does without a connection.
+  client used it last over a connection without, the call fails as it does without a connection. A request for a whole
+  connection is about each of its sessions, so without TLS it fails as soon as one of them was made over TLS
+  (`NeedsTls`, which names it). It cannot be about the others only: `*` has no way to say so, and the client ends all it
+  has there. The host can `forget` that session, or `disconnect`. The client in turn takes no connection without TLS
+  while it has a session made over TLS, whatever the scheme of its server.
 - **Bodies (§5.3, §9.2).** We always send `Content-Type` and `Content-Length` with a body. A server answers 415 to an
   unsupported parameter format, a missing `Content-Type` or a `Content-Encoding` (§18.15), and discards an unexpected
   body.

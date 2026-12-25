@@ -110,18 +110,13 @@ fn basic_goes_over_tls() {
 #[test]
 fn basic_learnt_over_tls_stays_there() {
     let mut host = host(Security::Tls);
-    let session = host.ready("abcdefgh", 1);
     describe(&mut host);
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 401, BASIC);
     assert!(host.sent_one().header("Authorization").is_some());
     host.client.on_closed().unwrap();
     host.connect(Security::Plain);
-    let keep_alive = host.sent_one();
-    assert_eq!(keep_alive.header("Authorization"), None);
-    host.client
-        .play(session, &uri(SERVER), PlayRequest::new(), host.now)
-        .unwrap();
+    describe(&mut host);
     assert_eq!(host.sent_one().header("Authorization"), None);
 }
 

@@ -50,6 +50,34 @@ fn nothing_is_sent_without_a_connection() {
     ));
 }
 
+/// §19.3.1: what is about a session made over TLS goes over TLS, whatever the scheme of the server, and
+/// the client begins with a keep-alive that names it.
+#[test]
+fn a_session_made_over_tls_goes_on_over_tls() {
+    let mut host = Host::new(config(SERVER));
+    host.connect(Security::Tls);
+    let session = host.ready(ID, 1);
+    host.client.on_closed().unwrap();
+    for _ in 0..2 {
+        let refused = host.client.on_connected(Security::Plain, host.now);
+        assert!(matches!(refused, Err(ClientError::TlsRequired)));
+        assert!(!host.client.is_connected());
+        assert_eq!(host.sent(), []);
+    }
+    host.connect(Security::Tls);
+    assert_eq!(host.sent_one().header("Session"), Some(ID));
+    host.client.on_closed().unwrap();
+    host.client.forget(session, host.now).unwrap();
+    // One that was made without may move to TLS and back.
+    host.connect(Security::Plain);
+    host.ready(OTHER, 1);
+    for security in [Security::Tls, Security::Plain] {
+        host.client.on_closed().unwrap();
+        host.connect(security);
+        assert_eq!(host.sent_one().header("Session"), Some(OTHER));
+    }
+}
+
 #[test]
 fn sessions_survive_and_unanswered_requests_are_lost_for_good() {
     let mut host = Host::connected();

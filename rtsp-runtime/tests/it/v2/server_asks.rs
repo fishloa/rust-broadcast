@@ -1549,6 +1549,60 @@ fn a_session_made_over_tls_is_told_nothing_without() {
     bench.server.notify(session, &ended(&[0]), now).unwrap();
 }
 
+/// Nor is it by a request for the whole connection, which is about it too, whether the session is
+/// controlled from there or a request that waits there names it. The host learns which session it is.
+#[test]
+fn a_connection_without_tls_is_not_left_with_a_session_made_over_tls() {
+    for is_waiting in [false, true] {
+        let mut bench = with_clock();
+        bench.accept_from(2, super::bench::PEER, Security::Tls);
+        let (secure, id) = bench.playing(2, 1);
+        let (open, _) = bench.playing(1, 1);
+        if is_waiting {
+            bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 6"));
+            bench.send(1, &request("PAUSE", MOVIE, 7, &id));
+        } else {
+            let keep_alive = request("SET_PARAMETER", MOVIE, 5, &id);
+            assert_eq!(bench.ask(1, &keep_alive).status, 200);
+        }
+        bench.events();
+        let now = bench.now;
+        let refused = [
+            bench.server.terminate_connection(conn(1), &at_once(), now),
+            bench
+                .server
+                .redirect_connection(conn(1), &ConnectionRedirect::new(at_once()), now),
+        ];
+        for refused in refused {
+            assert!(
+                matches!(refused, Err(ServerError::NeedsTls(of)) if of == secure),
+                "{refused:?}"
+            );
+        }
+        assert_eq!((bench.asked(1).0, bench.events()), (vec![], vec![]));
+        assert_eq!(bench.server.sessions().count(), 2);
+        // The way out: end that one without a word, and the rest as usual.
+        bench.server.forget(secure, now).unwrap();
+        bench
+            .server
+            .terminate_connection(conn(1), &at_once(), now)
+            .unwrap();
+        assert_eq!(bench.server.state(open), None);
+    }
+    // Over TLS it is as it was, and a session that was made without may be on it.
+    let mut bench = with_clock();
+    bench.accept_from(2, super::bench::PEER, Security::Tls);
+    bench.playing(2, 1);
+    let (_, id) = bench.playing(1, 1);
+    bench.ask(2, &request("SET_PARAMETER", MOVIE, 5, &id));
+    let now = bench.now;
+    bench
+        .server
+        .terminate_connection(conn(2), &at_once(), now)
+        .unwrap();
+    assert_eq!(bench.server.sessions().count(), 0);
+}
+
 /// Every `CSeq` is used once: there are nine digits (§20.2.3), and then no more requests.
 #[test]
 fn the_numbers_of_a_connection_can_be_used_up() {

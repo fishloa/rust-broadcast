@@ -292,8 +292,10 @@ pub enum ClientError {
     /// There is a connection already.
     #[error("already connected")]
     AlreadyConnected,
-    /// The server URL is `rtsps` and the connection has no TLS (RFC 7826 §19.2).
-    #[error("an rtsps server needs a TLS connection")]
+    /// The connection has no TLS, and the server URL is `rtsps` (RFC 7826 §19.2) or there is a session
+    /// that was made over TLS (§19.3.1). Without the latter
+    /// ([`Client::forget`](super::Client::forget)) another connection will do.
+    #[error("the server or one of the sessions needs a TLS connection")]
     TlsRequired,
     /// The session ended or belongs to another client.
     #[error("no session {0}")]

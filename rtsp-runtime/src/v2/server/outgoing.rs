@@ -206,7 +206,8 @@ impl Server {
     ///
     /// # Errors
     /// Nothing was sent and nothing has changed. [`ServerError::UnknownConnection`],
-    /// [`ServerError::ConnectionEnding`], [`ServerError::NoWallClock`], and [`ServerError::Limit`] and
+    /// [`ServerError::ConnectionEnding`], [`ServerError::NeedsTls`] for a connection without TLS that
+    /// controls a session made over TLS, [`ServerError::NoWallClock`], and [`ServerError::Limit`] and
     /// [`ServerError::NumbersUsedUp`] as for [`notify`](Self::notify).
     pub fn redirect_connection(
         &mut self,
@@ -267,7 +268,9 @@ impl Server {
     ///
     /// # Errors
     /// Nothing was sent and nothing has changed. [`ServerError::UnknownConnection`],
-    /// [`ServerError::ConnectionEnding`], and the rest as for [`terminate`](Self::terminate).
+    /// [`ServerError::ConnectionEnding`], [`ServerError::NeedsTls`] as for
+    /// [`redirect_connection`](Self::redirect_connection), and the rest as for
+    /// [`terminate`](Self::terminate).
     pub fn terminate_connection(
         &mut self,
         connection: ConnectionId,
@@ -329,6 +332,9 @@ impl Server {
         if !entry.is_reachable() {
             return Err(ServerError::ConnectionEnding(connection));
         }
+        if outline.session.is_none() {
+            self.check_security(connection)?;
+        }
         self.check_room(&entry.unanswered, &outline)?;
         let cseq = entry.next_cseq;
         let cseq = cseq.ok_or(ServerError::NumbersUsedUp(connection))?;
@@ -374,6 +380,23 @@ impl Server {
         self.push_write(connection, bytes, false);
         self.reschedule(connection);
         Ok(id)
+    }
+
+    /// §19.3.1: a request for all of a connection is about every session on it, so each of them has to
+    /// allow it as [`reach`](Self::reach) has it for one.
+    fn check_security(&self, connection: ConnectionId) -> Result<(), ServerError> {
+        let entry = self.connections.get(&connection);
+        if entry.is_none_or(|entry| entry.security == Security::Tls) {
+            return Ok(());
+        }
+        let is_secure = |key: &SessionHandle| {
+            let session = self.sessions.get(key);
+            session.is_some_and(|session| session.security == Security::Tls)
+        };
+        match self.managed_by(connection).into_iter().find(is_secure) {
+            Some(session) => Err(ServerError::NeedsTls(session)),
+            None => Ok(()),
+        }
     }
 
     /// Whether there is room for a request. A TEARDOWN has its own, which is always there: see
@@ -564,11 +587,11 @@ impl Server {
         }
     }
 
-    /// Ends the requests of a connection and the sessions it controls. One that a request names which
-    /// was not looked at yet is one of them, since the client has sent it here (§10.2).
-    fn end_all_on(&mut self, connection: ConnectionId, reason: SessionEnd, now: Instant) {
+    /// The sessions a connection controls. One that a request names which was not looked at yet is one of
+    /// them, since the client has sent it here (§10.2).
+    fn managed_by(&self, connection: ConnectionId) -> BTreeSet<SessionHandle> {
         let Some(entry) = self.connections.get(&connection) else {
-            return;
+            return BTreeSet::new();
         };
         let limits = self.config.limits.engine.header;
         let named = entry.queue.iter().filter_map(|waiting| {
@@ -577,7 +600,12 @@ impl Server {
             };
             self.named_session(connection, request, requester, &limits)
         });
-        let sessions: BTreeSet<_> = named.chain(entry.sessions.iter().copied()).collect();
+        named.chain(entry.sessions.iter().copied()).collect()
+    }
+
+    /// Ends the requests of a connection and the sessions it controls.
+    fn end_all_on(&mut self, connection: ConnectionId, reason: SessionEnd, now: Instant) {
+        let sessions = self.managed_by(connection);
         self.drop_requests(connection, now);
         for session in sessions {
             self.drop_session(session, now);

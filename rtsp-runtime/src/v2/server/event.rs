@@ -535,6 +535,12 @@ pub enum ServerError {
     /// (RFC 7826 §19.3.1). Nothing was sent, and nothing will be (RFC 7826 §10.2).
     #[error("session {0} has no connection")]
     NoConnection(SessionHandle),
+    /// A request for the whole connection, which has no TLS and controls a session that was made over
+    /// TLS. What is about that session may only go over TLS (RFC 7826 §19.3.1).
+    /// [`Server::forget`](super::Server::forget) ends it without telling the client, and
+    /// [`Server::disconnect`](super::Server::disconnect) closes the connection and keeps it.
+    #[error("session {0} was made over TLS, and its connection has none")]
+    NeedsTls(SessionHandle),
     /// The server or the client is about to close the connection.
     #[error("connection {0} is ending")]
     ConnectionEnding(ConnectionId),

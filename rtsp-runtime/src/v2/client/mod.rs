@@ -681,7 +681,9 @@ impl Client {
         if self.connection.is_some() {
             return Err(ClientError::AlreadyConnected);
         }
-        if self.config.server.scheme() == TLS_SCHEME && security != Security::Tls {
+        let needs_tls = self.config.server.scheme() == TLS_SCHEME
+            || self.sessions.values().any(|entry| entry.needs_tls);
+        if needs_tls && security != Security::Tls {
             return Err(ClientError::TlsRequired);
         }
         self.closing = None;
@@ -1143,6 +1145,8 @@ impl Client {
                 .into_iter()
                 .any(|(_, other)| other.id.as_ref() == Some(header.id()))
         });
+        let connection = self.connection.as_ref();
+        let is_secure = connection.is_some_and(|connection| connection.security == Security::Tls);
         let entry = self.sessions.get_mut(&session)?;
         let answer = &read.answer;
         let status = answer.status();
@@ -1159,6 +1163,7 @@ impl Client {
                     read.reports.push(skipped(HEADER, why, Severity::Degraded));
                 } else {
                     entry.id = exists.then(|| header.id().clone());
+                    entry.needs_tls = is_secure;
                 }
             }
             (Some(header), Some(id)) if header.id() != id => {
