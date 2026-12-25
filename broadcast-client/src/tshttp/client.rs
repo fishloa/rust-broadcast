@@ -118,6 +118,20 @@ impl TsHttpClient {
         self.policy.on_bytes(chunk.len(), now, sampled);
     }
 
+    /// `len` bytes of media arrived that this client's demuxer does not read (T5, T14);
+    /// `sampled` when they completed a sample.
+    pub(crate) fn note_media(&mut self, len: usize, now: Instant, sampled: bool) {
+        if sampled {
+            self.policy.on_sample(now);
+        }
+        self.policy.on_bytes(len, now, sampled);
+    }
+
+    /// Whether the connection is about to be given up for having produced no sample.
+    pub(crate) fn start_due(&self, now: Instant) -> bool {
+        self.policy.start_due(now)
+    }
+
     /// Body ended (T7, T8).
     pub fn on_eof(&mut self, now: Instant) {
         if self.policy.is_ended() {
