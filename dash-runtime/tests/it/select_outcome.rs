@@ -48,10 +48,13 @@ fn conflicts() -> Vec<(String, String)> {
         )
     };
     let list = |body: &str| {
-        format!("<SegmentList timescale=\"1000\" duration=\"2000\">{body}<SegmentURL media=\"a.m4s\"/></SegmentList>")
+        format!(
+            "<SegmentList timescale=\"1000\" duration=\"2000\">{body}<SegmentURL media=\"a.m4s\"/></SegmentList>"
+        )
     };
-    let timeline_list =
-        format!("<SegmentList timescale=\"1000\">{TIMELINE}<SegmentURL media=\"a.m4s\"/></SegmentList>");
+    let timeline_list = format!(
+        "<SegmentList timescale=\"1000\">{TIMELINE}<SegmentURL media=\"a.m4s\"/></SegmentList>"
+    );
     vec![
         (
             "timeline_period_duration_rep".into(),
@@ -117,7 +120,10 @@ fn conflicts() -> Vec<(String, String)> {
             "unsupported_timeline".into(),
             doc(
                 "",
-                &tpl("", "<SegmentTimeline><S t=\"0\" d=\"0\" r=\"-1\"/></SegmentTimeline>"),
+                &tpl(
+                    "",
+                    "<SegmentTimeline><S t=\"0\" d=\"0\" r=\"-1\"/></SegmentTimeline>",
+                ),
                 &rep("a", ""),
             ),
         ),

@@ -87,7 +87,9 @@ fn switches_without_a_poll_keep_only_the_representations_still_needed() {
     let before = sim.client.state_size();
     sim.outputs.clear();
     for i in 0..BURST_SWITCHES {
-        sim.client.select_representation((i + 1) % 2).expect("switch");
+        sim.client
+            .select_representation((i + 1) % 2)
+            .expect("switch");
     }
     let burst = sim.client.state_size();
     assert!(
@@ -99,7 +101,10 @@ fn switches_without_a_poll_keep_only_the_representations_still_needed() {
     );
     sim.run_for((30 * MICROS) as u64);
     let settled = sim.client.state_size();
-    assert!(settled.rep_states <= before.rep_states + 1, "{settled:?} after {before:?}");
+    assert!(
+        settled.rep_states <= before.rep_states + 1,
+        "{settled:?} after {before:?}"
+    );
     assert!(
         sim.outputs
             .iter()
