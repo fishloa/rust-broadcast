@@ -138,6 +138,34 @@ and cookies do not apply. Credentials in the URL's userinfo (`rtsp://user:pw@hos
 `http(s)://`) are percent-decoded into the initial credentials and stripped from request URIs; a
 later `set_credentials` replaces them.
 
+### RTSP 2.0 (feature `rtsp2`, off by default)
+
+With the cargo feature `rtsp2` an RTSP source can play in RTSP 2.0 (RFC 7826), under a version policy
+the caller sets in `Config::rtsp_version` (`Config::with_rtsp_version`). Without the feature the API, the
+dependencies and the bytes sent are those of RTSP 1.0.
+
+| `RtspVersionPolicy` | Behaviour |
+|---|---|
+| `Rtsp1Only` (what a `Config` that says nothing has) | RTSP 1.0, no probe, the bytes of the build without the feature |
+| `Rtsp2Preferred(Rtsp2Settings)` | an `OPTIONS` in 2.0 without credentials first; 2.0 plays when answered in 2.0, 1.0 plays on the same connection when answered in 1.x or 505, and on a new connection when the server closes, is silent or cannot be read |
+| `Rtsp2Only(Rtsp2Settings)` | the same probe; a 1.x answer or 505 ends the pull with a fatal `ErrorKind::RtspVersionUnavailable`, no answer ends it with the same error, not fatal, so the reconnect rules retry |
+
+`Event::RtspVersion(RtspVersionChosen)` names the version, why (`RtspVersionReason`) and whether it is a
+downgrade; a session with 1.0 only never emits it. A downgrade is something an attacker on the path can
+cause (answering first in 1.0, or dropping the probe), after which Basic credentials cross a plain
+connection in the clear; use `rtsps://` where credentials matter and `Rtsp2Only` where 1.0 must not be
+played. Credentials are not sent before the version is known, and in 2.0 Basic is sent over TLS only
+(`ErrorKind::RtspCredentialsWithheld` otherwise). The version found is remembered for the lifetime of the
+`Session`; a connection that fails before its first sample, and a remembered 2.0 server that answers in
+1.x, forget it (the rule is written in `rtsp_version`).
+
+2.0 plays through the same `Action`s and the same sample path as 1.0 (track selection, depacketisation,
+A/V alignment, stall and reconnect rules): DESCRIBE, SETUP with interleaved TCP, PLAY, keep-alive,
+Digest, and TEARDOWN on close. A server's `PLAY_NOTIFY` is reported as `Event::RtspNotice` (end of stream
+also reconnects); a `REDIRECT` is reported with its `Location` (credentials removed) and never followed, and
+the pull ends with `ErrorKind::RtspRedirected`; a `TEARDOWN` by the server reconnects. As in 1.0 there is
+no UDP transport.
+
 HLS (BC-3a): a single media playlist, or a master playlist with the variant chosen by
 `Config::variant_policy` (`Event::Variants` reports the choice, `Session::select_variant` switches
 and emits `Event::Discontinuity`). TS and fMP4 segments, VOD (`Status::Ended` once) and live

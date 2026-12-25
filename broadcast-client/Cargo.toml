@@ -88,5 +88,9 @@ name = "auth_wait"
 [[example]]
 name = "damage_report"
 
+[[example]]
+name = "rtsp2_policy"
+required-features = ["rtsp2"]
+
 [lints]
 workspace = true

@@ -2,7 +2,7 @@
 //! [`Session`] plays TS over HTTP, HLS (RFC 8216 and RFC 8216bis, through
 //! `hls-runtime`), MPEG-DASH (ISO/IEC 23009-1, through `dash-runtime`), Smooth
 //! Streaming (MS-SSTR, through `smooth-runtime`), RTSP 1.0 (RFC 2326, through
-//! `rtsp-runtime`), RTMP play (`rtmp-runtime`), an SRT caller (`srt-runtime`)
+//! `rtsp-runtime`; RTSP 2.0, RFC 7826, behind the feature `rtsp2` and a caller-set version policy, see `rtsp_version`), RTMP play (`rtmp-runtime`), an SRT caller (`srt-runtime`)
 //! and MPEG-TS over plain UDP or RTP (RFC 3550, `rtp-packet`), and owns the
 //! decisions those sources share: authentication (Basic, Digest and Bearer
 //! through `broadcast-auth`), redirects, cookies, retry and backoff, buffering

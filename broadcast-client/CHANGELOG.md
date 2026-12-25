@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 ### Added
 
+- Feature `rtsp2` (off by default): an RTSP source can play in RTSP 2.0 (RFC 7826) under a caller-set `RtspVersionPolicy` (`Rtsp1Only`, `Rtsp2Preferred`, `Rtsp2Only`; `Config::rtsp_version`, `Config::with_rtsp_version`), through the same `Action`s and sample path as 1.0. `Event::RtspVersion` reports the version, the reason and whether it is a downgrade; `Event::RtspNotice` reports end of stream, media property and scale changes, a `REDIRECT` (never followed) and a server `TEARDOWN`; `ErrorKind::{RtspVersionUnavailable, RtspCredentialsWithheld, RtspRedirected}`. With 1.0 only the bytes sent are those of the build without the feature (`tests/it/rtsp_wire_transcript.rs` against a transcript recorded from the previous release) (#5136).
 - An RTSP source, or an RTP source with an SDP, whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band.
 - `ErrorKind::UnsupportedRtpMode` and `Error::UnsupportedRtpMode`: an H.265 section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused and named. It is fatal when nothing else plays.
 
