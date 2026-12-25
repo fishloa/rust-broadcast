@@ -752,14 +752,7 @@ fn a_report_of_another_source_does_not_move_the_wallclock() {
     let clock = broadcast_core::timescale!(48_000);
     let timed =
         |reports: &[(u32, u32)], during: &[(u32, u32)], late: &[(u32, u32)], restart: bool| {
-            let report_of = |ssrc: u32, seconds: u32| {
-                let clock_of_the_source = if restart && ssrc == 2 {
-                    2_000_000
-                } else {
-                    1_000_000
-                };
-                sender_report(ssrc, seconds, clock_of_the_source)
-            };
+            let report_of = |ssrc: u32, seconds: u32| sender_report(ssrc, seconds, 1_000_000);
             let mut depacketiser = RtpStreamDepacketiser::new(
                 [TRACK, OTHER]
                     .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
@@ -958,49 +951,69 @@ fn trace(kind: RtpMediaKind, wire: &[Wire]) -> (Vec<Seen>, usize) {
 struct Change {
     name: &'static str,
     old_start: fn() -> u64,
-    new_base: fn(old_last: u64) -> u64,
+    new_base: fn(old_last: u64, step: u64) -> u64,
 }
 
-const CHANGES: [Change; 8] = [
+const CHANGES: [Change; 12] = [
+    Change {
+        name: "a shared clock, one frame later, after a wrap",
+        old_start: || WRAP - 50_000,
+        new_base: |last, step| (last + step) % WRAP,
+    },
+    Change {
+        name: "a shared clock, a few frames later, after a wrap",
+        old_start: || WRAP - 50_000,
+        new_base: |last, step| (last + 4 * step) % WRAP,
+    },
+    Change {
+        name: "a shared clock, one frame later, before a wrap",
+        old_start: || WRAP - 500_000,
+        new_base: |last, step| last + step,
+    },
+    Change {
+        name: "a shared clock, a few frames later, just past a wrap",
+        old_start: || WRAP - 130_000,
+        new_base: |last, step| (last + 4 * step) % WRAP,
+    },
     Change {
         name: "a little earlier",
         old_start: || 10_000_000,
-        new_base: |last| last - 30_000,
+        new_base: |last, _| last - 30_000,
     },
     Change {
         name: "far earlier",
         old_start: || 10_000_000,
-        new_base: |last| (last + WRAP - 1_500_000_000) % WRAP,
+        new_base: |last, _| (last + WRAP - 1_500_000_000) % WRAP,
     },
     Change {
         name: "a little later",
         old_start: || 10_000_000,
-        new_base: |last| last + 30_000,
+        new_base: |last, _| last + 30_000,
     },
     Change {
         name: "far later",
         old_start: || 10_000_000,
-        new_base: |last| last + 1_500_000_000,
+        new_base: |last, _| last + 1_500_000_000,
     },
     Change {
         name: "after a wrap it did not reach",
         old_start: || WRAP - 200_000,
-        new_base: |_| 5_000,
+        new_base: |_, _| 5_000,
     },
     Change {
         name: "before a wrap the old one passed",
         old_start: || WRAP - 60_000,
-        new_base: |_| WRAP - 300_000,
+        new_base: |_, _| WRAP - 300_000,
     },
     Change {
         name: "a little later across a wrap",
         old_start: || WRAP - 130_000,
-        new_base: |last| (last + 20_000) % WRAP,
+        new_base: |last, _| (last + 20_000) % WRAP,
     },
     Change {
         name: "a little earlier, before a wrap",
         old_start: || WRAP - 90_000,
-        new_base: |last| (last + WRAP - 40_000) % WRAP,
+        new_base: |last, _| (last + WRAP - 40_000) % WRAP,
     },
 ];
 
@@ -1025,13 +1038,49 @@ struct Sending {
     new_spacing: u64,
 }
 
+/// Where each stamp in turn is placed on the unwrapped timeline when every one
+/// takes the epoch nearest the one before it (RFC 3550 App. A.1, written from
+/// the rule). The first takes the epoch nearest `near`, or its own when that
+/// would lie below zero, and none after it goes below zero.
+fn unwrapped_by_rule(stamps: &[u64], near: Option<i128>) -> Vec<i128> {
+    let space = i128::from(WRAP);
+    let nearest = |reference: i128, stamp: i128| {
+        stamp + (reference - stamp + space / 2).div_euclid(space) * space
+    };
+    let mut previous = None;
+    stamps
+        .iter()
+        .map(|&stamp| {
+            let stamp = i128::from(stamp);
+            let placed = match (previous, near) {
+                (Some(reference), _) => nearest(reference, stamp).max(0),
+                (None, Some(reference)) => Some(nearest(reference, stamp))
+                    .filter(|placed| *placed >= 0)
+                    .unwrap_or(stamp),
+                (None, None) => stamp,
+            };
+            previous = Some(placed);
+            placed
+        })
+        .collect()
+}
+
+fn stamps_of(kind: RtpMediaKind, base: u64, count: u32, reordered: bool, spacing: u64) -> Vec<u64> {
+    (0..count)
+        .map(|n| {
+            let slot = u64::from(presentation_slot(n, reordered)) * u64::from(step(kind)) * spacing;
+            (base + slot) % WRAP
+        })
+        .collect()
+}
+
 /// What is wrong, if anything, with the way `kind` leaves one source for another.
 fn change_problems(kind: RtpMediaKind, sending: Sending, change: &Change) -> Vec<String> {
     let context = format!("{kind:?} {sending:?}, {}", change.name);
     let mut problems = Vec::new();
     let old_start = (change.old_start)();
     let old_last = old_start + u64::from(OLD_UNITS - 1) * u64::from(step(kind));
-    let new_base = (change.new_base)(old_last % WRAP);
+    let new_base = (change.new_base)(old_last % WRAP, u64::from(step(kind)));
     let old = stamped_run(kind, 1, 0, OLD_UNITS, old_start, sending.old_reordered, 1);
     let new = stamped_run(
         kind,
@@ -1065,15 +1114,25 @@ fn change_problems(kind: RtpMediaKind, sending: Sending, change: &Change) -> Vec
         ));
         return problems;
     }
-    if let Some((got, want)) = new_seen
-        .iter()
-        .zip(&alone)
-        .find(|(got, want)| (got.id, got.pts) != (want.id, want.pts))
-    {
-        problems.push(format!(
-            "{context}: {:?} is presented at {}, as a stream's start at {}",
-            got.id, got.pts, want.pts
-        ));
+    let old_stamps = stamps_of(kind, old_start, OLD_UNITS, sending.old_reordered, 1);
+    let old_last_placed = unwrapped_by_rule(&old_stamps, None).pop();
+    let new_stamps = stamps_of(
+        kind,
+        new_base,
+        NEW_UNITS,
+        sending.new_reordered,
+        sending.new_spacing,
+    );
+    let placed = unwrapped_by_rule(&new_stamps, old_last_placed);
+    for (got, want) in new_seen.iter().zip(&alone) {
+        let index = usize::try_from(got.id.unit - OLD_UNITS).unwrap();
+        if got.id != want.id || i128::from(got.pts) != placed[index] {
+            problems.push(format!(
+                "{context}: {:?} is presented at {}, the nearest epoch to the old source puts it at {}",
+                got.id, got.pts, placed[index]
+            ));
+            break;
+        }
     }
     let learned_less = !sending.old_reordered && sending.new_reordered;
     if let Some(at) = new_seen.iter().find(|s| !learned_less && s.dts > s.pts) {
@@ -1135,4 +1194,102 @@ fn a_change_of_source_starts_a_new_timeline() {
         }
     }
     assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// A second source on the clock of the first, each source reporting that clock
+/// to the wallclock, beside a track that never changes: the two tracks stay as
+/// far apart as they would have been had the first never changed source.
+#[test]
+fn a_change_to_a_source_on_the_same_clock_keeps_the_tracks_aligned() {
+    const OTHER: TrackId = TrackId::new(2);
+    const FIRST_UNITS: u32 = 5;
+    const UNITS: u32 = 10;
+    let kind = RtpMediaKind::Aac;
+    let clock = broadcast_core::timescale!(48_000);
+    let frame = u64::from(step(kind));
+    let aligned = |base: u64, change: bool| {
+        let mut depacketiser = RtpStreamDepacketiser::new(
+            [TRACK, OTHER]
+                .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
+                .into(),
+            test_harness::collect::rtp_limits().with_source(limits()),
+        );
+        let feed = |depacketiser: &mut RtpStreamDepacketiser, id: TrackId, wire: Vec<Wire>| {
+            for event in wire {
+                let Wire::Rtp(packet) = event else { continue };
+                depacketiser.push(id, &packet.bytes).unwrap();
+            }
+        };
+        let stamp = |n: u64| u32::try_from((base + n * frame) % WRAP).unwrap();
+        let (first, second) = if change { (1, 2) } else { (1, 1) };
+        feed(
+            &mut depacketiser,
+            OTHER,
+            stamped_run(kind, 1, 0, UNITS, base, false, 1),
+        );
+        feed(
+            &mut depacketiser,
+            TRACK,
+            stamped_run(kind, first, 0, FIRST_UNITS, base, false, 1),
+        );
+        assert!(depacketiser.push_rtcp(TRACK, &sender_report(first, 100, stamp(0))));
+        assert!(depacketiser.push_rtcp(OTHER, &sender_report(1, 100, stamp(0))));
+        feed(
+            &mut depacketiser,
+            TRACK,
+            stamped_run(
+                kind,
+                second,
+                FIRST_UNITS,
+                UNITS - FIRST_UNITS,
+                base + u64::from(FIRST_UNITS) * frame,
+                false,
+                1,
+            ),
+        );
+        assert!(depacketiser.push_rtcp(TRACK, &sender_report(second, 101, u32::try_from((base + 48_000) % WRAP).unwrap())));
+        depacketiser.sync_start_decode_times()
+    };
+    for base in [1_000_000, WRAP - 3 * frame, WRAP - 20 * frame] {
+        assert_eq!(
+            aligned(base, true),
+            aligned(base, false),
+            "clock starting at {base}"
+        );
+    }
+}
+
+/// A source that restarts its sequence numbers is a new run of the same
+/// timeline's source: the report that tied the old run's clock to the wallclock
+/// does not tie the new one's.
+#[test]
+fn a_sequence_restart_does_not_keep_the_report_of_the_old_run() {
+    const OTHER: TrackId = TrackId::new(2);
+    let kind = RtpMediaKind::Aac;
+    let clock = broadcast_core::timescale!(48_000);
+    let mut depacketiser = RtpStreamDepacketiser::new(
+        [TRACK, OTHER]
+            .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
+            .into(),
+        test_harness::collect::rtp_limits().with_source(limits()),
+    );
+    let feed = |depacketiser: &mut RtpStreamDepacketiser, id: TrackId, wire: Vec<Wire>| {
+        for event in wire {
+            let Wire::Rtp(packet) = event else { continue };
+            depacketiser.push(id, &packet.bytes).unwrap();
+        }
+    };
+    feed(&mut depacketiser, OTHER, run_of(kind, 1, 0..5, 1));
+    feed(&mut depacketiser, TRACK, run_of(kind, 1, 0..5, 1));
+    assert!(depacketiser.push_rtcp(TRACK, &sender_report(1, 100, 1_000_000)));
+    assert!(depacketiser.push_rtcp(OTHER, &sender_report(1, 100, 1_000_000)));
+    assert_eq!(depacketiser.sync_start_decode_times().len(), 2);
+    let restarted: Vec<Wire> = (0..5)
+        .flat_map(|n| unit(kind, 1, 30_000, n, 1))
+        .collect();
+    feed(&mut depacketiser, TRACK, restarted);
+    assert!(
+        depacketiser.sync_start_decode_times().is_empty(),
+        "the old run's report still ties the track to the wallclock"
+    );
 }
