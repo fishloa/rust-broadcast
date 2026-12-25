@@ -591,8 +591,8 @@ impl Client {
             return Ok(None);
         };
         let mut context = RequestContext::new(pending.method.as_str(), pending.uri.as_str());
-        // `http-auth` 0.1 takes `auth-int` over `auth` when it has a body, and then hashes the body
-        // where RFC 7616 §3.4.3 wants the hash of its hash. Without one it answers `auth` only.
+        // This client passes no body: `auth` when it is offered, otherwise `auth-int` over an
+        // empty entity body.
         context.body = None;
         let value = authenticator.authorization(&context)?;
         let is_digest = value
