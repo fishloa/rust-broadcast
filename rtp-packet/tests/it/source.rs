@@ -417,3 +417,112 @@ fn the_source_with_fewest_packets_makes_room_for_another() {
     run(&mut s, 2, [3]);
     assert_eq!(admit(&mut s, 2, 4), Out::Switch(vec![0, 1, 2, 3, 4], false));
 }
+
+/// How many packets of `ssrc`, numbered from `from`, until it takes over, on a
+/// copy so that the selector keeps its state.
+fn wait_of(s: &Selector, ssrc: u32, from: u16) -> (usize, bool) {
+    let mut s = s.clone();
+    for n in 0..1000u16 {
+        if let Out::Switch(_, resumes) = admit(&mut s, ssrc, from.wrapping_add(n)) {
+            return (usize::from(n) + 1, resumes);
+        }
+    }
+    panic!("{ssrc} never took over");
+}
+
+/// Two sources of which each, in turn, sends `cycle` packets alone and is then
+/// replaced by the other; the packets the replacing source needed each time.
+fn flapping(s: &mut Selector, cycle: usize, rounds: usize) -> Vec<usize> {
+    let mut next = [1000u16, 30_000];
+    let mut waits = Vec::new();
+    for round in 0..rounds {
+        let (gone, comes) = if round % 2 == 0 { (0, 1) } else { (1, 0) };
+        if s.current() != Some(gone as u32 + 1) {
+            run(s, gone as u32 + 1, [next[gone]]);
+        }
+        for _ in 0..cycle {
+            admit(s, gone as u32 + 1, next[gone]);
+            next[gone] = next[gone].wrapping_add(1);
+        }
+        let mut n = 0;
+        loop {
+            n += 1;
+            let seq = next[comes];
+            next[comes] = seq.wrapping_add(1);
+            if matches!(admit(s, comes as u32 + 1, seq), Out::Switch(..)) {
+                break;
+            }
+        }
+        waits.push(n);
+    }
+    waits
+}
+
+#[test]
+fn a_numbering_that_jumps_by_the_dropout_limit_starts_again_but_not_one_less() {
+    let after = |first: u16, second: u16| {
+        let mut s = following_one(limits(10, 200));
+        run(&mut s, 2, [first]);
+        match admit(&mut s, 2, second) {
+            Out::Held(gone) => packets(&gone),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(after(100, 100 + 2999), []);
+    assert_eq!(after(100, 100 + 3000), [(2, 1)]);
+}
+
+#[test]
+fn a_numbering_that_goes_back_by_the_misorder_limit_starts_again_but_not_one_less() {
+    let after = |back: u16| {
+        let mut s = following_one(limits(10, 200));
+        run(&mut s, 2, [1000]);
+        match admit(&mut s, 2, 1000 - back) {
+            Out::Held(gone) => packets(&gone),
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(after(100), []);
+    assert_eq!(after(101), [(2, 1)]);
+}
+
+#[test]
+fn the_followed_source_alone_for_the_silence_halves_the_wait_and_not_one_packet_sooner() {
+    let silence = 8usize;
+    let mut s = following_one(limits(2, 8));
+    let waits = flapping(&mut s, silence, 12);
+    assert!(waits[2..].iter().all(|&w| w == 2), "{waits:?}");
+    let mut s = following_one(limits(2, 8));
+    let waits = flapping(&mut s, silence - 1, 12);
+    assert_eq!(waits.last(), Some(&silence), "{waits:?}");
+}
+
+#[test]
+fn the_wait_after_a_return_grows_to_the_silence_and_no_further() {
+    let mut s = following_one(limits(2, 8));
+    let waits = flapping(&mut s, 3, 12);
+    assert_eq!(waits.last(), Some(&8), "{waits:?}");
+    let followed = s.current().unwrap();
+    run(&mut s, followed, 5000..5016);
+    assert_eq!(wait_of(&s, 9, 500), (2, false));
+    let mut slow = following_one(limits(2, 8));
+    flapping(&mut slow, 3, 12);
+    run(&mut slow, followed, 5000..5015);
+    assert_eq!(
+        wait_of(&slow, 9, 500),
+        (4, false),
+        "one packet short of two halvings"
+    );
+}
+
+#[test]
+fn the_memory_of_sources_left_holds_the_most_recent_ones_only() {
+    let limits = limits(2, 64).with_candidates(NonZeroUsize::new(2).unwrap());
+    let mut s = following_one(limits);
+    for ssrc in [2, 3, 4] {
+        assert!(matches!(run(&mut s, ssrc, [0, 1])[1], Out::Switch(..)));
+    }
+    assert_eq!(wait_of(&s, 1, 500), (2, false), "the oldest is forgotten");
+    assert_eq!(wait_of(&s, 2, 500), (4, true));
+    assert_eq!(wait_of(&s, 3, 500), (4, true));
+}
