@@ -890,7 +890,7 @@ impl IngestStep<EventIngest> for SessionStep {
             }
             verdict = self.drain_events(driver).await;
         }
-        if self.labels.session_retries && !self.finite {
+        if received && self.labels.session_retries && !self.finite {
             let change = self.media_watch.check(self.now_us(), self.labels.read);
             self.report_media(change);
         }
