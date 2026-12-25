@@ -18,7 +18,7 @@ use broadcast_core::{Parse, ParseWith, Serialize};
 
 use crate::box_support::OpaqueBox;
 use crate::box_types::{
-    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, BoxIter, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_OFFSET, box_len,
+    BOX_HEADER_MIN_SIZE, BOX_TYPE_SIZE, FULLBOX_EXTRA_SIZE, FULLBOX_FLAGS_OFFSET, box_len,
     write_box_header,
 };
 use crate::error::{Error, Result};
@@ -350,8 +350,17 @@ impl Meta {
             )
         };
         let mut children = Vec::new();
-        for child in BoxIter::new(children_body) {
-            let child = child?;
+        let mut budget = crate::box_support::BoxBudget::new(
+            limits.max_structure_boxes,
+            limits.max_depth,
+            "boxes in one meta",
+        );
+        let (kept, _, _) = crate::box_support::container_children_budgeted(
+            children_body,
+            false,
+            Some(&mut budget),
+        )?;
+        for child in kept {
             if child.to_end() || child.has_largesize() {
                 children.push(opaque_meta_child(&child));
                 continue;

@@ -215,6 +215,10 @@ impl ImageFinding {
             Self::UnrepresentableBox { reason, .. } => reason.name(),
             other => other.name(),
         };
+        let count = match &self {
+            Self::BoxesOverBudget { skipped, .. } => Some(*skipped),
+            _ => None,
+        };
         let (kind, severity, fourcc, range, recoverable, ordinal) = match self {
             Self::UnrepresentableBox {
                 box_type, offset, ..
@@ -236,6 +240,16 @@ impl ImageFinding {
                 Some(box_type),
                 Some(ByteRange::new(offset, carried)),
                 true,
+                None,
+            ),
+            Self::BoxesOverBudget {
+                box_type, offset, ..
+            } => (
+                DamageKind::LimitReached,
+                Severity::Degraded,
+                Some(box_type),
+                Some(ByteRange::new(offset, 0)),
+                false,
                 None,
             ),
             Self::ExtraMetaBox { offset } => (
@@ -299,6 +313,9 @@ impl ImageFinding {
         }
         if let Some(ordinal) = ordinal {
             damage = damage.with_ordinal(ordinal);
+        }
+        if let Some(count) = count {
+            damage = damage.with_count(count);
         }
         damage
     }

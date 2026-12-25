@@ -625,6 +625,15 @@ impl Reader {
             return;
         }
         for note in notes {
+            if let crate::box_support::Note::OverCap {
+                box_type,
+                offset,
+                skipped,
+            } = note
+            {
+                self.reports.push_back(over_cap(box_type, offset, skipped));
+                continue;
+            }
             if let crate::box_support::Note::Unrepresentable {
                 box_type, offset, ..
             } = note
@@ -655,6 +664,7 @@ impl Reader {
                     offset,
                     reason,
                 },
+                crate::box_support::Note::OverCap { .. } => continue,
             });
         }
     }
