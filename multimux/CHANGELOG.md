@@ -1,6 +1,10 @@
 # Changelog
 
 ## [Unreleased]
+### Changed
+
+- Damage reports are logged with a limit (#5173): the first report of each kind on a route at once, then one summary line for each `damage_log_interval_secs` (new, default 10 s; `Config::with_damage_log_interval`, `RouteConfig::with_damage_log_interval`) with the number of each kind, and what is left at the end of the pull. They were logged one by one, so a bad line could write many warnings a second. `multimux_source_damage_total` still counts every report. WHIP input loss (a sequence gap, an incomplete access unit) and a decrypted packet that does not re-serialize are damage reports now, counted in `multimux_source_damage_total` and under the same limit, so `whip: RTP loss reported by the depacketiser` and `whip: decrypted RTP packet does not re-serialize` are gone; a route's `damage_policy` does not act on a WHIP input (it acts on `hls_pull` and `smooth_pull`), so a strict policy does not end a WHIP session. The segments a `dashif_push` output lost before upload are logged under the same limit (one line for the first, a summary per interval and at the end) instead of one warning each. One line per request is kept: `whip: offer rejected`, `whep: offer rejected`, `whep: packetise_video failed`, `dashif-ingest: aborted segment refused`.
+- Builds against `broadcast-client` 0.11, which removes `TsHttpConfig::damage_policy` (#5170); a route's `damage_policy` reaches the client through `Config::damage_policy` as before. A new compatibility epoch of `broadcast-client`, so a minor release.
 ### Added
 
 - An RTSP or SDP-described RTP pull whose only video is H.265 (RFC 7798) now plays, with parameter sets from the SDP or in band. A section with `sprop-max-don-diff` greater than 0 or a `tx-mode` other than `SRST` is refused by name.

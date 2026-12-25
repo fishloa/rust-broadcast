@@ -1540,9 +1540,7 @@ pub struct Config {
     /// for everything) publishes it as [`Event::Damage`] and keeps playing;
     /// `Fail` ends the session at the report with a fatal [`Event::Error`]
     /// carrying [`ErrorKind::DamageRefused`], after the report itself.
-    /// The session applies it in one place to every report of every source. A report is also
-    /// refused when [`crate::TsHttpConfig::damage_policy`] refuses it: the stricter of the two
-    /// wins until that field goes in the next breaking release (issue #5170).
+    /// The session applies it in one place to every report of every source.
     pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Timeline-jump detector thresholds; `None` disables the detector. A jump of the media
     /// timeline without a TS discontinuity flag emits [`Event::Discontinuity`] before the first

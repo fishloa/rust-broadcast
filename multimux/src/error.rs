@@ -333,6 +333,8 @@ pub enum ConfigField {
     HealthyConnectionSecs,
     /// The config field `blocking_wait_timeout_secs` failed validation.
     BlockingWaitTimeoutSecs,
+    /// The config field `damage_log_interval_secs` failed validation.
+    DamageLogIntervalSecs,
     /// The config field `ingest_connect_timeout_secs` failed validation.
     IngestConnectTimeoutSecs,
     /// The config field `ingest_read_timeout_secs` failed validation.
@@ -482,6 +484,7 @@ impl ConfigField {
             Self::Dvr => "dvr",
             Self::HealthyConnectionSecs => "healthy_connection_secs",
             Self::BlockingWaitTimeoutSecs => "blocking_wait_timeout_secs",
+            Self::DamageLogIntervalSecs => "damage_log_interval_secs",
             Self::IngestConnectTimeoutSecs => "ingest_connect_timeout_secs",
             Self::IngestReadTimeoutSecs => "ingest_read_timeout_secs",
             Self::MaxBlockingReloadsPerRoute => "max_blocking_reloads_per_route",

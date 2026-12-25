@@ -44,6 +44,7 @@ pub struct SrtSim {
     pub closes: Vec<ConnId>,
     pub from_session: Vec<(u64, Vec<u8>)>,
     pub peer_listening: bool,
+    pub hold_events: bool,
     pub last_wake: Option<u64>,
     pub fate: Box<dyn FnMut(u32, bool) -> Fate>,
     inflight: Vec<(u64, Dir, Vec<u8>)>,
@@ -67,6 +68,7 @@ impl SrtSim {
             closes: Vec::new(),
             from_session: Vec::new(),
             peer_listening: true,
+            hold_events: false,
             last_wake: None,
             fate: Box::new(|_, _| Fate::Deliver),
             inflight: Vec::new(),
@@ -112,7 +114,9 @@ impl SrtSim {
                     _ => {}
                 }
             }
-            while let Some(event) = self.session.next_event() {
+            while !self.hold_events
+                && let Some(event) = self.session.next_event()
+            {
                 progressed = true;
                 self.events.push(TimedEvent {
                     at_us: self.now,

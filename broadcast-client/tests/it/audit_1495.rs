@@ -649,7 +649,7 @@ fn a_request_issued_at_the_end_of_time_is_not_expired_by_the_next_poll() {
 }
 
 #[test]
-fn close_discards_events_queued_before_it_and_next_event_returns_none() {
+fn close_keeps_events_queued_before_it_then_next_event_returns_none() {
     let mut session = Session::open(
         Url::parse("http://example/live.ts").unwrap(),
         test_harness::client::config(),
@@ -665,11 +665,12 @@ fn close_discards_events_queued_before_it_and_next_event_returns_none() {
     };
     session.on_response(conn, support::status(403), &support::headers(&[]), ts(0));
     session.close(ts(0));
-    assert_eq!(
-        session.next_event(),
-        None,
-        "close is terminal: the documented behaviour is None"
+    let owed: Vec<Event> = std::iter::from_fn(|| session.next_event()).collect();
+    assert!(
+        !owed.is_empty(),
+        "the answer to the 403 was queued before the close"
     );
+    assert_eq!(session.next_event(), None);
     let actions: Vec<Action> = std::iter::from_fn(|| session.poll(ts(0)))
         .take(RUNAWAY_PROBE)
         .collect();

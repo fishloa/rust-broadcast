@@ -1706,6 +1706,7 @@ pub(crate) fn route_handle_for(
         .with_hold_cold_playlist(config.hold_cold_playlist)
         .with_max_concurrent_warms(config.max_concurrent_warms_per_route)
         .with_blocking_wait(config.blocking_wait)
+        .with_damage_log_interval(config.damage_log_interval)
         .with_declared_bandwidth_bps(route.declared_bandwidth_bps)
         .with_audio_renditions(route.audio_renditions.clone())
         .with_closed_caption_overrides(route.closed_caption_overrides.clone())
@@ -2074,8 +2075,20 @@ fn spawn_push_outputs(
                     let store = Arc::clone(&store_push);
                     let spec = spec.clone();
                     async move {
+                        let route = store.name().to_string();
+                        let interval = store.damage_log_interval();
                         let init = move || store.init_bytes(crate::route::SPTS_PROGRAM_ID);
-                        crate::push::dashif::run_dashif_push(&spec, trunk, init, cancel).await;
+                        crate::push::dashif::run_dashif_push(
+                            &spec,
+                            trunk,
+                            init,
+                            cancel,
+                            crate::push::dashif::DamageLogging {
+                                route: &route,
+                                interval,
+                            },
+                        )
+                        .await;
                     }
                 }));
             }

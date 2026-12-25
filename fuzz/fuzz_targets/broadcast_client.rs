@@ -552,6 +552,8 @@ struct Watch {
     live: BTreeSet<ConnId>,
     fatal: bool,
     closed: bool,
+    /// Every event queued before the close was taken: none may follow.
+    drained: bool,
 }
 
 impl Watch {
@@ -616,12 +618,13 @@ impl Watch {
 
     fn events(&mut self, session: &mut Session) {
         while let Some(event) = session.next_event() {
-            assert!(!self.closed, "event after close: {event:?}");
+            assert!(!self.drained, "event added after close: {event:?}");
             assert!(!self.fatal, "event after a fatal error: {event:?}");
             if matches!(event, Event::Error { fatal: true, .. }) {
                 self.fatal = true;
             }
         }
+        self.drained = self.closed;
     }
 
     fn host_closed(&mut self, conn: ConnId) {

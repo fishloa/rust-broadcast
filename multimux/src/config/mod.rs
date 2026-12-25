@@ -61,6 +61,11 @@ fn default_blocking_wait() -> Duration {
     crate::defaults::BLOCKING_WAIT_TIMEOUT
 }
 
+/// Default [`Config::damage_log_interval`]: 10 s, held in `defaults`.
+fn default_damage_log_interval() -> Duration {
+    crate::defaults::DAMAGE_LOG_INTERVAL
+}
+
 /// Default [`Config::reconnect_first_wait`]:
 /// [`crate::source::DEFAULT_RECONNECT_FIRST_WAIT`].
 fn default_reconnect_first_wait() -> Duration {
@@ -3311,6 +3316,17 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub blocking_wait: Duration,
+    /// How often the damage reports of an input are summarised in the log, in
+    /// seconds: the first report of each kind on a route is logged at once, the
+    /// rest of an interval as one line with the number of each kind, and what is
+    /// left when the pull ends as a last line. Every report is still counted as
+    /// `multimux_source_damage_total`. Defaults to 10 s.
+    #[serde(
+        rename = "damage_log_interval_secs",
+        default = "default_damage_log_interval",
+        with = "seconds_duration"
+    )]
+    pub damage_log_interval: Duration,
     /// A pull route's first reconnect wait, in seconds: its supervisor
     /// restarts at this delay and grows it by
     /// [`Self::reconnect_growth`] on every failed attempt, never past
@@ -3697,6 +3713,7 @@ impl Default for Config {
             ingest_read_timeout: crate::source::DEFAULT_READ_TIMEOUT,
             healthy_connection: default_healthy_connection(),
             blocking_wait: default_blocking_wait(),
+            damage_log_interval: default_damage_log_interval(),
             reconnect_first_wait: default_reconnect_first_wait(),
             reconnect_max_wait: default_reconnect_max_wait(),
             reconnect_growth: default_reconnect_growth(),
@@ -3868,6 +3885,13 @@ impl Config {
     #[must_use]
     pub fn with_ingest_read_timeout(mut self, ingest_read_timeout: Duration) -> Self {
         self.ingest_read_timeout = ingest_read_timeout;
+        self
+    }
+
+    /// Set [`Self::damage_log_interval`].
+    #[must_use]
+    pub fn with_damage_log_interval(mut self, damage_log_interval: Duration) -> Self {
+        self.damage_log_interval = damage_log_interval;
         self
     }
 
@@ -4162,6 +4186,7 @@ impl Config {
     /// Every timeout, concurrency cap and reconnect knob of the origin.
     fn validate_limits(&self) -> Result<()> {
         validate_timeout(ConfigField::BlockingWaitTimeoutSecs, self.blocking_wait)?;
+        validate_timeout(ConfigField::DamageLogIntervalSecs, self.damage_log_interval)?;
         if self.request_timeout <= self.blocking_wait {
             return Err(invalid(
                 ConfigField::RequestTimeoutSecs,

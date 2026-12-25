@@ -25,6 +25,7 @@ mod audit_r8_segments;
 mod auth;
 #[cfg(feature = "test-seams")]
 mod buffer;
+mod close_keeps_events;
 mod config_timeouts;
 mod cookies;
 #[cfg(feature = "rtsp2")]

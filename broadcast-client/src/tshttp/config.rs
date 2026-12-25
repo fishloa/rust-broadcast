@@ -60,11 +60,6 @@ pub struct Config {
     /// the oldest are released unaligned. Default 256, the value the aligner
     /// used before it became the caller's.
     pub rtp_align_held_samples: usize,
-    /// A second say on each damage report: a [`crate::Session`] of any source refuses a report that
-    /// this policy or [`crate::Config::damage_policy`] refuses, so the stricter one wins and a
-    /// setting made here is never lost. Set [`crate::Config::damage_policy`]: it is the policy of
-    /// the session, and this field is to go in the next breaking release (issue #5170).
-    pub damage_policy: broadcast_core::damage::DamagePolicy,
     /// Failed attempts in a row, with no media played in between, after which the session gives up
     /// with one fatal `Event::Error` (`ErrorKind::ReconnectAttemptsExhausted`) instead of retrying.
     /// [`RetryLimit::Forever`] retries without end, which is what a live stream wants: the backoff
@@ -125,7 +120,6 @@ impl Config {
             ts_demux: bounds.ts_demux,
             rtp: bounds.rtp,
             rtp_align_held_samples: bounds.rtp_align_held_samples,
-            damage_policy: broadcast_core::damage::DamagePolicy::default(),
             max_reconnect_attempts: bounds.max_reconnect_attempts,
             max_retry_after: timings.max_retry_after,
             max_refused_reason_bytes: bounds.max_refused_reason_bytes,
@@ -229,17 +223,6 @@ impl Config {
     #[must_use]
     pub fn with_ts_demux(mut self, ts_demux: TsDemuxLimits) -> Self {
         self.ts_demux = ts_demux;
-        self
-    }
-
-    /// Set the second damage policy (see [`Config::damage_policy`]); prefer
-    /// [`crate::Config::with_damage_policy`].
-    #[must_use]
-    pub fn with_damage_policy(
-        mut self,
-        damage_policy: broadcast_core::damage::DamagePolicy,
-    ) -> Self {
-        self.damage_policy = damage_policy;
         self
     }
 }

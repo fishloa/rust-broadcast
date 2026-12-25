@@ -201,8 +201,7 @@ Every source publishes what its reader skipped as
 samples around it, and `Config::damage_policy` is one policy for every source:
 `Fail` on a severity ends the session at the report with one fatal
 `ErrorKind::DamageRefused` after the report itself. The session applies it in one
-place, whichever engine made the report. `TsHttpConfig::damage_policy` is a second
-say until it is removed (#5170): the stricter of the two wins.
+place, whichever engine made the report.
 
 Reported: everything a source's engine reports (see each crate's own list), the
 RTP reorder buffer's and TS demuxer's losses on the UDP path, SRT's dropped runs,
@@ -361,7 +360,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
   and map URIs (RFC 3986 section 5.1.3); credentials stay scoped to the session origin.
 
 - `Session::close()` is terminal: queued actions other than `Close` are dropped, every live connection gets
-  exactly one `Close` (RTSP first queues a `Send` carrying `TEARDOWN` when a session was set up), then `poll` and `next_event` return
+  exactly one `Close` (RTSP first queues a `Send` carrying `TEARDOWN` when a session was set up), then `poll` returns the `Close`s and `next_event` the events already owed, in order, and both then return
   nothing. A response, data or close callback for a connection the session already closed is ignored.
 - `Action::WakeAt(t)`: poll again at or after `t`. A host that polls only at `WakeAt` times sees every timer
   (start timeout, stall notices, stall reconnect, backoff, keepalive, HLS retries) of all three sources.

@@ -26,6 +26,7 @@ pub struct UdpHost {
     pub closes: Vec<ConnId>,
     pub wake: Option<u64>,
     pub auto_connect: bool,
+    pub hold_events: bool,
 }
 
 impl UdpHost {
@@ -40,6 +41,7 @@ impl UdpHost {
             closes: Vec::new(),
             wake: None,
             auto_connect: true,
+            hold_events: false,
         };
         host.settle();
         host
@@ -60,7 +62,9 @@ impl UdpHost {
                 _ => {}
             }
         }
-        while let Some(event) = self.session.next_event() {
+        while !self.hold_events
+            && let Some(event) = self.session.next_event()
+        {
             self.events.push(TimedEvent {
                 at_us: self.now,
                 event,

@@ -22,6 +22,7 @@
 //! steps it bundles — both `pub(crate)` (issue #805 task 6 narrowed them back
 //! from `pub`; see [`advance_route`]'s own doc for why one call replaced two).
 
+pub(crate) mod damage_log;
 pub mod dash_pull;
 pub mod dashif_ingest;
 pub mod dashif_interface2;
@@ -30,6 +31,8 @@ pub mod file_reader;
 pub mod hls_pull;
 pub(crate) mod pull_target;
 pub use pull_target::{PullKind, PullRoute};
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+pub(crate) mod damage_log_tests;
 pub mod rtmp;
 pub mod rtp_udp;
 pub mod rtsp;
@@ -472,42 +475,28 @@ pub(crate) fn report_driver_progress<S: media_plane::ingress::IngestSession>(
     driver: &mut media_plane::ingress::IngestDriver<S>,
     route_handle: &crate::route::RouteHandle,
     published: &mut std::collections::HashSet<media_plane::ingress::ProgramId>,
-) {
-    // What the input's reader skipped: forward each report to this crate's
-    // logs and its metrics facade. No protocol knowledge is added here — the
-    // report's own kind and severity are the labels.
+) -> Vec<(
+    Option<media_plane::ingress::ProgramId>,
+    broadcast_core::damage::Damage,
+)> {
+    // What the input's reader skipped: count each report on this crate's
+    // metrics facade and hand it back for the log. No protocol knowledge is
+    // added here — the report's own kind and severity are the labels.
+    let mut reports = Vec::new();
     for event in driver.take_damage() {
         if let media_plane::ingress::SessionEvent::Damage {
             program, damage, ..
         } = event
         {
-            let route = route_handle.name().to_string();
             metrics::counter!(
                 crate::prometheus::SOURCE_DAMAGE_TOTAL,
-                "route" => route.clone(),
+                "route" => route_handle.name().to_string(),
                 "source" => route_handle.input_kind(),
                 "kind" => damage.kind().name(),
                 "severity" => damage.severity().name(),
             )
             .increment(1);
-            match damage.severity() {
-                broadcast_core::damage::Severity::Degraded => tracing::warn!(
-                    route = %route,
-                    program = ?program,
-                    kind = damage.kind().name(),
-                    what = damage.what(),
-                    %damage,
-                    "input damage",
-                ),
-                _ => tracing::info!(
-                    route = %route,
-                    program = ?program,
-                    kind = damage.kind().name(),
-                    what = damage.what(),
-                    %damage,
-                    "input damage",
-                ),
-            }
+            reports.push((program, damage));
         }
     }
     if matches!(driver.health(), media_plane::ingress::HealthState::Live)
@@ -527,6 +516,7 @@ pub(crate) fn report_driver_progress<S: media_plane::ingress::IngestSession>(
     if announced {
         drop(route_handle.settle_archive_predecessors());
     }
+    reports
 }
 
 /// Opaque per-attempt state [`advance_route`] threads across every call for
@@ -547,6 +537,7 @@ pub struct DriverProgress {
         media_plane::ingress::ProgramId,
         media_plane::segmenter::program::ProgramSegmenter,
     >,
+    damage: damage_log::DamageLog,
 }
 
 impl DriverProgress {
@@ -582,7 +573,17 @@ pub async fn advance_route<S: media_plane::ingress::IngestSession>(
     route_handle: &crate::route::RouteHandle,
     state: &mut DriverProgress,
 ) {
-    report_driver_progress(driver, route_handle, &mut state.published);
+    let now = driver.now();
+    for (program, damage) in report_driver_progress(driver, route_handle, &mut state.published) {
+        state.damage.note(
+            route_handle.name(),
+            route_handle.input_kind(),
+            program,
+            &damage,
+            now,
+        );
+    }
+    state.damage.tick(now, route_handle.damage_log_interval());
     while segment::drive_program_segmenters(driver, route_handle, &mut state.segmenters) {
         tokio::task::yield_now().await;
     }

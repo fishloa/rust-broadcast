@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "broadcast-client"
-version = "0.10.3"
+version = "0.11.0"
 dependencies = [
  "broadcast-auth",
  "broadcast-bitstream",
@@ -2686,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "multimux"
-version = "0.24.1"
+version = "0.25.0"
 dependencies = [
  "arc-swap",
  "async-trait",
@@ -2754,6 +2754,7 @@ dependencies = [
  "tower",
  "tower-http 0.7.1",
  "tracing",
+ "tracing-subscriber",
  "transmux",
  "url",
  "webrtc-runtime",
@@ -2762,7 +2763,7 @@ dependencies = [
 
 [[package]]
 name = "multimux-cli"
-version = "0.22.0"
+version = "0.23.0"
 dependencies = [
  "clap",
  "multimux",

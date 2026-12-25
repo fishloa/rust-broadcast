@@ -1036,12 +1036,7 @@ impl Session {
     /// reads the same everywhere: what was queued before it, the report, one fatal
     /// [`Event::Error`], and nothing after.
     fn publish_damage(&mut self, damage: broadcast_core::damage::Damage) {
-        let refused = self
-            .config
-            .damage_policy
-            .admit(damage)
-            .and_then(|damage| self.config.ts_http.damage_policy.admit(damage));
-        match refused {
+        match self.config.damage_policy.admit(damage) {
             Ok(damage) => self.events.push_back(Event::Damage(damage)),
             Err(error) => {
                 self.shut(Instant::from_micros(self.now_us));
@@ -1438,16 +1433,16 @@ impl Session {
     /// Queued actions other than [`Action::Close`] are dropped and every live connection gets
     /// exactly one `Close`; an RTSP session with a server-side session id first queues one
     /// [`Action::Send`] carrying `TEARDOWN`. Events queued before the call are not dropped:
-    /// `next_event` keeps returning them, and `poll` keeps returning the queued `Close` actions,
-    /// until each queue is empty; after that both return `None`. `now` is the host clock at the
-    /// call, which the farewell's own timers are stamped with.
+    /// `next_event` keeps returning them in order (a fatal [`Event::Error`] last, once), and
+    /// `poll` keeps returning the queued `Close` actions, until each queue is empty; after that
+    /// both return `None`. Nothing is added to the queue after the call. `now` is the host clock
+    /// at the call, which the farewell's own timers are stamped with.
     pub fn close(&mut self, now: Instant) {
         self.now_us = now.as_micros();
         if self.closed {
             return;
         }
         self.shut(now);
-        self.events.clear();
     }
 
     /// Close every connection and take no more input; the queued events stay.

@@ -82,6 +82,7 @@
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests;
 
+use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::ids::TrackId;
 use parking_lot::Mutex;
 use std::collections::HashMap;
@@ -1408,17 +1409,30 @@ impl WhipIngestSession {
 
 impl WhipIngestSession {
     fn report_losses(&mut self) {
-        let mut lost = 0u64;
         while let Some(event) = self.depacketiser.poll_loss_event() {
-            lost = lost.saturating_add(u64::from(matches!(
-                event,
-                transmux::RtpLossEvent::SequenceGap { .. }
-                    | transmux::RtpLossEvent::DamagedAccessUnit { .. }
-                    | transmux::RtpLossEvent::DroppedAccessUnit { .. }
-            )));
+            let what = match event {
+                transmux::RtpLossEvent::SequenceGap { .. } => "RTP packet run (lost)",
+                transmux::RtpLossEvent::DamagedAccessUnit { .. } => {
+                    "access unit (lost after a sequence gap)"
+                }
+                transmux::RtpLossEvent::DroppedAccessUnit { .. } => "access unit (incomplete)",
+                _ => continue,
+            };
+            self.tracker.damage(Damage::new(
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                what,
+            ));
         }
-        if lost > 0 {
-            tracing::warn!(lost, "whip: RTP loss reported by the depacketiser");
+    }
+
+    fn note_unserialisable(&mut self, count: u64) {
+        for _ in 0..count {
+            self.tracker.damage(Damage::new(
+                DamageKind::MediaUnitDropped,
+                Severity::Degraded,
+                "decrypted RTP packet that does not re-serialize",
+            ));
         }
     }
 }
@@ -1501,7 +1515,11 @@ enum ReadOutcome {
     /// Zero or more decrypted RTP packets, each ready to
     /// [`ListenDriver::feed`] in order. A datagram arrived (even if it
     /// produced no RTP), so the idle clock resets.
-    Events(Vec<Vec<u8>>),
+    Events {
+        wire: Vec<Vec<u8>>,
+        /// Decrypted packets that could not be written back to wire form.
+        unserialisable: u64,
+    },
     /// The transport's own timer fired with no inbound datagram (defect 1):
     /// `on_deadline` ran and the session stays live. Does NOT reset the
     /// idle clock.
@@ -1696,13 +1714,14 @@ fn read_one<S: DatagramIo>(
                     match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
                             flush_transmit(&mut media, socket.as_ref()).await;
+                            let mut unserialisable = 0u64;
                             let wire: Vec<Vec<u8>> = events
                                 .into_iter()
                                 .filter_map(|e| match e {
                                     MediaEvent::Rtp(pkt) => match pkt.to_wire() {
                                         Ok(wire) => Some(wire),
-                                        Err(e) => {
-                                            tracing::warn!(error = %e, %peer, "whip: decrypted RTP packet does not re-serialize, skipping");
+                                        Err(_) => {
+                                            unserialisable = unserialisable.saturating_add(1);
                                             None
                                         }
                                     },
@@ -1712,7 +1731,7 @@ fn read_one<S: DatagramIo>(
                             shared
                                 .rtp_packets
                                 .fetch_add(wire.len() as u64, Ordering::Relaxed);
-                            ReadOutcome::Events(wire)
+                            ReadOutcome::Events { wire, unserialisable }
                         }
                         // A per-datagram failure is NOT session-fatal; an
                         // unauthenticated datagram is logged and skipped.
@@ -1722,7 +1741,10 @@ fn read_one<S: DatagramIo>(
                         Err(e) => {
                             tracing::debug!(error = %e, %peer, "whip: datagram rejected, skipping");
                             flush_transmit(&mut media, socket.as_ref()).await;
-                            ReadOutcome::Events(Vec::new())
+                            ReadOutcome::Events {
+                                wire: Vec::new(),
+                                unserialisable: 0,
+                            }
                         }
                     }
                 }
@@ -1848,11 +1870,12 @@ async fn run_session<S: DatagramIo>(
         let outcome = done.outcome;
         match &outcome {
             ReadOutcome::Timer | ReadOutcome::Control => continue,
-            ReadOutcome::Events(wire) if !wire.is_empty() => last_input = clock_instant(),
-            ReadOutcome::Events(_) => continue,
+            ReadOutcome::Events { wire, .. } if !wire.is_empty() => last_input = clock_instant(),
+            ReadOutcome::Events { unserialisable, .. } if *unserialisable == 0 => continue,
+            ReadOutcome::Events { .. } => {}
             _ => {}
         }
-        let terminal = !matches!(outcome, ReadOutcome::Events(_));
+        let terminal = !matches!(outcome, ReadOutcome::Events { .. });
         if tx.send((id, outcome)).await.is_err() || terminal {
             return;
         }
@@ -1939,9 +1962,15 @@ pub(crate) async fn run_whip_with_clock(
             Some((id, outcome)) = outcomes.recv() => {
                 let now = admitted.now(id, clock());
                 match outcome {
-                    ReadOutcome::Events(events) => {
-                        for wire in &events {
-                            admitted.feed(id, wire.as_slice(), now);
+                    ReadOutcome::Events { wire, unserialisable } => {
+                        for packet in &wire {
+                            admitted.feed(id, packet.as_slice(), now);
+                        }
+                        if unserialisable > 0 {
+                            if let Some((driver, _)) = admitted.session_parts(id) {
+                                driver.session_mut().note_unserialisable(unserialisable);
+                            }
+                            admitted.feed(id, &[], now);
                         }
                         advance(&mut admitted, id, route_handle).await;
                     }

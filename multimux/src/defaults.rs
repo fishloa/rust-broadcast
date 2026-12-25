@@ -69,6 +69,11 @@ pub(crate) const WHEP_INBOUND_SILENCE_TIMEOUT: Duration = Duration::from_secs(30
 /// this is the default `blocking_wait_timeout_secs`).
 pub(crate) const BLOCKING_WAIT_TIMEOUT: Duration = Duration::from_secs(5);
 
+/// How often an input's damage reports are summarised in the log (the default
+/// `damage_log_interval_secs`): the first report of each kind is logged at once
+/// and the rest of an interval as one line with a count for each kind.
+pub(crate) const DAMAGE_LOG_INTERVAL: Duration = Duration::from_secs(10);
+
 /// Whole 188-byte TS packets one `udp_push` datagram carries by default:
 /// seven, the RFC 2250 §2 maximum.
 pub(crate) const PUSH_DATAGRAM_PACKETS: u8 = 7;
