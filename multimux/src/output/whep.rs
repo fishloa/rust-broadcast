@@ -75,17 +75,14 @@
 //! the marker bit, the CSRC list, the RFC 3550 §5.3.1 extension, the payload
 //! — is left exactly as it was.
 //!
-//! # Peer address: learned, not looked up
+//! # Peer address: the pair ICE selected
 //!
-//! [`MediaTransport`] has no public "current remote address" getter (by
-//! design — see that type's own module doc: it owns no socket). Exactly
-//! like `crate::source::whip::read_one`'s own `peer` parameter, this
-//! module learns the viewer's UDP source address from the first inbound
-//! datagram `run_whep_session` observes (a STUN binding request, in
-//! practice) and reuses that address for every outbound RTP send for the
-//! rest of the session — a WHEP viewer's ICE candidate is a single stable
-//! 5-tuple once connectivity checks pick it, so one learned address is
-//! sufficient (no candidate-pair migration handling in this cut).
+//! Media goes to [`MediaTransport::selected_remote_addr`], read anew for each
+//! batch of samples: the address of the candidate pair ICE selected, which
+//! passed a connectivity check, and another one as soon as the viewer
+//! nominates another pair (a phone that changes network). The source of the
+//! last datagram decides nothing: anyone who can send one could point the
+//! stream elsewhere.
 
 use broadcast_core::ids::TrackId;
 use std::collections::VecDeque;
@@ -108,7 +105,9 @@ use transmux::{DEFAULT_VIDEO_PT, RtpPacket};
 /// Payload budget of one WHEP video RTP packet: NALs larger than this are fragmented as FU-A.
 const WHEP_RTP_MTU: usize = 1400;
 
-use webrtc_runtime::media::{Datagram, MediaTransport, MediaTransportConfig, SetupRole};
+use webrtc_runtime::media::{
+    Datagram, MediaEvent, MediaTransport, MediaTransportConfig, SetupRole,
+};
 use webrtc_runtime::sdp::{
     AnswerCodec, AnswerTransport, CodecAttribute, CodecAttributeName, Direction,
     LocalMediaIdentity, session_answer,
@@ -1210,11 +1209,12 @@ async fn send_sample(
 /// Drives one admitted viewer's media session for its whole lifetime:
 /// alternates between servicing inbound ICE/DTLS-SRTP datagrams (draining
 /// [`MediaTransport::poll_transmit`] after each) and — once the DTLS
-/// handshake has completed and a peer address is known — draining newly
+/// handshake has completed and ICE has selected a pair — draining newly
 /// published `Trunk` samples for this session's track, packetising and
 /// sending each as SRTP. Returns when the socket errors, the session is
-/// cancelled, the process is shutting down, or [`WHEP_INBOUND_SILENCE_TIMEOUT`]
-/// elapses with no *authenticated* inbound datagram (see the loop's own
+/// cancelled, the process is shutting down, the viewer closes its DTLS
+/// association, `establish_timeout` passes before the DTLS handshake
+/// completes, or [`WHEP_INBOUND_SILENCE_TIMEOUT`] elapses with no *authenticated* inbound datagram (see the loop's own
 /// `last_inbound` doc for what that means here).
 async fn run_whep_session(
     admitted: AdmittedWhep,
@@ -1222,6 +1222,7 @@ async fn run_whep_session(
     cancel: CancellationToken,
     active_sessions: Arc<AtomicUsize>,
     ice: Arc<IceCounters>,
+    establish_timeout: Duration,
 ) {
     run_whep_session_with_silence_timeout(
         admitted,
@@ -1229,6 +1230,7 @@ async fn run_whep_session(
         cancel,
         active_sessions,
         ice,
+        establish_timeout,
         WHEP_INBOUND_SILENCE_TIMEOUT,
     )
     .await;
@@ -1244,6 +1246,7 @@ async fn run_whep_session_with_silence_timeout(
     cancel: CancellationToken,
     active_sessions: Arc<AtomicUsize>,
     ice: Arc<IceCounters>,
+    establish_timeout: Duration,
     silence_timeout: Duration,
 ) {
     let AdmittedWhep {
@@ -1264,7 +1267,6 @@ async fn run_whep_session_with_silence_timeout(
         packets: &packets,
     };
     let mut cursor = trunk.subscribe();
-    let mut peer_addr: Option<SocketAddr> = None;
     let mut handshake_done = false;
     let mut viewer = WhepSession::new(ViewerIdentity::new(ssrc, pt), 0);
     // RFC 7675 consent-freshness bound (issue r07-C11) — updated only when
@@ -1283,6 +1285,7 @@ async fn run_whep_session_with_silence_timeout(
     // completion) is the actual liveness signal; STUN consent checks alone
     // deliberately do not count, matching or not.
     let mut last_inbound = Instant::now();
+    let establish_by = last_inbound + establish_timeout;
     // N5: the transport's timer fire is floored from ITS own previous fire
     // (so a stuck, always-overdue deadline cannot re-arm every iteration).
     let mut last_timer_fire = media.stamp_of(Instant::now());
@@ -1325,7 +1328,6 @@ async fn run_whep_session_with_silence_timeout(
         tokio::select! {
             received = inbound.recv() => match received {
                 Some(Inbound { peer, bytes }) => {
-                    peer_addr = Some(peer);
                     match media.handle_datagram(peer, &bytes, transport_now) {
                         Ok(events) => {
                             if events.iter().any(is_liveness_event) {
@@ -1336,6 +1338,10 @@ async fn run_whep_session_with_silence_timeout(
                             }
                             while let Some(Datagram { peer, bytes }) = media.poll_transmit() {
                                 let _ = socket.send_to(&bytes, peer).await;
+                            }
+                            if events.iter().any(|e| matches!(e, MediaEvent::DtlsClosed)) {
+                                tracing::info!("whep: session ended by the viewer (DTLS close_notify)");
+                                break;
                             }
                         }
                         Err(e) if crate::webrtc_session::note_unsupported_certificate_curve("whep", &e) => {
@@ -1385,6 +1391,11 @@ async fn run_whep_session_with_silence_timeout(
             () = control.notified() => {}
             // A sample (or track-set change) was published: drain it below.
             () = &mut sample_wake, if handshake_done => {}
+            // An offer nobody followed up holds its slot no longer than this.
+            () = tokio::time::sleep_until(tokio::time::Instant::from_std(establish_by)), if !handshake_done => {
+                tracing::info!("whep: session ended: no DTLS handshake within the establish timeout");
+                break;
+            }
             // Vanished-viewer reap, at the exact instant the silence bound
             // lapses; no periodic tick.
             () = tokio::time::sleep_until(tokio::time::Instant::from_std(last_inbound + silence_timeout)) => {
@@ -1396,7 +1407,7 @@ async fn run_whep_session_with_silence_timeout(
         }
 
         sample_wake = trunk.data_listener();
-        if handshake_done && let Some(peer) = peer_addr {
+        if handshake_done && let Some(peer) = media.selected_remote_addr() {
             while let Some(item) = cursor.poll() {
                 match item {
                     SampleCursorItem::Timed { track_id, sample }
@@ -1562,7 +1573,7 @@ pub(crate) async fn run_whep_on_probed_with_limits(
                         let active = Arc::clone(&active_sessions);
                         let ice = Arc::clone(&ice);
                         sessions.spawn(run_whep_session(
-                            a, trunk, session_cancel, active, ice,
+                            a, trunk, session_cancel, active, ice, signalling.establish_timeout,
                         ));
                     }
                     None => break,
@@ -1580,6 +1591,9 @@ pub(crate) async fn run_whep_on_probed_with_limits(
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
+
+    /// For the tests of the silence bound, which it never comes before.
+    const LONG_ESTABLISH_TIMEOUT: Duration = Duration::from_secs(600);
     use webrtc_runtime::media::MediaEvent;
 
     use crate::webrtc_session::Resource;
@@ -2098,6 +2112,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             cancel,
             Arc::clone(&active_sessions),
             Arc::default(),
+            LONG_ESTABLISH_TIMEOUT,
             silence_timeout,
         ));
 
@@ -2137,6 +2152,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             cancel,
             Arc::clone(&active_sessions),
             Arc::default(),
+            LONG_ESTABLISH_TIMEOUT,
             silence_timeout,
         ));
 
@@ -2173,6 +2189,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             cancel,
             Arc::clone(&active_sessions),
             Arc::default(),
+            LONG_ESTABLISH_TIMEOUT,
             silence_timeout,
         ));
 
@@ -2447,6 +2464,7 @@ m=audio 9 UDP/TLS/RTP/SAVPF 111\r\na=ice-ufrag:x\r\na=ice-pwd:xxxxxxxxxxxxxxxxxx
             cancel,
             Arc::clone(&active_sessions),
             Arc::default(),
+            LONG_ESTABLISH_TIMEOUT,
             silence_timeout,
         ));
 

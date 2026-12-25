@@ -560,6 +560,7 @@ rejects reload with a clear error — add/remove/list still work normally.
   "signalling_max_pending_requests": 256,
   "signalling_max_body_bytes": 65536,
   "signalling_read_timeout_secs": 10.0,
+  "signalling_establish_timeout_secs": 15.0,
   "max_http_body_bytes": 67108864,
   "max_inflight_fetches": 8,
   "live_event_queue_bytes": 33554432,
@@ -788,7 +789,8 @@ complete, runnable example.
   and Smooth wait; `max_http_body_bytes`, `max_inflight_fetches` and
   `live_event_queue_bytes` bound each pull input; `signalling_max_pending_requests`,
   `signalling_max_body_bytes` and `signalling_read_timeout_secs` bound WHIP and
-  WHEP signalling; connect/read timeouts on every ingest source
+  WHEP signalling, and `signalling_establish_timeout_secs` (15 s) an answered
+  session until its DTLS handshake completes; connect/read timeouts on every ingest source
   (`ingest_connect_timeout_secs`/`ingest_read_timeout_secs`); SRT inputs take
   `recv_buffer_bytes`, `reuse_address` and `reuse_port`; and a PES unit
   ceiling on every network TS source (`max_ingest_pes_unit_bytes`, default
