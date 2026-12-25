@@ -2,17 +2,18 @@
 //! once, the rest of an interval as one line with the number of each kind, and what is left when
 //! the pull ends as a last line. Counting is the caller's and unchanged.
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use broadcast_core::damage::{Damage, Severity};
 use broadcast_core::stage::Instant;
 
+use crate::repeat_log::RepeatCounts;
+
 type Kind = (&'static str, &'static str);
 
 #[derive(Default)]
 pub(crate) struct DamageLog {
-    pending: BTreeMap<Kind, u64>,
+    pending: RepeatCounts<Kind>,
     window_start: Option<Instant>,
     route: String,
     source: &'static str,
@@ -33,11 +34,9 @@ impl DamageLog {
         }
         self.window_start.get_or_insert(now);
         let kind = (damage.kind().name(), damage.severity().name());
-        if let Some(count) = self.pending.get_mut(&kind) {
-            *count = count.saturating_add(1);
+        if !self.pending.is_first(kind) {
             return;
         }
-        self.pending.insert(kind, 0);
         if damage.severity() == Severity::Degraded {
             tracing::warn!(
                 route = %route,
@@ -70,22 +69,19 @@ impl DamageLog {
     }
 
     fn summarise(&mut self, when: &'static str) {
-        let total: u64 = self.pending.values().sum();
-        if total == 0 {
+        let repeated = self.pending.take();
+        if repeated.is_empty() {
             return;
         }
+        let total: u64 = repeated.iter().map(|(_, count)| count).sum();
         let mut kinds = String::new();
         let mut degraded = false;
-        for (&(kind, severity), count) in &mut self.pending {
-            if *count == 0 {
-                continue;
-            }
+        for ((kind, severity), count) in repeated {
             degraded |= severity == Severity::Degraded.name();
             if !kinds.is_empty() {
                 kinds.push_str(", ");
             }
             kinds.push_str(&format!("{kind} ({severity}) x{count}"));
-            *count = 0;
         }
         if degraded {
             tracing::warn!(route = %self.route, source = self.source, when, total, %kinds, "input damage, more reports of kinds already logged");
