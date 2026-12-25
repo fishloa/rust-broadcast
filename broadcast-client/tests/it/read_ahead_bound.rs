@@ -639,3 +639,238 @@ fn answers_and_sender_reports_never_close_the_gate_of_an_rtsp_session() {
         assert!(!rig.paused, "{version}: bytes that are no media paused it");
     }
 }
+
+fn pid_of(packet: &[u8]) -> u16 {
+    u16::from_be_bytes([packet[1] & 0x1F, packet[2]])
+}
+
+/// The PIDs whose PES packets open with `stream_id`.
+fn pids_of_stream(ts: &[u8], stream_id: u8) -> Vec<u16> {
+    let mut pids: Vec<u16> = ts
+        .chunks(TS_PACKET)
+        .filter(|p| {
+            let payload = if p[3] & 0x20 != 0 {
+                5 + usize::from(p[4])
+            } else {
+                4
+            };
+            p[1] & 0x40 != 0
+                && p[3] & 0x10 != 0
+                && payload + 4 <= TS_PACKET
+                && p[payload..payload + 3] == [0, 0, 1]
+                && p[payload + 3] == stream_id
+        })
+        .map(pid_of)
+        .collect();
+    pids.sort_unstable();
+    pids.dedup();
+    pids
+}
+
+const VIDEO_STREAM_ID: u8 = 0xE0;
+const AUDIO_STREAM_ID: u8 = 0xC0;
+
+/// How far one track is behind.
+#[derive(Clone, Copy, Debug)]
+enum Behind {
+    Absent,
+    AbsentInTheFirstHalf,
+    AllAtTheEnd,
+}
+
+impl Behind {
+    const ALL: [Self; 3] = [Self::Absent, Self::AbsentInTheFirstHalf, Self::AllAtTheEnd];
+}
+
+fn without_audio(ts: &[u8], behind: Behind) -> Vec<u8> {
+    let audio = pids_of_stream(ts, AUDIO_STREAM_ID);
+    assert!(!audio.is_empty(), "the recording has audio");
+    let packets = ts.len() / TS_PACKET;
+    let mut kept = Vec::new();
+    let mut late = Vec::new();
+    for (n, packet) in ts.chunks(TS_PACKET).enumerate() {
+        if !audio.contains(&pid_of(packet)) {
+            kept.extend_from_slice(packet);
+            continue;
+        }
+        match behind {
+            Behind::Absent => {}
+            Behind::AbsentInTheFirstHalf if n >= packets / 2 => kept.extend_from_slice(packet),
+            Behind::AbsentInTheFirstHalf => {}
+            Behind::AllAtTheEnd => late.extend_from_slice(packet),
+        }
+    }
+    kept.extend(late);
+    kept
+}
+
+fn ts_http_of(cap: u64, body: Vec<u8>) -> Rig {
+    let mut body = Some(body);
+    Rig::new(
+        TS_URL,
+        limited(test_harness::client::config(), SourceKind::TsHttp, cap),
+        TS_CHUNK,
+        Box::new(move |_| body.take().unwrap_or_default()),
+    )
+}
+
+fn hls_separate_audio(cap: u64, audio_segments: usize, window: bool) -> Rig {
+    let recording = recording();
+    let audio_pids = pids_of_stream(&recording, AUDIO_STREAM_ID);
+    let video_pids = pids_of_stream(&recording, VIDEO_STREAM_ID);
+    let only = |keep: &[u16], drop: &[u16]| -> Vec<u8> {
+        recording
+            .chunks(TS_PACKET)
+            .filter(|p| keep.contains(&pid_of(p)) || !drop.contains(&pid_of(p)))
+            .flatten()
+            .copied()
+            .collect()
+    };
+    let video = only(&video_pids, &audio_pids);
+    let audio = only(&audio_pids, &video_pids);
+    let cut =
+        |bytes: &[u8]| -> Vec<Vec<u8>> { bytes.chunks(HLS_SEGMENT).map(<[u8]>::to_vec).collect() };
+    let (video, audio) = (cut(&video), cut(&audio));
+    let playlist = |count: usize| {
+        let mut text = String::from(
+            "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:6\n#EXT-X-PLAYLIST-TYPE:VOD\n",
+        );
+        for n in 0..count {
+            text.push_str(&format!("#EXTINF:5.000,\nseg{n}.ts\n"));
+        }
+        text.push_str("#EXT-X-ENDLIST\n");
+        text.into_bytes()
+    };
+    let master =
+        "#EXTM3U\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"English\",LANGUAGE=\"en\",\
+        DEFAULT=YES,AUTOSELECT=YES,URI=\"a/index.m3u8\"\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=800000,AUDIO=\"aud\"\nv/index.m3u8\n"
+            .as_bytes()
+            .to_vec();
+    let mut config = limited(test_harness::client::config(), SourceKind::Hls, cap);
+    config.auto_select_audio = true;
+    if !window {
+        config.max_inflight_segments = 1;
+    }
+    let (video_count, audio_count) = (video.len(), audio_segments.min(audio.len()));
+    Rig::new(
+        "http://origin.test/hls/master.m3u8",
+        config,
+        4 * 1024,
+        Box::new(move |url| {
+            let n = url
+                .rsplit("/seg")
+                .next()
+                .and_then(|n| n.trim_end_matches(".ts").parse::<usize>().ok());
+            match (n, url.contains("/a/"), url.contains("/v/")) {
+                (Some(n), true, _) => audio.get(n).cloned().unwrap_or_default(),
+                (Some(n), _, true) => video[n].clone(),
+                (None, true, _) => playlist(audio_count),
+                (None, _, true) => playlist(video_count),
+                _ => master.clone(),
+            }
+        }),
+    )
+}
+
+fn rtsp_without(version: &str, cap: u64, behind: Behind) -> Rig {
+    let (sdp, frames) = rtsp_script::fixture();
+    let config = crate::support::rtsp_host::quiet_config();
+    let config = if version == rtsp_script::V2 {
+        use broadcast_client::rtsp_version::{Rtsp2Settings, RtspVersionPolicy};
+        config.with_rtsp_version(RtspVersionPolicy::Rtsp2Only(Rtsp2Settings::preset(
+            broadcast_core::Profile::Device,
+        )))
+    } else {
+        config
+    };
+    let mut rig = Rig::new(
+        rtsp_script::URL,
+        limited(config, SourceKind::Rtsp, cap),
+        2 * 1024,
+        Box::new(|_| Vec::new()),
+    );
+    rig.rtsp = Some((version.to_string(), sdp));
+    while !rig.session_plays() {
+        rig.collect();
+        rig.send();
+    }
+    let channel_of = |frame: &Vec<u8>| frame[1];
+    let audio_channels: Vec<u8> = vec![2, 3];
+    let half = frames.len() / 2;
+    let mut media = Vec::new();
+    let mut late = Vec::new();
+    for (n, frame) in frames.iter().enumerate() {
+        if !audio_channels.contains(&channel_of(frame)) {
+            media.extend_from_slice(frame);
+            continue;
+        }
+        match behind {
+            Behind::Absent => {}
+            Behind::AbsentInTheFirstHalf if n >= half => media.extend_from_slice(frame),
+            Behind::AbsentInTheFirstHalf => {}
+            Behind::AllAtTheEnd => late.extend_from_slice(frame),
+        }
+    }
+    media.extend(late);
+    rig.media_from = rig.sending[0].bytes.len();
+    rig.sending[0].bytes.extend(media);
+    rig
+}
+
+fn lagging_sources() -> Vec<(String, Box<dyn Fn(u64) -> Rig>)> {
+    let mut sources: Vec<(String, Box<dyn Fn(u64) -> Rig>)> = Vec::new();
+    for behind in Behind::ALL {
+        sources.push((
+            format!("TS over HTTP, audio {behind:?}"),
+            Box::new(move |cap| ts_http_of(cap, without_audio(&recording(), behind))),
+        ));
+        for version in [V1, rtsp_script::V2] {
+            sources.push((
+                format!("{version}, audio {behind:?}"),
+                Box::new(move |cap| rtsp_without(version, cap, behind)),
+            ));
+        }
+    }
+    for (name, segments) in [("no segment", 0), ("two segments", 2)] {
+        for (window, mode) in [(false, "one request"), (true, "a window")] {
+            sources.push((
+                format!("HLS, separate audio with {name}, {mode}"),
+                Box::new(move |cap| hls_separate_audio(cap, segments, window)),
+            ));
+        }
+    }
+    sources
+}
+
+/// One track that is behind, or has no samples for long, neither raises the unplayed bytes above
+/// the limit and the units in flight nor leaves the reader paused for ever.
+#[test]
+fn a_track_that_is_behind_or_silent_does_not_break_the_bound_or_pause_for_ever() {
+    for (name, open) in lagging_sources() {
+        let mut unpaced = open(u64::MAX / 2);
+        for _ in 0..PLAY_STEPS {
+            unpaced.play();
+        }
+        let all = unpaced.samples;
+        assert!(all > 0, "{name}: nothing was played");
+        for cap in [20 * 1024, 64 * 1024, 128 * 1024] {
+            let mut rig = open(cap);
+            for _ in 0..PLAY_STEPS {
+                rig.play();
+            }
+            let bound = usize::try_from(cap).unwrap() + rig.unit;
+            eprintln!(
+                "LAG,{name},{cap},{},{bound},{},{}",
+                rig.peak, rig.samples, rig.paused
+            );
+            assert!(
+                rig.peak <= bound,
+                "{name}, limit {cap}: {} over {bound}",
+                rig.peak
+            );
+            assert!(!rig.paused, "{name}, limit {cap}: paused at the end");
+            assert_eq!(rig.samples, all, "{name}, limit {cap}: not read out");
+        }
+    }
+}
