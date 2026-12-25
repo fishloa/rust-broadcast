@@ -61,7 +61,7 @@
 //! [`Sender::poll`], performs it, and hands the outcome to
 //! [`Sender::on_response`] or [`Sender::on_failure`].
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
 use broadcast_auth::{Authenticator, Credentials, RequestContext};
@@ -932,7 +932,7 @@ impl Sender {
         let name = self.next_name("init", INIT_EXTENSION);
         self.current_map = Some(name.clone());
         if self.config.dash.is_some() {
-            let live: Vec<&String> = self
+            let live: HashSet<&String> = self
                 .window
                 .iter()
                 .filter_map(|e| e.map.as_ref())
