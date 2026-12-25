@@ -533,6 +533,11 @@ pub(crate) fn report_driver_progress<S: media_plane::ingress::IngestSession>(
 #[derive(Default)]
 pub struct DriverProgress {
     published: std::collections::HashSet<media_plane::ingress::ProgramId>,
+    /// The `Trunk` each published program was published with.
+    trunks: std::collections::HashMap<
+        media_plane::ingress::ProgramId,
+        std::sync::Arc<media_plane::Trunk>,
+    >,
     segmenters: std::collections::HashMap<
         media_plane::ingress::ProgramId,
         media_plane::segmenter::program::ProgramSegmenter,
@@ -544,6 +549,49 @@ impl DriverProgress {
     /// Fresh, empty state for a new connection attempt.
     pub fn new() -> Self {
         DriverProgress::default()
+    }
+
+    /// Finish and take off the route every program `driver` no longer holds
+    /// the published `Trunk` of: one that lost its last track, and then its
+    /// place to a new program (`media_plane::ingress`, `max_programs`).
+    fn retire_displaced<S: media_plane::ingress::IngestSession>(
+        &mut self,
+        driver: &media_plane::ingress::IngestDriver<S>,
+        route_handle: &crate::route::RouteHandle,
+    ) {
+        let displaced: Vec<_> = self
+            .trunks
+            .extract_if(|program, trunk| {
+                !driver
+                    .trunk(*program)
+                    .is_some_and(|held| std::sync::Arc::ptr_eq(held, trunk))
+            })
+            .collect();
+        for (program, trunk) in displaced {
+            if let Some(segmenter) = self.segmenters.remove(&program) {
+                segment::finish_segmenter(segmenter, program, &trunk, route_handle, driver.now());
+            }
+            self.published.remove(&program);
+            route_handle.retire_program(program, &trunk);
+            tracing::debug!(
+                route = route_handle.name(),
+                program = program.get(),
+                "a program with no track left gave its place to a new one"
+            );
+        }
+    }
+
+    fn note_published<S: media_plane::ingress::IngestSession>(
+        &mut self,
+        driver: &media_plane::ingress::IngestDriver<S>,
+    ) {
+        for program in driver.programs() {
+            if let Some(trunk) = driver.trunk(program) {
+                self.trunks
+                    .entry(program)
+                    .or_insert_with(|| std::sync::Arc::clone(trunk));
+            }
+        }
     }
 }
 
@@ -574,6 +622,7 @@ pub async fn advance_route<S: media_plane::ingress::IngestSession>(
     state: &mut DriverProgress,
 ) {
     let now = driver.now();
+    state.retire_displaced(driver, route_handle);
     for (program, damage) in report_driver_progress(driver, route_handle, &mut state.published) {
         state.damage.note(
             route_handle.name(),
@@ -583,6 +632,7 @@ pub async fn advance_route<S: media_plane::ingress::IngestSession>(
             now,
         );
     }
+    state.note_published(driver);
     state.damage.tick(now, route_handle.damage_log_interval());
     while segment::drive_program_segmenters(driver, route_handle, &mut state.segmenters) {
         tokio::task::yield_now().await;

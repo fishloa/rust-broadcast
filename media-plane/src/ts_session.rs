@@ -160,6 +160,20 @@ pub struct TsSessionLimits {
 /// queues `NewProgram`, `Established`, then the held samples of the declared
 /// tracks. The track set is closed there: a later `TrackAdded` is ignored
 /// and its samples are dropped.
+///
+/// # A programme that loses its last track
+///
+/// Its track state is released at once, and only its [`ProgramId`] is
+/// remembered, so the same `program_number` coming back is the same programme
+/// under the same id (a `program_number` has 16 bits, which bounds what is
+/// remembered). Nothing is announced yet: a PMT change, an encoder restart or
+/// a PAT that omits the programme for one repeat takes the tracks away for a
+/// moment only, and a host must not see its route end for that. The loss is
+/// announced, as a [`SessionEvent::TracksChanged`] with no track, just ahead
+/// of the next [`SessionEvent::NewProgram`], which is when an
+/// [`IngestDriver`](crate::ingress::IngestDriver) may need the room. A
+/// programme that returns after that is announced with a repeated
+/// `NewProgram`.
 pub struct ProgramTracker {
     held_limits: HeldLimits,
     /// Samples for announced-but-not-yet-programmed tracks, oldest first.
@@ -172,8 +186,14 @@ pub struct ProgramTracker {
     /// across processes, so a URL for a program survives a restart.
     resolving: BTreeMap<Option<ProgramNumber>, Vec<TrackSpec>>,
     resolved_once: bool,
-    /// Resolved programs keyed by `program_number`.
-    programs: BTreeMap<Option<ProgramNumber>, PerProgram>,
+    /// The `program_number` of every track in `resolving`.
+    resolving_numbers: HashMap<TrackId, Option<ProgramNumber>>,
+    /// Announced programs; see "A programme that loses its last track".
+    programs: HashMap<ProgramId, PerProgram>,
+    /// Every id ever given to a `program_number`, kept for its return.
+    program_ids: HashMap<Option<ProgramNumber>, ProgramId>,
+    /// Announced programs with no track left, whose loss is not announced.
+    emptied: HashSet<ProgramId>,
     /// Reverse map: `track_id → ProgramId` (for `Sample` routing).
     track_program: HashMap<TrackId, ProgramId>,
     /// Programs whose track set changed since last `TracksResolved`.
@@ -186,7 +206,7 @@ pub struct ProgramTracker {
 }
 
 struct PerProgram {
-    program_id: ProgramId,
+    number: Option<ProgramNumber>,
     /// Complete current track specs for this program, keyed by `track_id`.
     track_specs: BTreeMap<TrackId, TrackSpec>,
 }
@@ -202,7 +222,10 @@ impl ProgramTracker {
             pending: VecDeque::from(vec![SessionEvent::Established]),
             resolving: BTreeMap::new(),
             resolved_once: false,
-            programs: BTreeMap::new(),
+            resolving_numbers: HashMap::new(),
+            programs: HashMap::new(),
+            program_ids: HashMap::new(),
+            emptied: HashSet::new(),
             track_program: HashMap::new(),
             changed: HashSet::new(),
             next_program_id: 0,
@@ -275,11 +298,14 @@ impl ProgramTracker {
             // Issue #781 + #906: a track declared after initial
             // resolution joins its program_number's program.
             let program = self.find_or_create_program(pn);
-            self.track_specs_for_program(program)
-                .insert(spec.track_id, spec.clone());
             self.track_program.insert(spec.track_id, program);
+            if let Some(prog) = self.programs.get_mut(&program) {
+                prog.track_specs.insert(spec.track_id, spec);
+            }
+            self.emptied.remove(&program);
             self.changed.insert(program);
         } else {
+            self.resolving_numbers.insert(spec.track_id, pn);
             self.resolving.entry(pn).or_default().push(spec);
         }
     }
@@ -290,22 +316,21 @@ impl ProgramTracker {
         if !self.resolved_once {
             if !self.resolving.is_empty() {
                 self.resolved_once = true;
-                let groups: Vec<_> = std::mem::take(&mut self.resolving).into_iter().collect();
-                for (pn, tracks) in groups {
+                self.resolving_numbers = HashMap::new();
+                for (pn, tracks) in std::mem::take(&mut self.resolving) {
                     if tracks.is_empty() {
                         continue;
                     }
-                    let program = ProgramId::new(self.next_program_id);
-                    self.next_program_id += 1;
+                    let program = self.program_id(pn);
                     let mut track_specs = BTreeMap::new();
                     for spec in &tracks {
                         self.track_program.insert(spec.track_id, program);
                         track_specs.insert(spec.track_id, spec.clone());
                     }
                     self.programs.insert(
-                        pn,
+                        program,
                         PerProgram {
-                            program_id: program,
+                            number: pn,
                             track_specs,
                         },
                     );
@@ -330,19 +355,26 @@ impl ProgramTracker {
         } else {
             // Mid-stream TracksResolved: only emit TracksChanged for
             // programs whose track set actually changed.
-            let dirty = std::mem::take(&mut self.changed);
-            for prog in self.programs.values() {
-                if !dirty.contains(&prog.program_id) {
-                    continue;
-                }
-                let tracks: Vec<TrackSpec> = prog.track_specs.values().cloned().collect();
-                if !tracks.is_empty() {
-                    self.pending.push_back(SessionEvent::TracksChanged {
-                        program: prog.program_id,
-                        tracks,
-                    });
-                }
+            let mut dirty: Vec<_> = std::mem::take(&mut self.changed)
+                .into_iter()
+                .filter_map(|program| {
+                    let prog = self.programs.get(&program)?;
+                    (!prog.track_specs.is_empty()).then_some((prog.number, program))
+                })
+                .collect();
+            dirty.sort_unstable();
+            for (_, program) in dirty {
+                self.announce_tracks(program);
             }
+        }
+    }
+
+    fn announce_tracks(&mut self, program: ProgramId) {
+        if let Some(prog) = self.programs.get(&program) {
+            self.pending.push_back(SessionEvent::TracksChanged {
+                program,
+                tracks: prog.track_specs.values().cloned().collect(),
+            });
         }
     }
 
@@ -360,22 +392,23 @@ impl ProgramTracker {
                 sample,
             });
         } else if !self.resolved_once
-            && (self.deferred
-                || self
-                    .resolving
-                    .values()
-                    .any(|specs| specs.iter().any(|s| s.track_id == track_id)))
+            && (self.deferred || self.resolving_numbers.contains_key(&track_id))
         {
             self.hold(track_id, sample);
         }
     }
 
     /// A mid-stream PMT version bump dropped a previously-live PID
-    /// (issue #774): stop routing samples for it.
+    /// (issue #774): stop routing samples for it. The programme's last one
+    /// releases its state; see "A programme that loses its last track".
     pub fn track_removed(&mut self, track_id: TrackId) {
         if let Some(program) = self.track_program.remove(&track_id) {
-            if let Some(prog) = self.program_for_program_id_mut(program) {
+            if let Some(prog) = self.programs.get_mut(&program) {
                 prog.track_specs.remove(&track_id);
+                if prog.track_specs.is_empty() {
+                    prog.track_specs = BTreeMap::new();
+                    self.emptied.insert(program);
+                }
             }
             self.changed.insert(program);
         }
@@ -391,19 +424,16 @@ impl ProgramTracker {
         let track_id = spec.track_id;
         if self.resolved_once {
             if let Some(&program) = self.track_program.get(&track_id)
-                && let Some(prog) = self.program_for_program_id_mut(program)
+                && let Some(prog) = self.programs.get_mut(&program)
             {
                 prog.track_specs.insert(track_id, spec);
-                let mut tracks: Vec<TrackSpec> = prog.track_specs.values().cloned().collect();
-                tracks.sort_by_key(|t| t.track_id);
-                self.pending
-                    .push_back(SessionEvent::TracksChanged { program, tracks });
+                self.announce_tracks(program);
             }
-        } else if let Some(buffered) = self
-            .resolving
-            .values_mut()
-            .flat_map(|specs| specs.iter_mut())
-            .find(|s| s.track_id == track_id)
+        } else if let Some(number) = self.resolving_numbers.get(&track_id)
+            && let Some(buffered) = self
+                .resolving
+                .get_mut(number)
+                .and_then(|specs| specs.iter_mut().find(|s| s.track_id == track_id))
         {
             *buffered = spec;
         }
@@ -436,38 +466,45 @@ impl ProgramTracker {
         }
     }
 
-    /// Find or create the `ProgramId` for a given `program_number`.
-    fn find_or_create_program(&mut self, pn: Option<ProgramNumber>) -> ProgramId {
-        if let Some(prog) = self.programs.get(&pn) {
-            return prog.program_id;
+    /// The id of `number`, the one it had before if it was ever announced.
+    fn program_id(&mut self, number: Option<ProgramNumber>) -> ProgramId {
+        *self.program_ids.entry(number).or_insert_with(|| {
+            let program = ProgramId::new(self.next_program_id);
+            self.next_program_id += 1;
+            program
+        })
+    }
+
+    /// The announced programme of `number`, announcing it (after the
+    /// programmes that lost their last track) when it is not.
+    fn find_or_create_program(&mut self, number: Option<ProgramNumber>) -> ProgramId {
+        let program = self.program_id(number);
+        if !self.programs.contains_key(&program) {
+            self.announce_emptied();
+            self.programs.insert(
+                program,
+                PerProgram {
+                    number,
+                    track_specs: BTreeMap::new(),
+                },
+            );
+            self.pending.push_back(SessionEvent::NewProgram {
+                program,
+                tracks: Vec::new(),
+            });
         }
-        let program = ProgramId::new(self.next_program_id);
-        self.next_program_id += 1;
-        self.programs.insert(
-            pn,
-            PerProgram {
-                program_id: program,
-                track_specs: BTreeMap::new(),
-            },
-        );
-        // Mid-stream NewProgram — emitted before any TracksChanged so the
-        // driver can mint a Trunk.
-        self.pending.push_back(SessionEvent::NewProgram {
-            program,
-            tracks: Vec::new(),
-        });
         program
     }
 
-    fn track_specs_for_program(&mut self, program: ProgramId) -> &mut BTreeMap<TrackId, TrackSpec> {
-        &mut self
-            .program_for_program_id_mut(program)
-            .expect("program must exist")
-            .track_specs
-    }
-
-    fn program_for_program_id_mut(&mut self, program: ProgramId) -> Option<&mut PerProgram> {
-        self.programs.values_mut().find(|p| p.program_id == program)
+    /// Announces and forgets every programme with no track left.
+    fn announce_emptied(&mut self) {
+        let mut emptied: Vec<_> = self.emptied.drain().collect();
+        emptied.sort_unstable();
+        for program in emptied {
+            self.announce_tracks(program);
+            self.programs.remove(&program);
+            self.changed.remove(&program);
+        }
     }
 }
 
@@ -1805,6 +1842,68 @@ mod tests {
         assert!(
             tracker.poll().is_none(),
             "a removed track's samples must no longer be routed"
+        );
+    }
+
+    fn numbered(track: u32, number: u16) -> TrackSpec {
+        let mut spec = track_spec(TrackId::new(track));
+        spec.program_number = Some(ProgramNumber::new(number));
+        spec
+    }
+
+    fn drained(tracker: &mut ProgramTracker) -> Vec<(&'static str, u32, usize)> {
+        std::iter::from_fn(|| tracker.poll())
+            .filter_map(|event| match event {
+                SessionEvent::NewProgram { program, tracks } => {
+                    Some(("new", program.get(), tracks.len()))
+                }
+                SessionEvent::TracksChanged { program, tracks } => {
+                    Some(("tracks", program.get(), tracks.len()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// #5188: a programme whose tracks go and come back announces its new
+    /// track set and nothing else.
+    #[test]
+    fn a_programme_whose_tracks_return_is_the_same_programme() {
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
+        tracker.track_added(numbered(1, 100));
+        tracker.tracks_resolved();
+        assert_eq!(drained(&mut tracker), [("new", 0, 1)]);
+
+        tracker.track_removed(TrackId::new(1));
+        tracker.tracks_resolved();
+        assert_eq!(drained(&mut tracker), [], "the loss is not announced yet");
+        tracker.track_added(numbered(2, 100));
+        tracker.tracks_resolved();
+        assert_eq!(drained(&mut tracker), [("tracks", 0, 1)]);
+    }
+
+    /// #5188: the loss is announced ahead of the next new programme, and the
+    /// number that returns after that has the id it had.
+    #[test]
+    fn a_renumbered_programme_gives_way_and_returns_under_its_id() {
+        let mut tracker = ProgramTracker::new(crate::ts_session::test_support::held_limits());
+        tracker.track_added(numbered(1, 100));
+        tracker.tracks_resolved();
+        drained(&mut tracker);
+
+        tracker.track_removed(TrackId::new(1));
+        tracker.track_added(numbered(2, 200));
+        tracker.tracks_resolved();
+        assert_eq!(
+            drained(&mut tracker),
+            [("tracks", 0, 0), ("new", 1, 0), ("tracks", 1, 1)]
+        );
+        tracker.track_removed(TrackId::new(2));
+        tracker.track_added(numbered(3, 100));
+        tracker.tracks_resolved();
+        assert_eq!(
+            drained(&mut tracker),
+            [("tracks", 1, 0), ("new", 0, 0), ("tracks", 0, 1)]
         );
     }
 

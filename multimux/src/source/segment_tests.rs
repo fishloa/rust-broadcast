@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::convert::Infallible;
+use std::sync::Arc;
 use std::time::Duration;
 
 use broadcast_core::ids::TrackId;
@@ -25,8 +26,8 @@ use media_plane::ingress::ProgramId;
 use media_plane::segmenter::ProgramSegmenter;
 
 use crate::route::{RouteConfig, RouteHandle};
-use crate::source::report_driver_progress;
 use crate::source::segment::{apply_segmenter_events, drive_program_segmenters};
+use crate::source::{advance_route, report_driver_progress};
 use crate::testutil::{rendered_line, rendered_total};
 
 /// Render `route`'s current LL-HLS media playlist synchronously — the exact
@@ -2196,4 +2197,104 @@ fn server_pump_batch_items() -> u32 {
     .pump_batch_items
     .get();
     u32::try_from(items).expect("the Server pump batch fits u32")
+}
+
+/// Hands the driver exactly the events it is fed.
+struct ReplaySession(VecDeque<SessionEvent>);
+
+impl Stage for ReplaySession {
+    type In<'a> = Vec<SessionEvent>;
+    type Out = SessionEvent;
+    type Error = Infallible;
+
+    fn demand(&self) -> Demand {
+        Demand::Next {
+            hint: crate::source::INGEST_DEMAND_BYTES,
+        }
+    }
+
+    fn feed(&mut self, input: Vec<SessionEvent>, _now: Instant) -> Result<(), Infallible> {
+        self.0.extend(input);
+        Ok(())
+    }
+
+    fn poll(&mut self) -> Option<SessionEvent> {
+        self.0.pop_front()
+    }
+
+    fn finish(&mut self) -> Result<(), Infallible> {
+        Ok(())
+    }
+}
+
+impl IngestSession for ReplaySession {
+    type Request = bytes::Bytes;
+}
+
+/// #5188: a program displaced by a new one leaves the route with its last
+/// samples segmented, and numbers on from there when it returns.
+#[tokio::test]
+async fn a_displaced_program_leaves_the_route_and_numbers_on_when_it_returns() {
+    let route = RouteHandle::new(
+        RouteConfig::default()
+            .with_target_duration(Duration::from_secs(1))
+            .with_part_target(Duration::from_millis(250))
+            .with_window_segments(8),
+    );
+    let mut driver = IngestDriver::new(
+        ReplaySession(VecDeque::from([SessionEvent::Established])),
+        crate::source::base_ingest_config(handshake())
+            .with_trunk(trunk_config())
+            .with_max_programs(std::num::NonZeroUsize::MIN),
+    );
+    let mut progress = crate::source::DriverProgress::new();
+    let announce = |program: u32| SessionEvent::NewProgram {
+        program: ProgramId::new(program),
+        tracks: vec![track_spec(TrackId::new(1))],
+    };
+    let frames = |program: u32, range: std::ops::Range<u32>| {
+        range.map(move |i| SessionEvent::Sample {
+            program: ProgramId::new(program),
+            track_id: TrackId::new(1),
+            retention: media_plane::trunk::RetentionClass::Timed,
+            sample: sample_at(i, i.is_multiple_of(30)),
+        })
+    };
+    let lose = |program: u32| SessionEvent::TracksChanged {
+        program: ProgramId::new(program),
+        tracks: Vec::new(),
+    };
+    let next_sequence = |program: u32| {
+        route
+            .ll_hls(ProgramId::new(program))
+            .expect("on the route")
+            .next_media_sequence()
+            .value()
+    };
+
+    let first = std::iter::once(announce(0)).chain(frames(0, 0..45));
+    driver.feed(first.collect(), Instant::ZERO);
+    advance_route(&mut driver, &route, &mut progress).await;
+    let displaced = Arc::clone(driver.trunk(ProgramId::new(0)).expect("admitted"));
+    let segments = displaced.segment_len();
+    let shown = next_sequence(0);
+
+    let renumbered = frames(0, 45..90)
+        .chain([lose(0), announce(1)])
+        .chain(frames(1, 0..45));
+    driver.feed(renumbered.collect(), Instant::ZERO);
+    advance_route(&mut driver, &route, &mut progress).await;
+    assert!(displaced.segment_len() > segments, "the tail is segmented");
+    assert!(route.serving(ProgramId::new(0)).is_none());
+    assert!(next_sequence(1) > 1, "the new program is segmented");
+
+    let returned = [lose(1), announce(0)].into_iter().chain(frames(0, 0..45));
+    driver.feed(returned.collect(), Instant::ZERO);
+    advance_route(&mut driver, &route, &mut progress).await;
+    assert!(route.serving(ProgramId::new(1)).is_none());
+    assert!(
+        next_sequence(0) > shown,
+        "{} must follow {shown}",
+        next_sequence(0)
+    );
 }
