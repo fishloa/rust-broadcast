@@ -103,6 +103,7 @@ pub struct SegmentHandle {
     rep_id: String,
     skip: bool,
     buf: Vec<u8>,
+    scanned: usize,
 }
 
 /// The limits a DASH-IF ingest host enforces on what a publisher sends. The
@@ -578,6 +579,7 @@ impl DashifIngestSession {
             rep_id: rep_id.to_string(),
             skip: disp == super::SegmentDisposition::Duplicate,
             buf: Vec::new(),
+            scanned: 0,
         })
     }
 
@@ -595,36 +597,16 @@ impl DashifIngestSession {
         if handle.skip {
             // Swallow complete box groups (detect lmsg on a leading styp) but
             // emit nothing.
-            loop {
-                let mut end = None;
-                for step in isobmff::BoxIter::new(&handle.buf) {
-                    let Ok(bx) = step else { break };
-                    if bx.header.box_type.is(&isobmff::segments::MDAT) {
-                        end = Some(bx.end);
-                        break;
-                    }
-                }
-                match end {
-                    Some(e) => {
-                        self.detect_styp_lmsg(&handle.rep_id, &handle.buf[..e]);
-                        handle.buf.drain(..e);
-                    }
-                    None => break,
-                }
+            while let Some(e) = next_group_end(handle) {
+                self.detect_styp_lmsg(&handle.rep_id, &handle.buf[..e]);
+                handle.buf.drain(..e);
+                handle.scanned = 0;
             }
             return Ok(());
         }
 
         loop {
-            let mut end = None;
-            for step in isobmff::BoxIter::new(&handle.buf) {
-                let Ok(bx) = step else { break };
-                if bx.header.box_type.is(&isobmff::segments::MDAT) {
-                    end = Some(bx.end);
-                    break;
-                }
-            }
-            let Some(e) = end else {
+            let Some(e) = next_group_end(handle) else {
                 break;
             };
 
@@ -670,6 +652,7 @@ impl DashifIngestSession {
             }
 
             handle.buf.drain(..e);
+            handle.scanned = 0;
         }
 
         Ok(())
@@ -736,6 +719,28 @@ impl DashifIngestSession {
 
 fn truncated_segment(what: &'static str) -> Damage {
     Damage::new(DamageKind::InputTruncated, Severity::Degraded, what)
+}
+
+/// The end of the next complete `mdat` group in the handle's buffer, resuming
+/// where the last call stopped. A box other than `mdat` that runs to the end
+/// of the buffer (`size` 0) is never passed, as it never ends.
+fn next_group_end(handle: &mut SegmentHandle) -> Option<usize> {
+    let base = handle.scanned;
+    let mut scanned = base;
+    let mut end = None;
+    for step in isobmff::BoxIter::new(&handle.buf[base..]) {
+        let Ok(bx) = step else { break };
+        if bx.header.box_type.is(&isobmff::segments::MDAT) {
+            end = Some(base + bx.end);
+            break;
+        }
+        if bx.header.size == 0 {
+            break;
+        }
+        scanned = base + bx.end;
+    }
+    handle.scanned = scanned;
+    end
 }
 
 fn skipped_track(skipped: &SkippedTrack) -> Damage {
@@ -849,6 +854,57 @@ mod tests {
             v.extend_from_slice(*b);
         }
         v
+    }
+
+    use super::{SegmentHandle, next_group_end};
+
+    const FREE_BOX: [u8; 8] = [0, 0, 0, 8, b'f', b'r', b'e', b'e'];
+    const FRAME: usize = 16 * 1024;
+
+    fn handle() -> SegmentHandle {
+        SegmentHandle {
+            rep_id: "1".to_string(),
+            skip: false,
+            buf: Vec::new(),
+            scanned: 0,
+        }
+    }
+
+    /// Each frame is walked from where the last one stopped: after every
+    /// frame the scanned mark sits at the end of the last whole box.
+    #[test]
+    fn a_frame_is_scanned_from_where_the_last_one_stopped() {
+        const FRAMES: usize = 64;
+        const CUT: usize = 3;
+        let mut h = handle();
+        let boxes: Vec<u8> = FREE_BOX
+            .iter()
+            .copied()
+            .cycle()
+            .take(FRAME * FRAMES + CUT)
+            .collect();
+        let mut at = 0;
+        while at < boxes.len() {
+            let end = (at + FRAME).min(boxes.len());
+            h.buf.extend_from_slice(&boxes[at..end]);
+            at = end;
+            assert!(next_group_end(&mut h).is_none());
+            assert_eq!(h.scanned, h.buf.len() / FREE_BOX.len() * FREE_BOX.len());
+        }
+        let mut mdat = vec![0, 0, 0, 8, b'm', b'd', b'a', b't'];
+        h.buf.extend_from_slice(&FREE_BOX[CUT..]);
+        h.buf.append(&mut mdat);
+        assert_eq!(next_group_end(&mut h), Some(h.buf.len()));
+    }
+
+    #[test]
+    fn a_box_that_never_ends_is_not_passed() {
+        let mut h = handle();
+        h.buf.extend_from_slice(&FREE_BOX);
+        h.buf
+            .extend_from_slice(&[0, 0, 0, 0, b'f', b'r', b'e', b'e', 1, 2, 3]);
+        assert!(next_group_end(&mut h).is_none());
+        assert_eq!(h.scanned, FREE_BOX.len());
     }
 
     #[test]

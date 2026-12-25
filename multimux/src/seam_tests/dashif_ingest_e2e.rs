@@ -1027,10 +1027,7 @@ async fn http2_resets_around_the_start_of_a_segment_never_lock_the_representatio
             Ok::<_, std::io::Error>(Bytes::from_static(&[0u8; 10]))
         })
         .chain(futures_util::stream::pending());
-        let request = h2
-            .put(&url)
-            .body(reqwest::Body::wrap_stream(stream))
-            .send();
+        let request = h2.put(&url).body(reqwest::Body::wrap_stream(stream)).send();
         let _ = tokio::time::timeout(Duration::from_micros(round % SPREAD_MICROS), request).await;
     }
     let deadline = tokio::time::Instant::now() + SETTLE;
@@ -1043,7 +1040,10 @@ async fn http2_resets_around_the_start_of_a_segment_never_lock_the_representatio
             break;
         }
         assert_eq!(st, 409, "only the in-progress conflict may delay this");
-        assert!(tokio::time::Instant::now() < deadline, "representation stuck");
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "representation stuck"
+        );
         tokio::task::yield_now().await;
     }
 }

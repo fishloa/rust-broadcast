@@ -576,11 +576,7 @@ pub async fn run_dashif_ingest(
                         .await;
                     let _ = resp.send(result);
                 }
-                Job::Begin {
-                    kind,
-                    upload,
-                    resp,
-                } => {
+                Job::Begin { kind, upload, resp } => {
                     let rep_id = match &kind {
                         dash_runtime::ingest::ObjectKind::Segment {
                             representation_id, ..
@@ -1261,7 +1257,9 @@ mod tests {
     fn apply(open: &mut Uploads<()>, job: Job) {
         match job {
             Job::Begin { kind, upload, resp } => {
-                let dash_runtime::ingest::ObjectKind::Segment { representation_id, .. } = kind
+                let dash_runtime::ingest::ObjectKind::Segment {
+                    representation_id, ..
+                } = kind
                 else {
                     panic!("a segment");
                 };
