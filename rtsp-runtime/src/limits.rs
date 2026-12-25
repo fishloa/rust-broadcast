@@ -56,6 +56,16 @@ const RTSP_MAX_DRAIN_ITEMS_SERVER: usize = 256;
 /// Headend: the largest read batch.
 const RTSP_MAX_DRAIN_ITEMS_HEADEND: usize = 1024;
 
+/// Embedded: an SDP of a few media sections, 20 times the 3 KiB a real one of that size takes.
+const RTSP_MAX_SDP_BYTES_EMBEDDED: usize = 64 << 10;
+/// Device: 20 times a big SDP of a few media sections with long `sprop-parameter-sets` and MPEG-4 `config`
+/// strings (the largest fixture is 502 bytes, a dozen sections about 12 KiB).
+const RTSP_MAX_SDP_BYTES_DEVICE: usize = 256 << 10;
+/// Server: the same.
+const RTSP_MAX_SDP_BYTES_SERVER: usize = 256 << 10;
+/// Headend: many ST 2110 essences, 20 times 50 KiB.
+const RTSP_MAX_SDP_BYTES_HEADEND: usize = 1 << 20;
+
 /// Embedded: one stale nonce retry. No run-time cost: a timing or retry count.
 const RTSP_MAX_AUTH_RETRIES_EMBEDDED: u8 = 1;
 /// Device: a challenge and its refresh.
@@ -98,6 +108,10 @@ pub struct RtspLimits {
     pub max_pending_media_frames: usize,
     /// Most items one `drain_inbound` call consumes from the socket.
     pub max_drain_items: usize,
+    /// Longest SDP body read (`DESCRIBE` answer): a longer one is [`Error::InvalidSdp`] with
+    /// [`SdpParseError::TooLarge`](crate::error::SdpParseError::TooLarge), before any of it is parsed, so
+    /// what one SDP can cost in memory and time is bounded by this.
+    pub max_sdp_bytes: usize,
     /// Most replays of one request a client signs after a `401`: the first answers the
     /// challenge, each further one a `stale=true` nonce refresh; a server that keeps answering
     /// stale then has its `401` reach the caller. Zero never replays.
@@ -115,6 +129,12 @@ impl RtspLimits {
             max_head_bytes: RTSP_MAX_HEAD_BYTES,
             max_message_bytes: RTSP_MAX_MESSAGE_BYTES,
             max_inbound_bytes: RTSP_MAX_INBOUND_BYTES,
+            max_sdp_bytes: profile.select(
+                RTSP_MAX_SDP_BYTES_EMBEDDED,
+                RTSP_MAX_SDP_BYTES_DEVICE,
+                RTSP_MAX_SDP_BYTES_SERVER,
+                RTSP_MAX_SDP_BYTES_HEADEND,
+            ),
             max_pending_requests: profile.select(
                 RTSP_MAX_PENDING_REQUESTS_EMBEDDED,
                 RTSP_MAX_PENDING_REQUESTS_DEVICE,
@@ -178,6 +198,13 @@ impl RtspLimits {
     #[must_use]
     pub const fn with_max_inbound_bytes(mut self, max_inbound_bytes: usize) -> Self {
         self.max_inbound_bytes = max_inbound_bytes;
+        self
+    }
+
+    /// Replace [`Self::max_sdp_bytes`].
+    #[must_use]
+    pub const fn with_max_sdp_bytes(mut self, max_sdp_bytes: usize) -> Self {
+        self.max_sdp_bytes = max_sdp_bytes;
         self
     }
 
@@ -245,6 +272,7 @@ impl RtspLimits {
         nonzero(self.max_head_bytes, "max_head_bytes")?;
         nonzero(self.max_message_bytes, "max_message_bytes")?;
         nonzero(self.max_inbound_bytes, "max_inbound_bytes")?;
+        nonzero(self.max_sdp_bytes, "max_sdp_bytes")?;
         nonzero(self.max_pending_requests, "max_pending_requests")?;
         nonzero(self.max_session_warnings, "max_session_warnings")?;
         nonzero(self.max_pending_media_frames, "max_pending_media_frames")?;

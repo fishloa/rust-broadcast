@@ -98,9 +98,15 @@ fn note_skipped(
     }
 }
 
-fn declared(sdp: &str, max_tracks: usize, ports: &[u16]) -> Result<Sections, Error> {
+fn declared(
+    sdp: &str,
+    max_tracks: usize,
+    max_sdp_bytes: usize,
+    ports: &[u16],
+) -> Result<Sections, Error> {
     let invalid = Error::InvalidConfig(crate::error::ConfigField::UdpSdp);
-    let session = rtsp_runtime::sdp::SdpDescription::parse(sdp).map_err(|_| invalid.clone())?;
+    let session = rtsp_runtime::sdp::SdpDescription::parse_limited(sdp, max_sdp_bytes)
+        .map_err(|_| invalid.clone())?;
     let Some(&default_port) = ports.first() else {
         return Err(invalid);
     };
@@ -242,13 +248,14 @@ impl SdpRtp {
         sdp: &str,
         limits: RtpStreamLimits,
         max_tracks: usize,
+        max_sdp_bytes: usize,
         ports: &[u16],
     ) -> Result<Self, Error> {
         let Sections {
             fed: tracks,
             skipped,
             skipped_more,
-        } = declared(sdp, max_tracks, ports)?;
+        } = declared(sdp, max_tracks, max_sdp_bytes, ports)?;
         Ok(Self {
             depa: depacketiser(&tracks, limits),
             limits,
@@ -439,6 +446,7 @@ mod tests {
     use rtp_packet::Ssrc;
 
     const SPROP: &str = "Z0IAKeKQFAe2AtwEBAaQeJEV,aM48gA==";
+    const MAX_SDP_BYTES: usize = crate::test_support::DEFAULT_RTSP_LIMITS.max_sdp_bytes;
     const VIDEO_PORT: u16 = 5004;
     const AUDIO_PORT: u16 = 5006;
 
@@ -471,7 +479,8 @@ mod tests {
         text.push_str(&format!(
             "m=video {VIDEO_PORT} RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\n"
         ));
-        let mut sdp_rtp = SdpRtp::new(&text, limits(), MAX_TRACKS, &[VIDEO_PORT]).expect("sdp");
+        let mut sdp_rtp =
+            SdpRtp::new(&text, limits(), MAX_TRACKS, MAX_SDP_BYTES, &[VIDEO_PORT]).expect("sdp");
         sdp_rtp.announce();
         let counts: Vec<Option<u64>> = sdp_rtp
             .take_events()
@@ -483,6 +492,23 @@ mod tests {
             .collect();
         assert_eq!(counts.len(), MAX_TRACKS + 1);
         assert_eq!(counts.last(), Some(&Some((SKIPPED - MAX_TRACKS) as u64)));
+    }
+
+    #[test]
+    fn an_sdp_over_the_limit_is_an_invalid_configuration() {
+        let text = sdp(AUDIO_PORT);
+        let result = SdpRtp::new(
+            &text,
+            limits(),
+            8,
+            text.len() - 1,
+            &[VIDEO_PORT, AUDIO_PORT],
+        );
+        assert!(matches!(
+            result,
+            Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp))
+        ));
+        assert!(SdpRtp::new(&text, limits(), 8, text.len(), &[VIDEO_PORT, AUDIO_PORT]).is_ok());
     }
 
     fn packet(seq: u16, timestamp: u32, payload_type: u8, payload: &[u8]) -> Vec<u8> {
@@ -523,8 +549,14 @@ mod tests {
 
     #[test]
     fn two_sections_sharing_a_payload_type_on_different_ports_each_reach_their_own_track() {
-        let mut sdp_rtp =
-            SdpRtp::new(&sdp(AUDIO_PORT), limits(), 8, &[VIDEO_PORT, AUDIO_PORT]).expect("sdp");
+        let mut sdp_rtp = SdpRtp::new(
+            &sdp(AUDIO_PORT),
+            limits(),
+            8,
+            MAX_SDP_BYTES,
+            &[VIDEO_PORT, AUDIO_PORT],
+        )
+        .expect("sdp");
         sdp_rtp.announce();
         for i in 0..4u16 {
             sdp_rtp.push(
@@ -546,8 +578,14 @@ mod tests {
 
     #[test]
     fn a_packet_for_an_undeclared_section_is_reported_once() {
-        let mut sdp_rtp =
-            SdpRtp::new(&sdp(AUDIO_PORT), limits(), 8, &[VIDEO_PORT, AUDIO_PORT]).expect("sdp");
+        let mut sdp_rtp = SdpRtp::new(
+            &sdp(AUDIO_PORT),
+            limits(),
+            8,
+            MAX_SDP_BYTES,
+            &[VIDEO_PORT, AUDIO_PORT],
+        )
+        .expect("sdp");
         sdp_rtp.announce();
         let _ = sdp_rtp.take_events();
         sdp_rtp.push(9000, &packet(1, 0, 96, &[0x65]));
@@ -563,7 +601,8 @@ mod tests {
 
     #[test]
     fn a_section_on_a_port_not_received_is_not_announced_and_is_reported() {
-        let mut sdp_rtp = SdpRtp::new(&sdp(AUDIO_PORT), limits(), 8, &[VIDEO_PORT]).expect("sdp");
+        let mut sdp_rtp =
+            SdpRtp::new(&sdp(AUDIO_PORT), limits(), 8, MAX_SDP_BYTES, &[VIDEO_PORT]).expect("sdp");
         sdp_rtp.announce();
         let events = sdp_rtp.take_events();
         let Some(Event::Tracks(specs)) = events.first() else {
@@ -586,7 +625,7 @@ mod tests {
     fn two_sections_that_cannot_be_told_apart_on_one_port_are_refused() {
         let same_port = sdp(VIDEO_PORT);
         assert!(matches!(
-            SdpRtp::new(&same_port, limits(), 8, &[VIDEO_PORT]),
+            SdpRtp::new(&same_port, limits(), 8, MAX_SDP_BYTES, &[VIDEO_PORT]),
             Err(Error::InvalidConfig(crate::error::ConfigField::UdpSdp))
         ));
     }
