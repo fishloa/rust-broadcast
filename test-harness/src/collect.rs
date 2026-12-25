@@ -1674,7 +1674,7 @@ const LIMITS_ZERO_WIDTH_TRUN_SAMPLES: usize = 1 << 20;
 const LIMITS_REMEMBERED_INDEXES: usize = 16;
 const LIMITS_MDAT_RANGES: u32 = 1 << 20;
 const LIMITS_TOP_LEVEL_BOXES: u64 = 1 << 24;
-const LIMITS_TRACKS: u32 = 1 << 16;
+const LIMITS_TRACKS: u32 = 1 << 20;
 
 const PENDING_SAMPLES: usize = 7200;
 const PENDING_BYTES: usize = 1 << 30;
