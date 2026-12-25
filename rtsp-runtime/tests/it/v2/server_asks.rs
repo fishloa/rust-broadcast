@@ -1578,6 +1578,8 @@ fn the_time_to_answer_starts_when_the_request_is_taken() {
 #[test]
 fn a_redirection_that_was_never_written_is_taken_back() {
     const LIMIT: Duration = Duration::from_secs(60);
+    /// A 100 is due.
+    const LONG: Duration = Duration::from_secs(5);
     for is_whole in [false, true] {
         let mut bench = with_clock();
         let (session, id) = bench.playing(1, 1);
@@ -1594,9 +1596,10 @@ fn a_redirection_that_was_never_written_is_taken_back() {
         bench.server.send_rtp(stream, b"two").unwrap();
         bench.wait(LIMIT / 2);
         bench.send(1, &request("DESCRIBE", MOVIE, 6, &id));
+        bench.wait(LONG);
         bench.server.mark_alive(session, bench.now).unwrap();
         let later = bench.server.notify(session, &updated(), bench.now);
-        bench.wait(LIMIT / 2 - MOMENT);
+        bench.wait(LIMIT / 2 - LONG - MOMENT);
         assert_eq!(unanswered(&bench.events()), []);
         bench.wait(MOMENT);
         let events = bench.events();
@@ -1605,19 +1608,24 @@ fn a_redirection_that_was_never_written_is_taken_back() {
         assert_eq!((given_up.len(), ends(&events)), (2, vec![]));
         assert_eq!(bench.server.state(session), Some(SessionState::Play));
 
-        let mut taken = Vec::new();
-        while let Some(action) = bench.server.poll(bench.now) {
+        let take = |bench: &mut Bench| {
+            let action = bench.server.poll(bench.now)?;
             let rtsp_runtime::v2::ServerAction::Write { bytes, .. } = action else {
                 panic!("{action:?}")
             };
             let text = String::from_utf8_lossy(&bytes).into_owned();
-            taken.push(text.split(' ').next().unwrap().to_owned());
-        }
+            Some(text.split(' ').next().unwrap().to_owned())
+        };
+        let mut taken: Vec<_> = (0..4).filter_map(|_| take(&mut bench)).collect();
+        // The 100 is taken, so the next one is due in its time.
+        bench.wait(LONG);
+        taken.extend(core::iter::from_fn(|| take(&mut bench)));
         let frame = |text: &str| format!("$\0\0\u{3}{text}");
         let wanted = [
             &frame("one"),
             "PLAY_NOTIFY",
             &frame("two"),
+            "RTSP/2.0",
             "PLAY_NOTIFY",
             "RTSP/2.0",
         ];
