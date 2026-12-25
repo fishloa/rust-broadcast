@@ -1578,8 +1578,9 @@ impl RtpStreamDepacketiser {
             ))
             .and(Self::drain_pending(st, loss_events, track_id, &mut out));
         let mut samples = derive_dts(st, loss_events, track_id, out, true);
+        let anchor = st.sr_anchor.take_if(|anchor| anchor.ssrc == takeover.ssrc);
         Self::restart_timeline(st, loss_events, track_id);
-        st.dts = DtsDeriver::new(declared_reorder_depth(st.kind, &st.config));
+        st.sr_anchor = anchor;
         st.marks_ends = st.boundaries.marks_ends().or(st.marks_ends);
         st.boundaries = UnitBoundaries::new();
         if takeover.resumes {

@@ -750,9 +750,16 @@ fn a_report_of_another_source_does_not_move_the_wallclock() {
     const OTHER: TrackId = TrackId::new(2);
     let kind = RtpMediaKind::Aac;
     let clock = broadcast_core::timescale!(48_000);
-    let report_of = |ssrc: u32, seconds: u32| sender_report(ssrc, seconds, 1_000_000);
     let timed =
         |reports: &[(u32, u32)], during: &[(u32, u32)], late: &[(u32, u32)], restart: bool| {
+            let report_of = |ssrc: u32, seconds: u32| {
+                let clock_of_the_source = if restart && ssrc == 2 {
+                    2_000_000
+                } else {
+                    1_000_000
+                };
+                sender_report(ssrc, seconds, clock_of_the_source)
+            };
             let mut depacketiser = RtpStreamDepacketiser::new(
                 [TRACK, OTHER]
                     .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
@@ -1061,11 +1068,24 @@ fn change_problems(kind: RtpMediaKind, sending: Sending, change: &Change) -> Vec
     if let Some((got, want)) = new_seen
         .iter()
         .zip(&alone)
-        .find(|(got, want)| (got.id, got.pts, got.dts) != (want.id, want.pts, want.dts))
+        .find(|(got, want)| (got.id, got.pts) != (want.id, want.pts))
     {
         problems.push(format!(
-            "{context}: {:?} is timed pts {} dts {}, as a stream's start pts {} dts {}",
-            got.id, got.pts, got.dts, want.pts, want.dts
+            "{context}: {:?} is presented at {}, as a stream's start at {}",
+            got.id, got.pts, want.pts
+        ));
+    }
+    let learned_less = !sending.old_reordered && sending.new_reordered;
+    if let Some(at) = new_seen.iter().find(|s| !learned_less && s.dts > s.pts) {
+        problems.push(format!(
+            "{context}: {:?} is decoded at {}, after its presentation at {}",
+            at.id, at.dts, at.pts
+        ));
+    }
+    if let Some(pair) = new_seen.windows(2).find(|pair| pair[1].dts < pair[0].dts) {
+        problems.push(format!(
+            "{context}: {:?} is decoded at {}, before {:?} at {}",
+            pair[1].id, pair[1].dts, pair[0].id, pair[0].dts
         ));
     }
     let takeover = new_seen.iter().map(|s| s.after).min().unwrap_or(0);
@@ -1089,8 +1109,8 @@ fn change_problems(kind: RtpMediaKind, sending: Sending, change: &Change) -> Vec
 }
 
 /// A change of source starts a timeline of its own: what the old source holds
-/// comes out first, and the new source is timed, and held back, as a stream
-/// that begins, whichever way its clock moved.
+/// comes out first, and the new source is presented at its own times and held
+/// back no longer than a stream that begins, whichever way its clock moved.
 #[test]
 fn a_change_of_source_starts_a_new_timeline() {
     let mut problems = Vec::new();
