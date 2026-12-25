@@ -2708,6 +2708,50 @@ mod tests {
         );
     }
 
+    fn from_ssrc(ssrc: u32, seq: u16) -> Vec<u8> {
+        let mut p = vpkt(seq, 0, true, &[0x41, 0x80]);
+        p[8..12].copy_from_slice(&ssrc.to_be_bytes());
+        p
+    }
+
+    fn released_by(state: &mut SeqState, ssrc: u32, seq: u16) -> usize {
+        let packet = from_ssrc(ssrc, seq);
+        let header = parse_rtp_header(&packet).expect("header");
+        state.admit(4, &header, &packet).released.len()
+    }
+
+    /// A stray costs nothing; a source that proves itself is delivered whole, the
+    /// packet that proved it bringing the ones held, `probation - 1` of them late.
+    #[test]
+    fn a_source_on_probation_is_held_then_released_whole() {
+        for probation in 1..=5u8 {
+            let mut state = SeqState::new(NonZeroU8::new(probation).unwrap());
+            assert_eq!(released_by(&mut state, 1, 100), 1);
+            assert_eq!(released_by(&mut state, 1, 101), 1);
+            let mut released = Vec::new();
+            for n in 0..probation {
+                released.push(released_by(&mut state, 2, 9000 + u16::from(n)));
+            }
+            let mut want = alloc::vec![0; usize::from(probation) - 1];
+            want.push(usize::from(probation));
+            assert_eq!(released, want, "probation {probation}");
+            assert_eq!(released_by(&mut state, 2, 9000 + u16::from(probation)), 1);
+        }
+    }
+
+    #[test]
+    fn the_followed_source_is_untouched_by_a_stray() {
+        let mut state = SeqState::new(NonZeroU8::new(MIN_SEQUENTIAL).unwrap());
+        assert_eq!(released_by(&mut state, 1, 100), 1);
+        assert_eq!(released_by(&mut state, 2, 7), 0);
+        assert!(!state.started || state.ssrc == Some(1));
+        let packet = from_ssrc(1, 101);
+        let header = parse_rtp_header(&packet).expect("header");
+        let admission = state.admit(4, &header, &packet);
+        assert_eq!(admission.released.len(), 1);
+        assert!(!admission.new_source && !admission.resynced && admission.gap.is_none());
+    }
+
     fn vpkt(seq: u16, ts: u32, marker: bool, nal: &[u8]) -> Vec<u8> {
         let mut p = alloc::vec![0x80u8, if marker { 0x80 | 96 } else { 96 }];
         p.extend_from_slice(&seq.to_be_bytes());
