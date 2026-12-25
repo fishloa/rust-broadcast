@@ -148,15 +148,11 @@ fn a_server_that_never_answers_play_is_given_up_on_at_the_start_timeout() {
     connect(&mut host, &mut server, true);
     host.run_to(START_TIMEOUT + SEC, answer_rtsp(&mut server, true));
     assert_eq!(server.count("PLAY"), 1);
-    assert_eq!(
-        host.closed_at,
-        vec![START_TIMEOUT],
-        "sent {:?}",
-        host.sent
-    );
+    assert_eq!(host.closed_at, vec![START_TIMEOUT], "sent {:?}", host.sent);
     assert_eq!(host.sent_at(TEARDOWN), vec![START_TIMEOUT]);
-    assert!(host.events.iter().any(|(t, e)| *t == START_TIMEOUT
-        && matches!(e, Event::Status(Status::Reconnecting { .. }))));
+    assert!(host.events.iter().any(
+        |(t, e)| *t == START_TIMEOUT && matches!(e, Event::Status(Status::Reconnecting { .. }))
+    ));
 }
 
 #[test]
@@ -173,10 +169,7 @@ fn a_play_answered_after_the_keepalive_deadline_is_kept_alive_two_seconds_after_
     for response in late.drain(..) {
         host.session.on_data(conn, &response, ts(host.now));
     }
-    host.run_to(
-        9 * SEC,
-        hold_play(&mut server, false, Some(&mut late)),
-    );
+    host.run_to(9 * SEC, hold_play(&mut server, false, Some(&mut late)));
     let keepalives: Vec<u64> = host
         .sent
         .iter()
@@ -244,7 +237,11 @@ fn micros(at: Instant) -> u64 {
 }
 
 fn next_wake(wakes: &[Instant], after: u64) -> Option<u64> {
-    wakes.iter().map(|w| micros(*w)).filter(|&us| us > after).min()
+    wakes
+        .iter()
+        .map(|w| micros(*w))
+        .filter(|&us| us > after)
+        .min()
 }
 
 #[test]
@@ -296,4 +293,22 @@ fn a_smooth_fragment_that_stops_partway_is_reported_stalled_a_timeout_after_its_
         }
     }
     assert_eq!(stalled_at, Some(last_byte + INACTIVITY));
+}
+
+const RTMP_URL: &str = "rtmp://origin.test/live/cam1";
+const SUB_MICROSECOND: Duration = Duration::from_nanos(500);
+
+#[test]
+fn an_rtmp_deadline_between_two_microseconds_fires_at_the_next_wake() {
+    let mut config = support::rtmp_host::rtmp_config();
+    config.ts_http.start_timeout = Duration::from_secs(5) + SUB_MICROSECOND;
+    let session = Session::open(Url::parse(RTMP_URL).unwrap(), config, ts(0)).expect("open rtmp");
+    let mut host = WakeHost::new(session);
+    host.run_to(8 * SEC, |_, _, _, _| {});
+    let reconnecting = host
+        .events
+        .iter()
+        .find(|(_, e)| matches!(e, Event::Status(Status::Reconnecting { .. })))
+        .map(|(t, _)| *t);
+    assert_eq!(reconnecting, Some(5 * SEC + 1), "events {:?}", host.events);
 }
