@@ -227,6 +227,29 @@ pub fn drive_program_segmenters<S: IngestSession>(
         }
     }
 
+    count_produced(route_handle, parts_total, segments_total);
+    more
+}
+
+/// Segments what is left in `trunk` and closes `segmenter`, for a programme
+/// the driver no longer holds.
+pub(crate) fn finish_segmenter(
+    mut segmenter: ProgramSegmenter,
+    program: ProgramId,
+    trunk: &Trunk,
+    route_handle: &RouteHandle,
+    now: stage::Instant,
+) {
+    let pumped = pump_segmenter(&mut segmenter, program, trunk, route_handle, now);
+    let flushed = segmenter.flush(now);
+    count_produced(
+        route_handle,
+        pumped.0.saturating_add(flushed.0),
+        pumped.1.saturating_add(flushed.1),
+    );
+}
+
+fn count_produced(route_handle: &RouteHandle, parts_total: usize, segments_total: usize) {
     if parts_total > 0 {
         metrics::counter!(
             crate::prometheus::PARTS_PRODUCED_TOTAL,
@@ -241,5 +264,4 @@ pub fn drive_program_segmenters<S: IngestSession>(
         )
         .increment(segments_total as u64);
     }
-    more
 }

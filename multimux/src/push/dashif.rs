@@ -295,14 +295,105 @@ async fn perform<F>(
 
 fn log_events(sender: &mut Sender) {
     while let Some(event) = sender.next_event() {
-        match &event {
-            SenderEvent::Uploaded { .. } | SenderEvent::Deleted { .. } => {
-                tracing::debug!(?event, "dashif push");
-            }
-            SenderEvent::Stopped { status } => {
-                tracing::error!(%status, "dashif push stopped: the receiver refused the credentials");
-            }
-            other => tracing::warn!(event = ?other, "dashif push"),
+        log_event(&event);
+    }
+}
+
+fn log_event(event: &SenderEvent) {
+    let redacted = |url: &url::Url| crate::redact::redact_destination(url.as_str());
+    match event {
+        SenderEvent::Uploaded { kind, url } => {
+            tracing::debug!(event = "Uploaded", ?kind, url = %redacted(url), "dashif push");
         }
+        SenderEvent::Deleted { url } => {
+            tracing::debug!(event = "Deleted", url = %redacted(url), "dashif push");
+        }
+        SenderEvent::LateUploaded { url } => {
+            tracing::warn!(event = "LateUploaded", url = %redacted(url), "dashif push");
+        }
+        SenderEvent::GaveUp { kind, url, cause } => {
+            tracing::warn!(event = "GaveUp", ?kind, url = %redacted(url), ?cause, "dashif push");
+        }
+        SenderEvent::BacklogDropped { url } => {
+            tracing::warn!(event = "BacklogDropped", url = %redacted(url), "dashif push");
+        }
+        SenderEvent::DeleteFailed { url } => {
+            tracing::warn!(event = "DeleteFailed", url = %redacted(url), "dashif push");
+        }
+        SenderEvent::SessionMoved { url } => {
+            tracing::warn!(event = "SessionMoved", url = %redacted(url), "dashif push");
+        }
+        SenderEvent::ManifestUnrenderable => {
+            tracing::warn!(event = "ManifestUnrenderable", "dashif push");
+        }
+        SenderEvent::Stopped { status } => {
+            tracing::error!(%status, "dashif push stopped: the receiver refused the credentials");
+        }
+        _ => tracing::warn!(event = "other", "dashif push"),
+    }
+}
+
+#[cfg(all(test, feature = "whip", feature = "whep"))]
+mod tests {
+    use super::*;
+    use dash_runtime::ingest::interface2::sender::{GiveUpCause, ObjectKind};
+
+    #[test]
+    fn no_event_logs_the_secrets_of_its_url() {
+        let url = || {
+            url::Url::parse("https://admin:hunter2@cdn.example/app/STREAMKEY123/s-1.m4s?token=abc")
+                .expect("url")
+        };
+        let kind = ObjectKind::Segment;
+        let events = [
+            SenderEvent::Uploaded { kind, url: url() },
+            SenderEvent::LateUploaded { url: url() },
+            SenderEvent::GaveUp {
+                kind,
+                url: url(),
+                cause: GiveUpCause::Expired,
+            },
+            SenderEvent::BacklogDropped { url: url() },
+            SenderEvent::Deleted { url: url() },
+            SenderEvent::DeleteFailed { url: url() },
+            SenderEvent::SessionMoved { url: url() },
+        ];
+        let logs = crate::testutil::logged(|| events.iter().for_each(log_event));
+        assert_eq!(
+            logs.matches("https://cdn.example/<redacted>").count(),
+            events.len(),
+            "{logs}"
+        );
+        crate::testutil::assert_no_push_secret(&logs);
+    }
+
+    #[test]
+    fn a_refused_push_logs_no_secret_of_its_url() {
+        let spec =
+            DashifPushSpec::new("https://admin:hunter2@cdn.example/app/STREAMKEY123?token=abc");
+        let logs = crate::testutil::logged(|| {
+            let mut errors = String::new();
+            match sender_config(&spec, jiff::Timestamp::UNIX_EPOCH) {
+                Ok(config) => {
+                    let now = broadcast_core::stage::Instant::ZERO;
+                    let mut sender = Sender::new(config);
+                    let segment = OutgoingSegment::new(
+                        Bytes::from_static(b"segment"),
+                        std::time::Duration::from_secs(2),
+                    );
+                    sender.on_init(Bytes::from_static(b"init"), now);
+                    sender.on_segment(segment, now);
+                    while let Some(request) = sender.poll(now) {
+                        let refused = ResponseHead::new(http::StatusCode::PERMANENT_REDIRECT);
+                        sender.on_response(request.id, &refused, now);
+                    }
+                    log_events(&mut sender);
+                }
+                Err((_, reason)) => errors.push_str(&reason),
+            }
+            tracing::warn!(errors, ?spec, "config");
+        });
+        assert!(logs.contains("GaveUp"), "{logs}");
+        crate::testutil::assert_no_push_secret(&logs);
     }
 }

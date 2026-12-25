@@ -1472,6 +1472,13 @@ pub(crate) async fn serve_with_admin(
         routes = config.routes.len(),
         "multimux origin starting (runtime admin API enabled)"
     );
+    if admin_spec.allowed_roots.is_empty() {
+        tracing::warn!(
+            "admin.allowed_roots is empty: a route added through the admin API may read and \
+             write any path this process can, so its credential is equal to shell access; set \
+             admin.allowed_roots to confine it"
+        );
+    }
 
     // Resolve both verifiers before binding anything -- an unresolvable
     // `Custom` admin/output-auth scheme must fail startup, not open either
@@ -2713,7 +2720,40 @@ mod tests {
         config.idle_write_timeout = Duration::from_millis(123);
         config.max_concurrent_requests_per_ip = Some(7);
         let ctx = registry_context(&config, &SchemeRegistry::new(), None).expect("context");
-        assert_eq!(ctx.budget.idle_write_timeout(), Duration::from_millis(123));
+        assert_eq!(
+            serve_config_from_admin(&config).idle_write(),
+            Duration::from_millis(123)
+        );
         assert_eq!(ctx.budget.max_per_peer(), Some(7));
+    }
+
+    /// #5186: an admin API whose routes may name any path says so at startup.
+    /// The unknown auth scheme ends the start before anything is bound.
+    #[tokio::test]
+    async fn an_unconfined_admin_api_is_warned_about_at_startup() {
+        let root = std::env::current_dir().expect("cwd").display().to_string();
+        for (roots, warnings) in [(Vec::new(), 1), (vec![root], 0)] {
+            let (log, _guard) = crate::source::damage_log_tests::capture();
+            let mut config = Config::default();
+            config.admin = Some(
+                crate::config::AdminSpec::new(
+                    "127.0.0.1:0".to_string(),
+                    crate::config::OutputAuthSpec::Custom {
+                        type_tag: "not-registered".to_string(),
+                        params: serde_json::Value::Null,
+                    },
+                )
+                .with_allowed_roots(roots),
+            );
+            serve_with_admin(config, SchemeRegistry::new(), None, None)
+                .await
+                .expect_err("an unknown auth scheme fails the start");
+            let lines = log.all_lines();
+            let warned = lines
+                .iter()
+                .filter(|l| l.contains("WARN") && l.contains("admin.allowed_roots"))
+                .count();
+            assert_eq!(warned, warnings, "{lines:?}");
+        }
     }
 }

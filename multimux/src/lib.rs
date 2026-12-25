@@ -94,6 +94,7 @@ pub mod prometheus;
 pub mod push;
 pub mod redact;
 pub mod registry;
+mod repeat_log;
 pub mod route;
 mod secure_random;
 pub mod source;

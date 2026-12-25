@@ -200,10 +200,10 @@ const DISPOSITION: &[(&str, &str, u32, &str)] = &[
         "per-connection task on the listener's TaskTracker (serve_hyper_util reaps finished tasks)",
     ),
     (
-        "origin/limit.rs",
-        "watch_progress",
+        "origin/write_stall.rs",
+        "new@2",
         1,
-        "idle-write watchdog for one response permit; ends on its idle timer, a progress/end signal from the body, or runtime shutdown",
+        "write-stall watchdog of one HTTP/2 response; ends when the body and its pieces are dropped (the connection closing drops them), or on its idle timer",
     ),
     (
         "output/smooth.rs",

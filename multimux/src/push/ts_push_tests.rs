@@ -825,7 +825,7 @@ async fn replay_laps(rel: &str, laps: usize, cues: bool) -> LappedReplay {
             max_held = max_held.max(held);
         }
     }
-    finish_and_close(&mut egress).await;
+    finish_and_close(&mut egress, "").await;
     let stream = core::mem::take(&mut egress.transport_mut().written);
     LappedReplay {
         stream,
@@ -1217,7 +1217,7 @@ async fn seeded_multi_timeline_streams_through_the_push_egress_keep_the_ts_invar
                 "seed {seed}: flush"
             );
         }
-        finish_and_close(&mut egress).await;
+        finish_and_close(&mut egress, "").await;
         let bytes = core::mem::take(&mut egress.transport_mut().written);
         match check(&bytes, psi_ms) {
             Ok(report) => assert_eq!(

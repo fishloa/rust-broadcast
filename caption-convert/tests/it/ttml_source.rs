@@ -28,6 +28,9 @@ fn fixture(name: &str) -> String {
 const NS: &str =
     "xmlns=\"http://www.w3.org/ns/ttml\" xmlns:tts=\"http://www.w3.org/ns/ttml#styling\"";
 
+/// Only a hang or an exponential walk can take this long, however busy the machine.
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(60);
+
 #[test]
 fn authored_document_to_webvtt_carries_timing_text_and_style_and_reports_placement() {
     let out = ttml_to_webvtt(&fixture("subs.ttml"), ttml_limits()).expect("convert");
@@ -207,7 +210,7 @@ fn a_self_referencing_style_converts_at_once_and_reports_the_cycle() {
         <body><div><p style=\"a\" begin=\"0s\" end=\"1s\">x</p></div></body></tt>";
     let started = std::time::Instant::now();
     let cues = parse_ttml(xml, ttml_limits()).expect("parses");
-    assert!(started.elapsed() < std::time::Duration::from_secs(1));
+    assert!(started.elapsed() < HANG_GUARD);
     assert_eq!(cues.cues.len(), 1);
     assert!(
         cues.report

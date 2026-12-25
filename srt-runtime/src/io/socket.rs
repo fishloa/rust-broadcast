@@ -865,6 +865,7 @@ impl Driver {
     pub(super) async fn run(mut self, mut app_out: mpsc::Receiver<Outgoing>) {
         let mut app_open = true;
         let mut close_deadline: Option<Instant> = None;
+        let mut rx_open = true;
 
         loop {
             let now = Instant::now();
@@ -901,9 +902,10 @@ impl Driver {
                         }
                     }
                 }
-                maybe = self.rx.recv() => {
+                maybe = self.rx.recv(), if rx_open => {
                     match maybe {
                         Some(bytes) => self.ingress(bytes),
+                        None if self.link.peer_left() => rx_open = false,
                         None => {
                             self.arm_close(
                                 &mut app_out,
@@ -936,7 +938,9 @@ impl Driver {
                 }
                 break;
             }
-            if self.peer_idle(Instant::now()) {
+            if self.link.peer_left() {
+                app_out.close();
+            } else if self.peer_idle(Instant::now()) {
                 self.arm_close(&mut app_out, &mut app_open, &mut close_deadline, false);
                 if close_deadline.is_some() {
                     self.report_close_damage();
@@ -944,7 +948,9 @@ impl Driver {
                 break;
             }
             if close_deadline.is_some_and(|deadline| {
-                self.link.buffered_count() == 0 || Instant::now() >= deadline
+                self.link.buffered_count() == 0
+                    || self.link.peer_left()
+                    || Instant::now() >= deadline
             }) {
                 self.report_close_damage();
                 break;
@@ -959,6 +965,7 @@ impl Driver {
         }
         if close_deadline.is_some()
             && !self.link.is_ended()
+            && !self.link.peer_left()
             && let Some(buf) = shutdown_datagram(
                 self.peer_socket_id,
                 Instant::now().saturating_duration_since(self.epoch),
@@ -982,6 +989,13 @@ impl Driver {
     /// policy-refused report ends the connection with [`Error::Damage`] carrying
     /// the same report.
     pub(super) fn deliver(&mut self, delivered: crate::link::Delivered) {
+        let counts = self.link.counts();
+        self.stats
+            .late_dropped
+            .store(counts.late, Ordering::Relaxed);
+        self.stats
+            .too_late_dropped
+            .store(counts.lost, Ordering::Relaxed);
         self.flush_held();
         for item in delivered.into_items() {
             match item {

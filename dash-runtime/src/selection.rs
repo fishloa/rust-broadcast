@@ -20,9 +20,10 @@ use broadcast_core::impl_spec_display;
 use broadcast_net::abr;
 
 use broadcast_dash::descriptors::{self, Role, essential_understood};
-use broadcast_dash::inherit::{SegmentInfo, effective_common, resolve_segment_info};
+use broadcast_dash::inherit::{SegmentInfo, resolve_segment_info_borrowed};
 use broadcast_dash::template;
 use broadcast_dash::{AdaptationSet, Mpd, Period, Representation};
+use std::collections::HashMap;
 
 const MIME_VIDEO: &str = "video/";
 const MIME_AUDIO: &str = "audio/";
@@ -269,47 +270,75 @@ fn unknown_essential(descs: &[broadcast_dash::Descriptor]) -> bool {
 /// signalling without a descriptor.
 const PROFILE_ADVANCED_LINEAR: &str = "urn:mpeg:dash:profile:advanced-linear:2025";
 
-fn segment_info_ok(mpd: &Mpd, period: &Period, set: &AdaptationSet, rep: &Representation) -> bool {
+/// Template strings already scanned, by where they sit in the document: a
+/// string every Representation of a Set inherits is scanned once.
+#[derive(Default)]
+struct TemplateScans {
+    media: HashMap<(usize, usize), bool>,
+    initialization: HashMap<(usize, usize), bool>,
+}
+
+impl TemplateScans {
+    fn media_ok(&mut self, media: &str) -> bool {
+        *self
+            .media
+            .entry((media.as_ptr() as usize, media.len()))
+            .or_insert_with(|| template::scan_media(media).is_ok())
+    }
+
+    fn initialization_ok(&mut self, initialization: &str) -> bool {
+        *self
+            .initialization
+            .entry((initialization.as_ptr() as usize, initialization.len()))
+            .or_insert_with(|| template::scan_initialization(initialization).is_ok())
+    }
+}
+
+fn urlparam_2025_allowed(mpd: &Mpd) -> bool {
+    mpd.profiles
+        .iter()
+        .any(|p| p.trim() == PROFILE_ADVANCED_LINEAR)
+        || mpd
+            .essential_properties
+            .iter()
+            .any(|d| d.scheme_id_uri == broadcast_dash::descriptors::SCHEME_URLPARAM_2025)
+}
+
+fn segment_info_ok(
+    urlparam_allowed: bool,
+    scans: &mut TemplateScans,
+    mpd: &Mpd,
+    period: &Period,
+    set: &AdaptationSet,
+    rep: &Representation,
+) -> bool {
     let uses_2025 = !mpd.request_params.is_empty()
         || !period.request_params.is_empty()
         || !set.request_params.is_empty()
         || !rep.request_params.is_empty();
-    let profile_allows_2025 = mpd
-        .profiles
-        .iter()
-        .any(|p| p.trim() == PROFILE_ADVANCED_LINEAR);
-    if uses_2025
-        && !profile_allows_2025
-        && !mpd
-            .essential_properties
-            .iter()
-            .any(|d| d.scheme_id_uri == broadcast_dash::descriptors::SCHEME_URLPARAM_2025)
-    {
+    if uses_2025 && !urlparam_allowed {
         return false;
     }
-    match resolve_segment_info(period, set, rep) {
-        Ok(SegmentInfo::Template(t)) => {
-            let media_ok = t
-                .media
-                .as_deref()
-                .is_some_and(|m| template::scan_media(m).is_ok());
-            let init_ok = t
+    let Ok(resolved) = resolve_segment_info_borrowed(period, set, rep) else {
+        return false;
+    };
+    let timeline = resolved.inherited.timeline;
+    match resolved.info {
+        SegmentInfo::Template(_) => {
+            let media_ok = resolved.inherited.media.is_some_and(|m| scans.media_ok(m));
+            let init_ok = resolved
+                .inherited
                 .initialization
-                .as_deref()
-                .is_none_or(|i| template::scan_initialization(i).is_ok());
-            let timeline_ok = t.multi.timeline.as_ref().is_none_or(|tl| {
+                .is_none_or(|i| scans.initialization_ok(i));
+            let timeline_ok = timeline.is_none_or(|tl| {
                 tl.unsupported
                     .is_none_or(|u| u == broadcast_dash::error::Unsupported::SegmentSequence)
             });
             media_ok && init_ok && timeline_ok
         }
-        Ok(SegmentInfo::List(l)) => l
-            .multi
-            .timeline
-            .as_ref()
-            .is_none_or(|tl| tl.unsupported.is_none()),
-        Ok(SegmentInfo::Base(_)) => true,
-        Ok(_) | Err(_) => false,
+        SegmentInfo::List(_) => timeline.is_none_or(|tl| tl.unsupported.is_none()),
+        SegmentInfo::Base(_) => true,
+        _ => false,
     }
 }
 
@@ -338,13 +367,13 @@ fn is_main(set: &AdaptationSet) -> bool {
 }
 
 fn variant_of(set: &AdaptationSet, rep: &Representation) -> abr::Variant {
-    let c = effective_common(set, rep);
+    let (s, r) = (&set.common, &rep.common);
     let mut variant = abr::Variant::new(rep.bandwidth);
-    if let Some(height) = c.height {
-        variant = variant.with_resolution((c.width.unwrap_or_default(), height));
+    if let Some(height) = r.height.or(s.height) {
+        variant = variant.with_resolution((r.width.or(s.width).unwrap_or_default(), height));
     }
-    match c.codecs {
-        Some(codecs) => variant.with_codecs(codecs),
+    match r.codecs.as_ref().or(s.codecs.as_ref()) {
+        Some(codecs) => variant.with_codecs(codecs.clone()),
         None => variant,
     }
 }
@@ -412,6 +441,8 @@ pub fn select(
     }
 
     let mut usable: Vec<(usize, Vec<usize>)> = Vec::new();
+    let urlparam_allowed = urlparam_2025_allowed(mpd);
+    let mut scans = TemplateScans::default();
     for &si in &survivors {
         let set = &period.adaptation_sets[si];
         let mut reps = Vec::new();
@@ -422,7 +453,7 @@ pub fn select(
                 Some(DropReason::UnknownEssentialProperty)
             } else if !rep.content_protections.is_empty() {
                 Some(DropReason::UnsupportedEncryption)
-            } else if !segment_info_ok(mpd, period, set, rep) {
+            } else if !segment_info_ok(urlparam_allowed, &mut scans, mpd, period, set, rep) {
                 Some(DropReason::InvalidSegmentInfo)
             } else {
                 None

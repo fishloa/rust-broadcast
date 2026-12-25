@@ -1947,7 +1947,7 @@ fn validate_rtsp_url(url: &str) -> Result<()> {
     let parsed = url::Url::parse(url).map_err(|e| {
         invalid(
             ConfigField::RoutesInputUrl,
-            format!("bad rtsp(s) URL {url:?}: {e}"),
+            format!("bad rtsp(s) URL {:?}: {e}", crate::redact::redact_url(url)),
         )
     })?;
     match parsed.scheme() {
@@ -1964,7 +1964,7 @@ fn validate_http_url(url: &str) -> Result<()> {
     let parsed = url::Url::parse(url).map_err(|e| {
         invalid(
             ConfigField::RoutesInputUrl,
-            format!("bad http(s) URL {url:?}: {e}"),
+            format!("bad http(s) URL {:?}: {e}", crate::redact::redact_url(url)),
         )
     })?;
     match parsed.scheme() {
@@ -1982,14 +1982,20 @@ fn validate_http_url(url: &str) -> Result<()> {
 /// address from it). Returns a plain reason string so the caller can attach
 /// the `routes.outputs[].url` field.
 pub(crate) fn validate_rtsp_push_url(url: &str) -> std::result::Result<(), String> {
-    let parsed = url::Url::parse(url).map_err(|e| format!("bad rtsp(s) push URL {url:?}: {e}"))?;
+    let parsed = url::Url::parse(url).map_err(|e| {
+        format!(
+            "bad rtsp(s) push URL {:?}: {e}",
+            crate::redact::redact_destination(url)
+        )
+    })?;
     match parsed.scheme() {
         "rtsp" | "rtsps" => {}
         other => return Err(format!("scheme must be rtsp or rtsps, got {other:?}")),
     }
     if parsed.host_str().is_none() {
         return Err(format!(
-            "rtsp push URL {url:?} has no host (expected `rtsp://host[:port]/path`)"
+            "rtsp push URL {:?} has no host (expected `rtsp://host[:port]/path`)",
+            crate::redact::redact_destination(url)
         ));
     }
     Ok(())
@@ -3262,8 +3268,8 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub concurrency_queue: Duration,
-    /// How long a response may make no progress before its request permit is
-    /// released, in seconds (issue #4953) — see
+    /// How long a client may take nothing of a response before its connection
+    /// is closed, in seconds (#4953, #5186) — see
     /// [`crate::origin::HttpLimits::idle_write_timeout`]. Defaults to 30 s.
     /// Must be positive; `HttpLimits::from` falls back to the default if not.
     #[serde(

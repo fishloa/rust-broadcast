@@ -83,6 +83,12 @@ fn io_config_validate_refuses_every_zero_bound() {
     let mut l = listener;
     l.cookie_key_rotation = Duration::ZERO;
     table.push(("listener.cookie_key_rotation", l, arq));
+    let mut l = listener;
+    l.key_failures_per_peer = 0;
+    table.push(("listener.key_failures_per_peer", l, arq));
+    let mut l = listener;
+    l.key_failure_window = Duration::ZERO;
+    table.push(("listener.key_failure_window", l, arq));
     let mut a = arq;
     a.receiver.max_tracked_window = 0;
     table.push(("receiver.max_tracked_window", listener, a));

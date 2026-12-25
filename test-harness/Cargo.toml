@@ -29,6 +29,7 @@ broadcast-smooth = { path = "../broadcast-smooth", version = "0.5.1" }
 rtmp-runtime = { path = "../rtmp-runtime", version = "0.14.2", features = ["target"] }
 test-fixtures = { path = "../test-fixtures" }
 bytes = { version = "1", default-features = false }
+rustix = { version = "1", default-features = false, features = ["std", "time"] }
 jiff = { version = "1", default-features = false, features = ["std"] }
 url = "2"
 media-plane = { path = "../media-plane", version = "0.16.2", features = ["std"] }

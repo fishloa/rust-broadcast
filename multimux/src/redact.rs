@@ -164,7 +164,7 @@ fn redact_unparseable_destination(raw: &str) -> String {
 /// Remove every secret derived from `url` from `text` (an error message, a
 /// `Display` of a transport error that may echo what it was asked to dial):
 /// the whole URL, its userinfo, its path segments and its query keys/values
-/// each become `<redacted>`. The scheme, host and port are kept. Tokens of
+/// each become `<redacted>`, as written and percent-decoded. The scheme, host and port are kept. Tokens of
 /// fewer than three bytes are left alone (they cannot be told from prose).
 pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
     let mut tokens: Vec<String> = vec![url.to_string()];
@@ -190,6 +190,14 @@ pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
             }
         }
     }
+    let decoded: Vec<String> = tokens
+        .iter()
+        .skip(1)
+        .filter(|token| token.contains('%'))
+        .flat_map(|token| url::form_urlencoded::parse(token.as_bytes()))
+        .flat_map(|(name, value)| [name.into_owned(), value.into_owned()])
+        .collect();
+    tokens.extend(decoded);
     tokens.retain(|t| t.len() >= MIN_SECRET_TOKEN_LEN);
     // Longest first, so a whole URL goes before the pieces inside it.
     tokens.sort_by_key(|t| std::cmp::Reverse(t.len()));
@@ -204,6 +212,16 @@ pub(crate) fn scrub_destination_secrets(text: &str, url: &str) -> String {
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scrub_removes_a_secret_the_url_spells_percent_encoded() {
+        let url = "rtmp://admin:p%40ss-word@h/app/STREAM%20KEY?token=a%2Fb%2Fc";
+        let text = "login p@ss-word refused, no stream STREAM KEY with token a/b/c";
+        assert_eq!(
+            scrub_destination_secrets(text, url),
+            "login <redacted> refused, no stream <redacted> with <redacted> <redacted>"
+        );
+    }
 
     #[test]
     fn scrub_removes_every_secret_derived_from_the_url() {
