@@ -9,8 +9,8 @@
 //!
 //! - a **segment pull** (HLS, DASH, Smooth) knows which request a byte belongs to. The bodies of
 //!   media requests count while they arrive and until their samples are delivered, then each
-//!   sample counts its own bytes until the player passes its end. Playlists, manifests, keys and
-//!   initialization data belong to nothing.
+//!   sample counts its own bytes until the player passes its end. Playlists, manifests and keys
+//!   belong to nothing.
 //! - **RTSP** counts the interleaved media frames. Answers, keep-alives and RTCP belong to nothing.
 //! - **TS over HTTP** mixes media with tables and null packets, and only the demuxer can tell them
 //!   apart. What arrived since the last sample counts, and the next sample takes it.
@@ -480,6 +480,17 @@ mod tests {
     }
 
     #[test]
+    fn samples_held_back_by_the_source_are_media_too() {
+        let mut gate = tracker(Pull::Connection);
+        gate.set_samples_held(true);
+        gate.on_bytes(CAP as usize);
+        gate.pause(ms(0));
+        assert!(!gate.resume_due(ms(3_600_000)));
+        gate.set_samples_held(false);
+        assert!(gate.resume_due(ms(0)));
+    }
+
+    #[test]
     fn a_partial_unit_holds_a_paused_reader_while_the_player_has_media() {
         let mut gate = tracker(Pull::Connection);
         for n in 0..10 {
@@ -577,17 +588,21 @@ mod tests {
         gate.pause(ms(0));
 
         gate.set_in_flight(0);
-        gate.frame(0, 300);
-        gate.frame(400, 300);
+        gate.frame(0, 350);
+        gate.frame(400, 250);
         // The second track of the segment comes after the first.
         gate.frame(0, 200);
         gate.settle();
         assert!(!gate.resume_due(ms(0)), "1000 bytes are still to be played");
+        gate.player_at(39, ms(0));
+        assert!(!gate.resume_due(ms(0)));
         gate.player_at(40, ms(0));
         assert!(
-            !gate.resume_due(ms(0)),
-            "300 of the late frame and 200 of overhead are half the bound"
+            gate.resume_due(ms(0)),
+            "250 of the late frame and 200 of overhead are left"
         );
+        gate.set_in_flight(CAP / 10);
+        assert!(!gate.resume_due(ms(0)), "and the next segment");
         gate.set_in_flight(0);
         gate.player_at(440, ms(0));
         assert!(gate.resume_due(ms(0)));

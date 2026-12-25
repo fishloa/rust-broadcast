@@ -262,7 +262,7 @@ impl HlsSource {
 
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         self.flight
-            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(id) if id != ResourceId::Init))
+            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(_)))
             .map_or(0, |bytes| {
                 bytes.saturating_add(self.window.held_bytes()) as u64
             })

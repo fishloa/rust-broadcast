@@ -437,7 +437,7 @@ impl DashSource {
 
     pub(crate) fn media_bytes_in_flight(&self) -> u64 {
         self.flight
-            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(ResourceId::Segment { .. })))
+            .bytes_of(|purpose| matches!(purpose, Purpose::Resource(_)))
             .unwrap_or(0) as u64
     }
 

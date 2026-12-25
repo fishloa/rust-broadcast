@@ -372,7 +372,27 @@ fn rtsp(version: &str, cap: u64, answers: usize) -> Rig {
     rig
 }
 
+/// The end of the interleaved frame that `at` lies in; the frames start at `from`.
+fn frame_end(bytes: &[u8], from: usize, at: usize) -> usize {
+    let mut frame = from;
+    while frame < at {
+        let len = [bytes[frame + 2], bytes[frame + 3]];
+        frame += 4 + usize::from(u16::from_be_bytes(len));
+    }
+    frame
+}
+
 impl Rig {
+    /// Read the interleaved frame the last read ended in.
+    fn finish_frame(&mut self) {
+        let sending = &mut self.sending[0];
+        let end = frame_end(&sending.bytes, self.media_from, sending.at);
+        let rest = sending.bytes[sending.at..end].to_vec();
+        sending.at = end;
+        self.session.on_data(sending.conn, &rest, ts(self.now));
+        self.collect();
+    }
+
     /// Put bytes that belong to no media, far more than the limit, in front of what a connection
     /// sends next: null packets, or the answers to the keep-alives of a long pause.
     fn junk_comes_next(&mut self) {
@@ -380,11 +400,7 @@ impl Rig {
             return;
         };
         let (at, junk) = if let Some((version, _)) = &self.rtsp {
-            let mut frame = self.media_from;
-            while frame < connection.at {
-                let len = [connection.bytes[frame + 2], connection.bytes[frame + 3]];
-                frame += 4 + usize::from(u16::from_be_bytes(len));
-            }
+            let frame = frame_end(&connection.bytes, self.media_from, connection.at);
             let answer = format!("{version} 200 OK\r\nCSeq: 99999\r\n\r\n");
             (frame, answer.repeat(JUNK_BYTES / answer.len()).into_bytes())
         } else {
@@ -584,4 +600,53 @@ fn a_stream_of_data_tracks_only_is_not_paced() {
     }
     assert!(delivered > 0, "the data was delivered");
     assert!(specs > 0, "the fixture carries a data track");
+}
+
+/// Samples wait in the session until the tracks of a TS stream are known. They count while they wait,
+/// so the first delivery does not bring more than the limit and one read.
+#[test]
+fn samples_that_wait_for_the_other_tracks_count() {
+    let cap = 300 * 1024;
+    let read = 64 * 1024;
+    let mut rig = Rig::new(
+        TS_URL,
+        limited(test_harness::client::config(), SourceKind::TsHttp, cap),
+        read,
+        Box::new(|_| test_fixtures::read("ts/france2.ts")),
+    );
+    rig.collect();
+    while !rig.paused {
+        assert!(rig.sending.front().is_some_and(|s| s.at < s.bytes.len()));
+        rig.send();
+    }
+    assert_eq!(rig.samples, 0, "the first tracks wait for the others");
+    assert!(rig.sending[0].at <= usize::try_from(cap).unwrap() + read);
+}
+
+/// A player that has media and stands still, and then only bytes that are no media.
+#[test]
+fn answers_and_sender_reports_never_close_the_gate_of_an_rtsp_session() {
+    let versions = [
+        V1,
+        #[cfg(feature = "rtsp2")]
+        rtsp_script::V2,
+    ];
+    for version in versions {
+        let mut rig = rtsp(version, 60 * 1024, 0);
+        while rig.unplayed.iter().map(|(_, len)| len).sum::<usize>() < 35 * 1024 {
+            rig.send();
+        }
+        rig.report(rig.start.expect("media"));
+        rig.finish_frame();
+        let conn = rig.sending[0].conn;
+        let report = crate::support::rtsp_host::sender_report_frame(1, 0x1234_5678, 0);
+        let answer = format!("{version} 200 OK\r\nCSeq: 99999\r\n\r\n").into_bytes();
+        for junk in [report, answer] {
+            for _ in 0..JUNK_BYTES / junk.len() {
+                rig.session.on_data(conn, &junk, ts(rig.now));
+                rig.collect();
+            }
+        }
+        assert!(!rig.paused, "{version}: bytes that are no media paused it");
+    }
 }

@@ -540,3 +540,64 @@ fn a_per_kind_override_lets_that_report_through_in_every_kind_of_source() {
         assert_eq!(samples(&events), samples(&lenient), "{name}");
     }
 }
+
+/// The session is over at the refusal: every connection is closed once, nothing else is asked for,
+/// and what still arrives is not read.
+#[test]
+fn a_refused_report_closes_the_connections_and_takes_no_more_input() {
+    let config = |kind| {
+        let mut config = on_the_session(test_harness::client::config());
+        config.kind = kind;
+        config
+    };
+    let cases = [
+        ("http://example.invalid/record.ts", SourceKind::TsHttp),
+        ("udp://239.1.1.1:5000", SourceKind::Udp),
+    ];
+    for (url, kind) in cases {
+        let mut session = Session::open(Url::parse(url).unwrap(), config(kind), ts(0)).unwrap();
+        let mut conn = None;
+        while let Some(action) = session.poll(ts(0)) {
+            match action {
+                Action::HttpRequest { conn: c, .. } => {
+                    session.on_response(
+                        c,
+                        support::status(200),
+                        &support::ts_content_type(),
+                        ts(0),
+                    );
+                    conn = Some(c);
+                }
+                Action::UdpBind { conn: c, .. } => {
+                    session.on_connected(c);
+                    conn = Some(c);
+                }
+                _ => {}
+            }
+        }
+        let conn = conn.expect("a connection");
+        let mut after = Vec::new();
+        let mut refused = false;
+        let mut read = 0;
+        for chunk in damaged_ts().chunks(CHUNK) {
+            session.on_data(conn, chunk, ts(0));
+            while let Some(event) = session.next_event() {
+                refused |= refusals(&[event]) == 1;
+            }
+            if refused && read == 0 {
+                read = session.payload_bytes();
+            }
+            while let Some(action) = session.poll(ts(0)) {
+                if refused {
+                    after.push(action);
+                }
+            }
+        }
+        assert!(refused, "{kind:?}");
+        assert!(
+            matches!(after[..], [Action::Close { conn: closed }] if closed == conn),
+            "{kind:?}: {after:?}"
+        );
+        assert_eq!(session.payload_bytes(), read, "{kind:?}: input was read");
+    }
+}

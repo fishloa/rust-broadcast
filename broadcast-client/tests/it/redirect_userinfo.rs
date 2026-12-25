@@ -234,13 +234,11 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
             "DASH BaseURL",
             SourceKind::Dash,
             MPD_URL,
-            vec![
-                (MPD_URL.to_string(), mpd_with_base.into_bytes()),
-                (
-                    "http://dash.test/segmentlist/init-0.m4s".to_string(),
-                    dash("init-0.m4s"),
-                ),
-            ],
+            ["init-0.m4s", "init-1.m4s", "seg-0-001.m4s", "seg-1-001.m4s"]
+                .map(|name| (format!("http://dash.test/segmentlist/{name}"), dash(name)))
+                .into_iter()
+                .chain([(MPD_URL.to_string(), mpd_with_base.into_bytes())])
+                .collect(),
             "http://dash.test/segmentlist/init-0.m4s",
         ),
     ];
@@ -250,6 +248,12 @@ fn user_information_in_a_playlist_or_manifest_stays_out_of_every_request() {
             seen.iter().any(|u| u == wanted),
             "{name}: {wanted} was not requested: {seen:?}"
         );
+        if kind == SourceKind::Dash || url == MASTER_URL {
+            assert!(
+                seen.iter().any(|told| told.starts_with("Variants")),
+                "{name}: no variants were announced"
+            );
+        }
         assert!(
             seen.iter().all(|u| !leaks(u)),
             "{name}: user information got out: {seen:?}"

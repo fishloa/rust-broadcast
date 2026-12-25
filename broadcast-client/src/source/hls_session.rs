@@ -538,3 +538,58 @@ impl HlsSession {
 fn is_fatal_error(event: &Event) -> bool {
     matches!(event, Event::Error { fatal: true, .. })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MASTER: &[u8] = b"#EXTM3U\n\
+        #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"a\",NAME=\"en\",DEFAULT=YES,AUTOSELECT=YES,URI=\"a.m3u8\"\n\
+        #EXT-X-STREAM-INF:BANDWIDTH=1000,AUDIO=\"a\"\nv.m3u8\n";
+    const MEDIA: &[u8] = b"#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\ns0.ts\n#EXTINF:4,\n\
+        s1.ts\n#EXT-X-ENDLIST\n";
+
+    /// The segment requests of both playlists, each answered and still arriving.
+    fn segments_in_flight() -> (HlsSession, AuthState, Vec<ConnId>) {
+        let url = Url::parse("http://o.test/master.m3u8").expect("URL");
+        let mut config = crate::test_support::config();
+        config.auto_select_audio = true;
+        let mut auth = AuthState::new(url.clone(), Vec::new(), config.auth_limits);
+        let mut session = HlsSession::new(&url, &config, 0).expect("session");
+        session.poll(0, &mut auth);
+        let mut segments = Vec::new();
+        loop {
+            let actions = session.take_actions();
+            if actions.is_empty() {
+                return (session, auth, segments);
+            }
+            for action in actions {
+                let Action::HttpRequest { conn, url, .. } = action else {
+                    continue;
+                };
+                session.on_response(conn, StatusCode::OK, &HeaderMap::new(), 0, None, &mut auth);
+                match url.path() {
+                    "/master.m3u8" => session.on_data(conn, MASTER, 0, &mut auth),
+                    path if path.ends_with(".m3u8") => session.on_data(conn, MEDIA, 0, &mut auth),
+                    _ => {
+                        segments.push(conn);
+                        continue;
+                    }
+                }
+                session.on_closed(conn, None, 0, &mut auth);
+                session.poll(0, &mut auth);
+            }
+        }
+    }
+
+    #[test]
+    fn the_media_of_both_playlists_counts_as_in_flight_and_nothing_else_does() {
+        let (mut session, mut auth, segments) = segments_in_flight();
+        assert_eq!(segments.len(), 4, "two segments of each playlist");
+        assert_eq!(session.media_bytes_in_flight(), 0, "playlists count");
+        for conn in &segments {
+            session.on_data(*conn, &[0; 100], 0, &mut auth);
+        }
+        assert_eq!(session.media_bytes_in_flight(), 400);
+    }
+}

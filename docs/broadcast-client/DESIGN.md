@@ -1017,7 +1017,7 @@ media fetch.
   - *HLS, DASH, Smooth*: the bodies of media requests count while they arrive, and while a finished
     one waits for an earlier one. When their samples are delivered each sample counts its own bytes
     until the player passes its end; what the bodies held besides counts with the last of them.
-    Playlists, manifests, keys and initialization data belong to nothing. When no media request is
+    Playlists, manifests and keys belong to nothing. When no media request is
     in flight, bytes that gave no sample are forgotten: they can only wait for a request the gate
     itself holds back.
   - *RTSP*: interleaved media frames count. Answers, keep-alives and RTCP belong to nothing.
