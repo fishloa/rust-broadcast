@@ -8,14 +8,14 @@ use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
 use libfuzzer_sys::fuzz_target;
 use rtsp_runtime::v2::{
-    AcceptRanges, ConnectionEnd, ConnectionId, ConnectionRedirect, ContentModification, DescribeAnswer, ErrorAnswer,
-    Interval, MediaExtent, MediaProperties, MediaRange, Notice, NptTime, OptionsAnswer,
+    AcceptRanges, ConnectionEnd, ConnectionId, ConnectionRedirect, ContentModification, Date, DescribeAnswer, ErrorAnswer,
+    Interval, MediaExtent, MediaProperties, MediaRange, MessageTag, Notice, NptTime, OptionsAnswer,
     ParameterAnswer, ParameterName, PauseAnswer, PlayAnswer, PlayErrorAnswer, Position, RandomAccess,
     RangeFormat, RedirectAnswer, Redirection, Retention, RtpInfo, Rtsp2ServerLimits,
     Rtsp2ServerTimings, Scale, Security, SeekStyle, Server, ServerAction, ServerAnswer, ServerConfig,
     ServerError, ServerEvent, ServerRequestId, SessionAccess, SessionRedirect, SetParameterAnswer,
     SetupAnswer, SsrcInfo, StreamHandle, StreamInfo, TerminateCause, TerminateReason, TextParameter,
-    TextParameters, Ticket, TimeRange, UtcTime,
+    TextParameters, Ticket, TimeRange, UtcTime, Validators,
 };
 use rtsp_runtime::{RtspLimits, StatusCode};
 use url::Url;
@@ -39,6 +39,8 @@ struct Run {
     server: Server,
     now: Instant,
     open: BTreeSet<Ticket>,
+    /// SETUPs with a condition that were answered: the server may undo them.
+    conditional: BTreeSet<Ticket>,
     questions: Vec<ServerEvent>,
     /// Requests of the server without an outcome.
     asked: BTreeSet<ServerRequestId>,
@@ -47,7 +49,7 @@ struct Run {
     piece: usize,
 }
 
-const REQUESTS: [&str; 20] = [
+const REQUESTS: [&str; 24] = [
     "SETUP rtsp://h/m/1 RTSP/2.0\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\nPipelined-Requests: 1\r\n",
     "SETUP rtsp://h/m/2 RTSP/2.0\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\nPipelined-Requests: 1\r\n",
     "SETUP rtsp://h/m/1 RTSP/2.0\r\nTransport: RTP/AVP;unicast;dest_addr=\":1\"/\":2\"\r\nAccept-Ranges: npt\r\n",
@@ -64,9 +66,13 @@ const REQUESTS: [&str; 20] = [
     "DESCRIBE rtsp://h/m/ RTSP/2.0\r\nContent-Length: 2\r\n",
     "GET_PARAMETER rtsp://h/m/ RTSP/2.0\r\nSession: @\r\nRTP-Info:\r\n",
     "SET_PARAMETER rtsp://h/m/ RTSP/2.0\r\nSession: @\r\nRequire: a\r\n",
-    "SET_PARAMETER rtsp://h/m/ RTSP/2.0\r\nSession: @\r\nContent-Type: text/parameters\r\nContent-Length: 6\r\n~a: 1\r\n",
+    "SET_PARAMETER rtsp://h/m/ RTSP/2.0\r\nSession: @\r\nContent-Type: text/parameters\r\nContent-Length: 16\r\n~a: fuzz-secret\r\n",
     "GET_PARAMETER rtsp://h/m/ RTSP/2.0\r\nMedia-Range:\r\nContent-Type: text/parameters\r\nContent-Length: 6\r\n~a\r\nb\r\n",
     "SET_PARAMETER rtsp://h/m/ RTSP/2.0\r\nSession: @\r\nContent-Type: text/parameters\r\nContent-Length: 2\r\n~\r\n",
+    "SETUP rtsp://h/m/1 RTSP/2.0\r\nIf-Match: \"b\"\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\n",
+    "SETUP rtsp://h/m/2 RTSP/2.0\r\nSession: @\r\nIf-None-Match: \"a\"\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\n",
+    "SETUP rtsp://h/m/1 RTSP/2.0\r\nIf-Modified-Since: Fri, 15 Jan 2027 08:00:00 GMT\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\n",
+    "DESCRIBE rtsp://h/m/ RTSP/2.0\r\nIf-None-Match: W/\"a\", \"c\"\r\n",
     "SETUP rtsp://h/m/1 RTSP/2.0\r\nRequire: play.basic\r\nTransport: RTP/AVP/TCP;unicast;interleaved=0-1\r\nAccept-Ranges: npt\r\n",
 ];
 
@@ -149,6 +155,19 @@ fn ticket(event: &ServerEvent) -> Option<Ticket> {
     }
 }
 
+/// A version of the presentation, or none.
+fn version(argument: u8) -> Validators {
+    let tag = |text: &str| MessageTag::new(text).expect("a tag");
+    let changed = jiff::Timestamp::from_second(1_800_000_000).expect("in range");
+    let changed = Date::new(changed).expect("in range");
+    match argument >> 1 & 3 {
+        0 => Validators::new(),
+        1 => Validators::new().with_tag(tag("a")),
+        2 => Validators::new().with_tag(tag("b").into_weak()).with_last_modified(changed),
+        _ => Validators::new().with_tag(tag("b")).with_last_modified(changed),
+    }
+}
+
 /// An answer of any kind, fitting or not.
 fn answer(event: &ServerEvent, argument: u8) -> Option<ServerAnswer> {
     let whole = MediaRange::new([npt(0)]);
@@ -170,7 +189,10 @@ fn answer(event: &ServerEvent, argument: u8) -> Option<ServerAnswer> {
     let extent = MediaExtent::Unchanged;
     Some(match event {
         ServerEvent::Options { .. } => OptionsAnswer::new().into(),
-        ServerEvent::Describe { .. } => DescribeAnswer::new("application/sdp", "v=0").ok()?.into(),
+        ServerEvent::Describe { .. } => DescribeAnswer::new("application/sdp", TOKEN)
+            .ok()?
+            .with_validators(version(argument))
+            .into(),
         ServerEvent::Setup { offers, .. } => {
             let properties = MediaProperties::new(
                 RandomAccess::NoSeeking,
@@ -187,7 +209,10 @@ fn answer(event: &ServerEvent, argument: u8) -> Option<ServerAnswer> {
             };
             let formats = AcceptRanges::new([RangeFormat::Npt]).ok()?;
             let answer = SetupAnswer::new(transport, formats, properties, extent).ok()?;
-            answer.with_aggregate(Url::parse("rtsp://h/m/").ok()?).into()
+            answer
+                .with_aggregate(Url::parse("rtsp://h/m/").ok()?)
+                .with_validators(version(argument))
+                .into()
         }
         ServerEvent::Play { .. } => PlayAnswer::new(npt(3), SeekStyle::Rap, extent).ok()?.into(),
         ServerEvent::Pause { .. } => PauseAnswer::new(npt(3), extent).ok()?.into(),
@@ -222,6 +247,7 @@ impl Run {
             server,
             now,
             open: BTreeSet::new(),
+            conditional: BTreeSet::new(),
             questions: Vec::new(),
             asked: BTreeSet::new(),
             events: Vec::new(),
@@ -259,7 +285,12 @@ impl Run {
                     return;
                 };
                 if self.server.respond(request, answer, now).is_ok() {
-                    self.questions.remove(at);
+                    let question = self.questions.remove(at);
+                    if let ServerEvent::Setup { conditions, .. } = question
+                        && !conditions.is_empty()
+                    {
+                        self.conditional.insert(request);
+                    }
                     assert!(self.open.remove(&request), "answered twice");
                 }
             }
@@ -334,6 +365,7 @@ impl Run {
                     let Some(session) = session else { return };
                     let sent = self.server.terminate(session, &reason(argument), now);
                     assert!(sent.is_err() || self.server.state(session).is_none());
+                    assert!(!matches!(sent, Err(ServerError::Limit(_))), "a session can be ended");
                     sent
                 };
                 self.asked(sent);
@@ -372,7 +404,10 @@ impl Run {
                 self.questions.push(event.clone());
             }
             if let ServerEvent::Cancelled(request) = &event {
-                assert!(self.open.remove(request), "cancelled without a question");
+                assert!(
+                    self.open.remove(request) || self.conditional.remove(request),
+                    "cancelled without a question"
+                );
                 self.questions.retain(|open| ticket(open) != Some(*request));
             }
             if let ServerEvent::Answered { request, .. } | ServerEvent::Unanswered { request, .. } = &event {
@@ -384,7 +419,8 @@ impl Run {
         assert!(connections <= MAX_CONNECTIONS);
         assert!(self.server.sessions().count() <= MAX_SESSIONS);
         assert!(self.open.len() <= connections, "one question for a connection");
-        assert!(self.asked.len() <= connections * MAX_ASKED * MAX_SESSIONS);
+        // A TEARDOWN has room of its own.
+        assert!(self.asked.len() <= connections * MAX_ASKED * (MAX_SESSIONS + 1));
         for session in self.server.sessions() {
             let streams = self.server.streams(session).len();
             assert!((1..=MAX_STREAMS).contains(&streams));
@@ -398,7 +434,10 @@ impl Run {
             .sessions()
             .filter_map(|session| Some(self.server.session_id(session)?.to_string()))
             .collect();
-        let debug = format!("{:?} {:?}", self.server, self.actions);
+        // The payload of a frame is media, and shows.
+        let is_no_media = |event: &&ServerEvent| !matches!(event, ServerEvent::Media { .. });
+        let events: Vec<_> = self.events.iter().filter(is_no_media).collect();
+        let debug = format!("{:?} {:?} {events:?}", self.server, self.actions);
         assert!(!debug.contains(TOKEN));
         assert!(!ids.iter().any(|id| debug.contains(id)));
         for connection in self.server.connections().collect::<Vec<_>>() {
