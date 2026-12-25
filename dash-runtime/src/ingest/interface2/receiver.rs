@@ -41,7 +41,7 @@
 //! proportional to that one manifest. A host that shares the store behind a
 //! lock prepares outside it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use broadcast_core::ParseWith;
 use broadcast_core::impl_spec_display;
@@ -1182,12 +1182,16 @@ fn hls_references(
 }
 
 fn dedup_resolved<'a>(base: &str, uris: impl Iterator<Item = &'a str>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    for uri in uris {
-        if let Some(resolved) = resolve(base, uri)
-            && !out.contains(&resolved)
-        {
-            out.push(resolved);
+    first_seen(uris.filter_map(|uri| resolve(base, uri)))
+}
+
+/// The items in order of first appearance, one pass.
+fn first_seen<T: std::hash::Hash + Eq + Clone>(items: impl Iterator<Item = T>) -> Vec<T> {
+    let mut seen: HashSet<T> = HashSet::new();
+    let mut out = Vec::new();
+    for item in items {
+        if seen.insert(item.clone()) {
+            out.push(item);
         }
     }
     out
@@ -1260,11 +1264,51 @@ fn dash_references(
             }
         }
     }
-    let mut out: Vec<String> = Vec::new();
-    for name in names {
-        if !out.contains(&name) {
-            out.push(name);
+    Some(first_seen(names.into_iter()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::first_seen;
+    use std::cell::Cell;
+    use std::hash::{Hash, Hasher};
+
+    thread_local! {
+        static COMPARISONS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    #[derive(Clone, Debug)]
+    struct Counted(u32);
+
+    impl PartialEq for Counted {
+        fn eq(&self, other: &Self) -> bool {
+            COMPARISONS.with(|c| c.set(c.get() + 1));
+            self.0 == other.0
         }
     }
-    Some(out)
+
+    impl Eq for Counted {}
+
+    impl Hash for Counted {
+        fn hash<H: Hasher>(&self, state: &mut H) {
+            self.0.hash(state);
+        }
+    }
+
+    #[test]
+    fn first_seen_keeps_order_and_compares_each_item_a_bounded_number_of_times() {
+        const DISTINCT: u32 = 4000;
+        const REPEATS: u32 = 2;
+        const COMPARISONS_PER_ITEM: usize = 4;
+        let items = (0..DISTINCT * REPEATS).map(|n| Counted(n % DISTINCT));
+        COMPARISONS.with(|c| c.set(0));
+        let out = first_seen(items);
+        let compared = COMPARISONS.with(Cell::get);
+        let kept: Vec<u32> = out.iter().map(|c| c.0).collect();
+        assert_eq!(kept, (0..DISTINCT).collect::<Vec<_>>());
+        assert!(
+            compared <= (DISTINCT * REPEATS) as usize * COMPARISONS_PER_ITEM,
+            "{compared} comparisons"
+        );
+    }
 }
