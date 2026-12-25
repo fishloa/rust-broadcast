@@ -1,0 +1,137 @@
+use std::hint::black_box;
+use std::time::{Duration, Instant};
+
+pub const SIZE_RATIO: usize = 16;
+pub const RATIO_LIMIT: u32 = 64;
+pub const ATTEMPTS: usize = 4;
+pub const SAMPLES: usize = 3;
+pub const MIN_SMALL_TIME: Duration = Duration::from_millis(1);
+pub const MAX_DOUBLINGS: u32 = 12;
+
+fn timed<S>(size: usize, setup: &mut impl FnMut(usize) -> S, work: &mut impl FnMut(S)) -> Duration {
+    let input = setup(size);
+    let started = Instant::now();
+    work(black_box(input));
+    started.elapsed()
+}
+
+fn best<S>(size: usize, setup: &mut impl FnMut(usize) -> S, work: &mut impl FnMut(S)) -> Duration {
+    (0..SAMPLES)
+        .map(|_| timed(size, setup, work))
+        .min()
+        .unwrap_or_default()
+}
+
+/// Passes once one measurement pair at sizes `SIZE_RATIO` apart grows by less than
+/// `RATIO_LIMIT`; linear work gives about 16 and quadratic about 256. Only `work` is timed.
+pub fn assert_linear<S>(
+    what: &str,
+    small: usize,
+    mut setup: impl FnMut(usize) -> S,
+    mut work: impl FnMut(S),
+) {
+    let mut small = small.max(1);
+    for _ in 0..MAX_DOUBLINGS {
+        if timed(small, &mut setup, &mut work) >= MIN_SMALL_TIME {
+            break;
+        }
+        small = small.saturating_mul(2);
+    }
+    let large = small.saturating_mul(SIZE_RATIO);
+    let mut ratios = Vec::new();
+    for _ in 0..ATTEMPTS {
+        let t_small = best(small, &mut setup, &mut work).max(Duration::from_nanos(1));
+        let t_large = best(large, &mut setup, &mut work);
+        let ratio = t_large.as_secs_f64() / t_small.as_secs_f64();
+        if t_large < t_small * RATIO_LIMIT {
+            return;
+        }
+        ratios.push(ratio);
+    }
+    panic!(
+        "{what}: work is not linear: size {small} -> {large} ({SIZE_RATIO}x) grew by {ratios:.1?} \
+         (limit {RATIO_LIMIT}x) in {ATTEMPTS} attempts"
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn data(n: usize) -> Vec<u64> {
+        let mut x = 0x9e37_79b9_7f4a_7c15_u64;
+        (0..n)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                x
+            })
+            .collect()
+    }
+
+    #[test]
+    fn linear_work_passes() {
+        assert_linear("sum", 1000, data, |v| {
+            black_box(v.iter().fold(0u64, |a, b| a.wrapping_add(*b)));
+        });
+    }
+
+    #[test]
+    fn n_log_n_work_passes() {
+        assert_linear("sort", 1000, data, |mut v| {
+            v.sort_unstable();
+            black_box(v);
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "not linear")]
+    fn quadratic_work_fails() {
+        assert_linear("pairs", 100, data, |v| {
+            let mut c = 0u64;
+            for a in &v {
+                for b in &v {
+                    c = c.wrapping_add(a ^ b);
+                }
+            }
+            black_box(c);
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "not linear")]
+    fn fast_quadratic_work_fails() {
+        assert_linear("tiny pairs", 2, |n| n, |n| {
+            let mut c = 0usize;
+            for a in 0..n {
+                for b in 0..n {
+                    c = c.wrapping_add(black_box(a ^ b));
+                }
+            }
+            black_box(c);
+        });
+    }
+
+    #[test]
+    fn setup_time_is_not_measured() {
+        assert_linear(
+            "slow setup",
+            1000,
+            |n| {
+                let v = data(n);
+                let mut s = 0u64;
+                for a in &v {
+                    for b in v.iter().take(200) {
+                        s = s.wrapping_add(a ^ b);
+                    }
+                }
+                black_box(s);
+                v
+            },
+            |v| {
+                black_box(v.iter().fold(0u64, |a, b| a.wrapping_add(*b)));
+            },
+        );
+    }
+}
