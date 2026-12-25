@@ -31,7 +31,7 @@ pub mod file_reader;
 pub mod hls_pull;
 pub(crate) mod pull_target;
 pub use pull_target::{PullKind, PullRoute};
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod damage_log_tests;
 pub mod rtmp;
 pub mod rtp_udp;
