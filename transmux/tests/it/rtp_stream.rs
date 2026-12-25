@@ -1255,18 +1255,24 @@ fn au_buffer_cap_is_four_mebibytes_and_demand_tracks_it() {
 
     let mut seq = 0u16;
     let mut written = 0usize;
-    while CAP - written > CHUNK {
+    while CAP - written > CHUNK + rtp_packet::payload::NAL_UNIT_OVERHEAD {
         let pkt = sized_packet(seq, 1000, 0, false, CHUNK);
         assert!(d.push(id, &pkt).unwrap().is_empty());
-        written += pkt.len();
+        written += pkt.len() + rtp_packet::payload::NAL_UNIT_OVERHEAD;
         seq += 1;
     }
-    let last = sized_packet(seq, 1000, 0, false, CAP - written);
+    let last = sized_packet(
+        seq,
+        1000,
+        0,
+        false,
+        CAP - written - rtp_packet::payload::NAL_UNIT_OVERHEAD,
+    );
     assert!(
         d.push(id, &last).unwrap().is_empty(),
         "exactly {CAP} bytes is within the cap"
     );
-    written += last.len();
+    written += last.len() + rtp_packet::payload::NAL_UNIT_OVERHEAD;
     seq += 1;
     assert_eq!(written, CAP);
     assert_eq!(

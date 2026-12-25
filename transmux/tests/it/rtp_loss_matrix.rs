@@ -1360,7 +1360,7 @@ fn a_renumbered_source_does_not_begin_with_a_beheaded_unit() {
 /// and packets released in the same call are not lost with the error.
 #[test]
 fn a_unit_over_the_bound_takes_its_rest_and_nothing_else() {
-    let bound = 2 * slice(0, 0, false, true).len();
+    let bound = 2 * (slice(0, 0, false, true).len() + rtp_packet::payload::NAL_UNIT_OVERHEAD);
     let in_order = [
         slice(0, 0, true, true),
         slice(1, 3000, false, true),
@@ -1850,17 +1850,30 @@ fn units_held_for_the_field_question_stay_within_max_au_bytes() {
             .map(|nal| nal.len() + 4)
             .sum()
     };
+    let charged = |unit: usize| -> usize {
+        together.packets[together.units[unit].packets.clone()]
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>()
+            + together.units[unit].nals.len() * rtp_packet::payload::NAL_UNIT_OVERHEAD
+    };
+    let bound = charged(frame).max(charged(pair)).max(3 * bytes(frame));
+    let repeats = bound.div_ceil(bytes(frame)) + 2;
+    const WAITING: usize = 10;
     let mut units = vec![frame, pair];
-    units.extend([frame; 8]);
+    units.extend(std::iter::repeat_n(frame, repeats));
     let roomy = test_harness::collect::rtp_limits().max_au_bytes;
-    let (before, _, dropped) = replay_bounded(&together, &units, 2..4, roomy);
+    let (before, _, dropped) = replay_bounded(&together, &units[..WAITING], 2..4, roomy);
     assert!(before.len() <= 1, "{} while they all wait", before.len());
     assert_eq!(dropped, [1]);
-    let bound = 3 * bytes(frame);
     let (before, after, dropped) = replay_bounded(&together, &units, 2..4, bound);
     assert_eq!(dropped, [1], "the field is reported, once");
     assert!(before.len() >= 5, "{} came before the end", before.len());
-    assert_eq!(before.len() + after.len(), 9, "every frame is delivered");
+    assert_eq!(
+        before.len() + after.len(),
+        units.len() - 1,
+        "every frame is delivered"
+    );
 }
 
 /// What a source showed of how it sends fields is not carried to the next one.
