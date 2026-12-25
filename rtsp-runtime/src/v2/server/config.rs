@@ -274,7 +274,10 @@ pub struct Rtsp2ServerTimings {
     pub continue_interval: Duration,
     /// How long the next part of a message may take before the connection is closed.
     pub message_timeout: Duration,
-    /// How long a connection that has no session may be silent before it is closed.
+    /// How long a connection that has no session may go without a request that is let in before it
+    /// is closed (RFC 7826 §10.3), counted from the connection or its last such request, not from
+    /// its last byte. A message that is half received is not timed by this but by
+    /// [`message_timeout`](Self::message_timeout) between its pieces.
     pub linger: Duration,
     /// How long the client may take to answer a request of the server, from when the host
     /// [took it to write it](super::Server::poll), or to follow an interim answer

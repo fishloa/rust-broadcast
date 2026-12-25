@@ -391,7 +391,7 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   line end (§5), and answers a head with another one, with a line that is no header, or with a `Content-Length` that is
   repeated or no plain number, with 400 and closes. Any other fault is answered and the connection goes on (§10.3).
 - **A connection that ends.** A request without its answer has not happened: the host gets `Cancelled`, and a first SETUP
-  leaves no session. A connection without a session is closed after the linger of §10.3, also one that never had any.
+  leaves no session. A connection without a session is closed after the linger of §10.3, also one that never had any. The linger runs from the accept or from the last request that was let in (and from its answer, when the host gives it later), never from the last byte and not from a refused request, so a byte or a bad request now and then keeps no place. A message that is half received is timed by `message_timeout` between its pieces instead, so a slow client that sends one request within the head and `max_inbound_bytes` limits is served whatever the whole takes; the most a client can hold a slot without a session by dripping is therefore the head limit (or `max_inbound_bytes` for a body) times `message_timeout`. A connection with a session, or with a request being worked on, is never idle.
 - **`CSeq`** is one series per direction and connection (§18.20). The client pairs by number, never by order.
 - **Reconnect (§10.4).** Unanswered requests are returned to the caller as lost, never resent by the engine. On a new
   connection the engine sends one keep-alive per session, so the server learns which connection to use.
@@ -549,7 +549,7 @@ timeout (§10.4); its one named preset cites that section.
 and unanswered requests to the client, and the `ParameterLimits`. Its presets have their own numbers for sessions, head,
 message and backlog, which follow the profile: a client talks to one server and a server to thousands of clients.
 `Rtsp2ServerTimings` has the 100 Continue interval, the response timeout (§10.4) and its limit, the time for the next part of a
-message and the linger (§10.3), and the grace of a session. Events are not capped: the host reads them after every call,
+message and the linger (§10.3, from the last request let in), and the grace of a session. Events are not capped: the host reads them after every call,
 and one call makes them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a
 host reads the connection in pieces of a bounded size.
 

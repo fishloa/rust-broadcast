@@ -274,7 +274,9 @@ pub(super) struct Connection {
     last_interim: u64,
     /// When the client was heard last, or could speak again.
     pub(super) heard_at: Instant,
-    /// When anything happened last.
+    /// When the last request that was let in began to be handled, or the connection was accepted.
+    /// Bytes alone and refused requests do not move it, so a connection without a session cannot
+    /// keep its place by sending now and then.
     pub(super) active_at: Instant,
     pub(super) due: Option<Instant>,
     /// `None` when the numbers are used up.

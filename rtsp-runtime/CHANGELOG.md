@@ -30,6 +30,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- `v2::Server`: the linger of a connection without a session (`Rtsp2ServerTimings::linger`) runs from the accept or from the last request that was let in, not from the last byte, so a byte or a refused request every few seconds no longer holds a slot for ever (#5183). A half-received message is still timed by `message_timeout` between its pieces, so a slow client sending one request within the limits is served.
 - `v2::Client` answers a Digest challenge that offers only `qop=auth-int` with the body of the request in the digest (RFC 7616 §3.4.3); before, it took every body for empty.
 - `v2::RedirectAnswer` puts a `Location` with a comma or a semicolon in quotes (RFC 7826 §18).
 - What a stream is read as no longer depends on where a read ends in three more cases, which #5146 left. A line longer than `max_head_bytes` ends the client's stream also when all of it came in one read; before, a `$` in it could pass for a frame and the session went on. A message or frame larger than `max_inbound_bytes` (client), and a request larger than `max_message_bytes` (server), are refused also when they came whole in one read. Junk is reported up to `max_head_bytes` before it ends the stream.
