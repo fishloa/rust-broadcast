@@ -3262,8 +3262,8 @@ pub struct Config {
         with = "seconds_duration"
     )]
     pub concurrency_queue: Duration,
-    /// How long a response may make no progress before its request permit is
-    /// released, in seconds (issue #4953) — see
+    /// How long a client may take nothing of a response before its connection
+    /// is closed, in seconds (#4953, #5186) — see
     /// [`crate::origin::HttpLimits::idle_write_timeout`]. Defaults to 30 s.
     /// Must be positive; `HttpLimits::from` falls back to the default if not.
     #[serde(
