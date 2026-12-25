@@ -846,26 +846,33 @@ impl StillImage {
     /// The thumbnails of `master`, in reference order.
     #[must_use]
     pub fn thumbnails_of(&self, master: ItemId) -> Vec<&Item> {
-        self.items
-            .iter()
-            .filter(|item| {
-                item.references_out.iter().any(|reference| {
-                    reference.reference_type == ReferenceType::Thmb && reference.to == master
-                })
-            })
-            .collect()
+        self.referrers(master, ReferenceType::Thmb)
     }
 
     /// The auxiliary images of `master`, in reference order.
     #[must_use]
     pub fn auxiliary_images_of(&self, master: ItemId) -> Vec<&Item> {
-        self.items
+        self.referrers(master, ReferenceType::Auxl)
+    }
+
+    /// The items with a `kind` reference to `target`, once each, in item order:
+    /// answered from the references to `target`, not from every item.
+    fn referrers(&self, target: ItemId, kind: ReferenceType) -> Vec<&Item> {
+        let Some(item) = self.item(target) else {
+            return Vec::new();
+        };
+        #[cfg(feature = "scan-counters")]
+        REFERENCES_EXAMINED.with(|count| count.set(count.get() + item.references_in.len()));
+        let mut at: Vec<usize> = item
+            .references_in
             .iter()
-            .filter(|item| {
-                item.references_out.iter().any(|reference| {
-                    reference.reference_type == ReferenceType::Auxl && reference.to == master
-                })
-            })
+            .filter(|reference| reference.reference_type == kind)
+            .filter_map(|reference| self.index.get(&reference.from).copied())
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        at.into_iter()
+            .filter_map(|position| self.items.get(position))
             .collect()
     }
 
@@ -1149,15 +1156,9 @@ impl StillImage {
     /// The region items that describe `image` through a `cdsc` reference.
     #[must_use]
     pub fn regions_of(&self, image: ItemId) -> Vec<&Item> {
-        self.items
-            .iter()
-            .filter(|item| {
-                item.item_type == ItemType::Rgan
-                    && item.references_out.iter().any(|reference| {
-                        reference.reference_type == ReferenceType::Cdsc && reference.to == image
-                    })
-            })
-            .collect()
+        let mut regions = self.referrers(image, ReferenceType::Cdsc);
+        regions.retain(|item| item.item_type == ItemType::Rgan);
+        regions
     }
 
     /// The capture-information properties associated with `item` (6.5.22-6.5.27).
@@ -2617,6 +2618,19 @@ fn fourcc_of(prefix: &[u8]) -> [u8; BOX_TYPE_SIZE] {
         fourcc.copy_from_slice(&prefix[TYPE_OFFSET..TYPE_OFFSET + BOX_TYPE_SIZE]);
     }
     fourcc
+}
+
+#[cfg(feature = "scan-counters")]
+std::thread_local! {
+    static REFERENCES_EXAMINED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// References the still-image accessors looked at on this thread, for tests of
+/// their cost (feature `scan-counters`).
+#[cfg(feature = "scan-counters")]
+#[doc(hidden)]
+pub fn references_examined_on_thread() -> usize {
+    REFERENCES_EXAMINED.with(core::cell::Cell::get)
 }
 
 /// One file-level `meta` box's parse: the record and the `idat` payload.
