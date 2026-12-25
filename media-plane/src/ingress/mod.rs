@@ -178,6 +178,18 @@
 //! `writers` entry either. No new drop path was invented; refusal reuses the
 //! one this module already had to have.
 //!
+//! **A program with no track left gives its place up, when it is needed.** An
+//! empty [`SessionEvent::TracksChanged`] marks a program idle; its [`Trunk`]
+//! stays, and its next track set takes it up again. Only a `NewProgram` that
+//! finds the bound full takes the place of the program idle longest, whose
+//! `Trunk` leaves the driver. Dropping it at once instead would end the
+//! viewers' route over a PMT change or a PAT that omits the program for one
+//! repeat. So a long session whose source renumbers its programs keeps
+//! admitting them. A program that lost its place and returns is a new
+//! `NewProgram`, with a new `Trunk` under its old [`ProgramId`]; a host that
+//! keeps state per program compares [`IngestDriver::trunk`] with the one it
+//! holds.
+//!
 //! **Refusal is reported, not silent** — this project's own #781 postmortem
 //! (a silently dropped item that stayed invisible for a long time) is the
 //! reason a bare `if len >= max { return; }` is not acceptable here.
@@ -495,6 +507,13 @@ pub enum SessionEvent {
     /// [`crate::Trunk::tracks`], which this event's application updates) —
     /// that comparison is the consumer's to make, not this event's to
     /// pre-compute.
+    ///
+    /// # An empty `tracks`
+    ///
+    /// The program has no track now. It is still the same program, and a later
+    /// set takes it up again, but it is the first to go when a new program
+    /// needs its place — see
+    /// [the module docs](self#max_programs-the-fifth-unbounded-allocation-vector-and-why-it-needs-its-own-bound-rather-than-reusing-max_sessions-or-a-trunk-capacity).
     ///
     /// # Why this layer does not mirror `transmux::DemuxEvent`'s three events
     ///
@@ -922,6 +941,8 @@ pub struct IngestDriver<S: IngestSession> {
     max_programs: NonZeroUsize,
     programs: BTreeMap<ProgramId, Arc<Trunk>>,
     writers: HashMap<ProgramId, TrunkWriter>,
+    /// Admitted programs with no track left, longest idle first.
+    idle: VecDeque<ProgramId>,
     /// Count of `NewProgram` events refused because `max_programs` was
     /// already reached — see
     /// [the module docs](self#max_programs-the-fifth-unbounded-allocation-vector-and-why-it-needs-its-own-bound-rather-than-reusing-max_sessions-or-a-trunk-capacity).
@@ -964,6 +985,7 @@ impl<S: IngestSession> IngestDriver<S> {
             max_programs: config.max_programs,
             programs: BTreeMap::new(),
             writers: HashMap::new(),
+            idle: VecDeque::new(),
             refused_programs: 0,
             damage_reports: 0,
             damage: Box::default(),
@@ -1181,7 +1203,9 @@ impl<S: IngestSession> IngestDriver<S> {
         self.programs.get(&program)
     }
 
-    /// Every program this session has announced so far.
+    /// Every program this driver holds a [`Trunk`] for, in id order: those the
+    /// session announced, less the refused and those that lost their last
+    /// track and then their place to a newer one.
     pub fn programs(&self) -> impl Iterator<Item = ProgramId> + '_ {
         self.programs.keys().copied()
     }
@@ -1258,6 +1282,34 @@ impl<S: IngestSession> IngestDriver<S> {
         });
     }
 
+    /// Drops the program idle longest, making room for one more. `false` when
+    /// every admitted program has tracks.
+    fn release_longest_idle(&mut self) -> bool {
+        let Some(program) = self.idle.pop_front() else {
+            return false;
+        };
+        self.programs.remove(&program);
+        self.writers.remove(&program);
+        true
+    }
+
+    /// Applies a program's complete track set. `false` when the program is not
+    /// admitted.
+    fn replace_tracks(&mut self, program: ProgramId, tracks: Vec<TrackSpec>) -> bool {
+        let Some(writer) = self.writers.get(&program) else {
+            return false;
+        };
+        if tracks.is_empty() {
+            if !self.idle.contains(&program) {
+                self.idle.push_back(program);
+            }
+        } else {
+            self.idle.retain(|idle| *idle != program);
+        }
+        writer.set_tracks(tracks);
+        true
+    }
+
     fn drain(&mut self) {
         while let Some(event) = self.session.poll() {
             match event {
@@ -1277,6 +1329,7 @@ impl<S: IngestSession> IngestDriver<S> {
                     // genuinely new `ProgramId` can hit the cap.
                     if !self.programs.contains_key(&program)
                         && self.programs.len() >= self.max_programs.get()
+                        && !self.release_longest_idle()
                     {
                         // Refused: no `Trunk::new` call happens at all (not
                         // merely an unstored one), and no `writers` entry is
@@ -1299,8 +1352,12 @@ impl<S: IngestSession> IngestDriver<S> {
                     // what `TracksChanged` does, so this defers to the same
                     // path rather than duplicating it: a re-announcement is a
                     // restatement of the program's tracks, not a new program.
-                    if let Some(writer) = self.writers.get(&program) {
-                        writer.set_tracks(tracks);
+                    // One that names no track says nothing about them: they
+                    // follow in a `TracksChanged`.
+                    if self.writers.contains_key(&program) {
+                        if !tracks.is_empty() {
+                            self.replace_tracks(program, tracks);
+                        }
                         continue;
                     }
                     let trunk = Trunk::new(self.trunk_config);
@@ -1336,9 +1393,7 @@ impl<S: IngestSession> IngestDriver<S> {
                     // violation, not a panic" contract as `Sample` above —
                     // reuses the exact same `writers` lookup, not a second
                     // drop path.
-                    if let Some(writer) = self.writers.get(&program) {
-                        writer.set_tracks(tracks);
-                    } else {
+                    if !self.replace_tracks(program, tracks) {
                         self.report_unadmitted(
                             program,
                             None,

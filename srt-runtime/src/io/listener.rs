@@ -19,6 +19,7 @@ pub struct SrtListener {
     pub(super) unrouted_dropped: Arc<AtomicU64>,
     pub(super) overflow_dropped: Arc<AtomicU64>,
     pub(super) send_errors: Arc<AtomicU64>,
+    pub(super) key_requests_refused: Arc<AtomicU64>,
 }
 
 /// Owns the listener's background tasks. Dropped when the last of the
@@ -77,6 +78,11 @@ pub(super) struct ListenerCore {
     /// Send failures met while answering peers (counted, never queued: they
     /// must not compete with finished connections for `accepted_tx` slots).
     pub(super) send_errors: Arc<AtomicU64>,
+    /// The KEKs of every handshake of this listener.
+    pub(super) kek_cache: crate::crypto::KekCache,
+    pub(super) key_failures: KeyFailures,
+    /// CONCLUSIONs left unanswered by `key_failures`.
+    pub(super) key_requests_refused: Arc<AtomicU64>,
     /// `false` once the handle is gone: no new handshakes are served, but the
     /// task keeps draining `unrouted_rx` so the routing pump (which accepted
     /// connections still depend on) is never starved into exiting.
@@ -236,6 +242,7 @@ impl SrtListener {
         let unrouted_dropped = Arc::new(AtomicU64::new(0));
         let overflow_dropped = Arc::new(AtomicU64::new(0));
         let send_errors = Arc::new(AtomicU64::new(0));
+        let key_requests_refused = Arc::new(AtomicU64::new(0));
         let life = Arc::new(ListenerLife {
             cancel: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -256,6 +263,9 @@ impl SrtListener {
             accepted_tx,
             overflow_dropped: Arc::clone(&overflow_dropped),
             send_errors: Arc::clone(&send_errors),
+            kek_cache: crate::crypto::KekCache::with_capacity(io.listener.max_pending),
+            key_failures: KeyFailures::new(&io.listener),
+            key_requests_refused: Arc::clone(&key_requests_refused),
             accepting: true,
             last_pending_tick: Instant::now(),
         };
@@ -282,6 +292,7 @@ impl SrtListener {
             unrouted_dropped,
             overflow_dropped,
             send_errors,
+            key_requests_refused,
         })
     }
 
@@ -305,6 +316,13 @@ impl SrtListener {
     /// finished connections or end an `accept` loop.
     pub fn send_errors(&self) -> u64 {
         self.send_errors.load(Ordering::Relaxed)
+    }
+
+    /// Handshakes left unanswered because their peer had used up its failed key derivations
+    /// ([`ListenerLimits::key_failures_per_peer`]): a caller with a wrong passphrase, or a flood
+    /// of them.
+    pub fn key_requests_refused(&self) -> u64 {
+        self.key_requests_refused.load(Ordering::Relaxed)
     }
 
     /// The receive buffer the kernel granted the listener's socket
@@ -516,6 +534,10 @@ impl ListenerCore {
             if self.pending.len() >= self.io.listener.max_pending {
                 return Ok(());
             }
+            if !self.admits_key_request(src, hp) {
+                self.key_requests_refused.fetch_add(1, Ordering::Relaxed);
+                return Ok(());
+            }
             let mut per_conn_config = self.config.clone();
             per_conn_config.initial_seq_number = our_initial_seq;
             let created_at = Instant::now();
@@ -557,7 +579,8 @@ impl ListenerCore {
         }
 
         entry.handshake.set_elapsed(entry.created_at.elapsed());
-        let outcomes = match entry.handshake.feed(&ctrl) {
+        let derivations = self.kek_cache.derivations();
+        let outcomes = match entry.handshake.feed_with_keks(&ctrl, &mut self.kek_cache) {
             Ok(outcomes) => outcomes,
             Err(e) => {
                 if is_new {
@@ -577,6 +600,11 @@ impl ListenerCore {
                     entry.params = Some(HandshakeOutput::Connected(negotiated));
                 }
                 HandshakeOutput::Rejected(reason) => {
+                    if reason == RejectionReason::BadSecret
+                        && self.kek_cache.derivations() != derivations
+                    {
+                        self.key_failures.note(src, Instant::now());
+                    }
                     self.pending.remove(&src);
                     return Err(Error::Rejected(reason));
                 }
@@ -588,6 +616,16 @@ impl ListenerCore {
         }
 
         Ok(())
+    }
+
+    /// Whether the Key Material of a CONCLUSION may cost a derivation, when it costs one.
+    fn admits_key_request(&self, src: std::net::SocketAddr, hp: &HandshakePacket<'_>) -> bool {
+        self.key_failures.admits(src, Instant::now())
+            || handshake_sm::parse_peer_extensions(hp).map_or(true, |parsed| {
+                parsed
+                    .km
+                    .is_none_or(|km| self.kek_cache.holds(km.salt, km.x_sek.len()))
+            })
     }
 
     /// Answer an INDUCTION without retaining any per-peer state

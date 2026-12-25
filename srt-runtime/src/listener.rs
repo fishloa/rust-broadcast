@@ -83,6 +83,8 @@ pub struct ListenerHandshake {
     retransmit: Retransmit,
     clock: WireClock,
     negotiated: Option<NegotiatedParams>,
+    #[cfg(feature = "crypto")]
+    kek_cache: crate::crypto::KekCache,
 }
 
 impl ListenerHandshake {
@@ -99,6 +101,8 @@ impl ListenerHandshake {
             retransmit: Retransmit::default(),
             clock: WireClock::default(),
             negotiated: None,
+            #[cfg(feature = "crypto")]
+            kek_cache: crate::crypto::KekCache::new(),
         }
     }
 
@@ -120,6 +124,8 @@ impl ListenerHandshake {
             retransmit: Retransmit::default(),
             clock: WireClock::default(),
             negotiated: None,
+            #[cfg(feature = "crypto")]
+            kek_cache: crate::crypto::KekCache::new(),
         }
     }
 
@@ -197,6 +203,20 @@ impl ListenerHandshake {
                 reason: "not awaiting an induction or conclusion",
             }),
         }
+    }
+
+    /// [`Self::feed`] with the KEKs of `kek_cache`, which keeps what this
+    /// packet derives.
+    #[cfg(feature = "tokio")]
+    pub(crate) fn feed_with_keks(
+        &mut self,
+        packet: &ControlPacket<'_>,
+        kek_cache: &mut crate::crypto::KekCache,
+    ) -> Result<Vec<HandshakeOutput>> {
+        core::mem::swap(&mut self.kek_cache, kek_cache);
+        let outputs = self.feed(packet);
+        core::mem::swap(&mut self.kek_cache, kek_cache);
+        outputs
     }
 
     /// Convenience wrapper: parses `bytes` as a [`ControlPacket`] then
@@ -305,8 +325,11 @@ impl ListenerHandshake {
         let (crypto_result, km_echo_ext): CryptoConclusionResult<'_> =
             match (&crypto_cfg, &parsed.km) {
                 (Some(crypto), Some(km_req)) => {
-                    let mut kek_cache = crate::crypto::KekCache::new();
-                    match handshake_sm::recover_sek(crypto.passphrase(), km_req, &mut kek_cache) {
+                    match handshake_sm::recover_sek(
+                        crypto.passphrase(),
+                        km_req,
+                        &mut self.kek_cache,
+                    ) {
                         Ok((sek, salt)) => (Some((sek, salt)), Some(km_req)),
                         Err(_) => return self.reject(RejectionReason::BadSecret, hp),
                     }

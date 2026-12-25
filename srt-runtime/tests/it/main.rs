@@ -5,6 +5,7 @@ mod error_variants;
 mod filecc_congestion;
 mod handshake_round_trip;
 mod handshake_timestamps;
+mod io_close_tail;
 mod io_concurrent_listener;
 mod io_config;
 mod io_connection_keys;

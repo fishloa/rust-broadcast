@@ -496,6 +496,37 @@ impl TsbpdScheduler {
         TickOutcome { delivered, dropped }
     }
 
+    /// `TsbpdDelay` as applied, the negotiated latency raised to the minimum (rule 10).
+    #[cfg(feature = "link")]
+    pub(crate) fn delay(&self) -> Duration {
+        Duration::from_millis(self.tsbpd_delay_ms)
+    }
+
+    /// Release every buffered packet in sequence order whatever its play time, giving up the
+    /// gaps between them: nothing more will arrive.
+    #[cfg(feature = "link")]
+    pub(crate) fn drain(&mut self) -> TickOutcome {
+        let mut delivered = Vec::new();
+        let mut dropped = core::mem::take(&mut self.pending_drops);
+        while let Some((&next, _)) = self
+            .buffer
+            .range(self.next_release..)
+            .chain(self.buffer.range(..self.next_release))
+            .next()
+        {
+            let gap = u32::try_from(seq::seq_diff(next, self.next_release)).unwrap_or(0);
+            let mut missing = self.next_release;
+            for _ in 0..gap.min(MAX_TLPKT_SKIP_SPAN) {
+                dropped.push(DroppedPacket::new(missing, DropReason::GapSkipped, None));
+                missing = seq::seq_next(missing);
+            }
+            self.buffer.remove(&next);
+            delivered.push(next);
+            self.next_release = seq::seq_next(next);
+        }
+        TickOutcome { delivered, dropped }
+    }
+
     /// Earliest buffered packet play time strictly after `now`, if any.
     ///
     /// A buffered packet whose time has passed but that cannot be released

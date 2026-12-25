@@ -252,6 +252,8 @@ pub struct StateSize {
     pub inits: usize,
     /// Representations indexed.
     pub reps: usize,
+    /// Representation states held by the lanes, superseded ones included.
+    pub rep_states: usize,
     /// Fetches queued for the next poll.
     pub queued: usize,
     /// Outputs not yet drained.
@@ -765,6 +767,12 @@ impl DashClient {
             done: self.done.len(),
             inits: self.inits.len(),
             reps: self.rep_loc.len(),
+            rep_states: self
+                .periods
+                .iter()
+                .flat_map(|p| &p.lanes)
+                .map(|l| l.reps.len())
+                .sum(),
             queued: self.queue.len(),
             outputs: self.outputs.len(),
             live: self.live.as_ref().map_or(0, live::Live::bookkeeping),
@@ -1780,7 +1788,10 @@ impl DashClient {
 
     /// A superseded representation keeps its plan while a queued slot or a
     /// request still refers to it; once drained, the plan, candidates and
-    /// index are freed and its id is removed from the address table.
+    /// index are freed, its id is removed from the address table and its
+    /// state is removed wherever it sits, so one that is still needed (the
+    /// holder of an unfetched shared initialization) does not keep the
+    /// drained ones after it.
     fn prune_superseded(&mut self, pi: usize, li: usize) {
         let last = self.periods[pi].lanes[li].reps.len().checked_sub(1);
         let Some(last) = last else {
@@ -1816,25 +1827,27 @@ impl DashClient {
             rep.index = None;
             rep.demux = None;
         }
-        while self.periods[pi].lanes[li]
-            .reps
-            .first()
-            .is_some_and(|r| r.released)
-        {
-            self.periods[pi].lanes[li].reps.remove(0);
+        for ri in (0..last).rev() {
+            if !self.periods[pi].lanes[li].reps[ri].released {
+                continue;
+            }
+            self.periods[pi].lanes[li].reps.remove(ri);
             for slot in &mut self.periods[pi].lanes[li].queue {
-                if slot.rep > 0 {
+                if slot.rep > ri {
                     slot.rep -= 1;
                 }
             }
             for loc in self.rep_loc.values_mut() {
-                if loc.0 == pi && loc.1 == li && loc.2 > 0 {
+                if loc.0 == pi && loc.1 == li && loc.2 > ri {
                     loc.2 -= 1;
                 }
             }
-            self.periods[pi].lanes[li].announced_rep = self.periods[pi].lanes[li]
-                .announced_rep
-                .and_then(|announced| announced.checked_sub(1));
+            let lane = &mut self.periods[pi].lanes[li];
+            lane.announced_rep = match lane.announced_rep {
+                Some(announced) if announced == ri => None,
+                Some(announced) if announced > ri => Some(announced - 1),
+                other => other,
+            };
         }
     }
 
