@@ -2,10 +2,10 @@
 //! TEARDOWN (§13.7.2). The constructors take what the RFC makes mandatory, so a request without it
 //! cannot be built. What depends on the session is checked when it is sent.
 
-use rtsp_types::headers::{self, HeaderName as WireName};
+use rtsp_types::headers;
 use url::Url;
 
-use super::answer::{Headers, has_explicit_start, location_value};
+use super::answer::{Headers, has_explicit_start, location_value, push};
 use super::event::StreamHandle;
 use crate::StatusCode;
 use crate::v2::{
@@ -295,26 +295,18 @@ impl News {
             Self::Scale { scale, .. } => Some(*scale),
         };
         let status = match self {
-            Self::EndOfStream { status, .. } => Some(status.clone().about(played).to_string()),
+            Self::EndOfStream { status, .. } => Some(status.clone().about(played)),
             _ => None,
         };
         let (properties, media_range) = self.media().map(|(p, r)| (p, r)).unzip();
-        let fields: [(WireName, Option<String>); 7] = [
-            (headers::NOTIFY_REASON, Some(self.reason().to_string())),
-            (headers::REQUEST_STATUS, status),
-            (headers::RANGE, Some(self.range().to_string())),
-            (headers::SCALE, scale.map(|scale| scale.to_string())),
-            (headers::RTP_INFO, self.rtp_info().map(ToString::to_string)),
-            (
-                headers::MEDIA_PROPERTIES,
-                properties.map(ToString::to_string),
-            ),
-            (headers::MEDIA_RANGE, media_range.map(ToString::to_string)),
-        ];
-        let fields = fields.into_iter();
-        fields
-            .filter_map(|(name, value)| Some((name, value?)))
-            .collect()
+        let mut out = vec![(headers::NOTIFY_REASON, self.reason().to_string())];
+        push(&mut out, headers::REQUEST_STATUS, status);
+        push(&mut out, headers::RANGE, Some(self.range()));
+        push(&mut out, headers::SCALE, scale);
+        push(&mut out, headers::RTP_INFO, self.rtp_info());
+        push(&mut out, headers::MEDIA_PROPERTIES, properties);
+        push(&mut out, headers::MEDIA_RANGE, media_range);
+        out
     }
 }
 

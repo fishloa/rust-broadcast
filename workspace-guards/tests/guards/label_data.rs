@@ -1761,6 +1761,11 @@ pub const TABLE: &[Crate] = &[
             "MediaExtent", // holds the Media-Range; `name()` without a Display that would lose it
             "AnswerError",
             "ServerError",
+            // A request of `v2::Server` that cannot be built, and `text/parameters` that cannot be read:
+            // structured thiserror errors.
+            "ServerRequestError",
+            "ParameterError",
+            "ParameterFault",
             "SdpParseError",
             // The typed RTSP message-parse failure `Error::MessageParse` carries (#2695).
             "MessageParseError",

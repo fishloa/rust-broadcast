@@ -116,7 +116,7 @@ impl MediaExtent {
     }
 }
 
-fn push(headers: &mut Headers, name: WireName, value: Option<impl ToString>) {
+pub(super) fn push(headers: &mut Headers, name: WireName, value: Option<impl ToString>) {
     headers.extend(value.map(|value| (name, value.to_string())));
 }
 
