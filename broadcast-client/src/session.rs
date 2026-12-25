@@ -427,15 +427,11 @@ impl Session {
         if self.closed && self.events.is_empty() {
             return None;
         }
-        self.collect_source_events();
-        self.events.pop_front()
-    }
-
-    fn collect_source_events(&mut self) {
         if !self.closed && self.adaptive.is_none() && self.rtsp.is_none() && self.rtmp.is_none() {
             self.drain_source();
             self.settle_buffer();
         }
+        self.events.pop_front()
     }
 
     /// Response callback; `now` is the host clock when the response head arrived.
@@ -1436,9 +1432,8 @@ impl Session {
     ///
     /// Queued actions other than [`Action::Close`] are dropped and every live connection gets
     /// exactly one `Close`; an RTSP session with a server-side session id first queues one
-    /// [`Action::Send`] carrying `TEARDOWN`. Events the host was owed at the call are not
-    /// dropped, those a source had made but `next_event` had not yet returned included: `next_event`
-    /// keeps returning them in order (a fatal [`Event::Error`] last, once), and `poll` keeps
+    /// [`Action::Send`] carrying `TEARDOWN`. Events queued before the call are not
+    /// dropped: `next_event` keeps returning them in order (a fatal [`Event::Error`] last, once), and `poll` keeps
     /// returning the queued `Close` actions, until each queue is empty; after that both return
     /// `None`. Nothing is added to the queue after the call. `now` is the host clock at the call,
     /// which the farewell's own timers are stamped with.
@@ -1447,7 +1442,6 @@ impl Session {
         if self.closed {
             return;
         }
-        self.collect_source_events();
         self.shut(now);
     }
 

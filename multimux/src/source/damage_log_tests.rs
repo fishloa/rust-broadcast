@@ -248,3 +248,23 @@ async fn what_is_left_when_the_pull_ends_is_logged_once() {
         lines[1]
     );
 }
+
+#[tokio::test]
+async fn each_interval_summarises_only_its_own_reports() {
+    let (log, _guard) = capture();
+    let mut pull = Pull::new("intervals");
+    pull.report(0, (0..4).map(|_| lost("a unit"))).await;
+    pull.report(11, []).await;
+    pull.report(12, (0..3).map(|_| lost("a unit"))).await;
+    assert_eq!(
+        log.lines().len(),
+        2,
+        "the next interval has not ended: {:?}",
+        log.lines()
+    );
+    pull.report(23, []).await;
+    let lines = log.lines();
+    assert_eq!(lines.len(), 3, "{lines:?}");
+    assert!(lines[1].contains("total=3"), "{}", lines[1]);
+    assert!(lines[2].contains("total=3"), "{}", lines[2]);
+}
