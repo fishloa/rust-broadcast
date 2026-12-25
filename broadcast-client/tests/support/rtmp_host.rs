@@ -79,6 +79,7 @@ pub struct RtmpHost {
     pub fail_next_connect: bool,
     pub accept_connects: bool,
     pub silent: bool,
+    pub hold_events: bool,
 }
 
 impl RtmpHost {
@@ -98,6 +99,7 @@ impl RtmpHost {
             fail_next_connect: false,
             accept_connects: true,
             silent: false,
+            hold_events: false,
         }
     }
 
@@ -108,7 +110,9 @@ impl RtmpHost {
                 progressed = true;
                 self.apply(action);
             }
-            while let Some(e) = self.session.next_event() {
+            while !self.hold_events
+                && let Some(e) = self.session.next_event()
+            {
                 progressed = true;
                 self.events.push(e);
             }

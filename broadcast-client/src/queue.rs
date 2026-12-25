@@ -203,17 +203,6 @@ impl EventQueue {
         }
     }
 
-    pub(crate) fn clear(&mut self) {
-        self.slots.clear();
-        self.lanes.clear();
-        self.base = 0;
-        self.live = 0;
-        self.bytes = 0;
-        self.tombstones = 0;
-        self.last_discontinuity = None;
-        self.gap_end = None;
-    }
-
     pub(crate) fn is_empty(&self) -> bool {
         self.live == 0
     }

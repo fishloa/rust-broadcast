@@ -361,7 +361,7 @@ goes silent. 401/403 on a key request stay `AuthRequired`/`AuthRejected`/`Forbid
   and map URIs (RFC 3986 section 5.1.3); credentials stay scoped to the session origin.
 
 - `Session::close()` is terminal: queued actions other than `Close` are dropped, every live connection gets
-  exactly one `Close` (RTSP first queues a `Send` carrying `TEARDOWN` when a session was set up), then `poll` and `next_event` return
+  exactly one `Close` (RTSP first queues a `Send` carrying `TEARDOWN` when a session was set up), then `poll` returns the `Close`s and `next_event` the events already owed, in order, and both then return
   nothing. A response, data or close callback for a connection the session already closed is ignored.
 - `Action::WakeAt(t)`: poll again at or after `t`. A host that polls only at `WakeAt` times sees every timer
   (start timeout, stall notices, stall reconnect, backoff, keepalive, HLS retries) of all three sources.

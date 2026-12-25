@@ -120,8 +120,9 @@ non-2xx -> `on_response(status)` (the layer handles 401/407/3xx itself).
 
 **Errors/robustness:** unknown ConnId callbacks are ignored (late callbacks after Close). `on_closed(error)` maps
 to tshttp `on_error`, `None` to `on_eof`. `close()` is terminal: it drops every queued action except
-`Close`, adds one `Close` per live conn (never twice for the same conn), then `poll`/`next_event` return
-None. For RTSP `close()` first queues one `Send` carrying `TEARDOWN` (only when a session id exists), then the
+`Close`, adds one `Close` per live conn (never twice for the same conn). Events the host was owed (queued, or made by a
+source and not yet returned) are kept: `next_event` returns them in order, then `poll`/`next_event` return
+None; nothing is added after the call. For RTSP `close()` first queues one `Send` carrying `TEARDOWN` (only when a session id exists), then the
 `Close`; every other source emits `Close` only.
 
 ## Tests required (BC-1)

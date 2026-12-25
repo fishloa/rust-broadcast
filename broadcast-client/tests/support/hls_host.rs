@@ -134,6 +134,7 @@ pub struct Host {
     hits: HashMap<String, usize>,
     inflight: VecDeque<Seen>,
     hung: Vec<Seen>,
+    pub hold_events: bool,
 }
 
 impl Host {
@@ -151,6 +152,7 @@ impl Host {
             hits: HashMap::new(),
             inflight: VecDeque::new(),
             hung: Vec::new(),
+            hold_events: false,
         }
     }
 
@@ -206,7 +208,9 @@ impl Host {
                 _ => {}
             }
         }
-        while let Some(e) = self.session.next_event() {
+        while !self.hold_events
+            && let Some(e) = self.session.next_event()
+        {
             self.events.push(e);
         }
     }
