@@ -23,6 +23,7 @@ use broadcast_client::{
 };
 use broadcast_core::ids::TrackId;
 use broadcast_core::stage::{self, Demand, Stage};
+use broadcast_core::units::NANOS_PER_MICRO;
 use futures_util::StreamExt;
 use media_plane::ingress::{IngestDriver, IngestSession, SessionEvent};
 use rustls_platform_verifier::BuilderVerifierExt;
@@ -539,7 +540,7 @@ impl SessionStep {
                 }
             }
             Action::WakeAt(at) => {
-                self.wakes.insert(at.as_micros());
+                self.wakes.insert(at.as_nanos().div_ceil(NANOS_PER_MICRO));
             }
             other => {
                 return Err(MultimuxError::Connect {
@@ -2074,6 +2075,25 @@ mod tests {
             "once the session was polled past it the wake is spent"
         );
         assert!(step.wakes.is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_wake_between_two_microseconds_is_owed_until_a_poll_at_or_after_it() {
+        let clock = std::sync::Arc::new(ManualClock::new(0));
+        let mut step = open_step(false).with_clock(clock);
+        let window = Duration::from_secs(3);
+        step.perform(Action::WakeAt(stage::Instant::from_nanos(3_000_001)))
+            .await
+            .expect("a wake is performed");
+
+        step.polled_at = 3_000;
+        assert_eq!(
+            step.wait_for_wake(3_000, window),
+            Duration::from_micros(1),
+            "a poll 1 ns before the deadline does not spend its wake"
+        );
+        step.polled_at = 3_001;
+        assert_eq!(step.wait_for_wake(3_001, window), window);
     }
 
     #[tokio::test]
