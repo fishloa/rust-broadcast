@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A progressive whole-file rewrite keeps a source `co64` as `co64` and puts it where the source had its chunk offsets in the `stbl` child order, so `camm-mapillary.mp4` (video `co64` before `ctts` and `stss`) rewrites byte for byte (#5138). A source `stco` whose offsets no longer fit in 32 bits is still written as `co64`. A damaged `stbl` with both boxes is written with the `co64` the plan was read from, once.
+
 ### Added
 
 - `j2k`: JPEG 2000 in HEIF and ISOBMFF (ITU-T T.815, the 2021 edition; the 2025 edition is in force, paid and not held): the `j2kH` header (`J2kHeaderBox`, an `ItemProperty::J2kH` and a sample-entry child, over the existing `cdef`/`cmap`/`pclr` types), the `j2kL` layers box, the `j2kP` prefix, the `j2ki` visual sample entry (`SampleEntryVariant::J2ki`), the `j2k1` item type (`ItemType::J2k1`) and the `j2ki`/`j2is` brands. Read from files libheif 1.23.1 wrote through OpenJPEG 2.5.4; `j2kL`, `j2kP`, `cmap`/`pclr` inside `j2kH` and `lsel` on a JPEG 2000 item have no installed writer and are tested on hand-built values. Example `j2k_info`.
