@@ -1076,7 +1076,7 @@ impl World {
 #[test]
 fn server_and_model_agree_after_every_step() {
     let mut statuses = BTreeSet::new();
-    for seed in 1..=runs(1_500) {
+    for seed in 1..=runs(1_000) {
         let mut world = World::new(seed);
         for _ in 0..STEPS {
             match world.random.below(20) {

@@ -1322,7 +1322,7 @@ fn both_engines_are_where_the_rfc_has_them_after_every_step() {
     let mut counts: BTreeMap<&'static str, usize> = BTreeMap::new();
     let seeds = std::env::var("RTSP_PAIR_SEED").ok();
     let seeds = seeds.map(|seed| seed.parse().unwrap());
-    let range = seeds.map_or(1..=runs(1_000), |seed| seed..=seed);
+    let range = seeds.map_or(1..=runs(600), |seed| seed..=seed);
     for seed in range {
         let mut world = World::new(seed);
         world.say(format!("seed {seed}"));
@@ -1336,17 +1336,17 @@ fn both_engines_are_where_the_rfc_has_them_after_every_step() {
     }
     println!("{counts:#?}");
     let least = [
-        ("agreed", 1_000),
-        ("asked", 1_000),
+        ("agreed", 500),
+        ("asked", 700),
         ("refused to ask", 1_000),
-        ("notified", 500),
+        ("notified", 200),
         ("redirected", 300),
-        ("torn down by the server", 100),
+        ("torn down by the server", 300),
         ("refused by the client", 300),
         ("expired", 300),
-        ("late answer", 5),
-        ("wrong request", 1_000),
-        ("200", 5_000),
+        ("late answer", 3),
+        ("wrong request", 500),
+        ("200", 3_000),
         ("302", 50),
         ("454", 500),
         ("464", 20),

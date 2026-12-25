@@ -1,0 +1,292 @@
+#![cfg(feature = "rtsp2")]
+
+//! What a client can make `v2::Server` hold and do by the way it answers: never, wrongly, too often, or
+//! in small pieces behind a queue that is full. The bounds are the caller's, and the time does not grow
+//! with what is held.
+
+use core::time::Duration;
+
+use broadcast_core::Profile;
+use broadcast_core::stage::Instant;
+use rtsp_runtime::StatusCode;
+use rtsp_runtime::v2::{
+    AcceptRanges, ConnectionId, ContentModification, Interval, MediaExtent, MediaProperties,
+    Notice, NptTime, PlayAnswer, RandomAccess, RangeFormat, Retention, RtpInfo, Rtsp2ServerLimits,
+    Rtsp2ServerTimings, Security, SeekStyle, Server, ServerAction, ServerConfig, ServerEvent,
+    SessionHandle, SetupAnswer, SsrcInfo, StreamInfo, TerminateCause, TerminateReason, TimeRange,
+};
+
+#[global_allocator]
+static ALLOC: test_alloc::ProcessPeak = test_alloc::ProcessPeak::new();
+
+const CONNECTION: ConnectionId = ConnectionId::new(1);
+const STREAM: &str = "rtsp://h/m";
+const SECOND: Duration = Duration::from_secs(1);
+/// What one unanswered request may cost, with the map it is in.
+const PER_REQUEST: usize = 1 << 10;
+
+struct Host {
+    server: Server,
+    now: Instant,
+    written: Vec<u8>,
+    wakes: usize,
+}
+
+fn npt(seconds: u64) -> NptTime {
+    NptTime::at(Duration::from_secs(seconds)).unwrap()
+}
+
+impl Host {
+    fn new(limits: Rtsp2ServerLimits) -> Self {
+        let config = ServerConfig::new(limits, Rtsp2ServerTimings::rfc7826()).unwrap();
+        let mut server = Server::new(config);
+        let now = Instant::from_millis(1);
+        let peer = "192.0.2.1:1".parse().unwrap();
+        server
+            .on_accept(CONNECTION, peer, Security::Plain, now)
+            .unwrap();
+        Self {
+            server,
+            now,
+            written: Vec::with_capacity(16 << 10),
+            wakes: 0,
+        }
+    }
+
+    /// Time passes, and the server is woken when it wants to be.
+    fn pass(&mut self, time: Duration) {
+        let until = self.now.checked_add(time).unwrap();
+        while let Some(due) = self.server.next_deadline().filter(|due| *due <= until) {
+            self.now = self.now.max(due);
+            self.server.on_deadline(self.now);
+            self.wakes += 1;
+            assert!(self.server.next_deadline().is_none_or(|due| due > self.now));
+        }
+        self.now = until;
+    }
+
+    /// The events that are no questions about media, and how many.
+    fn drain(&mut self) -> usize {
+        self.written.clear();
+        while let Some(action) = self.server.poll() {
+            if let ServerAction::Write { bytes, .. } = action {
+                self.written.extend_from_slice(&bytes);
+            }
+        }
+        core::iter::from_fn(|| self.server.next_event()).count()
+    }
+
+    fn send(&mut self, text: &str) {
+        let now = self.now;
+        self.server
+            .on_data(CONNECTION, text.as_bytes(), now)
+            .unwrap();
+    }
+
+    fn set_up(&mut self) -> (SessionHandle, String) {
+        self.send(&format!(
+            "SETUP {STREAM} RTSP/2.0\r\nCSeq: 1\r\nAccept-Ranges: npt\r\n\
+             Transport: RTP/AVP/TCP;unicast;interleaved=0-1\r\n\r\n"
+        ));
+        let Some(ServerEvent::Setup {
+            request,
+            session,
+            offers,
+            ..
+        }) = self.server.next_event()
+        else {
+            panic!("a SETUP")
+        };
+        let media = MediaProperties::new(
+            RandomAccess::NoSeeking,
+            ContentModification::Immutable,
+            Retention::Unlimited,
+        );
+        let formats = AcceptRanges::new([RangeFormat::Npt]).unwrap();
+        let transport = offers[0].clone();
+        let answer = SetupAnswer::new(transport, formats, media, MediaExtent::Unchanged).unwrap();
+        self.server.respond(request, answer, self.now).unwrap();
+        let id = self.server.session_id(session).unwrap().to_string();
+        (session, id)
+    }
+
+    fn playing(&mut self) -> (SessionHandle, String) {
+        let (session, id) = self.set_up();
+        self.send(&format!(
+            "PLAY {STREAM} RTSP/2.0\r\nCSeq: 2\r\nSession: {id}\r\n\r\n"
+        ));
+        let Some(ServerEvent::Play { request, .. }) = self.server.next_event() else {
+            panic!("a PLAY")
+        };
+        let range = TimeRange::Npt(Interval::From(npt(0)));
+        let answer = PlayAnswer::new(range, SeekStyle::Rap, MediaExtent::Unchanged).unwrap();
+        self.server.respond(request, answer, self.now).unwrap();
+        self.drain();
+        (session, id)
+    }
+}
+
+fn limits() -> Rtsp2ServerLimits {
+    Rtsp2ServerLimits::for_profile(Profile::Device)
+}
+
+fn ended() -> Notice {
+    let source = SsrcInfo::from_seq(1, 2);
+    let stream = StreamInfo::new(&STREAM.parse().unwrap(), source).unwrap();
+    let range = TimeRange::Npt(Interval::Until(npt(9)));
+    Notice::end_of_stream(StatusCode::Ok, "OK", range, RtpInfo::new([stream])).unwrap()
+}
+
+#[test]
+fn hostile_answers_cost_what_the_caller_allows() {
+    for part in [
+        never_answers,
+        puts_off_for_ever,
+        is_terminated_again_and_again,
+        floods_with_answers,
+        trickles_behind_a_full_queue,
+    ] {
+        let start = std::time::Instant::now();
+        part();
+        println!("{:?}", start.elapsed());
+    }
+}
+
+/// The host goes on telling a client that never answers.
+fn never_answers() {
+    let mut host = Host::new(limits());
+    let (session, id) = host.playing();
+    let notice = ended();
+    let keep_alive = format!("SET_PARAMETER {STREAM} RTSP/2.0\r\nCSeq: 3\r\nSession: {id}\r\n\r\n");
+    let round = |host: &mut Host, notice: &Notice| {
+        let mut sent = 0;
+        for _ in 0..20 {
+            let now = host.now;
+            sent += usize::from(host.server.notify(session, notice.clone(), now).is_ok());
+        }
+        host.pass(SECOND);
+        host.send(&keep_alive);
+        host.drain();
+        sent
+    };
+    let before = ALLOC.live();
+    let mut sent = 0;
+    for _ in 0..3_000 {
+        sent += round(&mut host, &notice);
+        let held = ALLOC.live().saturating_sub(before);
+        assert!(held <= 10 * PER_REQUEST + (16 << 10), "{held} bytes held");
+    }
+    // Ten at a time, and each of them for ten seconds.
+    assert_eq!(sent, 3_000);
+    // One wake for each round that times out.
+    assert!(host.wakes <= 600, "{} wakes", host.wakes);
+}
+
+/// §10.4 has a requester wait after a 100, so a client can keep a notice open, but not the server busy.
+fn puts_off_for_ever() {
+    let mut host = Host::new(limits());
+    let (session, id) = host.playing();
+    let keep_alive = format!("SET_PARAMETER {STREAM} RTSP/2.0\r\nCSeq: 3\r\nSession: {id}\r\n\r\n");
+    let now = host.now;
+    host.server.notify(session, ended(), now).unwrap();
+    host.drain();
+    let before = ALLOC.live();
+    for _ in 0..3_000 {
+        host.pass(9 * SECOND);
+        host.send("RTSP/2.0 100 Continue\r\nCSeq: 0\r\n\r\n");
+        host.send(&keep_alive);
+        assert_eq!(host.drain(), 0);
+    }
+    assert!(ALLOC.live() <= before + PER_REQUEST);
+    assert_eq!(host.wakes, 0);
+}
+
+/// The client makes a session, the host ends it, and the client says nothing to that.
+fn is_terminated_again_and_again() {
+    let mut host = Host::new(limits());
+    let reason = TerminateReason::new(TerminateCause::ServerAdmin);
+    let most = limits().max_sessions_per_connection + 1;
+    let most = most * limits().max_unanswered_requests_per_session;
+    let before = ALLOC.live();
+    let mut ended = 0;
+    let mut refused = 0;
+    for _ in 0..5_000 {
+        let (session, _) = host.set_up();
+        let now = host.now;
+        match host.server.terminate(session, &reason, now) {
+            Ok(_) => ended += 1,
+            // Too much is unanswered: the host ends it without telling.
+            Err(_) => {
+                refused += 1;
+                host.server.forget(session, now).unwrap();
+            }
+        }
+        host.pass(Duration::from_millis(100));
+        host.drain();
+        let held = ALLOC.live().saturating_sub(before);
+        assert!(held <= most * PER_REQUEST, "{held} bytes held");
+        assert_eq!(host.server.sessions().count(), 0);
+    }
+    assert!(ended > 1_000 && refused > 1_000, "{ended} {refused}");
+}
+
+/// Answers nobody waits for, in one piece as large as the server takes and byte by byte.
+fn floods_with_answers() {
+    const ANSWER: &str = "RTSP/2.0 200 OK\r\nCSeq: 7\r\n\r\n";
+    let mut host = Host::new(limits());
+    host.playing();
+    let flood = ANSWER.repeat(1_000);
+    // The queue of events keeps the room that one flood needs, and no more.
+    host.send(&flood);
+    host.drain();
+    let before = ALLOC.live();
+    for _ in 0..50 {
+        host.send(&flood);
+        assert_eq!(host.drain(), 1_000, "each is told once");
+    }
+    for byte in flood.as_bytes() {
+        let now = host.now;
+        host.server.on_data(CONNECTION, &[*byte], now).unwrap();
+        host.drain();
+    }
+    let held = ALLOC.live().saturating_sub(before);
+    assert!(held <= PER_REQUEST, "{held} bytes held");
+}
+
+/// The queue is full, and behind it come answers and requests byte by byte, up to all that the server
+/// takes. A search that began anew with every byte would take hours.
+fn trickles_behind_a_full_queue() {
+    let engine = limits().engine;
+    let transport = engine.transport;
+    let max = transport.max_inbound_bytes;
+    let mut host = Host::new(limits().with_max_queued_requests(1));
+    host.playing();
+    host.send(&format!("DESCRIBE {STREAM} RTSP/2.0\r\nCSeq: 1\r\n\r\n"));
+    assert_eq!(host.drain(), 1);
+    let head = transport.max_head_bytes - 200;
+    let long_head = format!(
+        "RTSP/2.0 200 OK\r\nCSeq: 7\r\nX: {}\r\n\r\n",
+        "x".repeat(head)
+    );
+    let long_body = format!(
+        "RTSP/2.0 200 OK\r\nCSeq: 7\r\nContent-Length: {head}\r\n\r\n{}",
+        "y".repeat(head)
+    );
+    let request = format!("OPTIONS * RTSP/2.0\r\nCSeq: 2\r\nContent-Length: {head}\r\n\r\n");
+    let request = request + &"z".repeat(head);
+    let small = "RTSP/2.0 200 OK\r\nCSeq: 7\r\n\r\n".repeat(1_000);
+    let mut events = 0;
+    let before = ALLOC.live();
+    for text in [&long_head, &long_body, &request, &small, &long_head] {
+        for byte in text.as_bytes() {
+            let now = host.now;
+            host.server.on_data(CONNECTION, &[*byte], now).unwrap();
+            events += host.drain();
+        }
+    }
+    assert_eq!(events, 1 + 1 + 1_000 + 1, "every answer was found");
+    let held = ALLOC.live().saturating_sub(before);
+    // The request stays, in a buffer that may be twice as long as what is in it at the most.
+    assert!(held <= 4 * request.len(), "{held} bytes held");
+    assert!(request.len() < max);
+}
