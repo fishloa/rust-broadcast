@@ -646,6 +646,11 @@ mod tests {
         );
         assert!(out.discontinuity);
         assert_eq!(ingest.source.current(), Some(SSRC_B));
+        assert_eq!(
+            ingest.stats().late,
+            3,
+            "only the three that never proved anything"
+        );
         assert_eq!(ingest.stats().resyncs, 1);
     }
 

@@ -2408,6 +2408,34 @@ mod strays {
         );
     }
 
+    /// A goodbye is read wherever it stands in a compound packet, and each one.
+    #[test]
+    fn a_goodbye_in_a_compound_packet_is_read() {
+        let mut compound = vec![0x80, 201, 0, 1, 0, 0, 0, 9];
+        compound.extend(bye(55));
+        compound.extend(bye(MAIN));
+        let packets = restarted(40, 20, 1);
+        let at = 20usize;
+        let first_new = |compound: Option<&[u8]>| {
+            let mut depack = with_probation(3);
+            let mut first = None;
+            for (n, packet) in packets.iter().enumerate() {
+                if n == at
+                    && let Some(c) = compound
+                {
+                    assert!(depack.push_rtcp(TRACK, c));
+                }
+                for sample in depack.push(TRACK, packet).unwrap_or_default() {
+                    if sample.data[4] == NEW_NAL && first.is_none() {
+                        first = Some(n);
+                    }
+                }
+            }
+            first.expect("followed")
+        };
+        assert_eq!(first_new(None) - first_new(Some(&compound)), 1);
+    }
+
     /// Two sequential packets of a stray are a restart unless it said goodbye
     /// between them.
     #[test]
