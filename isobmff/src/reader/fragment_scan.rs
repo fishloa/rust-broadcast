@@ -879,6 +879,10 @@ impl Reader {
                     .unwrap_or(usize::MAX),
                 limit: samples_limit,
             }),
+            structure_boxes: Some((
+                self.config.limits.max_structure_boxes,
+                self.config.limits.max_depth,
+            )),
         };
         let parsed = {
             let mut sink = crate::box_support::Notes::new(bytes, offset, tolerate, &mut notes);

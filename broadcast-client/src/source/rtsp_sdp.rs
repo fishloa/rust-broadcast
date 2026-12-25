@@ -16,11 +16,15 @@ use transmux::{
 use url::Url;
 
 const FIRST_CHANNEL: u8 = 0;
+/// Playable sections kept described: the `max_tracks` the plan sets up and as many again that can be
+/// itemised as over the budget.
+const PLAYABLE_DESCRIBED_FACTOR: usize = 2;
 
 pub(crate) struct ParsedSdp {
     pub(crate) plan: PlayPlan,
     pub(crate) tracks: Vec<TrackInit>,
     pub(crate) skipped: Vec<SkippedMedia>,
+    pub(crate) skipped_more: usize,
     pub(crate) unsupported_modes: Vec<UnsupportedMode>,
 }
 
@@ -47,6 +51,7 @@ pub(crate) enum SdpError {
     Unparsable,
     NothingPlayable {
         skipped: Vec<SkippedMedia>,
+        skipped_more: usize,
         unsupported_modes: Vec<UnsupportedMode>,
     },
 }
@@ -70,7 +75,9 @@ pub(crate) struct TrackInit {
 /// client cannot play (another codec or media type, a missing or unusable fmtp), whose
 /// `a=control` is on another authority, or that does not fit the track budget is reported in
 /// [`ParsedSdp::skipped`]; no playable section left is [`SdpError::NothingPlayable`], and an SDP
-/// that does not parse is [`SdpError::Unparsable`]. Of the payload types a media line lists, the
+/// that does not parse is [`SdpError::Unparsable`]. At most `max_tracks` skipped sections (and
+/// their modes) are described one by one; the others are only counted in
+/// [`ParsedSdp::skipped_more`]. Of the payload types a media line lists, the
 /// first one whose own `a=rtpmap` and `a=fmtp` describe a supported codec is the one played.
 pub(crate) fn parse_tracks(
     sdp: &[u8],
@@ -82,6 +89,7 @@ pub(crate) fn parse_tracks(
     let mut candidates: Vec<Candidate> = Vec::new();
     let mut described: Vec<SkippedMedia> = Vec::new();
     let mut skipped: Vec<SkippedMedia> = Vec::new();
+    let mut skipped_more = 0usize;
     let mut unsupported_modes: Vec<UnsupportedMode> = Vec::new();
     let plan = PlayPlan::from_describe_selecting(
         request_url,
@@ -91,35 +99,50 @@ pub(crate) fn parse_tracks(
         FIRST_CHANNEL,
         max_tracks,
         |media_index, media| {
-            let info = skipped_media(media_index, media);
-            described.push(info.clone());
-            if let Some(mode) = unsupported_rtp_mode(media) {
-                unsupported_modes.push(UnsupportedMode { media_index, mode });
+            let verdict = sdp_track(media).filter(|track| track.payload_type.is_some());
+            let described_room = verdict.is_some()
+                && described.len() < max_tracks.saturating_mul(PLAYABLE_DESCRIBED_FACTOR);
+            let skipped_room = verdict.is_none() && skipped.len() < max_tracks;
+            if described_room || skipped_room {
+                let info = skipped_media(media_index, media);
+                if described_room {
+                    described.push(info);
+                } else {
+                    skipped.push(info);
+                }
+                if unsupported_modes.len() < max_tracks
+                    && let Some(mode) = unsupported_rtp_mode(media)
+                {
+                    unsupported_modes.push(UnsupportedMode { media_index, mode });
+                }
+            } else if verdict.is_none() {
+                skipped_more = skipped_more.saturating_add(1);
             }
-            match sdp_track(media) {
-                Some(track) if track.payload_type.is_some() => {
+            match verdict {
+                Some(track) => {
                     candidates.push(Candidate { media_index, track });
                     true
                 }
-                Some(_) => {
-                    skipped.push(info);
-                    false
-                }
-                None => {
-                    skipped.push(info);
-                    false
-                }
+                None => false,
             }
         },
     )
     .map_err(|_| SdpError::Unparsable)?;
-    skipped.extend(
-        plan.skipped()
-            .iter()
-            .map(|m| m.media_index)
-            .chain(plan.over_limit().iter().copied())
-            .filter_map(|index| described.get(index).cloned()),
-    );
+    for index in plan
+        .skipped()
+        .iter()
+        .map(|m| m.media_index)
+        .chain(plan.over_limit().iter().copied())
+    {
+        let info = described
+            .binary_search_by_key(&index, |m| m.media_index)
+            .ok()
+            .and_then(|at| described.get(at));
+        match info {
+            Some(info) if skipped.len() < max_tracks => skipped.push(info.clone()),
+            _ => skipped_more = skipped_more.saturating_add(1),
+        }
+    }
     skipped.sort_by_key(|m| m.media_index);
     let mut tracks: Vec<TrackInit> = Vec::new();
     for (index, setup) in plan.setups().iter().enumerate() {
@@ -146,6 +169,7 @@ pub(crate) fn parse_tracks(
     if tracks.is_empty() {
         return Err(SdpError::NothingPlayable {
             skipped,
+            skipped_more,
             unsupported_modes,
         });
     }
@@ -153,6 +177,7 @@ pub(crate) fn parse_tracks(
         plan,
         tracks,
         skipped,
+        skipped_more,
         unsupported_modes,
     })
 }
@@ -392,5 +417,67 @@ a=control:streamid=0\r\n";
         assert_eq!(parsed.plan.setups().len(), 1);
         assert_eq!(parsed.skipped.len(), 1);
         assert_eq!(parsed.skipped[0].media_index, 0);
+    }
+}
+
+#[cfg(test)]
+mod itemised {
+    use super::*;
+
+    const LIMIT: usize = crate::test_support::DEFAULT_MAX_SDP_TRACKS;
+
+    fn section(control: &str) -> String {
+        format!("m=video 0 RTP/AVP 96\r\na=rtpmap:96 H264/90000\r\na=control:{control}\r\n")
+    }
+
+    fn parse(sections: &[String]) -> ParsedSdp {
+        let sdp = format!(
+            "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\n{}",
+            sections.concat()
+        );
+        let url = Url::parse("rtsp://cam.test/live/").unwrap();
+        match parse_tracks(sdp.as_bytes(), &url, None, LIMIT) {
+            Ok(parsed) => parsed,
+            Err(_) => panic!("playable"),
+        }
+    }
+
+    #[test]
+    fn playable_sections_over_the_track_budget_are_itemised_with_position_and_codec() {
+        let sections: Vec<String> = (0..LIMIT + 2)
+            .map(|n| section(&format!("trackID={n}")))
+            .collect();
+        let parsed = parse(&sections);
+        assert_eq!(parsed.tracks.len(), LIMIT);
+        let positions: Vec<usize> = parsed.skipped.iter().map(|m| m.media_index).collect();
+        assert_eq!(positions, [LIMIT, LIMIT + 1]);
+        assert!(
+            parsed
+                .skipped
+                .iter()
+                .all(|m| m.codec.as_deref() == Some("H264"))
+        );
+        assert_eq!(parsed.skipped_more, 0);
+    }
+
+    #[test]
+    fn a_section_on_another_authority_is_itemised_with_position_and_codec() {
+        let mut sections = vec![section("rtsp://other.example/x")];
+        sections.extend((0..LIMIT).map(|n| section(&format!("trackID={n}"))));
+        let parsed = parse(&sections);
+        let positions: Vec<usize> = parsed.skipped.iter().map(|m| m.media_index).collect();
+        assert_eq!(positions, [0]);
+        assert_eq!(parsed.skipped[0].codec.as_deref(), Some("H264"));
+        assert_eq!((parsed.tracks.len(), parsed.skipped_more), (LIMIT, 0));
+    }
+
+    #[test]
+    fn itemised_reports_stop_at_the_limit_and_the_rest_is_counted() {
+        let sections: Vec<String> = (0..LIMIT * 4)
+            .map(|n| section(&format!("trackID={n}")))
+            .collect();
+        let parsed = parse(&sections);
+        assert_eq!(parsed.skipped.len(), LIMIT);
+        assert_eq!(parsed.skipped_more, LIMIT * 4 - LIMIT - LIMIT);
     }
 }
