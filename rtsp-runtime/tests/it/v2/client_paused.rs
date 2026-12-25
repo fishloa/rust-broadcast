@@ -7,7 +7,7 @@ use core::time::Duration;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{ClientConfig, Event, Rtsp2Timings, Security, SessionKey};
 
-use super::host::{Host, SERVER, answer, limits, setup_headers, uri};
+use super::host::{Host, SERVER, limits, setup_headers, track, uri};
 
 const ID: &str = "abcdefgh";
 const TIMEOUT: Duration = Duration::from_secs(20);
@@ -27,16 +27,24 @@ fn session() -> (Host, SessionKey) {
 
 /// The keep-alives the client sends in `time` while nobody reads, as the numbers they carry.
 fn silent_for(host: &mut Host, time: Duration) -> Vec<u32> {
+    silent_by_session(host, time)
+        .into_iter()
+        .map(|(cseq, _)| cseq)
+        .collect()
+}
+
+fn silent_by_session(host: &mut Host, time: Duration) -> Vec<(u32, String)> {
     let end = host.now.checked_add(time).unwrap();
     let mut cseqs = Vec::new();
     while host.now < end {
         let due = host.client.next_deadline().expect("a keep-alive is due");
         host.now = due.max(host.now);
         host.client.on_deadline(host.now).unwrap();
-        cseqs.extend(host.sent().iter().map(|sent| {
-            assert_eq!(sent.header("Session"), Some(ID));
-            sent.cseq()
-        }));
+        cseqs.extend(
+            host.sent()
+                .iter()
+                .map(|sent| (sent.cseq(), sent.header("Session").unwrap().to_owned())),
+        );
         host.now = host.now.checked_add(Duration::from_millis(1)).unwrap();
     }
     cseqs
@@ -168,5 +176,55 @@ fn requests_of_the_host_during_the_pause_are_answered_after_it() {
             .any(|event| matches!(event, Event::Response { request: r, .. } if *r == request)),
         "{news:?}"
     );
-    let _ = (answer, setup_headers);
+}
+
+#[test]
+fn a_request_of_the_host_waiting_when_reading_stops_is_not_given_up_for_the_pause() {
+    let (mut host, _) = session();
+    let request = host.client.options(None, &uri(SERVER), host.now).unwrap();
+    let options = host.sent_one();
+    host.client.set_reading(false, host.now);
+    let waits = host.client.next_deadline().unwrap();
+    assert!(waits > host.now.checked_add(RESPONSE).unwrap(), "{waits:?}");
+    silent_for(&mut host, HOUR);
+    assert!(host.client.is_connected());
+    assert_eq!(host.events(), []);
+    host.client.set_reading(true, host.now);
+    host.answer(options.cseq(), 200, "");
+    let news = host.news();
+    assert!(
+        news.iter()
+            .any(|event| matches!(event, Event::Response { request: r, .. } if *r == request)),
+        "{news:?}"
+    );
+}
+
+#[test]
+fn two_sessions_kept_alive_while_nobody_reads_are_each_matched_afterwards() {
+    let (mut host, first) = session();
+    let second = host
+        .client
+        .open(rtsp_runtime::v2::Startup::Sequential)
+        .unwrap();
+    host.client
+        .setup(second, &track(1), super::host::interleaved(2), host.now)
+        .unwrap();
+    let cseq = host.sent_one().cseq();
+    host.answer(cseq, 200, &setup_headers("ijklmnop;timeout=20", 2));
+    host.events();
+    host.client.set_reading(false, host.now);
+    let sent = silent_by_session(&mut host, Duration::from_secs(75));
+    for id in [ID, "ijklmnop"] {
+        assert!(sent.iter().any(|(_, s)| s == id), "{id} is kept alive");
+    }
+    host.client.set_reading(true, host.now);
+    for (cseq, id) in sent.iter().rev() {
+        host.answer(*cseq, 200, &format!("Session: {id}"));
+    }
+    let _ = (first, second);
+    assert_eq!(host.events(), []);
+    host.wait(RESPONSE);
+    host.client.on_deadline(host.now).unwrap();
+    assert!(host.client.is_connected());
+    assert_eq!(host.events(), []);
 }
