@@ -38,10 +38,12 @@ fn number(digits: &[u8]) -> Option<u64> {
 }
 
 impl StartVersion {
+    #[cfg(test)]
     pub(crate) fn major(self) -> u64 {
         self.major
     }
 
+    #[cfg(test)]
     pub(crate) fn minor(self) -> u64 {
         self.minor
     }

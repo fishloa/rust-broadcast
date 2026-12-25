@@ -1079,6 +1079,11 @@ pub const TABLE: &[Crate] = &[
 pub const PRESET_EXEMPT: &[(&str, &str, &str)] = &[
     (
         "rtsp-runtime",
+        "Rtsp2ServerTimings",
+        "protocol timings that are the same on every profile: the one named preset has the values of RFC 7826 §10.3 and §10.4",
+    ),
+    (
+        "rtsp-runtime",
         "Rtsp2Timings",
         "a protocol timing that is the same on every profile: its one named preset is the value of RFC 7826 §10.4",
     ),

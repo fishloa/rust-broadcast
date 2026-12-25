@@ -28,8 +28,15 @@ impl SessionToken {
     /// # Errors
     /// [`Error::RandomSource`](crate::Error::RandomSource) when that source fails.
     pub fn random() -> crate::Result<Self> {
+        Self::from_source(|bytes| getrandom::fill(bytes).map_err(|_| crate::Error::RandomSource))
+    }
+
+    /// An identifier with 128 bits that `fill` writes.
+    pub(super) fn from_source(
+        fill: impl FnOnce(&mut [u8]) -> crate::Result<()>,
+    ) -> crate::Result<Self> {
         let mut bytes = [0; RANDOM_ID_BYTES];
-        getrandom::fill(&mut bytes).map_err(|_| crate::Error::RandomSource)?;
+        fill(&mut bytes)?;
         Ok(Self(bytes.iter().map(|b| format!("{b:02x}")).collect()))
     }
 

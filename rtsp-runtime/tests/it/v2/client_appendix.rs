@@ -71,7 +71,7 @@ impl Script {
     }
 }
 
-fn wire(message: &Message) -> Vec<u8> {
+pub fn wire(message: &Message) -> Vec<u8> {
     let mut text = format!("{}\r\n", message.start_line);
     for (name, value) in &message.headers {
         text.push_str(&format!("{name}:{value}\r\n"));

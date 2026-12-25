@@ -1755,6 +1755,12 @@ pub const TABLE: &[Crate] = &[
             "HeaderSerializeError",
             "SessionParseError",
             "FrameError",
+            // RTSP 2.0 server: what the host does or answers, and the errors.
+            "ServerAction",
+            "ServerAnswer",
+            "MediaExtent", // holds the Media-Range; `name()` without a Display that would lose it
+            "AnswerError",
+            "ServerError",
             "SdpParseError",
             // The typed RTSP message-parse failure `Error::MessageParse` carries (#2695).
             "MessageParseError",

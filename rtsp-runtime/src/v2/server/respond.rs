@@ -1,0 +1,491 @@
+//! The host's answers: whether one fits its request, and what it changes.
+
+use std::collections::BTreeMap;
+
+use broadcast_core::stage::Instant;
+use rtsp_types::headers;
+
+use super::answer::{
+    AnswerError, MediaExtent, ParameterAnswer, PauseAnswer, PlayAnswer, Position, ServerAnswer,
+    SetupAnswer, have_common,
+};
+use super::connection::{Ask, SetupAsk};
+use super::decide::{is_peer, is_to_groups};
+use super::event::{ServerError, SessionHandle, Ticket};
+use super::reply::{Reply, allowed, public};
+use super::session::{Session, Stream, canonical};
+use super::{ConnectionId, Server};
+use crate::StatusCode;
+use crate::v2::{
+    AcceptRanges, Delivery, FeatureTag, HeaderName, Host, MediaProperties, RangeFormat, Route,
+    SessionEnd, SessionEvent, SessionState, Target, TimeRange, TransportSpec,
+};
+
+/// What an answer does once it is known to fit.
+enum Effect {
+    None,
+    Setup(Box<SetupAnswer>),
+    State(SessionHandle, SessionEvent, Option<MediaProperties>),
+    Redirect(SessionHandle),
+}
+
+fn sorted(allow: &str) -> Vec<&str> {
+    let mut names: Vec<_> = allow.split(", ").collect();
+    names.sort_unstable();
+    names
+}
+
+fn check_extent(
+    session: &Session,
+    properties: Option<&MediaProperties>,
+    extent: &MediaExtent,
+) -> Result<(), AnswerError> {
+    let properties = properties.unwrap_or(&session.properties);
+    let is_missing = properties.is_time_progressing() && *extent == MediaExtent::Unchanged;
+    if is_missing || !extent.covers(&session.media_formats) {
+        return Err(AnswerError::Missing(HeaderName::MediaRange));
+    }
+    Ok(())
+}
+
+/// The `Range` of an answer is in the format of the request, or else in one the client can read.
+fn check_range(
+    session: Option<&Session>,
+    range: &TimeRange,
+    asked: Option<&RangeFormat>,
+) -> Result<(), AnswerError> {
+    let format = range.format();
+    let fits = match asked {
+        Some(asked) => *asked == format,
+        None => session.is_none_or(|session| session.is_readable(&format)),
+    };
+    if fits {
+        return Ok(());
+    }
+    Err(AnswerError::RangeFormat)
+}
+
+/// The position that goes with an error may be in the format of the request or in any the client can
+/// read: it is not an answer to the `Range`.
+fn check_position(
+    session: Option<&Session>,
+    position: &Position,
+    asked: Option<&RangeFormat>,
+) -> Result<(), AnswerError> {
+    check_range(session, &position.range, asked)
+        .or_else(|_| check_range(session, &position.range, None))
+}
+
+impl Server {
+    /// Answers a request. The answer is written at once, or never: a request is given to the host only
+    /// when every earlier one of its connection has been answered.
+    ///
+    /// # Errors
+    /// [`ServerError::UnknownRequest`] when the request was cancelled in the meantime.
+    /// [`ServerError::Answer`] for an answer that does not fit, and [`ServerError::Engine`] when there
+    /// is no random identifier for a new session: the request still waits for another answer.
+    pub fn respond(
+        &mut self,
+        request: Ticket,
+        answer: impl Into<ServerAnswer>,
+        now: Instant,
+    ) -> Result<(), ServerError> {
+        let connection = self.connections.get(&request.connection);
+        let ask = connection.and_then(|entry| entry.ask(request.number));
+        let ask = ask.ok_or(ServerError::UnknownRequest(request))?;
+        let (reply, effect) = self.check(request.connection, ask, answer.into())?;
+        let token = match (&effect, ask) {
+            (Effect::Setup(_), ask) if ask.makes_session() => Some(self.new_token()?),
+            _ => None,
+        };
+        let entry = self.connections.get_mut(&request.connection);
+        let Some(waiting) = entry.and_then(|entry| entry.pop()) else {
+            return Err(ServerError::UnknownRequest(request));
+        };
+        let super::connection::Work::AtHost(ask) = &waiting.work else {
+            return Err(ServerError::UnknownRequest(request));
+        };
+        self.reserved -= usize::from(ask.makes_session());
+        if let Some(session) = ask.session() {
+            self.release(session);
+        }
+        match (effect, ask) {
+            (Effect::Setup(answer), Ask::Setup(ask)) => {
+                self.set_up(request.connection, ask, *answer, token, now);
+            }
+            (Effect::State(session, event, properties), ask) => {
+                self.change(session, event, properties, ask);
+            }
+            (Effect::Redirect(session), _) => {
+                self.end_session(session, SessionEnd::Redirected, now);
+            }
+            _ => {}
+        }
+        let closes = waiting.closes;
+        self.answer(request.connection, &waiting.echo, closes, reply, now);
+        self.ready.push_back(request.connection);
+        self.run_ready(now);
+        Ok(())
+    }
+
+    fn check(
+        &self,
+        connection: ConnectionId,
+        ask: &Ask,
+        answer: ServerAnswer,
+    ) -> Result<(Reply, Effect), AnswerError> {
+        let session = match ask {
+            Ask::Setup(ask) => Some(ask.session),
+            _ => ask.session(),
+        };
+        let ok = || Reply::ok(session);
+        match (ask, answer) {
+            (
+                Ask::Position {
+                    refusal, format, ..
+                },
+                ServerAnswer::Position(position),
+            ) => {
+                let session = session.and_then(|key| self.sessions.get(&key));
+                check_position(session, &position, format.as_ref())?;
+                let reply = Reply {
+                    status: refusal.status,
+                    session: refusal.session,
+                    tells_timeout: false,
+                    fields: refusal.fields.clone(),
+                    body: refusal.body.clone(),
+                };
+                Ok((reply.with_all(position.headers()), Effect::None))
+            }
+            (Ask::Position { .. }, _) => Err(AnswerError::WrongKind),
+            (_, ServerAnswer::Redirect(answer)) => {
+                let reply = Reply::new(answer.kind.status()).with_all(answer.headers());
+                let effect = ask.session().map_or(Effect::None, Effect::Redirect);
+                Ok((reply, effect))
+            }
+            (Ask::Play { format, .. }, ServerAnswer::PlayError(answer)) => {
+                let session = session.and_then(|key| self.sessions.get(&key));
+                check_position(session, &answer.position, format.as_ref())?;
+                let mut error = answer.error;
+                error
+                    .fields
+                    .retain(|(name, _)| *name != headers::MEDIA_RANGE);
+                let reply = self.error(ask, error);
+                Ok((reply.with_all(answer.position.headers()), Effect::None))
+            }
+            (Ask::Play { .. }, ServerAnswer::Error(_)) => Err(AnswerError::WrongKind),
+            (_, ServerAnswer::Error(error)) => Ok((self.error(ask, error), Effect::None)),
+            (Ask::Options { .. }, ServerAnswer::Options(answer)) => {
+                let public = public();
+                // §13.1: `Allow` is there unless it says the same.
+                let allow = answer.allow.filter(|a| sorted(a) != sorted(&public));
+                let allow = allow.map(|allow| (headers::ALLOW, allow));
+                let reply = ok().with(headers::PUBLIC, public);
+                Ok((reply.with_all(allow.into_iter().collect()), Effect::None))
+            }
+            (Ask::Describe, ServerAnswer::Describe(answer)) => {
+                let mut reply = ok().with_all(answer.headers());
+                reply.body = Some(answer.body);
+                Ok((reply, Effect::None))
+            }
+            (Ask::Setup(ask), ServerAnswer::Setup(answer)) => {
+                self.check_setup(connection, ask, &answer)?;
+                let mut reply = ok().with_all(answer.headers());
+                reply.tells_timeout = true;
+                Ok((reply, Effect::Setup(answer)))
+            }
+            (Ask::Play { session, .. }, ServerAnswer::Play(answer)) => {
+                self.check_play(ask, &answer)?;
+                let event = SessionEvent::Play(Target::Aggregate);
+                let reply = ok().with_all(answer.headers());
+                let properties = answer.properties;
+                Ok((reply, Effect::State(*session, event, properties)))
+            }
+            (Ask::Pause { session }, ServerAnswer::Pause(answer)) => {
+                self.check_pause(*session, &answer)?;
+                let event = SessionEvent::Pause(Target::Aggregate);
+                let reply = ok().with_all(answer.headers());
+                Ok((reply, Effect::State(*session, event, None)))
+            }
+            (
+                Ask::Parameters {
+                    session,
+                    queries,
+                    format,
+                },
+                ServerAnswer::Parameters(answer),
+            ) => {
+                let session = session.and_then(|key| self.sessions.get(&key));
+                self::check_parameters(session, queries, format.as_ref(), &answer)?;
+                Ok((ok().with_all(answer.headers()), Effect::None))
+            }
+            _ => Err(AnswerError::WrongKind),
+        }
+    }
+
+    fn error(&self, ask: &Ask, error: super::ErrorAnswer) -> Reply {
+        let session = ask.session();
+        let mut reply = Reply::new(error.status).in_session(session);
+        if error.status == StatusCode::MethodNotValidInThisState {
+            let state = session.and_then(|session| self.state(session));
+            let state = state.unwrap_or(SessionState::Init);
+            reply = reply.with(headers::ALLOW, allowed(&ask.method(), state));
+        }
+        reply.body = error.body;
+        reply.with_all(error.fields)
+    }
+
+    fn check_setup(
+        &self,
+        connection: ConnectionId,
+        ask: &SetupAsk,
+        answer: &SetupAnswer,
+    ) -> Result<(), AnswerError> {
+        let peer = self.connections.get(&connection);
+        let peer = peer.map(|entry| Host::from(entry.peer.ip().to_canonical()));
+        check_transport(&answer.transport, &ask.offers, peer.as_ref())?;
+        if !have_common(&answer.accept_ranges, &ask.accept_ranges) {
+            return Err(AnswerError::NoCommonFormat);
+        }
+        let aggregate = answer.aggregate.as_ref().map(canonical);
+        let Some(session) = self.sessions.get(&ask.session) else {
+            return Ok(());
+        };
+        if aggregate.is_some() && aggregate != session.aggregate {
+            return Err(AnswerError::Aggregate);
+        }
+        if session.state != SessionState::Play {
+            return Ok(());
+        }
+        let Some((range, _)) = &answer.change_point else {
+            return Err(AnswerError::Missing(HeaderName::Range));
+        };
+        // The formats of this SETUP hold from now on.
+        let format = range.format();
+        let has = |formats: &AcceptRanges| formats.formats().contains(&format);
+        let is_read = has(&ask.accept_ranges) || session.play_format.as_ref() == Some(&format);
+        if is_read && has(&answer.accept_ranges) {
+            return Ok(());
+        }
+        Err(AnswerError::RangeFormat)
+    }
+
+    fn check_play(&self, ask: &Ask, answer: &PlayAnswer) -> Result<(), AnswerError> {
+        let Ask::Play {
+            session,
+            format,
+            wants_scale,
+            wants_speed,
+        } = ask
+        else {
+            return Err(AnswerError::WrongKind);
+        };
+        let session = self.sessions.get(session);
+        check_range(session, &answer.range, format.as_ref())?;
+        if let Some(session) = session {
+            check_extent(session, answer.properties.as_ref(), &answer.extent)?;
+        }
+        let must_tell = [
+            (
+                *wants_scale,
+                FeatureTag::PlayScale,
+                answer.scale.is_some(),
+                HeaderName::Scale,
+            ),
+            (
+                *wants_speed,
+                FeatureTag::PlaySpeed,
+                answer.speed.is_some(),
+                HeaderName::Speed,
+            ),
+        ];
+        for (is_wanted, feature, is_told, header) in must_tell {
+            if is_wanted && !is_told && self.config.has(&feature) {
+                return Err(AnswerError::Missing(header));
+            }
+        }
+        Ok(())
+    }
+
+    fn check_pause(&self, session: SessionHandle, answer: &PauseAnswer) -> Result<(), AnswerError> {
+        let session = self.sessions.get(&session);
+        check_range(session, &answer.range, None)?;
+        session.map_or(Ok(()), |session| {
+            check_extent(session, None, &answer.extent)
+        })
+    }
+
+    fn set_up(
+        &mut self,
+        connection: ConnectionId,
+        ask: &SetupAsk,
+        answer: SetupAnswer,
+        token: Option<super::SessionToken>,
+        now: Instant,
+    ) {
+        if let Some(token) = token {
+            self.tokens.insert(token.clone(), ask.session);
+            let session = Session {
+                token,
+                state: SessionState::Init,
+                streams: Vec::new(),
+                aggregate: answer.aggregate.as_ref().map(canonical),
+                owner: ask.requester.clone(),
+                made_on: connection,
+                heard_at: now,
+                connection: Some(connection),
+                client_formats: ask.accept_ranges.clone(),
+                media_formats: answer.accept_ranges.clone(),
+                properties: answer.properties.clone(),
+                play_format: None,
+                pipeline: ask.pipeline.map(|number| (connection, number)),
+                busy: None,
+                turn: None,
+                waiters: BTreeMap::new(),
+            };
+            self.sessions.insert(ask.session, session);
+            if let Some(entry) = self.connections.get_mut(&connection) {
+                entry.sessions.insert(ask.session);
+                entry.made.insert(ask.session);
+                if let Some(number) = ask.pipeline {
+                    let binding = (ask.requester.user.clone(), number);
+                    entry.pipelines.insert(binding, ask.session);
+                }
+            }
+        }
+        let Some(session) = self.sessions.get_mut(&ask.session) else {
+            return;
+        };
+        let event = if ask.is_new_stream {
+            SessionEvent::SetupNew
+        } else {
+            SessionEvent::SetupAgainAllowed
+        };
+        if let Ok(next) = session.state.on_event(session.streams.len(), event) {
+            session.state = next.state();
+        }
+        session.client_formats = ask.accept_ranges.clone();
+        session.media_formats = answer.accept_ranges;
+        session.properties = answer.properties;
+        let channels = match answer.transport.route() {
+            Route::Interleaved(channels) => Some(*channels),
+            Route::Udp { .. } => None,
+        };
+        let stream = Stream {
+            handle: ask.stream,
+            uri: ask.uri.clone(),
+            place: canonical(&ask.uri),
+            transport: answer.transport,
+            carrier: channels.map(|_| connection),
+        };
+        let mut streams = session.streams.iter_mut();
+        let before = match streams.find(|entry| entry.handle == ask.stream) {
+            Some(entry) => core::mem::replace(entry, stream).carrier,
+            None => {
+                session.streams.push(stream);
+                None
+            }
+        };
+        self.streams.insert(ask.stream, ask.session);
+        self.free_channels(before, ask.stream);
+        if let (Some(channels), Some(entry)) = (channels, self.connections.get_mut(&connection)) {
+            for channel in core::iter::once(channels.rtp()).chain(channels.rtcp()) {
+                entry.channels.insert(channel, ask.stream);
+            }
+        }
+    }
+
+    fn change(
+        &mut self,
+        session: SessionHandle,
+        event: SessionEvent,
+        properties: Option<MediaProperties>,
+        ask: &Ask,
+    ) {
+        let Some(session) = self.sessions.get_mut(&session) else {
+            return;
+        };
+        if let Ok(next) = session.state.on_event(session.streams.len(), event) {
+            session.state = next.state();
+        }
+        if let Some(properties) = properties {
+            session.properties = properties;
+        }
+        if let Ask::Play {
+            format: Some(format),
+            ..
+        } = ask
+        {
+            session.play_format = Some(format.clone());
+        }
+    }
+}
+
+fn check_parameters(
+    session: Option<&Session>,
+    queries: &[HeaderName],
+    format: Option<&RangeFormat>,
+    answer: &ParameterAnswer,
+) -> Result<(), AnswerError> {
+    answer.check(queries)?;
+    match &answer.range {
+        Some(range) => check_range(session, range, format),
+        None => Ok(()),
+    }
+}
+
+/// Whether `answer` is one of `offers`, with what only the server knows added to it.
+fn check_transport(
+    answer: &TransportSpec,
+    offers: &[TransportSpec],
+    peer: Option<&Host>,
+) -> Result<(), AnswerError> {
+    let same_kind = |offer: &&TransportSpec| {
+        offer.profile() == answer.profile()
+            && offer.delivery() == answer.delivery()
+            && offer.rtcp_mux() == answer.rtcp_mux()
+    };
+    let mut offers = offers.iter().filter(same_kind);
+    let (dest, src) = match answer.route() {
+        Route::Interleaved(_) => {
+            let is_offered = offers.any(|offer| offer.route() == answer.route());
+            return if is_offered {
+                Ok(())
+            } else {
+                Err(AnswerError::Transport("no such channels"))
+            };
+        }
+        Route::Udp { dest, src } => (dest, src),
+    };
+    let Some(dest) = dest else {
+        return Err(AnswerError::Transport("dest_addr is missing"));
+    };
+    let mut hosts = core::iter::once(dest.rtp()).chain(dest.rtcp());
+    if answer.delivery() == Delivery::Multicast {
+        let is_offered = offers.any(|offer| matches!(offer.route(), Route::Udp { .. }));
+        return if is_offered && is_to_groups(dest) {
+            Ok(())
+        } else {
+            Err(AnswerError::Transport("not a multicast group"))
+        };
+    }
+    let goes_to_peer = hosts.all(|address| {
+        let host = address.host();
+        host.zip(peer)
+            .is_some_and(|(host, peer)| is_peer(host, peer))
+    });
+    if !goes_to_peer {
+        return Err(AnswerError::Transport("dest_addr is not the client"));
+    }
+    let is_offered = offers.any(|offer| match offer.route() {
+        Route::Udp { dest: offered, .. } => offered.as_ref().is_none_or(|offered| offered == dest),
+        Route::Interleaved(_) => false,
+    });
+    if !is_offered {
+        return Err(AnswerError::Transport("dest_addr is another"));
+    }
+    if src.is_none() {
+        return Err(AnswerError::Transport("src_addr is missing"));
+    }
+    Ok(())
+}

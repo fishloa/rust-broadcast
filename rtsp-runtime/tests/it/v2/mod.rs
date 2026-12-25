@@ -1,6 +1,7 @@
 //! The RTSP 2.0 headers of `rtsp_runtime::v2` (RFC 7826).
 
 mod appendix;
+mod bench;
 mod client_appendix;
 mod client_connection;
 mod client_credentials;
@@ -15,10 +16,19 @@ mod client_serve_model;
 mod client_sessions;
 mod client_state;
 mod gstreamer;
+mod gstreamer_client;
 mod host;
 mod hostile;
 mod properties;
 mod rtsp_types_gaps;
+mod server_appendix;
+mod server_connections;
+mod server_example;
+mod server_model;
+mod server_requests;
+mod server_security;
+mod server_state;
+mod server_users;
 mod state;
 mod syntax;
 mod typed;

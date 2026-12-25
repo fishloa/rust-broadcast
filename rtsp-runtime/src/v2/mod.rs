@@ -1,7 +1,8 @@
-//! RTSP 2.0 (RFC 7826), behind the cargo feature `rtsp2`: a client engine and the typed headers.
+//! RTSP 2.0 (RFC 7826), behind the cargo feature `rtsp2`: a client engine, a server engine and the
+//! typed headers.
 //!
-//! [`Client`] speaks RTSP 2.0 and nothing else, and [`ClientSession`](crate::ClientSession) speaks
-//! 1.0: neither falls back to the other. **There is no RTSP 2.0 server here yet.**
+//! [`Client`] and [`Server`] speak RTSP 2.0 and nothing else, [`ClientSession`](crate::ClientSession)
+//! and [`ServerSession`](crate::ServerSession) speak 1.0: none falls back to the other version.
 //!
 //! # The client
 //!
@@ -64,6 +65,102 @@
 //!     panic!("an answer")
 //! };
 //! assert_eq!((answered, answer.status().code()), (request, 404));
+//! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # The server
+//!
+//! What it does: every method a client may send, over any number of connections, with one table of
+//! sessions; the states of App. B, and every status that follows from them; answers in the order of the
+//! requests while the host takes its time, with a 100 (Continue) every five seconds (§10.4);
+//! `Pipelined-Requests` (§18.33); sessions that go on over another connection (§10.2); interleaved
+//! channels that never clash (§14); authentication with a [`broadcast_auth::Verifier`] (§19.1).
+//!
+//! What is missing: it sends no requests (PLAY_NOTIFY, REDIRECT, TEARDOWN), and **it does not end
+//! sessions whose client is silent**: the host does, with [`Server::forget`]. A parameter in a body is
+//! 415. So it does not claim `play.basic`, and answers 551 to a client that requires it, unless the
+//! host names it in [`ServerConfig::with_supported`]. SRTP is missing here too (below).
+//!
+//! What the media is and where it stands only the host knows, so it is asked:
+//!
+//! | The host | calls |
+//! |---|---|
+//! | accepted a connection, or lost it | [`Server::on_accept`], [`Server::on_closed`] |
+//! | received bytes, in pieces of any size | [`Server::on_data`] |
+//! | reached [`Server::next_deadline`] | [`Server::on_deadline`] |
+//! | read an event with a [`Ticket`] | [`Server::respond`], at once or later |
+//! | has a packet for an interleaved stream | [`Server::send_rtp`], [`Server::send_rtcp`] |
+//! | received RTCP over UDP | [`Server::mark_alive`] |
+//! | after any of these | [`Server::next_event`] and [`Server::poll`] until they are `None` |
+//!
+//! | Event | Answer |
+//! |---|---|
+//! | [`ServerEvent::Options`] | [`OptionsAnswer`] |
+//! | [`ServerEvent::Describe`] | [`DescribeAnswer`] |
+//! | [`ServerEvent::Setup`] | [`SetupAnswer`] |
+//! | [`ServerEvent::Play`] | [`PlayAnswer`], or [`PlayErrorAnswer`] |
+//! | [`ServerEvent::PlayRefused`] | [`Position`] |
+//! | [`ServerEvent::Pause`] | [`PauseAnswer`] |
+//! | [`ServerEvent::GetParameter`] | [`ParameterAnswer`] |
+//!
+//! Any of them but the refused PLAY may also be answered with a [`RedirectAnswer`], and any but the two
+//! of PLAY with an [`ErrorAnswer`].
+//!
+//! The constructors take what RFC 7826 makes mandatory, and [`Server::respond`] refuses an answer that
+//! does not fit its request, which then still waits. The engine answers TEARDOWN, a keep-alive and
+//! OPTIONS about the server by itself, and refuses what is wrong before the host hears of it, but for
+//! the position that has to go with every error to a PLAY (§13.4.1).
+//!
+//! ## Security
+//!
+//! - Media goes to the address of the client, or to a multicast group that the host agrees to; any
+//!   other destination is 463 (§21.2.1). There is no way around it.
+//! - With [`ServerConfig::with_verifier`] a session belongs to the user who made it (§21.1). For anybody
+//!   else it is not there: 454. **Without one the session identifier is the only protection**: whoever
+//!   knows it controls the session, from any address, TEARDOWN included. It has 128 random bits and is
+//!   in no event and no `Debug`, but it crosses the network, and only TLS hides it.
+//!   [`ServerConfig::with_session_access`] ties a session to the address that made it, and every
+//!   question says who asks ([`Requester`]), to compare with [`Server::owner`].
+//! - A verifier separates users only if it can tell them apart. Basic and Digest have one account, and
+//!   a Bearer token or a signed URL names nobody, so with those all clients are one user and the
+//!   identifier is again the only protection between them. `Forwarded` gives the user of each request.
+//! - A client that makes sessions, reconnects and makes more is held back by `max_sessions` alone, so it
+//!   can take all of them. To bound the sessions of one address or user is the host's.
+//! - A request is let in or refused by its head. The body of one that is refused is not kept.
+//! - A message whose end two readers could see in different places (another line end than CRLF, a line
+//!   that is no header, a `Content-Length` that is repeated or no plain number) is answered with 400
+//!   and is the last of its connection.
+//! - Every [`Rtsp2ServerLimits`] cap is the caller's. Four things are the host's: to do what
+//!   [`ServerAction::StopReading`] says; to bound what waits to be written to a client and drop one
+//!   that does not read; to [forget](Server::forget) the sessions that were not
+//!   [heard of](Server::last_heard) for the timeout; and to let an answer that `respond` refuses cost
+//!   one request, not the server. `examples/v2_server.rs` does all four.
+//!
+//! ```
+//! use broadcast_core::Profile;
+//! use broadcast_core::stage::Instant;
+//! use rtsp_runtime::v2::{
+//!     ConnectionId, DescribeAnswer, Rtsp2ServerLimits, Rtsp2ServerTimings, Security, Server,
+//!     ServerAction, ServerConfig, ServerEvent,
+//! };
+//!
+//! let limits = Rtsp2ServerLimits::for_profile(Profile::Server);
+//! let mut server = Server::new(ServerConfig::new(limits, Rtsp2ServerTimings::rfc7826())?);
+//!
+//! let now = Instant::from_millis(0);
+//! let viewer = ConnectionId::new(7);
+//! server.on_accept(viewer, "192.0.2.53:40000".parse()?, Security::Plain, now)?;
+//! server.on_data(viewer, b"DESCRIBE rtsp://example.com/movie RTSP/2.0\r\nCSeq: 1\r\n\r\n", now)?;
+//! let Some(ServerEvent::Describe { request, uri, .. }) = server.next_event() else {
+//!     panic!("a question")
+//! };
+//! assert_eq!(uri.path(), "/movie");
+//! server.respond(request, DescribeAnswer::new("application/sdp", "v=0\r\n")?, now)?;
+//! let Some(ServerAction::Write { connection, bytes, .. }) = server.poll() else {
+//!     panic!("an answer to write")
+//! };
+//! assert_eq!(connection, viewer);
+//! assert!(bytes.starts_with(b"RTSP/2.0 200 OK\r\n"));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
 //! ```
 //!
@@ -158,6 +255,7 @@ mod media;
 mod range;
 mod reader;
 mod rtp_info;
+mod server;
 mod session;
 mod state;
 mod transport;
@@ -184,6 +282,13 @@ pub use range::{
 };
 pub use reader::{HeaderError, HeaderFault, HeaderName, HeaderReport, Parsed, Reading};
 pub use rtp_info::{RtpInfo, SsrcInfo, StreamInfo};
+pub use server::{
+    AnswerError, ConnectionEnd, ConnectionId, DescribeAnswer, ErrorAnswer, MediaExtent,
+    OptionsAnswer, ParameterAnswer, PauseAnswer, PlayAnswer, PlayErrorAnswer, Position,
+    RedirectAnswer, Redirection, RequestUri, Requester, Rtsp2ServerLimits, Rtsp2ServerTimings,
+    Server, ServerAction, ServerAnswer, ServerConfig, ServerError, ServerEvent, SessionAccess,
+    SessionHandle, SetupAnswer, StreamHandle, Ticket,
+};
 pub use session::{DEFAULT_SESSION_TIMEOUT, Session, SessionToken};
 pub use state::{Refusal, SessionEvent, SessionState, Target, Transition};
 pub use transport::{

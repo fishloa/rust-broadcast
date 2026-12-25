@@ -1,0 +1,355 @@
+//! One connection of the server: what was received and not answered yet, and whose media goes over it.
+
+use core::net::SocketAddr;
+use std::borrow::Cow;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+use broadcast_core::stage::Instant;
+
+use super::config::{Rtsp2ServerLimits, Rtsp2ServerTimings};
+use super::event::{ConnectionEnd, Requester, SessionHandle, StreamHandle};
+use super::inlet::{Head, Inlet, Received};
+use super::reply::Reply;
+use super::session::pipeline_number;
+use crate::Method;
+use crate::lex::scan;
+use crate::start_version::Family;
+use crate::v2::{
+    AcceptRanges, CSeq, Connection as ConnectionHeader, HeaderLimits, HeaderName,
+    InterleavedChannels, ProxySupported, RangeFormat, Reading, Security, Timestamp, TransportSpec,
+};
+use url::Url;
+
+/// What a response repeats from its request.
+#[derive(Default)]
+pub(super) struct Echo {
+    pub(super) cseq: Option<CSeq>,
+    /// Whether the request was in RTSP 1.0, which must not be answered in 2.0 (App. H).
+    pub(super) is_version_1: bool,
+    pub(super) timestamp: Option<String>,
+    /// `Proxy-Supported`.
+    pub(super) proxies: Option<String>,
+    /// `Pipelined-Requests`.
+    pub(super) pipeline: Option<String>,
+    pub(super) wants_supported: bool,
+    pub(super) wants_close: bool,
+}
+
+fn joined(head: &Head, header: HeaderName) -> Option<Vec<u8>> {
+    header.join_lines(head.values(header.name())).ok()
+}
+
+impl Echo {
+    pub(super) fn of(head: &Head, version: Option<Family>, limits: &HeaderLimits) -> Self {
+        let cseq = joined(head, HeaderName::CSeq)
+            .and_then(|value| CSeq::parse(value, limits, Reading::Strict).ok());
+        let closes = joined(head, HeaderName::Connection)
+            .and_then(|value| ConnectionHeader::parse(value, limits, Reading::Strict).ok());
+        // §18.53 and §18.38 want them back as they were, as far as they are what they should be. A
+        // `Pipelined-Requests` beside a `Session` is as good as not there (§18.33).
+        let written = |header: HeaderName| {
+            let value = String::from_utf8(joined(head, header)?).ok()?;
+            scan::unfold(&value).map(Cow::into_owned)
+        };
+        let timestamp = written(HeaderName::Timestamp)
+            .filter(|value| Timestamp::parse(value, limits, Reading::Strict).is_ok());
+        let proxies = written(HeaderName::ProxySupported)
+            .filter(|value| ProxySupported::parse(value, limits, Reading::Strict).is_ok());
+        let has_session = head.values(HeaderName::Session.name()).next().is_some();
+        let pipeline = written(HeaderName::PipelinedRequests)
+            .filter(|value| !has_session && pipeline_number(value).is_some());
+        Self {
+            cseq: cseq.map(|cseq| *cseq.value()),
+            is_version_1: version == Some(Family::Rtsp1),
+            timestamp,
+            proxies,
+            pipeline,
+            wants_supported: head.values(HeaderName::Supported.name()).next().is_some(),
+            wants_close: closes.is_some_and(|closes| closes.value().closes()),
+        }
+    }
+}
+
+impl Echo {
+    /// What a 100 (Continue) repeats of the request.
+    pub(super) fn for_interim(&self) -> Self {
+        Self {
+            cseq: self.cseq,
+            timestamp: self.timestamp.clone(),
+            ..Self::default()
+        }
+    }
+}
+
+/// A question the host has.
+pub(super) enum Ask {
+    Options {
+        session: Option<SessionHandle>,
+    },
+    Describe,
+    Setup(Box<SetupAsk>),
+    Play {
+        session: SessionHandle,
+        /// That of the `Range` in the request.
+        format: Option<RangeFormat>,
+        wants_scale: bool,
+        wants_speed: bool,
+    },
+    /// Where the session stands, to go with a refusal.
+    Position {
+        session: SessionHandle,
+        /// That of the `Range` in the request, if the media has it.
+        format: Option<RangeFormat>,
+        refusal: Reply,
+    },
+    Pause {
+        session: SessionHandle,
+    },
+    Parameters {
+        session: Option<SessionHandle>,
+        queries: Vec<HeaderName>,
+        format: Option<RangeFormat>,
+    },
+}
+
+pub(super) struct SetupAsk {
+    pub(super) session: SessionHandle,
+    pub(super) is_new_session: bool,
+    pub(super) stream: StreamHandle,
+    pub(super) is_new_stream: bool,
+    pub(super) uri: Url,
+    pub(super) offers: Vec<TransportSpec>,
+    pub(super) accept_ranges: AcceptRanges,
+    /// The `Pipelined-Requests` to bind to a new session.
+    pub(super) pipeline: Option<u64>,
+    pub(super) requester: Requester,
+}
+
+impl Ask {
+    /// The session that waits for the answer.
+    pub(super) fn session(&self) -> Option<SessionHandle> {
+        match self {
+            Self::Options { session } | Self::Parameters { session, .. } => *session,
+            Self::Describe => None,
+            Self::Setup(ask) => (!ask.is_new_session).then_some(ask.session),
+            Self::Play { session, .. }
+            | Self::Position { session, .. }
+            | Self::Pause { session } => Some(*session),
+        }
+    }
+
+    /// Whether a success makes a new session.
+    pub(super) const fn makes_session(&self) -> bool {
+        matches!(self, Self::Setup(ask) if ask.is_new_session)
+    }
+
+    pub(super) const fn method(&self) -> Method {
+        match self {
+            Self::Options { .. } => Method::Options,
+            Self::Describe => Method::Describe,
+            Self::Setup(_) => Method::Setup,
+            Self::Play { .. } | Self::Position { .. } => Method::Play,
+            Self::Pause { .. } => Method::Pause,
+            Self::Parameters { .. } => Method::GetParameter,
+        }
+    }
+}
+
+pub(super) enum Work {
+    Request(Box<Received>, Requester),
+    /// Refused for what its head says. The method if it could be read.
+    Refused(Option<Method>, Box<Reply>),
+    AtHost(Ask),
+}
+
+/// The bindings of `Pipelined-Requests` (§18.33) by the user and the number: two users behind one
+/// proxy do not meet in one.
+pub(super) type Pipelines = BTreeMap<(Option<String>, u64), SessionHandle>;
+
+/// A request without its final answer.
+pub(super) struct Waiting {
+    pub(super) number: u64,
+    pub(super) echo: Echo,
+    pub(super) work: Work,
+    /// Why the connection ends with the answer.
+    pub(super) closes: Option<ConnectionEnd>,
+    pub(super) continue_due: Option<Instant>,
+    pub(super) size: usize,
+}
+
+impl Waiting {
+    pub(super) const fn is_at_host(&self) -> bool {
+        matches!(self.work, Work::AtHost(_))
+    }
+}
+
+pub(super) struct Connection {
+    pub(super) peer: SocketAddr,
+    pub(super) security: Security,
+    pub(super) inlet: Inlet,
+    pub(super) queue: VecDeque<Waiting>,
+    queued_bytes: usize,
+    pub(super) pipelines: Pipelines,
+    /// The sessions that are controlled from here.
+    pub(super) sessions: BTreeSet<SessionHandle>,
+    /// The sessions that were made here, wherever they are controlled from now.
+    pub(super) made: BTreeSet<SessionHandle>,
+    pub(super) channels: BTreeMap<u8, StreamHandle>,
+    pub(super) is_stopped: bool,
+    /// Every whole message that was received is in the queue.
+    pub(super) is_drained: bool,
+    /// Nothing more is read: the last request is in the queue.
+    pub(super) is_doomed: bool,
+    /// The session the first request waits for, and its place in the line.
+    pub(super) blocked_on: Option<(SessionHandle, u64)>,
+    /// The session whose turn the first request has.
+    pub(super) turn: Option<SessionHandle>,
+    /// The writes so far, those of them the host has taken, and which of them was the last 100.
+    written: u64,
+    taken: u64,
+    last_interim: u64,
+    /// When the client was heard last, or could speak again.
+    pub(super) heard_at: Instant,
+    /// When anything happened last.
+    pub(super) active_at: Instant,
+    pub(super) due: Option<Instant>,
+}
+
+impl Connection {
+    pub(super) fn new(
+        peer: SocketAddr,
+        security: Security,
+        limits: &Rtsp2ServerLimits,
+        now: Instant,
+    ) -> Self {
+        Self {
+            peer,
+            security,
+            inlet: Inlet::new(&limits.engine.transport),
+            queue: VecDeque::new(),
+            queued_bytes: 0,
+            pipelines: Pipelines::new(),
+            sessions: BTreeSet::new(),
+            made: BTreeSet::new(),
+            channels: BTreeMap::new(),
+            is_stopped: false,
+            is_drained: true,
+            is_doomed: false,
+            blocked_on: None,
+            turn: None,
+            written: 0,
+            taken: 0,
+            last_interim: 0,
+            heard_at: now,
+            active_at: now,
+            due: None,
+        }
+    }
+
+    pub(super) fn is_full(&self, limits: &Rtsp2ServerLimits) -> bool {
+        self.queue.len() >= limits.max_queued_requests
+            || self.queued_bytes >= limits.engine.transport.max_inbound_bytes
+    }
+
+    pub(super) const fn on_written(&mut self, is_interim: bool) {
+        self.written = self.written.saturating_add(1);
+        if is_interim {
+            self.last_interim = self.written;
+        }
+    }
+
+    pub(super) const fn on_taken(&mut self) {
+        self.taken = self.taken.saturating_add(1);
+    }
+
+    /// Whether the host has yet to take a 100. Media and answers do not count: while a stream plays
+    /// there is always something to take, and the client still has to be told to wait.
+    pub(super) const fn has_interim_to_take(&self) -> bool {
+        self.last_interim > self.taken
+    }
+
+    /// The bytes of this connection the server holds.
+    pub(super) fn held_bytes(&self) -> usize {
+        self.queued_bytes.saturating_add(self.inlet.len())
+    }
+
+    /// How many sessions the connection answers for: those it made and those it took over.
+    pub(super) fn session_count(&self) -> usize {
+        self.made.union(&self.sessions).count()
+    }
+
+    pub(super) fn push(&mut self, waiting: Waiting) {
+        self.queued_bytes = self.queued_bytes.saturating_add(waiting.size);
+        self.is_doomed |= waiting.closes.is_some();
+        self.queue.push_back(waiting);
+    }
+
+    pub(super) fn pop(&mut self) -> Option<Waiting> {
+        let waiting = self.queue.pop_front()?;
+        self.queued_bytes = self.queued_bytes.saturating_sub(waiting.size);
+        Some(waiting)
+    }
+
+    /// Puts the first request back.
+    pub(super) fn unpop(&mut self, waiting: Waiting) {
+        self.queued_bytes = self.queued_bytes.saturating_add(waiting.size);
+        self.queue.push_front(waiting);
+    }
+
+    /// The question the host has, if it is the one with `number`.
+    pub(super) fn ask(&self, number: u64) -> Option<&Ask> {
+        let waiting = self.queue.front().filter(|w| w.number == number)?;
+        match &waiting.work {
+            Work::AtHost(ask) => Some(ask),
+            _ => None,
+        }
+    }
+
+    fn holds_partial_message(&self) -> bool {
+        self.is_drained && !self.is_doomed && self.inlet.is_in_a_message()
+    }
+
+    pub(super) fn message_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
+        let is_waited_for = self.holds_partial_message();
+        is_waited_for.then(|| self.heard_at.checked_add(timings.message_timeout))?
+    }
+
+    pub(super) fn idle_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
+        let is_idle =
+            self.sessions.is_empty() && self.queue.is_empty() && !self.holds_partial_message();
+        is_idle.then(|| self.active_at.checked_add(timings.linger))?
+    }
+
+    pub(super) fn next_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
+        let continues = self.queue.iter().filter_map(|waiting| waiting.continue_due);
+        continues
+            .chain(self.message_due(timings))
+            .chain(self.idle_due(timings))
+            .min()
+    }
+
+    /// Channels for `stream`: the ones the client named if they can be had, else the first ones that
+    /// are free. RTCP gets the first free one above RTP (§14).
+    pub(super) fn free_channels(
+        &self,
+        wanted: InterleavedChannels,
+        stream: StreamHandle,
+    ) -> Option<InterleavedChannels> {
+        let is_free = |channel: &u8| {
+            self.channels
+                .get(channel)
+                .is_none_or(|owner| *owner == stream)
+        };
+        let with_rtp = |rtp: u8| {
+            if !is_free(&rtp) {
+                return None;
+            }
+            if wanted.rtcp().is_none() {
+                return Some(InterleavedChannels::single(rtp));
+            }
+            let rtcp = (rtp..=u8::MAX).skip(1).find(is_free)?;
+            InterleavedChannels::new(rtp, rtcp).ok()
+        };
+        with_rtp(wanted.rtp()).or_else(|| (0..=u8::MAX).find_map(with_rtp))
+    }
+}
