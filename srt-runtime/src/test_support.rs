@@ -29,6 +29,10 @@ pub(crate) const DEFAULT_PENDING_TICK_INTERVAL: Duration = Duration::from_millis
 pub(crate) const DEFAULT_COOKIE_KEY_ROTATION: Duration = Duration::from_secs(60);
 #[cfg(feature = "tokio")]
 pub(crate) const DEFAULT_RECENT_ACCEPT_TTL: Duration = Duration::from_secs(10);
+#[cfg(feature = "tokio")]
+pub(crate) const DEFAULT_KEY_FAILURES_PER_PEER: usize = 50;
+#[cfg(feature = "tokio")]
+pub(crate) const DEFAULT_KEY_FAILURE_WINDOW: Duration = Duration::from_secs(1);
 
 #[cfg(feature = "tokio")]
 pub(crate) const DEFAULT_LISTENER_LIMITS: crate::io::ListenerLimits = crate::io::ListenerLimits {
@@ -36,6 +40,8 @@ pub(crate) const DEFAULT_LISTENER_LIMITS: crate::io::ListenerLimits = crate::io:
     pending_tick: DEFAULT_PENDING_TICK_INTERVAL,
     cookie_key_rotation: DEFAULT_COOKIE_KEY_ROTATION,
     recent_accept_ttl: DEFAULT_RECENT_ACCEPT_TTL,
+    key_failures_per_peer: DEFAULT_KEY_FAILURES_PER_PEER,
+    key_failure_window: DEFAULT_KEY_FAILURE_WINDOW,
 };
 
 #[cfg(feature = "tokio")]

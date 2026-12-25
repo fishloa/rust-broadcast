@@ -46,6 +46,7 @@
 use aes::cipher::{KeyIvInit, StreamCipher};
 use aes::{Aes128, Aes192, Aes256};
 use aes_kw::{KeyInit, KwAes128, KwAes192, KwAes256};
+use alloc::collections::{BTreeMap, VecDeque};
 use alloc::vec;
 use alloc::vec::Vec;
 use broadcast_core::error::InvalidField;
@@ -147,31 +148,56 @@ pub fn derive_kek(
     Ok(kek)
 }
 
-/// One-entry cache for [`derive_kek`], keyed by the Key Material `Salt` and
+/// The newest KEKs of [`derive_kek`], keyed by the Key Material `Salt` and
 /// the requested `KLen` (the passphrase is fixed for the life of a
-/// connection). A peer can re-send the same Key Material message, and deriving
-/// the KEK costs a full 2048-iteration PBKDF2 run every time; the cache makes
-/// a repeat cost a comparison instead (#2840).
-#[derive(Default)]
+/// connection, or of a listener). A peer can re-send the same Key Material
+/// message, and deriving the KEK costs a full 2048-iteration PBKDF2 run every
+/// time; the cache makes a repeat cost a lookup instead (#2840, #5187).
 pub(crate) struct KekCache {
-    entry: Option<CachedKek>,
-    /// Derivation count, so a test can prove a repeat is served from the
-    /// cache.
+    keks: BTreeMap<KekId, Zeroizing<Vec<u8>>>,
+    /// The keys of `keks`, oldest first.
+    order: VecDeque<KekId>,
+    capacity: usize,
     derivations: u64,
 }
 
-struct CachedKek {
-    salt: [u8; SALT_LEN],
-    klen: usize,
-    kek: Zeroizing<Vec<u8>>,
+type KekId = ([u8; SALT_LEN], usize);
+
+impl Default for KekCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl core::fmt::Debug for KekCache {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("KekCache")
+            .field("keks", &self.keks.len())
+            .field("derivations", &self.derivations)
+            .finish_non_exhaustive()
+    }
 }
 
 impl KekCache {
+    /// A cache of the newest KEK.
     pub(crate) const fn new() -> Self {
+        Self::with_capacity(1)
+    }
+
+    /// A cache of the newest `capacity` KEKs.
+    pub(crate) const fn with_capacity(capacity: usize) -> Self {
         KekCache {
-            entry: None,
+            keks: BTreeMap::new(),
+            order: VecDeque::new(),
+            capacity,
             derivations: 0,
         }
+    }
+
+    /// Whether [`Self::derive`] would answer without a derivation.
+    #[cfg(feature = "tokio")]
+    pub(crate) fn holds(&self, salt: &[u8], klen: usize) -> bool {
+        <[u8; SALT_LEN]>::try_from(salt).is_ok_and(|salt| self.keks.contains_key(&(salt, klen)))
     }
 
     /// The KEK for `(salt, klen)`, derived once and reused for an identical
@@ -185,24 +211,24 @@ impl KekCache {
         salt: &[u8; SALT_LEN],
         klen: usize,
     ) -> Result<Zeroizing<Vec<u8>>> {
-        if let Some(entry) = &self.entry
-            && entry.salt == *salt
-            && entry.klen == klen
-        {
-            return Ok(entry.kek.clone());
+        let id = (*salt, klen);
+        if let Some(kek) = self.keks.get(&id) {
+            return Ok(kek.clone());
         }
         let kek = derive_kek(passphrase, salt, klen)?;
-        self.entry = Some(CachedKek {
-            salt: *salt,
-            klen,
-            kek: kek.clone(),
-        });
+        while self.order.len() >= self.capacity.max(1)
+            && let Some(oldest) = self.order.pop_front()
+        {
+            self.keks.remove(&oldest);
+        }
+        self.order.push_back(id);
+        self.keks.insert(id, kek.clone());
         self.derivations = self.derivations.saturating_add(1);
         Ok(kek)
     }
 
     /// How many PBKDF2 derivations this cache has performed.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "tokio"))]
     pub(crate) fn derivations(&self) -> u64 {
         self.derivations
     }
