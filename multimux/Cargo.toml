@@ -269,6 +269,8 @@ rtc-stun         = "0.21"
 # `test-util`: the paused, manually advanced clock the push-flush tests use
 # instead of sleeping (feature-only; no new version in the lock).
 tokio            = { version = "1", features = ["test-util"] }
+# The HTTP/1.1 and HTTP/2 clients the write-stall tests pace by hand.
+hyper            = { version = "1", features = ["client"] }
 # gzip decompression for origin_gzip tests; already in the lock via
 # tower-http/compression-gzip (async-compression -> flate2), so no new entry.
 flate2            = "1"
