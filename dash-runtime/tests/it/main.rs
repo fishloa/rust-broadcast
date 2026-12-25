@@ -61,6 +61,7 @@ mod live_fuzz_crash_regression;
 mod live_gaps;
 mod live_longrun;
 mod live_matrix;
+mod live_ordinary;
 mod live_periods;
 mod live_refresh;
 mod live_sampler;

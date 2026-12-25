@@ -1786,6 +1786,11 @@ impl HlsClient {
                 // Media Sequence Number has jumped over segments: nothing
                 // requests them, so they are lost and reported here.
                 Continuity::Continues => self.report_media_sequence_gap(playlist)?,
+                // What a live copy lists before the newest window was asked for
+                // when it was listed, or passed over at the join.
+                Continuity::Lagging if !playlist.endlist => {
+                    lag_floor = self.last_media_sequence;
+                }
                 Continuity::Lagging => {}
             }
         }
@@ -2102,13 +2107,41 @@ impl HlsClient {
         }
     }
 
+    /// Whether the dates and numbers of a wholly older view fit the view held: the media
+    /// between its last segment and the first one held is no longer than the segments missing
+    /// between them can be. Such a view is a copy, which catches up by itself; an origin that
+    /// restarted took the numbers back without taking the clock back as far, or the reverse.
+    fn dates_agree(&self, older: &MediaPlaylist, next_msn: broadcast_hls::MediaSequence) -> bool {
+        let Some(held) = &self.last_full_playlist else {
+            return false;
+        };
+        let dated = |playlist: &MediaPlaylist, at: usize| {
+            Some((
+                program_date_time_ms(playlist.segments.get(at)?)?,
+                playlist.msn.checked_add(index_u64(at))?,
+            ))
+        };
+        let last = older.segments.len().saturating_sub(1);
+        let (Some((from_ms, from)), Some((to_ms, to))) = (dated(older, last), dated(held, 0))
+        else {
+            return false;
+        };
+        let target = u64::from(older.target_duration.max(held.target_duration));
+        next_msn <= to
+            && to.checked_distance_from(from).is_some_and(|missing| {
+                let longest = missing.saturating_mul(target.saturating_mul(MILLIS_PER_SEC));
+                u64::try_from(to_ms.saturating_sub(from_ms)).is_ok_and(|gap| gap <= longest)
+            })
+    }
+
     /// Whether a live `playlist` ending before `next_msn` is a wholly older view
     /// ([`Continuity::OlderWindow`]) to be left alone: nothing of it is taken, the
     /// view already held stays the one later playlists are compared with, and the
     /// next reload is queued.
     ///
-    /// A cache hands out an older copy for a reload or two. An older view that has
-    /// itself moved on by [`OLDER_VIEW_SEGMENTS`] is an origin that restarted with
+    /// A cache may hand out an older copy for any time ([`Self::dates_agree`]). An
+    /// older view whose dates do not fit its numbers and that has itself moved on by
+    /// [`OLDER_VIEW_SEGMENTS`] is an origin that restarted with
     /// an earlier date, and is joined like any other restart.
     fn waits_out_older_copy(
         &mut self,
@@ -2118,6 +2151,9 @@ impl HlsClient {
         if playlist.endlist || self.continuity(playlist) != Continuity::OlderWindow {
             self.older_view_from = None;
             return Ok(false);
+        }
+        if self.dates_agree(playlist, next_msn) {
+            self.older_view_from = None;
         }
         let from = self
             .older_view_from

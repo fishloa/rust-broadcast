@@ -92,6 +92,61 @@ fn an_older_copy_a_window_behind_for_several_reloads_is_never_played() {
 }
 
 #[test]
+fn an_older_copy_that_keeps_moving_is_never_played() {
+    let dated = |first| window(first, "seg", Some(START_MS));
+    for lag in 1..=30 {
+        let mut firsts: Vec<u64> = (100..140).collect();
+        firsts.extend(140 - lag..160 - lag);
+        firsts.extend(160..166);
+        let steps = play(&firsts.iter().copied().map(dated).collect::<Vec<_>>());
+        let asked: Vec<u64> = steps.iter().flat_map(|s| s.0.clone()).collect();
+        assert!(
+            asked.windows(2).all(|w| w[1] > w[0]),
+            "lag {lag}: {asked:?}"
+        );
+        assert_eq!(asked.last(), Some(&168));
+        assert_eq!(steps.iter().map(|s| s.1).sum::<usize>(), 0, "lag {lag}");
+    }
+}
+
+/// An encoder that pauses leaves the playlist as it is: nothing is asked for again.
+#[test]
+fn a_pause_of_the_encoder_replays_nothing() {
+    let mut firsts: Vec<u64> = (100..105).collect();
+    firsts.extend([104; 30]);
+    firsts.extend(105..110);
+    for epoch in [Some(START_MS), None] {
+        let playlists: Vec<String> = firsts.iter().map(|f| window(*f, "seg", epoch)).collect();
+        let asked: Vec<u64> = play(&playlists).into_iter().flat_map(|s| s.0).collect();
+        assert_eq!(asked, (101..113).collect::<Vec<_>>());
+    }
+}
+
+/// An origin that restarts its numbers and marks the first segment of the new timeline with
+/// `EXT-X-DISCONTINUITY`.
+#[test]
+fn a_sequence_reset_with_a_discontinuity_tag_is_one_restart() {
+    for epoch in [Some(START_MS), None] {
+        let mut playlists: Vec<String> = (100..104).map(|f| window(f, "seg", epoch)).collect();
+        let tagged = window(0, "new", epoch.map(|e| e + 400_000)).replacen(
+            "#EXTINF",
+            "#EXT-X-DISCONTINUITY\n#EXTINF",
+            1,
+        );
+        playlists.push(tagged);
+        playlists.extend((1..5).map(|f| window(f, "new", epoch.map(|e| e + 400_000))));
+        let steps = play(&playlists);
+        println!("dated {}: {steps:?}", epoch.is_some());
+        assert!(!steps[4].0.is_empty());
+        assert!((1..=2).contains(&steps[4].1), "{steps:?}");
+        assert!(
+            steps[5..].iter().all(|s| s.0.len() == 1 && s.1 == 0),
+            "{steps:?}"
+        );
+    }
+}
+
+#[test]
 fn an_origin_that_restarts_with_an_earlier_date_is_joined_again() {
     let mut playlists: Vec<String> = [100, 101]
         .map(|first| window(first, "seg", Some(START_MS)))
