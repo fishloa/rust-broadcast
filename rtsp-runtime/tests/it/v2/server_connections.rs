@@ -793,8 +793,32 @@ fn a_body_that_does_not_come_ends_the_connection() {
             bench.wait(Duration::from_millis(1));
             bench.responses(1);
             assert!(bench.closed.contains(&conn(1)), "{text} {part}");
+            let is_incomplete = |event: &ServerEvent| {
+                let ServerEvent::Disconnected { reason, .. } = event else {
+                    return false;
+                };
+                *reason == ConnectionEnd::Incomplete
+            };
+            assert!(bench.events().iter().any(is_incomplete), "{text} {part}");
         }
     }
+}
+
+/// Nothing is read behind the last request, so the reading does not go on for it either.
+#[test]
+fn the_reading_does_not_resume_for_a_connection_that_ends() {
+    let describe = |more: &str| format!("DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 1\r\n{more}\r\n");
+    let input = describe("").repeat(2) + &describe("Connection: close\r\n");
+    let mut bench = Bench::new(small(input.len(), 2));
+    bench.accept(1);
+    bench.feed(1, input.as_bytes());
+    for _ in 0..3 {
+        bench.responses(1);
+        assert!(bench.stopped.contains(&conn(1)));
+        answer_one(&mut bench);
+    }
+    assert_eq!(bench.responses(1).len(), 1);
+    assert!(bench.closed.contains(&conn(1)));
 }
 
 /// One message may be larger than what may wait, when nothing waits.
