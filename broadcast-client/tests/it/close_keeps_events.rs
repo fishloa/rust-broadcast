@@ -20,6 +20,20 @@ const HLS_STEPS: usize = 200;
 const PACKETS_PER_DATAGRAM: usize = 7;
 const TS_PACKET: usize = 188;
 const SYNC: u8 = 0x47;
+const SMOOTH_FRAGMENTS: [&str; 6] = [
+    "QualityLevels(98429)/Fragments(audio=0)",
+    "QualityLevels(98429)/Fragments(audio=10214580)",
+    "QualityLevels(98429)/Fragments(audio=20199161)",
+    "QualityLevels(64528)/Fragments(video=0)",
+    "QualityLevels(64528)/Fragments(video=10000000)",
+    "QualityLevels(64528)/Fragments(video=20000000)",
+];
+const DASH_HOST: &str = "http://dash.test";
+const DASH_RUN_US: u64 = 20_000_000;
+const SRT_URL: &str = "srt://127.0.0.1:9000";
+const SRT_LATENCY_MS: u16 = 120;
+const SRT_DATA_INTERVAL_US: u64 = 2_000;
+const SRT_SETTLE_US: u64 = 1_000_000;
 const NULL_PID: u16 = 0x1FFF;
 const PID_MASK: u8 = 0x1F;
 const PID_SHIFT: u32 = 8;
@@ -200,6 +214,68 @@ fn hls_keeps_what_the_source_made() {
         h.run_until(|_| false, HLS_STEPS);
         assert!(h.events.is_empty());
         finish(h.session, h.now, close)
+    });
+}
+
+#[test]
+fn smooth_keeps_what_the_source_made() {
+    assert_kept("smooth", |close| {
+        let mut config = test_harness::client::config();
+        config.kind = broadcast_client::SourceKind::Smooth;
+        let mut h = HlsHost::new("http://origin.test/Manifest", config);
+        h.hold_events = true;
+        h.ok(
+            "http://origin.test/Manifest",
+            test_fixtures::read("smooth/av/Manifest"),
+        );
+        for fragment in SMOOTH_FRAGMENTS {
+            h.ok(
+                &format!("http://origin.test/{fragment}"),
+                test_fixtures::read(&format!("smooth/av/{fragment}")),
+            );
+        }
+        h.run_until(|_| false, HLS_STEPS);
+        assert!(h.events.is_empty());
+        finish(h.session, h.now, close)
+    });
+}
+
+#[test]
+fn dash_keeps_what_the_source_made() {
+    use crate::support::dash_sim::DashSim;
+    assert_kept("dash", |close| {
+        let mut sim = DashSim::static_origin(
+            &format!("{DASH_HOST}/manifest.mpd"),
+            test_harness::client::config(),
+        );
+        sim.hold_events = true;
+        sim.run_for(DASH_RUN_US);
+        assert!(sim.events.is_empty());
+        let now = sim.world.mono();
+        finish(sim.session, now, close)
+    });
+}
+
+#[test]
+fn srt_keeps_what_the_source_made() {
+    use crate::support::srt_peer::{Cipher, SrtPeer};
+    use crate::support::srt_sim::{SrtSim, config_with_seed};
+    let media = test_fixtures::read("ts/h264-aac.ts");
+    let datagrams = ts_datagrams(&media, PACKETS_PER_DATAGRAM);
+    assert_kept("srt", |close| {
+        let mut sim = SrtSim::open(
+            SRT_URL,
+            config_with_seed(test_harness::client::config()),
+            SrtPeer::new(Cipher::Clear, None, SRT_LATENCY_MS),
+        );
+        sim.hold_events = true;
+        sim.connect();
+        for datagram in &datagrams {
+            sim.send_data(datagram);
+            sim.advance_by(SRT_DATA_INTERVAL_US);
+        }
+        sim.advance_by(SRT_SETTLE_US);
+        finish(sim.session, sim.now, close)
     });
 }
 

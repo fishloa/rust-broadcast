@@ -327,6 +327,7 @@ pub struct DashSim {
     pub stalls: u64,
     pub steps: u64,
     pub host_clock_calls: Vec<(u64, u64)>,
+    pub hold_events: bool,
 }
 
 impl DashSim {
@@ -357,6 +358,7 @@ impl DashSim {
             stalls: 0,
             steps: 0,
             host_clock_calls: Vec::new(),
+            hold_events: false,
         }
     }
 
@@ -378,7 +380,9 @@ impl DashSim {
     }
 
     fn drain_events(&mut self) {
-        while let Some(e) = self.session.next_event() {
+        while !self.hold_events
+            && let Some(e) = self.session.next_event()
+        {
             self.events.push(e);
             self.event_times.push(self.world.elapsed_us);
         }
