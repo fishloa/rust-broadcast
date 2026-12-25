@@ -718,12 +718,17 @@ fn log_partial_selection(url: &str, carried: usize, proposed: usize) {
 /// however far behind it runs, and only the interleave's sample and byte
 /// limits bound that hold, so a tail can be longer than the bound and is cut
 /// at it, on a whole datagram.
-pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTransportEgress<T>) {
+///
+/// `url` is the destination, whose secrets are kept out of what is logged.
+pub(crate) async fn finish_and_close<T: PushTransport>(
+    egress: &mut PushTransportEgress<T>,
+    url: &str,
+) {
     let deadline = tokio::time::Instant::now() + PUSH_CLOSE_FLUSH_TIMEOUT;
     if egress.write_cut_off() {
         tracing::warn!("push close drops the held tail: the last write was cut off mid-message");
     } else {
-        write_held_tail(egress, deadline).await;
+        write_held_tail(egress, deadline, url).await;
         if egress.write_cut_off() {
             tracing::warn!("push close cut the held tail at the deadline mid-message");
         }
@@ -741,40 +746,50 @@ pub(crate) async fn finish_and_close<T: PushTransport>(egress: &mut PushTranspor
         .close_gracefully_within(remaining)
         .await
     {
-        tracing::warn!(%error, "push close failed");
+        let error = crate::redact::scrub_destination_secrets(&error.to_string(), url);
+        tracing::warn!(error, "push close failed");
     }
 }
 
 async fn write_held_tail<T: PushTransport>(
     egress: &mut PushTransportEgress<T>,
     deadline: tokio::time::Instant,
+    url: &str,
 ) {
+    let scrub = |error: &dyn std::fmt::Display| {
+        crate::redact::scrub_destination_secrets(&error.to_string(), url)
+    };
     match egress.finish() {
         Ok(()) => match tokio::time::timeout_at(deadline, egress.flush_transmit()).await {
             Ok(Ok(())) => {}
-            Ok(Err(error)) => tracing::warn!(%error, "push close could not write the held tail"),
+            Ok(Err(error)) => {
+                tracing::warn!(error = %scrub(&error), "push close could not write the held tail");
+            }
             Err(_) => tracing::warn!(
                 timeout = ?PUSH_CLOSE_FLUSH_TIMEOUT,
                 "push close timed out writing the held tail"
             ),
         },
-        Err(error) => tracing::error!(%error, "push mux finish failed; closing"),
+        Err(error) => tracing::error!(error = %scrub(&error), "push mux finish failed; closing"),
     }
 }
 
-async fn close_connected<T: PushTransport>(session: &mut PushSession<PushTransportEgress<T>>) {
+async fn close_connected<T: PushTransport>(
+    session: &mut PushSession<PushTransportEgress<T>>,
+    url: &str,
+) {
     if let Some(egress) = session.egress_mut() {
-        finish_and_close(egress).await;
+        finish_and_close(egress, url).await;
     }
 }
 
 async fn retire_egress<T: PushTransport>(
     mut egress: PushTransportEgress<T>,
     written: &mut u64,
-    graceful: bool,
+    graceful_to: Option<&str>,
 ) {
-    if graceful {
-        finish_and_close(&mut egress).await;
+    if let Some(url) = graceful_to {
+        finish_and_close(&mut egress, url).await;
     } else {
         egress.transport_mut().close();
     }
@@ -881,7 +896,7 @@ async fn drive_push_counted<T: PushTransport>(
             turns.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
         if cancel.is_cancelled() {
-            close_connected(&mut session).await;
+            close_connected(&mut session, &url).await;
             return publish_metrics(metrics, &mut session, written_bytes);
         }
 
@@ -892,7 +907,7 @@ async fn drive_push_counted<T: PushTransport>(
         // promptly rather than after the next tick (defect 5).
         tokio::select! {
             () = cancel.cancelled() => {
-                close_connected(&mut session).await;
+                close_connected(&mut session, &url).await;
                 return publish_metrics(metrics, &mut session, written_bytes);
             }
             () = async {
@@ -931,7 +946,7 @@ async fn drive_push_counted<T: PushTransport>(
                     );
                 }
                 PushDecision::MuxDropped(error) => {
-                    tracing::error!(error = %error, "push mux failed; dropping sample");
+                    tracing::error!(error = %scrub(&error), "push mux failed; dropping sample");
                 }
                 PushDecision::Reconnect { egress, cause } => {
                     match &cause {
@@ -943,7 +958,7 @@ async fn drive_push_counted<T: PushTransport>(
                         }
                         _ => {}
                     }
-                    retire_egress(egress, &mut written_bytes, false).await;
+                    retire_egress(egress, &mut written_bytes, None).await;
                     engine.on_disconnect();
                 }
                 _ => {}
@@ -955,7 +970,7 @@ async fn drive_push_counted<T: PushTransport>(
             if let PushDecision::Stop { egress } = session.on_give_up()
                 && let Some(egress) = egress
             {
-                retire_egress(egress, &mut written_bytes, false).await;
+                retire_egress(egress, &mut written_bytes, None).await;
             }
             return publish_metrics(metrics, &mut session, written_bytes);
         }
@@ -969,7 +984,7 @@ async fn drive_push_counted<T: PushTransport>(
                 () = cancel.cancelled() => {
                     // Cancelled mid-connect (defect 5): do not wait out a
                     // transport connect that may block for its own timeout.
-                    close_connected(&mut session).await;
+                    close_connected(&mut session, &url).await;
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
                 result = T::connect(&url, &config) => result,
@@ -1004,7 +1019,7 @@ async fn drive_push_counted<T: PushTransport>(
                                     if let PushDecision::Reconnect { egress, .. } =
                                         session.on_setup(false)
                                     {
-                                        retire_egress(egress, &mut written_bytes, false).await;
+                                        retire_egress(egress, &mut written_bytes, None).await;
                                         engine.on_disconnect();
                                     }
                                 }
@@ -1015,11 +1030,11 @@ async fn drive_push_counted<T: PushTransport>(
                             if let Some(err) = cause {
                                 tracing::warn!(url = %log_url, error = %scrub(&err), "push negotiate failed; backing off");
                             }
-                            retire_egress(egress, &mut written_bytes, false).await;
+                            retire_egress(egress, &mut written_bytes, None).await;
                             engine.on_disconnect();
                         }
                         PushDecision::Redundant { egress } => {
-                            retire_egress(egress, &mut written_bytes, false).await;
+                            retire_egress(egress, &mut written_bytes, None).await;
                         }
                         _ => {}
                     }
@@ -1052,12 +1067,12 @@ async fn drive_push_counted<T: PushTransport>(
             }
             match session.on_flush(flush_result(&outcome)) {
                 PushDecision::Reconnect { egress, .. } => {
-                    retire_egress(egress, &mut written_bytes, false).await;
+                    retire_egress(egress, &mut written_bytes, None).await;
                     engine.on_disconnect();
                 }
                 PushDecision::Stop { egress } => {
                     if let Some(egress) = egress {
-                        retire_egress(egress, &mut written_bytes, true).await;
+                        retire_egress(egress, &mut written_bytes, Some(&url)).await;
                     }
                     return publish_metrics(metrics, &mut session, written_bytes);
                 }
@@ -1070,7 +1085,7 @@ async fn drive_push_counted<T: PushTransport>(
                 // must return promptly, not sit out the whole retry interval.
                 tokio::select! {
                     () = cancel.cancelled() => {
-                        close_connected(&mut session).await;
+                        close_connected(&mut session, &url).await;
                         return publish_metrics(metrics, &mut session, written_bytes);
                     }
                     () = sleep(wait) => {}
@@ -1833,6 +1848,55 @@ mod close_deadline_tests {
         egress
     }
 
+    const SECRET_URL: &str = "rtmp://admin:hunter2@cdn.example/app/STREAMKEY123?token=abc";
+
+    struct EchoesOnClose {
+        muxer: FixedMuxer,
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("cannot reach {SECRET_URL}: no stream STREAMKEY123 for admin")]
+    struct Echo;
+
+    #[async_trait::async_trait]
+    impl PushTransport for EchoesOnClose {
+        type Config = ();
+        type Error = Echo;
+
+        async fn connect(_url: &str, _config: &Self::Config) -> Result<Self, Self::Error> {
+            Err(Echo)
+        }
+
+        async fn send(&mut self, _data: &[u8]) -> Result<(), Self::Error> {
+            Err(Echo)
+        }
+
+        fn media_muxer(&mut self) -> Option<&mut dyn crate::push::MediaMuxer> {
+            Some(&mut self.muxer)
+        }
+
+        fn close(&mut self) {}
+
+        async fn close_gracefully_within(&mut self, _limit: Duration) -> Result<(), Self::Error> {
+            Err(Echo)
+        }
+    }
+
+    #[test]
+    fn a_failed_close_logs_no_secret_of_the_destination() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let logs = crate::testutil::logged(|| {
+            let mut egress = PushTransportEgress::new(EchoesOnClose { muxer: FixedMuxer });
+            egress.negotiate(&[video_spec()]);
+            runtime.block_on(finish_and_close(&mut egress, SECRET_URL));
+        });
+        assert!(logs.contains("push close failed"), "{logs}");
+        crate::testutil::assert_no_push_secret(&logs);
+    }
+
     /// Once the last write was cut off mid-message (the tail write timed out
     /// on a transport that cannot resume it), the closing command is skipped
     /// and the transport is closed synchronously.
@@ -1841,7 +1905,7 @@ mod close_deadline_tests {
         let record = Arc::new(Mutex::new(Record::default()));
         let mut egress = egress_with_queued_sample(TailWrite::Stalls, &record);
         let started = tokio::time::Instant::now();
-        finish_and_close(&mut egress).await;
+        finish_and_close(&mut egress, "").await;
         assert_eq!(
             started.elapsed(),
             PUSH_CLOSE_FLUSH_TIMEOUT,
@@ -1868,7 +1932,7 @@ mod close_deadline_tests {
         let record = Arc::new(Mutex::new(Record::default()));
         let mut egress = egress_with_queued_sample(TailWrite::Takes(TAIL), &record);
         let started = tokio::time::Instant::now();
-        finish_and_close(&mut egress).await;
+        finish_and_close(&mut egress, "").await;
         assert!(
             started.elapsed() <= PUSH_CLOSE_FLUSH_TIMEOUT,
             "the close never exceeds one deadline, took {:?}",

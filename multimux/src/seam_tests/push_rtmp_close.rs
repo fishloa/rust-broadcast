@@ -208,7 +208,7 @@ async fn a_cut_off_rtmp_tail_skips_the_closing_commands_and_ends_before_the_grac
     }
 
     let started = tokio::time::Instant::now();
-    crate::push::finish_and_close(&mut egress).await;
+    crate::push::finish_and_close(&mut egress, "").await;
     let elapsed = started.elapsed();
     assert!(
         egress.write_cut_off(),
