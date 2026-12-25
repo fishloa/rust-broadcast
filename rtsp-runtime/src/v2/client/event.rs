@@ -11,6 +11,7 @@ use super::incoming::{Location, Notification, Redirect, ServerTeardown};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
 use crate::v2::state::{Refusal, SessionState};
+use crate::v2::value::Veiled;
 use crate::{Method, StatusCode};
 
 /// A request the caller made, for as long as the [`Client`](super::Client) lives. A request that is
@@ -348,10 +349,19 @@ pub enum ClientError {
 }
 
 /// Whose media comes on an interleaved channel.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ChannelOwner {
     pub(super) session: SessionKey,
     pub(super) uri: Arc<Url>,
+}
+
+impl core::fmt::Debug for ChannelOwner {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("ChannelOwner")
+            .field("session", &self.session)
+            .field("uri", &Veiled(Url::clone(&self.uri)))
+            .finish()
+    }
 }
 
 impl ChannelOwner {

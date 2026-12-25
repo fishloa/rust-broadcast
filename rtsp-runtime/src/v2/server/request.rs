@@ -8,6 +8,7 @@ use url::Url;
 use super::answer::{Headers, has_explicit_start, location_value, push};
 use super::event::StreamHandle;
 use crate::StatusCode;
+use crate::v2::value::Veiled;
 use crate::v2::{
     CSeq, HeaderFault, HeaderName, MediaProperties, MediaRange, NotifyReason, NptTime,
     RequestStatus, RtpInfo, Scale, SsrcInfo, TerminateReason, TimeRange,
@@ -318,7 +319,7 @@ fn is_immediate(reason: &TerminateReason) -> bool {
 /// A REDIRECT of one session (RFC 7826 §13.10). [`Server::redirect`](super::Server::redirect) sends it.
 #[derive(Debug, Clone)]
 pub struct SessionRedirect {
-    location: Url,
+    location: Veiled,
     reason: TerminateReason,
 }
 
@@ -332,7 +333,10 @@ impl SessionRedirect {
         if !location.has_host() || matches!(location.path(), "" | "/") {
             return Err(ServerRequestError::Location);
         }
-        Ok(Self { location, reason })
+        Ok(Self {
+            location: Veiled(location),
+            reason,
+        })
     }
 
     pub(super) fn is_immediate(&self) -> bool {
@@ -351,7 +355,7 @@ impl SessionRedirect {
 /// [`Server::redirect_connection`](super::Server::redirect_connection) sends it.
 #[derive(Debug, Clone)]
 pub struct ConnectionRedirect {
-    location: Option<Url>,
+    location: Option<Veiled>,
     reason: TerminateReason,
 }
 
@@ -377,7 +381,7 @@ impl ConnectionRedirect {
         server.set_path("");
         server.set_query(None);
         server.set_fragment(None);
-        self.location = Some(server);
+        self.location = Some(Veiled(server));
         Ok(self)
     }
 
@@ -386,7 +390,7 @@ impl ConnectionRedirect {
     }
 
     pub(super) fn headers(&self) -> Headers {
-        let location = self.location.as_ref().map(location_value);
+        let location = self.location.as_deref().map(location_value);
         let location = location.map(|location| (headers::LOCATION, location));
         let reason = (headers::TERMINATE_REASON, self.reason.to_string());
         location.into_iter().chain([reason]).collect()

@@ -319,7 +319,7 @@ impl Server {
         if !have_common(&answer.accept_ranges, &ask.accept_ranges) {
             return Err(AnswerError::NoCommonFormat);
         }
-        let aggregate = answer.aggregate.as_ref().map(canonical);
+        let aggregate = answer.aggregate.as_deref().map(canonical);
         let Some(session) = self.sessions.get(&ask.session) else {
             return Ok(());
         };
@@ -411,11 +411,11 @@ impl Server {
                 token,
                 state: SessionState::Init,
                 streams: Vec::new(),
-                aggregate: answer.aggregate.as_ref().map(canonical),
+                aggregate: answer.aggregate.as_deref().map(canonical),
                 owner: ask.requester.clone(),
                 security,
                 made_on: connection,
-                control: answer.aggregate.clone(),
+                control: answer.aggregate.as_deref().cloned(),
                 heard_at: now,
                 due: None,
                 connection: Some(connection),

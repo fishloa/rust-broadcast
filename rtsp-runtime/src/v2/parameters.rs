@@ -9,6 +9,7 @@ use broadcast_core::len::check_limit;
 
 use super::limits::ParameterLimits;
 use super::reader::Reading;
+use super::value::unprinted;
 use crate::lex::scan;
 
 /// The media type (RFC 7826 §22.16).
@@ -125,7 +126,7 @@ impl fmt::Debug for TextParameter {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("TextParameter")
             .field("name", &self.name)
-            .field("value_bytes", &self.value.as_ref().map(String::len))
+            .field("value_bytes", &unprinted(self.value.as_deref()))
             .finish()
     }
 }

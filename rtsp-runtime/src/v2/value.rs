@@ -3,6 +3,8 @@
 use core::fmt;
 use core::time::Duration;
 
+use url::Url;
+
 use super::reader::{HeaderFault, Reader, header_value, quoted};
 use crate::lex::VALUE_SEP;
 use crate::lex::scan;
@@ -293,11 +295,21 @@ impl ExtensionToken {
     }
 }
 
-/// A parameter RFC 7826 leaves open: the `generic-param` of §20.1, `name[=value]`.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+/// A parameter RFC 7826 leaves open: the `generic-param` of §20.1, `name[=value]`. `Debug` prints only
+/// the length of the value: nobody knows what it is, and in a `Transport` it can be a key.
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub struct Parameter {
     identifier: String,
     value: Option<String>,
+}
+
+impl fmt::Debug for Parameter {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Parameter")
+            .field("identifier", &self.identifier)
+            .field("value_bytes", &unprinted(self.value.as_deref()))
+            .finish()
+    }
 }
 
 impl Parameter {
@@ -373,6 +385,61 @@ impl fmt::Display for Parameter {
             Some(value) => write!(f, "{VALUE_SEP}{}", scan::quote(value)),
         }
     }
+}
+
+const REDACTED: &str = "redacted";
+
+/// `uri` as it may be printed: user information holds a password and a query may hold the signature of a
+/// signed URL.
+fn veiled(uri: &Url) -> String {
+    let mut shown = uri.clone();
+    if shown.query().is_some() {
+        shown.set_query(Some(REDACTED));
+    }
+    let has_userinfo = !shown.username().is_empty() || shown.password().is_some();
+    let is_hidden =
+        !has_userinfo || shown.set_password(None).is_ok() && shown.set_username(REDACTED).is_ok();
+    if is_hidden {
+        return shown.into();
+    }
+    REDACTED.to_owned()
+}
+
+/// A URI whose `Debug` hides the query and the user information.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub(super) struct Veiled(pub(super) Url);
+
+impl core::ops::Deref for Veiled {
+    type Target = Url;
+
+    fn deref(&self) -> &Url {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Veiled {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        veiled(&self.0).fmt(f)
+    }
+}
+
+/// `reference`, which may be a relative one, as it may be printed.
+pub(super) fn veiled_reference(reference: &str) -> String {
+    const USERINFO_END: char = '@';
+    const QUERY: char = '?';
+    if let Ok(uri) = Url::parse(reference) {
+        return veiled(&uri);
+    }
+    match scan::halves(reference, QUERY) {
+        _ if reference.contains(USERINFO_END) => REDACTED.to_owned(),
+        Some((path, _)) => format!("{path}{QUERY}{REDACTED}"),
+        None => reference.to_owned(),
+    }
+}
+
+/// How long a text is that may hold a secret: all that `Debug` prints of it.
+pub(super) fn unprinted(text: Option<&str>) -> Option<usize> {
+    text.map(str::len)
 }
 
 /// The bytes of a message body, which may hold a secret: `Debug` prints only how many there are.

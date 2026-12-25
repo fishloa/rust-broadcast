@@ -17,6 +17,7 @@ mod client_sessions;
 mod client_state;
 #[path = "../../../examples/v2_common/mod.rs"]
 pub(crate) mod common;
+mod debug_output;
 mod gstreamer;
 mod gstreamer_client;
 mod host;

@@ -10,6 +10,7 @@ use super::answer::AnswerError;
 use super::request::{ServerMethod, ServerRequestError};
 use crate::client::RequestBytes;
 use crate::interleaved::InterleavedFrame;
+use crate::v2::value::Veiled;
 use crate::v2::{
     AcceptRanges, Conditions, HeaderFault, HeaderName, ParameterName, RangeFormat, Scale,
     SeekStyle, SessionEnd, SessionState, Speed, TextParameters, TimeRange, TransportSpec,
@@ -139,12 +140,9 @@ impl core::ops::Deref for RequestUri {
 
 impl fmt::Debug for RequestUri {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        const HIDDEN: &str = "redacted";
-        let mut shown = self.0.clone();
-        if shown.query().is_some() {
-            shown.set_query(Some(HIDDEN));
-        }
-        f.debug_tuple("RequestUri").field(&shown.as_str()).finish()
+        f.debug_tuple("RequestUri")
+            .field(&Veiled(self.0.clone()))
+            .finish()
     }
 }
 

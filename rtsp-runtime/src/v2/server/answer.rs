@@ -9,7 +9,7 @@ use url::Url;
 use crate::error::header_value;
 use crate::lex::scan;
 use crate::v2::parameters::TEXT_PARAMETERS;
-use crate::v2::value::Unprinted;
+use crate::v2::value::{Unprinted, Veiled};
 use crate::v2::{
     AcceptRanges, DeltaSeconds, HeaderFault, HeaderName, MediaProperties, MediaRange, NptTime,
     ParameterName, RetryAfter, RtpInfo, Scale, SeekStyle, Speed, TextParameter, TextParameters,
@@ -223,7 +223,7 @@ impl OptionsAnswer {
 #[derive(Debug, Clone)]
 pub struct DescribeAnswer {
     pub(super) body: Body,
-    pub(super) content_base: Option<Url>,
+    pub(super) content_base: Option<Veiled>,
     pub(super) allow: Option<String>,
     pub(super) validators: Validators,
 }
@@ -246,7 +246,7 @@ impl DescribeAnswer {
     /// URI otherwise (§18.14).
     #[must_use]
     pub fn with_content_base(mut self, base: Url) -> Self {
-        self.content_base = Some(base);
+        self.content_base = Some(Veiled(base));
         self
     }
 
@@ -272,7 +272,11 @@ impl DescribeAnswer {
 
     pub(super) fn headers(&self) -> Headers {
         let mut out = Headers::new();
-        push(&mut out, headers::CONTENT_BASE, self.content_base.as_ref());
+        push(
+            &mut out,
+            headers::CONTENT_BASE,
+            self.content_base.as_deref(),
+        );
         push(&mut out, headers::ALLOW, self.allow.as_ref());
         out
     }
@@ -286,7 +290,7 @@ pub struct SetupAnswer {
     pub(super) accept_ranges: AcceptRanges,
     pub(super) properties: MediaProperties,
     pub(super) extent: MediaExtent,
-    pub(super) aggregate: Option<Url>,
+    pub(super) aggregate: Option<Veiled>,
     pub(super) change_point: Option<(TimeRange, RtpInfo)>,
     pub(super) allow: Option<String>,
     pub(super) validators: Validators,
@@ -331,7 +335,7 @@ impl SetupAnswer {
     /// (RFC 7826 §13.3).
     #[must_use]
     pub fn with_aggregate(mut self, uri: Url) -> Self {
-        self.aggregate = Some(uri);
+        self.aggregate = Some(Veiled(uri));
         self
     }
 
@@ -914,7 +918,7 @@ broadcast_core::impl_spec_display!(Redirection);
 #[derive(Debug, Clone)]
 pub struct RedirectAnswer {
     pub(super) kind: Redirection,
-    location: Url,
+    location: Veiled,
     retry_after: Option<RetryAfter>,
 }
 
@@ -931,7 +935,7 @@ impl RedirectAnswer {
         }
         Ok(Self {
             kind,
-            location,
+            location: Veiled(location),
             retry_after: None,
         })
     }

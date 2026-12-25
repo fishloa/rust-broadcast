@@ -10,7 +10,7 @@ use super::incoming::Location;
 use super::read::HeaderReader;
 use crate::sdp::resolve_control;
 use crate::v2::parameters::is_text_parameters;
-use crate::v2::value::Unprinted;
+use crate::v2::value::{Unprinted, Veiled};
 use crate::v2::{
     AcceptRanges, Date, HeaderLimits, HeaderName, LastModified, MediaProperties, MediaRange,
     MessageTag, ParameterError, ParameterLimits, ParsedParameters, Reading, RetryAfter, RtpInfo,
@@ -44,8 +44,8 @@ pub struct Answer {
     scale: Option<Scale>,
     speed: Option<Speed>,
     rtp_info: Option<RtpInfo>,
-    request_uri: Url,
-    base: Url,
+    request_uri: Veiled,
+    base: Veiled,
     content_type: Option<String>,
     body: Unprinted,
 }
@@ -104,8 +104,8 @@ impl Answer {
             scale: reader.value(HeaderName::Scale, Scale::parse),
             speed: reader.value(HeaderName::Speed, Speed::parse),
             rtp_info: reader.value(HeaderName::RtpInfo, RtpInfo::parse),
-            request_uri: request_uri.clone(),
-            base,
+            request_uri: Veiled(request_uri.clone()),
+            base: Veiled(base),
             content_type: reader.text(&headers::CONTENT_TYPE).map(str::to_owned),
             body: Unprinted::default(),
         };
@@ -293,7 +293,7 @@ impl Answer {
     /// The URI of the request.
     #[must_use]
     pub const fn request_uri(&self) -> &Url {
-        &self.request_uri
+        &self.request_uri.0
     }
 
     /// The request URI of the part of a described presentation that `control` names: the value of an

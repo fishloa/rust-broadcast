@@ -15,13 +15,19 @@ type Body = Vec<u8>;
 
 /// Received bytes that are not used yet. Used ones leave the front only once they outnumber the
 /// rest, and a rewritten head grows into them, so the work stays proportional to what was received
-/// however small the messages are.
-#[derive(Debug, Default)]
+/// however small the messages are. `Debug` prints only how many there are.
+#[derive(Default)]
 pub(crate) struct Backlog {
     bytes: Vec<u8>,
     used: usize,
     #[cfg(test)]
     moved: usize,
+}
+
+impl core::fmt::Debug for Backlog {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} bytes", self.len())
+    }
 }
 
 impl Backlog {

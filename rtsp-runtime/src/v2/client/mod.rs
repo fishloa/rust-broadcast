@@ -6,6 +6,7 @@
 mod answer;
 mod config;
 mod connection;
+mod debug;
 mod event;
 mod incoming;
 mod ledger;
@@ -83,7 +84,6 @@ enum KeepAlive {
 /// of them, unless [`ClientConfig::with_damage_policy`] says otherwise. What stays an error is a
 /// received stream that cannot be followed any more: a header block or a backlog over the caller's
 /// limit, and a message the codec refuses. It ends the connection and keeps the sessions.
-#[derive(Debug)]
 pub struct Client {
     config: ClientConfig,
     credentials: Option<Credentials>,
