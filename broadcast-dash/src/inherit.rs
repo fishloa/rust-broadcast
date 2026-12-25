@@ -15,8 +15,8 @@ use broadcast_core::timescale::Timescale;
 use thiserror::Error;
 
 use super::model::{
-    AdaptationSet, BaseInfo, CommonAttributes, MultiInfo, Period, Representation, SegmentLayer,
-    SegmentTemplate, SegmentTimeline, SegmentUrl,
+    AdaptationSet, BaseInfo, CommonAttributes, MultiInfo, Period, Representation, SegmentTimeline,
+    SegmentUrl, UrlType,
 };
 
 /// `@timescale` default (5.3.9.2.2).
@@ -106,33 +106,6 @@ pub enum SegmentInfo {
     Base(BaseInfo),
 }
 
-/// `level` with its `SegmentTemplate` taking the `SegmentTimeline` it does not
-/// declare from the enclosing levels' templates (5.3.9.2.1: the lowest level
-/// that declares one wins).
-fn with_inherited_timeline<'a>(
-    enclosing: impl Iterator<Item = &'a SegmentLayer>,
-    level: &'a SegmentLayer,
-) -> Result<SegmentLayer, InheritError> {
-    let Some(template) = &level.template else {
-        return Ok(level.clone());
-    };
-    let inherited = enclosing
-        .filter_map(|l| l.template.as_ref())
-        .map(|t| &t.multi)
-        .try_fold(MultiInfo::default(), |merged, multi| {
-            merge_multi(&merged, multi)
-        })?;
-    let mut layer = level.clone();
-    layer.template = Some(SegmentTemplate {
-        multi: merge_multi(&inherited, &template.multi)?,
-        media: template.media.clone(),
-        index: template.index.clone(),
-        initialization: template.initialization.clone(),
-        bitstream_switching: template.bitstream_switching.clone(),
-    });
-    Ok(layer)
-}
-
 fn merge_base(parent: &BaseInfo, child: &BaseInfo) -> BaseInfo {
     BaseInfo {
         timescale: child.timescale.or(parent.timescale),
@@ -153,22 +126,13 @@ fn merge_base(parent: &BaseInfo, child: &BaseInfo) -> BaseInfo {
         availability_time_complete: child
             .availability_time_complete
             .or(parent.availability_time_complete),
-        initialization: child
-            .initialization
-            .clone()
-            .or_else(|| parent.initialization.clone()),
-        representation_index: child
-            .representation_index
-            .clone()
-            .or_else(|| parent.representation_index.clone()),
+        initialization: None,
+        representation_index: None,
     }
 }
 
 fn merge_multi(parent: &MultiInfo, child: &MultiInfo) -> Result<MultiInfo, InheritError> {
-    let (duration, timeline) = (
-        child.duration.or(parent.duration),
-        child.timeline.clone().or_else(|| parent.timeline.clone()),
-    );
+    let duration = child.duration.or(parent.duration);
     Ok(MultiInfo {
         base: merge_base(&parent.base, &child.base),
         duration,
@@ -177,16 +141,13 @@ fn merge_multi(parent: &MultiInfo, child: &MultiInfo) -> Result<MultiInfo, Inher
         k: child.k.or(parent.k),
         end_sub_number: child.end_sub_number.or(parent.end_sub_number),
         tolerance: child.tolerance.or(parent.tolerance),
-        timeline,
-        bitstream_switching: child
-            .bitstream_switching
-            .clone()
-            .or_else(|| parent.bitstream_switching.clone()),
+        timeline: None,
+        bitstream_switching: None,
     })
 }
 
-fn finish_multi(m: MultiInfo) -> Result<ResolvedMulti, InheritError> {
-    if m.duration.is_some() && m.timeline.is_some() {
+fn finish_multi(m: MultiInfo, has_timeline: bool) -> Result<ResolvedMulti, InheritError> {
+    if m.duration.is_some() && has_timeline {
         return Err(InheritError::DurationAndTimeline);
     }
     Ok(ResolvedMulti {
@@ -201,14 +162,138 @@ fn finish_multi(m: MultiInfo) -> Result<ResolvedMulti, InheritError> {
         end_number: m.end_number,
         k: m.k,
         end_sub_number: m.end_sub_number,
-        timeline: m.timeline,
+        timeline: None,
     })
 }
 
-/// Inheritance layers, outermost first (ISO/IEC 23009-1 §5.3.9.1).
-const PERIOD_LAYER: usize = 0;
-const ADAPTATION_SET_LAYER: usize = 1;
-const REPRESENTATION_LAYER: usize = 2;
+/// The inherited values that hold text or lists, borrowed from the document:
+/// each is the lowest level's of the chain that declares it. Reading them costs
+/// nothing however many Representations inherit one.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub struct Inherited<'a> {
+    /// The effective `SegmentTimeline` (5.3.9.2.1).
+    pub timeline: Option<&'a SegmentTimeline>,
+    /// The `SegmentURL` entries of the lowest `SegmentList` that lists any.
+    pub urls: &'a [SegmentUrl],
+    /// `SegmentTemplate@media`.
+    pub media: Option<&'a str>,
+    /// `SegmentTemplate@index`.
+    pub index: Option<&'a str>,
+    /// `SegmentTemplate@initialization`.
+    pub initialization: Option<&'a str>,
+    /// `SegmentTemplate@bitstreamSwitching`.
+    pub bitstream_switching: Option<&'a str>,
+    /// The `Initialization` URL of the Segment information in force.
+    pub initialization_url: Option<&'a UrlType>,
+    /// The `RepresentationIndex` URL of the Segment information in force.
+    pub representation_index: Option<&'a UrlType>,
+}
+
+/// A Representation's effective Segment information with the text and list
+/// values borrowed from the document instead of cloned.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct BorrowedSegmentInfo<'a> {
+    /// The resolved numeric fields and the kind; every text, list and
+    /// timeline field of it is empty, they are [`Self::inherited`].
+    pub info: SegmentInfo,
+    /// The borrowed values.
+    pub inherited: Inherited<'a>,
+}
+
+fn lowest<'a, L, T: ?Sized>(
+    levels: [Option<&'a L>; LAYERS],
+    pick: impl Fn(&'a L) -> Option<&'a T>,
+) -> Option<&'a T> {
+    levels.into_iter().rev().flatten().find_map(pick)
+}
+
+/// Period, AdaptationSet, Representation (ISO/IEC 23009-1 §5.3.9.1).
+const LAYERS: usize = 3;
+
+/// Resolve the effective Segment information of `rep` without cloning its
+/// `SegmentTimeline`, `SegmentURL` list or template strings: a check that
+/// only reads them costs the same however many Representations inherit them.
+///
+/// # Errors
+/// [`InheritError`] when the chain violates 5.3.9.1 / 5.3.9.2.1; the caller
+/// drops the Representation.
+pub fn resolve_segment_info_borrowed<'a>(
+    period: &'a Period,
+    set: &'a AdaptationSet,
+    rep: &'a Representation,
+) -> Result<BorrowedSegmentInfo<'a>, InheritError> {
+    let layers = [&period.segment, &set.segment, &rep.segment];
+    let has_template = layers.iter().any(|l| l.template.is_some());
+    let has_list = layers.iter().any(|l| l.list.is_some());
+    if has_template && has_list {
+        return Err(InheritError::TemplateAndList);
+    }
+    if has_template {
+        let templates = layers.map(|l| l.template.as_ref());
+        let inherited = Inherited {
+            timeline: lowest(templates, |t| t.multi.timeline.as_ref()),
+            media: lowest(templates, |t| t.media.as_deref()),
+            index: lowest(templates, |t| t.index.as_deref()),
+            initialization: lowest(templates, |t| t.initialization.as_deref()),
+            bitstream_switching: lowest(templates, |t| t.bitstream_switching.as_deref()),
+            initialization_url: lowest(templates, |t| t.multi.base.initialization.as_ref()),
+            representation_index: lowest(templates, |t| t.multi.base.representation_index.as_ref()),
+            ..Inherited::default()
+        };
+        let mut multi = MultiInfo::default();
+        for t in templates.into_iter().flatten() {
+            multi = merge_multi(&multi, &t.multi)?;
+        }
+        return Ok(BorrowedSegmentInfo {
+            info: SegmentInfo::Template(TemplateInfo {
+                multi: finish_multi(multi, inherited.timeline.is_some())?,
+                media: None,
+                index: None,
+                initialization: None,
+                bitstream_switching: None,
+            }),
+            inherited,
+        });
+    }
+    if has_list {
+        let lists = layers.map(|l| l.list.as_ref());
+        let inherited = Inherited {
+            timeline: lowest(lists, |l| l.multi.timeline.as_ref()),
+            urls: lowest(lists, |l| (!l.urls.is_empty()).then_some(l.urls.as_slice()))
+                .unwrap_or_default(),
+            initialization_url: lowest(lists, |l| l.multi.base.initialization.as_ref()),
+            representation_index: lowest(lists, |l| l.multi.base.representation_index.as_ref()),
+            ..Inherited::default()
+        };
+        let mut multi = MultiInfo::default();
+        for l in lists.into_iter().flatten() {
+            multi = merge_multi(&multi, &l.multi)?;
+        }
+        return Ok(BorrowedSegmentInfo {
+            info: SegmentInfo::List(ListInfo {
+                multi: finish_multi(multi, inherited.timeline.is_some())?,
+                urls: Vec::new(),
+            }),
+            inherited,
+        });
+    }
+    let bases = layers.map(|l| l.base.as_ref());
+    let inherited = Inherited {
+        initialization_url: lowest(bases, |b| b.info.initialization.as_ref()),
+        representation_index: lowest(bases, |b| b.info.representation_index.as_ref()),
+        ..Inherited::default()
+    };
+    let mut base = BaseInfo::default();
+    for b in bases.into_iter().flatten() {
+        base = merge_base(&base, &b.info);
+    }
+    Ok(BorrowedSegmentInfo {
+        info: SegmentInfo::Base(base),
+        inherited,
+    })
+}
 
 /// Resolve the effective Segment information of `rep`.
 ///
@@ -220,61 +305,33 @@ pub fn resolve_segment_info(
     set: &AdaptationSet,
     rep: &Representation,
 ) -> Result<SegmentInfo, InheritError> {
-    let segments = [&period.segment, &set.segment, &rep.segment];
-    let resolved: Vec<SegmentLayer> = segments
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(i, l)| with_inherited_timeline(segments[..i].iter().copied(), l))
-        .collect::<Result<_, _>>()?;
-    let layers = [
-        &resolved[PERIOD_LAYER],
-        &resolved[ADAPTATION_SET_LAYER],
-        &resolved[REPRESENTATION_LAYER],
-    ];
-    let has_template = layers.iter().any(|l| l.template.is_some());
-    let has_list = layers.iter().any(|l| l.list.is_some());
-    if has_template && has_list {
-        return Err(InheritError::TemplateAndList);
-    }
-    if has_template {
-        let mut merged = crate::model::SegmentTemplate::default();
-        for t in layers.iter().filter_map(|l| l.template.as_ref()) {
-            merged = crate::model::SegmentTemplate {
-                multi: merge_multi(&merged.multi, &t.multi)?,
-                media: t.media.clone().or(merged.media),
-                index: t.index.clone().or(merged.index),
-                initialization: t.initialization.clone().or(merged.initialization),
-                bitstream_switching: t.bitstream_switching.clone().or(merged.bitstream_switching),
-            };
+    let BorrowedSegmentInfo {
+        mut info,
+        inherited,
+    } = resolve_segment_info_borrowed(period, set, rep)?;
+    let text = |s: Option<&str>| s.map(str::to_owned);
+    match &mut info {
+        SegmentInfo::Template(t) => {
+            t.multi.timeline = inherited.timeline.cloned();
+            t.multi.base.initialization = inherited.initialization_url.cloned();
+            t.multi.base.representation_index = inherited.representation_index.cloned();
+            t.media = text(inherited.media);
+            t.index = text(inherited.index);
+            t.initialization = text(inherited.initialization);
+            t.bitstream_switching = text(inherited.bitstream_switching);
         }
-        return Ok(SegmentInfo::Template(TemplateInfo {
-            multi: finish_multi(merged.multi)?,
-            media: merged.media,
-            index: merged.index,
-            initialization: merged.initialization,
-            bitstream_switching: merged.bitstream_switching,
-        }));
-    }
-    if has_list {
-        let mut multi = MultiInfo::default();
-        let mut urls: Vec<SegmentUrl> = Vec::new();
-        for l in layers.iter().filter_map(|l| l.list.as_ref()) {
-            multi = merge_multi(&multi, &l.multi)?;
-            if !l.urls.is_empty() {
-                urls.clone_from(&l.urls);
-            }
+        SegmentInfo::List(l) => {
+            l.multi.timeline = inherited.timeline.cloned();
+            l.multi.base.initialization = inherited.initialization_url.cloned();
+            l.multi.base.representation_index = inherited.representation_index.cloned();
+            l.urls = inherited.urls.to_vec();
         }
-        return Ok(SegmentInfo::List(ListInfo {
-            multi: finish_multi(multi)?,
-            urls,
-        }));
+        SegmentInfo::Base(b) => {
+            b.initialization = inherited.initialization_url.cloned();
+            b.representation_index = inherited.representation_index.cloned();
+        }
     }
-    let mut base = BaseInfo::default();
-    for b in layers.iter().filter_map(|l| l.base.as_ref()) {
-        base = merge_base(&base, &b.info);
-    }
-    Ok(SegmentInfo::Base(base))
+    Ok(info)
 }
 
 /// The `RepresentationBase` attributes of `rep`, each falling back to `set`.

@@ -3,6 +3,10 @@
 All notable changes to dash-runtime will be documented in this file.
 
 ## [Unreleased]
+### Fixed
+
+- `selection::select` no longer copies what Representations inherit (the `SegmentTimeline`, the `SegmentURL` list, the template strings) once for each Representation, scans a shared template once and reads a Variant's attributes without cloning the rest of the common attributes: a hostile MPD with 90 000 `S` and 1000 Representations cost 0.92 s per call, 50 AdaptationSets sharing one 45 000-`S` timeline cost 25.7 s, 90 000 `SegmentURL` 3.2 s, an 8 MiB `media` attribute 1.4 s (#5179).
+- Representation switches issued with no poll in between no longer keep every drained Representation behind the one still holding an unfetched shared initialization (about 6.9 KB each); `StateSize::rep_states` counts them (#5179).
 
 ### Fixed
 - Interface 2 receiver: eviction from a full store does work in proportion to the objects it looks at, not to the store times the victims. Measured under the store lock with the Server limits: one upload that needs 4000 victims took 11 s (now 1.2 ms), a playlist naming half of 16 384 objects 45 ms (now 1.4 ms), 4000 pinned objects at the front with 4000 victims needed 48 s (now 3.4 ms), and 8192 folders, each with a manifest that shields its media, with one upload that needs all the media 33 s with the first version of this fix (now 17 ms). A shielding manifest is looked at again only when the media under its folder changes. The victims and their order are unchanged, checked against a plain model of the documented rule over random stores with many and nested folders, and the work of one plan is bounded by a count of candidates looked at (#5189).
@@ -10,6 +14,10 @@ All notable changes to dash-runtime will be documented in this file.
 - Interface 2 receiver: removing duplicate playlist and manifest references takes one pass; it was quadratic (a 1.68 MB playlist took 6.1 s, now 0.12 s) (#5185).
 - Interface 1 session: a segment frame is scanned for its `mdat` from where the last frame stopped, not from the start of the buffer (8 MiB of small boxes in 16 KiB frames took 2.25 s, now 10 ms). The result does not depend on how the body is cut (#5185).
 - Interface 2 receiver: the piece of a growing upload holding an offset is found by search, not by walking from the first piece, so a reader following an upload of tiny pieces costs a step each (160 000 one-byte pieces: 5.7 s, now 0.07 s) (#5185).
+
+### Changed
+
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
 
 ## [0.9.2] - 2026-12-19
 

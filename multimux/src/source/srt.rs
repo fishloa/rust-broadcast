@@ -57,10 +57,17 @@
 //! to satisfy a trait it cannot honour. The scoped cost of closing this is
 //! recorded in this crate's CHANGELOG rather than guessed at here.
 //!
-//! Encrypted SRT (the SEK-wrapped payload encryption `draft-sharabayko-srt-01`
-//! §6 negotiates) remains **out of scope**: [`srt_runtime::io`] does not
-//! apply the SEK to decrypt DATA payloads, so this source carries no
-//! passphrase field.
+//! Encrypted SRT (`draft-sharabayko-srt-01` §6) is not offered by this source:
+//! the route has no passphrase field, so a Caller that asks for encryption is
+//! refused in the handshake. `srt-runtime` itself negotiates keys and decrypts
+//! payloads when its handshake is given a passphrase.
+//!
+//! # The end of a stream, and what was lost
+//!
+//! A Caller that closes cleanly loses nothing: `srt-runtime` delivers the
+//! packets still waiting for their play time, at most one latency after the
+//! Caller left, and only then reports the end. What it had to give up on is
+//! counted and logged as this route's damage.
 //!
 //! [`draft-sharabayko-srt-01`]: https://datatracker.ietf.org/doc/html/draft-sharabayko-srt-01
 
@@ -75,7 +82,7 @@ use broadcast_net::net::UdpOptions;
 use media_plane::ingress::{Dialer, HandshakePolicy, IngestDriver};
 use media_plane::trunk::TrunkConfig;
 use srt_runtime::HandshakeConfig;
-use srt_runtime::io::{IoConfig, SrtListener, SrtSocket, SrtSocketConfig};
+use srt_runtime::io::{IoConfig, SrtEvent, SrtListener, SrtSocket, SrtSocketConfig};
 use std::num::NonZeroU32;
 
 /// The tokio adapter's sizes, timers and listener bounds every SRT socket of this crate runs
@@ -365,8 +372,13 @@ impl<F: FnOnce(&IngestDriver<TsIngestSession>) + Send>
         window: Duration,
     ) -> crate::source::driver::StepOutcome {
         use crate::source::driver::StepOutcome;
-        let payload = match tokio::time::timeout(window, self.sock.recv()).await {
-            Ok(Ok(Some(payload))) => payload,
+        let payload = match tokio::time::timeout(window, self.sock.recv_event()).await {
+            Ok(Ok(Some(SrtEvent::Payload(payload)))) => payload,
+            Ok(Ok(Some(SrtEvent::Damage(damage)))) => {
+                driver.session_mut().damage(damage);
+                return StepOutcome::Received;
+            }
+            Ok(Ok(Some(_))) => return StepOutcome::Received,
             Ok(Ok(None)) => return StepOutcome::Eof,
             Ok(Err(e)) => {
                 return StepOutcome::Failed(MultimuxError::Connect {
@@ -1110,6 +1122,97 @@ mod tests {
             .expect("join")
             .expect("the caller completes its handshake");
         (accepted, caller)
+    }
+
+    /// #5187: what SRT itself could not recover is this route's damage. The
+    /// payloads are null packets, so the TS demuxer has nothing to report.
+    #[tokio::test]
+    async fn a_packet_srt_gave_up_on_reaches_the_route_damage_metric() {
+        const ROUTE: &str = "srt-lost-packet-probe";
+        const KIND: &str = "srt";
+        const LOST: u32 = 2;
+        crate::prometheus::install();
+        let route = SrtRoute::new_listener(ROUTE, "127.0.0.1:0");
+        let listener = route.bound_addr().await.expect("bind the SRT listener");
+        let near = tokio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let far = tokio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let relay_addr = near.local_addr().expect("address");
+        let relay = tokio::spawn(async move {
+            let (mut up, mut down) = ([0u8; 2048], [0u8; 2048]);
+            let (mut caller, mut first) = (None, None);
+            loop {
+                tokio::select! {
+                    r = near.recv_from(&mut up) => {
+                        let (len, from) = r.expect("relay");
+                        caller = Some(from);
+                        if let Ok(srt_runtime::SrtPacket::Data(d)) =
+                            srt_runtime::SrtPacket::parse(&up[..len])
+                            && d.seq_number.wrapping_sub(*first.get_or_insert(d.seq_number)) == LOST
+                        {
+                            continue;
+                        }
+                        far.send_to(&up[..len], listener).await.expect("relay");
+                    }
+                    r = far.recv_from(&mut down) => {
+                        let (len, _) = r.expect("relay");
+                        if let Some(caller) = caller {
+                            near.send_to(&down[..len], caller).await.expect("relay");
+                        }
+                    }
+                }
+            }
+        });
+        let client = tokio::spawn(async move {
+            let config = SrtSocketConfig::new(
+                srt_runtime::HandshakeConfig::for_profile(broadcast_core::Profile::Server),
+                io_config(),
+                UdpOptions::new(),
+            );
+            let mut sock = SrtSocket::connect(relay_addr, config)
+                .await
+                .expect("connect");
+            let mut null = [0xFFu8; mpeg_ts::ts::TS_PACKET_SIZE];
+            null[..4].copy_from_slice(&[0x47, 0x1F, 0xFF, 0x10]);
+            for _ in 0..10 {
+                sock.send(&null).await.expect("send");
+            }
+            sock.close().await.expect("close");
+        });
+        let sock = accept_listener(&route).await.expect("accept");
+        let route_handle = Arc::new(
+            crate::route::RouteHandle::new(RouteConfig::default())
+                .with_name(ROUTE)
+                .with_input_kind(KIND),
+        );
+        tokio::time::timeout(
+            Duration::from_secs(60),
+            drive_socket(
+                sock,
+                Duration::from_secs(30),
+                None,
+                transmux::UnitLossPolicy::Drop,
+                trunk_config(),
+                handshake(),
+                &route_handle,
+                |_driver| {},
+            ),
+        )
+        .await
+        .expect("the closed Caller ends the drive")
+        .expect("a clean end");
+        client.await.expect("client");
+        relay.abort();
+        assert!(
+            crate::testutil::rendered_line(
+                "multimux_source_damage_total",
+                &[("route", ROUTE), ("source", KIND)],
+            )
+            .is_some()
+        );
     }
 
     /// A clean peer shutdown is the pre-migration `Ok(())`, not a failure the

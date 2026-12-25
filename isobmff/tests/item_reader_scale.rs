@@ -1,16 +1,15 @@
 //! The still-image reader's work grows linearly with the bytes it is given,
 //! and each caller limit holds at every place an item is admitted.
 
-use std::time::{Duration, Instant};
-
 use isobmff::Limits;
 use isobmff::item_reader::{ItemReader, ItemReaderConfig, ItemStep, StillImage};
+use test_harness::growth::assert_linear;
 
 #[global_allocator]
 static ALLOC: test_alloc::ThreadCounting = test_alloc::ThreadCounting::new();
 
 const ITEMS: u32 = 50_000;
-const WALL_BOUND: Duration = Duration::from_secs(5);
+const GROWTH_START: u32 = 500;
 
 const HEADER_LEN: usize = 8;
 
@@ -303,22 +302,20 @@ fn limits() -> Limits {
 }
 
 #[test]
-fn fifty_thousand_items_read_in_bounded_time_in_every_shape() {
+fn items_read_in_linear_work_in_every_shape() {
     for shape in [
         Shape::Everything,
         Shape::IlocOnly,
         Shape::IrefOnly,
         Shape::IpmaOnly,
     ] {
-        let bytes = still(ITEMS, shape);
-        let started = Instant::now();
-        load(&bytes, limits()).expect("read");
-        let took = started.elapsed();
-        assert!(
-            took < WALL_BOUND,
-            "shape {}: {} bytes took {took:?}",
-            shape as u8,
-            bytes.len()
+        assert_linear(
+            &format!("reading n items, shape {}", shape as u8),
+            GROWTH_START as usize,
+            |count| still(u32::try_from(count).expect("count"), shape),
+            |bytes| {
+                load(&bytes, limits()).expect("read");
+            },
         );
     }
 }
