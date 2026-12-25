@@ -846,26 +846,33 @@ impl StillImage {
     /// The thumbnails of `master`, in reference order.
     #[must_use]
     pub fn thumbnails_of(&self, master: ItemId) -> Vec<&Item> {
-        self.items
-            .iter()
-            .filter(|item| {
-                item.references_out.iter().any(|reference| {
-                    reference.reference_type == ReferenceType::Thmb && reference.to == master
-                })
-            })
-            .collect()
+        self.referrers(master, ReferenceType::Thmb)
     }
 
     /// The auxiliary images of `master`, in reference order.
     #[must_use]
     pub fn auxiliary_images_of(&self, master: ItemId) -> Vec<&Item> {
-        self.items
+        self.referrers(master, ReferenceType::Auxl)
+    }
+
+    /// The items with a `kind` reference to `target`, once each, in item order:
+    /// answered from the references to `target`, not from every item.
+    fn referrers(&self, target: ItemId, kind: ReferenceType) -> Vec<&Item> {
+        let Some(item) = self.item(target) else {
+            return Vec::new();
+        };
+        #[cfg(feature = "scan-counters")]
+        REFERENCES_EXAMINED.with(|count| count.set(count.get() + item.references_in.len()));
+        let mut at: Vec<usize> = item
+            .references_in
             .iter()
-            .filter(|item| {
-                item.references_out.iter().any(|reference| {
-                    reference.reference_type == ReferenceType::Auxl && reference.to == master
-                })
-            })
+            .filter(|reference| reference.reference_type == kind)
+            .filter_map(|reference| self.index.get(&reference.from).copied())
+            .collect();
+        at.sort_unstable();
+        at.dedup();
+        at.into_iter()
+            .filter_map(|position| self.items.get(position))
             .collect()
     }
 
@@ -1149,15 +1156,9 @@ impl StillImage {
     /// The region items that describe `image` through a `cdsc` reference.
     #[must_use]
     pub fn regions_of(&self, image: ItemId) -> Vec<&Item> {
-        self.items
-            .iter()
-            .filter(|item| {
-                item.item_type == ItemType::Rgan
-                    && item.references_out.iter().any(|reference| {
-                        reference.reference_type == ReferenceType::Cdsc && reference.to == image
-                    })
-            })
-            .collect()
+        let mut regions = self.referrers(image, ReferenceType::Cdsc);
+        regions.retain(|item| item.item_type == ItemType::Rgan);
+        regions
     }
 
     /// The capture-information properties associated with `item` (6.5.22-6.5.27).
@@ -2380,6 +2381,7 @@ impl ItemReader {
                         bytes,
                         payload_abs,
                         self.config.mode() == crate::reader::Mode::Permissive,
+                        &self.config.limits,
                         &mut self.degraded,
                     )?;
                     if let Some(idat) = idat {
@@ -2618,6 +2620,19 @@ fn fourcc_of(prefix: &[u8]) -> [u8; BOX_TYPE_SIZE] {
     fourcc
 }
 
+#[cfg(feature = "scan-counters")]
+std::thread_local! {
+    static REFERENCES_EXAMINED: core::cell::Cell<usize> = const { core::cell::Cell::new(0) };
+}
+
+/// References the still-image accessors looked at on this thread, for tests of
+/// their cost (feature `scan-counters`).
+#[cfg(feature = "scan-counters")]
+#[doc(hidden)]
+pub fn references_examined_on_thread() -> usize {
+    REFERENCES_EXAMINED.with(core::cell::Cell::get)
+}
+
 /// One file-level `meta` box's parse: the record and the `idat` payload.
 type MetaParse = (MetaRecord, Option<(u64, usize)>);
 
@@ -2625,6 +2640,7 @@ fn parse_meta(
     body: &[u8],
     payload_abs: u64,
     tolerate: bool,
+    limits: &Limits,
     degraded: &mut Vec<ImageFinding>,
 ) -> Result<MetaParse> {
     if body.len() < FULLBOX_EXTRA_SIZE {
@@ -2642,6 +2658,8 @@ fn parse_meta(
     let mut rest = &body[FULLBOX_EXTRA_SIZE..];
     let children_start = payload_abs.saturating_add(FULLBOX_EXTRA_SIZE as u64);
     let mut consumed_total = 0usize;
+    let mut remaining = u64::from(limits.max_structure_boxes);
+    let mut skipped: Option<([u8; BOX_TYPE_SIZE], u64, u64)> = None;
     while !rest.is_empty() {
         let (child, used) = match parse_box(rest) {
             Ok(parsed) => parsed,
@@ -2662,6 +2680,25 @@ fn parse_meta(
             .saturating_add(consumed_total as u64)
             .saturating_add(child.start as u64);
         let fourcc = child.four_cc();
+        let fits = crate::box_support::count_boxes(&child, limits.max_depth, Some(remaining));
+        if fits > remaining {
+            if !tolerate {
+                return Err(Error::limit_exceeded(
+                    "boxes in one meta",
+                    u64::from(limits.max_structure_boxes),
+                    u64::from(limits.max_structure_boxes).saturating_add(1),
+                ));
+            }
+            let all = crate::box_support::count_boxes(&child, limits.max_depth, None);
+            match &mut skipped {
+                Some((_, _, count)) => *count = count.saturating_add(all),
+                None => skipped = Some((fourcc, absolute, all)),
+            }
+            rest = &rest[used..];
+            consumed_total = consumed_total.saturating_add(used);
+            continue;
+        }
+        remaining -= fits;
         forms.push(if child.to_end() {
             BoxForm::ToEnd
         } else if child.has_largesize() {
@@ -2768,6 +2805,13 @@ fn parse_meta(
         children.push(parsed);
         rest = &rest[used..];
         consumed_total = consumed_total.saturating_add(used);
+    }
+    if let Some((box_type, offset, skipped)) = skipped {
+        degraded.push(ImageFinding::BoxesOverBudget {
+            box_type,
+            offset,
+            skipped,
+        });
     }
     Ok((
         MetaRecord {

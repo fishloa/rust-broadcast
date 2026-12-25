@@ -664,6 +664,14 @@ pub enum ErrorKind {
         /// The mode the section states.
         mode: transmux::UnsupportedRtpMode,
     },
+    /// The SDP of a `DESCRIBE` answer is longer than [`RtspLimits::max_sdp_bytes`](rtsp_runtime::RtspLimits::max_sdp_bytes)
+    /// of [`Config::rtsp_limits`](crate::Config::rtsp_limits). Fatal and permanent: the server will say the same again.
+    SdpTooLarge {
+        /// The limit that was set.
+        limit: usize,
+        /// The length of the SDP.
+        size: usize,
+    },
     /// The policy is [`crate::rtsp_version::RtspVersionPolicy::Rtsp2Only`] and the server does not play RTSP 2.0: it
     /// answered the probe in `RTSP/1.x` or with 505 (fatal, the server has said so), or nothing
     /// answered it (not fatal, the reconnect rules apply).
@@ -871,6 +879,7 @@ impl ErrorKind {
                 | Self::DecryptFailed
                 | Self::UnsupportedCodec { .. }
                 | Self::UnsupportedRtpMode { .. }
+                | Self::SdpTooLarge { .. }
                 | Self::TrackIdReserved { .. }
         )
     }
@@ -889,6 +898,7 @@ impl ErrorKind {
             Self::DecryptFailed => "decrypt_failed",
             Self::UnsupportedCodec { .. } => "unsupported_codec",
             Self::UnsupportedRtpMode { .. } => "unsupported_rtp_mode",
+            Self::SdpTooLarge { .. } => "sdp_too_large",
             Self::TrackIdReserved { .. } => "track_id_reserved",
             Self::TrackDropped { .. } => "track_dropped",
             Self::UnknownRenderedTrack { .. } => "unknown_rendered_track",

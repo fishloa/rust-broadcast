@@ -660,7 +660,7 @@ impl RtspSource {
         };
         let Some(description) = core::str::from_utf8(answer.body())
             .ok()
-            .and_then(|text| SdpDescription::parse(text).ok())
+            .and_then(|text| SdpDescription::parse_limited(text, self.limits.max_sdp_bytes).ok())
         else {
             return false;
         };
