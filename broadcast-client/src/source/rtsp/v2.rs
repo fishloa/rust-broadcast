@@ -20,10 +20,9 @@ use broadcast_core::stage::Instant;
 use rtsp_runtime::sdp::SdpDescription;
 use rtsp_runtime::v2::{
     AcceptRanges, Action as ClientAction, Answer, Client, ClientConfig, ClientError,
-    DescribeRequest, Disconnect, Event as ClientEvent, InterleavedChannels, NotifyReason,
-    PlayRequest, Probe, ProbeAction, ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue,
-    RequestId, Route, RtpProfile, Security, SessionEnd, SessionKey, SetupRequest, Startup,
-    TransportOffer, TransportSpec, Withheld,
+    DescribeRequest, Event as ClientEvent, InterleavedChannels, NotifyReason, PlayRequest, Probe,
+    ProbeAction, ProbeConfig, ProbeOutcome, RangeFormat, RedirectDue, RequestId, Route, RtpProfile,
+    Security, SessionKey, SetupRequest, Startup, TransportOffer, TransportSpec, Withheld,
 };
 use rtsp_runtime::{Method, StatusCode};
 use url::Url;
@@ -85,7 +84,6 @@ pub(super) struct Engine {
     withheld: Option<RtspWithheld>,
     streams: Vec<Option<Url>>,
     aggregate: Url,
-    teardown_sent: bool,
 }
 
 pub(super) struct Version {
@@ -349,7 +347,6 @@ impl RtspSource {
             withheld: None,
             streams: Vec::new(),
             aggregate: self.request_url.clone(),
-            teardown_sent: false,
         }));
         self.chosen(RtspVersion::V2, reason);
         true
@@ -629,8 +626,9 @@ impl RtspSource {
             ClientEvent::TornDownByServer { .. } => self
                 .events
                 .push_back(Event::RtspNotice(RtspNotice::TornDown)),
-            ClientEvent::SessionEnded { reason, .. } => self.session_ended(reason, now),
-            ClientEvent::Disconnected(why) => self.disconnected(why, now),
+            ClientEvent::SessionEnded { .. } | ClientEvent::Disconnected(_) => {
+                self.connection_over(now);
+            }
             _ => {}
         }
     }
@@ -699,20 +697,6 @@ impl RtspSource {
         }
         self.remember(RtspVersion::V1);
         self.switch_to_1_0(RtspVersionReason::Answered1, now);
-    }
-
-    fn session_ended(&mut self, reason: SessionEnd, now: Instant) {
-        let ours = self
-            .engine()
-            .is_some_and(|engine| engine.teardown_sent && reason == SessionEnd::TornDown);
-        if ours {
-            return;
-        }
-        self.connection_over(now);
-    }
-
-    fn disconnected(&mut self, _why: Disconnect, now: Instant) {
-        self.connection_over(now);
     }
 
     fn connection_over(&mut self, now: Instant) {
@@ -939,9 +923,6 @@ impl RtspSource {
         let Wire::V2(engine) = &mut self.version.wire else {
             return;
         };
-        if engine.teardown_sent || engine.client.session_id(engine.session).is_none() {
-            return;
-        }
         let streams = engine.client.streams(engine.session);
         let sent = engine
             .client
@@ -954,7 +935,6 @@ impl RtspSource {
         if sent.is_err() {
             return;
         }
-        engine.teardown_sent = true;
         while let Some(action) = engine.client.poll() {
             if let ClientAction::Write(bytes) = action {
                 self.actions.push_back(Action::Send {

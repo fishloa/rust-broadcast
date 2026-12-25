@@ -201,6 +201,71 @@ fn an_answer_in_1_0_to_a_2_0_request_is_followed_by_one_connection_that_plays() 
             (RtspVersion::V1, RtspVersionReason::Answered1)
         ]
     );
+    player.server_closes();
+    player.run(10 * SEC, &mut server);
+    assert_eq!(player.connects.len(), 3, "it is not asked in 2.0 again");
+    assert_eq!(
+        versions(&player).last(),
+        Some(&(RtspVersion::V1, RtspVersionReason::Remembered))
+    );
+}
+
+#[test]
+fn a_server_that_failed_before_a_sample_is_asked_again() {
+    let (sdp, frames) = fixture();
+    // It speaks 1.0 and fails, and is replaced by one that speaks 2.0.
+    let mut server = |r: &Request| match r.connection {
+        1 => lost(ok(V1, r, &sdp), r.is("PLAY")),
+        _ => ok(V2, r, &sdp).into(),
+    };
+    let mut player = Player::new(preferred(), URL);
+    player.run(10 * SEC, &mut server);
+    player.play(&frames[..100], &mut server);
+    assert!(player.samples() > 0);
+    assert_eq!(player.connects.len(), 2);
+    assert_eq!(
+        versions(&player).last(),
+        Some(&(RtspVersion::V2, RtspVersionReason::Answered2))
+    );
+}
+
+#[test]
+fn how_a_sign_of_life_is_answered_after_a_pause_changes_nothing() {
+    let (sdp, _) = fixture();
+    for (version, headers) in [(V1, ""), (V2, BASIC), (V2, TO_B)] {
+        let mut server = |r: &Request| {
+            if r.is("OPTIONS") && r.header("Session").is_some() {
+                let code = if headers == BASIC { 401 } else { 302 };
+                return status(version, code, r, headers).into();
+            }
+            ok(V2, r, &sdp).into()
+        };
+        let mut player = paused(only(), &mut server);
+        player
+            .session
+            .set_credentials(Credentials::new("u", "p"), ts(player.now))
+            .expect("credentials");
+        player.run(35 * SEC, &mut server);
+        read_again(&mut player, &mut server);
+        player.run(5 * SEC, &mut server);
+        assert!(
+            player.errors().is_empty(),
+            "{version}: {:?}",
+            player.errors()
+        );
+        if headers != TO_B {
+            assert_eq!(player.connects.len(), 1, "{version} {headers}");
+        }
+    }
+}
+
+fn read_again(player: &mut Player, server: &mut dyn FnMut(&Request) -> Reply) {
+    let far = broadcast_common::clock33::Clock27::from_27mhz_wrapping(u64::MAX >> 32);
+    player
+        .session
+        .on_playback_position(Some(far), ts(player.now));
+    player.drain(server);
+    assert!(!player.paused, "the host reads again");
 }
 
 #[test]
@@ -305,13 +370,7 @@ fn a_host_that_stopped_reading_keeps_its_session() {
         player.run(175 * SEC, &mut server);
         assert_eq!(player.connects.len(), 1, "{version}");
         signs.push(signs_of_life(&player));
-        player.session.on_playback_position(
-            Some(broadcast_common::clock33::Clock27::from_27mhz_wrapping(
-                u64::MAX >> 32,
-            )),
-            ts(player.now),
-        );
-        player.drain(&mut server);
+        read_again(&mut player, &mut server);
         player.run(100 * SEC, &mut server);
         assert_eq!(player.connects.len(), 1, "{version}, reading again");
     }
@@ -686,6 +745,29 @@ fn the_channels_the_server_chose_are_the_ones_read() {
     player.play(&moved, &mut server);
     let tracks: std::collections::BTreeSet<u32> = player.stamps().iter().map(|s| s.0).collect();
     assert_eq!(tracks.len(), 2);
+}
+
+#[test]
+fn rtcp_comes_on_the_next_channel_when_the_server_names_one() {
+    let (sdp, _) = fixture();
+    let mut server = |r: &Request| {
+        if !r.is("SETUP") {
+            return ok(V2, r, &sdp).into();
+        }
+        let channel = if r.uri().ends_with("trackID=1") {
+            "10"
+        } else {
+            "20"
+        };
+        status(V2, 200, r, &setup_headers(channel)).into()
+    };
+    let mut player = Player::new(only(), URL);
+    player.drain(&mut server);
+    for (channel, count) in [(12, 0), (11, 1), (21, 2)] {
+        player.give(&support::rtsp_host::sender_report_frame(channel, 1, 0));
+        player.drain(&mut server);
+        assert_eq!(player.session.rtcp_packet_count(), count, "{channel}");
+    }
 }
 
 #[test]
