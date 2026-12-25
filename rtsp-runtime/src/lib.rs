@@ -136,7 +136,7 @@
 //! | `Headend` | a whole multiplex with full SI/EPG, up to 2048 PIDs |
 //!
 //! The presets: `limits::RtspLimits`, and with `rtsp2` `v2::Rtsp2Limits`,
-//! `v2::Rtsp2ServerLimits` and `v2::HeaderLimits`. `v2::Rtsp2Timings` and
+//! `v2::Rtsp2ServerLimits`, `v2::HeaderLimits` and `v2::ParameterLimits`. `v2::Rtsp2Timings` and
 //! `v2::Rtsp2ServerTimings` have the values RFC 7826 names.
 //!
 //! # Modules

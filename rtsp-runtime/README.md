@@ -30,7 +30,7 @@ Typical users: IP-camera ingest (`multimux`'s RTSP input), RTSP push to a media 
 | Standard | Edition | Scope | Status | Notes |
 |---|---|---|---|---|
 | IETF RFC 2326 "Real Time Streaming Protocol" | RFC 2326 (private repo: `private/specs-verified/ietf/specs/rfc2326_rtsp.txt`, transcribed in `private/specs-verified/rtp/rtsp-runtime/rfc2326.md`) | Appendix A state machines, §10 methods listed above, §10.12 interleaved framing, §12.37 `Session`, §12.39 `Transport`, §14 authentication, CSeq (§12.17) | Partial | See the methods table below |
-| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §10, §12, §13, §18, §20, App. B | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Partial: no SRTP or MIKEY | The client answers PLAY_NOTIFY, REDIRECT, TEARDOWN and OPTIONS of a server; the server sends no requests yet and does not expire sessions; see [RTSP 2.0](#rtsp-20) |
+| IETF RFC 7826 "RTSP 2.0" | RFC 7826 §4, §10, §12, §13, §18, §20, App. B, App. F | [`v2`](https://docs.rs/rtsp-runtime/latest/rtsp_runtime/v2/) (feature `rtsp2`) | Partial: no SRTP or MIKEY | Both sides send and answer requests: the server PLAY_NOTIFY, REDIRECT and TEARDOWN; `text/parameters` (App. F); see [RTSP 2.0](#rtsp-20) |
 | IETF RFC 7617 / RFC 7616 / RFC 6750 (Basic, Digest, Bearer) | not vendored, unverified here | Client side, and the RTSP 2.0 server, via `broadcast-auth` | Full | The RTSP 1.0 server session has no authentication |
 | IETF RFC 8866 (SDP) | RFC 8866 (vendored) | Lossy typed view (`sdp::SdpDescription::parse`) and DESCRIBE body builder (`sdp::session_description`) | Typed view + builder | Parse with `sdp::SdpDescription::parse`; no `sdp-types` type is in the public API |
 | IETF RFC 3550 (RTP/RTCP) | RFC 3550 | Interleaved payload is carried as bytes | Typed-opaque | Decode with `rtp-packet` (`rtp_packet::rtcp` for RTCP) |
@@ -196,7 +196,7 @@ assert_eq!(requests, 2);
 # fn main() {}
 ```
 
-Works: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER, GET_PARAMETER; pipelining with `Pipelined-Requests`; several sessions on one connection, bounded by the caller; the App. B state of each, with a request that cannot succeed refused before it is sent; keep-alive by SET_PARAMETER at half the session timeout, or OPTIONS where that is refused; sessions that outlive the connection; answers paired by `CSeq` in any order; Digest anywhere, Basic and Bearer only on a connection the host marks as TLS; interleaved media. UDP and multicast are signalled, and the sockets are the host's.
+Works: DESCRIBE, SETUP, PLAY, PAUSE, TEARDOWN, OPTIONS, SET_PARAMETER, GET_PARAMETER, with parameters in a body of `text/parameters` (`ParameterRequest::with_names`, `with_parameters`, `Answer::parameters`); pipelining with `Pipelined-Requests`; several sessions on one connection, bounded by the caller; the App. B state of each, with a request that cannot succeed refused before it is sent; keep-alive by SET_PARAMETER at half the session timeout, or OPTIONS where that is refused; sessions that outlive the connection; answers paired by `CSeq` in any order; Digest anywhere, Basic and Bearer only on a connection the host marks as TLS; interleaved media. UDP and multicast are signalled, and the sockets are the host's.
 
 The server asks too, and the client answers before the host hears of it:
 
@@ -250,13 +250,25 @@ assert!(server.poll().is_some()); // write `ServerAction::Write` to its connecti
 # fn main() {}
 ```
 
-Works: every method a client may send, over many connections with one table of sessions; the App. B states and the statuses that follow from them (454, 455 with `Allow`, 459, 460, 464); answers in the order of the requests, a bounded backlog that asks the host to stop reading, and a 100 every five seconds; `Pipelined-Requests`; sessions that go on over another connection; interleaved media on channels that do not clash; UDP and multicast signalling; `Require` and `Supported`; Basic (over TLS), Digest and Bearer through a `broadcast_auth::Verifier`; 505 for another version. The host's answers are typed, and one without a header that RFC 7826 makes mandatory cannot be built.
+Works: every method a client may send, over many connections with one table of sessions; the server's own requests (below); sessions that end when their client is silent; parameters in a body of `text/parameters`, which the host reads and sets (451 and 458 name those that are wrong); the App. B states and the statuses that follow from them (454, 455 with `Allow`, 459, 460, 464); answers in the order of the requests, a bounded backlog that asks the host to stop reading, and a 100 every five seconds; `Pipelined-Requests`; sessions that go on over another connection; interleaved media on channels that do not clash; UDP and multicast signalling; `Require` and `Supported`, with `play.basic` always there; Basic (over TLS), Digest and Bearer through a `broadcast_auth::Verifier`; 505 for another version. The host's answers are typed, and one without a header that RFC 7826 makes mandatory cannot be built.
 
-Missing: requests to the client (PLAY_NOTIFY, REDIRECT, TEARDOWN); ending a session whose client is silent, which the host has to do with `Server::last_heard` and `Server::forget`; parameters in a body (415). Until these are there the server does not claim `play.basic`, so a client that requires it gets 551 with `Unsupported: play.basic`; a host that supplies the rest can name the feature itself. SRTP and MIKEY are missing as in the client.
+The server asks its client too. Each request has one outcome, `ServerEvent::Answered` with the status or `ServerEvent::Unanswered`:
+
+| The host calls | The client is sent | What it does to the session |
+|---|---|---|
+| `Server::notify` with a `Notice`: end of the stream, new media properties, new scale | PLAY_NOTIFY | nothing: it stays in Play |
+| `Server::redirect`, `redirect_connection` | REDIRECT, for one session or for the connection and every session on it | without a time it ends with the 2xx, or when no answer comes in time; with one the client ends it then |
+| `Server::terminate`, `terminate_connection` | TEARDOWN, likewise | it is over at once |
+
+The constructors take the headers RFC 7826 makes mandatory. A request goes out over the connection that named the session last, at once or never: without one the call fails and nothing is sent later (§10.2). How many may be unanswered (`max_unanswered_requests_per_session`) and for how long (`response_timeout`) is the caller's.
+
+A session ends (`SessionEnd::TimedOut`) when its client gives no sign of life for the timeout of `ServerConfig::with_session_timeout`, 60 seconds without one, and `Rtsp2ServerTimings::session_grace`. A request that names the session is a sign of life, and so is RTCP on its interleaved channel; report RTCP over UDP with `Server::mark_alive`. The time does not count while the session plays over a connection that is there, nor while the host owes the client an answer. A host whose media ends should say so (`Notice::end_of_stream`): then the time counts again.
+
+Missing: SRTP and MIKEY, as in the client, and GET_PARAMETER, SET_PARAMETER and OPTIONS from the server to the client.
 
 Media goes to the client's own address or to a multicast group the host agrees to; every other destination is 463. With a verifier a session belongs to the user who made it, and to anybody else it is not there (454). Without one the session identifier is the only protection: it has 128 random bits and is in no event and no `Debug`, but lets whoever knows it control the session from any address, unless `ServerConfig::with_session_access` ties sessions to the address that made them; only TLS hides it on the network. A request is let in or refused by its head, and the body of one that is refused is not kept. A message whose end two readers could see in different places is answered with 400 and ends the connection.
 
-Checked against the client of GStreamer 1.28.10, which sets up two streams in a pipeline, plays, pauses and plays again; against `v2::Client`; and against a model written from the RFC over 20,000 random runs. GStreamer sends `Pipelined-Requests` of up to ten digits where the RFC allows eight, and the server takes them.
+Checked against the client of GStreamer 1.28.10, which sets up two streams in a pipeline, plays past the session timeout, pauses and plays again; against a model written from the RFC; and together with `v2::Client`, both asking and losing connections at random, against a referee written from the RFC, each over 20,000 random runs. GStreamer sends `Pipelined-Requests` of up to ten digits where the RFC allows eight, and the server takes them. Its client answers every request of the server with `RTSP/1.0 200 OK`, which the server takes too, and does nothing that it is asked. While it is paused it shows no sign of life, so give its sessions a long timeout. No peer that acts on PLAY_NOTIFY, REDIRECT or a TEARDOWN of the server was found: those rest on the RFC and its examples.
 
 ### Headers
 
@@ -283,7 +295,7 @@ assert_eq!(refused.to_string(), "invalid Transport header: transport parameter: 
 # fn main() {}
 ```
 
-There: `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media-Range`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport`, `Unsupported`. `examples/v2_headers.rs` carries the headers of a SETUP and a PLAY from one side to the other.
+`TextParameters` is the format `text/parameters` (App. F) with the caller's `ParameterLimits`. The headers: `Accept-Ranges`, `Connection`, `CSeq`, `Date`, `Media-Properties`, `Media-Range`, `Notify-Reason`, `Pipelined-Requests`, `Proxy-Supported`, `Range`, `Request-Status`, `Require`, `Retry-After`, `RTP-Info`, `Scale`, `Seek-Style`, `Session`, `Speed`, `Supported`, `Terminate-Reason`, `Timestamp`, `Transport`, `Unsupported`. `examples/v2_headers.rs` carries the headers of a SETUP and a PLAY from one side to the other.
 
 `RTP/SAVP` offers and RTP over its own TCP connections are read as specifications to ignore.
 

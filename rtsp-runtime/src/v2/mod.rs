@@ -98,10 +98,8 @@
 //! `Pipelined-Requests` (§18.33); sessions that go on over another connection (§10.2); interleaved
 //! channels that never clash (§14); authentication with a [`broadcast_auth::Verifier`] (§19.1).
 //!
-//! What is missing: it sends no requests (PLAY_NOTIFY, REDIRECT, TEARDOWN), and **it does not end
-//! sessions whose client is silent**: the host does, with [`Server::forget`]. A parameter in a body is
-//! 415. So it does not claim `play.basic`, and answers 551 to a client that requires it, unless the
-//! host names it in [`ServerConfig::with_supported`]. SRTP is missing here too (below).
+//! It has the feature `play.basic` (§11.1). SRTP is missing here too (below), and so are OPTIONS,
+//! GET_PARAMETER and SET_PARAMETER from the server to the client, which Table 7 leaves open.
 //!
 //! What the media is and where it stands only the host knows, so it is asked:
 //!
@@ -113,6 +111,7 @@
 //! | read an event with a [`Ticket`] | [`Server::respond`], at once or later |
 //! | has a packet for an interleaved stream | [`Server::send_rtp`], [`Server::send_rtcp`] |
 //! | received RTCP over UDP | [`Server::mark_alive`] |
+//! | has news of the media, or wants a client to go | [`Server::notify`], [`Server::redirect`], [`Server::terminate`] (below) |
 //! | after any of these | [`Server::next_event`] and [`Server::poll`] until they are `None` |
 //!
 //! | Event | Answer |
@@ -124,6 +123,7 @@
 //! | [`ServerEvent::PlayRefused`] | [`Position`] |
 //! | [`ServerEvent::Pause`] | [`PauseAnswer`] |
 //! | [`ServerEvent::GetParameter`] | [`ParameterAnswer`] |
+//! | [`ServerEvent::SetParameter`] | [`SetParameterAnswer`] |
 //!
 //! Any of them but the refused PLAY may also be answered with a [`RedirectAnswer`], and any but the two
 //! of PLAY with an [`ErrorAnswer`].
@@ -132,6 +132,31 @@
 //! does not fit its request, which then still waits. The engine answers TEARDOWN, a keep-alive and
 //! OPTIONS about the server by itself, and refuses what is wrong before the host hears of it, but for
 //! the position that has to go with every error to a PLAY (§13.4.1).
+//!
+//! ## Requests to the client
+//!
+//! | The host | calls | and the session |
+//! |---|---|---|
+//! | sees the media end, change, or play at another scale | [`Server::notify`] with a [`Notice`] | stays in Play |
+//! | sends a client elsewhere | [`Server::redirect`], [`Server::redirect_connection`] | ends when the client has agreed or did not answer in time; with a `time` the client ends it |
+//! | ends a session, or all of a connection | [`Server::terminate`], [`Server::terminate_connection`] | is over at once |
+//!
+//! Each call sends its request at once, over the connection that named the session last, or fails:
+//! nothing is kept for a client that comes back (§10.2). What becomes of it is told once, as
+//! [`ServerEvent::Answered`] or [`ServerEvent::Unanswered`], for the [`ServerRequestId`] the call has
+//! returned. Most of them need a `Date`, so give the server the time ([`Server::set_wall_clock`]).
+//!
+//! ## How long a session lasts
+//!
+//! It ends by itself ([`SessionEnd::TimedOut`]) when its client gives no sign of life for the timeout
+//! ([`ServerConfig::with_session_timeout`]) and the grace ([`Rtsp2ServerTimings::session_grace`]).
+//! Requests that name the session are signs of life, and so is RTCP inside the connection; RTCP over UDP
+//! only the host sees ([`Server::mark_alive`]). The time does not count
+//!
+//! - while the session plays and its media goes over a connection that is there, because TCP says when
+//!   the client has gone. Tell the client when the media ends ([`Notice::end_of_stream`]): from then on
+//!   the time counts, and without it a client that vanished without a word may never be missed;
+//! - while the host has a question of the session to answer.
 //!
 //! ## Security
 //!
@@ -152,11 +177,12 @@
 //! - A message whose end two readers could see in different places (another line end than CRLF, a line
 //!   that is no header, a `Content-Length` that is repeated or no plain number) is answered with 400
 //!   and is the last of its connection.
-//! - Every [`Rtsp2ServerLimits`] cap is the caller's. Four things are the host's: to do what
+//! - Every [`Rtsp2ServerLimits`] cap is the caller's. Three things are the host's: to do what
 //!   [`ServerAction::StopReading`] says; to bound what waits to be written to a client and drop one
-//!   that does not read; to [forget](Server::forget) the sessions that were not
-//!   [heard of](Server::last_heard) for the timeout; and to let an answer that `respond` refuses cost
-//!   one request, not the server. `examples/v2_server.rs` does all four.
+//!   that does not read; and to let an answer that `respond` refuses cost one request, not the server.
+//!   `examples/v2_server.rs` does all three.
+//! - A client can leave every request of the server unanswered. That costs it the session after a
+//!   REDIRECT, and nothing else: [`Server::disconnect`] is there for a host that has enough of it.
 //!
 //! ```
 //! use broadcast_core::Profile;
@@ -184,6 +210,23 @@
 //! assert_eq!(connection, viewer);
 //! assert!(bytes.starts_with(b"RTSP/2.0 200 OK\r\n"));
 //! # Ok::<(), Box<dyn std::error::Error>>(())
+//! ```
+//!
+//! # Parameters
+//!
+//! [`TextParameters`] is the format `text/parameters` (App. F), in which both sides of GET_PARAMETER and
+//! SET_PARAMETER name parameters. The RFC defines none, so the names are between the hosts.
+//!
+//! ```
+//! use broadcast_core::Profile;
+//! use rtsp_runtime::v2::{ParameterLimits, Reading, TextParameters};
+//!
+//! let limits = ParameterLimits::for_profile(Profile::Device);
+//! let body = b"packets_received: 10\r\njitter: 0.3838\r\n";
+//! let parameters = TextParameters::parse(body, &limits, Reading::BestEffort)?;
+//! assert_eq!(parameters.value().get("jitter"), Some("0.3838"));
+//! assert_eq!(parameters.value().to_string().as_bytes(), body);
+//! # Ok::<(), rtsp_runtime::v2::ParameterError>(())
 //! ```
 //!
 //! # The headers
@@ -266,7 +309,8 @@
 //! SRTP of every agent that supports RTP, so this is not a fully conforming implementation.
 //!
 //! Spec: RFC 7826 §4 (parameters), §10 (connections), §12 (pipelining), §13 (methods), §17 (status
-//! codes), §18 (headers), §20 (syntax), App. B (states) and App. C (RTP transport), in
+//! codes), §18 (headers), §20 (syntax), App. B (states), App. C (RTP transport) and App. F
+//! (`text/parameters`), in
 //! `private/specs-verified/rtp/rtsp2/`. Design: `docs/rtsp-runtime/RTSP2-DESIGN.md`.
 
 mod client;

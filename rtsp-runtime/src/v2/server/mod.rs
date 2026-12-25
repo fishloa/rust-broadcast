@@ -314,7 +314,7 @@ impl Server {
         let limit = self.config.limits.engine.transport.max_inbound_bytes;
         let limit = limit.saturating_mul(OVERRUN);
         let entry = self.connections.get(&connection);
-        if entry.is_some_and(|entry| entry.is_stopped && entry.held_bytes() > limit) {
+        if entry.is_some_and(|entry| entry.stopped_at.is_some() && entry.held_bytes() > limit) {
             self.close(connection, ConnectionEnd::Overrun, now);
             self.run_ready(now);
         }
@@ -554,10 +554,12 @@ impl Server {
             }
             if entry.is_full(&self.config.limits) {
                 entry.is_drained = false;
-                for head in entry.inlet.answers_behind() {
-                    self.on_response(connection, &head, now);
-                }
-                break;
+                // One at a time: what it changes may let the requests before it go on.
+                let Some(head) = entry.inlet.answer_behind() else {
+                    break;
+                };
+                self.on_response(connection, &head, now);
+                continue;
             }
             let gate = Gate {
                 config: &self.config,
@@ -589,12 +591,13 @@ impl Server {
         };
         let limit = self.config.limits.engine.transport.max_inbound_bytes;
         let is_enough = !entry.is_drained && entry.held_bytes() >= limit;
-        if entry.is_doomed || entry.is_stopped == is_enough {
+        if entry.is_doomed || entry.stopped_at.is_some() == is_enough {
             return;
         }
-        entry.is_stopped = is_enough;
-        if !is_enough {
-            entry.restart_answers(now.checked_add(self.config.timings.response_timeout));
+        if is_enough {
+            entry.stopped_at = Some(now);
+        } else {
+            entry.resume(now);
         }
         self.actions.push_back(if is_enough {
             ServerAction::StopReading(connection)

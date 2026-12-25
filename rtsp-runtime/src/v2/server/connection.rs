@@ -219,8 +219,8 @@ pub(super) struct Unanswered {
     pub(super) method: ServerMethod,
     pub(super) session: Option<SessionHandle>,
     pub(super) consequence: Consequence,
-    /// `None` when the clock cannot hold it.
-    pub(super) answer_due: Option<Instant>,
+    /// From when its time counts.
+    pub(super) waits_since: Instant,
 }
 
 pub(super) struct Connection {
@@ -235,7 +235,8 @@ pub(super) struct Connection {
     /// The sessions that were made here, wherever they are controlled from now.
     pub(super) made: BTreeSet<SessionHandle>,
     pub(super) channels: BTreeMap<u8, StreamHandle>,
-    pub(super) is_stopped: bool,
+    /// Since when the host is asked not to read.
+    pub(super) stopped_at: Option<Instant>,
     /// Every whole message that was received is in the queue.
     pub(super) is_drained: bool,
     /// Nothing more is read: the last request is in the queue.
@@ -282,7 +283,7 @@ impl Connection {
             sessions: BTreeSet::new(),
             made: BTreeSet::new(),
             channels: BTreeMap::new(),
-            is_stopped: false,
+            stopped_at: None,
             is_drained: true,
             is_doomed: false,
             blocked_on: None,
@@ -388,18 +389,24 @@ impl Connection {
 
     /// When the first request of the server has waited too long. While the host was asked to stop
     /// reading an answer cannot come, and nobody can be blamed for that.
-    pub(super) fn answer_due(&self) -> Option<Instant> {
-        if self.is_stopped {
+    pub(super) fn answer_due(&self, timings: &Rtsp2ServerTimings) -> Option<Instant> {
+        if self.stopped_at.is_some() {
             return None;
         }
         let waiting = self.unanswered.values();
-        waiting.filter_map(|request| request.answer_due).min()
+        let first = waiting.map(|request| request.waits_since).min()?;
+        first.checked_add(timings.response_timeout)
     }
 
-    /// The answers can come again: they have all the time there is.
-    pub(super) fn restart_answers(&mut self, due: Option<Instant>) {
+    /// The answers can come again, and the time when they could not does not count.
+    pub(super) fn resume(&mut self, now: Instant) {
+        let Some(stopped_at) = self.stopped_at.take() else {
+            return;
+        };
         for request in self.unanswered.values_mut() {
-            request.answer_due = due;
+            let lost = now.saturating_duration_since(stopped_at.max(request.waits_since));
+            let since = request.waits_since.checked_add(lost);
+            request.waits_since = since.unwrap_or(now);
         }
     }
 
@@ -408,7 +415,7 @@ impl Connection {
         continues
             .chain(self.message_due(timings))
             .chain(self.idle_due(timings))
-            .chain(self.answer_due())
+            .chain(self.answer_due(timings))
             .min()
     }
 

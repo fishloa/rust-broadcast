@@ -169,7 +169,8 @@ impl Server {
     ///
     /// Without a `time` in its reason the client leaves at once: the session ends
     /// ([`SessionEnd::Redirected`]) when it has said yes, and also when it does not answer in time, as
-    /// the RFC allows so that nobody gains by not answering. If it says no the session goes on. With a
+    /// the RFC allows so that nobody gains by not answering, unless the client uses it over another
+    /// connection by then. If it says no the session goes on. With a
     /// `time` the client tears the session down when that has come; until then the session goes on.
     /// Whether a client that has not done so by then is [ended](Self::terminate) is the host's.
     ///
@@ -355,7 +356,7 @@ impl Server {
             method: outline.method,
             session: outline.session,
             consequence: outline.consequence,
-            answer_due: now.checked_add(self.config.timings.response_timeout),
+            waits_since: now,
         };
         if let Some(entry) = self.connections.get_mut(&connection) {
             entry.next_cseq = cseq.next();
@@ -425,7 +426,7 @@ impl Server {
             // happened already.
             let waiting = unanswered.get_mut(&cseq);
             if let Some(waiting) = waiting.filter(|w| w.method == ServerMethod::PlayNotify) {
-                waiting.answer_due = now.checked_add(self.config.timings.response_timeout);
+                waiting.waits_since = now;
                 self.reschedule(connection);
             }
             return;
@@ -461,19 +462,27 @@ impl Server {
     /// Gives up the requests of a connection whose answers did not come in time. Whether there were
     /// any.
     pub(super) fn give_up_waiting(&mut self, connection: ConnectionId, now: Instant) -> bool {
+        let timings = self.config.timings;
         let Some(entry) = self.connections.get_mut(&connection) else {
             return false;
         };
-        if entry.answer_due().is_none_or(|due| due > now) {
+        if entry.answer_due(&timings).is_none_or(|due| due > now) {
             return false;
         }
-        let is_late =
-            |_: &CSeq, request: &mut Unanswered| request.answer_due.is_some_and(|due| due <= now);
+        let is_late = |_: &CSeq, request: &mut Unanswered| {
+            let due = request.waits_since.checked_add(timings.response_timeout);
+            due.is_some_and(|due| due <= now)
+        };
         let late: Vec<_> = entry.unanswered.extract_if(.., is_late).collect();
         for (_, late) in late {
             let consequence = late.consequence;
+            // A client that has gone on over another connection has not refused to answer on this one.
+            let is_here = match consequence {
+                Consequence::EndSession(session) => self.connection(session) == Some(connection),
+                _ => true,
+            };
             self.tell_unanswered(connection, &late, NoAnswer::TimedOut);
-            self.conclude(connection, consequence, true, now);
+            self.conclude(connection, consequence, is_here, now);
         }
         true
     }

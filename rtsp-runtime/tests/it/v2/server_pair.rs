@@ -50,7 +50,7 @@ enum Asked {
 #[derive(Debug, Default)]
 struct Line {
     is_up: bool,
-    is_stopped: bool,
+    stopped_at: Option<u64>,
     /// The host has a question about the first request, which is in a session.
     is_at_host: bool,
     /// After `TEARDOWN *` nothing the client asks is looked at.
@@ -135,7 +135,7 @@ impl Referee {
         let late: Vec<_> = self
             .lines
             .iter_mut()
-            .filter(|(_, line)| !line.is_stopped)
+            .filter(|(_, line)| line.stopped_at.is_none())
             .flat_map(|(connection, line)| {
                 let late = line
                     .asked
@@ -144,6 +144,13 @@ impl Referee {
             })
             .collect();
         for (connection, asked) in late {
+            if let Asked::Redirect(Some(session)) = asked {
+                // Not one that the client uses over another connection by now.
+                let session = self.model.sessions.get(&session);
+                if session.is_none_or(|session| session.connection != Some(connection)) {
+                    continue;
+                }
+            }
             self.agreed(connection, asked);
         }
         over
@@ -508,16 +515,17 @@ impl World {
                 ServerAction::StopReading(connection) => {
                     self.bench.stopped.insert(connection);
                     let line = self.referee.lines.get_mut(&connection.get()).unwrap();
-                    line.is_stopped = true;
+                    line.stopped_at = Some(self.referee.model.clock);
                     self.say(format!("the server stops reading {connection}"));
                 }
                 ServerAction::ResumeReading(connection) => {
                     self.bench.stopped.remove(&connection);
-                    // No answer could come in the meantime, so each has its whole time.
+                    // No answer could come in the meantime, which does not count.
                     let line = self.referee.lines.get_mut(&connection.get()).unwrap();
-                    line.is_stopped = false;
                     let clock = self.referee.model.clock;
-                    line.asked.values_mut().for_each(|(_, _, at)| *at = clock);
+                    let since = line.stopped_at.take().unwrap();
+                    let asked = line.asked.values_mut();
+                    asked.for_each(|(_, _, at)| *at += clock - since.max(*at));
                     self.say(format!("the server reads {connection} again"));
                 }
                 other => panic!("{other:?}"),

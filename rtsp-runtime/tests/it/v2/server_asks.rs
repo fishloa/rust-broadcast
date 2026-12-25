@@ -1035,6 +1035,35 @@ fn an_immediate_redirect_ends_the_session_with_the_answer() {
     }
 }
 
+/// The client went on over another connection, so it never saw the REDIRECT, and keeps the session. A 200
+/// over the old one ends it all the same.
+#[test]
+fn a_client_that_has_moved_does_not_lose_its_session() {
+    for is_answered in [false, true] {
+        let mut bench = with_clock();
+        let (session, id) = bench.playing(1, 1);
+        let now = bench.now;
+        let sent = bench
+            .server
+            .redirect(session, &elsewhere(at_once()), now)
+            .unwrap();
+        bench.asked_one(1);
+        bench.accept(2);
+        bench.ask(2, &request("SET_PARAMETER", MOVIE, 1, &id));
+        if is_answered {
+            bench.reply(1, 0, 200);
+        } else {
+            bench.wait(RESPONSE_TIMEOUT);
+        }
+        let events = bench.events();
+        assert_eq!(answered(&events).len(), usize::from(is_answered));
+        let told = [(sent, NoAnswer::TimedOut)];
+        assert_eq!(unanswered(&events), told[usize::from(is_answered)..]);
+        let is_there = bench.server.state(session).is_some();
+        assert_eq!(is_there, !is_answered);
+    }
+}
+
 /// With a time the client ends it, and until then it is a session like any other.
 #[test]
 fn a_redirect_for_later_changes_nothing_now() {
@@ -1461,9 +1490,10 @@ fn the_search_for_answers_keeps_its_place() {
     assert_eq!(got, [1, 2, 3, 4]);
 }
 
-/// While the server has asked the host to stop reading no answer can come, so none is late.
+/// While the server has asked the host to stop reading no answer can come, and that time does not count,
+/// for a request that was sent before and for one that was sent meanwhile.
 #[test]
-fn no_answer_is_late_that_was_not_read() {
+fn no_answer_is_late_that_could_not_be_read() {
     let engine = limits().engine;
     let transport = engine.transport.with_max_inbound_bytes(300);
     let bounds = limits()
@@ -1473,29 +1503,35 @@ fn no_answer_is_late_that_was_not_read() {
     let mut bench = Bench::new(counted(config));
     bench.accept(1);
     let (session, id) = bench.playing(1, 1);
-    let sent = bench
-        .server
-        .notify(session, ended(&[0]), bench.now)
-        .unwrap();
-    bench.asked_one(1);
+    let ask = |bench: &mut Bench| {
+        let now = bench.now;
+        bench.server.notify(session, ended(&[0]), now).unwrap()
+    };
+    let first = ask(&mut bench);
+    bench.wait(Duration::from_secs(4));
+    bench.asked(1);
     let set = request("SET_PARAMETER", MOVIE, 5, &id);
-    for _ in 0..2 {
-        bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 4"));
-        (0..3).for_each(|_| bench.send(1, &set));
-        let question = ticket(&bench.events()[0]).unwrap();
-        bench.asked(1);
-        assert!(bench.stopped.contains(&conn(1)));
-        bench.wait(Duration::from_secs(300));
-        assert_eq!(bench.events(), []);
-        let answer = rtsp_runtime::v2::DescribeAnswer::new("text/plain", "x").unwrap();
-        bench.server.respond(question, answer, bench.now).unwrap();
-        bench.asked(1);
-        assert!(bench.stopped.is_empty());
-        bench.wait(RESPONSE_TIMEOUT - MOMENT);
-        assert_eq!(bench.events(), []);
-    }
+    bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 4"));
+    (0..3).for_each(|_| bench.send(1, &set));
+    let question = ticket(&bench.events()[0]).unwrap();
+    bench.asked(1);
+    assert!(bench.stopped.contains(&conn(1)));
+    bench.wait(Duration::from_secs(100));
+    let second = ask(&mut bench);
+    bench.wait(Duration::from_secs(200));
+    assert_eq!(bench.events(), []);
+    let answer = rtsp_runtime::v2::DescribeAnswer::new("text/plain", "x").unwrap();
+    bench.server.respond(question, answer, bench.now).unwrap();
+    bench.asked(1);
+    assert!(bench.stopped.is_empty());
+    bench.wait(Duration::from_secs(6) - MOMENT);
+    assert_eq!(bench.events(), []);
     bench.wait(MOMENT);
-    assert_eq!(unanswered(&bench.events()), [(sent, NoAnswer::TimedOut)]);
+    assert_eq!(unanswered(&bench.events()), [(first, NoAnswer::TimedOut)]);
+    bench.wait(Duration::from_secs(4) - MOMENT);
+    assert_eq!(bench.events(), []);
+    bench.wait(MOMENT);
+    assert_eq!(unanswered(&bench.events()), [(second, NoAnswer::TimedOut)]);
 }
 
 /// A connection waits for the answers to its requests before it is idle.

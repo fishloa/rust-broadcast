@@ -8,6 +8,8 @@
 //!
 //! Who sent a request is known from its head, so the body of one that is refused is never kept.
 
+use core::ops::Range;
+
 use rtsp_types::Message;
 
 use super::event::Requester;
@@ -203,6 +205,8 @@ struct Search {
 pub(super) struct Inlet {
     backlog: Backlog,
     search: Search,
+    /// Answers in the backlog that were given out.
+    cuts: Vec<Range<usize>>,
     /// How much of the backlog the search for the end of the head has covered.
     scanned: usize,
     /// A request whose body is still arriving.
@@ -218,6 +222,7 @@ impl Inlet {
         Self {
             backlog: Backlog::default(),
             search: Search::default(),
+            cuts: Vec::new(),
             scanned: 0,
             waiting: None,
             unwanted: 0,
@@ -238,25 +243,20 @@ impl Inlet {
         };
     }
 
-    /// Takes the answers out from between the requests that have to wait (§10.2: "any response messages
-    /// can be processed immediately upon reception"), and leaves everything else where it is.
-    pub(super) fn answers_behind(&mut self) -> Vec<Head> {
-        let mut answers = Vec::new();
-        let mut cuts = Vec::new();
+    /// The next answer among the requests that have to wait (§10.2: "any response messages can be
+    /// processed immediately upon reception"). Everything else stays where it is, and the answer is
+    /// taken out from between it.
+    pub(super) fn answer_behind(&mut self) -> Option<Head> {
         let body = self.waiting.as_ref().map_or(0, |waiting| waiting.body_len);
         self.search.at = self.search.at.max(self.unwanted).max(body);
         while !self.search.is_lost {
-            let received = self.backlog.as_slice();
-            let Some(rest) = received
-                .get(self.search.at..)
-                .filter(|rest| !rest.is_empty())
-            else {
+            let received = self.backlog.as_slice().get(self.search.at..);
+            let rest = received.filter(|rest| !rest.is_empty() && rest.len() >= self.search.needed);
+            let Some(rest) = rest else {
                 break;
             };
-            if rest.len() < self.search.needed {
-                break;
-            }
-            let length = match self.measure(rest) {
+            let from = self.search.at;
+            let (answer, length) = match self.measure(rest) {
                 Measured::Unknown { scanned, needed } => {
                     self.search.scanned = scanned;
                     self.search.needed = needed;
@@ -266,22 +266,28 @@ impl Inlet {
                     self.search.is_lost = true;
                     break;
                 }
-                Measured::Passed(length) => length,
-                Measured::Answer(head, length) => {
-                    answers.push(head);
-                    cuts.push(self.search.at..self.search.at.saturating_add(length));
-                    length
-                }
+                Measured::Passed(length) => (None, length),
+                Measured::Answer(head, length) => (Some(head), length),
             };
             self.search = Search {
-                at: self.search.at.saturating_add(length),
+                at: from.saturating_add(length),
                 ..Search::default()
             };
+            if answer.is_some() {
+                self.cuts.push(from..self.search.at);
+                return answer;
+            }
         }
-        let cut: usize = cuts.iter().map(ExactSizeIterator::len).sum();
-        self.backlog.cut(&cuts);
-        self.search.at = self.search.at.saturating_sub(cut);
-        answers
+        self.cut();
+        None
+    }
+
+    /// Takes the answers that were found out of the backlog, all at once.
+    fn cut(&mut self) {
+        let length: usize = self.cuts.iter().map(ExactSizeIterator::len).sum();
+        self.backlog.cut(&self.cuts);
+        self.cuts.clear();
+        self.search.at = self.search.at.saturating_sub(length);
     }
 
     /// How long the message is that `rest` begins with.
@@ -350,6 +356,7 @@ impl Inlet {
         &mut self,
         mut admit: impl FnMut(&Received) -> Result<Requester, Reply>,
     ) -> Option<Inflow> {
+        self.cut();
         loop {
             let dropped = self.unwanted.min(self.backlog.len());
             self.take(dropped);
