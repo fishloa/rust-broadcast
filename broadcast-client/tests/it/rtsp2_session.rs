@@ -142,7 +142,7 @@ fn a_505_to_the_probe_downgrades_and_says_why() {
 }
 
 #[test]
-fn a_probe_met_by_a_closed_connection_downgrades_on_a_new_one_and_remembers() {
+fn a_probe_met_by_a_closed_connection_downgrades_on_a_new_one() {
     let (mut host, fixture) = started(preferred());
     host.peer.script.insert("OPTIONS".into(), Act::Close);
     host.drain();
@@ -151,12 +151,11 @@ fn a_probe_met_by_a_closed_connection_downgrades_on_a_new_one_and_remembers() {
     assert_eq!(host.connects, 2);
     play_frames(&mut host, &fixture);
     let seen = versions(&host);
-    assert_eq!(seen.len(), 2, "{seen:?}");
+    assert_eq!(seen.len(), 1, "{seen:?}");
     assert!(matches!(
         seen[0],
         (RtspVersion::V1, RtspVersionReason::NoAnswer(_))
     ));
-    assert_eq!(seen[1], (RtspVersion::V1, RtspVersionReason::Remembered));
     assert_eq!(
         host.peer.count("OPTIONS"),
         1,
@@ -384,14 +383,18 @@ fn a_server_silent_at_each_step_is_given_up_on_at_the_start_timeout() {
 }
 
 #[test]
-fn a_remembered_2_0_answered_in_1_0_is_forgotten_and_probed_again() {
+fn a_remembered_2_0_answered_in_1_0_plays_in_1_0() {
     let (mut host, fixture) = playing(preferred());
     host.peer_closes();
     host.peer.rtsp1 = true;
     host.run_for(10 * SEC);
-    assert_eq!(host.peer.count("OPTIONS"), 2, "{:?}", host.peer.methods());
+    assert_eq!(host.peer.count("OPTIONS"), 1, "{:?}", host.peer.methods());
+    assert_eq!(host.connects, 3);
     play_frames(&mut host, &fixture);
-    assert_eq!(versions(&host).last().map(|v| v.0), Some(RtspVersion::V1));
+    assert_eq!(
+        versions(&host).last(),
+        Some(&(RtspVersion::V1, RtspVersionReason::Answered1))
+    );
 }
 
 #[test]

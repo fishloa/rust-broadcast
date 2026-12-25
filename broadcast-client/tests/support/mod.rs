@@ -15,6 +15,8 @@ pub mod rtmp_wire;
 pub mod rtsp2_peer;
 pub mod rtsp_host;
 #[cfg(feature = "rtsp2")]
+pub mod rtsp_script;
+#[cfg(feature = "rtsp2")]
 pub mod rtsp_tcp;
 pub mod srt_peer;
 pub mod srt_sim;

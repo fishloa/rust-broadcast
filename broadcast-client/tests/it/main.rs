@@ -81,6 +81,8 @@ mod rtmp_pull;
 mod rtp_sdp;
 mod rtsp;
 #[cfg(feature = "rtsp2")]
+mod rtsp2_faults;
+#[cfg(feature = "rtsp2")]
 mod rtsp2_gstreamer;
 #[cfg(feature = "rtsp2")]
 mod rtsp2_mediamtx;

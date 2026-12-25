@@ -1,5 +1,5 @@
 //! RTSP 2.0 policies against a real mediamtx, which speaks RTSP 1.0 only: with 2.0 preferred the
-//! probe is answered in 1.0 and 1.0 plays, and the version found is remembered for the reconnect;
+//! probe is met by a closed connection and 1.0 plays on a new one, on every reconnect again;
 //! with 2.0 only the session ends in a typed error. Both tools are found on `PATH`; without them a
 //! test skips, and fails under `REQUIRE_MEDIAMTX_E2E=1`.
 
@@ -115,7 +115,7 @@ fn versions(events: &[Event]) -> Vec<(RtspVersion, RtspVersionReason, bool)> {
 }
 
 #[test]
-fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_remembers_it_on_reconnect() {
+fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_asks_again_on_reconnect() {
     let Some(rig) = rig() else { return };
     let mut host = TcpHost::open(
         &rig.url,
@@ -152,11 +152,17 @@ fn rtsp2_mediamtx_preferred_downgrades_to_1_0_and_remembers_it_on_reconnect() {
         host.run_until(PLAY, |events| samples(events) >= seen + MIN_SAMPLES),
         "no samples after the reconnect"
     );
-    assert!(host.connects > connects, "a new connection was made");
-    let all = versions(&host.events);
     assert_eq!(
-        all.last().map(|v| (v.0, v.1)),
-        Some((RtspVersion::V1, RtspVersionReason::Remembered)),
+        host.connects,
+        connects + 2,
+        "the probe and the 1.0 connection"
+    );
+    let all = versions(&host.events);
+    assert!(
+        matches!(
+            all.last(),
+            Some((RtspVersion::V1, RtspVersionReason::NoAnswer(_), true))
+        ),
         "{all:?}"
     );
 }
