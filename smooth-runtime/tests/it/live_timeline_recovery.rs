@@ -401,12 +401,15 @@ fn timelines_that_keep_restarting_never_make_a_request_storm() {
     assert!(busiest <= 10, "{busiest} requests in a second");
 }
 
+/// Where the list of the `k`th answer is.
+type Position = fn(u64) -> u64;
+
 /// Lists that look like an older copy for ever: a frozen one, one that slides back, one just
 /// behind what was seen. Each is joined within the caller's bound.
 #[test]
 fn a_list_that_always_looks_like_a_copy_is_joined_within_the_bound() {
     let bound = u64::try_from(config().max_copy_lag.as_micros()).expect("small");
-    let hostile: [(&str, fn(u64) -> u64); 4] = [
+    let hostile: [(&str, Position); 4] = [
         ("frozen", |_| 180),
         ("sliding back", |k| 202 - k.min(190)),
         ("one chunk behind", |_| 202),

@@ -241,6 +241,9 @@ fn a_copy_is_recognised_by_its_durations_and_its_nearest_date() {
     }
 }
 
+/// Where the list of the `k`th answer is.
+type Position = fn(u64) -> u64;
+
 /// Playlists that look like an older copy for ever: a frozen one, one that slides further
 /// back, one that overlaps the window. Each is joined within the caller's bound.
 #[test]
@@ -249,7 +252,7 @@ fn a_playlist_that_always_looks_like_a_copy_is_joined_within_the_bound() {
     let wait = core::time::Duration::from_secs(1);
     let most = usize::try_from(bound.as_secs() / wait.as_secs()).expect("small") + 2;
     let dated = |first| window(first, "seg", Some(START_MS));
-    let hostile: [(&str, fn(u64) -> u64); 4] = [
+    let hostile: [(&str, Position); 4] = [
         ("frozen", |_| 980),
         ("sliding back", |k| 980 - k),
         ("overlapping", |_| 998),
