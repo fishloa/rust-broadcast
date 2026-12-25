@@ -273,7 +273,7 @@ pub(crate) struct SessionStep {
     tx: mpsc::Sender<Message>,
     rx: mpsc::Receiver<Message>,
     requests: BTreeMap<ConnId, AbortHandle>,
-    #[cfg(test)]
+    #[cfg(all(test, feature = "whip", feature = "whep"))]
     sent: BTreeMap<ConnId, (String, u64)>,
     sockets: BTreeMap<ConnId, std::sync::Arc<UdpSocket>>,
     writers: BTreeMap<ConnId, BoxedWrite>,
@@ -356,7 +356,7 @@ impl SessionStep {
             tx,
             rx,
             requests: BTreeMap::new(),
-            #[cfg(test)]
+            #[cfg(all(test, feature = "whip", feature = "whep"))]
             sent: BTreeMap::new(),
             sockets: BTreeMap::new(),
             writers: BTreeMap::new(),
@@ -459,7 +459,7 @@ impl SessionStep {
                     .map_err(|reason| MultimuxError::Connect {
                         reason: format!("{}: {reason}", self.labels.what),
                     })?;
-                #[cfg(test)]
+                #[cfg(all(test, feature = "whip", feature = "whep"))]
                 self.sent.insert(conn, (url.to_string(), self.polled_at));
                 let tx = self.tx.clone();
                 let task = tokio::spawn(fetch(request, conn, tx));
@@ -592,7 +592,7 @@ impl SessionStep {
                 self.session.payload_bytes() > before
             }
             Message::Closed { conn, error } => {
-                #[cfg(test)]
+                #[cfg(all(test, feature = "whip", feature = "whep"))]
                 if let Some((url, sent)) = self.sent.remove(&conn) {
                     exchanges::note(&url, now.as_micros().saturating_sub(sent));
                 }
@@ -875,7 +875,7 @@ fn http_request(
 
 /// The time, as the session counts it, from issuing each request a test pull made to the
 /// end of its answer.
-#[cfg(test)]
+#[cfg(all(test, feature = "whip", feature = "whep"))]
 pub(crate) mod exchanges {
     use std::sync::Mutex;
 
