@@ -5,6 +5,15 @@ All notable changes to this crate are documented here. The format follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `FsArchive::survey`, `advance`, `plan_catchup` (`fs::CatchupSurvey`, `fs::CatchupPlan`) and `period_in_passing`: a catch-up playlist over the archive or a window of it is planned from the period index and written one period at a time, the text `read::merge`, `read::window` and `read::render_catchup` give, so its memory does not follow the window (#5192).
+- `read::PeriodSummary` with `PeriodPlaylist::{summary, summary_from, segment}`, `read::CatchupSummary::observe_period`, `read::CatchupFold::{starting_at, skip}`; `FsArchive::indexed_periods` and `FsArchive::reads` (`fs::ArchiveReads`, what was read from the disk). `read::PlaylistError` and `read::ReadError` are `Clone`.
+### Fixed
+
+- `FsArchive::find` reads at most the playlist of the period that holds the number, or nothing while that is cached. It parsed every newer playlist too, and past `CacheLimits::segments` (65 536 segments is 36 hours of 2 s segments) each lookup of an old segment parsed the archive again. The archive reader keeps an index entry of a fixed size for every existing period, valid while the period's playlist is the file it was made from; a period not read before costs the first 4 KiB of its playlist, and the first lookup of a number in no period reads those periods once (#5192).
+- A damaged period is scanned once until its playlist or media file changes, for the numbers at or below its rebuilt floor too, which scanned its media on every lookup (#5192).
+- A walk over the archive no longer empties the parsed-playlist cache for other readers: `scan`, `scan_tail` and a planned playlist add only what there is room for, and a client that goes through the segments displaces its own playlists before those in repeated use (#5192).
 
 ## [0.3.2] - 2026-12-19
 

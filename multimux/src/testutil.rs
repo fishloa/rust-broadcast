@@ -486,3 +486,49 @@ pub(crate) fn rendered_total(metric: &str, route_label: &str) -> Option<f64> {
         .and_then(|l| l.rsplit(' ').next())
         .and_then(|v| v.parse::<f64>().ok())
 }
+
+/// Every event `f` emits on this thread, one line each of `name=value` pairs.
+pub(crate) fn logged(f: impl FnOnce()) -> String {
+    #[derive(Clone, Default)]
+    struct Capture(Arc<std::sync::Mutex<String>>);
+
+    struct Fields<'a>(&'a mut String);
+
+    impl tracing::field::Visit for Fields<'_> {
+        fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            use std::fmt::Write as _;
+            let _ = write!(self.0, "{}={value:?} ", field.name());
+        }
+    }
+
+    impl tracing::Subscriber for Capture {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            let mut lines = self.0.lock().expect("capture");
+            event.record(&mut Fields(&mut lines));
+            lines.push('\n');
+        }
+    }
+
+    let capture = Capture::default();
+    tracing::subscriber::with_default(capture.clone(), f);
+    let lines = capture.0.lock().expect("capture");
+    lines.clone()
+}
+
+/// Fails when `text` holds the user information, the stream key or the query
+/// token the push redaction tests put in their destinations.
+pub(crate) fn assert_no_push_secret(text: &str) {
+    for secret in ["admin", "hunter2", "STREAMKEY123", "token=abc"] {
+        assert!(!text.contains(secret), "{secret} leaked into: {text}");
+    }
+}
