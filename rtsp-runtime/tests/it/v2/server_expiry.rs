@@ -191,6 +191,9 @@ fn a_session_that_plays_over_its_connection_does_not_end() {
     let mut bench = bench();
     let (session, id) = bench.playing(1, 1);
     assert_eq!(bench.server.next_deadline(), None);
+    let stream = bench.server.streams(session)[0].0;
+    bench.server.send_rtp(stream, b"media").unwrap();
+    bench.received(1);
     bench.wait(long);
     assert_eq!(bench.server.state(session), Some(SessionState::Play));
     assert_eq!(bench.ask(1, &request("PAUSE", MOVIE, &id)).status, 200);
@@ -283,6 +286,28 @@ fn after_the_end_of_the_stream_the_time_counts() {
     assert_eq!(bench.server.next_deadline(), None);
 }
 
+/// What was sent before the end was told is no reason to stay, and the only stream of a session may be
+/// named by its own URI.
+#[test]
+fn a_stream_that_has_ended_keeps_nothing() {
+    for by_stream in [false, true] {
+        let mut bench = bench();
+        let (session, _) = bench.playing(1, 1);
+        let stream = bench.server.streams(session)[0].0;
+        bench.server.send_rtp(stream, b"last").unwrap();
+        bench.received(1);
+        let mut notice = ended(&[0]);
+        if by_stream {
+            notice = notice.for_stream(stream);
+        }
+        bench.server.notify(session, notice, bench.now).unwrap();
+        bench.asked(1);
+        bench.send(1, "RTSP/2.0 200 OK\nCSeq: 0");
+        bench.events();
+        assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
+    }
+}
+
 /// The end of one stream of several is not the end.
 #[test]
 fn one_stream_that_ends_starts_no_time() {
@@ -346,7 +371,7 @@ fn a_request_that_waits_has_been_heard() {
 #[test]
 fn a_session_does_not_end_over_what_the_server_did_not_read() {
     let mut bench = bench_with(limits().with_max_queued_requests(1), GRACE);
-    let (session, id) = bench.ready(1, 1);
+    let (session, _) = bench.ready(1, 1);
     let describe = format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1");
     let answer = || DescribeAnswer::new("text/plain", "x").unwrap();
     bench.send(1, &describe);
@@ -360,6 +385,21 @@ fn a_session_does_not_end_over_what_the_server_did_not_read() {
     bench.drop_written();
     bench.events();
     assert_ends_after(&mut bench, session, TIMEOUT + GRACE);
+
+    // Nothing in it was a sign of life: the time counts all the same from when it was read.
+    let (session, id) = bench.ready(1, 1);
+    let (other, other_id) = bench.ready(1, 1);
+    bench.send(1, &describe);
+    let question = ticket(&bench.events()[0]).unwrap();
+    bench.send(1, &request("SET_PARAMETER", MOVIE, &other_id));
+    bench.wait(Duration::from_secs(500));
+    bench.server.respond(question, answer(), bench.now).unwrap();
+    bench.drop_written();
+    assert!(bench.server.state(session).is_some() && bench.server.state(other).is_some());
+    bench.wait(TIMEOUT + GRACE - MOMENT);
+    assert_eq!(has_expired(&mut bench), []);
+    bench.wait(MOMENT);
+    assert_eq!(has_expired(&mut bench), [session, other]);
 
     // Nor when the connection ends first.
     assert_eq!(bench.ask(1, &request("PLAY", MOVIE, &id)).status, 454);

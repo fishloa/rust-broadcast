@@ -79,7 +79,7 @@ impl Head {
     pub(super) fn status(&self) -> Option<(StatusCode, Family)> {
         let family = self.response_version()?.family();
         let code = self.start_line().split(' ').nth(1)?;
-        let code = scan::number(code, STATUS_DIGITS).filter(|_| code.len() == STATUS_DIGITS)?;
+        let code = scan::number(code, STATUS_DIGITS)?;
         let status = StatusCode::from_code(u16::try_from(code).ok()?).ok()?;
         (family != Family::Other).then_some((status, family))
     }
@@ -247,8 +247,9 @@ impl Inlet {
     /// processed immediately upon reception"). Everything else stays where it is, and the answer is
     /// taken out from between it.
     pub(super) fn answer_behind(&mut self) -> Option<Head> {
-        let body = self.waiting.as_ref().map_or(0, |waiting| waiting.body_len);
-        self.search.at = self.search.at.max(self.unwanted).max(body);
+        // The body of a request that was refused by its head may still be there. One that is admitted is
+        // whole before the queue can be full.
+        self.search.at = self.search.at.max(self.unwanted);
         while !self.search.is_lost {
             let received = self.backlog.as_slice().get(self.search.at..);
             let rest = received.filter(|rest| !rest.is_empty() && rest.len() >= self.search.needed);

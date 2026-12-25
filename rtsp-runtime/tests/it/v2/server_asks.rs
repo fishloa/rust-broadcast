@@ -6,12 +6,13 @@ use core::time::Duration;
 use broadcast_core::damage::DamageKind;
 use rtsp_runtime::StatusCode;
 use rtsp_runtime::v2::{
-    CSeq, ConnectionEnd, ConnectionRedirect, ContentModification, Decimal, FeatureTag, HeaderFault,
-    HeaderName, Interval, MediaExtent, MediaProperties, MediaRange, NoAnswer, Notice, NptTime,
-    PlayAnswer, RandomAccess, RangeFormat, Reading, Retention, RtpInfo, Rtsp2ServerTimings, Scale,
-    SeekStyle, ServerConfig, ServerError, ServerEvent, ServerMethod, ServerRequestError,
-    ServerRequestId, SessionEnd, SessionHandle, SessionRedirect, SessionState, SetupAnswer,
-    SsrcInfo, StreamInfo, Supported, TerminateCause, TerminateReason, TimeRange, UtcTime,
+    AcceptRanges, CSeq, ConnectionEnd, ConnectionRedirect, ContentModification, Decimal,
+    FeatureTag, HeaderFault, HeaderName, Interval, MediaExtent, MediaProperties, MediaRange,
+    NoAnswer, Notice, NptTime, PlayAnswer, RandomAccess, RangeFormat, Reading, Retention, RtpInfo,
+    Rtsp2ServerTimings, Scale, SeekStyle, ServerConfig, ServerError, ServerEvent, ServerMethod,
+    ServerRequestError, ServerRequestId, SessionEnd, SessionHandle, SessionRedirect, SessionState,
+    SetupAnswer, SsrcInfo, StreamInfo, Supported, TerminateCause, TerminateReason, TimeRange,
+    UtcTime,
 };
 
 use super::bench::{
@@ -536,6 +537,40 @@ fn a_notice_has_to_fit_the_session() {
             .unwrap();
         assert_eq!(bench.asked_one(1).cseq(), 0, "no number was used");
     }
+}
+
+/// §13.5.1: "with the timescale that was used by the server in the PLAY response", although the client
+/// reads others as well.
+#[test]
+fn an_end_is_in_the_format_of_the_play_answer() {
+    let mut bench = Bench::connected();
+    let both = "Accept-Ranges: npt, clock\n";
+    bench.send(1, &setup(0, TCP).replace("Accept-Ranges: npt\n", both));
+    let events = bench.events();
+    let ServerEvent::Setup { offers, .. } = &events[0] else {
+        panic!("{events:?}")
+    };
+    let formats = AcceptRanges::new([RangeFormat::Npt, RangeFormat::Clock]).unwrap();
+    let transport = complete(&offers[0]);
+    let answer = SetupAnswer::new(transport, formats, stored(), MediaExtent::Unchanged);
+    let question = ticket(&events[0]).unwrap();
+    let now = bench.now;
+    bench
+        .server
+        .respond(question, answer.unwrap(), now)
+        .unwrap();
+    let id = bench.responses(1)[0].session().unwrap().to_owned();
+    let session = bench.server.sessions().next().unwrap();
+    bench.ask(1, &request("PLAY", &track(0), 1, &id));
+    let noon = UtcTime::new(NOON.parse().unwrap()).unwrap();
+    let clock = TimeRange::Clock(Interval::Until(noon));
+    let clock = Notice::end_of_stream(StatusCode::Ok, "OK", clock, info(&[0])).unwrap();
+    let refused = bench.server.notify(session, clock, now);
+    assert!(matches!(
+        refused,
+        Err(ServerError::Request(ServerRequestError::RangeFormat))
+    ));
+    bench.server.notify(session, ended(&[0]), now).unwrap();
 }
 
 /// §13.5.1: one stream may end before the others, by its own URI.
@@ -1320,6 +1355,27 @@ fn a_connection_is_terminated_with_everything_on_it() {
     }
 }
 
+/// The client names a session in its first request over a connection, which crosses a `TEARDOWN *`. To the
+/// client that session was on the connection as well, so it is over for both.
+#[test]
+fn a_session_that_comes_too_late_to_a_connection_ends_with_it() {
+    let mut bench = Bench::connected();
+    let (session, id) = bench.ready(1, 1);
+    let (stays, _) = bench.ready(1, 1);
+    bench.accept(2);
+    bench
+        .server
+        .terminate_connection(conn(2), &at_once(), bench.now)
+        .unwrap();
+    bench.send(2, &request("SET_PARAMETER", MOVIE, 1, &id));
+    bench.send(2, &request("SET_PARAMETER", MOVIE, 2, "nobody"));
+    let events = bench.events();
+    assert_eq!(ends(&events), [(session, SessionEnd::TerminatedByServer)]);
+    assert_eq!(bench.server.sessions().collect::<Vec<_>>(), [stays]);
+    let (asked, answers) = bench.asked(2);
+    assert_eq!((asked.len(), answers.len()), (1, 0));
+}
+
 // --- Bounds -----------------------------------------------------------------
 
 fn bounded(per_session: usize, sessions: usize) -> ServerConfig {
@@ -1439,6 +1495,103 @@ fn answers_are_found_behind_a_full_queue() {
         let frame = |event: &&ServerEvent| matches!(event, ServerEvent::Media { frame, .. } if frame.payload[..] == *b"abc");
         assert_eq!(bench.seen.iter().filter(frame).count(), 1);
     }
+}
+
+/// A queue of one request that the host has, and a notice that waits for its answer.
+fn behind_a_question() -> (Bench, ServerRequestId, rtsp_runtime::v2::Ticket) {
+    let bounds = limits().with_max_queued_requests(1);
+    let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
+    let mut bench = Bench::new(counted(config));
+    bench.accept(1);
+    let (session, _) = bench.playing(1, 1);
+    let now = bench.now;
+    let sent = bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.asked_one(1);
+    bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"));
+    let question = ticket(&bench.events()[0]).unwrap();
+    (bench, sent, question)
+}
+
+const YES: &str = "RTSP/2.0 200 OK\r\nCSeq: 0\r\n\r\n";
+
+/// Where a message ends is what the request says that is to be answered with 400. What comes behind one
+/// that does not say it is no answer, though it looks like one: another reader may have taken it for the
+/// body.
+#[test]
+fn no_answer_is_found_behind_a_message_without_an_end() {
+    let too_long = limits().engine.transport.max_message_bytes;
+    for broken in [
+        "OPTIONS * RTSP/2.0\r\nCSeq: 2\r\nno header\r\n\r\n".to_owned(),
+        "OPTIONS *\r\nCSeq: 2\r\n\r\n".to_owned(),
+        "OPTIONS * RTSP/2.0\nCSeq: 2\r\n\r\n".to_owned(),
+        "OPTIONS * RTSP/2.0\r\nContent-Length: 0\r\nContent-Length: 28\r\n\r\n".to_owned(),
+        "OPTIONS * RTSP/2.0\r\nContent-Length: x\r\n\r\n".to_owned(),
+        // The answer behind it is behind its body, and that is over the limit.
+        format!(
+            "OPTIONS * RTSP/2.0\r\nCSeq: 2\r\nContent-Length: {too_long}\r\n\r\n{}",
+            "x".repeat(too_long)
+        ),
+    ] {
+        let (mut bench, _, question) = behind_a_question();
+        bench.feed(1, broken.as_bytes());
+        bench.feed(1, YES.as_bytes());
+        let what = &broken[..broken.len().min(60)];
+        assert_eq!(bench.events(), [], "{what}");
+        let answer = rtsp_runtime::v2::DescribeAnswer::new("text/plain", "x").unwrap();
+        bench.server.respond(question, answer, bench.now).unwrap();
+        let events = bench.events();
+        assert_eq!(answered(&events), [], "{what}");
+        assert_eq!(disconnects(&events), [ConnectionEnd::Unreadable], "{what}");
+    }
+}
+
+/// The body of a request that was refused by its head is not looked at, whatever it looks like.
+#[test]
+fn no_answer_is_found_in_a_body() {
+    let bounds = limits().with_max_queued_requests(2);
+    let config = ServerConfig::new(bounds, Rtsp2ServerTimings::rfc7826()).unwrap();
+    let mut bench = Bench::new(counted(config));
+    bench.accept(1);
+    let (session, _) = bench.playing(1, 1);
+    let now = bench.now;
+    let sent = bench.server.notify(session, ended(&[0]), now).unwrap();
+    bench.asked_one(1);
+    bench.send(1, &format!("DESCRIBE {MOVIE} RTSP/2.0\nCSeq: 1"));
+    let question = ticket(&bench.events()[0]).unwrap();
+    // Without a CSeq it is refused at once, and fills the queue.
+    let refused = format!(
+        "OPTIONS * RTSP/2.0\r\nContent-Length: {}\r\n\r\n",
+        2 * YES.len()
+    );
+    let no = "RTSP/2.0 501 No\r\nCSeq: 0\r\n\r\n";
+    let whole = [&refused, YES, YES, no].concat();
+    for piece in whole.as_bytes().chunks(5) {
+        bench.feed(1, piece);
+    }
+    assert_eq!(answered(&bench.events()), [(sent, 501)]);
+    let answer = rtsp_runtime::v2::DescribeAnswer::new("text/plain", "x").unwrap();
+    bench.server.respond(question, answer, now).unwrap();
+    let got: Vec<_> = bench.responses(1).iter().map(|got| got.status).collect();
+    assert_eq!(got, [200, 400]);
+}
+
+/// The place of the search belongs to one message: when that was read in its turn, the next one is
+/// searched from its beginning.
+#[test]
+fn a_search_that_was_overtaken_begins_anew() {
+    let (mut bench, sent, question) = behind_a_question();
+    let long = format!(
+        "DESCRIBE {MOVIE} RTSP/2.0\r\nCSeq: 2\r\nX-Long: {}\r\n\r\n",
+        "x".repeat(300)
+    );
+    let (begin, end) = long.split_at(300);
+    bench.feed(1, begin.as_bytes());
+    let answer = || rtsp_runtime::v2::DescribeAnswer::new("text/plain", "x").unwrap();
+    bench.server.respond(question, answer(), bench.now).unwrap();
+    bench.feed(1, end.as_bytes());
+    assert_eq!(bench.events().len(), 1, "the second question");
+    bench.feed(1, YES.as_bytes());
+    assert_eq!(answered(&bench.events()), [(sent, 200)]);
 }
 
 /// Byte by byte, with a body that looks like an answer and one that is cut off, and a reader in front of

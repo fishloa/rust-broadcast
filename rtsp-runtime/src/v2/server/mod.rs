@@ -482,7 +482,7 @@ impl Server {
                 self.hear(*session, now);
             }
         }
-        let mut touched = &entry.sessions | &entry.parked;
+        let mut touched = BTreeSet::new();
         let detached: BTreeSet<_> = entry.channels.values().copied().collect();
         for stream in detached {
             let Some(session) = self.streams.get(&stream).copied() else {
