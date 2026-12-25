@@ -831,6 +831,13 @@ mod tests {
             let gone = arrived.len() - once.len();
             let told = played.discarded + played.stats.late;
             assert!(gone as u64 <= told, "seed {seed}: {gone} gone, {told} told");
+            if lost == 0 && swapped == 0 && repeated == 0 {
+                assert_eq!(
+                    gone as u64, played.discarded,
+                    "seed {seed}: every packet not delivered is in one report"
+                );
+                assert!(played.stats.late >= played.discarded, "seed {seed}");
+            }
             let bound = 2 * (silence + 8);
             assert!(
                 played.longest_wait <= bound,

@@ -843,3 +843,26 @@ fn a_report_of_another_source_does_not_move_the_wallclock() {
         "the new one's, while on probation, when the old one never reported"
     );
 }
+
+/// With one packet to a unit and nothing lost, swapped or repeated on the way,
+/// every packet that arrived is delivered, discarded or a unit told dropped:
+/// none is counted twice and none is missing.
+#[test]
+fn every_packet_sent_is_delivered_or_reported_exactly_once() {
+    for kind in KINDS {
+        for seed in 0..400u64 {
+            let mut random = Random::new(seed);
+            let (wire, _) = scenario(kind, 1, &mut random);
+            let arrived = arrived(&wire).len();
+            let outcome = play(kind, limits(), 1, &wire);
+            let discarded: u32 = outcome.discarded.values().sum();
+            assert_eq!(
+                arrived,
+                outcome.emitted.len() + discarded as usize + outcome.dropped_units,
+                "{kind:?} seed {seed}: {} delivered, {discarded} discarded, {} dropped",
+                outcome.emitted.len(),
+                outcome.dropped_units,
+            );
+        }
+    }
+}
