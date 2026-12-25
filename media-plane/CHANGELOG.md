@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+### Added
+
+- `TsIngestSession::damage`: a transport reports content it lost before the session saw it (#5187).
+
 ### Fixed
 
 - A programme goes away once its last track has gone and its place is needed (#5188). `ProgramTracker` releases a programme's state with its last track and keeps only its `ProgramId`, so the same `program_number` coming back is the same programme; it looks programmes up in constant time. A TS that renumbers its programme 65 000 times costs 0.2 s and 1.3 MB instead of 23 to 27 s and 369 MB. The loss of the tracks is announced, as a `SessionEvent::TracksChanged` with no track, only just before the next `NewProgram`, so a PMT change, an encoder restart or a PAT that omits the programme for one repeat changes nothing for a viewer.

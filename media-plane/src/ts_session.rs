@@ -564,6 +564,13 @@ impl TsIngestSession {
         ));
     }
 
+    /// Report content the transport lost before this session saw it (an SRT
+    /// packet no retransmission recovered, say): it reaches the host as a
+    /// [`SessionEvent::Damage`], in order with what is fed around it.
+    pub fn damage(&mut self, damage: broadcast_core::damage::Damage) {
+        self.tracker.damage(damage);
+    }
+
     /// The stream defects the demuxer reported without a `Stage::Error` to
     /// carry them, oldest first. A transport that reports failures as
     /// `Stage::Error` has none; a host drains this to surface them.
