@@ -110,7 +110,7 @@ fn every_mediamtx_a_test_starts_has_moq_off_and_a_directory_of_its_own() {
 
 #[test]
 fn the_detectors_bite() {
-    for label in PEM_LABELS {
+    for label in ["", "RSA ", "EC ", "DSA ", "OPENSSH ", "ENCRYPTED "] {
         let file = format!("x\n-----BEGIN {label}PRIVATE KEY-----\nAA==\n");
         assert!(holds_private_key(file.as_bytes()), "{label}");
     }
