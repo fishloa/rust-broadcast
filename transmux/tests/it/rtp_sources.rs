@@ -577,3 +577,222 @@ fn a_restart_delivers_what_waited_behind_a_hole() {
         assert_eq!(outcome.gaps, 1);
     }
 }
+
+fn h264(ssrc: u32, seq: u16, timestamp: u32, marker: bool, nal: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0x80, if marker { 0xE0 } else { 0x60 }];
+    bytes.extend_from_slice(&seq.to_be_bytes());
+    bytes.extend_from_slice(&timestamp.to_be_bytes());
+    bytes.extend_from_slice(&ssrc.to_be_bytes());
+    bytes.extend_from_slice(nal);
+    bytes
+}
+
+const SPS: [u8; 6] = [0x67, 0x42, 0x00, 0x1E, 0xAA, 0xBB];
+const PPS: [u8; 4] = [0x68, 0xCE, 0x3C, 0x81];
+
+/// The new source's IDR picture in the packets `order` names (0 SPS, 1 PPS, 2 and
+/// 3 slices): whether it came out with the SPS, as a sync sample, and reported as
+/// unproven.
+fn first_picture_of_a_restart(order: &[usize]) -> (bool, bool, bool) {
+    let mut depacketiser = depacketiser(RtpMediaKind::H264, limits());
+    let mut samples = Vec::new();
+    for wire in run_of(RtpMediaKind::H264, 1, 0..5, 2) {
+        let Wire::Rtp(packet) = wire else { continue };
+        samples.extend(depacketiser.push(TRACK, &packet.bytes).unwrap());
+    }
+    let picture = [
+        h264(2, 9000, 7_000_000, false, &SPS),
+        h264(2, 9001, 7_000_000, false, &PPS),
+        h264(2, 9002, 7_000_000, false, &[0x65, 0x88, 1, 1]),
+        h264(2, 9003, 7_000_000, true, &[0x65, 0x08, 1, 2]),
+    ];
+    for &n in order {
+        samples.extend(depacketiser.push(TRACK, &picture[n]).unwrap());
+    }
+    for (n, marker) in [(4u16, false), (5, true)] {
+        let nal = [0x41, if marker { 0x08 } else { 0x88 }, 2, 2];
+        let packet = h264(2, 9000 + n, 7_003_000, marker, &nal);
+        samples.extend(depacketiser.push(TRACK, &packet).unwrap());
+    }
+    samples.extend(depacketiser.flush(TRACK).unwrap());
+    let sample = samples
+        .iter()
+        .find(|s| s.data.windows(2).any(|w| w == [0x65, 0x88]))
+        .expect("the picture comes out");
+    let mut unproven = false;
+    while let Some(event) = depacketiser.poll_loss_event() {
+        unproven |= matches!(event, RtpLossEvent::UnprovenAccessUnitStart { .. });
+    }
+    (
+        sample.data.windows(2).any(|w| w == [0x67, 0x42]),
+        sample.flags.is_sync,
+        unproven,
+    )
+}
+
+#[test]
+fn the_first_picture_of_a_restart_keeps_its_parameter_sets_or_says_so() {
+    assert_eq!(
+        first_picture_of_a_restart(&[0, 1, 2, 3]),
+        (true, true, false)
+    );
+    assert_eq!(
+        first_picture_of_a_restart(&[1, 0, 2, 3]),
+        (true, true, false)
+    );
+    assert_eq!(
+        first_picture_of_a_restart(&[0, 2, 1, 3]),
+        (true, true, false)
+    );
+    assert_eq!(
+        first_picture_of_a_restart(&[1, 2, 0, 3]),
+        (false, false, true),
+        "the late one shows what is missing"
+    );
+}
+
+/// A source that is taken up again, or lost packets on probation, may have lost
+/// what goes before its first picture's slices.
+#[test]
+fn a_source_that_comes_back_has_an_unproven_first_unit() {
+    let kind = RtpMediaKind::H264;
+    let unproven = |wire: &[Wire]| {
+        let mut depacketiser = depacketiser(kind, limits());
+        for event in wire {
+            if let Wire::Rtp(packet) = event {
+                depacketiser.push(TRACK, &packet.bytes).unwrap();
+            }
+        }
+        depacketiser.flush(TRACK).unwrap();
+        std::iter::from_fn(|| depacketiser.poll_loss_event())
+            .filter(|e| matches!(e, RtpLossEvent::UnprovenAccessUnitStart { .. }))
+            .count()
+    };
+    let mut wire = run_of(kind, 1, 0..10, 1);
+    wire.extend(run_of(kind, 2, 10..20, 1));
+    assert_eq!(unproven(&wire), 0, "a new source");
+    wire.extend(run_of(kind, 1, 20..30, 1));
+    assert_eq!(unproven(&wire), 1, "an earlier one");
+}
+
+/// Every BYE in the datagram counts, and none of one that is not valid RTCP.
+#[test]
+fn every_source_a_valid_goodbye_names_is_read() {
+    let names_both = {
+        let mut packet = vec![0x82, 203, 0, 2];
+        packet.extend_from_slice(&77u32.to_be_bytes());
+        packet.extend_from_slice(&1u32.to_be_bytes());
+        packet
+    };
+    let mut truncated = bye(1);
+    truncated.extend_from_slice(&[0x80, 201, 0, 9, 0]);
+    let slow = limits().with_probation(NonZeroU8::new(5).unwrap());
+    let taken_after = |rtcp: &[u8], valid: bool| {
+        let mut depacketiser = depacketiser(RtpMediaKind::Aac, slow);
+        for wire in run_of(RtpMediaKind::Aac, 1, 0..10, 1) {
+            let Wire::Rtp(packet) = wire else { continue };
+            depacketiser.push(TRACK, &packet.bytes).unwrap();
+        }
+        assert_eq!(depacketiser.push_rtcp(TRACK, rtcp), valid);
+        let new = run_of(RtpMediaKind::Aac, 2, 10..20, 1);
+        new.iter()
+            .position(|wire| {
+                let Wire::Rtp(packet) = wire else {
+                    return false;
+                };
+                let samples = depacketiser.push(TRACK, &packet.bytes).unwrap();
+                samples.iter().any(|s| s.data[0] == 3)
+            })
+            .unwrap()
+    };
+    let without = taken_after(&bye(77), true);
+    assert_eq!(taken_after(&names_both, true) + 3, without);
+    assert_eq!(taken_after(&truncated, false), without);
+}
+
+/// Discards of one source in a row are one event, so a second full stream does
+/// not push the losses out of the log.
+#[test]
+fn discards_in_a_row_are_one_event() {
+    let kind = RtpMediaKind::Aac;
+    let wire = in_turn(run_of(kind, 1, 0..2000, 1), run_of(kind, 2, 0..2000, 1), 1);
+    let mut depacketiser = depacketiser(kind, limits());
+    for event in &wire {
+        let Wire::Rtp(packet) = event else { continue };
+        depacketiser.push(TRACK, &packet.bytes).unwrap();
+    }
+    depacketiser.flush(TRACK).unwrap();
+    let events: Vec<_> = std::iter::from_fn(|| depacketiser.poll_loss_event()).collect();
+    assert_eq!(
+        events,
+        [RtpLossEvent::SourcePacketsDiscarded {
+            track_id: TRACK,
+            ssrc: 2,
+            packets: 2000
+        }]
+    );
+}
+
+fn sender_report(ssrc: u32, seconds: u32, rtp: u32) -> Vec<u8> {
+    let mut packet = vec![0x80, 200, 0, 6];
+    for word in [ssrc, seconds, 0, rtp, 0, 0] {
+        packet.extend_from_slice(&word.to_be_bytes());
+    }
+    packet
+}
+
+/// Two AAC tracks whose clocks a Sender Report each ties to the wallclock: a
+/// report of another SSRC than the followed one does not move the mapping, and
+/// is used when that source takes over.
+#[test]
+fn a_report_of_another_source_does_not_move_the_wallclock() {
+    const OTHER: TrackId = TrackId::new(2);
+    let kind = RtpMediaKind::Aac;
+    let clock = broadcast_core::timescale!(48_000);
+    let offset = |reports: &[(u32, u32)], restart: bool| {
+        let mut depacketiser = RtpStreamDepacketiser::new(
+            [TRACK, OTHER]
+                .map(|id| RtpStreamTrack::new(id, kind, config(kind), clock))
+                .into(),
+            test_harness::collect::rtp_limits().with_source(limits()),
+        );
+        for id in [TRACK, OTHER] {
+            for wire in run_of(kind, 1, 0..5, 1) {
+                let Wire::Rtp(packet) = wire else { continue };
+                depacketiser.push(id, &packet.bytes).unwrap();
+            }
+        }
+        depacketiser.push_rtcp(OTHER, &sender_report(1, 100, 1_000_000));
+        for &(ssrc, seconds) in reports {
+            let report = sender_report(ssrc, seconds, 1_000_000);
+            assert!(depacketiser.push_rtcp(TRACK, &report));
+        }
+        if restart {
+            for wire in run_of(kind, 2, 0..5, 1) {
+                let Wire::Rtp(packet) = wire else { continue };
+                depacketiser.push(TRACK, &packet.bytes).unwrap();
+            }
+        }
+        let times = depacketiser.sync_start_decode_times();
+        times.iter().find(|(id, _)| *id == TRACK).unwrap().1
+    };
+    let second = 48_000;
+    assert_eq!(offset(&[(1, 102)], false), 2 * second);
+    assert_eq!(
+        offset(&[(1, 102), (9, 500)], false),
+        2 * second,
+        "a stray's"
+    );
+    assert_eq!(offset(&[(1, 102), (1, 103)], false), 3 * second, "its own");
+    assert_eq!(
+        offset(&[(9, 105)], false),
+        5 * second,
+        "the only one there is"
+    );
+    assert_eq!(offset(&[(9, 105), (1, 102)], false), 2 * second);
+    assert_eq!(
+        offset(&[(1, 102), (2, 107)], true),
+        7 * second,
+        "the new one's"
+    );
+}
