@@ -73,6 +73,7 @@
 //! - Packetise H.265 with AP and FU and reassemble it:
 //!   [`payload::h265::ap`], [`payload::h265::fu`],
 //!   [`payload::h265::reassemble`], `examples/h265_fu.rs`.
+//! - Follow one source and ignore a stray one: [`SourceSelector`].
 //! - Put packets back in order and skip a hole: [`ReorderBuffer`],
 //!   [`SeqValidity`], `examples/reorder_and_nack.rs`.
 //! - Ask for a retransmission: [`rtcp::GenericNack`], [`rtcp::NackFci`],
@@ -91,7 +92,8 @@
 //!
 //! RTP: the crate root ([`RtpPacket`], [`HeaderExtension`], the identifier
 //! types), [`rfc8285`] (feature `rfc8285`, extension elements), [`seq`]
-//! (Appendix A.1 sequence validity), [`reorder`] (the reorder buffer).
+//! (Appendix A.1 sequence validity), [`reorder`] (the reorder buffer), [`source`]
+//! (which SSRC a stream follows, with a new one on probation).
 //!
 //! RTCP: [`rtcp`] (reports, SDES, BYE, APP, feedback and compound packets,
 //! with its own error type).
@@ -136,6 +138,7 @@ pub mod reorder;
 pub mod rfc8285;
 pub mod rtcp;
 pub mod seq;
+pub mod source;
 
 pub use error::{Error, Result};
 pub use header::{
@@ -144,6 +147,7 @@ pub use header::{
 };
 pub use ids::{ExtendedSeqNo, SeqNo, Ssrc};
 pub use reorder::{ReorderBuffer, Skipped};
+pub use source::{Admit, SourceSelector};
 pub use seq::{
     MAX_DROPOUT, MAX_MISORDER, MAX_WILD_JUMP_U16, MIN_SEQUENTIAL, RTP_SEQ_MOD,
     RTP_SEQ_MOD_PLUS_ONE, SeqValidity, SeqVerdict,
