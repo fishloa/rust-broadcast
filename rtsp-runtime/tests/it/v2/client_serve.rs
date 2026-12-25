@@ -774,6 +774,44 @@ fn a_flood_of_requests_ends_the_connection_and_keeps_the_sessions() {
     assert_eq!(host.written().len(), MOST);
 }
 
+/// A server ends every session by its own TEARDOWN, all of them in one read. Each answer takes a session
+/// with it, and the room for those that are written already stays.
+#[test]
+fn every_session_can_be_ended_in_one_read() {
+    const SESSIONS: usize = 40;
+    let limits = limits()
+        .with_max_sessions(SESSIONS)
+        .with_max_unwritten_answers_per_session(1);
+    let config = ClientConfig::new(&uri(SERVER), limits, Rtsp2Timings::rfc7826()).unwrap();
+    let mut host = Host::new(config);
+    host.connect(Security::Plain);
+    let ids: Vec<_> = (0..SESSIONS).map(|n| format!("session-{n}")).collect();
+    for id in &ids {
+        host.ready(id, 1);
+    }
+    let teardown = |id: &String| {
+        let headers = format!("CSeq: 0\nSession: {id}\nTerminate-Reason: Server-Admin");
+        request("TEARDOWN", SERVER, &headers)
+    };
+    host.receive(ids.iter().map(teardown).collect::<Vec<_>>().concat());
+    assert!(host.client.is_connected());
+    assert_eq!(host.client.sessions().count(), 0);
+    // It is no more than there was before.
+    let options = request("OPTIONS", "*", "CSeq: 0");
+    host.receive(&options);
+    assert!(host.client.is_connected());
+    host.receive(&options);
+    assert!(!host.client.is_connected());
+    // And once all is polled, no more than the sessions there are.
+    host.events();
+    assert_eq!(host.written().len(), SESSIONS + 1 + 1);
+    host.connect(Security::Plain);
+    host.receive(&options);
+    assert!(host.client.is_connected());
+    host.receive(&options);
+    assert!(!host.client.is_connected());
+}
+
 /// What was not written to the last connection does not count on the next.
 #[test]
 fn a_new_connection_starts_with_no_answer_waiting() {

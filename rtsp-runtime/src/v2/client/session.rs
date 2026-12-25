@@ -47,6 +47,8 @@ pub(super) struct Schedule {
 pub(super) struct Entry {
     pub(super) startup: Startup,
     pub(super) id: Option<SessionToken>,
+    /// It was made over TLS, so what is about it goes over TLS (RFC 7826 §19.3.1).
+    pub(super) needs_tls: bool,
     /// Fixed by the first SETUP answer (RFC 7826 §10.5), or by an earlier answer that names one.
     pub(super) timeout: Option<Duration>,
     /// Good for the current connection only.
@@ -57,6 +59,9 @@ pub(super) struct Entry {
     alive_at: Option<Instant>,
     /// When each unanswered request was sent. They count until they fail.
     in_flight: BTreeMap<CSeq, Instant>,
+    /// When the last of the keep-alives was sent that the host could not read an answer to. They count
+    /// until one of them fails, or all are answered.
+    silent_at: Option<Instant>,
     /// When the client last tried to keep the session alive.
     tried_at: Option<Instant>,
     last_sent_at: Option<Instant>,
@@ -76,11 +81,13 @@ impl Entry {
         Self {
             startup,
             id: None,
+            needs_tls: false,
             timeout: None,
             pipeline: None,
             ledger: Ledger::new(),
             alive_at: None,
             in_flight: BTreeMap::new(),
+            silent_at: None,
             tried_at: None,
             last_sent_at: None,
             hold_until: None,
@@ -106,6 +113,22 @@ impl Entry {
         self.unannounced = false;
     }
 
+    pub(super) fn sent_silently(&mut self, now: Instant) {
+        self.silent_at = Some(now);
+        self.last_sent_at = Some(now);
+        self.unannounced = false;
+    }
+
+    /// The answer to a keep-alive of a run, sent at about `sent_at`.
+    pub(super) fn answered_silent(&mut self, success: bool, sent_at: Instant, run_ended: bool) {
+        if success {
+            self.alive_at = self.alive_at.max(Some(sent_at));
+        }
+        if !success || run_ended {
+            self.silent_at = None;
+        }
+    }
+
     pub(super) fn answered(&mut self, cseq: CSeq, success: bool) {
         let sent_at = self.in_flight.remove(&cseq);
         if success {
@@ -127,7 +150,8 @@ impl Entry {
             return self.last_sent_at;
         }
         let interval = self.timeout() / KEEPALIVE_FRACTION_DEN;
-        let alive_at = self.alive_at.max(self.in_flight.values().copied().max());
+        let in_flight = self.in_flight.values().copied().max();
+        let alive_at = self.alive_at.max(in_flight).max(self.silent_at);
         let due = match alive_at {
             Some(alive_at) => alive_at.checked_add(interval)?,
             None => self.last_sent_at?,
@@ -163,6 +187,7 @@ impl Entry {
     pub(super) fn disconnected(&mut self) {
         self.pipeline = None;
         self.in_flight.clear();
+        self.silent_at = None;
         self.unannounced = true;
         if self.id.is_none() {
             *self = Self::new(self.startup);

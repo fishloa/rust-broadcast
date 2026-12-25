@@ -1,6 +1,6 @@
 //! One session of the server.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use broadcast_core::stage::Instant;
 use url::Url;
@@ -8,8 +8,8 @@ use url::Url;
 use super::event::{ConnectionId, Requester, StreamHandle, Ticket};
 use crate::lex::scan;
 use crate::v2::{
-    AcceptRanges, MediaProperties, RangeFormat, Route, SessionState, SessionToken, Target,
-    TransportSpec,
+    AcceptRanges, CSeq, MediaProperties, RangeFormat, Route, RtpInfo, Scale, Security,
+    SessionEvent, SessionState, SessionToken, Target, TransportSpec,
 };
 use crate::{RTSP_DEFAULT_PORT, RTSPS_DEFAULT_PORT};
 
@@ -34,6 +34,14 @@ pub(super) fn canonical(uri: &Url) -> Url {
     uri
 }
 
+/// The streams that `rtp_info` names in a message about `request_uri`, in their [`canonical`] form
+/// (§18.45). `None` when one of the names leads nowhere.
+pub(super) fn named_in(rtp_info: &RtpInfo, request_uri: &Url) -> Option<BTreeSet<Url>> {
+    let streams = rtp_info.streams().iter();
+    let uris = streams.map(|stream| stream.resolve(request_uri).ok());
+    uris.map(|uri| Some(canonical(&uri?))).collect()
+}
+
 pub(super) struct Stream {
     pub(super) handle: StreamHandle,
     /// As in the SETUP, which is how `RTP-Info` has to name it (§18.45).
@@ -51,18 +59,32 @@ impl Stream {
     }
 }
 
+/// What a request about a PLAY needs of it.
+pub(super) struct Played {
+    pub(super) cseq: CSeq,
+    /// The format of the `Range` in the answer.
+    pub(super) format: RangeFormat,
+    pub(super) scale: Scale,
+}
+
 pub(super) struct Session {
     pub(super) token: SessionToken,
     pub(super) state: SessionState,
     pub(super) streams: Vec<Stream>,
     /// In its [`canonical`] form.
     pub(super) aggregate: Option<Url>,
+    /// The same as the host has it, to name the session by in a request to the client.
+    pub(super) control: Option<Url>,
     /// Who made it.
     pub(super) owner: Requester,
+    /// What protected the connection it was made over.
+    pub(super) security: Security,
     /// The connection it was made over, which may be gone.
     pub(super) made_on: ConnectionId,
     /// When the client showed last that it is there (§10.5).
     pub(super) heard_at: Instant,
+    /// When its time is up. `None` while it is not counted, and then it starts anew.
+    pub(super) due: Option<Instant>,
     /// The connection that named it last (§10.2).
     pub(super) connection: Option<ConnectionId>,
     /// The time formats the client can read, and those of the media.
@@ -71,6 +93,10 @@ pub(super) struct Session {
     pub(super) properties: MediaProperties,
     /// The format of the last `Range` in a PLAY.
     pub(super) play_format: Option<RangeFormat>,
+    /// The last PLAY that was carried out.
+    pub(super) played: Option<Played>,
+    /// Whether media went to the client since the time was last looked at.
+    pub(super) has_sent: bool,
     /// The binding of `Pipelined-Requests` that leads to it.
     pub(super) pipeline: Option<(ConnectionId, u64)>,
     /// The request in it that the host is working on. The next one waits (§12), whatever connection
@@ -84,6 +110,32 @@ pub(super) struct Session {
 }
 
 impl Session {
+    /// The URI that stands for the whole session: the aggregate control URI, or that of its only stream
+    /// (§13.3).
+    pub(super) fn control_uri(&self) -> Option<&Url> {
+        let first = || self.streams.first().map(|stream| &stream.uri);
+        self.control.as_ref().or_else(first)
+    }
+
+    pub(super) fn apply(&mut self, event: SessionEvent) {
+        if let Ok(next) = self.state.on_event(self.streams.len(), event) {
+            self.state = next.state();
+        }
+    }
+
+    /// Whether media went out since the last call that says something of the client: the session plays,
+    /// and all of it goes over connections that are there. One stream over UDP goes on without it.
+    pub(super) fn take_media(&mut self) -> bool {
+        let is_carried = self.streams.iter().all(|stream| stream.carrier.is_some());
+        core::mem::take(&mut self.has_sent) && is_carried && self.state == SessionState::Play
+    }
+
+    /// Whether `rtp_info` names no stream but those of the session.
+    pub(super) fn has_all_in(&self, rtp_info: &RtpInfo, request_uri: &Url) -> bool {
+        let named = named_in(rtp_info, request_uri);
+        named.is_some_and(|named| named.iter().all(|uri| self.stream(uri).is_some()))
+    }
+
     pub(super) fn stream(&self, uri: &Url) -> Option<&Stream> {
         self.streams.iter().find(|stream| stream.place == *uri)
     }

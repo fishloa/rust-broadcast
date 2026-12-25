@@ -120,6 +120,21 @@ pub struct RtpInfoEntry {
     pub rtptime: Option<u32>,
 }
 
+impl RtpInfoEntry {
+    pub(crate) fn read(response: &rtsp_types::Response<Vec<u8>>) -> Vec<Self> {
+        let infos = response.typed_header::<headers::RtpInfos>().ok().flatten();
+        let Some(headers::RtpInfos::V1(list)) = infos.and_then(|i| i.try_into_v1().ok()) else {
+            return Vec::new();
+        };
+        let entries = list.into_iter().map(|i| Self {
+            uri: i.uri.to_string(),
+            seq: i.seq,
+            rtptime: i.rtptime,
+        });
+        entries.collect()
+    }
+}
+
 /// An event produced by [`ClientSession::handle_data`].
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -839,23 +854,7 @@ impl ClientSession {
                 }
 
                 if pending.method == Method::Play && status.is_success() {
-                    self.rtp_info = response
-                        .typed_header::<headers::RtpInfos>()
-                        .ok()
-                        .flatten()
-                        .and_then(|infos| infos.try_into_v1().ok())
-                        .map(|infos| match infos {
-                            headers::RtpInfos::V1(list) => list
-                                .into_iter()
-                                .map(|i| RtpInfoEntry {
-                                    uri: i.uri.to_string(),
-                                    seq: i.seq,
-                                    rtptime: i.rtptime,
-                                })
-                                .collect(),
-                            _ => Vec::new(),
-                        })
-                        .unwrap_or_default();
+                    self.rtp_info = RtpInfoEntry::read(&response);
                 }
 
                 self.redirect_location = status

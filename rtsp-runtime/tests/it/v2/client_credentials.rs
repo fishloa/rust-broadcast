@@ -110,18 +110,13 @@ fn basic_goes_over_tls() {
 #[test]
 fn basic_learnt_over_tls_stays_there() {
     let mut host = host(Security::Tls);
-    let session = host.ready("abcdefgh", 1);
     describe(&mut host);
     let cseq = host.sent_one().cseq();
     host.answer(cseq, 401, BASIC);
     assert!(host.sent_one().header("Authorization").is_some());
     host.client.on_closed().unwrap();
     host.connect(Security::Plain);
-    let keep_alive = host.sent_one();
-    assert_eq!(keep_alive.header("Authorization"), None);
-    host.client
-        .play(session, &uri(SERVER), PlayRequest::new(), host.now)
-        .unwrap();
+    describe(&mut host);
     assert_eq!(host.sent_one().header("Authorization"), None);
 }
 
@@ -359,5 +354,116 @@ fn an_rtsps_server_needs_tls() {
             matches!(config, Err(ClientError::NotAnRtspUri)),
             "{not_rtsp}"
         );
+    }
+}
+
+#[test]
+fn a_challenge_of_an_earlier_connection_is_answered_from_the_first_request() {
+    let digest = DIGEST.split_once(": ").unwrap().1;
+    let basic = BASIC.split_once(": ").unwrap().1;
+    for (challenge, security, is_sent) in [
+        (digest, Security::Plain, true),
+        (basic, Security::Tls, true),
+        (basic, Security::Plain, false),
+    ] {
+        let mut host = Host::new(config(SERVER));
+        host.client
+            .set_credentials_for(Credentials::new(USER, PASSWORD), challenge)
+            .unwrap();
+        host.connect(security);
+        describe(&mut host);
+        let first = host.sent_one();
+        let has = first.header("Authorization").is_some();
+        assert_eq!(has, is_sent, "{challenge} over {security}");
+    }
+}
+
+#[test]
+fn credentials_that_cannot_answer_the_earlier_challenge_are_set_all_the_same() {
+    let mut host = Host::new(config(SERVER));
+    let refused = host
+        .client
+        .set_credentials_for(Credentials::new(USER, PASSWORD), "Negotiate");
+    assert!(
+        matches!(refused, Err(ClientError::Engine(_))),
+        "{refused:?}"
+    );
+    host.connect(Security::Plain);
+    describe(&mut host);
+    let first = host.sent_one();
+    assert_eq!(first.header("Authorization"), None);
+    host.answer(first.cseq(), 401, DIGEST);
+    assert!(host.sent_one().header("Authorization").is_some());
+}
+
+// --- `qop=auth-int` (RFC 7616 §3.4.3, §3.4.4) ---------------------------------
+
+const ORACLE_AUTH: &str = "7001798096d6db7e64c2bfb07d2fe2e3913edecb9be534ec08965c57e4574c81";
+const ORACLE_AUTH_INT: &str = "02a50727473a8f4a62c83a9810259939e1ded53c032339421345443ea46e5cc2";
+
+fn sha256(data: &[u8]) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(data);
+    digest.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// The `response` of RFC 7616 §3.4.1 for SHA-256, written from its text and not with the crate that the
+/// client uses.
+fn expected_response(sent: &super::host::Sent, qop: &str, nc: &str, cnonce: &str) -> String {
+    let secret = sha256(format!("{USER}:r:{PASSWORD}").as_bytes());
+    let mut request = format!("{}:{}", sent.method, sent.uri);
+    if qop == "auth-int" {
+        request.push_str(&format!(":{}", sha256(&sent.body)));
+    }
+    let request = sha256(request.as_bytes());
+    sha256(format!("{secret}:n1:{nc}:{cnonce}:{qop}:{request}").as_bytes())
+}
+
+fn field<'a>(value: &'a str, name: &str) -> &'a str {
+    let fields = value.trim_start_matches("Digest ").split(',');
+    let mut pairs = fields.filter_map(|field| field.trim().split_once('='));
+    let (_, value) = pairs.find(|(found, _)| *found == name).expect(name);
+    value.trim_matches('"')
+}
+
+/// The oracle against values made with python's `hashlib`.
+#[test]
+fn the_oracle_of_the_digest_is_right() {
+    let sent = super::host::Sent {
+        method: "SET_PARAMETER".to_owned(),
+        uri: SERVER.to_owned(),
+        headers: Vec::new(),
+        body: b"volume: 3\r\n".to_vec(),
+    };
+    let response = |qop| expected_response(&sent, qop, "00000001", "c1");
+    assert_eq!(response("auth"), ORACLE_AUTH);
+    assert_eq!(response("auth-int"), ORACLE_AUTH_INT);
+}
+
+/// The body of a request goes into the digest when the server offers nothing but `auth-int`.
+#[test]
+fn auth_int_covers_the_body() {
+    use rtsp_runtime::v2::{ParameterRequest, TextParameter, TextParameters};
+    let volume = TextParameter::new("volume".try_into().unwrap(), "3").unwrap();
+    let bodies = [TextParameters::new([volume]), TextParameters::default()];
+    for (offer, qop) in [("auth-int", "auth-int"), ("auth,auth-int", "auth")] {
+        for body in &bodies {
+            let mut host = host(Security::Plain);
+            let request = ParameterRequest::new().with_parameters(body);
+            host.client
+                .set_parameter(None, &uri(SERVER), request, host.now)
+                .unwrap();
+            let cseq = host.sent_one().cseq();
+            let challenge = format!(
+                "WWW-Authenticate: Digest realm=\"r\", nonce=\"n1\", algorithm=SHA-256, qop=\"{offer}\""
+            );
+            host.answer(cseq, 401, &challenge);
+            let again = host.sent_one();
+            assert_eq!(again.body, body.to_string().into_bytes());
+            let value = again.header("Authorization").unwrap();
+            assert_eq!(field(value, "qop"), qop);
+            let wanted = expected_response(&again, qop, field(value, "nc"), field(value, "cnonce"));
+            assert_eq!(field(value, "response"), wanted, "{offer} {body}");
+        }
     }
 }

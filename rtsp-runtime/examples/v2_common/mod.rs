@@ -63,9 +63,19 @@ pub(crate) fn ticket(event: &ServerEvent) -> Option<Ticket> {
         | ServerEvent::Play { request, .. }
         | ServerEvent::PlayRefused { request, .. }
         | ServerEvent::Pause { request, .. }
-        | ServerEvent::GetParameter { request, .. } => Some(*request),
+        | ServerEvent::GetParameter { request, .. }
+        | ServerEvent::SetParameter { request, .. } => Some(*request),
         _ => None,
     }
+}
+
+/// The tone never ends, and what is played is gone.
+pub(crate) fn live() -> MediaProperties {
+    MediaProperties::new(
+        RandomAccess::NoSeeking,
+        ContentModification::TimeProgressing,
+        Retention::TimeDuration(Decimal::ZERO),
+    )
 }
 
 /// What the media has to say to a request.
@@ -73,7 +83,6 @@ pub(crate) fn answer(event: &ServerEvent, played: Duration) -> Result<ServerAnsw
     use rtsp_runtime::v2::HeaderName;
 
     let here = TimeRange::Npt(Interval::From(NptTime::at(played)?));
-    // The tone never ends, and what is played is gone.
     let media = MediaRange::new([here.clone()]);
     let error = |status| Ok(ErrorAnswer::new(status)?.into());
     match event {
@@ -108,13 +117,8 @@ pub(crate) fn answer(event: &ServerEvent, played: Duration) -> Result<ServerAnsw
             let Some(offer) = offers.iter().find(is_inside) else {
                 return error(StatusCode::UnsupportedTransport);
             };
-            let live = MediaProperties::new(
-                RandomAccess::NoSeeking,
-                ContentModification::TimeProgressing,
-                Retention::TimeDuration(Decimal::ZERO),
-            );
             let transport = offer.clone().with_ssrc([u32::from_be_bytes(*b"TONE")]);
-            let answer = SetupAnswer::new(transport, formats, live, MediaExtent::Now(media))?;
+            let answer = SetupAnswer::new(transport, formats, live(), MediaExtent::Now(media))?;
             Ok(answer.with_aggregate(uri.join("/tone/")?).into())
         }
         ServerEvent::Play { .. } => {
@@ -122,6 +126,17 @@ pub(crate) fn answer(event: &ServerEvent, played: Duration) -> Result<ServerAnsw
         }
         ServerEvent::PlayRefused { .. } => Ok(Position::new(here, media)?.into()),
         ServerEvent::Pause { .. } => Ok(PauseAnswer::new(here, MediaExtent::Now(media))?.into()),
+        // The tone has no parameters.
+        ServerEvent::SetParameter { parameters, .. } => {
+            let names = parameters
+                .entries()
+                .iter()
+                .map(|entry| entry.name().clone());
+            Ok(ErrorAnswer::parameters_not_understood(names)?.into())
+        }
+        ServerEvent::GetParameter { parameters, .. } if !parameters.is_empty() => {
+            Ok(ErrorAnswer::parameters_not_understood(parameters.iter().cloned())?.into())
+        }
         ServerEvent::GetParameter { queries, .. } => {
             let is_known = |query| matches!(query, &HeaderName::MediaRange | &HeaderName::Range);
             if !queries.iter().all(is_known) {

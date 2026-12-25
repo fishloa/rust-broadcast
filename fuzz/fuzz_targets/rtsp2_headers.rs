@@ -3,7 +3,8 @@
 use broadcast_core::Profile;
 use libfuzzer_sys::fuzz_target;
 use rtsp_runtime::v2::{
-    AcceptRanges, CSeq, Connection, Date, HeaderError, HeaderLimits, MediaProperties, MediaRange,
+    AcceptRanges, CSeq, Connection, Date, HeaderError, HeaderLimits, IfMatch,
+    IfModifiedSince, IfNoneMatch, LastModified, MessageTag, MediaProperties, MediaRange,
     NotifyReason, OfferEntry, Parsed, PipelineId, ProxySupported, Reading, RequestStatus, Require,
     RetryAfter, RtpInfo, Scale, SeekStyle, Session, Speed, Supported, TerminateReason, TimeRange,
     Timestamp, TransportAnswer, TransportOffer, Unsupported,
@@ -43,7 +44,7 @@ fuzz_target!(|data: &[u8]| {
     let limits = HeaderLimits::for_profile(Profile::Server).with_max_value_bytes(usize::MAX);
     macro_rules! pick {
         ($($index:literal => $ty:ident),+ $(,)?) => {
-            match pick % 24 {
+            match pick % 29 {
                 $($index => check(value, |_| false, |v, r| $ty::parse(v, &limits, r)),)+
                 _ => check(
                     value,
@@ -79,5 +80,10 @@ fuzz_target!(|data: &[u8]| {
         20 => TransportAnswer,
         21 => Unsupported,
         22 => RtpInfo,
+        23 => IfMatch,
+        24 => IfNoneMatch,
+        25 => IfModifiedSince,
+        26 => LastModified,
+        27 => MessageTag,
     );
 });

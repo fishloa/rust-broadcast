@@ -78,8 +78,10 @@ Both engines are sans-IO and follow [API-CONVENTIONS](../API-CONVENTIONS.md): cl
   Inputs: `on_accept(conn, peer, security, now)`, `on_data(conn, bytes, now)`, `on_closed(conn, now)`. `security` is
   there because Basic and Bearer may come over TLS only (§19.1). The host names connections; sessions and streams have
   handles of the server's, so that the identifier on the wire, which is a secret, is in no event. Each question says who
-  asks (`Requester`: the peer, and the user if there is a verifier). A URI in an event hides its query in `Debug`, because
-  a signed URL has its signature there.
+  asks (`Requester`: the peer, and the user if there is a verifier). No `Debug` output of either engine prints a message
+  body, a media payload, the value of a parameter or a session identifier, only how long it is. A URI hides its user
+  information and its query, because a signed URL has its signature there. `debug_output` prints every public type that
+  can hold one of these, and fails for a new one that is not in its table.
 - The server answers protocol questions itself. For DESCRIBE, SETUP, PLAY, PAUSE and parameters it emits an event with a
   request handle, and the host replies through typed answers (`SetupAnswer`, `PlayAnswer`, ...). Their constructors take
   the headers the RFC makes mandatory, so an answer without them cannot be built. What depends on the session or the
@@ -159,6 +161,31 @@ defines as "use 1.0".
   client reports in its own way; the verdict never depends on them, nor on how the bytes were cut. No more than
   `max_inbound_bytes` are looked at. Once there is an outcome every call is `Over`.
 
+### As built (PR 8)
+
+`broadcast-client` feature `rtsp2` (off by default; turns on `rtsp-runtime/rtsp2`) adds `Config::rtsp_version`, an
+`RtspVersionPolicy` (`Rtsp1Only` the default, `Rtsp2Preferred`, `Rtsp2Only`). The design of the client side is in
+[`docs/broadcast-client/DESIGN.md`](../broadcast-client/DESIGN.md) (BC-4b).
+
+- **Downgrade.** `V1` continues on the same connection with a 1.0 `ClientSession` started at `next_cseq` and fed the
+  `leftover` bytes; `NoAnswer` closes and one new connection is 1.0 without a probe. Both are reported in
+  `Event::RtspVersion` with the reason, `Rtsp2Only` turns them into `ErrorKind::RtspVersionUnavailable` (fatal for an
+  answer, retried by the reconnect rules for `NoAnswer`).
+- **Memory.** What a server answered is kept for that server (scheme, host, port), until a connection to it fails before
+  a sample. `NoAnswer` is not kept, since silence proves nothing: the next reconnect probes again, at the price of one more
+  connection for each reconnect to a server such as mediamtx. The written rule is in `broadcast_client::rtsp_version`.
+- **Reuse.** One engine per connection, sequential startup. Track selection, SETUP channels, the depacketiser, the
+  aligner and the timers are the 1.0 source's; only the requests and the reading of answers differ. RTP-Info is matched
+  by the resolved stream URI. REDIRECT is never followed, it ends the pull with `ErrorKind::RtspRedirected`.
+- **Changes in this crate.** `Answer::www_authenticate()` (the challenge of a 401), needed to ask the host for
+  credentials with the one 401 flow of the client; `Client::set_credentials_for()`, which answers a challenge of an earlier
+  connection, for a server that closes after each 401; `Answer::rtp_info_1_0()`, the RTP-Info of RFC 2326 that GStreamer's
+  server writes in 2.0.
+- **Evidence.** Against GStreamer's server, H.264+AAC and H.265+AAC give the same stamps within a track, sizes, key flags
+  and payload hashes over 1.0 and 2.0, and the same placement of the tracks (`AvSync::RtpInfo`) to one tick of the audio track,
+  which is the rounding of their offset: every run starts at random RTP timestamps; Digest plays in 2.0 and wrong credentials end as in 1.0. Against mediamtx, which closes the connection on a 2.0
+  request, `Rtsp2Preferred` plays in 1.0 and asks again on a reconnect, `Rtsp2Only` ends in the typed error.
+
 ## 3. State machine
 
 One pure function implements App. B, called by the server to decide and by the client to predict (App. B reads the client
@@ -222,25 +249,48 @@ again whose session is gone, or a SETUP that would now arrive behind such a TEAR
 - A request that comes again is another request (§10.1 forbids repeating one): a second TEARDOWN is a 454.
 - The answers bypass the client's own request queue and its cap. Those the host has not polled are capped by
   `Rtsp2Limits::max_unwritten_answers_per_session`, preset to the 10 per session that §10.2 recommends as the most outstanding
-  requests, and as many for none. One more ends the connection and keeps the sessions. Dropping a request instead would
+  requests, and as many for none. A session that an answer has ended keeps its share until all are polled, so that a
+  server can end every session by its own TEARDOWN in one go. One more ends the connection and keeps the sessions. Dropping a request instead would
   leave the server without an answer, and holding it back would hold back the answers behind it.
 - A server that ends a session while the rest of its pipeline is on the way begins another for it, because the binding of
   §18.33 went with the session. The client tears that one down.
 
 **Liveness (§10.5).** The client sends SET_PARAMETER with no body, which every server must support, at half the session
 timeout as today. If a server refuses it, the engine sends OPTIONS with `Session` at once and from then on. It waits
-longer only when a 503 has `Retry-After` (§17.5.4). The server refreshes a session on any request naming it and on
-interleaved RTCP; the host reports UDP RTCP through `mark_alive`. Until PR 6 the host ends silent sessions: `last_heard`
-tells the time and `forget` ends one. On expiry the server removes the session and emits an
-event. Ending a live but idle session is policy, so it is a host call, `terminate(session, reason)`. A changed `timeout`
-in an established session is ignored and reported; the first one named is taken from whichever answer has it.
+longer only when a 503 has `Retry-After` (§17.5.4). A changed `timeout` in an established session is ignored and
+reported; the first one named is taken from whichever answer has it. Ending a live but idle session is policy, so it is
+a host call of the server, `terminate(session, reason)`.
+
+*When a session of the server ends by itself.* At the last sign of life plus the timeout of the SETUP answer (60 seconds
+without one) plus the caller's `session_grace`, which is zero in the preset, since the RFC has none. The session is gone
+and the host gets `SessionEnded` with `TimedOut`. The client is not told, and its next request gets 454: the TEARDOWN
+with `Session-Timeout` of §13.7.2 is for a session that is kept alive and does nothing.
+
+- Signs of life are those of §10.5: any request that names the session, whatever becomes of it, from the moment it
+  arrives and not when its turn comes; RTCP on the RTCP channel of an interleaved stream; and what the host reports with
+  `mark_alive`, for UDP. Not RTP from the client, a DESCRIBE, a request that is refused by its head, or an answer to a
+  request of the server.
+- **Media that goes out inside the connection stands in for a sign of life**, if every stream of the session goes that way.
+  §10.5 also has "any other used media-transport protocol capable of indicating liveness", and TCP is one as long as
+  something is sent: it fails when nobody takes it. The engine sees only what it is given to send, so when the time of a
+  session is up and `send_rtp` was used since the last look, the time starts anew, and otherwise the session ends. A host
+  that sends nothing has no TCP to tell it anything, and gets no exemption. Nor does a session with one stream over UDP:
+  the silent interleaved stream beside it says nothing of an address that may have nobody behind it any more.
+- What only the host can see is that TCP fails: it has to close a connection that takes no data, or a client that has gone
+  keeps its session for as long as there is media. `examples/v2_server.rs` does so by the bytes that wait.
+- When the end of all the media is told, or the connection of the media ends, media that went out until then counts once
+  more, so that the client has a whole timeout for what it does next.
+- Our own client needs none of this: it sends its keep-alive at half the timeout while it plays over TCP too.
+- The time does not count while the server itself keeps the client waiting: while the host has a question of the session,
+  and beyond the timeout when there is input behind a full queue that was not looked at, which may hold a sign of life.
+- Whenever the time begins to count again it starts anew.
 
 *What the client counts as a sign of life.* The RFC says two things: §13.3 and §10.5 have any request with the `Session`
 header count, §13.8 and §13.9 say the timer has been updated when the answer is 200. The client takes the narrower
 reading, since being wrong costs one small request, and the other way round costs the session: a request counts from
 when it was sent, for as long as it is unanswered or once it has succeeded, and not once it has failed. (The server side
-takes the wider one.) An answer is never a sign of life itself. A keep-alive that failed is tried again after a quarter
-of the timeout, which is once more before the timeout.
+takes the wider one, as said above.) An answer is never a sign of life itself. A keep-alive that failed is tried again
+after a quarter of the timeout, which is once more before the timeout.
 
 *Its URI.* §13.1 wants "the media or the aggregated control URI". That is the aggregate once a PLAY or PAUSE with it has
 succeeded, else the first stream of the session that no TEARDOWN is taking away.
@@ -329,14 +379,14 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   that session. One is let go on at a time, first come first served, so that each is looked at twice at most, however
   many wait. Every request that waits gets a 100 at five seconds and every five after (§10.4), not only the first, because
   a client counts its ten seconds for each; but none while the host has not yet taken what was written before.
-- **Responses behind a full queue (PR 6).** Responses to our own requests bypass the queue, or both sides could deadlock
+- **Responses behind a full queue.** Responses to our own requests bypass the queue, or both sides could deadlock
   (§10.2). When the queue is full the engine scans past the requests that are not taken up yet, by their
-  `Content-Length`, takes the responses out from between them, and leaves the requests where they are. It does so up to
-  `max_inbound_bytes`, and only there does the reading stop. `StopReading` and `max_queued_requests` are defined for that
-  already: the first is about bytes, the second about requests that are taken up, and neither changes its meaning.
+  `Content-Length`, takes the responses out from between them, and leaves the requests and frames where they are. It does
+  so up to `max_inbound_bytes`, and only there does the reading stop. The time an answer has does not count while it is
+  stopped, since none can come, up to `response_limit`.
 - **Admission.** Everything that decides whether a request is let in is in its head: `CSeq`, the URI, `Timestamp` and the
   credentials. So the engine decides when the head is complete, and passes over the body of a request it refuses without
-  keeping it. A stranger can make it hold one head. No verifier here needs the body: `qop=auth-int` is not offered.
+  keeping it. A stranger can make it hold one head. No verifier here needs the body: they do not offer `qop=auth-int`.
 - **Where a message ends.** A proxy in front of the server may read the same bytes. So the server takes CRLF only as a
   line end (§5), and answers a head with another one, with a line that is no header, or with a `Content-Length` that is
   repeated or no plain number, with 400 and closes. Any other fault is answered and the connection goes on (§10.3).
@@ -346,14 +396,63 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
 - **Reconnect (§10.4).** Unanswered requests are returned to the caller as lost, never resent by the engine. On a new
   connection the engine sends one keep-alive per session, so the server learns which connection to use.
 - **Server requests** go to the connection that last carried the session. With none, the call fails and nothing is
-  queued (§10.2).
+  queued (§10.2), nor when the client has said `Connection: close`. `notify` sends PLAY_NOTIFY, `redirect` and
+  `redirect_connection` REDIRECT, `terminate` and `terminate_connection` TEARDOWN. The constructors of what they send take
+  what the RFC makes mandatory (§13.5.1 to §13.5.3, §13.10); what depends on the session is checked when it is sent: the
+  state, the time format, that `RTP-Info` names every stream it is about, and `Media-Range` and `Media-Properties` for
+  time-progressing media. The engine adds the `Request-Status` number of the last PLAY that succeeded and a scale other
+  than 1. OPTIONS, GET_PARAMETER and SET_PARAMETER to a client are optional (Table 7), and there is no use for them here.
+- **Their answers** are paired by number on the connection the request went to, and each request has exactly one outcome,
+  `Answered` with the status or `Unanswered`. No answer within `response_timeout` (§10.4), from when the host took the
+  request out to write it, is `Unanswered`, and the
+  connection goes on: closing it would hurt its other sessions, so that is the host's. A 100 gives a PLAY_NOTIFY its whole
+  time again, and no other request. Whatever a client does, `response_limit` from when the request was sent is the end:
+  interim answers do not move it, nor does a host that never writes the request, nor a client that asks so much that the reading is stopped nearly all the time,
+  which would put a REDIRECT off for ever otherwise. The RFC has no number for it; the preset has the 60 seconds after
+  which §18.49 lets a server give up a session. An answer that is late, comes twice or
+  has a wrong number is `Damage`. One in RTSP/1.0 is taken, and reported, because GStreamer has no other.
+- **What the answers change.** A TEARDOWN has ended the session when it is sent, whatever the client says. An immediate
+  REDIRECT ends it with the 2xx (§13.10), and also without an answer, as §13.10 allows "against misbehaving clients"; a
+  client that says no keeps it, and so does one that uses it over another connection by then. A REDIRECT that the host has
+  not taken out by `response_limit` was never sent, so it is taken back (`NotWritten`) and ends nothing. One with a `time` changes
+  nothing: the client tears down when the time has come, and a host that wants to be sure calls `terminate` then. The
+  same holds for a whole connection, which the server closes when the client has answered, or did not in time. Its
+  sessions are the ones it controls and those that a request names which was received on it and still waits (§13.7.2:
+  "all sessions and pending requests being managed via the connection"). After a `TEARDOWN *` nothing the client asks is
+  answered, and a session it names there ends too.
+- **How many** requests may be unanswered is the caller's, for a session and, from that, for a connection. A TEARDOWN
+  has as many places of its own and is never refused, so that a session of a client that answers nothing, or puts every
+  notice off, can still be ended. One more than that gives up the oldest TEARDOWN (`NoAnswer::Displaced`): its session is
+  over whatever the client says.
+- **Over TLS or not at all (§19.3.1).** What is about a session that was made over TLS is only sent over TLS. When its
+  client used it last over a connection without, the call fails as it does without a connection. A request for a whole
+  connection is about each of its sessions, so without TLS it fails as soon as one of them was made over TLS
+  (`NeedsTls`, which names it). It cannot be about the others only: `*` has no way to say so, and the client ends all it
+  has there. The host can `forget` that session, or `disconnect`. The client in turn takes no connection without TLS
+  while it has a session made over TLS, whatever the scheme of its server.
 - **Bodies (§5.3, §9.2).** We always send `Content-Type` and `Content-Length` with a body. A server answers 415 to an
-  unsupported parameter format, discards an unexpected body, and handles `text/parameters` (App. F).
-- **Feature tags (§11).** An unknown `Require` tag gets 551 with `Unsupported`, and `Supported` is answered whenever it is
-  received. The server accepts and advertises `play.basic` from PR 6, when the playback
-  side is complete. Until then a client that requires it, as App. A.1 to A.3 do, gets 551 with `Unsupported: play.basic`,
-  unless the host names the feature itself. `play.scale`, `play.speed` and `setup.rtp.rtcp.mux` are offered
-  only when the host adds them. The client sends `Supported`, not `Require: play.basic`, because GStreamer refuses it.
+  unsupported parameter format, a missing `Content-Type` or a `Content-Encoding` (§18.15), and discards an unexpected
+  body.
+- **`text/parameters` (App. F)** is a codec of its own, `TextParameters`, with the caller's `ParameterLimits`. The server
+  reads it strictly (400 for a broken body, 413 for one over the limits) and the client best effort. White space around a
+  value is no part of it: the RFC's own examples have a space behind the colon. The host knows the parameters, so
+  GET_PARAMETER and SET_PARAMETER with a body are questions. The answer to the one has a value for every name, and none
+  else; the other succeeds without a body, for all parameters or for none. 451 and 458 list the parameters that are wrong
+  in the same format, and no other body goes out (§13.9: "Otherwise, a body MUST NOT be returned").
+- **Feature tags (§11).** An unknown `Require` tag gets 551 with `Unsupported`, and `Supported` is answered whenever it
+  is received. The server always accepts and advertises `play.basic`, which App. A.1 to A.3 require. `play.scale`,
+  `play.speed` and `setup.rtp.rtcp.mux` are offered only when the host adds them. The client sends `Supported`, not
+  `Require: play.basic`, because GStreamer refuses it.
+- **Conditional requests (§18.24 to §18.27).** The host says in its answer which version of the presentation it is about
+  (`Validators`: `MTag` and `Last-Modified`), and the engine compares it with the `If-*` headers of the DESCRIBE, SETUP or
+  GET_PARAMETER: a success goes out, or a 304 or 412 in its place. An answer that is no success stays as it is. A SETUP
+  that fails this way has changed nothing, and the host is told to undo its own part (`Cancelled`); one that wants to
+  know before it prepares anything asks `Conditions::unmet`. Without a date in the answer nothing counts as unmodified,
+  because a 200 is always right and a 304 is not. A `Last-Modified` later than the message becomes its `Date`, and is left
+  out when the server has no clock. `If-Modified-Since` in a GET_PARAMETER is where the RFC differs with itself: the
+  second table of §18 allows it, and §18.25 says what it does for DESCRIBE and SETUP only. So the host gets it in the
+  `Conditions`, and the engine sends no 304 for it. Beside an `If-None-Match` that matches it counts as in every method,
+  because §18.26 names none: with a date before the last change the request is carried out. The client takes no weak tag for a SETUP (§16.1.3), and one of the two tag headers.
 - **Destinations (§18.54, §21.2.1).** A unicast `dest_addr` host other than the connection's peer gets 463. There is no
   override, and one such specification is enough, whatever else is offered: §18.54 says MUST. A multicast specification
   has to name a group, or gets 463 as well. Whether the media may go to that group the host decides: App. A.6 has the
@@ -372,7 +471,7 @@ The caps are `v2::HeaderLimits` (value bytes, list elements, parameters), a valu
   itself. For clients that do not, each preset has room for twice as many sessions as connections.
 - **Authentication (§19.1).** The 2.0 client refuses to send Basic credentials on a connection the host has not marked as
   TLS. The count of a Digest nonce goes on across the retries of a pipeline and when the server comes back to a nonce.
-  `qop=auth-int` is not answered: `http-auth` 0.1.10 computes it wrongly (RFC 7616 §3.4.3).
+  A server that offers nothing but `qop=auth-int` gets it over the body of the request (RFC 7616 §3.4.3).
 - **Media.** `Event::Media` names the session and stream that had the channel when the frame arrived; by the time the
   host reads the event the channel may be another's.
 - **End of a connection.** `Action::Close` is given out only after the last event has been read, so a host that stops
@@ -388,7 +487,7 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 | Left out | Reason |
 |---|---|
 | Proxy role (§15), `Via`, `Proxy-Require` (§18.37: its tags are for proxies, never for an endpoint), proxy TLS and `Accept-Credentials`, `Connection-Credentials`, 470 to 472 (§19.3) | We are an endpoint. As a server we still echo `Proxy-Supported` (§18.38) |
-| Caching (§16) and conditional requests (`If-*`, `MTag`) | No cache in the workspace; optional for an endpoint |
+| Caching (§16): `Cache-Control`, `Expires` | No cache in the workspace; optional for an endpoint. Conditional requests are in |
 | SAVP, SAVPF and MIKEY (App. C.1.4) | No SRTP playback in the workspace and no peer. **§21.2.2 requires both of agents that support RTP, so we would not be fully conforming, and the README must say so.** Such specs are ignored or get 461 |
 | RTP over its own TCP connections (App. C.2.2) | Needs RFC 4571 framing and has no known user. Ignored or 461 |
 | Executing Scale and Speed | The host's job; the headers are typed and passed through |
@@ -396,17 +495,63 @@ and RTP/AVPF, interleaved, over UDP and multicast (signalling only, since the ho
 | RTSP over UDP, `rtspu` | Undefined in 2.0; 501 (§4.2) |
 | Tokio adapter for 2.0 | `broadcast-client` drives the sans-IO engine; add one when a user needs it |
 
+### What `play.basic` stands for
+
+§11.1 gives the tag to an implementation of everything that is normative for the setup and control of playback, without a
+list. This is ours for the server: what it does, and the test that would fail without it (in `tests/it/v2/`, and in
+`server_requests` where no file is named). Appendices count only where a main section requires them.
+
+| Section | What the server does | Test |
+|---|---|---|
+| §4.1, §17.5.6 | 505 for another major version | `server_requests`: `another_version_is_505_and_the_connection_goes_on`, `a_version_of_the_same_major_number_is_served` |
+| §4.2 | Host mandatory, default ports, `rtspu` is 501, literal IPv6 | `a_request_that_is_wrong_and_whole_does_not_end_the_connection`, `a_port_that_is_the_schemes_own_may_be_left_out`; `server_security`: `an_ipv6_client_is_known_by_its_address` |
+| §4.3, §21.1 | Random session identifiers | `server_security`: `identifiers_have_128_random_bits_and_come_from_the_server_only` |
+| §4.4 | Every time format, `Accept-Ranges` on 456 | `appendix`, `syntax`; `server_requests`: `the_time_format_of_a_play` |
+| §4.6, §16.1, §17.3.5, §17.4.11, §18.24 to §18.27, §18.31 | Conditional requests | `server_conditions`, all |
+| §5.1, §5.2, §8.2 | Empty lines skipped, repeated lists joined, folding, unknown headers ignored | `empty_lines_between_messages_are_ignored`, `a_header_may_be_folded_and_have_space_before_its_colon`, `a_header_that_may_be_there_once_is_refused_twice` |
+| §5.3, §5.4, §9.2 | `Content-Length` and `Content-Type` with a body, none where none belongs | `a_body_where_none_belongs_is_discarded`; `server_security`: `heads_and_bodies_have_their_size` |
+| §10.1 | Nothing is sent again | `server_asks`: `a_request_without_a_connection_is_never_sent` |
+| §10.2 | Sessions over any connection, one at a time; requests both ways at once, answered in any order | `server_connections`: `a_session_goes_on_over_a_second_connection_when_the_first_is_gone`; `server_asks`: `a_request_goes_to_the_connection_that_was_used_last`, `answers_come_in_any_order`, `answers_are_found_behind_a_full_queue`; `server_pair` |
+| §10.3, §10.4 | When a connection is closed; 100 every five seconds, then a final answer | `server_connections`: `a_connection_with_a_session_is_never_idle_and_one_without_ends`, `a_100_goes_out_every_five_seconds_for_each_request_that_waits` |
+| §10.5, §18.49 | The timeout, told in SETUP only, and SET_PARAMETER as keep-alive | `server_expiry`, all; `server_requests`: `a_session_timeout_is_told_in_setup_only` |
+| §11, §13.1, §18.43, §18.51 | `Public`, `Supported`, 551 with `Unsupported` | `options_about_the_server_and_about_a_resource`, `the_common_headers`; `server_appendix`: `play_basic_is_always_there` |
+| §12, §18.33 | Requests in order; `Pipelined-Requests` | `server_connections`: `answers_come_in_the_order_of_the_requests_while_the_host_takes_its_time`, `a_pipeline_is_bound_by_the_setup_that_makes_the_session` |
+| §13.2 | DESCRIBE | `what_the_host_sees_of_a_describe` |
+| §13.3 | SETUP: mandatory headers, 459, change of a transport | `an_answer_without_its_mandatory_headers_cannot_be_built`, `a_setup_without_a_common_time_format`; `server_state`: `a_session_without_an_aggregate_takes_one_stream`, `a_transport_may_change_while_playing_if_the_host_does_that` |
+| §13.4, §13.6, App. B | PLAY and PAUSE in every state, with the position on errors | `server_state`: `every_row_of_the_state_tables_and_every_gap_in_them`; `an_error_to_a_play_has_the_position_of_the_host` |
+| §13.5, §13.10, §13.7.2 | PLAY_NOTIFY, REDIRECT, TEARDOWN to the client | `server_asks`, all |
+| §13.7.1 | TEARDOWN of a session or a stream | `server_state`, `server_connections`: `a_stream_that_was_taken_out_can_come_back` |
+| §13.8, §13.9 | GET_PARAMETER, SET_PARAMETER | `the_values_of_headers_can_be_asked_for`; `server_parameters`, all |
+| §14 | Interleaved frames, one packet each, free channels | `server_connections`: `channels_do_not_clash_whatever_the_clients_ask_for`, `media_goes_out_in_play_only_and_on_channels_that_exist` |
+| §17.3, §18.28 | 3rr with a `Location` that names a resource, and no body | `a_redirection_leads_to_a_resource` |
+| §17.4.6, §17.4.19 | 405 and 455 with `Allow` | `an_error_has_the_header_its_status_needs`; `server_state`: `a_455_of_the_host_has_the_methods_of_the_state` |
+| §18.20, §18.21, §18.53 | `CSeq`, `Date`, `Timestamp` | `the_common_headers`; `server_users`: `a_timestamp_is_a_number` |
+| §18.45 | `RTP-Info` names the streams as their SETUPs did, and has values in Play only | `an_rtp_info_is_about_the_streams_of_the_session`; `server_asks`: `a_notice_has_to_fit_the_session` |
+| §18.46, §18.50 | `Scale` and `Speed` told by a server that has them | `scale_and_speed_are_told_by_a_server_that_has_them` |
+| §18.54, §21.2.1 | The choice among the transports, 461, 463 | `server_security`: `media_goes_to_the_client_or_the_setup_is_463`, `an_answer_keeps_to_the_offer`, `unusable_transports_are_passed_over` |
+| §19.1, §21.1 | 401, Basic over TLS only, a session is its user's | `server_security`: `every_request_needs_credentials`, `basic_and_bearer_are_for_tls`; `server_users`: `a_session_belongs_to_the_user_who_made_it` |
+| §19.3.1 | Requests about a TLS session over TLS only | `server_asks`: `a_session_made_over_tls_is_told_nothing_without` |
+
+Only the host can do the rest, and the tag is true for a host that does: TLS itself and its certificates, and 301 to the
+`rtsps` URI where a resource needs it (§19.2); the length of a `Retry-After`, longer under more load and never the same
+for all (§10.7); a new `MTag` for every version, equal to an `a=mtag` in the description (§4.6, §18.31); what a range,
+a position and a seek policy come to in the media (§13.4, 457); the media, and its `Media-Properties`.
+
+**SRTP is the open point.** §21.2.2 demands SRTP with MIKEY of an agent that supports RTP, and this one has none (above).
+The note in §11.1 says that the tag mandates no delivery protocol, RTP included, so we take the demand as one on support
+for RTP and not on the tag. Whoever reads it the other way has to call the tag wrong.
+
 **Every number is the caller's.** `v2::Rtsp2Limits` has the caps on sessions and on streams per session, each scaled by
 the profile presets, and holds the `RtspLimits` (head, backlog, unanswered requests, 401 retries) and the
 `HeaderLimits` (section 4), and the cap on answers that wait to be written (section 3). `Rtsp2Timings` holds the response
 timeout (§10.4); its one named preset cites that section.
-`Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection and queued
-requests. Its presets have their own numbers for sessions, head, message and backlog, which follow the profile: a client
-talks to one server and a server to thousands of clients.
-`Rtsp2ServerTimings` has the 100 Continue interval (§10.4), the time for the next part of a message and the
-linger (§10.3). Events are not capped: the host reads them after every call, and one call makes
-them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a host reads the
-connection in pieces of a bounded size.
+`Rtsp2ServerLimits` holds an `Rtsp2Limits` and adds the caps on connections, sessions of one connection, queued requests
+and unanswered requests to the client, and the `ParameterLimits`. Its presets have their own numbers for sessions, head,
+message and backlog, which follow the profile: a client talks to one server and a server to thousands of clients.
+`Rtsp2ServerTimings` has the 100 Continue interval, the response timeout (§10.4) and its limit, the time for the next part of a
+message and the linger (§10.3), and the grace of a session. Events are not capped: the host reads them after every call,
+and one call makes them from the bytes the host gave it, about 16 bytes of events for a byte of empty `$` frames. So a
+host reads the connection in pieces of a bounded size.
 
 ## 7. Test plan
 
@@ -437,7 +582,17 @@ Examples outside App. A have errors too, pinned the same way:
 | `seq=232433` | PLAY answer in §14 | as App. A | as App. A |
 
 **Client against server.** Both engines run in memory over every row of the App. B tables, with bytes split at every
-offset. This cannot catch a misreading both halves share, which is what App. A and GStreamer are for.
+offset. In `server_pair` they ask each other at random, legally and not, over connections that delay, cross and lose
+what they carry, and after every step a referee written from the RFC says what each side has to believe. Where one side
+cannot know what the other did (a request that was lost and carried out, a session that ended while there was no
+connection) only each side by itself is compared. The referee works out by itself which session a question is about, which
+SETUPs hold a place, and when a connection is behind or not read, and compares that with what the engine does; a request
+that nobody answers and nobody works on fails the run. Now and then a REDIRECT is refused in place of our client, which
+never does. What the referee takes from the test and not from the engines are the moods of the host. What it takes from
+the server's engine is which sessions identifiers are given to, and that a connection is closed for being idle, of which
+it only checks that nothing was on it. Outside of it are the wording of the messages, RTCP, UDP, users, conditions and
+100s: other tests have those. This cannot catch a misreading both halves share, which is what App. A
+and GStreamer are for.
 
 **Independent peer: GStreamer, and it is partial.** Verified on macOS arm64 with the official PyPI wheels
 (`gstreamer_libs`, `gstreamer_plugins`, `gstreamer_python` 1.28.10) in a virtual environment, driven by a short script of
@@ -456,12 +611,21 @@ daemon was running for PR 3 either. If they do not work, the job has to run on m
 | UDP SETUP with `dest_addr` answered with the 1.0 parameter `server_port` | Interleaved only, not UDP |
 | No `Accept-Ranges`, `Media-Range` or `Seek-Style`; `Range: npt=now-` in a PLAY answer; 1.0-style `RTP-Info`; no `Range` after PAUSE; `Session` kept after TEARDOWN | Proves the client's best-effort reading. 1.0-style `RTP-Info` has no SSRC and no quotes, so it is refused whole |
 | As a client: SETUPs in a pipeline with a `Pipelined-Requests` of up to ten digits, then PLAY with the `Session`, all four formats of `Accept-Ranges`, no `Range` | The server's reading of a real client |
+| As a client: SET_PARAMETER with the `Session` well within the timeout (every 2, 3 and 8 seconds for one of 3, 4 and 10), and RTCP on the RTCP channels, while it plays | Expiry |
+| As a client, paused: nothing at all, so its session ends at the timeout. A server for it needs a long one | Expiry, and what a real client does |
+| As a client: `RTSP/1.0 200 OK` with the `CSeq` and the `Session` to PLAY_NOTIFY, REDIRECT and TEARDOWN, for a session and for `*`. It does none of what they ask, and reports no error | That the requests do not disturb it, and that an answer in 1.0 has to be taken. Not what they mean |
 | 551 for `play.basic`; `Supported` unanswered; 400 to GET_PARAMETER header queries and to RECORD | Not feature tags or queries |
 
 Its [implementation record](https://bugzilla.gnome.org/show_bug.cgi?id=781446) says PLAY_NOTIFY, the new REDIRECT and
 server TEARDOWN were left out. **So no independent peer was found for PLAY_NOTIFY, REDIRECT, server TEARDOWN, UDP
 addressing, Media-Range or capability negotiation.** Those rest on the RFC text and our own two halves, and the README
 must say so. mediamtx is the real `NoAnswer` peer for the version probe.
+
+**Memory.** `tests/v2_server_memory.rs` measures what the server holds while its clients do the worst they can. With every
+connection of the preset full (sessions, unanswered notices, a request made of empty tags at the host, and as much behind
+it as the server takes) one connection costs about twice its `max_inbound_bytes`: 118 KiB of 64 KiB for `Embedded` and
+515 KiB of 256 KiB for `Device`. The reason is the buffer, which doubles as it grows. A host that reads on after
+`StopReading` can bring it to four times, where the connection is closed. `Rtsp2ServerLimits::engine` says both. It is all given back when they are gone.
 
 Also: a fuzz target for the 2.0 headers and one for each engine's `on_data`.
 
@@ -476,9 +640,9 @@ Each merges alone. In every PR the 1.0 goldens in `fixtures/golden/rtsp/` must p
 | 3 | `v2::Client`: requests, pipelining, state, keep-alive, reconnect | Fed the server side of A.1, A.2, A.4 and A.5, it emits requests equal to the RFC's by parsed value. Against a real GStreamer server it plays two interleaved streams pipelined and sequentially, receives RTP on both negotiated channels, and outlives the session timeout with RTCP withheld: playing, and paused, since only a paused session would expire there without the keep-alive (a control test shows that it does) |
 | 4 | Client answers to PLAY_NOTIFY, REDIRECT, TEARDOWN, OPTIONS, and the client's `Date` | The §13.5 and §13.10 examples produce the stated answers. REDIRECT with `time` fires at `time` minus `Date` with our wall clock set an hour wrong. An unknown reason gives 465. A server request between two pipelined answers disturbs neither |
 | 5 | `v2::Server`: requests, sessions across connections, ordering, limits, tags | Every App. B row, legal and illegal, is asserted with its status and mandatory headers from a table written from the RFC, not from the code. GStreamer's client plays from it. A session continues from a second connection. A foreign `dest_addr` gives 463. Two peers that both have full request queues still make progress |
-| 6 | Server-initiated requests, expiry, `text/parameters` | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
+| 6 | Server-initiated requests, expiry, `text/parameters` (done) | Client and server agree on state after every step of a random legal and illegal sequence. Expiry happens at the timeout, not before, and RTCP on the RTCP channel prevents it while RTP-channel data does not. A server request with no connection fails and is never sent later |
 | 7 | `Probe` and the accept router (done) | Against mediamtx: `NoAnswer`, then 1.0 plays on a new connection. Against GStreamer: `V2`. A 1.0 client and a 2.0 client play from one listening port. A 1.0 request to a 2.0-only server gets an `RTSP/1.0 505` |
-| 8 | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
+| 8 (done) | `broadcast-client`: a caller-set RTSP version policy | With the policy at 1.0 only, the bytes sent equal today's. The existing mediamtx end-to-end test is unchanged. The same sample sequence comes out of GStreamer over 1.0 and 2.0 |
 
 GStreamer tests skip loudly when it is absent and hard-fail in the external-oracles CI job (`REQUIRE_GSTREAMER`,
 `RUST_BROADCAST_GST_PYTHON`). PR 3 adds the installation there; its first run on Linux is the job itself.
@@ -492,5 +656,5 @@ Settled 2026-12-24:
 1. **Scope.** The owner chose the whole design, client and server: PRs 1 to 8.
 2. **SRTP and MIKEY** stay out, which breaks a MUST in §21.2.2. The README says so. Taken from this design's
    recommendation; no peer was found that uses them.
-3. **`play.basic`** is advertised once PR 6 lands, because every SETUP in App. A.1 to A.3 requires it. Also taken from
-   the recommendation.
+3. **`play.basic`** is advertised, since PR 6, because every SETUP in App. A.1 to A.3 requires it. Section 6 lists what
+   it stands for. Also taken from the recommendation.

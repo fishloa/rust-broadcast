@@ -23,13 +23,15 @@ struct Example {
 }
 
 impl Example {
-    fn start(silence: Duration) -> Self {
+    fn start(timeout: u64) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let is_done = Arc::new(AtomicBool::new(false));
         let done = Arc::clone(&is_done);
         let server = std::thread::spawn(move || {
-            let served = v2_server::serve(&listener, silence, || done.load(Ordering::Relaxed));
+            let served = v2_server::serve(&listener, timeout, Duration::ZERO, || {
+                done.load(Ordering::Relaxed)
+            });
             served.map_err(|error| error.to_string())
         });
         Self {
@@ -106,7 +108,7 @@ fn the_example_runs() {
 /// A request the tone has no answer for costs that request.
 #[test]
 fn a_request_out_of_place_ends_only_itself() {
-    let example = Example::start(PATIENCE);
+    let example = Example::start(v2_server::SESSION_TIMEOUT);
     let mut client = example.client();
     let refused = client.set_up("clock", "");
     assert_eq!(
@@ -127,7 +129,7 @@ fn a_request_out_of_place_ends_only_itself() {
 /// A client that asks and never reads is dropped, and the others do not notice.
 #[test]
 fn a_client_that_does_not_read_stops_nobody() {
-    let example = Example::start(PATIENCE);
+    let example = Example::start(v2_server::SESSION_TIMEOUT);
     let mut stuck = example.client();
     let made = stuck.set_up("npt", "");
     let named = format!("Session: {}\n", made.session().unwrap());
@@ -152,11 +154,38 @@ fn a_client_that_does_not_read_stops_nobody() {
     example.stop();
 }
 
+/// The server says that it stops: TEARDOWN of everything (RFC 7826 §13.7.2). It waits for the answers,
+/// and then the connections end.
+#[test]
+fn everybody_is_told_when_the_server_stops() {
+    let example = Example::start(v2_server::SESSION_TIMEOUT);
+    let mut client = example.client();
+    assert_eq!(client.set_up("npt", "").status, 200);
+    let mut idle = example.client();
+    assert_eq!(idle.ask("OPTIONS", "").status, 200);
+    example.is_done.store(true, Ordering::Relaxed);
+    for client in [&mut client, &mut idle] {
+        let mut text = String::new();
+        let mut buffer = [0; 4096];
+        while !text.ends_with("\r\n\r\n") {
+            let count = client.socket.read(&mut buffer).unwrap();
+            assert_ne!(count, 0, "{text}");
+            text.push_str(core::str::from_utf8(&buffer[..count]).unwrap());
+        }
+        assert!(text.starts_with("TEARDOWN * RTSP/2.0\r\n"), "{text}");
+        assert!(text.contains("Terminate-Reason: Server-Admin;user-msg=\"The tone is over.\"\r\n"));
+        assert!(!text.contains("Session:"), "{text}");
+        let answer = b"RTSP/2.0 200 OK\r\nCSeq: 0\r\n\r\n";
+        client.socket.write_all(answer).unwrap();
+        assert_eq!(client.socket.read(&mut buffer).unwrap(), 0, "the end");
+    }
+    example.stop();
+}
+
 /// More sessions than the server may have, made by clients that go without a TEARDOWN.
 #[test]
 fn clients_that_vanish_leave_room() {
-    const SILENCE: Duration = Duration::from_millis(500);
-    let example = Example::start(SILENCE);
+    let example = Example::start(1);
     let mut made = 0;
     let started = Instant::now();
     while made < 150 {

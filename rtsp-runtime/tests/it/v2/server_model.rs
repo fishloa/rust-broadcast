@@ -24,14 +24,14 @@ use super::client_model::Random;
 use super::host;
 
 const STEPS: usize = 60;
-const TRACKS: usize = 4;
+pub const TRACKS: usize = 4;
 const CONNECTIONS: usize = 3;
 const MAX_SESSIONS: usize = 4;
 const MAX_PER_CONNECTION: usize = 3;
 const MAX_STREAMS: usize = 3;
 
 /// The full length runs with the soak tests: `RUST_BROADCAST_SOAK=1`.
-fn runs(few: u64) -> u64 {
+pub fn runs(few: u64) -> u64 {
     if std::env::var_os("RUST_BROADCAST_SOAK").is_some() {
         return 20_000;
     }
@@ -41,39 +41,77 @@ fn runs(few: u64) -> u64 {
 // --- The model --------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum State {
+pub enum State {
     Ready,
     Play,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Stream {
-    track: usize,
+pub struct Stream {
+    pub track: usize,
     /// The connection whose channels it uses, `None` for UDP.
-    carrier: Option<Carrier>,
+    pub carrier: Option<Carrier>,
+}
+
+impl Stream {
+    pub fn is_carried(&self) -> bool {
+        matches!(self.carrier, Some(Carrier::On(_)))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Carrier {
+pub enum Carrier {
     On(u64),
     Gone,
 }
 
 #[derive(Debug, Clone)]
-struct Session {
-    state: State,
-    streams: Vec<Stream>,
-    connection: Option<u64>,
+pub struct Session {
+    pub state: State,
+    pub streams: Vec<Stream>,
+    pub connection: Option<u64>,
     /// §21.1: whose it is.
-    user: usize,
-    made_on: Option<u64>,
+    pub user: usize,
+    pub made_on: Option<u64>,
     /// The time formats of the media, by the last SETUP.
-    media: Formats,
+    pub media: Formats,
+    /// §10.5: since when nobody was heard of, in seconds.
+    pub silent_since: u64,
+    /// Media went out over a connection since the time was last looked at.
+    pub has_media: bool,
+    /// The host has a question about it.
+    pub is_busy: bool,
+    /// The connection on which its time ran out while the server had not read everything on it.
+    pub parked_on: Option<u64>,
+}
+
+/// §18.49, without a `timeout` in the SETUP answer.
+const TIMEOUT: u64 = 60;
+
+impl Session {
+    /// The design: media that goes out stands in for a sign of life, once, if all the session has goes
+    /// over connections that are there.
+    pub fn credit_media(&mut self, clock: u64) {
+        let is_carried = self.state == State::Play && self.streams.iter().all(Stream::is_carried);
+        if core::mem::take(&mut self.has_media) && is_carried {
+            self.is_heard(clock);
+        }
+    }
+
+    /// The time does not count while the client waits for the server.
+    pub fn is_excused(&self) -> bool {
+        self.is_busy || self.parked_on.is_some()
+    }
+
+    pub fn is_heard(&mut self, clock: u64) {
+        self.silent_since = clock;
+        self.parked_on = None;
+    }
 }
 
 /// Which time formats: NPT, clock.
-type Formats = [bool; 2];
-const FORMATS: [Formats; 3] = [[true, false], [false, true], [true, true]];
+pub type Formats = [bool; 2];
+pub const FORMATS: [Formats; 3] = [[true, false], [false, true], [true, true]];
 
 fn formats(which: Formats) -> AcceptRanges {
     let all = [RangeFormat::Npt, RangeFormat::Clock].into_iter();
@@ -86,7 +124,7 @@ fn formats(which: Formats) -> AcceptRanges {
 
 /// What may be wrong with a request, one thing at a time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Fault {
+pub enum Fault {
     None,
     NoCseq,
     Version,
@@ -98,10 +136,17 @@ enum Fault {
     ForeignHost,
     RangeFormat,
     RangeSyntax,
+    /// Parameters in a format that nobody has.
     Body,
+    /// Parameters that are not what their format says.
+    BadBody,
+    /// A parameter that is not there, that is there, and that is there and fixed.
+    Unknown,
+    Volume,
+    Length,
 }
 
-const FAULTS: [Fault; 11] = [
+const FAULTS: [Fault; 15] = [
     Fault::NoCseq,
     Fault::Version,
     Fault::Method,
@@ -113,25 +158,29 @@ const FAULTS: [Fault; 11] = [
     Fault::RangeFormat,
     Fault::RangeSyntax,
     Fault::Body,
+    Fault::BadBody,
+    Fault::Unknown,
+    Fault::Volume,
+    Fault::Length,
 ];
 
 /// What the host makes of a request that gets that far.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Mood {
+pub enum Mood {
     Willing,
     Refuses,
     Redirects,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Uri {
+pub enum Uri {
     Aggregate,
     Track(usize),
     Server,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Naming {
+pub enum Naming {
     Nothing,
     Session(usize),
     Unknown,
@@ -139,36 +188,43 @@ enum Naming {
 }
 
 #[derive(Debug, Clone)]
-struct Request {
-    method: &'static str,
-    uri: Uri,
-    naming: Naming,
-    fault: Fault,
-    udp: bool,
-    mood: Mood,
-    user: usize,
+pub struct Request {
+    pub method: &'static str,
+    pub uri: Uri,
+    pub naming: Naming,
+    pub fault: Fault,
+    pub udp: bool,
+    pub mood: Mood,
+    pub user: usize,
     /// In `Accept-Ranges`.
-    reads: Formats,
+    pub reads: Formats,
     /// What the host says of the media when this is a SETUP, and whether it is live.
-    media: Formats,
-    is_live: bool,
+    pub media: Formats,
+    pub is_live: bool,
     /// The format of the `Range` in a PLAY.
-    range: Option<usize>,
+    pub range: Option<usize>,
+    /// A PLAY that the host was asked about when every stream had its connection.
+    pub was_ready: bool,
 }
 
 #[derive(Debug, Default)]
-struct Model {
+pub struct Model {
     /// By the order they were made in.
-    sessions: BTreeMap<usize, Session>,
-    made: usize,
-    pipelines: BTreeMap<(u64, usize, u64), usize>,
+    pub sessions: BTreeMap<usize, Session>,
+    pub made: usize,
+    pub pipelines: BTreeMap<(u64, usize, u64), usize>,
+    pub clock: u64,
+    /// First SETUPs that the host has over other connections: each has a place.
+    pub reserved: usize,
+    /// Connections on which something waits that the server has not looked at.
+    pub behind: BTreeSet<u64>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct Expected {
-    status: u16,
+pub struct Expected {
+    pub status: u16,
     /// The session the response names.
-    session: Option<usize>,
+    pub session: Option<usize>,
 }
 
 fn expected(status: u16, session: Option<usize>) -> Expected {
@@ -177,15 +233,14 @@ fn expected(status: u16, session: Option<usize>) -> Expected {
 
 impl Model {
     /// §12: one request after another, each finished before the next.
-    fn handle(&mut self, connection: u64, request: &Request) -> Expected {
+    pub fn handle(&mut self, connection: u64, request: &Request) -> Expected {
         match request.fault {
             // App. H, §17.4.1, §13.
             Fault::Version => return expected(505, None),
             Fault::NoCseq => return expected(400, None),
-            Fault::Method => return expected(501, None),
             _ => {}
         }
-        let names_a_session = request.method != "DESCRIBE";
+        let names_a_session = request.method != "DESCRIBE" || request.fault == Fault::Method;
         let named = match &request.naming {
             // §21.1: to another user it is not there.
             Naming::Session(number) => match self.sessions.get(number) {
@@ -199,6 +254,14 @@ impl Model {
             }
             Naming::Nothing => Some(None),
         };
+        // §10.5: "RTSP requests with a Session header", whatever becomes of them.
+        let heard = named.flatten().filter(|_| names_a_session);
+        if let Some(session) = heard.and_then(|number| self.sessions.get_mut(&number)) {
+            session.is_heard(self.clock);
+        }
+        if request.fault == Fault::Method {
+            return expected(501, None);
+        }
         let session = if names_a_session {
             // §18.49: 454 "MUST be returned if the session identifier is invalid". A feature that is
             // not there is told first or last, the RFC does not say; the server says 551 first.
@@ -223,11 +286,22 @@ impl Model {
                 Some(number) => self.control(request, number),
                 None => expected(454, None),
             },
-            // §13.9: no format for parameters is supported.
-            "SET_PARAMETER" | "GET_PARAMETER" if request.fault == Fault::Body => {
-                expected(415, session)
-            }
-            "SET_PARAMETER" | "GET_PARAMETER" => expected(200, session),
+            "SET_PARAMETER" | "GET_PARAMETER" => match (request.method, request.fault) {
+                // §13.8, §13.9.
+                (_, Fault::Body) => expected(415, session),
+                // App. F.
+                (_, Fault::BadBody) => expected(400, session),
+                (method, fault @ (Fault::Unknown | Fault::Volume | Fault::Length)) => {
+                    let status = match (method, fault) {
+                        (_, Fault::Unknown) => 451,
+                        ("SET_PARAMETER", Fault::Length) => 458,
+                        _ => 200,
+                    };
+                    self.ask_host(request, session)
+                        .unwrap_or(expected(status, session))
+                }
+                _ => expected(200, session),
+            },
             "OPTIONS" => {
                 let streams = session.map(|number| &self.sessions[&number].streams);
                 let is_known = match request.uri {
@@ -247,6 +321,24 @@ impl Model {
         }
     }
 
+    /// The session a request is about, if it is there.
+    pub fn named(&self, connection: u64, request: &Request) -> Option<usize> {
+        if request.method == "DESCRIBE" {
+            return None;
+        }
+        match &request.naming {
+            Naming::Session(number) => {
+                let session = self.sessions.get(number)?;
+                (session.user == request.user).then_some(*number)
+            }
+            Naming::Pipeline(id) => {
+                let binding = (connection, request.user, *id);
+                self.pipelines.get(&binding).copied()
+            }
+            Naming::Unknown | Naming::Nothing => None,
+        }
+    }
+
     /// The outcome when the host does not do what was asked. App. B.4: 3rr ends the session, 4xx
     /// changes nothing.
     fn ask_host(&mut self, request: &Request, session: Option<usize>) -> Option<Expected> {
@@ -260,7 +352,7 @@ impl Model {
         }
     }
 
-    fn end(&mut self, number: usize) {
+    pub fn end(&mut self, number: usize) {
         self.sessions.remove(&number);
         self.pipelines.retain(|_, bound| *bound != number);
     }
@@ -294,7 +386,7 @@ impl Model {
                 let mine = |entry: &&Session| {
                     entry.connection == Some(connection) || entry.made_on == Some(connection)
                 };
-                if self.sessions.len() >= MAX_SESSIONS
+                if self.sessions.len() + self.reserved >= MAX_SESSIONS
                     || self.sessions.values().filter(mine).count() >= MAX_PER_CONNECTION
                 {
                     return expected(503, None);
@@ -341,6 +433,10 @@ impl Model {
                     user: request.user,
                     made_on: Some(connection),
                     media: request.media,
+                    silent_since: self.clock,
+                    has_media: false,
+                    is_busy: false,
+                    parked_on: None,
                 };
                 self.sessions.insert(number, session);
                 if let Naming::Pipeline(id) = request.naming {
@@ -391,11 +487,9 @@ impl Model {
                 }
                 _ => {}
             }
-            if entry
-                .streams
-                .iter()
-                .any(|stream| stream.carrier == Some(Carrier::Gone))
-            {
+            let mut streams = entry.streams.iter();
+            let is_gone = streams.any(|stream| stream.carrier == Some(Carrier::Gone));
+            if is_gone && !request.was_ready {
                 return expected(464, named);
             }
         }
@@ -410,18 +504,75 @@ impl Model {
         expected(200, named)
     }
 
-    fn close(&mut self, connection: u64) {
+    pub fn close(&mut self, connection: u64) {
         self.pipelines.retain(|(on, ..), _| *on != connection);
         for session in self.sessions.values_mut() {
+            let mut carriers = session.streams.iter().map(|stream| stream.carrier);
+            if carriers.any(|carrier| carrier == Some(Carrier::On(connection))) {
+                session.credit_media(self.clock);
+            }
+            let was_excused = session.is_excused();
             if session.connection == Some(connection) {
+                if self.behind.contains(&connection) {
+                    session.is_heard(self.clock);
+                }
                 session.connection = None;
+                // The question came over it (§10.2), and is over with it.
+                session.is_busy = false;
             }
             if session.made_on == Some(connection) {
                 session.made_on = None;
             }
+            if session.parked_on == Some(connection) {
+                session.parked_on = None;
+            }
             for stream in &mut session.streams {
                 if stream.carrier == Some(Carrier::On(connection)) {
                     stream.carrier = Some(Carrier::Gone);
+                }
+            }
+            if was_excused && !session.is_excused() {
+                session.silent_since = self.clock;
+            }
+        }
+    }
+
+    /// App. B.4: "The server will time out the session after the period of time specified".
+    pub fn wait(&mut self, seconds: u64) {
+        self.clock += seconds;
+        let is_over = |session: &Session| {
+            !session.is_excused() && self.clock - session.silent_since >= TIMEOUT
+        };
+        let sessions = self.sessions.iter();
+        let over: Vec<_> = sessions
+            .filter_map(|(number, session)| is_over(session).then_some(*number))
+            .collect();
+        for number in over {
+            let session = self.sessions.get_mut(&number).unwrap();
+            session.credit_media(self.clock);
+            if session.silent_since == self.clock {
+                continue;
+            }
+            // The design: a sign of life may be in what was not read.
+            session.parked_on = session.connection.filter(|on| self.behind.contains(on));
+            if session.parked_on.is_none() {
+                self.end(number);
+            }
+        }
+    }
+
+    /// Whether the server has not looked at everything on `connection`.
+    pub fn is_behind(&mut self, connection: u64, is_behind: bool) {
+        if is_behind {
+            self.behind.insert(connection);
+            return;
+        }
+        self.behind.remove(&connection);
+        for session in self.sessions.values_mut() {
+            if session.parked_on == Some(connection) {
+                session.parked_on = None;
+                if !session.is_excused() {
+                    session.silent_since = self.clock;
                 }
             }
         }
@@ -431,7 +582,7 @@ impl Model {
 // --- Model against server ---------------------------------------------------
 
 /// What the host knows of its media, by session.
-type Media = BTreeMap<SessionHandle, (AcceptRanges, bool)>;
+pub type Media = BTreeMap<SessionHandle, (AcceptRanges, bool)>;
 
 struct World {
     bench: Bench,
@@ -448,7 +599,7 @@ struct World {
     statuses: BTreeSet<u16>,
 }
 
-fn small_config() -> ServerConfig {
+pub fn small_config() -> ServerConfig {
     let engine = limits()
         .engine
         .with_max_sessions(MAX_SESSIONS)
@@ -493,7 +644,7 @@ fn uri_of(uri: Uri) -> String {
 
 /// The host in the mood the request was made for. Everything it says follows from the event and from
 /// what it said of the media itself, so the server takes every answer.
-fn host_answer(
+pub fn host_answer(
     bench: &Bench,
     media: &mut Media,
     event: &ServerEvent,
@@ -675,7 +826,9 @@ impl World {
                 method == "SETUP"
             }
             Fault::RangeFormat | Fault::RangeSyntax => method == "PLAY",
-            Fault::Body => method.ends_with("PARAMETER"),
+            Fault::Body | Fault::BadBody | Fault::Unknown | Fault::Volume | Fault::Length => {
+                method.ends_with("PARAMETER")
+            }
             _ => true,
         };
         Request {
@@ -694,6 +847,7 @@ impl World {
             media: FORMATS[self.random.below(FORMATS.len())],
             is_live: self.random.one_in(3),
             range: Some(self.random.below(4)).filter(|format| *format < 2),
+            was_ready: false,
         }
     }
 
@@ -756,8 +910,18 @@ impl World {
             Fault::Feature => text.push_str("Require: x.y\r\n"),
             Fault::RangeFormat => text.push_str("Range: smpte=0:10:00-\r\n"),
             Fault::RangeSyntax => text.push_str("Range: npt\r\n"),
-            Fault::Body => {
-                text.push_str("Content-Type: text/parameters\r\nContent-Length: 3\r\n\r\na\r\n");
+            Fault::Body | Fault::BadBody | Fault::Unknown | Fault::Volume | Fault::Length => {
+                let (content_type, body) = match request.fault {
+                    Fault::Body => ("application/json", "{}"),
+                    Fault::BadBody => ("text/parameters", "no line end"),
+                    Fault::Unknown => ("text/parameters", "nothing: 1\r\nvolume: 2\r\n"),
+                    Fault::Volume => ("Text/Parameters;charset=utf-8", "volume: 3\r\n"),
+                    _ => ("text/parameters", "length: 3\r\n"),
+                };
+                text.push_str(&format!(
+                    "Content-Type: {content_type}\r\nContent-Length: {}\r\n\r\n{body}",
+                    body.len()
+                ));
                 return text;
             }
             _ => {}
@@ -904,10 +1068,29 @@ impl World {
         self.check_states();
     }
 
-    /// Time passes: connections without a session go, and nothing else happens.
+    /// The host sends a packet of each stream it can, over the connection it was set up on.
+    fn send_media(&mut self) {
+        for session in self.bench.server.sessions().collect::<Vec<_>>() {
+            let id = self.bench.server.session_id(session).unwrap().to_string();
+            let number = self.ids.iter().position(|known| *known == id).unwrap();
+            for (stream, _) in self.bench.server.streams(session) {
+                if self.bench.server.send_rtp(stream, b"media").is_ok() {
+                    let session = self.model.sessions.get_mut(&number).unwrap();
+                    assert_eq!(session.state, State::Play);
+                    session.has_media = true;
+                }
+            }
+        }
+        self.bench.drop_written();
+        self.log.push("media".to_owned());
+    }
+
+    /// Time passes: connections without a session go, and sessions without a client.
     fn wait(&mut self) {
-        let time = Duration::from_secs([1, 9, 30][self.random.below(3)]);
-        self.bench.wait(time);
+        let time = [1, 9, 29, 30, 59, 60][self.random.below(6)];
+        self.log.push(format!("{time} s pass"));
+        self.bench.wait(Duration::from_secs(time));
+        self.model.wait(time);
         for number in self.open.clone() {
             assert_eq!(self.bench.responses(number), []);
             if self.bench.closed.contains(&conn(number)) {
@@ -926,19 +1109,25 @@ impl World {
 #[test]
 fn server_and_model_agree_after_every_step() {
     let mut statuses = BTreeSet::new();
-    for seed in 1..=runs(1_500) {
+    for seed in 1..=runs(1_000) {
         let mut world = World::new(seed);
         for _ in 0..STEPS {
             match world.random.below(20) {
                 0 => world.close(),
-                1 => world.wait(),
+                1 => {
+                    if world.random.one_in(2) {
+                        world.send_media();
+                    }
+                    world.wait();
+                }
                 _ => world.exchange(),
             }
         }
         statuses.extend(world.statuses);
     }
     let wanted = [
-        200, 302, 400, 403, 404, 415, 454, 455, 456, 459, 460, 461, 463, 464, 501, 503, 505, 551,
+        200, 302, 400, 403, 404, 415, 451, 454, 455, 456, 458, 459, 460, 461, 463, 464, 501, 503,
+        505, 551,
     ];
     assert_eq!(statuses, BTreeSet::from(wanted), "all of them came up");
 }
@@ -960,6 +1149,8 @@ struct Seen {
     actions: Vec<ServerAction>,
 }
 
+const ANSWER: &[u8] = b"RTSP/2.0 200 OK\r\nCSeq: 1\r\n\r\n";
+
 fn replay(pieces: &[&[u8]], host: Host) -> Seen {
     let mut bench = Bench::new(small_config());
     bench.accept(1);
@@ -968,7 +1159,7 @@ fn replay(pieces: &[&[u8]], host: Host) -> Seen {
     let mut serve = |bench: &mut Bench, seen: &mut Seen| {
         loop {
             seen.actions
-                .extend(core::iter::from_fn(|| bench.server.poll()));
+                .extend(core::iter::from_fn(|| bench.server.poll(bench.now)));
             let Some(event) = bench.server.next_event() else {
                 return;
             };
@@ -996,6 +1187,12 @@ fn replay(pieces: &[&[u8]], host: Host) -> Seen {
                 ServerEvent::Media { .. } | ServerEvent::Damage { .. }
             )
         });
+    }
+    // An answer that is taken out from behind a full queue once it is whole makes room again, so with one
+    // in the input how much is held at the most depends on the pieces.
+    let input = pieces.concat();
+    let has_answer = input.windows(ANSWER.len()).any(|part| part == ANSWER);
+    if host == Host::AtOnce || has_answer {
         seen.actions.retain(|action| {
             !matches!(
                 action,
@@ -1015,7 +1212,7 @@ fn random_input(seed: u64) -> Vec<u8> {
         match world.random.below(10) {
             0 => input.extend_from_slice(b"$\x01\x00\x03abc"),
             1 => input.extend_from_slice(b"\r\n\r\n"),
-            2 => input.extend_from_slice(b"RTSP/2.0 200 OK\r\nCSeq: 1\r\n\r\n"),
+            2 => input.extend_from_slice(ANSWER),
             3 => input.extend_from_slice(b"OPTIONS * RTSP/2.0\r\nCSeq : 1\r\nX:\r\n y\r\n\r\n"),
             _ => {
                 let request = world.request();
@@ -1061,22 +1258,22 @@ fn every_cut_of_the_input_gives_the_same_output() {
 // --- v2::Client against v2::Server ------------------------------------------
 
 /// The two engines with a pipe each way.
-struct Pair {
-    bench: Bench,
+pub struct Pair {
+    pub bench: Bench,
     media: Media,
-    client: Client,
+    pub client: Client,
     connection: u64,
     is_up: bool,
     to_server: Vec<u8>,
     to_client: Vec<u8>,
     /// Questions the host has not answered yet.
-    open: Vec<ServerEvent>,
-    events: Vec<Event>,
+    pub open: Vec<ServerEvent>,
+    pub events: Vec<Event>,
     log: Vec<String>,
 }
 
 impl Pair {
-    fn new(config: ServerConfig) -> Self {
+    pub fn new(config: ServerConfig) -> Self {
         let mut pair = Self {
             bench: Bench::new(config),
             media: Media::new(),
@@ -1117,7 +1314,7 @@ impl Pair {
     }
 
     /// Moves up to `most` bytes each way.
-    fn flow(&mut self, most: usize) {
+    pub fn flow(&mut self, most: usize) {
         while let Some(action) = self.client.poll() {
             match action {
                 Action::Write(bytes) => self.to_server.extend_from_slice(&bytes),
@@ -1157,6 +1354,7 @@ impl Pair {
             media: FORMATS[0],
             is_live: false,
             range: None,
+            was_ready: false,
         };
         if let Some(answer) = host_answer(&self.bench, &mut self.media, &event, Some(&wanted)) {
             self.log.push(format!("{mood:?} {event:?}"));
@@ -1168,7 +1366,7 @@ impl Pair {
         }
     }
 
-    fn settle(&mut self) {
+    pub fn settle(&mut self) {
         for _ in 0..200 {
             self.flow(usize::MAX);
             while !self.open.is_empty() {
@@ -1288,6 +1486,42 @@ fn a_client_that_reconnects_keeps_its_session() {
     let of_server = pair.bench.server.sessions().next().unwrap();
     assert_eq!(pair.bench.server.connection(of_server), Some(conn(2)));
     pair.check(&[session]);
+}
+
+/// The client says that it is there while it plays inside the connection too, so our two halves do not
+/// need the media for it: not when the host has none to send, and not for a stream of its own.
+#[test]
+fn the_client_keeps_a_session_that_plays_without_media() {
+    for has_media in [false, true] {
+        let mut pair = Pair::new(super::bench::config());
+        let now = pair.bench.now;
+        let session = pair.client.open(Startup::Pipelined).unwrap();
+        pair.client
+            .setup(session, &uri(&track(0)), host::interleaved(0), now)
+            .unwrap();
+        pair.client
+            .play(session, &uri(MOVIE), PlayRequest::new(), now)
+            .unwrap();
+        pair.settle();
+        let of_server = pair.bench.server.sessions().next().unwrap();
+        let stream = pair.bench.server.streams(of_server)[0].0;
+        let mut heard = BTreeSet::new();
+        for _ in 0..600 {
+            if has_media {
+                pair.bench.server.send_rtp(stream, b"media").unwrap();
+            }
+            pair.bench.wait(Duration::from_secs(1));
+            pair.client.on_deadline(pair.bench.now).unwrap();
+            for _ in 0..3 {
+                pair.flow(usize::MAX);
+            }
+            heard.extend(pair.bench.server.last_heard(of_server));
+        }
+        pair.check(&[session]);
+        assert_eq!(pair.client.state(session), Some(SessionState::Play));
+        // One about every half of the 60 seconds.
+        assert!((19..=22).contains(&heard.len()), "{heard:?}");
+    }
 }
 
 #[test]

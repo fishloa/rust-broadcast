@@ -6,6 +6,7 @@ use url::Url;
 use super::event::ClientError;
 use crate::config::DEFAULT_USER_AGENT;
 use crate::error::header_value;
+use crate::v2::value::Veiled;
 use crate::v2::{CSeq, PipelineId, Rtsp2Limits, Rtsp2Timings, Supported};
 
 const SCHEMES: [&str; 2] = ["rtsp", "rtsps"];
@@ -27,7 +28,7 @@ pub(super) fn request_uri(uri: &Url) -> Result<Url, ClientError> {
 /// The configuration of a [`Client`](super::Client).
 #[derive(Debug, Clone)]
 pub struct ClientConfig {
-    pub(super) server: Url,
+    pub(super) server: Veiled,
     pub(in crate::v2) limits: Rtsp2Limits,
     pub(super) timings: Rtsp2Timings,
     pub(super) user_agent: String,
@@ -51,7 +52,7 @@ impl ClientConfig {
     ) -> Result<Self, ClientError> {
         limits.validate()?;
         Ok(Self {
-            server: request_uri(server)?,
+            server: Veiled(request_uri(server)?),
             limits,
             timings,
             user_agent: DEFAULT_USER_AGENT.to_owned(),

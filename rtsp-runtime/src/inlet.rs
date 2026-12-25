@@ -15,13 +15,19 @@ type Body = Vec<u8>;
 
 /// Received bytes that are not used yet. Used ones leave the front only once they outnumber the
 /// rest, and a rewritten head grows into them, so the work stays proportional to what was received
-/// however small the messages are.
-#[derive(Debug, Default)]
+/// however small the messages are. `Debug` prints only how many there are.
+#[derive(Default)]
 pub(crate) struct Backlog {
     bytes: Vec<u8>,
     used: usize,
     #[cfg(test)]
     moved: usize,
+}
+
+impl core::fmt::Debug for Backlog {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{} bytes", self.len())
+    }
 }
 
 impl Backlog {
@@ -43,6 +49,24 @@ impl Backlog {
             self.bytes.drain(..self.used);
             self.used = 0;
         }
+    }
+
+    /// Takes `cuts` out, which are in order and do not overlap. The work is that of moving what is
+    /// behind the first of them once.
+    #[cfg(feature = "rtsp2")]
+    pub(crate) fn cut(&mut self, cuts: &[core::ops::Range<usize>]) {
+        let Some(first) = cuts.first() else {
+            return;
+        };
+        let mut kept = self.used + first.start;
+        let ends = cuts.iter().skip(1).map(|next| next.start);
+        for (cut, end) in cuts.iter().zip(ends.chain([self.len()])) {
+            let rest = self.used + cut.end..self.used + end;
+            let count = rest.len();
+            self.bytes.copy_within(rest, kept);
+            kept += count;
+        }
+        self.bytes.truncate(kept);
     }
 }
 

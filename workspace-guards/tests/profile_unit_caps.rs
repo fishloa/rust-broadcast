@@ -456,6 +456,15 @@ fn check_runtimes(run: &mut Run) {
     run.non_media("v2::Rtsp2Limits::transport", &rtsp2_engine, |l| {
         l.transport.max_inbound_bytes
     });
+    let rtsp2_parameters = run.all(rtsp_runtime::v2::ParameterLimits::for_profile);
+    run.non_media("v2::ParameterLimits::max_bytes", &rtsp2_parameters, |l| {
+        l.max_bytes
+    });
+    run.non_decreasing(
+        "v2::ParameterLimits::max_parameters",
+        &rtsp2_parameters,
+        |l| l.max_parameters,
+    );
     let rtsp2_server = run.all(rtsp_runtime::v2::Rtsp2ServerLimits::for_profile);
     run.non_decreasing("v2::Rtsp2ServerLimits::engine", &rtsp2_server, |l| {
         l.engine.transport.max_message_bytes

@@ -6,6 +6,7 @@
 mod answer;
 mod config;
 mod connection;
+mod debug;
 mod event;
 mod incoming;
 mod ledger;
@@ -19,7 +20,7 @@ use core::time::Duration;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
-use broadcast_auth::{Credentials, RequestContext};
+use broadcast_auth::{Authenticator, Credentials, RequestContext};
 use broadcast_core::damage::{Damage, DamageKind, Severity};
 use broadcast_core::error::{InvalidField, LimitExceeded, WireError};
 use broadcast_core::range::ByteRange;
@@ -83,7 +84,6 @@ enum KeepAlive {
 /// of them, unless [`ClientConfig::with_damage_policy`] says otherwise. What stays an error is a
 /// received stream that cannot be followed any more: a header block or a backlog over the caller's
 /// limit, and a message the codec refuses. It ends the connection and keeps the sessions.
-#[derive(Debug)]
 pub struct Client {
     config: ClientConfig,
     credentials: Option<Credentials>,
@@ -96,10 +96,18 @@ pub struct Client {
     writes: VecDeque<Outbound>,
     /// How many of `writes` are answers to the server.
     unwritten_answers: usize,
+    /// The most sessions there were since the last time none of them waited.
+    answered_sessions: usize,
     /// Since when the host is to close the connection.
     closing: Option<Instant>,
     events: VecDeque<Event>,
     wall_clock: Option<MonoUtc>,
+    /// The host reads the connection. When it does not, no answer is late.
+    reading: bool,
+    /// Bytes came since the host last started reading.
+    heard: bool,
+    /// When the host stopped reading.
+    paused_at: Option<Instant>,
 }
 
 /// Bytes the host has not polled yet.
@@ -154,9 +162,13 @@ impl Client {
             next_request: 0,
             writes: VecDeque::new(),
             unwritten_answers: 0,
+            answered_sessions: 0,
             closing: None,
             events: VecDeque::new(),
             wall_clock: None,
+            reading: true,
+            heard: false,
+            paused_at: None,
         }
     }
 
@@ -171,11 +183,68 @@ impl Client {
         Date::new(self.wall_clock?.utc_at(now)).ok()
     }
 
+    /// The host stops reading the connection, or reads it again. While it does not, no answer is late
+    /// and the connection is not given up, and every session is kept alive at its rhythm, also when
+    /// the requests that wait fill the room for them: a keep-alive that nobody can answer yet is not
+    /// kept as a request but as a record of its number, in a range with those of the same session
+    /// that follow it. One session needs one range for the whole pause; sessions whose keep-alives
+    /// alternate need one for each keep-alive, about 80 bytes, until the answers come.
+    ///
+    /// When reading resumes, what waits in the connection has one response time to arrive, in any
+    /// number and order; a second answer to one keep-alive finds no request. Of the answers to one
+    /// session's keep-alives that fail, at most one is replayed (after a 401) or replaced (a method
+    /// the server lacks). When nothing came in since the host last started reading, the time a request
+    /// had is not given again: stopping and starting again, however often, does not keep a dead server
+    /// from being found.
+    ///
+    /// The state belongs to the client, not to a connection: a host that does not read when the
+    /// connection is replaced goes on not reading, and calls this with `true` when it does, which
+    /// gives what waits on the new connection its response time.
+    pub fn set_reading(&mut self, reading: bool, now: Instant) {
+        if self.reading == reading {
+            return;
+        }
+        self.reading = reading;
+        if !reading {
+            self.paused_at = Some(now);
+            return;
+        }
+        let fresh = now.checked_add(self.config.timings.response_timeout);
+        let paused_for = self
+            .paused_at
+            .take()
+            .filter(|_| !self.heard)
+            .map(|at| now.saturating_duration_since(at));
+        self.heard = false;
+        if let Some(connection) = &mut self.connection {
+            connection.rearm(fresh, paused_for);
+        }
+    }
+
     /// What to answer a 401 with. They go to the server of this client only, and on a connection
     /// without TLS only as Digest.
     pub fn set_credentials(&mut self, credentials: Credentials) {
         self.credentials = Some(credentials);
         self.authenticators.clear();
+    }
+
+    /// [`set_credentials`](Self::set_credentials), with a challenge this server gave on an earlier
+    /// connection, so that the first request answers it already: a server that closes the connection
+    /// after each 401 is never answered otherwise.
+    ///
+    /// # Errors
+    /// [`ClientError::Engine`] for a challenge the credentials cannot answer. They are set all the same.
+    pub fn set_credentials_for(
+        &mut self,
+        credentials: Credentials,
+        challenge: &str,
+    ) -> Result<(), ClientError> {
+        self.set_credentials(credentials.clone());
+        let fresh =
+            Authenticator::from_challenge(challenge, credentials).map_err(crate::Error::from)?;
+        let most = self.config.limits.transport.max_auth_challenges;
+        self.authenticators.adopt(challenge, fresh, most);
+        Ok(())
     }
 
     // --- Queries ------------------------------------------------------------
@@ -264,8 +333,14 @@ impl Client {
             .values()
             .filter_map(Entry::keep_alive_due)
             .min()
-            .filter(|_| self.has_room(connection));
-        connection.answer_due().into_iter().chain(keep_alive).min()
+            .filter(|_| self.can_keep_alive(connection));
+        let answer = connection.answer_due().filter(|_| self.reading);
+        answer.into_iter().chain(keep_alive).min()
+    }
+
+    /// A keep-alive of a host that does not read needs no room: it is not kept as a request.
+    fn can_keep_alive(&self, connection: &Connection) -> bool {
+        !self.reading || self.has_room(connection)
     }
 
     fn has_room(&self, connection: &Connection) -> bool {
@@ -531,6 +606,7 @@ impl Client {
             rest: Vec::new(),
             aggregate: None,
             answer_due: None,
+            silent_repeat: false,
         };
         self.send(pending, now)?;
         self.next_request += 1;
@@ -590,10 +666,8 @@ impl Client {
         let Some(authenticator) = self.authenticators.current() else {
             return Ok(None);
         };
-        let mut context = RequestContext::new(pending.method.as_str(), pending.uri.as_str());
-        // This client passes no body: `auth` when it is offered, otherwise `auth-int` over an
-        // empty entity body.
-        context.body = None;
+        let context = RequestContext::new(pending.method.as_str(), pending.uri.as_str())
+            .with_body(&pending.body);
         let value = authenticator.authorization(&context)?;
         let is_digest = value
             .get(..DIGEST.len())
@@ -653,18 +727,30 @@ impl Client {
     }
 
     fn sent(&mut self, pending: Pending, written: Written, now: Instant) {
-        if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
-            entry.sent(written.cseq, now);
+        let reading = self.reading;
+        let Some(connection) = &mut self.connection else {
+            return;
+        };
+        let silent = pending
+            .session
+            .filter(|_| !reading && pending.purpose == Purpose::KeepAlive);
+        let entry = pending.session.and_then(|key| self.sessions.get_mut(&key));
+        if let Some(entry) = entry {
+            match silent {
+                Some(_) => entry.sent_silently(now),
+                None => entry.sent(written.cseq, now),
+            }
         }
-        if let Some(connection) = &mut self.connection {
-            let pending = Pending {
-                named: written.named,
-                answer_due: now.checked_add(self.config.timings.response_timeout),
-                ..pending
-            };
-            connection.sent(written.cseq, pending);
-            self.push_write(written.bytes);
+        let pending = Pending {
+            named: written.named,
+            answer_due: now.checked_add(self.config.timings.response_timeout),
+            ..pending
+        };
+        match silent {
+            Some(session) => connection.sent_silent(session, written.cseq, &pending, now),
+            None => connection.sent(written.cseq, pending),
         }
+        self.push_write(written.bytes);
     }
 
     // --- Connections and time -----------------------------------------------
@@ -680,7 +766,9 @@ impl Client {
         if self.connection.is_some() {
             return Err(ClientError::AlreadyConnected);
         }
-        if self.config.server.scheme() == TLS_SCHEME && security != Security::Tls {
+        let needs_tls = self.config.server.scheme() == TLS_SCHEME
+            || self.sessions.values().any(|entry| entry.needs_tls);
+        if needs_tls && security != Security::Tls {
             return Err(ClientError::TlsRequired);
         }
         self.closing = None;
@@ -776,7 +864,11 @@ impl Client {
     /// What sending a request may fail with, and [`ClientError::Connection`] as in
     /// [`on_closed`](Self::on_closed).
     pub fn on_deadline(&mut self, now: Instant) -> Result<(), ClientError> {
-        let answer_due = self.connection.as_ref().and_then(Connection::answer_due);
+        let answer_due = self
+            .connection
+            .as_ref()
+            .and_then(Connection::answer_due)
+            .filter(|_| self.reading);
         let given_up = if answer_due.is_some_and(|due| due <= now) {
             let partial = self.holds_partial_message();
             self.give_up(Disconnect::Unresponsive, now)
@@ -801,7 +893,11 @@ impl Client {
         due.sort_unstable();
         let mut sent = Ok(());
         for (_, session) in due {
-            if !self.connection.as_ref().is_some_and(|c| self.has_room(c)) {
+            if !self
+                .connection
+                .as_ref()
+                .is_some_and(|c| self.can_keep_alive(c))
+            {
                 break;
             }
             sent = sent.and(self.send_keep_alive(session, now));
@@ -837,6 +933,7 @@ impl Client {
     /// used any more. That ends it as [`on_closed`](Self::on_closed) does, with [`Action::Close`] for
     /// the host; the events before the failure are there.
     pub fn on_data(&mut self, data: &[u8], now: Instant) -> Result<(), ClientError> {
+        self.heard |= !data.is_empty();
         let Some(connection) = &mut self.connection else {
             return match self.closing {
                 Some(_) => Ok(()),
@@ -929,12 +1026,22 @@ impl Client {
             }
             return Ok(());
         }
-        let Some(pending) = connection.pending.remove(&cseq) else {
-            return self.report(unusable("no request waits for it"));
+        if status.is_informational() && speaks_2_0 && connection.in_run(cseq) {
+            return Ok(());
+        }
+        let (pending, silent) = match connection.pending.remove(&cseq) {
+            Some(pending) => (pending, None),
+            None => match connection.answer_silent(cseq, !status.is_success()) {
+                Some(answer) => (answer.pending, Some((answer.sent_at, answer.run_ended))),
+                None => return self.report(unusable("no request waits for it")),
+            },
         };
         if let Some(entry) = pending.session.and_then(|key| self.sessions.get_mut(&key)) {
             let succeeded = speaks_2_0 && status.is_success();
-            entry.answered(cseq, succeeded);
+            match silent {
+                Some((sent_at, run_ended)) => entry.answered_silent(succeeded, sent_at, run_ended),
+                None => entry.answered(cseq, succeeded),
+            }
             if let (true, Method::Play, Purpose::Caller(request)) =
                 (succeeded, &pending.method, pending.purpose)
             {
@@ -988,6 +1095,9 @@ impl Client {
         response: &Response<Vec<u8>>,
         now: Instant,
     ) -> Option<Pending> {
+        if pending.silent_repeat {
+            return Some(pending);
+        }
         let Some(credentials) = self
             .credentials
             .clone()
@@ -1142,6 +1252,8 @@ impl Client {
                 .into_iter()
                 .any(|(_, other)| other.id.as_ref() == Some(header.id()))
         });
+        let connection = self.connection.as_ref();
+        let is_secure = connection.is_some_and(|connection| connection.security == Security::Tls);
         let entry = self.sessions.get_mut(&session)?;
         let answer = &read.answer;
         let status = answer.status();
@@ -1158,6 +1270,7 @@ impl Client {
                     read.reports.push(skipped(HEADER, why, Severity::Degraded));
                 } else {
                     entry.id = exists.then(|| header.id().clone());
+                    entry.needs_tls = is_secure;
                 }
             }
             (Some(header), Some(id)) if header.id() != id => {
@@ -1351,7 +1464,7 @@ impl Client {
     /// A method the server does not have is replaced at once: only a request that succeeds counts as
     /// a sign of life (RFC 7826 §13.9).
     fn keep_alive_refused(&mut self, pending: &Pending, status: StatusCode, now: Instant) {
-        if !self.tell_keep_alive_refused(pending, status) {
+        if !self.tell_keep_alive_refused(pending, status) || pending.silent_repeat {
             return;
         }
         let not_supported = status.is_client_error()
