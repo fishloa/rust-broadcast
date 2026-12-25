@@ -54,6 +54,7 @@ mod list_expand;
 mod list_mpd;
 mod live_captures;
 mod live_clock_ladder;
+mod live_clock_recovery;
 mod live_failures;
 mod live_fixtures;
 mod live_fuzz_crash_regression;
