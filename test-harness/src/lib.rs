@@ -7,6 +7,7 @@ pub mod damage;
 pub mod dash;
 pub mod file_playout;
 pub mod fmp4_split;
+pub mod growth;
 pub mod limits;
 pub mod ll_hls;
 pub mod matroska;

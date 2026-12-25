@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `jxl`: a box written with `size` 0 or the 64-bit size is typed and writes back in its own form (`BoxForm`, `JxlFile::form`/`with_form`); a `jxli` varint that would not write back as read (trailing zero group, over 63 bits) is refused by `FrameIndexBox::parse` and keeps the box opaque in a `JxlFile`; part ordering is `O(n log n)`; parts out of order are a finding only under a version 0 `ftyp`; a `jxlc` after unflagged parts joins the stream; `JxlFile::container_issues` reports a bad signature, a missing, repeated, misplaced or wrong-brand `ftyp` and a version above 1 (`ContainerIssue`); a `jxlc` ends the codestream and every payload left out is named by an issue. `jhgm` stays opaque.
 - `camm`/`j2ki`: a malformed entry falls back to an opaque sample entry instead of failing the track; a size-0 child no longer swallows a sibling written after it; `GpsFixType`/`CammPacket` `Display` keeps the unnamed value.
 
+### Changed
+
+- Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), so a busy machine does not fail them.
+
 ## [0.2.3] - 2026-12-20
 
 ### Added
