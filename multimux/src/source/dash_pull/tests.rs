@@ -1076,6 +1076,7 @@ fn a_route_refuses_cross_origin_urls_until_told_otherwise() {
 const SEGMENT_US: i64 = 200_000;
 const VIDEO_TIMESCALE: i64 = 90_000;
 const AUDIO_TIMESCALE: i64 = 44_100;
+const HALF: i64 = 2;
 const ETAG: &str = "\"live-v1\"";
 
 #[derive(Clone, Copy)]
@@ -1089,6 +1090,9 @@ struct LiveShape {
     /// request answers `404` for good.
     missing_ahead: Option<u64>,
     head_utc: bool,
+    /// How long the origin sits on a `UTCTiming` request before it reads its clock and
+    /// answers.
+    time_delay: Duration,
 }
 
 impl Default for LiveShape {
@@ -1101,6 +1105,7 @@ impl Default for LiveShape {
             garbage_mpds: (usize::MAX, 0),
             missing_ahead: None,
             head_utc: false,
+            time_delay: Duration::ZERO,
         }
     }
 }
@@ -1124,6 +1129,9 @@ struct LiveOrigin {
     /// The largest amount, microseconds, by which a request preceded its
     /// segment's availability.
     max_early_us: std::sync::atomic::AtomicI64,
+    /// The longest the origin held a `UTCTiming` request, microseconds, from its arrival to
+    /// its answer: what the exchange costs the client, less the wire.
+    longest_time_us: std::sync::atomic::AtomicI64,
     missing: std::sync::OnceLock<u64>,
     elapsed_us: std::sync::atomic::AtomicI64,
 }
@@ -1204,6 +1212,14 @@ impl LiveOrigin {
         numbers
     }
 
+    /// How early a request may precede its segment's availability when the pull took the
+    /// time from a `UTCTiming` answer: the client places the time in the middle of the
+    /// exchange, so it can be wrong by half of the longest one, and by the resolution the
+    /// answer states it in.
+    fn clock_tolerance_us(&self, resolution_us: i64) -> i64 {
+        self.longest_time_us.load(Ordering::SeqCst) / HALF + resolution_us
+    }
+
     fn requests_for(&self, rep: u32, number: u64) -> usize {
         let name = format!("seg-{rep}-{number:05}.m4s");
         self.hits
@@ -1227,10 +1243,16 @@ async fn live_handler(
         response
     };
     if name == "time" {
+        let arrived = tokio::time::Instant::now();
+        tokio::time::sleep(origin.shape.time_delay).await;
         let ms = origin.now_us() / 1_000;
         let text = jiff::Timestamp::from_millisecond(ms)
             .expect("in range")
             .to_string();
+        origin.longest_time_us.fetch_max(
+            i64::try_from(arrived.elapsed().as_micros()).expect("small"),
+            Ordering::SeqCst,
+        );
         return reply(AxumStatus::OK, text.into_response());
     }
     if name == "live.mpd" {
@@ -1343,6 +1365,7 @@ async fn serve_live(shape: LiveShape) -> RunningLive {
         conditional_hits: AtomicUsize::new(0),
         early: AtomicUsize::new(0),
         max_early_us: std::sync::atomic::AtomicI64::new(0),
+        longest_time_us: std::sync::atomic::AtomicI64::new(0),
         missing: std::sync::OnceLock::new(),
         elapsed_us: std::sync::atomic::AtomicI64::new(0),
     });
@@ -1482,41 +1505,91 @@ async fn a_live_pull_that_falls_behind_the_dvr_window_jumps_forward_and_keeps_pl
 /// No segment is requested before the origin says it exists, whatever the host
 /// clock says, as long as the MPD announces a `UTCTiming` source: the ladder
 /// trusts the packager's clock over the host's.
-async fn utc_timing_run(skew_us: i64) -> (Vec<u64>, i64) {
-    let live = serve_live(LiveShape::default()).await;
+async fn utc_timing_run(shape: LiveShape, skew_us: i64) -> UtcTimedRun {
+    let live = serve_live(shape).await;
     let mut pull = Pull::start(route(live.url()), SkewedClock::new(skew_us));
     let ended = pull.until(|d| d.video().len() >= 60).await;
     assert!(ended.is_none(), "{ended:?}");
     let delivered = pull.stop();
     assert!(!delivered.video().is_empty());
-    (
-        live.origin.served(0),
-        live.origin.max_early_us.load(Ordering::SeqCst),
-    )
+    UtcTimedRun {
+        served: live.origin.served(0),
+        early_us: live.origin.max_early_us.load(Ordering::SeqCst),
+        longest_exchange_us: live.origin.longest_time_us.load(Ordering::SeqCst),
+        tolerance_us: live.origin.clock_tolerance_us(MILLISECOND_RESOLUTION_US),
+    }
 }
 
-/// A `UTCTiming` answer carries milliseconds and the client centres the time
-/// in the exchange, so a request may precede availability by about the round
-/// trip of a loopback socket; the skew under test is a minute.
-const MILLISECOND_CLOCK_TOLERANCE_US: i64 = 50_000;
+struct UtcTimedRun {
+    served: Vec<u64>,
+    early_us: i64,
+    longest_exchange_us: i64,
+    tolerance_us: i64,
+}
+
+impl UtcTimedRun {
+    fn never_early(&self) -> bool {
+        self.early_us < self.tolerance_us
+    }
+}
+
+/// A `UTCTiming` answer carries milliseconds.
+const MILLISECOND_RESOLUTION_US: i64 = 1_000;
+
+/// An answer the origin sat on for this long: the exchange is slow by far more than a
+/// loopback socket would make it, and a client that ignored the time in it would be
+/// early by a minute.
+const SLOW_ANSWER: Duration = Duration::from_millis(600);
 
 #[tokio::test]
 async fn a_host_clock_one_minute_fast_never_makes_a_utc_timed_pull_request_early() {
-    let (served, early) = utc_timing_run(60_000_000).await;
-    assert!(!served.is_empty());
+    let run = utc_timing_run(LiveShape::default(), 60_000_000).await;
+    assert!(!run.served.is_empty());
     assert!(
-        early < MILLISECOND_CLOCK_TOLERANCE_US,
-        "requests before availability, by at most {early} us"
+        run.never_early(),
+        "requests before availability, by at most {} us, in exchanges of up to {} us",
+        run.early_us,
+        run.longest_exchange_us
     );
 }
 
 #[tokio::test]
 async fn a_host_clock_one_minute_slow_never_makes_a_utc_timed_pull_request_early() {
-    let (served, early) = utc_timing_run(-60_000_000).await;
-    assert!(!served.is_empty());
+    let run = utc_timing_run(LiveShape::default(), -60_000_000).await;
+    assert!(!run.served.is_empty());
     assert!(
-        early < MILLISECOND_CLOCK_TOLERANCE_US,
-        "requests before availability, by at most {early} us"
+        run.never_early(),
+        "requests before availability, by at most {} us, in exchanges of up to {} us",
+        run.early_us,
+        run.longest_exchange_us
+    );
+}
+
+/// The error of a `UTCTiming` time is half of the exchange, so a slow answer is what
+/// makes a pull early, and by that much and no more: the tolerance follows it.
+#[tokio::test]
+async fn a_slow_utc_timing_answer_makes_the_pull_early_by_half_the_exchange_and_no_more() {
+    let shape = LiveShape {
+        time_delay: SLOW_ANSWER,
+        ..LiveShape::default()
+    };
+    let run = utc_timing_run(shape, 60_000_000).await;
+    let delay_us = i64::try_from(SLOW_ANSWER.as_micros()).expect("small");
+    assert!(
+        run.longest_exchange_us >= delay_us,
+        "{} us measured",
+        run.longest_exchange_us
+    );
+    assert!(
+        run.early_us > delay_us / HALF / HALF,
+        "the answer was slow and the pull was not early: {} us",
+        run.early_us
+    );
+    assert!(
+        run.never_early(),
+        "{} us early, in exchanges of up to {} us",
+        run.early_us,
+        run.longest_exchange_us
     );
 }
 
@@ -1537,9 +1610,14 @@ async fn without_utc_timing_a_fast_host_clock_requests_segments_early() {
     {
         tokio::time::sleep(POLL).await;
     }
+    let early_us = live.origin.max_early_us.load(Ordering::SeqCst);
     assert!(
-        live.origin.max_early_us.load(Ordering::SeqCst) > 5_000_000,
+        early_us > 5_000_000,
         "the fast host clock must show as requests many seconds early"
+    );
+    assert!(
+        early_us > live.origin.clock_tolerance_us(MILLISECOND_RESOLUTION_US),
+        "the tolerance of the `UTCTiming` tests would not hide it"
     );
     assert!(pull.until(|_| true).await.is_none());
     drop(pull.stop());
@@ -1636,8 +1714,9 @@ async fn a_segment_that_never_appears_is_given_up_and_playback_continues() {
 }
 
 /// A `Date` header is whole seconds and the client places the true time in the
-/// middle of that second, so a pull timed by it may ask up to this much early.
-const HEAD_DATE_RESOLUTION_US: i64 = 1_200_000;
+/// middle of that second, so a pull timed by it may ask up to this much early, and
+/// as much again as half of the exchange.
+const HEAD_DATE_RESOLUTION_US: i64 = 1_000_000;
 
 /// `http-head` is answered with `HEAD` requests whose `Date` is the time, and
 /// a host clock a minute fast is still not trusted over it.
@@ -1659,10 +1738,11 @@ async fn an_http_head_utc_timing_is_followed_with_head_requests() {
         "{time:?}"
     );
     let early_us = live.origin.max_early_us.load(Ordering::SeqCst);
+    let tolerance_us = live.origin.clock_tolerance_us(HEAD_DATE_RESOLUTION_US);
     assert!(
-        early_us < HEAD_DATE_RESOLUTION_US,
+        early_us < tolerance_us,
         "a `Date` header is whole seconds, so a pull may ask up to a second too soon, \
-         never the minute the host clock is off by: {early_us} us"
+         never the minute the host clock is off by: {early_us} us, allowed {tolerance_us} us"
     );
 }
 
