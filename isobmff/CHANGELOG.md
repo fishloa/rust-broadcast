@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A `moov` or `moof` filled with tiny `trak` or `traf` boxes no longer costs 32 to 49 times its size in heap (#5178). `Limits::max_tracks` and `Limits::max_track_fragments` (with `with_*` setters and a value in every profile: 256, 4096, 16 384, 65 536) cap the children kept, checked while the children are walked and before any is typed. A best-effort read skips the excess and reports one `Damage` (`LimitReached`, `boxes-over-limit`, the count of skipped boxes as its ordinal) for the whole run; the first tracks still play. A strict read, `MovieBox::parse_with` and the new `MovieFragmentBox::parse_body_limited` return `Error::LimitExceeded` at the first box over the cap. A rewrite of a best-effort read does not contain the skipped boxes. `MovieFragmentBox::parse_body_budgeted` takes no `Limits` and stays uncapped.
 - A progressive whole-file rewrite keeps a source `co64` as `co64` and puts it where the source had its chunk offsets in the `stbl` child order, so `camm-mapillary.mp4` (video `co64` before `ctts` and `stss`) rewrites byte for byte (#5138). A source `stco` whose offsets no longer fit in 32 bits is still written as `co64`. A damaged `stbl` with both boxes is written with the `co64` the plan was read from, once.
 
 ### Added
