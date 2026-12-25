@@ -862,9 +862,6 @@ impl Session {
             return;
         }
         let gate = self.read_gate();
-        if self.read_ahead.is_paused() {
-            self.read_ahead.release_unplayable();
-        }
         if matches!(gate, ReadGate::Idle) {
             self.clear_read_ahead(now);
             return;

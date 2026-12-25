@@ -4,6 +4,11 @@
 //! how far the media delivered so far runs ahead of the player, in media time
 //! and in bytes of media still ahead of the playback position, and reports the
 //! two transitions a host uses to stop and restart reading one connection.
+//!
+//! Invariant: a reader with nothing left to play is never paused. Only bytes that wait for a
+//! delivered sample ahead of the player count; bytes that arrived without giving one stop
+//! counting once the player has caught up with everything delivered or moves while the gate is
+//! closed.
 
 use alloc::collections::VecDeque;
 use core::time::Duration;
@@ -49,8 +54,8 @@ pub(crate) struct ReadAheadTracker {
     pending: u64,
     /// Delivered sample bytes still ahead of `position`, oldest end first.
     ahead: VecDeque<Slice>,
-    /// `pending` plus the bytes in [`Self::ahead`].
-    bytes_ahead: u64,
+    /// The bytes in [`Self::ahead`].
+    queued: u64,
     paused: bool,
 }
 
@@ -79,7 +84,7 @@ impl ReadAheadTracker {
             position: None,
             pending: 0,
             ahead: VecDeque::new(),
-            bytes_ahead: 0,
+            queued: 0,
             paused: false,
         }
     }
@@ -103,17 +108,16 @@ impl ReadAheadTracker {
         if self.enabled() {
             let len = len as u64;
             self.pending = self.pending.saturating_add(len);
-            self.bytes_ahead = self.bytes_ahead.saturating_add(len);
         }
     }
 
-    /// A paused reader with nothing left to play is never paused: with no delivered sample ahead of
-    /// the player, bytes accepted since the last sample (answers, RTCP, null packets, tables, a
-    /// track nobody selected, damaged data, a playlist) hold nothing the gate could release, and
-    /// what a demuxer keeps of a partial unit is bounded by its own limits. They stop counting.
-    pub(crate) fn release_unplayable(&mut self) {
-        if self.ahead.is_empty() {
-            self.bytes_ahead = self.bytes_ahead.saturating_sub(self.pending);
+    /// A paused reader with nothing left to play is never paused. Bytes accepted since the last
+    /// sample (answers, RTCP, null packets, tables, a track nobody selected, damaged data, a
+    /// playlist) stop counting once the player moves while the gate is closed, or once it has
+    /// caught up with every delivered sample: they wait for no sample the gate could release, and
+    /// what a demuxer keeps of a partial unit is bounded by its own limits.
+    fn release_unplayable(&mut self) {
+        if self.paused || self.ahead.is_empty() {
             self.pending = 0;
         }
     }
@@ -138,7 +142,7 @@ impl ReadAheadTracker {
             }
             let bytes = front.bytes;
             self.ahead.pop_front();
-            self.bytes_ahead = self.bytes_ahead.saturating_sub(bytes);
+            self.queued = self.queued.saturating_sub(bytes);
         }
         self.release_unplayable();
     }
@@ -175,6 +179,7 @@ impl ReadAheadTracker {
             return;
         }
         self.pending = 0;
+        self.queued = self.queued.saturating_add(take);
         self.push_slice(end, take);
     }
 
@@ -218,6 +223,10 @@ impl ReadAheadTracker {
         Some(if distance > 0 { distance as u64 } else { 0 })
     }
 
+    fn bytes_ahead(&self) -> u64 {
+        self.queued.saturating_add(self.pending)
+    }
+
     pub(crate) fn pause_due(&self) -> bool {
         if self.paused || !self.enabled() {
             return false;
@@ -226,7 +235,7 @@ impl ReadAheadTracker {
             .time_bound
             .is_some_and(|cap| self.time_lead().is_some_and(|lead| lead >= cap));
         let bytes =
-            !self.ahead.is_empty() && self.byte_bound.is_some_and(|cap| self.bytes_ahead >= cap);
+            !self.ahead.is_empty() && self.byte_bound.is_some_and(|cap| self.bytes_ahead() >= cap);
         time || bytes
     }
 
@@ -238,10 +247,9 @@ impl ReadAheadTracker {
             self.time_lead()
                 .is_none_or(|lead| lead < cap / u64::from(RESUME_DIVISOR))
         });
-        let queued = self.bytes_ahead.saturating_sub(self.pending);
         let bytes = self
             .byte_bound
-            .is_none_or(|cap| queued < cap / u64::from(RESUME_DIVISOR));
+            .is_none_or(|cap| self.bytes_ahead() < cap / u64::from(RESUME_DIVISOR));
         time && bytes
     }
 
@@ -254,7 +262,7 @@ impl ReadAheadTracker {
         self.latest_media = None;
         self.pending = 0;
         self.ahead.clear();
-        self.bytes_ahead = 0;
+        self.queued = 0;
         self.paused = false;
     }
 
@@ -268,6 +276,6 @@ impl ReadAheadTracker {
         self.latest_media = None;
         self.pending = 0;
         self.ahead.clear();
-        self.bytes_ahead = 0;
+        self.queued = 0;
     }
 }
