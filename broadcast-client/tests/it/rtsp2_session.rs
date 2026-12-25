@@ -109,7 +109,7 @@ fn a_probe_answered_in_1_0_downgrades_on_the_same_connection() {
         _ => None,
     });
     assert_eq!(downgrade, Some(true));
-    assert!(host.peer.log[1].cseq > host.peer.log[0].cseq, "CSeq goes on over the downgrade");
+    assert_eq!(host.peer.log[1].cseq, host.peer.log[0].cseq + 1, "CSeq goes on over the downgrade");
     assert!(samples(&host) > 0);
     assert!(host.peer.log[1].head.starts_with("DESCRIBE") && host.peer.log[1].head.contains("RTSP/1.0"));
 }
@@ -445,4 +445,16 @@ fn a_stream_controlled_from_another_host_is_dropped_and_the_rest_plays() {
     assert!(host.peer.log[2].uri.ends_with("trackID=2"), "{}", host.peer.log[2].uri);
     assert_eq!(host.peer.count("PLAY"), 1);
     assert!(errors(&host).contains(&("track_dropped", false)), "{:?}", errors(&host));
+}
+
+#[test]
+fn a_connection_that_fails_before_a_sample_forgets_the_version_and_probes_again() {
+    let (mut host, _) = playing(preferred());
+    host.peer_closes();
+    host.peer.script.insert("SETUP".into(), Act::Close);
+    host.run_for(10 * SEC);
+    host.peer.script.clear();
+    host.run_for(30 * SEC);
+    assert!(host.peer.count("OPTIONS") >= 2, "{:?}", host.peer.methods());
+    assert!(host.connects >= 3);
 }
