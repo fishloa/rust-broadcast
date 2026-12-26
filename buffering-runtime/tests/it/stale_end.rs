@@ -4,7 +4,7 @@
 use broadcast_common::clock33::{Clock27, PCR_WRAP_27MHZ};
 use broadcast_core::Profile;
 use broadcast_core::stage::Instant;
-use buffering_runtime::{BufferController, ControllerConfig, Event, Reason, State};
+use buffering_runtime::{BufferController, ControllerConfig, Event, Hint, Reason, State};
 use core::time::Duration;
 
 const STEP: u64 = 40;
@@ -192,6 +192,67 @@ fn a_stray_end_far_behind_playback_resumes_where_playback_was() {
         assert!(resumed <= 20_400, "{by}: {resumed}");
         assert_eq!(from, BASE + AHEAD + 20_000 - START_FILL as i64, "{by}");
     }
+}
+
+#[test]
+fn a_track_that_jumps_back_for_good_is_followed() {
+    let p = bad_ends(20_000, u64::from(u16::MAX), -HOUR);
+    assert_eq!(p.pauses.len(), 1, "{:?}", p.pauses);
+    assert_eq!(p.starts[1].1, BASE + 20_000 + AHEAD - HOUR);
+}
+
+#[test]
+fn an_overrun_resumes_at_the_position_it_held() {
+    const OVERRUN: u64 = 400;
+    let mut p = Player::new();
+    for t in steps(0, 10_000) {
+        p.step(t, BASE + t as i64);
+    }
+    let end = BASE + 10_000 - STEP as i64 + AHEAD;
+    let (from, since) = p.playing_from.expect("playing");
+    let late = since + (end - from) as u64 + OVERRUN;
+    p.tick(late);
+    assert_eq!(p.pauses.len(), 1);
+    for t in steps(late, late + 5_000) {
+        p.step(t, BASE + 10_000 + (t - late) as i64);
+    }
+    assert_eq!(p.starts[1].1, end);
+}
+
+#[test]
+fn media_before_the_first_pcr_of_a_new_timeline_is_its_origin() {
+    let mut p = Player::new();
+    for t in steps(0, 30_000) {
+        let new = t >= 20_000;
+        if t == 20_000 {
+            p.c.on_hint(at(t), Hint::PcrDiscontinuity);
+            p.drain(t);
+        }
+        let media = if new { t as i64 } else { BASE + t as i64 };
+        let has_pcr = !(20_000..20_200).contains(&t);
+        p.chunk(t, has_pcr.then_some(media));
+        p.media(t, VIDEO, media + AHEAD);
+        p.tick(t);
+    }
+    assert_eq!(p.starts[1].1, 20_000 + AHEAD);
+}
+
+#[test]
+fn an_unregistered_track_leaves_the_origin_it_set() {
+    let mut p = Player::new();
+    for t in steps(0, 5_000) {
+        let media = BASE + t as i64;
+        p.chunk(t, Some(media));
+        p.media(t, VIDEO, media + AHEAD);
+        if t == 0 {
+            p.media(t, AUDIO, media);
+        }
+        if t == 200 {
+            p.c.unregister_track(AUDIO);
+        }
+        p.tick(t);
+    }
+    assert_eq!(p.starts[0].1, BASE);
 }
 
 #[test]

@@ -825,4 +825,36 @@ mod tests {
         s.make_room(3, silence);
         assert_eq!(s.v.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 2]);
     }
+
+    #[test]
+    fn the_longest_ended_track_gives_way_first() {
+        let mut s = TrackSet::new(Duration::from_secs(30), Duration::from_secs(30), 3);
+        let r = short(1, None);
+        for t in 0..20 {
+            for (id, ends) in [(1, 6), (2, 2), (3, 20)] {
+                if t < ends {
+                    s.deliver(id, Instant::from_millis(t * 1_000), clock(t), r);
+                }
+            }
+        }
+        s.make_room(4, Duration::from_secs(3));
+        assert_eq!(s.v.iter().map(|t| t.id).collect::<Vec<_>>(), [1, 3]);
+    }
+
+    #[test]
+    fn a_rebaseline_forgets_that_a_start_moved() {
+        let silence = Duration::from_secs(3);
+        let mut s = set();
+        let r = StepRules {
+            pcr: Some(clock(100)),
+            ..short(1, None)
+        };
+        s.deliver(1, Instant::ZERO, clock(1), r);
+        s.deliver(1, Instant::from_millis(40), clock(100), r);
+        let now = Instant::from_millis(80);
+        assert_eq!(s.moved_origin(now, silence), Some(clock(100)));
+        s.rebaseline(now);
+        s.deliver(1, now, clock(101), r);
+        assert_eq!(s.moved_origin(now, silence), None);
+    }
 }
