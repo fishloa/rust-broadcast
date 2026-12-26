@@ -1159,12 +1159,14 @@ impl SmoothClient {
         self.streams.iter().all(Stream::is_drained)
     }
 
-    /// Whether a newer manifest is needed: a stream waits for one, and no other is busy with
-    /// fetches that succeed. One whose fetches fail does not hold the others up.
+    /// Whether a newer manifest is needed: a stream waits for one, and no other will do so soon.
+    /// One whose fetches fail, or that is further behind than a live join, does not hold the
+    /// others up.
     fn waits_for_manifest(&self) -> bool {
         let playing = || self.streams.iter().filter(|s| !s.abandoned);
+        let behind = |s: &Stream| s.plan.len() > self.config.live_join_fragments;
         let waits = playing().any(Stream::waits_for_manifest) || playing().next().is_none();
-        waits && playing().all(|s| s.stalled || s.waits_for_manifest())
+        waits && playing().all(|s| s.stalled || behind(s) || s.waits_for_manifest())
     }
 
     fn refresh_wait_us(&self) -> u64 {

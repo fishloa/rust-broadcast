@@ -1033,5 +1033,10 @@ fn a_stream_that_catches_up_does_not_hold_back_the_other() {
         let sim = Sim::new(origin).run(330);
         let wait = sim.resumes(VIDEO, end) - end;
         assert!(wait <= 20, "until {end}: {wait} s");
+        let video = sim.chunks(VIDEO);
+        let played = video.iter().map(|c| c.1).filter(|second| *second >= end);
+        let played: Vec<u64> = played.chain([330]).collect();
+        let longest = played.windows(2).map(|w| w[1] - w[0]).max();
+        assert!(longest <= Some(16), "until {end}: {video:?}");
     }
 }
