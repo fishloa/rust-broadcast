@@ -147,6 +147,7 @@ const RESYNC: mpeg_ts::resync::ResyncConfig = mpeg_ts::resync::ResyncConfig::sta
     .with_unlocked(mpeg_ts::resync::Unlocked::KeepWindow);
 
 fn main() {
+    broadcast_common::cli_pipe::quiet_on_closed_pipe();
     if let Err(e) = run() {
         eprintln!("error: {e}");
         std::process::exit(1);

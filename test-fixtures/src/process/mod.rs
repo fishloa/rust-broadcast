@@ -73,6 +73,17 @@ fn status_of(cmd: &mut Command) -> io::Result<std::process::ExitStatus> {
     serialised(|| cmd.spawn())?.wait()
 }
 
+/// Run `cmd` with its standard output piped to a reader that goes away at
+/// once, as `tool | head -0` does; standard error is captured.
+pub fn output_with_closed_stdout(cmd: &mut Command) -> io::Result<Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let mut child = serialised(|| cmd.spawn())?;
+    drop(child.stdout.take());
+    child.wait_with_output()
+}
+
 /// Makes each bounded run's capture files unique within the process.
 static UNIQUE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

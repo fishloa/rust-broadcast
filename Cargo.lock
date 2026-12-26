@@ -1397,6 +1397,7 @@ dependencies = [
 name = "dvb-tools"
 version = "17.4.0"
 dependencies = [
+ "broadcast-common",
  "broadcast-core",
  "clap",
  "dvb-si",
@@ -2710,6 +2711,7 @@ dependencies = [
 name = "multimux-cli"
 version = "0.23.0"
 dependencies = [
+ "broadcast-common",
  "clap",
  "multimux",
  "test-fixtures",
@@ -4589,6 +4591,7 @@ dependencies = [
  "dvb-conformance",
  "dvb-si",
  "dvb-vbi",
+ "getrandom 0.4.3",
  "isobmff",
  "jiff",
  "motion-imagery-metadata",
