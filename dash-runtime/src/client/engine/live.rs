@@ -1545,6 +1545,7 @@ impl DashClient {
         lane.expired_run = 0;
         if let Some(rep) = lane.reps.last_mut() {
             rep.joined = false;
+            rep.next_issue = 0;
         }
         push_marker(lane);
     }
