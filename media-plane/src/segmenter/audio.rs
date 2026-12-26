@@ -137,7 +137,10 @@ pub struct AudioFollower {
     now: stage::Instant,
     pending: VecDeque<PendingPublish>,
     pending_since: Option<stage::Instant>,
-    held: VecDeque<Sample>,
+    /// Samples before the first leader boundary, each with the ticks its track
+    /// has no media for before it.
+    held: VecDeque<(u64, Sample)>,
+    held_gap: u64,
     origin: Option<(i64, broadcast_core::timescale::Timescale)>,
     timescale: broadcast_core::timescale::Timescale,
     cuts: VecDeque<PartCutReady>,
@@ -226,6 +229,7 @@ impl AudioFollower {
             pending: VecDeque::new(),
             pending_since: None,
             held: VecDeque::new(),
+            held_gap: 0,
             origin: None,
             timescale: spec.timescale,
             cuts: VecDeque::new(),
@@ -345,12 +349,23 @@ impl AudioFollower {
                     "audio follower held samples before the first cut",
                 );
             }
-            self.held.push_back(sample);
+            let gap = std::mem::take(&mut self.held_gap);
+            self.held.push_back((gap, sample));
             return;
         }
         self.push_now(sample);
         self.release_cuts(false);
         self.publish_ready(leaders);
+    }
+
+    /// The source track has no media for `ticks` of its timescale after the
+    /// last sample pushed.
+    pub(crate) fn leave_gap(&mut self, ticks: u64) -> transmux::Result<()> {
+        if self.origin.is_none() {
+            self.held_gap = self.held_gap.saturating_add(ticks);
+            return Ok(());
+        }
+        self.seg.leave_gap(self.source_track_id, ticks)
     }
 
     fn precedes_origin(&self, sample: &Sample) -> bool {
@@ -419,11 +434,16 @@ impl AudioFollower {
             tracing::warn!(error = %e, "audio follower follow_part failed");
         }
         if first {
-            for sample in std::mem::take(&mut self.held) {
+            for (gap, sample) in std::mem::take(&mut self.held) {
                 let at_or_after = sample.timing.and_then(|t| t.dts()).is_some_and(|d| {
                     cmp_ticks(d, self.timescale, cut.start_dts, cut.timescale).is_ge()
                 });
                 if at_or_after {
+                    if gap > 0
+                        && let Err(e) = self.seg.leave_gap(self.source_track_id, gap)
+                    {
+                        tracing::warn!(error = %e, "audio follower gap failed");
+                    }
                     self.push_now(sample);
                 }
             }

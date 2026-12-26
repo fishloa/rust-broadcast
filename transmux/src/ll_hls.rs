@@ -319,6 +319,11 @@ struct TrackState {
     /// no earlier sample, so no span reaches back across the break. An index
     /// equal to `pending.len()` waits for the track's next sample.
     restarts: Vec<usize>,
+    /// Follower mode: ascending indices into `pending`, each with the ticks
+    /// for which the track has no media before that sample
+    /// ([`LlHlsSegmenter::leave_gap`]). Taken up once it is known whether the
+    /// part ends in the gap.
+    gaps: Vec<(usize, u64)>,
 }
 
 impl TrackState {
@@ -350,6 +355,28 @@ impl TrackState {
         self.restarts.retain(|&index| index >= count);
         for index in &mut self.restarts {
             *index -= count;
+        }
+        self.gaps.retain(|&(index, _)| index >= count);
+        for (index, _) in &mut self.gaps {
+            *index -= count;
+        }
+    }
+
+    /// Put the gaps before the samples `pending[start..end]` of a part on the
+    /// decode clock: one inside it lengthens the sample before the gap, one in
+    /// front of it moves the part.
+    fn take_gaps(&mut self, start: usize, end: usize) {
+        let taken = self.gaps.partition_point(|&(index, _)| index < end);
+        for (index, ticks) in self.gaps.drain(..taken) {
+            match index.checked_sub(1) {
+                Some(before) => {
+                    self.pending.lengthen(before, ticks);
+                }
+                None => self.seg_base_decode = self.seg_base_decode.saturating_add(ticks),
+            }
+            if index <= start {
+                self.part_base_decode = self.part_base_decode.saturating_add(ticks);
+            }
         }
     }
 }
@@ -449,6 +476,9 @@ pub struct LlHlsSegmenter {
     /// given to a final part whose samples add none, so the parts still add
     /// up to the segment.
     segment_repair: Duration,
+    /// Time without media in front of the anchor's next sample that no sample
+    /// before it could take ([`Self::leave_gap`]): the next part states it.
+    part_gap: Duration,
     /// The track that leads the parts of an open segment in which the anchor
     /// has no time ([`Self::emit_anchorless_parts`]); its final part states
     /// that track's span too, so the parts add up to the segment.
@@ -588,6 +618,7 @@ impl LlHlsSegmenter {
                 part_clock: MediaClock::new(),
                 seg_clock: MediaClock::new(),
                 restarts: Vec::new(),
+                gaps: Vec::new(),
                 origin_applied: false,
                 gap_pending: false,
             })
@@ -610,6 +641,7 @@ impl LlHlsSegmenter {
             anchor_clock: MediaClock::new(),
             anchor_last_frame: 0,
             segment_repair: Duration::ZERO,
+            part_gap: Duration::ZERO,
             anchorless_leader: None,
             next_seq: 1,
             current_segment: 1,
@@ -824,6 +856,57 @@ impl LlHlsSegmenter {
                 self.part_deferred = true;
             } else {
                 self.emit_part(false, false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Say that the track has no media for `ticks` of its timescale after the
+    /// last sample pushed: its next sample decodes that much later, so a track
+    /// that lost media stays in step with the others.
+    ///
+    /// The last sample lasts through the gap while its duration can still be
+    /// written, so a player has no hole in the track, as after a loss in a
+    /// source whose sample durations are the distances between its samples.
+    /// Once that sample is published, the track's next fragment starts later
+    /// (`tfdt`). A gap in the anchor counts towards the part and segment
+    /// durations.
+    ///
+    /// # Errors
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks, or a failure to close the open segment, which a gap
+    /// longer than a sample duration can state needs.
+    pub fn leave_gap(&mut self, track_id: TrackId, ticks: u64) -> Result<()> {
+        let idx = self
+            .tracks
+            .iter()
+            .position(|t| t.spec.track_id == track_id)
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        if self.external_cuts {
+            let t = &mut self.tracks[idx];
+            t.gaps.push((t.pending.len(), ticks));
+            return Ok(());
+        }
+        let published = self.tracks[idx].part_start == self.tracks[idx].pending.len();
+        let last = self.tracks[idx].pending.len().checked_sub(1);
+        if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
+            if last.is_some() {
+                self.flush()?;
+            }
+            let t = &mut self.tracks[idx];
+            t.seg_base_decode = t.seg_base_decode.saturating_add(ticks);
+            t.part_base_decode = t.seg_base_decode;
+        } else if published {
+            let t = &mut self.tracks[idx];
+            t.part_base_decode = t.part_base_decode.saturating_add(ticks);
+        }
+        if idx == self.anchor {
+            self.anchor_seg_dur = self.anchor_seg_dur.saturating_add(ticks);
+            if self.tracks[idx].part_start == self.tracks[idx].pending.len() {
+                let gap = ticks_duration(ticks, self.tracks[idx].spec.timescale);
+                self.part_gap = self.part_gap.saturating_add(gap);
+            } else {
+                self.anchor_part_dur = self.anchor_part_dur.saturating_add(ticks);
             }
         }
         Ok(())
@@ -1061,6 +1144,9 @@ impl LlHlsSegmenter {
         if !active.contains(&true) {
             return Ok(false);
         }
+        for (t, &e) in self.tracks.iter_mut().zip(&take_ends) {
+            t.take_gaps(t.part_start, e);
+        }
         self.apply_follower_origin(&active);
 
         let frags: Vec<FragmentTrackData<'_>> = self
@@ -1269,6 +1355,9 @@ impl LlHlsSegmenter {
             bounds.push(b);
         }
 
+        for (t, b) in self.tracks.iter_mut().zip(&bounds) {
+            t.take_gaps(0, b[nparts]);
+        }
         let active: Vec<bool> = bounds.iter().map(|b| b[nparts] > 0).collect();
         self.apply_follower_origin(&active);
 
@@ -1657,6 +1746,7 @@ impl LlHlsSegmenter {
         self.anchor_part_dur = 0;
         self.anchorless_leader = None;
         self.part_deferred = false;
+        self.part_gap = Duration::ZERO;
         self.current_segment += 1;
         self.next_part_index = 0;
         Ok(())
@@ -2217,7 +2307,8 @@ impl LlHlsSegmenter {
             self.segment_repair = repair;
             (repair, Some(self.timeless_part_finding(part_start)))
         } else {
-            let part_duration = ticks_duration(stated_ticks, stated.spec.timescale);
+            let part_duration =
+                ticks_duration(stated_ticks, stated.spec.timescale).saturating_add(self.part_gap);
             let stated_anchor_ticks = broadcast_core::timescale::rescale_u64(
                 stated_ticks,
                 stated.spec.timescale,
@@ -2245,6 +2336,7 @@ impl LlHlsSegmenter {
         } else {
             (part_start, self.tracks[anchor].spec.timescale)
         };
+        self.part_gap = Duration::ZERO;
         self.publish_part(&take_ends, part_duration, independent, finding, cut_start)
     }
 

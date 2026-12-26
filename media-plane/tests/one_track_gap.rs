@@ -1,0 +1,609 @@
+//! Audio against video in the segments a programme is served in, when one track of the source has a
+//! gap (issue #5260). Times are read from the produced media, never from a playlist.
+#![cfg(feature = "std")]
+
+use std::num::NonZeroUsize;
+use std::sync::Arc;
+use std::time::Duration;
+
+use broadcast_core::Profile;
+use broadcast_core::ids::TrackId;
+use broadcast_core::stage::{Instant, Stage};
+use media_plane::ingress::ProgramId;
+use media_plane::segmenter::audio::{AudioFollower, AudioFollowerLimits};
+use media_plane::segmenter::program::{
+    ProgramSegmenter, SegmenterConfig, SegmenterEvent, SegmenterLimits, SegmenterTargets,
+    SiblingTrunks, TsHlsIdrFallback,
+};
+use media_plane::segmenter::subtitle::SubtitleFollower;
+use media_plane::trunk::{
+    RetentionClass, SegmentCursorItem, Trunk, TrunkConfig, TrunkLimits, TrunkWriter,
+};
+use test_harness::collect::{
+    CollectMode, Collected, CollectedTrack, RtpTestInput, RtpTestStream, media_from_flv,
+    media_from_mp4, media_from_rtp, media_from_ts,
+};
+use transmux::mux_stage::{MuxInput, MuxOutput};
+use transmux::{Container, Sample, SegmentCutPolicy, TrackSpec};
+
+const VIDEO: usize = 0;
+const AUDIO: usize = 1;
+const FPS: i64 = 25;
+const GAP_AT_S: f64 = 20.0;
+const LENGTH_S: f64 = 80.0;
+/// The longest a picture of the capture is shown after it is decoded.
+const REORDER_S: f64 = 0.4;
+/// A track that lost no whole sample may be this far from the other: less than one video frame.
+const IN_SYNC_S: f64 = 0.045;
+
+fn nz(n: usize) -> NonZeroUsize {
+    NonZeroUsize::new(n).expect("non-zero")
+}
+
+fn dts(sample: &Sample) -> i64 {
+    sample.timing.and_then(|t| t.dts()).expect("a decode time")
+}
+
+fn seconds(sample: &Sample, spec: &TrackSpec) -> f64 {
+    dts(sample) as f64 / f64::from(spec.timescale.get())
+}
+
+/// When the sample is played.
+fn shown(sample: &Sample, spec: &TrackSpec) -> f64 {
+    let pts = sample.timing.and_then(|t| t.pts()).expect("a time");
+    pts as f64 / f64::from(spec.timescale.get())
+}
+
+/// The committed capture's pictures and sound on a regular grid, for as long as asked.
+fn source(length_s: f64) -> Collected {
+    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let mut tracks: Vec<CollectedTrack> = capture.tracks.clone();
+    tracks.sort_by_key(|t| !t.spec.config.is_video());
+    tracks.truncate(2);
+    for (index, track) in tracks.iter_mut().enumerate() {
+        track.spec.track_id = TrackId::new(u32::try_from(index).expect("fits") + 1);
+        let scale = i64::from(track.spec.timescale.get());
+        let is_video = track.spec.config.is_video();
+        let step = if is_video {
+            scale / FPS
+        } else {
+            let rate = i64::from(track.spec.config.audio_sample_rate().expect("rate"));
+            1024 * scale / rate
+        };
+        let first = track.samples.iter().position(|s| s.flags.is_sync).unwrap();
+        let last = track.samples.iter().rposition(|s| s.flags.is_sync).unwrap();
+        let round = track.samples[first..last].to_vec();
+        let mut grid = Vec::new();
+        for (n, sample) in round.iter().cycle().enumerate() {
+            let at = i64::try_from(n).expect("fits") * step;
+            if at as f64 / scale as f64 >= length_s {
+                break;
+            }
+            let offset = sample.timing.and_then(|t| t.pts()).unwrap() - dts(sample);
+            let mut sample = sample.clone();
+            let base = scale + at;
+            sample.timing = Sample::new(
+                vec![0u8],
+                Some(base),
+                Some(base + if is_video { offset } else { 0 }),
+                Some(u32::try_from(step).expect("fits")),
+                true,
+            )
+            .expect("timing")
+            .timing;
+            grid.push(sample);
+        }
+        track.samples = grid;
+    }
+    Collected::new(tracks, capture.movie_timescale)
+}
+
+/// What the ingest hands on: the durations each demuxer gives the sample before a gap.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ingest {
+    /// Smooth, DASH, HLS in fMP4 and DASH-IF: every sample lasts what its `trun` says.
+    Boxes,
+    /// TS over HTTP, UDP, SRT or RTP, and HLS in TS.
+    Ts,
+    /// RTMP.
+    Flv,
+    /// RTSP, RTP and WHIP.
+    Rtp,
+}
+
+const INGESTS: [Ingest; 4] = [Ingest::Boxes, Ingest::Ts, Ingest::Flv, Ingest::Rtp];
+
+fn mux<S>(stage: &mut S, media: &Collected) -> Vec<Vec<u8>>
+where
+    S: for<'a> Stage<In<'a> = MuxInput, Out = MuxOutput>,
+    S::Error: std::fmt::Debug,
+{
+    for track in &media.tracks {
+        let spec = Box::new(track.spec.clone());
+        stage
+            .feed(MuxInput::Track(spec), Instant::ZERO)
+            .expect("track");
+    }
+    for (_, index, sample) in in_order(media, 0.0) {
+        let track = media.tracks[index].spec.track_id;
+        stage
+            .feed(MuxInput::Sample { track, sample }, Instant::ZERO)
+            .expect("sample");
+    }
+    stage.finish().expect("finish");
+    let mut out = Vec::new();
+    while let Some(output) = stage.poll() {
+        if let MuxOutput::Bytes(bytes) = output {
+            out.push(bytes.to_vec());
+        }
+    }
+    out
+}
+
+fn in_order(media: &Collected, audio_late_s: f64) -> Vec<(f64, usize, Sample)> {
+    let mut all = Vec::new();
+    for (index, track) in media.tracks.iter().enumerate() {
+        let late = if index == AUDIO { audio_late_s } else { 0.0 };
+        let mut at = 0.0_f64;
+        for sample in &track.samples {
+            let ready = seconds(sample, &track.spec).max(shown(sample, &track.spec) - REORDER_S);
+            at = at.max(ready);
+            all.push((at + late, index, sample.clone()));
+        }
+    }
+    all.sort_by(|a, b| a.0.total_cmp(&b.0));
+    all
+}
+
+fn video_first(mut media: Collected) -> Collected {
+    media.tracks.sort_by_key(|t| !t.spec.config.is_video());
+    media
+}
+
+impl Ingest {
+    fn receive(self, media: &Collected) -> Collected {
+        match self {
+            Self::Boxes => media.clone(),
+            Self::Ts => {
+                let mut stage = transmux::TsMuxStage::new(
+                    Some(transmux::DEFAULT_PSI_INTERVAL),
+                    u64::MAX,
+                    Duration::from_secs(10),
+                );
+                let bytes = mux(&mut stage, media).concat();
+                video_first(media_from_ts(&bytes).expect("ts"))
+            }
+            Self::Flv => {
+                let bytes = mux(&mut transmux::FlvMuxStage::new(), media).concat();
+                video_first(media_from_flv(&bytes).expect("flv"))
+            }
+            Self::Rtp => {
+                let streams = media
+                    .tracks
+                    .iter()
+                    .map(|track| {
+                        let mut stage = transmux::RtpPacketiserStage::new(1400);
+                        let one = Collected::new(vec![track.clone()], media.movie_timescale);
+                        let kind = if track.spec.config.is_video() {
+                            transmux::RtpMediaKind::H264
+                        } else {
+                            transmux::RtpMediaKind::Aac
+                        };
+                        RtpTestStream::new(kind, mux(&mut stage, &one))
+                            .with_config(track.spec.config.clone())
+                    })
+                    .collect();
+                media_from_rtp(RtpTestInput { streams }).expect("rtp")
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Output {
+    /// The segments LL-HLS, DASH, LL-DASH, Smooth, catch-up and a CMAF push take.
+    Fmp4,
+    /// fMP4 with the audio in a rendition of its own.
+    SplitAudio,
+    Ts,
+    TsIdrOnly,
+}
+
+const OUTPUTS: [Output; 4] = [
+    Output::Fmp4,
+    Output::SplitAudio,
+    Output::Ts,
+    Output::TsIdrOnly,
+];
+
+struct AudioTrunk(Arc<Trunk>);
+
+impl SiblingTrunks for AudioTrunk {
+    fn build_audio_followers(
+        &self,
+        _: &Trunk,
+        mapped: &[(usize, TrackSpec)],
+        target: Duration,
+        part: Duration,
+        now: Instant,
+    ) -> Vec<AudioFollower> {
+        let limits = AudioFollowerLimits::for_profile(Profile::Server);
+        mapped
+            .iter()
+            .filter_map(|(_, spec)| {
+                AudioFollower::try_new(spec, &self.0, target, part, limits, now)
+            })
+            .collect()
+    }
+
+    fn build_subtitle_followers(
+        &self,
+        _: &Trunk,
+        _: &[TrackSpec],
+        _: Instant,
+    ) -> Vec<SubtitleFollower> {
+        Vec::new()
+    }
+}
+
+fn trunk() -> (Arc<Trunk>, TrunkWriter) {
+    let limits = TrunkLimits::for_profile(Profile::Server)
+        .with_timed_capacity(nz(1 << 14))
+        .with_segment_capacity(nz(512))
+        .with_part_capacity(nz(4096));
+    let trunk = Trunk::new(TrunkConfig::new(limits));
+    let writer = trunk.writer().expect("writer");
+    (trunk, writer)
+}
+
+fn config(output: Output) -> SegmenterConfig {
+    let limits = SegmenterLimits::for_profile(Profile::Server);
+    let targets = SegmenterTargets {
+        target_duration: Duration::from_secs(2),
+        part_target: Duration::from_millis(500),
+        window_segments_cap: nz(6),
+        ts_idr_fallback: TsHlsIdrFallback::Never(media_plane::segmenter::program::IdrWaitBound {
+            targets: 3,
+            floor: Duration::from_secs(10),
+        }),
+        timeline_jump: Some(transmux::TimelineJumpConfig::for_profile(Profile::Server)),
+    };
+    let config = SegmenterConfig::new(limits, targets);
+    match output {
+        Output::Fmp4 => config,
+        Output::SplitAudio => config.with_audio_rendition_sources(vec![
+            transmux::audio_profile::AudioTrackSelector::Index(0),
+        ]),
+        Output::Ts => config
+            .with_container(Container::MpegTs)
+            .with_ts_cut_policy(SegmentCutPolicy::AnyRap),
+        Output::TsIdrOnly => config
+            .with_container(Container::MpegTs)
+            .with_ts_cut_policy(SegmentCutPolicy::IdrOnly),
+    }
+}
+
+/// When samples arrive: beside the time they are played, or all at once.
+#[derive(Clone, Copy, Debug)]
+struct Delivery {
+    audio_late_s: f64,
+    live: bool,
+}
+
+const LIVE: Delivery = Delivery {
+    audio_late_s: 0.0,
+    live: true,
+};
+
+struct Served {
+    /// Per track, in the order of the source: the media time of every sample.
+    out: [Vec<f64>; 2],
+    segments: Vec<(Duration, bool)>,
+    /// The longest any sample waited in the segmenter, in seconds of delivery time.
+    damage: usize,
+}
+
+fn segments_of(
+    trunk: &Arc<Trunk>,
+    cursor: &mut media_plane::trunk::SegmentCursor,
+) -> Vec<(bytes::Bytes, Duration, bool)> {
+    let _ = trunk;
+    let mut out = Vec::new();
+    while let Some(item) = cursor.poll() {
+        match item {
+            SegmentCursorItem::Segment(entry) => {
+                out.push((entry.bytes.clone(), entry.duration, entry.discontinuous));
+            }
+            other => panic!("the ring is large enough: {other:?}"),
+        }
+    }
+    out
+}
+
+fn times(media: &Collected, video: bool) -> Vec<f64> {
+    let track = media
+        .tracks
+        .iter()
+        .find(|t| t.spec.config.is_video() == video)
+        .expect("the track");
+    track
+        .samples
+        .iter()
+        .map(|s| shown(s, &track.spec))
+        .collect()
+}
+
+fn serve(output: Output, media: &Collected, delivery: Delivery) -> Served {
+    let (main, writer) = trunk();
+    let (audio, _audio_writer) = trunk();
+    writer.set_tracks(media.tracks.iter().map(|t| t.spec.clone()).collect());
+    let siblings = AudioTrunk(Arc::clone(&audio));
+    let mut cursor = main.subscribe_segments();
+    let mut audio_cursor = audio.subscribe_segments();
+    let (segmenter, _) =
+        ProgramSegmenter::try_new_with_siblings(&main, config(output), &siblings, Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let init = segmenter.init_segment();
+    let audio_init = segmenter
+        .followers
+        .first_mut()
+        .and_then(AudioFollower::take_init);
+    let mut events = Vec::new();
+    let mut now = Instant::ZERO;
+    for (at, index, sample) in in_order(media, delivery.audio_late_s) {
+        if delivery.live {
+            now = Instant::from_micros((at.max(0.0) * 1e6) as u64);
+        }
+        writer.publish(
+            media.tracks[index].spec.track_id,
+            RetentionClass::Timed,
+            sample,
+        );
+        segmenter.pump(ProgramId::new(0), &main, &mut events, &siblings, now);
+    }
+    segmenter.flush(now);
+    let damage = events
+        .iter()
+        .filter(|e| matches!(e, SegmenterEvent::Damage(_)))
+        .count();
+    let served = segments_of(&main, &mut cursor);
+    let bytes: Vec<u8> = served.iter().flat_map(|(b, ..)| b.to_vec()).collect();
+    if let Ok(dir) = std::env::var("GAP_DUMP") {
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir).expect("dir");
+        for (n, (b, ..)) in served.iter().enumerate() {
+            std::fs::write(dir.join(format!("{n}.seg")), b).expect("write");
+        }
+    }
+    let out = match output {
+        Output::Ts | Output::TsIdrOnly => {
+            let media = media_from_ts(&bytes).expect("the TS segments demux");
+            [times(&media, true), times(&media, false)]
+        }
+        Output::Fmp4 => {
+            let whole = [init.expect("init"), bytes].concat();
+            let media = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            [times(&media, true), times(&media, false)]
+        }
+        Output::SplitAudio => {
+            let whole = [init.expect("init"), bytes].concat();
+            let video = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            let bytes: Vec<u8> = segments_of(&audio, &mut audio_cursor)
+                .iter()
+                .flat_map(|(b, ..)| b.to_vec())
+                .collect();
+            let whole = [audio_init.expect("init"), bytes].concat();
+            let sound = media_from_mp4(&whole, CollectMode::Seekable).expect("demux");
+            [times(&video, true), times(&sound, false)]
+        }
+    };
+    Served {
+        out,
+        segments: served.iter().map(|(_, d, m)| (*d, *m)).collect(),
+        damage,
+    }
+}
+
+/// How far a track has moved from the source's time at each of its samples, from where it was at its
+/// first.
+fn moved(track: &CollectedTrack, out: &[f64]) -> Vec<(f64, f64)> {
+    let skipped = track
+        .samples
+        .len()
+        .checked_sub(out.len())
+        .unwrap_or_else(|| {
+            panic!("{} samples from {}", out.len(), track.samples.len());
+        });
+    let first = out[0] - shown(&track.samples[skipped], &track.spec);
+    track.samples[skipped..]
+        .iter()
+        .zip(out)
+        .map(|(s, at)| {
+            let source = shown(s, &track.spec);
+            (source, at - source - first)
+        })
+        .collect()
+}
+
+/// Audio against video in the output, less what it is in the source: before the gaps, and after both.
+fn drift(media: &Collected, served: &Served, resumed_s: f64) -> (f64, f64) {
+    let video = moved(&media.tracks[VIDEO], &served.out[VIDEO]);
+    let audio = moved(&media.tracks[AUDIO], &served.out[AUDIO]);
+    let worst = |from: f64, to: f64| {
+        let at = |track: &[(f64, f64)]| -> Vec<f64> {
+            let inside = track.iter().filter(|(s, _)| (from..to).contains(s));
+            inside.map(|(_, m)| *m).collect()
+        };
+        let (v, a) = (at(&video), at(&audio));
+        let span = |x: &[f64]| {
+            (
+                x.iter().copied().fold(f64::INFINITY, f64::min),
+                x.iter().copied().fold(f64::NEG_INFINITY, f64::max),
+            )
+        };
+        let ((v0, v1), (a0, a1)) = (span(&v), span(&a));
+        if (a1 - v0).abs() > (a0 - v1).abs() {
+            a1 - v0
+        } else {
+            a0 - v1
+        }
+    };
+    let origin = 1.0;
+    (
+        worst(0.0, origin + GAP_AT_S),
+        worst(origin + resumed_s, f64::INFINITY),
+    )
+}
+
+/// The source without what each track lost from [`GAP_AT_S`] on; the video goes on at a key frame.
+fn with_gaps(media: &Collected, lost_s: [f64; 2]) -> (Collected, f64) {
+    let mut media = media.clone();
+    let mut resumed = GAP_AT_S;
+    for (track, lost) in media.tracks.iter_mut().zip(lost_s) {
+        if lost == 0.0 {
+            continue;
+        }
+        let from = 1.0 + GAP_AT_S;
+        let spec = track.spec.clone();
+        let first = track
+            .samples
+            .iter()
+            .position(|s| seconds(s, &spec) >= from + lost && s.flags.is_sync)
+            .expect("the track goes on");
+        resumed = resumed.max(seconds(&track.samples[first], &spec) - 1.0);
+        let mut at = 0;
+        track.samples.retain(|s| {
+            at += 1;
+            seconds(s, &spec) < from || at > first
+        });
+    }
+    (media, resumed)
+}
+
+/// Prints the table of the issue: `cargo test -p media-plane --test one_track_gap survey -- --ignored --nocapture`.
+#[test]
+#[ignore = "a survey, not a check"]
+fn survey() {
+    let media = source(LENGTH_S);
+    println!(
+        "ingest output delivery | lost video, audio s | before, after s | longest segment s, marks"
+    );
+    for ingest in INGESTS {
+        for output in OUTPUTS {
+            for (name, delivery) in DELIVERIES {
+                for lost in GAPS {
+                    let (gapped, resumed) = with_gaps(&media, lost);
+                    let received = ingest.receive(&gapped);
+                    let served = serve(output, &received, delivery);
+                    let received = zeroed(&received, &gapped);
+                    let (before, after) = drift(&received, &served, resumed);
+                    let longest = served.segments.iter().map(|s| s.0).max().unwrap();
+                    println!(
+                        "{ingest:?} {output:?} {name} | {:4} {:4} | {before:+.3} {after:+.3} | {:.1} {} d{}",
+                        lost[0],
+                        lost[1],
+                        longest.as_secs_f64(),
+                        served.segments.iter().filter(|s| s.1).count(),
+                        served.damage
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// The received samples with the source's own times, which a container may state from another zero.
+fn zeroed(received: &Collected, source: &Collected) -> Collected {
+    let mut out = received.clone();
+    for (track, own) in out.tracks.iter_mut().zip(&source.tracks) {
+        let from = track.samples.len();
+        assert!(
+            own.samples.len() - from <= 1,
+            "{} of {from}",
+            own.samples.len()
+        );
+        track.spec = own.spec.clone();
+        track.samples = own.samples[..from].to_vec();
+    }
+    out
+}
+
+const DELIVERIES: [(&str, Delivery); 4] = [
+    ("live", LIVE),
+    (
+        "audio-2s-late",
+        Delivery {
+            audio_late_s: 2.0,
+            live: true,
+        },
+    ),
+    (
+        "audio-2s-early",
+        Delivery {
+            audio_late_s: -2.0,
+            live: true,
+        },
+    ),
+    (
+        "burst",
+        Delivery {
+            audio_late_s: 0.0,
+            live: false,
+        },
+    ),
+];
+
+const GAPS: [[f64; 2]; 11] = [
+    [0.0, 0.0],
+    [0.5, 0.0],
+    [3.0, 0.0],
+    [10.0, 0.0],
+    [30.0, 0.0],
+    [0.0, 0.5],
+    [0.0, 3.0],
+    [0.0, 10.0],
+    [0.0, 30.0],
+    [10.0, 3.0],
+    [3.0, 30.0],
+];
+
+fn assert_in_sync(output: Output) {
+    let media = source(LENGTH_S);
+    let mut wrong = Vec::new();
+    for ingest in INGESTS {
+        for lost in GAPS {
+            let (gapped, resumed) = with_gaps(&media, lost);
+            let received = ingest.receive(&gapped);
+            for (name, delivery) in DELIVERIES {
+                let served = serve(output, &received, delivery);
+                let (before, after) = drift(&zeroed(&received, &gapped), &served, resumed);
+                if before.abs() > IN_SYNC_S || after.abs() > IN_SYNC_S {
+                    wrong.push(format!(
+                        "{ingest:?} {name}, lost {lost:?} s: before {before:+.3} after {after:+.3}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{output:?}:\n{}", wrong.join("\n"));
+}
+
+#[test]
+fn audio_stays_with_the_video_in_fmp4() {
+    assert_in_sync(Output::Fmp4);
+}
+
+#[test]
+fn audio_in_its_own_rendition_stays_with_the_video() {
+    assert_in_sync(Output::SplitAudio);
+}
+
+#[test]
+fn audio_stays_with_the_video_in_ts() {
+    assert_in_sync(Output::Ts);
+}
+
+#[test]
+fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
+    assert_in_sync(Output::TsIdrOnly);
+}

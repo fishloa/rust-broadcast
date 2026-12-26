@@ -816,6 +816,35 @@ impl StreamingTsHlsSegmenter {
         self.try_complete_deferred()
     }
 
+    /// Say that the track has no media for `ticks` of its timescale after the
+    /// last sample fed: its next sample decodes that much later, so a track
+    /// that lost media stays in step with the others. A gap in the anchor
+    /// counts towards the segment's duration.
+    ///
+    /// # Errors
+    /// [`Error::UnannouncedTrack`] when `track_id` is not one of the
+    /// segmenter's tracks, or a failure to close the open segment, which a gap
+    /// longer than a sample duration can state needs.
+    pub fn leave_gap(&mut self, track_id: TrackId, ticks: u64) -> Result<()> {
+        let idx = self
+            .tracks
+            .iter()
+            .position(|t| t.spec.track_id == track_id)
+            .ok_or(Error::UnannouncedTrack { track: track_id })?;
+        let last = self.tracks[idx].pending.len().checked_sub(1);
+        if !last.is_some_and(|last| self.tracks[idx].pending.lengthen(last, ticks)) {
+            if last.is_some() {
+                self.flush_inner()?;
+            }
+            let t = &mut self.tracks[idx];
+            t.base_decode = t.base_decode.saturating_add(ticks);
+        }
+        if idx == self.anchor {
+            self.anchor_pending_dur = self.anchor_pending_dur.saturating_add(ticks);
+        }
+        Ok(())
+    }
+
     /// Cut now, or hold the cut while an audio track still lags the boundary
     /// ([`DeferredCut`]).
     fn cut_or_defer(&mut self) -> Result<()> {
