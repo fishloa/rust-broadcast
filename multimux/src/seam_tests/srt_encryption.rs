@@ -462,7 +462,7 @@ async fn a_caller_input_takes_nothing_from_a_peer_without_its_key() {
         eventually("the refusal is logged", || {
             log.all_lines()
                 .iter()
-                .any(|line| line.contains("srt_rejected") || line.contains("REJ_BADSECRET"))
+                .any(|line| line.contains("REJ_BADSECRET"))
         })
         .await;
         assert_no_secret(&log);
