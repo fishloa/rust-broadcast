@@ -84,7 +84,7 @@ fn retry_schedule() -> broadcast_net::backoff::BackoffSteps {
     }
 }
 
-fn session_config(route: &HlsPullRoute) -> Config {
+pub(crate) fn session_config(route: &HlsPullRoute) -> Config {
     let mut config = broadcast_client::Config::for_profile(
         broadcast_core::Profile::Server,
         broadcast_client::SourceKind::Auto,

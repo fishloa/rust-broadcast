@@ -118,7 +118,7 @@ pub(crate) fn parse_iso8601_utc_for_test(s: &str) -> Option<u64> {
     parse_iso8601_utc(s)
 }
 
-fn session_config(route: &DashPullRoute) -> Config {
+pub(crate) fn session_config(route: &DashPullRoute) -> Config {
     let mut config = broadcast_client::Config::for_profile(
         broadcast_core::Profile::Server,
         broadcast_client::SourceKind::Auto,
