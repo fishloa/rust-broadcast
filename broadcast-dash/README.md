@@ -89,7 +89,7 @@ None.
 
 ## Related crates
 
-Reads XML through `broadcast-common` (feature `xml`), which Smooth Streaming's `broadcast-smooth` shares. Used by `dash-runtime`, `transmux` and `broadcast-net` (feature `dash`). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+Reads XML through `broadcast-common` (its `xml` flag), which Smooth Streaming's `broadcast-smooth` shares. Used by `dash-runtime`, `transmux` and `broadcast-net` (its `dash` flag). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
 
 ## MSRV
 

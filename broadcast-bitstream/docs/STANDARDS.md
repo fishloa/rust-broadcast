@@ -21,6 +21,6 @@ Editions are read from the module documentation of each parser. A row says which
 | `hdr` | ITU-T H.265 | as cited in module | D.2.28, D.2.35 | Partial: mastering display and content light level SEI |
 | `hdr10plus` | SMPTE ST 2094-40; CTA-861-H Annex S | 2020; not vendored (paywalled) | Application #4 | Partial: wire syntax follows the T.35 carriage notes |
 | `user_data` | ETSI TS 101 154; SMPTE ST 2016-1 | as cited in module | Annex B | Partial: AFD and bar data |
-| `rfc6381` | RFC 6381; ISO/IEC 14496-15 | 2017 Annex E.3 | codec strings | Partial; the VVC string is evidence-grounded |
+| `rfc6381` | RFC 6381; ISO/IEC 14496-15:2017 | Annex E.3 | codec strings | Partial; the VVC string is evidence-grounded |
 | `av1` | AOMedia AV1 Bitstream & Decoding Process | 1.0.0 with Errata 1 | §3 onward, OBU, sequence and frame headers | Partial |
 | `vp9` | VP9 Bitstream & Decoding Process | v0.6 (de facto) | §6.2, Annex B | Partial |

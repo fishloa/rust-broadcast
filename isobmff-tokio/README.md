@@ -76,7 +76,7 @@ cargo run -p isobmff-tokio --example read_sample -- fixtures/mp4/progressive/av-
 
 ## Related crates
 
-Depends on `isobmff`, `broadcast-core` and `tokio` (feature `io-util`). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+Depends on `isobmff`, `broadcast-core` and `tokio` (`io-util` only). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
 
 ## MSRV
 

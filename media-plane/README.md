@@ -74,7 +74,7 @@ Architecture crate with no wire format. It touches ISO/IEC 13818-1 (90 kHz time 
 
 ## Related crates
 
-Depends on `broadcast-core`, `transmux`, `timed-metadata`, `broadcast-hls` and `st2022`. Used by `hls-runtime`, `multimux`, `smooth-runtime` (feature `server`) and `compliance-probe`. [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+Depends on `broadcast-core`, `transmux`, `timed-metadata`, `broadcast-hls` and `st2022`. Used by `hls-runtime`, `multimux`, `smooth-runtime` (its `server` flag) and `compliance-probe`. [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
 
 ## MSRV
 

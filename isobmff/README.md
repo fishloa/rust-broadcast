@@ -74,7 +74,7 @@ for item in BoxIter::new(&bytes) {
 
 | Standard | Edition | Scope | Status |
 |---|---|---|---|
-| ISO/IEC 14496-12 (ISOBMFF) | 2026 | §4.2 boxes, §7.3.4 order, §8.11 and §8.15 items; the typed-box registry | Full for the registry's box types (the registry test pins them); see COVERAGE.md |
+| ISO/IEC 14496-12:2026 (ISOBMFF) | 2026 | §4.2 boxes, §7.3.4 order, §8.11 and §8.15 items; the typed-box registry | Full for the registry's box types (the registry test pins them); see COVERAGE.md |
 | ISO/IEC 23001-7 (CENC) | with Amd 1:2019 for multi-key `senc` | Box syntax | Typed-opaque: no cipher |
 | ISO/IEC 23009-1 | as cited in the module | §5.10.3.3 `emsg` | Partial: the `emsg` box only |
 | ISO/IEC 23008-12 with Amd 1, AVIF | 2025; v1.2.0 | Item layer and properties | Partial |
@@ -91,7 +91,7 @@ Registry counts, MP4RA partitions and evidence tables: [docs/COVERAGE.md](https:
 
 ## Related crates
 
-Depends on `broadcast-core` and `thiserror`. Used by `transmux`, `broadcast-bitstream` (feature `isobmff`) and `isobmff-tokio` (async driver). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
+Depends on `broadcast-core` and `thiserror`. Used by `transmux`, `broadcast-bitstream` (its `isobmff` flag) and `isobmff-tokio` (async driver). [Crate map](https://github.com/fishloa/rust-broadcast/blob/main/docs/CRATES.md).
 
 ## MSRV
 
