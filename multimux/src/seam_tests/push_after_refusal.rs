@@ -180,12 +180,18 @@ impl Drop for Interface2 {
     }
 }
 
-fn start_interface2(addr: SocketAddr, reconnect: ReconnectPolicy) -> Interface2 {
+fn start_interface2(
+    addr: SocketAddr,
+    reconnect: ReconnectPolicy,
+    status: Option<Arc<crate::push::status::PushOutputStatus>>,
+) -> Interface2 {
     let trunk = media_plane::trunk::Trunk::new(
         crate::source::base_trunk_config().with_segment_capacity(test_harness::values::nz(64)),
     );
     let config = crate::push::dashif::sender_config(
-        &crate::config::DashifPushSpec::new(format!("http://{addr}/live")),
+        &crate::config::DashifPushSpec::new(format!(
+            "http://admin:hunter2@{addr}/live/STREAMKEY123"
+        )),
         jiff::Timestamp::from_second(1_765_000_000).expect("time"),
     )
     .expect("config");
@@ -204,6 +210,7 @@ fn start_interface2(addr: SocketAddr, reconnect: ReconnectPolicy) -> Interface2 
                 crate::push::dashif::DamageLogging {
                     route: "push",
                     interval: Duration::from_secs(10),
+                    status: status.as_deref(),
                 },
             )
             .await;
@@ -266,9 +273,15 @@ fn cmaf_trunk() -> Arc<media_plane::trunk::Trunk> {
     trunk
 }
 
-fn start_cmaf(addr: SocketAddr, reconnect: ReconnectPolicy) -> Interface2 {
+fn start_cmaf(
+    addr: SocketAddr,
+    reconnect: ReconnectPolicy,
+    status: Option<Arc<crate::push::status::PushOutputStatus>>,
+) -> Interface2 {
     let trunk = cmaf_trunk();
-    let spec = crate::config::DashifCmafPushSpec::new(format!("http://{addr}/pp/"));
+    let spec = crate::config::DashifCmafPushSpec::new(format!(
+        "http://admin:hunter2@{addr}/pp/STREAMKEY123/"
+    ));
     let config = crate::push::cmaf::sender_config(&spec).expect("config");
     let cancel = CancellationToken::new();
     let client = crate::source::client_host::http_client().expect("client");
@@ -282,6 +295,7 @@ fn start_cmaf(addr: SocketAddr, reconnect: ReconnectPolicy) -> Interface2 {
                 config,
                 reconnect,
                 cancel,
+                status.as_deref(),
             )
             .await;
         })
@@ -321,8 +335,8 @@ enum Output {
 
 fn start_output(output: Output, addr: SocketAddr, reconnect: ReconnectPolicy) -> Interface2 {
     match output {
-        Output::Interface2 => start_interface2(addr, reconnect),
-        Output::Cmaf => start_cmaf(addr, reconnect),
+        Output::Interface2 => start_interface2(addr, reconnect, None),
+        Output::Cmaf => start_cmaf(addr, reconnect, None),
     }
 }
 
@@ -472,4 +486,145 @@ async fn interface2_gives_up_where_the_policy_does() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cmaf_gives_up_where_the_policy_does() {
     gives_up_where_the_policy_does(Output::Cmaf).await;
+}
+
+#[cfg(all(feature = "whip", feature = "whep"))]
+mod reporting {
+    use super::*;
+    use crate::push::status::{PushOutputStatus, PushState};
+
+    fn series(name: &str, route: &str, extra: &str) -> Option<f64> {
+        let render = crate::prometheus::install().render();
+        let route = format!("route=\"{route}\"");
+        render
+            .lines()
+            .filter(|l| l.starts_with(name) && l.contains(&route) && l.contains(extra))
+            .find_map(|l| l.rsplit(' ').next()?.parse().ok())
+    }
+
+    fn start_reporting(
+        output: Output,
+        route: &str,
+        addr: SocketAddr,
+        reconnect: ReconnectPolicy,
+    ) -> (Interface2, Arc<PushOutputStatus>) {
+        let kind = match output {
+            Output::Interface2 => "dashif_push",
+            Output::Cmaf => "dashif_cmaf_push",
+        };
+        crate::prometheus::install();
+        let status = PushOutputStatus::new(route, kind, 1);
+        let push = match output {
+            Output::Interface2 => start_interface2(addr, reconnect, Some(Arc::clone(&status))),
+            Output::Cmaf => start_cmaf(addr, reconnect, Some(Arc::clone(&status))),
+        };
+        (push, status)
+    }
+
+    fn no_secret(route: &str, status: &PushOutputStatus) {
+        let render = crate::prometheus::install().render();
+        let ours: String = render.lines().filter(|l| l.contains(route)).collect();
+        crate::testutil::assert_no_push_secret(&ours);
+        let report = serde_json::to_string(&status.report()).expect("report");
+        crate::testutil::assert_no_push_secret(&report);
+    }
+
+    async fn counts_backs_off_and_comes_back(output: Output, route: &str) {
+        let receiver = Receiver::start(Mode::Ok);
+        let (push, status) =
+            start_reporting(output, route, receiver.addr, quick(RetryLimit::Forever));
+        until("segments sent", || status.report().units_sent >= 2).await;
+        assert_eq!(status.state(), PushState::Live);
+        assert!(status.report().bytes_sent > 0);
+        assert!(
+            series(
+                "multimux_push_output_units_sent_total",
+                route,
+                "output=\"1\""
+            ) >= Some(2.0)
+        );
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"live\""),
+            Some(1.0)
+        );
+        receiver.set(Mode::Status(503));
+        until("backing off", || status.state() == PushState::BackingOff).await;
+        assert!(
+            status
+                .report()
+                .last_error
+                .is_some_and(|e| e.contains("503"))
+        );
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"backing_off\""),
+            Some(1.0)
+        );
+        receiver.set(Mode::Ok);
+        until("live again", || {
+            status.state() == PushState::Live && status.report().reconnects >= 1
+        })
+        .await;
+        assert!(
+            series(
+                "multimux_push_output_reconnects_total",
+                route,
+                "output=\"1\""
+            ) >= Some(1.0)
+        );
+        no_secret(route, &status);
+        drop(push);
+        status.retire();
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"live\""),
+            Some(0.0)
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn interface2_counts_backs_off_and_comes_back() {
+        counts_backs_off_and_comes_back(Output::Interface2, "pushmet-i2").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cmaf_counts_backs_off_and_comes_back() {
+        counts_backs_off_and_comes_back(Output::Cmaf, "pushmet-cmaf").await;
+    }
+
+    async fn refused_then_given_up(output: Output, route: &str) {
+        let receiver = Receiver::start(Mode::Status(401));
+        let (push, status) = start_reporting(
+            output,
+            route,
+            receiver.addr,
+            quick(RetryLimit::AtMost(3.try_into().expect("three"))),
+        );
+        until("refused", || {
+            matches!(status.state(), PushState::Refused | PushState::GivenUp)
+        })
+        .await;
+        assert!(
+            status
+                .report()
+                .last_error
+                .is_some_and(|e| e.contains("401"))
+        );
+        until("given up", || status.state() == PushState::GivenUp).await;
+        assert_eq!(
+            series("multimux_push_output_state", route, "state=\"given_up\""),
+            Some(1.0)
+        );
+        no_secret(route, &status);
+        drop(push);
+        status.retire();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn interface2_refused_then_given_up() {
+        refused_then_given_up(Output::Interface2, "pushmet-i2-refused").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cmaf_refused_then_given_up() {
+        refused_then_given_up(Output::Cmaf, "pushmet-cmaf-refused").await;
+    }
 }

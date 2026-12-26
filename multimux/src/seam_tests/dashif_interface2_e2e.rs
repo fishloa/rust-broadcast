@@ -822,6 +822,7 @@ async fn review_m10_push_driver_failure_paths_and_end_of_stream() {
                 crate::push::dashif::DamageLogging {
                     route: "push",
                     interval: Duration::from_secs(10),
+                    status: None,
                 },
             )
             .await;
@@ -1138,6 +1139,7 @@ async fn lost_segments_are_logged_once_and_then_summarised() {
                 crate::push::dashif::DamageLogging {
                     route: "push",
                     interval: Duration::from_secs(3600),
+                    status: None,
                 },
             )
             .await;
