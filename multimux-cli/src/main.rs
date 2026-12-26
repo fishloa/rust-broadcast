@@ -152,6 +152,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
             format: None,
             reconnect: None,
             pacer: None,
+            tls: Default::default(),
         });
     }
     for url in &cli.udp_push {
@@ -200,6 +201,7 @@ fn build_config(cli: Cli) -> Result<Config> {
             input: InputSpec::Rtsp {
                 url: rtsp_url,
                 auth: None,
+                tls: Default::default(),
             },
             outputs,
             dvr: Default::default(),
