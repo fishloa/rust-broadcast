@@ -5,11 +5,13 @@ All notable changes to dash-runtime will be documented in this file.
 ## [Unreleased]
 ### Added
 
+- `ingest::takeover` (feature `server`): `Takeover` decides when an Interface 1 source that started again with other settings replaces the running session, from the caller's `TakeoverTimings` (10 s and 30 s on every profile). `DashifIngestSession::{resume_segment, timeline}`, `SegmentHandle::{media, timeline}`, `SegmentStart`, `SegmentMedia` and `Timeline` serve it (#5224).
 - `interface2::sender::Sender::restart` and `cmaf_sender::CmafSender::restart` start a session again after `Stopped` (a 401 or 403), as a new one for a receiver that may have lost its state: what waited is forgotten, the next init or header, current media and manifest go up first, object names keep counting (#5223).
 - `DashConfig::max_doubt` (and `DashTimings`, `with_max_doubt`; 2 minutes on every profile): the longest the client stands still because a clock reading or an MPD may be wrong (#5193).
 
 ### Fixed
 
+- Interface 1 session: a repeated CMAF header that describes the same tracks is taken as the repeat it is (§6.2 item 19) whatever time stamps it carries; it was refused as `HeaderChanged` (#5224).
 - An initialization segment the Interface-2 sender gave up (a 4xx other than 401 and 403) is sent again with the next segment; it was never offered again, so every later segment went up without a header (#5223).
 - `selection::select` no longer copies what Representations inherit (the `SegmentTimeline`, the `SegmentURL` list, the template strings) once for each Representation, scans a shared template once and reads a Variant's attributes without cloning the rest of the common attributes: a hostile MPD with 90 000 `S` and 1000 Representations cost 0.92 s per call, 50 AdaptationSets sharing one 45 000-`S` timeline cost 25.7 s, 90 000 `SegmentURL` 3.2 s, an 8 MiB `media` attribute 1.4 s (#5179).
 - Representation switches issued with no poll in between no longer keep every drained Representation behind the one still holding an unfetched shared initialization (about 6.9 KB each); `StateSize::rep_states` counts them (#5179).

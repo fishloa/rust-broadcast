@@ -98,6 +98,9 @@ const SLEEP_ALLOW: &[&str] = &[
     "cold_playlist_hold.rs",
     // Catch-up e2e: bounded condition polls on archive/period availability.
     "catchup_e2e.rs",
+    // The upload's own silence is what is tested: it must last past the takeover silence,
+    // and nothing happens meanwhile that a test could await.
+    "dashif_ingest_quiet.rs",
     // Outside-peer tests: bounded polls on state another process owns (a file an ffmpeg
     // writes, a mediamtx path a source has not yet announced, a port a child has not yet
     // bound) with no event the test can await; every wait has a deadline.
