@@ -1337,3 +1337,73 @@ async fn a_jump_with_a_new_video_track_is_marked_once_and_keeps_its_audio() {
         }
     }
 }
+
+/// The source gives its video another track id in the middle of a group, with and without a jump
+/// (issue #5265): every output goes on after one mark, and audio and video stay together.
+#[tokio::test]
+async fn a_replaced_video_track_is_marked_once_on_every_output() {
+    const NEW_VIDEO: TrackId = TrackId::new(900);
+    const INTO_THE_GROUP_US: i64 = 700_000;
+    const UNTIL_US: i64 = 30_000_000;
+    for jump_us in [0, -8_000_000] {
+        for kind in [Kind::Fmp4, Kind::SplitAudio, Kind::Ts, Kind::TsIdrOnly] {
+            let case = format!("{kind:?} {jump_us}");
+            let (specs, all) = arrivals();
+            let turn = turn_us(&all) + INTO_THE_GROUP_US;
+            let mut renewed = specs.clone();
+            for spec in renewed.iter_mut().filter(|s| s.config.is_video()) {
+                spec.track_id = NEW_VIDEO;
+            }
+            let mut player = Player::new(kind);
+            player.feed(0, Event::Tracks(specs.clone())).await;
+            let mut turned = false;
+            for mut arrival in all.into_iter().take_while(|a| a.at_us < UNTIL_US) {
+                if arrival.at_us >= turn {
+                    if !std::mem::replace(&mut turned, true) {
+                        if jump_us != 0 {
+                            player.feed(turn, Event::Discontinuity).await;
+                        }
+                        player.feed(turn, Event::Tracks(renewed.clone())).await;
+                    }
+                    shift(&mut arrival, jump_us, &specs);
+                    if arrival.video {
+                        arrival.track = NEW_VIDEO;
+                    }
+                }
+                player.sample(arrival).await;
+            }
+            for name in ["media.m3u8", "catchup.m3u8"] {
+                let segments = player.segments(name).await;
+                assert_eq!(marks(&segments), 1, "{case} {name}: {segments:#?}");
+                let at = segments.iter().position(|s| s.marked).expect("marked");
+                assert!(segments.len() >= at + 4, "{case} {name}: {segments:#?}");
+                assert!(segments[at..].iter().all(|s| s.video.is_some()), "{case}");
+                if kind == Kind::SplitAudio {
+                    continue;
+                }
+                for segment in &segments[at + 1..] {
+                    let (video, audio) = (segment.video.expect("video"), segment.audio);
+                    let apart = (audio.expect("audio").0 - video.0).abs();
+                    assert!(apart < 0.1, "{case} {name}: {segment:?}");
+                }
+            }
+            if kind == Kind::SplitAudio {
+                let video = player.segments("media.m3u8").await;
+                let audio = player.segments("audio.m3u8").await;
+                for (video, audio) in video.iter().zip(&audio) {
+                    assert_eq!(video.marked, audio.marked, "{case}: {audio:?}");
+                    let (video, audio) = (video.video.expect("video"), audio.audio);
+                    let apart = (audio.expect("audio").0 - video.0).abs();
+                    assert!(apart < 0.1, "{case}: {video:?} {audio:?}");
+                }
+            }
+            if kind.container() == Container::Fmp4 {
+                for name in ["manifest.mpd", "manifest-ll.mpd"] {
+                    assert_periods(&case, &player.served.text(name).await, 2);
+                }
+                let manifest = player.served.text("Manifest").await;
+                assert_smooth_goes_forward(&case, &manifest);
+            }
+        }
+    }
+}

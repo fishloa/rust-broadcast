@@ -1901,10 +1901,13 @@ impl ProgramSegmenter {
                     // start really was before the jump); the new one
                     // takes effect at the next segment boundary
                     // (item 5).
-                    self.record_break(
-                        sample.timing.and_then(|t| t.dts()).unwrap_or(pts),
-                        timescale,
-                    );
+                    let starts = self.starts.as_ref();
+                    if !starts.is_some_and(|starts| starts.awaits(track_id)) {
+                        self.record_break(
+                            sample.timing.and_then(|t| t.dts()).unwrap_or(pts),
+                            timescale,
+                        );
+                    }
                     self.pending_anchor = Some(fresh);
                 }
             }

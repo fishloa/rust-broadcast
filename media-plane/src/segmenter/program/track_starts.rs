@@ -48,6 +48,12 @@ impl TrackStarts {
         self.waiting.is_empty()
     }
 
+    /// Whether the track has yet to start: a break in front of its first sample
+    /// is the mark that the rebuilt segmenter starts with.
+    pub(super) fn awaits(&self, track: TrackId) -> bool {
+        self.waiting.contains(&track)
+    }
+
     /// Take note of `sample`; the start of its track when it is the first one.
     pub(super) fn place(
         &mut self,

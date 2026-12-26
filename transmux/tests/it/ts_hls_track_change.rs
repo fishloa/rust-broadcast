@@ -431,3 +431,25 @@ fn the_new_track_takes_the_pid_of_the_one_before() {
         assert!(pmt.contains(&(0x1B, 0x100)) && pmt.contains(&(0x0F, 0x101)));
     }
 }
+
+/// A track that is added while the others play starts beside them, and not at
+/// the start of the timeline.
+#[test]
+fn an_added_audio_track_starts_beside_the_video() {
+    let media = capture("ts/h264-aac.ts");
+    let (v1, a1) = (
+        Source::new(&media, true, VIDEO),
+        Source::new(&media, false, AUDIO),
+    );
+    let mut source = v1.play(0, 14_000);
+    source.extend(a1.play(7_300, 14_000));
+    let mut events = v1.play(0, 14_000);
+    events.push(Event::Add(7_300, a1.spec.clone()));
+    events.extend(a1.play(7_300, 14_000));
+    let out = segment(vec![v1.spec.clone()], SegmentCutPolicy::AnyRap, events);
+    let times = times(&out);
+    let of = |kind: usize| -> Vec<i64> { times.iter().flat_map(|t| t[kind].clone()).collect() };
+    let video = assert_in_step(&of(0), &source, [VIDEO, VIDEO], 0);
+    let audio = assert_in_step(&of(1), &source, [AUDIO, AUDIO], 7_300);
+    assert!((audio - video).abs() <= 60, "{audio} {video}");
+}
