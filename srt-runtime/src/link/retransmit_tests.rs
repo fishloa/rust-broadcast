@@ -316,3 +316,27 @@ fn a_dropped_packet_leaves_the_resend_queue() {
     sender.send(&[1], at(1_000_001));
     assert_eq!(sender.data_queued(), 1, "only the new packet");
 }
+
+/// A peer that says what it misses has the rest: the timeout does not resend the whole window
+/// while it waits for one repair.
+#[test]
+fn a_nak_starts_the_timeout_over() {
+    let mut sender = link_with(SENDER_ID, RECEIVER_ID, TLPKTDROP, LONG_LATENCY, WINDOW);
+    for n in 0..3u8 {
+        sender.send(&[n], at(0));
+    }
+    let _ = sender.take_sent();
+    let _ = sender.poll(at(0));
+    let asked_at = TIMED_OUT_US / 2;
+    let _ = sender.on_datagram(&nak(0), at(asked_at));
+    let _ = sender.poll(at(asked_at));
+    assert_eq!(data_packets(&sender.take_sent()), [(0, true)]);
+    let _ = sender.poll(at(TIMED_OUT_US));
+    assert_eq!(data_packets(&sender.take_sent()), []);
+    let _ = sender.poll(at(asked_at + TIMED_OUT_US));
+    assert_eq!(
+        data_packets(&sender.take_sent()),
+        [(0, true), (1, true), (2, true)],
+        "silence since then"
+    );
+}
