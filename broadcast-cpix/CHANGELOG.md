@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security
+
+- The namespace URIs kept for unknown usage-rule filters are bounded by `Limits::xml`'s `max_namespace_ratio` and `namespace_floor_bytes`, so one long URI and many small filters no longer cost the product of the two; past the bound the document is refused with `XmlError::Limit` naming `namespace_bytes`. The URIs of the namespaces CPIX defines are not copied while reading (#5214).
+
 ## [0.1.1] - 2026-12-22
 ### Fixed
 

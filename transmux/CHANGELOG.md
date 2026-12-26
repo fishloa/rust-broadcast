@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
+
+### Changed
+
+- SAMPLE-AES `h264_encrypt_nal` and `h264_decrypt_nal` no longer unescape a NAL unit that cannot be protected (wrong type or 48 bytes or fewer): one allocation per such NAL unit instead of two, 814 to 504 per access unit of many NAL units. Output is unchanged (#5220).
+
 ### Added
 
 - `Mp4Demux::declared_tracks` and `MatroskaDemux::declared_tracks`: how many tracks the input's one track table declares, once it is read (#5219).
@@ -47,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - H.265 parameter sets collected from an access unit or an SDP are kept one per parameter-set id (VPS and SPS 0..=15, PPS 0..=63, ITU-T H.265 §7.4.3), a later set replacing an earlier one of its id and a set whose id does not decode left out. Every set used to be compared with every kept one, so one access unit of distinct tiny parameter sets in aggregation packets cost seconds.
 - An H.265 section that states a VPS and a PPS but no SPS keeps them for the in-band SPS to complete; they were discarded and the track never played.
 
+### Security
+
+- A long namespace URI in a CPIX `ContentProtectionData` fragment is no longer copied for every element and prefixed attribute below it (#5214).
 
 ## [0.35.4] - 2026-12-22
 ### Added
