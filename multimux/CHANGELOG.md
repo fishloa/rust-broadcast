@@ -15,6 +15,7 @@
 - `origin::MIN_WRITE_BYTES_PER_SEC`: the slowest client the origin keeps writing to (1 KiB/s averaged over `idle_write_timeout_secs`), which bounds a client that reads a byte at a time (#5186).
 ### Fixed
 
+- A `smooth_pull` route plays again after its fragments failed for longer than the server's window (#5221, `smooth-runtime`). With a 16 s window and 20 s without fragments it stayed silent for good.
 - An `rtp` input with an SDP plays on past the start timeout (#5181). A healthy stream ended after 15 s with "session ended (stream completed)" and was opened again.
 - A `ts_udp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session (#5208), as `rtp` does. Its start timeout was the preset's 15 s and is now the configured one, 10 s by default; its stall notice was 5 s and is now half the read timeout, 15 s by default (the stall reconnect is 30 s, as before). Every other pull input (`ts_http`, `srt` caller, `rtsp`, `hls_pull`, `dash_pull`, `smooth_pull`) already applied the route's timeouts; `rtmp` takes no client session.
 - An `rtp` input applies `ingest_connect_timeout` and `ingest_read_timeout` to its client session, as the other pull inputs do (#5181). Its start timeout was a fixed 15 s and is now the configured one, 10 s by default.

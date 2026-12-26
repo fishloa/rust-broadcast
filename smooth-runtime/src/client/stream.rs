@@ -17,7 +17,7 @@ use crate::demux::SegmentDemux;
 
 pub(crate) type Chunk = (u64, u64);
 
-const HALF: u64 = 2;
+const MIDPOINT_DIVISOR: u64 = 2;
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Cursor {
@@ -170,7 +170,7 @@ impl Stream {
         };
         let timescale = self.timescale;
         let before = |&(start, duration): &Chunk| {
-            position_of(start.saturating_add(duration / HALF), timescale) < position
+            position_of(start.saturating_add(duration / MIDPOINT_DIVISOR), timescale) < position
         };
         if let Some(chunk) = interrupted
             && (before(&chunk) || matches!(self.cursor, Cursor::RetryWait { .. }))
