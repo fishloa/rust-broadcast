@@ -182,6 +182,44 @@ pub struct Obu<'a> {
     pub(super) frame_unit: usize,
 }
 
+/// The payloads of the `OBU_METADATA` OBUs of a low-overhead AV1 bitstream
+/// (`obu_has_size_field = 1`, §5.2) — an AV1 sample in ISOBMFF/Matroska or the
+/// `configOBUs` of an `av1C` record (AV1-ISOBMFF Binding 1.3.0 §2.3.3).
+///
+/// A malformed or truncated OBU ends the walk and is recorded in `findings`.
+/// Work and allocation are bounded by `bytes`. The returned payloads are the
+/// bytes after the OBU header and size field ([`parse_metadata_obu`] input).
+pub fn metadata_obus<'a>(bytes: &'a [u8], findings: &mut Findings) -> Vec<&'a [u8]> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at < bytes.len() {
+        let start = at;
+        let Ok(header) = ObuHeader::parse(&bytes[at..]) else {
+            findings.push(ParseFinding::obu(start));
+            break;
+        };
+        at += header.serialized_len();
+        if !header.has_size_field {
+            findings.push(ParseFinding::obu(start));
+            break;
+        }
+        let Ok((size, _, after_size)) = read_leb128(bytes, at) else {
+            findings.push(ParseFinding::obu(start));
+            break;
+        };
+        let end = after_size.saturating_add(size as usize);
+        if end > bytes.len() {
+            findings.push(ParseFinding::obu(start));
+            break;
+        }
+        if header.obu_type == ObuType::Metadata {
+            out.push(&bytes[after_size..end]);
+        }
+        at = end;
+    }
+    out
+}
+
 /// Walk a low-overhead bitstream (§5.2): every OBU carries `obu_has_size_field
 /// = 1` and its size as `leb128()`.
 pub fn walk_low_overhead<'a>(

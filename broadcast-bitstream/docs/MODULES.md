@@ -54,7 +54,9 @@ The crate README is [here](https://github.com/fishloa/rust-broadcast/blob/main/b
   parsed SPS).
 - **HDR metadata** — the HDR10+ ST 2094-40 model with its parser and serializer
   (`hdr10plus`, `hevc`), and the HDR10 static metadata with its SEI codec
-  (`hdr`, `hevc` + `isobmff`).
+  (`hdr`, `hevc` + `isobmff`); AV1 `OBU_METADATA` walks in `av1::metadata_obus`,
+  `HdrStaticMetadata::absorb_av1_obus` and
+  `Hdr10PlusMetadata::av1_sample_carries_hdr10plus` (`av1`).
 - **RFC 6381 codec strings** (`rfc6381`) — `avc1.PPCCLL`, `hvc1.…`, `vvc1.…`
   and `mp4a.40.<AOT>` built from the fields the caller already decoded.
 - **ISOBMFF codec configuration** (`nalu_ext`, `codec_config_ext`,
