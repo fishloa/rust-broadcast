@@ -170,14 +170,43 @@ struct Lane {
     /// End of the latest Media Segment this lane requested, presentation
     /// time in microseconds.
     issued_end_us: i128,
+    gap: Gap,
+    /// Whether the last answer for a segment was a failure.
+    failing: bool,
     /// Where in its Period the lane goes on, carrying on from the lane of
     /// the Period before (microseconds from the Period start).
     resume_us: Option<i128>,
 }
 
+/// Whether media of a lane is missing since its last samples.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Gap {
+    None,
+    /// [`Output::Discontinuity`] says so.
+    Reported,
+    /// More is missing since, with output of another lane in between.
+    Grown,
+}
+
 impl Lane {
+    fn places(&self) -> usize {
+        self.queue
+            .iter()
+            .filter(|s| !matches!(s.state, SlotState::Marker))
+            .count()
+    }
+
     fn current(&self) -> Option<&RepState> {
         self.reps.last().filter(|r| !r.dead)
+    }
+
+    fn skip_to_end(&mut self) {
+        if let Some(rep) = self.reps.last_mut()
+            && let Some(len) = rep.plan.as_ref().and_then(SegmentPlan::len)
+        {
+            rep.next_issue = rep.next_issue.max(len);
+            rep.joined = true;
+        }
     }
 
     fn exhausted(&self) -> bool {
@@ -1353,7 +1382,7 @@ impl DashClient {
                     self.drain();
                 }
             }
-            let Some(id) = self.queue.pop_front() else {
+            let Some(id) = self.next_queued() else {
                 if alt_checked {
                     return None;
                 }
@@ -1559,8 +1588,75 @@ impl DashClient {
         }
     }
 
-    fn window_open(&self) -> bool {
-        self.outstanding < self.cfg.window()
+    /// Whether lane `li` may take one more place of the window. In a live
+    /// presentation a lane leaves one for every other lane that has none, so
+    /// that one whose requests fail does not hold up the others. In a window
+    /// with fewer places than lanes, a request that waits to be sent again
+    /// gives its place up.
+    fn has_place(&self, pi: usize, li: usize, now: Instant) -> bool {
+        let window = self.cfg.window();
+        if !self.is_live_mpd() {
+            return self.outstanding < window;
+        }
+        if self.runs_ahead(pi, li, now) {
+            return false;
+        }
+        let lanes = &self.periods[pi].lanes;
+        let own = lanes[li].places();
+        let open = self.period_open(pi, now);
+        let others = || {
+            let going_on = |l: &&Lane| l.current().is_some() && (open || !l.exhausted());
+            let other = |&(i, _): &(usize, &Lane)| i != li;
+            lanes
+                .iter()
+                .enumerate()
+                .filter(other)
+                .map(|(_, l)| l)
+                .filter(going_on)
+        };
+        let rivals = others().count();
+        if window <= rivals {
+            let here: usize = lanes.iter().map(Lane::places).sum();
+            return own == 0 && self.outstanding == here && self.segments_held(None) < window;
+        }
+        let kept_free = others().filter(|l| l.places() == 0).count();
+        self.outstanding < window && (own == 0 || self.outstanding + kept_free < window)
+    }
+
+    /// Segments requested or arrived and not delivered, without `but` and
+    /// those that wait to be sent again.
+    fn segments_held(&self, but: Option<ResourceId>) -> usize {
+        let waits = |id: &ResourceId| {
+            self.parked.contains(id) || self.live.as_ref().is_some_and(|l| l.waits(id))
+        };
+        self.reqs
+            .iter()
+            .filter(|(id, r)| r.kind == ReqKind::Segment && Some(**id) != but && !waits(id))
+            .count()
+    }
+
+    /// The next request to send: a segment sent again waits for a place while
+    /// another one is on its way.
+    fn next_queued(&mut self) -> Option<ResourceId> {
+        let window = self.cfg.window();
+        let segment = |id: &ResourceId| matches!(id, ResourceId::Segment { .. });
+        let free = self.outstanding <= window || !self.inflight.iter().any(segment);
+        let at = self.queue.iter().position(|id| {
+            !segment(id)
+                || free
+                || self
+                    .segments_held(Some(*id))
+                    .saturating_sub(self.queued_segments(id))
+                    < window
+        })?;
+        self.queue.remove(at)
+    }
+
+    fn queued_segments(&self, but: &ResourceId) -> usize {
+        self.queue
+            .iter()
+            .filter(|id| *id != but && matches!(id, ResourceId::Segment { .. }))
+            .count()
     }
 
     fn fill_queue(&mut self, now: Instant) {
@@ -1572,6 +1668,7 @@ impl DashClient {
             if self.live_blocked() {
                 return;
             }
+            self.leave_lost_lanes(pi, now);
             let exhausted = self.periods[pi].lanes.iter().all(Lane::exhausted);
             if self.periods[pi].issue_done || (exhausted && !self.period_open(pi, now)) {
                 self.periods[pi].issue_done = true;
@@ -1588,10 +1685,15 @@ impl DashClient {
                 self.note_exhausted(now);
                 return;
             }
-            if !self.window_open() {
-                return;
-            }
             let Some(li) = self.pick_lane(pi, now) else {
+                let lanes = &self.periods[pi].lanes;
+                if lanes.iter().all(Lane::exhausted) {
+                    continue;
+                }
+                let held_up = lanes.iter().any(|l| l.failing && !l.exhausted());
+                if held_up && lanes.iter().any(Lane::exhausted) {
+                    self.note_exhausted(now);
+                }
                 return;
             };
             if !self.issue_segment(pi, li) {
@@ -1600,6 +1702,23 @@ impl DashClient {
                 }
                 continue;
             }
+        }
+    }
+
+    /// When the other lanes have all of a live Period that has ended, a lane
+    /// that has lost a segment and got none since goes on to the next one
+    /// with them, instead of trying each segment left in turn.
+    fn leave_lost_lanes(&mut self, pi: usize, now: Instant) {
+        if !self.is_live_mpd()
+            || self.period_open(pi, now)
+            || !self.can_activate(self.periods[pi].index + 1)
+        {
+            return;
+        }
+        let lanes = &mut self.periods[pi].lanes;
+        let lost = |l: &Lane| l.failing && l.gap != Gap::None;
+        if lanes.iter().any(Lane::exhausted) && lanes.iter().all(|l| l.exhausted() || lost(l)) {
+            lanes.iter_mut().for_each(Lane::skip_to_end);
         }
     }
 
@@ -1613,6 +1732,9 @@ impl DashClient {
         let gate = self.alt_gate_us(pi);
         let stop = self.stop_at_us.map(|s| s - self.periods[pi].start_us);
         for li in 0..self.periods[pi].lanes.len() {
+            if !self.has_place(pi, li, now) {
+                continue;
+            }
             match self.lane_candidate(pi, li, utc, now) {
                 Candidate::Ready(start_us) if gate.is_some_and(|g| start_us >= g) => {}
                 Candidate::Ready(start_us) if stop.is_some_and(|s| start_us >= s) => {
@@ -2158,6 +2280,8 @@ impl DashClient {
             announced_init: None,
             expired_run: 0,
             issued_end_us: 0,
+            gap: Gap::None,
+            failing: false,
             resume_us: None,
         })
     }
@@ -3120,13 +3244,17 @@ impl DashClient {
                 }
                 let info = slot.id.and_then(|id| self.reqs.remove(&id));
                 match slot.state {
-                    SlotState::Marker => self.discontinuity(),
+                    SlotState::Marker => self.report_gap(pi, li),
                     SlotState::Skipped { marker } => {
                         if marker {
-                            self.discontinuity();
+                            self.report_gap(pi, li);
                         }
                     }
                     SlotState::Staged(staged) => {
+                        let gap = &mut self.periods[pi].lanes[li].gap;
+                        if std::mem::replace(gap, Gap::None) == Gap::Grown {
+                            self.discontinuity();
+                        }
                         if let Some(info) = info {
                             self.note_delivered(pi, li, &info);
                         }
@@ -3136,6 +3264,22 @@ impl DashClient {
                 }
             }
             self.prune_superseded(pi, li);
+        }
+    }
+
+    /// Media of lane `li` is missing here. A run of it is one discontinuity
+    /// where it begins, and one more where the lane goes on when the run is
+    /// longer and other lanes were output meanwhile.
+    fn report_gap(&mut self, pi: usize, li: usize) {
+        let adjacent = self.last_was_discontinuity;
+        let gap = &mut self.periods[pi].lanes[li].gap;
+        match gap {
+            Gap::None => {
+                *gap = Gap::Reported;
+                self.discontinuity();
+            }
+            Gap::Reported if !adjacent => *gap = Gap::Grown,
+            Gap::Reported | Gap::Grown => {}
         }
     }
 
