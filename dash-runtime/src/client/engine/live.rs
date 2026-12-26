@@ -2047,6 +2047,41 @@ mod live_decision_tests {
     }
 
     #[test]
+    fn a_segment_that_left_the_mpd_is_requested_again_unless_its_url_names_another() {
+        let listed = |media: &str, from: u64| {
+            mpd_of(
+                r#"type="dynamic" availabilityStartTime="2025-12-31T23:59:00Z" minBufferTime="PT2S" minimumUpdatePeriod="PT2S" timeShiftBufferDepth="PT60S""#,
+                &format!(
+                    r#"<Period id="P0" start="PT0S"><AdaptationSet contentType="video" mimeType="video/mp4"><SegmentTemplate media="{media}.m4s" initialization="init.mp4"><SegmentTimeline><S t="{from}" d="2" r="4"/></SegmentTimeline></SegmentTemplate><Representation id="V" bandwidth="1" codecs="avc1.4d400d"/></AdaptationSet></Period>"#
+                ),
+            )
+        };
+        for (media, kept) in [("$Time$", true), ("$Number$", false)] {
+            let mut c = fresh(mono(0), &listed(media, 50));
+            let mut segments = Vec::new();
+            while let Some(action) = c.poll(mono(0)) {
+                if let Action::FetchSegment { id, url, .. } = action {
+                    segments.push((id, url));
+                }
+            }
+            let (id, url) = segments.last().cloned().expect("a segment");
+            c.on_failure(id, Failure::Status(503), mono(0)).unwrap();
+            let later = mono(12_000_000);
+            while let Some(action) = c.poll(later) {
+                if matches!(action, Action::FetchMpd { .. }) {
+                    c.on_mpd(listed(media, 62).as_bytes(), later).unwrap();
+                }
+            }
+            assert_eq!(c.retry(id, later), kept, "{media}");
+            let again = std::iter::from_fn(|| c.poll(later)).find_map(|a| match a {
+                Action::FetchSegment { id: i, url, .. } if i == id => Some(url),
+                _ => None,
+            });
+            assert_eq!(again, kept.then_some(url), "{media}");
+        }
+    }
+
+    #[test]
     fn failure_kind_maps_the_status_that_matters() {
         assert_eq!(failure_kind(Failure::Status(425)), FailureKind::TooEarly);
         assert_eq!(failure_kind(Failure::Status(404)), FailureKind::Missing);
