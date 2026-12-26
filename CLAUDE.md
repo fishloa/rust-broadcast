@@ -98,6 +98,7 @@ python3 tools/gen-crate-index.py --check      # docs/CRATES.md is generated: rer
 python3 tools/check-citations.py
 python3 tools/check-doc-links.py
 python3 tools/check-readme-claims.py
+python3 tools/gen-mp4-boxes-doc.py --check && python3 tools/gen-dvbsi-types-doc.py --check   # isobmff/docs/BOXES.md, dvb-si/docs/TYPES.md (+ pages, src/pages.rs) are generated
 python3 tools/readme_snippets.py --check
 tools/check-bare-features.sh                   # per-crate feature subsets (CI shards it)
 

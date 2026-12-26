@@ -35,7 +35,7 @@
 //! integer of `field_size_bytes` bytes ("padded by preceding zero bytes");
 //! it is kept as that big-endian byte run (the width is data-dependent and
 //! can exceed 64 bits) with [`QualitySample::value_u64`] for the common case.
-//! `metric_code` semantics (ISO/IEC 23001-10 §4.2) are not vendored, so the
+//! `metric_code` semantics (ISO/IEC 23001-10 §4.2) are not held, so the
 //! code stays numeric. The structure must consume the buffer exactly: the
 //! text defines no trailing bytes.
 
@@ -108,7 +108,7 @@ impl<'a> QualitySample<'a> {
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 #[non_exhaustive]
 pub struct QualityMetric<'a> {
-    /// `metric_code` (32 bits; ISO/IEC 23001-10 §4.2, not vendored).
+    /// `metric_code` (32 bits; ISO/IEC 23001-10 §4.2, not held).
     pub metric_code: u32,
     /// The `sample_count` samples, in wire order.
     #[cfg_attr(feature = "serde", serde(borrow))]

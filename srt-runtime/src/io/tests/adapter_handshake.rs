@@ -648,7 +648,11 @@ async fn listener_accessors_and_debug_report_the_live_values() {
         unrouted_dropped: Arc::new(AtomicU64::new(7)),
         overflow_dropped: Arc::new(AtomicU64::new(8)),
         send_errors: Arc::new(AtomicU64::new(9)),
-        key_requests_refused: Arc::new(AtomicU64::new(10)),
+        refusals: watch::channel(ListenerRefusals {
+            unanswered: 10,
+            ..ListenerRefusals::default()
+        })
+        .1,
     };
     assert_eq!(listener.unrouted_dropped(), 7);
     assert_eq!(listener.accept_overflow_dropped(), 8);

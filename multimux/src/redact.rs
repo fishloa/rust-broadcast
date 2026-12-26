@@ -136,6 +136,50 @@ pub fn redact_destination(raw: &str) -> String {
     }
 }
 
+/// What stands in serialized output for a value that is a secret as a whole.
+pub(crate) const HIDDEN: &str = "***";
+
+/// Why a value that holds a placeholder is refused.
+pub(crate) const PLACEHOLDER_REFUSED: &str = "holds the text that the admin API and the log show \
+     in place of a secret; write the real value";
+
+/// Serializes a destination URL as [`redact_destination`] shows it. A login
+/// leaves the marker too, so that what is read can never pass for the whole
+/// URL ([`holds_placeholder`]).
+pub(crate) fn serialize_destination<S: serde::Serializer>(
+    url: &str,
+    json: S,
+) -> Result<S::Ok, S::Error> {
+    let mut shown = redact_destination(url);
+    let login =
+        url::Url::parse(url).is_ok_and(|u| !u.username().is_empty() || u.password().is_some());
+    if login && !shown.contains(REDACTED) {
+        shown = format!("{shown}/{REDACTED}");
+    }
+    json.serialize_str(&shown)
+}
+
+/// Serializes a plug-in's parameters, which may be anything, as [`HIDDEN`].
+pub(crate) fn serialize_params<S: serde::Serializer>(
+    params: &serde_json::Value,
+    json: S,
+) -> Result<S::Ok, S::Error> {
+    if params.is_null() {
+        json.serialize_unit()
+    } else {
+        json.serialize_str(HIDDEN)
+    }
+}
+
+/// Whether `url` was copied from a redacted one: it holds the marker, as
+/// written or percent-encoded, or the masked login of [`redact_url`].
+pub(crate) fn holds_placeholder(url: &str) -> bool {
+    const ENCODED: &str = "%3credacted%3e";
+    url.contains(REDACTED)
+        || url.to_ascii_lowercase().contains(ENCODED)
+        || url::Url::parse(url).is_ok_and(|u| u.username() == HIDDEN)
+}
+
 /// The masking-only fallback for [`redact_destination`] on a URL the parser
 /// rejects (spec §9.5 documented exception, allowlisted by name in the guard).
 /// The whole authority — userinfo AND host — collapses to the single mask

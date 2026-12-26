@@ -1,6 +1,6 @@
 //! CLI for the `multimux` multi-input (RTSP/RTP, SRT, TS-UDP, TS-HTTP,
-//! HLS-pull, DASH-pull, Smooth-pull, RTMP, file; WHIP not yet wired), multi-output
-//! (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/DVR + SRT/RTMP/RTSP push) just-in-time
+//! HLS-pull, DASH-pull, Smooth-pull, RTMP, file, WHIP), multi-output
+//! (LL-HLS/DASH/LL-DASH/Smooth/TS-HLS/DVR + WHEP + SRT/RTMP/RTSP push) just-in-time
 //! repackaging HTTP origin and relay/gateway.
 //!
 //! This binary's own flags reach only a slice of that: the single-route
@@ -133,6 +133,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     };
     for url in &cli.srt_push {
         out.push(OutputKind::SrtPush {
+            encryption: Default::default(),
             socket: multimux::config::UdpSocketSpec::default(),
             url: url.clone(),
             format: None,
@@ -141,6 +142,7 @@ fn parse_outputs(cli: &Cli) -> Result<Vec<OutputKind>> {
     }
     for url in &cli.rtmp_push {
         out.push(OutputKind::RtmpPush {
+            tls: Default::default(),
             url: url.clone(),
             format: None,
             reconnect: None,

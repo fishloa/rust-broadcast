@@ -432,3 +432,121 @@ fn a_list_that_always_looks_like_a_copy_is_joined_within_the_bound() {
         );
     }
 }
+
+/// The lists of an encoder that goes back by `back` chunks after the edge has been at 140, as
+/// first chunk and edge: the times are listed ones, the list begins anew.
+fn gone_back(back: u64, window: u64) -> Vec<(u64, u64)> {
+    let from = 140 - back;
+    let before = (130..=140).map(|edge| (edge - window, edge));
+    let after = (from + 1..160).map(|edge| (from.max(edge.saturating_sub(window)), edge));
+    before.chain(after).flat_map(|list| [list, list]).collect()
+}
+
+fn listing((first, edge): (u64, u64)) -> Vec<u8> {
+    av_manifest_listing(edge, edge, edge - first)
+}
+
+/// Each chunk once and in order, whatever the lists do.
+fn play(lists: impl IntoIterator<Item = Vec<u8>>, label: &str) -> Host {
+    let replies: Vec<Reply> = lists.into_iter().map(Reply::Body).collect();
+    let manifests = replies.len();
+    let mut host = Host::new(config());
+    for start in (100..161).map(|chunk| chunk * CHUNK) {
+        for (stream, path) in [VIDEO, AUDIO].into_iter().enumerate() {
+            let body = test_harness::smooth_live::fragment(stream, start);
+            host.route(&format!("{path}{start})"), vec![Reply::Body(body)]);
+        }
+    }
+    host.route("Manifest", replies);
+    run(&mut host, manifests);
+    for stream in [VIDEO, AUDIO] {
+        let chunks = asked(&host, stream);
+        assert!(contiguous(&chunks), "{label}: {stream} {chunks:?}");
+        assert_eq!(chunks.last(), Some(&158), "{label}");
+    }
+    host
+}
+
+/// A restart that is waited out because its times are listed ones is a jump all the same: it is
+/// marked before the first chunk played of it.
+#[test]
+fn a_restart_onto_times_already_listed_is_marked_once() {
+    for window in [3, 8, 30] {
+        for back in [2, 3, 4, 8, 20] {
+            let label = format!("back {back} window {window}");
+            let host = play(gone_back(back, window).into_iter().map(listing), &label);
+            assert_eq!(discontinuities(&host), 1, "{label}");
+            let at = host.outputs.iter().position(is_mark).expect("one");
+            let (before, after) = host.outputs.split_at(at);
+            let last = before.iter().filter_map(chunk_start).max();
+            let first = after.iter().filter_map(chunk_start).min();
+            assert_eq!((last, first), (Some(139), Some(140)), "{label}");
+        }
+    }
+}
+
+fn is_mark(output: &Output) -> bool {
+    matches!(output, Output::Discontinuity)
+}
+
+/// The chunk a sample is the first of.
+fn chunk_start(output: &Output) -> Option<u64> {
+    let Output::Sample { sample, .. } = output else {
+        return None;
+    };
+    let dts = u64::try_from(sample.timing?.dts()?).ok()?;
+    (dts % CHUNK == 0).then_some(dts / CHUNK)
+}
+
+/// The streams of one restart need not be back at the same refresh.
+#[test]
+fn a_restart_whose_streams_come_back_apart_is_marked_once() {
+    for late in [1, 2, 3] {
+        let video = gone_back(6, 8);
+        let audio: Vec<(u64, u64)> = std::iter::repeat_n(video[21], late)
+            .chain(video[22..].iter().copied())
+            .collect();
+        let audio = [&video[..22], &audio[..]].concat();
+        let merged = video.iter().zip(&audio).map(|(v, a)| {
+            let [v, a] = [*v, *a].map(|list| String::from_utf8(listing(list)).expect("utf8"));
+            let end = "</StreamIndex>";
+            let video_end = v.find(end).expect("video") + end.len();
+            let audio_from = a.find(end).expect("video") + end.len();
+            format!("{}{}", &v[..video_end], &a[audio_from..]).into_bytes()
+        });
+        let replies: Vec<Reply> = merged.map(Reply::Body).collect();
+        let manifests = replies.len();
+        let mut host = av_host(&[], 0..260);
+        host.route("Manifest", replies);
+        run(&mut host, manifests);
+        assert_eq!(discontinuities(&host), 1, "late by {late}");
+    }
+}
+
+/// The list, as first chunk and edge, of a server whose newest chunk is before this edge.
+type Listing = fn(u64) -> (u64, u64);
+
+/// Copies of whole, cut and growing lists are no restart.
+#[test]
+fn an_old_copy_is_not_marked_as_a_restart() {
+    let growing = |edge: u64| (100, edge);
+    let whole = |edge: u64| (edge - 8, edge);
+    let shorter_window = |edge: u64| (edge - 3, edge);
+    let cut_at_the_end = |edge: u64| (edge - 8, edge - 3);
+    let cases: [(&str, [Listing; 2]); 4] = [
+        ("whole", [whole, whole]),
+        ("growing since the start", [growing, growing]),
+        ("an edge with a shorter window", [whole, shorter_window]),
+        ("cut at the end", [whole, cut_at_the_end]),
+    ];
+    for (name, [normal, copy]) in cases {
+        for lag in [0, 1, 4] {
+            let before = (110..140).map(normal);
+            let behind = (140 - lag..150 - lag).map(copy);
+            let lists = before.chain(behind).chain((150..160).map(normal));
+            let lists = lists.flat_map(|list| [list, list]).map(listing);
+            let label = format!("{name}, lag {lag}");
+            assert_eq!(discontinuities(&play(lists, &label)), 0, "{label}");
+        }
+    }
+}

@@ -61,7 +61,9 @@ def _private_root() -> Path:
 
 PRIVATE_DOCS = _private_root() / "specs-verified" / "dvb" / "dvb-si"
 COVERAGE = PRIVATE_DOCS / "COVERAGE.md"
-README = CRATE / "README.md"
+README = CRATE / "docs" / "STANDARDS.md"
+NOT_TYPED_PAGE = CRATE / "docs" / "NOT-TYPED.md"
+BLOB = "https://github.com/" + "fishloa/rust-broadcast/blob/main/dvb-si/docs/"
 LIB = SRC / "lib.rs"
 ALLOCATIONS = PRIVATE_DOCS / "coverage" / "allocations.tsv"
 
@@ -328,29 +330,29 @@ def load_tables() -> list[Impl]:
 # Keyed by module file (relative to dvb-si/src); the generator fails if a key
 # no longer exists, so a rename cannot silently drop a note.
 PARTIAL = {
-    "descriptors/linkage.rs": "linkage_type 0x09/0x0A (SSU), 0x0B/0x0C (IP/MAC), 0x20 (TTML fonts) and user-defined conditional blocks kept as raw `LinkageData::Other`",
-    "descriptors/data_broadcast.rs": "selector_byte kept raw (its meaning depends on data_broadcast_id)",
+    "descriptors/linkage.rs": "linkage_type 0x09/0x0A (SSU), 0x0B/0x0C (IP/MAC) and 0x20 (TTML fonts) kept as bytes in `LinkageData::Other`; not typed yet (#5273). User-defined blocks are bytes by design",
+    "descriptors/data_broadcast.rs": "selector_byte kept as bytes (its meaning depends on data_broadcast_id); not typed yet (#5273)",
     "descriptors/data_broadcast_id.rs": "id_selector typed for SSU (`data_broadcast_id` 0x000A); other ids kept as `IdSelector::Raw`",
     "descriptors/extension/ac4.rs": "`ac4_toc()` kept opaque (its syntax is in ETSI TS 103 190-2; issue #102)",
-    "descriptors/iod.rs": "`InitialObjectDescriptor()` kept opaque (ISO/IEC 14496-1)",
-    "descriptors/muxcode.rs": "`MuxCodeTableEntry()` records kept opaque (ISO/IEC 14496-1)",
-    "descriptors/fmx_buffer_size.rs": "`FlexMuxBufferDescriptor()` records kept as raw bytes (ISO/IEC 14496-1 §11.2)",
-    "descriptors/avs2_audio.rs": "`anc_data_block()` kept in `trailing` (defined in a non-vendored standard)",
-    "descriptors/mpeg4_text.rs": "`textConfig()` kept opaque (ISO/IEC 14496-17, not vendored)",
-    "descriptors/mpeg4_audio_extension.rs": "`audioSpecificConfig()` kept opaque (ISO/IEC 14496-3, not vendored)",
+    "descriptors/iod.rs": "`InitialObjectDescriptor()` kept as bytes; not typed yet (#5273)",
+    "descriptors/muxcode.rs": "`MuxCodeTableEntry()` records kept as bytes; not typed yet (#5273)",
+    "descriptors/fmx_buffer_size.rs": "`FlexMuxBufferDescriptor()` records kept as bytes; not typed yet (#5273)",
+    "descriptors/avs2_audio.rs": "`anc_data_block()` kept in `trailing` (defined in a standard that is not held)",
+    "descriptors/mpeg4_text.rs": "`textConfig()` kept opaque (ISO/IEC 14496-17, not held)",
+    "descriptors/mpeg4_audio_extension.rs": "`audioSpecificConfig()` kept as bytes; not typed yet (#5273)",
 }
 
 # Sections whose payload is deliberately kept as bytes (status Partial, note shown).
 TABLE_PARTIAL = {
-    "tables/iso14496_section.rs": "payload (`SL_Packet()` / `M4MuxPacket()`s, selected by the carrying PMT) kept opaque (ISO/IEC 14496-1)",
+    "tables/iso14496_section.rs": "payload (`SL_Packet()` / `M4MuxPacket()`s, selected by the carrying PMT) kept as bytes; not typed yet (#5273)",
     "tables/metadata_section.rs": "`metadata_byte`s (the metadata Access Unit) kept opaque",
     "tables/green_access_unit_section.rs": "`Green_AU()` kept opaque (its loops are bounded by the out-of-band Green extension descriptor)",
 }
 
 # Opaque MPEG-2 extension bodies whose payload is defined elsewhere (default: ISO/IEC 23008-3).
 OPAQUE_EXT_NOTES = {
-    "OdUpdate": "`ObjectDescriptorUpdate()` kept as bytes (ISO/IEC 14496-1 §7.2.5.5.2, not vendored)",
-    "TimedMetadataExtension": "body kept as bytes (ISO/IEC 23001-13 clause 8.2.3, not vendored)",
+    "OdUpdate": "`ObjectDescriptorUpdate()` kept as bytes (ISO/IEC 14496-1 §7.2.5.5.2); not typed yet (#5273)",
+    "TimedMetadataExtension": "body kept as bytes (ISO/IEC 23001-13 clause 8.2.3, not held)",
 }
 
 
@@ -731,7 +733,7 @@ STANDARDS = [
     {
         "id": "ISO/IEC 13818-6",
         "title": "DSM-CC (data/object carousel)",
-        "edition": "as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not vendored)",
+        "edition": "as profiled by ETSI TR 101 202 V1.2.1 (13818-6 itself is not held)",
         "scope": "DSM-CC sections, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel_identifier, association_tag and stream_event descriptors",
         "match": ["ISO/IEC 13818-6"],
     },
@@ -815,8 +817,8 @@ STANDARDS = [
     {
         "id": "EACEM / D-Book",
         "title": "Logical channel numbering",
-        "edition": "private (PDS 0x00000028); EACEM TR-030 is not vendored",
-        "scope": "logical_channel descriptor (0x83), 10-bit-LCN layout rests on real captures only; the vendored NorDig spec defines LCD v1 (0x83) and v2 (0x87) in §12.2.9 (both typed in `nordig.rs`)",
+        "edition": "private (PDS 0x00000028); EACEM TR-030 is not held",
+        "scope": "logical_channel descriptor (0x83), 10-bit-LCN layout rests on real captures only; the held NorDig spec defines LCD v1 (0x83) and v2 (0x87) in §12.2.9 (both typed in `nordig.rs`)",
         "fixed": "Full (scoped)",
     },
     {
@@ -996,7 +998,7 @@ def at_a_glance_rows(c: dict) -> list[tuple[str, str]]:
         ("DSM-CC carousel", f"**{c['carousel']}** layers: section framing, DSI/DII/DDB, module reassembly, BIOP object carousel, carousel file tree"),
         ("Registries", f"**{c['cas']}** CA_system_id and **{c['pds']}** private_data_specifier names (TSDuck data, build-time)"),
         ("Standards", f"**{c['standards']}** standards / families — see the table below"),
-        ("Known gaps", f"**{c['not_impl']}** allocated codes not yet typed — listed in `private/specs-verified/dvb/dvb-si/COVERAGE.md` (private repo)"),
+        ("Known gaps", f"**{c['not_impl']}** allocated codes not yet typed — listed in [NOT-TYPED.md](" + BLOB + "NOT-TYPED.md)"),
     ]
 
 
@@ -1031,6 +1033,32 @@ def glance_block(m: Model, link_prefix: str) -> list[str]:
         " crate's dispatch lists and CI fails if it goes stale.",
     ]
     return out
+
+
+def render_not_typed(m: Model) -> str:
+    labels = {
+        "table_id": "table_id", "descriptor_tag": "descriptor_tag", "dvb_extension_tag": "descriptor_tag_extension",
+        "mpeg2_extension_tag": "MPEG-2 extension_descriptor_tag", "ait_descriptor_tag": "AIT descriptor", "int_descriptor_tag": "INT descriptor",
+        "unt_descriptor_tag": "UNT descriptor", "dii_descriptor_tag": "data-carousel descriptor", "rnt_descriptor_tag": "RNT descriptor",
+    }
+    rows = []
+    for a in m.allocs:
+        if m.impl_for(a):
+            continue
+        base = re.split(r" \(", a.name, maxsplit=1)
+        why = base[1].rstrip(")") if len(base) > 1 else ""
+        why = why.replace("the vendored", "the held").replace("vendored", "held by the project").replace("needs the owner's call", "needs a decision on the reading")
+        if why and (why in a.standard or a.standard.startswith(why) or why.startswith(a.standard.split(" ")[0] + " " + a.standard.split(" ")[1] if len(a.standard.split(" ")) > 1 else "~") and len(why) < 40):
+            why = ""
+        var = re.search(r"`((?:Any\w+|ExtensionBody|Mpeg2ExtensionBody)::\w+)", NOT_IMPL_NOTE[a.namespace])
+        rows.append(f"| {fmt_code(a.lo, a.hi)}<br>{labels[a.namespace]} | {base[0]}<br><sub>{a.standard}</sub> | {why or 'not yet implemented'}<br>read as `{var.group(1)}`, bytes kept |")
+    nav = "[dvb-si on docs.rs](https://docs.rs/dvb-si) · [README](" + BLOB.replace("docs/", "README.md") + ") · [Index](" + BLOB + "TYPES.md) · [Standards](" + BLOB + "STANDARDS.md)"
+    head = ["# DVB-SI codes that are not typed", "", nav, "",
+            "Codes a standard allocates that `dvb-si` does not parse into typed fields yet. A table section or descriptor with one of these codes is still read and written back byte for byte "
+            "(it comes back as an `Unknown` value with its bytes kept), so nothing is lost; it just has no typed fields. Generated by `python3 tools/gen-dvbsi-coverage.py`.", "",
+            "<!-- BEGIN GENERATED: dvb-si-not-typed (tools/gen-dvbsi-coverage.py) -->", "", f"{len(rows)} codes.", "",
+            "| Code | Name, standard | Why not |", "|---|---|---|"]
+    return "\n".join(head + rows + ["", "<!-- END GENERATED: dvb-si-not-typed -->", ""])
 
 
 def table_rows(m: Model) -> list[str]:
@@ -1353,7 +1381,7 @@ def outputs(m: Model) -> dict[Path, str]:
     return {
         COVERAGE: render_coverage(m),
         README: splice(read(README), render_block(m, ""), README),
-        LIB: splice(read(LIB), render_block(m, "//!"), LIB, "//!"),
+        NOT_TYPED_PAGE: render_not_typed(m),
         DOCS_INDEX: splice(read(DOCS_INDEX), render_docs_index(), DOCS_INDEX, begin=INDEX_BEGIN, end=INDEX_END),
     }
 

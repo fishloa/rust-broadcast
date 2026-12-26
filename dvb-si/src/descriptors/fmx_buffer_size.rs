@@ -2,10 +2,9 @@
 //!
 //! Carries a `DefaultFlexMuxBufferDescriptor()` followed by a loop of
 //! `FlexMuxBufferDescriptor()` entries, both defined in ISO/IEC 14496-1
-//! §11.2. That section is **not vendored** in this repo (`private/specs/`
-//! has no 14496-1), so neither structure's field layout is transcribed here
-//! and this module deliberately does not invent one: it splits the body
-//! structurally (see [`FmxBufferSizeDescriptor`]) and exposes both parts as
+//! §11.2. ISO/IEC 14496-1:2010 is held in `private/specs/`, but neither
+//! structure is typed yet (#5273), so this module deliberately does not
+//! invent a layout: it splits the body structurally (see [`FmxBufferSizeDescriptor`]) and exposes both parts as
 //! borrowed byte ranges.
 
 use super::descriptor_body;
@@ -22,7 +21,7 @@ const HEADER_LEN: usize = 2;
 ///
 /// Fixed-size by construction: ISO/IEC 13818-1 Table 2-80 carries no length
 /// field for it, so its width must be a constant for the body to be
-/// splittable at all. The clause is not vendored in `private/specs/`, so the
+/// splittable at all. The structures are not typed yet (#5273), so the
 /// transcription this constant comes from is
 /// `private/specs-verified/dvb/dvb-si/descriptors/iso_14496_1/11_2-flexmux-buffer-descriptors.md` — which
 /// records that it is corroborated by three independent implementations

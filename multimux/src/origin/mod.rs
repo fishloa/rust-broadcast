@@ -2040,7 +2040,9 @@ fn spawn_push_outputs_into(
                 format: _,
                 reconnect,
                 socket,
+                encryption,
             } => {
+                let encryption = encryption.clone();
                 let udp = socket
                     .to_srt_options(crate::error::ConfigField::RoutesOutputsRecvBufferBytes)?;
                 let url = url.clone();
@@ -2051,9 +2053,12 @@ fn spawn_push_outputs_into(
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let status = Arc::clone(&status);
                     let (url, reconnect, udp) = (url.clone(), reconnect.clone(), udp.clone());
+                    let encryption = encryption.clone();
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "SRT push output starting");
-                        let config = crate::push::SrtTransportConfig::default().with_udp(udp);
+                        let config = crate::push::SrtTransportConfig::default()
+                            .with_udp(udp)
+                            .with_encryption(encryption);
                         crate::push::drive_push_reporting::<crate::push::SrtTransport>(
                             trunk, url, config, reconnect, cancel, status,
                         )
@@ -2065,7 +2070,9 @@ fn spawn_push_outputs_into(
                 url,
                 format: _,
                 reconnect,
+                tls,
             } => {
+                let tls = tls.clone();
                 let url = url.clone();
                 let reconnect = reconnect
                     .clone()
@@ -2074,6 +2081,7 @@ fn spawn_push_outputs_into(
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let status = Arc::clone(&status);
                     let (url, reconnect) = (url.clone(), reconnect.clone());
+                    let tls = tls.clone();
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTMP push output starting");
                         let default_app = "live".to_string();
@@ -2096,7 +2104,8 @@ fn spawn_push_outputs_into(
                         let config = crate::push::RtmpTransportConfig::new(
                             target,
                             crate::source::default_timeouts(),
-                        );
+                        )
+                        .with_tls(tls);
                         crate::push::drive_push_reporting::<crate::push::RtmpTransport>(
                             trunk, url, config, reconnect, cancel, status,
                         )
@@ -2472,13 +2481,12 @@ fn spawn_ingest(
             stream_id,
             latency,
             socket,
+            encryption,
         } => {
             // `config.validate()` (called at the top of the serve path)
             // already enforced exactly one of `listen`/`remote` is `Some`.
             let is_listener = listen.is_some();
-            if is_listener {
-                // See `InputSpec::Srt`'s own doc: no passphrase field exists
-                // yet, so a listener-mode route accepts any Caller.
+            if is_listener && !encryption.is_on() {
                 tracing::warn!(
                     route = %name,
                     "SRT ingest listener is running with no passphrase/auth of any kind — \
@@ -2496,6 +2504,7 @@ fn spawn_ingest(
             }
             .with_stream_id(stream_id.clone())
             .with_latency(*latency)
+            .with_encryption(encryption.clone())
             .with_udp_options(
                 socket.to_srt_options(crate::error::ConfigField::RoutesInputRecvBufferBytes)?,
             )

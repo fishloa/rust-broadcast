@@ -244,7 +244,6 @@ WORKSPACE = "docs"
 DEBT: frozenset[str] = frozenset({
     "broadcast-client",
     "dash-runtime",
-    "dvb-si",
     "multimux",
     "transmux",
 })

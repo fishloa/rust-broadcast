@@ -17,8 +17,8 @@ use rtmp_runtime::ids::{ChunkStreamId, MessageStreamId, Timestamp};
 use rtmp_runtime::message::{MessageTypeId, ProtocolControl, UserControl};
 use rtmp_runtime::server::{ServerEvent, ServerSession};
 use rtmp_runtime::target::RtmpTarget;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
 
 const GUARD: Duration = Duration::from_secs(20);
@@ -31,7 +31,7 @@ const READ_SLICE: Duration = Duration::from_millis(10);
 const VIDEO_MESSAGE: [u8; 6] = [0x17, 0x01, 0, 0, 0, 0xAA];
 
 #[derive(Clone, Copy, Default)]
-struct Script {
+pub(super) struct Script {
     ping_every: Option<Duration>,
     drop_unanswered_after: Option<Duration>,
     window_ack: Option<u32>,
@@ -43,15 +43,25 @@ struct Script {
     answer_every_read_with: usize,
 }
 
+#[cfg(all(feature = "tls", feature = "whip", feature = "whep"))]
+impl Script {
+    pub(super) fn pinging(every: Duration) -> Self {
+        Self {
+            ping_every: Some(every),
+            ..Self::default()
+        }
+    }
+}
+
 #[derive(Default)]
-struct Stats {
+pub(super) struct Stats {
     connections: AtomicUsize,
     pings: AtomicUsize,
-    pongs: AtomicUsize,
+    pub(super) pongs: AtomicUsize,
     acks: AtomicUsize,
     dropped_silent: AtomicUsize,
     answered_bytes: AtomicUsize,
-    media_bytes: AtomicUsize,
+    pub(super) media_bytes: AtomicUsize,
     flooded: AtomicBool,
 }
 
@@ -152,7 +162,12 @@ fn spawn_peer(listener: TcpListener, script: Script, stats: Arc<Stats>) {
     });
 }
 
-async fn serve_connection(mut sock: TcpStream, script: Script, stats: Arc<Stats>, index: usize) {
+pub(super) async fn serve_connection(
+    mut sock: impl AsyncRead + AsyncWrite + Unpin,
+    script: Script,
+    stats: Arc<Stats>,
+    index: usize,
+) {
     let mut session = ServerSession::new(rtmp_runtime::server::RtmpServerConfig::for_profile(
         broadcast_core::Profile::Server,
     ));
