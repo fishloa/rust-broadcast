@@ -789,29 +789,43 @@ fn a_video_that_is_gone_for_minutes_does_not_move_the_audio() {
 }
 
 /// An event belongs to the segment with the media of its time: with the arrival times of a live
-/// source, and all at once, when the video's step is taken for a jump and the clock set anew.
+/// source, and all at once, when the video's step is taken for a jump and the clock set anew. A
+/// video that is lost is lost again later on, for five seconds.
 #[test]
 fn events_stay_with_their_media_over_a_gap() {
     let splice = test_fixtures::read("scte35/splice-insert-2002.bin");
-    let media = source(55.0);
-    for (lost, live) in [
-        ([10.0, 0.0], false),
-        ([10.0, 0.0], true),
-        ([0.0, 10.0], true),
-    ] {
-        let (gapped, resumed) = with_gaps(&media, lost);
+    let media = source(75.0);
+    let again = 45.0..50.0;
+    let cases = [
+        ([10.0, 0.0], false, Output::Fmp4),
+        ([10.0, 0.0], false, Output::Ts),
+        ([10.0, 0.0], true, Output::Fmp4),
+        ([0.0, 10.0], true, Output::Fmp4),
+    ];
+    for (lost, live, output) in cases {
+        let (mut gapped, resumed) = with_gaps(&media, lost);
+        if lost[VIDEO] > 0.0 {
+            let video = &mut gapped.tracks[VIDEO];
+            let spec = video.spec.clone();
+            let mut away = false;
+            video.samples.retain(|s| {
+                let at = seconds(s, &spec);
+                away = again.contains(&at) || (away && !s.flags.is_sync);
+                !away
+            });
+        }
         let (main, writer) = trunk();
         writer.set_tracks(gapped.tracks.iter().map(|t| t.spec.clone()).collect());
-        for second in 1..56 {
+        for second in 1..76 {
             let mut timeline = timed_metadata::Timeline::default();
             let event = timeline.push_scte35(&splice).expect("a splice");
             let at = timed_metadata::MediaTime::from_90khz_ticks(second * 90_000);
             writer.publish_event(event, EventAnchor::Media(at));
         }
         let mut cursor = main.subscribe_segments();
-        let (segmenter, _) = ProgramSegmenter::try_new(&main, config(Output::Fmp4), Instant::ZERO);
+        let (segmenter, _) = ProgramSegmenter::try_new(&main, config(output), Instant::ZERO);
         let mut segmenter = segmenter.expect("a segmenter");
-        let init = segmenter.init_segment().expect("init");
+        let init = segmenter.init_segment().unwrap_or_default();
         let mut now = Instant::ZERO;
         for (at, index, sample) in in_order(&gapped, 0.0) {
             if live {
@@ -826,11 +840,16 @@ fn events_stay_with_their_media_over_a_gap() {
         let mut samples = video.samples.iter().map(|s| shown(s, &video.spec));
         let mut seen = 0;
         while let Some(SegmentCursorItem::Segment(entry)) = cursor.poll() {
-            let bytes = [init.to_vec(), entry.bytes.to_vec()].concat();
-            let served = media_from_mp4(&bytes, CollectMode::Seekable).expect("demux");
+            let served = if output == Output::Ts {
+                media_from_ts(&entry.bytes).expect("demux")
+            } else {
+                let bytes = [init.to_vec(), entry.bytes.to_vec()].concat();
+                media_from_mp4(&bytes, CollectMode::Seekable).expect("demux")
+            };
             let held: Vec<f64> = samples.by_ref().take(times(&served, true).len()).collect();
             let (first, last) = (held[0], held[held.len() - 1]);
-            if first < resumed + 1.0 || last > 54.0 {
+            let told = again.start - 3.0..again.end + 6.0;
+            if first < resumed + 1.0 || last > 74.0 || told.contains(&first) {
                 continue;
             }
             for event in main.events_in_segment(entry.sequence_number) {
@@ -841,7 +860,7 @@ fn events_stay_with_their_media_over_a_gap() {
                 let near = first - REORDER_S..last + REORDER_S;
                 assert!(
                     near.contains(&at),
-                    "{lost:?} {live}: {at} is not in {near:?}"
+                    "{output:?} {lost:?} {live}: {at} is not in {near:?}"
                 );
                 seen += 1;
             }
