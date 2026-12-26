@@ -1,6 +1,9 @@
 # Changelog
 
 ## [Unreleased]
+### Added
+
+- A configuration with a `whip` input, a `whep` output or an `rtsps://` source or push, read by a build without the `whip`, `whep` or `tls` feature, is refused naming the feature; it said only that the key or variant was unknown (#5274).
 ### Fixed
 
 - `dashif_push` and `dashif_cmaf_push` no longer stop for good after one 401 or 403 (#5223). The output backs off under the push reconnect policy the RTSP, RTMP and SRT pushes use (1 s doubling to 30 s, for ever), then starts the session again with the init or CMAF headers, the manifest and current media, not the backlog; a 401 or 403 that keeps coming never makes it faster than that. The Interface-1 output logged nothing when it stopped. The stop is one `WARN` line with the status; if a policy limit is spent it gives up with one `WARN` line. Neither line carries a URL or credential.

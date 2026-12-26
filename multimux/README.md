@@ -45,7 +45,7 @@ Support: `error`, `registry`, `prometheus`, `redact`.
 
 ## Features
 
-`tls` (default) for `rtsps://` sources and push targets; `whip` for WHIP ingest.
+`tls` (default) for `rtsps://` sources and push targets; `whip` and `whep` for WebRTC ingest and playback.
 
 ## Spec citations
 
