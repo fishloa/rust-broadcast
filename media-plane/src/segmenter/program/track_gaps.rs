@@ -126,7 +126,6 @@ impl TrackGaps {
 
     /// Every track starts anew with its next sample, in a segmenter that has none yet.
     pub(super) fn restart(&mut self) {
-        self.starts = None;
         for track in self.tracks.values_mut() {
             *track = Track::new(track.timescale, track.is_video);
         }
@@ -430,6 +429,44 @@ mod tests {
                 0,
                 "{n}"
             );
+        }
+    }
+
+    /// A segmenter puts the first samples of its tracks together; a rendition of its own comes where
+    /// the source has it beside the video.
+    #[test]
+    fn where_a_track_is_really_served() {
+        const SECOND: u32 = 3;
+        let mut rig = Rig::new();
+        rig.gaps.on_tracks(&[
+            track_spec(TrackId::new(VIDEO)),
+            aac_track_spec(TrackId::new(AUDIO)),
+            aac_track_spec(TrackId::new(SECOND)),
+        ]);
+        rig.one(AUDIO, 0..100);
+        rig.one(AUDIO, 200..300);
+        rig.one(VIDEO, 300..320);
+        let place = |t: &Track| (t.level_us() + t.off_us) / 1_000;
+        assert_eq!(place(rig.track(AUDIO)), -10_000);
+        assert_eq!(rig.track(VIDEO).level_us(), -10_000_000);
+        assert_eq!(place(rig.track(VIDEO)), -30_000);
+        let sample = Sample::new(vec![0], Some(1_411_200), Some(1_411_200), Some(1024), true);
+        let sample = sample.expect("valid timing");
+        rig.gaps.before(TrackId::new(SECOND), &sample, true);
+        assert_eq!(place(rig.track(SECOND)), -30_000);
+    }
+
+    /// The audio is served 2 s early from the start. Without half a second of video it is nearer
+    /// its place, without 10 s it is not.
+    #[test]
+    fn a_gap_that_puts_a_track_nearer_its_place_is_not_left_out() {
+        for (lost, left) in [(5, 0), (25, 0), (100, 10_000)] {
+            let mut rig = Rig::new();
+            rig.one(VIDEO, 0..20);
+            rig.both(20..100);
+            rig.one(AUDIO, 100..400);
+            let gaps = rig.one(VIDEO, 100 + lost..400);
+            assert_eq!(gaps.iter().map(|(_, ms)| ms).sum::<i64>(), left, "{lost}");
         }
     }
 

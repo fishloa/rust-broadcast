@@ -664,7 +664,8 @@ fn audio_stays_with_the_video_in_ts_cut_at_idr_only() {
     assert_in_sync(Output::TsIdrOnly);
 }
 
-/// A rendition of its own is put in its place to the sample, also when it is declared in another
+/// A rendition of its own is put in its place to the sample, beside a source whose timeline has
+/// stepped before, also when it is declared in another
 /// timescale than the source has: HE-AAC states twice the rate of its core.
 #[test]
 fn audio_in_its_own_rendition_is_exactly_in_its_place_after_a_gap() {
@@ -673,15 +674,26 @@ fn audio_in_its_own_rendition_is_exactly_in_its_place_after_a_gap() {
         track: AudioTrackSelector::Index(0),
         audio_profile: AudioProfile::HeAac,
     };
-    let media = source(55.0);
-    let (gapped, _) = with_gaps(&media, [0.0, 10.0]);
+    let (mut gapped, _) = with_gaps(&source(55.0), [0.0, 1.0]);
+    for track in &mut gapped.tracks {
+        let spec = track.spec.clone();
+        let step = i64::from(spec.timescale.get()) * 3;
+        for sample in &mut track.samples {
+            if seconds(sample, &spec) >= 11.0 {
+                sample.timing.as_mut().expect("a time").shift(step);
+            }
+        }
+    }
     for declared in [Vec::new(), vec![he_aac]] {
         let arrivals = in_order(&gapped, 0.0);
         let config = config(Output::SplitAudio).with_audio_profiles(declared.clone());
         let served = serve_arrivals(Output::SplitAudio, &gapped, arrivals, true, config);
-        let audio = moved(&gapped.tracks[AUDIO], &served.out[AUDIO]);
-        let (at, moved) = audio.last().expect("audio");
-        assert!(moved.abs() < 0.002, "{declared:?}: {moved:+.4} s at {at}");
+        let [video, audio] = [VIDEO, AUDIO].map(|index| {
+            let moved = moved(&gapped.tracks[index], &served.out[index]);
+            moved.last().expect("media").1
+        });
+        assert!((video + 3.0).abs() < 0.002, "{video:+.4} s");
+        assert!((audio - video).abs() < 0.002, "{declared:?}: {audio:+.4} s");
     }
 }
 
