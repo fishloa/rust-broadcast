@@ -8,18 +8,14 @@ use smooth_runtime::{
     Action, FetchFailure, Output, RequestId, Retry, SmoothClient, SmoothClientConfig, SmoothTuning,
 };
 
-use crate::common::{code, fixture, now};
+use test_harness::smooth_live::{self, AUDIO, TICKS_PER_SECOND, VIDEO};
+
+use crate::common::{code, now};
 
 const SECOND: u64 = 1_000_000;
-const TICKS_PER_SECOND: u64 = 10_000_000;
 /// Every chunk but those of a stream given its own length.
 const CHUNK_S: u64 = 2;
-const VIDEO: usize = 0;
-const AUDIO: usize = 1;
 const FIRST_EDGE: u64 = 100;
-const TFXD: [u8; 16] = [
-    0x6d, 0x1d, 0x9b, 0x05, 0x42, 0xd5, 0x44, 0xe6, 0x80, 0xe2, 0x14, 0x1d, 0xaf, 0xf7, 0x57, 0xb2,
-];
 /// The longest wait between two tries of [`backoff`], and a refresh or two.
 const FEW_SECONDS: u64 = 10;
 
@@ -96,36 +92,6 @@ impl Origin {
         let edge = (FIRST_EDGE * CHUNK_S + at) / self.chunk_s[stream];
         edge - self.window[stream]..edge
     }
-
-    fn start(&self, stream: usize, chunk: u64) -> u64 {
-        chunk * self.chunk_s[stream] * TICKS_PER_SECOND
-    }
-
-    fn render(&self, lists: &[Range<u64>; 2], at: u64) -> Vec<u8> {
-        let live = if at / SECOND < self.live_until {
-            "Duration=\"0\" IsLive=\"TRUE\""
-        } else {
-            "Duration=\"0\""
-        };
-        let text = String::from_utf8(fixture("av/Manifest"))
-            .expect("utf8")
-            .replace("Duration=\"30415941\"", live);
-        let mut out = String::new();
-        for (stream, part) in text.split_inclusive("</StreamIndex>").enumerate() {
-            let Some(chunks) = part.find("<c n") else {
-                out.push_str(part);
-                continue;
-            };
-            out.push_str(&part[..chunks]);
-            for chunk in lists[stream].clone() {
-                let ticks = self.chunk_s[stream] * TICKS_PER_SECOND;
-                let start = self.start(stream, chunk);
-                out.push_str(&format!("<c t=\"{start}\" d=\"{ticks}\"/>"));
-            }
-            out.push_str("</StreamIndex>");
-        }
-        out.into_bytes()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -146,7 +112,6 @@ enum Reply {
 struct Sim {
     client: SmoothClient,
     origin: Origin,
-    bodies: [Vec<u8>; 2],
     now: u64,
     replies: Vec<(u64, RequestId, Reply)>,
     retries: Vec<(u64, Retry)>,
@@ -170,10 +135,6 @@ impl Sim {
         Self {
             client: SmoothClient::new(config),
             origin,
-            bodies: [
-                fixture("av/QualityLevels(64528)/Fragments(video=0)"),
-                fixture("av/QualityLevels(98429)/Fragments(audio=0)"),
-            ],
             now: 0,
             replies: Vec::new(),
             retries: Vec::new(),
@@ -185,17 +146,6 @@ impl Sim {
         }
     }
 
-    fn body(&self, stream: usize, start: u64) -> Vec<u8> {
-        let mut body = self.bodies[stream].clone();
-        let at = body
-            .windows(TFXD.len())
-            .position(|w| w == TFXD)
-            .expect("a tfxd");
-        let time = at + TFXD.len() + 4;
-        body[time..time + 8].copy_from_slice(&start.to_be_bytes());
-        body
-    }
-
     fn serve(&mut self, action: Action) {
         let second = self.now / SECOND;
         match action {
@@ -205,7 +155,8 @@ impl Sim {
                     let held = self.origin.held(stream, self.now);
                     (self.origin.lists)(stream, second, held, self.manifests)
                 });
-                let body = self.origin.render(&lists, self.now);
+                let live = second < self.origin.live_until;
+                let body = smooth_live::manifest(&lists, self.origin.chunk_s, live);
                 let (wait, ok) = match answer {
                     Answer::Ok => (0, true),
                     Answer::Slow(wait) => (wait, true),
@@ -233,8 +184,8 @@ impl Sim {
                     Answer::Lost => (0, Err(None)),
                     Answer::Hang(wait) => (wait, Err(None)),
                     Answer::Ok | Answer::Slow(_) if !held => (0, Err(Some(404))),
-                    Answer::Ok => (0, Ok(self.body(stream, start))),
-                    Answer::Slow(wait) => (wait, Ok(self.body(stream, start))),
+                    Answer::Ok => (0, Ok(smooth_live::fragment(stream, start))),
+                    Answer::Slow(wait) => (wait, Ok(smooth_live::fragment(stream, start))),
                 };
                 let reply = Reply::Fragment(result);
                 self.replies.push((self.now + wait, id, reply));
