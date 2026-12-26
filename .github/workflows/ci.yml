@@ -457,7 +457,7 @@ jobs:
         run: |
           set -euo pipefail
           cargo nextest run -p multimux --all-features --locked --profile ci --cargo-profile ci \
-            -E 'test(/^real_browser_/) | test(/seam_tests::dash_av_dashjs::/) | binary(lldash_dashjs)' \
+            -E 'test(/real_browser_/) | test(/seam_tests::dash_av_dashjs::/) | binary(lldash_dashjs)' \
             --no-tests=fail 2>&1 | tee browser-tests.log
       - name: Keep the test output
         if: failure()
