@@ -76,11 +76,12 @@ struct Cut {
     media: Collected,
     segments: Vec<Duration>,
     parts: Duration,
+    longest_part: Duration,
 }
 
 fn finish(mut seg: LlHlsSegmenter) -> Cut {
     seg.flush().expect("flush");
-    let parts = seg.take_ready_parts().iter().map(|p| p.duration).sum();
+    let parts: Vec<_> = seg.take_ready_parts().iter().map(|p| p.duration).collect();
     let segments = seg.take_ready_segments();
     let mut bytes = seg.init_segment().expect("init");
     for segment in &segments {
@@ -89,7 +90,8 @@ fn finish(mut seg: LlHlsSegmenter) -> Cut {
     Cut {
         media: media_from_mp4(&bytes, CollectMode::Seekable).expect("demux"),
         segments: segments.iter().map(|s| s.duration).collect(),
-        parts,
+        parts: parts.iter().sum(),
+        longest_part: parts.into_iter().max().unwrap_or_default(),
     }
 }
 
@@ -120,6 +122,8 @@ fn video_alone_goes_on_after_a_gap_and_the_playlist_counts_it() {
                 Duration::from_millis(40) * u32::try_from(before + gap + AFTER).expect("fits");
             let listed: Duration = cut.segments.iter().sum();
             assert_eq!(listed, lasts, "{case}: {:?}", cut.segments);
+            let target = Duration::from_millis(200);
+            assert!(gap > 1 || cut.longest_part <= target, "{case}");
             let alone = Duration::from_millis(40) * u32::try_from(gap).expect("fits");
             let closed_at_gap = before > 0 && before + gap >= 25 && cut.parts + alone == lasts;
             assert!(
@@ -155,7 +159,10 @@ fn a_gap_in_one_track_does_not_move_the_other() {
                         .expect("feed");
                 }
             }
-            for (name, media) in [("fMP4", finish(seg).media), ("TS", finish_ts(ts))] {
+            let (ts, listed) = finish_ts(ts);
+            let lasts = Duration::from_millis(40) * u32::try_from(before + gap + 60).expect("fits");
+            assert_eq!(listed, lasts, "TS: {lost} lost {gap} after {before}");
+            for (name, media) in [("fMP4", finish(seg).media), ("TS", ts)] {
                 let case = format!("{name}: {lost} lost {gap} after {before}");
                 let out = |id| {
                     let out = times(&media, id == VIDEO, SCALE);
@@ -182,15 +189,18 @@ fn ts(specs: Vec<TrackSpec>) -> StreamingTsHlsSegmenter {
     .expect("segmenter")
 }
 
-fn finish_ts(mut seg: StreamingTsHlsSegmenter) -> Collected {
+/// The media, and how long the segments say they are.
+fn finish_ts(mut seg: StreamingTsHlsSegmenter) -> (Collected, Duration) {
     seg.finish().expect("finish");
     let mut bytes = Vec::new();
+    let mut listed = Duration::ZERO;
     while let Some(output) = seg.poll() {
         if let MuxOutput::Segment(segment) = output {
             bytes.extend_from_slice(&segment.bytes);
+            listed += segment.summary.duration().expect("a timescale");
         }
     }
-    media_from_ts(&bytes).expect("demux")
+    (media_from_ts(&bytes).expect("demux"), listed)
 }
 
 /// Smooth's 10 MHz clock: a sample duration cannot state seven minutes and more.
@@ -309,4 +319,28 @@ fn only_a_follower_has_an_offset() {
     let mut seg = fmp4(vec![spec(AUDIO, SCALE)]);
     seg.set_timeline_origin(0, Timescale::try_new(SCALE).expect("non-zero"));
     assert_eq!(seg.follower_offset(AUDIO, 0), None);
+}
+
+/// The next sample is put in its place anyway after a segment without media.
+#[test]
+fn a_rendition_without_media_for_a_segment_has_no_offset() {
+    let scale = Timescale::try_new(SCALE).expect("non-zero");
+    let ticks = |n: i64| i64::from(STEP) * n;
+    let mut seg = fmp4(vec![spec(AUDIO, SCALE)]);
+    seg.set_timeline_origin(0, scale);
+    let follow = |seg: &mut LlHlsSegmenter, msn: u32| {
+        let start = ticks(25 * i64::from(msn - 1));
+        let plan = CutPlan::new(msn, start, SCALE, Vec::new()).expect("plan");
+        seg.follow(plan).expect("segment");
+    };
+    follow(&mut seg, 1);
+    for n in 0..20 {
+        let at = Some(ticks(n));
+        let sample = Sample::new(vec![0], at, at, Some(STEP), true).expect("valid timing");
+        seg.push(AUDIO, sample).expect("push");
+    }
+    follow(&mut seg, 2);
+    assert_eq!(seg.follower_offset(AUDIO, ticks(60)), Some(ticks(-40)));
+    follow(&mut seg, 3);
+    assert_eq!(seg.follower_offset(AUDIO, ticks(60)), Some(0));
 }

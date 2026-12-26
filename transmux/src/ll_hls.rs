@@ -356,9 +356,8 @@ impl TrackState {
         for index in &mut self.restarts {
             *index -= count;
         }
-        self.gaps.retain(|&(index, _)| index >= count);
         for (index, _) in &mut self.gaps {
-            *index -= count;
+            *index = index.saturating_sub(count);
         }
     }
 
