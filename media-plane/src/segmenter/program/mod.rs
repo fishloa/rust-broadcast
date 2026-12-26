@@ -2230,7 +2230,20 @@ impl ProgramSegmenter {
                     // cut segment `0`, which this `Trunk` (already holding
                     // segments from the *old* segmenter this rebuild is
                     // replacing) rejects as non-monotonic forever after.
+                    // The old segmenter's last segment is published first: it
+                    // takes the next number.
+                    if let AnySegmenter::Ts(old) = &mut self.seg
+                        && let Err(e) = broadcast_core::stage::Stage::finish(&mut **old)
+                    {
+                        tracing::warn!(error = %e, "old TS segmenter finish on rebuild failed");
+                    }
+                    let closed = self.seg.take_ready_segments();
+                    self.publish_in_stream_order(Vec::new(), closed);
+                    let last_queued = self.last_queued_segment(trunk);
                     let mut next_seq = self.segment_writer.next_sequence_number();
+                    if let Some(last) = last_queued {
+                        next_seq = next_seq.max(SegmentSeq::new(last).saturating_next());
+                    }
                     if let Some(gap) = self.gap {
                         next_seq = next_seq.max(gap.resume_segment);
                     }
@@ -2245,21 +2258,11 @@ impl ProgramSegmenter {
                             if self.idr_fallback_active {
                                 seg.fall_back_to_any_rap();
                             }
-                            let replaced =
-                                std::mem::replace(&mut self.seg, AnySegmenter::Ts(Box::new(seg)));
-                            if let AnySegmenter::Ts(mut old) = replaced {
-                                if let Err(e) = broadcast_core::stage::Stage::finish(&mut *old) {
-                                    tracing::warn!(error = %e, "old TS segmenter finish on rebuild failed");
-                                }
-                                let mut segments: Vec<ReadySegment> = Vec::new();
-                                while let Some(item) = broadcast_core::stage::Stage::poll(&mut *old)
-                                {
-                                    if let transmux::mux_stage::MuxOutput::Segment(segment) = item {
-                                        segments.push(ReadySegment::from(*segment));
-                                    }
-                                }
-                                self.publish_in_stream_order(Vec::new(), segments);
+                            if last_queued.is_some() {
+                                seg.set_start_time(Duration::from_nanos(self.next_timeline_ns));
+                                self.mark_next_discontinuous = true;
                             }
+                            self.seg = AnySegmenter::Ts(Box::new(seg));
                             self.rearm_start_gate(false);
                             tracing::info!(
                                 "TS segmenter rebuilt with updated track set for \

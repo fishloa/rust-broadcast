@@ -458,3 +458,55 @@ fn ts_segments_go_on_with_a_new_video_track() {
     // 1024 samples a frame at 44.1 kHz, less what the open segment holds.
     assert!(audio > 21 * 43, "{audio} audio frames");
 }
+
+/// A set that is announced again without a change starts the TS segmenter anew:
+/// what it held is published, the next segment goes on with the number and the
+/// time, and is marked. The first new segment had the number of the last old
+/// one, and was lost.
+#[test]
+fn ts_segments_go_on_when_the_same_tracks_are_announced_again() {
+    let capture = media_from_ts(&test_fixtures::read("ts/h264-aac-40s.ts")).expect("demux");
+    let track = capture.tracks.iter().find(|t| t.spec.config.is_video());
+    let track = track.expect("video");
+    let scale = i64::from(track.spec.timescale.get());
+    let ms = |s: &Sample| s.timing.and_then(|t| t.dts()).expect("a time") * 1000 / scale;
+    let first = ms(&track.samples[0]);
+    let main = trunk();
+    let writer = main.writer().expect("writer");
+    let mut cursor = main.subscribe_segments();
+    writer.set_tracks(vec![track.spec.clone()]);
+    let ts = config(Container::MpegTs, false);
+    let (segmenter, _) = ProgramSegmenter::try_new(&main, ts, Instant::ZERO);
+    let mut segmenter = segmenter.expect("a segmenter");
+    let mut again = false;
+    for sample in track.samples.iter().filter(|s| ms(s) - first < 20_000) {
+        if ms(sample) - first >= 10_300 && !std::mem::replace(&mut again, true) {
+            writer.set_tracks(vec![track.spec.clone()]);
+        }
+        writer.publish(track.spec.track_id, RetentionClass::Timed, sample.clone());
+        segmenter.pump(
+            ProgramId::new(0),
+            &main,
+            &mut Vec::new(),
+            &(),
+            Instant::ZERO,
+        );
+    }
+    let (mut marks, mut last_end, mut number, mut frames) = (0, 0, 0, 0);
+    while let Some(SegmentCursorItem::Segment(entry)) = cursor.poll() {
+        number += 1;
+        assert_eq!(entry.sequence_number.value(), number);
+        marks += usize::from(entry.discontinuous);
+        let media = media_from_ts(&entry.bytes).expect("a segment");
+        let samples = &media.tracks[0].samples;
+        assert!(
+            ms(&samples[0]) + 1 >= last_end,
+            "segment {number}: time goes back"
+        );
+        last_end = ms(samples.last().expect("frames"));
+        frames += samples.len();
+    }
+    assert_eq!(marks, 1);
+    // 15 s and more of the 20 s: one group waits for its key frame, one is open.
+    assert!(frames > 15 * 24, "{frames} frames");
+}
