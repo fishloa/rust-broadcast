@@ -87,6 +87,14 @@ const FRAME_RATE_CODE_BITS: usize = 4;
 
 /// The 12-bit base size (`horizontal_size_value` / `vertical_size_value`).
 const SIZE_VALUE_BITS: usize = 12;
+/// `bit_rate_extension` is `u(12)` (§6.2.2.3).
+const BIT_RATE_EXTENSION_BITS: usize = 12;
+/// `vbv_buffer_size_extension` is `u(8)` (§6.2.2.3).
+const VBV_BUFFER_SIZE_EXTENSION_BITS: usize = 8;
+/// `frame_rate_extension_n` is `u(2)` (§6.2.2.3).
+const FRAME_RATE_EXTENSION_N_BITS: usize = 2;
+/// `frame_rate_extension_d` is `u(5)` (§6.2.2.3).
+const FRAME_RATE_EXTENSION_D_BITS: usize = 5;
 /// The 2-bit size extension (`horizontal_size_extension` /
 /// `vertical_size_extension`) shifts the base by this many bits.
 const SIZE_EXTENSION_SHIFT: u32 = 12;
@@ -162,6 +170,7 @@ pub struct SequenceHeaderGeometry {
     coded_height: u32,
     aspect_ratio_information: u8,
     frame_rate_code: u8,
+    frame_rate_extension: (u8, u8),
     display: Option<SequenceDisplayExtension>,
 }
 
@@ -186,13 +195,25 @@ impl SequenceHeaderGeometry {
         self.frame_rate_code
     }
 
-    /// The frame rate Table 6-4 gives for [`frame_rate_code`](Self::frame_rate_code),
-    /// as an exact frames-per-second numerator/denominator pair (so
+    /// `frame_rate_extension_n` and `frame_rate_extension_d` of the
+    /// `sequence_extension()` (§6.2.2.3); `(0, 0)` when the sequence has none.
+    pub fn frame_rate_extension(&self) -> (u8, u8) {
+        self.frame_rate_extension
+    }
+
+    /// The frame rate of §6.3.3, `frame_rate_value * (n + 1) / (d + 1)`, with
+    /// `frame_rate_value` from Table 6-4 for
+    /// [`frame_rate_code`](Self::frame_rate_code), as an exact
+    /// frames-per-second numerator/denominator pair in lowest terms (so
     /// `30_000/1001` stays exact). `None` for a reserved code.
     pub fn frame_rate(&self) -> Option<(u32, u32)> {
-        FRAME_RATES
-            .get(usize::from(self.frame_rate_code).checked_sub(1)?)
-            .copied()
+        let (value_n, value_d) =
+            *FRAME_RATES.get(usize::from(self.frame_rate_code).checked_sub(1)?)?;
+        let (ext_n, ext_d) = self.frame_rate_extension;
+        let num = value_n.checked_mul(u32::from(ext_n) + 1)?;
+        let den = value_d.checked_mul(u32::from(ext_d) + 1)?;
+        let divisor = gcd(num, den);
+        Some((num / divisor, den / divisor))
     }
 
     /// `sequence_display_extension()`, when present.
@@ -292,9 +313,24 @@ fn parse_sequence_header_body(body: &[u8]) -> Result<(u32, u32, u8, u8)> {
     ))
 }
 
-/// Parse a `sequence_extension()` body: the `(horizontal_size_extension,
-/// vertical_size_extension)` pair.
-fn parse_sequence_extension_body(body: &[u8]) -> Result<(u32, u32)> {
+fn gcd(a: u32, b: u32) -> u32 {
+    let (mut a, mut b) = (a, b);
+    while b != 0 {
+        (a, b) = (b, a % b);
+    }
+    a.max(1)
+}
+
+/// What the walk keeps of a `sequence_extension()` body.
+struct SequenceExtensionBody {
+    horizontal_size_extension: u32,
+    vertical_size_extension: u32,
+    frame_rate_extension: Option<(u8, u8)>,
+}
+
+/// Parse a `sequence_extension()` body. The size extensions come first; a
+/// body that ends before `frame_rate_extension_d` still gives them.
+fn parse_sequence_extension_body(body: &[u8]) -> Result<SequenceExtensionBody> {
     let mut r = BitReader::from_rbsp(body, "MPEG-2 sequence_extension")?;
     let id = r.read_bits(EXTENSION_ID_BITS, "extension_start_code_identifier")?;
     debug_assert_eq!(u8::try_from(id).unwrap_or(u8::MAX), SEQUENCE_EXTENSION_ID);
@@ -304,10 +340,21 @@ fn parse_sequence_extension_body(body: &[u8]) -> Result<(u32, u32)> {
     let _ = r.read_bits(CHROMA_FORMAT_BITS, "chroma_format")?;
     let hx = r.read_bits(SIZE_EXTENSION_BITS, "horizontal_size_extension")?;
     let vx = r.read_bits(SIZE_EXTENSION_BITS, "vertical_size_extension")?;
-    Ok((
-        u32::try_from(hx).unwrap_or(0),
-        u32::try_from(vx).unwrap_or(0),
-    ))
+    let frame_rate_extension = (|| -> Result<(u8, u8)> {
+        let _ = r.read_bits(BIT_RATE_EXTENSION_BITS, "bit_rate_extension")?;
+        let _ = r.read_flag("marker_bit")?;
+        let _ = r.read_bits(VBV_BUFFER_SIZE_EXTENSION_BITS, "vbv_buffer_size_extension")?;
+        let _ = r.read_flag("low_delay")?;
+        let n = r.read_bits(FRAME_RATE_EXTENSION_N_BITS, "frame_rate_extension_n")?;
+        let d = r.read_bits(FRAME_RATE_EXTENSION_D_BITS, "frame_rate_extension_d")?;
+        Ok((u8::try_from(n).unwrap_or(0), u8::try_from(d).unwrap_or(0)))
+    })()
+    .ok();
+    Ok(SequenceExtensionBody {
+        horizontal_size_extension: u32::try_from(hx).unwrap_or(0),
+        vertical_size_extension: u32::try_from(vx).unwrap_or(0),
+        frame_rate_extension,
+    })
 }
 
 /// Parse a `sequence_display_extension()` body.
@@ -358,6 +405,7 @@ pub fn parse_sequence_at(es: &[u8], start: usize) -> Result<SequenceHeaderGeomet
         coded_height: height,
         aspect_ratio_information: aspect,
         frame_rate_code: frame_rate,
+        frame_rate_extension: (0, 0),
         display: None,
     };
     // Walk the extensions up to `sequence_section_end`, following the
@@ -379,9 +427,12 @@ pub fn parse_sequence_at(es: &[u8], start: usize) -> Result<SequenceHeaderGeomet
         };
         match id >> EXTENSION_ID_SHIFT {
             SEQUENCE_EXTENSION_ID => {
-                if let Ok((hx, vx)) = parse_sequence_extension_body(body) {
-                    geometry.coded_width |= hx << SIZE_EXTENSION_SHIFT;
-                    geometry.coded_height |= vx << SIZE_EXTENSION_SHIFT;
+                if let Ok(ext) = parse_sequence_extension_body(body) {
+                    geometry.coded_width |= ext.horizontal_size_extension << SIZE_EXTENSION_SHIFT;
+                    geometry.coded_height |= ext.vertical_size_extension << SIZE_EXTENSION_SHIFT;
+                    if let Some(rate) = ext.frame_rate_extension {
+                        geometry.frame_rate_extension = rate;
+                    }
                 }
             }
             SEQUENCE_DISPLAY_EXTENSION_ID if geometry.display.is_none() => {
@@ -556,6 +607,31 @@ mod tests {
         out
     }
 
+    fn full_sequence_extension(
+        profile_and_level: u64,
+        progressive: u64,
+        chroma: u64,
+        rate_n: u64,
+        rate_d: u64,
+    ) -> Vec<u8> {
+        let mut w = BitWriter::new();
+        w.u(4, u64::from(SEQUENCE_EXTENSION_ID))
+            .u(8, profile_and_level)
+            .u(1, progressive)
+            .u(2, chroma)
+            .u(2, 0)
+            .u(2, 0)
+            .u(12, 0) // bit_rate_extension
+            .u(1, 1) // marker_bit
+            .u(8, 0) // vbv_buffer_size_extension
+            .u(1, 0) // low_delay
+            .u(2, rate_n)
+            .u(5, rate_d);
+        let mut out = vec![0x00, 0x00, 0x01, EXTENSION_START_CODE_BYTE];
+        out.extend_from_slice(&w.finish());
+        out
+    }
+
     fn sequence_display_extension(
         video_format: u64,
         colour: Option<(u64, u64, u64)>,
@@ -643,6 +719,30 @@ mod tests {
         assert_eq!(g.frame_rate(), Some((25, 1)));
         // 29.97 stays exact rather than 29.97.
         let g = geometry(&[sequence_header(704, 480, 2), sequence_extension(0, 0)]);
+        assert_eq!(g.frame_rate(), Some((25, 1)));
+    }
+
+    /// H.262 §6.3.3: `frame_rate = frame_rate_value * (n + 1) / (d + 1)`.
+    #[test]
+    fn frame_rate_extension_scales_the_table_6_4_rate() {
+        // frame_rate_code 3 (25 Hz); (n + 1) / (d + 1) = 3 / 2.
+        let g = geometry(&[
+            sequence_header(704, 480, 2),
+            full_sequence_extension(0x48, 0, 1, 2, 1),
+        ]);
+        assert_eq!(g.frame_rate_code(), 3);
+        assert_eq!(g.frame_rate(), Some((75, 2)));
+        // The 2-bit n and 5-bit d at their widest.
+        let g = geometry(&[
+            sequence_header(704, 480, 2),
+            full_sequence_extension(0x48, 0, 1, 3, 31),
+        ]);
+        assert_eq!(g.frame_rate(), Some((25, 8)));
+        // A zero extension leaves the table rate.
+        let g = geometry(&[
+            sequence_header(704, 480, 2),
+            full_sequence_extension(0x48, 0, 1, 0, 0),
+        ]);
         assert_eq!(g.frame_rate(), Some((25, 1)));
     }
 
