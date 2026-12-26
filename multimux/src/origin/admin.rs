@@ -1778,6 +1778,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: url.to_string(),
                 auth: None,
+                tls: Default::default(),
             },
             outputs: vec![OutputKind::LlHls],
             dvr: DvrConfig::default(),
@@ -1988,7 +1989,7 @@ mod tests {
         }
         crate::testutil::record_archive_run(&root, "moved@1538", container, 0, &[(1, 9)]);
         let route = dvr_route(&root, "moved");
-        archives_of(&route).await.expect("floors").floors;
+        archives_of(&route).await.expect("floors");
         assert_eq!(archived(&root, "moved"), [3, 4], "two periods kept");
         assert_eq!(archived(&root, "moved@1538"), [1]);
     }
@@ -2616,6 +2617,7 @@ mod tests {
             input: InputSpec::Rtsp {
                 url: "rtsp://host/a".to_string(),
                 auth: None,
+                tls: Default::default(),
             },
             outputs: Vec::new(),
             dvr: DvrConfig::default(),

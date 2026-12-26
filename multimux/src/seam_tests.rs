@@ -14,6 +14,10 @@ pub mod limit_budgets;
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]
 pub mod rtmp_read_failure;
+#[path = "seam_tests/rtsps_private_ca.rs"]
+#[doc = "Test-only module."]
+#[cfg(all(test, feature = "whip", feature = "whep", feature = "tls"))]
+pub mod rtsps_private_ca;
 #[path = "seam_tests/sdp_session.rs"]
 #[doc = "Test-only module."]
 #[cfg(all(test, feature = "whip", feature = "whep"))]

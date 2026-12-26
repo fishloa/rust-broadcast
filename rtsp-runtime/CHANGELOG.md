@@ -27,6 +27,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- `tls::TlsIdentity` takes a PKCS#1 (`RSA PRIVATE KEY`) or SEC1 (`EC PRIVATE KEY`) key as well as a PKCS#8 one (#5254).
 - Tests only: the wall-clock complexity tests measure thread CPU time through `test_harness::growth::assert_linear` (sizes 16 times apart), or keep a generous hang guard, so a busy machine does not fail them.
 
 - `Debug` of `InterleavedFrame` prints the length of the payload in place of its bytes, in the 1.0 events too.

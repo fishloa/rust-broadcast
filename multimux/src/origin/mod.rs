@@ -2077,7 +2077,9 @@ fn spawn_push_outputs(
                 format,
                 reconnect,
                 pacer,
+                tls,
             } => {
+                let tls = tls.clone();
                 let url = url.clone();
                 let format = format.unwrap_or(crate::config::PushFormat::Ts);
                 let reconnect = reconnect
@@ -2089,9 +2091,12 @@ fn spawn_push_outputs(
                 };
                 handles.push(spawn_following(&store, cancel, move |trunk, cancel| {
                     let (url, reconnect, pacer) = (url.clone(), reconnect.clone(), pacer.clone());
+                    let tls = tls.clone();
                     async move {
                         tracing::info!(url = %crate::redact::redact_destination(&url), "RTSP push output starting");
-                        let config = crate::push::RtspTransportConfig::default().with_pacer(pacer);
+                        let config = crate::push::RtspTransportConfig::default()
+                            .with_pacer(pacer)
+                            .with_tls(tls);
                         crate::push::drive_push::<crate::push::RtspTransport>(
                             trunk, url, config, format, reconnect, cancel,
                         )
@@ -2318,7 +2323,7 @@ fn spawn_ingest(
     };
 
     Ok(match &route.input {
-        crate::config::InputSpec::Rtsp { url, auth } => {
+        crate::config::InputSpec::Rtsp { url, auth, tls } => {
             let route_cfg = pull_route::<crate::source::rtsp::RtspKind>(
                 name,
                 url,
@@ -2326,7 +2331,8 @@ fn spawn_ingest(
                 auth,
                 &ctx,
                 limits,
-            );
+            )
+            .with_tls(tls.clone());
             spawn_pull(route_cfg, ctx)
         }
         crate::config::InputSpec::Rtp {

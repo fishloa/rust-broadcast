@@ -90,6 +90,11 @@ fields, not builder methods. The only `with_*` builders in this crate are
 - **Ingest credentials** ride on the input: `"auth": { "username", "password" }`
   or `{ "bearer_token" }` on `rtsp`/`ts_http`/`hls_pull`/`dash_pull`/
   `smooth_pull` (`InputSpec` in `multimux/src/config/mod.rs`).
+- **`rtsps://`** servers are always verified, by the system's trust store or, on
+  an `rtsp` input or `rtsp_push` output, by `"ca_certificate_pem_file"` (a
+  private CA). `"client_certificate": { "certificate_pem_file",
+  "private_key_pem_file" }` is presented to a server that asks (`RtspTlsSpec` in
+  `multimux/src/config/mod.rs`). No key turns the check off.
 - **Output auth** is one `output_auth` for every route and every output
   (`OutputAuthSpec`: `basic`, `digest`, `bearer`, `forwarded`, `signed_url`,
   `custom`). `null` (the default) leaves everything open.

@@ -111,7 +111,10 @@ const PULL_KEYS: Keys = &[&[secret("url"), key("auth", INPUT_AUTH)]];
 const INPUT: Shape = Shape::Tagged {
     tag: TYPE_TAG,
     variants: &[
-        ("rtsp", PULL_KEYS),
+        (
+            "rtsp",
+            &[&[secret("url"), key("auth", INPUT_AUTH)], RTSPS_TLS],
+        ),
         (
             "rtp",
             &[
@@ -218,6 +221,8 @@ const CLIENT_CERTIFICATE: Key = key(
     Shape::Object(&[&[leaf("certificate_pem_file"), leaf("private_key_pem_file")]]),
 );
 
+const RTSPS_TLS: &[Key] = &[leaf("ca_certificate_pem_file"), CLIENT_CERTIFICATE];
+
 const OUTPUT: Shape = Shape::Named(&[&[
     leaf("llhls"),
     leaf("dash"),
@@ -227,7 +232,7 @@ const OUTPUT: Shape = Shape::Named(&[&[
     leaf("catchup"),
     key(SRT_PUSH, Shape::Object(&[PUSH, UDP_SOCKET])),
     key("rtmp_push", Shape::Object(&[PUSH])),
-    key("rtsp_push", Shape::Object(&[PUSH, &[PACER]])),
+    key("rtsp_push", Shape::Object(&[PUSH, &[PACER], RTSPS_TLS])),
     key(
         "udp_push",
         Shape::Object(&[PUSH, UDP_SOCKET, &[leaf("datagram_packets"), PACER]]),

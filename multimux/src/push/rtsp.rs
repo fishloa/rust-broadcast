@@ -88,7 +88,9 @@ pub struct RtspTransportConfig {
     /// Limits of the PCR pacer that schedule the release of each RTP row
     /// (live-edge preset unless overridden; the route's `pacer` keys win).
     pub pacer: crate::push::pacer::PacerSpec,
-    /// How an `rtsps://` server is verified; `None` is the platform trust store.
+    /// See [`Self::with_tls`].
+    pub(crate) tls_files: crate::config::RtspTlsSpec,
+    /// How an `rtsps://` server is verified, in place of `tls_files`.
     #[cfg(feature = "tls")]
     pub(crate) tls: Option<rtsp_runtime::tls::TlsClientConfig>,
     /// A fixed SSRC and RTP clock origin, so a test can record byte-exact
@@ -117,6 +119,7 @@ pub type RtpWireState = transmux::rtp::RtpClockOrigin;
 impl Default for RtspTransportConfig {
     fn default() -> Self {
         Self {
+            tls_files: crate::config::RtspTlsSpec::default(),
             credentials: None,
             timeouts: crate::source::default_timeouts(),
             pacer: crate::push::pacer::PacerSpec::live_edge(),
@@ -155,6 +158,15 @@ impl RtspTransportConfig {
     #[must_use]
     pub fn with_pacer(mut self, pacer: crate::push::pacer::PacerSpec) -> Self {
         self.pacer = pacer;
+        self
+    }
+
+    /// Set how an `rtsps://` server is verified and what is presented to it.
+    /// The files are read for each connection; the default is the platform
+    /// trust store and no client certificate.
+    #[must_use]
+    pub fn with_tls(mut self, tls: crate::config::RtspTlsSpec) -> Self {
+        self.tls_files = tls;
         self
     }
 
@@ -279,10 +291,11 @@ async fn connect_tls(
         Some(host) => host.to_string(),
         None => return Err(RtspConnectError::NoHost),
     };
-    let tls = config
-        .tls
-        .clone()
-        .unwrap_or_else(rtsp_runtime::tls::TlsClientConfig::platform_roots);
+    let tls = match &config.tls {
+        Some(tls) => tls.clone(),
+        None => crate::source::client_host::rtsps_config(&config.tls_files)
+            .map_err(|(_, reason)| RtspConnectError::TlsFiles(reason))?,
+    };
     Ok(PushClient::Tls(Box::new(
         rtsp_runtime::AsyncRtspClient::connect_tls(addr, &server_name, &tls, io).await?,
     )))
@@ -842,6 +855,10 @@ pub enum RtspConnectError {
     /// pacer's own message.
     #[error("invalid pacer configuration: {0}")]
     Pacer(String),
+    /// The CA file or the client certificate of an `rtsps://` target cannot
+    /// be used.
+    #[error("{0}")]
+    TlsFiles(String),
 }
 
 /// Why an RTSP push failed at the protocol layer.

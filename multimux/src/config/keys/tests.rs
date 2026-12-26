@@ -1,6 +1,9 @@
 //! The key table against serde, both ways, and the messages it gives.
 
-use super::super::{AuthSpec, Config, InputSpec, Route, UdpSocketSpec, default_push_reconnect};
+use super::super::{
+    AuthSpec, ClientCertificateSpec, Config, InputSpec, Route, RtspTlsSpec, UdpSocketSpec,
+    default_push_reconnect,
+};
 use super::*;
 use crate::output::OutputKind;
 use serde_json::json;
@@ -142,13 +145,17 @@ fn the_table_has_exactly_the_keys_serde_accepts() {
         "routes[0].audio_renditions[0] ",
         "routes[0].closed_caption_overrides[0] ",
         "routes[0].input rtp",
+        "routes[0].input rtsp",
         "routes[0].input srt",
         "routes[0].input ts_udp",
         "routes[0].input.auth ",
+        "routes[0].input.client_certificate ",
         "routes[0].outputs[0].dashif_cmaf_push.auth ",
         "routes[0].outputs[0].dashif_push.auth ",
         "routes[0].outputs[0].rtmp_push.reconnect ",
         "routes[0].outputs[0].rtmp_push.reconnect.backoff ",
+        "routes[0].outputs[0].rtsp_push ",
+        "routes[0].outputs[0].rtsp_push.client_certificate ",
         "routes[0].outputs[0].rtsp_push.reconnect ",
         "routes[0].outputs[0].rtsp_push.reconnect.backoff ",
         "routes[0].outputs[0].srt_push ",
@@ -246,6 +253,31 @@ fn the_objects_serde_lists_no_keys_for() {
         with_socket(&["listen", "remote", "stream_id", "latency"])
     );
 
+    let certificate = ClientCertificateSpec::new("c", "k");
+    for path in ["routes[0].input", "routes[0].outputs[0].rtsp_push"] {
+        assert_eq!(
+            table(&format!("{path}.client_certificate"), ""),
+            serialized_keys(&certificate)
+        );
+    }
+    let tls = serialized_keys(
+        RtspTlsSpec::default()
+            .with_ca_certificate_pem_file("ca")
+            .with_client_certificate(certificate),
+    );
+    let InputSpec::Rtsp {
+        url: _,
+        auth: _,
+        tls: _,
+    } = read_input(json!({"type": "rtsp", "url": "u"}))
+    else {
+        panic!("not rtsp")
+    };
+    assert_eq!(
+        table("routes[0].input", "rtsp"),
+        &set(&["url", "auth"]) | &tls
+    );
+
     let read_output = |json: Value| serde_json::from_value::<OutputKind>(json).expect("an output");
     let OutputKind::SrtPush {
         url: _,
@@ -259,6 +291,20 @@ fn the_objects_serde_lists_no_keys_for() {
     assert_eq!(
         table("routes[0].outputs[0].srt_push", ""),
         with_socket(&["url", "format", "reconnect"])
+    );
+    let OutputKind::RtspPush {
+        url: _,
+        format: _,
+        reconnect: _,
+        pacer: _,
+        tls: _,
+    } = read_output(json!({"rtsp_push": {"url": "u"}}))
+    else {
+        panic!("not rtsp_push")
+    };
+    assert_eq!(
+        table("routes[0].outputs[0].rtsp_push", ""),
+        &set(&["url", "format", "reconnect", "pacer"]) | &tls
     );
     let OutputKind::UdpPush {
         url: _,
@@ -337,6 +383,14 @@ fn no_object_of_the_configuration_ignores_an_unknown_key() {
             for value in [json!({PROBE: 0}), json!([{PROBE: 0}])] {
                 let said = if UDP_SOCKET.iter().any(|socket| socket.name == key.name) {
                     serde_json::from_value::<UdpSocketSpec>(json!({key.name: value}))
+                        .expect_err("a plain value")
+                        .to_string()
+                } else if key.name == "ca_certificate_pem_file" {
+                    serde_json::from_value::<RtspTlsSpec>(json!({key.name: value}))
+                        .expect_err("a plain value")
+                        .to_string()
+                } else if site.path.ends_with("client_certificate") {
+                    serde_json::from_value::<ClientCertificateSpec>(json!({key.name: value}))
                         .expect_err("a plain value")
                         .to_string()
                 } else {

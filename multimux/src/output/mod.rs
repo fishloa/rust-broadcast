@@ -142,6 +142,10 @@ pub enum OutputKind {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         /// Overrides over the live-edge PCR pacer preset; omitted uses the preset.
         pacer: Option<crate::config::PacerSpec>,
+        /// How an `rtsps://` server is verified and what is presented to it,
+        /// as sibling keys (`ca_certificate_pem_file`, `client_certificate`).
+        #[serde(default, flatten)]
+        tls: crate::config::RtspTlsSpec,
     },
     /// Push raw MPEG-2 TS in UDP datagrams (`udp://host:port`) or RFC 2250
     /// RTP (`rtp://host:port`). Issue #5018.
@@ -260,12 +264,14 @@ impl std::fmt::Debug for OutputKind {
                 format,
                 reconnect,
                 pacer,
+                tls,
             } => f
                 .debug_struct("RtspPush")
                 .field("url", &crate::redact::redact_destination(url))
                 .field("format", format)
                 .field("reconnect", reconnect)
                 .field("pacer", pacer)
+                .field("tls", tls)
                 .finish(),
             OutputKind::UdpPush {
                 url,
@@ -469,6 +475,7 @@ mod tests {
             format: None,
             reconnect: None,
             pacer: None,
+            tls: Default::default(),
         }));
         assert!(push(|url| OutputKind::UdpPush {
             socket: crate::config::UdpSocketSpec::default(),
@@ -510,6 +517,7 @@ mod tests {
             format: None,
             reconnect: None,
             pacer: None,
+            tls: Default::default(),
         };
         let udp = OutputKind::UdpPush {
             socket: crate::config::UdpSocketSpec::default(),
@@ -576,6 +584,7 @@ mod tests {
             format: None,
             reconnect: None,
             pacer: None,
+            tls: Default::default(),
         };
         let udp = OutputKind::UdpPush {
             socket: crate::config::UdpSocketSpec::default(),
