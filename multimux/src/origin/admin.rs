@@ -1129,7 +1129,7 @@ pub struct RouteStatus {
     /// `udp_push`, `dashif_cmaf_push`, `dashif_push`) of this route, in
     /// configuration order: the same state, counts and last error the
     /// `multimux_push_output_*` metrics carry. Empty for a route without
-    /// push outputs, or one that was not started through the admin API.
+    /// push outputs.
     pub push_outputs: Vec<crate::push::status::PushOutputReport>,
 }
 
