@@ -24,6 +24,11 @@ const IDLE: Duration = Duration::from_millis(500);
 /// Socket buffer sizes in place of a small and a large platform default.
 const SMALL: u32 = 8 * 1024;
 const LARGE: u32 = 1024 * 1024;
+/// A receive buffer whose progress reports scale with [`IDLE`]. A receiver
+/// reopens its window a quarter of its buffer at a time (macOS), 1 MB with the
+/// platform's own 4 MB. At 30 kB/s and 30 s the sender's 5 s window probes
+/// report progress in between, but no probe comes within [`IDLE`].
+const PHONE: u32 = 256 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Http {
@@ -198,8 +203,9 @@ async fn a_steady_slow_reader_gets_the_whole_segment() {
 }
 
 /// A phone that loses its signal: a fast start grows the kernel's send buffer,
-/// then the reader falls to 30 kB/s of the default timeout. The buffers are the
-/// platform's own.
+/// then the reader falls to 30 kB/s of the default timeout. The send buffer is
+/// the platform's own. Longest time without progress: 0.17 s on macOS, 0.22 s
+/// on Linux, and 0.80 s on Linux without `report_progress_early`.
 #[tokio::test]
 async fn a_reader_that_turns_slow_after_a_fast_start_is_not_cut() {
     const SIZE: usize = 12_000_000;
@@ -214,7 +220,7 @@ async fn a_reader_that_turns_slow_after_a_fast_start_is_not_cut() {
         options(),
         crate::origin::default_accept_source(),
     ));
-    let mut c = TcpStream::connect(addr).await.expect("connect");
+    let mut c = connect(addr, PHONE).await;
     c.write_all(format!("GET /bytes/{SIZE} HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes())
         .await
         .expect("request");

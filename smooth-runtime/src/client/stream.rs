@@ -12,6 +12,7 @@ use transmux::{Sample, TrackSpec};
 
 use super::action::RequestId;
 use super::timeline::{Listed, Timeline};
+use super::window::Window;
 use crate::demux::SegmentDemux;
 
 pub(crate) type Chunk = (u64, u64);
@@ -47,6 +48,11 @@ pub(crate) struct Stream {
     pub(crate) refresh_misses: u32,
     pub(crate) abandoned: bool,
     timeline: Timeline,
+    window: Window,
+    /// Its last fetch failed.
+    pub(crate) stalled: bool,
+    /// A discontinuity has been put out since its last sample.
+    pub(crate) cut: bool,
     /// What the last refreshed list was to this stream.
     pub(crate) listed: Listed,
     /// The restarts of the presentation this stream has followed.
@@ -76,6 +82,9 @@ impl Stream {
             refresh_misses: 0,
             abandoned: false,
             timeline: Timeline::default(),
+            window: Window::default(),
+            stalled: false,
+            cut: false,
             listed: Listed::Current,
             restarts: 0,
             damage: Vec::new(),
@@ -89,6 +98,58 @@ impl Stream {
     pub(crate) fn plan_from(&mut self, chunks: Vec<Chunk>) {
         self.known_end = list_end(&chunks).unwrap_or_default();
         self.plan = chunks.into();
+    }
+
+    /// Whether nothing can be fetched before a newer manifest: everything planned is fetched, or
+    /// the next chunk is not listed.
+    pub(crate) fn waits_for_manifest(&self) -> bool {
+        matches!(self.cursor, Cursor::Idle) && self.fetchable().is_none()
+    }
+
+    /// The next chunk of the plan, when the newest list still names it.
+    pub(crate) fn fetchable(&self) -> Option<Chunk> {
+        let next = self.plan.front().copied();
+        next.filter(|&chunk| self.lists(chunk))
+    }
+
+    pub(crate) fn lists(&self, chunk: Chunk) -> bool {
+        self.window.lists(chunk.0)
+    }
+
+    /// Put a chunk that failed back to the front of the plan.
+    pub(crate) fn put_back(&mut self, chunk: Chunk) {
+        self.plan.push_front(chunk);
+        self.cursor = Cursor::Idle;
+    }
+
+    /// See [`Window::observe`].
+    pub(crate) fn observe(&mut self, chunks: &[Chunk], patience: u32) {
+        let held = match self.cursor {
+            Cursor::Idle => None,
+            Cursor::InFlight { chunk, .. } | Cursor::RetryWait { chunk } => Some(chunk),
+        };
+        let wanted = held.into_iter().chain(self.plan.iter().copied());
+        self.window.observe(chunks, wanted, patience);
+    }
+
+    /// When the next chunk has left the server, give up every chunk that has, and all but the
+    /// newest and the `look_ahead` before it; what is then the next is to be fetched at once.
+    /// Returns whether that was so. A fetch under way may still arrive, so it is left alone.
+    pub(crate) fn skip_lost(&mut self, look_ahead: usize) -> bool {
+        let next = match self.cursor {
+            Cursor::Idle => self.plan.front().copied(),
+            Cursor::InFlight { .. } => None,
+            Cursor::RetryWait { chunk } => Some(chunk),
+        };
+        if next.is_none_or(|(start, _)| !self.window.has_lost(start)) {
+            return false;
+        }
+        self.cursor = Cursor::Idle;
+        let window = &self.window;
+        self.plan.retain(|&(start, _)| window.lists(start));
+        let keep = look_ahead.saturating_add(1);
+        self.plan.drain(..self.plan.len().saturating_sub(keep));
+        true
     }
 
     /// The most a copy may lag, in this stream's ticks.
@@ -203,6 +264,11 @@ impl Stream {
         }
         Ok(out)
     }
+}
+
+/// A media time in microseconds.
+pub(crate) fn position_of(ticks: u64, timescale: Timescale) -> u128 {
+    u128::from(ticks) * u128::from(MICROS_PER_SEC) / u128::from(u64::from(timescale))
 }
 
 pub(crate) fn list_end(chunks: &[Chunk]) -> Option<u64> {

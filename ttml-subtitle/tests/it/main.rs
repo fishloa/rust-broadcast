@@ -12,6 +12,8 @@ mod integration;
 mod limits;
 #[cfg(feature = "std")]
 mod mixed_content;
+#[cfg(feature = "std")]
+mod namespace_generated;
 mod namespace_round_trip;
 mod review_signalling_findings;
 mod serialize_shape;
