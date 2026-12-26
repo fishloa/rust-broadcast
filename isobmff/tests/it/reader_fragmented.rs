@@ -935,6 +935,33 @@ fn unit_config_mode(mode: Mode) -> ReaderConfig {
     unit_config().with_mode(mode)
 }
 
+/// Media segments played one after the other under one init never reach the
+/// bound on the `mdat` boxes of one fragment, however many they are.
+#[test]
+fn the_mdat_boxes_of_an_ended_unit_are_forgotten() {
+    const SEGMENTS: usize = 40;
+    const RANGES: u32 = 4;
+    let init = test_fixtures::read(UNIT_INIT);
+    let segment = test_fixtures::read(UNIT_SEGMENTS[0]);
+    let mut whole = init.clone();
+    let mut units = vec![(0usize, init.len())];
+    for _ in 0..SEGMENTS {
+        let start = whole.len();
+        whole.extend_from_slice(&segment);
+        units.push((start, whole.len()));
+    }
+    let limits = test_harness::isobmff_limits().with_max_mdat_ranges_per_fragment(RANGES);
+    let config = ReaderConfig::new(limits)
+        .with_order(SampleOrder::File)
+        .with_source(Source::ForwardOnly);
+    let played = drive_units(&whole, &units, config);
+    assert!(played.error.is_none(), "{:?}", played.error);
+    assert!(played.warnings.is_empty(), "{:?}", played.warnings);
+    let first = played.samples[1].len();
+    assert!(first > 0);
+    assert!(played.samples[1..].iter().all(|unit| unit.len() == first));
+}
+
 #[test]
 fn end_of_unit_recovers_after_each_damage() {
     let init = test_fixtures::read(UNIT_INIT);
