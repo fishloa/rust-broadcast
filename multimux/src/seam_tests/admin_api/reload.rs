@@ -1300,3 +1300,77 @@ async fn reloading_a_route_drains_the_displaced_runtime() {
     server.abort();
     let _ = std::fs::remove_file(&config_path);
 }
+
+/// #5243: a reload whose file has an unknown key, or is not JSON, is a `400`
+/// with the reason, and the running routes are left as they were.
+#[tokio::test]
+async fn a_reload_of_a_bad_file_is_bad_request_and_keeps_the_running_configuration() {
+    let (media_addr, media_listener) = bind_tcp();
+    let (admin_addr, admin_listener) = bind_tcp();
+    let scratch = test_fixtures::process::scratch_dir(&format!(
+        "multimux-admin-api-test-bad-reload-{}",
+        admin_addr.port()
+    ));
+    let config_path = scratch.join("file.json");
+    let good = initial_as_json(&admin_config(
+        media_addr,
+        admin_addr,
+        vec![instant_route("keep")],
+    ));
+    std::fs::write(&config_path, good.to_string()).expect("write config");
+    let server = tokio::spawn(
+        crate::Server::new(
+            crate::ServeRequest::from_json_file(config_path.clone())
+                .unwrap()
+                .with_registry(instant_registry())
+                .with_prebound_listeners(media_listener, admin_listener),
+        )
+        .serve(),
+    );
+    wait_for_port(admin_addr).await;
+    let client = crate::support::http::client();
+    wait_until_live(&client, media_addr, "keep").await;
+    let status = |client: reqwest::Client| async move {
+        admin_get(&client, admin_addr, "/admin/routes")
+            .await
+            .json::<serde_json::Value>()
+            .await
+            .expect("the routes")
+    };
+    let before = status(client.clone()).await;
+
+    let mut unknown_key = good.clone();
+    unknown_key["routes"]
+        .as_array_mut()
+        .expect("routes")
+        .push(serde_json::json!({
+            "name": "srt",
+            "input": { "type": "srt", "listen": "127.0.0.1:0", "passphrase": "S3CRET" },
+        }));
+    for (file, reason) in [
+        (
+            unknown_key.to_string(),
+            "unknown key `routes[1].input.passphrase`: multimux has no SRT encryption",
+        ),
+        ("{".to_string(), "EOF while parsing an object"),
+    ] {
+        std::fs::write(&config_path, file).expect("rewrite config");
+        let response = admin_json(
+            &client,
+            admin_addr,
+            reqwest::Method::POST,
+            "/admin/reload",
+            Some(ADMIN_TOKEN),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+        let body: serde_json::Value = response.json().await.expect("an error body");
+        let error = body["error"].as_str().expect("an error text");
+        assert!(error.contains(reason), "{error}");
+        assert!(!error.contains("S3CRET"), "{error}");
+        assert_eq!(status(client.clone()).await, before);
+    }
+
+    server.abort();
+}

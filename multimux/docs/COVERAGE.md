@@ -188,7 +188,7 @@ Each route names one ingest transport (`InputSpec`):
 | `ts_udp` | MPEG-2 TS over UDP (uni/multicast) | track set comes from the in-band PMT — no SDP needed |
 | `ts_http` | MPEG-2 TS over a streaming HTTP GET (chunked/progressive) | optional `auth` |
 | `hls_pull` | Pull a remote (LL-)HLS Media Playlist, via `hls-runtime`'s client | optional `auth` |
-| `srt` | MPEG-2 TS over SRT, caller (dial out) or listener (bind + accept), via `srt-runtime` | track set from the in-band PMT; payload encryption out of scope |
+| `srt` | MPEG-2 TS over SRT, caller (dial out) or listener (bind + accept), via `srt-runtime` | track set from the in-band PMT; not encrypted, and no key turns encryption on: a `passphrase` is refused |
 | `dash_pull` | Pull a remote DASH MPD and its segments (every Period; static and dynamic MPDs), via `dash-runtime`'s client | optional `auth`; `allow_cross_origin` (default `false`) |
 | `smooth_pull` | Pull a remote Smooth Streaming manifest and its fragments | optional `auth` |
 | `rtmp` | **Push** ingest: binds a listen port and accepts RTMP publishers (FLV), via `rtmp-runtime` | `app`/`stream_key` filters; concurrent publishers |
@@ -247,8 +247,8 @@ unaffected):
 | `"smooth"` | Microsoft Smooth Streaming (MS-SSTR), fMP4/CMAF | `Manifest` |
 | `"ts_hls"` | Classic HLS, whole MPEG-2 TS media segments (RFC 8216 §3, no `#EXT-X-MAP`, no low-latency parts) | `master.m3u8` + `media.m3u8` (or the configured `playlist_name`) |
 | `"catchup"` | Catch-up / time-shift / VOD-from-live over the route's DVR archive (requires `dvr.enabled: true` — see [Catch-up / VOD-from-live](#catch-up--vod-from-live)) | `catchup.m3u8` + `vod/p{N}.m3u8` |
-| `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime` | `url` required |
-| `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime` | `url` required |
+| `"srt_push"` | Push re-egress: relay ingested media to a downstream SRT listener, via `srt-runtime`; not encrypted: a `passphrase`, as a key or in the URL, is refused | `url` required |
+| `"rtmp_push"` | Push re-egress: relay to a downstream RTMP server (FLV), via `rtmp-runtime`; `rtmp://` only: an `rtmps://` target is refused | `url` required |
 | `"rtsp_push"` | Push re-egress: relay to a downstream RTSP server (ANNOUNCE/RECORD), via `rtsp-runtime`; `rtsps://` runs over TLS (default port 322) with the certificate verified against the OS trust store, and never falls back to plain TCP; PCR-paced (`pacer` keys optional) | `url` required |
 | `"udp_push"` | Push re-egress: relay MPEG-2 TS to `udp://host:port` (raw TS, `datagram_packets` 1-7, default 7) or `rtp://host:port` (RFC 2250 RTP, PT 33, 90 kHz; RTCP sender reports go to `port + 1`, RFC 3550 §11, no RTCP-mux, so port 65535 is refused and an odd port is accepted though §11 recommends an even one; raw `udp://` on port 65535 needs no RTCP port); PCR-paced, flush bounded per write by `PUSH_FLUSH_TIMEOUT`; `send_ttl` (1-255, multicast TTL/hops only), `send_interface` (IPv4 address for a v4 destination, interface index for a v6 one), `datagram_packets` and `pacer` keys optional | `url` required |
 | `"whep"` | WHEP (draft-ietf-wish-whep) viewer egress on its own `listen` address (feature `whep`) | see [WHIP / WHEP](#whip--whep-session-resources) |
@@ -525,9 +525,9 @@ admin listener is ever bound, no admin route ever exists.
 | --- | --- | --- |
 | `GET` | `/admin/routes` | List every route + live status (`name`, input kind, outputs, health, `created_at`). |
 | `GET` | `/admin/routes/{name}` | One route's status, or `404`. |
-| `POST` | `/admin/routes` | Add a route. Body: the same `Route` JSON shape a config file's `routes[]` entries use. `409 Conflict` if `name` already exists (the existing route is left untouched); `400` if the body is malformed or fails validation (the route list is left exactly as it was). |
+| `POST` | `/admin/routes` | Add a route. Body: the same `Route` JSON shape a config file's `routes[]` entries use. `409 Conflict` if `name` already exists (the existing route is left untouched); `400` if the body is malformed, has an unknown key or fails validation (the route list is left exactly as it was). |
 | `DELETE` | `/admin/routes/{name}` | Remove a route. `404` if unknown. New requests for `{name}` 404 immediately; any request already being served from it (an open LL-HLS long-poll, e.g.) completes normally against whatever had already landed — a graceful drain, not a dropped connection. Every *other* route keeps serving uninterrupted. |
-| `POST` | `/admin/reload` | Re-read the config file this process was started with (`--config <FILE>` / `ServeRequest::from_json_file`) and converge: routes added, removed, and changed are applied; **a route whose config is byte-for-byte unchanged is never restarted.** Returns a summary: `{ "added": [...], "removed": [...], "changed": [...], "unchanged": [...] }`. |
+| `POST` | `/admin/reload` | Re-read the config file this process was started with (`--config <FILE>` / `ServeRequest::from_json_file`) and converge: routes added, removed, and changed are applied; **a route whose config is byte-for-byte unchanged is never restarted.** `400` if the file cannot be parsed or fails validation (every running route is left as it was). Returns a summary: `{ "added": [...], "removed": [...], "changed": [...], "unchanged": [...] }`. |
 
 Every mutation is validated *before* it is applied — a malformed or
 unbuildable route never leaves the origin half-converged.
@@ -588,6 +588,14 @@ rejects reload with a clear error — add/remove/list still work normally.
   ]
 }
 ```
+
+A key an object does not have is an error, at every level: the config is not
+loaded, `POST /admin/routes` and `POST /admin/reload` answer `400` (a refused
+reload leaves the running routes alone), and the message names the key, its
+place and, where one is close, the right key or the right object, never a
+value: ``unknown key `routes[2].input.auht`: did you mean `auth`?``. What a
+plug-in scheme reads goes inside its `params`, which is passed to the plug-in
+unchecked.
 
 Every field except `routes` has a default (`Config::default()`); every
 route's `outputs` defaults to `["llhls"]`. `request_timeout_secs` must
