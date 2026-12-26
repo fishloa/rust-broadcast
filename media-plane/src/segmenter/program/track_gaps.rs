@@ -484,6 +484,8 @@ mod tests {
         let sample = sample.expect("valid timing");
         rig.gaps.before(TrackId::new(SECOND), &sample, true);
         assert_eq!(place(rig.track(SECOND)), -30_000);
+        rig.gaps.placed(TrackId::new(SECOND), -5 * 44_100);
+        assert_eq!(place(rig.track(SECOND)), -25_000);
     }
 
     /// A jump has put the rendition 3 s behind its place, and the video loses as much: they are
