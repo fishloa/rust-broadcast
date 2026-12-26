@@ -769,6 +769,8 @@ struct ParsedOffer {
     candidates: Vec<String>,
     /// The offer's `a=setup` value, which decides this side's DTLS role.
     setup: Option<String>,
+    /// The SSRCs the offer names (`a=ssrc`), which always have a place.
+    ssrcs: Vec<u32>,
     /// The offer's other media sections, which the answer declines in place.
     declined: Vec<webrtc_runtime::sdp::DeclinedMedia>,
     payload_type: u8,
@@ -790,6 +792,7 @@ fn parse_whip_offer(offer: &str) -> Result<ParsedOffer> {
         .and_then(|rate| Timescale::try_new(rate).ok())
         .ok_or_else(|| MultimuxError::Sdp("whip: H.264 a=rtpmap has no valid clock rate".into()))?;
     Ok(ParsedOffer {
+        ssrcs: parsed.announced_ssrcs().collect(),
         remote_ufrag: parsed.remote_ufrag,
         remote_pwd: parsed.remote_pwd,
         remote_fingerprint: parsed.remote_fingerprint,
@@ -1027,7 +1030,10 @@ fn build_media_transport(
         stage::Instant::ZERO,
         crate::webrtc_session::transport_bounds(),
     )
-    .map(|media| (media, local_ice_ufrag, local_ice_pwd))
+    .map(|mut media| {
+        media.announce_ssrcs(parsed.ssrcs.iter().copied());
+        (media, local_ice_ufrag, local_ice_pwd)
+    })
     .map_err(|e| MultimuxError::Connect {
         reason: format!("whip: build media transport: {e}"),
     })
@@ -1749,6 +1755,7 @@ fn read_one<S: DatagramIo>(
                     match media.handle_datagram(peer, &buf[..n], clock_at(&media)) {
                         Ok(events) => {
                             flush_transmit(&mut media, socket.as_ref()).await;
+                            crate::webrtc_session::note_refused_ssrc("whip", &events);
                             handshake_done = events
                                 .iter()
                                 .any(|e| matches!(e, MediaEvent::DtlsHandshakeComplete));

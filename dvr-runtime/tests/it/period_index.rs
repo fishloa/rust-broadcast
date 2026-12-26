@@ -130,6 +130,9 @@ fn a_long_lived_reader_answers_as_a_fresh_one_whatever_happens_to_the_files() {
     let (middle, later) = (existing[2], existing[4]);
     let healthy = std::fs::read(playlist(&root, middle)).expect("playlist");
     damage(&playlist(&root, middle));
+    let first = archive.find(SegmentSeq::new(0)).expect("find");
+    assert_eq!(first, None, "the period was read: it does not hold 0");
+    archive.scan().expect("scan");
     answers_as_a_fresh_reader(&root, &archive, top, "a damaged period");
     std::fs::remove_file(playlist(&root, later)).expect("remove");
     answers_as_a_fresh_reader(&root, &archive, top, "a period removed by hand");
