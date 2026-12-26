@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Apply each mutant of docs/mutation-table-dash.md (design step W-e) to the production source, run the
+"""Apply each mutant of docs/MUTATION-TABLES.md (design step W-e) to the production source, run the
 DASH test binaries that cover it, and report whether any test failed. Every edit is reverted.
 
     python3 broadcast-client/docs/mutants_dash.py --dry     # check every pattern matches exactly once

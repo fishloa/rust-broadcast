@@ -82,7 +82,7 @@ bucket stays epoch-pure. Checked by `tools/check-published-dep-consistency.py`; 
 ### Delegated engineering (when authoring is delegated to another agent)
 
 - Owned by the orchestrator, never delegated: story ordering, version semantics (patch = fixes only, minor = additive API, major = breaking; lockstep across the five lockstep crates, `broadcast-common` independent), release bundling (batch related additive stories; ship breaking work alone), and the correctness of CHANGELOG, release notes, README coverage and examples.
-- Scope: read the issue and the cited `docs/` transcription; resolve design ambiguity before delegating.
+- Scope: read the issue and the transcription it cites (`private/specs-verified/`); resolve design ambiguity before delegating.
 - Baseline: branch `story/<n>-<slug>` off `main` with in-flight state committed, and commit the gate's inputs first: the transcription in the private repo and a **real fixture** (extracted from a capture or a spec test vector). No spec md plus no real fixture, no delegation.
 - Gate: ungameable and includes a real-fixture parse plus byte-exact round-trip; pass it in round one.
 - Verification: the orchestrator judges by `git diff` and its own fresh full gate run, never by the delegate's stdout or claims; a test that does not fail when the code is broken is rejected.
@@ -154,7 +154,7 @@ One line each; what each crate does, its standards, versions and dependencies ar
 
 | Crate | What it is | Notes |
 |---|---|---|
-| `broadcast-core` | Frozen contract: Parse/Serialize, Stage, errors, wire cursor, timescale, damage report. | Public API pinned by `core_api_pin`; `1.0` before release. |
+| `broadcast-core` | Frozen contract: Parse/Serialize, Stage, errors, wire cursor, timescale, damage report. | Public API pinned by `core_api_pin`: a change needs review. |
 | `broadcast-common` | CRC-32, codecs, 33-bit clock, bounded XML, base64, KLV/BER. | Independent versioning (`broadcast-common-v*`); workspace default reserved-bit policy. |
 | `broadcast-net` | Retry schedules, timeouts, ABR choice, UDP options, HTTP range/Date/URL helpers. | Only runtimes/clients/`multimux` depend on it. |
 | `broadcast-codec` | Sans-IO `Decoder`/`Encoder` seam and provider `Registry`. | Holds no codec; no link-time registration; API 0.x. |
@@ -217,7 +217,7 @@ One line each; what each crate does, its standards, versions and dependencies ar
 | `srt-runtime` | SRT packet codecs, HSv5 handshake, ARQ, TSBPD, congestion control. | Binds via `broadcast_net::udp_bind`. |
 | `rtmp-runtime` | Sans-IO RTMP 1.0 publish and play engine, AMF0, FLV tags. | |
 | `webrtc-runtime` | Sans-IO WHIP/WHEP HTTP signalling engine. | `std`; no I/O adapter. |
-| `media-plane` | Live-origin spine: dialers, ingest sessions, Trunk ring hub. | `Trunk` cursor cost is O(1) per cursor, not per peer. |
+| `media-plane` | Live-origin spine: dialers, ingest sessions, Trunk ring hub. | The writer's cost grows with each cursor: one per distinct consumer, never one per viewer. |
 | `dvr-runtime` | Sans-IO DVR archive: one playlist per period over one media file. | One owner of its on-disk format. |
 | `multimux` | Multi-input, multi-output repackaging HTTP origin (tokio + axum). | Application crate: its own documented defaults live in `defaults`. |
 | `media-doctor` | Container/stream diagnostics, optional Prometheus endpoint and CLI. | |
@@ -228,5 +228,6 @@ One line each; what each crate does, its standards, versions and dependencies ar
 | `test-alloc` | Counting/capping `GlobalAlloc` wrappers for allocation tests. | Never published; all `unsafe` confined. |
 | `workspace-guards` | Workspace-wide lexical guards and their per-crate tables. | Never published; see the Guards section above. |
 
+`tombstones/` holds the deprecated crates `mp4-emsg`, `rtcp-packet` and `tshttp-runtime`: do not add to them.
+
 Python bindings for `dvb-si`/`dvb-t2mi` live in `bindings/python/` (PyO3/maturin, not a workspace member, depends on published versions).
-| `mp4-emsg`, `rtcp-packet`, `tshttp-runtime` | Deprecated tombstones. | Archived; do not add to them. |
