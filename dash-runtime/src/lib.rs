@@ -7,6 +7,13 @@
 //! `server`); `broadcast-client` and `multimux` build their DASH paths on it.
 //! The crate does no I/O and no clock reads.
 //!
+//! # Reference pages
+//!
+//! - [`pages::client`]: how `DashClient` plays static and live presentations,
+//!   damage reports, verification and examples
+//! - [`pages::coverage`]: the standard, edition and scope table
+//! - [`pages::mutation_tables`]: the core, the static and the live client
+//!
 //! # Quickstart
 //!
 //! Parse an MPD under caller-supplied bounds and list the segments of one
@@ -129,6 +136,17 @@
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/CLIENT.md")]
+    pub mod client {}
+    #[doc = include_str!("../docs/COVERAGE.md")]
+    pub mod coverage {}
+    #[doc = include_str!("../docs/MUTATION-TABLES.md")]
+    pub mod mutation_tables {}
+}
 
 pub mod address;
 pub mod alt_mpd;

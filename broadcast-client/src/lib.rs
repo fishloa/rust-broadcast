@@ -125,6 +125,15 @@
 //!
 //! The crate is `std`-only and has no `std` feature.
 //!
+//! # Reference pages
+//!
+//! - [`pages::sources`]: source selection and the behaviour of each source
+//! - [`pages::host`]: what the host does for every [`Action`], client
+//!   certificates, cookies and custom headers
+//! - [`pages::control`]: read-ahead, buffer events, timeline jumps, encrypted
+//!   HLS, the clock and DASH
+//! - [`pages::mutation_tables`]: the session's and the DASH source's mutants
+//!
 //! # Spec citations
 //!
 //! Each protocol is cited by the crate that implements it: RFC 8216 and RFC
@@ -141,6 +150,19 @@
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/SOURCES.md")]
+    pub mod sources {}
+    #[doc = include_str!("../docs/HOST.md")]
+    pub mod host {}
+    #[doc = include_str!("../docs/CONTROL.md")]
+    pub mod control {}
+    #[doc = include_str!("../docs/MUTATION-TABLES.md")]
+    pub mod mutation_tables {}
+}
 
 extern crate alloc;
 

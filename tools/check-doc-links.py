@@ -241,10 +241,7 @@ SCHEME = re.compile(r"^[a-zA-Z][a-zA-Z0-9+.-]*:(?!:)")
 CONTRIBUTOR_PAGE = "<!-- audience: contributors -->"
 RECORDS = ("docs/history/", "docs/release-notes/", "docs/superpowers/")
 WORKSPACE = "docs"
-DEBT: frozenset[str] = frozenset({
-    "broadcast-client",
-    "dash-runtime",
-})
+DEBT: frozenset[str] = frozenset()
 
 
 def without_code(text: str) -> str:

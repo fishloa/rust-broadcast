@@ -27,7 +27,7 @@ refused for VP9 under `SubsamplePolicy::Video` as for AV1.
 
 ## Standards, containers and codecs
 
-The standards table, input x output matrix and codec matrix are in [`docs/COVERAGE.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md), with the verified cell-by-cell CLI evidence and the carriage exceptions.
+The standards table, input x output matrix and codec matrix are in [COVERAGE.md](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md), with the verified cell-by-cell CLI evidence and the carriage exceptions. Two pages cover one subject each: [transcoding (the codec feature)](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md) and the [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md).
 
 ## Features
 
@@ -44,57 +44,14 @@ The standards table, input x output matrix and codec matrix are in [`docs/COVERA
 | `captions` | yes | Caption presence detection (`caption_detect`): the `cc_data()` triplet walk and the CEA-608/708 service decoders from `cc-data`. |
 | `cpix` | no | `cpix::plan`: DASH-IF CPIX 2.3 usage rules choose one content key per track and yield the KID, key, scheme, IV, `pssh` boxes and the `KeyMap` the CENC stages take, over `broadcast-cpix`; implies `std` and `cenc`. Every document needs the caller's `TrustedTransport`, because CPIX signatures are not verified. |
 | `sample-aes` | no | HLS Sample-AES and whole-segment AES-128; implies `cenc` and `hls`. |
-| `codec` | no | The codec seam in the pipeline: `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder` traits, and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only — never on a codec. Not implied by `cli` or any other feature. |
+| `codec` | no | The codec seam in the pipeline: `TranscodeStage` over `broadcast-codec`'s `Decoder`/`Encoder` traits, and the `TrackSpec` <-> `CodecParameters` conversions. Adds a dependency on that crate only — never on a codec. Not implied by `cli` or any other feature. See [transcoding](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CODEC.md). |
 | `motion-imagery-metadata` | no | `Sample::misb()`, a lazy typed MISB ST 0601 view of a KLV sample through the `motion-imagery-metadata` crate. Off by default: no container path decodes a payload unless the caller asks. |
-| `cli` | no | The `transmux` binary (`clap`, `container-probe`; implies `std` and every container spoke). |
+| `cli` | no | The `transmux` binary (`clap`, `container-probe`; implies `std` and every container spoke). See [command-line packager](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/CLI.md). |
 
 Every container spoke is a feature, so a consumer that repackages fMP4 or TS only
 can turn the rest off: `features = ["std"]` with `default-features = false`
 compiles the IR plus the MP4/TS paths, with no FLV, RTP, Program Stream,
 Matroska, HLS or caption code.
-
-## Transcoding (the `codec` feature)
-
-The crate still never encodes or decodes media. What the `codec` feature adds is
-the *place* a codec plugs in, so adding one later is additive:
-
-- `TranscodeStage` runs **one track** through a caller-supplied
-  `broadcast_codec::Decoder` and `Encoder` — typically chosen from a
-  `broadcast_codec::Registry` built from adapter crates outside this workspace.
-  It holds no codec knowledge: it matches no codec id and parses no bitstream.
-  Every other track passes through untouched and in order.
-- A codec change is a property of the whole track. The stage holds its output
-  until the encoder reports the parameters that name the new codec, then
-  announces the track once — built from those parameters — before its first
-  sample, so the muxer's init segment, PMT or file header describes the output
-  rather than the input. It flushes decoder then encoder at end of stream and
-  on a track removal, and its pre-announcement window is the caller's
-  (`pending_limit`, a required argument).
-- `codec_parameters_from_track` / `track_spec_from_codec_parameters` are the
-  two conversions. Both are total: a track description the seam cannot carry
-  (an MPEG audio layer, a DTS sample entry, Vorbis, a subtitle or data
-  track) or a parameter set this crate cannot describe (PCM) is a typed error
-  naming the missing fact, never a guess.
-
-It is **not** a transcoder on its own: no decoder or encoder ships here, and no
-crate in this workspace depends on one. A binary that transcodes links its own
-adapter (see `docs/superpowers/specs/2026-11-26-bitstream-and-codec-seam-design.md`
-§7.4 for the wall that keeps FFmpeg out of this graph).
-
-Where a caller inserts a stage between the demuxer and a muxer:
-
-| assembly | insertion point |
-|---|---|
-| the CLI | `cli::run_seekable_with(reader, container, total_len, opts, emit, transform, hold_limit)` |
-| `test-harness`'s `Repackage` | `Repackage::run_transformed(fmp4, transform, hold_limit)` |
-| any hand-written pipeline | `mux_stage::MuxChain`, which holds a stage's output until every announced track has been re-announced (so a muxer builds its header from the final set) |
-| `media-plane`'s ingest | wrap the `IngestSession`: it is a `Stage`, so a wrapper needs no change to the driver, the trunk or the segmenter |
-
-`serde` is opt-in and off by default; enable it explicitly:
-
-```toml
-transmux = { version = "0.35", features = ["serde"] }
-```
 
 ## Quick start
 
@@ -246,49 +203,6 @@ assert_eq!(added, specs.len());
 
 For a live source `Segmenter` owns the segment-cutting state machine (a `Stage` over `MuxInput`: feed samples, `poll` segments, `MuxInput::Flush` at end of stream); `StreamingTsDemux` is the incremental demux (`feed`, `poll_event`, `finish`) and `Mp4Demux` is its MP4 counterpart (a `Stage` over `Mp4Input::{At, Next, Eof}`) - drain `poll` after every `feed`: the event queue is drained only by `poll_event`, and the `InputDegraded` diagnostics are capped by the caller's `TsDemuxLimits::max_degraded_events`. Runnable programs: `transmux_any_to_any` and `ssai_ad_stitch` (`cargo run -p transmux --example <name>`).
 
-## Command-line packager (`cli` feature)
-
-```console
-$ cargo install transmux --features cli
-$ transmux in.ts -o out.cmaf                                  # TS to CMAF, format inferred
-$ transmux in.mp4 -o out.m3u8 -f hls --segment-duration 4     # MP4 to CMAF-HLS, 4 s segments
-$ transmux in.ps -o out.mpd -f dash --ll                      # PS to low-latency DASH
-$ transmux enc.mp4 -o dec.mp4 -f progressive --decrypt --key <KID>:<KEY>
-$ transmux in.mp4 -o enc.mpd -f dash --encrypt cbcs --key-env CONTENT_KEY   # CONTENT_KEY=<KID>:<KEY>
-$ cat in.ts | transmux - -o out.cmaf -f cmaf             # a forward-only stdin source streams
-```
-
-`transmux --help` (abridged):
-
-```text
-Usage: transmux [OPTIONS] --output <PATH> [IN]
-
-  -i, --input <PATH>          Input media file (alternative to the positional <IN>; `-` reads stdin)
-  -o, --output <PATH>         Output path (file, or the playlist/manifest path for HLS/DASH)
-  -f, --format <FORMAT>       cmaf | hls | ts-hls | ll-hls | dash | ts | progressive | mkv | flv | smooth
-                              (inferred from the extension: .m3u8 hls, .mpd dash, .ts ts,
-                              .cmaf cmaf, .mp4 progressive, .mkv mkv, .flv flv, .ismc smooth;
-                              ll-hls only with -f)
-      --segment-duration <SECS>  Target segment duration in seconds [default: 6]
-      --ll                    Low-latency variant where supported (LL-DASH)
-      --utc-timing-url <URL>  DASH only: advertise MPD/UTCTiming with this URL
-      --tracks <IDS>          Restrict to these track IDs (comma-separated)
-      --data-identity <TRACK=SPEC>  Map a data track's identity (ts:<type>[:<desc-hex>], mp4:<handler>:<entry-hex>, matroska:<id>[:<private-hex>]); repeatable
-      --decrypt               Decrypt CENC input (requires the cenc feature)
-      --encrypt <SCHEME>      Encrypt with cenc or cbcs (cmaf, hls, ll-hls, dash outputs only), one key
-      --key <KID>:<KEY>       16-byte KID and key as 32 hex digits each, repeatable, with --decrypt or --encrypt
-      --key-file <PATH>       File of keys, one <KID>:<KEY> per line (blank and # lines skipped), repeatable
-      --key-env <VAR>         Environment variable holding <KID>:<KEY>[,<KID>:<KEY>...], repeatable
-      --damaged-units <POLICY>  TS units that lost packets or ended short: drop (default) or deliver-flagged
-```
-
-Every input is streamed: the CLI drives the container's streaming demux stage and writes each muxer output unit as it is produced, so neither the source nor the output has to fit in memory. `--format cmaf` cuts a fragment at the first anchor keyframe at or after `--segment-duration`, so a large file converts in bounded memory; an input shorter than one segment is one fragment, as before. `-` reads standard input and `-o -` writes the single binary formats to standard output; progressive MP4 needs a seekable input and output.
-
-An opaque data track crosses container families only when mapped: `--data-identity <track>=ts:<stream_type>[:<descriptors-hex>]` (or `mp4:<handler>:<sample-entry-hex>`, `matroska:<codec_id>[:<codec-private-hex>]`) builds the `DataIdentityMap` a `DataIdentityStage` applies before the muxer; without it, a muxer of another family refuses the track with `DataIdentityMismatch` instead of dropping it silently.
-
-Input detection uses `container-probe`, which scores structural evidence over the leading bytes (MPEG-TS including 192-byte M2TS and mid-packet captures, ISOBMFF, MPEG-PS, WebM and Matroska, FLV). A container it recognises but this CLI has no demuxer for (MXF, WAV, Ogg, ADTS, MP3, Annex B) is reported as unsupported, and an inconclusive probe asks for the format to be given explicitly.
-
-The per-area implementation inventory, including validation evidence and the CMAF oracle results, is in [`docs/COVERAGE.md`](https://github.com/fishloa/rust-broadcast/blob/main/transmux/docs/COVERAGE.md).
 
 ## Design notes
 

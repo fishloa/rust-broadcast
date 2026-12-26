@@ -1,5 +1,7 @@
 # dash-runtime coverage
 
+[dash-runtime: coverage and standards](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/COVERAGE.md) · [README](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/README.md) · [docs.rs](https://docs.rs/dash-runtime) · Other pages: [mutation tables](https://github.com/fishloa/rust-broadcast/blob/main/dash-runtime/docs/MUTATION-TABLES.md)
+
 ## Standards supported
 
 | Standard and edition | What you can use | Read / write | Still missing |

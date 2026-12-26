@@ -191,6 +191,12 @@
 //! | `codec` | no | the `broadcast-codec` seam in the pipeline, with no codec dependency |
 //! | `cli` | no | the `transmux` packager binary; implies `std` and every container spoke |
 //!
+//! # Reference pages
+//!
+//! - [`pages::codec`]: transcoding through a caller's codec adapter (feature `codec`)
+//! - [`pages::cli`]: the command-line packager (feature `cli`)
+//! - [`pages::coverage`]: standards, input x output and codec matrices
+//!
 //! # Spec citations
 //!
 //! ISO/IEC 14496-12:2026 §4.2 (boxes), §8.8.7/§8.8.8 (fragment sample
@@ -210,6 +216,18 @@ extern crate alloc;
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;
+
+#[cfg(doc)]
+/// Reference pages of this crate, the same files as `docs/` in the repository.
+pub mod pages {
+    #[doc = include_str!("../docs/CODEC.md")]
+    pub mod codec {}
+    #[doc = include_str!("../docs/CLI.md")]
+    pub mod cli {}
+    #[doc = include_str!("../docs/COVERAGE.md")]
+    pub mod coverage {}
+}
+
 pub mod audio_profile;
 #[cfg(feature = "captions")]
 pub mod caption_detect;
