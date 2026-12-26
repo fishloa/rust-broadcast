@@ -157,6 +157,8 @@ def reexported(it: Item) -> bool:
     sub = sub.split("::")[0]
     mp = SRC / top / "mod.rs"
     if not mp.exists():
+        mp = SRC / f"{top}.rs"
+    if not mp.exists():
         return False
     key = mp.as_posix()
     if key not in MOD_VISIBLE:
@@ -171,6 +173,8 @@ def path_is_public(it: Item) -> bool:
     parts = it.module.split("::")
     for n, seg in enumerate(parts):
         parent = SRC / "lib.rs" if n == 0 else (SRC.joinpath(*parts[:n]) / "mod.rs")
+        if n and not parent.exists():
+            parent = SRC.joinpath(*parts[:n - 1]) / f"{parts[n - 1]}.rs"
         if not parent.exists() or not re.search(r"^\s*pub mod " + re.escape(seg) + r"\b", parent.read_text(encoding="utf-8"), re.M):
             return False
     return True
