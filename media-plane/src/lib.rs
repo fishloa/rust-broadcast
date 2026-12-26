@@ -180,3 +180,7 @@ pub use trunk::{
     SampleCursor, SampleCursorItem, SegmentCursor, SegmentCursorItem, SegmentEntry, Trunk,
     TrunkConfig, TrunkLimits, TrunkWriter,
 };
+
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+struct ReadmeDoctests;
