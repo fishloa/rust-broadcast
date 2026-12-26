@@ -1,6 +1,8 @@
 //! The fragments of one stream, or of both, fail for a while: that stream plays again once they
 //! are back, and the other one never stops.
 
+use std::collections::BTreeSet;
+
 use crate::common;
 
 use broadcast_net::failures::Failure;
@@ -251,6 +253,19 @@ fn play_across_a_period(window: i64, late: i64, places: usize) -> (Sim, Served) 
     (sim, served)
 }
 
+/// The segments between the first and the last one of audio that were not served.
+fn missing_audio(served: &Served) -> Vec<i64> {
+    let audio: BTreeSet<i64> = served
+        .borrow()
+        .iter()
+        .filter(|s| s.0)
+        .map(|s| s.1)
+        .collect();
+    let (first, last) = (audio.first().copied(), audio.last().copied());
+    let all = first.zip(last).map_or(0..0, |(first, last)| first..last);
+    all.filter(|s| !audio.contains(s)).collect()
+}
+
 /// The audio segments fail from the time of one segment to that of another.
 fn fail_audio(sim: &mut Sim, segments: core::ops::Range<i64>) {
     let down = AST_US + segments.start * SEGMENT_US..AST_US + segments.end * SEGMENT_US;
@@ -392,6 +407,28 @@ fn a_run_of_lost_segments_has_a_discontinuity_at_each_end() {
         });
         assert_eq!(report.discontinuities(), cuts, "{lanes:?}");
     }
+}
+
+/// One audio segment is lost and the next one takes a minute, while those after it come: they are not left behind at the end of the Period.
+#[test]
+fn a_stream_that_gets_segments_again_gets_the_rest_of_its_period() {
+    let (mut sim, served) = play_across_a_period(200, 0, 4);
+    let url = |segment: i64| format!("/audio/{}.m4s", segment * SEGMENT_US / MICROS * 48_000);
+    let (lost, late) = (url(298), url(299));
+    let rtt = sim.rtt_us;
+    sim.rtt_fn = Some(Box::new(move |_, url, _| {
+        Some(if url.ends_with(&late) {
+            60 * MICROS as u64
+        } else {
+            rtt
+        })
+    }));
+    sim.fault = Some(Box::new(move |request, _, _| {
+        let fails = request.url.ends_with(&lost);
+        fails.then(|| Outcome::Resp(HttpResp::status(503)))
+    }));
+    sim.run_for(150 * MICROS as u64);
+    assert_eq!(missing_audio(&served), [298]);
 }
 
 /// The audio fails across the end of a Period, but not for long enough to lose a segment.
